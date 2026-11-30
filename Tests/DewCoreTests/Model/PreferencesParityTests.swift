@@ -74,8 +74,10 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertTrue(prefs.classicSidebar, "Classic sidebar is on by default")
     XCTAssertFalse(prefs.enableWorkspaceRow, "the workspace row comes with Classic sidebar off")
     XCTAssertFalse(prefs.allowThirdPartyCookies, "third-party cookies are off by default")
+    XCTAssertTrue(prefs.allowSignInPrompts, "sites' sign-in prompts (FedCM) are on by default, as in Chrome")
     XCTAssertTrue(prefs.prefer60FPS, "the switch (Always) off; the choice is When plugged in (HighRefreshRateTests)")
     XCTAssertEqual(prefs.notificationSetting, .all)
+    XCTAssertEqual(prefs.sidebarPlacement, .left, "the sidebar where it always was")
     XCTAssertFalse(prefs.glassBackground)
     XCTAssertTrue(prefs.preferHardwareVideoOnYouTube, "on by default")
     XCTAssertTrue(prefs.preloadTopSites, "preload top sites while typing is on by default")
@@ -92,10 +94,14 @@ final class PreferencesParityTests: XCTestCase {
   }
 
   func testEveryBoolPreferenceIsStoredUnderItsKeyAndReadBack() {
+    // Developer mode's switch shown, as Classic sidebar's is in tests (a relaunch below reads it again).
+    Preferences.developerModeShownDefault = true
+    defer { Preferences.developerModeShownDefault = false }
     let prefs = Preferences(defaults: defaults)
     typealias K = Preferences.Keys
     let keys: [AppPreference: String] = [
-      .allowThirdPartyCookies: K.allowThirdPartyCookies, .showLinksOnHover: K.showLinksOnHover,
+      .allowThirdPartyCookies: K.allowThirdPartyCookies, .allowSignInPrompts: K.allowSignInPrompts,
+      .showLinksOnHover: K.showLinksOnHover,
       .classicSidebar: K.classicSidebar,
       .enableAutomaticPageSuspension: K.enableAutomaticPageSuspension,
       .automaticPageWidthFit: K.automaticPageWidthFit,
@@ -109,6 +115,7 @@ final class PreferencesParityTests: XCTestCase {
       .peekAppletLinks: K.peekAppletLinks, .peekLockedPageLinks: K.peekLockedPageLinks, .localProjects: K.localProjects,
       .localProjectsKeepServers: K.localProjectsKeepServers,
       .allowCommandLineControl: K.allowCommandLineControl, .suggestions: K.suggestions, .shareUsageStats: K.shareUsageStats,
+      .developerMode: K.developerMode,
     ]
     XCTAssertEqual(Set(keys.keys), Set(AppPreference.allCases), "every AppPreference has a key")
     // camelCase, one key each, none of the system's, and none the name a moved value comes from.
@@ -215,23 +222,78 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertFalse(Preferences.lockedSectionEnabled(in: defaults), "with the switch: the stored choice")
   }
 
-  func testRetiredLiquidGlassSettingsAreRemoved() {
-    defaults.set(false, forKey: "liquidGlass")
-    defaults.set(0.8, forKey: "liquidGlassTint")
+  /// Developer mode reads off without its switch (no flag, not a dev build) whatever is stored, and setting it does
+  /// nothing; with the switch it starts from the default (on in a dev build) and keeps what's set. It's this Mac's:
+  /// settings sync never carries it.
+  func testDeveloperModeOnlyWithTheSwitchAndNeverSynced() {
+    defer { Preferences.developerModeShownDefault = false; Preferences.developerModeDefault = false }
+    defaults.set(true, forKey: Preferences.Keys.developerMode)
+    let hidden = Preferences(defaults: defaults)
+    XCTAssertFalse(hidden.developerMode)
+    hidden.setBool(.developerMode, false)
+    XCTAssertEqual(defaults.object(forKey: Preferences.Keys.developerMode) as? Bool, true, "hidden: the stored choice stays")
+    hidden.developerModeShown = true
+    XCTAssertTrue(hidden.developerMode, "the switch shown: the choice it had")
+
+    defaults.removeObject(forKey: Preferences.Keys.developerMode)
+    Preferences.developerModeShownDefault = true
+    Preferences.developerModeDefault = true
+    let dev = Preferences(defaults: defaults)
+    XCTAssertTrue(dev.developerMode, "a dev build: on until turned off")
+    dev.developerMode = false
+    XCTAssertFalse(Preferences(defaults: defaults).developerMode, "turned off stays off")
+    XCTAssertFalse(LiveSyncRecords.syncedSwitches.contains(.developerMode))
+
+    // Its speeds: this Mac's, kept while it's on; turned off, Normal, and Normal again when it's back on.
+    let on = Preferences(defaults: defaults)
+    on.developerMode = true
+    on.setDeveloperSpeed(.slowMotion, .fourTimesSlower)
+    on.developerAnimationSpeed = .twiceSlower
+    XCTAssertEqual(Preferences(defaults: defaults).developerSlowMotion, .fourTimesSlower, "kept on this Mac")
+    XCTAssertNil(LiveSyncRecords.preferencesRecord(on)[Preferences.Keys.developerSlowMotion], "never synced")
+    on.developerMode = false
+    XCTAssertEqual(on.developerSlowMotion, .normal)
+    on.developerSlowMotion = .tenTimesSlower
+    on.developerMode = true
+    XCTAssertEqual(on.developerSlowMotion, .normal, "off: a speed other than Normal isn't taken")
+    XCTAssertEqual(on.developerAnimationSpeed, .normal, "back on: Normal")
+    // The account losing the `developer` flag does the same: given back, it starts at Normal.
+    on.developerSlowMotion = .twiceSlower
+    on.developerModeShown = false
+    on.developerModeShown = true
+    XCTAssertEqual(on.developerSlowMotion, .normal, "the flag lost and given back: Normal")
+    XCTAssertEqual(Preferences(defaults: defaults).developerSlowMotion, .normal, "stored Normal")
+  }
+
+  func testDevBundleIDs() {
+    for id in ["com.dewbrowser.macos.dev", "com.dewbrowser.macos.appkit.dev", "com.dewbrowser.macos.dev.hiddendisplay"] {
+      XCTAssertTrue(DeveloperMode.isDevBundleID(id), id)
+    }
+    for id in ["com.dewbrowser.macos", "com.dewbrowser.macos.developer", nil] as [String?] {
+      XCTAssertFalse(DeveloperMode.isDevBundleID(id), id ?? "nil")
+    }
+  }
+
+  /// Settings that are gone: the Liquid Glass switch and slider, Glass Window Background.
+  func testRetiredSettingsAreRemoved() {
+    let retired: [String: Any] = ["liquidGlass": false, "liquidGlassTint": 0.8, "glassBackground": true]
+    for (key, value) in retired { defaults.set(value, forKey: key) }
     _ = Preferences(defaults: defaults)
-    XCTAssertNil(defaults.object(forKey: "liquidGlass"))
-    XCTAssertNil(defaults.object(forKey: "liquidGlassTint"))
+    for key in retired.keys { XCTAssertNil(defaults.object(forKey: key), key) }
   }
 
   func testNotificationSettingAndLanguageAreStoredAsStrings() {
     let prefs = Preferences(defaults: defaults)
     prefs.notificationSetting = .currentWorkspace
     prefs.preferredLanguage = "French"
+    prefs.sidebarPlacement = .right
     XCTAssertEqual(defaults.string(forKey: Preferences.Keys.notificationSetting), "currentWorkspace")
     XCTAssertEqual(defaults.string(forKey: Preferences.Keys.preferredLanguage), "French")
+    XCTAssertEqual(defaults.string(forKey: Preferences.Keys.sidebarPlacement), "right")
     let reloaded = Preferences(defaults: defaults)
     XCTAssertEqual(reloaded.notificationSetting, .currentWorkspace)
     XCTAssertEqual(reloaded.preferredLanguage, "French")
+    XCTAssertEqual(reloaded.sidebarPlacement, .right)
   }
 
   func testDownloadsFolderAskMeFirstAndOther() {
@@ -306,15 +368,19 @@ final class PreferencesParityTests: XCTestCase {
     }
   }
 
-  func testThirdPartyCookiesFollowThePreference() {
+  func testThirdPartyCookiesAndSignInPromptsFollowThePreferences() {
     let engine = MockBrowserEngine()
     let prefs = Preferences(defaults: defaults)
     let sync = EnginePreferences(engine: engine, preferences: prefs) { PagePreference.makeBaseDefault() }
     sync.applyAll()
     XCTAssertEqual(engine.thirdPartyCookiesAllowed, false, "default: blocked")
+    XCTAssertEqual(engine.defaultContentSettings[.signInPrompts], .allow, "sign-in prompts: allowed by default for every site")
     prefs.allowThirdPartyCookies = true
     sync.applyThirdPartyCookies()
     XCTAssertEqual(engine.thirdPartyCookiesAllowed, true)
+    prefs.allowSignInPrompts = false
+    sync.applySignInPrompts()
+    XCTAssertEqual(engine.defaultContentSettings[.signInPrompts], .block, "Websites › Sign-in prompts off: blocked for every site")
   }
 
   func testHighRefreshRateOffThrottlesPagesTo60HzAtLaunch() {

@@ -3,10 +3,6 @@ import DewCore
 import Observation
 import QuartzCore
 
-// SwiftUI's side (the search field's Binding, the fan's slide and stop as SwiftUI animations) is in
-// WorkspaceOverviewState+SwiftUI.swift, so the AppKit twin compiles the sheet's state without
-// SwiftUI; the twin's side of the fan is Sources/DewTwin/Modals/WorkspaceOverviewState+Twin.swift.
-
 /// The Workspaces sheet's own state (`WorkspaceOverviewModalView`): its search, where the keys are, and the page
 /// being dragged. None of it is the sidebar's, and nothing in the model changes
 /// before a page is dropped.
@@ -212,8 +208,8 @@ final class WorkspaceOverviewState {
   private static let fanCutShort: CGFloat = 0.001
 
   /// Each card slides out from under this window's card to its place, a ring of cards after the one inside it, the
-  /// further ones over longer (`WorkspaceOverview.fan`); SwiftUI moves them (the AppKit twin, Core Animation), on a
-  /// main thread with nothing else to do.
+  /// further ones over longer (`WorkspaceOverview.fan`); the sheet's cards move on Core Animation
+  /// (`CardView.applyFan`), on a main thread with nothing else to do.
   private func startFan() {
     guard fanning, !fanStarted else { return }
     fanStarted = true
@@ -941,5 +937,29 @@ private final class NextFrame: NSObject {
       MainActor.assumeIsolated { action() }
     }
     CFRunLoopWakeUp(CFRunLoopGetMain())
+  }
+}
+
+// The opening fan's slide and stop as the app's transactions (`AnimationTransaction`), which WorkspaceOverviewSheet's
+// cards play on Core Animation (`CardView.applyFan`).
+
+extension WorkspaceOverviewState {
+  /// One card of the opening's fan slides to its place (`startFan`): `duration` and `delay` are at the app's length
+  /// already. `Animation.timingCurve(0.2, 0.8, 0.2, 1)` after `delay`; the last card to land ends the fan, when its
+  /// curve has run (`withAnimationCompletion`).
+  func slideOut(_ flag: DrawFlag, duration: Double, delay: Double, endsFan: Bool) {
+    let slideOut = Animation.timingCurve(0.2, 0.8, 0.2, 1, duration: duration).delay(delay)
+    if endsFan {
+      withAnimationCompletion(slideOut) { flag.fanOffset = 0 } completion: { [weak self] in
+        MainActor.assumeIsolated { self?.endFan(finished: true) }
+      }
+    } else {
+      AnimationTransaction.with(slideOut) { flag.fanOffset = 0 }
+    }
+  }
+
+  /// The fan's end sets the cards with no animation (`endFan`): one under way stops where the card lands.
+  func withoutFanAnimation(_ body: () -> Void) {
+    AnimationTransaction.withoutAnimations(body)
   }
 }

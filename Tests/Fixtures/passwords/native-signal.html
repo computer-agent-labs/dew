@@ -70,6 +70,27 @@ window.__hiddenForm = function () {
   document.getElementById('more').insertAdjacentHTML('beforeend',
     '<form><input type="hidden" name="token" value="x"><input type="checkbox" name="remember"></form>');
 };
+window.__todoForm = function () {
+  document.getElementById('more').insertAdjacentHTML('beforeend',
+    '<form><input class="new-todo" placeholder="What needs to be done?"></form>');
+};
+window.__growingSearchForm = function (n) {
+  var f = document.createElement('form');
+  document.getElementById('more').appendChild(f);
+  for (var i = 0; i < (n || 50); i++) {
+    var s = document.createElement('input');
+    s.type = 'search';
+    s.name = 'q' + i;
+    f.appendChild(s);
+  }
+};
+window.__postInsertHintForm = function () {
+  var f = document.createElement('form');
+  var i = document.createElement('input');
+  f.appendChild(i);
+  document.getElementById('more').appendChild(f);
+  i.name = 'email';
+};
 window.__addLooseBox = function () {
   var box = document.createElement('input');
   box.id = 'lp'; box.name = 'secret'; box.placeholder = 'Secret';

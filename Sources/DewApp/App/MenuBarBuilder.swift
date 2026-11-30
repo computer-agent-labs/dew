@@ -38,6 +38,11 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
       _ = env.shortcuts.revision
       _ = env.settings.settings.shortcutPreference
       _ = env.settings.settings.enableSingleKeyShortcuts
+      // Developer mode's menu comes and goes with its switch (its titles are read when it opens: `validateMenuItem`), and
+      // shows its speeds (a person's choice, `DeveloperSpeed`).
+      _ = env.context.developerMode
+      _ = env.context.developerSpeed(.animationSpeed)
+      _ = env.context.developerSpeed(.slowMotion)
     } onChange: { [weak self] in
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
@@ -124,11 +129,20 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
       menu.addItem(item)
     case .system(let name):
       addSystem(name, entry: entry, to: menu)
+    case .submenu(let entries):
+      let item = NSMenuItem(title: entry.title, action: nil, keyEquivalent: "")
+      let submenu = NSMenu(title: entry.title)
+      for child in entries { add(child, to: submenu) }
+      item.submenu = submenu
+      menu.addItem(item)
+    case .note:
+      // No action: the menu greys it (`autoenablesItems`).
+      menu.addItem(NSMenuItem(title: entry.title, action: nil, keyEquivalent: ""))
     }
   }
 
   /// Command items follow their command-bar row's state (no page → Zoom In / Out / Actual Size and Print greyed). Undo
-  /// takes the title of what it does here.
+  /// and developer mode's Run this page without Dew take the title of what they do here.
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
     if item.action == #selector(editUndo(_:)) {
       let undo = editUndo()
@@ -136,6 +150,10 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
       return undo.isEnabled
     }
     guard item.action == #selector(runCommand(_:)), let raw = item.representedObject as? String else { return true }
+    if raw == CommandID.developerRunWithoutDew.rawValue {
+      // What a press does on the page in front, read as the menu opens.
+      item.title = DeveloperAction.runWithoutDew.title(runsWithoutDew: env.context.activePageRunsWithoutDew)
+    }
     return env.isMenuCommandEnabled(CommandID(rawValue: raw))
   }
 

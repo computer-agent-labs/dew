@@ -1541,7 +1541,14 @@ final class HintSystem {
   private func closeTourDewAgent() {
     defer { tourStartedSetup = false }
     guard tourOpenedDewAgent, !tourStartedSetup, let app = tour?.app ?? keyApp, !app.isClosed, Self.showsDewAgent(app) else { return }
-    withAppAnimation(.fastSnap) { app.rightPanel.showing = false }
+    closeDewAgentPanel(in: app)
+  }
+
+  /// The tour's close of Dew Agent's panel in `app`: not in an animated transaction, as ⌘→ (`AppState.toggleSplitScreen`):
+  /// the root's width animation moves the cards. In one, on macOS 26, the close was lost about 1 time in 4 at a
+  /// half-second rhythm with Ask Dew in the side card.
+  func closeDewAgentPanel(in app: AppState) {
+    app.rightPanel.showing = false
     AppExtras.hints?.letGoOfAskField(in: app)
     app.refreshDisplayedTabs()
   }

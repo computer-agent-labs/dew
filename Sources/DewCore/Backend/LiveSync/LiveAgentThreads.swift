@@ -31,6 +31,10 @@ extension LiveSyncRecords {
   /// `maxNameBytes`, `maxPendingTitleBytes`, escapes counted), so a thread's record always fits.
   static func agentThreadRecord(_ thread: AgentThread, in sources: LiveSyncSources) -> LiveFields? {
     guard sources.library.agentThreadSyncs(thread) else { return nil }
+    // This Mac's New chat goes up at its first question: before, it's nothing another Mac could show.
+    // Nothing is written meanwhile (as for a thread not syncing now, `agentRecords`), so one an older build sent up stays
+    // until it's deleted here (`BrowserActions.removeEmptyHubChats`).
+    if !thread.isRemote, thread.isUnstartedHubChat { return nil }
     var fields: LiveFields = [
       "kind": .string(thread.kind.rawValue),
       "agentName": .string(clipped(thread.agentName, to: maxNameBytes)),

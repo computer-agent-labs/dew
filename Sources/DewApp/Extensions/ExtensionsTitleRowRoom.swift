@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// How much of a workspace title's row its pinned extensions take (`ExtensionTitleRowCluster`'s titles): no views, so the
-/// AppKit twin's title counts them the same way.
+/// app's title counts them the same way.
 extension ExtensionsSystem {
   /// Room the title's cluster takes besides its pinned icons: the open popup's icon of an extension that isn't pinned
   /// (now what a click on a settings tile shows), or a just-installed one's ghost; 29 pt each. The titles count it

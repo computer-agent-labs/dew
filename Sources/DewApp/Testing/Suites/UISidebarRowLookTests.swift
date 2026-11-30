@@ -5,11 +5,11 @@ import AppKit
 import DewCore
 import DewEngine
 
-/// A page row's pill is a button that triggers on a tap (`TabRowView.pillButton`), not a `ButtonStyle` button with
-/// SwiftUI's press tracking, which the row never showed (it draws its own press) and which was about a quarter of each
-/// row's layout in a workspace switch's frame. Same look, same clicks: the rows are drawn with each button in turn
-/// (`TabRowView.pillPressTracking`, what `DEW_ROW_LAYOUT_OLD=1` sets) and compared, plain, selected, hovered and
-/// loading; and a click, a ⌘-click and a double-click do what they did.
+/// A page row's pill is a button that triggers on a tap (`TabRow.pillButton`), with no press tracking of its own, which
+/// the row never showed (it draws its own press) and which was about a quarter of each row's layout in a workspace
+/// switch's frame. Same look, same clicks: the rows are drawn with each button in turn (`TabRow.pillPressTracking`,
+/// what `DEW_ROW_LAYOUT_OLD=1` sets) and compared, plain, selected, hovered and loading; and a click, a ⌘-click and a
+/// double-click do what they did.
 extension UISuites {
   func addSidebarRowLookTests(_ s: E2ESuite) {
     // A double-click's rename flickered shut in every workspace the workspace row keeps a
@@ -76,10 +76,10 @@ extension UISuites {
       let (d, w) = try await ctx.shell()
       await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      let shipped = TabRowView.pillPressTracking
+      let shipped = TabRow.pillPressTracking
       ctx.onCleanup {
-        TabRowView.pillPressTracking = shipped
-        TabRowView.pillStylesDrawn = nil
+        TabRow.pillPressTracking = shipped
+        TabRow.pillStylesDrawn = nil
         FullKeyboardAccess.shared.override = nil
       }
       // Full Keyboard Access off, where the two buttons differ (on, both are the old one).
@@ -113,8 +113,8 @@ extension UISuites {
       /// The four states, drawn with the old button (`old`) or the tap one.
       @MainActor func draw(old: Bool) async throws -> [String: (pixels: [UInt8], width: Int, height: Int)] {
         let arm = old ? "old" : "new"
-        TabRowView.pillPressTracking = old
-        TabRowView.pillStylesDrawn = [:]
+        TabRow.pillPressTracking = old
+        TabRow.pillStylesDrawn = [:]
         // The rows take it when they're given a cell: away to another workspace and back.
         await d.e2eSelectWorkspace(id: other.ws)
         try await ctx.waitUntil("the other workspace in front (\(arm))", timeout: 5) { app.currentWorkspace?.id.uuidString == other.ws }
@@ -126,7 +126,7 @@ extension UISuites {
         try await ctx.waitUntil("no row hovered (\(arm))", timeout: 2) { hoveredID() == nil }
         await ctx.sleep(0.6)
         // The rows really drew with this arm's button (a row that didn't draw again would compare one button with itself).
-        let drawn = TabRowView.pillStylesDrawn ?? [:]
+        let drawn = TabRow.pillStylesDrawn ?? [:]
         ctx.expect(drawn[old, default: 0] >= 3 && drawn[!old] == nil, "the rows drew the \(arm) button only", "\(drawn)")
         var out: [String: (pixels: [UInt8], width: Int, height: Int)] = [:]
         out["plain"] = try await row(t["b"], "row-plain-\(arm)")
@@ -179,10 +179,10 @@ extension UISuites {
       let (d, w) = try await ctx.shell()
       await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      let shipped = TabRowView.pillPressTracking
+      let shipped = TabRow.pillPressTracking
       ctx.onCleanup {
-        TabRowView.pillPressTracking = shipped
-        TabRowView.pillStylesDrawn = nil
+        TabRow.pillPressTracking = shipped
+        TabRow.pillStylesDrawn = nil
         FullKeyboardAccess.shared.override = nil
       }
       // The clicks with Full Keyboard Access off (where the arms differ); with it on, below.
@@ -215,15 +215,15 @@ extension UISuites {
 
       for old in [true, false] {
         let arm = old ? "old" : "new"
-        TabRowView.pillPressTracking = old
-        TabRowView.pillStylesDrawn = [:]
+        TabRow.pillPressTracking = old
+        TabRow.pillStylesDrawn = [:]
         await d.e2eSelectWorkspace(id: other.ws)
         try await ctx.waitUntil("the other workspace in front (\(arm))", timeout: 5) { app.currentWorkspace?.id.uuidString == other.ws }
         await d.e2eSelectWorkspace(id: t.ws)
         try await ctx.waitUntil("the workspace in front (\(arm))", timeout: 5) { app.currentWorkspace === workspace }
         await d.e2eSelectTab(id: t["a"])
         try await ctx.waitUntil("a shown (\(arm))", timeout: 3) { shown() == t["a"] }
-        let drawn = TabRowView.pillStylesDrawn ?? [:]
+        let drawn = TabRow.pillStylesDrawn ?? [:]
         ctx.expect(drawn[old, default: 0] >= 3 && drawn[!old] == nil, "the rows drew the \(arm) button only", "\(drawn)")
         await ctx.sleep(0.6)
 
@@ -341,29 +341,29 @@ extension UISuites {
       FullKeyboardAccess.shared.override = true
       for old in [true, false] {
         let arm = old ? "old" : "new"
-        TabRowView.pillPressTracking = old
-        TabRowView.pillStylesDrawn = [:]
+        TabRow.pillPressTracking = old
+        TabRow.pillStylesDrawn = [:]
         await d.e2eSelectWorkspace(id: other.ws)
         try await ctx.waitUntil("the other workspace in front (\(arm), keyboard access)", timeout: 5) { app.currentWorkspace?.id.uuidString == other.ws }
         await d.e2eSelectWorkspace(id: t.ws)
         try await ctx.waitUntil("the workspace in front (\(arm), keyboard access)", timeout: 5) { app.currentWorkspace === workspace }
         await ctx.sleep(0.3)
-        let drawn = TabRowView.pillStylesDrawn ?? [:]
+        let drawn = TabRow.pillStylesDrawn ?? [:]
         // No row drew the tap button (with keyboard navigation on, the arm changes nothing, so the rows may not draw their
         // pills again at all; that they take it is checked live below).
         ctx.expect(drawn[false] == nil,
                    "with Full Keyboard Access on, the rows' pills are the keyboard-stop ButtonStyle button (\(arm))", "\(drawn)")
       }
       // Turned off and on again while the rows are shown: they follow it at once.
-      TabRowView.pillStylesDrawn = [:]
+      TabRow.pillStylesDrawn = [:]
       FullKeyboardAccess.shared.override = false
       try await ctx.waitUntil("the rows in view take Full Keyboard Access going off", timeout: 2) {
-        (TabRowView.pillStylesDrawn ?? [:])[false, default: 0] >= 3
+        (TabRow.pillStylesDrawn ?? [:])[false, default: 0] >= 3
       }
-      TabRowView.pillStylesDrawn = [:]
+      TabRow.pillStylesDrawn = [:]
       FullKeyboardAccess.shared.override = true
       try await ctx.waitUntil("the rows in view take Full Keyboard Access coming on", timeout: 2) {
-        (TabRowView.pillStylesDrawn ?? [:])[true, default: 0] >= 3
+        (TabRow.pillStylesDrawn ?? [:])[true, default: 0] >= 3
       }
     }
   }

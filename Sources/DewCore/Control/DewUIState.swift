@@ -196,10 +196,12 @@ public struct DewUIState: Codable, Equatable, Sendable {
     public var topBar: Rect
     /// The command modal shown in the main window.
     public var modalCard: ModalCard?
+    /// Where the sidebar sits (`SidebarPlacement`'s raw value: "left", "right"); its frames above are there.
+    public var sidebarPosition: String?
     public init(window: Rect, sidebar: Rect? = nil, sidebarPanel: Rect? = nil, mainCard: Rect, sideCard: Rect? = nil, topBar: Rect,
-                modalCard: ModalCard? = nil) {
+                modalCard: ModalCard? = nil, sidebarPosition: String? = nil) {
       self.window = window; self.sidebar = sidebar; self.sidebarPanel = sidebarPanel; self.mainCard = mainCard; self.sideCard = sideCard
-      self.topBar = topBar; self.modalCard = modalCard
+      self.topBar = topBar; self.modalCard = modalCard; self.sidebarPosition = sidebarPosition
     }
 
     /// From the shell's geometry: the sidebar's frames only while it shows (a hidden one is laid out past the window's
@@ -209,7 +211,8 @@ public struct DewUIState: Codable, Equatable, Sendable {
       let shown = geo.input.sidebarVisible
       self.init(window: Rect(x: 0, y: 0, width: Double(size.width), height: Double(size.height)),
                 sidebar: shown ? Rect(geo.sidebar) : nil, sidebarPanel: shown ? geo.sidebarPanel.map(Rect.init) : nil,
-                mainCard: Rect(geo.mainCard), sideCard: geo.sideCard.map(Rect.init), topBar: Rect(geo.topBar), modalCard: modalCard)
+                mainCard: Rect(geo.mainCard), sideCard: geo.sideCard.map(Rect.init), topBar: Rect(geo.topBar), modalCard: modalCard,
+                sidebarPosition: (geo.input.sidebarOnRight ? SidebarPlacement.right : .left).rawValue)
     }
 
     /// `modal`'s card as `CommandModalLayer` places it in a window `windowSize` big whose top bar ends at
@@ -351,7 +354,9 @@ public struct DewUIState: Codable, Equatable, Sendable {
     if let layout {
       func frame(_ r: Rect) -> String { "\(Int(r.x)),\(Int(r.y)) \(Int(r.width))×\(Int(r.height))" }
       var parts = ["top bar " + frame(layout.topBar), "page card " + frame(layout.mainCard)]
-      if let sidebar = layout.sidebar { parts.insert("sidebar " + frame(sidebar), at: 0) }
+      if let sidebar = layout.sidebar {
+        parts.insert("sidebar " + (layout.sidebarPosition.map { "(\($0)) " } ?? "") + frame(sidebar), at: 0)
+      }
       if let panel = layout.sidebarPanel { parts.insert("sidebar panel " + frame(panel), at: 1) }
       if let side = layout.sideCard { parts.append("side card " + frame(side)) }
       if let card = layout.modalCard {

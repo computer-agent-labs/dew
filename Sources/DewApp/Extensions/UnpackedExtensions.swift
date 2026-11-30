@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 // What `dew://unpacked-extensions` (UnpackedExtensionsPage.swift) lists and how an import records it, apart from the
-// page's SwiftUI so the AppKit twin compiles the extensions system without it.
+// page's views.
 
 extension ExtensionsSystem {
   /// An import's extensions from folders: kept for the page (icons copied), merged with earlier imports'.

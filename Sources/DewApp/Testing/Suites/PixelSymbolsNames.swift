@@ -3,7 +3,7 @@
 #endif
 import Foundation
 
-/// The SF Symbol names the twin's outline tables cover (macOS 26): the
+/// The SF Symbol names the app's outline tables cover (macOS 26): the
 /// pixel-symbols suite's dump lays every one out at every weight and size (PixelSymbolsSuite.swift).
 enum PixelSymbolsNames {
   static let all: [String] = """
@@ -92,30 +92,31 @@ enum PixelSymbolsNames {
     plus.rectangle.on.folder plus.square plus.square.on.square printer.fill puzzlepiece.extension
     puzzlepiece.extension.fill puzzlepiece.fill q.circle q.circle.fill q.square.fill qrcode questionmark
     questionmark.bubble questionmark.bubble.fill questionmark.circle questionmark.circle.fill quote.opening r.circle
-    r.circle.fill r.square.fill radio rays receipt record.circle.fill rectangle.3.group rectangle.badge.xmark
-    rectangle.inset.fill rectangle.inset.filled.badge.record rectangle.inset.filled.on.rectangle
+    r.circle.fill r.square.fill radio rays receipt record.circle.fill rectangle.2.swap rectangle.3.group
+    rectangle.badge.xmark rectangle.inset.fill rectangle.inset.filled.badge.record rectangle.inset.filled.on.rectangle
     rectangle.inset.topleft.filled rectangle.lefthalf.inset.fill rectangle.lefthalf.inset.fill.arrow.left
-    rectangle.on.rectangle rectangle.portrait.and.arrow.right rectangle.righthalf.inset.fill
-    rectangle.righthalf.inset.fill.arrow.right rectangle.righthalf.inset.filled rectangle.rightthird.inset.fill
-    rectangle.rightthird.inset.filled rectangle.split.2x1 rectangle.split.2x1.fill rectangle.stack return right ruler
-    s.circle s.circle.fill s.square.fill safari safari.fill scalemass scissors scope scroll seal.fill shadow shield
-    shield.checkerboard shield.fill shield.slash shift shippingbox shippingbox.fill shuffle sidebar.left sidebar.right
-    signature signpost.right.fill sleep slider.horizontal.3 slider.horizontal.below.rectangle smoke snowflake space
-    sparkle sparkles sparkles.rectangle.stack speaker.slash.fill speaker.wave.2.fill speaker.wave.3.fill
-    sportscourt.fill square square.2.stack.3d square.3.layers.3d square.and.arrow.down
-    square.and.arrow.down.on.square.fill square.and.arrow.up square.and.arrow.up.fill square.and.pencil square.dashed
-    square.fill square.grid.2x2 square.grid.2x2.fill square.grid.3x2 square.grid.3x2.fill square.grid.3x3.fill
-    square.on.circle.fill square.on.square square.split.2x1 square.stack square.stack.3d.up square.stack.3d.up.fill
-    stairs star star.fill stethoscope stop stop.circle stop.circle.fill stop.fill storefront suitcase sum
-    sun.and.horizon.fill sun.horizon.fill sun.max sun.max.fill swift t.circle t.circle.fill t.square.fill table
-    tablecells tag tag.fill takeoutbag.and.cup.and.straw.fill target terminal terminal.fill text.alignleft text.bubble
-    text.cursor text.magnifyingglass text.page text.viewfinder textbox textformat thermometer.medium ticket ticket.fill
-    timer tornado tortoise.fill touchid translate trash trash.circle.fill trash.fill tray tray.and.arrow.down
-    tray.and.arrow.down.fill tray.and.arrow.up tray.and.arrow.up.fill tray.fill tray.full tray.full.fill tree triangle
-    triangle.fill trophy.fill tshirt.fill tv tv.fill u.circle u.circle.fill u.square.fill v.circle v.circle.fill
-    v.square.fill video video.badge.plus video.circle.fill video.fill viewfinder w.circle w.circle.fill w.square.fill
-    wake wallet.pass.fill wand.and.rays wand.and.stars wand.and.stars.inverse waveform wrench.and.screwdriver.fill
-    x.circle x.circle.fill x.square.fill xmark xmark.circle.fill xmark.rectangle xmark.square.fill y.circle
-    y.circle.fill y.square.fill z.circle z.circle.fill z.square.fill zzz
+    rectangle.on.rectangle rectangle.on.rectangle.slash rectangle.portrait.and.arrow.right
+    rectangle.righthalf.inset.fill rectangle.righthalf.inset.fill.arrow.right rectangle.righthalf.inset.filled
+    rectangle.rightthird.inset.fill rectangle.rightthird.inset.filled rectangle.split.2x1 rectangle.split.2x1.fill
+    rectangle.stack return right ruler s.circle s.circle.fill s.square.fill safari safari.fill scalemass scissors scope
+    scroll seal.fill shadow shield shield.checkerboard shield.fill shield.slash shift shippingbox shippingbox.fill
+    shuffle sidebar.left sidebar.right signature signpost.right.fill sleep slider.horizontal.3
+    slider.horizontal.below.rectangle smoke snowflake space sparkle sparkles sparkles.rectangle.stack speaker.slash.fill
+    speaker.wave.2.fill speaker.wave.3.fill sportscourt.fill square square.2.stack.3d square.3.layers.3d
+    square.and.arrow.down square.and.arrow.down.on.square.fill square.and.arrow.up square.and.arrow.up.fill
+    square.and.pencil square.dashed square.fill square.grid.2x2 square.grid.2x2.fill square.grid.3x2
+    square.grid.3x2.fill square.grid.3x3.fill square.on.circle.fill square.on.square square.split.2x1 square.stack
+    square.stack.3d.up square.stack.3d.up.fill stairs star star.fill stethoscope stop stop.circle stop.circle.fill
+    stop.fill storefront suitcase sum sun.and.horizon.fill sun.horizon.fill sun.max sun.max.fill swift t.circle
+    t.circle.fill t.square.fill table tablecells tag tag.fill takeoutbag.and.cup.and.straw.fill target terminal
+    terminal.fill text.alignleft text.bubble text.cursor text.magnifyingglass text.page text.viewfinder textbox
+    textformat thermometer.medium ticket ticket.fill timer tornado tortoise.fill touchid translate trash
+    trash.circle.fill trash.fill tray tray.and.arrow.down tray.and.arrow.down.fill tray.and.arrow.up
+    tray.and.arrow.up.fill tray.fill tray.full tray.full.fill tree triangle triangle.fill trophy.fill tshirt.fill tv
+    tv.fill u.circle u.circle.fill u.square.fill v.circle v.circle.fill v.square.fill video video.badge.plus
+    video.circle.fill video.fill viewfinder w.circle w.circle.fill w.square.fill wake wallet.pass.fill wand.and.rays
+    wand.and.stars wand.and.stars.inverse waveform wrench.and.screwdriver.fill x.circle x.circle.fill x.square.fill
+    xmark xmark.circle.fill xmark.rectangle xmark.square.fill y.circle y.circle.fill y.square.fill z.circle
+    z.circle.fill z.square.fill zzz
     """.split(whereSeparator: \.isWhitespace).map(String.init)
 }

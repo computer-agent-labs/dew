@@ -16,6 +16,8 @@ public final class MockBrowserEngine: BrowserEngine {
   public var versionDescription: String { "Mock engine" }
   /// Total simulated load time (0 = synchronous commit; tests use 0).
   public var loadDuration: Duration
+  /// Loads commit and then wait for the test (`simulateMainContent()`), instead of running on `loadDuration`'s clock.
+  public var holdsLoads = false
   public private(set) var browsers: [BrowserID: MockBrowserHandle] = [:]
   public private(set) var userScripts: [UserScript] = []
   public private(set) var contentSettings: [String: ContentSettingValue] = [:]
@@ -184,10 +186,12 @@ public final class MockBrowserEngine: BrowserEngine {
   /// A browser created outside any page (extension `chrome.tabs.create`; `.newPopup`: `chrome.windows.create` with type
   /// popup), in `profile` (the extension's / page's).
   /// `size`: an extension's popup window's size (`chrome.windows.create` width / height), known when it's delivered.
+  /// `opener`: the page the engine made it for (FedCM's sign-in pop-up, `BrowserHandle.unparentedOpener`).
   @discardableResult
   public func simulateUnparentedBrowser(url: URL, profile: ProfileKind = .shared, disposition: OpenDisposition = .newForegroundTab,
-                                        size: CGSize? = nil) -> MockBrowserHandle {
+                                        size: CGSize? = nil, opener: (any BrowserHandle)? = nil) -> MockBrowserHandle {
     let handle = MockBrowserHandle(config: BrowserConfig(initialURL: url, profile: profile), engine: self)
+    handle.unparentedOpener = opener
     browsers[handle.id] = handle
     handle.start()
     if let size { handle.simulatePreferredSize(size) }
@@ -342,6 +346,7 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     if url.host() == "nocontent.test" {
       return  // committed, and its HTML never finishes arriving: loading for ever, no main content
     }
+    if engine?.holdsLoads == true { return }  // committed: the test brings its main content in
     let duration = url.host() == "slow.test" ? Duration.seconds(2) : (engine?.loadDuration ?? .zero)
     if duration == .zero {
       finishLoad(url)
@@ -588,6 +593,13 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     notify(.loading)
   }
 
+  /// A held load's main content comes in (`MockBrowserEngine.holdsLoads`), as at a timed load's 55 %.
+  public func simulateMainContent() {
+    state.progress = 0.55
+    state.mainContentLoadedAt = Date()
+    notify([.loading, .content])
+  }
+
   /// Simulates an SPA `history.pushState` route change where `state.url` diverges from `state.documentURL`.
   public func simulateSPARouteChange(to url: URL) {
     state.url = url
@@ -626,10 +638,13 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   }
   /// A controlled reply to the engine switch's draw check.
   public var engineSwitchDrawReply: (@MainActor () async throws -> String?)?
+  /// A controlled reply to a comeback's wait for two frames (`PageComebacks.twoFrames`).
+  public var comebackDrawReply: (@MainActor () async throws -> String?)?
   public func evaluateJavaScript(_ script: String) async throws -> String? { try await evaluateJavaScript(script, userGesture: false) }
   public func evaluateJavaScript(_ script: String, userGesture: Bool) async throws -> String? {
     evaluatedScripts.append(script)
     if script == TabRuntime.drawnAfterContent, let engineSwitchDrawReply { return try await engineSwitchDrawReply() }
+    if script == PageComebacks.twoFrames, let comebackDrawReply { return try await comebackDrawReply() }
     if scriptBusyMainThread > 0 {
       let busyUntil = Date().addingTimeInterval(scriptBusyMainThread)
       while Date() < busyUntil {}   // the main thread kept busy: nothing else runs on it meanwhile
@@ -655,6 +670,16 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     state.isInPictureInPicture.toggle()
     notify(.media)
   }
+  /// A screen share the page runs (`BrowserState.screenShare`), as the engine reports it, or none.
+  public func simulateScreenShare(_ share: ScreenShareState?) {
+    state.screenShare = share
+    notify(.capture)
+  }
+  /// `stopScreenShare` asked, and the pages `shareInstead` asked to share.
+  public private(set) var screenShareStops = 0
+  public private(set) var sharedInstead: [BrowserID] = []
+  public func stopScreenShare() { screenShareStops += 1 }
+  public func shareInstead(_ page: BrowserID) { sharedInstead.append(page) }
   /// How many times `exitPictureInPicture` was asked (the player card's ✕).
   public private(set) var pictureInPictureExits = 0
   public func exitPictureInPicture() {
@@ -913,6 +938,7 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
 
   /// The page's last picture (`BrowserHandle.lastPicture`), set by tests.
   public var lastPicture: PagePicture?
+  public var unparentedOpener: (any BrowserHandle)?
 
   /// The size the page asks to be shown at (an action popup's auto-resize, an extension's popup window resized).
   public func simulatePreferredSize(_ size: CGSize?) {
@@ -1165,6 +1191,8 @@ public final class MockPermissionRequest: PermissionRequest {
   public let kinds: Set<PermissionKind>
   /// What a test says the engine can grant once (`PermissionRequest.canAllowOnce`).
   public var canAllowOnce = false
+  /// The page that asks, when it isn't the requesting origin's (`PermissionRequest.pageURL`).
+  public var pageURL: URL?
   public private(set) var decision: PermissionDecision?
   public private(set) var remembered = false
   /// Answered by Dew with nobody looking (`dismissUnseen`): a dismissal that doesn't count toward the site's block.
@@ -1199,12 +1227,23 @@ public final class MockMediaCaptureRequest: MediaCaptureRequest {
   public var macOSTurnedOff: Set<MediaCaptureKind> = []
   /// What a test says the engine can grant once (`MediaCaptureRequest.canAllowOnce`).
   public var canAllowOnce = false
+  /// What a test says the page asked a screen share picker for (`MediaCaptureRequest.screenShare`).
+  public var screenShare: ScreenShareOptions?
   public private(set) var allowed: Set<MediaCaptureKind>?
   public private(set) var remembered = false
+  /// The source picked (`share(_:sound:)`) and whether with sound.
+  public private(set) var shared: (source: ScreenShareSource, sound: Bool)?
   public init(origin: URL?, kinds: Set<MediaCaptureKind>, site: URL? = nil) { self.origin = origin; self.kinds = kinds; self.site = site }
   public func respond(allowed: Set<MediaCaptureKind>, remember: Bool) {
     guard self.allowed == nil else { return }
     self.allowed = allowed; remembered = remember
+  }
+  @discardableResult
+  public func share(_ source: ScreenShareSource, sound: Bool) -> Bool {
+    guard allowed == nil else { return false }
+    shared = (source, sound)
+    allowed = sound ? kinds : kinds.subtracting([.screenAudio])
+    return true
   }
 }
 

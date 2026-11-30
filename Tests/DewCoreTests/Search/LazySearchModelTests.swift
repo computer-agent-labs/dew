@@ -32,6 +32,11 @@ final class LazySearchModelTests: XCTestCase {
     model.sections.first { $0.title == section }?.options ?? []
   }
   private func isSearch(_ option: LazySearchOption?) -> Bool { if case .search = option?.action { return true }; return false }
+  /// A History row is slid out (`slidOutHistoryURLs`, which the AppKit list reads).
+  private func isSlidOut(_ model: LazySearchModel, _ option: LazySearchOption) -> Bool {
+    guard case .historyVisit(let url) = option.action else { return false }
+    return model.slidOutHistoryURLs.contains(url)
+  }
   private func isGoTo(_ option: LazySearchOption?) -> Bool { if case .goTo = option?.action { return true }; return false }
   private func searchRow(_ model: LazySearchModel) -> LazySearchOption? { model.flatOptions.first { isSearch($0) } }
   private func isJump(_ option: LazySearchOption?, to tab: UUID) -> Bool {
@@ -1821,7 +1826,7 @@ final class LazySearchModelTests: XCTestCase {
     model.suggestionsDebounce = 0.01
     model.searchText = "sw"
     model.searchText = "swi"
-    try await Task.sleep(nanoseconds: 150_000_000)
+    await model.suggestionsArrived()
     XCTAssertEqual(client.queries.value, ["swi"], "the first request was cancelled by the next keystroke")
     XCTAssertEqual(model.searchSuggestions, ["swi suggestion"])
     XCTAssertTrue(model.autoCompleteSuggestions.contains("swi suggestion"))
@@ -1845,14 +1850,14 @@ final class LazySearchModelTests: XCTestCase {
     let model = makeModel(suggestions: client)
     model.suggestionsDebounce = 0
     model.searchText = "abc"
-    try await Task.sleep(nanoseconds: 50_000_000)
+    await model.suggestionsArrived()
     XCTAssertEqual(client.queries.value, [])
 
     context.workspaces[0].isPrivate = false
     let palette = makeModel(LazySearchRequest(filter: .command), suggestions: client)
     palette.suggestionsDebounce = 0
     palette.searchText = "abc"
-    try await Task.sleep(nanoseconds: 50_000_000)
+    await palette.suggestionsArrived()
     XCTAssertEqual(client.queries.value, [])
     XCTAssertTrue(palette.autoCompleteSuggestions.isEmpty)
   }
@@ -1881,6 +1886,27 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(model.headerIcon, .symbol("clock"), "History's clock, not the magnifying glass")
   }
 
+  /// ⌘⌫ edits the field while there's text before the caret or a selection; only an empty field, or the caret at the
+  /// very start with nothing selected, gives it to the row. ⌥⌘⌫ is always the row's; ⇧⌘⌫ never is.
+  func testCommandDeleteGoesToTheRowOnlyWithNothingBeforeTheCaret() {
+    let rows: [(String, option: Bool, shift: Bool, caret: Int, length: Int, remainder: Bool, LazySearchDeleteKey)] = [
+      ("⌘⌫, an empty field or the caret at the start of typed text", false, false, 0, 0, false, .row),
+      ("⌘⌫, the caret after typed text", false, false, 5, 0, false, .field),
+      ("⌘⌫, all of it selected", false, false, 0, 5, false, .field),
+      ("⌘⌫, a word selected mid-line", false, false, 2, 3, false, .field),
+      ("⌘⌫, typed text and the grey completion's rest selected", false, false, 3, 7, true, .field),
+      ("⌥⌘⌫, an empty field", true, false, 0, 0, false, .row),
+      ("⌥⌘⌫, the caret after typed text", true, false, 5, 0, false, .row),
+      ("⌥⌘⌫, all of it selected", true, false, 0, 5, false, .row),
+      ("⇧⌘⌫, an empty field", false, true, 0, 0, false, .field),
+      ("⇧⌘⌫, the caret after typed text", false, true, 5, 0, false, .field),
+    ]
+    for (label, option, shift, caret, length, remainder, expected) in rows {
+      XCTAssertEqual(LazySearchDeleteKey.target(option: option, shift: shift, caret: caret, selectionLength: length,
+                                                completionRemainderSelected: remainder), expected, label)
+    }
+  }
+
   func testHistoryRemoveHighlightedWithUndo() {
     let model = historyModel()
     model.highlightedIndex = 1
@@ -1905,19 +1931,28 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertTrue(model.flatOptions.isEmpty)
   }
 
+  /// The history rows' slide and gap steps, 0.05 s each, run when the test moves the scheduler.
+  private func historySteps(_ model: LazySearchModel) -> ManualScheduler {
+    let steps = ManualScheduler()
+    model.historyLeaveDelay = 0.05
+    model.historyScheduler = steps
+    return steps
+  }
+
   func testARemovedRowSlidesOutThenItsGapClosesThenItLeaves() async throws {
     let model = historyModel()
-    model.historyLeaveDelay = 0.05
+    let steps = historySteps(model)
     model.highlightedIndex = 1
     model.removeHighlightedHistory()
     XCTAssertEqual(lastAction, "removeHistory(1)", "history changes at once")
     let row = model.flatOptions[1]
-    XCTAssertTrue(model.isHistorySlidOut(row), "it slides out first")
+    XCTAssertTrue(isSlidOut(model, row), "it slides out first")
     XCTAssertFalse(model.isHistoryGapClosed(row), "its gap is still open")
     XCTAssertEqual(model.highlightPastClosingRows, 2, "the next row has the highlight already")
-    try await Task.sleep(nanoseconds: 75_000_000)
+    steps.advance(by: .milliseconds(50))
     XCTAssertTrue(model.isHistoryGapClosed(model.flatOptions[1]), "then the rows under it close the gap")
-    try await Task.sleep(nanoseconds: 100_000_000)
+    XCTAssertEqual(model.flatOptions.count, 4, "still listed")
+    steps.advance(by: .milliseconds(50))
     XCTAssertEqual(model.flatOptions.map(\.title), ["Page A", "Page C", "Page D"], "then it leaves the list")
     XCTAssertEqual(model.selectedOption?.title, "Page C")
     XCTAssertTrue(model.slidOutHistoryURLs.isEmpty && model.gapClosedHistoryURLs.isEmpty)
@@ -1925,28 +1960,29 @@ final class LazySearchModelTests: XCTestCase {
 
   func testUndoneRowsOpenTheirGapThenSlideIn() async throws {
     let model = historyModel()
-    model.historyLeaveDelay = 0.05
+    let steps = historySteps(model)
     model.highlightedIndex = 1
     model.removeHighlightedHistory()
-    try await Task.sleep(nanoseconds: 200_000_000)
+    steps.advance(by: .milliseconds(100))
+    XCTAssertFalse(model.flatOptions.contains { $0.title == "Page B" }, "it left")
     context.undoRemoveHistory()
     let back = try XCTUnwrap(model.flatOptions.first { $0.title == "Page B" }, "listed at once")
-    XCTAssertTrue(model.isHistoryGapClosed(back) && model.isHistorySlidOut(back), "starts with no gap, slid out")
-    try await Task.sleep(nanoseconds: 40_000_000)
+    XCTAssertTrue(model.isHistoryGapClosed(back) && isSlidOut(model, back), "starts with no gap, slid out")
+    steps.advance(by: .milliseconds(20))
     XCTAssertFalse(model.isHistoryGapClosed(back), "its gap opens first")
-    XCTAssertTrue(model.isHistorySlidOut(back))
-    try await Task.sleep(nanoseconds: 80_000_000)
-    XCTAssertFalse(model.isHistorySlidOut(back), "then it slides in")
+    XCTAssertTrue(isSlidOut(model, back))
+    steps.advance(by: .milliseconds(50))
+    XCTAssertFalse(isSlidOut(model, back), "then it slides in")
   }
 
   func testUndoMidSlideKeepsTheRow() async throws {
     let model = historyModel()
-    model.historyLeaveDelay = 0.05
+    let steps = historySteps(model)
     model.highlightedIndex = 1
     model.removeHighlightedHistory()
-    try await Task.sleep(nanoseconds: 20_000_000)
+    steps.advance(by: .milliseconds(20))
     context.undoRemoveHistory()
-    try await Task.sleep(nanoseconds: 250_000_000)
+    steps.advance(by: .milliseconds(250))
     XCTAssertEqual(model.flatOptions.map(\.title), ["Page A", "Page B", "Page C", "Page D"], "the pending leave doesn't drop it")
     XCTAssertTrue(model.slidOutHistoryURLs.isEmpty && model.gapClosedHistoryURLs.isEmpty && model.leavingHistoryURLs.isEmpty)
   }
@@ -1975,17 +2011,17 @@ final class LazySearchModelTests: XCTestCase {
 
   func testRemovingAgainRightAfterUndoKeepsTheNewRemoval() async throws {
     let model = historyModel()
-    model.historyLeaveDelay = 0.05
+    let steps = historySteps(model)
     model.highlightedIndex = 1
     model.removeHighlightedHistory()
-    try await Task.sleep(nanoseconds: 150_000_000)
+    steps.advance(by: .milliseconds(150))
     context.undoRemoveHistory()
     model.highlightedIndex = 1
     model.historyLeaveDelay = 1
     model.removeHighlightedHistory()
     // Undo's own steps (0.05 s each) would have slid it back in by now.
-    try await Task.sleep(nanoseconds: 200_000_000)
-    XCTAssertTrue(model.isHistorySlidOut(model.flatOptions[1]), "the new removal keeps it slid out")
+    steps.advance(by: .milliseconds(200))
+    XCTAssertTrue(isSlidOut(model, model.flatOptions[1]), "the new removal keeps it slid out")
   }
 
   func testAHiddenPickStillRemovesItsLookAlikes() {

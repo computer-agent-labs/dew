@@ -81,8 +81,40 @@ final class ModalPresenter {
 
   /// Every question this presenter owns, oldest first: the centred ones (`stack`) and the corner ones (`corner`).
   private(set) var all: [Modal] = [] {
-    didSet { centredChanged() }
+    didSet {
+      centredChanged()
+      // A question no list holds any more (answered, ended): its placement goes. One that moved to another list keeps
+      // it, whichever side of the move came first.
+      let gone = oldValue.map(\.id).filter { id in !Self.anyHolds(id) }
+      if !gone.isEmpty { PageCards.forgetPlaced(gone) }
+      notePlacedOnTop()
+      onStackChange?()
+    }
   }
+  /// Every list alive (a window's, a page's, a mini-window's, the needs-you holder): `anyHolds`.
+  private static let live = NSHashTable<ModalPresenter>.weakObjects()
+
+  init() { Self.live.add(self) }
+
+  /// Some list holds the question `id`.
+  private static func anyHolds(_ id: String) -> Bool {
+    live.allObjects.contains { list in list.all.contains { $0.id == id } }
+  }
+
+  /// The card on top at the last change of `all` (`notePlacedOnTop`).
+  @ObservationIgnored private var topID: String?
+
+  /// A site's question come up on top of this list, whichever layer draws it (a page's, the window's or a mini-window's
+  /// modal layer): its answers wait out a double-click interval from now (`PageCards.answerWaiting`). A page's card layer
+  /// starts it again as the card attaches or moves.
+  private func notePlacedOnTop() {
+    let top = current
+    guard top?.id != topID else { return }
+    topID = top?.id
+    if let top, PageCards.answerWaits(top) { PageCards.notePlaced(top.id) }
+  }
+  /// Told after every change of `all` (`PageCards`: a page's cards are drawn by a hosting view of their own).
+  @ObservationIgnored var onStackChange: (() -> Void)?
   /// The ids of the questions shown at the window's top right instead of centred: decided as each is presented
   /// (`showsInCorner`).
   private var cornerIDs: Set<String> = [] {
@@ -104,35 +136,30 @@ final class ModalPresenter {
     if centredShown, !now { onShownChange?(false) }
     centredShown = now
   }
-  /// The page each question was asked for (by modal id; a popup's is its `sourceTabID`), so a page's questions can
-  /// follow it between the main window and its mini-window (`take(for:)`).
+  /// The page each question was asked for (by modal id; a popup's is its `sourceTabID`): `dew` answers a page's question
+  /// with the page in reach, and a page's site questions end with its document (`endPageQuestions()`).
   @ObservationIgnored private var askers: [String: UUID] = [:]
 
   /// Called when a modal is presented so deferred overlay layers can mount on demand (`corner`: it shows in the corner
   /// layer, not the modal layer).
   @ObservationIgnored var onPresent: (@MainActor (_ corner: Bool) -> Void)?
 
-  /// The kinds that show at the top right: a site's permission, camera / microphone, opening another app, a device
-  /// chooser, a question about files, and the agent boxes. A JS dialog, a sign-in, a passkey, a confirmation, a pop-up,
-  /// What's New and the setup preview stay centred.
+  /// The kinds that show at the top right: the agent boxes, Dew's own questions about agents. A page's questions (a
+  /// site's permission, camera / microphone, opening another app, a device chooser, files) are its own cards, centred
+  /// over the page (`PageCards`); a confirmation, What's New and the setup preview stay centred over the window.
   static func movesToCorner(_ modal: Modal) -> Bool {
     switch modal {
-    case .permission, .mediaCapture, .externalProtocol, .deviceChooser, .fileAccess, .agentPermission, .agentSwitch, .agentFiles: return true
+    case .agentPermission, .agentSwitch, .agentFiles: return true
     default: return false
     }
   }
 
-  /// The window draws a corner layer (each app sets it, `MainWindowController.makeRootView`: today's in SwiftUI, the AppKit
-  /// app's `TwinNeedsYouLayer`): without one every question stays centred.
+  /// The window draws a corner layer (`NeedsYouLayer`, set up by `MainWindowController.makeRootView`): without one
+  /// every question stays centred.
   static var hasCorner = false
 
-  /// `modal` shows in the corner when presented for `tabID`: a kind that moves, not asked while a pop-up of its page is up
-  /// (a pop-up's or Peek's questions stay on their surface).
-  private func showsInCorner(_ modal: Modal, for tabID: UUID?) -> Bool {
-    guard Self.hasCorner, Self.movesToCorner(modal) else { return false }
-    guard let tabID else { return true }
-    return !all.contains { if case .popup(_, let source) = $0 { return source == tabID } else { return false } }
-  }
+  /// `modal` shows in the corner: Dew's own questions about agents (asked for no page), where the window draws one.
+  private func showsInCorner(_ modal: Modal) -> Bool { Self.hasCorner && Self.movesToCorner(modal) }
 
   /// `modal` is one of this presenter's corner cards.
   func isInCorner(_ modal: Modal) -> Bool { cornerIDs.contains(modal.id) }
@@ -146,7 +173,7 @@ final class ModalPresenter {
   @ObservationIgnored var onShownChange: (@MainActor (_ showing: Bool) -> Void)?
 
   func present(_ modal: Modal, for tabID: UUID? = nil) {
-    let corner = showsInCorner(modal, for: tabID)
+    let corner = showsInCorner(modal)
     if !corner, stack.isEmpty { onShownChange?(true) }
     onPresent?(corner)
     // One change: a modal shown again on its own never leaves the centred cards empty in between (`onShownChange`).
@@ -175,22 +202,12 @@ final class ModalPresenter {
     }
   }
 
-  /// The facts of questions no longer here go. A page whose pop-up went: what it asked while the pop-up was up moves to
-  /// the corner now, as it would have shown had it been asked then, not left centred over the page.
+  /// The facts of questions no longer here go. (What a page asked while its pop-up was up is its page's next card once
+  /// the pop-up goes, `PageCards`: nothing moves.)
   private func prune() {
     let ids = Set(all.map(\.id))
     askers = askers.filter { ids.contains($0.key) }
     cornerIDs.formIntersection(ids)
-    guard Self.hasCorner else { return }
-    let freed = all.filter { modal in
-      guard !cornerIDs.contains(modal.id), Self.movesToCorner(modal), let tabID = askers[modal.id] else { return false }
-      // A pop-up's own open-app question never moves over its opener: it goes with the pop-up.
-      if case .externalProtocol(let request) = modal, request.askingPopup != nil { return false }
-      return !all.contains { if case .popup(_, let source) = $0 { return source == tabID } else { return false } }
-    }
-    guard !freed.isEmpty else { return }
-    onPresent?(true)
-    cornerIDs.formUnion(freed.map(\.id))
   }
 
   /// The centred card on top, answered its safe default (Esc, a click beside it). Corner cards take no window-wide keys.
@@ -214,20 +231,19 @@ final class ModalPresenter {
     prune()
   }
 
-  /// Removes `tabID`'s questions (all of them for nil), centred and corner, without answering: the caller settles each
-  /// modal.
-  func take(for tabID: UUID? = nil) -> [Modal] {
-    let taken = all.filter { tabID == nil || asker(of: $0) == tabID }
-    all.removeAll { modal in taken.contains { $0.id == modal.id } }
+  /// Removes every question without answering: the caller settles each modal.
+  func take() -> [Modal] {
+    let taken = all
+    all = []
     prune()
     return taken
   }
 
-  /// A site's permission or camera / microphone question, asked by a page with no popup of its up (a popup's questions
-  /// are its opener's: they stay with the popup): the sidebar stays usable under it (`ModalLayer`) and it goes with its
-  /// page (`dismissQuestions(of:)`). Other questions (a dialog, a login) keep the whole window. Opening another app is
-  /// one too: a card left up after its page navigated, closed or left the screen would open the app the old
-  /// page asked for.
+  /// A site's question (a permission, the camera or microphone, a device, files, a passkey, opening another app), asked
+  /// by a page with no pop-up of its up (a pop-up's questions are its opener's: they stay with the pop-up): it goes with
+  /// the document that asked (`endPageQuestions()`), and a running job's page's goes back to the needs-you list when the
+  /// page leaves the screen (`NeedsYou.holdQuestions(of:from:)`). Opening another app is one too: a card left
+  /// up after its page navigated or closed would open the app the old page asked for.
   func isPageQuestion(_ modal: Modal) -> Bool {
     switch modal {
     case .permission, .mediaCapture, .externalProtocol, .deviceChooser, .fileAccess, .passkey: break
@@ -237,25 +253,15 @@ final class ModalPresenter {
     return !all.contains { if case .popup(_, let source) = $0 { return source == asker } else { return false } }
   }
 
-  /// The page questions (`isPageQuestion`) of these pages (they left the screen: another page or workspace was gone
-  /// to), answered as a click beside them is, centred or in the corner.
-  func dismissQuestions(of tabIDs: Set<UUID>) {
-    let gone = all.filter { modal in isPageQuestion(modal) && askers[modal.id].map(tabIDs.contains) == true }
+  /// The page's site questions (`isPageQuestion`) go with the document that asked (a reload, a link, its browser closed):
+  /// Chromium no longer waits on them, and a card left up answered nothing. Answered as a click beside them is. A page
+  /// that only left the screen keeps them, unanswered, shown again with it (`PageCards`).
+  func endPageQuestions() {
+    let gone = all.filter(isPageQuestion)
     guard !gone.isEmpty else { return }
     all.removeAll { modal in gone.contains { $0.id == modal.id } }
     prune()
     gone.forEach(Self.answerDefault)
-  }
-
-  /// The pop-ups of these pages (they left this window's panes: another page or workspace shown here, the page moved to
-  /// another window) leave the window's questions without closing: each stays open with its page, unseen, until the page
-  /// shows again (`AppEffects.unseenPopup(of:)`). Returns whether any went.
-  @discardableResult
-  func hidePopups(of tabIDs: Set<UUID>) -> Bool {
-    let before = all.count
-    all.removeAll { if case .popup(_, let source) = $0 { return tabIDs.contains(source) } else { return false } }
-    prune()
-    return all.count != before
   }
 
   /// The alert, confirm or prompt `tabID`'s page is waiting on.
@@ -518,18 +524,9 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   func dismissModal() { app.modals.dismiss() }
   func unload(_ tab: BrowserTab) {
     miniWindows.close(tabID: tab.id)
-    if tab.liveState.pendingDeletion { closePopup(ofClosed: tab) }
+    if tab.liveState.pendingDeletion { PageCards.pageClosed(tab, app: app) }
     // A closed page (marked done before its unload): its browser closes after the window's commit.
     app.runtime.unload(tab, afterCommit: tab.liveState.pendingDeletion)
-  }
-
-  /// A closed page's pop-up closes with it (closed by `dew`, an agent, another window, a sync, its own script). Its card
-  /// left the window with the page (`ModalPresenter.hidePopups(of:)`), and nothing would show the page again to bring it
-  /// back: it stayed open, unseen, until quit. As a mini-window's Done closes its page's pop-up.
-  func closePopup(ofClosed tab: BrowserTab) {
-    guard let popup = app.runtime.popupHandle(for: tab) else { return }
-    app.runtime.closePopup(popup)
-    if let windows = app.services.windows { windows.popupDidClose(popup) } else { popupDidClose(popup) }
   }
 
   /// The group move's offer: how many links the profile's other workspaces have, with "Choose…"
@@ -620,6 +617,9 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     // access is entered; none in the hub.
     AppExtras.appChat?.workspaceSwitched(in: app)
   }
+
+  /// Into the hub after a while away, before the switch: New chat in its middle (`selectHubNewChat`).
+  func hubEnteredAfterAway(_ hub: Workspace) { AppExtras.appChat?.hubEnteredAfterAway(hub, in: app) }
 
   /// `ActionEffects` requirement (sidebar drops outside the window): a method with an extra defaulted parameter would not
   /// witness it, and the protocol's no-op default would run instead.
@@ -759,8 +759,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   /// The close light (and the native close button in full screen): the window closes quietly and the
-  /// page stays in its workspace, the main window left as it is; questions the page was asking follow it there, but its
-  /// pop-up stays with the page, unseen, until the page is shown again (`unseenPopup(of:)`). With no
+  /// page stays in its workspace, the main window left as it is; its cards (its pop-up, its questions) stay with it,
+  /// unseen, until the page is shown again (`PageCards`). With no
   /// browser window open the page comes back the usual way (`returnFromMiniWindow`): the last mini-window closing would
   /// otherwise quit the app.
   func closeMiniWindow(_ tab: BrowserTab) {
@@ -773,17 +773,6 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     // The page comes back into a pane of that window by its own pane rules (an applet over the main page, Dew Agent in the
     // side pane): its questions stay with it, shown there, not answered as at a pane leave.
     miniWindows.close(tabID: tab.id, handingPromptsTo: target.modals, showingPage: target.panesWouldShow(tab))
-  }
-
-  /// `tab`'s pop-up, open but shown nowhere: its mini-window closed with the close light while it showed
-  /// (`closeMiniWindow`), or a browser window's own questions were cleared at the account gate (`RootView`: dismissing a
-  /// pop-up there doesn't close it; mini-windows close then, with their pop-ups). It shows again over its page once the
-  /// page is: in a browser window (`AppState.refreshDisplayedTabs`), in its mini-window popped out again, or with a
-  /// click on its row (`TabRowView`).
-  func unseenPopup(of tab: BrowserTab) -> (any BrowserHandle)? {
-    guard tab.liveState.popupBrowserID != nil, let popup = app.runtime.popupHandle(for: tab) else { return nil }
-    let presenters = app.allWindows.map(\.modals) + miniWindowTabs.compactMap { miniWindows.modals(for: $0.id) }
-    return presenters.contains { $0.holds(popup) } ? nil : popup
   }
 
   /// "Open in" › a workspace: with "Remember for <site>" on, a rule
@@ -834,10 +823,16 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 
   // MARK: TabRuntimeHost
 
-  /// Where `tab`'s page asks things: its mini-window while the page is popped out (the
-  /// question shows where the page is), else the main window.
+  /// Where `tab`'s page asks things: its own list (`PageCards`), shown over the page wherever it is. With no page
+  /// (Dew's own questions), this window's.
   func modals(for tab: BrowserTab?) -> ModalPresenter {
-    tab.flatMap { miniWindows.modals(for: $0.id) } ?? app.modals
+    tab.map { PageCards.presenter(for: $0.id) } ?? app.modals
+  }
+
+  /// Where a Peek opened from `source` shows: over the window showing it (a mini-window's, when popped out), as Peek
+  /// blurs that window's page cards.
+  func peekModals(for source: BrowserTab) -> ModalPresenter {
+    miniWindows.modals(for: source.id) ?? app.modals
   }
 
   func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab) {
@@ -846,7 +841,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     // A worker's page's popup becomes a page of its folder in Agents, behind (`inheritAgentThread`), not a card over the
     // person's page.
     if AppExtras.appChat?.adoptJobPopup(popup, from: source, in: app) == true { return }
-    modals(for: source).present(.popup(popup, sourceTabID: source.id), for: source.id)
+    let list = app.runtime.isPeek(popup) ? peekModals(for: source) : modals(for: source)
+    list.present(.popup(popup, sourceTabID: source.id), for: source.id)
   }
 
   /// A Peek's page went full screen: it's kept as a proper subpage, as a ⌘-click makes one and as Keep as page does, a
@@ -854,7 +850,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// page's. A Peek in a mini-window does what ⌘-click's "Open subpage?" Yes does there, without asking: the
   /// mini-window folds back into the main window, the subpage opens there, and it goes full screen from there.
   func peekWentFullScreen(_ popup: any BrowserHandle, from source: BrowserTab) {
-    let modals = modals(for: source)
+    let modals = peekModals(for: source)
     modals.dismissPopup(browserID: popup.id)
     @MainActor func keep(in window: AppState) {
       window.runtime.keepPeek(popup)
@@ -887,8 +883,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 
   /// The page whose popup is on top in the window in focus (this window, or one of its mini-windows).
   func pageWithPopupShown() -> BrowserTab? {
-    let modals = focusedMiniWindowTabID.flatMap { miniWindows.modals(for: $0) } ?? app.modals
-    guard case .popup(_, let sourceID) = modals.current else { return nil }
+    guard case .popup(_, let sourceID)? = app.cards.presenter(focusedMiniWindow: focusedMiniWindowTabID).current else { return nil }
     return app.library.tab(withID: sourceID)
   }
 
@@ -906,6 +901,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   func popupDidClose(_ popup: any BrowserHandle) {
     app.modals.dismissPopup(popup)
     miniWindows.dismissPopup(popup)
+    PageCards.popupDidClose(popup)
     app.updateMouseShield()
   }
 
@@ -984,11 +980,33 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?) {
-    let modal = ModalPresenter.Modal.mediaCapture(WatchedMediaCaptureRequest(mediaCapture), tabTitle: tab?.titleForTabRow,
+    let watched = WatchedMediaCaptureRequest(mediaCapture)
+    watched.picker = screenSharePicker(for: mediaCapture, askedBy: tab)
+    let modal = ModalPresenter.Modal.mediaCapture(watched, tabTitle: tab?.titleForTabRow,
                                                   isPrivate: tab.map { app.runtime.isPrivate($0) } ?? false)
     if let tab, needsYou.hold(modal, for: tab) { return }
     if let tab, turnedDownForJob(tab, "ask for the camera or microphone") { mediaCapture.respond(allowed: [], remember: false); return }
     modals(for: tab).present(modal, for: tab?.id)
+  }
+
+  /// A screen share's picker (`MediaCaptureRequest.screenShare`): the open Chromium pages that can be shown, the asking
+  /// page's workspace first, in the sidebar's order. Only live pages (a freed or unloaded one would have to load first),
+  /// in the asking page's kind of profile (a private page shares private pages, a regular one regular pages), not
+  /// Dew's own pages nor applets.
+  func screenSharePicker(for request: any MediaCaptureRequest, askedBy tab: BrowserTab?) -> ScreenSharePicker? {
+    guard let options = request.screenShare else { return nil }
+    let runtime = app.runtime
+    let askingIsPrivate = tab.map { runtime.isPrivate($0) } ?? false
+    var seen = Set<UUID>()
+    let ordered = ((tab?.workspace?.tabs ?? []) + app.library.allTabs).filter { seen.insert($0.id).inserted }
+    let pages = ordered.compactMap { page -> ScreenSharePicker.Page? in
+      guard let handle = runtime.browser(for: page), handle.pageEngine == .chromium, !handle.state.isDiscarded,
+            !page.isApplet, runtime.isPrivate(page) == askingIsPrivate,
+            page.id == tab?.id || !BrowserTab.isInternal(page.url) else { return nil }
+      return ScreenSharePicker.Page(id: page.id, browser: handle.id, title: page.titleForTabRow, host: PromptCopy.host(page.url),
+                                    isAskingPage: page.id == tab?.id)
+    }
+    return ScreenSharePicker(options: options, candidates: pages)
   }
 
   func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?) {
@@ -1002,12 +1020,11 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 
   /// The page's site permission and camera questions go with the document that asked (a reload, a link, its browser
   /// closed): Chromium no longer waits on them, and a card left up answered nothing. Not while a pop-up of the page is up
-  /// (`isPageQuestion`: its questions are the pop-up's).
+  /// (`ModalPresenter.endPageQuestions`: its questions are the pop-up's).
   func pageQuestionsEnded(of tab: BrowserTab) {
     // A held question first, wherever it is now (the list, or its page's window): Dew's uncounted no.
     needsYou.pageEnded(tab.id)
-    app.modals.dismissQuestions(of: [tab.id])
-    miniWindows.modals(for: tab.id)?.dismissQuestions(of: [tab.id])
+    PageCards.existingPresenter(for: tab.id)?.endPageQuestions()
   }
   func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?) {
     if let tab, turnedDownForJob(tab, "link to open another app") { externalProtocol.respond(open: false, remember: false); return }

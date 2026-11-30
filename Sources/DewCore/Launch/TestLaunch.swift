@@ -86,6 +86,26 @@ public enum TestLaunch {
   }
 }
 
+/// Which windows the harness holds back (invisible and click-through) until they're on the desktop it keeps them on
+/// (`E2EBackground`): background mode's `--e2e-space`, or a dev copy's `--dev-space`.
+public enum DesktopHold {
+  /// The pop-up menu window level (`NSWindow.Level.popUpMenu`): menus and their submenus.
+  public static let menuLevel = 101
+
+  /// Background mode holds every window: nothing may show on the person's desktop. A dev copy holds a window only while
+  /// the person is on another desktop (`active` isn't `desktop`): what opens as they use the copy (submenus, popovers,
+  /// tooltips, panels) lands on its desktop anyway and shows at once. Nor does it hold a menu (`level` at `menuLevel` or
+  /// above) while the copy is the active app (`appActive`): the person's own, from its menu bar, opens where they are.
+  /// An agent's menu in a copy that isn't active (`dew ui click` on a `<select>`) stays held. A window on every desktop
+  /// (`joinsAllSpaces`: Picture in Picture) is never on the dev desktop alone, so it's never held: it shows on every
+  /// desktop, the person's too, as it's made to.
+  public static func holds(devCopy: Bool, level: Int, joinsAllSpaces: Bool = false, desktop: UInt64, active: UInt64?,
+                           appActive: Bool) -> Bool {
+    guard devCopy else { return true }
+    return !joinsAllSpaces && active != desktop && !(level >= menuLevel && appActive)
+  }
+}
+
 /// The switches dev copies and the release gate's test copies launch with: in every build. Each says which bundle ids
 /// honour it; the update ones only a copy with another id than the real app's (the gate's `…updatetest`, a dev copy).
 public enum DevLaunch {

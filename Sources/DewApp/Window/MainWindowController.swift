@@ -8,18 +8,18 @@ import DewCore
 final class MainWindowController: NSWindowController, NSWindowDelegate {
   let app: AppState
   /// The toast stack's layer, beside the root hosting view (`ToastLayer`); nil with `DEW_TOASTS_IN_ROOT=1` (and in the
-  /// twin, whose layer is in its root: `makeToastLayer`).
+  /// app, whose layer is in its root: `makeToastLayer`).
   private var toastLayer: ToastHostingView?
   /// The command modals' layer with the inactive window's dim, beside the root hosting view under the toasts' layer
-  /// (`CommandLayer`); nil with `DEW_COMMAND_LAYER_IN_ROOT=1` (and in the twin, whose layer is in its root:
+  /// (`CommandLayer`); nil with `DEW_COMMAND_LAYER_IN_ROOT=1` (and in the app, whose layer is in its root:
   /// `makeCommandLayer`).
   private var commandLayer: NSView?
   /// Peek, the pages' questions and pop-ups, beside the root hosting view under the command layer (`ModalLayer.install`);
-  /// nil with `DEW_PEEK_IN_ROOT=1` (and in the twin, whose layer is in its root: `makeModalLayer`).
+  /// nil with `DEW_PEEK_IN_ROOT=1` (and in the app, whose layer is in its root: `makeModalLayer`).
   private(set) var modalLayer: NSView?
   /// The needs-you cards at the top right (`NeedsYouCornerLayer`), beside the root hosting view above the modal layer and
   /// under the command layer; made on demand when the window first has a card. In the AppKit app it is a view of its root
-  /// (`TwinNeedsYouLayer`), as its other layers are.
+  /// (`NeedsYouLayer`), as its other layers are.
   private var cornerLayer: NSView?
   /// Makes the corner layer (set by `makeRootView`).
   static var makeCornerLayer: (@MainActor (_ root: NSView, _ anchor: NSView?, _ app: AppState) -> NSView?)?
@@ -156,11 +156,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
       // page shown by `dew select` or an agent): Chromium's focus restore for it would end that field's editing, and
       // AppKit ends it before asking the page. The page doesn't get the keys then; Chromium is still told.
       if app.engine.holdsPageFocus, app.webArea(containing: responder) != nil { return false }
-      guard app.isAnyModalShowing else { return true }
       // Chromium's CommitPending can focus a replacement renderer without asking CEF's OnSetFocus. A modal owns
-      // input until dismissed; web popups and native controls remain eligible because they are not the main panes.
-      return app.webArea(containing: responder) == nil
+      // input until dismissed; web popups and native controls remain eligible because they are not the main panes. A
+      // page's card owns its page's input only: the other pane's page takes the keyboard.
+      if app.isAnyModalShowing { return app.webArea(containing: responder) == nil }
+      switch app.webArea(containing: responder) {
+      case .primary?: return !PageCards.hasCard(app.displayedPrimaryTab?.id)
+      case .secondary?: return !PageCards.hasCard(app.displayedSecondaryTab?.id)
+      default: return true
+      }
     }
+
+    window.responderDidChange = { [weak app] responder in app?.focusPane(ofCardResponder: responder) }
 
     // While the shell slides, the pages' hidden engine windows stay put and move once after (`setPageWindowMovesHeld`).
     window.shellMotionChanged = { [weak app, weak window] moving in
@@ -181,6 +188,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     app.window = window
     // The keyboard goes back to the page whenever nothing has it (design rule M12); started once, for every Dew window.
     KeyboardHome.shared.install()
+    EmptyChromeClick.install()
     LaunchMarks.mark("controller.windowSet")
     restoreFrame(saved, alreadySized: !contentFirst, expectedFrame: initialFrame)
     launchFrame = (saved, window.frame)
@@ -201,7 +209,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
       }
       // Defensively mount any overlay whose state became active before this controller attached.
       if !app.toasts.toasts.isEmpty { ensureToastLayer() }
-      if app.modals.current != nil { ensureModalLayer() }
+      if app.cards.windowTop != nil { ensureModalLayer() }
       if !app.modals.corner.isEmpty { ensureCornerLayer() }
       if app.isCommandModalShowing || app.commandSystem?.env.recentPages.isVisible == true { ensureCommandLayer() }
       if app.displayedPrimaryTab?.dewPage == .findTheRaccoon || app.displayedSecondaryTab?.dewPage == .findTheRaccoon {
@@ -755,7 +763,61 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
 extension NSView {
   /// A modal is up in this view's browser window (`AppState.isAnyModalShowing`): its hover stops, as its clicks do.
-  /// AppKit sends a view's tracking areas their events whatever is drawn over them (`RootHostingView`'s SwiftUI hover,
-  /// the top bar's back and forward). False outside a browser window (a mini-window).
+  /// AppKit sends a view's tracking areas their events whatever is drawn over them (the shell's hover, the top bar's
+  /// back and forward). False outside a browser window (a mini-window).
   var isUnderDewModal: Bool { (window?.windowController as? MainWindowController)?.app.isAnyModalShowing ?? false }
+}
+
+// The window's root is the shell view (`RootView`), and the shell's motion goes through `AnimationTransaction`.
+
+extension MainWindowController {
+  /// The app draws its own `KeyDim` inside `RootView` rather than an external `CommandLayer` hosting view.
+  static let usesExternalCommandLayer = false
+
+  /// Warms the app's card shadow slices off-main once AppKit is running (called right before `CefInitialize` so
+  /// RenderBox/Metal setup overlaps engine boot without touching `NSScreen.main` before `app.run()`).
+  static func warmLaunchShadowSlices() {
+    CardShadow.warmUpSlices()
+    SymbolOutlines.warmUp()
+  }
+
+  /// The window's content: the whole shell (`RootView`).
+  static func makeRootView(app: AppState, initialSize: CGSize = CGSize(width: 1440, height: 900)) -> NSView {
+    // The cards' shadow slices start drawing off the main thread now, before the shell is built (RenderBox's first
+    // picture costs 110-320 ms; made ahead, the first layout finds them).
+    CardShadow.warmUpSlices()
+    // In-app snapshots draw the app's glass as its tint over what's behind (`InAppGlassCapture`).
+#if DEW_E2E
+    Harness.hooks?.installInAppGlassCapture()
+#endif
+    // The launch marks (only with DEW_LAUNCH_MARKS=1): the root has no value apart from its view, so the value
+    // is "made" as the view starts and the view ("hosting") once it's made.
+    LaunchMarks.mark("root.rootValueMade")
+    // The needs-you cards' own layer, in the root, made on demand (`ensureOverlayLayer(.corner)`).
+    if makeCornerLayer == nil { makeCornerLayer = { root, _, _ in (root as? RootView)?.installCornerLayer() } }
+    // Pages' permission cards and agents' boxes go to that layer.
+    ModalPresenter.hasCorner = true
+    let root = RootView(app: app, initialSize: initialSize)
+    LaunchMarks.mark("root.hostingMade")
+    return root
+  }
+
+  /// None: the toast layer is in the root (`RootView.toastLayer`, an AppKit view whose layout never lays out the root),
+  /// so a frame-view layer isn't needed (see RootView's toast note).
+  static func makeToastLayer(above root: NSView, relativeTo anchor: NSView? = nil, app: AppState) -> ToastHostingView? { nil }
+
+  /// None: the command modals and the not-key dim are in the root (`ModalLayer`, `RootView.keyDim`), AppKit views whose
+  /// layout never lays out the root, so a frame-view layer isn't needed, as the toast layer's isn't.
+  /// The bar's layout-at-once still reaches the layer: it sets `AppState.commandLayerView` itself.
+  static func makeCommandLayer(above root: NSView, relativeTo anchor: NSView? = nil, app: AppState) -> NSView? { nil }
+
+  /// None: Peek, pages' questions and pop-ups are in the root (`ShellModalLayer`, its `ModalLayerHostingView`), AppKit
+  /// views whose layout never lays out the root, so a frame-view layer isn't needed (it kept a hosting view held
+  /// in the root's tree from sharing the root's updates).
+  static func makeModalLayer(above root: NSView, relativeTo anchor: NSView? = nil, app: AppState) -> NSView? { nil }
+
+  /// Runs `body` with the shell's animations off (a live resize follows the window's edge instead of a spring).
+  func withoutShellAnimation(_ body: () -> Void) {
+    AnimationTransaction.withoutAnimations(body)
+  }
 }

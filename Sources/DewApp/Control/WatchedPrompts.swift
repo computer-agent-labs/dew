@@ -1,5 +1,6 @@
 import DewCore
 import Foundation
+import Observation
 
 /// A page's permission or camera / microphone question as Dew shows it (`AppEffects.present`), with its answer kept:
 /// `dew dialog ask` waits for the person's.
@@ -70,10 +71,13 @@ final class WatchedPermissionRequest: PermissionRequest, WatchedPrompt {
   func whenAnswered(_ handler: @escaping @MainActor (DewPermissionPrompts.Outcome) -> Void) { answer.whenAnswered(handler) }
 }
 
-@MainActor
+@MainActor @Observable
 final class WatchedMediaCaptureRequest: MediaCaptureRequest, WatchedPrompt {
-  let base: any MediaCaptureRequest
-  private let answer = PromptAnswer()
+  @ObservationIgnored let base: any MediaCaptureRequest
+  /// A screen share's picker (`AppEffects.screenSharePicker`): the card shows it instead of Allow / Don't allow. Made
+  /// again when its page shows again with other pages to offer (`PageCards.refreshPicker`), and the card with it.
+  var picker: ScreenSharePicker?
+  @ObservationIgnored private let answer = PromptAnswer()
 
   init(_ base: any MediaCaptureRequest) { self.base = base }
 
@@ -82,6 +86,7 @@ final class WatchedMediaCaptureRequest: MediaCaptureRequest, WatchedPrompt {
   var site: URL? { base.site }
   var macOSTurnedOff: Set<MediaCaptureKind> { base.macOSTurnedOff }
   var canAllowOnce: Bool { base.canAllowOnce }
+  var screenShare: ScreenShareOptions? { base.screenShare }
   var wants: String { DewPermissionPrompts.wants(kinds) }
   var outcome: DewPermissionPrompts.Outcome? { answer.outcome }
 
@@ -90,6 +95,15 @@ final class WatchedMediaCaptureRequest: MediaCaptureRequest, WatchedPrompt {
     base.respond(allowed: allowed, remember: remember)
     // Don't allow and a click beside it are the same answer here.
     answer.answered(allowed.isEmpty ? .denied : .allowed)
+  }
+
+  @discardableResult
+  func share(_ source: ScreenShareSource, sound: Bool) -> Bool {
+    guard outcome == nil else { return false }
+    // A choice the engine refused refuses the page: `dew dialog` hears it as refused.
+    let shared = base.share(source, sound: sound)
+    answer.answered(shared ? .allowed : .denied)
+    return shared
   }
 
   func whenAnswered(_ handler: @escaping @MainActor (DewPermissionPrompts.Outcome) -> Void) { answer.whenAnswered(handler) }

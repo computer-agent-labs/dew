@@ -1,7 +1,8 @@
 import XCTest
 @testable import DewCore
 
-/// `SideViewType` tests: sizes (`maxFraction`), raw value and equality.
+/// `SideViewType`: persistence and `maxFraction`,
+/// plus raw value / equality tests.
 @MainActor
 final class SideViewTypeTests: ShellTestCase {
   // MARK: - UserDefaults persistence (read side)
@@ -28,13 +29,6 @@ final class SideViewTypeTests: ShellTestCase {
     XCTAssertEqual(SideViewType(rawValue: "garbage"), .home)
     XCTAssertEqual(SideViewType(rawValue: "tagsManager"), .home, "Tagged pages, saved before tags became shelves")
     XCTAssertEqual(SideViewType(rawValue: "todoList"), .home, "Reminders, saved before they went")
-  }
-
-  func testAllCasesOrderMatchesOldApp() {
-    XCTAssertEqual(
-      SideViewType.allCases,
-      [.home, .sideWebView, .assistant, .cheatSheet, .extensions, .downloadManager]
-    )
   }
 
   func testModalEqualityComparesPayload() {

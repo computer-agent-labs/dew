@@ -466,6 +466,13 @@ final class AnalyticsClientTests: XCTestCase {
     // With the private side's events, when this build has them (`DewExtras`).
     let listed = AnalyticsEvent.catalogue.map(\.name)
     XCTAssertEqual(listed.count, Set(listed).count, "each once")
+    // Setup's "What Dew shares": every event in one of its groups, once.
+    let grouped = AnalyticsDisclosure.sent.flatMap(\.events)
+    XCTAssertEqual(Set(grouped), Set(listed), "What Dew shares names every event, and only real ones")
+    XCTAssertEqual(grouped.count, Set(grouped).count, "each event in one group")
+    for group in AnalyticsDisclosure.sent {
+      XCTAssertLessThanOrEqual(group.detail.split(separator: " ").count, 5, "Setup's \(group.title) says it in five words at most")
+    }
 
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let page = try String(contentsOf: root.appendingPathComponent("docs/analytics.md"), encoding: .utf8)

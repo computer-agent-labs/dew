@@ -9,8 +9,16 @@ final class StubNetwork: URLProtocol {
     case image(Data, status: Int = 200)
     case page(status: Int)
     case fail(URLError.Code)
-    /// The image after `seconds` (a slow network).
-    case slow(Data, seconds: TimeInterval)
+    /// The image once the test opens `gate` (a slow network).
+    case held(Data, Gate)
+  }
+
+  /// Holds a `held` answer on the loading thread until the test opens it.
+  final class Gate: @unchecked Sendable {
+    private let semaphore = DispatchSemaphore(value: 0)
+    func open() { semaphore.signal() }
+    /// On the loading thread; 10 s at most, so a test that fails before opening it frees the thread.
+    fileprivate func pass() { _ = semaphore.wait(timeout: .now() + 10) }
   }
 
   private static let lock = NSLock()
@@ -52,8 +60,8 @@ final class StubNetwork: URLProtocol {
       client?.urlProtocolDidFinishLoading(self)
     case .fail(let code):
       client?.urlProtocol(self, didFailWithError: URLError(code))
-    case .slow(let data, let seconds):
-      Thread.sleep(forTimeInterval: seconds)   // on the loading thread; these tests make one request at a time
+    case .held(let data, let gate):
+      gate.pass()   // on the loading thread; these tests make one request at a time
       client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
       client?.urlProtocol(self, didLoad: data)
       client?.urlProtocolDidFinishLoading(self)
@@ -143,15 +151,18 @@ final class FaviconLoaderTests: XCTestCase {
   /// Account switch: an icon still loading for the last account's data isn't saved into the next account's folder
   /// (nor shown from its cache).
   func testAnIconStillLoadingForTheLastAccountIsntSavedForTheNext() async throws {
-    StubNetwork.reset { _ in .slow(FaviconTestImages.png(width: 32, height: 32), seconds: 0.3) }
+    let gate = StubNetwork.Gate()
+    StubNetwork.reset { _ in .held(FaviconTestImages.png(width: 32, height: 32), gate) }
     let loader = makeLoader()
     let first = loader.entry(for: favicon, persist: true)   // the last account's page asks
-    try await Task.sleep(for: .milliseconds(50))
+    try await waitUntil("requested") { StubNetwork.requestCount == 1 }
     loader.forgetAll()
     let next = directory.appendingPathComponent("next-account", isDirectory: true)
     loader.useDiskCache(at: next)
-    try await Task.sleep(for: .milliseconds(600))
+    gate.open()   // its icon arrives after the switch
+    try await waitUntil("the last account's load came back") { loader.loadsFinished == 1 }
     XCTAssertNil(first.image, "the forgotten entry gets nothing")
+    XCTAssertFalse(first.onDisk, "nor a save")
     XCTAssertFalse(FileManager.default.fileExists(atPath: FaviconStore(directory: next).fileURL(for: favicon).path),
                    "nothing written into the next account's icons")
     XCTAssertFalse(FileManager.default.fileExists(atPath: storedFile.path), "nor into the last one's")
@@ -178,12 +189,15 @@ final class FaviconLoaderTests: XCTestCase {
   }
 
   func testTheEngineIconWinsOverASlowerDownload() async throws {
-    StubNetwork.reset { _ in .slow(FaviconTestImages.png(width: 32, height: 32, red: 1, green: 0, blue: 0), seconds: 0.3) }
+    let gate = StubNetwork.Gate()
+    StubNetwork.reset { _ in .held(FaviconTestImages.png(width: 32, height: 32, red: 1, green: 0, blue: 0), gate) }
     let loader = makeLoader()
     let entry = loader.entry(for: favicon, persist: true)   // a red icon on its way
     try await waitUntil("requested") { StubNetwork.requestCount == 1 }
     loader.store(FaviconTestImages.image(red: 0, green: 0, blue: 1), for: favicon)   // the page loads: its blue icon
-    try await Task.sleep(for: .milliseconds(600))
+    gate.open()   // then the download arrives
+    try await waitUntil("the download came back") { loader.loadsFinished == 1 }
+    try await waitUntil("written") { store.load(favicon) != nil }
     XCTAssertLessThan(try XCTUnwrap(entry.image.flatMap(FaviconTestImages.red(of:))), 30, "the engine's icon on screen")
     XCTAssertLessThan(try XCTUnwrap(store.load(favicon).flatMap { FaviconTestImages.red(of: $0.image) }), 30, "…and on disk")
   }
@@ -205,8 +219,8 @@ final class FaviconLoaderTests: XCTestCase {
   func testMissingIconIsNotRetried() async throws {
     StubNetwork.reset { _ in .page(status: 404) }
     let entry = makeLoader().entry(for: favicon)
-    try await waitUntil("failed") { entry.failed }
-    try await Task.sleep(for: .milliseconds(150))
+    try await waitUntil("failed") { entry.failed && !entry.loading }
+    XCTAssertNil(entry.retry, "no retry on its way")
     XCTAssertEqual(StubNetwork.requestCount, 1)
     XCTAssertNil(entry.image)
   }
@@ -251,8 +265,8 @@ final class FaviconLoaderTests: XCTestCase {
     for answer in [StubNetwork.Answer.fail(.cannotFindHost), .page(status: 503)] {
       StubNetwork.reset { _ in answer }
       let entry = makeLoader(retries: 5).entry(for: favicon)
-      try await waitUntil("three tries") { StubNetwork.requestCount == 3 }
-      try await Task.sleep(for: .milliseconds(150))
+      try await waitUntil("three tries") { StubNetwork.requestCount == 3 && !entry.loading }
+      XCTAssertNil(entry.retry, "no fourth on its way: \(answer)")
       XCTAssertEqual(StubNetwork.requestCount, 3, "not the whole ladder: \(answer)")
       XCTAssertTrue(entry.failed)
     }
@@ -261,9 +275,9 @@ final class FaviconLoaderTests: XCTestCase {
   func testRetriedWhenTheNetworkChangesAfterTheLastRetry() async throws {
     let loader = makeLoader(retries: 1)
     let entry = loader.entry(for: favicon)
-    try await waitUntil("both tries failed") { StubNetwork.requestCount == 2 && entry.failed }
-    try await Task.sleep(for: .milliseconds(100))
-    XCTAssertEqual(StubNetwork.requestCount, 2, "no more timed retries")
+    try await waitUntil("both tries failed") { StubNetwork.requestCount == 2 && entry.failed && !entry.loading }
+    XCTAssertNil(entry.retry, "no more timed retries")
+    XCTAssertEqual(StubNetwork.requestCount, 2)
 
     StubNetwork.reset { _ in .image(FaviconTestImages.png(width: 32, height: 32)) }
     loader.networkDidChange()
@@ -279,11 +293,11 @@ final class FaviconLoaderTests: XCTestCase {
     }
     let loader = makeLoader()
     let entry = loader.entry(for: favicon)
-    try await waitUntil("offline, then a 404") { StubNetwork.requestCount == 2 && entry.failed }
-    try await Task.sleep(for: .milliseconds(100))
+    try await waitUntil("offline, then a 404") { StubNetwork.requestCount == 2 && entry.failed && !entry.loading }
+    XCTAssertNil(entry.retry)
     loader.networkDidChange()
-    try await Task.sleep(for: .milliseconds(100))
-    XCTAssertEqual(StubNetwork.requestCount, 2, "a missing icon isn't asked for again when the network changes")
+    XCTAssertFalse(entry.loading, "a missing icon isn't asked for again when the network changes")
+    XCTAssertEqual(StubNetwork.requestCount, 2)
   }
 
   func testDiskIconsAreNotDownloadedAgain() async throws {
@@ -292,7 +306,8 @@ final class FaviconLoaderTests: XCTestCase {
     StubNetwork.reset { _ in .image(FaviconTestImages.png(width: 32, height: 32)) }
     let entry = makeLoader().entry(for: favicon, persist: true)
     try await waitUntil("image") { entry.image != nil }
-    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertFalse(entry.loading)
+    XCTAssertNil(entry.retry, "nothing more on its way")
     XCTAssertEqual(StubNetwork.requestCount, 0, "an old icon too: the engine stores it again when its page loads")
   }
 

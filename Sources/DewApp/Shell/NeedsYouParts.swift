@@ -1,0 +1,359 @@
+import AppKit
+import DewCore
+
+// The parts a card at a window's top right is made of:
+// a column of parts each laid out at the card's width, words, a carved well, the button row (design rule K3), the reply
+// field, the chips row and the toast's text action. Each part says its height at a width (`CornerPart`), so a card is
+// measured before it's placed.
+
+/// A part of a corner card: its height at a width, laid out at its bounds' width.
+@MainActor
+protocol CornerPart: NSView {
+  func height(width: CGFloat) -> CGFloat
+}
+
+/// Parts one under another (`VStack(alignment: .leading, spacing:)`), `top` above the first; a hidden part takes no room.
+@MainActor
+final class CornerStack: NSView, CornerPart {
+  private(set) var parts: [any CornerPart]
+  var spacing: CGFloat
+  var top: CGFloat
+  /// Gaps of their own above some parts (by the part's index, added to `spacing`).
+  var extraAbove: [Int: CGFloat] = [:]
+
+  init(_ parts: [any CornerPart], spacing: CGFloat, top: CGFloat = 0) {
+    self.parts = parts
+    self.spacing = spacing
+    self.top = top
+    super.init(frame: .zero)
+    for part in parts { addSubview(part) }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private var shown: [(index: Int, part: any CornerPart)] {
+    parts.enumerated().filter { !$0.element.isHidden }.map { ($0.offset, $0.element) }
+  }
+
+  func height(width: CGFloat) -> CGFloat {
+    let shown = self.shown
+    guard !shown.isEmpty else { return 0 }
+    var h = top
+    for (k, item) in shown.enumerated() {
+      if k > 0 { h += spacing }
+      h += extraAbove[item.index] ?? 0
+      h += item.part.height(width: width)
+    }
+    return h
+  }
+
+  override func layout() {
+    super.layout()
+    var y = top
+    for (k, item) in shown.enumerated() {
+      if k > 0 { y += spacing }
+      y += extraAbove[item.index] ?? 0
+      let h = item.part.height(width: bounds.width)
+      item.part.frame = CGRect(x: 0, y: y, width: bounds.width, height: h)
+      y += h
+    }
+  }
+}
+
+/// Words at the card's width: wrapped, or cut after `lines` lines; selectable where asked (`selectable`).
+@MainActor
+final class CornerText: NSView, CornerPart {
+  let label = WrapLabel(wrappingLabelWithString: "")
+  /// At most this wide (`.frame(maxWidth:)`), from the leading edge.
+  var maxWidth: CGFloat = .greatestFiniteMagnitude
+
+  init(_ text: NSAttributedString, lines: Int = 0, selectable: Bool = false, middle: Bool = false) {
+    super.init(frame: .zero)
+    label.attributedStringValue = text
+    label.maximumNumberOfLines = lines
+    if lines > 0 {
+      label.lineBreakMode = middle ? .byTruncatingMiddle : .byTruncatingTail
+      label.cell?.truncatesLastVisibleLine = true
+    }
+    label.selectsText = selectable
+    label.drawsBackground = false
+    addSubview(label)
+  }
+
+  convenience init(_ text: String, font: NSFont, color: NSColor, lines: Int = 0, lineSpacing: CGFloat = 0, selectable: Bool = false,
+                   middle: Bool = false) {
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.lineSpacing = lineSpacing
+    paragraph.lineBreakMode = lines == 1 ? (middle ? .byTruncatingMiddle : .byTruncatingTail) : .byWordWrapping
+    self.init(NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph]),
+              lines: lines, selectable: selectable, middle: middle)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func height(width: CGFloat) -> CGFloat {
+    let w = min(width, maxWidth)
+    return ceil(label.sizeThatFits(NSSize(width: w + 4, height: .greatestFiniteMagnitude)).height)
+  }
+
+  override func layout() {
+    super.layout()
+    let w = min(bounds.width, maxWidth)
+    label.frame = CGRect(x: -2, y: 0, width: w + 4, height: bounds.height)
+  }
+}
+
+/// A fixed-height part (a gap, a row of its own drawn by its owner).
+@MainActor
+final class CornerBox: NSView, CornerPart {
+  let content: NSView
+  let fixedHeight: (CGFloat) -> CGFloat
+
+  init(_ content: NSView, height: @escaping (CGFloat) -> CGFloat) {
+    self.content = content
+    fixedHeight = height
+    super.init(frame: .zero)
+    addSubview(content)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  func height(width: CGFloat) -> CGFloat { fixedHeight(width) }
+
+  override func layout() {
+    super.layout()
+    content.frame = bounds
+  }
+}
+
+/// A card's carved well (design rule G5, `AgentInsetCardWell`) holding words to read whole before deciding (an exact
+/// call, an outgoing message, a restore's files): 12 pt (monospaced for code), selectable, 9 pt in, scrolling inside
+/// past 160 pt.
+@MainActor
+final class CornerWell: NSView, CornerPart {
+  static let maxHeight: CGFloat = 160
+  private let well: AgentInsetCardWell
+  private let scroll = NSScrollView()
+  private let document = Flipped()
+  private let text: WrapLabel
+
+  init(app: AppState, text words: String, code: Bool = false, id: String) {
+    well = AgentInsetCardWell(app: app)
+    text = WrapLabel(wrappingLabelWithString: words)
+    super.init(frame: .zero)
+    addSubview(well)
+    text.font = code ? .monospacedSystemFont(ofSize: 12, weight: .regular) : .systemFont(ofSize: 12)
+    text.textColor = .labelColor
+    text.selectsText = true
+    text.drawsBackground = false
+    text.setAccessibilityElement(false)
+    scroll.drawsBackground = false
+    scroll.hasVerticalScroller = true
+    scroll.autohidesScrollers = true
+    scroll.verticalScrollElasticity = .none
+    scroll.horizontalScrollElasticity = .none
+    scroll.documentView = document
+    document.addSubview(text)
+    addSubview(scroll)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.staticText)
+    setAccessibilityLabel(words)
+    setAccessibilityIdentifier(id)
+    ViewAnchors.tag(self, id)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private func wordsHeight(inner: CGFloat) -> CGFloat {
+    ceil(text.sizeThatFits(NSSize(width: max(0, inner) + 4, height: .greatestFiniteMagnitude)).height)
+  }
+
+  /// The words' width at the well's `width`: 9 in each side, less a legacy scroll bar's width when the words scroll
+  /// (laid out at the well's width they would run under the bar, their right edge clipped).
+  private func inner(_ width: CGFloat) -> CGFloat {
+    let full = max(0, width - 18)
+    guard NSScroller.preferredScrollerStyle == .legacy, wordsHeight(inner: full) + 18 > Self.maxHeight else { return full }
+    return max(0, full - NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy))
+  }
+
+  func height(width: CGFloat) -> CGFloat { min(Self.maxHeight, wordsHeight(inner: inner(width)) + 18) }
+
+  override func layout() {
+    super.layout()
+    well.frame = bounds
+    scroll.frame = bounds
+    let inner = inner(bounds.width)
+    let wh = wordsHeight(inner: inner)
+    document.frame = CGRect(x: 0, y: 0, width: scroll.contentSize.width, height: max(bounds.height, wh + 18))
+    text.frame = CGRect(x: 9 - 2, y: 9, width: inner + 4, height: wh)
+  }
+
+  final class Flipped: NSView {
+    override var isFlipped: Bool { true }
+  }
+}
+
+/// Buttons that sit together (design rule K3, `NeedsYouButtonRow`): side by side, one width, at least 128 each, 8
+/// apart, trailing, the way out first and the one main action last and filled, a dialog button's height (40); no keys
+/// (nothing approves by default). A button with more answers is a split button (`Don't allow ⌄` too) whose list shows
+/// every row whole. More than fit in one row: none (a needs-you card's ↗ is its way to them), or, for a page card
+/// (`sharesRow`), the row shared equally, their words cut short, never stacked.
+@MainActor
+final class CornerButtonRow: NSView, CornerPart {
+  static let minWidth: CGFloat = 128
+  static let spacing: CGFloat = 8
+  static let rowHeight: CGFloat = PromptCard.ActionButton.height
+
+  private let sharesRow: Bool
+  private(set) var views: [NSView] = []
+  private var tips: [ToolTip] = []
+
+  init(app: AppState, buttons: [PromptCard.Button], sharesRow: Bool = false) {
+    self.sharesRow = sharesRow
+    super.init(frame: .zero)
+    // macOS's order in a row: the way out first, the main one last, the others between in their own order.
+    func rank(_ button: PromptCard.Button) -> Int { button.role == .mainAction ? 2 : button.role == .cancelAction ? 0 : 1 }
+    let ordered = buttons.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
+    for spec in ordered {
+      var spec = spec
+      spec.shortcutEnabled = false
+      spec.moreWholeRows = !spec.more.isEmpty
+      let view: NSView
+      if spec.role == .mainAction || !spec.more.isEmpty {
+        let button = PromptCard.makeButton(app: app, spec: spec)
+        button.showsKeys = false
+        view = button
+      } else {
+        view = AgentDialogDecline(app: app, spec: spec)
+      }
+      addSubview(view)
+      views.append(view)
+      if let text = spec.toolTip {
+        let host = (view as? PromptCard.SplitButton)?.answerView ?? view
+        if spec.more.isEmpty { host.setAccessibilityHelp(spec.hint ?? text) }
+        tips.append(ToolTip(on: host, app: app, text: { text }, side: .above))
+      }
+    }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  /// Every button's width side by side: the widest one's words, at least 128.
+  private var eachWidth: CGFloat {
+    let widest = views.map { ($0 as? (any PromptCardButtonView))?.idealWidth ?? $0.fittingSize.width }.max() ?? 0
+    return max(Self.minWidth, ceil(widest))
+  }
+
+  private func fits(_ width: CGFloat) -> Bool {
+    let n = CGFloat(views.count)
+    return n * eachWidth + max(0, n - 1) * Self.spacing <= width + 0.5
+  }
+
+  func height(width: CGFloat) -> CGFloat {
+    guard !views.isEmpty else { return 0 }
+    return fits(width) || sharesRow ? Self.rowHeight : 0
+  }
+
+  override func layout() {
+    super.layout()
+    let n = CGFloat(views.count)
+    guard n > 0 else { return }
+    let fits = fits(bounds.width)
+    let w = fits ? eachWidth : max(0, (bounds.width - (n - 1) * Self.spacing) / n)
+    var x = fits ? bounds.width - n * w - (n - 1) * Self.spacing : 0
+    for view in views {
+      view.isHidden = !fits && !sharesRow
+      view.frame = CGRect(x: x, y: 0, width: w, height: Self.rowHeight)
+      x += w + Self.spacing
+    }
+  }
+}
+
+/// A checkbox (`Toggle(...).toggleStyle(.checkbox)` at 12 pt): another agent's click is refused, saying `personOnly`.
+@MainActor
+final class CornerCheck: NSView, CornerPart {
+  let button: NSButton
+  private let personOnly: String
+
+  var isOn: Bool { button.state == .on }
+
+  init(title: String, size: CGFloat = 12, id: String, personOnly: String) {
+    button = NSButton(checkboxWithTitle: title, target: nil, action: nil)
+    self.personOnly = personOnly
+    super.init(frame: .zero)
+    button.font = .systemFont(ofSize: size)
+    button.target = self
+    button.action = #selector(clicked)
+    button.setAccessibilityIdentifier(id)
+    ViewAnchors.tag(button, id)
+    addSubview(button)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  @objc private func clicked() {
+    if AgentInput.refuse(personOnly) { button.state = button.state == .on ? .off : .on }
+  }
+
+  func height(width: CGFloat) -> CGFloat { ceil(button.intrinsicContentSize.height) }
+
+  override func layout() {
+    super.layout()
+    let s = button.intrinsicContentSize
+    button.frame = CGRect(x: 0, y: 0, width: min(s.width, bounds.width), height: bounds.height)
+  }
+}
+
+/// The toast's text action (`ToastActionPill`): "Go to it" in 12 pt semibold rounded and its arrow, 4 apart, in the
+/// card's deeper accent (design rule C10), leading. Only the person's press goes.
+@MainActor
+final class CornerTextAction: NSView, CornerPart {
+  private let pill = Toasts.PillButton()
+  private let title: String
+
+  init(title: String, id: String, perform: @escaping () -> Void) {
+    self.title = title
+    super.init(frame: .zero)
+    pill.action = perform
+    pill.setAccessibilityIdentifier(id)
+    ViewAnchors.tag(pill, id)
+    Pointer.button(pill)
+    addSubview(pill)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func restyle(ink: NSColor) {
+    pill.style(symbol: "arrow.right", title: title, color: ink, appearance: effectiveAppearance)
+    pill.showKeys([], colors: PaletteColors(), appearance: effectiveAppearance)
+    needsLayout = true
+  }
+
+  func height(width: CGFloat) -> CGFloat { ceil(pill.fittingSize.height) }
+
+  override func layout() {
+    super.layout()
+    let s = pill.fittingSize
+    pill.frame = CGRect(x: 0, y: 0, width: ceil(s.width), height: bounds.height)
+  }
+}

@@ -15,6 +15,7 @@
 //   "dew.hz" at each frame attach and change
 // - Chromium patch 0026's native form signal, on while a page here runs Dew's field scripts → window.dew.nativeFormSignal
 #include "helper_app.h"
+#include "../DewEngine/Internal/DewPatchExports.h"
 
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
@@ -32,12 +33,14 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "include/cef_command_line.h"
 #include "include/cef_load_handler.h"
 #include "include/cef_parser.h"
 #include "include/cef_render_process_handler.h"
+#include "include/cef_task.h"
 #include "include/cef_v8.h"
 
 namespace dew {
@@ -60,6 +63,13 @@ constexpr char kMsgMediaControl[] = "dew.mediactl";
 constexpr char kMsgNativeFormSignal[] = "dew.nfs";
 constexpr char kMsgLangSample[] = "dew.langSample";
 constexpr char kMsgPageWidthFit[] = "dew.pageWidthFit";
+// Developer mode's "Run this page without Dew" [site]: the site (registrable domain) whose documents get nothing of
+// Dew's in this page, "" when off (`RunsWithoutDew`). Sent at frame creation and attach, and when it changes.
+constexpr char kMsgNoDew[] = "dew.nodew";
+constexpr char kMsgArmAncestors[] = "dew.armAncestors";
+constexpr char kMsgArmSubframe[] = "dew.armSubframe";
+constexpr char kMsgArmSubframeAck[] = "dew.armSubframeAck";
+constexpr char kMsgAncestorsArmed[] = "dew.ancestorsArmed";
 
 // Visible text sample (capped at 4000 chars) matching DewAgentRewriteScripts.pageText for Translator language detection
 // without attaching a DevTools session / V8 Inspector to the renderer process.
@@ -326,36 +336,37 @@ bool SkipScript(const std::string& name) {
   return kNoPageScripts || (!kSkipScripts.empty() && kSkipScripts.find("," + name + ",") != std::string::npos);
 }
 
-// A Dew export of the loaded CEF framework (nullptr if it has none), and how the lookup went in `lookup`.
+// A Dew export of the loaded CEF framework by its name without the prefix (dew::PatchExport; nullptr if it has
+// none), and how the lookup went in `lookup`.
 void* FrameworkExport(const char* symbol, std::string& lookup) {
   // CefScopedLibraryLoader loaded the framework (RTLD_LOCAL): reopen that image under the name dyld knows it by, as
-  // the engine does for the other dew_* exports (DewRequests.mm's FrameworkHandle). Only the framework binary
+  // the engine does for the other Dew patch exports (DewRequests.mm's FrameworkHandle). Only the framework binary
   // itself: in a helper, CefScopedSandboxContext has loaded the framework's Libraries/libcef_sandbox.dylib first, and
   // that image (no such export) would come first in dyld's list. If a no-load reopen gives no handle, a plain reopen
   // with the library loader's own flags, which finds the loaded image.
   lookup = "no framework image";
   std::string skipped;  // images inside the framework that aren't its binary, ahead of it
   for (uint32_t i = 0, n = _dyld_image_count(); i < n; i++) {
-    const char* name = _dyld_get_image_name(i);
-    if (!name) {
+    const char* image_name = _dyld_get_image_name(i);
+    if (!image_name) {
       continue;
     }
-    const char* tail = strstr(name, "/Chromium Embedded Framework.framework/");
-    const size_t len = strlen(name);
+    const char* tail = strstr(image_name, "/Chromium Embedded Framework.framework/");
+    const size_t len = strlen(image_name);
     constexpr char kBinary[] = "/Chromium Embedded Framework";
     if (!tail) {
       continue;
     }
-    if (len < sizeof(kBinary) - 1 || strcmp(name + len - (sizeof(kBinary) - 1), kBinary) != 0) {
-      skipped += std::string(skipped.empty() ? "" : ", ") + (strrchr(name, '/') + 1);
+    if (len < sizeof(kBinary) - 1 || strcmp(image_name + len - (sizeof(kBinary) - 1), kBinary) != 0) {
+      skipped += std::string(skipped.empty() ? "" : ", ") + (strrchr(image_name, '/') + 1);
       continue;
     }
     dlerror();
-    void* handle = dlopen(name, RTLD_LAZY | RTLD_LOCAL | RTLD_NOLOAD);
+    void* handle = dlopen(image_name, RTLD_LAZY | RTLD_LOCAL | RTLD_NOLOAD);
     if (!handle) {
       const char* e = dlerror();
       lookup = std::string("dlopen(NOLOAD) failed: ") + (e ? e : "?");
-      handle = dlopen(name, RTLD_LAZY | RTLD_LOCAL | RTLD_FIRST);
+      handle = dlopen(image_name, RTLD_LAZY | RTLD_LOCAL | RTLD_FIRST);
     }
     if (!handle) {
       const char* e = dlerror();
@@ -363,14 +374,14 @@ void* FrameworkExport(const char* symbol, std::string& lookup) {
       continue;
     }
     dlerror();
-    if (void* found = dlsym(handle, symbol)) {
+    if (void* found = dew::PatchExport(handle, symbol)) {
       lookup = std::string(lookup.rfind("dlopen(NOLOAD) failed", 0) == 0 ? "found by a plain reopen after " + lookup
                                                                           : "found by a no-load reopen") +
                (skipped.empty() ? "" : "; skipped before it: " + skipped);
       return found;
     }
     const char* e = dlerror();
-    lookup = std::string("no symbol in ") + name + ": " + (e ? e : "?");
+    lookup = std::string("no symbol in ") + image_name + ": " + (e ? e : "?");
   }
   return nullptr;
 }
@@ -386,7 +397,7 @@ constexpr char kMsgMainFrameRate[] = "dew.hz";
 void SetMainFrameFullRate(bool full_rate) {
   static const MainFrameFullRateFn fn = [] {
     std::string lookup;
-    return reinterpret_cast<MainFrameFullRateFn>(FrameworkExport("dew_main_frame_full_rate_v1", lookup));
+    return reinterpret_cast<MainFrameFullRateFn>(FrameworkExport("main_frame_full_rate_v1", lookup));
   }();
   if (fn) {
     fn(full_rate ? 1 : 0);
@@ -431,10 +442,14 @@ const bool kFieldsInjectStart = [] {
 
 using NativeFormSignalFn = int (*)(int enable);
 // 0026 v2's switch (0 off, 1 broad, 2 narrow; answers 2), 0040 v3's switch (mode 3: coalesced narrow + skip Chrome's
-// own AutofillAgent dynamic extraction when Dew owns autofill; answers 3), and counters, found beside v1's.
+// own AutofillAgent dynamic extraction when Dew owns autofill; answers 3), 0051 v4's switch (O(1) zero-alloc Blink
+// classifier; answers 4), C++ wake callback, and counters, found beside v1's.
 using NativeFormSignalV2Fn = int (*)(int mode);
 using NativeFormSignalV3Fn = int (*)(int mode);
+using NativeFormSignalV4Fn = int (*)(int mode);
 using NativeFormSignalV2StatsFn = void (*)(uint64_t* out);
+using SetFormWakeCallbackFn = int (*)(void (*cb)(uint64_t token_hi, uint64_t token_lo));
+using FocusedControlIsCandidateFn = bool (*)(uint64_t token_hi, uint64_t token_lo);
 NativeFormSignalV2Fn& NativeFormSignalV2Export() {
   static NativeFormSignalV2Fn fn = nullptr;
   return fn;
@@ -443,8 +458,20 @@ NativeFormSignalV3Fn& NativeFormSignalV3Export() {
   static NativeFormSignalV3Fn fn = nullptr;
   return fn;
 }
+NativeFormSignalV4Fn& NativeFormSignalV4Export() {
+  static NativeFormSignalV4Fn fn = nullptr;
+  return fn;
+}
 NativeFormSignalV2StatsFn& NativeFormSignalV2StatsExport() {
   static NativeFormSignalV2StatsFn fn = nullptr;
+  return fn;
+}
+SetFormWakeCallbackFn& SetFormWakeCallbackExport() {
+  static SetFormWakeCallbackFn fn = nullptr;
+  return fn;
+}
+FocusedControlIsCandidateFn& FocusedControlIsCandidateExport() {
+  static FocusedControlIsCandidateFn fn = nullptr;
   return fn;
 }
 // How the lookup went, for the report to the app (kMsgNativeFormSignal): "found by …" (and the framework images it
@@ -462,7 +489,7 @@ NativeFormSignalFn NativeFormSignalExport() {
       return nullptr;
     }
     // CefScopedLibraryLoader loaded the framework (RTLD_LOCAL): reopen that image under the name dyld knows it by, as
-    // the engine does for the other dew_* exports (DewRequests.mm's FrameworkHandle). Only the framework binary
+    // the engine does for the other Dew patch exports (DewRequests.mm's FrameworkHandle). Only the framework binary
     // itself: in a helper, CefScopedSandboxContext has loaded the framework's Libraries/libcef_sandbox.dylib first, and
     // that image (no such export) would come first in dyld's list (seen in a release engine: the old first-match lookup found
     // nothing, so no page got the flag). If a no-load reopen gives no handle, a plain reopen with the library
@@ -497,12 +524,20 @@ NativeFormSignalFn NativeFormSignalExport() {
         continue;
       }
       dlerror();
-      auto found = reinterpret_cast<NativeFormSignalFn>(dlsym(handle, "dew_native_form_signal_v1"));
+      auto found = reinterpret_cast<NativeFormSignalFn>(dew::PatchExport(handle, "native_form_signal_v1"));
       if (found) {
-        NativeFormSignalV2Export() = reinterpret_cast<NativeFormSignalV2Fn>(dlsym(handle, "dew_native_form_signal_v2"));
-        NativeFormSignalV3Export() = reinterpret_cast<NativeFormSignalV3Fn>(dlsym(handle, "dew_native_form_signal_v3"));
+        NativeFormSignalV2Export() =
+            reinterpret_cast<NativeFormSignalV2Fn>(dew::PatchExport(handle, "native_form_signal_v2"));
+        NativeFormSignalV3Export() =
+            reinterpret_cast<NativeFormSignalV3Fn>(dew::PatchExport(handle, "native_form_signal_v3"));
+        NativeFormSignalV4Export() =
+            reinterpret_cast<NativeFormSignalV4Fn>(dew::PatchExport(handle, "native_form_signal_v4"));
         NativeFormSignalV2StatsExport() =
-            reinterpret_cast<NativeFormSignalV2StatsFn>(dlsym(handle, "dew_native_form_signal_v2_stats"));
+            reinterpret_cast<NativeFormSignalV2StatsFn>(dew::PatchExport(handle, "native_form_signal_v2_stats"));
+        SetFormWakeCallbackExport() =
+            reinterpret_cast<SetFormWakeCallbackFn>(dew::PatchExport(handle, "set_form_wake_callback_v1"));
+        FocusedControlIsCandidateExport() = reinterpret_cast<FocusedControlIsCandidateFn>(
+            dew::PatchExport(handle, "blink_focused_control_is_candidate_v1"));
         lookup = std::string(lookup.rfind("dlopen(NOLOAD) failed", 0) == 0 ? "found by a plain reopen after " + lookup
                                                                             : "found by a no-load reopen") +
                  (skipped.empty() ? "" : "; skipped before it: " + skipped);
@@ -540,13 +575,136 @@ CaptureMediaHookFn CaptureMediaHookExport() {
       if (!handle) {
         continue;
       }
-      if (auto found = reinterpret_cast<CaptureMediaHookFn>(dlsym(handle, "dew_capture_media_hook_v1"))) {
+      if (auto found = reinterpret_cast<CaptureMediaHookFn>(dew::PatchExport(handle, "capture_media_hook_v1"))) {
         return found;
       }
     }
     return nullptr;
   }();
   return fn;
+}
+
+// Patch 0056: native Blink hooks replacing per-frame JS bootstrap hooks (broken-link repair, trusted input, print hold,
+// media wake, and subframe form submit / recent trusted input). Each falls back cleanly to JS when absent or disabled.
+const bool kNoNativeBootstrap = getenv("DEW_ENGINE_NO_NATIVE_BOOTSTRAP") != nullptr;
+
+using NativeBrokenLinkRepairFn = int (*)(int enable);
+using SetTokenCallbackFn = int (*)(void (*cb)(uint64_t token_hi, uint64_t token_lo));
+using SetFormSubmitCallbackFn = int (*)(void (*cb)(uint64_t token_hi, uint64_t token_lo, int kind));
+using FrameHadRecentTrustedInputFn = int (*)(uint64_t token_hi, uint64_t token_lo, int window_ms);
+using NativePrintHoldFn = int (*)(int enable);
+using SetFrameShownFn = int (*)(uint64_t token_hi, uint64_t token_lo, int shown);
+using SetFrameNativeHooksFn = int (*)(uint64_t token_hi, uint64_t token_lo, int flags);
+using RegisterMediaWakeFn = int (*)(void (*cb)(uint64_t token_hi, uint64_t token_lo, int kind));
+using CaptureMediaHooksV2Fn = int (*)();
+
+constexpr int kDewHookBrokenLink = 1 << 0;
+constexpr int kDewHookPrintHold = 1 << 1;
+
+struct NativeBootstrapExports {
+  NativeBrokenLinkRepairFn broken_link = nullptr;
+  SetTokenCallbackFn trusted_input = nullptr;
+  SetFormSubmitCallbackFn form_submit = nullptr;
+  FrameHadRecentTrustedInputFn recent_input = nullptr;
+  NativePrintHoldFn print_hold = nullptr;
+  SetFrameShownFn set_frame_shown = nullptr;
+  SetFrameNativeHooksFn set_frame_native_hooks = nullptr;
+  RegisterMediaWakeFn media_wake = nullptr;
+  CaptureMediaHooksV2Fn capture_media_v2 = nullptr;
+  bool broken_link_active = false;
+  bool edit_active = false;
+  bool form_submit_active = false;
+  bool print_hold_active = false;
+  bool media_wake_active = false;
+  bool form_wake_active = false;
+};
+
+NativeBootstrapExports& NativeBootstrap() {
+  static NativeBootstrapExports ex = [] {
+    NativeBootstrapExports out;
+    if (kNoNativeBootstrap) {
+      return out;
+    }
+    std::string lookup;
+    out.set_frame_native_hooks =
+        reinterpret_cast<SetFrameNativeHooksFn>(FrameworkExport("set_frame_native_hooks_v1", lookup));
+    if (getenv("DEW_ENGINE_NO_NATIVE_BROKEN_LINK") == nullptr) {
+      out.broken_link =
+          reinterpret_cast<NativeBrokenLinkRepairFn>(FrameworkExport("native_broken_link_repair_v1", lookup));
+    }
+    if (getenv("DEW_ENGINE_NO_NATIVE_EDIT") == nullptr) {
+      out.trusted_input =
+          reinterpret_cast<SetTokenCallbackFn>(FrameworkExport("set_trusted_input_callback_v1", lookup));
+    }
+    out.form_submit =
+        reinterpret_cast<SetFormSubmitCallbackFn>(FrameworkExport("set_form_submit_callback_v1", lookup));
+    out.recent_input = reinterpret_cast<FrameHadRecentTrustedInputFn>(
+        FrameworkExport("frame_had_recent_trusted_input_v1", lookup));
+    if (getenv("DEW_ENGINE_NO_NATIVE_PRINT_HOLD") == nullptr) {
+      out.print_hold = reinterpret_cast<NativePrintHoldFn>(FrameworkExport("native_print_hold_v1", lookup));
+      out.set_frame_shown = reinterpret_cast<SetFrameShownFn>(FrameworkExport("set_frame_shown_v1", lookup));
+    }
+    if (getenv("DEW_ENGINE_NO_NATIVE_MEDIA_WAKE") == nullptr) {
+      out.media_wake = reinterpret_cast<RegisterMediaWakeFn>(FrameworkExport("register_media_wake_v1", lookup));
+      out.capture_media_v2 =
+          reinterpret_cast<CaptureMediaHooksV2Fn>(FrameworkExport("capture_media_hooks_v2", lookup));
+    }
+    return out;
+  }();
+  return ex;
+}
+
+bool NativePasskeyGateActive();
+bool NativeBrokenLinkRepairActive() { return NativeBootstrap().broken_link_active; }
+bool NativeEditObserverActive() { return NativeBootstrap().edit_active; }
+bool NativePrintHoldActive() { return NativeBootstrap().print_hold_active; }
+bool NativeMediaWakeActive() { return NativeBootstrap().media_wake_active; }
+// Single predicate gating zero-JS subframe bootstrap and native subframe field arming: every required native hook
+// (including the native passkey gate, submit/focus callbacks, recent-input query, and candidate probe) must be live.
+bool NativeSubframeBootstrapActive() {
+  const auto& nb = NativeBootstrap();
+  return NativePasskeyGateActive() && nb.broken_link_active && nb.edit_active && nb.print_hold_active &&
+         nb.media_wake_active && nb.form_wake_active && nb.form_submit_active && nb.recent_input != nullptr &&
+         FocusedControlIsCandidateExport() != nullptr;
+}
+
+struct FrameTokenKey {
+  uint64_t hi = 0;
+  uint64_t lo = 0;
+  bool operator==(const FrameTokenKey& o) const { return hi == o.hi && lo == o.lo; }
+};
+
+struct FrameTokenKeyHash {
+  size_t operator()(const FrameTokenKey& k) const noexcept {
+    return static_cast<size_t>(k.hi ^ (k.lo * 0x9e3779b97f4a7c15ULL));
+  }
+};
+
+bool ParseFrameTokenHex(const std::string& frame_id, uint64_t* out_hi, uint64_t* out_lo) {
+  const size_t dash = frame_id.rfind('-');
+  if (dash == std::string::npos || frame_id.size() - dash - 1 != 32) {
+    return false;
+  }
+  auto parse16 = [](const char* p, uint64_t* out) -> bool {
+    uint64_t v = 0;
+    for (int i = 0; i < 16; ++i) {
+      const unsigned char c = static_cast<unsigned char>(p[i]);
+      uint64_t d = 0;
+      if (c >= '0' && c <= '9') {
+        d = static_cast<uint64_t>(c - '0');
+      } else if (c >= 'A' && c <= 'F') {
+        d = static_cast<uint64_t>(c - 'A' + 10);
+      } else if (c >= 'a' && c <= 'f') {
+        d = static_cast<uint64_t>(c - 'a' + 10);
+      } else {
+        return false;
+      }
+      v = (v << 4) | d;
+    }
+    *out = v;
+    return true;
+  };
+  return parse16(frame_id.c_str() + dash + 1, out_hi) && parse16(frame_id.c_str() + dash + 17, out_lo);
 }
 
 struct ParsedMatchPattern {
@@ -724,6 +882,32 @@ struct BrowserData {
   // Last `kMsgNativeFormSignal` diagnostic string reported for this browser (dedupes per-navigation IPC).
   std::string last_nfs_report;
 };
+
+// The lowercase host of `url` without a trailing dot ("" for none).
+std::string HostOfURL(const std::string& url) {
+  CefURLParts parts;
+  if (url.empty() || !CefParseURL(url, parts)) {
+    return "";
+  }
+  std::string host = CefString(&parts.host).ToString();
+  for (char& ch : host) {
+    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+  }
+  while (!host.empty() && host.back() == '.') {
+    host.pop_back();
+  }
+  return host;
+}
+
+// `host` is `site` or one of its subdomains.
+bool HostInSite(const std::string& host, const std::string& site) {
+  if (host.empty() || site.empty()) {
+    return false;
+  }
+  return host == site ||
+         (host.size() > site.size() && host.compare(host.size() - site.size(), site.size(), site) == 0 &&
+          host[host.size() - site.size() - 1] == '.');
+}
 
 std::vector<UserScript> ParseScripts(CefRefPtr<CefListValue> list) {
   std::vector<UserScript> out;
@@ -1922,7 +2106,7 @@ bool NativePasskeyGateActive() {
       return false;
     }
     std::string lookup;
-    return FrameworkExport("dew_native_passkey_gate_v1", lookup) != nullptr;
+    return FrameworkExport("native_passkey_gate_v1", lookup) != nullptr;
   }();
   return active;
 }
@@ -2005,7 +2189,7 @@ class PrintHoldNative : public CefV8Handler {
 //
 // Returns the control the engine calls ("dew.mediactl"): "play", "pause", "next", "previous", with the id of the
 // document the button was pressed for: one meant for a document that just left does nothing in the next one.
-const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nativeMediaHook, drmWatch) {
+const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nativeMediaHook, drmWatch, nativeAudioTap) {
   const docId = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
   let last = '', lastSession = '', sessionPlays = false, pollEvery = 0, pending = false, soonQueued = false, protPoll = 0, metaPoll = 0;
   const known = new Set();
@@ -2169,15 +2353,15 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
       if (!poll) measure();
     }
   });
+  let tapAudioDest = null;
   try {
     const AN = window.AudioNode, AD = window.AudioDestinationNode;
     if (AN && AD && !AN.prototype.connect.__dewTap) {
       const connect = AN.prototype.connect;
       const tapped = new WeakMap();
-      const wrapped = function (dest, ...rest) {
-        const r = connect.call(this, dest, ...rest);
+      tapAudioDest = (src, dest) => {
         try {
-          if (dest instanceof AD && dest.context && dest.context.createAnalyser) {
+          if (src && dest instanceof AD && dest.context && dest.context.createAnalyser) {
             const ctx = dest.context;
             let a = tapped.get(ctx);
             if (!a) {
@@ -2191,10 +2375,18 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
                 });
               }
             }
-            connect.call(this, a);
+            // AudioNode.connect(sameDestination) is idempotent per Web Audio spec, while calling it without a
+            // source-seen skip ensures src.disconnect() followed by reconnecting to ctx.destination restores the tap.
+            connect.call(src, a);
             if (ctx.state === 'running') ensureWebAudioPoll();
           }
         } catch (e) {}
+      };
+      // When patch 0056's native Blink AudioNode::connect hook is active, Blink owns destination tapping for both
+      // normal and pre-cached AudioNode.prototype.connect calls; the wrapper keeps __dewTap for diagnostics only.
+      const wrapped = function (dest, ...rest) {
+        const r = connect.call(this, dest, ...rest);
+        if (!nativeAudioTap) tapAudioDest(this, dest);
         return r;
       };
       wrapped.__dewTap = true;
@@ -2346,15 +2538,19 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
       }
     }, true);
     // The flag off (turned off after these went in), every wrapper is the original: same call, its own promise.
-    wrapMethod(window.Navigator && Navigator.prototype, 'requestMediaKeySystemAccess', (target, self, args) => {
-      if (!drmWatch) return Reflect.apply(target, self, args);
-      const ks = typeof args[0] === 'string' ? args[0] : String(args[0]);
-      return settled(Reflect.apply(target, self, args), () => { if (protectedKS(ks)) granted = true; }, () => {
-        if (!protectedKS(ks) || refusalTold) return;
-        refused = refused || ks;
-        watchMedia();
+    // When patch 0056's native Blink hook is active (nativeAudioTap), Blink reports all requestMediaKeySystemAccess
+    // outcomes directly through onRmksaResult (including pre-cached references), so skip the JS wrapper here.
+    if (!nativeAudioTap) {
+      wrapMethod(window.Navigator && Navigator.prototype, 'requestMediaKeySystemAccess', (target, self, args) => {
+        if (!drmWatch) return Reflect.apply(target, self, args);
+        const ks = typeof args[0] === 'string' ? args[0] : String(args[0]);
+        return settled(Reflect.apply(target, self, args), () => { if (protectedKS(ks)) granted = true; }, () => {
+          if (!protectedKS(ks) || refusalTold) return;
+          refused = refused || ks;
+          watchMedia();
+        });
       });
-    });
+    }
     for (const t of ['encrypted', 'loadstart']) {
       document.addEventListener(t, e => { if (drmWatch && e.isTrusted && e.target instanceof HTMLMediaElement) rearm(e.target); }, true);
     }
@@ -2421,25 +2617,32 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
   };
   if (drmWatch) installDrm();
   document.addEventListener('error', onError, true);
+  let hookKeySession = null;
   try {
     const MK = window.MediaKeys && MediaKeys.prototype;
     if (MK && typeof MK.createSession === 'function') {
       const create = MK.createSession;
+      const hookedSessions = new WeakSet();
+      hookKeySession = (self, session) => {
+        try {
+          if (!session || hookedSessions.has(session)) return;
+          hookedSessions.add(session);
+          const ks = drmWatch && keysKS ? keysKS.get(self) || null : null;
+          if (ks) sessionKS.set(session, ks);
+          session.addEventListener('keystatuseschange', () => {
+            const bad = [];
+            let usable = 0;
+            session.keyStatuses.forEach(s => { if (s === 'usable') usable++; else if (s !== 'status-pending') bad.push(s); });
+            if (bad.length) tell(`key session statuses ${[...new Set(bad)].join(',')}`);
+            const broken = bad.find(s => s === 'output-restricted' || s === 'internal-error');
+            if (broken) drm({ kind: 'key-status', keySystem: ks, status: broken, usable });
+          });
+        } catch (e) {}
+      };
       Object.defineProperty(MK, 'createSession', { configurable: true, writable: true, value: new Proxy(create, {
         apply(target, self, args) {
           const session = Reflect.apply(target, self, args);
-          try {
-            const ks = drmWatch && keysKS ? keysKS.get(self) || null : null;
-            if (ks) sessionKS.set(session, ks);
-            session.addEventListener('keystatuseschange', () => {
-              const bad = [];
-              let usable = 0;
-              session.keyStatuses.forEach(s => { if (s === 'usable') usable++; else if (s !== 'status-pending') bad.push(s); });
-              if (bad.length) tell(`key session statuses ${[...new Set(bad)].join(',')}`);
-              const broken = bad.find(s => s === 'output-restricted' || s === 'internal-error');
-              if (broken) drm({ kind: 'key-status', keySystem: ks, status: broken, usable });
-            });
-          } catch (e) {}
+          if (!nativeAudioTap) hookKeySession(self, session);
           return session;
         }
       }) });
@@ -2464,6 +2667,7 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
     } else {
       known.add(el);
     }
+    if (el.error) onError({ target: el, isTrusted: true });
     if (document.hidden) soon(); else schedule();
   };
   if (!fromKeeper) {
@@ -2602,7 +2806,16 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
     soon();
     schedule();
   };
-  return [actFn, onLateEl];
+  const onRmksaResult = (ks, ok) => {
+    if (!drmWatch) return;
+    if (ok) {
+      if (protectedKS(ks)) granted = true;
+    } else if (protectedKS(ks) && !refusalTold) {
+      refused = refused || ks;
+      watchMedia();
+    }
+  };
+  return [actFn, onLateEl, tapAudioDest, hookKeySession, onRmksaResult];
 }))JS";
 
 // theme-color (media-aware), computed page background and MIME type for the "Magic" theme, the width of a scrollbar in
@@ -3851,10 +4064,44 @@ const char kPopupShim[] = R"JS((function (T) {
   install();
 }))JS";
 
+class HelperApp;
+HelperApp* g_helper_app = nullptr;
+
 class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadHandler {
  public:
+  HelperApp() { g_helper_app = this; }
+  ~HelperApp() override {
+    if (g_helper_app == this) {
+      g_helper_app = nullptr;
+    }
+  }
+
   CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler() override { return this; }
   CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
+
+  static void OnNativeFormWakeTrampoline(uint64_t hi, uint64_t lo) {
+    if (g_helper_app) {
+      g_helper_app->OnNativeFormWake(hi, lo);
+    }
+  }
+
+  static void OnNativeTrustedInputTrampoline(uint64_t hi, uint64_t lo) {
+    if (g_helper_app) {
+      g_helper_app->OnNativeTrustedInput(hi, lo);
+    }
+  }
+
+  static void OnNativeFormSubmitTrampoline(uint64_t hi, uint64_t lo, int kind) {
+    if (g_helper_app) {
+      g_helper_app->OnNativeFormSubmit(hi, lo, kind);
+    }
+  }
+
+  static void OnNativeMediaWakeTrampoline(uint64_t hi, uint64_t lo, int kind) {
+    if (g_helper_app) {
+      g_helper_app->OnNativeMediaWake(hi, lo, kind);
+    }
+  }
 
   // A main frame committed a document in this renderer (before the engine hears of the commit and asks about it,
   // DEW_MSG_CONTENT): the document of the moment, not loaded yet. One per page: its earlier main frame here is
@@ -3869,9 +4116,36 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     // synchronous scripts cannot bypass the gate, while skipping empty/about:/data:/non-loopback-http subframes so
     // blank and insecure iframes never force V8 context creation.
     if (frame) {
-      context_created_.erase(frame->GetIdentifier().ToString());
+      const std::string fkey = frame->GetIdentifier().ToString();
+      context_created_.erase(fkey);
+      no_field_scripts_.erase(fkey);
+      if (!frame->IsMain()) {
+        if (loading_subframes_.size() > subframe_cache_prune_at_ ||
+            no_field_scripts_.size() > subframe_cache_prune_at_) {
+          PruneDeadSubframeCaches();
+        }
+        loading_subframes_.insert(fkey);
+        deferred_subframe_wakes_.erase(fkey);
+      }
+      if (browser) {
+        RegisterFrameToken(browser->GetIdentifier(), fkey);
+        if (NativePrintHoldActive()) {
+          auto bit = browsers_.find(browser->GetIdentifier());
+          if (bit != browsers_.end() && bit->second.shown >= 0) {
+            PushFrameShown(fkey, bit->second.shown);
+          }
+        }
+      }
     }
-    if (frame && NativePasskeyGateActive()) {
+    // Developer mode's "Run this page without Dew": no passkey stand-ins, no native broken-link/print-hold hooks, and
+    // no spare's notification mute here either (OnContextCreated and SetUpDocument skip the rest).
+    const bool without_dew = frame && browser && RunsWithoutDewAtLoadStart(browser, frame);
+    if (frame) {
+      PushFrameNativeHooks(browser, frame, without_dew);
+    }
+    if (without_dew) {
+      // nothing of Dew's in this document
+    } else if (frame && NativePasskeyGateActive()) {
       // With patch 0049 enforcing the passkey gate natively inside Blink, skip creating eager V8 contexts for
       // script-free subframes (e.g. ads/trackers/blank iframes). Still realize the main-world context for main frames
       // (1 per tab, for color/media/edit/content observers and Tweaks) and for subframes matched by a non-deferred user
@@ -3897,6 +4171,9 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
             if (!needs_context && it->second.scripts) {
               for (const auto& s : *it->second.scripts) {
                 if (SkipScript(s.name) || !ScriptApplies(s, parsed_url, is_http_or_https, /*is_main=*/false)) {
+                  continue;
+                }
+                if (NativeBrokenLinkRepairActive() && s.name == "dew-broken-link-repair") {
                   continue;
                 }
                 if (late_fields && s.start && s.prelude == kFieldsPrelude && s.prelude_source) {
@@ -3949,7 +4226,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
         }
       }
     }
-    if (browser && frame) {
+    if (browser && frame && !without_dew) {
       auto bit = browsers_.find(browser->GetIdentifier());
       if (bit != browsers_.end() && bit->second.speculative_preload == 1) {
         const std::string url = frame->GetURL().ToString();
@@ -3972,20 +4249,97 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     content_[current] = MainContent();
   }
 
+  void OnLoadEnd(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int /*httpStatusCode*/) override {
+    if (!frame || frame->IsMain()) {
+      return;
+    }
+    const std::string fkey = frame->GetIdentifier().ToString();
+    loading_subframes_.erase(fkey);
+    auto wit = deferred_subframe_wakes_.find(fkey);
+    if (wit == deferred_subframe_wakes_.end()) {
+      return;
+    }
+    const int browser_id = browser ? browser->GetIdentifier() : wit->second.browser_id;
+    auto bit = browsers_.find(browser_id);
+    if (bit != browsers_.end() && bit->second.shown == 0) {
+      return;
+    }
+    deferred_subframe_wakes_.erase(wit);
+    if (browser && !RunsWithoutDewAtLoadStart(browser, frame)) {
+      ArmSubframeFields(browser_id, frame, "engine", /*replay_focusin=*/false);
+    }
+  }
+
+  void OnLoadError(CefRefPtr<CefBrowser> /*browser*/,
+                   CefRefPtr<CefFrame> frame,
+                   ErrorCode /*errorCode*/,
+                   const CefString& /*errorText*/,
+                   const CefString& /*failedUrl*/) override {
+    if (!frame || frame->IsMain()) {
+      return;
+    }
+    const std::string fkey = frame->GetIdentifier().ToString();
+    loading_subframes_.erase(fkey);
+    deferred_subframe_wakes_.erase(fkey);
+  }
+
   // The renderer's High refresh rate at its start (patch 0027), before any page: only when the browser process says
-  // the switch is live (an engine without the patch never has the switch).
+  // the switch is live (an engine without the patch never has the switch). Also activate patch 0051/0056 native Blink
+  // hooks once per renderer so subframes run with zero JS bootstrap overhead.
   void OnWebKitInitialized() override {
     CefRefPtr<CefCommandLine> command_line = CefCommandLine::GetGlobalCommandLine();
     if (command_line && command_line->HasSwitch(kMainFrameFullRateSwitch)) {
       SetMainFrameFullRate(command_line->GetSwitchValue(kMainFrameFullRateSwitch).ToString() == "1");
+    }
+    // Developer mode's pages without Dew when this renderer started ("<id>:<site>;…").
+    if (command_line && command_line->HasSwitch("dew-no-dew-sites")) {
+      const std::string list = command_line->GetSwitchValue("dew-no-dew-sites").ToString();
+      size_t start = 0;
+      while (start < list.size()) {
+        size_t end = list.find(';', start);
+        const std::string item = list.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        const size_t colon = item.find(':');
+        if (colon != std::string::npos && colon > 0) {
+          no_dew_sites_[atoi(item.substr(0, colon).c_str())] = item.substr(colon + 1);
+        }
+        if (end == std::string::npos) {
+          break;
+        }
+        start = end + 1;
+      }
+    }
+    auto& nb = NativeBootstrap();
+    if (nb.broken_link && nb.set_frame_native_hooks && nb.broken_link(1) == 1) {
+      nb.broken_link_active = true;
+    }
+    if (!kNoEditObserver && nb.trusted_input && nb.trusted_input(&OnNativeTrustedInputTrampoline) == 1) {
+      nb.edit_active = true;
+    }
+    if (!kNoNativeBootstrap && nb.form_submit && nb.form_submit(&OnNativeFormSubmitTrampoline) == 1) {
+      nb.form_submit_active = true;
+    }
+    if (nb.print_hold && nb.set_frame_shown && nb.set_frame_native_hooks && nb.print_hold(1) == 1) {
+      nb.print_hold_active = true;
+    }
+    if (!kNoMediaObserver && nb.media_wake && nb.capture_media_v2 && nb.media_wake(&OnNativeMediaWakeTrampoline) == 1) {
+      nb.media_wake_active = true;
+    }
+    // Probe form-signal exports so SetFormWakeCallbackExport() and FocusedControlIsCandidateExport() are populated
+    // before pages commit.
+    (void)NativeFormSignalExport();
+    if (!kNoNativeBootstrap && SetFormWakeCallbackExport() &&
+        SetFormWakeCallbackExport()(&OnNativeFormWakeTrampoline) == 1) {
+      nb.form_wake_active = true;
     }
   }
 
   // CEF makes a browser object here per page view, so a page can have two for a moment (a navigation's new view, with
   // the same browser id): its data is the page's, kept until the last of them goes.
   void OnBrowserCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDictionaryValue> extra_info) override {
-    ++browser_objects_[browser->GetIdentifier()];
-    BrowserData& d = browsers_[browser->GetIdentifier()];
+    const int id = browser->GetIdentifier();
+    ++browser_objects_[id];
+    live_browsers_[id].push_back(browser);
+    BrowserData& d = browsers_[id];
     if (extra_info) {
       // The scripts the browser was created with: never older ones over those an update ("dew.scripts") brought.
       const int version = extra_info->HasKey("scriptsVersion") ? extra_info->GetInt("scriptsVersion") : -1;
@@ -4070,16 +4424,57 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     if (blank != initial_empty_.end() && blank->second.context->IsSame(context)) {
       initial_empty_.erase(blank);
     }
+    auto armed_sf = frame ? armed_subframe_fields_.find(frame->GetIdentifier().ToString()) : armed_subframe_fields_.end();
+    if (armed_sf != armed_subframe_fields_.end() && armed_sf->second->IsSame(context)) {
+      armed_subframe_fields_.erase(armed_sf);
+    }
+    if (frame) {
+      const std::string fkey = frame->GetIdentifier().ToString();
+      auto nfs = no_field_scripts_.find(fkey);
+      if (nfs != no_field_scripts_.end() && nfs->second.context->IsSame(context)) {
+        no_field_scripts_.erase(nfs);
+      }
+      loading_subframes_.erase(fkey);
+      deferred_subframe_wakes_.erase(fkey);
+    }
   }
 
   void OnBrowserDestroyed(CefRefPtr<CefBrowser> browser) override {
     const int id = browser->GetIdentifier();
+    auto lit = live_browsers_.find(id);
+    if (lit != live_browsers_.end()) {
+      auto& vec = lit->second;
+      vec.erase(std::remove_if(vec.begin(), vec.end(),
+                               [&](const CefRefPtr<CefBrowser>& b) { return !b || b->IsSame(browser); }),
+                vec.end());
+      if (vec.empty()) {
+        live_browsers_.erase(lit);
+      }
+    }
     auto objects = browser_objects_.find(id);
     if (objects != browser_objects_.end() && --objects->second > 0) {
       return;  // the page's other view still uses them
     }
     browser_objects_.erase(id);
     browsers_.erase(id);
+    for (auto it = token_to_frame_.begin(); it != token_to_frame_.end();) {
+      if (it->second.browser_id == id) {
+        loading_subframes_.erase(it->second.frame_id);
+        deferred_subframe_wakes_.erase(it->second.frame_id);
+        no_field_scripts_.erase(it->second.frame_id);
+        it = token_to_frame_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    for (auto it = deferred_subframe_wakes_.begin(); it != deferred_subframe_wakes_.end();) {
+      if (it->second.browser_id == id) {
+        loading_subframes_.erase(it->first);
+        it = deferred_subframe_wakes_.erase(it);
+      } else {
+        ++it;
+      }
+    }
     UpdateNativeFormSignal();
     auto frame = main_frames_.find(id);
     if (frame != main_frames_.end()) {
@@ -4098,7 +4493,22 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     }
     const std::string frame_key = frame->GetIdentifier().ToString();
     context_created_[frame_key] = context;
-    CefRefPtr<CefV8Value> global = context->GetGlobal();
+    // Developer mode's "Run this page without Dew": nothing of Dew's in this document (no window.dew, passkey stand-ins,
+    // observers, native broken-link/print-hold hooks, or user scripts), as in a plain Chromium.
+    const bool without_dew = RunsWithoutDew(browser, frame, context);
+    PushFrameNativeHooks(browser, frame, without_dew);
+    if (without_dew) {
+      return;
+    }
+    if (browser) {
+      RegisterFrameToken(browser->GetIdentifier(), frame_key);
+      if (NativePrintHoldActive()) {
+        auto bit = browsers_.find(browser->GetIdentifier());
+        if (bit != browsers_.end() && bit->second.shown >= 0) {
+          PushFrameShown(frame_key, bit->second.shown);
+        }
+      }
+    }
     const std::string url = frame->GetURL().ToString();
     // For http(s):// documents OnLoadStart runs right before page scripts, after Blink installs secure-context
     // interfaces, so avoid compiling kPasskeyGate twice (and queuing retry timers) in OnContextCreated unless the
@@ -4108,34 +4518,15 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       InstallPasskeyGate(frame, context, may_defer_passkey);
     }
 
-    CefRefPtr<Bridge> bridge = new Bridge();
-    // window.dew.postMessage(name, body)
-    CefRefPtr<CefV8Value> dew = CefV8Value::CreateObject(nullptr, nullptr);
-    dew->SetValue("postMessage", CefV8Value::CreateFunction("postMessage", bridge),
-                      static_cast<cef_v8_propertyattribute_t>(V8_PROPERTY_ATTRIBUTE_READONLY | V8_PROPERTY_ATTRIBUTE_DONTDELETE));
-    // Patch 0026: read by the field detector at document start (before the user scripts below), so its watch drops the
-    // page-wide observer while nothing is watched. Only where the engine's wakes reach the page's scripts.
-    {
-      auto data = browsers_.find(browser->GetIdentifier());
-      if (data != browsers_.end() && NativeFormSignalActive(data->second)) {
-        dew->SetValue("nativeFormSignal", CefV8Value::CreateInt(1),
-                      static_cast<cef_v8_propertyattribute_t>(V8_PROPERTY_ATTRIBUTE_READONLY | V8_PROPERTY_ATTRIBUTE_DONTDELETE));
-      }
-      // Which link of the native path holds in this renderer, for the app's diagnostics (DewBrowser debugInfo
-      // "nativeFormSignalRenderer"): sent once per browser (or if the state changes) instead of every navigation.
-      if (data != browsers_.end() && frame->IsMain() && UsesFieldWatch(data->second)) {
-        std::string report = NativeFormSignalReport(data->second);
-        if (report != data->second.last_nfs_report) {
-          data->second.last_nfs_report = report;
-          CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(kMsgNativeFormSignal);
-          msg->GetArgumentList()->SetString(0, report);
-          frame->SendProcessMessage(PID_BROWSER, msg);
-        }
-      }
+    // Patch 0056: zero-JS subframe fast-path. When all subframe hooks (passkey gate, broken-link, edit, print hold,
+    // media wake, and form wake/submit/focus) are native in Blink and no non-deferred user script matches this
+    // subframe, skip window.dew, kFrameBootstrap, Proxies, capture listeners, and JS evaluation completely.
+    if (!frame->IsMain() && NativeSubframeBootstrapActive() && browser &&
+        IsZeroJSSubframeEligible(browser->GetIdentifier(), frame_key, url)) {
+      return;
     }
-    global->SetValue("dew", dew,
-                     static_cast<cef_v8_propertyattribute_t>(V8_PROPERTY_ATTRIBUTE_READONLY | V8_PROPERTY_ATTRIBUTE_DONTENUM |
-                                                             V8_PROPERTY_ATTRIBUTE_DONTDELETE));
+
+    CefRefPtr<Bridge> bridge = EnsureDewBridge(browser, frame, context);
     // Made for a main frame's initial empty document (no URL yet, or about:blank): Blink keeps this window, context and
     // all, when the frame's first navigation goes to a page of the same origin (a pop-up `window.open` sends straight to
     // a page of the opener's site), and then makes no new context for that page. Its setup below then waits for its
@@ -4176,6 +4567,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       }
       *done = true;
       context_created_[f->GetIdentifier().ToString()] = current;  // this document's context, as OnContextCreated notes it
+      PushFrameNativeHooks(browser, f, RunsWithoutDew(browser, f, current));
       SetUpDocument(browser, f, current, bridge);
       return nullptr;
     });
@@ -4185,10 +4577,71 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
 
   static bool IsInitialEmptyURL(const std::string& url) { return url.empty() || url == "about:blank"; }
 
+  // Developer mode's "Run this page without Dew" (`kMsgNoDew`): the page's site, "" when it's off. Kept for the
+  // process's life, not with the page's objects here: a page whose last frame left this renderer and comes back (its
+  // next document's frame) still has it, before any message for that frame could arrive.
+  const std::string& NoDewSite(CefRefPtr<CefBrowser> browser) {
+    static const std::string kNone;
+    auto it = browser ? no_dew_sites_.find(browser->GetIdentifier()) : no_dew_sites_.end();
+    return it == no_dew_sites_.end() ? kNone : it->second;
+  }
+  std::map<int, std::string> no_dew_sites_;
+
+  // This document of the page gets nothing of Dew's: the page runs without Dew and the document's top-level site is the
+  // one it holds for. The top level is the main frame's document: this frame's own address for the main frame, else
+  // the main frame's when it's in this process, else the top origin Blink gives the frame (`location.ancestorOrigins`,
+  // which an out-of-process frame has). So a frame told the site before a navigation to another site left it (a
+  // new site's renderer is told at its frame's creation, the navigation's end only later) still sets up that site's
+  // documents. A main frame's initial empty document in such a page gets nothing either.
+  bool RunsWithoutDew(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) {
+    const std::string& site = NoDewSite(browser);
+    if (site.empty() || !frame) {
+      return false;
+    }
+    if (frame->IsMain()) {
+      const std::string url = frame->GetURL().ToString();
+      return IsInitialEmptyURL(url) || HostInSite(HostOfURL(url), site);
+    }
+    std::string top;
+    CefRefPtr<CefFrame> main = browser->GetMainFrame();
+    if (main && main->IsValid()) {
+      top = main->GetURL().ToString();
+    }
+    if (top.empty() && context && context->IsValid()) {
+      CefRefPtr<CefV8Value> ret;
+      CefRefPtr<CefV8Exception> exc;
+      if (context->Eval("(()=>{try{const a=location.ancestorOrigins;return a&&a.length?a[a.length-1]:''}catch(e){return ''}})()",
+                        "", 1, ret, exc) &&
+          ret && ret->IsString()) {
+        top = ret->GetStringValue().ToString();
+      }
+    }
+    return HostInSite(HostOfURL(top), site);
+  }
+
+  // The same at a document's load start, where no context is made for it: the main frame by its address, any other
+  // frame of such a page as the main frame's (or as without Dew when that's in another process: its context's setup,
+  // made later, decides by its top origin).
+  bool RunsWithoutDewAtLoadStart(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame) {
+    const std::string& site = NoDewSite(browser);
+    if (site.empty()) {
+      return false;
+    }
+    if (frame->IsMain()) {
+      return HostInSite(HostOfURL(frame->GetURL().ToString()), site);
+    }
+    CefRefPtr<CefFrame> main = browser->GetMainFrame();
+    const std::string top = main && main->IsValid() ? main->GetURL().ToString() : "";
+    return top.empty() || HostInSite(HostOfURL(top), site);
+  }
+
   // A main world's per-document part: observers, print hold, the content-loaded report, the frame's bootstrap and the
   // user scripts, for the frame's document of now.
   void SetUpDocument(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context,
                      CefRefPtr<Bridge> bridge) {
+    if (RunsWithoutDew(browser, frame, context)) {
+      return;
+    }
     const std::string frame_key = frame->GetIdentifier().ToString();
     const std::string url = frame->GetURL().ToString();
     const bool is_main = frame->IsMain();
@@ -4217,6 +4670,9 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
         if (SkipScript(s.name) || !ScriptApplies(s, parsed_url, is_http_or_https, is_main)) {
           continue;
         }
+        if (NativeBrokenLinkRepairActive() && s.name == "dew-broken-link-repair") {
+          continue;
+        }
         if (late_fields && s.start && s.prelude == kFieldsPrelude && s.prelude_source) {
           if (!held_fields.prelude_source) {
             held_fields.prelude_source = s.prelude_source;
@@ -4230,7 +4686,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
 
     static const bool kMediaEager = getenv("DEW_MEDIA_EAGER") != nullptr;
     int boot_flags = 0;
-    if (!kNoEditObserver) {
+    if (!kNoEditObserver && !NativeEditObserverActive()) {
       if (is_web) {
         boot_flags |= kBootEditNormal;
       } else if (is_blank_of_web) {
@@ -4238,14 +4694,16 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       }
     }
     if (is_web || is_blank_of_web) {
-      boot_flags |= kBootPrintHold;
+      if (!NativePrintHoldActive()) {
+        boot_flags |= kBootPrintHold;
+      }
       media_controls_.erase(frame_key);
       if (!kNoMediaObserver) {
         const bool drm_watch = it != browsers_.end() && it->second.drm_watch > 0;
-        if (kMediaEager || drm_watch) {
+        if (kMediaEager || (drm_watch && !NativeMediaWakeActive())) {
           InstallFullMediaObserver(context, frame_key, nullptr, bridge, /*from_keeper=*/false,
-                                   /*native_media_hook=*/false, drm_watch);
-        } else {
+                                   /*native_media_hook=*/NativeMediaWakeActive(), drm_watch);
+        } else if (!NativeMediaWakeActive()) {
           boot_flags |= kBootMediaKeeper;
         }
       }
@@ -4256,7 +4714,10 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     if (is_main) {
       boot_flags |= kBootContentObserver;
     }
-    if (!held_fields.scripts.empty()) {
+    // On subframes with native bootstrap active, fields arm lazily via C++ (0051 wake / focus / submit / ancestor walk)
+    // instead of evaluating kBootFieldsKeeper JS.
+    const bool native_subframe_fields = !is_main && NativeSubframeBootstrapActive();
+    if (!held_fields.scripts.empty() && !native_subframe_fields) {
       held_fields.context = context;
       boot_flags |= kBootFieldsKeeper;
       for (const auto& s : held_fields.scripts) {
@@ -4299,8 +4760,11 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     const auto prelude_ran = [&preludes_run](const std::string& name) {
       return std::find(preludes_run.begin(), preludes_run.end(), name) != preludes_run.end();
     };
+    bool eager_fields_ran = false;
+    bool eager_fields_ok = true;
     for (const UserScript* sp : run_scripts) {
       const UserScript& s = *sp;
+      const bool is_fields_script = s.prelude == kFieldsPrelude;
       const bool needs_prelude = s.prelude_source && !prelude_ran(s.prelude);
       std::string code;
       if (s.start) {
@@ -4308,7 +4772,10 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
           preludes_run.push_back(s.prelude);
           CefRefPtr<CefV8Value> ret;
           CefRefPtr<CefV8Exception> exc;
-          context->Eval(*s.prelude_source, "dew-user-script://" + s.prelude, 1, ret, exc);
+          const bool ok = context->Eval(*s.prelude_source, "dew-user-script://" + s.prelude, 1, ret, exc) && !exc;
+          if (is_fields_script && !ok) {
+            eager_fields_ok = false;
+          }
         }
         code = s.source;
       } else {
@@ -4319,7 +4786,16 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       }
       CefRefPtr<CefV8Value> ret;
       CefRefPtr<CefV8Exception> exc;
-      context->Eval(code, "dew-user-script://" + s.name, 1, ret, exc);
+      const bool ok = context->Eval(code, "dew-user-script://" + s.name, 1, ret, exc) && !exc;
+      if (is_fields_script) {
+        eager_fields_ran = true;
+        if (!ok) {
+          eager_fields_ok = false;
+        }
+      }
+    }
+    if (!is_main && eager_fields_ran && eager_fields_ok) {
+      armed_subframe_fields_[frame_key] = context;
     }
   }
 
@@ -4347,19 +4823,31 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       }
     }
     const std::string key = frame->GetIdentifier().ToString();
-    if (NativePasskeyGateActive() && !frame->IsMain() && editable && node && node->IsFormControlElement() &&
-        context_created_.find(key) == context_created_.end()) {
-      // A script-free subframe skipped eager V8 context creation in OnLoadStart; realize it on first focus of a form
-      // control, evaluate field scripts directly, and replay focusin so autofill/password popups open on the first click.
-      eager_fields_on_context_created_.insert(key);
-      CefRefPtr<CefV8Context> ctx = frame->GetV8Context();
-      eager_fields_on_context_created_.erase(key);
-      if (ctx && ctx->IsValid() && ctx->Enter()) {
-        CefRefPtr<CefV8Value> ret;
-        CefRefPtr<CefV8Exception> exc;
-        ctx->Eval("if(document.activeElement){document.activeElement.dispatchEvent(new FocusEvent('focusin',{bubbles:true}));}",
-                  "", 1, ret, exc);
-        ctx->Exit();
+    if (!frame->IsMain() && editable && node && node->IsFormControlElement() && browser &&
+        !RunsWithoutDewAtLoadStart(browser, frame)) {
+      if (NativeSubframeBootstrapActive()) {
+        uint64_t hi = 0, lo = 0;
+        if (ParseFrameTokenHex(key, &hi, &lo)) {
+          const auto& nb = NativeBootstrap();
+          const bool recent_user = nb.recent_input && nb.recent_input(hi, lo, 1000) == 1;
+          const bool candidate = FocusedControlIsCandidateExport() && FocusedControlIsCandidateExport()(hi, lo);
+          if (recent_user || candidate) {
+            ArmSubframeFields(browser->GetIdentifier(), frame, "focusin", /*replay_focusin=*/true);
+          }
+        }
+      } else if (NativePasskeyGateActive() && context_created_.find(key) == context_created_.end()) {
+        // A script-free subframe skipped eager V8 context creation in OnLoadStart; realize it on first focus of a form
+        // control, evaluate field scripts directly, and replay focusin so autofill/password popups open on the first click.
+        eager_fields_on_context_created_.insert(key);
+        CefRefPtr<CefV8Context> ctx = frame->GetV8Context();
+        eager_fields_on_context_created_.erase(key);
+        if (ctx && ctx->IsValid() && ctx->Enter()) {
+          CefRefPtr<CefV8Value> ret;
+          CefRefPtr<CefV8Exception> exc;
+          ctx->Eval("if(document.activeElement){document.activeElement.dispatchEvent(new FocusEvent('focusin',{bubbles:true}));}",
+                    "", 1, ret, exc);
+          ctx->Exit();
+        }
       }
     }
     auto it = focus_.find(key);
@@ -4385,6 +4873,9 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
         d.version = version;
         d.scripts = SharedScripts(version, args->GetList(1));
         UpdateNativeFormSignal();
+        if (NativeBrokenLinkRepairActive() || NativePrintHoldActive()) {
+          PushBrowserNativeHooks(browser);
+        }
       }
       return true;
     }
@@ -4393,7 +4884,9 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       return true;
     }
     if (name == kMsgDrmWatch) {
-      const bool on = message->GetArgumentList()->GetBool(0);
+      CefRefPtr<CefListValue> args = message->GetArgumentList();
+      const bool on = args->GetBool(0);
+      const bool is_toggle = args->GetSize() > 1 && args->GetBool(1);
       browsers_[browser->GetIdentifier()].drm_watch = on ? 1 : 0;
       // A document that started before the flag came (it's sent at frame attach and on a toggle): told now.
       if (frame) {
@@ -4426,9 +4919,15 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
               pending_media_.erase(pit);
               if (ctx && ctx->IsValid() && ctx->Enter()) {
                 InstallFullMediaObserver(ctx, fkey, nullptr, new Bridge(), /*from_keeper=*/false,
-                                         /*native_media_hook=*/false, /*drm_watch=*/true);
+                                         /*native_media_hook=*/NativeMediaWakeActive(), /*drm_watch=*/true);
                 ctx->Exit();
               }
+            }
+          } else if (is_toggle && NativeMediaWakeActive() && !kNoMediaObserver &&
+                     !RunsWithoutDewAtLoadStart(browser, frame)) {
+            const std::string url = frame->GetURL().ToString();
+            if (IsWeb(url) || IsBlankFrameOfWebPage(frame)) {
+              ArmFrameMedia(browser->GetIdentifier(), frame, /*drm_watch=*/true);
             }
           }
         }
@@ -4436,14 +4935,76 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       return true;
     }
     if (name == kMsgShown) {
-      browsers_[browser->GetIdentifier()].shown = message->GetArgumentList()->GetBool(0) ? 1 : 0;
-      if (frame && message->GetArgumentList()->GetBool(0)) {
+      const bool shown = message->GetArgumentList()->GetBool(0);
+      const int bid = browser->GetIdentifier();
+      browsers_[bid].shown = shown ? 1 : 0;
+      if (NativePrintHoldActive()) {
+        if (frame) {
+          PushFrameShown(frame->GetIdentifier().ToString(), shown ? 1 : 0);
+        }
+        PushBrowserShown(browser, shown ? 1 : 0);
+      } else if (frame && shown) {
         PageShownChanged(frame);
+      }
+      if (shown) {
+        FlushDeferredSubframeWakesForBrowser(browser, bid);
+      }
+      return true;
+    }
+    if (name == kMsgNoDew) {
+      CefRefPtr<CefListValue> args = message->GetArgumentList();
+      const int id = args->GetSize() > 1 ? args->GetInt(1) : browser->GetIdentifier();
+      const std::string site = args->GetString(0).ToString();
+      if (site.empty()) {
+        no_dew_sites_.erase(id);
+      } else {
+        no_dew_sites_[id] = site;
+      }
+      if (NativeBrokenLinkRepairActive() || NativePrintHoldActive()) {
+        auto lit = live_browsers_.find(id);
+        if (lit != live_browsers_.end()) {
+          for (const auto& b : lit->second) {
+            PushBrowserNativeHooks(b);
+          }
+        } else {
+          PushBrowserNativeHooks(browser);
+        }
       }
       return true;
     }
     if (name == kMsgSpeculativePreload) {
       browsers_[browser->GetIdentifier()].speculative_preload = message->GetArgumentList()->GetBool(0) ? 1 : 0;
+      return true;
+    }
+    if (name == kMsgArmSubframe) {
+      CefRefPtr<CefListValue> args = message->GetArgumentList();
+      if (frame && !frame->IsMain()) {
+        const bool armed = ArmSubframeFields(browser->GetIdentifier(), frame, "ancestor", /*replay_focusin=*/false);
+        if (args && args->GetSize() >= 2) {
+          CefRefPtr<CefProcessMessage> ack = CefProcessMessage::Create(kMsgArmSubframeAck);
+          ack->GetArgumentList()->SetInt(0, args->GetInt(0));
+          ack->GetArgumentList()->SetString(1, args->GetString(1));
+          ack->GetArgumentList()->SetBool(2, armed);
+          frame->SendProcessMessage(PID_BROWSER, ack);
+        }
+      }
+      return true;
+    }
+    if (name == kMsgAncestorsArmed) {
+      if (frame && !frame->IsMain() && !RunsWithoutDewAtLoadStart(browser, frame)) {
+        CefRefPtr<CefV8Context> ctx = frame->GetV8Context();
+        if (ctx && ctx->IsValid() && ctx->Enter()) {
+          CefRefPtr<CefV8Value> global = ctx->GetGlobal();
+          for (const char* prop : {"__dewPasswords", "__dewAutofill"}) {
+            CefRefPtr<CefV8Value> obj = global ? global->GetValue(prop) : nullptr;
+            CefRefPtr<CefV8Value> fn = (obj && obj->IsObject()) ? obj->GetValue("repostOffset") : nullptr;
+            if (fn && fn->IsFunction()) {
+              fn->ExecuteFunction(obj, {});
+            }
+          }
+          ctx->Exit();
+        }
+      }
       return true;
     }
     if (name == kMsgMediaControl) {
@@ -4496,6 +5057,14 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       return true;
     }
     if (name == kMsgPageWidthFit && source_process == PID_BROWSER) {
+      // Developer mode's "Run this page without Dew": no width fit's script in the page (it fits nothing then).
+      if (frame && frame->IsMain() && RunsWithoutDewAtLoadStart(browser, frame)) {
+        CefRefPtr<CefListValue> args = message->GetArgumentList();
+        if (args && args->GetSize() >= 2 && args->GetInt(1)) {
+          SendWidthFit(frame, args->GetInt(0), args->GetInt(1));  // "not measured", as for a page without a context
+        }
+        return true;
+      }
       HandleWidthFit(frame, message->GetArgumentList());
       return true;
     }
@@ -4503,7 +5072,8 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       const int query = message->GetArgumentList()->GetInt(0);
       bool ok = false;
       std::string text;
-      if (frame->IsValid() && frame->IsMain()) {
+      // Without Dew (developer mode): no sample read in the page; the answer says none.
+      if (frame->IsValid() && frame->IsMain() && !RunsWithoutDewAtLoadStart(browser, frame)) {
         CefRefPtr<CefV8Context> ctx = frame->GetV8Context();
         if (ctx && ctx->IsValid() && ctx->Enter()) {
           CefRefPtr<CefV8Value> retval;
@@ -4669,6 +5239,23 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     if (state == native_form_signal_) {
       return;
     }
+    // 0051 (0026 v4): fast coalesced Blink classifier (+ mode 3 skipping Chrome AutofillAgent when Dew owns autofill).
+    // Keep mode 2 when Chromium conditional passkeys are enabled or when DEW_ENGINE_FORM_SIGNAL=v2 asks for autofill
+    // compatibility mode; report v4 honestly in both cases since 0051 replaces the v2/v3 classifier.
+    if (NativeFormSignalV4Export()) {
+      const int v4_mode = kFormSignalRequestedMode == 1
+                              ? 1
+                              : ((kFormSignalRequestedMode == 2 || kChromiumPasskeyFlows.conditional) ? 2 : 3);
+      if (NativeFormSignalV4Export()(wanted ? v4_mode : 0) == 4) {
+        native_form_signal_ = state;
+        form_signal_v2_ = true;
+        form_signal_v3_ = (v4_mode == 3);
+        form_signal_v4_ = true;
+        return;
+      }
+      NativeFormSignalV4Export()(0);
+      form_signal_v4_ = false;
+    }
     // 0040 (0026 v3): coalesced narrow signal + skip Chrome's own AutofillAgent extraction when Dew owns autofill.
     // Keep mode 2 when Chromium conditional passkeys are enabled so PasswordAutofillAgent stays active for them.
     if (NativeFormSignalV3Export() && kFormSignalRequestedMode == 3 && !kChromiumPasskeyFlows.conditional) {
@@ -4676,6 +5263,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
         native_form_signal_ = state;
         form_signal_v2_ = true;
         form_signal_v3_ = true;
+        form_signal_v4_ = false;
         return;
       }
       NativeFormSignalV3Export()(0);
@@ -4725,8 +5313,12 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       if (NativeFormSignalV2StatsExport()) {
         NativeFormSignalV2StatsExport()(n);
       }
-      const char* label = form_signal_v3_ ? "narrow (v3)"
-                                          : (kFormSignalRequestedMode == 1 ? "broad (v1's filter)" : "narrow");
+      const char* label = form_signal_v4_
+                              ? (kFormSignalRequestedMode == 1
+                                     ? "broad (v1's filter)"
+                                     : (form_signal_v3_ ? "narrow (v4)" : "narrow (v4, autofill-compat)"))
+                              : (form_signal_v3_ ? "narrow (v3)"
+                                                 : (kFormSignalRequestedMode == 1 ? "broad (v1's filter)" : "narrow"));
       state += std::string("; signal v2 ") + label + ": calls " + std::to_string(n[0]) + ", candidates " +
                std::to_string(n[1]) + ", wakes " + std::to_string(n[2]) + ", latched " + std::to_string(n[3]);
     }
@@ -4940,21 +5532,56 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
                                                  bool from_keeper,
                                                  bool native_media_hook = false,
                                                  bool drm_watch = false) {
+    // Guard against re-entrant media wakes (e.g. wrapSession() reading navigator.mediaSession while kMediaObserver is
+    // installing, before media_controls_[key] and the page's media hook are populated).
+    if (!media_arming_in_progress_.insert(key).second) {
+      return CefV8Value::CreateNull();
+    }
+    struct MediaArmGuard {
+      std::set<std::string>& set;
+      const std::string& k;
+      ~MediaArmGuard() { set.erase(k); }
+    } arm_guard{media_arming_in_progress_, key};
     CefRefPtr<CefV8Value> f;
     CefRefPtr<CefV8Exception> exc;
     if (ctx->Eval(kMediaObserver, "dew-internal://observer", 1, f, exc) && f && f->IsFunction()) {
+      const bool native_audio_tap = native_media_hook && NativeMediaWakeActive();
       CefRefPtr<CefV8Value> res =
           f->ExecuteFunction(nullptr, {CefV8Value::CreateFunction("media", bridge),
                                        trigger_el ? trigger_el : CefV8Value::CreateNull(),
                                        CefV8Value::CreateBool(from_keeper),
                                        CefV8Value::CreateBool(native_media_hook),
-                                       CefV8Value::CreateBool(drm_watch)});
+                                       CefV8Value::CreateBool(drm_watch),
+                                       CefV8Value::CreateBool(native_audio_tap)});
       if (res && res->IsArray()) {
         CefRefPtr<CefV8Value> control = res->GetValue(0);
         if (control && control->IsFunction()) {
           media_controls_[key] = {ctx, control};
         }
         CefRefPtr<CefV8Value> late = res->GetValue(1);
+        if (native_media_hook && NativeBootstrap().capture_media_v2 && late && late->IsFunction()) {
+          CefRefPtr<CefV8Value> global = ctx->GetGlobal();
+          global->SetValue("__dewMediaHook", late, V8_PROPERTY_ATTRIBUTE_DONTENUM);
+          if (res->GetArrayLength() >= 3) {
+            CefRefPtr<CefV8Value> audio_tap = res->GetValue(2);
+            if (audio_tap && audio_tap->IsFunction()) {
+              global->SetValue("__dewAudioTap", audio_tap, V8_PROPERTY_ATTRIBUTE_DONTENUM);
+            }
+          }
+          if (res->GetArrayLength() >= 4) {
+            CefRefPtr<CefV8Value> ks_hook = res->GetValue(3);
+            if (ks_hook && ks_hook->IsFunction()) {
+              global->SetValue("__dewKeySessionHook", ks_hook, V8_PROPERTY_ATTRIBUTE_DONTENUM);
+            }
+          }
+          if (res->GetArrayLength() >= 5) {
+            CefRefPtr<CefV8Value> rmksa_hook = res->GetValue(4);
+            if (rmksa_hook && rmksa_hook->IsFunction()) {
+              global->SetValue("__dewRmksaResult", rmksa_hook, V8_PROPERTY_ATTRIBUTE_DONTENUM);
+            }
+          }
+          (void)NativeBootstrap().capture_media_v2();
+        }
         if (late && late->IsFunction()) {
           return late;
         }
@@ -5133,16 +5760,625 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     }
   }
 
-  static void EvaluatePendingFields(CefRefPtr<CefV8Context> context, const PendingFields& pf) {
+  static bool EvaluatePendingFields(CefRefPtr<CefV8Context> context, const PendingFields& pf) {
     if (pf.prelude_source) {
       CefRefPtr<CefV8Value> ret;
       CefRefPtr<CefV8Exception> exc;
-      context->Eval(*pf.prelude_source, "dew-user-script://" + std::string(kFieldsPrelude), 1, ret, exc);
+      if (!context->Eval(*pf.prelude_source, "dew-user-script://" + std::string(kFieldsPrelude), 1, ret, exc) || exc) {
+        return false;
+      }
     }
+    bool all_ok = !pf.scripts.empty();
     for (const auto& s : pf.scripts) {
       CefRefPtr<CefV8Value> ret;
       CefRefPtr<CefV8Exception> exc;
-      context->Eval(s.source, "dew-user-script://" + s.name, 1, ret, exc);
+      if (!context->Eval(s.source, "dew-user-script://" + s.name, 1, ret, exc) || exc) {
+        all_ok = false;
+      }
+    }
+    return all_ok;
+  }
+
+  void PruneDeadSubframeCaches() {
+    auto is_live = [this](const std::string& fid) -> bool {
+      for (const auto& entry : live_browsers_) {
+        for (const auto& b : entry.second) {
+          if (b && b->GetFrameByIdentifier(fid)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+    for (auto it = loading_subframes_.begin(); it != loading_subframes_.end();) {
+      if (!is_live(*it)) {
+        deferred_subframe_wakes_.erase(*it);
+        it = loading_subframes_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    for (auto it = no_field_scripts_.begin(); it != no_field_scripts_.end();) {
+      if (!is_live(it->first)) {
+        it = no_field_scripts_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    subframe_cache_prune_at_ =
+        std::max<size_t>(256, std::max(loading_subframes_.size(), no_field_scripts_.size()) * 2);
+  }
+
+  void RegisterFrameToken(int browser_id, const std::string& frame_id) {
+    uint64_t hi = 0, lo = 0;
+    if (!ParseFrameTokenHex(frame_id, &hi, &lo)) {
+      return;
+    }
+    if (token_to_frame_.size() > token_cache_prune_at_) {
+      for (auto it = token_to_frame_.begin(); it != token_to_frame_.end();) {
+        auto lit = live_browsers_.find(it->second.browser_id);
+        bool still_live = false;
+        if (lit != live_browsers_.end()) {
+          for (const auto& b : lit->second) {
+            if (b && b->GetFrameByIdentifier(it->second.frame_id)) {
+              still_live = true;
+              break;
+            }
+          }
+        }
+        if (!still_live) {
+          it = token_to_frame_.erase(it);
+        } else {
+          ++it;
+        }
+      }
+      token_cache_prune_at_ = std::max<size_t>(512, token_to_frame_.size() * 2);
+    }
+    token_to_frame_[FrameTokenKey{hi, lo}] = FrameEntry{browser_id, frame_id};
+  }
+
+  CefRefPtr<CefBrowser> FirstLiveBrowser(int browser_id) const {
+    auto lit = live_browsers_.find(browser_id);
+    if (lit == live_browsers_.end()) {
+      return nullptr;
+    }
+    for (auto rit = lit->second.rbegin(); rit != lit->second.rend(); ++rit) {
+      if (*rit) {
+        return *rit;
+      }
+    }
+    return nullptr;
+  }
+
+  CefRefPtr<CefFrame> LookupFrame(uint64_t hi, uint64_t lo, int* out_browser_id) {
+    auto it = token_to_frame_.find(FrameTokenKey{hi, lo});
+    if (it != token_to_frame_.end()) {
+      const int bid = it->second.browser_id;
+      auto lit = live_browsers_.find(bid);
+      if (lit != live_browsers_.end()) {
+        for (auto rit = lit->second.rbegin(); rit != lit->second.rend(); ++rit) {
+          if (*rit) {
+            CefRefPtr<CefFrame> frame = (*rit)->GetFrameByIdentifier(it->second.frame_id);
+            if (frame && frame->IsValid()) {
+              if (out_browser_id) {
+                *out_browser_id = bid;
+              }
+              return frame;
+            }
+          }
+        }
+      }
+      token_to_frame_.erase(it);
+    }
+    // Slow fallback: covers initial about:blank / about:srcdoc iframes touched via contentDocument without firing
+    // OnLoadStart or OnContextCreated yet. Cache the discovered token so subsequent lookups are O(1).
+    for (const auto& entry : live_browsers_) {
+      const int bid = entry.first;
+      for (auto rit = entry.second.rbegin(); rit != entry.second.rend(); ++rit) {
+        if (!*rit) {
+          continue;
+        }
+        std::vector<CefString> ids;
+        (*rit)->GetFrameIdentifiers(ids);
+        for (const CefString& cid : ids) {
+          const std::string sid = cid.ToString();
+          uint64_t fhi = 0, flo = 0;
+          if (ParseFrameTokenHex(sid, &fhi, &flo) && fhi == hi && flo == lo) {
+            CefRefPtr<CefFrame> frame = (*rit)->GetFrameByIdentifier(sid);
+            if (frame && frame->IsValid()) {
+              RegisterFrameToken(bid, sid);
+              if (out_browser_id) {
+                *out_browser_id = bid;
+              }
+              return frame;
+            }
+          }
+        }
+      }
+    }
+    return nullptr;
+  }
+
+  CefRefPtr<Bridge> EnsureDewBridge(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) {
+    CefRefPtr<Bridge> bridge = new Bridge();
+    CefRefPtr<CefV8Value> global = context->GetGlobal();
+    if (global && global->HasValue("dew")) {
+      return bridge;
+    }
+    // window.dew.postMessage(name, body)
+    CefRefPtr<CefV8Value> dew = CefV8Value::CreateObject(nullptr, nullptr);
+    dew->SetValue("postMessage", CefV8Value::CreateFunction("postMessage", bridge),
+                  static_cast<cef_v8_propertyattribute_t>(V8_PROPERTY_ATTRIBUTE_READONLY | V8_PROPERTY_ATTRIBUTE_DONTDELETE));
+    if (browser) {
+      auto data = browsers_.find(browser->GetIdentifier());
+      if (data != browsers_.end() && NativeFormSignalActive(data->second)) {
+        dew->SetValue("nativeFormSignal", CefV8Value::CreateInt(1),
+                      static_cast<cef_v8_propertyattribute_t>(V8_PROPERTY_ATTRIBUTE_READONLY | V8_PROPERTY_ATTRIBUTE_DONTDELETE));
+      }
+      if (data != browsers_.end() && frame->IsMain() && UsesFieldWatch(data->second)) {
+        std::string report = NativeFormSignalReport(data->second);
+        if (report != data->second.last_nfs_report) {
+          data->second.last_nfs_report = report;
+          CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(kMsgNativeFormSignal);
+          msg->GetArgumentList()->SetString(0, report);
+          frame->SendProcessMessage(PID_BROWSER, msg);
+        }
+      }
+    }
+    if (global) {
+      global->SetValue("dew", dew,
+                       static_cast<cef_v8_propertyattribute_t>(V8_PROPERTY_ATTRIBUTE_READONLY | V8_PROPERTY_ATTRIBUTE_DONTENUM |
+                                                               V8_PROPERTY_ATTRIBUTE_DONTDELETE));
+    }
+    return bridge;
+  }
+
+  bool IsZeroJSSubframeEligible(int browser_id, const std::string& frame_key, const std::string& url) const {
+    static const bool kMediaEager = getenv("DEW_MEDIA_EAGER") != nullptr;
+    if (kMediaEager || eager_fields_on_context_created_.find(frame_key) != eager_fields_on_context_created_.end()) {
+      return false;
+    }
+    if (url.rfind("chrome-extension://", 0) == 0) {
+      return false;
+    }
+    auto it = browsers_.find(browser_id);
+    if (it == browsers_.end()) {
+      return false;
+    }
+    const BrowserData& d = it->second;
+    if (d.speculative_preload == 1) {
+      return false;
+    }
+    const bool late_fields = !kFieldsInjectStart && NativeFormSignalActive(d);
+    const ParsedURLParts parsed_url = ParseURLView(url);
+    const bool is_http_or_https = parsed_url.valid && (parsed_url.scheme == "http" || parsed_url.scheme == "https");
+    for (const auto& s : BuiltInWebStoreScripts()) {
+      if (!SkipScript(s.name) && ScriptApplies(s, parsed_url, is_http_or_https, /*is_main=*/false)) {
+        return false;
+      }
+    }
+    if (d.scripts) {
+      for (const auto& s : *d.scripts) {
+        if (SkipScript(s.name) || !ScriptApplies(s, parsed_url, is_http_or_https, /*is_main=*/false)) {
+          continue;
+        }
+        if (NativeBrokenLinkRepairActive() && s.name == "dew-broken-link-repair") {
+          continue;
+        }
+        if (late_fields && s.start && s.prelude == kFieldsPrelude && s.prelude_source) {
+          continue;
+        }
+        return false;
+      }
+    }
+    return true;
+  }
+
+  PendingFields CollectSubframeFields(int browser_id, const std::string& url) const {
+    PendingFields pf;
+    auto it = browsers_.find(browser_id);
+    if (it == browsers_.end() || !it->second.scripts) {
+      return pf;
+    }
+    const ParsedURLParts parsed_url = ParseURLView(url);
+    const bool is_http_or_https = parsed_url.valid && (parsed_url.scheme == "http" || parsed_url.scheme == "https");
+    for (const auto& s : *it->second.scripts) {
+      if (SkipScript(s.name) || !ScriptApplies(s, parsed_url, is_http_or_https, /*is_main=*/false)) {
+        continue;
+      }
+      if (s.start && s.prelude == kFieldsPrelude && s.prelude_source) {
+        if (!pf.prelude_source) {
+          pf.prelude_source = s.prelude_source;
+        }
+        pf.scripts.push_back(s);
+      }
+    }
+    return pf;
+  }
+
+  static void InvokeEngineWakeInContext(CefRefPtr<CefV8Context> ctx) {
+    if (!ctx || !ctx->IsValid() || !ctx->Enter()) {
+      return;
+    }
+    CefRefPtr<CefV8Value> global = ctx->GetGlobal();
+    CefRefPtr<CefV8Value> fields = global ? global->GetValue("__dewFields") : nullptr;
+    CefRefPtr<CefV8Value> wake = (fields && fields->IsObject()) ? fields->GetValue("engineWake") : nullptr;
+    if (wake && wake->IsFunction()) {
+      wake->ExecuteFunction(fields, {});
+    }
+    ctx->Exit();
+  }
+
+  bool ArmSubframeFields(int browser_id, CefRefPtr<CefFrame> frame, const char* reason, bool replay_focusin) {
+    if (!frame || !frame->IsValid() || frame->IsMain()) {
+      return false;
+    }
+    const std::string fkey = frame->GetIdentifier().ToString();
+    deferred_subframe_wakes_.erase(fkey);
+    CefRefPtr<CefV8Context> ctx = frame->GetV8Context();
+    if (!ctx || !ctx->IsValid()) {
+      return false;
+    }
+    // Check already-armed FIRST before walking ancestors, sending IPCs, or collecting scripts.
+    auto armed_it = armed_subframe_fields_.find(fkey);
+    if (armed_it != armed_subframe_fields_.end() && armed_it->second && armed_it->second->IsValid() &&
+        armed_it->second->IsSame(ctx)) {
+      if (reason && strcmp(reason, "engine") == 0) {
+        InvokeEngineWakeInContext(ctx);
+      }
+      return true;
+    }
+    auto bit = browsers_.find(browser_id);
+    const int scripts_version = (bit != browsers_.end()) ? bit->second.version : -1;
+    auto nfs_it = no_field_scripts_.find(fkey);
+    if (nfs_it != no_field_scripts_.end() && nfs_it->second.version == scripts_version && nfs_it->second.context &&
+        nfs_it->second.context->IsValid() && nfs_it->second.context->IsSame(ctx)) {
+      return false;
+    }
+    CefRefPtr<CefBrowser> browser = FirstLiveBrowser(browser_id);
+    if (browser && RunsWithoutDew(browser, frame, ctx)) {
+      return false;
+    }
+    // Check applicable field scripts BEFORE walking ancestors or sending dew.armAncestors so a frame with no field
+    // scripts never wakes ancestors or sends cross-process IPCs on repeated focus/click events.
+    PendingFields pf = CollectSubframeFields(browser_id, frame->GetURL().ToString());
+    if (pf.scripts.empty()) {
+      no_field_scripts_[fkey] = EmptySubframeFields{ctx, scripts_version};
+      return false;
+    }
+    const bool is_ancestor_relay = reason && strcmp(reason, "ancestor") == 0;
+    // Nested iframe relay: walk EVERY local non-main ancestor (same-process grandparent/great-grandparent chains),
+    // and if the chain crosses into a remote (OOPIF) ancestor ask the browser process to arm all remote ancestors
+    // and reply dew.ancestorsArmed once every ancestor acknowledges.
+    if (!is_ancestor_relay) {
+      bool has_remote_ancestor = false;
+      for (CefRefPtr<CefFrame> anc = frame->GetParent(); ; anc = anc->GetParent()) {
+        if (!anc || !anc->IsValid()) {
+          has_remote_ancestor = true;
+          break;
+        }
+        if (anc->IsMain()) {
+          break;
+        }
+        (void)ArmSubframeFields(browser_id, anc, "ancestor", /*replay_focusin=*/false);
+      }
+      if (has_remote_ancestor) {
+        CefRefPtr<CefProcessMessage> m = CefProcessMessage::Create(kMsgArmAncestors);
+        m->GetArgumentList()->SetInt(0, ++arm_ancestors_req_id_);
+        frame->SendProcessMessage(PID_BROWSER, m);
+      }
+    }
+    if (arming_subframe_fields_.find(fkey) != arming_subframe_fields_.end()) {
+      return false;
+    }
+    if (!ctx->Enter()) {
+      return false;
+    }
+    arming_subframe_fields_.insert(fkey);
+    const bool is_engine = reason && strcmp(reason, "engine") == 0;
+    CefRefPtr<CefV8Value> global = ctx->GetGlobal();
+    const bool had_fields_before = global && global->HasValue("__dewFields");
+    (void)EnsureDewBridge(browser, frame, ctx);
+    if (global) {
+      global->SetValue("__dewFieldsLateReason", CefV8Value::CreateString(reason ? reason : ""), V8_PROPERTY_ATTRIBUTE_DONTENUM);
+      global->SetValue("__dewFieldsPendingWakes", CefV8Value::CreateInt(is_engine ? 1 : 0), V8_PROPERTY_ATTRIBUTE_DONTENUM);
+    }
+    const bool ok = EvaluatePendingFields(ctx, pf);
+    if (global) {
+      global->DeleteValue("__dewFieldsLateReason");
+      global->DeleteValue("__dewFieldsPendingWakes");
+    }
+    if (ok) {
+      armed_subframe_fields_[fkey] = ctx;
+      if (replay_focusin) {
+        CefRefPtr<CefV8Value> ret;
+        CefRefPtr<CefV8Exception> exc;
+        ctx->Eval("if(document.activeElement){document.activeElement.dispatchEvent(new FocusEvent('focusin',{bubbles:true}));}",
+                  "", 1, ret, exc);
+      }
+    }
+    if (is_engine && had_fields_before && global) {
+      CefRefPtr<CefV8Value> fields = global->GetValue("__dewFields");
+      CefRefPtr<CefV8Value> wake = (fields && fields->IsObject()) ? fields->GetValue("engineWake") : nullptr;
+      if (wake && wake->IsFunction()) {
+        wake->ExecuteFunction(fields, {});
+      }
+    }
+    arming_subframe_fields_.erase(fkey);
+    ctx->Exit();
+    return ok;
+  }
+
+  void ArmFrameMedia(int browser_id, CefRefPtr<CefFrame> frame, bool drm_watch) {
+    if (!frame || !frame->IsValid()) {
+      return;
+    }
+    const std::string fkey = frame->GetIdentifier().ToString();
+    if (media_arming_in_progress_.find(fkey) != media_arming_in_progress_.end()) {
+      return;
+    }
+    CefRefPtr<CefV8Context> ctx = frame->GetV8Context();
+    if (!ctx || !ctx->IsValid()) {
+      return;
+    }
+    CefRefPtr<CefBrowser> browser = FirstLiveBrowser(browser_id);
+    if (browser && RunsWithoutDew(browser, frame, ctx)) {
+      return;
+    }
+    auto existing = media_controls_.find(fkey);
+    if (existing != media_controls_.end() && existing->second.context && existing->second.context->IsSame(ctx)) {
+      return;
+    }
+    if (!ctx->Enter()) {
+      return;
+    }
+    CefRefPtr<Bridge> bridge = EnsureDewBridge(browser, frame, ctx);
+    InstallFullMediaObserver(ctx, fkey, nullptr, bridge, /*from_keeper=*/true, /*native_media_hook=*/true, drm_watch);
+    ctx->Exit();
+  }
+
+  class DeferredSubframeWakeTask : public CefTask {
+   public:
+    DeferredSubframeWakeTask(CefRefPtr<HelperApp> app, int browser_id, std::string frame_key, uint64_t gen)
+        : app_(std::move(app)), browser_id_(browser_id), frame_key_(std::move(frame_key)), gen_(gen) {}
+    void Execute() override {
+      if (app_) {
+        app_->FlushDeferredSubframeWake(browser_id_, frame_key_, gen_);
+      }
+    }
+
+   private:
+    CefRefPtr<HelperApp> app_;
+    int browser_id_;
+    std::string frame_key_;
+    uint64_t gen_;
+    IMPLEMENT_REFCOUNTING(DeferredSubframeWakeTask);
+  };
+
+  void ScheduleDeferredSubframeWakeTimer(int browser_id, const std::string& fkey, uint64_t gen) {
+    CefPostDelayedTask(TID_RENDERER, new DeferredSubframeWakeTask(this, browser_id, fkey, gen), 3500);
+  }
+
+  void FlushDeferredSubframeWake(int browser_id, const std::string& fkey, uint64_t gen) {
+    auto wit = deferred_subframe_wakes_.find(fkey);
+    if (wit == deferred_subframe_wakes_.end() || wit->second.browser_id != browser_id || wit->second.gen != gen) {
+      return;
+    }
+    auto bit = browsers_.find(browser_id);
+    if (bit != browsers_.end() && bit->second.shown == 0) {
+      return;
+    }
+    deferred_subframe_wakes_.erase(wit);
+    CefRefPtr<CefBrowser> browser = FirstLiveBrowser(browser_id);
+    CefRefPtr<CefFrame> frame = browser ? browser->GetFrameByIdentifier(fkey) : nullptr;
+    if (browser && frame && frame->IsValid() && !frame->IsMain() && !RunsWithoutDewAtLoadStart(browser, frame)) {
+      ArmSubframeFields(browser_id, frame, "engine", /*replay_focusin=*/false);
+    }
+  }
+
+  void FlushDeferredSubframeWakesForBrowser(CefRefPtr<CefBrowser> browser, int browser_id) {
+    if (!browser) {
+      return;
+    }
+    std::vector<std::string> ready;
+    std::vector<std::pair<std::string, uint64_t>> still_loading;
+    for (const auto& entry : deferred_subframe_wakes_) {
+      if (entry.second.browser_id != browser_id) {
+        continue;
+      }
+      if (loading_subframes_.find(entry.first) != loading_subframes_.end()) {
+        still_loading.emplace_back(entry.first, entry.second.gen);
+      } else {
+        ready.push_back(entry.first);
+      }
+    }
+    for (const std::string& fkey : ready) {
+      deferred_subframe_wakes_.erase(fkey);
+      CefRefPtr<CefFrame> frame = browser->GetFrameByIdentifier(fkey);
+      if (frame && frame->IsValid() && !frame->IsMain() && !RunsWithoutDewAtLoadStart(browser, frame)) {
+        ArmSubframeFields(browser_id, frame, "engine", /*replay_focusin=*/false);
+      }
+    }
+    for (const auto& item : still_loading) {
+      ScheduleDeferredSubframeWakeTimer(browser_id, item.first, item.second);
+    }
+  }
+
+  void OnNativeFormWake(uint64_t hi, uint64_t lo) {
+    int browser_id = -1;
+    CefRefPtr<CefFrame> frame = LookupFrame(hi, lo, &browser_id);
+    if (!frame) {
+      return;
+    }
+    if (CefRefPtr<CefBrowser> b = FirstLiveBrowser(browser_id); b && RunsWithoutDewAtLoadStart(b, frame)) {
+      return;
+    }
+    const std::string fkey = frame->GetIdentifier().ToString();
+    if (!frame->IsMain() && NativeSubframeBootstrapActive() && pending_fields_.find(fkey) == pending_fields_.end()) {
+      // Match kBootFieldsKeeper's defer rules: while the page is hidden or the subframe is still loading, hold the
+      // engine wake in C++ (without realizing V8 or compiling field scripts) until visible + loaded (or 3.5 s timer).
+      auto armed_it = armed_subframe_fields_.find(fkey);
+      if (armed_it != armed_subframe_fields_.end() && armed_it->second && armed_it->second->IsValid()) {
+        CefRefPtr<CefV8Context> ctx = frame->GetV8Context();
+        if (ctx && ctx->IsValid() && armed_it->second->IsSame(ctx)) {
+          InvokeEngineWakeInContext(ctx);
+          return;
+        }
+      }
+      auto bit = browsers_.find(browser_id);
+      const bool hidden = bit != browsers_.end() && bit->second.shown == 0;
+      const bool loading = loading_subframes_.find(fkey) != loading_subframes_.end();
+      if (hidden || loading) {
+        auto [wit, inserted] =
+            deferred_subframe_wakes_.emplace(fkey, DeferredSubframeWake{browser_id, ++next_deferred_wake_gen_});
+        if (inserted && loading && !hidden) {
+          ScheduleDeferredSubframeWakeTimer(browser_id, fkey, wit->second.gen);
+        }
+        return;
+      }
+      ArmSubframeFields(browser_id, frame, "engine", /*replay_focusin=*/false);
+      return;
+    }
+    InvokeEngineWakeInContext(frame->GetV8Context());
+  }
+
+  void OnNativeTrustedInput(uint64_t hi, uint64_t lo) {
+    if (kNoEditObserver) {
+      return;
+    }
+    int browser_id = -1;
+    CefRefPtr<CefFrame> frame = LookupFrame(hi, lo, &browser_id);
+    if (!frame) {
+      return;
+    }
+    if (CefRefPtr<CefBrowser> b = FirstLiveBrowser(browser_id); b && RunsWithoutDewAtLoadStart(b, frame)) {
+      return;
+    }
+    const std::string url = frame->GetURL().ToString();
+    if (IsWeb(url) || IsBlankFrameOfWebPage(frame)) {
+      frame->SendProcessMessage(PID_BROWSER, CefProcessMessage::Create(kMsgEdited));
+    }
+  }
+
+  void OnNativeFormSubmit(uint64_t hi, uint64_t lo, int kind) {
+    if (!NativeSubframeBootstrapActive()) {
+      return;
+    }
+    int browser_id = -1;
+    CefRefPtr<CefFrame> frame = LookupFrame(hi, lo, &browser_id);
+    if (!frame || frame->IsMain()) {
+      return;
+    }
+    if (CefRefPtr<CefBrowser> b = FirstLiveBrowser(browser_id); b && RunsWithoutDewAtLoadStart(b, frame)) {
+      return;
+    }
+    const char* reason = kind == 2 ? "keydown" : (kind == 1 ? "pointerdown" : "submit");
+    ArmSubframeFields(browser_id, frame, reason, /*replay_focusin=*/kind != 0);
+  }
+
+  void OnNativeMediaWake(uint64_t hi, uint64_t lo, int /*kind*/) {
+    if (kNoMediaObserver) {
+      return;
+    }
+    int browser_id = -1;
+    CefRefPtr<CefFrame> frame = LookupFrame(hi, lo, &browser_id);
+    if (!frame) {
+      return;
+    }
+    if (CefRefPtr<CefBrowser> b = FirstLiveBrowser(browser_id); b && RunsWithoutDewAtLoadStart(b, frame)) {
+      return;
+    }
+    const std::string url = frame->GetURL().ToString();
+    if (!IsWeb(url) && !IsBlankFrameOfWebPage(frame)) {
+      return;
+    }
+    auto bit = browsers_.find(browser_id);
+    const bool drm_watch = bit != browsers_.end() && bit->second.drm_watch > 0;
+    ArmFrameMedia(browser_id, frame, drm_watch);
+  }
+
+  bool HasBrokenLinkScript(int browser_id, const std::string& url, bool is_main) const {
+    if (SkipScript("dew-broken-link-repair")) {
+      return false;
+    }
+    auto it = browsers_.find(browser_id);
+    if (it == browsers_.end() || !it->second.scripts) {
+      return false;
+    }
+    const ParsedURLParts parsed_url = ParseURLView(url);
+    const bool is_http_or_https = parsed_url.valid && (parsed_url.scheme == "http" || parsed_url.scheme == "https");
+    for (const auto& s : *it->second.scripts) {
+      if (s.name == "dew-broken-link-repair" && ScriptApplies(s, parsed_url, is_http_or_https, is_main)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void PushFrameNativeHooks(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, bool without_dew) const {
+    SetFrameNativeHooksFn fn = NativeBootstrap().set_frame_native_hooks;
+    if (!fn || !frame || !frame->IsValid()) {
+      return;
+    }
+    uint64_t hi = 0, lo = 0;
+    if (!ParseFrameTokenHex(frame->GetIdentifier().ToString(), &hi, &lo)) {
+      return;
+    }
+    int flags = 0;
+    if (!without_dew && browser) {
+      const std::string url = frame->GetURL().ToString();
+      const bool is_web = IsWeb(url);
+      const bool is_blank_web = !is_web && IsBlankFrameOfWebPage(frame);
+      if (NativeBrokenLinkRepairActive() && HasBrokenLinkScript(browser->GetIdentifier(), url, frame->IsMain())) {
+        flags |= kDewHookBrokenLink;
+      }
+      if (NativePrintHoldActive() && (is_web || is_blank_web)) {
+        flags |= kDewHookPrintHold;
+      }
+    }
+    fn(hi, lo, flags);
+  }
+
+  void PushBrowserNativeHooks(CefRefPtr<CefBrowser> browser) {
+    if (!browser || !NativeBootstrap().set_frame_native_hooks) {
+      return;
+    }
+    std::vector<CefString> ids;
+    browser->GetFrameIdentifiers(ids);
+    for (const CefString& id : ids) {
+      const std::string fkey = id.ToString();
+      CefRefPtr<CefFrame> frame = browser->GetFrameByIdentifier(fkey);
+      if (!frame || !frame->IsValid()) {
+        continue;
+      }
+      auto cit = context_created_.find(fkey);
+      const bool without_dew =
+          (cit != context_created_.end() && cit->second && cit->second->IsValid())
+              ? RunsWithoutDew(browser, frame, cit->second)
+              : RunsWithoutDewAtLoadStart(browser, frame);
+      PushFrameNativeHooks(browser, frame, without_dew);
+    }
+  }
+
+  static void PushFrameShown(const std::string& frame_id, int shown) {
+    SetFrameShownFn fn = NativeBootstrap().set_frame_shown;
+    if (!fn) {
+      return;
+    }
+    uint64_t hi = 0, lo = 0;
+    if (ParseFrameTokenHex(frame_id, &hi, &lo)) {
+      fn(hi, lo, shown);
+    }
+  }
+
+  static void PushBrowserShown(CefRefPtr<CefBrowser> browser, int shown) {
+    if (!browser || !NativeBootstrap().set_frame_shown) {
+      return;
+    }
+    std::vector<CefString> ids;
+    browser->GetFrameIdentifiers(ids);
+    for (const CefString& id : ids) {
+      PushFrameShown(id.ToString(), shown);
     }
   }
 
@@ -5196,6 +6432,30 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
   };
   std::map<std::string, InitialEmptyWindow> initial_empty_;
   std::set<std::string> eager_fields_on_context_created_;
+  std::set<std::string> media_arming_in_progress_;
+  std::map<std::string, CefRefPtr<CefV8Context>> armed_subframe_fields_;
+  std::set<std::string> arming_subframe_fields_;
+  struct EmptySubframeFields {
+    CefRefPtr<CefV8Context> context;
+    int version = -1;
+  };
+  std::map<std::string, EmptySubframeFields> no_field_scripts_;
+  std::set<std::string> loading_subframes_;
+  size_t subframe_cache_prune_at_ = 256;
+  struct DeferredSubframeWake {
+    int browser_id = -1;
+    uint64_t gen = 0;
+  };
+  std::map<std::string, DeferredSubframeWake> deferred_subframe_wakes_;  // frame_key → (browser_id, generation)
+  uint64_t next_deferred_wake_gen_ = 0;
+  int arm_ancestors_req_id_ = 0;
+  struct FrameEntry {
+    int browser_id = -1;
+    std::string frame_id;
+  };
+  std::unordered_map<FrameTokenKey, FrameEntry, FrameTokenKeyHash> token_to_frame_;
+  size_t token_cache_prune_at_ = 512;
+  std::map<int, std::vector<CefRefPtr<CefBrowser>>> live_browsers_;
   std::map<std::string, MainContent> content_;
   std::map<int, std::string> main_frames_;  // browser id → its main frame here
   std::map<int, int> browser_objects_;      // browser id → its live browser objects here (data goes with the last)
@@ -5203,9 +6463,10 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
   // Patch 0026's signal in this renderer: -1 never set (off in the engine), 0 off, 1 on, or kSignalUnknownVersion.
   static constexpr int kSignalUnknownVersion = -2;
   int native_form_signal_ = -1;
-  // The engine took 0026 v2 / 0040 v3's switch: the report adds its counters.
+  // The engine took 0026 v2 / 0040 v3 / 0051 v4's switch: the report adds its counters.
   bool form_signal_v2_ = false;
   bool form_signal_v3_ = false;
+  bool form_signal_v4_ = false;
   IMPLEMENT_REFCOUNTING(HelperApp);
 };
 

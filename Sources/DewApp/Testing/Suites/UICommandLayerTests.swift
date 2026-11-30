@@ -1,3 +1,4 @@
+
 #if DEW_HARNESS_BUNDLE
 @testable import Dew
 #endif
@@ -32,8 +33,7 @@ extension UISuites {
       try await ctx.env.ensureForeground(w)
       let content = try ctx.unwrap(w.contentView, "the window's content view")
       let frameView = try ctx.unwrap(content.superview, "the window's frame view")
-      // Where the layer is: today's beside the root (UICommandLayerTests+SwiftUI.swift), the twin's in its root
-      // (Sources/DewTwin/Testing/UICommandLayerTests+Twin.swift).
+      // Where the layer is: in the root (`expectCommandLayerPlaced`, below).
       Self.expectCommandLayerPlaced(ctx, content: content, frameView: frameView, system: system, inRoot: inRoot)
 
       let t = try await ctx.workspace(d, "Command layer", tree: [("page", [])])
@@ -275,19 +275,18 @@ extension UISuites {
         try await close(cover)
         await expectHover("once \(cover.name) closes", true)
       }
-      // A page's question leaves the shown sidebar usable (clicks go through its backdrop there): the sidebar's buttons
-      // and page rows hover as they take clicks; the top bar's don't. A passkey: a site's permission is a corner card
-      // now, over no backdrop.
+      // A page's question covers only its page (`PageCards`): the sidebar's buttons, the window's top bar and the page
+      // rows hover as they take clicks.
       let tabID = try ctx.unwrap(UUID(uuidString: ids["h"]), "the page")
-      app.modals.present(.passkey(StandInPasskey()), for: tabID)
-      try await ctx.waitUntil("the page's question shows", timeout: 5) { app.isAnyModalShowing }
+      let pageCards = PageCards.presenter(for: tabID)
+      pageCards.present(.permission(LongHostPermission(origin: URL(string: "https://hover.example/")), tabTitle: nil), for: tabID)
+      try await ctx.waitUntil("the page's question shows", timeout: 5) { PageCards.hasCard(tabID) }
       await ctx.sleep(0.8)
-      ctx.expect(app.modals.current.map { app.leavesSidebarOpen($0) } == true, "a page's question, the sidebar shown")
-      let sidebarButton = await look(controls[0].0, controls[0].1, "under a page's question")
-      ctx.expect(sidebarButton > 5, "\(controls[0].0) hovers under a page's question", String(format: "%.2f", sidebarButton))
-      let topBarButton = await look(controls[1].0, controls[1].1, "under a page's question")
-      ctx.expect(topBarButton >= 0 && topBarButton < 2, "\(controls[1].0) doesn't hover under a page's question",
-                 String(format: "%.2f", topBarButton))
+      ctx.expect(!app.isAnyModalShowing, "a page's question doesn't cover the window")
+      for (name, frame) in controls {
+        let lit = await look(name, frame, "under a page's question")
+        ctx.expect(lit > 5, "\(name) hovers under a page's question", String(format: "%.2f", lit))
+      }
       let row = try ctx.unwrap(await ctx.rowFrame(d, ids["h"]), "the page's row")
       await E2EInput.hover(to: away, in: w)
       await ctx.sleep(0.3)
@@ -295,8 +294,8 @@ extension UISuites {
       let rowLit = await ctx.poll(timeout: 2) { app.sidebar.hover.tab?.id == tabID }
       ctx.log("under a page's question: the page's row hovered \(rowLit)")
       ctx.expect(rowLit, "the page's row hovers under a page's question")
-      while !app.modals.all.isEmpty { app.modals.dismissNewest() }
-      try await ctx.waitUntil("the page's question closes", timeout: 5) { !app.isAnyModalShowing }
+      while pageCards.current != nil { pageCards.dismiss() }
+      try await ctx.waitUntil("the page's question closes", timeout: 5) { !PageCards.hasCard(tabID) }
       await ctx.sleep(0.6)
 
       // Lit as Settings opens over it: the next move (3 pt) ends the look, as the pointer leaving would.
@@ -335,7 +334,7 @@ extension UISuites {
       let away = NSPoint(x: w.frame.width * 0.6, y: w.frame.height * 0.45)
 
       @MainActor func tooltip() -> String? {
-        w.childWindows?.compactMap { $0 as? DewToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }?.rows.first?.title
+        w.childWindows?.compactMap { $0 as? ToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }?.rows.first?.title
       }
       /// The real pointer to `p` in small steps, as a person's; then Back's hover, its tooltip (given `wait` to show) and
       /// the pointer's look.
@@ -376,12 +375,9 @@ extension UISuites {
       try await settings(true)
       _ = await rest(at: away, "under Settings, away", wait: 0)
       expectDark(await rest(at: NSPoint(x: back.midX, y: back.midY), "under Settings", wait: 1.5), "under Settings")
-      // The AppKit app: no hand there either. Today's app still shows it (the pill's cursor rect isn't under the root's
-      // modal cover, only Back's own `covered` is): logged there, not asked.
+      // No hand there either.
       let pillUnder = await rest(at: pillAt, "the title pill under Settings", wait: 0).pointer
-      if E2EMotionFrames.isTwin {
-        ctx.expect(pillUnder != "hand", "no pointing hand over the title pill under Settings", pillUnder)
-      }
+      ctx.expect(pillUnder != "hand", "no pointing hand over the title pill under Settings", pillUnder)
       try await settings(false)
       await expectLit("once Settings closes")
       // Lit (just above) as Settings opens over it: the next move, 3 pt, ends it.
@@ -415,5 +411,38 @@ extension UISuites {
       return ((attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? []).contains { find($0, depth + 1) }
     }
     return find(AXUIElementCreateApplication(getpid()), 0)
+  }
+}
+
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
+import AppKit
+import DewCore
+
+// UICommandLayerTests' placement check: the command modals and the not-key dim stay in the root (`ModalLayer`,
+// `RootView.KeyDim`), AppKit views whose layout never lays out the root, so the point (typing in the bar lays out
+// the layer, not the root) holds with no layer beside the root; the rest of the test (root and layer layouts per key, a
+// click beside, VoiceOver, the captures) runs as the own-layer arm. `DEW_COMMAND_LAYER_IN_ROOT=1` changes nothing here.
+extension UISuites {
+  /// The app's command layer: in the root, not beside it in the frame view; under the toasts' layer; and the bar's
+  /// layout-at-once going to it in either arm.
+  @MainActor
+  static func expectCommandLayerPlaced(_ ctx: E2EContext, content: NSView, frameView: NSView, system: CommandSystem, inRoot: Bool) {
+    func find(in view: NSView) -> ModalLayer? {
+      if let layer = view as? ModalLayer { return layer }
+      for subview in view.subviews {
+        if let found = find(in: subview) { return found }
+      }
+      return nil
+    }
+    let layer = find(in: content)
+    ctx.expect(layer != nil, "the command modals have their own layer in the app's root")
+    ctx.expect(!frameView.subviews.contains { $0 !== content && find(in: $0) != nil }, "no command layer beside the root")
+    if let layer, let parent = layer.superview, let toasts = ToastHostingView.find(in: content), toasts.superview === parent,
+       let l = parent.subviews.firstIndex(of: layer), let t = parent.subviews.firstIndex(of: toasts) {
+      ctx.expect(l < t, "the command layer is under the toasts' layer")
+    }
+    ctx.expect(system.modalHostingView === layer, "the bar's layout-at-once goes to this window's layer")
   }
 }

@@ -1,8 +1,9 @@
 import XCTest
 @testable import DewCore
 
-/// Setup's wait for macOS's default-browser answer, with stand-ins on one clock: when macOS's call returns (and what it
-/// says), when its prompt is on screen, and from when Dew reads back as the default.
+/// Setup's wait for macOS's default-browser answer, with stand-ins on one virtual clock: when macOS's call returns (and
+/// what it says), when its prompt is on screen, and from when Dew reads back as the default. The wait polls every
+/// `tick` (50 ms), so it ends within a tick of what ends it.
 @MainActor
 final class DefaultBrowserWaitTests: XCTestCase {
   private struct Mac {
@@ -14,58 +15,80 @@ final class DefaultBrowserWaitTests: XCTestCase {
     var changingFrom: Double?     // when http is Dew's
   }
 
+  private var time = VirtualTime()
+
+  override func tearDown() async throws {
+    time.finish()
+    try await super.tearDown()
+  }
+
+  private static func duration(_ seconds: Double) -> Duration { .milliseconds(Int((seconds * 1000).rounded())) }
+
   private func wait(_ mac: Mac, stopAt: Double? = nil, afterYes: Duration? = nil, onAnswer: @escaping @MainActor (Double) -> Void = { _ in }) async -> (Bool, Double) {
-    let clock = ContinuousClock()
-    let start = clock.now
-    func now() -> Double {
-      let d = clock.now - start
-      return Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18
-    }
+    let time = self.time
     var wait = DefaultBrowserWait(
       ask: {
         guard let at = mac.answersAt else {
-          try? await Task.sleep(for: .seconds(30))
+          await time.sleep(.seconds(30))
           return false
         }
-        try? await Task.sleep(for: .seconds(at))
+        await time.sleep(Self.duration(at))
         return mac.says
       },
-      isDefault: { mac.defaultFrom.map { now() >= $0 } ?? false },
-      promptShowing: { now() < mac.promptUntil || mac.promptAgain.map { $0.contains(now()) } == true },
-      changing: { mac.changingFrom.map { now() >= $0 } ?? false },
-      stopped: { stopAt.map { now() >= $0 } ?? false },
-      onAnswer: { onAnswer(now()) })
+      isDefault: { mac.defaultFrom.map { time.seconds >= $0 } ?? false },
+      promptShowing: { time.seconds < mac.promptUntil || mac.promptAgain.map { $0.contains(time.seconds) } == true },
+      changing: { mac.changingFrom.map { time.seconds >= $0 } ?? false },
+      stopped: { stopAt.map { time.seconds >= $0 } ?? false },
+      onAnswer: { onAnswer(time.seconds) })
+    wait.now = { time.now }
+    wait.sleep = { await time.sleep($0) }
     if let afterYes { wait.afterYes = afterYes }
-    let result = await wait.run()
-    return (result, now())
+    let configured = wait
+    var result: (Bool, Double)?
+    Task { @MainActor in
+      let isDefault = await configured.run()
+      result = (isDefault, time.seconds)
+    }
+    await time.run(until: { result != nil })
+    guard let result else {
+      XCTFail("the wait never ended (\(time.seconds) s)")
+      return (false, time.seconds)
+    }
+    return result
+  }
+
+  /// `at` is `expected`, or the tick after it: the wait reads its stand-ins once a tick, never before.
+  private func assertAt(_ at: Double?, _ expected: Double, _ message: String = "", line: UInt = #line) {
+    guard let at else { return XCTFail("never: \(message)", line: line) }
+    XCTAssertTrue(at >= expected - 1e-9 && at <= expected + 0.05 + 1e-9, "at \(at) s, expected \(expected) s: \(message)", line: line)
   }
 
   func testKeepEndsTheWaitAsMacOSAnswers() async {
     let (isDefault, at) = await wait(Mac(answersAt: 0.3, says: false, promptUntil: 0.5))
     XCTAssertFalse(isDefault)
-    XCTAssertEqual(at, 0.3, accuracy: 0.15, "no wait for a change after a no")
+    assertAt(at, 0.3, "no wait for a change after a no")
   }
 
   func testThePromptGoingAwayEndsTheWaitWithoutTheCall() async {
     var answered: Double?
     let (isDefault, at) = await wait(Mac(answersAt: 1.2, says: false, promptUntil: 0.3)) { answered = $0 }
     XCTAssertFalse(isDefault)
-    XCTAssertEqual(at, 0.3 + 0.25, accuracy: 0.15, "the page reads the default once the prompt has been gone 0.25 s")
-    try? await Task.sleep(for: .seconds(1.1))
-    XCTAssertEqual(answered ?? 0, 1.2, accuracy: 0.2, "the call's late answer still comes")
+    assertAt(at, 0.3 + 0.25, "the page reads the default once the prompt has been gone 0.25 s")
+    await time.run(until: { answered != nil })
+    assertAt(answered, 1.2, "the call's late answer still comes")
   }
 
   func testUseWaitsForTheChangeToReadBack() async {
     // macOS says yes as its prompt goes, and the change shows 0.5 s later: past the prompt's settle, still a yes.
     let (isDefault, at) = await wait(Mac(answersAt: 0.2, says: true, promptUntil: 0.2, defaultFrom: 0.7))
     XCTAssertTrue(isDefault)
-    XCTAssertEqual(at, 0.7, accuracy: 0.15)
+    assertAt(at, 0.7)
   }
 
   func testUseThatShowsBeforeTheCallReturns() async {
     let (isDefault, at) = await wait(Mac(answersAt: nil, promptUntil: 0.2, defaultFrom: 0.25))
     XCTAssertTrue(isDefault)
-    XCTAssertEqual(at, 0.25, accuracy: 0.15)
+    assertAt(at, 0.25)
   }
 
   func testWhileThePromptIsUpItWaits() async {
@@ -80,17 +103,17 @@ final class DefaultBrowserWaitTests: XCTestCase {
     let (isDefault, at) = await wait(Mac(answersAt: 0.8, says: true, promptUntil: 0.1, defaultFrom: 0.8)) { answered = $0 }
     XCTAssertFalse(isDefault, "the prompt was gone and nothing had changed yet")
     XCTAssertLessThan(at, 0.6)
-    try? await Task.sleep(for: .seconds(0.6))
-    XCTAssertEqual(answered ?? 0, 0.8, accuracy: 0.2, "onAnswer runs once the yes is back, for the page to read it again")
+    await time.run(until: { answered != nil })
+    assertAt(answered, 0.8, "onAnswer runs once the yes is back, for the page to read it again")
   }
 
   func testNotNowStopsTheWaitWhileThePromptStaysAndItsAnswerStillComes() async {
     var answered: Double?
     let (isDefault, at) = await wait(Mac(answersAt: 1.0, says: true, promptUntil: 1.0, defaultFrom: 1.0), stopAt: 0.3) { answered = $0 }
     XCTAssertFalse(isDefault)
-    XCTAssertEqual(at, 0.3, accuracy: 0.15)
-    try? await Task.sleep(for: .seconds(1.0))
-    XCTAssertEqual(answered ?? 0, 1.0, accuracy: 0.2)
+    assertAt(at, 0.3)
+    await time.run(until: { answered != nil })
+    assertAt(answered, 1.0)
   }
 
   func testASecondPromptForHTTPSAfterAGapDoesntEndTheWaitAsDeclined() async {
@@ -100,7 +123,7 @@ final class DefaultBrowserWaitTests: XCTestCase {
     mac.changingFrom = 0.2
     let (isDefault, at) = await wait(mac)
     XCTAssertTrue(isDefault, "the gap between the two prompts isn't a no")
-    XCTAssertEqual(at, 1.2, accuracy: 0.15)
+    assertAt(at, 1.2)
   }
 
   func testASecondPromptLeftUpPastTheLimitStillHoldsTheWait() async {
@@ -111,7 +134,7 @@ final class DefaultBrowserWaitTests: XCTestCase {
     mac.changingFrom = 0.2
     let (isDefault, at) = await wait(mac, afterYes: .milliseconds(500))
     XCTAssertTrue(isDefault, "not a no while macOS's second prompt is up")
-    XCTAssertEqual(at, 1.5, accuracy: 0.15)
+    assertAt(at, 1.5)
   }
 
   /// macOS's yes for http sets https and HTML too; a second call for https was refused and logged as a failure.

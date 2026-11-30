@@ -20,6 +20,10 @@ public final class DewToolTipCenter {
   /// `dewToolTipUnderPanel` (the floating sidebar shown over the top bar and the page). The app module sets it.
   public var coveredByPanel: @MainActor (NSWindow, NSPoint) -> Bool = { _, _ in false }
 
+  /// Whether a control at `point` (window coordinates) is in a sidebar on the right of `window`: its tooltips' sides
+  /// are mirrored there, so one asked for on its trailing side opens toward the page. The app module sets it.
+  public var mirroredSides: @MainActor (NSWindow, NSPoint) -> Bool = { _, _ in false }
+
   /// Why the last tooltip refused to show or went (`DewToolTipAnchor`'s pointer check), for tests to say.
   public internal(set) var lastRefusal = ""
 

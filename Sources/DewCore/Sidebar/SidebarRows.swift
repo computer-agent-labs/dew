@@ -36,7 +36,8 @@ public struct SidebarRow: Identifiable, Equatable {
     case folderDropArea(PageFolder)
     /// Agents (the hub) only: "New chat", its first row; the hub has no New Page.
     case newChat
-    /// Agents only: "Agents at work", under New chat: the live wall (`dew://agents/live`). Always there, and the same: no scanned names or counts on it.
+    /// Agents only: "Agents at work", above New chat: the live wall (`dew://agents/live`). Always there, and the same:
+    /// no scanned names or counts on it.
     case liveWall
     /// Agents only: a section's label (Chats, Working, Archived; `AgentHubSection`), with its thread count (Archived
     /// shows it; a click there opens or folds it).
@@ -195,7 +196,7 @@ public enum SidebarRowsBuilder {
     }
     func expanded(_ list: [BrowserTab]) -> [BrowserTab] { list.filter { $0.parent?.collapseChildren != true } }
     let primary = workspace.primaryTabs
-    // A side page attached to a main page shows in that page's row, beside it (`TabRowView`, as Arc's split tabs), not
+    // A side page attached to a main page shows in that page's row, beside it (`TabRow`), not
     // in the Side section.
     let secondary = workspace.secondaryTabs
     base.primary = expanded(primary)

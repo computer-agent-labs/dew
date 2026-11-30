@@ -3,12 +3,12 @@
 #endif
 import AppKit
 import DewCore
-import SwiftUI
 
-/// UI scenarios `guide…`: the permission guide's strip (`PermissionGuide`) in each of its states, docked to a stand-in for
-/// System Settings' window drawn by Dew itself (a capture of the real one needs Screen Recording and, on macOS 26, its
-/// "bypass the private window picker" alert; the E2E suite captures the real one where that's allowed). Each writes
-/// `<name>-docked.png`, composed from Dew's own two windows, and `<name>-guide.png`, the strip alone.
+
+/// UI scenarios `guide…`: the permission guide's strip (`PermissionGuide`) in each of its states, docked to a stand-in
+/// for System Settings' window drawn by Dew itself (a capture of the real one needs Screen Recording and, on macOS 26,
+/// its "bypass the private window picker" alert). Each writes `<name>-docked.png`, composed from Dew's own two windows,
+/// and `<name>-guide.png`, the strip alone.
 @MainActor
 enum PermissionGuideSnapshots {
   static func run(_ request: PermissionGuide.Request, phase: PermissionGuide.Phase, settingsGone: Bool = false,
@@ -64,17 +64,36 @@ enum PermissionGuideSnapshots {
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden
     window.isReleasedWhenClosed = false
-    window.contentView = NSHostingView(rootView: StandInSettingsView(pane: pane))
+    window.contentView = StandInSettingsView(pane: pane)
     window.setFrame(frame, display: true)
     window.orderFrontRegardless()
     return window
   }
 }
 
-private struct StandInSettingsView: View {
+/// The stand-in System Settings window's content (PermissionGuideSnapshots.swift's `StandInSettingsView`, in AppKit): a
+/// 230 pt sidebar (its search field, eight panes with Privacy & Security picked, on primary 4 % r14, 8 pt in), then the
+/// pane, 20 pt in: its title (15 pt semibold, 14 pt down), a line of grey (11.5 pt), the apps' list on primary 4 % (r10):
+/// each row its icon (20 pt), name (12.5 pt) and a switch (Dew's off), 10 × 8 pt in; "+ −" under the lists that take a
+/// drop. "stand-in for System Settings" (9 pt, tertiary) in the bottom right corner, 6 pt in.
+@MainActor
+final class StandInSettingsView: NSView {
   let pane: PermissionGuideSnapshots.StandInPane
+  private let sidebarCard = SetupLayers.quiet(StillShapeLayer())
+  private let searchBox = SetupLayers.quiet(StillShapeLayer())
+  private let searchGlyph = SetupLayers.quiet(StillLayer())
+  private let searchLabel = Label(labelWithString: "Search")
+  private var sidebarRows: [(label: NSTextField, fill: CAShapeLayer)] = []
+  private let title = Label(labelWithString: "")
+  private let caption = Label(labelWithString: "")
+  private let listCard = SetupLayers.quiet(StillShapeLayer())
+  private var rows: [(icon: CALayer, label: NSTextField, track: CAShapeLayer, knob: CAShapeLayer, dew: Bool)] = []
+  private let plusMinus = Label(labelWithString: "+   −")
+  private let note = Label(labelWithString: "stand-in for System Settings")
 
-  private var title: String {
+  private static let panes = ["Wi-Fi", "Bluetooth", "Network", "General", "Appearance", "Privacy & Security", "Desktop & Dock", "Displays"]
+
+  private var paneTitle: String {
     switch pane {
     case .camera: return "Camera"
     case .fullDiskAccess: return "Full Disk Access"
@@ -84,7 +103,7 @@ private struct StandInSettingsView: View {
     }
   }
 
-  private var rows: [(String, String)] {
+  private var appRows: [(String, String)] {
     switch pane {
     case .camera: return [("Dew", "dew"), ("FaceTime", "video.fill"), ("zoom.us", "video.circle.fill")]
     case .fullDiskAccess: return [("Terminal", "terminal.fill"), ("Backup Helper", "externaldrive.fill")]
@@ -94,57 +113,137 @@ private struct StandInSettingsView: View {
     }
   }
 
-  var body: some View {
-    HStack(spacing: 0) {
-      VStack(alignment: .leading, spacing: 10) {
-        RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)).frame(height: 26).overlay(alignment: .leading) {
-          Label("Search", systemImage: "magnifyingglass").font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, 8)
-        }
-        ForEach(["Wi-Fi", "Bluetooth", "Network", "General", "Appearance", "Privacy & Security", "Desktop & Dock", "Displays"], id: \.self) {
-          Text($0).font(.system(size: 12.5)).foregroundStyle($0 == "Privacy & Security" ? Color.white : .primary)
-            .padding(.vertical, 3).padding(.horizontal, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 6).fill($0 == "Privacy & Security" ? Color.accentColor : .clear))
-        }
-        Spacer()
-      }
-      .padding(.top, 44)
-      .padding(.horizontal, 12)
-      .frame(width: 230)
-      .background(RoundedRectangle(cornerRadius: 14).fill(Color.primary.opacity(0.04)).padding(8))
-      VStack(alignment: .leading, spacing: 12) {
-        Text(title).font(.system(size: 15, weight: .semibold)).padding(.top, 14)
-        Text(pane == .accessibility ? "Allow the applications below to control your computer."
-             : "Allow the applications below to access your \(title.lowercased()).").font(.system(size: 11.5)).foregroundStyle(.secondary)
-        VStack(spacing: 0) {
-          ForEach(rows, id: \.0) { row in
-            HStack(spacing: 8) {
-              if row.1 == "dew" {
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 20, height: 20)
-              } else {
-                Image(systemName: row.1).frame(width: 20, height: 20).foregroundStyle(.secondary)
-              }
-              Text(row.0).font(.system(size: 12.5))
-              Spacer()
-              Capsule().fill(row.0 == "Dew" ? Color.primary.opacity(0.15) : Color.accentColor).frame(width: 30, height: 18)
-                .overlay(alignment: row.0 == "Dew" ? .leading : .trailing) { Circle().fill(.white).padding(2) }
-            }
-            .padding(.horizontal, 10).padding(.vertical, 8)
-          }
-          if pane == .fullDiskAccess || pane == .screenRecording || pane == .accessibility {
-            HStack { Text("+   −").font(.system(size: 13)).foregroundStyle(.secondary); Spacer() }.padding(.horizontal, 10).padding(.vertical, 5)
-          }
-        }
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.04)))
-        Spacer()
-      }
-      .padding(.horizontal, 20)
-      .frame(maxWidth: .infinity, alignment: .leading)
+  private var showsPlusMinus: Bool { pane == .fullDiskAccess || pane == .screenRecording || pane == .accessibility }
+
+  init(pane: PermissionGuideSnapshots.StandInPane) {
+    self.pane = pane
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.addSublayer(sidebarCard)
+    layer?.addSublayer(searchBox)
+    layer?.addSublayer(searchGlyph)
+    searchLabel.font = .systemFont(ofSize: 12)
+    searchLabel.textColor = .secondaryLabelColor
+    addSubview(searchLabel)
+    for name in Self.panes {
+      let label = Label(labelWithString: name)
+      label.font = .systemFont(ofSize: 12.5)
+      label.textColor = name == "Privacy & Security" ? .white : .labelColor
+      let fill = SetupLayers.quiet(StillShapeLayer())
+      layer?.addSublayer(fill)
+      addSubview(label)
+      sidebarRows.append((label, fill))
     }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .background(Color(nsColor: .windowBackgroundColor))
-    .overlay(alignment: .bottomTrailing) {
-      Text("stand-in for System Settings").font(.system(size: 9)).foregroundStyle(.tertiary).padding(6)
+    title.stringValue = paneTitle
+    title.font = .systemFont(ofSize: 15, weight: .semibold)
+    addSubview(title)
+    caption.stringValue = pane == .accessibility ? "Allow the applications below to control your computer."
+      : "Allow the applications below to access your \(paneTitle.lowercased())."
+    caption.font = .systemFont(ofSize: 11.5)
+    caption.textColor = .secondaryLabelColor
+    caption.lineBreakMode = .byTruncatingTail
+    addSubview(caption)
+    layer?.addSublayer(listCard)
+    for row in appRows {
+      let icon = SetupLayers.quiet(StillLayer())
+      let label = Label(labelWithString: row.0)
+      label.font = .systemFont(ofSize: 12.5)
+      let track = SetupLayers.quiet(StillShapeLayer())
+      let knob = SetupLayers.quiet(StillShapeLayer())
+      for l in [icon, track, knob] as [CALayer] { layer?.addSublayer(l) }
+      addSubview(label)
+      rows.append((icon, label, track, knob, row.1 == "dew"))
     }
+    plusMinus.font = .systemFont(ofSize: 13)
+    plusMinus.textColor = .secondaryLabelColor
+    plusMinus.isHidden = !showsPlusMinus
+    addSubview(plusMinus)
+    note.font = .systemFont(ofSize: 9)
+    note.textColor = .tertiaryLabelColor
+    addSubview(note)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor(in: appearance)
+    // The sidebar: 230 pt, its card 8 pt in.
+    let sidebar = CGRect(x: 0, y: 0, width: 230, height: bounds.height)
+    let card = sidebar.insetBy(dx: 8, dy: 8)
+    sidebarCard.path = Shapes.circular(card, radius: 14)
+    sidebarCard.fillColor = NSColor.labelColor.opacity(0.04).cgColor(in: appearance)
+    let inner = sidebar.insetBy(dx: 12, dy: 0)
+    var y: CGFloat = 44
+    let search = CGRect(x: inner.minX, y: y, width: inner.width, height: 26)
+    searchBox.path = Shapes.circular(search, radius: 8)
+    searchBox.fillColor = NSColor.labelColor.opacity(0.06).cgColor(in: appearance)
+    var x = search.minX + 8
+    if let g = SymbolImages.image("magnifyingglass", pointSize: 12, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+      g.apply(to: searchGlyph)
+      searchGlyph.frame = CGRect(x: x, y: search.midY - g.size.height / 2, width: g.size.width, height: g.size.height)
+      x += g.size.width + 5
+    }
+    let ss = searchLabel.intrinsicContentSize
+    searchLabel.frame = CGRect(x: x - 2, y: search.midY - ss.height / 2, width: ss.width, height: ss.height)
+    y = search.maxY + 10
+    for (k, row) in sidebarRows.enumerated() {
+      let ls = row.label.intrinsicContentSize
+      let box = CGRect(x: inner.minX, y: y, width: inner.width, height: ls.height + 6)
+      row.fill.path = Shapes.circular(box, radius: 6)
+      row.fill.fillColor = (Self.panes[k] == "Privacy & Security" ? NSColor.controlAccentColor : .clear).cgColor(in: appearance)
+      row.label.frame = CGRect(x: box.minX + 6 - 2, y: box.minY + 3, width: ls.width, height: ls.height)
+      y = box.maxY + 10
+    }
+    // The pane, 20 pt in.
+    let left = sidebar.maxX + 20
+    let width = bounds.width - left - 20
+    y = 14
+    let ts = title.intrinsicContentSize
+    title.frame = CGRect(x: left - 2, y: y, width: min(ts.width, width + 4), height: ts.height)
+    y += ts.height + 12
+    let cs = caption.intrinsicContentSize
+    caption.frame = CGRect(x: left - 2, y: y, width: min(cs.width, width + 4), height: cs.height)
+    y += cs.height + 12
+    let listTop = y
+    for row in rows {
+      let ls = row.label.intrinsicContentSize
+      let h = max(20, ls.height) + 16
+      let mid = y + h / 2
+      var rx = left + 10
+      if row.dew {
+        let image = NSApp.applicationIconImage ?? NSImage()
+        SymbolImages.clear(row.icon); row.icon.contents = image.layerContents(forContentsScale: scale)
+        row.icon.contentsGravity = .resizeAspect
+        row.icon.frame = CGRect(x: rx, y: mid - 10, width: 20, height: 20)
+      } else if let index = rows.firstIndex(where: { $0.label === row.label }),
+                let g = SymbolImages.image(appRows[index].1, pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+        g.apply(to: row.icon)
+        row.icon.frame = CGRect(x: rx + (20 - g.size.width) / 2, y: mid - g.size.height / 2, width: g.size.width, height: g.size.height)
+      }
+      rx += 20 + 8
+      row.label.frame = CGRect(x: rx - 2, y: mid - ls.height / 2, width: ls.width, height: ls.height)
+      let trackRect = CGRect(x: left + width - 10 - 30, y: mid - 9, width: 30, height: 18)
+      row.track.path = CGPath(roundedRect: trackRect, cornerWidth: 9, cornerHeight: 9, transform: nil)
+      row.track.fillColor = (row.dew ? NSColor.labelColor.opacity(0.15) : NSColor.controlAccentColor).cgColor(in: appearance)
+      let knobRect = CGRect(x: row.dew ? trackRect.minX + 2 : trackRect.maxX - 2 - 14, y: trackRect.minY + 2, width: 14, height: 14)
+      row.knob.path = CGPath(ellipseIn: knobRect, transform: nil)
+      row.knob.fillColor = NSColor.white.cgColor
+      y += h
+    }
+    if showsPlusMinus {
+      let ps = plusMinus.intrinsicContentSize
+      plusMinus.frame = CGRect(x: left + 10 - 2, y: y + 5, width: ps.width, height: ps.height)
+      y += ps.height + 10
+    }
+    listCard.path = Shapes.circular(CGRect(x: left, y: listTop, width: width, height: y - listTop), radius: 10)
+    listCard.fillColor = NSColor.labelColor.opacity(0.04).cgColor(in: appearance)
+    let ns = note.intrinsicContentSize
+    note.frame = CGRect(x: bounds.width - 6 - ns.width + 2, y: bounds.height - 6 - ns.height, width: ns.width, height: ns.height)
   }
 }

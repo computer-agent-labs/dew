@@ -30,6 +30,31 @@ final class TestLaunchTests: XCTestCase {
     XCTAssertNil(TestLaunch.value("ui-date", in: ["Dew", "--ui-date="]), "an empty value is none, as LaunchOptions reads it")
   }
 
+  func testADevCopyHoldsNoMenuAndNothingWhileItsDesktopIsInUse() {
+    // `E2EBackground` hides a held window until it's on the kept desktop: a dev copy's submenus never showed.
+    let dev: UInt64 = 30, other: UInt64 = 4, menu = DesktopHold.menuLevel, normal = 0, floating = 3
+    let cases: [(devCopy: Bool, level: Int, active: UInt64?, appActive: Bool, holds: Bool, why: String)] = [
+      (false, normal, other, false, true, "background mode: a window waits for the test desktop"),
+      (false, menu, dev, true, true, "background mode: menus too, and on the test desktop too"),
+      (true, normal, other, true, true, "dev copy, its desktop not in use: a new window still goes there"),
+      (true, normal, nil, false, true, "dev copy, the desktop in use unknown: as before"),
+      (true, menu, other, true, false, "dev copy, the active app: its menu bar's menu opens where the person is"),
+      (true, menu + 1, other, true, false, "dev copy, the active app: above the menu level"),
+      (true, menu, other, false, true, "dev copy not active: an agent's menu stays off the person's desktop"),
+      (true, normal, dev, false, false, "dev copy on its desktop: a popover shows at once"),
+      (true, floating, dev, false, false, "dev copy on its desktop: a panel or tooltip shows at once"),
+    ]
+    for c in cases {
+      let holds = DesktopHold.holds(devCopy: c.devCopy, level: c.level, desktop: dev, active: c.active, appActive: c.appActive)
+      XCTAssertEqual(holds, c.holds, c.why)
+    }
+    // A window on every desktop (Picture in Picture), the person elsewhere and the copy not active.
+    XCTAssertFalse(DesktopHold.holds(devCopy: true, level: floating, joinsAllSpaces: true, desktop: dev, active: other,
+                                     appActive: false), "dev copy: never on its desktop alone, so never held")
+    XCTAssertTrue(DesktopHold.holds(devCopy: false, level: floating, joinsAllSpaces: true, desktop: dev, active: other,
+                                    appActive: false), "background mode: held, as before")
+  }
+
   func testSkipOnboardingIsHonouredOnlyOffTheRealAppsID() {
     let arguments = ["Dew", "--skip-onboarding"]
     XCTAssertFalse(DevLaunch.skipsOnboarding(arguments, isProduction: true), "the real app always onboards")

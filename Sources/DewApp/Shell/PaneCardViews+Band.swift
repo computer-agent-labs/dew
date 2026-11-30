@@ -2,8 +2,8 @@ import AppKit
 import DewCore
 import QuartzCore
 
-// The toolbar band's Core Animation fill (moved out of PaneCardViews.swift): it draws a `PaneToolbarTint`, SwiftUI's in
-// today's app and the AppKit twin's own, through the members both have.
+// The toolbar band's Core Animation fill (moved out of PaneCardViews.swift): it draws a `PaneToolbarTint`
+// (docs/app-ui.md).
 
 final class ToolbarBandFillView: NSView {
   struct Look: Equatable {
@@ -59,8 +59,7 @@ final class ToolbarBandFillView: NSView {
   }
 
   /// The frames the fills and the divider take at `size`, for a caller that moves them on its own curve while the band
-  /// slides (the AppKit twin, whose slides run on the render server: `layout()` runs once, at the end size). Unused by
-  /// today's app, whose SwiftUI lays the band out on every frame.
+  /// slides (the slides run on the render server: `layout()` runs once, at the end size).
   func insideFrames(at size: CGSize) -> [(layer: CALayer, frame: CGRect)] {
     (layer?.sublayers ?? []).map { sublayer in
       sublayer === divider
@@ -189,10 +188,8 @@ final class ToolbarBandFillView: NSView {
     resolvedDark(a) == resolvedDark(b) && a.ink?.strong == b.ink?.strong
   }
 
-  /// The band's colours as `configure` draws them: the page's look, or the one colour of a palette band (resolved in this
-  /// view's appearance, as `configure` does); none when it's clear (New Page): such a change is never a small one.
-  /// (Today's PR also returns none for a tint with a SwiftUI `gradient` and no `appearance`; it sets `gradient` only with a
-  /// `.gradient` appearance, returned above, and the twin's tint has no `gradient`, so that line isn't here.)
+  /// The band's colours as `configure` draws them: the page's look, or the one colour of a palette band (resolved in
+  /// this view's appearance, as `configure` does); none when it's clear (New Page): such a change is never a small one.
   private func bandLook(_ tint: PaneToolbarTint) -> ToolbarAppearance? {
     if tint.overBackdrop { return nil }
     if let appearance = tint.appearance { return appearance }

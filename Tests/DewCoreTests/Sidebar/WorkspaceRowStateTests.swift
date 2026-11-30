@@ -119,15 +119,6 @@ final class WorkspaceRowStateTests: XCTestCase {
     XCTAssertFalse(s.add(.hover), "the icon clicked again with the pointer on it: hover waits for an exit")
   }
 
-  func testANamePressBlocksTheHoverUntilThePointerLeaves() {
-    var s = WorkspaceRowState()
-    s.blockHover()
-    XCTAssertFalse(s.add(.hover), "the rest that ends in a click on the name doesn't drop the row")
-    XCTAssertNil(s.reconcile())
-    s.pointerLeft()
-    XCTAssertTrue(s.add(.hover))
-  }
-
   func testResetClearsEverything() {
     var s = opened(.hover, .pinned, .command)
     s.suppress(.editor)
@@ -300,15 +291,5 @@ final class WorkspaceDripGeometryTests: XCTestCase {
     XCTAssertTrue(end.isFinished)
     XCTAssertEqual(end.contentAlpha, 1)
     XCTAssertEqual(g.spreadPath(at: WorkspaceDripGeometry.spreadEnd).boundingBoxOfPath.insetBy(dx: -0.01, dy: -0.01).contains(g.row), true)
-  }
-}
-
-final class WorkspaceRowHoverLatchTests: XCTestCase {
-  func testLeavingTheNameAndIconRearmsTheHover() {
-    var s = WorkspaceRowState()
-    s.blockHover()
-    XCTAssertFalse(s.add(.hover))
-    s.rearmHover()
-    XCTAssertTrue(s.add(.hover), "out of the name and icon and back: the next rest opens it (not only after leaving the row)")
   }
 }

@@ -1,7 +1,6 @@
 import Foundation
 
-/// Settings › AI › Agent access' rows and words (`AgentAccessView`, which forwards to these; SwiftUI-free so the AppKit
-/// twin shares them).
+/// Settings › AI › Agent access' rows and words (`AgentAccessView` forwards to these).
 @MainActor
 public enum AgentAccessText {
   /// An agent's answers about one site, access and tools (or its every-site answer): one row, removed together.

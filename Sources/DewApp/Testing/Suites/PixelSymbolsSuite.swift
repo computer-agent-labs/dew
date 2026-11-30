@@ -4,14 +4,13 @@
 import AppKit
 import DewCore
 
-/// SF Symbols captures: the same spec in today's app and the twin:
-/// - `symbols: grid`: a grid (16 symbol/size pairs × 4 inks, the drift guard's 64 cells), 8 × 8 cells of
-///   40 pt, each symbol at its cell's top left + 8 pt, light and dark: `pixel/symbols/grid/<look>`. Today draws them
-///   with SwiftUI's `Image(systemName:)`, the twin with `TwinSymbols` (`apply(to:)`), so a diff of the two captures
-///   counts the cells the twin's symbols match.
-/// - `symbols: dump`: every name the outline tables cover (`PixelSymbolsNames`) at 5 weights and 19 sizes, one line each
-///   (`symbols-dump.txt`): its frame and where its glyph's outline sits in it. Today's from SwiftUI's own layers on
-///   screen (the CAShapeLayer it made, or the layer with the picture), the twin's from `TwinSymbols`. It's what the
+/// Pixel tests, SF Symbols.
+/// - `symbols: grid`: the drift guard's grid (16 symbol/size pairs × 4 inks, 64 cells), 8 × 8 cells
+///   of 40 pt, each symbol at its cell's top left + 8 pt, light and dark: `pixel/symbols/grid/<look>`. Drawn with
+///   `SymbolImages` (`apply(to:)`), so a diff against the system's own drawing counts the cells the app's symbols
+///   match.
+/// - `symbols: dump`: every name the outline tables cover (`PixelSymbolsNames`) at 5 weights and 19 sizes, one line
+///   each (`symbols-dump.txt`): its frame and where its glyph's outline sits in it. From `SymbolImages`. It's what the
 ///   macOS 27 table is fitted to and checked against.
 /// Run by name only. Needs a window, nothing of the app's.
 final class PixelSymbolsSuites: E2ESuiteProvider {
@@ -21,9 +20,11 @@ final class PixelSymbolsSuites: E2ESuiteProvider {
 
       s.test("symbols: grid", timeout: 120, requires: [.captures]) { ctx in
         ctx.log("symbols: \(PixelSymbols.note) on macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
+        // A 2x run (`DEW_E2E_PIXEL_2X=1`): the grid's windows go on the run's Retina screen.
+        let retina = await PixelScreen.twoX(ctx)
         for dark in [false, true] {
           let size = CGSize(width: PixelSymbols.cell * 8, height: PixelSymbols.cell * 8)
-          let window = PixelSymbols.window(size: size, dark: dark)
+          let window = PixelSymbols.window(size: size, dark: dark, on: retina)
           ctx.onCleanup { window.orderOut(nil) }
           let scale = window.backingScaleFactor
           let grid = PixelSymbols.grid(dark: dark, scale: scale)
@@ -104,7 +105,7 @@ enum PixelSymbols {
   }
 
   static let weights: [(String, NSFont.Weight)] = [("regular", .regular), ("medium", .medium), ("semibold", .semibold), ("bold", .bold), ("heavy", .heavy)]
-  /// The sizes the twin asks for most (7-30 pt), plus a few between.
+  /// The sizes the app asks for most (7-30 pt), plus a few between.
   static let dumpSizes: [CGFloat] = [7, 8, 9, 9.5, 10, 11, 11.5, 12, 12.5, 13, 14, 15, 16, 17, 18, 20, 22, 26, 30]
 
   struct Item {
@@ -115,8 +116,8 @@ enum PixelSymbols {
   }
 
   /// A borderless window of `size` (content) near the screen's bottom left, the grid's background.
-  static func window(size: CGSize, dark: Bool) -> NSWindow {
-    let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+  static func window(size: CGSize, dark: Bool, on screen: NSScreen? = nil) -> NSWindow {
+    let visible = (screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
     let window = NSWindow(contentRect: NSRect(origin: CGPoint(x: visible.minX + 40, y: visible.minY + 40), size: size), styleMask: [.borderless],
                           backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
@@ -142,9 +143,8 @@ enum PixelSymbols {
   }
 
   /// Every drawn layer (contents, or a shape layer's path) inside `rect` (window points, y down from the window's top),
-  /// one line each: its kind, its box in the window (y down, 3 decimals), its layer class. The same walk in today's app
-  /// (SwiftUI's own layers) and in the twin, so a log says where each app put a glyph, to the fraction of a pixel (e.g.
-  /// the translator's glyph and the icon picker's cells on macOS 27).
+  /// one line each: its kind, its box in the window (y down, 3 decimals), its layer class. So a log says where a glyph
+  /// went, to the fraction of a pixel (the translator's glyph and the icon picker's cells on macOS 27).
   static func layers(in window: NSWindow, rect: CGRect) -> [String] {
     guard let view = window.contentView, let root = view.layer else { return [] }
     func toWindow(_ r: CGRect, _ layer: CALayer) -> CGRect {
@@ -154,7 +154,8 @@ enum PixelSymbols {
     }
     func f(_ v: CGFloat) -> String { String(format: "%.3f", v) }
     var out: [String] = []
-    func walk(_ layer: CALayer, depth: Int) {
+    func walk(_ layer: CALayer, depth: Int, alpha: Float = 1) {
+      let alpha = alpha * layer.opacity
       if !layer.isHidden, layer.opacity > 0 {
         var box: CGRect?
         var kind = ""
@@ -166,10 +167,11 @@ enum PixelSymbols {
           kind = "contents"
         }
         if let box, box.intersects(rect), box.width < rect.width * 4 {
-          out.append("\(kind) x \(f(box.minX)) y \(f(box.minY)) w \(f(box.width)) h \(f(box.height)) depth \(depth) \(type(of: layer))")
+          out.append("\(kind) x \(f(box.minX)) y \(f(box.minY)) w \(f(box.width)) h \(f(box.height)) depth \(depth) \(type(of: layer))"
+                     + " opacity \(f(CGFloat(layer.opacity))) shown \(f(CGFloat(alpha)))")
         }
       }
-      for sub in layer.sublayers ?? [] { walk(sub, depth: depth + 1) }
+      for sub in layer.sublayers ?? [] { walk(sub, depth: depth + 1, alpha: alpha) }
     }
     walk(root, depth: 0)
     return out

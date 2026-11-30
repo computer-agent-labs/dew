@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// Where an agent's parts on a page go and how big their text is (`AgentPageOverlay`, `AgentPointOverlay`): no views, so
-/// the AppKit twin places its own the same way.
+/// the app places its own the same way.
 
 enum AgentEdgeLabel {
   /// The dense label's height: half of it over the frame's margin above the card (less where the margin is narrower).
@@ -30,7 +30,7 @@ enum AgentEdgeLabel {
                 titleGap: AgentPresence.shared.titleGaps[tabID])
   }
 
-  /// `room(for:card:band:)` from the page's pause and title gap as read already (the AppKit twin reads them in its
+  /// `room(for:card:band:)` from the page's pause and title gap as read already (the app reads them in its
   /// observations, not in a layout pass).
   @MainActor static func room(for tabID: UUID, card: CGRect, band: CGFloat, paused: Bool,
                               titleGap: ClosedRange<CGFloat>?) -> ClosedRange<CGFloat>? {
@@ -44,9 +44,14 @@ enum AgentEdgeLabel {
     }
     // Up to where the title starts, clear of it.
     let lower = card.minX + 12
-    let upper = min(card.maxX - 12, (titleGap?.upperBound).map { $0 - 6 } ?? lower + leftEndWidth)
-    guard upper - lower >= compactWidth else { return nil }
-    return lower...upper
+    let edgeEnd = min(card.maxX - 12, lower + leftEndWidth)
+    let upper = (titleGap?.upperBound).map { min(card.maxX - 12, $0 - 6) } ?? edgeEnd
+    if upper - lower >= compactWidth { return lower...upper }
+    // No room clear of the title (a narrow card, the split screen's side card): still on the edge, whole, over the row's
+    // left end, its controls and the title's start. It
+    // sits across the edge, above the title's text.
+    guard edgeEnd - lower >= compactWidth else { return nil }
+    return lower...edgeEnd
   }
 
   /// How much of the edge's left end the label may take when the title row has no room and its title isn't measured.
@@ -72,7 +77,7 @@ enum AgentQuestionPlace {
     AgentPresence.shared.pointings(on: tab).first(where: { $0.item.fromQuestion && !$0.item.pending })
   }
 
-  /// `frame(_:tab:banner:contentFrame:)` from the pointing as read already (`pointing(on:)`; the AppKit twin reads it in
+  /// `frame(_:tab:banner:contentFrame:)` from the pointing as read already (`pointing(on:)`; the app reads it in
   /// its observation, not in a layout pass).
   static func frame(pointing entry: AgentPresence.PointingBook.Entry?, banner: CGSize, contentFrame: CGRect) -> CGRect? {
     guard banner.width > 0, contentFrame.width > 0, let entry, let rect = entry.item.rect else { return nil }

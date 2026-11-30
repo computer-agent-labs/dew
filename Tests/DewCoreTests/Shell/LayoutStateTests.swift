@@ -351,6 +351,7 @@ final class LayoutStateTests: ShellTestCase {
   // MARK: - New: rubber band and effective width
 
   func testRubberBandedWidth() {
+    XCTAssertEqual(LayoutState.rubberBandedWidth(-30), 0, "dragging past the window edge stops the sidebar at zero width")
     XCTAssertEqual(LayoutState.rubberBandedWidth(300), 300)
     XCTAssertEqual(LayoutState.rubberBandedWidth(350), 350)
     XCTAssertEqual(LayoutState.rubberBandedWidth(359), 353, accuracy: 0.0001)

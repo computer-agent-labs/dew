@@ -572,8 +572,108 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(pipeline.handleKeyDown(esc, snapshot: typingInPage), .passThrough, "the page still sees Esc")
     XCTAssertTrue(context.scripts.isEmpty)
     try await Task.sleep(nanoseconds: 100_000_000)
-    XCTAssertEqual(context.scripts.last?.script, PageFocusScripts.unfocus)
+    XCTAssertEqual(context.scripts.last?.script, PageFocusScripts.leaveField(hold: false))
     XCTAssertEqual(context.scripts.last?.tabID, context.primaryTabID)
+  }
+
+  // MARK: Double Esc and empty-chrome clicks (design rule M12)
+
+  private func escape(at timestamp: TimeInterval, repeat isARepeat: Bool = false) -> KeyEvent {
+    event(.keyDown, keyCode: KeyCode.escape, characters: "\u{1B}", repeat: isARepeat, timestamp: timestamp)
+  }
+
+  /// The scheduled leaves have run (no delay in these tests): the scripts the pages got since `start`.
+  private func drained(since start: Int) async -> [String] {
+    for _ in 0..<10 { await Task.yield() }
+    return context.scripts.dropFirst(start).map(\.script)
+  }
+
+  private let plainLeave = PageFocusScripts.leaveField(hold: false)
+  private let firmLeave = PageFocusScripts.leaveField(hold: true)
+
+  /// Modern: a second Esc to the same page within the window is the firm leave, in every frame; Dew's while a field has
+  /// the focus (the page's own Esc can't put it back), the page's when none has (its dialogs close one per Esc). A held
+  /// Esc's repeats, a key between, a pair too far apart and an Esc a modal took are no double Esc.
+  func testDoubleEscapeLeavesThePageFieldFirmly() async {
+    env.timing.escapeUnfocusDelay = 0
+    let cases: [(name: String, presses: [(KeyEvent, KeyboardFocusSnapshot)], second: KeyDispatch, scripts: [String])] = [
+      ("two in a field", [(escape(at: 10), typingInPage), (escape(at: 10.4), typingInPage)], .consume, [plainLeave, firmLeave]),
+      ("no field reported: the page gets the second", [(escape(at: 10), page), (escape(at: 10.2), page)], .passThrough, [firmLeave]),
+      ("too far apart", [(escape(at: 10), typingInPage), (escape(at: 10.6), typingInPage)], .passThrough, [plainLeave, plainLeave]),
+      ("a held Esc's repeat", [(escape(at: 10), typingInPage), (escape(at: 10.1, repeat: true), typingInPage)], .passThrough,
+       [plainLeave, plainLeave]),
+      ("a key between", [(escape(at: 10), typingInPage), (event(.keyDown, keyCode: 0, characters: "a", timestamp: 10.1), typingInPage),
+                         (escape(at: 10.2), typingInPage)], .passThrough, [plainLeave, plainLeave]),
+    ]
+    for c in cases {
+      let start = context.scripts.count
+      var last: KeyDispatch?
+      for (key, snapshot) in c.presses {
+        last = pipeline.handleKeyDown(key, snapshot: snapshot)
+        _ = await drained(since: start)
+      }
+      XCTAssertEqual(last, c.second, c.name)
+      let scripts = await drained(since: start)
+      XCTAssertEqual(scripts, c.scripts, c.name)
+      // The next case's first Esc isn't the second of this one's.
+      _ = pipeline.handleKeyDown(down("a"), snapshot: typingInPage)
+    }
+  }
+
+  /// An Esc a Dew surface takes (Lazy Search) isn't the first of a pair: the next Esc in the page's field is a plain leave.
+  func testAnEscapeLazySearchTookStartsNoDoubleEscape() async {
+    env.timing.escapeUnfocusDelay = 0
+    let start = context.scripts.count
+    env.run(.lazySearch)
+    XCTAssertEqual(pipeline.handleKeyDown(escape(at: 10), snapshot: page), .consume)
+    XCTAssertEqual(pipeline.handleKeyDown(escape(at: 10.2), snapshot: typingInPage), .passThrough)
+    let scripts = await drained(since: start)
+    XCTAssertEqual(scripts, [plainLeave])
+  }
+
+  /// Classic, and Modern in Focus mode (the page first): Esc goes to the page alone, two of them too.
+  func testNoLeaveUnderClassicOrInFocusMode() async {
+    env.timing.escapeUnfocusDelay = 0
+    for setUp in [{ self.env.setMappingMode(.classic) }, { self.context.chrome.focusMode = true }] {
+      env.setMappingMode(.modern)
+      context.chrome.focusMode = false
+      setUp()
+      let start = context.scripts.count
+      XCTAssertEqual(pipeline.handleKeyDown(escape(at: time + 1), snapshot: typingInPage), .passThrough)
+      XCTAssertEqual(pipeline.handleKeyDown(escape(at: time + 1.2), snapshot: typingInPage), .passThrough)
+      time += 2
+      XCTAssertFalse(pipeline.leavePageFieldForChromeClick())
+      let scripts = await drained(since: start)
+      XCTAssertEqual(scripts, [])
+    }
+  }
+
+  /// A click on empty chrome under Modern: the firm leave in the page the keyboard is with, at once and in every frame,
+  /// even while a Dew field had the keys (the click ends it, and the keyboard goes back to that page).
+  func testAChromeClickLeavesThePageFieldUnderModern() {
+    let side = context.tabs[1].id
+    context.secondaryTabID = side
+    context.focusedArea = .secondary
+    for responder in [KeyboardFocusSnapshot.Responder.webContent(.secondary), .window] {
+      let start = context.scripts.count
+      env.focusSnapshotProvider = { KeyboardFocusSnapshot(window: .main, responder: responder, editableFocused: true) }
+      XCTAssertTrue(pipeline.leavePageFieldForChromeClick())
+      XCTAssertEqual(context.scripts.dropFirst(start).map(\.script), [firmLeave])
+      XCTAssertEqual(context.scripts.dropFirst(start).map(\.tabID), [side])
+      XCTAssertEqual(context.log.last, "runPageFocusScript(\(side),mainFrameOnly:false)")
+    }
+    // A click in the held page ends the hold in every frame, once; another page's click ends nothing.
+    XCTAssertEqual(pipeline.heldPageTabIDs, [side])
+    let start = context.scripts.count
+    pipeline.pageWasClicked(context.tabs[0].id)
+    XCTAssertEqual(context.scripts.count, start, "a page without a hold")
+    pipeline.pageWasClicked(side)
+    pipeline.pageWasClicked(side)
+    XCTAssertEqual(context.scripts.dropFirst(start).map(\.script), [PageFocusScripts.endHold])
+    XCTAssertEqual(context.log.last, "runPageFocusScript(\(side),mainFrameOnly:false)")
+    XCTAssertTrue(pipeline.heldPageTabIDs.isEmpty)
+    env.run(.lazySearch)
+    XCTAssertFalse(pipeline.leavePageFieldForChromeClick(), "not under a modal")
   }
 
   func testEscapeClearsMultiSelect() {
@@ -651,8 +751,8 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(env.modals.modal, .quitting)
     XCTAssertEqual(terminated, 0, "not at once: the card says the downloads will stop")
     let stop = try XCTUnwrap(AlertCatalogue.downloadsStop(2))
-    XCTAssertTrue(AlertCatalogue.quitting(activeDownloads: 2).contains(stop), "the card says the downloads will stop")
-    XCTAssertFalse(AlertCatalogue.quitting(activeDownloads: 0).contains(stop), "and only while some run")
+    XCTAssertTrue(AlertCatalogue.quittingStops(activeDownloads: 2)?.contains(stop) == true, "the card says the downloads will stop")
+    XCTAssertNil(AlertCatalogue.quittingStops(activeDownloads: 0), "and only while some run")
     XCTAssertEqual(pipeline.handleKeyDown(down("q", .command), snapshot: page), .consume)
     XCTAssertEqual(terminated, 1, "the second ⌘Q quits")
   }
@@ -1890,7 +1990,7 @@ final class KeyEventPipelineTests: XCTestCase {
     context.popupModalTabID = popup
     XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: KeyCode.escape, characters: "\u{1B}"), snapshot: typingInPage), .passThrough)
     try await Task.sleep(nanoseconds: 100_000_000)
-    XCTAssertEqual(context.scripts.last?.script, PageFocusScripts.unfocus)
+    XCTAssertEqual(context.scripts.last?.script, PageFocusScripts.leaveField(hold: false))
     XCTAssertEqual(context.scripts.last?.tabID, popup)
   }
 

@@ -4,8 +4,7 @@
 import AppKit
 import DewCore
 
-// Out of UIAppletsTests.swift so suites the AppKit twin builds (the floating sidebar's) can use it while that file waits
-// (Config/twin-waiting.txt).
+// Out of UIAppletsTests.swift so the floating sidebar's suites can use it too.
 extension UISuites {
   /// Removes the applets a test added (never ones that were there before it).
   @MainActor

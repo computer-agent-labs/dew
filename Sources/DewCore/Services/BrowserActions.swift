@@ -236,6 +236,7 @@ public final class BrowserActions {
   /// A window stopped showing `workspace` (switched away, or closed): its fresh New Pages go, and an emptied incognito
   /// workspace closes.
   public func windowDidLeave(_ workspace: Workspace) {
+    if workspace.isAgents { workspace.liveState.hubLeftAt = clock() }
     let freshPages = workspace.tabs.filter(\.isFreshNewPage)
     for page in freshPages { pruneFreshNewPage(page) }
     checkToClosePrivateWorkspace(workspace)
@@ -1709,6 +1710,10 @@ public final class BrowserActions {
     // Shown in another window: that window comes forward as it is, its right panel too.
     let inOtherWindow = library.isShownInOtherWindow(workspace)
     let switched = library.currentWorkspace !== workspace
+    // The person into the hub after a while away: New chat, ready to type; back sooner, it shows
+    // what it showed. Put in its middle before the switch, so the switch shows it at once (a second step after it left
+    // the sidebar on the workspace before). Never for a switch that follows a chat or page opened from elsewhere.
+    if switched, userInitiated, !inOtherWindow, AgentHub.wantsNewChat(workspace, now: clock()) { fx.hubEnteredAfterAway(workspace) }
     switchWorkspace(to: workspace)
     voluntaryChange = userInitiated
     // The person's own switch (a tile, a key, a swipe), not one that follows a page or a closed workspace.

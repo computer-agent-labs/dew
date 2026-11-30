@@ -43,12 +43,10 @@ public enum WorkspaceOverview {
     public let id: String
     public let kind: Kind
     public let section: TabListSection
-    /// A subpage (one step in).
+    /// A subpage (one step in) under its page shown above it.
     public let isSubpage: Bool
     /// The folder its row sits in (a folder's own row too).
     public let folderID: UUID?
-    /// Shown to place a match under it (a matching subpage's page), not a match itself.
-    public let isContext: Bool
     /// This page matches the search itself, even if its workspace name also matches.
     public let isSearchMatch: Bool
 
@@ -71,8 +69,9 @@ public enum WorkspaceOverview {
   }
 
   /// The cards, in the sidebar's order. With a `query` (page title or address, or a workspace's name; case and accents
-  /// don't count), only the cards with a match, each showing its matches: a matching subpage under its page, a match in
-  /// a folder under the folder's name. A workspace matching by name shows all its pages.
+  /// don't count), only the cards with a match, each showing its matches: a matching subpage under its page when that
+  /// matches too, else on its own at the top level; a match in a folder under the folder's name. A workspace matching by
+  /// name shows all its pages.
   public static func cards(in library: BrowserLibrary, current: Workspace?, query: String = "") -> [Card] {
     workspaces(in: library).compactMap { card(for: $0, current: current, query: query) }
   }
@@ -111,14 +110,14 @@ public enum WorkspaceOverview {
           let pages = section.families.flatMap { pageRows($0.tabs, section: .main, folder: folder, query: query, filter: filter) }
           if let divider = section.divider, !filter || !pages.isEmpty {
             inFolder.append(Row(id: "divider.\(divider.id.uuidString)", kind: .divider(divider), section: .main, isSubpage: false,
-                                folderID: folder.id, isContext: false, isSearchMatch: false))
+                                folderID: folder.id, isSearchMatch: false))
           }
           inFolder += pages
         }
         guard !filter || !inFolder.isEmpty else { continue }
         let count = sections.reduce(0) { $0 + $1.families.count }
         rows.append(Row(id: "folder.\(folder.id.uuidString)", kind: .folder(folder, pages: count), section: .main, isSubpage: false,
-                        folderID: folder.id, isContext: false, isSearchMatch: false))
+                        folderID: folder.id, isSearchMatch: false))
         rows += inFolder
       }
     }
@@ -127,7 +126,7 @@ public enum WorkspaceOverview {
       .flatMap { pageRows($0, section: .side, folder: nil, query: query, filter: filter) }
     if !side.isEmpty {
       rows.append(Row(id: "label.side", kind: .label(.side), section: .side, isSubpage: false, folderID: nil,
-                      isContext: false, isSearchMatch: false))
+                      isSearchMatch: false))
       rows += side
     }
 
@@ -149,21 +148,24 @@ public enum WorkspaceOverview {
     return out
   }
 
-  /// A page and its subpages as rows. When filtering, a matching subpage's parent stays above it for context.
+  /// A page and its subpages as rows. When filtering, only the matches show: a matching subpage whose page doesn't match
+  /// stands on its own at the top level, like any top-level page, its page not shown; under a page that matches, it
+  /// stays its subpage. Subpages nest one level (`BrowserTab.parent`), so that's all the nesting there is to keep.
   private static func pageRows(_ family: [BrowserTab], section: TabListSection, folder: PageFolder?, query: Query, filter: Bool) -> [Row] {
     guard let root = family.first else { return [] }
-    func row(_ tab: BrowserTab, isSearchMatch: Bool = false) -> Row {
-      Row(id: tab.id.uuidString, kind: .page(tab), section: section, isSubpage: tab !== root, folderID: folder?.id,
-          isContext: filter && !isSearchMatch, isSearchMatch: isSearchMatch)
+    func row(_ tab: BrowserTab, isSubpage: Bool, isSearchMatch: Bool = false) -> Row {
+      Row(id: tab.id.uuidString, kind: .page(tab), section: section, isSubpage: isSubpage, folderID: folder?.id,
+          isSearchMatch: isSearchMatch)
     }
-    guard !query.isEmpty else { return family.map { row($0) } }
-    let subpages = family.dropFirst().compactMap { tab -> Row? in
-      let match = matches(tab, query)
-      return !filter || match ? row(tab, isSearchMatch: match) : nil
-    }
+    guard !query.isEmpty else { return family.map { row($0, isSubpage: $0 !== root) } }
     let rootMatches = matches(root, query)
-    guard !filter || rootMatches || !subpages.isEmpty else { return [] }
-    return [row(root, isSearchMatch: rootMatches)] + subpages
+    let rootShown = !filter || rootMatches
+    var rows = rootShown ? [row(root, isSubpage: false, isSearchMatch: rootMatches)] : []
+    for tab in family.dropFirst() {
+      let match = matches(tab, query)
+      if !filter || match { rows.append(row(tab, isSubpage: rootShown, isSearchMatch: match)) }
+    }
+    return rows
   }
 
   // MARK: Search
@@ -249,8 +251,6 @@ public enum WorkspaceOverview {
     public var inView: [Int]
     /// The scrollable room (content less strip); 0 when everything fits.
     public var room: CGFloat
-    /// `offset` as a fraction of `room` (0 when there's none): the x of a unit point the strip opens anchored at.
-    public var anchorX: CGFloat { room > 0 ? offset / room : 0 }
   }
 
   /// `count` cards of `cardWidth`, `spacing` apart, `inset` inside the strip's content at each end, in a strip

@@ -8,6 +8,8 @@
 #                   the script asserts exit ≤ 10 s and no crash report for the pid)
 #                   window-relaunch = four launches on one profile: a seed leaves two windows at known frames, then
 #                   three relaunches check they come back unmoved, the active one key, the shell laid out for its window
+#                   sidebar-relaunch = three launches on one profile: drag the sidebar to 255 pt and close the window,
+#                   collapse it and ⌘Q, then reopen it: the width comes back each time
 #                   quit-marks = the quit timing pass: seven launches on one profile with DEW_QUIT_MARKS=1, a seed with
 #                   ten live pages, then six that find them back and quit via ⌘Q (Tests/E2E/tools/quit-split.mjs reads them)
 #                   quit-stress = fifty launches, a fresh profile each, quit via ⌘Q with two DevTools windows,
@@ -54,9 +56,12 @@
 #                   with its preferences suite, never reset, and deleted afterwards. The source must not be open.
 #   --open          open the artifacts folder afterwards
 #   --screenshots-appear-active  background mode draws Dew as in front, for captures that are for people (shots in a PR
-#                   or a brief): Dew's own reads of key window, main window and app-active say yes (app:
+#                   or a write-up): Dew's own reads of key window, main window and app-active say yes (app:
 #                   --e2e-screenshots-appear-active). Never for tests that check focus or activity (refused with
-#                   --foreground-tests only)
+#                   --foreground-tests only). It also takes the stills --shots takes
+#   --shots         take the pictures for people (light and dark stills: DewAgentE2E.captureBothAppearances),
+#                   which a routine run skips with their theme flips and waits (app: --e2e-shots); --screen-capture
+#                   takes them too
 #   --foreground-tests only|skip  only the tests that require .foreground, or only the others (app: --e2e-foreground;
 #                   refused for a spec that is several launches):
 #                   a runner can run a mixed spec's untagged tests as a background pass and only the tagged ones in the
@@ -101,6 +106,7 @@ while (( $# )); do
     --profile) SOURCE_PROFILE="${2:A}"; shift ;;
     --open) OPEN=1 ;;
     --screenshots-appear-active) EXTRA="${EXTRA:+$EXTRA }--e2e-screenshots-appear-active" ;;
+    --shots) EXTRA="${EXTRA:+$EXTRA }--e2e-shots" ;;
     --foreground-tests) FG_TESTS="$2"; shift ;;
     --list-phases) LIST_PHASES=1 ;;
     --strict-foreground) STRICT_FG=1 ;;   # never run while another process's alert keeps the app inactive
@@ -134,6 +140,10 @@ phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";;": a single ";" 
   case "$spec" in
     relaunch) PHASES=("persist-write:1" "persist-verify:0" "quit-clean:0") ;;
     window-relaunch) PHASES=("window-relaunch-seed:1" "window-relaunch-1:0" "window-relaunch-2:0" "window-relaunch-3:0") ;;
+    sidebar-relaunch)
+      PHASES=("sidebar-relaunch-resize:1" "sidebar-relaunch-collapse:0" "sidebar-relaunch-reopen:0")
+      PHASE_EXTRA=(sidebar-relaunch-resize "--account-data" sidebar-relaunch-collapse "--account-data"
+                   sidebar-relaunch-reopen "--account-data") ;;
     webkit-store-relaunch) PHASES=("webkit-store-write:1" "webkit-store-delete:0") ;;   # WebKitStoreRelaunchE2ESuites
     quit-marks)
       PHASES=("quit-marks-seed:1" "quit-marks-1:0" "quit-marks-2:0" "quit-marks-3:0" "quit-marks-4:0" "quit-marks-5:0" "quit-marks-6:0")
@@ -291,6 +301,11 @@ run_app() {
   (( DEW_E2E_MOCK )) && args+=(--mock-engine)
   [[ -n "$DEW_E2E_EXTRA" ]] && args+=(${(z)DEW_E2E_EXTRA})
   [[ -n "${DEW_E2E_PHASE_EXTRA:-}" ]] && args+=(${(z)DEW_E2E_PHASE_EXTRA})
+  # A test Mac's own 2x screen (its runner sets these on a Mac that has one; a spec run gets the same arguments through
+  # --extra, which come first): the screen in every run, its hidden desktop in a background one. Only a 2x pixel run
+  # uses them (PixelScreen.hostScreen).
+  [[ -n "${DEW_E2E_PIXEL_DISPLAY:-}" ]] && args+=("--e2e-pixel-display=$DEW_E2E_PIXEL_DISPLAY")
+  [[ -n "${DEW_E2E_PIXEL_SPACE:-}" ]] && (( ${#BG_ARGS} )) && args+=("--e2e-pixel-space=$DEW_E2E_PIXEL_SPACE")
   # A launch that ends in the kill its test asks for: the app honours E2ERunner.requestKill only then.
   (( ${DEW_E2E_PHASE_KILL:-0} )) && args+=(--e2e-kill-expected)
   if [[ -n ${DEW_E2E_DISPLAY_EVIDENCE_DIR:-} ]]; then

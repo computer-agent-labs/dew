@@ -211,11 +211,13 @@ final class SelfTestSuites: E2ESuiteProvider {
         ctx.expectEqual(a.events, ["entered", "exited"], "nothing more for A")
       }
 
-      // Rows rebuild their areas under the pointer. A removed area gets nothing more (AppKit sends no exit to it), the new
-      // one is entered on the next move. (The pointer holds the areas it entered, so a new area can't get the address of
-      // one it still tracks and be taken for it: this Mac's allocator never gave a freed area's address back in 50,000
-      // tries, so that case can't be forced here.)
-      s.test("pointer (background mode): an area rebuilt under a still pointer is entered on the next move, the old one gets nothing") { ctx in
+      // Rows rebuild their areas under the pointer. A removed area gets nothing more (AppKit sends no exit to it). A
+      // replacement with the same owner and options carries the hover on, so a row doesn't light again or flicker
+      // (`E2EVirtualPointer.successor`); one with another owner is a new area, entered on the next move. (The pointer
+      // holds the areas it entered, so a new area can't get the address of one it still tracks and be taken for it:
+      // this Mac's allocator never gave a freed area's address back in 50,000 tries, so that case can't be forced
+      // here.)
+      s.test("pointer (background mode): an area rebuilt under a still pointer carries the hover on in the AppKit app, one with another owner is entered, the old one gets nothing") { ctx in
         guard E2EBackground.enabled else { try ctx.skip("checks background mode's own pointer (E2EVirtualPointer)") }
         let w = try await ctx.testWindow("rebuilt area")
         let v = E2EHoverProbeView(frame: NSRect(x: 40, y: 200, width: 300, height: 200))
@@ -227,9 +229,34 @@ final class SelfTestSuites: E2ESuiteProvider {
           v.rebuildArea()
           await E2EInput.move(to: NSPoint(x: p.x + CGFloat(i), y: p.y), in: w)
         }
-        ctx.expectEqual(v.events, Array(repeating: "entered", count: 6), "each area entered once, no exit to a removed one")
+        ctx.expectEqual(v.events, ["entered"], "the same area again carries the hover on: entered once, no exit to a removed one")
+        // A tracking area doesn't keep its owner: the test's cleanup holds it until the end.
+        let other = E2EHoverProbeOwner(name: "other", into: v)
+        ctx.onCleanup { withExtendedLifetime(other) {} }
+        v.rebuildArea(owner: other)
+        await E2EInput.move(to: NSPoint(x: p.x + 6, y: p.y), in: w)
+        ctx.expectEqual(v.events.last, "entered other", "a replacement with another owner is entered on the next move")
         await E2EInput.move(to: NSPoint(x: 700, y: p.y), in: w)
-        ctx.expectEqual(v.events.last, "exited", "leaving the view, the last area is exited")
+        ctx.expectEqual(v.events.last, "exited other", "leaving the view, the last area is exited")
+      }
+
+      // An area made `.inVisibleRect` follows what of its view shows. A view that doesn't clip to its bounds (the default)
+      // under ancestors that don't either has the whole window as its `visibleRect`; its area still covers only the view.
+      s.test("pointer (background mode): a visible-rect area is entered over its view only, not elsewhere in the window") { ctx in
+        guard E2EBackground.enabled else { try ctx.skip("checks background mode's own pointer (E2EVirtualPointer)") }
+        let w = try await ctx.testWindow("visible-rect area")
+        let v = E2EHoverProbeView(frame: NSRect(x: 40, y: 500, width: 300, height: 48), inVisibleRect: true)
+        v.clipsToBounds = false
+        w.contentView?.addSubview(v)
+        try await ctx.waitUntil("the window is on the test desktop", timeout: 3) { w.alphaValue > 0 }
+        let inside = v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: nil)
+        await E2EInput.hover(to: NSPoint(x: inside.x, y: 200), in: w)
+        await E2EInput.move(to: NSPoint(x: 700, y: 300), in: w)
+        ctx.expectEqual(v.events, [], "nothing while the pointer is elsewhere in the window (visibleRect \(v.visibleRect), bounds \(v.bounds))")
+        await E2EInput.move(to: inside, in: w)
+        ctx.expectEqual(v.events, ["entered"], "entered over the view")
+        await E2EInput.move(to: NSPoint(x: inside.x, y: 200), in: w)
+        ctx.expectEqual(v.events, ["entered", "exited"], "exited as the pointer leaves it")
       }
 
       s.test("capture: own window pixels without Screen Recording", requires: [.captures]) { ctx in
@@ -293,6 +320,79 @@ final class SelfTestSuites: E2ESuiteProvider {
           ctx.expect(partSamples.first { $0.image != nil }.map { abs($0.image!.width - Int(square.width)) <= 1 } == true,
                      "\(method): its kept image is the square's width", "\(partSamples.first { $0.image != nil }?.image?.width ?? 0) against \(Int(square.width)) pt")
         }
+      }
+
+      // A 2x pixel run's window goes on a Retina screen the run makes (`PixelScreen.moveToTwoX`). Background mode keeps
+      // every window on its test desktop, on the 1x main display, and moved it back there about a second later: the suites
+      // captured at 1x then and passed, the pictures filed as 2x. Now a background run's 2x tests end ENV and keep no
+      // picture. Here a 2x test of its own (a context of its own, so this one isn't ENV) moves a window and captures it.
+      s.test("background: a 2x test ends ENV, its picture not kept (background windows stay at 1x)", requires: [.captures]) { ctx in
+        guard E2EBackground.enabled, E2EBackground.spaceID != nil else {
+          try ctx.skip("only a background run with a test desktop keeps windows at 1x")
+        }
+        guard PixelScreen.wantsTwoX else { try ctx.skip("a 2x run's check (DEW_E2E_PIXEL_2X=1)") }
+        guard PixelScreen.hostDisplay == nil else { try ctx.skip("this host has a 2x screen of its own (the next test)") }
+        let w = try await ctx.testWindow("retina", size: NSSize(width: 400, height: 300), foreground: false)
+        let inner = E2EContext(runner: ctx.runner, suiteContext: ctx.suiteContext, test: "\(ctx.test) (its 2x test)")
+        var moveBlocked: String?
+        do { try await PixelScreen.moveToTwoX(w, inner) } catch let e as E2EEnvBlocked { moveBlocked = e.description }
+        await ctx.sleep(2)   // a window put on another screen went back about a second in
+        let name = "pixel/selftest/two-x"
+        inner.capture(w, name)   // as a suite that places its own window and captures it
+        ctx.log("its 2x test: move \(moveBlocked ?? "held"), then \(inner.environmentBlock ?? "not blocked"); window "
+                + PixelScreen.describe(w))
+        let reason = "the 2x screen can't hold in a background run"
+        ctx.expect(moveBlocked?.contains(reason) == true, "the move to 2x ends the 2x test ENV", moveBlocked ?? "no ENV")
+        ctx.expect(inner.environmentBlock?.contains(reason) == true, "a capture ends the 2x test ENV",
+                   inner.environmentBlock ?? "no ENV")
+        let picture = inner.artifactDirectory.appendingPathComponent(E2EContext.slug(name) + ".png")
+        ctx.expect(!FileManager.default.fileExists(atPath: picture.path), "its picture, taken at 1x, isn't kept",
+                   picture.lastPathComponent)
+      }
+
+      // On a test Mac with a 2x screen of its own (`--e2e-pixel-display`, `--e2e-pixel-space`), a background 2x run's window
+      // goes to that screen's hidden desktop (`PixelScreen.hostScreen`, `E2EBackground.useDesktop`): at 2x, on no screen
+      // shown (so no pointer reaches it), and both captures read its content at 2x.
+      s.test("background: on the host's 2x screen a window stays at 2x on its hidden desktop, captured whole",
+             requires: [.captures]) { ctx in
+        guard E2EBackground.enabled, E2EBackground.spaceID != nil else {
+          try ctx.skip("only a background run with a test desktop keeps windows on a desktop no screen shows")
+        }
+        guard PixelScreen.wantsTwoX else { try ctx.skip("a 2x run's check (DEW_E2E_PIXEL_2X=1)") }
+        guard let space = PixelScreen.hostDisplay?.space else {
+          try ctx.skip("no 2x screen of the host's given (--e2e-pixel-display, --e2e-pixel-space)")
+        }
+        let w = try await ctx.testWindow("host 2x", size: NSSize(width: 400, height: 300), foreground: false)
+        let fill = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        fill.wantsLayer = true
+        fill.layer?.backgroundColor = NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1).cgColor
+        w.contentView?.addSubview(fill)
+        try await PixelScreen.moveToTwoX(w, ctx)
+        @MainActor func shown() -> Bool {
+          let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+          return list.contains { ($0[kCGWindowNumber as String] as? NSNumber)?.intValue == w.windowNumber }
+        }
+        try await ctx.waitUntil("the window on the host screen's hidden desktop", timeout: 5) {
+          E2EBackground.desktops(of: w) == [space] && w.backingScaleFactor == 2
+        }
+        await ctx.sleep(2)
+        ctx.log("two seconds later: \(PixelScreen.describe(w)), frame \(NSStringFromRect(w.frame)), desktops "
+                + "\(E2EBackground.desktops(of: w)), shown \(shown()), on the active desktop \(w.isOnActiveSpace)")
+        ctx.expect(w.backingScaleFactor == 2, "at 2x two seconds later", PixelScreen.describe(w))
+        ctx.expect(E2EBackground.desktops(of: w) == [space], "on the host screen's hidden desktop only",
+                   "\(E2EBackground.desktops(of: w)), its hidden desktop \(space)")
+        ctx.expect(!shown() && !w.isOnActiveSpace, "on no screen the window server shows (no pointer reaches it)")
+        let red = E2ECapture.Pixel(r: 255, g: 0, b: 0)
+        let server = try ctx.unwrap(PixelScreen.image(w, "selftest host 2x"), "window-server capture")
+        let serverPixel = E2ECapture.pixel(in: fill, at: NSPoint(x: 200, y: 150), image: server)
+        ctx.expect(server.width == Int(w.frame.width * 2) && serverPixel?.close(to: red) == true,
+                   "the window-server capture is 2x and shows its content",
+                   "\(server.width) px for \(Int(w.frame.width)) pt, middle \(serverPixel?.description ?? "nil")")
+        let drawn = try ctx.unwrap(InAppWindowCapture.image(of: w, rect: nil), "in-app capture")
+        let drawnPixel = E2ECapture.pixel(in: fill, at: NSPoint(x: 200, y: 150), image: drawn)
+        ctx.expect(drawn.width == Int(w.frame.width * 2) && drawnPixel?.close(to: red) == true,
+                   "the in-app capture is 2x and shows its content",
+                   "\(drawn.width) px for \(Int(w.frame.width)) pt, middle \(drawnPixel?.description ?? "nil")")
       }
 
       s.test("timing: frame timer, signposts, monotonic measure") { ctx in
@@ -599,22 +699,45 @@ final class E2EHoverProbeView: NSView {
   private(set) var events: [String] = []
   private var area: NSTrackingArea?
 
-  override init(frame: NSRect) {
+  /// With `inVisibleRect` the area is AppKit's visible-rect kind (rect zero, `.inVisibleRect`), as the top bar's are.
+  private let inVisibleRect: Bool
+
+  init(frame: NSRect, inVisibleRect: Bool = false) {
+    self.inVisibleRect = inVisibleRect
     super.init(frame: frame)
     rebuildArea()
   }
   required init?(coder: NSCoder) { fatalError() }
 
-  /// A new area in place of the old one.
-  func rebuildArea() {
+  /// A new area in place of the old one, owned by `owner` (the view itself by default).
+  func rebuildArea(owner: AnyObject? = nil) {
     if let area { removeTrackingArea(area) }
-    let new = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self)
+    let new = inVisibleRect
+      ? NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: owner ?? self)
+      : NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: owner ?? self)
     addTrackingArea(new)
     area = new
   }
 
   override func mouseEntered(with event: NSEvent) { events.append("entered") }
   override func mouseExited(with event: NSEvent) { events.append("exited") }
+  fileprivate func note(_ event: String) { events.append(event) }
+}
+
+/// Another owner for an `E2EHoverProbeView`'s area: what its area gets goes into the view's `events`, with its name.
+final class E2EHoverProbeOwner: NSResponder {
+  private let name: String
+  private weak var view: E2EHoverProbeView?
+
+  init(name: String, into view: E2EHoverProbeView) {
+    self.name = name
+    self.view = view
+    super.init()
+  }
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func mouseEntered(with event: NSEvent) { view?.note("entered \(name)") }
+  override func mouseExited(with event: NSEvent) { view?.note("exited \(name)") }
 }
 
 extension E2EContext {

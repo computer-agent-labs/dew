@@ -14,6 +14,17 @@ import DewCore
 /// — on a 60 Hz panel, a 120 Hz ProMotion one or anything in between. Lifecycle marks come from the list itself
 /// (`MiniWindowWorkspaceList.onMark`). Run on a real profile; the trace's hitches are reported next to an idle
 /// trace of the same window, as background work on a heavy profile hitches too.
+/// A reading, not a check: it asserts nothing about the timing, so it runs only when named (`uiperf-mini-window`). That the
+/// list stays built across showings is checked in `ui/mini-window: the ⌄ list starts fresh each time…`.
+final class UIMiniWindowDropdownPerfSuites: E2ESuiteProvider {
+  override func suites() -> [E2ESuite] {
+    [E2ESuite("uiperf-mini-window", explicitOnly: true) { s in
+      s.summary = "The link mini-window's ⌄ list opened and closed 46 times: display-link hitches per showing, against an idle trace (comparisons)."
+      UISuites().addMiniWindowDropdownPerfTests(s)
+    }]
+  }
+}
+
 extension UISuites {
   func addMiniWindowDropdownPerfTests(_ s: E2ESuite) {
     s.test("mini-window perf: the ⌄ list opens and closes within a frame or two, at the screen's own rate", timeout: 300,

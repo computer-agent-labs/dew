@@ -4,12 +4,12 @@
 import AppKit
 import DewCore
 
-/// History (⌘Y), the picks of 2026-11-02: the clock, no ⌥ Replace, "Search history",
-/// rows with the site and the time, Remove (⌘⌫, the picked rows, "Remove all N results") with Undo, and Esc letting the
-/// picks go before it closes History. Captures in light and dark.
+/// History (⌘Y): the clock, no ⌥ Replace, "Search history", rows with the site and the time, Remove (⌥⌘⌫, or ⌘⌫
+/// with nothing typed before the caret; the picked rows, "Remove all N results") with Undo, and Esc letting the picks
+/// go before it closes History. Captures in light and dark.
 extension UISuites {
   func addHistoryTests(_ s: E2ESuite) {
-    s.test("history: the clock, Split Screen only, rows with the site; ⌘⌫, picks and Remove all, each with Undo",
+    s.test("history: the clock, Split Screen only, rows with the site; ⌘⌫ / ⌥⌘⌫, picks and Remove all, each with Undo",
            timeout: 90, requires: [.shellDriver, .foreground, .commandDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -63,17 +63,28 @@ extension UISuites {
       await ctx.sleep(0.3)
       ctx.capture(w, "history-row-dark")
 
-      // As if typed: the caret at the end, nothing selected. Set from the model, the field takes the text all selected (a
-      // text field's new value while it edits), and ⌘⌫ with text selected deletes it, as in any field.
-      @MainActor func search(_ text: String, in model: LazySearchModel) async {
+      // As if typed: the caret at the end (or at `caret`), nothing selected. Set from the model, the field takes the text
+      // all selected (a text field's new value while it edits), and ⌘⌫ with text selected deletes it, as in any field.
+      @MainActor func search(_ text: String, in model: LazySearchModel, caret: Int? = nil) async {
         model.searchText = text
         _ = await ctx.poll(timeout: 2) { CommandBarFieldRegistry.field?.stringValue == text }
         guard let editor = CommandBarFieldRegistry.field?.currentEditor() else { return }
-        editor.selectedRange = NSRange(location: (text as NSString).length, length: 0)
+        editor.selectedRange = NSRange(location: caret ?? (text as NSString).length, length: 0)
       }
 
-      // 2. ⌘⌫ removes the highlighted page at once; the toast's Undo brings it back, in the list too.
+      // 2. With the search typed, ⌘⌫ is the field's: the line goes, the page stays.
       await search(tag, in: model)
+      try await ctx.waitUntil("the search finds our three pages", timeout: 3) { model.flatOptions.count == 3 }
+      model.highlightedIndex = 1
+      await E2EInput.press(.delete, modifiers: .command, in: w)
+      try? await ctx.waitUntil("⌘⌫ after typed text: the line is gone", timeout: 3) { model.searchText.isEmpty }
+      ctx.expectEqual(model.searchText, "", "⌘⌫ after typed text: the line is gone")
+      let stays = await inHistory(urls[1])
+      try ctx.require(stays, "⌘⌫ after typed text: the highlighted page stays in history")
+
+      // The caret at the start of the search: ⌘⌫ removes the highlighted page at once; the toast's Undo brings it back,
+      // in the list too.
+      await search(tag, in: model, caret: 0)
       try await ctx.waitUntil("the search finds our three pages, by address", timeout: 3) { model.flatOptions.count == 3 }
       ctx.expectEqual(model.flatOptions.first?.subtitle, "\(tag).example", "the site after the title")
       ctx.expectEqual(model.historyResultURLs.count, 3, "Remove all 3 results")
@@ -83,7 +94,7 @@ extension UISuites {
       await E2EInput.press(.delete, modifiers: .command, in: w)
       try await ctx.waitUntil("⌘⌫: the page leaves the list", timeout: 3) { titles(model) == ["History E2E page 1", "History E2E page 3"] }
       try await ctx.waitUntil("⌘⌫: and history", timeout: 3) { !(await inHistory(urls[1])) }
-      ctx.expectEqual(model.searchText, tag, "⌘⌫ doesn't delete the typed text")
+      ctx.expectEqual(model.searchText, tag, "⌘⌫ at the start doesn't delete the typed text")
       try await ctx.waitUntil("the Undo toast", timeout: 3) { app.toasts.toasts.contains { $0.title == "Removed from history" } }
       let toast = try ctx.unwrap(app.toasts.toasts.first { $0.title == "Removed from history" }, "the Undo toast")
       ctx.expectEqual(toast.text, "History E2E page 2", "the toast names the page")
@@ -101,15 +112,25 @@ extension UISuites {
       model.toggleHistoryPick(urls[2])
       await ctx.sleep(0.3)
       ctx.capture(w, "history-picking-dark")
+      // Remove's key and its tip, the pointer over it: ⌥⌘⌫ (⌘⌫ deletes the typed search).
+      if let remove = E2EViewFrames.frame("lazySearch.historyRemovePicked", in: w) {
+        await E2EInput.hover(to: NSPoint(x: remove.midX, y: remove.midY), in: w)
+        await ctx.sleep(1.5)
+        ctx.capture(w, "history-pick-remove-hint-dark")
+        await E2EInput.hover(to: NSPoint(x: remove.midX, y: remove.minY - 120), in: w)
+      } else {
+        ctx.expect(false, "the pick bar's Remove")
+      }
       await E2EInput.press(.escape, in: w)
       try await ctx.waitUntil("Esc: the picks go", timeout: 2) { !model.isPickingHistory }
       ctx.expect(env.modals.modal?.isLazySearch == true, "the first Esc leaves History open")
 
-      // 4. Picked pages go together with ⌘⌫; one Undo brings both back.
+      // 4. Picked pages go together with ⌥⌘⌫, the search typed; one Undo brings both back.
       model.toggleHistoryPick(urls[0])
       model.toggleHistoryPick(urls[2])
-      await E2EInput.press(.delete, modifiers: .command, in: w)
-      try await ctx.waitUntil("⌘⌫ with picks: both leave the list", timeout: 3) { titles(model) == ["History E2E page 2"] }
+      await E2EInput.press(.delete, modifiers: [.command, .option], in: w)
+      try await ctx.waitUntil("⌥⌘⌫ with picks: both leave the list", timeout: 3) { titles(model) == ["History E2E page 2"] }
+      ctx.expectEqual(model.searchText, tag, "⌥⌘⌫ keeps the typed text")
       try await ctx.waitUntil("their toast", timeout: 3) { app.toasts.toasts.contains { $0.title == "Removed 2 pages from history" } }
       let both = try ctx.unwrap(app.toasts.toasts.first { $0.title == "Removed 2 pages from history" }, "their toast")
       app.toasts.performAction(id: both.id)
@@ -131,8 +152,8 @@ extension UISuites {
       await search(twin, in: model)
       try await ctx.waitUntil("the twins show as one row", timeout: 3) { titles(model) == ["History E2E twin"] }
       ctx.expectEqual(model.historyResultCount, 1, "Remove all counts rows: 1 result")
-      await E2EInput.press(.delete, modifiers: .command, in: w)
-      try await ctx.waitUntil("⌘⌫ on the row: both addresses leave history", timeout: 3) {
+      await E2EInput.press(.delete, modifiers: [.command, .option], in: w)
+      try await ctx.waitUntil("⌥⌘⌫ on the row: both addresses leave history", timeout: 3) {
         let first = await inHistory(twins[0]), second = await inHistory(twins[1])
         return !first && !second
       }

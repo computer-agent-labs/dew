@@ -2,7 +2,8 @@ import AppKit
 import XCTest
 @testable import DewCore
 
-/// Lab vs product, and Dew's only glass. The product (plain `make test`) is our glass, the desktop picture and colour set c3, fixed: no launch argument
+/// Lab vs product, and Dew's only glass. The product (plain `make test`) is our
+/// glass, the desktop picture and colour set c3, fixed: no launch argument
 /// or `DEW_GLASS*` variable changes it, strict, proof, the census, the glow switch and the tests are off, and it has no
 /// Apple's glass to fall back to: where ours can't draw it shows our flat colour. The lab (`make test GLASS=lab`:
 /// `DEW_MAX_GLASS_LAB`) still reads its switches and keeps Apple's arm for benchmarks.
@@ -139,7 +140,6 @@ final class MaxGlassProductTests: XCTestCase {
   func testTheProductHasNoMeasuringSwitches() {
     XCTAssertFalse(MaxGlass.strict)
     XCTAssertNil(MaxGlass.proofFile)
-    XCTAssertFalse(MaxGlass.glowAlways)
     XCTAssertTrue(MaxGlass.tests.isEmpty)
     XCTAssertNil(MaxGlass.colourAsked)
   }

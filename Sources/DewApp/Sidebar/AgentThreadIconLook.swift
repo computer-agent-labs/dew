@@ -8,7 +8,8 @@ struct AgentThreadIconLook: Equatable {
   var agentName = ""
   var working = false
   var lit = false
-  /// The app icon picked, whose mark Dew Agent's threads show: none before the app's mark can be picked.
+  /// The app icon picked (`DewMarkImage.pick`), whose mark Dew Agent's threads show: read here, in the view's
+  /// observation, so a new pick draws them again.
   var mark = ""
 
   init() {}
@@ -18,5 +19,6 @@ struct AgentThreadIconLook: Equatable {
     agentName = thread?.agentName ?? ""
     working = thread?.isWorking == true
     self.lit = lit
+    mark = thread?.kind == .outside ? "" : DewMarkImage.pick
   }
 }

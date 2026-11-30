@@ -5,18 +5,18 @@ import AppKit
 import ApplicationServices
 import DewCore
 
-/// Which accessibility elements carry a container's id (explicit only: `--e2e=axids`; the AppKit twin's container ids,
-/// 26 Nov). SwiftUI gives an `.accessibilityIdentifier` set on a container that isn't an element to the elements inside
-/// it, over their own ids (the toast stack, `content.toastStack`); the twin had such ids on plain views that are in no
-/// accessibility tree. In both apps, each state below is built and, for each id, the run's log lists the elements an
-/// assistive app reads with it (role, words, children) and every element inside the container's E2E frame (role, id,
-/// words): the two apps' runs diff line for line. Nothing is checked (a state that can't be built is logged and
-/// skipped). Read in-process through the accessibility API (`AXUIElementCreateApplication(getpid())`), as the toast's
-/// test does: no Accessibility grant is needed for the app's own elements.
+/// Which accessibility elements carry a container's id (explicit only: `--e2e=axids`; the app's container ids).
+/// An id set on a container that isn't an element goes to the elements inside it, over their own ids (the toast stack,
+/// `content.toastStack`); the app had such ids on plain views that are in no accessibility tree. Each state below is
+/// built and, for each id, the run's log lists the elements an assistive app reads with it (role, words, children) and
+/// every element inside the container's E2E frame (role, id, words), so two runs diff line for line. Nothing is checked
+/// (a state that can't be built is logged and skipped). Read in-process through the accessibility API
+/// (`AXUIElementCreateApplication(getpid())`), as the toast's test does: no Accessibility grant is needed for the app's
+/// own elements.
 final class AXContainerIDSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("axids", explicitOnly: true) { s in
-      s.summary = "The elements that carry a container's accessibility id, per state (no checks): today's app vs the twin"
+      s.summary = "The elements that carry a container's accessibility id, per state (no checks)"
       s.test("pages: new page, title bar, error card, raccoon offer, trouble, slow page, popped out, HTML fullscreen",
              timeout: 300, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
         try await AXContainerIDsRun(ctx).pages()
@@ -55,7 +55,7 @@ final class AXContainerIDsRun {
     dump("page", ids: [("topbar.titleBar", "topbar.titleBar")], in: w)
 
     await state("site settings") {
-      NotificationCenter.default.post(name: TitleBarPill.showSiteSettings, object: tab.id)
+      NotificationCenter.default.post(name: TitlePill.showSiteSettings, object: tab.id)
       let (popover, _) = try await E2EWindowHelpers.frameInAnyWindow(ctx, "topbar.sitePreferences", timeout: 3)
       ctx.onCleanup { popover.orderOut(nil) }
       await settle()
@@ -162,7 +162,7 @@ final class AXContainerIDsRun {
     }
 
     // The page in its full-screen window, and back: the page's view takes `htmlFullscreen` there, and its own id back
-    // after (the twin's kept it in its pane). Loads the fullscreen fixture over page a.
+    // after (not the one kept in its pane). Loads the fullscreen fixture over page a.
     await state("html fullscreen") {
       ctx.onCleanup { if browser.state.isFullscreen { browser.exitFullscreen() } }
       ctx.log("PAGE VIEW before: id=\(Self.ids(of: browser.view))")
@@ -204,7 +204,7 @@ final class AXContainerIDsRun {
     try await ctx.clickRow(d, w, t["a"])
     _ = try await ctx.readyBrowser(d, w, t["a"])
     let tabID = try ctx.unwrap(UUID(uuidString: t["a"]), "page a")
-    ctx.onCleanup { _ = app.modals.take(for: tabID) }
+    ctx.onCleanup { _ = app.modals.take() }
     let cases: [(String, ModalPresenter.Modal)] = [
       ("modal.httpAuth", .httpAuth(StandInAuth())),
       ("modal.externalProtocol", .externalProtocol(StandInProtocol())),
@@ -216,7 +216,7 @@ final class AXContainerIDsRun {
         try await ctx.waitUntil("\(id) up", timeout: 5) { app.modals.all.last?.id == modal.id }
         await settle()
         dump(id, ids: [(id, nil)], in: w)
-        _ = app.modals.take(for: tabID)
+        _ = app.modals.take()
         await ctx.sleep(0.6)
       }
     }

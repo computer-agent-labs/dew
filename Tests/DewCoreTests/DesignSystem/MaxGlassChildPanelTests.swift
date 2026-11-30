@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 import XCTest
 @testable import DewCore
 
@@ -116,29 +115,30 @@ final class MaxGlassChildPanelTests: XCTestCase {
     XCTAssertEqual(MaxGlassRim.colour(dark: true).alpha, 0.14)
   }
 
-  /// The overlay at 1× and 2×: one device pixel on the shape's edge at full strength, the line's colour, nothing inside
-  /// or outside it.
+  /// The rim view (`MaxGlassRimView`, over the tooltips', hover card's and folder peek's glass): one device pixel on the
+  /// shape's edge at full strength, the line's colour, nothing inside it. Out of a window it draws for a 2× screen.
   func testTheRimIsOneDevicePixelOnTheEdge() throws {
-    try XCTSkipUnless(MaxGlassRim.drawn(mode: MaxGlass.mode, backdrop: MaxGlassBackdrop.shared.backdrop), "not our own glass here")
-    for scale in [1, 2] {
-      for dark in [false, true] {
-        let view = MaxGlassRimOverlay(RoundedRectangle(cornerRadius: 6, style: .continuous))
-          .frame(width: 40, height: 20)
-          .environment(\.colorScheme, dark ? .dark : .light)
-          .environment(\.displayScale, CGFloat(scale))
-        let renderer = ImageRenderer(content: view)
-        renderer.scale = CGFloat(scale)
-        let image = try XCTUnwrap(renderer.cgImage)
-        let px = try pixels(image)
-        let (white, alpha) = MaxGlassRim.colour(dark: dark)
-        let label = "\(scale)× dark \(dark)"
-        let edge = px(0, 10 * scale)    // left edge, halfway down
-        XCTAssertEqual(Double(edge.a) / 255, Double(alpha), accuracy: 0.03, label)
-        XCTAssertEqual(Double(edge.r) / max(1, Double(edge.a)), Double(white), accuracy: 0.05, label)   // premultiplied
-        XCTAssertEqual(px(1, 10 * scale).a, 0, label)             // the next pixel in: clear
-        XCTAssertEqual(px(20 * scale, 10 * scale).a, 0, label)    // the middle: clear
-        XCTAssertEqual(Double(px(20 * scale, 0).a) / 255, Double(alpha), accuracy: 0.03, label)   // top edge
-      }
+    try XCTSkipUnless(MaxGlassRimView.drawsNow, "not our own glass here")
+    let scale = 2
+    for dark in [false, true] {
+      let view = MaxGlassRimView(frame: NSRect(x: 0, y: 0, width: 40, height: 20))
+      view.shape = { CGPath(roundedRect: $0, cornerWidth: 6, cornerHeight: 6, transform: nil) }
+      view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+      view.layout()
+      let context = try XCTUnwrap(CGContext(data: nil, width: 40 * scale, height: 20 * scale, bitsPerComponent: 8, bytesPerRow: 0,
+                                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+      context.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+      try XCTUnwrap(view.layer).render(in: context)
+      let px = try pixels(try XCTUnwrap(context.makeImage()))
+      let (white, alpha) = MaxGlassRim.colour(dark: dark)
+      let label = "dark \(dark)"
+      let edge = px(0, 10 * scale)    // left edge, halfway down
+      XCTAssertEqual(Double(edge.a) / 255, Double(alpha), accuracy: 0.03, label)
+      XCTAssertEqual(Double(edge.r) / max(1, Double(edge.a)), Double(white), accuracy: 0.05, label)   // premultiplied
+      XCTAssertEqual(px(1, 10 * scale).a, 0, label)             // the next pixel in: clear
+      XCTAssertEqual(px(20 * scale, 10 * scale).a, 0, label)    // the middle: clear
+      XCTAssertEqual(Double(px(20 * scale, 0).a) / 255, Double(alpha), accuracy: 0.03, label)   // top edge
     }
   }
 

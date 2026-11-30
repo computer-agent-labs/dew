@@ -134,6 +134,9 @@ final class DewControlTests: XCTestCase {
     XCTAssertEqual(context.linkPreviewMode, .withoutRule)
     XCTAssertEqual(try DewSettings.set("link-preview", to: "never", env: env), "never")
     XCTAssertEqual(context.linkPreviewMode, .never)
+    XCTAssertEqual(try DewSettings.set("sidebar-position", to: "Right", env: env), "right")
+    XCTAssertEqual(context.sidebarPlacement, .right)
+    XCTAssertThrowsError(try DewSettings.set("sidebar-position", to: "middle", env: env))
     XCTAssertEqual(try DewSettings.set("search_engine", to: "duckDuckGo", env: env), "duckDuckGo")
   }
 

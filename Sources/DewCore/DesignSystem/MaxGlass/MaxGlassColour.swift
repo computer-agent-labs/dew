@@ -10,7 +10,7 @@ enum MaxGlassColour {
   static let lightBlur = 12.9
   static let darkBlur = 12.4
 
-  /// Which constants the glass draws with, for comparing by eye (⌃⌥⌘C cycles them while the twin runs,
+  /// Which constants the glass draws with, for comparing by eye (⌃⌥⌘C cycles them while the app runs,
   /// `MaxGlassColourSet`; `--dew-glass-colour=c3|c2|c1|old` picks the first):
   /// - `run4Spatial` (`c3`, the default): `c2`, except the desktop picture's key look, which
   ///   blurs as Apple's does, a sharp core plus a wide tail, each with its own fitted cube (`MaxGlassSpatial.picture`;
@@ -226,7 +226,7 @@ enum MaxGlassColour {
   /// 136-colour test pattern (125 colours + an 11-step grey ramp, 80 pt patches; a test Mac, macOS 27.0, Display P3,
   /// 2026-11-12), in the display's (gamma-encoded) values. Light: an affine
   /// matrix, then a curve per channel; key windows lifted 0.065 after it (the frame-size lift: both our arms read 6 of
-  /// 255 darker than Apple's under Dew's 65 % fill in the twin's sidebar). Dark: an affine matrix, then every channel
+  /// 255 darker than Apple's under Dew's 65 % fill in the app's sidebar). Dark: an affine matrix, then every channel
   /// shifted by a curve of the luma; a window that isn't key saturated 1.085 after it (the colour rig's runs 1 and 3:
   /// Apple's non-key glass keeps more of the colour behind). The blur before it: a gaussian of 12.9 pt (light) /
   /// 12.4 pt (dark), fitted through these curves from a step edge.

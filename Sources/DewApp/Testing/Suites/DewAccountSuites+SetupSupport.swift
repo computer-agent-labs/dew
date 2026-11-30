@@ -6,7 +6,7 @@ import DewCore
 
 // What the setup suites share: what a setup run changes put back afterwards, a recording Dock, a setup on a throwaway
 // state folder and the wait for its card. Used by the setup flow (SetupFlowTests) and Set up with Dew (DewSetupDewAgentTests),
-// in a file of its own so the latter builds in the AppKit twin, where the setup flow suite waits.
+// in a file of its own so the latter builds in the app, where the setup flow suite waits.
 extension DewAccountSuites {
   /// Everything a setup run changes, put back afterwards.
   @MainActor

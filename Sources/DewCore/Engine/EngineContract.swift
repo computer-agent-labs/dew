@@ -204,6 +204,11 @@ public struct BrowserState: Equatable, Sendable {
   public var zoomLevel: Double = 0
   public var pageWidthFitFactor: Double?
   public var isCrashed: Bool = false
+  /// Developer mode's "Run this page without Dew" (`BrowserHandle.setRunsWithoutDew`): the page's documents get none of
+  /// Dew's page scripts, in any frame, until it closes or goes to another site. Told with `.developer`.
+  public var runsWithoutDew: Bool = false
+  /// The site it holds for (registrable domain), nil while off.
+  public var runsWithoutDewSite: String?
   /// The page was freed in place (`BrowserHandle.discard`) and hasn't started loading again: no document, its history
   /// kept.
   public var isDiscarded: Bool = false
@@ -236,6 +241,9 @@ public struct BrowserState: Equatable, Sendable {
   public var isCapturingCamera: Bool = false
   public var isCapturingMicrophone: Bool = false
   public var isCapturingScreen: Bool = false
+  /// The screen share this page runs (getDisplayMedia answered with a source the person picked), nil for none. Told with
+  /// `.capture`.
+  public var screenShare: ScreenShareState?
   /// MIME type of the main document (e.g. "application/pdf").
   public var contentMIMEType: String?
   /// The committed document hasn't drawn yet: a WebKit page's view stays hidden (its colour shows) until it has, so an
@@ -268,6 +276,7 @@ public struct BrowserState: Equatable, Sendable {
     public static let discard = Fields(rawValue: 1 << 15)   // isDiscarded
     public static let scroll = Fields(rawValue: 1 << 16)    // scrollSettles
     public static let mediaSession = Fields(rawValue: 1 << 17)  // mediaSession
+    public static let developer = Fields(rawValue: 1 << 18)  // runsWithoutDew / runsWithoutDewSite
     public static let all = Fields(rawValue: ~0)
   }
 }
@@ -346,6 +355,9 @@ public enum PermissionDecision: Sendable { case allow, deny, dismiss }
   /// An Allow without `remember` lasts this visit only (Chrome's "Allow this time": location). False: Chrome can't grant
   /// a kind of it once (notifications, clipboard) or the engine can't, and an Allow is kept for the site.
   var canAllowOnce: Bool { get }
+  /// The page that asks (its main frame), when it isn't the requesting origin's: a frame's storage access names the site
+  /// it's on.
+  var pageURL: URL? { get }
   func respond(_ decision: PermissionDecision, remember: Bool)
   /// Dew's own no to a question nobody saw (a page no window shows): `respond(.dismiss, remember: false)`, except that
   /// it never adds to the site's count of turned-down asks (Chromium blocks a site's asks of a kind for 7 days after
@@ -365,6 +377,7 @@ public extension PermissionRequest {
   }
   /// No count to keep apart (WebKit, mocks): a plain dismissal.
   func dismissUnseen() { respond(.dismiss, remember: false) }
+  var pageURL: URL? { nil }
 }
 
 public struct FindResult: Sendable, Equatable {
@@ -673,11 +686,119 @@ public enum MediaCaptureKind: String, Sendable, CaseIterable { case camera, micr
   /// in memory, ended by Chrome). False: an Allow is kept for the site (an engine without it, screen sharing).
   var canAllowOnce: Bool { get }
   func respond(allowed: Set<MediaCaptureKind>, remember: Bool)
+  /// A screen share the person picks the source of (Dew's screen share picker); nil: an Allow / Don't allow card (camera,
+  /// microphone, or an engine without the picker).
+  var screenShare: ScreenShareOptions? { get }
+  /// Answers a `screenShare` request with what the person picked; `sound` where `ScreenShareOptions.sound(for:)` offers
+  /// it. A window or a screen is picked next in macOS's picker (its Cancel refuses the page). Refusing is
+  /// `respond(allowed: [], remember: false)`. False: the engine refused the choice (the page is refused).
+  @discardableResult
+  func share(_ source: ScreenShareSource, sound: Bool) -> Bool
 }
 
 public extension MediaCaptureRequest {
   var macOSTurnedOff: Set<MediaCaptureKind> { [] }
   var canAllowOnce: Bool { false }
+  var screenShare: ScreenShareOptions? { nil }
+  /// Without a picker (`screenShare` nil): an Allow, as before (the engine picks what is shared).
+  @discardableResult
+  func share(_ source: ScreenShareSource, sound: Bool) -> Bool {
+    respond(allowed: sound ? kinds : kinds.subtracting([.screenAudio]), remember: false)
+    return true
+  }
+}
+
+/// What a screen share shows: one of Dew's pages, a window or a whole screen.
+public enum ScreenShareKind: String, Sendable, Equatable, CaseIterable { case page, window, screen }
+
+/// What the person picked for a screen share: a page (by its browser) or, picked next in macOS's own picker, a window or
+/// a screen.
+public enum ScreenShareSource: Sendable, Equatable {
+  case page(BrowserID)
+  case window
+  case screen
+
+  public var kind: ScreenShareKind {
+    switch self {
+    case .page: return .page
+    case .window: return .window
+    case .screen: return .screen
+    }
+  }
+}
+
+/// A `getDisplayMedia` request the person picks a source for (`MediaCaptureRequest.screenShare`), with what the page
+/// asked for (Chrome's hints: `preferCurrentTab`, `displaySurface`, `selfBrowserSurface`, `monitorTypeSurfaces`,
+/// `systemAudio`, `windowAudio`).
+public struct ScreenShareOptions: Sendable, Equatable {
+  /// The engine can share one of Dew's pages (Chromium); a WebKit page's request offers windows and screens only.
+  public var offersPages: Bool
+  /// `preferCurrentTab`: only the page that asked can be shared.
+  public var thisPageOnly: Bool
+  /// `selfBrowserSurface: "exclude"`: the page that asked isn't offered.
+  public var excludesAskingPage: Bool
+  /// `monitorTypeSurfaces: "exclude"` turns this off.
+  public var offersScreens: Bool
+  /// `displaySurface`: what is chosen when the picker opens.
+  public var preferred: ScreenShareKind?
+  /// The sound each kind can share, where the page asked for sound: the page's own, the window's app (never the Mac's),
+  /// the Mac's.
+  public var pageSound: Bool
+  public var windowSound: Bool
+  public var screenSound: Bool
+  /// The engine shares the Mac's sound with a window or a screen whatever the person picks (a WebKit page asking for
+  /// system audio: WebKit's answer has no sound of its own): no box, the card says so.
+  public var sharesMacSound: Bool
+
+  public init(offersPages: Bool = true, thisPageOnly: Bool = false, excludesAskingPage: Bool = false, offersScreens: Bool = true,
+              preferred: ScreenShareKind? = nil, pageSound: Bool = false, windowSound: Bool = false, screenSound: Bool = false,
+              sharesMacSound: Bool = false) {
+    self.offersPages = offersPages; self.thisPageOnly = thisPageOnly; self.excludesAskingPage = excludesAskingPage
+    self.offersScreens = offersScreens; self.preferred = preferred; self.pageSound = pageSound; self.windowSound = windowSound
+    self.screenSound = screenSound; self.sharesMacSound = sharesMacSound
+  }
+
+  /// From Chromium patch 0053's hints (`dew_display_capture_hints_v1`: thisTab, audio, surface, excludeSelf,
+  /// excludeMonitor, excludeSystemAudio, windowAudio, windowSound, systemAudioSupported). A window's
+  /// sound is only ever its app's: the engine says whether a window share would carry it (`windowSound: "app"`), even
+  /// for a page asking `windowAudio: "system"`, and shares the window silent rather than with the Mac's sound.
+  public init(engineHints hints: [String: Any]) {
+    let flag = { (key: String) in (hints[key] as? Bool) ?? false }
+    let audio = flag("audio")
+    let preferred: ScreenShareKind? = switch hints["surface"] as? String {
+    case "browser": .page
+    case "window": .window
+    case "monitor": .screen
+    default: nil
+    }
+    self.init(offersPages: true, thisPageOnly: flag("thisTab"), excludesAskingPage: flag("excludeSelf"),
+              offersScreens: !flag("excludeMonitor"), preferred: preferred, pageSound: audio,
+              windowSound: audio && hints["windowSound"] as? String == "app",
+              screenSound: audio && !flag("excludeSystemAudio") && flag("systemAudioSupported"))
+  }
+
+  /// Whether `kind` can share sound here.
+  public func sound(for kind: ScreenShareKind) -> Bool {
+    switch kind {
+    case .page: return pageSound
+    case .window: return windowSound
+    case .screen: return screenSound
+    }
+  }
+}
+
+/// A screen share a page runs (`BrowserState.screenShare`): what it shows. The page that shares owns it; the shared page
+/// is told by `sharedPage`.
+public struct ScreenShareState: Sendable, Equatable {
+  public var id: UInt64
+  public var kind: ScreenShareKind
+  /// The page shown, for `.page`.
+  public var sharedPage: BrowserID?
+  /// Another page can be shared instead (`BrowserHandle.shareInstead`): a page share whose page allows switching.
+  public var canSwitch: Bool
+  public init(id: UInt64, kind: ScreenShareKind, sharedPage: BrowserID? = nil, canSwitch: Bool = false) {
+    self.id = id; self.kind = kind; self.sharedPage = sharedPage; self.canSwitch = canSwitch
+  }
 }
 
 public enum ActivationReason: Sendable, Equatable {
@@ -792,6 +913,11 @@ public struct PageCapabilities: Sendable, Equatable {
   /// session / V8 Inspector. Default implementation falls back to `evaluateJavaScript(PageTextScript.pageText)`.
   func sampleLanguageText() async -> String?
 
+  /// Runs a keyboard-focus script (`PageFocusScripts`) in the page's own world: the main frame, and unless
+  /// `mainFrameOnly` every frame the engine can reach (cross-site ones too), where a field may have the focus. Fire and
+  /// forget; a page's Content Security Policy has nothing to refuse.
+  func runFocusScript(_ script: String, mainFrameOnly: Bool)
+
   /// Runs `script` in the page's main world of each frame whose URL `match` accepts (cross-site frames too), sent to
   /// each such frame alone: the main frame's scripts never see what goes to another frame. Fire and forget; how many
   /// frames it went to (0 for engines without frames).
@@ -799,6 +925,12 @@ public struct PageCapabilities: Sendable, Equatable {
   func runScript(_ script: String, inFramesWhere match: @escaping (URL) -> Bool) -> Int
 
   func showDevTools()
+  /// Developer mode (`DeveloperMode`): on, the page reloads with none of Dew's page scripts, observers, passkey stand-ins
+  /// or field scripts in any frame (no `window.dew` either), until it closes or a main-frame navigation goes to another
+  /// site; off, it reloads with them. `state.runsWithoutDew` follows. Engines without Dew's page scripts do nothing.
+  func setRunsWithoutDew(_ on: Bool)
+  /// It runs without Dew, or an "on" press is still being carried out (developer mode turning off undoes either).
+  var runsWithoutDewPressed: Bool { get }
   func printPage()
   func viewSource()
   /// Toggle picture-in-picture for the page's primary playing video.
@@ -806,11 +938,23 @@ public struct PageCapabilities: Sendable, Equatable {
   /// Closes the page's own Picture in Picture, a video's (in any of its frames) and a document's, and never opens one:
   /// the player card's ✕. Nothing when it has none.
   func exitPictureInPicture()
+  /// Patch 0054's login pop-up rule for this page, a sign-in a click on `openerURL`'s page opened as a page (Dew's sign-in
+  /// pop-up): a click or key in it while it shows another site gives that site storage access on the opener's site, as
+  /// for a pop-up window, which the engine arms by itself. No-op on an engine without the rule.
+  func watchAsLoginPopup(openedFrom openerURL: URL)
+  /// Ends the page's screen share (`BrowserState.screenShare`): its track ends, as with the page's own Stop.
+  func stopScreenShare()
+  /// Shares `page` instead in the page's screen share, where `ScreenShareState.canSwitch` (Chrome's "Share this tab
+  /// instead").
+  func shareInstead(_ page: BrowserID)
   /// Renders the current page to an image (thumbnails, previews, tests).
   func captureSnapshot() async -> NSImage?
   /// The page's last picture, from the captures the engine takes anyway (the top colour's): kept after a crash, so the
   /// crashed page can show behind frost. Nil when there's none.
   var lastPicture: PagePicture? { get }
+  /// The page that asked for this browser, when the engine made it for one (FedCM's IdP sign-in pop-up, Chromium patch
+  /// 0055), so the app shows it over that page. Nil for every other browser.
+  var unparentedOpener: (any BrowserHandle)? { get }
   /// A raw DevTools protocol call on the page (`Input.dispatchKeyEvent`, `Page.captureScreenshot`…): the result
   /// object's JSON. The `dew` command line tool's page input and screenshots.
   func devToolsMethod(_ method: String, params: [String: any Sendable]) async throws -> String
@@ -913,6 +1057,14 @@ public extension BrowserHandle {
   func browser(_ browser: any BrowserHandle, asksFileAccess question: any FileAccessQuestion)
   /// A passkey request that needs the person: a phone or a security key (Chromium patch 0029). Default: cancelled.
   func browser(_ browser: any BrowserHandle, requestsPasskey request: any PasskeyRequest)
+  /// A frame of this page asked for its cookies (`requestStorageAccess()`) and the engine refused without asking: `site`
+  /// is the frame's schemeful site ("https://google.com"), `topLevelSite` the page's (pending patch 0054). Default:
+  /// nothing.
+  func browser(_ browser: any BrowserHandle, storageAccessRefusedFor site: String, on topLevelSite: String,
+               reason: StorageAccessRefusal)
+  /// A login pop-up this page opened gave `site` its cookies on `topLevelSite` for a while (patch 0054's pop-up rule).
+  /// Default: nothing.
+  func browser(_ browser: any BrowserHandle, storageAccessGrantedTo site: String, on topLevelSite: String)
   /// Chromium wants this browser brought to front (the app decides: switch tab/workspace, activate app, or ignore).
   func browser(_ browser: any BrowserHandle, requestsActivation reason: ActivationReason)
   /// Hovered link URL (nil when hover ends) — "Preview URL when hovering".
@@ -1107,6 +1259,9 @@ public enum ExtensionSidePanelLookup: Sendable, Equatable {
 }
 
 @MainActor public protocol ExtensionsController: AnyObject {
+  /// Developer mode's extension diagnostics (`DeveloperExtensionReport`): runs `script` in the engine's extension
+  /// management page (Chrome's chrome://extensions, with `chrome.developerPrivate`), awaiting a promise; its JSON value.
+  func evaluateInManagementPage(_ script: String) async throws -> String?
   /// Installed extensions for the shared profile.
   var installed: [ExtensionInfo] { get }
   /// Whether `installed` is Chrome's list: false until the first listing after launch, and after a failed one (then
@@ -1177,8 +1332,30 @@ public enum ExtensionSidePanelLookup: Sendable, Equatable {
 
 public enum ContentSettingKind: String, Sendable, CaseIterable {
   case camera, microphone, geolocation, notifications, autoplay, popups, ads, javascript, clipboard, screenCapture
+  /// Sites' own sign-in prompts through FedCM (One Tap; Chromium's FEDERATED_IDENTITY_API): Settings › Websites
+  /// "Sign-in prompts". A sign-in button the person clicks isn't held back by it.
+  case signInPrompts
 }
 public enum ContentSettingValue: Sendable { case `default`, allow, block, ask }
+
+/// An embedded site's storage-access grant on a top-level site (pending patch 0054): `site` is the embedded schemeful
+/// site ("https://google.com"); `expires` nil when it's kept until removed.
+public struct StorageAccessGrant: Sendable, Equatable {
+  public let site: String
+  public let expires: Date?
+  public init(site: String, expires: Date?) { self.site = site; self.expires = expires }
+}
+
+/// Why the engine refused a frame's `requestStorageAccess()` without asking.
+public enum StorageAccessRefusal: Int, Sendable {
+  case other = 0
+  /// Cookies are blocked for the frame's site.
+  case cookiesBlocked = 1
+  /// The frame asked without a click in it (Google's sign-in frame after a pop-up).
+  case noClick = 2
+  /// The frame's site was never visited as a page.
+  case neverVisited = 3
+}
 
 // MARK: User scripts
 
@@ -1255,6 +1432,8 @@ public enum WebsiteDataClearResult: Equatable, Sendable {
 @MainActor public protocol BrowserEngine: AnyObject {
   var delegate: (any BrowserEngineDelegate)? { get set }
   var extensions: any ExtensionsController { get }
+  /// Dew's passkey gate runs inside the engine (Chromium patch 0049) for every page, one without Dew's scripts too.
+  var nativePasskeyGateActive: Bool { get }
   /// Hidden pages can be freed in place, keeping their history (`BrowserHandle.discard`); without it a page is freed by
   /// closing its browser and reopens at its URL only.
   var canDiscardPages: Bool { get }
@@ -1324,6 +1503,22 @@ public enum WebsiteDataClearResult: Equatable, Sendable {
   /// Third-party cookies in every profile (Preferences › Advanced "Third-party cookies"; Chrome's "Block third-party
   /// cookies"). Applied to the profiles already loaded and to every profile created later.
   func setThirdPartyCookiesAllowed(_ allowed: Bool)
+  /// FedCM is on (Chromium patch 0055): sites can sign you in with Google and the like through
+  /// Chromium's bubble, and Settings › Websites "Sign-in prompts" (`ContentSettingKind.signInPrompts`) applies.
+  var supportsSignInPrompts: Bool { get }
+  /// Third-party cookies on one site while they're blocked everywhere (pending Chromium patch 0054): false without it.
+  var supportsThirdPartyCookiesPerSite: Bool { get }
+  /// Allows third-party cookies while `site`'s site is the page (Chrome's "allow on this site"), or takes that back.
+  /// false when it couldn't (no patch; a private profile with no page open).
+  @discardableResult
+  func setThirdPartyCookies(_ allowed: Bool, onSite site: URL, profile: ProfileKind) -> Bool
+  func areThirdPartyCookiesAllowed(onSite site: URL, profile: ProfileKind) -> Bool
+  /// The schemeful sites ("https://fancode.com") where they're allowed by a site exception.
+  func thirdPartyCookieSites(profile: ProfileKind) -> [String]
+  /// The embedded sites that may use their cookies on `site`'s site for a while (a login pop-up's grant, or a prompt's).
+  func storageAccessGrants(onSite site: URL, profile: ProfileKind) -> [StorageAccessGrant]
+  @discardableResult
+  func revokeStorageAccess(for embeddedSite: String, onSite site: URL, profile: ProfileKind) -> Bool
   /// Page colour scheme in every existing and future profile, including incognito.
   func setColorScheme(_ scheme: BrowserColorScheme)
   /// Default of a content setting for every site in every profile (Preferences › Websites › Default, "Notifications

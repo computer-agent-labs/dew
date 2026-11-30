@@ -723,7 +723,7 @@ public final class DewAccount {
     string.range(of: #"^[A-Z0-9a-z._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,64}$"#, options: .regularExpression) != nil
   }
 
-  /// An error as the person reads it (public for the AppKit twin's Settings › Account, which says Delete account's).
+  /// An error as the person reads it (public for the app's Settings › Account, which says Delete account's).
   public static func message(_ error: any Error) -> String {
     (error as? DewAPIError)?.errorDescription ?? error.localizedDescription
   }
@@ -771,6 +771,8 @@ public struct AccountDataUnavailableError: LocalizedError, Equatable, Sendable {
 public enum DewFlag: String, Sendable, CaseIterable {
   /// Settings › Advanced › "Classic sidebar" (`Preferences.classicSidebarShown`).
   case classicSidebar = "classic_sidebar"
+  /// Settings › Advanced › "Developer mode" (`Preferences.developerModeShown`): QA tools for testers.
+  case developer
 }
 
 extension DewAccount {

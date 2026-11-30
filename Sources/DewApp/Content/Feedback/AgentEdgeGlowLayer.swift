@@ -4,12 +4,10 @@ import CoreImage.CIFilterBuiltins
 import DewCore
 import QuartzCore
 
-// The glow's look and its Core Animation layer, shared with the AppKit twin; today's SwiftUI host
-// (`AgentEdgeGlowLayer`) and the card shape's path are in AgentEdgeGlowLayer+SwiftUI.swift, the twin's path in
-// Sources/DewTwin/Shell/AgentEdgeGlowLayer+Twin.swift.
+// The glow's look and its Core Animation layer (docs/app-ui.md), and the card shape's path.
 
-/// The agent glow's look, a soft light, the same for both ways of drawing
-/// it (`AgentEdgeGlowLayer`, and the SwiftUI view it replaced, `AgentEdgeGlow`).
+/// The agent glow's look, a soft light, the same for both ways of
+/// drawing it (`AgentGlowLayerView`'s one layer, and the blurred band of `AgentEdgeGlow` it replaced).
 enum AgentGlowLook {
   /// The band of colour inside the card's edge (`strokeBorder`: the card's shape inset by half of it, stroked), in points.
   static let lineWidth: CGFloat = 18
@@ -225,5 +223,17 @@ final class AgentGlowLayerView: NSView {
     if cache.count >= 8 { cache.removeAll() }
     cache[key] = image
     return image
+  }
+}
+
+// The card's shape for the shared glow picture (`AgentGlowPicture`): a rounded rectangle in the window's corner style
+// (`WindowCorners`).
+
+extension AgentGlowPicture {
+  /// The card's shape in `rect`, `inset` in on every side with its corner shrunk by the same (SwiftUI's `InsetShape` of a
+  /// `RoundedRectangle`, `strokeBorder`'s shape).
+  static func cardPath(_ rect: CGRect, cornerRadius: CGFloat, inset: CGFloat = 0) -> CGPath {
+    inset == 0 ? Shapes.roundedRect(rect, radius: cornerRadius)
+      : Shapes.roundedRect(rect.insetBy(dx: inset, dy: inset), radius: max(0, cornerRadius - inset))
   }
 }

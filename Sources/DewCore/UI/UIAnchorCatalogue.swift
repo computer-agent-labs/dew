@@ -110,6 +110,7 @@ extension UIAnchors {
     "theme": SettingPlace("Theme", .general),
     "animations": SettingPlace("Animations", .general),
     "always-show-top-bar": SettingPlace("Always show the top bar", .general),
+    "sidebar-position": SettingPlace("Sidebar position", .general),
     "url-in-title-bar": SettingPlace("Website name in the top bar", .general),
     "preview-links": SettingPlace("Show a link's address on hover", .pagesAndLinks),
     "peek-applet-links": SettingPlace("Peek links from pinned pages", .pagesAndLinks),
@@ -121,6 +122,7 @@ extension UIAnchors {
     "link-preview": SettingPlace(LinkPreviewMode.settingTitle, .pagesAndLinks),
     "notifications": SettingPlace("Notifications from workspaces", .websiteSettings(.settings)),
     "third-party-cookies": SettingPlace("Third-party cookies", .websiteSettings(.settings)),
+    "sign-in-prompts": SettingPlace("Sign-in prompts", .websiteSettings(.settings), shownWhen: "on an engine with FedCM"),
     "shortcut-mapping": SettingPlace("Shortcut style", .shortcuts),
     "single-key-shortcuts": SettingPlace("Single-key shortcuts", .shortcuts, shownWhen: "with the Classic shortcut style"),
     "search-from-any-app": SettingPlace("Search from anywhere", .shortcuts),
@@ -135,6 +137,7 @@ extension UIAnchors {
     "preload-top-sites": SettingPlace("Preload top sites while typing", .advanced),
     "classic-sidebar": SettingPlace("Classic sidebar", .advanced),
     "play-protected-video-with-webkit": SettingPlace("Play protected video with WebKit", .advanced),
+    "developer-mode": SettingPlace("Developer mode", .advanced, shownWhen: "in a dev build, or for testers"),
     "ai": SettingPlace("AI", .dewAgent),
     "translation-language": SettingPlace("Translate into", .dewAgent, shownWhen: "with AI and Reword and translate on"),
     "tidy-instructions": SettingPlace("How Tidy sorts", .dewAgent, shownWhen: "with AI and Tidy pages on"),
@@ -173,6 +176,15 @@ extension UIAnchors {
     "reduce-hints": "nowhere in the Settings window (Settings › General › Tips and shortcut hints is another switch)",
     "glass-background": "nowhere in the Settings window",
     "theme-colors": "Settings › General › Theme › Personal, in the picker Personal opens",
+  ]
+
+  /// Controls in a sheet over Settings, and the row on the page whose button opens that sheet (Auto mode's Configure).
+  /// While the sheet is closed, a guide's step on the control points at that row, as Set waypoints… stands for the
+  /// waypoints; the person opens the sheet, and the step moves to the control. Being shown (`shown(<anchor>)`) is still
+  /// the control's own.
+  public static let openedFrom: [String: String] = [
+    "preferences.find.auto-sites": "preferences.find.auto-mode",
+    "preferences.find.auto-sign-ins": "preferences.find.auto-mode",
   ]
 
   public static var catalogue: [Entry] { shellAnchors + settingAnchors }

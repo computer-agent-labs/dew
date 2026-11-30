@@ -1,0 +1,38 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>FedCM relying party</title>
+<script>
+// A site asking the fixture IdP (FixtureServer / fixture-server.mjs /fedcm/…) to sign in with FedCM. ?idp= is the IdP's
+// origin (http://localhost:<port>); without it, this page's own host as localhost.
+const idp = new URLSearchParams(location.search).get('idp') ||
+  location.origin.replace('127.0.0.1', 'localhost');
+window.fedcmResult = 'idle';
+// mode: 'passive' (the site asks on its own, One Tap) or 'active' (a click on a sign-in button);
+// mediation: 'optional' (Chrome's default) or 'required' (no auto re-authentication).
+async function runFedCm(mode, mediation) {
+  window.fedcmResult = 'pending';
+  show();
+  try {
+    const c = await navigator.credentials.get({
+      identity: {providers: [{configURL: idp + '/fedcm/config.json', clientId: 'dew-rp', nonce: 'n' + Date.now()}],
+                 mode: mode || 'passive'},
+      mediation: mediation || 'optional',
+    });
+    window.fedcmResult = 'token:' + (c && c.token);
+  } catch (e) {
+    window.fedcmResult = 'rejected:' + e.name;
+  }
+  show();
+}
+function show() { document.getElementById('out').textContent = window.fedcmResult; }
+</script>
+</head>
+<body style="font: 16px -apple-system; margin: 40px">
+<h1>Sign in to the fixture site</h1>
+<button id="passive" onclick="runFedCm('passive')">Ask (passive)</button>
+<button id="active" onclick="runFedCm('active')">Sign in with Fixture IdP</button>
+<pre id="out">idle</pre>
+</body>
+</html>

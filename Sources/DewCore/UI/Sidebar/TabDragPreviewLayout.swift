@@ -1,7 +1,5 @@
 import CoreGraphics
 
-// Moved from TabDragPreview.swift (no behaviour change): SwiftUI-free, so the AppKit twin shares it.
-
 /// Geometry of the floating tab-drag preview (the row card and the mini-window card).
 ///
 /// The panel leaves room for everything the preview draws past its cards: the row card's shadow, the stacked card

@@ -86,6 +86,10 @@ final class E2EBrowserProbe: BrowserHandleDelegate {
   var navigationPolicy: (NavigationRequest) -> NavigationPolicy = { _ in .allow }
   var permissionDecision: (Set<PermissionKind>) -> PermissionDecision = { _ in .deny }
   var mediaDecision: (Set<MediaCaptureKind>) -> Set<MediaCaptureKind> = { _ in [] }
+  /// A screen share picker's request (`MediaCaptureRequest.screenShare`) answered with this source instead of
+  /// `mediaDecision`; nil: `mediaDecision`. Each request's picker offer is kept in `screenShareOffers`.
+  var screenShareChoice: ScreenShareSource?
+  private(set) var screenShareOffers: [ScreenShareOptions?] = []
   /// The "Remember for this site" permission and camera answers are given with.
   var remembers = false
   /// `canAllowOnce` of each permission and camera question, in order.
@@ -150,6 +154,11 @@ final class E2EBrowserProbe: BrowserHandleDelegate {
   func browser(_ browser: any BrowserHandle, requestsMediaCapture request: any MediaCaptureRequest) {
     mediaRequests.append((request.origin, request.kinds))
     allowOnceOffered.append(request.canAllowOnce)
+    screenShareOffers.append(request.screenShare)
+    if let choice = screenShareChoice, request.screenShare != nil {
+      request.share(choice, sound: false)
+      return
+    }
     request.respond(allowed: mediaDecision(request.kinds), remember: remembers)
   }
   func browser(_ browser: any BrowserHandle, requestsHTTPAuth request: any HTTPAuthRequest) {

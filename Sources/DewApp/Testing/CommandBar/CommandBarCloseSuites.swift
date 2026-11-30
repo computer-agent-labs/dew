@@ -63,7 +63,9 @@ extension CommandTrackSuites {
           if e.type == .keyDown && i + 1 < events.count { await ctx.sleep(0.03) }
         }
       }
-      for round in 0..<9 {
+      // A first round to settle, then 3 each way: what's checked is a count of row layouts (the same every closing),
+      // not a time; the times are logged for comparisons.
+      for round in 0..<4 {
         for old in round % 2 == 0 ? [false, true] : [true, false] {
           let arm = old ? "old" : "new"
           if BrowserTab.readsPaneSlotsEachTime != old {
@@ -167,8 +169,8 @@ extension CommandTrackSuites {
       if Self.closeOldArmLaysOutEveryRow {
         ctx.expect(old >= new + 6, "every row in view laid out before (DEW_COMMAND_CLOSE_OLD=1)", "old \(old), new \(new)")
       } else {
-        // The twin's rows read their own page's facts (value-compared), so even the old arm lays out only the changed
-        // rows: nothing to compare against there (KeyboardTypingSuites+Twin).
+        // The app's rows read their own page's facts (value-compared), so even the old arm lays out only the changed
+        // rows: nothing to compare against there (KeyboardTypingSuites).
         ctx.log("old arm not compared in this renderer (its rows never laid out every row): old \(old), new \(new)")
       }
       if let a = stills[false], let b = stills[true] {

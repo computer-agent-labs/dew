@@ -47,55 +47,64 @@ final class KeyColorExtractionTests: XCTestCase {
   // MARK: The shared contexts are let go once idle
 
   /// A pair of contexts that counts how often it is made; let go `after` seconds without a call.
-  private func counting(after: TimeInterval?) -> KeyColorExtraction.SharedContexts {
-    KeyColorExtraction.SharedContexts(releaseAfter: after) {
+  /// The releases the contexts asked for, run when the test says (any thread may ask).
+  private final class Releases: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: [(delay: TimeInterval, release: @Sendable () -> Void)] = []
+    var delays: [TimeInterval] { lock.withLock { waiting.map(\.delay) } }
+    func add(_ delay: TimeInterval, _ release: @escaping @Sendable () -> Void) { lock.withLock { waiting.append((delay, release)) } }
+    /// Runs the oldest release asked for (its idle time is up).
+    func runNext() { lock.withLock { waiting.removeFirst() }.release() }
+    func runAll() { while !delays.isEmpty { runNext() } }
+  }
+
+  private func counting(after: TimeInterval?, _ releases: Releases) -> KeyColorExtraction.SharedContexts {
+    KeyColorExtraction.SharedContexts(releaseAfter: after, releaseLater: { releases.add($0, $1) }) {
       (CIContext(options: [.useSoftwareRenderer: true]), CIContext(options: [.useSoftwareRenderer: true]))
     }
   }
 
-  private func waitUntil(_ condition: () -> Bool, timeout: TimeInterval = 2) -> Bool {
-    let end = Date().addingTimeInterval(timeout)
-    while Date() < end {
-      if condition() { return true }
-      Thread.sleep(forTimeInterval: 0.01)
-    }
-    return condition()
-  }
-
   func testTheContextsAreMadeOnceForABurstAndLetGoWhenIdle() {
-    let contexts = counting(after: 0.2)
+    let releases = Releases()
+    let contexts = counting(after: 0.2, releases)
     XCTAssertFalse(contexts.isHeld)
     for _ in 0..<5 { contexts.use { _, _ in () } }
     XCTAssertEqual(contexts.made, 1, "a burst shares one pair")
     XCTAssertTrue(contexts.isHeld)
-    XCTAssertTrue(waitUntil { !contexts.isHeld }, "let go once idle")
+    XCTAssertEqual(releases.delays, Array(repeating: 0.2, count: 5), "each call's end asks for a release after the idle time")
+    releases.runAll()
+    XCTAssertFalse(contexts.isHeld, "let go once idle")
     contexts.use { _, _ in () }
     XCTAssertEqual(contexts.made, 2, "made again on the next call")
   }
 
   func testACallInsideTheIdleTimeKeepsThem() {
-    let contexts = counting(after: 1)
-    contexts.use { _, _ in () }   // its release comes at 1 s
-    Thread.sleep(forTimeInterval: 0.6)
-    contexts.use { _, _ in () }   // this one's at 1.6 s
-    Thread.sleep(forTimeInterval: 0.7)
-    XCTAssertTrue(contexts.isHeld, "the first call's release (1 s) passed and must not have taken them")
+    let releases = Releases()
+    let contexts = counting(after: 1, releases)
+    contexts.use { _, _ in () }   // its release comes 1 s on
+    contexts.use { _, _ in () }   // within that second: this one's release comes 1 s after it
+    releases.runNext()
+    XCTAssertTrue(contexts.isHeld, "the first call's release passed and must not have taken them")
     XCTAssertEqual(contexts.made, 1)
-    XCTAssertTrue(waitUntil({ !contexts.isHeld }, timeout: 3))
+    releases.runNext()
+    XCTAssertFalse(contexts.isHeld, "the last call's release takes them")
   }
 
   func testAContextInUseIsNeverLetGo() {
-    let contexts = counting(after: 0.05)
+    let releases = Releases()
+    let contexts = counting(after: 0.05, releases)
     contexts.use { _, _ in
       contexts.letGoIfIdle()          // a release while the call runs
       XCTAssertTrue(contexts.isHeld, "held while a call runs")
     }
-    XCTAssertTrue(waitUntil { !contexts.isHeld }, "let go once that call ended")
+    releases.runAll()
+    XCTAssertFalse(contexts.isHeld, "let go once that call ended")
     XCTAssertEqual(contexts.made, 1)
   }
 
   func testCallsFromManyThreadsShareThePair() {
-    let contexts = counting(after: 5)
+    let releases = Releases()
+    let contexts = counting(after: 5, releases)
     DispatchQueue.concurrentPerform(iterations: 64) { _ in contexts.use { _, _ in Thread.sleep(forTimeInterval: 0.001) } }
     XCTAssertEqual(contexts.made, 1)
     XCTAssertTrue(contexts.isHeld)
@@ -103,9 +112,10 @@ final class KeyColorExtractionTests: XCTestCase {
 
   /// The kill switch's arm (`DEW_KEYCOLOR_CONTEXTS_ALWAYS=1`): no release time, the pair stays.
   func testWithoutAReleaseTimeThePairStays() {
-    let contexts = counting(after: nil)
+    let releases = Releases()
+    let contexts = counting(after: nil, releases)
     contexts.use { _, _ in () }
-    Thread.sleep(forTimeInterval: 0.3)
+    XCTAssertEqual(releases.delays, [], "no release asked for")
     XCTAssertTrue(contexts.isHeld)
     XCTAssertEqual(contexts.made, 1)
   }

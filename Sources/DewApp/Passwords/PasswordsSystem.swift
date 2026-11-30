@@ -29,9 +29,17 @@ final class PasswordsSystem {
   /// Addresses (`AutofillSystem`): the same gating, engine hooks and account scope. Set by the app after init.
   var autofill: AutofillSystem?
   @ObservationIgnored var authenticator: any PasswordsAuthenticating
+  /// Settings › Passwords & AutoFill's one unlock for its passwords and cards lists (5 idle minutes; sleep or a locked
+  /// screen ends it). Fills, copies, export and Dew Agent's sign-ins don't use it: they ask each time.
+  @ObservationIgnored let managerUnlock = ManagerUnlock()
+  /// `managerUnlock.isUnlocked`, observable: an open list shows its lock again when it expires.
+  private(set) var managerUnlocked = false
   @ObservationIgnored private let settingsURL: URL
-  /// `passwords.json`: imported or not, and the logins Dew Agent may never use.
+  /// `passwords.json`: imported or not, and what Dew Agent may do with each login.
   private(set) var settings: PasswordsSettings
+  /// `dew-agent-sign-ins.json`: Dew Agent's latest sign-ins with each login ("Used by Dew Agent").
+  private(set) var dewAgentLog: DewAgentSignInLog
+  @ObservationIgnored private let dewAgentLogURL: URL
 
   // MARK: App hooks
 
@@ -73,6 +81,8 @@ final class PasswordsSystem {
     self.settingsURL = userDataDirectory.appendingPathComponent("passwords.json")
     let settings = PasswordsSettings.load(settingsURL)
     self.settings = settings
+    self.dewAgentLogURL = userDataDirectory.appendingPathComponent("dew-agent-sign-ins.json")
+    self.dewAgentLog = DewAgentSignInLog.load(dewAgentLogURL)
     // Always iCloud-synchronizable; only the data-protection Keychain syncs (the login keychain keeps them on this Mac).
     let store = store ?? (Self.usesTestStore ? InMemoryPasswordStore()
                                              : KeychainPasswordStore(configuration: .init(accessGroup: SystemKeychain().accessGroup(DewKeychainGroup.shared),
@@ -97,6 +107,9 @@ final class PasswordsSystem {
     controller.onRowAction = { [weak self] tabID, action in self?.perform(action, tabID: tabID) }
     controller.onPendingSave = { [weak self] tabID, pending in self?.pendingSaveDidChange(tabID, pending) }
     observeDefaultPasswordManager()
+    managerUnlock.onChange = { [weak self] unlocked in self?.managerUnlocked = unlocked }
+    managerUnlock.observeSystemLocks(workspace: NSWorkspace.shared.notificationCenter,
+                                     distributed: DistributedNotificationCenter.default())
   }
 
   // MARK: Default password manager
@@ -146,6 +159,10 @@ final class PasswordsSystem {
 
   func tabDidNavigate(_ tabID: UUID) {
     controller.tabDidNavigate(tabID)
+    // Still watched for Dew Agent (the same site's next page, a two-step sign-in's): the login script goes on it again.
+    if !isBuiltInDefault, controller.agentTabs.contains(tabID), let browser = browserForTab(tabID) {
+      Task { @MainActor in _ = try? await browser.evaluateJavaScript(PasswordsPageScript.source + "\n0") }
+    }
     autofill?.controller.tabDidNavigate(tabID)
   }
 
@@ -197,6 +214,8 @@ final class PasswordsSystem {
     switch action {
     case .fill(let credential):
       fill(credential, tabID: tabID)
+    case .fillCode(let credential):
+      fill(credential, tabID: tabID, code: true)
     case let .moreCredentials(_, typed):
       credentialsFillPage = popupPages[tabID] != nil ? tabID : nil
       env.modals.present(.viewCredentials(host: "", username: typed.isEmpty ? nil : typed, action: fillAction(for: tabID)), keyboardShortcut: false)
@@ -205,23 +224,33 @@ final class PasswordsSystem {
     }
   }
 
-  /// Authenticates, then fills.
-  func fill(_ credential: SavedCredential, tabID: UUID) {
+  /// Authenticates, then fills: the login, or (`code`, a pick on a one-time-code field's list) its
+  /// current code.
+  func fill(_ credential: SavedCredential, tabID: UUID, code: Bool = false) {
     Task { @MainActor in
-      guard await authenticate(reason: "fill your credentials from keychain on \(credential.prettyHost)") else { return }
+      let reason = code ? "fill your one-time code on \(credential.prettyHost)" : "fill your credentials from keychain on \(credential.prettyHost)"
+      guard await authenticate(reason: reason) else { return }
       do {
-        try controller.fill(tabID: tabID, credential: credential)
-        // That a password was filled, never where (docs/analytics.md).
-        Analytics.capture(.passwordFilled)
+        if code { try controller.fillCode(tabID: tabID, credential: credential) } else { try controller.fill(tabID: tabID, credential: credential) }
+        // That a password was filled, never where (docs/analytics.md); a code isn't counted as one.
+        if !code { Analytics.capture(.passwordFilled) }
       } catch PasswordsController.FillError.noLoginField {
         context.showToast(ToastRequest(title: "No login form found", subtitle: "Click in the page's username or password field, then try again.",
                                        icon: "key.fill", sentiment: .negative))
+      } catch PasswordsController.FillError.missingCode {
+        context.showToast(ToastRequest(title: "No one-time code saved", subtitle: credential.prettyHostWithLabel, icon: "key.fill", sentiment: .negative))
       } catch PasswordsController.FillError.notSameSite {
         context.showToast(ToastRequest(title: "This login is for another website", subtitle: credential.prettyHost, icon: "key.fill", sentiment: .negative))
       } catch {
         context.showToast(ToastRequest(title: "Password not found", icon: "key.fill", sentiment: .negative))
       }
     }
+  }
+
+  /// Opens the saved passwords or cards list: at once while the shared unlock is live, else after Touch ID / the
+  /// Mac's password (`reason` names the list that asked). No toast on a cancel: the list shows its lock and Unlock.
+  func unlockManager(reason: String) async -> Bool {
+    await managerUnlock.unlock { [weak self] in await self?.authenticator.authenticate(reason: reason) ?? false }
   }
 
   /// A failure's toast has no "Retry" (the prompt can simply be triggered again).
@@ -359,19 +388,45 @@ final class PasswordsSystem {
 
   // MARK: Dew Agent
 
-  /// Settings › Passwords, "Let Dew Agent use this login": off keeps the login from Dew Agent entirely (`DewAgentSignIn.swift`).
+  /// Settings › Passwords, "Dew Agent sign-in" on a login: Never keeps the login from Dew Agent entirely (`DewAgentSignIn.swift`).
   func dewAgentMayUse(_ credential: SavedCredential) -> Bool { settings.dewAgentMayUse(credential) }
 
-  func setDewAgentMayUse(_ credential: SavedCredential, _ allowed: Bool) {
-    settings.setDewAgentMayUse(credential, allowed)
+  /// Settings › Passwords on a login: Ask, Always or Never (and the card's "Always allow on <site>").
+  func setDewAgentAccess(_ credential: SavedCredential, _ access: DewAgentLoginAccess) {
+    settings.setDewAgentAccess(credential, access)
     settings.save(to: settingsURL)
   }
 
-  /// A login edited to another website or username, or deleted (`new` nil): its answer moves with it or goes.
+  /// A login the person kept in Dew Keychain for Dew Agent while another password manager is the default.
+  func setDewAgentKept(_ credential: SavedCredential) {
+    guard settings.dewAgentKept.insert(credential.id).inserted else { return }
+    settings.save(to: settingsURL)
+  }
+
+  /// A sign-in Dew Agent made with a login, for "Used by Dew Agent".
+  func recordDewAgentUse(_ credential: SavedCredential, _ use: DewAgentSignInLog.Use) {
+    dewAgentLog.record(use, for: credential)
+    dewAgentLog.save(to: dewAgentLogURL)
+  }
+
+  /// A login edited to another website or username, or deleted (`new` nil): its answer and its "Used by Dew Agent" move
+  /// with it or go.
   func loginChanged(from original: SavedCredential, to new: SavedCredential?) {
     let before = settings
     settings.loginChanged(from: original, to: new)
     if settings != before { settings.save(to: settingsURL) }
+    let logBefore = dewAgentLog
+    dewAgentLog.loginChanged(from: original, to: new)
+    if dewAgentLog != logBefore { dewAgentLog.save(to: dewAgentLogURL) }
+  }
+
+  /// Another password manager is the default, and Dew Agent signs in or hands a sign-in over on this tab: Dew's login script
+  /// goes on its page (main frame) for that alone, and its messages count there (`PasswordsController.watchForAgent`).
+  /// It never suggests, prompts or fills on its own there.
+  func watchForAgent(_ tabID: UUID) async {
+    controller.watchForAgent(tabID)
+    guard let browser = browserForTab(tabID) else { return }
+    _ = try? await browser.evaluateJavaScript(PasswordsPageScript.source + "\n0")
   }
 
 }
@@ -392,6 +447,34 @@ struct LocalAuthenticator: PasswordsAuthenticating {
     var error: NSError?
     guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { return true }
     return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
+  }
+}
+
+/// Counts clicks, keys and scrolls in its window as activity in an open passwords or cards list
+/// (`ManagerUnlock.touch()`), while it is in a window and not hidden: each list (`PasswordManager`, `CardManager`)
+/// holds one. It takes no clicks itself.
+final class ManagerActivityWatch: NSView {
+  var activity: () -> Void = {}
+  /// Removed when the view leaves its window, or goes with its window without leaving it.
+  private let monitor = Monitor()
+
+  /// The event monitor's token, removed in `deinit` too.
+  private final class Monitor {
+    var token: Any? { didSet { if let oldValue { NSEvent.removeMonitor(oldValue) } } }
+    deinit { if let token { NSEvent.removeMonitor(token) } }
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    monitor.token = nil
+    guard window != nil else { return }
+    // Pointer action: none — it only notes activity, and passes every event on.
+    monitor.token = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .scrollWheel]) { [weak self] event in
+      if let self, event.window === self.window, !self.isHiddenOrHasHiddenAncestor { self.activity() }
+      return event
+    }
   }
 }
 

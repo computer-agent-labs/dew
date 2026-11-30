@@ -1,8 +1,8 @@
 import DewCore
 import Foundation
 
-/// A card's expiry as typed ("08/27", "0827", "8/2027"): its month and four-digit year, or nil (`AddCardModalView` and
-/// the card manager read it; SwiftUI-free so the AppKit twin shares it).
+/// A card's expiry as typed ("08/27", "0827", "8/2027"): its month and four-digit year, or nil (the add-card modal
+/// and the card manager read it).
 enum CardExpiry {
   static func parse(_ text: String) -> (month: Int, year: Int)? {
     let parts = text.split(whereSeparator: { !$0.isNumber }).map(String.init)

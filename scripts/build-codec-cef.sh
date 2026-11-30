@@ -167,11 +167,14 @@ if (( OFFICIAL )); then
 fi
 cp "$STOCK/build/libcef_dll_wrapper/libcef_dll_wrapper.a" "$DEST/build/libcef_dll_wrapper/"
 PLIST="$FRAMEWORK/Resources/Info.plist"
-/usr/libexec/PlistBuddy -c "Delete :DewChromiumPatches" "$PLIST" 2>/dev/null || true
+# The engine's labels are Dew<Name> (DewEngineInfo.h, the release scripts). They go first, so a framework packaged
+# again never keeps an old value.
+for name in ChromiumPatches SourceStateSHA256 SourceInputsSHA256 EngineBuild PGOProfile; do
+  /usr/libexec/PlistBuddy -c "Delete :Dew$name" "$PLIST" 2>/dev/null || true
+done
 /usr/libexec/PlistBuddy -c "Add :DewChromiumPatches array" "$PLIST"
 for i in {1..${#PATCHES}}; do /usr/libexec/PlistBuddy -c "Add :DewChromiumPatches:$((i - 1)) string ${PATCHES[$i]}" "$PLIST"; done
 cp "$STATE/after.diff" "$DEST/SOURCE-STATE.diff"
-/usr/libexec/PlistBuddy -c "Delete :DewSourceStateSHA256" "$PLIST" 2>/dev/null || true
 /usr/libexec/PlistBuddy -c "Add :DewSourceStateSHA256 string $(shasum -a 256 "$DEST/SOURCE-STATE.diff" | cut -d' ' -f1)" "$PLIST"
 if (( OFFICIAL )); then
   cp "$STATE/inputs.sha256" "$DEST/SOURCE-INPUTS.sha256"

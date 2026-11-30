@@ -37,9 +37,13 @@ enum AgentDialogE2E {
   }
 
   /// An agent's box takes answers once the double-click interval after it came up or moved has passed (a click before
-  /// that is ignored, as on every corner card), and has slid in by then.
+  /// that is ignored, as on every corner card), and has slid in by then. Waits for the box's own guard, wherever it's
+  /// shown: at a window's top right (`NeedsYou.inGuard` on `CornerCards.pageGuardID`) or as a Needs you card
+  /// for the agent's ask (`NeedsYou.answerable`'s guard, by the card's id), so a box that came up again for the same
+  /// ask, moved as another card came in, or shows as a Needs you card waits again.
   @MainActor static func pastCornerGuard(_ ctx: E2EContext) async {
     guard let app = (NSApp.delegate as? AppDelegate)?.appState else { return }
+    let needsYou = app.services.needsYou
     @MainActor func boxes() -> [ModalPresenter.Modal] { ([app] + app.allWindows).flatMap { $0.modals.corner.filter(\.isAgentQuestion) } }
     if let box = boxes().last {
       let seen = cornerBoxSeen[box.id] ?? Date()
@@ -47,6 +51,13 @@ enum AgentDialogE2E {
       let left = NSEvent.doubleClickInterval + 0.4 - Date().timeIntervalSince(seen)
       if left > 0 { await ctx.sleep(left) }
     }
+    @MainActor func waiting() -> Bool {
+      boxes().contains { needsYou.inGuard(CornerCards.pageGuardID($0)) }
+        || needsYou.entries.contains { needsYou.agentAsk($0) != nil && needsYou.inGuard($0.id) }
+    }
+    let waited = waiting()
+    _ = await ctx.poll(timeout: 5) { !waiting() }
+    if waited { await ctx.sleep(0.1) }
   }
   @MainActor private static var cornerBoxSeen: [String: Date] = [:]
 

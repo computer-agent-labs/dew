@@ -141,8 +141,8 @@ public protocol CommandContext: AnyObject {
   /// "Send to agent": picking mode over the page.
   func startAgentPick(_ tabID: UUID)
   func printPage(_ tabID: UUID)
-  /// Run page JavaScript in the tab's focused frames (`mainFrameOnly` for Google Docs/Sheets).
-  func evaluatePageScript(_ tabID: UUID, script: String, mainFrameOnly: Bool)
+  /// Runs a keyboard-focus script (`PageFocusScripts`) in the tab's page: every frame, or its main frame alone.
+  func runPageFocusScript(_ tabID: UUID, script: String, mainFrameOnly: Bool)
 
   // MARK: - Actions: workspaces
 
@@ -261,7 +261,20 @@ public protocol CommandContext: AnyObject {
   var themeLockedByIncognito: Bool { get }
   /// The account has Classic sidebar's switch (`Preferences.classicSidebarShown`; default: it has).
   var showsClassicSidebar: Bool { get }
+  /// Developer mode (`DeveloperMode`; defaults below: none).
+  var showsDeveloperMode: Bool { get }
+  /// Websites › "Sign-in prompts" exists: the engine has FedCM (Chromium patch 0055, `BrowserEngine.supportsSignInPrompts`;
+  /// default below: no).
+  var showsSignInPrompts: Bool { get }
+  var developerMode: Bool { get }
+  var activePageRunsWithoutDew: Bool { get }
+  var activePageIsChromium: Bool { get }
+  func performDeveloperAction(_ action: DeveloperAction)
+  func developerSpeed(_ control: DeveloperSpeed.Control) -> DeveloperSpeed
+  func setDeveloperSpeed(_ control: DeveloperSpeed.Control, _ speed: DeveloperSpeed)
   var notificationSetting: WebNotificationSetting { get set }
+  /// Where the sidebar sits in every window (`SidebarPlacement`; app-wide, this Mac's only).
+  var sidebarPlacement: SidebarPlacement { get set }
   /// Settings › Advanced "High refresh rate" (`HighRefreshRate`).
   var highRefreshRate: HighRefreshRate { get }
   /// Changes "High refresh rate". True when pages follow it now; false when it takes a restart (an engine without
@@ -524,6 +537,26 @@ public extension CommandContext {
 
   var themeLockedByIncognito: Bool { false }
   var showsClassicSidebar: Bool { true }
+}
+
+/// Developer mode (`DeveloperMode`): QA tools in the Developer menu and the command bar's Developer section. The app
+/// keeps the switch and runs the tools; elsewhere (previews, tests) there are none.
+public extension CommandContext {
+  /// Settings shows the "Developer mode" switch (`Preferences.developerModeShown`).
+  var showsDeveloperMode: Bool { false }
+  /// No engine with FedCM here (previews, tests).
+  var showsSignInPrompts: Bool { false }
+  /// Developer mode is on (`Preferences.developerMode`): the Developer menu and section show.
+  var developerMode: Bool { false }
+  /// The page the tools act on (the key mini-window's, else the focused pane's) runs without Dew's page scripts
+  /// (`BrowserHandle.runsWithoutDew`).
+  var activePageRunsWithoutDew: Bool { false }
+  /// The page the tools act on is a Chromium page (the tools that read the engine need one).
+  var activePageIsChromium: Bool { false }
+  func performDeveloperAction(_ action: DeveloperAction) {}
+  /// Developer mode's Animation speed and Slow motion (`DeveloperSpeed`), Normal elsewhere.
+  func developerSpeed(_ control: DeveloperSpeed.Control) -> DeveloperSpeed { .normal }
+  func setDeveloperSpeed(_ control: DeveloperSpeed.Control, _ speed: DeveloperSpeed) {}
 }
 
 public extension CommandContext {

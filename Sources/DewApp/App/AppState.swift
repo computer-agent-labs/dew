@@ -2,7 +2,7 @@ import AppKit
 import Observation
 import DewCore
 
-/// Size reporting for a browser pane container (`BrowserContainerView`, or its AppKit twin equivalent).
+/// Size reporting for a browser pane container (`BrowserContainerView`, or its app equivalent).
 @MainActor
 protocol BrowserPaneSizing: AnyObject {
   var currentPageSize: CGSize { get }
@@ -181,12 +181,11 @@ final class AppState {
   enum OverlayLayer { case toast, command, modal, raccoon, corner }
   /// Installs a specific deferred window overlay layer synchronously on first use.
   @ObservationIgnored var ensureOverlayLayer: (@MainActor (OverlayLayer) -> Void)?
-  /// Live browser pane containers and sidebar list container (pure `NSView` so shared with the twin), used by
-  /// `RootHostingView` and `LiveColumnHost` to skip redundant SwiftUI hover hit-testing over self-tracked AppKit/CEF areas.
+  /// The live browser panes' containers (`PageCard` sets them): a page's pre-first-load cover, and where a page's
+  /// browser view goes.
   @ObservationIgnored weak var mainBrowserContainer: NSView?
   @ObservationIgnored weak var sideBrowserContainer: NSView?
-  @ObservationIgnored weak var tabListContainer: NSView?
-  /// Synchronous flush for AppKit-backed shell views (`TwinUpdateCycle.shared.flush()`) after an engine-driven tab switch.
+  /// Synchronous flush for AppKit-backed shell views (`UpdateCycle.shared.flush()`) after an engine-driven tab switch.
   @ObservationIgnored var flushShellUpdates: (@MainActor () -> Void)?
   /// Attaches an already-created primary tab's browser view synchronously into the main pane container before
   /// `syncEngineVisibility()` runs, so a tab switch shows its page without a frame's delay.
@@ -205,8 +204,11 @@ final class AppState {
   /// Mission Control is open and this window shows its overlay: the window's content is lightly blurred under the card
   /// (`MissionControlOverlays`, `MissionControlBlurLayer`).
   var missionControlBlur = false
-  /// The sign-in card's first-launch intro, while it plays (`SignInIntro`): nil, the card shows as it is.
-  var signInIntro: SignInIntroModel?
+  /// The sign-in card's first-launch intro, while it plays (`SignInIntro`): nil, the card shows as it is. Ended, the
+  /// window takes developer mode's Slow motion if it's set (its clock was left alone for the intro, design rule P4).
+  var signInIntro: SignInIntroModel? {
+    didSet { if signInIntro == nil, oldValue != nil { services.developer.windowsChanged() } }
+  }
   /// The inactive window's dim shows (`WindowDimInCommandLayer`, the root's): the window isn't key, and the first-launch
   /// intro isn't playing. A macOS prompt taking the keyboard mid-intro would otherwise dim the card's whole frame, its
   /// glass and mark with it (seen on a test Mac: 2 of 10 launches under a password prompt); the dim comes in at its end.
@@ -216,9 +218,6 @@ final class AppState {
   /// Snapshots and tests: the main window's frame solid on macOS 26 too, as in full screen (and on macOS 15, where focus
   /// mode and the mini-windows use the old material instead of glass, which this doesn't imitate).
   var forcesSolidFrame = false
-  /// The window's wallpaper state (`maxGlassWallpaperWindow`, which the root sets) for the layers hosted beside the root
-  /// (the toast layer), which don't inherit the root's environment.
-  let maxGlassHost = MaxGlassHostState()
   /// The theme picker shows over this window (`ThemePickerPanel`; `showThemePicker()`): colour dots on Magic's HSLuv
   /// rails, for the Custom theme.
   var showsThemePicker = false
@@ -239,6 +238,11 @@ final class AppState {
   /// Page the last `focusDisplayedPage` pass was for: a pass for the same page (not a switch) leaves the keyboard focus
   /// in an extension popup.
   @ObservationIgnored private var focusPassTabID: UUID?
+  /// The side page whose cards the person resized the panel over (the divider dragged while it was grown for them): it
+  /// isn't grown for them again until its last card goes (`fitSideCard`).
+  @ObservationIgnored var sideCardFitDeclined: UUID?
+  /// How much narrower the side page was than the panel when last read (`AppState.sidePageInset`).
+  @ObservationIgnored var sidePageInsetSeen: CGFloat?
   /// A pass that found the window not key (a `dew` or agent switch while Dew is behind another app): the page gets the
   /// keyboard focus when the window next becomes key, if nothing else has it then (`windowBecameKey`). A page hidden
   /// with the focus in it hands it to the window (DewBrowser `-setVisible:`), so nothing else would give it back.
@@ -255,6 +259,7 @@ final class AppState {
     Palette.writesEqualUpdates = Self.paletteWritesAlways
     palette = Palette(setting: preferences.colorScheme, systemIsDark: NSApp.effectiveAppearance.isDark)
     layout = LayoutState(store: layoutStore, autoHideTopBar: preferences.enableAutoHideTopBar)
+    layout.sidebarOnRight = preferences.sidebarPlacement.isRight
     focus = AppFocusState(layout: layout, scheduler: services.scheduler)
     let rightPanel = RightPanelState(store: layoutStore, scheduler: services.scheduler)
     // The open's width step right after the commit that carries its first step, not 10 ms later on a timer (`RightPanelOpen`).
@@ -273,7 +278,11 @@ final class AppState {
     modals.onShownChange = { [weak self] showing in self?.shellModalShownChanged(showing) }
 
     rightPanel.windowWidthProvider = { [weak self] in self?.windowWidth }
-    rightPanel.didOpenStep = { [weak self] in self?.showSidePageAtOpenStep() }
+    rightPanel.didOpenStep = { [weak self] in
+      self?.showSidePageAtOpenStep()
+      self?.fitSideCard()
+    }
+    rightPanel.temporaryWidthDropped = { [weak self] in self?.sideCardFitDropped() }
     // An entry on Ask Dew is decided, and counted as the person's use when it's theirs, once the panel is open or
     // opening (the turn after: an open's width step comes after its entry), not only when the panel next draws
     // (the panel's hooks), which a window that isn't drawing may not do for a while. Each entry is handled once.
@@ -322,7 +331,11 @@ final class AppState {
   /// Launches the initial view state (`refreshDisplayedTabs`).
   func start() {
     refreshDisplayedTabs(immediately: true)
+    AppExtras.appChat?.windowStarted(self)
   }
+
+  /// Whether this window has looked at the hub it opened on (`enterHubIfAway`, in `Private/`).
+  @ObservationIgnored var openedOnHubChecked = false
 
   func shutdown() {
     // (Live sync's state goes with it.)
@@ -446,17 +459,15 @@ final class AppState {
                                         focusedSecondary: currentWorkspace?.liveState.focusedOn == .secondary)
   }
 
-  /// A landing during the hold: the cover takes that workspace's colour, and the questions of the pages left (the ones
-  /// shown, and those of the workspaces passed through) go, as a shown switch would dismiss them.
+  /// A landing during the hold: the cover takes that workspace's colour. (The pages passed through keep their cards:
+  /// a page's cards are its own, `PageCards`.)
   func holdLanded() {
     guard var hold = presentationHold, let ws = currentWorkspace else { return }
     let here = Set([ws.primaryTab, ws.secondaryTab].compactMap { $0?.id })
     let left = hold.landed.union([displayedPrimaryTab, displayedSecondaryTab].compactMap { $0?.id }).subtracting(here)
-    if !left.isEmpty {
-      // A running job's page's held kind goes back to the needs-you list unanswered.
-      services.needsYou.holdQuestions(of: left, from: modals)
-      modals.dismissQuestions(of: left)
-    }
+    // A running job's page's held kind goes back to the needs-you list unanswered; the page's other cards
+    // stay with it (`PageCards`).
+    services.needsYou.holdQuestions(ofPages: left)
     hold.landed.formUnion(here)
     hold.cover = holdCover()
     if hold != presentationHold { presentationHold = hold }
@@ -566,34 +577,15 @@ final class AppState {
         if !left.isEmpty { self.releaseKeysFromPagesLeftBehind() }
         if hadPrimaryBrowser { self.attachPrimaryBrowserImmediately?(primary) }
       }
-      // A page's pop-up doesn't stay over the page shown now: it would take every click in the window (another window's
-      // action took this one to another workspace with a page's pop-up up). It stays open with its page, unseen, and
-      // comes back with it (below). First, so the questions the pop-up asked (filed under its page) go below.
-      let hidPopups = !left.isEmpty && self.modals.hidePopups(of: left)
-      // A question a page asked (a site permission) doesn't stay over the page or workspace gone to from the sidebar. A
-      // running job's page's held kind goes back to the needs-you list unanswered instead.
-      if !left.isEmpty {
-        self.services.needsYou.holdQuestions(of: left, from: self.modals)
-        self.modals.dismissQuestions(of: left)
-      }
-      if hidPopups {
-        self.updateMouseShield()
-        // Its page may already show in another window (two windows swapping workspaces): over it there, now.
-        for other in self.allWindows where other !== self && !other.isClosed && !other.requiresSignIn {
-          for tab in [other.displayedPrimaryTab, other.displayedSecondaryTab].compactMap({ $0 })
-          where left.contains(tab.id) && tab.liveState.miniWindowID == nil {
-            if let popup = self.effects.unseenPopup(of: tab) { other.modals.present(.popup(popup, sourceTabID: tab.id), for: tab.id) }
-          }
-        }
-      }
-      // A page shown again brings back its pop-up left unseen (its mini-window closed with the close light).
-      if !self.requiresSignIn {
-        for tab in [primary, secondary].compactMap({ $0 }) where tab.liveState.miniWindowID == nil {
-          if let popup = self.effects.unseenPopup(of: tab) { self.modals.present(.popup(popup, sourceTabID: tab.id), for: tab.id) }
-        }
-      }
-      // A held question whose page shows now moves into this window; a chat's ask whose chat shows now goes (`NeedsYou`).
+      // A page's cards (its pop-up, its questions, its alerts) go and come back with it, wherever it shows (`PageCards`):
+      // nothing to move here, and its page's hover was set with them. A running job's page's held kind goes back to the
+      // needs-you list unanswered.
+      if !left.isEmpty { self.services.needsYou.holdQuestions(ofPages: left) }
+      // A held question whose page shows now becomes its page's card; a chat's ask whose chat shows now goes (`NeedsYou`).
       self.services.needsYou.panesChanged()
+      // A side page's card wider than its pane grows the panel for now, and the page shown there now may have none
+      // (`fitSideCard`).
+      self.fitSideCard()
       if engineAfterCommit, Self.defersEngineUntilCommitted {
         self.syncEngineVisibilityAfterCommit()
       } else {
@@ -634,12 +626,14 @@ final class AppState {
   @ObservationIgnored private(set) var sideCardSlidingOut = false
 
   /// The side card started sliding out (`true`) or has gone or come back (`false`): its page is kept while it slides,
-  /// and the side pane is refreshed once it has gone.
-  func sideCardSliding(out: Bool, gone: Bool = false) {
+  /// and the side pane is refreshed once the slide is over.
+  func sideCardSliding(out: Bool) {
     guard out != sideCardSlidingOut else { return }
     sideCardSlidingOut = out
-    // Its page is let go on the next turn (not the close's 100 ms debounce: the slide is over).
-    if gone { refreshDisplayedTabs(nextTurn: true) }
+    // The slide is over: the page it kept is let go on the next turn (not the close's 100 ms debounce, and not from the
+    // side card's layout pass or commit that says so). Turned back (the card shown again, never gone past the edge), a side
+    // page that left the workspace while it slid goes too; one still there stays.
+    if !out { Task { @MainActor [weak self] in self?.refreshDisplayedTabs(nextTurn: true) } }
     // Over (gone past the edge, or opened again on its way): an extension popup that left this window's panel lets its
     // side view go back now.
     if !out { extensions?.endLeavingSide(from: self) }
@@ -894,13 +888,13 @@ final class AppState {
     }
   }
 
-  /// What had the keyboard when the first of the window's own modals (`modals`: What's new, a page's question, a
-  /// confirmation) came up: given back once the last one goes (design rule M12).
+  /// What had the keyboard when the first card came up in this window (its own `modals`: What's new, a confirmation; or
+  /// a shown page's, `PageCards`): given back once the last one goes (design rule M12).
   @ObservationIgnored private weak var keyboardBeforeShellModal: NSResponder?
   /// That field's selection then (a field taking the keyboard back selects all of its text).
   @ObservationIgnored private var selectionBeforeShellModal: NSRange?
-  /// Where `modals` draw when not in the root (today's `MainWindowController.modalLayer`, the AppKit app's
-  /// `TwinRootView.shellModals`): a field left in it as a card fades out isn't one that took the keyboard.
+  /// Where `modals` draw when not in the root (`RootView.shellModals`): a field left in it as a card fades out isn't
+  /// one that took the keyboard.
   @ObservationIgnored weak var shellModalLayer: NSView?
 
   /// The first shell modal came up: what has the keyboard is remembered. The last one went: on the next turn (its views
@@ -911,22 +905,29 @@ final class AppState {
   func shellModalShownChanged(_ showing: Bool) {
     guard let window else { return }
     if showing {
+      // The first card's: one more on top (the window's over a page's, or another page's) keeps what had it before both.
+      // With none up here yet it's taken afresh (told before the new card joins its list): one remembered for a page's
+      // card that left the screen unanswered is stale by now.
+      if keyboardBeforeShellModal != nil, cards.anyShownInWindow { return }
       keyboardBeforeShellModal = Self.keyboardHolder(in: window)
       selectionBeforeShellModal = (window.firstResponder as? NSTextView).flatMap { $0.isFieldEditor ? $0.selectedRange() : nil }
       return
     }
+    // Another card is still up here (the window's own or a shown page's): what had the keyboard waits for the last.
+    guard !cards.anyShownInWindow else { return }
     let before = keyboardBeforeShellModal, selection = selectionBeforeShellModal
     keyboardBeforeShellModal = nil
     selectionBeforeShellModal = nil
     DispatchQueue.main.async { [weak self] in
-      guard let self, !self.isClosed, self.modals.current == nil, !self.isCommandModalShowing, let window = self.window else { return }
+      guard let self, !self.isClosed, !self.cards.anyShownInWindow, !self.isCommandModalShowing, let window = self.window else { return }
       let now = Self.keyboardHolder(in: window)
       if let before, now === before { return }
       // A field of Dew's took it meanwhile (a click through a page question's backdrop to the sidebar): it stays there.
       // Not a field left in the modal's own layer, nor a page taking it back by itself (the engine after its dialog).
       let layer = self.shellModalLayer ?? (window.windowController as? MainWindowController)?.modalLayer
       if let field = now as? NSView, field.window === window, field is NSText || field is NSTextField,
-         self.webArea(containing: field) == nil, !(layer.map { field.isDescendant(of: $0) } ?? false) { return }
+         self.webArea(containing: field) == nil, !(layer.map { field.isDescendant(of: $0) } ?? false),
+         PageCardsLayerView.containing(field) == nil { return }
       if window.isKeyWindow, let view = before as? NSView, view.window === window, view.acceptsFirstResponder,
          window.makeFirstResponder(view) {
         if let selection, let editor = (view as? NSTextField)?.currentEditor() as? NSTextView,
@@ -936,10 +937,10 @@ final class AppState {
         return
       }
       // A card's field can still hold the keyboard as the card goes (the AppKit app leaves a removed field's editor as
-      // first responder, `TwinModalLayer.releaseKeyboard`): it lets go, or the pass below would see a field typing and
+      // first responder, `ModalLayer.releaseKeyboard`): it lets go, or the pass below would see a field typing and
       // leave the keyboard on nothing.
       if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor, let field = editor.delegate as? NSView,
-         field.window !== window || (layer.map { field.isDescendant(of: $0) } ?? false) {
+         field.window !== window || (layer.map { field.isDescendant(of: $0) } ?? false) || PageCardsLayerView.containing(field) != nil {
         window.makeFirstResponder(nil)
       }
       self.focusDisplayedPage()
@@ -963,7 +964,7 @@ final class AppState {
   }
 
   /// Any modal (a page prompt or popup, or a command-bar modal) is up in the main window.
-  var isAnyModalShowing: Bool { modals.current != nil || isCommandModalShowing }
+  var isAnyModalShowing: Bool { cards.coversWindow || isCommandModalShowing }
 
   /// A command modal (Settings, Lazy Search, ⌘K, the command system's alerts) is up in this window: only the active one,
   /// and not while it shows in a mini-window.
@@ -972,17 +973,9 @@ final class AppState {
     return commandModals.modal != nil && !commandModals.showingInMiniWindow
   }
 
-  /// `modal` (the shell's) leaves the shown sidebar usable: a page's question, with the sidebar shown. Clicks there go
-  /// through its backdrop (`ModalLayer.clickThrough`), and the sidebar's hover with them.
-  func leavesSidebarOpen(_ modal: ModalPresenter.Modal) -> Bool { modals.isPageQuestion(modal) && layout.sidebarVisible }
-
-  /// A modal covers the sidebar, so its rows don't hover: any modal, except a page's question alone (no command modal over
-  /// it) that leaves the shown sidebar usable (`leavesSidebarOpen`).
-  var isSidebarUnderModal: Bool {
-    if isCommandModalShowing { return true }
-    guard let modal = modals.current else { return false }
-    return !leavesSidebarOpen(modal)
-  }
+  /// A modal covers the sidebar, so its rows don't hover: a command modal or one of the window's own (a page's cards
+  /// cover only its page).
+  var isSidebarUnderModal: Bool { isCommandModalShowing || cards.coversWindow }
 
   /// After a switch the page becomes first responder at once, in the switch's turn (as Chromium's `BrowserView` restores
   /// the new tab's focus in `OnActiveTabChanged`), unless the user is typing in our chrome (rename field, command bar) or
@@ -1000,7 +993,7 @@ final class AppState {
     guard !requiresSignIn, onboarding == nil, !isAnyModalShowing, !buttonEditing.isEditing,
           sidebar.renamingTabID == nil, sidebar.renamingFolderItemID == nil,
           currentWorkspace?.liveState.editingAttribute == nil,
-          let tab = focusedTab, !tab.isNewPage, let window else { return }
+          let tab = focusedTab, !tab.isNewPage, !PageCards.hasCard(tab.id), let window else { return }
     guard window.isKeyWindow else {
       focusWhenKey = true
       return
@@ -1069,6 +1062,8 @@ final class AppState {
       for app in allWindows { app.layout.autoHideTopBar = preferences.enableAutoHideTopBar }
     case .allowThirdPartyCookies:
       enginePreferences.applyThirdPartyCookies()
+    case .allowSignInPrompts:
+      enginePreferences.applySignInPrompts()
     case .enableAnimations:
       AnimationPolicy.app = AnimationPolicy(enabled: preferences.enableAnimations)
     case .preferHardwareVideoOnYouTube:
@@ -1103,6 +1098,9 @@ final class AppState {
     case .allowCommandLineControl:
       services.commandLine?.update()
       if preferences.allowCommandLineControl { (NSApp.delegate as? AppDelegate)?.agentPermissions?.switchTurnedOn() }
+    case .developerMode:
+      // The tools start or stop (the menu bar and command bar read the switch themselves).
+      services.developer.settingChanged()
     }
   }
 
@@ -1197,7 +1195,7 @@ final class SidebarUIState {
   @ObservationIgnored var frameInWindow: CGRect?
   var renamingTabID: UUID?
   /// The page carried off by its title in the top bar (`DragController.beginAddressDrag`), until the drag ends: its title
-  /// has left the bar (`TitleBarPill`).
+  /// has left the bar (`TitlePill`).
   var addressDragTabID: UUID?
   /// The folder or divider whose name is being edited (`FolderRowView`, `DividerRowView`).
   var renamingFolderItemID: UUID?

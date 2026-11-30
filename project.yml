@@ -63,10 +63,10 @@ settings:
     DEW_E2E_CONDITION_Debug: DEW_E2E
     DEW_E2E_CONDITION_ReleaseE2E: DEW_E2E
     DEW_E2E_CONDITION: $(DEW_E2E_CONDITION_$(CONFIGURATION))
-    # The app leaves the harness's sources out (everything under Sources/DewApp/Testing) in Release, which has no harness,
-    # and in Debug, which builds it as a bundle of its own (the DewHarness target, below); ReleaseE2E compiles them into
-    # the app. `*` stops at `/`, so one pattern per folder level (`make lint`: nothing deeper than Testing/*/*). Keyed by
-    # the configuration's name, like DEW_E2E_CONDITION.
+    # The app leaves the harness's sources out (everything under Sources/DewApp/Testing) in
+    # Release, which has no harness, and in Debug, which builds it as a bundle of its own (the DewHarness target, below);
+    # ReleaseE2E compiles them into the app. `*` stops at `/`, so one pattern per folder level (`make lint`: nothing
+    # deeper than Testing/*/*). Keyed by the configuration's name, like DEW_E2E_CONDITION.
     DEW_HARNESS_EXCLUDES_Release: "*/Sources/DewApp/Testing/* */Sources/DewApp/Testing/*/*"
     DEW_HARNESS_EXCLUDES_Debug: "*/Sources/DewApp/Testing/* */Sources/DewApp/Testing/*/*"
     # Release strips our binaries; each one's dSYM is written first (DEBUG_INFORMATION_FORMAT = dwarf-with-dsym) and
@@ -293,6 +293,18 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: "$(DEW_APP_ICON_FOR_BUILD_$(CURRENT_PROJECT_VERSION):default=AppIcon)"
         LD_RUNPATH_SEARCH_PATHS: ["$(inherited)", "@executable_path/../Frameworks"]
         VALIDATE_PRODUCT: NO
+    # DewAppVariant = appkit: older release tooling signs a build only when its Info.plist carries this mark; nothing
+    # else reads it. It goes once that tooling no longer runs. Run after the Info.plist is written and before the app is
+    # signed, so the signature covers it.
+    postBuildScripts:
+      - name: AppKit variant mark
+        basedOnDependencyAnalysis: false
+        inputFiles:
+          - "$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)"
+        script: |
+          plist="$TARGET_BUILD_DIR/$INFOPLIST_PATH"
+          /usr/libexec/PlistBuddy -c "Delete :DewAppVariant" "$plist" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :DewAppVariant string appkit" "$plist"
 
   # The test harness (Sources/DewApp/Testing) in Debug, as a bundle of its own: the app loads it from Contents/PlugIns
   # at launch (Sources/DewApp/Harness/HarnessHooks.swift; scripts/embed-cef.sh copies it in). Out of the app's module, a

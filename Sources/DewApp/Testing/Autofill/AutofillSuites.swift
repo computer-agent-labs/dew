@@ -388,7 +388,7 @@ final class AutofillSuites: E2ESuiteProvider {
           ctx.capture(w, "autofill-card-filled")
         }
 
-        try await ctx.step("View cards modal, Add a card, Settings › Cards") {
+        try await ctx.step("View cards modal, Add a card, Settings › Cards and Passwords on one unlock") {
           system.env.modals.present(.viewCardCredentials(action: .copy), keyboardShortcut: false)
           try await ctx.waitUntil("cards modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "viewCardCredentials" }
           await ctx.sleep(0.6)
@@ -403,11 +403,35 @@ final class AutofillSuites: E2ESuiteProvider {
           system.env.modals.dismiss()
           try await ctx.waitUntil("closed", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == nil }
 
+          // The lists share one unlock for the app's run: one an earlier test opened would still be open.
+          passwords.managerUnlock.lock()
+          // A login, so the Passwords tab below shows a row once it's open.
+          try passwords.controller.store.save(host: "example.com", username: "jane@example.com", password: "e2e-cards-tab-1", label: "")
+          passwords.controller.storeDidChange()
+          ctx.onCleanup {
+            try? passwords.controller.store.delete(host: "example.com", username: "jane@example.com")
+            passwords.controller.storeDidChange()
+          }
           let before = authenticator.count
           system.env.autofillSection = .cards
           system.env.modals.present(.accountPreferences(.passwordManager), keyboardShortcut: false)
           try await ctx.waitUntil("Settings open", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "accountPreferences" }
-          try await ctx.waitUntil("Cards unlocked after Touch ID", timeout: 5) { authenticator.count > before }
+          try await ctx.waitUntil("Cards unlocked after Touch ID", timeout: 5) { authenticator.count > before && passwords.managerUnlocked }
+
+          // One unlock covers both tabs: Passwords opens on its list without asking again, and so does Cards after it.
+          let passwordsTab = try await ctx.visibleControl("autofill.section.passwords", in: w, "the Passwords tab")
+          await E2EInput.click(at: NSPoint(x: passwordsTab.midX, y: passwordsTab.midY), in: w)
+          // Its rows show only once it's unlocked: a prompt it asked first has counted by then.
+          _ = try await ctx.visibleControl("passwords.row", in: w, "the saved login's row", timeout: 5)
+          ctx.expectEqual(authenticator.count, before + 1, "the Passwords tab opened on the Cards tab's unlock")
+          let cardsTab = try await ctx.visibleControl("autofill.section.cards", in: w, "the Cards tab")
+          await E2EInput.click(at: NSPoint(x: cardsTab.midX, y: cardsTab.midY), in: w)
+          _ = try await ctx.visibleControl("autofill.card.row.0", in: w, "the saved card's row", timeout: 5)
+          ctx.expectEqual(authenticator.count, before + 1, "back on Cards, still no second prompt")
+          ctx.expect(passwords.managerUnlocked, "still unlocked")
+        }
+
+        try await ctx.step("Settings › Cards: a saved card's details") {
           let row = try await ctx.visibleControl("autofill.card.row.0", in: w, "the saved card's row")
           await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: w)
           try await ctx.waitUntil("the card's details", timeout: 5) { E2EViewFrames.frame("autofill.card.detail", in: w) != nil }

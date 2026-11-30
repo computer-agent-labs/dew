@@ -32,6 +32,14 @@ public enum Metrics {
   public static let topBarButtonHeight: CGFloat = 28
   public static let topBarButtonCornerRadius: CGFloat = 5
   public static let topBarSymbolSize: CGFloat = 16
+  /// Ask Dew in the sidebar's row: "Ask Dew" on a raised glass key, 24 pt tall in the
+  /// row's 28, at the Lazy Search highlighted row's radius 8; 10 pt either side of the words, 7 either side of the glyph
+  /// it shows instead where the row is too narrow for them (the narrowest sidebar). Tips ring the key, not the 28 pt.
+  public static let dewAgentKeyHeight: CGFloat = 24
+  public static let dewAgentKeyCornerRadius: CGFloat = 8
+  public static let dewAgentKeyWordsInset: CGFloat = 10
+  public static let dewAgentKeyGlyphInset: CGFloat = 7
+  public static let dewAgentKeyGlyphSize: CGFloat = 15
   /// Custom stoplights: 12pt circles, spacing 7.
   public static let stoplightSize: CGFloat = 12
   public static let stoplightSpacing: CGFloat = 7
@@ -110,14 +118,15 @@ public enum Metrics {
 ///   `animationPolicy(_:)`), so an animation written the house way gets it with nothing more;
 /// - Core Animation and AppKit motions take `Motion.duration(_:)` / `Motion.response(_:)`;
 /// - the few SwiftUI animations that skip the policy on purpose take `Motion.scaled(_:)`.
-/// This part is Foundation only (the AppKit twin compiles it too); `Motion.scaled` and the presets rebuilt for AppKit
+/// This part is Foundation only (the app compiles it too); `Motion.scaled` and the presets rebuilt for AppKit
 /// are in `Animation.swift`, the system's Reduce Motion in `Motion+ReduceMotion.swift`.
 /// Loops (pulses, shimmers, spinners, glows) keep their period, and waits before a motion (hover rests, dismiss times)
 /// keep theirs: neither is a move. The first-launch intro (`FirstLaunchIntro`, `GlassIntro`, `SignInIntro`) takes none of
 /// it, deliberately: the intro always plays as designed. With "Allow Animations" off, or Reduce Motion
 /// on, every animation keeps its designed length (`effectiveFactor`), so what animates then, and how, is as before: the
 /// policy's animations are instant with animations off, and the few that animate anyway (`Motion.scaled`, AppKit's)
-/// play as designed.
+/// play as designed. Developer mode's Animation speed multiplies on top (`developerFactor`, `DeveloperSpeed`), whatever
+/// the above: 1 (Normal) unless a developer set it.
 public enum Motion {
   /// The share of each animation's designed length it plays in, Reduce Motion aside (`effectiveFactor`). Only tests
   /// change it (to compare with 1).
@@ -132,8 +141,15 @@ public enum Motion {
   /// Whether "Allow Animations" is on (`AnimationPolicy.app` keeps it).
   public nonisolated(unsafe) static var animationsAllowed = true
 
-  /// The factor in effect now: `factor`, or 1 with Reduce Motion on or "Allow Animations" off (as designed: as before).
-  public static var effectiveFactor: Double { reduceMotion || !animationsAllowed ? 1 : factor }
+  /// Developer mode's Animation speed (`DeveloperSpeed.lengthFactor`): every move's length × this, on top of the app's.
+  /// 1 (Normal) unless a developer chose a speed; the app sets it from the preference.
+  public nonisolated(unsafe) static var developerFactor: Double = 1
+
+  /// The app's own factor: `factor`, or 1 with Reduce Motion on or "Allow Animations" off (as designed: as before).
+  public static var designFactor: Double { reduceMotion || !animationsAllowed ? 1 : factor }
+
+  /// The factor in effect now: the app's (`designFactor`) × developer mode's (`developerFactor`).
+  public static var effectiveFactor: Double { designFactor * developerFactor }
 
   /// How much faster than designed an animation plays.
   public static var speed: Double { 1 / effectiveFactor }

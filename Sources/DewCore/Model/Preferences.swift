@@ -119,8 +119,67 @@ public final class Preferences {
     if let row = defaults.object(forKey: Keys.legacyWorkspaceRow) as? Bool { return row }
     return !classicSidebarDefault
   }
+  /// Settings › Advanced › "Developer mode" (QA tools: the Developer menu and the command bar's Developer section,
+  /// `DeveloperMode`). This Mac's alone, never synced (`LiveSyncRecords.perMacSwitches`). Only with its switch
+  /// (`developerModeShown`): without it, it reads off and setting it does nothing, whatever is stored.
+  public var developerMode: Bool {
+    get { developerModeShown && developerModeChoice }
+    set {
+      guard developerModeShown else { return }
+      developerModeChoice = newValue
+      // Turned off: its speeds go back to Normal (`DeveloperSpeed`), so turning it on again starts there.
+      if !newValue {
+        if developerAnimationSpeedChoice != .normal { developerAnimationSpeedChoice = .normal }
+        if developerSlowMotionChoice != .normal { developerSlowMotionChoice = .normal }
+      }
+    }
+  }
+  /// The switch as stored.
+  private var developerModeChoice: Bool { didSet { defaults.set(developerModeChoice, forKey: Keys.developerMode) } }
+  /// The switch shows: a Debug build or a dev bundle id, or an account with the server's `developer` flag
+  /// (`DewFlag.developer`). The app sets it from the cached account at launch, then every check-in; not stored. Lost, its
+  /// speeds go back to Normal (as turning developer mode off does), so a flag given back doesn't bring old ones.
+  public var developerModeShown: Bool {
+    didSet {
+      guard !developerModeShown else { return }
+      if developerAnimationSpeedChoice != .normal { developerAnimationSpeedChoice = .normal }
+      if developerSlowMotionChoice != .normal { developerSlowMotionChoice = .normal }
+    }
+  }
+  /// `developerModeShown` when a `Preferences` is made (the app's own launches set it: `AppServices`). Off otherwise:
+  /// automated runs and tests turn developer mode on themselves.
+  public static var developerModeShownDefault = false
+  /// Developer mode when nothing is stored: on in Debug builds and dev ids (`DeveloperMode.isDevBuild`, set by the
+  /// app's own launches), off otherwise.
+  public static var developerModeDefault = false
+  /// Developer mode's Animation speed and Slow motion (`DeveloperSpeed`): this Mac's alone, never synced (not in
+  /// `LiveSyncRecords.preferencesRecord`). Normal while developer mode is off (turning it off stores Normal); only Normal
+  /// can be set then.
+  public var developerAnimationSpeed: DeveloperSpeed {
+    get { developerMode ? developerAnimationSpeedChoice : .normal }
+    set { if developerMode || newValue == .normal { developerAnimationSpeedChoice = newValue } }
+  }
+  public var developerSlowMotion: DeveloperSpeed {
+    get { developerMode ? developerSlowMotionChoice : .normal }
+    set { if developerMode || newValue == .normal { developerSlowMotionChoice = newValue } }
+  }
+  private var developerAnimationSpeedChoice: DeveloperSpeed {
+    didSet { defaults.set(developerAnimationSpeedChoice.rawValue, forKey: Keys.developerAnimationSpeed) }
+  }
+  private var developerSlowMotionChoice: DeveloperSpeed {
+    didSet { defaults.set(developerSlowMotionChoice.rawValue, forKey: Keys.developerSlowMotion) }
+  }
+  public func developerSpeed(_ control: DeveloperSpeed.Control) -> DeveloperSpeed {
+    control == .animationSpeed ? developerAnimationSpeed : developerSlowMotion
+  }
+  public func setDeveloperSpeed(_ control: DeveloperSpeed.Control, _ speed: DeveloperSpeed) {
+    if control == .animationSpeed { developerAnimationSpeed = speed } else { developerSlowMotion = speed }
+  }
   /// "Third-party cookies" (Advanced). Off by default.
   public var allowThirdPartyCookies: Bool { didSet { defaults.set(allowThirdPartyCookies, forKey: Keys.allowThirdPartyCookies) } }
+  /// "Sign-in prompts" (Websites): sites may offer to sign you in with Google and the like on their own (FedCM's
+  /// passive prompt, One Tap). On by default, as in Chrome. A sign-in button you click works either way.
+  public var allowSignInPrompts: Bool { didSet { defaults.set(allowSignInPrompts, forKey: Keys.allowSignInPrompts) } }
   /// Stored inverted: "High refresh rate (120 FPS)" shows `!prefer60FPS`. False only for "Always" (`highRefreshRate`);
   /// setting it moves `highRefreshRate` to Always (false) or Off (true, from Always), and otherwise keeps the choice (so
   /// the default "When plugged in" is written too, never read back as Off from the switch's key alone).
@@ -144,6 +203,8 @@ public final class Preferences {
   }
   /// Tips ("Enable / Disable tips" command).
   public var enableNudges: Bool { didSet { defaults.set(enableNudges, forKey: Keys.enableNudges) } }
+  /// Where the sidebar sits (`SidebarPlacement`): app-wide, this Mac's only (live sync doesn't carry it).
+  public var sidebarPlacement: SidebarPlacement { didSet { defaults.set(sidebarPlacement.rawValue, forKey: Keys.sidebarPlacement) } }
   /// "Notifications — From webpages" (default: show all).
   public var notificationSetting: WebNotificationSetting { didSet { defaults.set(notificationSetting.rawValue, forKey: Keys.notificationSetting) } }
   /// "Glass Window Background" (Team section; default off).
@@ -227,7 +288,12 @@ public final class Preferences {
     downloadsFolder = Self.storedDownloadsFolder(defaults)
     classicSidebarChoice = defaults.object(forKey: Keys.classicSidebar) as? Bool ?? Self.classicSidebarDefault
     classicSidebarShown = Self.classicSidebarShownDefault
+    developerModeChoice = defaults.object(forKey: Keys.developerMode) as? Bool ?? Self.developerModeDefault
+    developerModeShown = Self.developerModeShownDefault
+    developerAnimationSpeedChoice = (defaults.string(forKey: Keys.developerAnimationSpeed)).flatMap(DeveloperSpeed.init(rawValue:)) ?? .normal
+    developerSlowMotionChoice = (defaults.string(forKey: Keys.developerSlowMotion)).flatMap(DeveloperSpeed.init(rawValue:)) ?? .normal
     allowThirdPartyCookies = defaults.object(forKey: Keys.allowThirdPartyCookies) as? Bool ?? false
+    allowSignInPrompts = defaults.object(forKey: Keys.allowSignInPrompts) as? Bool ?? true
     prefer60FPS = !(defaults.object(forKey: Keys.highRefreshRate) as? Bool ?? false)
     highRefreshRate = Self.storedHighRefreshRate(defaults)
     // Tips (`enableNudges`) is the one switch in Settings. Earlier builds bound it to `reduceHints`: someone who had
@@ -241,6 +307,7 @@ public final class Preferences {
       enableNudges = true
     }
     notificationSetting = defaults.string(forKey: Keys.notificationSetting).flatMap(WebNotificationSetting.init(rawValue:)) ?? .all
+    sidebarPlacement = defaults.string(forKey: Keys.sidebarPlacement).flatMap(SidebarPlacement.init(rawValue:)) ?? .left
     glassBackground = defaults.object(forKey: Keys.glassBackground) as? Bool ?? false
     preferHardwareVideoOnYouTube = defaults.object(forKey: Keys.preferHardwareVideoOnYouTube) as? Bool ?? true
     playProtectedVideoWithWebKit = defaults.object(forKey: Keys.playProtectedVideoWithWebKit) as? Bool ?? true
@@ -275,6 +342,7 @@ public final class Preferences {
   public func bool(_ key: AppPreference) -> Bool {
     switch key {
     case .allowThirdPartyCookies: return allowThirdPartyCookies
+    case .allowSignInPrompts: return allowSignInPrompts
     case .showLinksOnHover: return showLinksOnHover
     case .automaticPageWidthFit: return automaticPageWidthFit
     case .classicSidebar: return classicSidebar
@@ -299,12 +367,14 @@ public final class Preferences {
     case .allowCommandLineControl: return allowCommandLineControl
     case .suggestions: return suggestions
     case .shareUsageStats: return shareUsageStats
+    case .developerMode: return developerMode
     }
   }
 
   public func setBool(_ key: AppPreference, _ value: Bool) {
     switch key {
     case .allowThirdPartyCookies: allowThirdPartyCookies = value
+    case .allowSignInPrompts: allowSignInPrompts = value
     case .showLinksOnHover: showLinksOnHover = value
     case .automaticPageWidthFit: automaticPageWidthFit = value
     case .classicSidebar: classicSidebar = value
@@ -330,6 +400,7 @@ public final class Preferences {
     case .allowCommandLineControl: allowCommandLineControl = value
     case .suggestions: suggestions = value
     case .shareUsageStats: shareUsageStats = value
+    case .developerMode: developerMode = value
     }
   }
 
@@ -388,15 +459,20 @@ public final class Preferences {
     public static let automaticPageWidthFit = "automaticPageWidthFit"
     public static let downloadsFolder = "downloadsFolder"
     public static let classicSidebar = "classicSidebar"
+    public static let developerMode = "developerMode"
+    public static let developerAnimationSpeed = "developerAnimationSpeed"
+    public static let developerSlowMotion = "developerSlowMotion"
     /// The "Workspace row" switch's, before it became Classic sidebar (stored the other way round).
     public static let legacyWorkspaceRow = "enableWorkspaceRow"
     public static let allowThirdPartyCookies = "allowThirdPartyCookies"
+    public static let allowSignInPrompts = "allowSignInPrompts"
     /// Not inverted, unlike `prefer60FPS`: true is 120 FPS.
     public static let highRefreshRate = "highRefreshRate"
     /// "High refresh rate"'s choice (`HighRefreshRate`'s raw value), beside the switch's key.
     public static let highRefreshRateMode = "highRefreshRateMode"
     public static let enableNudges = "enableNudges"
     public static let notificationSetting = "notificationSetting"
+    public static let sidebarPlacement = "sidebarPlacement"
     public static let glassBackground = "glassBackground"
     public static let preferHardwareVideoOnYouTube = "preferHardwareVideoOnYouTube"
     public static let preloadTopSites = "preloadTopSites"

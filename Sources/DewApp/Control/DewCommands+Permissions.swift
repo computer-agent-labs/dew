@@ -156,7 +156,7 @@ extension DewCommands {
       for id in [window.primaryTabID, window.secondaryTabID].compactMap({ $0 }) {
         if let summary = window.tab(id) { try await requireAgentAccess(to: summary) }
       }
-      for case .popup(let handle, _) in window.modals.stack {
+      for case .popup(let handle, _) in window.cards.shownInWindow {
         try await requireAgentAccess(toSite: await popupSite(handle))
       }
       if showing(window) == before { return }
@@ -171,7 +171,7 @@ extension DewCommands {
       return "\(id) \(url?.absoluteString ?? "")"
     }
     var popups: [String] = []
-    for case .popup(let handle, _) in window.modals.stack { popups.append("popup \(handle.state.url?.absoluteString ?? "")") }
+    for case .popup(let handle, _) in window.cards.shownInWindow { popups.append("popup \(handle.state.url?.absoluteString ?? "")") }
     return pages + popups
   }
 

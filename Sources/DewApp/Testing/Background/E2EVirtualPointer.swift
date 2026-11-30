@@ -144,13 +144,28 @@ enum E2EVirtualPointer {
     var now: [ObjectIdentifier: (NSTrackingArea, NSView)] = [:]
     if let window = NSApp.window(withWindowNumber: windowNumber), let root = window.contentView?.superview ?? window.contentView {
       let point = window.convertPoint(fromScreen: location)
+      installMissingAreas(root)
       collect(root, at: point, in: window, key: wouldBeKeyWindow(), into: &now)
     }
     // Exits first, then entries, then moves (AppKit's order for a move from one area to another).
     for (id, entry) in inside where now[id] == nil {
       inside[id] = nil
-      guard let window = window(of: entry.area, on: entry.view.view) else { continue }
-      send(#selector(NSResponder.mouseExited(with:)), .mouseExited, entry.area, in: window, event: event)
+      if let window = window(of: entry.area, on: entry.view.view) {
+        send(#selector(NSResponder.mouseExited(with:)), .mouseExited, entry.area, in: window, event: event)
+        continue
+      }
+      // An AppKit-app view replaced the area while the pointer was in it (`updateTrackingAreas` making a new one): the
+      // replacement takes the hover over, so it carries on inside, or gets the exit the dropped one can't. Without this
+      // such a view never heard the pointer leave (a pill, a fanned toast stack, a lit row stayed). The app's own
+      // views only (`isAppKitAppView`).
+      guard let view = entry.view.view, isAppKitAppView(view), let window = view.window,
+            let successor = successor(of: entry.area, on: view) else { continue }
+      let key = ObjectIdentifier(successor)
+      if now[key] != nil {
+        inside[key] = (successor, Weak(view))
+      } else {
+        send(#selector(NSResponder.mouseExited(with:)), .mouseExited, successor, in: window, event: event)
+      }
     }
     for (id, (area, view)) in now where inside[id] == nil {
       if dragging && !area.options.contains(.enabledDuringMouseDrag) { continue }
@@ -165,6 +180,25 @@ enum E2EVirtualPointer {
     }
   }
 
+  /// For a failing background test: where the pointer is, the window under it, the one that would be key, the app's
+  /// windows front to back, and the tracking areas it's inside (by their owners' classes; never a title).
+  static func describe() -> String {
+    func name(_ w: NSWindow?) -> String {
+      guard let w else { return "none" }
+      return "#\(w.windowNumber) \(Swift.type(of: w)) \(Int(w.frame.minX)),\(Int(w.frame.minY)) \(Int(w.frame.width))x\(Int(w.frame.height))"
+    }
+    let under = NSApp.window(withWindowNumber: windowNumber(at: location, below: 0))
+    let windows = (NSWindow.windowNumbers(options: [.allSpaces]) ?? []).compactMap { NSApp.window(withWindowNumber: $0.intValue) }
+      .filter(\.isVisible).prefix(8)
+      .map { "\(name($0)) level \($0.level.rawValue)\($0.canBecomeKey ? " key-able" : "") alpha \($0.alphaValue)" }
+    let areas = inside.values.compactMap { entry -> String? in
+      guard let view = entry.view.view else { return nil }
+      return "\(Swift.type(of: entry.area.owner ?? view)) in \(Swift.type(of: view))"
+    }
+    return "pointer \(Int(location.x)),\(Int(location.y)); under it \(name(under)); would be key \(name(wouldBeKeyWindow())); "
+      + "windows [\(windows.joined(separator: "; "))]; inside \(areas.count) areas [\(areas.sorted().joined(separator: ", "))]"
+  }
+
   /// The window that would be key with the app in front: its frontmost visible window that can be key.
   private static func wouldBeKeyWindow() -> NSWindow? {
     for number in NSWindow.windowNumbers(options: [.allSpaces]) ?? [] {
@@ -173,17 +207,89 @@ enum E2EVirtualPointer {
     return nil
   }
 
+  /// The area that replaced `area` on its view: the one with the same owner, options and rect, else the view's only one
+  /// with that owner and options. Nil when that's ambiguous (a SwiftUI host's many hover areas share owner and options),
+  /// so a host that rebuilds its areas never has the hover handed to the wrong one.
+  private static func successor(of area: NSTrackingArea, on view: NSView) -> NSTrackingArea? {
+    let same = view.trackingAreas.filter {
+      $0 !== area && ($0.owner as AnyObject?) === (area.owner as AnyObject?) && $0.options == area.options
+    }
+    return same.first(where: { $0.rect == area.rect }) ?? (same.count == 1 ? same[0] : nil)
+  }
+
+  /// AppKit's tracking pass for the views that have no area yet: it asks a view to `updateTrackingAreas()` when the view's
+  /// visible part changes (shown, placed, laid out), and on a desktop that isn't the one in front that pass didn't reach
+  /// views that came or showed after the window did (the AppKit app's sidebar divider, a menu's rows, the player card):
+  /// they had no area and no posted move ever hovered them. Only the AppKit app's own views are asked, each once.
+  private static func installMissingAreas(_ view: NSView) {
+    guard !view.isHidden else { return }
+    if view.trackingAreas.isEmpty, isAppKitAppView(view), !asked.contains(view) {
+      asked.add(view)
+      view.updateTrackingAreas()
+    }
+    for sub in view.subviews { installMissingAreas(sub) }
+  }
+  private static let asked = NSHashTable<NSView>.weakObjects()
+
+  /// A view the two passes above touch: one of the app's own classes, not the system's (AppKit's), the engine's, or
+  /// SwiftUI's or built on it. Each class is classified once (every view is asked on every posted move).
+  private static func isAppKitAppView(_ view: NSView) -> Bool {
+    let id = ObjectIdentifier(type(of: view))
+    if let known = appKitAppClasses[id] { return known }
+    let bundle = Bundle(for: type(of: view)).bundlePath
+    // Not AppKit's (the system's) nor the engine's (Chromium Embedded Framework's views, inside the app).
+    var mine = !bundle.hasPrefix("/System/") && !bundle.contains("Chromium Embedded Framework")
+    var cls: AnyClass? = type(of: view)
+    while mine, let c = cls {
+      if String(reflecting: c).hasPrefix("SwiftUI.") { mine = false }
+      cls = class_getSuperclass(c)
+    }
+    appKitAppClasses[id] = mine
+    return mine
+  }
+  private static var appKitAppClasses: [ObjectIdentifier: Bool] = [:]
+
+  /// What of `view` shows, in its own coordinates: an `.inVisibleRect` area covers that. AppKit's `visibleRect` isn't kept
+  /// within the bounds of a view that doesn't clip to them (`clipsToBounds`, off by default): under ancestors that don't
+  /// clip either it's the whole window, and every such area would be under the pointer anywhere in it.
+  private static func visibleBounds(_ view: NSView) -> NSRect { view.visibleRect.intersection(view.bounds) }
+
   private static func collect(_ view: NSView, at point: NSPoint, in window: NSWindow, key: NSWindow?,
                               into areas: inout [ObjectIdentifier: (NSTrackingArea, NSView)]) {
     guard !view.isHidden else { return }
+    askForAreas(view, at: point)
     for area in view.trackingAreas where area.owner != nil {
       if area.options.contains(.activeWhenFirstResponder), window.firstResponder !== view { continue }
       if area.options.contains(.activeInKeyWindow), window !== key { continue }
-      let rect = area.options.contains(.inVisibleRect) ? view.visibleRect : area.rect
+      let rect = area.options.contains(.inVisibleRect) ? visibleBounds(view) : area.rect
       if view.convert(rect, to: nil).contains(point) { areas[ObjectIdentifier(area)] = (area, view) }
     }
     for sub in view.subviews { collect(sub, at: point, in: window, key: key, into: &areas) }
   }
+
+  /// AppKit asks a view for its tracking areas (`updateTrackingAreas`) as a real pointer comes over its window; none comes
+  /// in background mode, so a view that makes its areas only there (the AppKit app's row ✓ and lock, the icon picker's
+  /// grid) had none, and nothing it shows on hover ever showed. Under the pointer, a view whose class makes its areas there
+  /// and that has none of its own yet is asked, once per view: a view whose areas another object owns (SwiftUI's hosting
+  /// views) isn't asked again on every move, which would remake its areas under the pointer.
+  private static func askForAreas(_ view: NSView, at point: NSPoint) {
+    guard !askedAtPointer.contains(view), !view.trackingAreas.contains(where: { $0.owner === view }), makesItsAreas(type(of: view)),
+          view.convert(visibleBounds(view), to: nil).contains(point) else { return }
+    askedAtPointer.add(view)
+    view.updateTrackingAreas()
+  }
+  private static let askedAtPointer = NSHashTable<NSView>.weakObjects()
+
+  /// Whether `cls` makes its tracking areas in its own `updateTrackingAreas` (an override of NSView's).
+  private static func makesItsAreas(_ cls: AnyClass) -> Bool {
+    let key = ObjectIdentifier(cls)
+    if let known = overridesUpdate[key] { return known }
+    let selector = #selector(NSView.updateTrackingAreas)
+    let overrides = class_getMethodImplementation(cls, selector) != class_getMethodImplementation(NSView.self, selector)
+    overridesUpdate[key] = overrides
+    return overrides
+  }
+  private static var overridesUpdate: [ObjectIdentifier: Bool] = [:]
 
   private static func send(_ selector: Selector, _ type: NSEvent.EventType, _ area: NSTrackingArea, in window: NSWindow, event: NSEvent) {
     guard let owner = area.owner as? NSObject, owner.responds(to: selector) else { return }

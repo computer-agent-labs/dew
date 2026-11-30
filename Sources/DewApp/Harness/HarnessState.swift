@@ -3,9 +3,9 @@ import DewCore
 
 // The harness's state the app itself sets or draws by: in the app, so it needs no call into the harness's bundle.
 
-/// What drew the New Page / empty workspace backdrop in this app: today's SwiftUI Canvas
-/// always draws through RenderBox; the AppKit twin sets this as it starts and each time it draws: `RenderBox`,
-/// `public (DEW_TWIN_GRADIENT_PUBLIC=1)` (its Core Graphics path, asked for), or `fallback` (RenderBox unavailable).
+/// What drew the New Page / empty workspace backdrop: the app sets this as it starts and
+/// each time it draws: `RenderBox`, `public (DEW_GRADIENT_PUBLIC=1)` (its Core Graphics path, asked for), or `fallback`
+/// (RenderBox unavailable).
 enum E2EBackdropPath {
   nonisolated(unsafe) static var current = "RenderBox (SwiftUI)"
 }

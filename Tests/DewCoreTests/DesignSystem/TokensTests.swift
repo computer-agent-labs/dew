@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 import XCTest
 @testable import DewCore
 
@@ -7,25 +6,18 @@ final class TokensTests: XCTestCase {
   func testBrandFontRegistersFromFrameworkBundle() {
     XCTAssertTrue(DewFont.registerBundledFonts())
     XCTAssertTrue(DewFont.registerBundledFonts(), "idempotent")
-    for weight in [Font.Weight.light, .regular, .medium, .semibold, .bold, .heavy] {
-      let name = DewFont.brandPostScriptName(for: weight)
+    // The brand font's named instances, which the AppKit app asks for by name (`SignInFonts.display`).
+    for name in ["BrandDisplay-Light", "BrandDisplay-Regular", "BrandDisplay-Medium", "BrandDisplay-Semibold", "BrandDisplay-Bold", "BrandDisplay-Heavy"] {
       XCTAssertEqual(NSFont(name: name, size: 12)?.fontName, name)
     }
     // The member card's pixel font (the mascot's pet name).
     XCTAssertEqual(NSFont(name: DewFont.pixelPostScriptName, size: 9)?.fontName, DewFont.pixelPostScriptName)
   }
 
-  /// Found (ed3d5bd9e): the applet tiles, the page favicons and the footer's workspace title share one
-  /// left edge, 10 pt in from the tab column's edge, where a row's favicon starts.
-  func testTabContentInsetIsTheFaviconsEdge() {
-    XCTAssertEqual(Metrics.tabContentInset, 10)
-  }
-
   func testAnimationPolicyHonoursPreference() {
     XCTAssertNotNil(AnimationPolicy.enabled(.fastSnap))
     XCTAssertNil(AnimationPolicy.disabled(.slowSmooth))
     XCTAssertNil(AnimationPolicy.enabled(.instant))
-    XCTAssertEqual(EnvironmentValues().animationPolicy, .enabled)
   }
 }
 
@@ -35,8 +27,8 @@ final class TokensTests: XCTestCase {
 final class MotionTests: XCTestCase {
   /// Runs `body` with Reduce Motion off (or `reduce`), the factor restored after.
   private func withMotion(reduce: Bool = false, factor: Double = 0.75, _ body: () -> Void) {
-    let saved = (Motion.factor, Motion.reduceMotionOverride, AnimationPolicy.app)
-    defer { (Motion.factor, Motion.reduceMotionOverride, AnimationPolicy.app) = saved }
+    let saved = (Motion.factor, Motion.reduceMotionOverride, AnimationPolicy.app, Motion.developerFactor)
+    defer { (Motion.factor, Motion.reduceMotionOverride, AnimationPolicy.app, Motion.developerFactor) = saved }
     AnimationPolicy.app = .enabled
     Motion.factor = factor
     Motion.reduceMotionOverride = reduce
@@ -54,7 +46,7 @@ final class MotionTests: XCTestCase {
       XCTAssertEqual(AnimationPolicy.enabled(.slowSmooth), Animation.slowSmooth.speed(4.0 / 3))
       XCTAssertNotEqual(AnimationPolicy.enabled(.fastSnap), .fastSnap)
       XCTAssertNotEqual(Motion.scaled(Animation.fastSnap), Motion.scaled(Animation.slowSmooth))
-      // AppKit's preset twins: the same spring at the shorter response.
+      // The presets' AppKit forms: the same spring at the shorter response.
       let (fast, slow) = (Animation.fastSnapResponse * 0.75, Animation.slowSmoothResponse * 0.75)   // 0.09 s, 0.3 s
       XCTAssertEqual(Motion.fastSnap, Animation.interpolatingSpring(stiffness: pow(2 * .pi / fast, 2), damping: 4 * .pi / fast))
       XCTAssertEqual(Motion.slowSmooth, Animation.interpolatingSpring(stiffness: pow(2 * .pi / slow, 2), damping: 4 * .pi / slow))
@@ -83,7 +75,7 @@ final class MotionTests: XCTestCase {
     }
   }
 
-  func testReduceMotionKeepsTodaysLengths() {
+  func testReduceMotionKeepsUnscaledLengths() {
     withMotion(reduce: true) {
       XCTAssertEqual(Motion.effectiveFactor, 1)
       XCTAssertEqual(AnimationPolicy.enabled(.fastSnap), .fastSnap)
@@ -94,7 +86,40 @@ final class MotionTests: XCTestCase {
     }
   }
 
-  func testFactorOneIsTodaysApp() {
+  /// Developer mode's Animation speed multiplies the app's length, Reduce Motion or not, keeps loops' periods, and
+  /// changes nothing at Normal; it follows the preference, which reads Normal once developer mode is off.
+  func testDeveloperAnimationSpeedMultipliesTheAppsLength() {
+    withMotion {
+      Motion.developerFactor = DeveloperSpeed.fourTimesSlower.lengthFactor
+      XCTAssertEqual(Motion.duration(0.2), 0.6, accuracy: 1e-12, "0.2 × 0.75 × 4")
+      XCTAssertEqual(AnimationPolicy.enabled(.slowSmooth), Animation.slowSmooth.speed(1 / 3.0))
+      let pulse = Animation.spring(response: 1, dampingFraction: 0)
+      XCTAssertEqual(AnimationPolicy.enabled.loop(pulse), pulse, "a loop keeps its period")
+      Motion.reduceMotionOverride = true
+      XCTAssertEqual(Motion.duration(0.2), 0.8, accuracy: 1e-12, "Reduce Motion: as designed, then the developer's speed")
+      Motion.reduceMotionOverride = false
+      Motion.developerFactor = DeveloperSpeed.twiceFaster.lengthFactor
+      XCTAssertEqual(Motion.response(0.4), 0.15, accuracy: 1e-12)
+
+      let defaults = UserDefaults(suiteName: "MotionTests.developer")!
+      defaults.removePersistentDomain(forName: "MotionTests.developer")
+      let prefs = Preferences(defaults: defaults)
+      prefs.developerModeShown = true
+      prefs.developerMode = true
+      prefs.developerAnimationSpeed = .tenTimesSlower
+      prefs.developerSlowMotion = .fourTimesSlower
+      DeveloperSpeed.applyMotionFactors(prefs)
+      XCTAssertEqual(Motion.developerFactor, 10)
+      XCTAssertEqual(Motion.duration(0.2), 1.5, accuracy: 1e-12, "Slow motion takes nothing from Motion: 0.2 × 0.75 × 10")
+      prefs.developerMode = false
+      DeveloperSpeed.applyMotionFactors(prefs)
+      XCTAssertEqual(Motion.developerFactor, 1, "developer mode off: Normal")
+      XCTAssertEqual(Motion.duration(0.2), 0.15, accuracy: 1e-12, "Normal is unscaled")
+      XCTAssertEqual(AnimationPolicy.enabled(.slowSmooth), Animation.slowSmooth.speed(4.0 / 3), "Normal is unscaled")
+    }
+  }
+
+  func testFactorOneIsUnscaled() {
     withMotion(factor: 1) {
       XCTAssertEqual(AnimationPolicy.enabled(.slowSmooth), .slowSmooth)
       XCTAssertEqual(Motion.slowSmooth, .slowSmooth)

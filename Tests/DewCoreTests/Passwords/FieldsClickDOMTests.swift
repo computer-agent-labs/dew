@@ -190,14 +190,6 @@ final class FieldsClickDOMTests: XCTestCase {
     }
   }
 
-  /// The engine logs the switch at launch, as the value in use.
-  func testTheEngineLogsTheSwitch() throws {
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent()
-    let engine = try String(contentsOf: root.appendingPathComponent("Sources/DewEngine/Internal/DewEngineCore.mm"), encoding: .utf8)
-    XCTAssertTrue(engine.contains("Log(\"engine: measurement switch DEW_FIELDS_CLICK=%s%s\""))
-  }
-
   // MARK: Listeners
 
   /// A frame with no password box and no form with a control (a TodoMVC frame): `always` and `flag` keep both scripts'

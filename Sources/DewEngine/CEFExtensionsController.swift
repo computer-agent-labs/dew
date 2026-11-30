@@ -203,6 +203,17 @@ final class CEFExtensionsController: ExtensionsController {
     if installed != before { onChange?() }
   }
 
+  func evaluateInManagementPage(_ script: String) async throws -> String? {
+    guard let core = engine?.core else { throw DeveloperDiagnosticsUnavailable() }
+    let (json, error) = await withCheckedContinuation { (c: CheckedContinuation<(String?, String?), Never>) in
+      core.evaluate(inExtensionManagement: script) { j, e in c.resume(returning: (j, e)) }
+    }
+    if let error { throw ExtensionManagementError(message: error) }
+    return json
+  }
+
+  struct ExtensionManagementError: Error, CustomStringConvertible { let message: String; var description: String { message } }
+
   func setEnabled(_ id: String, enabled: Bool) async throws {
     guard let core = engine?.core else { throw EngineError.failed("engine gone") }
     let error: String? = await withCheckedContinuation { c in core.setExtension(id, enabled: enabled) { c.resume(returning: $0) } }

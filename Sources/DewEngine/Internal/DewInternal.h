@@ -42,10 +42,15 @@
 #define DEW_MSG_CONTENT "dew.content"       // browser → main frame [generation] at its commit; frame → browser [generation, renderer pid] once that document reached DOMContentLoaded
 #define DEW_MSG_PING "dew.ping"             // browser → main frame [id] after a person's input; frame → browser [id, renderer pid] (its main thread is free)
 #define DEW_MSG_MAIN_FRAME_RATE "dew.hz"  // browser → frame [fullRate(bool)]: High refresh rate changed (patch 0027)
+#define DEW_MSG_NO_DEW "dew.nodew"         // browser → frame [site(string), browser(int)]: "Run this page without Dew"'s site for that page, "" off (developer mode)
 #define DEW_MSG_SHOWN "dew.shown"           // browser → frame [shown(bool)]: Dew shows the page (`setVisible`); also at frame attach
 #define DEW_MSG_SPECULATIVE_PRELOAD "dew.speculative"  // browser → frame [speculative(bool)]: hidden command-bar preload active; cleared permanently on adoption
 #define DEW_MSG_NATIVE_FORM_SIGNAL "dew.nfs"  // main frame → browser [state]: patch 0026's native path in its renderer, at each document of a page running the field scripts (diagnostics)
 #define DEW_MSG_LANG_SAMPLE "dew.langSample"  // browser → main frame [query]; frame → browser [query, text]: CDP-free visible text sample for Translator language detection
+#define DEW_MSG_ARM_ANCESTORS "dew.armAncestors"      // subframe → browser [requestId]: lazily arm cross-origin intermediate ancestor subframes for offset relays (patch 0056)
+#define DEW_MSG_ARM_SUBFRAME "dew.armSubframe"        // browser → subframe [requestId, childFrameId]: arm zero-JS intermediate ancestor subframe for offset relays (patch 0056)
+#define DEW_MSG_ARM_SUBFRAME_ACK "dew.armSubframeAck" // subframe → browser [requestId, childFrameId]: ancestor subframe is armed and ready to relay offsets (patch 0056)
+#define DEW_MSG_ANCESTORS_ARMED "dew.ancestorsArmed"  // browser → subframe [requestId]: all remote intermediate ancestors are armed; re-post active offset (patch 0056)
 // Browser → main frame [ticket, query, scale, viewport width, height, actual width, fitted, previous fitted CSS width].
 // Main frame → browser [ticket, query, status, client width, content width, scale, width-query change, observing, CSS width].
 // Query 0 stops the ticket (browser), or asks for a recheck or reports pagehide (renderer, distinguished by observing).
@@ -149,6 +154,17 @@ const ExtensionClickExports& ExtensionClickPatch();
 void InstallExtensionPopupHandler();
 // The loaded CEF framework's image, for the Dew patches' exports (null if it isn't loaded).
 void* FrameworkImage();
+// Pending patch 0054 (DewThirdPartyCookies.mm): all its exports are there.
+bool ThirdPartyCookiesPerSiteSupported();
+// Registers the refused-storage-access signal with patch 0054 (once; no-op without it). After CefInitialize.
+void InstallStorageAccessSignals();
+// Patch 0054's login pop-up rule for a pop-up opened by a click on a page at `openerURL` (no-op without the patch).
+void WatchLoginPopup(int popupBrowserID, NSURL* _Nullable openerURL);
+// A Dew patch's export in `image` by its name without the prefix: `dew_NAME` (DewPatchExports.h). Null with no image
+// or no such export.
+void* EngineExport(void* image, const char* name);
+// EngineExport in the loaded framework (FrameworkImage).
+void* EngineExport(const char* name);
 // Registers the engine's device chooser and question handlers with Chromium patch 0018 (logs its absence). After
 // CefInitialize.
 void InstallSiteQuestionHandlers();
@@ -163,6 +179,10 @@ bool PasskeyDialogSupported();
 // Chromium patch 0052 (`dew_extension_private_pages_v1`): extensions allowed in incognito see private pages through
 // Chrome's tabs and windows APIs. False without it: a popup on a private page gets a stand-in for it.
 bool ExtensionsSeePrivatePages();
+// Developer mode's "Run this page without Dew": the pages it's on for now, as a renderer's launch switch takes them
+// ("<cef browser id>:<site>;…", "" for none), so a renderer started after it was turned on knows from its start.
+std::string NoDewSitesSwitchValue();
+constexpr char kNoDewSitesSwitch[] = "dew-no-dew-sites";
 // Whether `identifier` is allowed in incognito, and active, in the separate profile `profileID`, as its last allow
 // (`allowExtensionInIncognito:inIsolatedProfile:`) found it. False until one ran, and when it couldn't tell.
 bool IsolatedExtensionAllowedInIncognito(NSString* profileID, NSString* identifier);
@@ -210,6 +230,12 @@ bool NativeMediaHookExported();
 // initializing an unused Default profile.
 bool ReleaseGlobalRequestContextSupported();
 bool ReleaseGlobalRequestContext();
+// Chromium patch 0055 (docs/engine-cef-patches/0055-fedcm-in-embedder.patch): FedCM's dialogs
+// fall back to the bubble in Dew's windows, and its IdP pop-up can be told apart (`FedCmPopupOpening`, inside
+// FedCmModalDialogView::ShowPopupWindow's OpenURLFromTab). FedCM on: the patch and no DEW_ENGINE_NO_FEDCM.
+bool FedCmInEmbedderSupported();
+bool FedCmEnabled();
+bool FedCmPopupOpening();
 // Chromium patch 0049 (docs/engine-cef-patches/0049-native-blink-passkey-gate.patch): enforces Dew's passkey gate
 // natively in Blink instead of evaluating JS Proxy/getter traps in every frame's main world.
 bool NativePasskeyGateExported();
@@ -242,6 +268,12 @@ bool NativeFormSignalExported();
 bool NativeFormSignalV2Exported();
 // 0040 (0026 v3): coalesced narrow signal + skipping Chrome's own AutofillAgent dynamic extraction when Dew owns autofill.
 bool NativeFormSignalV3Exported();
+// 0051 (0026 v4): fast coalesced Blink candidate classification (no QuerySelectorAll, no single-field non-candidate form false latch).
+bool NativeFormSignalV4Exported();
+// 0056: native Blink print hold (window.print held in C++ while hidden).
+bool NativePrintHoldExported();
+// 0056: native Blink hooks for broken-link repair, trusted input, print hold, and media wake (zero-JS subframe bootstrap).
+bool NativeSubframeBootstrapExported();
 // The 0026 filter this run's renderers are asked for: "v2" (narrow) on an engine with v2 unless DEW_ENGINE_FORM_SIGNAL=v1,
 // else "v1". What a renderer took is in its own report (`dew.nfs`); the off-switches (DEW_ENGINE_NO_NATIVE_FORM_SIGNAL,
 // no 0026) are reported on their own.
@@ -251,6 +283,20 @@ const char* NativeFormSignalFilter();
 // dew_media_allow_once_v1 / dew_media_allowed_once_v1 grant and read camera / microphone one-time grants
 // (OneTimePermissionProvider: in memory, never in prefs, ended by Chrome). All three, or none (an older engine).
 bool AllowOnceSupported();
+// Chromium patch 0053 (docs/engine-cef-patches/pending): screen sharing picked in the app (DewDisplayCapture.mm). All six
+// exports, or none; DEW_ENGINE_NO_SCREEN_SHARE_PICKER=1 turns it off (the earlier card: CEF shares the first screen).
+bool DisplayCaptureSupported();
+// Sets the engine's share handler (after CefInitialize, on the main thread).
+void InstallDisplayCaptureHandler();
+// Inside the client's OnRequestMediaAccessPermission: the getDisplayMedia request being asked (0: not one, no patch).
+uint64_t DisplayCaptureCurrentRequest();
+// The page's hints for request `request` (the export's JSON), nil when gone.
+NSDictionary<NSString*, id>* _Nullable DisplayCaptureHints(uint64_t request);
+// Answers `request` with a source (kind 1 page `pageBrowser`, 2 window, 3 screen): the share's id, 0 when the request
+// was gone or answered, -1 when the engine refused the choice (unknown page, macOS's picker off).
+int64_t DisplayCaptureChoose(uint64_t request, int kind, int pageBrowser, bool sound);
+bool DisplayCaptureStop(uint64_t share);
+bool DisplayCaptureSwitch(uint64_t share, int pageBrowser);
 // Arms prompt `promptId`'s next ACCEPT as this time only; false (nothing changed) without the patch, for a prompt gone,
 // or one with a kind Chrome can't grant once.
 bool ArmPromptAllowOnce(uint64_t promptId);
@@ -492,6 +538,13 @@ void DewForgetProfileExtensionStates(void);
                          item:(CefRefPtr<CefDownloadItem>)item
                      callback:(CefRefPtr<CefDownloadItemCallback>)callback;
 - (void)adoptUnparentedBrowser:(CefRefPtr<CefBrowser>)browser;
+/// FedCM is about to have Chromium open its IdP pop-up at `url` for `opener` (`Client::OnOpenURLFromTab`, patch 0055):
+/// the next unparented browser in `opener`'s profile, within a second (and on that URL's origin once it has a URL), gets
+/// `opener` as its `unparentedOpener`.
+- (void)noteFedCmPopupURL:(NSURL*)url opener:(nullable DewBrowser*)opener;
+/// A Chromium-made browser asked for its contents' size (`Client::OnContentsBoundsChange`): to its DewBrowser, or kept
+/// for it until it's adopted (FedCM sizes its pop-up before the engine has adopted it).
+- (void)contentsBoundsRequested:(NSSize)size forCefIdentifier:(int)identifier;
 - (void)browserActivated:(DewBrowser*)browser;
 - (void)clearBrowsingDataImpl:(DewProfileKind)kind
                     profileID:(nullable NSString*)profileID
@@ -601,6 +654,12 @@ extern BOOL DewInternalBrowsersUseAlloy;
 @class DewChromeExtensionPrompt;
 
 @interface DewBrowser ()
+// Set by DewEngineCore as it adopts the browser (`noteFedCmPopupURL:opener:`).
+@property(nonatomic, readwrite, weak, nullable) DewBrowser* unparentedOpener;
+/// Chromium asked for this adopted browser's contents size (`Client::OnContentsBoundsChange`): an adopted pop-up's
+/// card takes it (FedCM's 500 pt sign-in pop-up, an extension window's `window.resizeTo`), now or once its window is
+/// known, over Chrome's first layout. Ignored for any other browser (pages can't resize their tabs).
+- (void)contentsBoundsRequested:(NSSize)size;
 - (instancetype)initWithEngine:(DewEngineCore*)engine
                    profileKind:(DewProfileKind)kind
                      profileID:(nullable NSString*)profileID
@@ -616,6 +675,11 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (void)setEmptySpare:(BOOL)emptySpare;
 - (BOOL)needsSpeculativePreloadSync;
 - (void)sendSpeculativePreloadStateToFrame:(CefRefPtr<CefFrame>)frame;
+/// "Run this page without Dew"'s site of now (`runsWithoutDewSite`, "" when off) to `frame`'s renderer, or to every
+/// frame's when nil: at frame creation and attach once it was ever on, and on each change.
+- (void)sendRunsWithoutDewToFrame:(CefRefPtr<CefFrame>)frame;
+/// A main document of `url` committed: another site's ends "Run this page without Dew".
+- (void)mainDocumentCommittedForNoDew:(NSURL*)url;
 /// Adopts a popup BrowserView created by Chromium (keeps window.opener).
 - (void)adoptPopupBrowserView:(CefRefPtr<CefBrowserView>)browserView;
 /// Adopts a browser that Chromium created in its own window (e.g. chrome.tabs.create).
@@ -660,6 +724,14 @@ extern BOOL DewInternalBrowsersUseAlloy;
 /// (-webStoreInstallRequested:), or a dropped .crx.
 - (void)chromeAsksInstall:(DewChromeExtensionPrompt*)prompt;
 @property(nonatomic, weak, nullable) DewBrowser* opener;
+/// A pop-up opened by a click: its opener's page address then, for patch 0054's login pop-up rule (armed once the
+/// pop-up's browser exists).
+@property(nonatomic, copy, nullable) NSURL* loginPopupOpenerURL;
+// Patch 0054 signals (DewThirdPartyCookies.mm), on the main thread.
+- (void)onStorageAccessRefusedForSite:(NSString*)site onSite:(NSString*)topLevelSite reason:(NSInteger)reason;
+- (void)onStorageAccessGrantedToSite:(NSString*)site onSite:(NSString*)topLevelSite;
+/// This pop-up's click wrote that grant (its opener's page hears `onStorageAccessGrantedToSite:onSite:`).
+- (void)onLoginPopupGrantedSite:(NSString*)site onSite:(NSString*)topLevelSite;
 
 // Called by dew::Client (UI thread).
 - (void)onAfterCreated:(CefRefPtr<CefBrowser>)browser;
@@ -735,12 +807,20 @@ extern BOOL DewInternalBrowsersUseAlloy;
                                   method:(NSString*)method
                                  hasBody:(BOOL)hasBody;
 - (void)noteMediaGranted:(DewMediaKinds)kinds;
+// Patch 0053: a screen share this page runs started, switched (`running`) or ended.
+- (void)onScreenShare:(uint64_t)share
+                 kind:(int)kind
+        sharedBrowser:(int)shared
+            canSwitch:(BOOL)canSwitch
+              running:(BOOL)running;
 - (void)recordContextMenuTitles:(NSArray<NSString*>*)titles;
 /// Returns the command id (tag) to auto-select for a test, NSNotFound to show the menu normally.
 - (NSInteger)takeContextMenuAutoSelectForTitles:(NSArray<NSString*>*)titles menu:(NSMenu*)menu;
 @end
 
 @interface DewPromptRequest ()
+// Patch 0053: the engine's id for a getDisplayMedia request the app may answer with a source, and the page's hints.
+- (void)setDisplayCaptureRequest:(uint64_t)request hints:(NSDictionary<NSString*, id>* _Nullable)hints;
 + (instancetype)httpAuthWithOrigin:(NSURL* _Nullable)origin
                              realm:(NSString*)realm
                            isProxy:(BOOL)isProxy

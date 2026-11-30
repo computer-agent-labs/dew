@@ -484,7 +484,7 @@ extension UISuites {
       app.tips.resetAll()
 
       let (_, tab, mini) = try await ctx.externalMiniWindow(d, "/popup/opener.html", makeKey: false)
-      let questions = try ctx.unwrap(app.effects.miniWindows.modals(for: tab.id), "the mini-window's questions")
+      let questions = PageCards.presenter(for: tab.id)
       let b = try ctx.unwrap(d.e2eBrowser(tabID: tab.id.uuidString), "page browser")
       let id = tab.id.uuidString
       try await ctx.waitUntil("the tip shows", timeout: 3) { E2EViewFrames.frame("miniWindow.tip.\(id)", in: mini) != nil }
@@ -649,7 +649,7 @@ extension UISuites {
         w.makeKeyAndOrderFront(nil)
       }
       // Found: a title-pill tip shown as another app came forward stayed up next to the bar.
-      @MainActor func tipShown() -> Bool { NSApp.windows.contains { $0.isVisible && $0 is DewToolTipWindow } }
+      @MainActor func tipShown() -> Bool { NSApp.windows.contains { $0.isVisible && $0 is ToolTipWindow } }
       let pill = try ctx.unwrap(E2EViewFrames.frame("topbar.titleBar", in: w), "title pill")
       w.makeKeyAndOrderFront(nil)
       await E2EInput.hover(to: NSPoint(x: pill.midX, y: pill.midY), in: w)
@@ -969,7 +969,7 @@ extension UISuites {
         let top = NSApp.windows.first { $0.windowNumber == topNumber }.map { "\(type(of: $0))" } ?? "other app #\(topNumber)"
         let hit = window.contentView?.superview?.hitTest(point).map { "\(type(of: $0))" } ?? "none"
         ctx.log("pointer over \(control): current hand \(isHand(current)), system hand \(isHand(system)); top window \(top)"
-                + " (this one: \(topNumber == window.windowNumber)); hit \(hit); key \(window.isKeyWindow); tips \(NSApp.windows.filter { $0.isVisible && $0 is DewToolTipWindow }.count)")
+                + " (this one: \(topNumber == window.windowNumber)); hit \(hit); key \(window.isKeyWindow); tips \(NSApp.windows.filter { $0.isVisible && $0 is ToolTipWindow }.count)")
         // Another app's window over the spot (a notification on the test Mac): its cursor, not ours.
         guard topNumber == window.windowNumber else { return ctx.log("\(control) is covered by another app's window: not checked") }
         ctx.expect(isHand(current) || isHand(system), "the pointing hand over \(control)")

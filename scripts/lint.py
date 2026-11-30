@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """`make lint`: the rules that need the source text alone, checked on Linux or the Mac with no build.
 
-1. No system tooltips. Every tooltip in the app is Dew's own and follows the new design: no source file brings
-   back macOS's `.help` tooltip or an AppKit `toolTip`. The menu bar
-   item keeps macOS's (AgentStatusItem.swift, and the AppKit twin's TwinAgentStatusItem.swift: it sits in the system's
-   menu bar, beside every other app's). Use `.dewToolTip`. Was DewToolTipSourceTests.testNoSystemTooltipsInTheSources.
+1. No system tooltips. Every tooltip in the app is Dew's own, in its current design: no source file brings back
+   macOS's `.help` tooltip or an AppKit `toolTip`. The menu bar item keeps macOS's (AgentStatusItem.swift: it sits in
+   the system's menu bar, beside every other app's). Use Dew's own tooltip. Was
+   DewToolTipSourceTests.testNoSystemTooltipsInTheSources.
 2. Every pointer handler says which action it is: a click, drag, drop, swipe, scroll, hover or menu handler in Sources
    carries `// Pointer action: <id>` (an action in DewPointerActions.all) or `// Pointer action: none — why`, on its
    line or in the comment lines right above it. Was the `unmarked == []` assertion of
@@ -15,12 +15,12 @@
    `.dewPlain` sweep). Such a Menu uses `.plain` and `.dewPointerStyle(.link)`. Checked across the Menu's modifier
    chain: the lines next to `.menuStyle(.button)` that start with `.` or `//`.
 4. Dew's keyboard-taking panels take the keyboard in one place each. A popover (`DewPopover`), Quick Search and the
-   folder peek are non-activating panels: made key while Dew is behind another app, they take the Mac's keyboard
-   without bringing Dew forward, so they take it only as `PanelKeyboard` decides.
-   In a file that shows one of them, every `makeKey()`, `makeKeyAndOrderFront(` or `makeKeyWindow()`
-   carries `// Key: <why>` on its line or in the comment lines right above it: `// Key: PanelKeyboard decided` at
-   those panels' own show (DewPopover.swift, QuickSearch.swift, FolderPeek+SwiftUI.swift, nowhere else), or why the
-   window it makes key isn't one of them (a regular window, one that has the keyboard already).
+   folder peek are non-activating panels: made key while Dew is behind another app, they take the Mac's keyboard without
+   bringing Dew forward, so they take it only as `PanelKeyboard` decides. In a file that shows one of them, every
+   `makeKey()`, `makeKeyAndOrderFront(` or `makeKeyWindow()` carries `// Key: <why>` on its line or in the comment lines
+   right above it: `// Key: PanelKeyboard decided` at those panels' own show (DewPopover.swift, QuickSearch.swift,
+   FolderPeekPanel.swift, nowhere else), or why the window it makes key isn't one of them (a regular window, one that
+   has the keyboard already).
 
 5. The test harness's launch switches are read only through `TestLaunch` (Sources/DewCore/Launch/TestLaunch.swift),
    which a build without the harness turns into constants. Outside Sources/DewApp/Testing and that file, no code has a
@@ -28,39 +28,38 @@
    (`ProcessInfo.processInfo.arguments`, `CommandLine.arguments`) has a string starting e2e, ui-, selftest or perf, and
    none reads one dashless the way `LaunchOptions.parse` hands it on: a `case "e2e…"` / `case "ui-…"`, or
    `passthroughSwitches["e2e…"]` / `["ui-…"]` / `.keys.contains("ui-…")`.
-6. No harness file sits deeper than `Sources/DewApp/Testing/*/*` (or the AppKit twin's `Sources/DewTwin/Testing/*/*`):
-   Release leaves out exactly those two levels (project.yml's `DEW_HARNESS_EXCLUDES_Release`, Config/Twin.xcconfig's
-   for the twin; Xcode's `*` stops at `/`), so a deeper file would ship.
+6. No harness file sits deeper than `Sources/DewApp/Testing/*/*`: Release leaves out
+   exactly those two levels (project.yml's `DEW_HARNESS_EXCLUDES_Release`; Xcode's `*` stops at `/`), so a deeper file
+   would ship.
 7. The DRM routing table (Sources/DewCore/Engine/WebKitRouting/DRMRouteList.swift) is what docs/drm/drm-sites.json
    compiles to (`scripts/generate-drm-routes.py --check`: the list's lint and generator, docs/drm/README.md). Checked
    for the checkout's own root only.
-8. Once the AppKit twin lives on main, `scripts/twin-sources.py
-   --lint`: twin.yml is current (a Swift file added, renamed or removed, or its `import SwiftUI` changed, needs it
-   regenerated), no twin file imports SwiftUI, no open type, and every commit that changes a file the twin leaves out
-   has its line in the twin's ledger (`ported in`, `n/a: <why>` or `pending`). Nothing on a main without the
-   twin, or on the twin's own branch (its gate is `--check --strict`).
-9. Not run by `make lint` (run it by hand after adding icons, ~4 s): every SF Symbol the sources draw is on the twin's
-   outline tables' name list (`tools/twin-symbols/names.py --check`),
-   so a symbol main starts drawing can't miss TwinSymbolOutlines-26/27.txt unseen (the AppKit twin would draw it as
+8. No SwiftUI. Dew's UI is AppKit (docs/app-ui.md): no Swift file under Sources/ or Tests/ imports SwiftUI,
+   SwiftUICore or Charts (Swift Charts is SwiftUI), in any form: attributes (`@_exported`, `@preconcurrency`,
+   `@_spi(…)`), an access level (`public import`), `import struct SwiftUI.X`, or after a `;`. The iOS app has its own UI and isn't read. The built app's side is
+   scripts/check-no-swiftui.sh, which `make build` runs: no binary links or imports from SwiftUI.
+9. Not run by `make lint` (run it by hand after adding icons, ~4 s): every SF Symbol the sources draw is on the app's
+   outline tables' name list (`tools/symbol-outlines/names.py --check`),
+   so a symbol main starts drawing can't miss SymbolOutlines-26/27.txt unseen (the app would draw it as
    AppKit's bitmap, on macOS 27 a point off SwiftUI's frame; 25 such names slipped in between 19 and 26 Nov). Scanned:
-   the code (not comments or multi-line strings) of every .swift under Sources/DewCore, DewShared, DewTwinCore, DewApp
-   and DewTwin, plus names.py's built set (`"\\(n).circle.fill"` …). An SF Symbol is a name in macOS 26's own names and
-   aliases (tools/twin-symbols/sf-symbols-26.txt.gz). Many are English words ("pause", "return", "left"), so a one-word
+   the code (not comments or multi-line strings) of every .swift under Sources/DewCore, DewShared
+   and DewApp, plus names.py's built set (`"\\(n).circle.fill"` …). An SF Symbol is a name in macOS 26's own names and
+   aliases (tools/symbol-outlines/sf-symbols-26.txt.gz). Many are English words ("pause", "return", "left"), so a one-word
    name counts only where it is drawn: the value of a symbol call site (`systemName:`, `systemSymbolName:`,
-   `systemImage:`, `symbol:`, `icon:`, `.symbol(`, `TwinSymbols.image(`, a `…Symbol(` initializer …, either ternary
+   `systemImage:`, `symbol:`, `icon:`, `.symbol(`, `SymbolImages.image(`, a `…Symbol(` initializer …, either ternary
    branch), beside a dotted symbol in a list, ternary or dictionary's values, or returned from a property or function
    named for a symbol, icon, glyph or image; a dotted name counts anywhere in code. Not seen: names put together at run
    time beyond `"base\\(flag ? "a" : "b")"` and the built set, a one-word name passed through a plain variable, names
    new in macOS 27. A listed name the tables leave out by design passes, and a word that isn't an icon can go on the list
    without remaking the tables. Checked for the checkout's own tools.
 10. No harness function body declares a type (`struct`, `enum`, `class`, `actor`) under Sources/DewApp/Testing or
-   Sources/DewTwin/Testing: it goes at file scope, `private`. Every build type-checks the app module's declarations
+   Sources/DewApp/Testing: it goes at file scope, `private`. Every build type-checks the app module's declarations
    (Swift's emit-module job), and that job skips function bodies only when they declare no type, so one local
    `final class Flag` kept a whole 3,000-line suite function, closures and all, in every build. Hoisting the suites'
-   102 local types took a one-line edit's emit-module, in today's app and the twin, from 50–110 s to 19–38 s (a test Mac,
+   102 local types took a one-line edit's emit-module, in the app, from 50–110 s to 19–38 s (a test Mac,
    2026-11-26, the range moving with the host's load). A type nested in a type or an extension is fine. Text inside
    `\"\"\"` strings (the suites' JavaScript) and `/* */` comments isn't code.
-11. Every harness file (Sources/DewApp/Testing, Sources/DewTwin/Testing) sees the app through
+11. Every harness file (Sources/DewApp/Testing) sees the app through
    `#if DEW_HARNESS_BUNDLE` / `@testable import Dew` / `#endif`, above its other imports: Debug compiles the harness
    as a module of its own (project.yml's DewHarness), and ReleaseE2E into the app, where the import can't be.
 12. The right panel opens and closes outside an animated transaction. No write that opens or closes it
@@ -81,12 +80,24 @@
     Two kinds keep it: words the person finishes, a question's start ("How do I…"), and a list that goes on
     ("Search by website, username, label…").
 
+15. Every clear-glass site is listed with its reason: a setting of `overDesktop` / `maxGlassOverDesktop` /
+   `overFrostedUnderlay` that isn't a literal `false` (an assignment over several lines too, an argument), and a `.clear`
+   kind made outside the glass's own choice. The lists (CLEAR_OVER_THE_FRAME and the rest, below) hold the file, the
+   type the site sits in and how many sites that type has, so a new site, even in a listed file, is a choice made there;
+   a site over Dew's own content lays a `MaxGlassFrameUnderlay` under itself. Comments and strings aren't sites. Was
+   MaxGlassClearGlassListTests, whose scanner this ports rule for rule. The lists are this checkout's, so checked
+   for its own root only.
+16. Every animation length goes through `Motion` (`AnimationPolicy`, a `Motion` helper) or says why it plays as designed
+   (`// motion: <why>` on its line or the one above), and the first-launch intro's files take nothing from `Motion`. Was
+   the two source scans of MotionCoverageTests (its intro-timing test stays there).
+
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
 
 scripts/lint-known.txt lists findings main has on purpose until their own fix lands: they print as "known" and don't
 fail the run. An entry is the finding's path and its code line, so it follows the line if the file moves around it.
-One entry per finding: list a repeated line once per copy.
+One entry per finding: list a repeated line once per copy. Rules 15 and 16 can't be listed there: their own lists
+here are the only way out.
 
 Run: python3 scripts/lint.py [--root <checkout>]   (exit 0 clean, 1 findings, 2 usage)
 Tests: python3 -m unittest discover -s scripts/tests
@@ -110,7 +121,7 @@ MIN_MARKS = 50   # more than this many marks, as testEveryPointerHandlerSaysWhic
 
 # 1. Tooltips.
 TOOLTIP_NEEDLES = (".help(", ".toolTip =", ".toolTip=", "addToolTip(")
-TOOLTIP_ALLOWED_FILES = ("AgentStatusItem.swift", "TwinAgentStatusItem.swift")  # the twin's menu bar item is the same item
+TOOLTIP_ALLOWED_FILES = ("AgentStatusItem.swift",)  # the menu bar item
 
 # 2. Pointer actions: DewPointerActionsTests's `skipped`, `handler` and `mark`, verbatim.
 # Where the person isn't: tests, dev tools, the input `dew ui` and E2E send, the mock engine.
@@ -139,9 +150,8 @@ PANEL_NEEDLES = ("DewPopover", "dewPopover(", "QuickSearchPanel", "QuickSearchNS
 MAKE_KEY = re.compile(r"\bmakeKey(\(\)|AndOrderFront\(|Window\(\))")
 KEY_MARK = "// Key: "
 KEY_DECIDED = "PanelKeyboard decided"
-KEY_DECIDED_FILES = ("DewCore/UI/Popover/DewPopover.swift", "DewApp/Window/QuickSearch.swift", "DewApp/Sidebar/FolderPeek+SwiftUI.swift",
-                     # the AppKit twin's own popover and folder peek (the same panels)
-                     "DewTwin/Support/DewPopover+Twin.swift", "DewTwin/Sidebar/TwinFolderPeek.swift")
+KEY_DECIDED_FILES = ("DewApp/Window/QuickSearch.swift", "DewApp/UI/DewPopover.swift",
+                     "DewApp/Sidebar/FolderPeekPanel.swift")
 
 
 def code_of(line):
@@ -167,10 +177,19 @@ ARGUMENT_TEST = re.compile(r'"(--)?(e2e|ui-|selftest|perf)')
 # The parser's switch names come without the `--`.
 DASHLESS_SWITCH = re.compile(r'(\bcase\b[^:]*?|passthroughSwitches(\.keys\.contains\(|\[)\s*)"(e2e|ui-)')
 SWITCH_ALLOWED = re.compile(r"^DewApp/Testing/|^DewCore/Launch/TestLaunch\.swift$")
-# 6. Harness depth: Release leaves out `Testing/*` and `Testing/*/*` (project.yml), nothing deeper.
+# 6. Harness depth: Release leaves out `Testing/*` and `Testing/*/*` of both harness folders (project.yml), nothing deeper.
 HARNESS_ROOT = "DewApp/Testing/"
-# The AppKit twin's own harness (Config/Twin.xcconfig's DEW_HARNESS_EXCLUDES_Release), left out of its Release the same way.
-HARNESS_ROOTS = (HARNESS_ROOT, "DewTwin/Testing/")
+PRIVATE_SOURCES = "Private/Sources"
+HARNESS_ROOTS = (HARNESS_ROOT,)
+# 8. No SwiftUI: an import of SwiftUI, SwiftUICore or Charts, whole module or one symbol (`import struct SwiftUI.Color`),
+# with or without attributes. Read in Sources/ and Tests/; the iOS app is its own UI.
+# An import statement at a line's start or after a `;`: any attributes (`@preconcurrency`, `@_spi(A, B)`), an access
+# level (`public import`, Swift 6), a kind (`import struct SwiftUI.Color`), then the module, ended by `.`, space, `;` or
+# the line's end.
+SWIFTUI_IMPORT = re.compile(r"(?:^|;)\s*(?:@\w+(?:\([^)]*\))?\s*)*(?:(?:public|package|internal|fileprivate|private|open)\s+)?"
+                            r"import\s+(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?"
+                            r"(?:SwiftUI|SwiftUICore|Charts)(?:[.\s;]|$)")
+TESTS_DIR = "Tests"
 HARNESS_DEPTH = 2
 # 10. Local types in the harness: a type declaration, and a declaration that opens a type's scope (members inside it
 # aren't in a body). `class var`, `class func`, `class override func` and the like are members, not types.
@@ -282,8 +301,8 @@ LABEL_START = re.compile("|".join([
     r'\b(NSMenuItem|CommandRow|ModalOption|ModalButton|ContentModalButton|ContextMenuAction)\((id: "[^"]*", )?title: "',
     r'\baddItem\(withTitle: "', r'\b(actionTitle|buttonTitle|placeholder): "', r'\b[dD]ewToolTip\(\s*"',
     r'\brow\(.*?\btitle: "',
-    # The AppKit app's: its buttons and options (`TextButton`, `TwinModalOption`, …), Settings' `.button(title:)` and
-    # `TwinSettingsButton.make`, a suggestion list's rows, and a field's placeholder.
+    # The AppKit app's: its buttons and options (`TextButton`, `ModalOption`, …), Settings' `.button(title:)` and
+    # `SettingsButton.make`, a suggestion list's rows, and a field's placeholder.
     r'\b\w+(Button|Option)\((id: "[^"]*", )?title: "', r'\.(button|make)\((app: \w+, )?title: "',
     r'\.Row\(icon: "[^"]*", title: "', r'\bslimButton\(\s*"', r'\bplaceholderString = "',
 ]))
@@ -295,6 +314,12 @@ SENTENCE_START = re.compile(r"^(How|What|Why|Where|When|Who|Which|Can|Should|Is|
 def keeps_dots(text):
     """A label whose "…" isn't a dialog's: a question the person finishes, or a list that goes on."""
     return bool(SENTENCE_START.match(text)) or "," in text
+
+def swiftui_imports(rel, lines):
+    """An import of SwiftUI or Swift Charts: Dew's UI is AppKit."""
+    return [(rel, i + 1, line.strip(WHITESPACES), "imports SwiftUI or Swift Charts: Dew's UI is AppKit only (docs/app-ui.md)")
+            for i, line in enumerate(lines) if SWIFTUI_IMPORT.search(line.split("//")[0])]
+
 
 def swift_files(sources):
     """Every .swift file under `sources` (hidden folders too, symlinked folders not followed), as paths from it."""
@@ -435,7 +460,7 @@ def test_switches(rel, lines):
 # AppKit app cuts a tipped or free shape with a flipped layer-backed host's `layer.mask` and the path as it is.
 GLASS_GUESS = re.compile(r"\bliesTopDown\b|\bMaxGlassOutline\.mask\b|\boutline\s*=\s*\.path\b")
 FLIP_READ = re.compile(r"\bisGeometryFlipped\b(?!\s*=[^=])")
-FLIP_READ_SCOPE = ("DewTwinCore/MaxGlass/", "DewTwin/Support/DewPopover+Twin.swift")
+FLIP_READ_SCOPE = ("DewCore/DesignSystem/MaxGlass/", "DewApp/UI/DewPopover.swift")
 # A popover's colour painted by anyone but the popover: it goes through `DewPopoverFill.paint`.
 POPOVER_PAINT = re.compile(r"\b(superview\??|frameView)\.layer\??\.(backgroundColor|masksToBounds)\s*=[^=]")
 
@@ -443,7 +468,7 @@ POPOVER_PAINT = re.compile(r"\b(superview\??|frameView)\.layer\??\.(backgroundCo
 def glass_cuts(rel, lines):
     """In the AppKit app: a glass cut by a guessed way up, a read of a layer's flip where glass and popovers are cut,
     or a popover's colour painted on its frame by the content."""
-    if not (rel.startswith("DewTwin/") or rel.startswith("DewTwinCore/")):
+    if not (rel.startswith("DewApp/") or rel.startswith("DewCore/DesignSystem/")):
         return []
     found = []
     for i, line in enumerate(lines):
@@ -456,7 +481,7 @@ def glass_cuts(rel, lines):
             found.append((rel, i + 1, line.strip(WHITESPACES), "a read of `isGeometryFlipped` where glass and popovers are "
                           "cut: AppKit resets a hosted layer's flag under a flipped view and a layer's chain isn't whole "
                           "before its window takes it in; don't decide a cut from it"))
-        if rel != "DewTwin/Support/DewPopover+Twin.swift" and POPOVER_PAINT.search(code):
+        if rel != "DewApp/UI/DewPopover.swift" and POPOVER_PAINT.search(code):
             found.append((rel, i + 1, line.strip(WHITESPACES), "a popover's colour painted by its content: name its rule "
                           "with `DewPopoverFill.paint` (the popover paints it)"))
     return found
@@ -559,6 +584,240 @@ def animated_panel_writes(rel, lines):
     return found
 
 
+# 15. Clear glass, site by site. Our glass is clear where it's marked `overDesktop` (`MaxGlassSurfaceView`) in a window lying over the desktop picture: only its fill is drawn, and
+# whatever Dew draws under it reads through at 35 % (light) / 15 % (dark). That's right only where nothing but the frame
+# (or the desktop) can ever be under it. Over Dew's own rows or pages the surface lays the frame's own picture under
+# itself first (`MaxGlassFrameUnderlay`; without it the open workspace row lets the page rows read
+# through) and is clear only where that underlay can show (`MaxGlassFrameUnderlay.canShow`), live glass otherwise.
+# Every site is listed below: (file from Sources, the type it sits in, nested types joined by ".") → (how many sites
+# that type has, why). A new site, even in a file already listed, is a choice made here (a per-file string match
+# would let multiline, conditional and second sites through). On screen: the E2E
+# `glass legibility:` table (UIGlassLegibilityTests).
+#
+# Sources/DewApp and DewCore: the glass is kind `.clear` where it's marked
+# `overDesktop` (or `maxGlassOverDesktop` on a `PanelGlass`), or `overFrostedUnderlay`, or a `.clear` kind is made
+# outside the glass's own choice.
+CLEAR_OVER_THE_FRAME = {
+    ("DewApp/Shell/FrameBackground.swift", "FrameBackground"):
+        (2, "the frame itself and its focus glass, the window's bottom layer"),
+    ("DewApp/Shell/ContentPages.swift", "IncognitoNewPage"):
+        (1, "the incognito new page: the page card's own background, on the frame"),
+    ("DewApp/Onboarding/SetupPieces.swift", "SetupCard"):
+        (1, "the setup card is the window, right on the desktop (the shell is hidden under it)"),
+    ("DewApp/Onboarding/SignInIntro.swift", "SignInIntroGlass"):
+        (2, "the sign-in card is the window, right on the desktop (its rest and its glass); its dark frost comes in over "
+            "the intro's ripple sheet only during the intro, which stays as it is"),
+    ("DewApp/Sidebar/UpdateReadyCard.swift", "EmbossedCard"):
+        (2, "the sidebar's embossed cards (update, its restart circle, crash note): laid in the column, they push the list "
+            "up; in a mini-window there's no picture, so live. And over the new page's frosted picture "
+            "(`overFrostedUnderlay`: the Agents hub's cards and chips): the page under it is "
+            "blurred already, and the transcript is masked clear before the composer, so its fill alone (Reduce "
+            "Transparency keeps the flat colour)"),
+    ("DewApp/Sidebar/NowPlayingCard.swift", "NowPlayingCard"): (1, "the player card, laid in the column under the list"),
+    ("DewApp/Sidebar/WorkspaceRowTitle.swift", "WorkspaceRowTitle.Bubble"):
+        (1, "the workspace title's circle, round its own icon in the title row"),
+}
+CLEAR_OVER_ITS_UNDERLAY = {
+    ("DewApp/Sidebar/WorkspaceRowView.swift", "WorkspaceRowView.RestBackground"):
+        (1, "the open workspace row at rest, over the page rows (its drip's material is a fill over the same underlay)"),
+}
+# The glass's own machinery: not a surface, each read for what it passes on.
+GLASS_MACHINERY = {
+    ("DewApp/UI/Glass.swift", "MaxGlassSurfaceView"):
+        (3, "the choice itself (`wanted`): no glass for --dew-glass=off, clear for a marked glass in a backed window, and "
+            "clear on a picture the page has already frosted (`overFrostedUnderlay`) unless Reduce Transparency is on"),
+    ("DewApp/Shell/PanelGlass.swift", "PanelGlass"):
+        (1, "passes the panel's own maxGlassOverDesktop to its glass: its sites are the maxGlassOverDesktop sites listed here"),
+}
+GLASS_ROOTS = ("DewApp/", "DewCore/DesignSystem/")
+
+
+# A comment, a multi-line string or a string, in the order ClearGlassScan.stripped looked for them at each place.
+SWIFT_TOKEN = re.compile(r'//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)|"""[\s\S]*?(?:"""|\Z)|"(?:\\[\s\S]?|[^"\\\n])*(?:["\n]|\Z)')
+
+
+def stripped(text):
+    """`text` with its comments and the insides of its string literals blanked to spaces (newlines kept), so every
+    offset and line stays where it was."""
+    out, at = [], 0
+    for m in SWIFT_TOKEN.finditer(text):
+        start, end = m.span()
+        if text[start] == '"':  # a string keeps its quotes
+            start = start + 1
+            end = max(start, end - 1)
+        out.append(text[at:start])
+        out.append(re.sub(r"[^\n]", " ", text[start:end]))
+        at = end
+    out.append(text[at:])
+    return "".join(out)
+
+
+GLASS_DECLARATION = re.compile(r"\b(class|struct|enum|extension|actor|protocol)\s+([A-Za-z_][A-Za-z0-9_.]*)")
+GLASS_NOT_TYPE_NAMES = {"func", "var", "let", "override", "final", "private", "public", "internal", "fileprivate", "static",
+                        "case", "open", "required", "convenience"}
+
+
+def glass_anchors(s):
+    """A function from an offset in `s` (stripped) to the types around it, outermost first, joined by "." ("(file)" at
+    the top level)."""
+    bodies = []
+    for m in GLASS_DECLARATION.finditer(s):
+        name = m.group(2)
+        if name in GLASS_NOT_TYPE_NAMES:
+            continue
+        start = s.find("{", m.end())
+        if start < 0:
+            continue
+        depth, k = 0, start
+        while k < len(s):
+            if s[k] == "{":
+                depth += 1
+            elif s[k] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            k += 1
+        bodies.append((start, k, name))
+    bodies.sort(key=lambda b: b[0])
+
+    def anchor(at):
+        names = [name for start, end, name in bodies if start < at < end]
+        return ".".join(names) if names else "(file)"
+    return anchor
+
+
+GLASS_ASSIGNMENT = re.compile(r"\b(overDesktop|maxGlassOverDesktop|overFrostedUnderlay)\s*=(?!=)\s*([^\n;{}]*)")
+GLASS_LABEL = re.compile(r"\b(overDesktop|maxGlassOverDesktop)\s*:\s*([^\n,)]*)")
+GLASS_KIND = re.compile(r"\bKind\s*\.\s*clear\b|\bkind\s*=\s*\.clear\b")
+GLASS_RETURNED = re.compile(r"\breturn\s+\.clear\b")  # inside the glass itself: its choice of kind
+
+
+def clear_glass_sites(text):
+    """The sites in Swift source, in order: (offset, anchor, form). `x.overDesktop = …` (not `==`, over
+    several lines too, `maxGlassOverDesktop` and `overFrostedUnderlay` too), `overDesktop: …` as an argument (a
+    parameter's type, `: Bool`, isn't one), a `.clear` kind named outright, and `return .clear` in `MaxGlassSurfaceView`."""
+    s = stripped(text)
+    anchor = glass_anchors(s)
+    found = []
+    for m in GLASS_ASSIGNMENT.finditer(s):
+        v = m.group(2).strip()
+        if v != "false":
+            found.append((m.start(), anchor(m.start()), f"{m.group(1)} = {v}"))
+    for m in GLASS_LABEL.finditer(s):
+        v = m.group(2).strip()
+        if v != "false" and not v.startswith("Bool"):
+            found.append((m.start(), anchor(m.start()), f"{m.group(1)}: {v}"))
+    for m in GLASS_KIND.finditer(s):
+        found.append((m.start(), anchor(m.start()), "kind .clear"))
+    for m in GLASS_RETURNED.finditer(s):
+        a = anchor(m.start())
+        if "MaxGlassSurfaceView" in a.split("."):
+            found.append((m.start(), a, "kind .clear"))
+    return sorted(found)
+
+
+def clear_glass(texts, lists=None):
+    """Rule 15 over `texts` ({path from Sources: text}, every .swift file): a site no list holds, a place whose count
+    isn't its listed one, a listed place with no site, and an over-its-underlay place without its underlay. `lists`:
+    (frame, underlay, machinery), the module's own by default."""
+    frame_sites, underlay_sites, machinery = lists or (CLEAR_OVER_THE_FRAME, CLEAR_OVER_ITS_UNDERLAY,
+                                                     GLASS_MACHINERY)
+    found = []
+
+    def check(scan, listed, what, add):
+        sites = collections.defaultdict(list)  # (file, anchor) → [(line, code)]
+        for rel in sorted(texts):
+            text = texts[rel]
+            if not scan[0](rel) or not any(needle in text for needle in scan[2]):
+                continue
+            lines = text.split("\n")
+            for offset, anchor, _ in scan[1](text):
+                line = text.count("\n", 0, offset) + 1
+                sites[(rel, anchor)].append((line, lines[line - 1].strip(WHITESPACES)))
+        for place, at in sorted(sites.items()):
+            rel, anchor = place
+            if place not in listed:
+                for line, code in at:
+                    found.append((rel, line, code, f"{what} in `{anchor}`, a site no list in scripts/lint.py (rule 15) "
+                                  f"holds: {add}"))
+            elif len(at) != listed[place][0]:
+                found.append((rel, at[0][0], at[0][1], f"`{anchor}` has {len(at)} {what} site(s), {listed[place][0]} listed "
+                              f"({listed[place][1]}): a new one is a choice made in scripts/lint.py's list (rule 15)"))
+        for place in sorted(listed):
+            if place not in sites:
+                found.append((place[0], 1, place[0], f"`{place[1]}` no longer sets {what}: take it out of scripts/lint.py's "
+                              "list (rule 15)"))
+
+    def in_glass_scope(rel):
+        return rel.startswith(GLASS_ROOTS)
+
+    add_clear = ("list it as over the frame only if nothing but the frame can ever be under it, else leave the glass live "
+                 "(glass on glass) or lay a MaxGlassFrameUnderlay under it and list it as over its underlay, and add the "
+                 "surface to the E2E glass legibility table")
+    check((in_glass_scope, clear_glass_sites, ["overDesktop", "OverDesktop", "overFrostedUnderlay", ".clear"]), {**machinery, **underlay_sites, **frame_sites}, "clear glass",
+          add_clear)
+    for place in sorted(underlay_sites):
+        text = stripped(texts.get(place[0], ""))
+        for needle, why in (("MaxGlassFrameUnderlay()", "floats over Dew's content with clear glass but lays no "
+                             "MaxGlassFrameUnderlay under it: its rows read through"),
+                            ("MaxGlassFrameUnderlay.canShow(", "must be clear only where its underlay shows "
+                             "(MaxGlassFrameUnderlay.canShow), live glass otherwise")):
+            if needle not in text:
+                found.append((place[0], 1, place[0], f"`{place[1]}` {why}"))
+    return found
+
+
+# 16. Every animation 25 % shorter (`Motion`), kept that way: a line in Sources that gives an
+# animation a length of its own goes through `AnimationPolicy` or a `Motion` helper, or says why it plays as designed
+# (`// motion: <why>`, on its line or the one above: loops, the first-launch intro). And the first-launch intro takes
+# nothing from `Motion` (the intro plays exactly as designed): its files never mention
+# `Motion.` or animate through the policy. That the intro plays the same at every length stays in
+# MotionCoverageTests (it needs the compiled clock).
+MOTION_INTRO_FILES = (
+    "DewApp/Onboarding/GlassIntro.swift", "DewApp/Onboarding/GlassIntroShader.swift", "DewApp/Onboarding/SignInIntroShader.swift",
+    "DewApp/Onboarding/Intro/IntroStage.swift",
+    "DewCore/Onboarding/FirstLaunchIntro.swift", "DewCore/Onboarding/IntroTiming.swift",
+)
+# Test and dev-only code (E2E suites, UI scenarios' clips) isn't what people see; the logs' `duration` is a request's;
+# Safari's page after Sign in with Apple plays the intro's sunrise (as designed).
+MOTION_SKIPPED = ("DewApp/Testing/", "DewApp/DevTools/", "DewCore/Control/DewLogs.swift", "DewCore/Backend/AppleReturnPage.swift")
+MOTION_LENGTH = [re.compile(p) for p in (
+    r"\bwithAnimation\((?!nil\b)",                              # a raw withAnimation
+    r"\.animation\(\s*\.",                                      # .animation(.easeOut(…)…)
+    r"\b(duration|beginTime)\s*=\s*(0?\.[0-9]+|[1-9][0-9.]*)",  # CA / NSAnimationContext lengths (0 is no animation)
+    r"Keyframe\([^)]*duration:\s*[0-9.]",                       # keyframe tracks
+    r"\.(duration|beginTime)\s*=\s*(?!0\s*$)[A-Za-z(]",         # CA lengths from a named value
+    r"(transition|animation(-delay|-duration)?)\s*:[^;\"]*[0-9.]+m?s\b",  # CSS in a page Dew draws on
+)]
+MOTION_THROUGH = re.compile(r"Motion\.|AnimationPolicy|animationPolicy\(|policy\(|// motion:|/\* motion:")
+MOTION_INTRO_NEEDLES = ("Motion.", "animationWrapper(", "withAppAnimation(", "AnimationPolicy.app(", "animationPolicy(")
+MOTION_MIN_LENGTHS = 60  # more than this many length lines in the checkout, as MotionCoverageTests had it
+
+
+def motion(rel, lines):
+    """(length lines read, findings) for one file: an animation length that skips `Motion`, or the intro taking from it."""
+    if rel in MOTION_INTRO_FILES:
+        return 0, [(rel, i + 1, line.strip(WHITESPACES), f"the first-launch intro takes nothing from Motion, "
+                    f"but this line has `{needle}`, which plays at Motion's length")
+                   for i, line in enumerate(lines) for needle in MOTION_INTRO_NEEDLES if needle in line]
+    if rel.startswith(MOTION_SKIPPED):
+        return 0, []
+    scanned, found = 0, []
+    for i, line in enumerate(lines):
+        code = line.split("//")[0]
+        if not any(p.search(code) for p in MOTION_LENGTH):
+            continue
+        scanned += 1
+        above = lines[i - 1] if i > 0 else ""
+        if MOTION_THROUGH.search(line) or "// motion:" in above or "/* motion:" in above:
+            continue
+        found.append((rel, i + 1, line.strip(WHITESPACES), "an animation with its own length that skips the app's "
+                      "(Motion.factor): give it to `animationWrapper` / `withAppAnimation`, or wrap it in "
+                      "`Motion.scaled(_:)` / `Motion.duration(_:)` / `Motion.response(_:)`; for a loop or anything that "
+                      "must play as designed, add `// motion: <why>` above it"))
+    return scanned, found
+
+
 def load_known(root):
     """Counter of (path, code line) from scripts/lint-known.txt: `<path from Sources>: <code, trimmed>`; # starts a
     comment. Each entry covers one finding: a second identical line in the same file needs its own entry."""
@@ -576,13 +835,20 @@ def load_known(root):
     return known
 
 
-def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS):
-    """(findings, known findings, unused known entries, problems, files, marks). Problems are floors not reached."""
+def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS, glass_lists=None):
+    """(findings, known findings, unused known entries, problems, files, marks). Problems are floors not reached.
+    Rule 15's lists, and rule 16's intro files and floor, describe this script's own checkout, so they're checked
+    there only (or with `glass_lists` given: rule 15 against those)."""
     sources = os.path.join(root, "Sources")
-    files = swift_files(sources) if os.path.isdir(sources) else []
-    findings, marks = [], 0
+    # Private/Sources (docs/public-repo.md) is the same app's code, laid out the same way: every rule reads it too.
+    trees = [t for t in (sources, os.path.join(root, PRIVATE_SOURCES)) if os.path.isdir(t)]
+    where = {rel: tree for tree in reversed(trees) for rel in swift_files(tree)}
+    files = sorted(where)
+    own = os.path.realpath(root) == os.path.realpath(REPO)
+    findings, strict, marks, lengths, texts = [], [], 0, 0, {}
     for rel in files:
-        lines = read_lines(os.path.join(sources, rel))
+        lines = read_lines(os.path.join(where[rel], rel))
+        texts[rel] = "\n".join(lines)
         findings += tooltips(rel, lines)
         findings += button_menus(rel, lines)
         findings += panel_keys(rel, lines)
@@ -594,12 +860,27 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS):
         findings += glass_cuts(rel, lines)
         findings += old_style_name(rel, lines)
         findings += label_dots(rel, lines)
+        n, found = motion(rel, lines)
+        lengths += n
+        strict += found
+        findings += swiftui_imports(rel, lines)
         n, found = pointer_actions(rel, lines)
         marks += n
         findings += found
-    for rel in text_files(sources) if os.path.isdir(sources) else []:
-        findings += old_style_name(rel, read_lines(os.path.join(sources, rel)))
+    for tree in trees:
+        for rel in text_files(tree):
+            findings += old_style_name(rel, read_lines(os.path.join(tree, rel)))
+    if own or glass_lists is not None:
+        strict += clear_glass(texts, glass_lists)
+    for tests_dir in (TESTS_DIR, "Private/" + TESTS_DIR):
+        tests = os.path.join(root, tests_dir)
+        for rel in (swift_files(tests) if os.path.isdir(tests) else []):
+            findings += swiftui_imports("../" + tests_dir + "/" + rel, read_lines(os.path.join(tests, rel)))
     problems = []
+    if own:
+        problems += [f"{rel} is gone: take it off MOTION_INTRO_FILES (rule 16)" for rel in MOTION_INTRO_FILES if rel not in texts]
+        if lengths <= MOTION_MIN_LENGTHS:
+            problems.append(f"found {lengths} animation lengths under {sources}, expected more than {MOTION_MIN_LENGTHS}")
     if len(files) <= min_files:
         problems.append(f"read {len(files)} .swift files under {sources}, expected more than {min_files}: is that the checkout?")
     if marks <= min_marks:
@@ -614,6 +895,9 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS):
             old.append(f)
         else:
             new.append(f)
+    # Rules 15 and 16 aren't silenced by the known list: their own lists in this script are the only way out, as the
+    # unit tests they replaced had none.
+    new += strict
     unused = sorted((k[0], k[1], n, known[k]) for k, n in left.items() if n > 0)
     return new, old, unused, problems, len(files), marks
 
@@ -629,46 +913,34 @@ def drm_routes(root):
     return [] if gen.main(["--check", "--quiet"]) == 0 else ["the DRM routing table is stale (scripts/generate-drm-routes.py)"]
 
 
-def twin_ledger(root):
-    """Rule 8: the AppKit twin's main-resident check, from the checkout's own scripts/twin-sources.py (nothing without
-    the twin, or while it lives on its branch)."""
-    script = os.path.join(root, "scripts", "twin-sources.py")
-    if not os.path.exists(script) or not os.path.exists(os.path.join(root, "twin.yml")):
-        return []
-    proc = subprocess.run([sys.executable, script, "--lint"], capture_output=True, text=True)
-    if proc.returncode == 0:
-        return []
-    lines = [line for line in proc.stderr.splitlines() if line.strip()] or [f"exit {proc.returncode}"]
-    return ["twin: " + (line[len("error: "):] if line.startswith("error: ") else line) for line in lines]
-
-
-def twin_symbols(root):
-    """Rule 9: every SF Symbol named in Sources is on the twin's outline tables' name list (the checkout's own
-    tools/twin-symbols/names.py --check; nothing without it)."""
-    script = os.path.join(root, "tools", "twin-symbols", "names.py")
+def symbol_outlines(root):
+    """Rule 9: every SF Symbol named in Sources is on the app's outline tables' name list (the checkout's own
+    tools/symbol-outlines/names.py --check; nothing without it)."""
+    script = os.path.join(root, "tools", "symbol-outlines", "names.py")
     if not os.path.exists(script):
         return []
     proc = subprocess.run([sys.executable, script, "--check", root], capture_output=True, text=True)
     if proc.returncode == 0:
         return []
     lines = [line for line in (proc.stdout + proc.stderr).splitlines() if line.strip()] or [f"exit {proc.returncode}"]
-    return ["twin symbols: " + line for line in lines]
+    return ["symbol outlines: " + line for line in lines]
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Dew's source-text rules (no system tooltips, pointer-action marks, "
                                                  "no `.dewPlain` on button-style menus, keyboard-taking panels take the keyboard where "
                                                  "`PanelKeyboard` decides, test switches only through TestLaunch, no harness file deeper than "
-                                                 "Release leaves out, the twin's ledger, every SF Symbol on the twin's outline tables' name list, "
+                                                 "Release leaves out, no SwiftUI, every SF Symbol on the app's outline tables' name list, "
                                                  "no type declared in a harness function body, harness files import the app guarded, the shortcut style "
-                                                 "never called Traditional, no label ending in an ellipsis).")
+                                                 "never called Traditional, no label ending in an ellipsis, every clear-glass site listed, "
+                                                 "every animation length through Motion).")
     parser.add_argument("--root", default=REPO, help="the checkout (default: this script's)")
     args = parser.parse_args(argv)
     new, old, unused, problems, nfiles, nmarks = lint(args.root)
     for rel, line, code, why in new:
-        print(f"Sources/{rel}:{line}: {why}\n    {code[:120]}")
+        print(f"{os.path.normpath("Sources/" + rel)}:{line}: {why}\n    {code[:120]}")
     for rel, line, code, _ in old:
-        print(f"known (in {KNOWN}, not counted): Sources/{rel}:{line}: {code[:120]}")
+        print(f"known (in {KNOWN}, not counted): {os.path.normpath("Sources/" + rel)}:{line}: {code[:120]}")
     for rel, code, spare, listed in unused:
         if spare < listed:
             print(f"note: {KNOWN} lists Sources/{rel}: {code[:80]} {listed} times and it matches "
@@ -676,7 +948,6 @@ def main(argv=None):
         else:
             print(f"note: {KNOWN} lists Sources/{rel}: {code[:80]}, which is gone or fixed now: take it off the list")
     problems += drm_routes(args.root)
-    problems += twin_ledger(args.root)
     # Rule 9 isn't run here: a source-text scan can't tell every drawn symbol from a word (it can still err both
     # ways), a false failure would block other PRs, and it costs ~4 s a run.
     for problem in problems:

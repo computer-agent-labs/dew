@@ -64,9 +64,9 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let onLoad = app.runtime.onDocumentLoadStarted
         let onGone = app.runtime.onBrowserGone
         var mainDocumentStarts = 0
-        app.runtime.onDocumentLoadStarted = { id in
+        app.runtime.onDocumentLoadStarted = { id, url in
           if id == tab { mainDocumentStarts += 1; ctx.log("password fixture main document started loading") }
-          onLoad?(id)
+          onLoad?(id, url)
         }
         app.runtime.onBrowserGone = { id in
           if id == tab { ctx.log("password fixture browser closed") }
@@ -333,16 +333,56 @@ final class CommandTrackSuites: E2ESuiteProvider {
 
       s.test("passwords (0026 native signal): a sign-in drawn late in a sub-frame, and one drawn by the page's DOMContentLoaded handler",
              timeout: 90, requires: web) { ctx in
+        let diag = DewEngineBootstrap.diagnostics(ctx.engine)
+        let env = ProcessInfo.processInfo.environment
+        let nativeSubframeBootstrap = (diag["nativeSubframeBootstrap"] as? Bool) == true
+          && (diag["nativeFormSignalV4"] as? Bool) == true
+          && (diag["nativePasskeyGate"] as? Bool) == true
+          && (diag["passkeyDialog"] as? Bool) == true
+          && env["DEW_PASSKEY_JS_GATE"] == nil
+          && env["DEW_ENGINE_NO_NATIVE_FORM_SIGNAL"] == nil
+          && env["DEW_ENGINE_NO_NATIVE_BOOTSTRAP"] == nil
+          && env["DEW_ENGINE_NO_NATIVE_BROKEN_LINK"] == nil
+          && env["DEW_ENGINE_NO_NATIVE_EDIT"] == nil
+          && env["DEW_ENGINE_NO_NATIVE_PRINT_HOLD"] == nil
+          && env["DEW_ENGINE_NO_NATIVE_MEDIA_WAKE"] == nil
+          && env["DEW_ENGINE_NO_EDIT_OBSERVER"] == nil
+          && env["DEW_ENGINE_NO_MEDIA_OBSERVER"] == nil
+          && env["DEW_MEDIA_EAGER"] == nil
+          && env["DEW_FIELDS_INJECT"] != "start"
+        let narrow = E2EContext.formSignalV2(diag)
+        let zeroJSSubframeAtLoad = nativeSubframeBootstrap && narrow
         let frame = try await ctx.nativeFormSignalPage(["case": "frame"])
-        try await ctx.waitForJS(frame.browser, """
-          (function () { var w = document.getElementById('fr').contentWindow;
-            return !!(w && w.__ready === true && w.__dewFields && w.__dewFields.stats().native); })()
-          """, timeout: 10)
+        if zeroJSSubframeAtLoad {
+          try await ctx.waitForJS(frame.browser, """
+            (function () { var w = document.getElementById('fr').contentWindow;
+              return !!(w && w.__ready === true && typeof w.dew === 'undefined' && typeof w.__dewFields === 'undefined'); })()
+            """, timeout: 10)
+        } else if nativeSubframeBootstrap {
+          // Under DEW_ENGINE_FORM_SIGNAL=v1 on an engine with patch 0056, v1's broad DOMContentLoaded wake
+          // arms the subframe on load.
+          try await ctx.waitForJS(frame.browser, """
+            (function () { var w = document.getElementById('fr').contentWindow;
+              return !!(w && w.__ready === true && w.__dewFields && w.__dewFields.stats().native && w.__dewFields.stats().engineWakes > 0); })()
+            """, timeout: 10)
+        } else {
+          // Fallback path (stock engine or native bootstrap disabled): JS bootstrap runs at document start.
+          try await ctx.waitForJS(frame.browser, """
+            (function () { var w = document.getElementById('fr').contentWindow;
+              return !!(w && w.__ready === true && typeof w.dew === 'object' && w.__dewFields && w.__dewFields.stats().native); })()
+            """, timeout: 10)
+        }
         await ctx.sleep(0.5)
         ctx.expect(!frame.saw("fields"), "no sign-in yet")
         _ = try await ctx.js(frame.browser, "(window.__drawInFrame(), true)")
         try await ctx.waitUntil("the sub-frame's sign-in is reported from the sub-frame", timeout: 5) { frame.saw("fields", mainFrame: false) }
         try await ctx.waitUntil("and lights the key button", timeout: 5) { frame.passwords.controller.tabsWithLoginFields.contains(frame.tab) }
+        if zeroJSSubframeAtLoad {
+          try await ctx.waitForJS(frame.browser, """
+            (function () { var w = document.getElementById('fr').contentWindow;
+              return !!(w && w.__dewFields && w.__dewFields.stats().native && w.__dewFields.stats().engineWakes > 0); })()
+            """, timeout: 5)
+        }
 
         let dcl = try await ctx.nativeFormSignalPage(["case": "dcl", "quiet": "1"])
         try await ctx.waitUntil("the sign-in the page drew at DOMContentLoaded lights the key button", timeout: 5) {
@@ -352,17 +392,24 @@ final class CommandTrackSuites: E2ESuiteProvider {
 
       // 0026 v2 (narrow, on an engine exporting dew_native_form_signal_v2 without DEW_ENGINE_FORM_SIGNAL=v1): a frame
       // that never shows a candidate field gets no wake (a to-do list; a search-only form; a form of a hidden box and a
-      // checkbox); a sign-in latches it, and from then on it wakes as v1 (a stray checkbox too). ENV-blocked without v2.
+      // checkbox; and on 0051 v4 a single-field non-candidate TodoMVC form and growing search-only form); a sign-in
+      // latches it, and from then on it wakes as v1 (a stray checkbox too). ENV-blocked without v2.
       s.test("passwords (0026 v2 narrow): a to-do list and field-less forms post no wake; a sign-in then wakes and latches the frame",
              timeout: 60, requires: web) { ctx in
-        guard E2EContext.formSignalV2(DewEngineBootstrap.diagnostics(ctx.engine)) else {
+        let diag = DewEngineBootstrap.diagnostics(ctx.engine)
+        guard E2EContext.formSignalV2(diag) else {
           try ctx.envBlocked("not 0026 v2's narrow mode: needs an engine exporting dew_native_form_signal_v2, without DEW_ENGINE_FORM_SIGNAL=v1")
         }
         let page = try await ctx.nativeFormSignalPage(["case": "todo", "quiet": "1"])
         let atLoad = try await page.engineWakes(ctx)
         ctx.expect(atLoad == 0, "no wake at DOMContentLoaded: no field on the page", "\(atLoad) wakes")
-        for step in ["(window.__todo(100), true)", "(window.__clearTodo(), true)", "(window.__todo(100), true)",
-                     "(window.__searchForm(), true)", "(window.__hiddenForm(), true)"] {
+        var quietSteps = ["(window.__todo(100), true)", "(window.__clearTodo(), true)", "(window.__todo(100), true)",
+                          "(window.__searchForm(), true)", "(window.__hiddenForm(), true)"]
+        if (diag["formSignal"] as? String) == "v4" {
+          quietSteps.append("(window.__todoForm(), true)")
+          quietSteps.append("(window.__growingSearchForm(50), true)")
+        }
+        for step in quietSteps {
           _ = try await ctx.js(page.browser, step)
           await ctx.sleep(0.3)
           let after = try await page.engineWakes(ctx)
@@ -374,6 +421,164 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let latched = try await page.engineWakes(ctx)
         _ = try await ctx.js(page.browser, "(function () { var b = document.createElement('input'); b.type = 'checkbox'; document.body.appendChild(b); return true; })()")
         try await ctx.waitUntil("the latched frame wakes for a stray checkbox, as v1", timeout: 5) { ((try? await page.engineWakes(ctx)) ?? 0) > latched }
+
+        // Post-insertion attribute mutation in the same JS turn (form.append(i); i.name = 'email') must still latch and wake.
+        let postInsert = try await ctx.nativeFormSignalPage(["case": "todo", "quiet": "1"])
+        let beforePost = try await postInsert.engineWakes(ctx)
+        ctx.expect(beforePost == 0, "no wake before post-insertion hinted form", "\(beforePost) wakes")
+        _ = try await ctx.js(postInsert.browser, "(window.__postInsertHintForm(), true)")
+        try await ctx.waitUntil("post-insertion attribute mutation wakes the frame", timeout: 5) {
+          ((try? await postInsert.engineWakes(ctx)) ?? 0) > 0
+        }
+      }
+
+      // 0056 nested zero-JS subframes: same-origin grandparent chains (main -> outer -> mid -> leaf), cross-origin
+      // intermediate frames (main -> altOrigin mid -> leaf, requiring dew.armAncestors -> dew.armSubframe -> ack ->
+      // dew.ancestorsArmed offset replay), and an autofocused text input inside a zero-JS subframe (clicked directly
+      // inside its UA shadow root).
+      s.test("passwords (0056 nested subframes): nested same-origin and cross-origin zero-JS subframes report accurate first-focus offsets and arm autofocused inputs on click",
+             timeout: 90, requires: web.union([.foreground])) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let (_, passwords) = try await builtInPasswords(ctx)
+        let autofill = try ctx.unwrap(passwords.autofill, "AutofillSystem wired")
+        try ctx.require(autofill.controller.store is InMemoryAutofillStore, "E2E uses the in-memory autofill store")
+        try await ctx.waitUntil("autofill is on", timeout: 3) { autofill.controller.isActive }
+        let url = try ctx.fixture("/passwords/nested-frames.html")
+        let host = url.host() ?? "127.0.0.1"
+        try passwords.controller.store.save(host: host, username: "nested-user@example.com", password: "nested-password-1", label: "")
+        ctx.onCleanup { try? passwords.controller.store.delete(host: host, username: "nested-user@example.com") }
+        for card in autofill.controller.allCards() { autofill.delete(card) }
+        try ctx.require(autofill.save(SavedCard(number: "4242424242424242", expMonth: 4, expYear: 2028),
+                                      secret: CardSecret(number: "4242424242424242", nameOnCard: "Jane Appleseed")) == nil, "a saved card")
+        ctx.onCleanup { for card in autofill.controller.allCards() { autofill.delete(card) } }
+
+        let tabID = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+        let tab = try ctx.unwrap(UUID(uuidString: tabID), "tab id")
+        ctx.onCleanup { await d.e2eCloseTab(id: tabID) }
+        try await ctx.waitUntil("nested-frames page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+        let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser")
+        try await ctx.waitForJS(browser, "window.__ready === true", timeout: 15)
+
+        let diag = DewEngineBootstrap.diagnostics(ctx.engine)
+        let env = ProcessInfo.processInfo.environment
+        let zeroJS = (diag["nativeSubframeBootstrap"] as? Bool) == true
+          && (diag["nativeFormSignalV4"] as? Bool) == true
+          && (diag["nativePasskeyGate"] as? Bool) == true
+          && (diag["passkeyDialog"] as? Bool) == true
+          && E2EContext.formSignalV2(diag)
+          && env["DEW_PASSKEY_JS_GATE"] == nil
+          && env["DEW_ENGINE_NO_NATIVE_FORM_SIGNAL"] == nil
+          && env["DEW_ENGINE_NO_NATIVE_BOOTSTRAP"] == nil
+          && env["DEW_ENGINE_NO_NATIVE_BROKEN_LINK"] == nil
+          && env["DEW_ENGINE_NO_NATIVE_EDIT"] == nil
+          && env["DEW_ENGINE_NO_NATIVE_PRINT_HOLD"] == nil
+          && env["DEW_ENGINE_NO_NATIVE_MEDIA_WAKE"] == nil
+          && env["DEW_ENGINE_NO_EDIT_OBSERVER"] == nil
+          && env["DEW_ENGINE_NO_MEDIA_OBSERVER"] == nil
+          && env["DEW_MEDIA_EAGER"] == nil
+          && env["DEW_FIELDS_INJECT"] != "start"
+        let remoteAcks = { (DewEngineBootstrap.diagnostics(browser)["remoteAncestorArmAcks"] as? Int) ?? 0 }
+
+        // Sub-case 1: autofocused plain text input in a zero-JS subframe — already focused on load (no focus change
+        // on click), so clicking inside its UA shadow root must arm the subframe via event_dispatcher.cc's
+        // IsShadowIncludingInclusiveAncestorOf pointerdown hook.
+        try await ctx.step("autofocused text input in zero-JS subframe arms on click") {
+          _ = try await ctx.js(browser, "window.__askRect('autofocus-sf', 'autofocus-sf')")
+          try await ctx.waitForJS(browser, "!!window.__points['autofocus-sf']", timeout: 5)
+          let activeBefore = try await ctx.js(browser, "(function(){ var w = document.getElementById('autofocus-sf').contentWindow; return !!(w && w.document.activeElement && w.document.activeElement.id === 'af'); })()")
+          ctx.expect(activeBefore.bool == true, "autofocus input is already document.activeElement before click")
+          if zeroJS {
+            let unarmedBefore = try await ctx.js(browser, "(function(){ var w = document.getElementById('autofocus-sf').contentWindow; return !!(w && typeof w.__dewFields === 'undefined'); })()")
+            ctx.expect(unarmedBefore.bool == true, "autofocus subframe starts zero-JS before click")
+          }
+          let expectNative = E2EContext.formSignalV2(diag) && env["DEW_ENGINE_NO_NATIVE_FORM_SIGNAL"] == nil
+          try await clickInPage(ctx, browser, w, point: "window.__points['autofocus-sf']")
+          try await ctx.waitForJS(browser, expectNative
+            ? "(function(){ var w = document.getElementById('autofocus-sf').contentWindow; return !!(w && w.__dewFields && w.__dewFields.stats().native); })()"
+            : "(function(){ var w = document.getElementById('autofocus-sf').contentWindow; return !!(w && w.__dewFields && (w.__dewPasswords || w.__dewAutofill)); })()", timeout: 8)
+        }
+
+        // Sub-case 2: keyboard-only user tabs into a non-candidate zero-JS subframe field and types — no pointer
+        // input ever occurred in the subframe, so trusted kKeydown must arm it via event_dispatcher.cc.
+        try await ctx.step("keyboard-only typing in focused zero-JS subframe arms on keydown") {
+          let focusedKd = try await ctx.js(browser, "(function(){ var w = document.getElementById('keydown-sf').contentWindow; var el = w && w.document.getElementById('kd'); if (el) el.focus(); return !!(w && w.document.activeElement === el); })()")
+          ctx.expect(focusedKd.bool == true, "keydown subframe input focused without pointer input")
+          if let view = ctx.pageView(in: browser.view), w.firstResponder !== view { w.makeFirstResponder(view) }
+          await ctx.sleep(0.15)
+          if zeroJS {
+            let unarmedBefore = try await ctx.js(browser, "(function(){ var w = document.getElementById('keydown-sf').contentWindow; return !!(w && typeof w.__dewFields === 'undefined' && typeof w.__dewPasswords === 'undefined' && typeof w.__dewAutofill === 'undefined'); })()")
+            ctx.expect(unarmedBefore.bool == true, "keydown subframe stays zero-JS after focus without pointer input")
+          }
+          await ctx.typeKeys("a", in: w)
+          if zeroJS {
+            try await ctx.waitForJS(browser, "(function(){ var w = document.getElementById('keydown-sf').contentWindow; var el = w && w.document.getElementById('kd'); return !!(w && el && el.value === 'a' && (w.__dewPasswords || w.__dewAutofill) && w.__dewFields && w.__dewFields.stats().native); })()", timeout: 8)
+          } else {
+            try await ctx.waitForJS(browser, "(function(){ var w = document.getElementById('keydown-sf').contentWindow; var el = w && w.document.getElementById('kd'); return !!(w && el && el.value === 'a'); })()", timeout: 8)
+          }
+        }
+
+        // Sub-case 3: same-origin 3-deep chain (main -> outer -> mid -> leaf-pw) — grandparent must be armed so
+        // __dewPwOffset relays through both mid and outer to main.
+        try await ctx.step("same-origin 3-deep nested subframe relays password popup offset through grandparent") {
+          _ = try await ctx.js(browser, "window.__askRect('local-outer', 'local-leaf-pw')")
+          try await ctx.waitForJS(browser, "!!window.__points['local-leaf-pw']", timeout: 5)
+          try await clickInPage(ctx, browser, w, point: "window.__points['local-leaf-pw']")
+          try await ctx.waitUntil("same-origin nested password suggestion opens", timeout: 8) {
+            passwords.controller.suggestions[tab]?.visible == true
+          }
+          let expected = try await ctx.js(browser, "window.__points['local-leaf-pw']")
+          let ex = expected["offsetX"].double ?? 0, ey = expected["offsetY"].double ?? 0
+          try await ctx.waitUntil("same-origin 3-deep password offset matches (\(ex), \(ey))", timeout: 5) {
+            guard let offset = passwords.controller.suggestions[tab]?.frameOffset else { return false }
+            return abs(offset.x - ex) <= 6 && abs(offset.y - ey) <= 6
+          }
+        }
+
+        // Sub-case 4: cross-site OOPIF nested chain (main 127.0.0.1 -> localhost mid -> 127.0.0.1 leaf-pw) — browser
+        // arms remote mid and replies dew.ancestorsArmed so leaf-pw re-posts __dewPwOffset to accurate cumulative coords.
+        try await ctx.step("cross-site OOPIF nested subframe relays password popup offset after remote ancestor ack") {
+          _ = try await ctx.js(browser, "window.__askRect('cross-mid-pw', 'cross-leaf-pw')")
+          try await ctx.waitForJS(browser, "!!window.__points['cross-leaf-pw']", timeout: 5)
+          try await clickInPage(ctx, browser, w, point: "window.__points['cross-leaf-pw']")
+          try await ctx.waitUntil("cross-site nested password suggestion opens", timeout: 8) {
+            passwords.controller.suggestions[tab]?.visible == true
+          }
+          if zeroJS {
+            try await ctx.waitUntil("remote OOPIF ancestor ack completed for cross-site passwords", timeout: 5) {
+              remoteAcks() >= 1
+            }
+          }
+          let expected = try await ctx.js(browser, "window.__points['cross-leaf-pw']")
+          let ex = expected["offsetX"].double ?? 0, ey = expected["offsetY"].double ?? 0
+          try await ctx.waitUntil("cross-site nested password offset matches (\(ex), \(ey))", timeout: 5) {
+            guard let offset = passwords.controller.suggestions[tab]?.frameOffset else { return false }
+            return abs(offset.x - ex) <= 6 && abs(offset.y - ey) <= 6
+          }
+        }
+
+        // Sub-case 5: cross-site OOPIF nested chain (main 127.0.0.1 -> localhost mid -> 127.0.0.1 leaf-af) for Autofill:
+        // leaf-af is form-less with no autocomplete so it starts 100% zero-JS until clicked, proving live OOPIF ack IPC.
+        try await ctx.step("cross-site OOPIF nested subframe relays autofill popup offset after remote ancestor ack") {
+          passwords.controller.hide(tabID: tab)
+          let acksBeforeAf = remoteAcks()
+          _ = try await ctx.js(browser, "window.__askRect('cross-mid-af', 'cross-leaf-af')")
+          try await ctx.waitForJS(browser, "!!window.__points['cross-leaf-af']", timeout: 5)
+          try await clickInPage(ctx, browser, w, point: "window.__points['cross-leaf-af']")
+          try await ctx.waitUntil("cross-site nested autofill suggestion opens", timeout: 8) {
+            autofill.controller.suggestions[tab]?.visible == true
+          }
+          if zeroJS {
+            try await ctx.waitUntil("remote OOPIF ancestor ack incremented on autofill click", timeout: 5) {
+              remoteAcks() > acksBeforeAf
+            }
+          }
+          let expected = try await ctx.js(browser, "window.__points['cross-leaf-af']")
+          let ex = expected["offsetX"].double ?? 0, ey = expected["offsetY"].double ?? 0
+          try await ctx.waitUntil("cross-site nested autofill offset matches (\(ex), \(ey))", timeout: 5) {
+            guard let offset = autofill.controller.suggestions[tab]?.frameOffset else { return false }
+            return abs(offset.x - ex) <= 6 && abs(offset.y - ey) <= 6
+          }
+        }
       }
 
       // 0026 v2's two losses, accepted (docs/engine-cef-patches/pending/0026-COVERAGE.md, "0026 v2"), in a
@@ -1372,7 +1577,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
               defer { AnimationPolicy.app = animationsWere }
               try await click("extension.side.backToIcon") { extensions.movePopup(to: .anchored) }
               if round == 3 {
-                // Within the click's run-loop turn: the AppKit app's views follow it later in that turn (TwinObservation);
+                // Within the click's run-loop turn: the AppKit app's views follow it later in that turn (StateObservation);
                 // when the harness clicks by calling the action, the check runs before that turn ends.
                 try await ctx.waitUntil("animations off: nothing slides or is mirrored, the side view goes at once", timeout: 0.1) {
                   sideHost.phase != .leaving && !mirrorShown(in: w) && app.rightPanel.sideViewType == .home
@@ -2137,6 +2342,146 @@ final class CommandTrackSuites: E2ESuiteProvider {
         ctx.expect(again.scan == nil && !again.scanning, "not counted")
       }
 
+      s.test("import: a browser macOS isn't known to keep → the Authorize panel on each folder it turns down (Arc's app folder then User Data; Ardia's Chromium) and the import goes on", timeout: 120,
+             requires: [.shellDriver, .commandDriver]) { ctx in
+        let (_, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        ctx.givingBackEmptyHome(app: app)
+        // Arc and Ardia aren't on macOS 27.2.1's list (`dataFolderIsProtected`): locked fixture folders (EACCES) stand in
+        // for a rule Apple might add, through the same listing.
+        let home = try SetupFixtureHome.make()
+        try SetupFixtureHome.addArdia(to: home)
+        let support = home.appendingPathComponent("Library/Application Support")
+        let arcApp = support.appendingPathComponent("Arc"), arcData = support.appendingPathComponent("Arc/User Data")
+        let ardiaData = support.appendingPathComponent("com.ardia.browser/Chromium")
+        let originalLocator = importer.locator
+        let originalOpener = importer.openSystemSettings
+        let originalAuthorize = importer.authorizeFolder
+        let appletsBefore = app.library.applets(in: .shared)
+        var opened: [URL] = []
+        var asked: [URL] = []
+        importer.locator = BrowserImportLocator(homeDirectory: home)
+        importer.openSystemSettings = { opened.append($0) }
+        // Authorize: macOS then lets Dew read that folder (and only that one).
+        importer.authorizeFolder = { folder, _ in
+          asked.append(folder)
+          await ctx.sleep(0.4)
+          try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+          return true
+        }
+        ctx.onCleanup {
+          for folder in [arcData, arcApp, ardiaData] {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+          }
+          for applet in app.library.applets(in: .shared) where !appletsBefore.contains(where: { $0 === applet }) { app.library.removeApplet(applet) }
+          importer.dismiss()
+          importer.locator = originalLocator
+          importer.openSystemSettings = originalOpener
+          importer.authorizeFolder = originalAuthorize
+          try? FileManager.default.removeItem(at: home)
+        }
+        let cases: [(browser: ImportBrowser, locked: [URL], panels: [URL])] = [
+          // Both kept by rules of their own: the outer folder first (`StorableSidebar.json` is there), then User Data.
+          (.arc, [arcData, arcApp], [arcApp, arcData]),
+          // Only the engine's folder: `session.json` above it reads as before.
+          (.ardia, [ardiaData], [ardiaData]),
+        ]
+        for row in cases {
+          let browser = row.browser
+          try await ctx.step("\(browser.displayName): picked, its folder turned down → the heads-up, then one panel per folder") {
+            asked = []
+            for folder in row.locked { try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path) }
+            importer.presentImport()
+            try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
+            let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+            importer.chooseBrowser(browser, in: flow)
+            try await ctx.waitUntil("counted", timeout: 10) { !flow.scanning && flow.scan != nil }
+            await importer.continueFromChooseBrowser(flow)
+            try await ctx.waitUntil("What comes over", timeout: 5) { flow.stage == .confirm }
+            await ctx.sleep(0.4)
+            ctx.capture(w, "import-\(browser.rawValue)-refused-confirm")
+            ctx.expectEqual(flow.access, .denied, "the pick found the folder turned down, not empty")
+            ctx.expectEqual(flow.upcomingPrompts.first, .browserData, "the folder's heads-up, as for Chrome")
+            flow.selectedTypes = [.session]
+            importer.startImport(flow)
+            try await ctx.waitUntil("imported", timeout: 30) { flow.stage == .finished || flow.problem != nil }
+            ctx.expectEqual(asked.map(\.standardizedFileURL.path), row.panels.map(\.standardizedFileURL.path), "a panel on each folder turned down, outer first")
+            ctx.expect(flow.problem == nil, "no stop", flow.problem?.message ?? "")
+            ctx.expect(flow.summary?.succeeded.contains(.session) == true, "its tabs came over", "\(flow.summary?.failures ?? [:])")
+            // Read from the authorized folders (what lands may merge into the workspaces of the same name Arc's row made).
+            ctx.expect(flow.scan?.spaces?.workspaces.isEmpty == false, "its spaces were read", flow.scan?.summary ?? "no count")
+            ctx.expect(opened.isEmpty, "System Settings stays shut", "\(opened)")
+            importer.finishImport(flow)
+            try await ctx.waitUntil("closed", timeout: 5) { system.env.modals.modal == nil }
+          }
+        }
+        // A file kept on its own, its folders readable: before the pick (the count is turned down) and after it (the
+        // import's read is; before the panel this read again and again with no click).
+        let sidebar = support.appendingPathComponent("Arc/StorableSidebar.json")
+        ctx.onCleanup { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: sidebar.path) }
+        for afterCount in [false, true] {
+          let when = afterCount ? "after the count" : "before the pick"
+          try await ctx.step("a file kept on its own (\(when)), its folders readable → one panel on its folder, still kept → the message: no loop") {
+            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: sidebar.path)
+            if !afterCount { try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: sidebar.path) }
+            asked = []
+            importer.presentImport()
+            try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
+            let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+            importer.chooseBrowser(.arc, in: flow)
+            try await ctx.waitUntil("counted", timeout: 10) { !flow.scanning && flow.scan != nil }
+            await importer.continueFromChooseBrowser(flow)
+            try await ctx.waitUntil("What comes over", timeout: 5) { flow.stage == .confirm }
+            ctx.expectEqual(flow.access, afterCount ? .ready : .denied, "the count \(afterCount ? "read it" : "was turned down")")
+            if afterCount { try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: sidebar.path) }
+            // Every time the import starts reading (a loop would start it again and again with no click).
+            let reads = ImportStarts(flow)
+            defer { reads.stop() }
+            flow.selectedTypes = [.session]
+            importer.startImport(flow)
+            // The panel on the file's folder, Authorize (the stub's chmod opens the folder; the file's own lock stays, as
+            // a grant can't change a file's permissions), the read again, still turned down: the message.
+            try await ctx.waitUntil("stopped", timeout: 20) { !asked.isEmpty && flow.problem != nil && flow.stage == .confirm && flow.access == .denied }
+            for _ in 0..<15 {
+              await ctx.sleep(0.1)
+              ctx.expect(flow.stage == .confirm && flow.problem != nil, "stays stopped", "\(flow.stage)")
+            }
+            ctx.expectEqual(asked.map(\.standardizedFileURL.path), [arcApp.standardizedFileURL.path], "one panel, on the file's folder")
+            ctx.expect(reads.count <= 2, "read twice at most (before and after the panel), not again by itself", "\(reads.count) reads")
+            ctx.expectEqual(flow.problem?.kind, .browserDataDenied, "the \"Dew needs …'s folder\" stop")
+            ctx.expectEqual(flow.access, .denied, "Try again or Files & Folders from here")
+            ctx.expect(opened.isEmpty, "System Settings stays shut", "\(opened)")
+            await ctx.sleep(0.3)
+            ctx.capture(w, "import-arc-file-refused-stopped-\(afterCount ? "read" : "count")")
+            importer.dismiss()
+            try await ctx.waitUntil("closed", timeout: 5) { system.env.modals.modal == nil }
+          }
+        }
+        try await ctx.step("a file kept on its own, its kind unticked → no heads-up, no panel, the ticked kinds import") {
+          try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: sidebar.path)
+          asked = []
+          importer.presentImport()
+          try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
+          let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+          importer.chooseBrowser(.arc, in: flow)
+          try await ctx.waitUntil("counted", timeout: 10) { !flow.scanning && flow.scan != nil }
+          await importer.continueFromChooseBrowser(flow)
+          try await ctx.waitUntil("What comes over", timeout: 5) { flow.stage == .confirm }
+          flow.selectedTypes = [.history]
+          ctx.expect(flow.upcomingPrompts.isEmpty, "no heads-up for an unticked kind", "\(flow.upcomingPrompts)")
+          importer.startImport(flow)
+          try await ctx.waitUntil("imported", timeout: 20) { flow.stage == .finished || flow.problem != nil }
+          ctx.expect(flow.stage == .finished, "imported", flow.problem?.message ?? "")
+          ctx.expect(flow.summary?.succeeded.contains(.history) == true, "history came over", "\(flow.summary?.failures ?? [:])")
+          ctx.expect(asked.isEmpty, "no panel", "\(asked)")
+          ctx.expect(opened.isEmpty, "System Settings stays shut", "\(opened)")
+          importer.finishImport(flow)
+          try await ctx.waitUntil("closed", timeout: 5) { system.env.modals.modal == nil }
+        }
+      }
+
       s.test("import: Chrome installed but never opened, its data kept by macOS → no Files & Folders wait, it says there's nothing", timeout: 60,
              requires: [.shellDriver, .commandDriver]) { ctx in
         let (_, w, _) = try await ctx.commandTrackShell()
@@ -2797,6 +3142,34 @@ final class CommandTrackSuites: E2ESuiteProvider {
   }
 }
 
+/// How many times an import flow went into `.importing` while it watched, each read once the write is done.
+@MainActor
+private final class ImportStarts {
+  private let flow: ImportFlow
+  private(set) var count = 0
+  private var stopped = false
+
+  init(_ flow: ImportFlow) {
+    self.flow = flow
+    watch()
+  }
+
+  func stop() { stopped = true }
+
+  private func watch() {
+    withObservationTracking { _ = flow.stage } onChange: { [weak self] in
+      // Inside the write, before the value changes.
+      Task { @MainActor in self?.wrote() }
+    }
+  }
+
+  private func wrote() {
+    guard !stopped else { return }
+    if flow.stage == .importing { count += 1 }
+    watch()
+  }
+}
+
 /// Every side panel `ExtensionSidePanels` shows while it watches, each read once the write that showed it is done.
 @MainActor
 private final class ShownSidePanels {
@@ -2929,12 +3302,12 @@ extension E2EContext {
     return page
   }
 
-  /// This run uses 0026 v2's narrow mode (or 0040 v3 coalesced narrow mode): the engine exports
+  /// This run uses 0026 v2's narrow mode (or 0040 v3 / 0051 v4 narrow modes): the engine exports
   /// dew_native_form_signal_v2 (the helper switches it on by name), and DEW_ENGINE_FORM_SIGNAL isn't v1.
   static func formSignalV2(_ info: [String: Any]) -> Bool {
     guard info["nativeFormSignalV2"] as? Bool == true,
           let mode = info["formSignal"] as? String else { return false }
-    return mode == "v2" || mode == "v3"
+    return mode == "v2" || mode == "v3" || mode == "v4"
   }
 }
 

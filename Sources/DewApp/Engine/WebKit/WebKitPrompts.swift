@@ -195,31 +195,40 @@ extension WebKitBrowserHandle {
   func webKitRequestDisplayCapture(_ webView: WKWebView, origin: WKSecurityOrigin, frame: WKFrameInfo, withSystemAudio: Bool,
                                    decisionHandler: @escaping (Int) -> Void) {
     Task { @MainActor in
-      decisionHandler(await self.displayCapturePermission(systemAudio: withSystemAudio) ? Self.displayCaptureScreenPrompt : Self.displayCaptureDeny)
+      decisionHandler(await self.displayCapturePermission(systemAudio: withSystemAudio))
     }
   }
 
-  /// `WKDisplayCapturePermissionDecision` (WebKit's private enum).
+  /// `WKDisplayCapturePermissionDecision` (WebKit's private enum): macOS then asks which screen or which window.
   static let displayCaptureDeny = 0
   static let displayCaptureScreenPrompt = 1
+  static let displayCaptureWindowPrompt = 2
 
-  func displayCapturePermission(systemAudio: Bool) async -> Bool {
-    guard let delegate, !closed else { return false }
+  /// Dew's screen share picker without its pages (WebKit can't share a Chromium page): A window or Entire screen, then
+  /// macOS asks which. The decision for WebKit.
+  func displayCapturePermission(systemAudio: Bool) async -> Int {
+    guard let delegate, !closed else { return Self.displayCaptureDeny }
     let site = promptSite
     let kinds: Set<MediaCaptureKind> = systemAudio ? [.screenVideo, .screenAudio] : [.screenVideo]
-    let (allowed, _) = await answer(ifClosed: (Set<MediaCaptureKind>(), false)) { answered in
-      delegate.browser(self, requestsMediaCapture: WebKitMediaCaptureRequest(origin: site, site: nil, kinds: kinds, macOSTurnedOff: [],
-                                                                             canAllowOnce: false, answer: { answered(($0, $1)) }))
+    // WebKit's answer is a window or a screen prompt, with no sound of its own: what the page asked for (system audio)
+    // goes either way, so the card says so rather than offering a box it couldn't keep.
+    let options = ScreenShareOptions(offersPages: false, sharesMacSound: systemAudio)
+    let (allowed, _, picked) = await answer(ifClosed: (Set<MediaCaptureKind>(), false, ScreenShareKind?.none)) { answered in
+      let request = WebKitMediaCaptureRequest(origin: site, site: nil, kinds: kinds, macOSTurnedOff: [], canAllowOnce: false,
+                                              answer: { answered(($0, $1, nil)) })
+      request.screenShare = options
+      request.picked = { answered(([.screenVideo], false, $0.kind)) }
+      delegate.browser(self, requestsMediaCapture: request)
       return nil
     }
-    guard allowed.contains(.screenVideo), !closed else { return false }
+    guard allowed.contains(.screenVideo), !closed else { return Self.displayCaptureDeny }
     guard WebKitBrowserEngine.usesMockCaptureDevices || CGPreflightScreenCaptureAccess() else {
       // A grant reaches only a reopened app: refused now, and the guide takes the person through Screen Recording and
       // "Quit & Reopen" (as for a Chromium page).
       PermissionGuide.shared.siteNeeds([.screenVideo], site: site) { _ in }
-      return false
+      return Self.displayCaptureDeny
     }
-    return true
+    return picked == .window ? Self.displayCaptureWindowPrompt : Self.displayCaptureScreenPrompt
   }
 
   // MARK: Files
@@ -400,6 +409,10 @@ final class WebKitMediaCaptureRequest: MediaCaptureRequest {
   let kinds: Set<MediaCaptureKind>
   let macOSTurnedOff: Set<MediaCaptureKind>
   let canAllowOnce: Bool
+  /// A screen share: Dew's picker without its pages (`displayCapturePermission`).
+  var screenShare: ScreenShareOptions?
+  /// The source picked in it (a window or a screen; WebKit has macOS ask which).
+  var picked: ((ScreenShareSource) -> Void)?
   private(set) var answered: (Set<MediaCaptureKind>, Bool)?
   private var answer: ((Set<MediaCaptureKind>, Bool) -> Void)?
   init(origin: URL?, site: URL?, kinds: Set<MediaCaptureKind>, macOSTurnedOff: Set<MediaCaptureKind>, canAllowOnce: Bool,
@@ -412,7 +425,19 @@ final class WebKitMediaCaptureRequest: MediaCaptureRequest {
     answered = (allowed, remember)
     let answer = self.answer
     self.answer = nil
+    picked = nil
     answer?(allowed, remember)
+  }
+
+  @discardableResult
+  func share(_ source: ScreenShareSource, sound: Bool) -> Bool {
+    guard answered == nil else { return false }
+    guard let picked, source.kind != .page else { respond(allowed: [], remember: false); return false }
+    answered = ([.screenVideo], false)
+    answer = nil
+    self.picked = nil
+    picked(source)
+    return true
   }
 }
 

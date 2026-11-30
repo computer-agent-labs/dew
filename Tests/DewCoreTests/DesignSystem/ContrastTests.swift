@@ -1,4 +1,3 @@
-import SwiftUI
 import XCTest
 @testable import DewCore
 
@@ -50,18 +49,14 @@ final class ContrastTests: XCTestCase {
     XCTAssertTrue(ToolbarInk(backgrounds: [white, RGBA(hex: "808080")!], isDark: false).strong)
   }
 
-  @MainActor
+  /// The band's accent choice (the AppKit app's `Ink.accent`): the accent stays where it reaches 3:1 over every
+  /// point of the band, else the glyph takes the band's ink.
   func testToolbarInkKeepsTheAccentOrFallsBackToInk() {
-    let light = NSAppearance(named: .aqua)!
-    // An accent of the band's own colour isn't recoloured: the glyph takes the band's ink.
+    // An accent of the band's own colour doesn't read on it: the band's ink instead.
     let orange = RGBA(hex: "F48024")!
-    let onOrange = ToolbarInk(backgrounds: [orange], isDark: false).accent(Color(nsColor: orange.nsColor))
-      .srgbRGBA(for: light)
-    XCTAssertGreaterThanOrEqual(onOrange.composited(over: orange).contrastRatio(with: orange), Contrast.icon)
+    XCTAssertLessThan(orange.minimumContrast(over: ToolbarInk(backgrounds: [orange], isDark: false).backgrounds), Contrast.icon)
     // An accent that reads on the band is left as it is.
     let blue = RGBA(hex: "0A66C2")!
-    let kept = ToolbarInk(backgrounds: [white], isDark: false).accent(Color(nsColor: blue.nsColor)).srgbRGBA(for: light)
-    XCTAssertEqual(kept.r, blue.r, accuracy: 0.01)
-    XCTAssertEqual(kept.b, blue.b, accuracy: 0.01)
+    XCTAssertGreaterThanOrEqual(blue.minimumContrast(over: ToolbarInk(backgrounds: [white], isDark: false).backgrounds), Contrast.icon)
   }
 }

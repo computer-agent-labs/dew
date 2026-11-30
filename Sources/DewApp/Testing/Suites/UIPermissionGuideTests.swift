@@ -77,7 +77,7 @@ extension UISuites {
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       ctx.onCleanup {
         SystemPermission.statusOverride = [:]
-        while !app.modals.all.isEmpty { app.modals.dismissNewest() }
+        while app.cards.top != nil { app.cards.topList.dismiss() }
       }
       @MainActor func note() -> NSRect? { E2EViewFrames.frame("modal.mediaCapture.macOSNote", in: w) }
       SystemPermission.statusOverride = [.camera: .denied, .microphone: .granted]
@@ -87,13 +87,13 @@ extension UISuites {
       try await ctx.waitUntil("the prompt says macOS has the camera off", timeout: 3) { note() != nil }
       await ctx.sleep(0.4)
       ctx.capture(w, "camera prompt - macOS has it off")
-      app.modals.dismissNewest()
+      app.cards.topList.dismiss()
       SystemPermission.statusOverride = [.camera: .granted, .microphone: .granted]
       let on = MockMediaCaptureRequest(origin: URL(string: "https://meet.example"), kinds: [.camera], site: URL(string: "https://meet.example"))
       app.modals.present(.mediaCapture(on, tabTitle: "Meet", isPrivate: false))
       await ctx.sleep(0.6)
       ctx.expect(note() == nil, "nothing said when macOS allows it")
-      app.modals.dismissNewest()
+      app.cards.topList.dismiss()
       // Asked only about the microphone, the camera allowed by the site already but off in macOS: said too (an Allow
       // takes the user to the camera's switch).
       let mixed = MockMediaCaptureRequest(origin: URL(string: "https://meet.example"), kinds: [.microphone],

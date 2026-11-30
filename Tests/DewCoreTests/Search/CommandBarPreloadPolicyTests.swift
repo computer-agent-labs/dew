@@ -146,7 +146,7 @@ final class CommandBarPreloadPolicyTests: XCTestCase {
 
     var loadStartedCount = 0
     var loadFinishedCount = 0
-    runtime.onDocumentLoadStarted = { _ in loadStartedCount += 1 }
+    runtime.onDocumentLoadStarted = { _, _ in loadStartedCount += 1 }
     runtime.onDocumentLoaded = { _ in loadFinishedCount += 1 }
 
     let profile = workspace.profileKind(forPage: UUID())

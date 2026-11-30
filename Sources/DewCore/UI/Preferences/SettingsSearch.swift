@@ -1,9 +1,9 @@
 import Foundation
 
 /// Settings' search: every row of the Settings window a
-/// person may look for, by the words on screen, so typing in the title row's field lists them and a pick jumps to the row.
-/// SwiftUI-free, so the AppKit app reads the same list. `UIAnchorCatalogueTests` checks each label
-/// and subtitle is written in the Settings sources, and that every row there is here or on `unsearched`.
+/// person may look for, by the words on screen, so typing in the title row's field lists them and a pick jumps to the
+/// row. `SettingsSearchSourceTests` checks each label and subtitle is written in the Settings sources, and that every
+/// row there is here or on `unsearched`.
 public struct SettingsSearchEntry: Equatable, Sendable {
   /// What the row's view is tagged (`.uiAnchor`): `settings.<key>` for a setting `dew settings` knows, else
   /// `preferences.find.<id>`; a tab's own entry is `preferences.category.<name>`.
@@ -72,7 +72,7 @@ public enum SettingsSearch {
     // Websites
     "notifications": Extra(group: "Across all websites", subtitle: "Every workspace, only the one you're in, or none. Each website still asks first.",
                            keywords: "alerts"),
-    "third-party-cookies": Extra(group: "Across all websites", subtitle: "Some sites need them, like Microsoft Teams. Takes effect after a restart.",
+    "third-party-cookies": Extra(group: "Across all websites", subtitle: "Some sites need them, like Microsoft Teams.",
                                  keywords: "privacy tracking"),
     // Shortcuts
     "shortcut-mapping": Extra(subtitle: "Modern is easy to learn and friendly to single keys.", keywords: "keyboard keys classic traditional modern"),  // Old name: Classic's, still searched for
@@ -91,6 +91,7 @@ public enum SettingsSearch {
                                keywords: "preload prerender lazy search command bar faster speed"),
     "classic-sidebar": Extra(group: "Experimental", keywords: "sidebar new layout"),
     "play-protected-video-with-webkit": Extra(group: "Experimental", keywords: "drm netflix streaming safari"),
+    "developer-mode": Extra(group: "Developer", subtitle: "Adds a Developer menu and command bar section with tools for testing pages and extensions.", keywords: "qa debug testing tools menu"),
     // AI
     "ai": Extra(subtitle: "Turn off to stop all of Dew's AI.", keywords: "dewAgent artificial intelligence"),
     "translation-language": Extra(group: AIFeature.Group.reading.rawValue, keywords: "language translate",
@@ -115,16 +116,21 @@ public enum SettingsSearch {
     SettingsSearchEntry(anchor: "preferences.find.auto-mode", label: "Auto mode", tab: .dewAgent, group: AIFeature.Group.dewAgent.rawValue,
                         subtitle: "Dew Agent asks only when it can't tell you meant it. Payments always ask.",
                         revealedBy: "settings.\(AIFeature.chat.settingKey)"),
+    // In Auto mode's sheet: while the sheet is closed the jump lands on Auto mode's row, whose Configure opens it.
+    SettingsSearchEntry(anchor: "preferences.find.auto-sites", label: AISettingsSheets.AutoMode.sitesTitle, tab: .dewAgent,
+                        group: AIFeature.Group.dewAgent.rawValue, subtitle: AISettingsSheets.AutoMode.sitesSubtitle,
+                        keywords: "site card website access", revealedBy: "preferences.find.auto-mode"),
     SettingsSearchEntry(anchor: "preferences.find.auto-sign-ins", label: "Let auto mode allow sign-ins", tab: .dewAgent,
                         group: AIFeature.Group.dewAgent.rawValue,
-                        subtitle: "Only where you asked Dew to sign in, in your own words. No Touch ID for those. Email, banks, health and government sites always ask.",
-                        keywords: "login sign in", revealedBy: "settings.\(AIFeature.chat.settingKey)"),
+                        subtitle: DewAgentSignInSettings.switchSubtitle,
+                        keywords: "login sign in password touch id", revealedBy: "preferences.find.auto-mode"),
     SettingsSearchEntry(anchor: "preferences.find.coordinate-agents", label: "Let Dew Agent coordinate my agents", tab: .dewAgent,
                         group: AIFeature.Group.dewAgent.rawValue,
                         subtitle: "Dew Agent messages your agents for you without asking each time. Dew checks each message first.",
                         revealedBy: "preferences.find.ai-\(AIFeature.agents.rawValue)"),
     SettingsSearchEntry(anchor: "preferences.find.dew-agent-folders", label: "Folders", tab: .dewAgent, group: AIFeature.Group.dewAgent.rawValue,
-                        keywords: "files documents", revealedBy: "preferences.find.ai-\(AIFeature.files.rawValue)"),
+                        subtitle: AISettingsSheets.Folders.subtitle, keywords: "files documents",
+                        revealedBy: "preferences.find.ai-\(AIFeature.files.rawValue)"),
     SettingsSearchEntry(anchor: "preferences.find.never-translate", label: "Never offer to translate", tab: .dewAgent,
                         group: AIFeature.Group.reading.rawValue, keywords: "language", revealedBy: "settings.\(AIFeature.rewrite.settingKey)"),
     SettingsSearchEntry(anchor: "preferences.find.hindsight", label: "Hindsight", tab: .dewAgent, group: "Hindsight",
@@ -160,12 +166,14 @@ public enum SettingsSearch {
                         subtitle: "Sync your workspaces and pages across your Macs, and use Dew Agent. Your pages on this Mac stay as they are.",
                         keywords: "login account"),
     SettingsSearchEntry(anchor: "preferences.find.import-sigmaos", label: "Bring over your SigmaOS data", tab: .account, keywords: "import"),
+    SettingsSearchEntry(anchor: "preferences.find.restore-version", label: "Restore a previous version", tab: .account,
+                        subtitle: "Your sidebar and Shelves, up to 7 days back.", keywords: "version history undo backup rewind"),
     SettingsSearchEntry(anchor: "preferences.find.delete-account", label: "Delete account", tab: .account,
                         subtitle: "Delete your Dew account and everything synced with it from Dew's servers. Your workspaces and pages on this Mac stay."),
   ]
 
-  /// The `preferences.find.<id>` part for a row titled `title` (the rows with no setting key, which no
-  /// `.uiAnchor("settings.<key>")` tags): rows tag themselves by their title, in both apps.
+  /// The `preferences.find.<id>` part for a row titled `title` (the rows with no setting key, so no `settings.<key>`
+  /// anchor): rows tag themselves by their title (`ViewAnchors.settingAnchor(forRowTitle:)`).
   public static func rowAnchor(forTitle title: String) -> String? {
     rowAnchors[title]
   }
@@ -184,8 +192,12 @@ public enum SettingsSearch {
     "Dew Agent isn't available in this build.", "Website settings aren't in this build.", "The password manager isn't in this build.",
     "Your account isn't available in this build.", "No tweaks yet.", "Saved ", "Looking for agents…", "No AI agents found",
     "Dew isn't your default browser", "Paused", "On this Mac", "Can't reach its key", "Locked pages", "Daily allowance",
-    // Part of a row or page that is searched (Hindsight's kinds, Site Search's and Waypoints' own pages, the Sync card).
+    // Part of a row or page that is searched (Hindsight's kinds, Site Search's and Waypoints' own pages, the Sync card,
+    // Auto mode's sheet, whose row is searched).
     "Also keep ", "Add", "Find", "Each website", "Other links open in", "Sync",
+    "Steps you asked for in the chat", "Payments, sign-ups and closing an account", "Your files, commands and agents",
+    // Inside a sheet, not a Settings row: the version list's spinner while it loads (AppKit's rows need a title).
+    "",
   ]
 
   /// Every entry, tabs and rows, in tab order then page order: the order ties are broken in.
@@ -223,13 +235,13 @@ public enum SettingsSearch {
   }
 
   /// Whether the page shows `entry`'s row now, for a row only some states show: Sign in to Dew while signed out, Delete
-  /// account while signed in, Bring over your SigmaOS data while signed in with some to bring.
+  /// account and Restore a previous version while signed in, Bring over your SigmaOS data while signed in with some to bring.
   /// The rest always show (or show their switch).
   public static func shownNow(_ entry: SettingsSearchEntry, env: CommandEnvironment) -> Bool {
     let signedIn = env.backend.map { $0.account.isSignedIn && $0.account.profile != nil } ?? false
     switch entry.anchor {
     case "preferences.find.sign-in": return !signedIn
-    case "preferences.find.delete-account": return signedIn
+    case "preferences.find.delete-account", "preferences.find.restore-version": return signedIn
     case "preferences.find.import-sigmaos": return signedIn && env.backend.map(SigmaOSOffer.hasSomethingToBringOver) == true
     default:
       // Not a switch this account doesn't have, nor a row only it reveals (`DewSettings.isHidden`).

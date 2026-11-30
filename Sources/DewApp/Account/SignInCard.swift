@@ -1,836 +1,1546 @@
 import AppKit
 import DewCore
-import SwiftUI
 
-// The signed-out window: the window is the card, 940 × 560 of glass. The left column has the logo, "welcome
-// home", the ways to sign in and the footer; the right side shows the app (`SignInAppPreview`). `SignInModalView` fills
-// the column for each step of the sign-in.
-
-/// How far the card has come in: the first-launch intro's moment (way 3; `SignInIntro`), one clock for every part. It
-/// reaches the card's views through the environment (`signInReveal`); at rest (no intro, or once it's over) everything
-/// is in place.
-struct SignInCardReveal: Equatable {
-  var frame = IntroFrame.settled
-
-  static let shown = SignInCardReveal()
-
-  var isComplete: Bool { frame.isFinished }
-
-  /// `part` at this moment.
-  func state(_ part: IntroPart) -> IntroRevealState {
-    isComplete ? .shown : IntroTiming.current.state(part, at: frame.signTime)
-  }
-}
-
-extension EnvironmentValues {
-  @Entry var signInReveal = SignInCardReveal.shown
-  /// The intro is still playing on the card: for a view that needs only that, not each frame (`SetupAppPreview`'s clip).
-  @Entry var signInIntroPlaying = false
-  /// The line's place in the card ("welcome home", unmoved): the name lines up with it on the ripple's glass.
-  @Entry var signInIntroTitleFrame = CGRect.zero
-  /// The intro playing on the card, if one is: its Get started (`SignInWelcomeButton`).
-  @Entry var signInIntroModel: SignInIntroModel?
-}
-
-/// The line's place in the card, up to the card for the name (`signInIntroTitleFrame`).
-struct SignInIntroTitleFrameKey: PreferenceKey {
-  static let defaultValue = CGRect.zero
-  static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
-    let next = nextValue()
-    if next != .zero { value = next }
-  }
-}
-
-extension View {
-  /// `part` of the sign-in card as far in as the intro has brought it (`SignInCardReveal`): faded, scaled, moved and
-  /// blurred until it's in.
-  func signInReveal(_ part: IntroPart) -> some View { modifier(SignInRevealModifier(part: part)) }
-
-  /// The name or the line written large on the ripple's glass, gliding to its place in the column.
-  func signInIntroGlide(_ word: SignInIntroWord) -> some View { modifier(SignInIntroGlide(word: word)) }
-
-  /// The white type's soft shadow while it's on the ripple's glass, for its brighter parts; gone as the ink turns.
-  func signInIntroInkShadow() -> some View { modifier(SignInIntroInkShadow()) }
-}
-
-private struct SignInIntroInkShadow: ViewModifier {
-  @Environment(\.signInReveal) private var reveal
-
-  func body(content: Content) -> some View {
-    if !reveal.isComplete {
-      let timing = IntroTiming.current
-      content.shadow(color: .black.opacity(timing.inkShadowOpacity * timing.inkShadow(at: reveal.frame.rippleTime)), radius: 3, y: 1)
-    } else {
-      content
-    }
-  }
-}
-
-private struct SignInRevealModifier: ViewModifier {
-  let part: IntroPart
-  @Environment(\.signInReveal) private var reveal
-
-  func body(content: Content) -> some View {
-    let state = reveal.state(part)
-    content
-      .opacity(state.opacity)
-      .scaleEffect(state.scale)
-      .offset(x: state.dx, y: state.dy)
-      .blur(radius: state.blur)
-  }
-}
-
-enum SignInIntroWord { case name, title }
-
-/// Starts larger at its spot on the ripple's glass (`IntroTiming.nameY`/`titleY`, card points) and glides to where the
-/// column puts it.
-private struct SignInIntroGlide: ViewModifier {
-  let word: SignInIntroWord
-  @Environment(\.signInReveal) private var reveal
-  @Environment(\.signInIntroTitleFrame) private var titleFrame
-  @Environment(\.signInIntroModel) private var model
-  /// Its place in the card, unmoved (read outside the move).
-  @State private var frame = CGRect.zero
-
-  func body(content: Content) -> some View {
-    let timing = IntroTiming.current
-    let m = reveal.isComplete ? 1 : timing.glide(at: reveal.frame.signTime)
-    let middle = Metrics.signInWindowSize.width / 2
-    // The name's left edge on the line's (the mark over "welcome", the line on one row on the glass), whatever the
-    // wordmark's length; `nameX` until the line has a place.
-    let lineWidth = titleFrame.width + SignInWelcomeTitle.oneRowExtra()
-    let nameX = titleFrame == .zero ? timing.nameX
-      : middle - lineWidth * timing.titleScale / 2 + frame.width * timing.nameScale / 2
-    let scale = word == .name ? timing.nameScale : timing.titleScale
-    // `nameY` was tuned for a 22 pt logo: a taller one rises by its extra height, so its bottom keeps its gap to the line.
-    let nameY = timing.nameY - max(0, frame.height - 22) * scale / 2
-    let to = word == .title ? CGPoint(x: middle, y: timing.titleY)
-      : timing.dewType >= 0 ? dewPlace(timing, middle: middle, nameY: nameY, scale: scale)
-      : CGPoint(x: nameX, y: nameY)
-    let k = scale + (1 - scale) * m
-    let center = CGPoint(x: frame.midX + (to.x - frame.midX) * (1 - m), y: frame.midY + (to.y - frame.midY) * (1 - m))
-    ringRevealed(content, center: center, scale: k)
-      .scaleEffect(k)
-      .offset(x: (to.x - frame.midX) * (1 - m), y: (to.y - frame.midY) * (1 - m))
-      .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(SignInCardMetrics.space)) } action: { frame = $0 }
-      .preference(key: SignInIntroTitleFrameKey.self, value: word == .title ? frame : .zero)
-  }
-
-  /// The mark and "Dew" on the glass (`IntroTiming.dewType`): the mark alone at the glass's middle, the pair kept centred
-  /// as "Dew" types in beside it, then rising to its place above the line, centred too.
-  private func dewPlace(_ timing: IntroTiming, middle: CGFloat, nameY: CGFloat, scale: CGFloat) -> CGPoint {
-    let t = reveal.frame.writeTime
-    // What isn't typed yet, right of the mark: the pair shifts right by half of it, so what shows is centred.
-    let untyped = max(0, frame.width - SignInLogo.cardTile) * (1 - timing.dewTyped(at: t))
-    let glassMiddle = Metrics.signInWindowSize.height / 2
-    return CGPoint(x: middle + untyped / 2 * scale, y: glassMiddle + (nameY - glassMiddle) * timing.dewLift(at: t))
-  }
-
-  /// The name in where the ring wiping the glass's dew has passed (`IntroTiming.nameByRing`): a disc from the card's
-  /// middle as wide as the ring, soft-edged as its wipe, in the name's own space (drawn at `center`, `scale` times its
-  /// size).
-  /// The name masked by the ring (the line isn't: a mask would cut it where its one row reaches past its frame).
-  @ViewBuilder private func ringRevealed(_ content: Content, center: CGPoint, scale: CGFloat) -> some View {
-    if word == .name {
-      content.mask { ringMask(center: center, scale: scale) }
-    } else {
-      content
-    }
-  }
-
-  /// Reaching past the name's frame (by `Self.maskRoom`), so its shadows aren't cut. Hidden while the intro plays until
-  /// the ring and the name's place are both known (`IntroNameMask`).
-  @ViewBuilder private func ringMask(center: CGPoint, scale: CGFloat) -> some View {
-    let room = Self.maskRoom
-    let card = Metrics.signInWindowSize
-    // The card's middle in the name's space.
-    let c = CGPoint(x: frame.width / 2 + (card.width / 2 - center.x) / scale,
-                    y: frame.height / 2 + (card.height / 2 - center.y) / scale)
-    let far = [CGPoint(x: 0, y: 0), CGPoint(x: frame.width, y: 0), CGPoint(x: 0, y: frame.height),
-               CGPoint(x: frame.width, y: frame.height)].map { hypot($0.x - c.x, $0.y - c.y) }.max()!
-    switch IntroNameMask.at(isComplete: reveal.isComplete, nameByRing: IntroTiming.current.nameByRing,
-                            rippleTime: reveal.frame.rippleTime, ring: model?.ring, scale: scale,
-                            reach: frame.width > 0 ? far + room : nil) {
-    case .open:
-      Color.black.padding(-room)
-    case .hidden:
-      Color.clear
-    case let .ring(r, soft):
-      RadialGradient(stops: [.init(color: .black, location: max(0, (r - soft) / r)), .init(color: .clear, location: 1)],
-                     center: UnitPoint(x: (c.x + room) / (frame.width + 2 * room), y: (c.y + room) / (frame.height + 2 * room)),
-                     startRadius: 0, endRadius: r)
-        .padding(-room)
-    }
-  }
-
-  private static let maskRoom: CGFloat = 16
-}
-
-/// The card's left column, and its coordinate space (the card's: the window's).
-enum SignInCardMetrics {
+/// The signed-out window (`SignInCard`): the window is the card, 940 × 560 of glass. The left column (310 pt, 34 pt in,
+/// 30 above and below): the logo 37 pt down, the ways to sign in (or the email's step) in the middle, the footer at the
+/// bottom; the app on the right, 20 pt in. A dropped sign-in link signs in.
+///
+/// The first-launch intro (`SignInIntro`) plays on the card: its glass, Get started, the logo and "Dew" typing in, the
+/// line typing in and gliding to its place with its spark, the ways to sign in and the footer coming in.
+///
+/// Continue with Apple opens Apple's page on the card, in the app's place on the right (rounded 12 pt, a 1 pt primary 8
+/// % line inside its edge).
+@MainActor
+final class SignInCard: NSView, NSTextFieldDelegate {
   static let columnWidth: CGFloat = 310
-  static let space = "signInCard"
-}
+  /// The arrow's and the main actions' fill: the design system's mandarin; what sits on it, the static background.
+  static var accent: NSColor { BrandColor.mandarin.nsColor }
+  static var onAccent: NSColor { .staticBackground }
 
-/// The sign-in modal in the app (`SignInModalView`): the card's column on its own, 310 pt with 35 either side and 32
-/// above and below, at a fixed height (`ModalLayout.signInSize`), in the dialogs' corners (design rule K8).
-enum SignInModalMetrics {
-  static let inset: CGFloat = 35
-  static let verticalInset: CGFloat = 32
-  /// Above and below the step alone, in a window too short for the whole card.
-  static let compactInset: CGFloat = 24
-  static let height = ModalLayout.signInSize.height
-  static let cornerRadius: CGFloat = 18
-}
+  private let app: AppState
+  private let glass: SignInIntroGlass
+  /// The app on the right (`SignInAppPreview`): it sizes itself in its slot and follows the intro.
+  private let preview: SignInAppPreview
+  /// Apple's page in the preview's place while it signs in (`WelcomeAppleWebView`).
+  private var applePage: ApplePage?
+  /// The intro's Get started, over the card, and the card-at-rest mark over everything (`SignInWelcomeReady`).
+  private let welcomeButton: SignInWelcomeButton
+  /// The intro's end was told to Accessibility (`applyIntro`).
+  private var toldIntroEnded = false
+  private let welcomeReady: SignInWelcomeReady
+  /// The intro's moment (`SignInIntroScope`, while in a window); `.shown` when none plays.
+  private var introScope: SignInIntroScope?
+  private var intro = SignInCardReveal.shown
+  private weak var introModel: SignInIntroModel?
+  private let logo = SignInLogo()
+  private let footer = SignInFooter()
+  private var column: NSView?
+  private var columnKey = ""
+  private let providers = SignInProviders()
+  private var observation: StateObservation?
+  // The fields keep what's typed across the steps.
+  private let email = SignInField(placeholder: "Email")
+  private let code = SignInField(placeholder: "6-digit code", font: .monospacedSystemFont(ofSize: 15, weight: .medium))
+  private let name = SignInField(placeholder: "Your name")
+  private var confirmEnabled = false
+  /// Esc while the card is in its window: the step's `.keyboardShortcut(.cancelAction)` button.
+  private var escMonitor: Any?
+  /// The window's corner radius and Apple's sign-in page, as last read (layout reads these, not the `@Observable`
+  /// layout state and providers).
+  private var cornerRadius: CGFloat = 0
+  private var shownAppleWebView: NSView?
+  private var cornerObservation: StateObservation?
 
-/// The card's colours. The spark's strokes are the brand's mandarin, raspberry and fig from the design system's catalog,
-/// their light values in both appearances (as the approved images); the actions are flat mandarin (
-/// no gradients on buttons and actions), the design system's own, so deeper in light and softer in dark like the rest of
-/// the app.
-enum SignInCardColors {
-  static let mandarin = BrandColor.mandarin.color(dark: false)
-  static let raspberry = BrandColor.raspberry.color(dark: false)
-  static let fig = BrandColor.fig.color(dark: false)
-  /// The arrow's, the main actions' and the setup's controls' fill (the radios, checks, switches, step and badges).
-  static let accent = BrandColor.mandarin.color
-  /// What sits on `accent` (labels, the arrow, checks): the window's background (2026-10-30): paper in light, ink on
-  /// dark's softer mandarin.
-  static let onAccent = Color.staticBackground
-}
+  private var backend: DewBackend? { app.commandSystem?.env.backend }
+  private var account: DewAccount? { backend?.account }
 
-/// The card's layout: the left column (logo at the top, `middle` between, the footer at the bottom) and `slot` on the
-/// right, on the window's glass.
-struct SignInCard<Middle: View, Slot: View>: View {
-  /// The window's corners (`WindowCorners`): the card is the window.
-  let cornerRadius: CGFloat
-  @ViewBuilder let middle: Middle
-  @ViewBuilder let slot: Slot
-  @State private var titleFrame = CGRect.zero
-  @Environment(\.signInReveal) private var reveal
-
-  var body: some View {
-    HStack(spacing: 0) {
-      VStack(alignment: .leading, spacing: 0) {
-        SignInLogo().signInIntroInkShadow().signInIntroGlide(.name).padding(.top, 37)
-        Spacer()
-        middle
-        Spacer()
-        SignInFooter().signInReveal(.footer)
-      }
-      .frame(width: SignInCardMetrics.columnWidth)
-      .padding(.horizontal, 34)
-      .padding(.vertical, 30)
-      .onPreferenceChange(SignInIntroTitleFrameKey.self) { titleFrame = $0 }
-      .environment(\.signInIntroTitleFrame, titleFrame)
-      slot
-        .padding(20)
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .coordinateSpace(.named(SignInCardMetrics.space))
-    .background {
-      SignInIntroGlass(cornerRadius: cornerRadius)
-        .environment(\.maxGlassOverDesktop, true)   // the card is the window, right on the desktop
-    }
-    // In the window's corners (in the intro, dark showed a square hairline and lighter corner wedges otherwise).
-    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-    // In the intro only its Get started takes a click (the rest is still out of sight), and only it is a screen
-    // reader's: the fields under the intro would be read out unseen.
-    .allowsHitTesting(reveal.isComplete)
-    .accessibilityHidden(!reveal.isComplete)
-    .overlay { SignInWelcomeButton() }
+  init(app: AppState) {
+    self.app = app
+    glass = SignInIntroGlass(app: app)
+    preview = SignInAppPreview(app: app)
+    welcomeButton = SignInWelcomeButton(app: app)
+    welcomeReady = SignInWelcomeReady(app: app)
+    super.init(frame: .zero)
+    wantsLayer = true
+    // In the window's corners (`SignInCard`'s `clipShape`).
+    layer?.masksToBounds = true
+    layer?.cornerCurve = .continuous
+    addSubview(glass)
+    addSubview(preview)
+    addSubview(logo)
+    addSubview(footer)
+    addSubview(welcomeButton)
+    addSubview(welcomeReady)
+    ViewAnchors.tag(self, "signin.welcomeWindow")
+    for field in [email, code, name] { field.field.delegate = self }
+    AccessibilityFixes.setIdentifier("signin.email", on: email.field)
+    AccessibilityFixes.setIdentifier("signin.code", on: code.field)
+    AccessibilityFixes.setIdentifier("signin.name", on: name.field)
+    // The wells' E2E frames (`SignInFieldRow`'s `fieldID`, on the well round the field).
+    ViewAnchors.tag(email, "signin.email")
+    ViewAnchors.tag(code, "signin.code")
+    ViewAnchors.tag(name, "signin.name")
+    // Pointer action: sign-in-drop
+    registerForDraggedTypes([.URL, .string])
+    if case .failed = account?.signInStep { account?.resetSignIn() }
+    observation = StateObservation(read: { [weak self] in
+      guard let self, let account = self.account else { return }
+      _ = account.signInStep
+      _ = account.isSignedIn
+      _ = account.signedOutReason
+      _ = account.isSubmittingCode
+      _ = account.codeError
+      _ = account.codeResent
+      _ = account.isSavingName
+      _ = account.nameError
+      _ = self.providers.isWorking
+      _ = self.providers.isWaitingForSafari
+      _ = self.providers.appleWebView
+    }, changed: { [weak self] _ in self?.rebuild() })
+    rebuild()
   }
-}
 
-/// The welcome's Get started (2026-11-03): under "welcome home" on the intro's glass, while the light waits on
-/// the wall; pressed (or Return), the intro plays on to the sign-in (`SignInIntro.resume`). Paper on the gold glass, as
-/// the card's own buttons' paper and ink.
-struct SignInWelcomeButton: View {
-  /// Its middle, in card points: under the line on the glass.
-  static let centerY: CGFloat = 378
-  static let size = CGSize(width: 200, height: 40)
-  @Environment(\.signInReveal) private var reveal
-  @Environment(\.signInIntroModel) private var model
-  @State private var hovering = false
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
 
-  var body: some View {
-    let shown = reveal.isComplete ? 0 : reveal.frame.welcome
-    if shown > 0.001 {
-      Button { model?.resume?() } label: {
-        HStack(spacing: 7) {
-          Text("Get started")
-          // Leans on towards the sign-in under the pointer.
-          Image(systemName: "arrow.right").font(.system(size: 12, weight: .semibold)).offset(x: hovering ? 2 : 0)
+  override var isFlipped: Bool { true }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    introScope?.cancel()
+    introScope = nil
+    if let escMonitor { NSEvent.removeMonitor(escMonitor) }
+    escMonitor = nil
+    cornerObservation?.cancel()
+    cornerObservation = nil
+    guard window != nil else { return }
+    cornerRadius = app.layout.windowCornerRadius
+    needsLayout = true
+    cornerObservation = StateObservation(value: { [weak self] in self?.app.layout.windowCornerRadius ?? 0 }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.cornerRadius = self.app.layout.windowCornerRadius
+      self.needsLayout = true
+    })
+    // Esc anywhere in the window, not only from a field's editor (the link step has no field): "Use a different email",
+    // the link's Cancel, the name's Skip (each `.keyboardShortcut(.cancelAction)`).
+    escMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      guard let self, event.window === self.window, event.isEscapeKey, event.significantModifiers.isEmpty, self.cancelStep() else { return event }
+      return nil
+    }
+    introScope = SignInIntroScope(app: app) { [weak self] reveal, model in
+      guard let self else { return }
+      self.intro = reveal
+      self.introModel = model
+      self.applyIntro()
+    }
+  }
+
+  /// In the intro only its Get started takes a click (the rest is still out of sight).
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let hit = super.hitTest(point)
+    guard !intro.isComplete else { return hit }
+    return hit.flatMap { $0.isDescendant(of: welcomeButton) ? $0 : nil }
+  }
+
+  /// In the intro only its Get started is a screen reader's: the fields under the intro would be read out unseen
+  /// (SignInCard's `.accessibilityHidden(!reveal.isComplete)` with the button over it).
+  override func accessibilityChildren() -> [Any]? {
+    guard !intro.isComplete else { return super.accessibilityChildren() }
+    // Nothing until the button shows (it's in the tree from `shown > 0.001`).
+    return welcomeButton.isHidden ? [] : [welcomeButton]
+  }
+
+  /// The card's parts as far in as the intro has brought them (SignInCard's `signInIntroInkShadow`, `signInIntroGlide`
+  /// and `signInReveal`): the logo and the welcome's line glide in, the footer comes in.
+  private func applyIntro() {
+    // The sign-in's buttons and field are a screen reader's from the intro's end: told once the card has its finished
+    // reveal (its layoutChanged, posted here so VoiceOver reads the card as it now is).
+    if intro.isComplete, !toldIntroEnded {
+      toldIntroEnded = true
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        NSAccessibility.post(element: self.window ?? self, notification: .layoutChanged)
+      }
+    }
+    let rows = columnKey.hasPrefix("welcome") ? column?.subviews ?? [] : []
+    let title = rows.first { $0 is SignInWelcomeTitle }
+    let titleFrame = title.map { SignInReveal.frameInCard($0, card: self) } ?? .zero
+    SignInReveal.applyInkShadow(reveal: intro, to: logo)
+    SignInReveal.applyGlide(.name, reveal: intro, model: introModel, frame: SignInReveal.frameInCard(logo, card: self),
+                                titleFrame: titleFrame, to: logo)
+    if let title {
+      SignInReveal.applyInkShadow(reveal: intro, to: title)
+      SignInReveal.applyGlide(.title, reveal: intro, model: introModel, frame: titleFrame, titleFrame: titleFrame, to: title)
+    }
+    SignInReveal.apply(.footer, reveal: intro, to: footer)
+    // The letters typing in, their ink, "home" dropping to its line, "Dew" beside the mark, the spark's strokes.
+    logo.showIntro(intro)
+    (title as? SignInWelcomeTitle)?.showIntro(intro)
+    // Google, Apple, "or" and the email (`cardActions`), one after another; the filled ones (Apple's, the email's arrow)
+    // never blurred.
+    let buttons = rows.compactMap { $0 as? SignInButton }
+    if buttons.count >= 2 {
+      buttons[0].introReveal = intro.state(.button(0, filled: false))
+      buttons[1].introReveal = intro.state(.button(1, filled: true))
+    }
+    for (view, part) in [(rows.first { $0 is SignInOrDivider }, IntroPart.button(2, filled: false)),
+                         (rows.first { $0 is SignInFieldRow }, IntroPart.button(3, filled: true))] {
+      guard let view else { continue }
+      if view.layer == nil { view.wantsLayer = true }
+      SignInReveal.apply(part, reveal: intro, to: view)
+    }
+  }
+
+  override func removeFromSuperview() {
+    providers.cancel()
+    if case .failed = account?.signInStep { account?.resetSignIn() }
+    if case .confirmLink = account?.signInStep { account?.resetSignIn() }
+    super.removeFromSuperview()
+  }
+
+  // MARK: The column
+
+  private var working: Bool { account?.signInStep == .working || providers.isWorking }
+
+  private func rebuild() {
+    if shownAppleWebView !== providers.appleWebView {
+      shownAppleWebView = providers.appleWebView
+      needsLayout = true
+    }
+    guard let account else {
+      setColumn(key: "none", SignInColumn(rows: [.init(TextRow("Dew isn't available in this build.", font: .systemFont(ofSize: 14),
+                                                                          color: .secondaryLabelColor), 0)]))
+      return
+    }
+    switch account.signInStep {
+    case .waitingForCode(let address): setColumn(key: "code \(address) \(account.isSubmittingCode) \(account.codeError ?? "") \(account.codeResent)", waiting(account, email: address))
+    case .confirmLink(let address, _): setColumn(key: "link \(address)", confirmLink(account, email: address))
+    case .askForName: setColumn(key: "name \(account.isSavingName) \(account.nameError ?? "")", askForName(account))
+    default:
+      setColumn(key: "welcome \(working) \(String(describing: account.signInStep)) \(providers.isWaitingForSafari) \(providers.appleWebView != nil) \(account.signedOutReason ?? "")",
+                welcome(account))
+    }
+  }
+
+  /// The step's column, made only when what it shows changed (`key`): making it moves the step's field into it (out of the
+  /// window, which takes the keyboard from it), so a column made and then not used took the field off the card.
+  private func setColumn(key: String, _ make: @autoclosure () -> NSView) {
+    guard key != columnKey else { return }
+    // Before the new column takes the field: who has the keyboard, and where the caret is in it.
+    let editor = window?.firstResponder as? NSText
+    let editing = editor?.delegate as? NSTextField
+    let selection = editor?.selectedRange
+    let view = make()
+    columnKey = key
+    column?.removeFromSuperview()
+    column = view
+    addSubview(view, positioned: .below, relativeTo: welcomeButton)
+    needsLayout = true
+    layoutSubtreeIfNeeded()
+    applyIntro()
+    // The field that had the keyboard keeps it, its caret where it was: taking the keyboard again selects all of a
+    // field's text, and the next key typed replaced it.
+    if let editing, editing.isDescendant(of: view), editing.currentEditor() == nil, window?.makeFirstResponder(editing) == true,
+       let selection, let restored = editing.currentEditor() {
+      let length = (editing.stringValue as NSString).length
+      let location = min(selection.location, length)
+      restored.selectedRange = NSRange(location: location, length: min(selection.length, length - location))
+    }
+  }
+
+  private func welcome(_ account: DewAccount) -> NSView {
+    let working = self.working
+    let google = SignInButton(kind: .google, title: "Continue with Google", image: Bundle.main.image(forResource: "google")
+                                    ?? DewImage.nsImage(named: "google")) { [weak self] in self?.signInWithGoogle(account) }
+    google.isEnabledButton = !working
+    google.tagE2E("signin.google")
+    let apple = SignInButton(kind: .apple, title: "Continue with Apple", symbol: "applelogo") { [weak self] in self?.signInWithApple(account) }
+    apple.isEnabledButton = !working
+    apple.tagE2E("signin.apple")
+    email.isEnabled = !working
+    let field = SignInFieldRow(field: email, buttonID: "signin.continueEmail", disabled: working) { [weak self] in self?.continueWithEmail(account) }
+    var rows: [SignInColumn.Row] = [
+      .init(SignInWelcomeTitle(), 0),
+      .init(google, 26), .init(apple, 9), .init(SignInOrDivider(), 9 + 2), .init(field, 9 + 2),
+    ]
+    // What's under way, what went wrong, or why the account was signed out: 14 pt under the email (over the space below).
+    let status: NSView?
+    if providers.isWorking {
+      // `HStack(spacing: 10) { LoadingEllipsisText(…); Button("Cancel") }`: the dots tick, Cancel beside the words.
+      let cancel = SignInLink(title: "Cancel") { [weak self] in self?.providers.cancel() }
+      cancel.tagE2E("signin.cancelProvider")
+      status = SignInLoadingRow(providers.isWaitingForSafari ? "Finish signing in with Apple in Safari" : providers.appleWebView != nil
+                                      ? "Finish signing in with Apple" : "Waiting for Google", cancel: cancel)
+    } else {
+      switch account.signInStep {
+      case .working: status = SignInLoadingRow("Signing in")
+      case .failed(let message):
+        status = SignInModalLabel(message, font: .systemFont(ofSize: 12.5), color: .alert).with { ViewAnchors.tag($0, "signin.error") }
+      default:
+        status = account.signedOutReason.map {
+          TextRow($0, font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor).with { ViewAnchors.tag($0, "signin.reason") }
         }
       }
-      .buttonStyle(Style(hovering: hovering))
-      // Pointer action: none — the hover look
-      .onHover { hovering = $0 }
-      .opacity(shown)
-      .offset(y: 8 * (1 - shown))
-      .blur(radius: reveal.frame.holding ? 3 * (1 - shown) : 0)
-      .allowsHitTesting(reveal.frame.holding)
-      .position(x: Metrics.signInWindowSize.width / 2, y: Self.centerY)
-      .e2eFrame("signin.getStarted")
+    }
+    if let status { rows.append(.init(status, 14, overlay: true)) }
+    return SignInColumn(rows: rows)
+  }
+
+  private func step(_ title: String, _ text: String) -> [SignInColumn.Row] {
+    let body = NSMutableAttributedString()
+    // "**email**" in the text: bold.
+    let parts = text.components(separatedBy: "**")
+    for (k, part) in parts.enumerated() {
+      body.append(NSAttributedString(string: part, attributes: [.font: NSFont.systemFont(ofSize: 14, weight: k % 2 == 1 ? .bold : .regular),
+                                                                .foregroundColor: NSColor.secondaryLabelColor]))
+    }
+    return [.init(TextRow(attributed: NSAttributedString(string: title, attributes: [.font: SignInFonts.display(30, bold: true),
+                                                                                       .foregroundColor: NSColor.labelColor])), 0),
+            .init(TextRow(attributed: body), 10)]
+  }
+
+  private func waiting(_ account: DewAccount, email address: String) -> NSView {
+    var rows = step("Check your email", "We sent a 6-digit code to **\(address)**. Type it here, or open the email's link in Dew. If it isn't in your inbox, look in spam.")
+    let complete = code.value.filter(\.isNumber).count == 6
+    rows.append(.init(SignInFieldRow(field: code, buttonID: "signin.codeSubmit", disabled: !complete) { [weak self] in self?.submitCode(account) }, 20))
+    if account.isSubmittingCode {
+      rows.append(.init(SignInLoadingRow("Signing in"), 8))
+    } else if let error = account.codeError {
+      rows.append(.init(SignInModalLabel(error, font: .systemFont(ofSize: 12.5), color: .alert).with { ViewAnchors.tag($0, "signin.error") }, 8))
+    } else if account.codeResent {
+      rows.append(.init(TextRow("We sent a new code.", font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor)
+        .with { ViewAnchors.tag($0, "signin.codeResent") }, 8))
+    }
+    let mail = SignInButton(kind: .secondary, title: "Open Mail", symbol: "envelope.fill") {
+      guard let mailApp = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "mailto:")!) else { return }
+      NSWorkspace.shared.openApplication(at: mailApp, configuration: NSWorkspace.OpenConfiguration())
+    }
+    mail.tagE2E("signin.openMail")
+    rows.append(.init(mail, 12))
+    let resend = SignInLink(title: "Send a new code") { [weak self] in
+      self?.code.value = ""
+      Task { await account.resendCode() }
+    }
+    resend.tagE2E("signin.resend")
+    let back = SignInLink(title: "Use a different email") { [weak self] in
+      self?.code.value = ""
+      account.resetSignIn()
+    }
+    back.tagE2E("signin.back")
+    for link in [resend, back] {
+      link.alphaValue = account.isSubmittingCode ? 0.5 : 1
+      link.isEnabled = !account.isSubmittingCode
+    }
+    rows.append(.init(SignInLinks(links: [resend, back]), 16))
+    DispatchQueue.main.async { [weak self] in self?.focus(self?.code) }
+    return SignInColumn(rows: rows)
+  }
+
+  private func confirmLink(_ account: DewAccount, email address: String) -> NSView {
+    var rows = step("Sign in to Dew?", "A sign-in link for **\(address)** was opened. Only continue if you asked for this link.")
+    if app.accountData?.signInOpensOtherData(email: address) == true, let line = AlertCatalogue.downloadsStop(app.activeDownloadCount) {
+      rows.append(.init(TextRow(line, font: .systemFont(ofSize: 14), color: .secondaryLabelColor).with { ViewAnchors.tag($0, "signin.downloadsStop") }, 8))
+    }
+    let confirm = SignInButton(kind: .primary, title: "Sign in as \(address)") { [weak self] in
+      guard let self, self.confirmEnabled else { return }
+      Task { if await account.confirmPendingLink() { self.finishSignIn() } }
+    }
+    confirm.tagE2E("signin.confirmLink")
+    // Only after a moment.
+    confirmEnabled = false
+    confirm.isEnabledButton = false
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self, weak confirm] in
+      self?.confirmEnabled = true
+      confirm?.isEnabledButton = true
+    }
+    rows.append(.init(confirm, 20))
+    let cancel = SignInButton(kind: .secondary, title: "Cancel") { account.resetSignIn() }
+    cancel.tagE2E("signin.cancelLink")
+    rows.append(.init(cancel, 9))
+    return SignInColumn(rows: rows)
+  }
+
+  private func askForName(_ account: DewAccount) -> NSView {
+    var rows = step("What should we call you?", "You're in. This name goes on your Dew account.")
+    let hasName = !name.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    rows.append(.init(SignInFieldRow(field: name, buttonID: "signin.nameSubmit", disabled: !hasName || account.isSavingName) { [weak self] in
+      self?.submitName(account)
+    }, 20))
+    if account.isSavingName {
+      rows.append(.init(SignInLoadingRow("Saving"), 8))
+    } else if let error = account.nameError {
+      rows.append(.init(SignInModalLabel(error, font: .systemFont(ofSize: 12.5), color: .alert).with { ViewAnchors.tag($0, "signin.error") }, 8))
+    }
+    let skip = SignInLink(title: "Skip") { [weak self] in
+      account.skipName()
+      self?.finishSignIn()
+    }
+    skip.tagE2E("signin.skipName")
+    rows.append(.init(skip, 16))
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.focus(self?.name) }
+    return SignInColumn(rows: rows)
+  }
+
+  private func focus(_ field: SignInField?) {
+    guard let field, let window = field.window else { return }
+    if window.firstResponder !== field.field.currentEditor() { window.makeFirstResponder(field.field) }
+  }
+
+  // MARK: Typing
+
+  func controlTextDidChange(_ obj: Notification) {
+    guard let field = obj.object as? NSTextField else { return }
+    // Only the arrow's greying follows the typing: the column isn't made again, which took the keyboard from the field
+    // at each key (account/welcome "Name on screen": the code never reached six digits).
+    if field === code.field {
+      let digits = String(code.value.filter(\.isNumber).prefix(6))
+      if digits != code.value { code.value = digits }
+      (code.superview as? SignInFieldRow)?.disabled = digits.count != 6
+      if digits.count == 6, let account { submitCode(account) }
+    } else if field === name.field, let account {
+      let hasName = !name.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      (name.superview as? SignInFieldRow)?.disabled = !hasName || account.isSavingName
     }
   }
 
-  private struct Style: ButtonStyle {
-    let hovering: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-      let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
-      return configuration.label
-        .font(.system(size: 14, weight: .semibold))
-        .foregroundStyle(Color(red: 0.24, green: 0.15, blue: 0.08))
-        .frame(width: SignInWelcomeButton.size.width, height: SignInWelcomeButton.size.height)
-        .background {
-          shape.fill(Color.white.opacity(hovering ? 1 : 0.9))
-            .shadow(color: Color(red: 0.3, green: 0.15, blue: 0.02).opacity(0.25), radius: 10, y: 4)
-        }
-        .contentShape(shape)
-        .opacity(configuration.isPressed ? 0.85 : 1)
-        .scaleEffect(configuration.isPressed ? 0.985 : 1)
-        // motion: as designed — the sign-in card belongs to the first-launch intro
-        .animation(.easeOut(duration: 0.15), value: hovering)
-        .dewButtonPointer()
+  /// The step's cancel button, pressed (Esc): false when the step has none, or it's greyed (the code being checked).
+  private func cancelStep() -> Bool {
+    guard intro.isComplete, let account else { return false }
+    switch account.signInStep {
+    case .waitingForCode:
+      guard !account.isSubmittingCode else { return false }
+      code.value = ""
+      account.resetSignIn()
+    case .confirmLink: account.resetSignIn()
+    case .askForName:
+      account.skipName()
+      finishSignIn()
+    default: return false
     }
+    return true
+  }
+
+  func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+    if selector == #selector(NSResponder.insertNewline(_:)), let account {
+      if control === email.field { continueWithEmail(account) } else if control === code.field { submitCode(account) } else if control === name.field { submitName(account) }
+      return true
+    }
+    if selector == #selector(NSResponder.cancelOperation(_:)), let account {
+      switch account.signInStep {
+      case .waitingForCode:
+        code.value = ""
+        account.resetSignIn()
+      case .confirmLink: account.resetSignIn()
+      case .askForName:
+        account.skipName()
+        finishSignIn()
+      default: return false
+      }
+      return true
+    }
+    return false
+  }
+
+  // MARK: Actions (`SignInModalView`'s)
+
+  private func continueWithEmail(_ account: DewAccount) {
+    let trimmed = email.value.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard account.signInStep != .working, !providers.isWorking else { return }
+    guard !trimmed.isEmpty else { return focus(email) }
+    Task { await account.signIn(email: trimmed.lowercased()) }
+  }
+
+  private func submitName(_ account: DewAccount) {
+    let trimmed = name.value.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    Task {
+      await account.continueSignIn(name: trimmed)
+      if account.signInStep == .idle { finishSignIn() }
+    }
+  }
+
+  private func submitCode(_ account: DewAccount) {
+    guard code.value.filter(\.isNumber).count == 6, !account.isSubmittingCode else { return }
+    let typed = code.value
+    Task {
+      await account.submitCode(typed)
+      if account.codeError != nil { code.value = "" }
+      finishIfSignedIn(account)
+    }
+  }
+
+  private func finishIfSignedIn(_ account: DewAccount) {
+    if account.isSignedIn, account.signInStep != .askForName, account.signInStep != .working { finishSignIn() }
+  }
+
+  private func signInWithApple(_ account: DewAccount) {
+    guard let backend else { return }
+    providers.apple(config: backend.config, over: window, embedded: true) { [weak self] result in
+      switch result {
+      case .success(let identity):
+        Task {
+          guard let nonce = identity.nonce else { return }
+          await account.signInWithApple(idToken: identity.idToken, nonce: nonce, name: identity.name)
+          self?.finishIfSignedIn(account)
+        }
+      case .failure(let error):
+        account.reportSignInFailure(error)
+      }
+    }
+  }
+
+  private func signInWithGoogle(_ account: DewAccount) {
+    guard let backend else { return }
+    Task { [weak self] in
+      guard let self else { return }
+      do {
+        // Through Dew's server (it holds Dew's own Google web client and its secret, SignInModalView's).
+        let grant = try await self.providers.google(config: backend.config, over: self.window)
+        await account.signInWithGoogle(grant)
+        self.finishIfSignedIn(account)
+      } catch {
+        account.reportSignInFailure(error)
+      }
+    }
+  }
+
+  /// Signed in: a toast says so, unless setup follows in the card (`SignInModal.postsSignedInToast`).
+  private func finishSignIn() {
+    guard let backend else { return }
+    if SignInModal.postsSignedInToast(account: backend.account, app: app) {
+      backend.toast?("Signed in to Dew", backend.account.profile?.email, "person.crop.circle.badge.checkmark", false)
+    }
+    if app.commandSystem?.env.modals.modal == .signIn { app.commandSystem?.env.modals.dismiss() }
+  }
+
+  // MARK: A dropped link
+
+  override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
+
+  // Pointer action: sign-in-drop
+  override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    guard let backend, let account else { return false }
+    let board = sender.draggingPasteboard
+    let text = (board.readObjects(forClasses: [NSURL.self]) as? [URL])?.first?.absoluteString ?? board.string(forType: .string)
+    guard let text, let link = DewMagicLink.parse(text: text, apiBase: backend.config.apiBase) else { return false }
+    Task { [weak self] in
+      guard await account.completeMagicLink(link), account.signInStep != .askForName else { return }
+      self?.finishSignIn()
+    }
+    return true
+  }
+
+  // MARK: Layout
+
+  override func layout() {
+    super.layout()
+    glass.cornerRadius = cornerRadius
+    glass.frame = bounds
+    layer?.cornerRadius = cornerRadius
+    welcomeButton.frame = SignInWelcomeButton.frame(in: bounds)
+    welcomeReady.frame = bounds
+    let columnX: CGFloat = 34
+    let ls = logo.fittingSize
+    logo.frame = CGRect(x: columnX, y: 30 + 37, width: ls.width, height: ls.height)
+    let fs = footer.fittingSize
+    footer.frame = CGRect(x: columnX, y: bounds.height - 30 - fs.height, width: Self.columnWidth, height: fs.height)
+    // The middle, centred between the logo and the footer (the Spacers either side).
+    if let column = column as? SignInColumn {
+      let h = column.height(width: Self.columnWidth)
+      let top = logo.frame.maxY, bottom = footer.frame.minY
+      column.frame = CGRect(x: columnX, y: top + max(0, (bottom - top - h) / 2), width: Self.columnWidth, height: h)
+    }
+    let slotX = columnX + Self.columnWidth + 34 + 20
+    let slot = CGRect(x: slotX, y: 20, width: max(0, bounds.width - slotX - 20), height: max(0, bounds.height - 40))
+    // The app picture's window keeps its shape, fitted and centred in the slot (it does that itself).
+    preview.frame = slot
+    if let webView = shownAppleWebView {
+      if applePage?.webView !== webView {
+        applePage?.removeFromSuperview()
+        let page = ApplePage(webView: webView)
+        addSubview(page, positioned: .above, relativeTo: preview)
+        applePage = page
+      }
+      applePage?.frame = slot
+    } else if let page = applePage {
+      page.removeFromSuperview()
+      applePage = nil
+    }
+    preview.isHidden = applePage != nil
+    applyIntro()
   }
 }
 
-/// The card's glass, and the preview's on it: the frame's fill (the static background, 65 % light / 85 % dark) in
-/// regular Liquid Glass with a `GlassRim`, as `PanelGlass` does; the solid background before macOS 26. `shadow`: the
-/// floating panel's shadow under it, for glass sitting on the card (`shadowRecipe`: the sign-in card's app preview,
-/// which plays in the first-launch intro, keeps the intro's frozen one, `.intro`, design rule X8).
-struct SignInGlass: View {
-  let cornerRadius: CGFloat
-  var shadow = false
-  var shadowRecipe: GlassPanelShadowRecipe = .downward
+/// The brand font, the card's display face (`DewFont.display`).
+@MainActor
+enum SignInFonts {
+  static func display(_ size: CGFloat, bold: Bool = false, semibold: Bool = false) -> NSFont {
+    _ = DewFont.registerBundledFonts()
+    let name = bold ? "BrandDisplay-Bold" : semibold ? "BrandDisplay-Semibold" : "BrandDisplay-Regular"
+    return NSFont(name: name, size: size) ?? .systemFont(ofSize: size, weight: bold ? .bold : semibold ? .semibold : .regular)
+  }
+}
 
-  var body: some View {
-    let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-    ZStack {
-      if LiquidGlass.isAvailable {
-        FrameGlass(fill: .staticBackground, shape: shape)
-          .overlay { GlassRim(cornerRadius: cornerRadius) }
+/// The column's rows, each `spacing` under the one before; an overlay row sits under the last row without taking room
+/// (the status under the email: nothing above moves).
+@MainActor
+final class SignInColumn: NSView {
+  struct Row {
+    let view: NSView
+    let spacing: CGFloat
+    var overlay = false
+    init(_ view: NSView, _ spacing: CGFloat, overlay: Bool = false) {
+      self.view = view
+      self.spacing = spacing
+      self.overlay = overlay
+    }
+  }
+
+  private let rows: [Row]
+
+  init(rows: [Row]) {
+    self.rows = rows
+    super.init(frame: .zero)
+    for r in rows { addSubview(r.view) }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private func rowHeight(_ view: NSView, width: CGFloat) -> CGFloat {
+    if let r = view as? ListRow { return r.height(width: width) }
+    return view.fittingSize.height
+  }
+
+  func height(width: CGFloat) -> CGFloat {
+    var h: CGFloat = 0
+    for (k, r) in rows.enumerated() where !r.overlay { h += (k > 0 ? r.spacing : 0) + rowHeight(r.view, width: width) }
+    return h
+  }
+
+  override func layout() {
+    super.layout()
+    var y: CGFloat = 0
+    var overlayY: CGFloat = 0
+    for (k, r) in rows.enumerated() {
+      let h = rowHeight(r.view, width: bounds.width)
+      let fits = r.view is SignInLinks || r.view is SignInLink || r.view is SignInWelcomeTitle
+      let w = fits ? min(bounds.width, r.view.fittingSize.width) : bounds.width
+      if r.overlay {
+        overlayY += r.spacing
+        r.view.frame = CGRect(x: 0, y: y + overlayY, width: w, height: h)
+        overlayY += h
       } else {
-        shape.fill(Color.staticBackground)
-          .overlay { shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 1) }
+        y += k > 0 ? r.spacing : 0
+        r.view.frame = CGRect(x: 0, y: y, width: w, height: h)
+        y += h
       }
     }
-    .background { if shadow { GlassPanelShadow(shape: shape, recipe: shadowRecipe) } }
   }
 }
 
-/// The card's glass in the intro (`SignInCardReveal`): it comes in over the ripple's sheet (dark: its frost ahead of its
-/// tint, so the desktop is frosted out before it darkens), a band of light crosses it, and the sunrise's glow lingers
-/// low in it as the sheet leaves; all under the type. At rest, `SignInGlass`.
-struct SignInIntroGlass: View {
-  /// Zero's dark value, which the dark tint ends on (the card's ink in dark).
-  private static let ink = BrandColor.zero.rgba(dark: true)
-  let cornerRadius: CGFloat
-  @Environment(\.signInReveal) private var reveal
-  @Environment(\.colorScheme) private var colorScheme
-  /// The intro played in this card: its last frame stays as it is, and the neutral frost comes in after it.
-  @State private var introPlayed = false
-  @State private var frostIn = false
+/// Text as one shape layer per letter (the sign-in intro's typing and ink, `SignInIntroInk`): each letter's glyphs as a
+/// path, so a frame of the intro sets only a letter's fill and opacity, never draws text or lays out. In a flipped
+/// layer, the line's baseline at `baseline`, its first letter at x 0.
+@MainActor
+final class IntroLetters {
+  let layer = StillLayer()
+  private(set) var letters: [StillShapeLayer] = []
+  /// The line's advance width.
+  private(set) var width: CGFloat = 0
+  private var built: (text: String, font: NSFont)?
 
-  var body: some View {
-    if reveal.isComplete {
-      SignInGlass(cornerRadius: cornerRadius)
-        .overlay {
-          // At rest, the setup card's neutral glass.
-          // The intro is left as it is: after it, the frost fades in rather than switching under the last frame.
-          if SetupGlassLook.neutral {
-            SetupNeutralFrost(cornerRadius: cornerRadius)
-              .opacity(introPlayed && !frostIn ? 0 : 1)
-              .onAppear {
-                guard introPlayed else { return }
-                withAnimation(.easeInOut(duration: 0.6)) { frostIn = true }
-              }
+  /// Builds the letters of `text` in `font` (again only when either changed), its baseline at `baseline`.
+  func set(_ text: String, font: NSFont, baseline: CGFloat) {
+    if built?.text != text || built?.font != font {
+      built = (text, font)
+      for l in letters { l.removeFromSuperlayer() }
+      letters = []
+      let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
+      width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+      var paths = [CGMutablePath](repeating: CGMutablePath(), count: (text as NSString).length)
+      for k in paths.indices { paths[k] = CGMutablePath() }
+      for run in (CTLineGetGlyphRuns(line) as? [CTRun]) ?? [] {
+        let count = CTRunGetGlyphCount(run)
+        var glyphs = [CGGlyph](repeating: 0, count: count)
+        var positions = [CGPoint](repeating: .zero, count: count)
+        var indices = [CFIndex](repeating: 0, count: count)
+        CTRunGetGlyphs(run, CFRange(location: 0, length: count), &glyphs)
+        CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
+        CTRunGetStringIndices(run, CFRange(location: 0, length: count), &indices)
+        let attributes = CTRunGetAttributes(run) as NSDictionary
+        // The run's own font (a fallback's, for a letter the brand font lacks).
+        let runFont: CTFont = attributes[kCTFontAttributeName as String].map { $0 as! CTFont } ?? (font as CTFont)
+        for k in 0..<count {
+          // The font's y-up glyph, flipped onto the baseline.
+          var t = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: positions[k].x, ty: 0)
+          if let path = CTFontCreatePathForGlyph(runFont, glyphs[k], &t), indices[k] < paths.count {
+            paths[indices[k]].addPath(path)
           }
         }
-    } else {
-      let timing = IntroTiming.current
-      let frame = reveal.frame
-      let dark = colorScheme == .dark
-      let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-      ZStack {
-        if timing.glassRadial > 0, frame.glass < 1 {
-          // Condensing from the words outward: a soft-edged disc that grows past the card's corners.
-          SignInGlass(cornerRadius: cornerRadius)
-            .mask {
-              Circle().fill(.black).frame(width: 40 + 2600 * frame.glass, height: 40 + 2600 * frame.glass)
-                .blur(radius: 70).position(x: Metrics.signInWindowSize.width / 2, y: 250)
-            }
-            .opacity(min(1, frame.glass * 2.5))
-        } else if dark, timing.glassBlurLeadDark > 0, frame.glass < 1, LiquidGlass.isAvailable {
-          // Both fading in together left the desktop showing through a grey card. The tint on its own ramp, passing
-          // through a smoky violet (a neutral grey at half strength went olive over a violet desktop) to the ink.
-          let tint = timing.darkTint(at: frame.rippleTime, glass: frame.glass), w = tint * tint
-          let violet = (r: 0.26, g: 0.2, b: 0.45), ink = Self.ink
-          shape.fill(Color.clear).liquidGlass(in: shape).opacity(frame.frost)
-          shape.fill(Color(red: violet.r + (ink.r - violet.r) * w, green: violet.g + (ink.g - violet.g) * w,
-                           blue: violet.b + (ink.b - violet.b) * w).opacity(Palette.glassFillOpacity(dark: true)))
-            .opacity(tint)
-          GlassRim(cornerRadius: cornerRadius).opacity(frame.glass)
-        } else {
-          SignInGlass(cornerRadius: cornerRadius).opacity(frame.glass)
-        }
-        if let band = timing.band(at: frame.rippleTime, dark: dark) {
-          GeometryReader { proxy in
-            LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .white.opacity(band.strength), location: 0.5),
-                                   .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing)
-              .frame(width: band.width, height: proxy.size.height * 2)
-              .rotationEffect(.degrees(20))
-              .offset(x: -300 + (proxy.size.width + 600) * band.position, y: -proxy.size.height / 2)
-              .blendMode(.plusLighter)
-          }
-          .clipShape(shape)
-        }
-        let glow = timing.sunGlow(at: frame.rippleTime, dark: dark, glass: frame.glass)
-        if glow.strength > 0.001 {
-          let colors = glow.dark
-            ? [Color(red: 1, green: 0.56, blue: 0.37), Color(red: 1, green: 0.56, blue: 0.37).opacity(0.3), .clear]
-            : [Color(red: 1, green: 0.62, blue: 0.3), Color(red: 1, green: 0.45, blue: 0.4).opacity(0.5), .clear]
-          RadialGradient(colors: colors, center: UnitPoint(x: timing.sunGlowX, y: timing.sunGlowY), startRadius: 0, endRadius: 520)
-            .opacity(glow.strength)
-            .blendMode(glow.dark ? .plusLighter : .normal)
-            .clipShape(shape)
-        }
       }
-      .allowsHitTesting(false)
-      .onAppear { introPlayed = true }
-    }
-  }
-}
-
-/// The Dew logo: the app's icon and its name. On the card it fills a 104 × 48.5 pt box at the column's top left:
-/// a 42 pt tile, the name at 25 pt, its capitals' middle on the tile's. The tile's cream plate melts into the
-/// glass, so a hairline and a soft shadow hold its edge. In the intro the mark spins and springs in, then the name comes
-/// in beside it, written in the intro's ink.
-struct SignInLogo: View {
-  /// The card's tile.
-  static let cardTile: CGFloat = 42
-  var tile: CGFloat = Self.cardTile
-  var nameSize: CGFloat = 25
-  var spacing: CGFloat = 9
-  @Environment(\.signInReveal) private var reveal
-  @Environment(\.colorScheme) private var colorScheme
-
-  var body: some View {
-    HStack(spacing: spacing) {
-      if reveal.isComplete {
-        mark
-        name(Text(verbatim: "Dew").foregroundStyle(.primary))
-      } else {
-        let timing = IntroTiming.current
-        let t = reveal.frame.writeTime
-        // Brought in by the ring wiping the dew instead (`SignInIntroGlide`): in place from the start.
-        let byRing = timing.nameByRing > 0
-        let mark = byRing ? (rotation: 0, scale: 1, opacity: 1) : timing.mark(at: t)
-        let word = byRing ? (opacity: 1, dx: 0, blur: 0, mask: nil) : timing.word(at: t)
-        self.mark
-          .rotationEffect(.degrees(mark.rotation))
-          .scaleEffect(mark.scale)
-          .opacity(mark.opacity)
-        name(Text(inked))
-          .modifier(SignInIntroWordReveal(word: word))
+      // One layer per letter (a character's UTF-16 index; nothing for the ones with no glyph of their own).
+      var index = 0
+      for ch in text {
+        let length = (String(ch) as NSString).length
+        let path = CGMutablePath()
+        for k in index..<min(paths.count, index + length) { path.addPath(paths[k]) }
+        let shape = StillShapeLayer()
+        shape.path = path
+        layer.addSublayer(shape)
+        letters.append(shape)
+        index += length
       }
     }
-    .accessibilityElement(children: .combine)
+    for l in letters { l.position = CGPoint(x: 0, y: baseline); l.bounds = .zero; l.anchorPoint = .zero }
   }
 
-  private var mark: some View {
-    let shape = RoundedRectangle(cornerRadius: tile * 0.225, style: .continuous)
-    let dark = colorScheme == .dark
-    return DewLogoImage().frame(width: tile, height: tile)
-      .overlay { shape.strokeBorder(dark ? Color.white.opacity(0.14) : Color.black.opacity(0.07), lineWidth: 0.5) }
-      .shadow(color: .black.opacity(dark ? 0.3 : 0.12), radius: tile / 24 + 0.6, y: tile / 40 + 0.3)
-  }
-
-  /// The name, its capitals centred on the tile (not its line box, which hangs below them).
-  private func name(_ text: Text) -> some View {
-    let capHeight = NSFont(name: DewFont.brandPostScriptName(for: .semibold), size: nameSize)?.capHeight ?? nameSize * 0.7
-    return text.font(DewFont.display(nameSize, weight: .semibold))
-      .alignmentGuide(VerticalAlignment.center) { $0[.firstTextBaseline] - capHeight / 2 }
-  }
-
-  /// The wordmark, each letter in its own ink (glyphs 1–7 of the wipe at most; the mark is 0).
-  private var inked: AttributedString {
-    var text = AttributedString()
-    for (i, letter) in "Dew".enumerated() {
-      var glyph = AttributedString(String(letter))
-      let ink = SignInIntroInk.glyph(1 + i, reveal.frame, dark: colorScheme == .dark) ?? .primary
-      // Typed in beside the mark once the ring has shown it (`IntroTiming.dewType`).
-      glyph.foregroundColor = ink.opacity(IntroTiming.current.dewLetterOpacity(at: reveal.frame.writeTime, index: i))
-      text += glyph
-    }
-    return text
+  /// Letter `i` in `color` at `opacity` (set only when it changed).
+  func paint(_ i: Int, _ color: CGColor, opacity: Float) {
+    guard i < letters.count else { return }
+    let l = letters[i]
+    if l.fillColor.map({ !CFEqual($0, color) }) ?? true { l.fillColor = color }
+    if l.opacity != opacity { l.opacity = opacity }
   }
 }
 
-/// The name beside the mark coming in: wiped in (a soft edge sweeping across it) or, blurred and faded (nothing
-/// hard-edged: a mask on a blurred word left an outline).
-private struct SignInIntroWordReveal: ViewModifier {
-  let word: (opacity: Double, dx: Double, blur: Double, mask: (Double, Double)?)
-
-  func body(content: Content) -> some View {
-    if let mask = word.mask {
-      content
-        .mask {
-          LinearGradient(stops: [.init(color: .black, location: mask.0), .init(color: .clear, location: mask.1)],
-                         startPoint: .leading, endPoint: .trailing)
-        }
-        .offset(x: word.dx)
-        .blur(radius: word.blur)
-    } else {
-      content
-        .compositingGroup()
-        .blur(radius: word.blur)
-        .opacity(word.opacity)
-        .offset(x: word.dx)
-    }
+/// The logo (`SignInLogo`): Dew's tile (42 pt, r22.5 %, a 0.5 pt edge and a soft shadow) and "Dew" (the brand font 25 semibold)
+/// 9 pt after it, its capitals centred on the tile. In the sign-in intro (`showIntro`) the mark is in place from the
+/// start (brought in by the ring, `nameByRing`) or spins and springs in, and "Dew" types in beside it a letter at a time
+/// (`dewLetterOpacity`) in the intro's ink, white on the ripple's glass turning to the text colour (`ink(glyph:)`, glyphs
+/// 1–3).
+@MainActor
+final class SignInLogo: NSView {
+  private let mark = StillLayer()
+  private let tile = StillLayer()
+  private let edge = StillShapeLayer()
+  /// The name's metrics (hidden; the letters draw it).
+  private let label = Label(labelWithString: "Dew")
+  private let name = IntroLetters()
+  private var reveal = SignInCardReveal.shown
+  private var nameMask: StillGradientLayer?
+  /// The app icon picked and whether the Mac is dark, as last read (`AppIconController` is `@Observable`: the logo
+  /// follows the App icon pick, and layout reads only these).
+  private struct Icon: Equatable {
+    var choice: String
+    var macDark: Bool
   }
-}
+  private var icon = Icon(choice: "dew", macDark: false)
+  private var iconObservation: StateObservation?
 
-/// The words' ink in the intro: white on the ripple's glass, turning to the card's text colour as its glass comes in
-/// (light: white → black at the label's 85 %, glyph by glyph); dark keeps it white.
-enum SignInIntroInk {
-  static func color(_ ink: Double?, dark: Bool) -> Color? {
-    guard let k = ink else { return nil }
-    return dark ? Color.white.opacity(0.92) : Color(red: 1 - k, green: 1 - k, blue: 1 - k).opacity(1 - 0.15 * k)
+  private static func readIcon() -> Icon {
+    Icon(choice: AppIconController.shared.choice.rawValue, macDark: AppIconController.shared.macDark)
   }
 
-  /// Glyph `i`'s ink at `frame` (`IntroTiming.inkGlyph`); nil at rest: the text colour.
-  static func glyph(_ i: Int, _ frame: IntroFrame, dark: Bool) -> Color? {
-    guard frame.ink != nil else { return nil }
-    return color(dark ? 0 : IntroTiming.current.inkGlyph(i, at: frame.rippleTime), dark: dark)
-  }
-}
-
-/// "welcome home", on two lines, with the brand's three-stroke spark at its top right. In the intro it types itself in,
-/// a letter at a time in the intro's ink, laid out as at rest from the first letter so nothing shifts; then the strokes
-/// pop. On the intro's glass it's one row ("Dew", then "welcome home" on one line, then Get started), "home" beside
-/// "welcome", centred where the two lines are; it drops to its own line as the words glide into place.
-struct SignInWelcomeTitle: View {
-  var size: CGFloat = 50
-  @Environment(\.signInReveal) private var reveal
-  @Environment(\.colorScheme) private var colorScheme
-
-  var body: some View {
-    // 1 on the glass (one row), 0 in place (two lines).
-    let row = reveal.isComplete ? 0 : 1 - IntroTiming.current.glide(at: reveal.frame.signTime)
-    lettering
-      .font(DewFont.display(size, weight: .bold))
-      .lineSpacing(-size * 0.18)
-      .fixedSize()
-      .textRenderer(OneRow(row: row, space: Self.spaceWidth(size)))
-      .overlay(alignment: .topTrailing) { SignInSpark(size: size).offset(x: Self.oneRowExtra(size) / 2 * row) }
-      .accessibilityLabel(Text(verbatim: "welcome home"))
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    iconObservation?.cancel()
+    iconObservation = nil
+    guard window != nil else { return }
+    icon = Self.readIcon()
+    needsLayout = true
+    iconObservation = StateObservation(value: { Self.readIcon() }, changed: { [weak self] _ in
+      self?.icon = Self.readIcon()
+      self?.needsLayout = true
+    })
   }
 
-  /// How far "home" still has to go at `row` (1 on one row, 0 in place), down and across (each 1 → 0): one arc, falling
-  /// away from "welcome" first and swinging under it as it lands, so it never runs over it and never turns a corner.
-  static func homeSlide(_ row: Double) -> (down: Double, across: Double) {
-    let p = IntroEase.clamp01(1 - row)
-    return (pow(1 - p, 3), 1 - p * p)
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    tile.contentsGravity = .resizeAspect
+    mark.addSublayer(tile)
+    edge.fillColor = nil
+    edge.lineWidth = 0.5
+    mark.addSublayer(edge)
+    layer?.addSublayer(mark)
+    label.font = SignInFonts.display(25, semibold: true)
+    label.isHidden = true
+    addSubview(label)
+    layer?.addSublayer(name.layer)
+    setAccessibilityElement(true)
+    setAccessibilityLabel("Dew")
   }
 
-  /// How much wider the line is on one row than on two: a space and "home".
-  static func oneRowExtra(_ size: CGFloat = 50) -> CGFloat {
-    spaceWidth(size) + width("home", size)
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override var fittingSize: NSSize {
+    NSSize(width: 42 + 9 + label.intrinsicContentSize.width - 4, height: 42)
   }
 
-  private static func spaceWidth(_ size: CGFloat) -> CGFloat { width(" ", size) }
-
-  private static func width(_ text: String, _ size: CGFloat) -> CGFloat {
-    guard let font = NSFont(name: DewFont.brandPostScriptName(for: .bold), size: size) else { return size * 0.3 * CGFloat(text.count) }
-    return (text as NSString).size(withAttributes: [.font: font]).width
+  /// The intro's moment (from the card's `SignInIntroScope`): only layer properties change.
+  func showIntro(_ reveal: SignInCardReveal) {
+    guard reveal != self.reveal else { return }
+    self.reveal = reveal
+    applyIntro()
   }
 
-  /// The second line beside the first (`row` 1) or under it (0), the row centred where the two lines are.
-  private struct OneRow: TextRenderer {
-    var row: Double
-    let space: CGFloat
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
 
-    var animatableData: Double {
-      get { row }
-      set { row = newValue }
-    }
-
-    func draw(layout: Text.Layout, in context: inout GraphicsContext) {
-      let lines = Array(layout)
-      guard row > 0, lines.count == 2 else {
-        for line in lines { context.draw(line) }
-        return
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let dark = ColorMath.isDark(appearance)
+    let choice = icon.choice
+    if let image = DewImage.nsImage(named: choice == "dew" ? "logo_icon" : "logo_icon_\(choice)") {
+      var cg: CGImage?
+      NSAppearance(named: icon.macDark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
+        cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
       }
-      let first = lines[0].typographicBounds, second = lines[1].typographicBounds
-      let slide = SignInWelcomeTitle.homeSlide(row)
-      // The row stays centred as it closes up, on the glide's own clock, so "welcome" only ever moves one way.
-      let shift = -(space + second.width) / 2 * row
-      var a = context
-      a.translateBy(x: shift, y: 0)
-      a.draw(lines[0])
-      var b = context
-      b.translateBy(x: shift + (first.width + space) * slide.across, y: (first.origin.y - second.origin.y) * slide.down)
-      b.draw(lines[1])
+      tile.contents = cg
     }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    mark.bounds = CGRect(x: 0, y: 0, width: 42, height: 42)
+    mark.position = CGPoint(x: 21, y: 21)
+    tile.frame = mark.bounds
+    tile.shadowOpacity = 1
+    tile.shadowColor = NSColor.black.withAlphaComponent(dark ? 0.3 : 0.12).cgColor
+    tile.shadowRadius = 42 / 24 + 0.6
+    tile.shadowOffset = CGSize(width: 0, height: -(42 / 40 + 0.3))
+    edge.frame = mark.bounds
+    edge.path = Shapes.continuous(CGRect(x: 0.25, y: 0.25, width: 41.5, height: 41.5), radius: 42 * 0.225)
+    edge.strokeColor = (dark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.07)).cgColor
+    let font = label.font ?? SignInFonts.display(25, semibold: true)
+    // The baseline where the capitals' middle meets the tile's.
+    let baseline = 21 + font.capHeight / 2
+    name.set("Dew", font: font, baseline: 0)
+    name.layer.bounds = CGRect(x: 0, y: -font.ascender, width: name.width, height: font.ascender - font.descender)
+    name.layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+    name.layer.position = CGPoint(x: 42 + 9 + name.width / 2, y: baseline + (-font.ascender + (font.ascender - font.descender) / 2))
+    CATransaction.commit()
+    applyIntro()
   }
 
-  @ViewBuilder private var lettering: some View {
-    if reveal.isComplete {
-      Text(verbatim: "welcome\nhome").foregroundStyle(.primary)
-    } else {
-      Text(typed)
-    }
-  }
-
-  /// Each letter in its own ink (glyphs 8–18 of the wipe), at its own fade.
-  private var typed: AttributedString {
+  private func applyIntro() {
+    let dark = ColorMath.isDark(effectiveAppearance)
+    let text = NSColor.labelColor.cgColor(in: effectiveAppearance)
     let timing = IntroTiming.current
-    var text = AttributedString()
+    let t = reveal.frame.writeTime
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    for i in 0..<3 {
+      let ink = reveal.isComplete ? nil : SignInReveal.ink(glyph: 1 + i, frame: reveal.frame, dark: dark)
+      let opacity = reveal.isComplete ? 1 : timing.dewLetterOpacity(at: t, index: i)
+      name.paint(i, ink?.cgColor ?? text, opacity: Float(opacity))
+    }
+    // Brought in by the ring wiping the dew instead (`nameByRing`): in place from the start.
+    if reveal.isComplete || timing.nameByRing > 0 {
+      mark.transform = CATransform3DIdentity
+      mark.opacity = 1
+      name.layer.transform = CATransform3DIdentity
+      name.layer.opacity = 1
+      name.layer.filters = nil
+      name.layer.mask = nil
+    } else {
+      let m = timing.mark(at: t)
+      mark.transform = CATransform3DRotate(CATransform3DMakeScale(CGFloat(m.scale), CGFloat(m.scale), 1), CGFloat(m.rotation) * .pi / 180, 0, 0, 1)
+      mark.opacity = Float(m.opacity)
+      let word = timing.word(at: t)
+      name.layer.transform = CATransform3DMakeTranslation(CGFloat(word.dx), 0, 0)
+      name.layer.opacity = Float(word.opacity)
+      if word.blur > 0.01 {
+        if !layerUsesCoreImageFilters { layerUsesCoreImageFilters = true }
+        name.layer.filters = PreviewInk.blur(CGFloat(word.blur)).map { [$0] }
+      } else {
+        name.layer.filters = nil
+      }
+      if let edges = word.mask {
+        // Wiped in: a soft edge sweeping across it, left to right.
+        let mask = nameMask ?? StillGradientLayer()
+        nameMask = mask
+        mask.startPoint = CGPoint(x: 0, y: 0.5)
+        mask.endPoint = CGPoint(x: 1, y: 0.5)
+        mask.colors = [NSColor.black.cgColor, NSColor.clear.cgColor]
+        mask.locations = [NSNumber(value: edges.0), NSNumber(value: edges.1)]
+        mask.frame = name.layer.bounds
+        name.layer.mask = mask
+      } else {
+        name.layer.mask = nil
+      }
+    }
+    CATransaction.commit()
+  }
+}
+
+/// "welcome home" on two lines (the brand font 50 bold, at the font's own line height) with the brand's three-stroke spark at
+/// its top right (fig, raspberry, mandarin capsules). In the sign-in intro (`showIntro`, `SignInWelcomeTitle`) it types
+/// itself in a letter at a time (`letterOpacity`) in the intro's ink (`ink(glyph:)`, glyphs 8–18), laid out as at rest
+/// from the first letter; on the glass it's one row, "home" beside "welcome", centred where the two lines are, and
+/// drops to its own line as the words glide into place (`homeSlide`); then the strokes pop in one after another
+/// (`stroke(at:)`). Each letter is its own shape layer: a frame sets fills, opacities and transforms only.
+@MainActor
+final class SignInWelcomeTitle: NSView, ListRow {
+  /// The two lines' metrics (hidden; the letters draw them).
+  private let label = Label(labelWithString: "")
+  private let lines = [IntroLetters(), IntroLetters()]
+  private var strokes: [CAShapeLayer] = []
+  /// Each stroke's place and turn at rest, about the spark's middle.
+  private var strokeRest: [(position: CGPoint, angle: CGFloat)] = []
+  private var sparkCenter = CGPoint.zero
+  private let size: CGFloat = 50
+  private var reveal = SignInCardReveal.shown
+  private var lineHeight: CGFloat = 0
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    let font = SignInFonts.display(size, bold: true)
+    // The lines keep the font's own height, with no extra spacing.
+    label.attributedStringValue = NSAttributedString(string: "welcome\nhome", attributes: [.font: font, .foregroundColor: NSColor.labelColor])
+    label.maximumNumberOfLines = 2
+    label.isHidden = true
+    addSubview(label)
+    for line in lines { layer?.addSublayer(line.layer) }
+    // The catalog's fig, raspberry and mandarin, their light values in both appearances.
+    for color in [BrandColor.fig.nsColor(dark: false), BrandColor.raspberry.nsColor(dark: false), BrandColor.mandarin.nsColor(dark: false)] {
+      let s = StillShapeLayer()
+      // Display P3: blended unclamped (`NSColor.composable`).
+      s.fillColor = NSColor.composable(color.cgColor)
+      layer?.addSublayer(s)
+      strokes.append(s)
+    }
+    setAccessibilityElement(true)
+    setAccessibilityLabel("welcome home")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override var fittingSize: NSSize {
+    let s = label.intrinsicContentSize
+    return NSSize(width: s.width - 4, height: s.height)
+  }
+
+  func height(width: CGFloat) -> CGFloat { label.intrinsicContentSize.height }
+
+  /// The intro's moment (from the card's `SignInIntroScope`): only layer properties change.
+  func showIntro(_ reveal: SignInCardReveal) {
+    guard reveal != self.reveal else { return }
+    self.reveal = reveal
+    applyIntro()
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    let font = SignInFonts.display(size, bold: true)
+    lineHeight = NSLayoutManager().defaultLineHeight(for: font)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    for (k, word) in ["welcome", "home"].enumerated() {
+      lines[k].set(word, font: font, baseline: font.ascender)
+      lines[k].layer.anchorPoint = .zero
+      lines[k].layer.bounds = CGRect(x: 0, y: 0, width: lines[k].width, height: lineHeight)
+      lines[k].layer.position = CGPoint(x: 0, y: CGFloat(k) * lineHeight)
+    }
+    // The spark (`SignInSpark`, `.overlay(alignment: .topTrailing)`): its box (the widest capsule's, 0.06 × 0.22 size)
+    // at the title's top right, moved (0.22, −0.08) × size; each capsule 0.06 × size wide, turned and moved from the
+    // box's middle.
+    sparkCenter = CGPoint(x: bounds.width - size * 0.03 + size * 0.22, y: size * 0.11 - size * 0.08)
+    let specs: [(h: CGFloat, angle: CGFloat, dx: CGFloat, dy: CGFloat)] = [(0.22, 10, -0.06, -0.04), (0.2, 55, 0.06, 0.04), (0.16, 95, 0.1, 0.2)]
+    strokeRest = []
+    for (k, spec) in specs.enumerated() {
+      let w = size * 0.06, h = size * spec.h
+      let path = CGMutablePath()
+      path.addRoundedRect(in: CGRect(x: -w / 2, y: -h / 2, width: w, height: h), cornerWidth: w / 2, cornerHeight: w / 2)
+      strokes[k].path = path
+      strokeRest.append((CGPoint(x: size * spec.dx, y: size * spec.dy), spec.angle * .pi / 180))
+    }
+    CATransaction.commit()
+    applyIntro()
+  }
+
+  private func applyIntro() {
+    guard strokeRest.count == strokes.count, lines[0].letters.count == 7 else { return }
+    let appearance = effectiveAppearance
+    let dark = ColorMath.isDark(appearance)
+    let text = NSColor.labelColor.cgColor(in: appearance)
+    let timing = IntroTiming.current
+    let complete = reveal.isComplete
+    let t = reveal.frame.writeTime
+    // 1 on the glass (one row), 0 in place (two lines).
+    let row = complete ? 0 : 1 - timing.glide(at: reveal.frame.signTime)
+    let space = (" " as NSString).size(withAttributes: [.font: SignInFonts.display(size, bold: true)]).width
+    let slide = SignInReveal.homeSlide(row)
+    // The row stays centred as it closes up, on the glide's own clock, so "welcome" only ever moves one way.
+    let shift = -(space + lines[1].width) / 2 * CGFloat(row)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    lines[0].layer.transform = row > 0 ? CATransform3DMakeTranslation(shift, 0, 0) : CATransform3DIdentity
+    lines[1].layer.transform = row > 0
+      ? CATransform3DMakeTranslation(shift + (lines[0].width + space) * CGFloat(slide.across), -lineHeight * CGFloat(slide.down), 0)
+      : CATransform3DIdentity
     var index = 0
-    for (line, word) in ["welcome", "home"].enumerated() {
-      if line > 0 { text += AttributedString("\n") }
-      for letter in word {
-        var typed = AttributedString(String(letter))
-        let ink = SignInIntroInk.glyph(8 + index, reveal.frame, dark: colorScheme == .dark) ?? .primary
-        typed.foregroundColor = ink.opacity(timing.letterOpacity(at: reveal.frame.writeTime, index: index, line: line))
-        text += typed
+    for (k, line) in lines.enumerated() {
+      for i in line.letters.indices {
+        let ink = complete ? nil : SignInReveal.ink(glyph: 8 + index, frame: reveal.frame, dark: dark)
+        let opacity = complete ? 1 : timing.letterOpacity(at: t, index: index, line: k)
+        line.paint(i, ink?.cgColor ?? text, opacity: Float(opacity))
         index += 1
       }
     }
-    return text
-  }
-}
-
-/// One of the title's three strokes popping in.
-private struct SignInIntroStroke: ViewModifier {
-  let index: Int
-  @Environment(\.signInReveal) private var reveal
-
-  func body(content: Content) -> some View {
-    let pop = reveal.isComplete ? (scale: 1.0, opacity: 1.0) : IntroTiming.current.stroke(at: reveal.frame.writeTime, index: index)
-    content.scaleEffect(pop.scale).opacity(pop.opacity)
-  }
-}
-
-/// The brand's three strokes at the top right of a hero line ("welcome home", setup's "you're in,"), for type of `size`.
-/// In the sign-in intro they pop in one after another (`SignInIntroStroke`); everywhere else they're simply there.
-struct SignInSpark: View {
-  let size: CGFloat
-
-  var body: some View {
-    ZStack {
-      Capsule().fill(SignInCardColors.fig).frame(width: size * 0.06, height: size * 0.22)
-        .rotationEffect(.degrees(10)).offset(x: -size * 0.06, y: -size * 0.04)
-        .modifier(SignInIntroStroke(index: 0))
-      Capsule().fill(SignInCardColors.raspberry).frame(width: size * 0.06, height: size * 0.2)
-        .rotationEffect(.degrees(55)).offset(x: size * 0.06, y: size * 0.04)
-        .modifier(SignInIntroStroke(index: 1))
-      Capsule().fill(SignInCardColors.mandarin).frame(width: size * 0.06, height: size * 0.16)
-        .rotationEffect(.degrees(95)).offset(x: size * 0.1, y: size * 0.2)
-        .modifier(SignInIntroStroke(index: 2))
+    // The spark follows the row's end (`offset(x: oneRowExtra / 2 * row)`); each stroke pops about the spark's middle.
+    let center = CGPoint(x: sparkCenter.x + SignInReveal.oneRowExtra(size) / 2 * CGFloat(row), y: sparkCenter.y)
+    for (k, stroke) in strokes.enumerated() {
+      let pop = complete ? (scale: 1.0, opacity: 1.0) : timing.stroke(at: t, index: k)
+      let s = CGFloat(pop.scale), rest = strokeRest[k]
+      stroke.position = CGPoint(x: center.x + rest.position.x * s, y: center.y + rest.position.y * s)
+      stroke.setAffineTransform(CGAffineTransform(rotationAngle: rest.angle).scaledBy(x: s, y: s))
+      stroke.opacity = Float(pop.opacity)
     }
-    .offset(x: size * 0.22, y: -size * 0.08)
-    .accessibilityHidden(true)
+    CATransaction.commit()
   }
 }
 
-/// A step's heading in the column, where "welcome home" was ("Check your email").
-struct SignInStepTitle: View {
-  let text: String
+/// A card button (`SignInCardButtonStyle`): 14 pt medium, 12 × 10 pt in, r9, full width; Google and secondary white at
+/// 75 % (10 % dark) with a 10 % edge, Apple black (white dark), primary the mandarin; pressed 82 % and 98.5 %; 50 %
+/// while it can't be pressed.
+@MainActor
+final class SignInButton: NSView, ListRow {
+  /// Enabled to VoiceOver as it's enabled to a click: a button that can't be pressed reads disabled.
+  override func isAccessibilityEnabled() -> Bool { isEnabledButton }
+  /// Takes the first click into a window that isn't key (`StandardButton`'s note).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  enum Kind { case google, apple, primary, secondary }
 
-  var body: some View {
-    Text(text)
-      .font(DewFont.display(30, weight: .bold))
-      .foregroundStyle(.primary)
-      .fixedSize(horizontal: false, vertical: true)
-  }
-}
-
-/// A step's line under its title, grey ("You're in. This name goes on your Dew account.").
-struct SignInStepText: View {
-  let text: String
-
-  var body: some View {
-    Text(verbatim: text)
-      .font(.system(size: 14))
-      .foregroundStyle(.secondary)
-      .fixedSize(horizontal: false, vertical: true)
-  }
-}
-
-/// The column's buttons, full width: Google's light glass, Apple's black (white in dark), flat mandarin with an ink label
-/// for a step's main action, and a quiet one for the rest. Setup's steps: `action`, the step's main action (40 pt,
-/// semibold, a soft mandarin shadow; never faded), and `quiet`, plain text under it ("Start fresh", "Not now").
-struct SignInCardButtonStyle: ButtonStyle {
-  enum Kind { case google, apple, primary, secondary, action, quiet }
-  let kind: Kind
-  init(_ kind: Kind) { self.kind = kind }
-
-  @Environment(\.colorScheme) private var colorScheme
-  @Environment(\.isEnabled) private var isEnabled
-
-  @ViewBuilder
-  func makeBody(configuration: Configuration) -> some View {
-    Group {
-      switch kind {
-      case .action: action(configuration)
-      case .quiet: quiet(configuration)
-      default: card(configuration)
-      }
-    }
-    .dewButtonPointer()
+  private let kind: Kind
+  private let label = Label(labelWithString: "")
+  private let icon = StillLayer()
+  private let image: NSImage?
+  private let symbol: String?
+  private let action: () -> Void
+  private let edge = StillShapeLayer()
+  var isEnabledButton = true { didSet { needsLayout = true; if isEnabledButton != oldValue { Pointer.refresh(self) } } }
+  private var pressed = false
+  /// How far the sign-in intro has brought it in (`signInReveal(.button(…))`), composed with its own press and fade.
+  var introReveal = IntroRevealState.shown {
+    didSet { if introReveal != oldValue { applyMotion() } }
   }
 
-  private func card(_ configuration: Configuration) -> some View {
-    let dark = colorScheme == .dark
-    let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
-    return configuration.label
-      .font(.system(size: 14, weight: .medium))
-      .lineLimit(1)
-      .frame(maxWidth: .infinity)
-      .padding(.vertical, 10)
-      .padding(.horizontal, 12)
-      .foregroundStyle(foreground(dark: dark))
-      .background {
-        switch kind {
-        case .apple:
-          shape.fill(dark ? Color.white : Color.black)
-        case .primary:
-          shape.fill(SignInCardColors.accent)
-        default:
-          shape.fill(Color.white.opacity(dark ? 0.1 : 0.75))
-            .overlay { shape.strokeBorder(Color.primary.opacity(0.1), lineWidth: 1) }
-        }
-      }
-      .contentShape(shape)
-      .opacity(isEnabled ? (configuration.isPressed ? 0.82 : 1) : 0.5)
-      .scaleEffect(configuration.isPressed ? 0.985 : 1)
+  init(kind: Kind, title: String, image: NSImage? = nil, symbol: String? = nil, action: @escaping () -> Void) {
+    self.kind = kind
+    self.image = image
+    self.symbol = symbol
+    self.action = action
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.cornerRadius = 9
+    layer?.cornerCurve = .continuous
+    edge.fillColor = nil
+    edge.lineWidth = 1
+    layer?.addSublayer(edge)
+    icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(icon)
+    label.font = .systemFont(ofSize: 14, weight: .medium)
+    label.stringValue = title
+    label.lineBreakMode = .byTruncatingMiddle
+    addSubview(label)
+    setAccessibilityRole(.button)
+    setAccessibilityElement(true)
+    setAccessibilityLabel(title)
+    Pointer.button(self) { [weak self] in self?.isEnabledButton ?? false }
   }
 
-  private func action(_ configuration: Configuration) -> some View {
-    let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
-    return configuration.label
-      .font(.system(size: 14, weight: .semibold))
-      .foregroundStyle(SignInCardColors.onAccent)
-      .lineLimit(1)
-      .frame(maxWidth: .infinity)
-      .frame(height: 40)
-      .background {
-        // Flat: no shadow in the accent (no glow under action buttons).
-        shape.fill(SignInCardColors.accent)
-      }
-      .contentShape(shape)
-      .opacity(configuration.isPressed ? 0.85 : 1)
-      .scaleEffect(configuration.isPressed ? 0.985 : 1)
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func tagE2E(_ id: String) {
+    setAccessibilityIdentifier(id)
+    ViewAnchors.tag(self, id)
   }
 
-  private func quiet(_ configuration: Configuration) -> some View {
-    configuration.label
-      .font(.system(size: 13, weight: .medium))
-      .foregroundStyle(.secondary)
-      .lineLimit(1)
-      .frame(maxWidth: .infinity)
-      .frame(height: 30)
-      .contentShape(Rectangle())
-      .opacity(isEnabled ? (configuration.isPressed ? 0.6 : 1) : 0.4)
-  }
+  func height(width: CGFloat) -> CGFloat { ceil(label.intrinsicContentSize.height) + 20 }
 
-  private func foreground(dark: Bool) -> Color {
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let dark = ColorMath.isDark(appearance)
+    let fill: NSColor
+    let ink: NSColor
     switch kind {
-    case .google, .secondary, .quiet: return .primary
-    case .apple: return dark ? .black : .white
-    case .primary, .action: return SignInCardColors.onAccent
+    case .apple:
+      fill = dark ? .white : .black
+      ink = dark ? .black : .white
+    case .primary:
+      fill = SignInCard.accent
+      ink = SignInCard.onAccent
+    default:
+      fill = NSColor.white.withAlphaComponent(dark ? 0.1 : 0.75)
+      ink = .labelColor
+    }
+    layer?.backgroundColor = fill.cgColor(in: appearance)
+    edge.isHidden = kind == .apple || kind == .primary
+    edge.frame = bounds
+    edge.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 8.5)
+    edge.strokeColor = NSColor.labelColor.opacity(0.1).cgColor(in: appearance)
+    label.textColor = ink
+    let ls = label.intrinsicContentSize
+    var glyphWidth: CGFloat = 0
+    if let image {
+      SymbolImages.clear(icon); icon.contents = image
+      glyphWidth = 14
+      icon.bounds = CGRect(x: 0, y: 0, width: 14, height: 14)
+    } else if let symbol, let g = SymbolImages.image(symbol, pointSize: kind == .secondary ? 13 : 14, color: ink, appearance: appearance,
+                                                     scale: window?.backingScaleFactor ?? 2) {
+      g.apply(to: icon)
+      glyphWidth = g.size.width
+      icon.bounds = CGRect(origin: .zero, size: g.size)
+    }
+    let total = (glyphWidth > 0 ? glyphWidth + 8 : 0) + min(ls.width - 4, bounds.width - 24)
+    var x = (bounds.width - total) / 2
+    if glyphWidth > 0 {
+      icon.position = CGPoint(x: x + glyphWidth / 2, y: bounds.midY)
+      x += glyphWidth + 8
+    }
+    label.frame = CGRect(x: x - 2, y: (bounds.height - ls.height) / 2, width: min(ls.width, bounds.width - 24 + 4), height: ls.height)
+    applyMotion()
+  }
+
+  /// Its fade (disabled 50 %, pressed 82 %) and press (98.5 %) inside the intro's reveal (faded, scaled about its
+  /// middle, moved, blurred: `signInReveal`).
+  private func applyMotion() {
+    alphaValue = (isEnabledButton ? (pressed ? 0.82 : 1) : 0.5) * CGFloat(introReveal.opacity)
+    guard let layer else { return }
+    let s: CGFloat = pressed ? 0.985 : 1
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.transform = SignInReveal.transform(scale: s * CGFloat(introReveal.scale), dx: CGFloat(introReveal.dx), dy: CGFloat(introReveal.dy), of: layer)
+    CATransaction.commit()
+    if introReveal.blur > 0.01 {
+      if !layerUsesCoreImageFilters { layerUsesCoreImageFilters = true }
+      contentFilters = PreviewInk.blur(CGFloat(introReveal.blur)).map { [$0] } ?? []
+    } else if !contentFilters.isEmpty {
+      contentFilters = []
+    }
+  }
+
+  private func press(_ on: Bool) {
+    pressed = on
+    applyMotion()
+  }
+
+  // Pointer action: none — a button
+  override func mouseDown(with event: NSEvent) { if isEnabledButton { press(true) } }
+  // Pointer action: none — a button
+  override func mouseUp(with event: NSEvent) {
+    guard pressed else { return }
+    press(false)
+    if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
+  }
+}
+
+/// A field (`SignInFieldRow`'s): plain, 14 pt, 12 × 10 pt in, on primary at 5 % (8 % dark) with an 8 % edge, r9.
+@MainActor
+final class SignInField: NSView {
+  /// A tap area takes no click into a window that isn't key or with Dew behind (the window-activating click only brings
+  /// the window forward); a background test run's posted press is no such click (`ActivatingPress`).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !ActivatingPress.isActivating(in: window) }
+  let field = NSTextField()
+  private let edge = StillShapeLayer()
+  var isEnabled = true { didSet { field.isEnabled = isEnabled } }
+
+  var value: String {
+    get { field.stringValue }
+    set { field.stringValue = newValue }
+  }
+
+  init(placeholder: String, font: NSFont = .systemFont(ofSize: 14)) {
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.cornerRadius = 9
+    layer?.cornerCurve = .continuous
+    edge.fillColor = nil
+    edge.lineWidth = 1
+    layer?.addSublayer(edge)
+    field.isBordered = false
+    field.drawsBackground = false
+    field.focusRingType = .none
+    field.font = font
+    field.placeholderString = placeholder
+    field.cell?.isScrollable = true
+    field.cell?.wraps = false
+    addSubview(field)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  var height: CGFloat { ceil(field.intrinsicContentSize.height) + 20 }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let dark = ColorMath.isDark(appearance)
+    layer?.backgroundColor = NSColor.labelColor.opacity(dark ? 0.08 : 0.05).cgColor(in: appearance)
+    edge.frame = bounds
+    edge.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 8.5)
+    edge.strokeColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
+    let fh = field.intrinsicContentSize.height
+    field.frame = CGRect(x: 12 - 2, y: (bounds.height - fh) / 2, width: bounds.width - 24 + 4, height: fh)
+  }
+
+  // Pointer action: none — a click focuses the field
+  override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(field) }
+}
+
+/// A field with its arrow (`SignInFieldRow`): the field, 8 pt, the mandarin arrow (40 × 38, r9; 50 % while it can't go).
+@MainActor
+final class SignInFieldRow: NSView, ListRow {
+  /// Takes the first click into a window that isn't key (`StandardButton`'s note).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  private let fieldView: SignInField
+  private let arrow = StillLayer()
+  private let glyph = StillLayer()
+  /// Greyed (50 %), with no pointing hand, and a click does nothing.
+  var disabled: Bool {
+    didSet {
+      guard disabled != oldValue else { return }
+      needsLayout = true
+      Pointer.refresh(arrowBox)
+    }
+  }
+  private let submit: () -> Void
+  /// The arrow takes the first click into a window that isn't key, as the row does (`StandardButton`'s note); the
+  /// field's well doesn't: the click that makes the window key doesn't focus it (the first-click spec's tap areas).
+  private let arrowBox: NSView = FirstMouseFromSuperview()
+  private var pressed = false
+
+  init(field: SignInField, buttonID: String, disabled: Bool, submit: @escaping () -> Void) {
+    fieldView = field
+    self.disabled = disabled
+    self.submit = submit
+    super.init(frame: .zero)
+    addSubview(field)
+    arrowBox.wantsLayer = true
+    arrowBox.layer?.cornerRadius = 9
+    arrowBox.layer?.cornerCurve = .continuous
+    glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    arrowBox.layer?.addSublayer(glyph)
+    arrowBox.setAccessibilityRole(.button)
+    arrowBox.setAccessibilityElement(true)
+    arrowBox.setAccessibilityLabel("Continue")
+    arrowBox.setAccessibilityIdentifier(buttonID)
+    ViewAnchors.tag(arrowBox, buttonID)
+    addSubview(arrowBox)
+    Pointer.button(arrowBox) { [weak self] in self.map { !$0.disabled } ?? false }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func height(width: CGFloat) -> CGFloat { max(fieldView.height, 38) }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let fh = fieldView.height
+    fieldView.frame = CGRect(x: 0, y: (bounds.height - fh) / 2, width: bounds.width - 8 - 40, height: fh)
+    arrowBox.frame = CGRect(x: bounds.width - 40, y: (bounds.height - 38) / 2, width: 40, height: 38)
+    arrowBox.layer?.backgroundColor = SignInCard.accent.cgColor(in: appearance)
+    arrowBox.alphaValue = disabled ? 0.5 : (pressed ? 0.82 : 1)
+    if let g = SymbolImages.image("arrow.right", pointSize: 14, weight: .semibold, color: SignInCard.onAccent, appearance: appearance,
+                                 scale: window?.backingScaleFactor ?? 2) {
+      g.apply(to: glyph)
+      glyph.frame = CGRect(x: (40 - g.size.width) / 2, y: (38 - g.size.height) / 2, width: g.size.width, height: g.size.height)
+    }
+  }
+
+  // Pointer action: none — a click focuses the field
+  override func mouseDown(with event: NSEvent) {
+    guard !disabled, arrowBox.frame.contains(convert(event.locationInWindow, from: nil)) else { return super.mouseDown(with: event) }
+    pressed = true
+    arrowBox.layer?.transform = PeekSpring.transform(scale: CGSize(width: 0.97, height: 0.97), of: arrowBox.layer!, size: arrowBox.bounds.size)
+    needsLayout = true
+  }
+
+  // Pointer action: none — a click focuses the field
+  override func mouseUp(with event: NSEvent) {
+    guard pressed else { return }
+    pressed = false
+    arrowBox.layer?.transform = CATransform3DIdentity
+    needsLayout = true
+    if arrowBox.frame.contains(convert(event.locationInWindow, from: nil)) { submit() }
+  }
+}
+
+/// "or" between the providers and the email (12 pt, grey) with a primary-at-12 % line either side, 8 pt apart.
+@MainActor
+final class SignInOrDivider: NSView, ListRow {
+  private let label = Label(labelWithString: "or")
+  private let left = StillLayer()
+  private let right = StillLayer()
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    layer?.addSublayer(left)
+    layer?.addSublayer(right)
+    label.font = .systemFont(ofSize: 12)
+    addSubview(label)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func height(width: CGFloat) -> CGFloat { ceil(label.intrinsicContentSize.height) }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    label.textColor = .secondaryLabelColor
+    let ls = label.intrinsicContentSize
+    label.frame = CGRect(x: (bounds.width - ls.width) / 2, y: 0, width: ls.width, height: ls.height)
+    let lw = (bounds.width - (ls.width - 4) - 16) / 2
+    for (k, line) in [left, right].enumerated() {
+      line.frame = CGRect(x: k == 0 ? 0 : bounds.width - lw, y: bounds.height / 2, width: lw, height: 1)
+      line.backgroundColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)
     }
   }
 }
 
-/// A field in its well with the arrow that sends it (the email, a pasted link, a name).
-struct SignInFieldRow<Field: View>: View {
-  /// E2E ids of the field's well (a probe on a plain text field itself lands in the field's own scroll view) and of
-  /// the arrow.
-  let fieldID: String
-  let buttonID: String
-  var disabled = false
-  /// A click in the well, around the field: focus it.
-  var focus: () -> Void = {}
-  let submit: () -> Void
-  @ViewBuilder let field: Field
-  @Environment(\.colorScheme) private var colorScheme
+/// `Label(message, systemImage: "exclamationmark.triangle.fill")` in the alert colour: the card's error lines.
+extension SignInModalLabel: ListRow {
+  func height(width: CGFloat) -> CGFloat { size(for: width).height }
+}
 
-  var body: some View {
-    let dark = colorScheme == .dark
-    let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
-    HStack(spacing: 8) {
-      field
-        .textFieldStyle(.plain)
-        .font(.system(size: 14))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background {
-          shape.fill(Color.primary.opacity(dark ? 0.08 : 0.05))
-            .overlay { shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 1) }
-            .contentShape(shape)
-            .onTapGesture(perform: focus)
-        }
-        .e2eFrame(fieldID)
-      Button(action: submit) {
-        Image(systemName: "arrow.right")
-          .font(.system(size: 14, weight: .semibold))
-          .foregroundStyle(SignInCardColors.onAccent)
-          .frame(width: 40, height: 38)
-          .background { shape.fill(SignInCardColors.accent) }
-          .contentShape(shape)
-      }
-      .buttonStyle(SignInPressStyle())
-      .disabled(disabled)
-      .accessibilityLabel(Text(verbatim: "Continue"))
-      .e2eFrame(buttonID)
+/// `LoadingEllipsisText` at 12.5 pt in grey (a dot more every 0.4 s, up to three: the modal's `SignInModalLoading`),
+/// and a link 10 pt after the words when given, centred on each other: it moves with the dots. A new dot lays out only
+/// this row.
+@MainActor
+final class SignInLoadingRow: NSView, ListRow {
+  private let loading: SignInModalLoading
+  private let cancel: SignInLink?
+  private static let gap: CGFloat = 10
+
+  init(_ text: String, cancel: SignInLink? = nil) {
+    loading = SignInModalLoading(text: text, font: .systemFont(ofSize: 12.5))
+    self.cancel = cancel
+    super.init(frame: .zero)
+    addSubview(loading)
+    if let cancel { addSubview(cancel) }
+    loading.relayoutsUpTo = { $0 is SignInLoadingRow }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func height(width: CGFloat) -> CGFloat {
+    max(loading.size(for: width).height, cancel?.height(width: width) ?? 0)
+  }
+
+  override func layout() {
+    super.layout()
+    let l = loading.size(for: bounds.width)
+    loading.frame = CGRect(x: 0, y: (bounds.height - l.height) / 2, width: l.width, height: l.height)
+    guard let cancel else { return }
+    let c = cancel.fittingSize
+    let ch = cancel.height(width: c.width)
+    cancel.frame = CGRect(x: l.width + Self.gap, y: (bounds.height - ch) / 2, width: c.width, height: ch)
+  }
+}
+
+/// An underlined grey link (12.5 pt): "Send a new code", "Use a different email", "Skip", "Cancel".
+@MainActor
+final class SignInLink: NSView, ListRow {
+  /// Takes the first click into a window that isn't key (`StandardButton`'s note).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  private let label = Label(labelWithString: "")
+  private let action: () -> Void
+  /// Off (`.disabled`): the arrow instead of the pointing hand, and clicks do nothing; how it looks then is its owner's.
+  var isEnabled = true { didSet { if isEnabled != oldValue { Pointer.refresh(self) } } }
+
+  init(title: String, action: @escaping () -> Void) {
+    self.action = action
+    super.init(frame: .zero)
+    label.attributedStringValue = NSAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: 12.5),
+                                                                                 .underlineStyle: NSUnderlineStyle.single.rawValue,
+                                                                                 .foregroundColor: NSColor.secondaryLabelColor])
+    addSubview(label)
+    setAccessibilityRole(.button)
+    setAccessibilityElement(true)
+    setAccessibilityLabel(title)
+    Pointer.button(self) { [weak self] in self?.isEnabled ?? false }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func tagE2E(_ id: String) {
+    setAccessibilityIdentifier(id)
+    ViewAnchors.tag(self, id)
+  }
+
+  override var fittingSize: NSSize {
+    let s = label.intrinsicContentSize
+    return NSSize(width: s.width - 4, height: s.height)
+  }
+
+  func height(width: CGFloat) -> CGFloat { ceil(label.intrinsicContentSize.height) }
+
+  override func layout() {
+    super.layout()
+    let s = label.intrinsicContentSize
+    label.frame = CGRect(x: -2, y: 0, width: s.width, height: s.height)
+  }
+
+  // Pointer action: none — a button
+  override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — a button
+  override func mouseUp(with event: NSEvent) {
+    guard isEnabled else { return }
+    if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
+  }
+}
+
+/// Links side by side, 14 pt apart.
+@MainActor
+final class SignInLinks: NSView, ListRow {
+  private let links: [SignInLink]
+
+  init(links: [SignInLink]) {
+    self.links = links
+    super.init(frame: .zero)
+    for l in links { addSubview(l) }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override var fittingSize: NSSize {
+    NSSize(width: links.map { $0.fittingSize.width }.reduce(0, +) + CGFloat(max(0, links.count - 1)) * 14, height: links.map { $0.fittingSize.height }.max() ?? 0)
+  }
+
+  func height(width: CGFloat) -> CGFloat { fittingSize.height }
+
+  override func layout() {
+    super.layout()
+    var x: CGFloat = 0
+    for l in links {
+      let s = l.fittingSize
+      l.frame = CGRect(x: x, y: 0, width: s.width, height: s.height)
+      x += s.width + 14
     }
   }
 }
 
-/// A press on a button that draws its own look (the arrow).
-struct SignInPressStyle: ButtonStyle {
-  @Environment(\.isEnabled) private var isEnabled
-
-  func makeBody(configuration: Configuration) -> some View {
-    configuration.label
-      .opacity(isEnabled ? (configuration.isPressed ? 0.82 : 1) : 0.5)
-      .scaleEffect(configuration.isPressed ? 0.97 : 1)
-      .dewButtonPointer()
-  }
-}
-
-/// "or", between the providers and the email.
-struct SignInOrDivider: View {
-  var body: some View {
-    HStack(spacing: 8) {
-      Rectangle().fill(Color.primary.opacity(0.12)).frame(height: 1)
-      Text("or").font(.system(size: 12)).foregroundStyle(.secondary)
-      Rectangle().fill(Color.primary.opacity(0.12)).frame(height: 1)
-    }
-  }
-}
-
-/// "© Computer Agent Labs, Inc. <year> · Privacy Policy" (the policy opens in the default browser: signed out, the app
-/// has no pages to open it in; the modal in the app passes `open`, a page of its own).
-struct SignInFooter: View {
+/// "© Computer Agent Labs, Inc. <year> · Privacy Policy" (11 pt, grey at 80 %; the policy in the default browser, or
+/// `open`: the modal in the app opens it in a page).
+@MainActor
+final class SignInFooter: NSView {
+  /// Takes the first click into a window that isn't key (`StandardButton`'s note).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  private let label = Label(labelWithString: "")
+  private let link = Label(labelWithString: "")
   var open: (() -> Void)?
 
-  var body: some View {
-    HStack(spacing: 0) {
-      Text(verbatim: "© Computer Agent Labs, Inc. \(Calendar.current.component(.year, from: Date())) · ")
-      Button { if let open { open() } else { NSWorkspace.shared.open(DewURLs.privacyPolicy) } } label: {
-        Text("Privacy Policy").underline()
-      }
-      .buttonStyle(.dewPlain)
-      .e2eFrame("signin.privacyPolicy")
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    label.font = .systemFont(ofSize: 11)
+    label.stringValue = "© Computer Agent Labs, Inc. \(Calendar.current.component(.year, from: Date())) · "
+    addSubview(label)
+    link.attributedStringValue = NSAttributedString(string: "Privacy Policy", attributes: [
+      .font: NSFont.systemFont(ofSize: 11), .underlineStyle: NSUnderlineStyle.single.rawValue,
+    ])
+    AccessibilityFixes.setIdentifier("signin.privacyPolicy", on: link)
+    ViewAnchors.tag(link, "signin.privacyPolicy")
+    addSubview(link)
+    Pointer.button(link)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override var fittingSize: NSSize {
+    NSSize(width: label.intrinsicContentSize.width - 4 + link.intrinsicContentSize.width - 4, height: label.intrinsicContentSize.height)
+  }
+
+  override func layout() {
+    super.layout()
+    let color = NSColor.secondaryLabelColor.opacity(0.8)
+    label.textColor = color
+    link.textColor = color
+    let ls = label.intrinsicContentSize
+    label.frame = CGRect(x: -2, y: 0, width: ls.width, height: ls.height)
+    let ks = link.intrinsicContentSize
+    link.frame = CGRect(x: label.frame.maxX - 4, y: 0, width: ks.width, height: ks.height)
+  }
+
+  // Pointer action: none — a button
+  override func mouseUp(with event: NSEvent) {
+    guard link.frame.contains(convert(event.locationInWindow, from: nil)) else { return }
+    if let open { open() } else { NSWorkspace.shared.open(DewURLs.privacyPolicy) }
+  }
+}
+
+extension SignInCard {
+  /// `WelcomeAppleWebView` in `RoundedRectangle(cornerRadius: 12)`, with a 1 pt primary 8 % `strokeBorder` over it.
+  final class ApplePage: NSView {
+    let webView: NSView
+    private let line = CAShapeLayer()
+
+    init(webView: NSView) {
+      self.webView = webView
+      super.init(frame: .zero)
+      wantsLayer = true
+      layer?.cornerRadius = 12
+      layer?.cornerCurve = .continuous
+      layer?.masksToBounds = true
+      addSubview(webView)
+      line.fillColor = nil
+      line.lineWidth = 1
+      line.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "strokeColor": NSNull()]
+      layer?.addSublayer(line)
+      ViewAnchors.tag(self, "signin.appleEmbedded")
     }
-    .font(.system(size: 11))
-    .foregroundStyle(.secondary.opacity(0.8))
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+      super.layout()
+      webView.frame = bounds
+      line.zPosition = 1
+      line.frame = bounds
+      line.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 11.5)
+      line.strokeColor = NSColor.labelColor.opacity(0.08).cgColor(in: effectiveAppearance)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      needsLayout = true
+    }
   }
 }

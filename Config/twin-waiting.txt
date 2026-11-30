@@ -1,2 +1,0 @@
-# Today's files the AppKit twin leaves out for now (scripts/twin-sources.py): E2E suites for
-# surfaces the twin hasn't built yet. Each comes back when its surface is built; until then those tests count as not done.

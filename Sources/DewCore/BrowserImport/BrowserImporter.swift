@@ -286,8 +286,10 @@ public struct BrowserImporter: Sendable {
     var scan = BrowserImportScan(browser: browser, profiles: profiles)
     guard let profile = profile ?? profiles.first else {
       // Kept from Dew, not missing: a browser with no data folder (installed, never opened) has nothing macOS keeps.
-      if browser.family == .safari || browser.dataFolderIsProtected, locator.hasData(for: browser),
-         !ImportFileAccess.canList(locator.dataDirectory(for: browser)) {
+      // Any browser, not only the ones macOS is known to keep (`dataFolderIsProtected`): a refused listing says so.
+      if browser.family == .safari {
+        if !ImportFileAccess.canList(locator.dataDirectory(for: browser)) { scan.blocked = true }
+      } else if locator.hasData(for: browser), locator.refusedFolder(for: browser) != nil {
         scan.blocked = true
       }
       return scan
@@ -301,7 +303,10 @@ public struct BrowserImporter: Sendable {
         }
         if let count = try count(type, browser: browser, profile: profile, scan: &scan) { scan.counts[type] = count }
       } catch let error as BrowserImportError {
-        if case .permissionDenied = error { scan.blocked = true }
+        if case .permissionDenied(let path) = error {
+          scan.blocked = true
+          scan.refusedFiles[type] = path
+        }
       } catch {}
     }
     return scan
@@ -424,6 +429,9 @@ public struct BrowserImportScan: Sendable, Equatable {
   public var windows: [ImportedSessionWorkspace]?
   /// macOS kept Dew out of the browser's data (Full Disk Access, or a declined "access data from …" prompt).
   public var blocked = false
+  /// The files macOS turned down while counting (their paths), by the kind each holds: the import's panel may go on the
+  /// folder of one whose kind is ticked (`BrowserImportLocator.folderToAuthorize`), and only those kinds are kept out.
+  public var refusedFiles: [ImportDataType: String] = [:]
 
   public init(browser: ImportBrowser, profiles: [ImportProfile]) {
     self.browser = browser
