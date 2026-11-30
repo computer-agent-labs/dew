@@ -367,6 +367,8 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     return decoded
   }
 
+  var focusedFrameURL: URL? { core.focusedFrameURL }
+
   func devToolsMethod(_ method: String, params: [String: any Sendable]) async throws -> String {
     if refusesAppScripts, Self.scriptMethods.contains(method) { throw EngineError.failed("\(method): \(DeveloperMode.refusedWithoutDew)") }
     switch method {

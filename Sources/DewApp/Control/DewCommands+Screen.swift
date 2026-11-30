@@ -379,6 +379,8 @@ extension DewCommands {
       return Output("clicked the field at \(Int(x)),\(Int(y)): dew ui type types into it", data: ["x": x, "y": y, "field": true])
     }
     let overPage = inBackground && isOverPage(point, in: window)
+    // Over a page: never into an extension's frame there (a password manager's menu, `ExtensionFrames`).
+    if let (browser, inPage) = try pagePoint(point, in: window) { try await refuseExtensionFrame(atX: inPage.x, y: inPage.y, in: browser) }
     let closed = try await BackgroundMenuGuard.shared.watching {
       guard let down = WindowInput.mouseEvent(.leftMouseDown, at: point, in: window),
             let up = WindowInput.mouseEvent(.leftMouseUp, at: point, in: window, pressure: 0) else { return }
@@ -584,6 +586,36 @@ extension DewCommands {
   /// it.
   static let questionCardCloses = 0.5
 
+  /// The page holding `view` (one of the window's pages, or a sign-in pop-up over them, where managers fill too): nil
+  /// for Dew's own UI; a page view Dew can't name is refused, as `requireAgentAccess(toPageHolding:)` refuses it.
+  func page(holding view: NSView, in window: NSWindow) throws -> (any BrowserHandle)? {
+    guard Self.isPageView(view) else { return nil }
+    if let state = windowState(of: window) {
+      for id in [state.primaryTabID, state.secondaryTabID].compactMap({ $0 }) {
+        guard let summary = state.tab(id), let tab = try? browserTab(summary), let browser = state.runtime.browser(for: tab) else { continue }
+        if view === browser.view || view.isDescendant(of: browser.view) { return browser }
+      }
+      if let popup = state.popupModalBrowser(containing: view) { return popup }
+    }
+    throw Failure("that's a page Dew can't name, so dew can't click or type in it")
+  }
+
+  /// The page under a window point (window points, AppKit's), and the point in it as the page's viewport CSS pixels.
+  func pagePoint(_ point: NSPoint, in window: NSWindow) throws -> (any BrowserHandle, CGPoint)? {
+    guard let hit = window.contentView?.superview?.hitTest(point), let browser = try page(holding: hit, in: window) else { return nil }
+    let view = browser.view
+    let local = view.convert(point, from: nil)
+    let zoom = pow(1.2, browser.state.zoomLevel)
+    let y = view.isFlipped ? local.y : view.bounds.height - local.y
+    return (browser, CGPoint(x: local.x / zoom, y: y / zoom))
+  }
+
+  /// The page whose view has the window's keyboard, if one has (a pop-up's too).
+  func pageWithKeyboard(in window: NSWindow) throws -> (any BrowserHandle)? {
+    guard let responder = window.firstResponder as? NSView else { return nil }
+    return try page(holding: responder, in: window)
+  }
+
   func isOverPage(_ point: NSPoint, in window: NSWindow) -> Bool {
     guard let app = try? app else { return false }
     return app.windowVisibleTabs.contains { tab in
@@ -604,6 +636,8 @@ extension DewCommands {
         try? await Task.sleep(for: .milliseconds(50))
       }
       try requireKeysNotInHidden(window, "press keys", key: shortcut)
+      // A page with the keyboard: never into an extension's frame there (Escape goes, to close it).
+      if shortcut.key != .escape || !shortcut.modifiers.isEmpty, let page = try pageWithKeyboard(in: window) { try refuseExtensionFocus(in: page) }
       // A corner card may have taken the keyboard since the last key (a Tab onto its button, a click that came up under
       // it): each key is checked, not only the first.
       if index > 0 { try requireNoNeedsYouCard(at: nil, in: window) }

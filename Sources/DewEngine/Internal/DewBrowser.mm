@@ -1697,6 +1697,16 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
 - (NSURL*)documentURL {
   return DewBlockedPageShownURL(_documentURL);
 }
+- (NSURL*)focusedFrameURL {
+  if (_closed || _discarded || !_cefBrowser) {
+    return nil;
+  }
+  CefRefPtr<CefFrame> focused = _cefBrowser->GetFocusedFrame();
+  if (!focused || !focused->IsValid()) {
+    return nil;
+  }
+  return ToURL(focused->GetURL());
+}
 - (NSURL*)topEdgePageURL {
   return _topEdgePageURL;
 }

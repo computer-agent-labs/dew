@@ -972,6 +972,9 @@ public struct PageCapabilities: Sendable, Equatable {
   /// The page that asked for this browser, when the engine made it for one (FedCM's IdP sign-in pop-up, Chromium patch
   /// 0055), so the app shows it over that page. Nil for every other browser.
   var unparentedOpener: (any BrowserHandle)? { get }
+  /// The address of the frame that has the keyboard: the page's, one of its frames', or an extension's frame in it (a
+  /// password manager's menu, `ExtensionFrames`). Nil when the engine can't tell.
+  var focusedFrameURL: URL? { get }
   /// A raw DevTools protocol call on the page (`Input.dispatchKeyEvent`, `Page.captureScreenshot`…): the result
   /// object's JSON. The `dew` command line tool's page input and screenshots.
   func devToolsMethod(_ method: String, params: [String: any Sendable]) async throws -> String

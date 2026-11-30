@@ -190,6 +190,7 @@ public extension BrowserHandle {
     Task { @MainActor in _ = try? await evaluateJavaScript(script, userGesture: true) }
   }
   func devToolsMethod(_ method: String, params: [String: any Sendable]) async throws -> String { throw DevToolsUnavailable() }
+  var focusedFrameURL: URL? { nil }
   func observeDevToolsEvents(_ handler: @escaping @MainActor (_ method: String, _ params: [String: Any]) -> Void) -> AnyObject? { nil }
   func openDevToolsSession(receive: @escaping @MainActor (Data) -> Void) async throws -> any PageDevToolsSession { throw DevToolsUnavailable() }
   func setUserAgentOverride(_ userAgent: String?, completion: @escaping @MainActor () -> Void) { completion() }

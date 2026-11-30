@@ -139,9 +139,12 @@ public enum ScopedCDPPolicy {
 
   /// A context the page announced (`Runtime.executionContextCreated`'s params): its id, unique id, and whether it's one of
   /// Dew's worlds.
-  public static func createdContext(_ params: [String: Any]) -> (id: Int, unique: String?, dews: Bool)? {
+  /// `dews`: Dew's own world. `extension`: an extension's content-script world in the page (its origin is
+  /// `chrome-extension://…`): it has the extension's `chrome.runtime`, so a client never sees or names it.
+  public static func createdContext(_ params: [String: Any]) -> (id: Int, unique: String?, dews: Bool, extension: Bool)? {
     guard let context = params["context"] as? [String: Any], let id = (context["id"] as? NSNumber)?.intValue else { return nil }
-    return (id, context["uniqueId"] as? String, isDewsWorld(context["name"] as? String))
+    let origin = context["origin"] as? String ?? ""
+    return (id, context["uniqueId"] as? String, isDewsWorld(context["name"] as? String), ExtensionFrames.isExtensionAddress(origin))
   }
 
   /// A context of Dew's world the page announced (`Runtime.executionContextCreated`'s params): its id and unique id.
@@ -272,7 +275,53 @@ public enum ScopedCDPPolicy {
   /// Whether the router checks a command before it goes, after any wait for the person (`ScopedCDPRouter.check`): one
   /// that hands the page files (the person is asked), or goes to a history entry (its URL is checked as `Page.navigate`'s).
   public static func needsCheck(_ method: String, params: [String: Any]) -> Bool {
-    method == "Page.navigateToHistoryEntry" || !files(method, params: params).isEmpty
+    method == "Page.navigateToHistoryEntry" || !files(method, params: params).isEmpty || checksInput(method, params: params) != nil
+  }
+
+  /// Input the router checks against an extension's frame before it goes (`ExtensionFrames`): presses at their points,
+  /// keys and text where the focus is. Only Escape goes unchecked, so a client can close a password manager's menu.
+  public enum InputCheck: Equatable {
+    case press([Point])
+    case keys
+  }
+
+  public struct Point: Equatable, Sendable {
+    public var x: Double
+    public var y: Double
+    public init(x: Double, y: Double) { self.x = x; self.y = y }
+  }
+
+  public static func checksInput(_ method: String, params: [String: Any]) -> InputCheck? {
+    func number(_ value: Any?) -> Double? { (value as? NSNumber)?.doubleValue }
+    func point(_ p: [String: Any]) -> Point? { number(p["x"]).flatMap { x in number(p["y"]).map { Point(x: x, y: $0) } } }
+    switch (method, params["type"] as? String) {
+    case ("Input.dispatchMouseEvent", "mousePressed"), ("Input.emulateTouchFromMouseEvent", "mousePressed"), ("Input.synthesizeTapGesture", _):
+      return point(params).map { .press([$0]) }
+    case ("Input.dispatchTouchEvent", "touchStart"), ("Input.dispatchTouchEvent", "touchMove"), ("Input.dispatchTouchEvent", "touchEnd"):
+      let points = (params["touchPoints"] as? [[String: Any]] ?? []).compactMap(point)
+      return points.isEmpty ? nil : .press(points)
+    case ("Input.dispatchKeyEvent", "keyDown"), ("Input.dispatchKeyEvent", "rawKeyDown"), ("Input.dispatchKeyEvent", "char"):
+      return isPlainEscape(params) ? nil : .keys
+    case ("Input.insertText", _), ("Input.imeSetComposition", _):
+      return .keys
+    default:
+      return nil
+    }
+  }
+
+  /// A key down that is Escape and nothing else: its key, code and key codes all Escape's (or left out), no text, no
+  /// editing commands. A `char` is never one (its text is what it types).
+  static func isPlainEscape(_ params: [String: Any]) -> Bool {
+    guard ["keyDown", "rawKeyDown"].contains(params["type"] as? String ?? ""), params["key"] as? String == "Escape" else { return false }
+    if let code = params["code"], code as? String != "Escape" { return false }
+    for key in ["windowsVirtualKeyCode", "nativeVirtualKeyCode"] {
+      if let value = params[key], (value as? NSNumber)?.intValue != 27 { return false }
+    }
+    for key in ["text", "unmodifiedText"] {
+      if let value = params[key], (value as? String)?.isEmpty != true { return false }
+    }
+    if let commands = params["commands"], (commands as? [Any])?.isEmpty != true { return false }
+    return true
   }
 
   /// `Page.navigateToHistoryEntry` to an entry at `url` (nil: the page has no entry with that id): the same rule as

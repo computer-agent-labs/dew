@@ -302,9 +302,26 @@ extension DewCommands {
   func send(_ browser: any BrowserHandle, _ method: String, _ params: [String: any Sendable], progress: InputProgress) async throws {
     try Task.checkCancellation()
     try refuseUnderErrorCard(browser)
+    try await refuseExtensionInput(method, params, in: browser)
     try await startSettleWatch(progress)
     progress.started = true
     _ = try await browser.devToolsMethod(method, params: params)
+  }
+
+  /// An agent's press, key or text never reaches an extension's frame in the page (`ExtensionFrames`): checked before
+  /// each press and each key down (a key can move the focus into a password manager's menu, and the next would pick from
+  /// it). Escape goes through, so an agent can close such a menu.
+  func refuseExtensionInput(_ method: String, _ params: [String: any Sendable], in browser: any BrowserHandle) async throws {
+    switch (method, params["type"] as? String) {
+    case ("Input.dispatchMouseEvent", "mousePressed"):
+      guard let x = params["x"] as? Double, let y = params["y"] as? Double else { return }
+      try await refuseExtensionFrame(atX: x, y: y, in: browser)
+    case ("Input.dispatchKeyEvent", "keyDown"), ("Input.dispatchKeyEvent", "rawKeyDown"), ("Input.dispatchKeyEvent", "char"), ("Input.insertText", _):
+      guard ScopedCDPPolicy.checksInput(method, params: params as [String: Any]) != nil else { return }
+      try refuseExtensionFocus(in: browser)
+    default:
+      return
+    }
   }
 
   /// `--settled`'s watch, begun before the input's first event.
@@ -567,6 +584,8 @@ extension DewCommands {
         }
         // Counted as it goes, with nothing awaited between the last check and the event: a page that opens an alert on
         // mousedown holds this call until it's answered, and the press has reached it by then.
+        // A password manager's menu can open under the pointer as it arrives (a field's hover): checked at the press.
+        try await refuseExtensionFrame(atX: point.x, y: point.y, in: browser)
         try Task.checkCancellation()
         progress.presses += 1
         report?.pressed += 1
