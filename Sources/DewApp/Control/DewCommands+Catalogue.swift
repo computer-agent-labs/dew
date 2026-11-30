@@ -45,7 +45,7 @@ extension DewCommands {
     }
     // Pictures from an agent go to Dew's own folder, and other output comes back in the call: a path could be any file
     // of the person's.
-    if Self.imageCommands.contains(name), !args.positionals.isEmpty || args[option: "output"] != nil {
+    if name == "screenshot", !args.positionals.isEmpty || args[option: "output"] != nil {
       throw Failure("through dew mcp a screenshot goes to Dew's own folder: leave out the file")
     }
     if args[option: "output"] != nil { throw Failure("through dew mcp the output comes back in the answer: leave out -o") }
@@ -104,8 +104,8 @@ extension DewCommands {
   /// names a file (the answer comes back in the call). The last two are refused for an agent's call too.
   static let notToolOptions: Set<String> = ["follow", "output"]
 
-  /// Answer with a picture: `--json` names its file.
-  static let imageCommands: Set<String> = ["screenshot"]
+  /// Answer with a picture: `--json` names its file (`symbol draw`'s too: `symbol list` has none, and answers in words).
+  static let imageCommands: Set<String> = ["screenshot", "symbol"]
 
   static func catalogue() -> DewCatalogue {
     let commands = Self.commands.map { command in

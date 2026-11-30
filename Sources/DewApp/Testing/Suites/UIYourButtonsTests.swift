@@ -1626,6 +1626,22 @@ extension UISuites {
       let agent = await dew("buttons", "icon", "Pin", "page", "lock.fill", mcp: true)
       ctx.expect(agent.status != 0 && agent.stderr.contains("only the person"), "an agent's icon change is refused", agent.stderr)
 
+      // A drawn icon (`dew symbol draw`): an agent may draw one through dew mcp (its picture comes back
+      // in the call); the person puts it on Pin page with its custom:<id>, and the draft is kept.
+      let teapot = UISuites.drawnSamples[0].svg
+      ctx.expectEqual(await dew("symbol", "draw", "--name", "Teapot", "--svg", teapot, mcp: true).status, 0, "an agent may draw one")
+      let bad = await dew("symbol", "draw", "--svg", "<svg viewBox=\"0 0 120 120\"><text>Hi</text></svg>")
+      ctx.expect(bad.status == 1 && bad.stderr.contains("The SVG has <text"), "a bad SVG says what to change", bad.stderr)
+      let drew = await dew("symbol", "draw", "--name", "Teapot", "--svg", teapot)
+      let drawnID = drew.stdout.split(separator: " ").first { $0.hasPrefix("custom:") }.map { String($0.dropLast()) } ?? ""
+      ctx.expect(drew.status == 0 && drew.stdout.hasPrefix("Drew Teapot: custom:"), "dew symbol draw", drew.stdout + drew.stderr)
+      let onLock = await dew("buttons", "icon", "Pin", "page", drawnID)
+      ctx.expect(onLock.status == 0 && onLock.stdout == "Pin page now shows Teapot (drawn)", "a drawn icon on Pin page", onLock.stdout + onLock.stderr)
+      let drawnSpec = IconSpec.drawn(String(drawnID.dropFirst("custom:".count)))
+      try await ctx.waitUntil("its button draws it", timeout: 3) { button(ownID)?.icon == drawnSpec }
+      ctx.expect(app.library.drawnSymbols.contains { "custom:" + DrawnSymbol.text(for: $0.id) == drawnID }, "the draft kept once it's used")
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "command-icons-top-bar-drawn")
+
       // Reset puts the places back and keeps the icons; reset-icons puts Dew's back.
       ctx.expectEqual(await dew("buttons", "reset").status, 0, "reset")
       ctx.expect(app.preferences.buttonLayout.placesAreStandard && app.preferences.buttonLayout.icons.count == 3, "the places back, the icons kept")
