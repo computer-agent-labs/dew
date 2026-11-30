@@ -113,7 +113,7 @@ final class TopBarButton: NSView {
 
   /// A colour of its own instead of the band's ink (Dew Agent's while the chat shows); nil: the ink.
   var tint: NSColor? { didSet { if tint != oldValue { updateLook(animated: true) } } }
-  /// The curve a new symbol or ink moves on (LayerSymbol's: the change's own animation); nil: at once.
+  /// The curve a new symbol or ink moves on (the change's own animation); nil: at once.
   var changeMotion: Animation?
   /// Any icon instead of `symbol` ("Your buttons": one of the person's own commands, an emoji among them, or a built-in
   /// moved here): `IconGlyph(icon:font: .system(size: 16), size: icon.isIconLike ? nil : 16, imageCornerRadius: 3)`.
@@ -150,11 +150,6 @@ final class TopBarButton: NSView {
   }
 
   private let glyph = StillLayer()
-  /// The glyph's mask while it's a `LayerSymbol` (`layerSymbolFont`).
-  private let glyphMask = StillLayer()
-  /// Drawn as a layer symbol (focus mode's button): the font's key in `LayerSymbols`' table (`system16`:
-  /// `.system(size: Metrics.topBarSymbolSize)`); nil: a plain symbol.
-  var layerSymbolFont: String? { didSet { if layerSymbolFont != oldValue { updateLook(animated: false) } } }
   /// The glyph and, under it, a progress bar (`DownloadsGlyph`): scaled together on hover.
   private let content = StillLayer()
   private let track = StillLayer()
@@ -248,7 +243,6 @@ final class TopBarButton: NSView {
                                                            imageCornerRadius: 3),
                                                 cache: nil, offline: true, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
       glyph.removeAnimation(forKey: "dew.contents")
-      leaveLayerSymbol()
       drawn.apply(to: glyph)
       glyph.contentsScale = window?.backingScaleFactor ?? 2
       glyphSize = drawn.frame.size
@@ -257,15 +251,7 @@ final class TopBarButton: NSView {
     }
     if let image = SymbolImages.image(symbol, pointSize: keyTitle != nil ? Metrics.dewAgentKeyGlyphSize : Metrics.topBarSymbolSize, color: ink, appearance: effectiveAppearance,
                                      scale: window?.backingScaleFactor ?? 2) {
-      // A layer symbol (focus mode): the mask under the ink, from the table.
-      if let frame = showLayerSymbol(image, ink: ink, animated: animated) {
-        glyphSize = frame
-        alphaValue = isEnabled ? 1 : StandardButtonMetrics.disabledOpacity
-        return
-      }
-      leaveLayerSymbol()
-      // A layer symbol: a new symbol or ink fades over on the change's curve, in the render server (the bitmap fades);
-      // else at once.
+      // A new symbol or ink fades over on the change's curve, in the render server (the bitmap fades); else at once.
       if animated, let motion = changeMotion, glyph.contents != nil {
         LayerMotion.replace(glyph, "contents", to: image.image, animation: motion)
         glyph.contentsScale = image.scale
@@ -278,43 +264,9 @@ final class TopBarButton: NSView {
     alphaValue = isEnabled ? 1 : StandardButtonMetrics.disabledOpacity
   }
 
-  /// A layer symbol (focus mode's glyph): a layer filled with the ink under a mask, the mask an `ImageRenderer` bitmap
-  /// of the symbol at the window's scale times the hover's 1.2, fitted into the glyph's frame (`resizeAspect`). The
-  /// masks come from the build-time table (`LayerSymbols`); false when it doesn't carry this one, and the symbol is
-  /// drawn as before. A new symbol's mask and a new ink move on `changeMotion`. Returns the glyph's frame, which the
-  /// window-scale mask fills 1:1 (`ImageRenderer` renders that frame); the symbol image's own size is a point smaller
-  /// on macOS 27 (18 against 19 pt for circle.circle), and the mask fitted into it drew focus mode's rings 5 % small at
-  /// rest and hovered (ring radius 13.8 against 14.6 px).
-  private func showLayerSymbol(_ image: SymbolImages.Rendered, ink: NSColor, animated: Bool) -> CGSize? {
-    guard let font = layerSymbolFont else { return nil }
-    let windowScale = window?.backingScaleFactor ?? 2
-    let scale = windowScale * (hovering ? 1.2 : 1)
-    guard let mask = LayerSymbols.mask(symbol, font: font, scale: scale) else { return nil }
-    let rest = LayerSymbols.mask(symbol, font: font, scale: windowScale) ?? mask
-    let frame = CGSize(width: CGFloat(rest.width) / windowScale, height: CGFloat(rest.height) / windowScale)
-    let color = ink.cgColor(in: effectiveAppearance)
-    let motion = animated && glyph.mask === glyphMask ? changeMotion : nil
-    glyph.removeAnimation(forKey: "dew.contents")
-    glyph.contents = nil
-    glyphMask.contentsGravity = .resizeAspect
-    glyphMask.contentsScale = scale
-    glyphMask.frame = glyph.bounds
-    glyph.mask = glyphMask
-    LayerMotion.replace(glyphMask, "contents", to: mask, animation: motion)
-    LayerMotion.replace(glyph, "backgroundColor", to: color, animation: motion)
-    return frame
-  }
-
-  /// Back to a plain glyph layer (the table lacks the symbol, or the button isn't a `LayerSymbol` any more).
-  private func leaveLayerSymbol() {
-    guard glyph.mask === glyphMask else { return }
-    glyph.mask = nil
-    glyph.backgroundColor = nil
-  }
-
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    // A move to a band of the other scheme under a shell change fades on its curve, as its ink would (LayerSymbol).
+    // A move to a band of the other scheme under a shell change fades on its curve, as its ink would.
     updateLook(animated: changeMotion != nil)
     // The progress bar's tint resolves again in the new appearance (`progressTint` compares first).
     needsLayout = true
@@ -345,7 +297,6 @@ final class TopBarButton: NSView {
     let contentOrigin = CGPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2)
     PixelSnap.place(glyph, CGRect(x: contentOrigin.x + (size.width - glyphSize.width) / 2, y: contentOrigin.y,
                                       width: glyphSize.width, height: glyphSize.height), in: self, offset: contentOrigin)
-    if glyph.mask === glyphMask { glyphMask.frame = glyph.bounds }
     track.isHidden = !showsBar
     bar.isHidden = !showsBar
     if let progress {
@@ -416,8 +367,6 @@ final class TopBarButton: NSView {
     guard grown != hovering else { return }
     hovering = grown
     HoverMoves.watch(self, hovered: grown) { [weak self] in self?.setHovering(false) }
-    // LayerSymbol's mask is drawn finer while the button is grown (`hoverScale`), at once.
-    if layerSymbolFont != nil { updateLook(animated: false) }
     // On its key: the wash, at once (no growing: a word grows past its key).
     if keyTitle != nil {
       updateKeyFace()

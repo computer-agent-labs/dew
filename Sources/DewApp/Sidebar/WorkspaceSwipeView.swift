@@ -1089,8 +1089,6 @@ final class WorkspaceColumnPreview: NSView {
     }
     private let hairline = StillLayer()
     private let broom = StillLayer()
-    /// The broom's picture from the build-time table, under `broom` (which carries the ink's alpha): `BroomRaster`.
-    private let broomRaster = StillLayer()
     private let clear = Label(labelWithString: "Clear")
 
     override init(frame: NSRect) {
@@ -1132,12 +1130,9 @@ final class WorkspaceColumnPreview: NSView {
       if showsTidy {
         let box = CGRect(x: clearBox.minX - 4 - 26, y: 0, width: 26, height: bounds.height)
         broom.frame = CGRect(x: box.midX - 7.5, y: box.midY - 7.5, width: 15, height: 15)
-        // SwiftUI's own raster of the SVG, from the build-time table, the 45 % on the picture's own layer.
-        if BroomRaster.apply(DewSymbol.tidyBroom.rawValue, points: 15, scale: scale, ink: ink, appearance: appearance,
-                                 opacity: canTidy ? 1 : 0.45, to: broom, inner: broomRaster) {
-        } else if let image = DewImage.nsImage(named: DewSymbol.tidyBroom.rawValue),
-                  let tinted = WorkspaceRowTile.tint(image, ink, pointSize: 15, appearance: appearance, scale: scale) {
-          BroomRaster.leave(broom, inner: broomRaster)
+        // AppKit's raster of the SVG, tinted, the 45 % on the picture's own layer.
+        if let image = DewImage.nsImage(named: DewSymbol.tidyBroom.rawValue),
+           let tinted = WorkspaceRowTile.tint(image, ink, pointSize: 15, appearance: appearance, scale: scale) {
           broom.contents = tinted.image
           broom.contentsScale = scale
           broom.opacity = canTidy ? 1 : 0.45

@@ -91,8 +91,6 @@ final class TopBar: NSView {
     sidebarToggle = TopBarButton(symbol: "sidebar.left", identifier: "topbar.sidebarToggle")
     lazySearch = TopBarButton(symbol: "magnifyingglass", identifier: "topbar.lazySearch")
     focusMode = TopBarButton(symbol: "circle.circle", identifier: "topbar.focusMode")
-    // A layer symbol at `Metrics.topBarSymbolSize` (`system16`): the ink under ImageRenderer's mask.
-    focusMode.layerSymbolFont = "system16"
     dewAgent = DewAgentButton.make(app: app)
     sidebarDewAgent = DewAgentButton.make(app: app, raised: true)
     splitScreen = TopBarButton(symbol: "sidebar.right", identifier: "topbar.splitScreen")
@@ -1112,7 +1110,7 @@ final class TopBar: NSView {
       Self.look(button, rightLook)
     }
     Self.look(rightCluster, rightLook)
-    // LayerSymbol: its symbol (focus mode) and ink (the band it's on) move on the shell's curve.
+    // Focus mode's symbol and ink (the band it's on) move on the shell's curve.
     focusMode.symbol = s.focusMode ? "target" : "circle.circle"
     focusMode.setAccessibilityLabel(s.focusMode ? "Leave focus mode" : "Enter focus mode")
     let rewording = s.rewording

@@ -12,7 +12,7 @@ final class SectionLabel: NSView {
   private(set) var atTop: Bool
   private let label = Label(labelWithString: "")
   /// The symbol: comes and goes as a whole (opacity, scale); inside it, the shown glyph and the one fading out under it
-  /// (LayerSymbol's two stacked glyph layers, each fading on the change's curve).
+  /// (two stacked glyph layers, each fading on the change's curve).
   private let icon = StillLayer()
   private let glyph = StillLayer()
   private let fading = StillLayer()
@@ -162,8 +162,8 @@ final class SectionLabel: NSView {
     label.frame = CGRect(x: x, y: top, width: min(s.width, max(0, bounds.width - x - Metrics.tabContentInset)), height: s.height)
     // The symbol, on the title's line, coming in and out at 80 % (`.opacity.combined(with: .scale(0.8))`). It shows
     // only while its area has the focus: drawn then, and left as it was while it fades out (the leaving icon keeps its
-    // colour). A new symbol while it shows (Main's as split screen opens or closes) cross-fades as LayerSymbol's, on
-    // the change's own curve (above); at once without one, or for a change the label wasn't laid out for while in a
+    // colour). A new symbol while it shows (Main's as split screen opens or closes) cross-fades, the old over
+    // the new, on the change's own curve (above); at once without one, or for a change the label wasn't laid out for while in a
     // window.
     let scale = window?.backingScaleFactor ?? 2
     let motion = window == nil ? nil : changeMotion.flatMap { AnimationPolicy.app($0) }

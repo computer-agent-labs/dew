@@ -282,8 +282,6 @@ final class WorkspaceActions: NSView {
     }
     private let chip = StillLayer()
     private let glyph = StillLayer()
-    /// The broom's picture from the build-time table, under `glyph` (which carries the ink's alpha): `BroomRaster`.
-    private let glyphRaster = StillLayer()
     private let label = Label(labelWithString: "Clear")
     private var hovering = false
     /// Clear's: the frame under it, so its hover words stay readable on the boldest dark themes.
@@ -364,11 +362,8 @@ final class WorkspaceActions: NSView {
           // reference capture's broom had 1,337 levels of ink, 2,654 at full); Clear's words don't. Both on the
           // picture's own layer (0.225, measured).
           let opacity: Float = isEnabled ? 1 : 0.5 * 0.45
-          // SwiftUI's own raster of the SVG, from the build-time table (AppKit's raster isn't SwiftUI's).
-          if BroomRaster.apply(DewSymbol.tidyBroom.rawValue, points: 15, scale: window?.backingScaleFactor ?? 2, ink: ink,
-                                   appearance: appearance, opacity: opacity, to: glyph, inner: glyphRaster) {
-          } else if let image = DewImage.nsImage(named: DewSymbol.tidyBroom.rawValue) {
-            BroomRaster.leave(glyph, inner: glyphRaster)
+          // AppKit's raster of the SVG, tinted.
+          if let image = DewImage.nsImage(named: DewSymbol.tidyBroom.rawValue) {
             glyph.contents = tinted(image, ink, size: 15)
             glyph.opacity = opacity
           }
