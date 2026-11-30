@@ -210,6 +210,14 @@ public struct ButtonLayout: Hashable, Sendable {
   public private(set) var removed: [String]
   /// Lists a newer build stores that this one doesn't know: kept as they are.
   public private(set) var otherLists: [String: [String]] = [:]
+  /// The person's icon for a command (`CommandIcon`, `CommandIcons`): every button for it, in any place, and its rows
+  /// show it. Not a place's: a reset of the places keeps them (`resettingPlaces`).
+  public private(set) var icons: [CommandID: CommandIcon] = [:]
+  /// Lines of the stored `icons` list this build can't read (no command id): kept as they are.
+  private var otherIconLines: [String] = []
+  /// The most icons kept, and the longest line (`<command id> <token>`): the synced record stays small.
+  public static let maxIcons = 64
+  public static let maxIconLineBytes = 200
 
   /// The default buttons: focus mode, downloads, side page; back / forward, reload, copy link; the sidebar button, Ask
   /// Dew Agent and Lazy Search.
@@ -265,11 +273,41 @@ public struct ButtonLayout: Hashable, Sendable {
     return true
   }
 
-  /// A command's buttons, wherever they are (its tweak was deleted: `BrowserLibrary.removeTweak`).
+  /// A command's buttons, wherever they are, and its icon (its tweak was deleted: `BrowserLibrary.removeTweak`).
   public mutating func removeCommand(_ command: CommandID) {
+    icons[command] = nil
     for place in Place.allCases { update(place) { $0.removeAll { $0 == .command(command) } } }
     normalize()
   }
+
+  /// `command`'s icon (nil: Dew's own). False when it can't be kept: a new one past `maxIcons`, or a line past
+  /// `maxIconLineBytes`.
+  @discardableResult
+  public mutating func setIcon(_ icon: CommandIcon?, for command: CommandID) -> Bool {
+    guard let icon else { icons[command] = nil; return true }
+    guard icons[command] != nil || icons.count < Self.maxIcons, Self.iconLine(command, icon).utf8.count <= Self.maxIconLineBytes else { return false }
+    icons[command] = icon
+    return true
+  }
+
+  /// Dew's own icons for every command (the places as they are).
+  public mutating func resetIcons() {
+    icons = [:]
+    otherIconLines = []
+  }
+
+  /// The places as Dew has them, the person's icons kept (Customize Buttons' Reset to default, `dew buttons reset`).
+  public var resettingPlaces: ButtonLayout {
+    var layout = Self.standard
+    layout.icons = icons
+    layout.otherIconLines = otherIconLines
+    return layout
+  }
+
+  /// Whether the places are Dew's own (whatever the icons).
+  public var placesAreStandard: Bool { self == resettingPlaces }
+
+  static func iconLine(_ command: CommandID, _ icon: CommandIcon) -> String { "\(command.rawValue) \(icon.token)" }
 
   /// Puts a removed built-in back in its default place.
   public mutating func restore(_ builtIn: BuiltIn) {
@@ -423,14 +461,18 @@ public struct ButtonLayout: Hashable, Sendable {
 
   // MARK: Storage (preferences, live sync, tweaks)
 
-  /// `{"topBar": [token], "titleBar": [token], "sidebar": [token], "removed": [name]}`: a built-in's name,
-  /// `command:<id>`, `space`, or a newer build's; and a newer build's lists, as they were.
+  /// `{"topBar": [token], "titleBar": [token], "sidebar": [token], "removed": [name], "icons": [line]}`: a built-in's
+  /// name, `command:<id>`, `space`, or a newer build's; an icon as `<command id> <kind>:<value>` (`CommandIcon.token`),
+  /// sorted, only when there are some; and a newer build's lists, as they were. A build before icons keeps `icons` as a
+  /// newer build's list and sends it back as it came.
   public var storage: [String: [String]] {
-    otherLists.merging(["topBar": topBar.map(\.token), "titleBar": titleBar.map(\.token), "sidebar": sidebar.map(\.token),
-                        "removed": removed]) { _, own in own }
+    var own = ["topBar": topBar.map(\.token), "titleBar": titleBar.map(\.token), "sidebar": sidebar.map(\.token), "removed": removed]
+    let lines = (icons.map { Self.iconLine($0.key, $0.value) } + otherIconLines).sorted()
+    if !lines.isEmpty { own["icons"] = lines }
+    return otherLists.merging(own) { _, own in own }
   }
 
-  private static let storageKeys: Set<String> = ["topBar", "titleBar", "sidebar", "removed"]
+  private static let storageKeys: Set<String> = ["topBar", "titleBar", "sidebar", "removed", "icons"]
 
   /// A stored layout; nil (none stored, or not one) is the default buttons. One stored before the sidebar's row was a
   /// place has its built-ins in their default order. The retired tokens (`retiredTokens`) go, wherever they are.
@@ -441,6 +483,13 @@ public struct ButtonLayout: Hashable, Sendable {
     self.init(topBar: items(top), titleBar: items(title), sidebar: items(sidebar), removed: storage["removed"] as? [String] ?? [])
     for (key, value) in storage where !Self.storageKeys.contains(key) {
       if let list = value as? [String] { otherLists[key] = list }
+    }
+    // Each icon as `<command id> <token>`; a line with no id is kept as it came. Not checked: a symbol this Mac doesn't
+    // have, or a kind it doesn't know, is kept and draws Dew's icon (`CommandIcons.spec`).
+    for line in storage["icons"] as? [String] ?? [] {
+      guard let space = line.firstIndex(of: " "), space != line.startIndex else { otherIconLines.append(line); continue }
+      let id = CommandID(String(line[..<space])), token = String(line[line.index(after: space)...])
+      if icons[id] == nil { icons[id] = CommandIcon(token: token) } else { otherIconLines.append(line) }
     }
     // A built-in a newer build keeps in a list of its own stays there (not also back in its default place).
     if !otherLists.isEmpty { normalize() }

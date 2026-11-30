@@ -40,6 +40,8 @@ final class TopBar: NSView {
   private var leavingTitles: [(view: NSView, fade: OpacityTransition)] = []
   private var geometry: ShellGeometry?
   private var observation: StateObservation?
+  /// Redraws the person's icons on its own buttons when they may draw differently (`CommandIcons.changed`).
+  private var iconsWatch: CommandIconsWatch?
   private var tintObservation: StateObservation?
   /// The buttons' tooltips (TopBarView's `dewToolTip`s).
   private var toolTips: [ToolTip] = []
@@ -180,6 +182,7 @@ final class TopBar: NSView {
     shown = readShown()
     tints = readTints()
     laidFullScreen = shown.fullScreen
+    iconsWatch = CommandIconsWatch { [weak self] in self?.sidebarToggle.redrawIcon() }
     observation = StateObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
       self.shown = self.readShown()
@@ -594,6 +597,8 @@ final class TopBar: NSView {
     var mainPillMinimum: CGFloat = 0
     /// The sidebar's saved width (the row's room on the band, `TopBarLeftSegment.bandRoom`).
     var savedSidebarWidth: CGFloat = 0
+    /// The person's icon for the sidebar button (`BarButtons.chosen`).
+    var toggleIcon = ChosenGlyph()
   }
 
   private var shown = Shown()
@@ -676,6 +681,7 @@ final class TopBar: NSView {
       s.mainPillMinimum = TitlePill.rowMinimum(tab: tab, app: app)
     }
     s.savedSidebarWidth = app.layout.savedLeftPanelWidth
+    s.toggleIcon = BarButtons.chosen(.sidebarToggle, app: app)
     return s
   }
 
@@ -1000,6 +1006,7 @@ final class TopBar: NSView {
     // the band and came back in the sidebar a frame or two later.
     let buttonsSlideHome = homeBefore == .inline && buttonsHome == .sidebar
     sidebarToggle.symbol = onRight ? "sidebar.right" : "sidebar.left"
+    sidebarToggle.chosen = shown.toggleIcon
     let showsLeft = geometry.showsTopBarLeftSegment && !(onRight && s.fullScreen)
     let covered = (geometry.sidebarPanelShown || heldUnderPanel) && !onRight
     layoutMotion = leftArriving ? nil : motion

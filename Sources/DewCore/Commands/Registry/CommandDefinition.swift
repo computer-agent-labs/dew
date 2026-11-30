@@ -19,6 +19,9 @@ public struct CommandRow: Sendable, Hashable {
   public var priority: CommandPriority?
   /// Display-only shortcut; marks the row as not remappable.
   public var fixedShortcut: Shortcut?
+  /// `icon` is the person's own for the command (`CommandEnvironment.withChosenIcon`): no surface swaps it for one of its
+  /// own (Lazy Search's Dew Agent mark, a bar's plus for New page).
+  public var iconChosen = false
 
   public init(title: String, subtitle: String? = nil, subtitleIcon: IconSpec? = nil, rightText: String? = nil, icon: IconSpec,
               disabled: Bool = false, newFeature: Bool = false, shiftOption: Bool = false, category: CommandCategory,

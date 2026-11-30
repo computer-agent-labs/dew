@@ -74,12 +74,14 @@ public extension CommandEnvironment {
   /// Every active command row, in registry order.
   func paletteCommands() -> [PaletteCommand] {
     let own = registry.rowOrder.compactMap { id -> PaletteCommand? in
-      guard let definition = registry[id], let row = registry.row(of: definition, in: self, cached: paletteCachesFixedRows) else { return nil }
+      guard let definition = registry[id], let made = registry.row(of: definition, in: self, cached: paletteCachesFixedRows) else { return nil }
+      let row = withChosenIcon(id, made)
       return PaletteCommand(id: id, row: row, shortcutStrings: rowShortcutStrings(id, row: row))
     }
     // The person's own commands, under "Yours".
     let yours = userCommands().compactMap { definition -> PaletteCommand? in
-      guard let row = definition.row?(self) else { return nil }
+      guard let made = definition.row?(self) else { return nil }
+      let row = withChosenIcon(definition.id, made)
       return PaletteCommand(id: definition.id, row: row, shortcutStrings: rowShortcutStrings(definition.id, row: row))
     }
     return own + yours

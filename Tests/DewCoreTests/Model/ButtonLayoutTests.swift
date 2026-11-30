@@ -218,9 +218,11 @@ final class ButtonLayoutTests: XCTestCase {
     var layout = ButtonLayout.standard
     let id = CommandID("tweak.\(UUID().uuidString)")
     layout.add(id, to: .topBar)
+    layout.setIcon(.emoji("🌅"), for: id)
     XCTAssertNil(layout.place(.newSpace, in: .topBar, before: .command(id)))
     layout.removeCommand(id)
     XCTAssertFalse(layout.topBar.contains(.command(id)))
+    XCTAssertNil(layout.icons[id], "its icon goes with it")
     XCTAssertFalse(layout.topBar.last?.isSpace ?? false, "no space left at the end")
     XCTAssertTrue(layout.removed.isEmpty, "not listed as hidden: a command isn't a built-in")
   }

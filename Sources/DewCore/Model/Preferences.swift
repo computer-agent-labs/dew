@@ -284,6 +284,8 @@ public final class Preferences {
     didSet {
       guard buttonLayout != oldValue else { return }
       if buttonLayout.isStandard { defaults.removeObject(forKey: Keys.buttonLayout) } else { defaults.set(buttonLayout.storage, forKey: Keys.buttonLayout) }
+      // The person's icons (`CommandIcons`): surfaces that don't observe the layout redraw on this.
+      if buttonLayout.icons != oldValue.icons { NotificationCenter.default.post(name: CommandIcons.changed, object: self) }
     }
   }
 

@@ -97,6 +97,8 @@ final class TitlePill: NSView {
   private var zones: (left: CGRect, center: CGRect, right: CGRect) = (.zero, .zero, .zero)
   private var tracking: NSTrackingArea?
   private var observation: StateObservation?
+  /// Redraws the person's icons on its own buttons when they may draw differently (`CommandIcons.changed`).
+  private var iconsWatch: CommandIconsWatch?
   /// Whether an agent's mark or Dew Agent's notice is on the page (`agentLabelsShown`), the only time the title's gap is read.
   private var agentObservation: StateObservation?
   /// Stop or Reload (`displaysLoading`), apart from `observation`: the load's phase flips loading <-> loaded at every
@@ -211,6 +213,9 @@ final class TitlePill: NSView {
     }
 
     var tabID: UUID?
+    /// The person's icons for reload and copy link (`BarButtons.chosen`).
+    var reloadIcon = ChosenGlyph()
+    var copyLinkIcon = ChosenGlyph()
     var title = ""
     /// A thread's chat: its agent's name, whose "Dew Agent · " is drawn as quiet as the breadcrumb.
     var threadAgentName: String?
@@ -530,6 +535,10 @@ final class TitlePill: NSView {
     })
     shown = readShown()
     laidCanGoBack = shown.pageCanGoBack
+    iconsWatch = CommandIconsWatch { [weak self] in
+      self?.reload.needsLayout = true
+      self?.copyLink.needsLayout = true
+    }
     observation = StateObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] animation in
       guard let self else { return }
       let wasEditing = self.shown.editing
@@ -573,6 +582,8 @@ final class TitlePill: NSView {
   /// What the pill shows, read (and so observed by `observation`).
   private func readShown() -> Shown {
     var s = Shown()
+    s.reloadIcon = BarButtons.chosen(.reload, app: app)
+    s.copyLinkIcon = BarButtons.chosen(.copyLink, app: app)
     guard let tab else { return s }
     let live = tab.liveState
     s.tabID = tab.id
@@ -870,6 +881,8 @@ final class TitlePill: NSView {
       cluster.removeFromSuperview()
     }
     reload.symbol = shownLoading ? "xmark" : "arrow.clockwise"
+    reload.chosen = shown.reloadIcon
+    copyLink.chosen = shown.copyLinkIcon
     pip.symbol = shown.inPictureInPicture ? "pip.exit" : "pip.enter"
     pip.highlighted = shown.inPictureInPicture
     // Named by its tooltip's words, and hinted with them.
@@ -2316,6 +2329,9 @@ final class PillIconButton: NSView {
   /// Any icon instead of `symbol` (`TitleBarIconButton.glyph`: one of the person's own commands, or a top-bar built-in
   /// moved here): `IconGlyph(icon:font: .body.bold(), size: isIconLike ? nil : 16, imageCornerRadius: 3)`.
   var icon: IconSpec? { didSet { if icon != oldValue { needsLayout = true } } }
+  /// A built-in's own button (reload, copy link): the person's icon for its command at rest (`BarButtons.chosen`), a
+  /// symbol in the button's ink, an emoji as `icon` is.
+  var chosen = ChosenGlyph() { didSet { if chosen != oldValue { needsLayout = true } } }
   /// Can't run now (one of the person's own whose row is disabled): at half opacity, takes no click.
   var isEnabled = true { didSet { if isEnabled != oldValue { alphaValue = isEnabled ? 1 : 0.5 } } }
   /// "Your buttons" while customizing: the glyph at `ButtonEditing.glyphScale`.
@@ -2403,7 +2419,9 @@ final class PillIconButton: NSView {
     let appearance = effectiveAppearance
     let color = hovering || highlighted ? Ink.accent(accent, on: ink, appearance: appearance, opacity: 0.8)
       : (ink?.strong == true ? NSColor.labelColor : .secondaryLabelColor)
-    if let icon {
+    let chosenSpec: IconSpec? = { if case .symbol? = chosen.icon { return nil }; return chosen.spec(for: symbol) }()
+    // Design exception I1: the person's own icon, an emoji among them: theirs, as a workspace's icon is.
+    if let icon = icon ?? chosenSpec {
       let scale = window?.backingScaleFactor ?? 2
       // Bold body, drawn at 13 pt semibold (measured, 19 Nov: bold's ink is 11 % heavier than the reference
       // capture's; semibold's matches to 0.5 %).
@@ -2425,7 +2443,7 @@ final class PillIconButton: NSView {
     }
     // `.body.bold()` is 13 pt semibold for a symbol (above).
     let scale = window?.backingScaleFactor ?? 2
-    guard let image = SymbolImages.image(symbol, pointSize: 13, weight: .semibold, color: color, appearance: appearance,
+    guard let image = SymbolImages.image(chosen.symbolName(for: symbol) ?? symbol, pointSize: 13, weight: .semibold, color: color, appearance: appearance,
                                         scale: scale) else { return }
     image.apply(to: glyph)
     // Centred, on a pixel, its bitmap 1:1 on whole pixels (`PixelSnap`).

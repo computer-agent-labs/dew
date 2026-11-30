@@ -1147,8 +1147,9 @@ struct LazySearchOptionsBuilder {
       return start.count >= 8 && pageTitles.contains { $0.hasPrefix(start) }
     } ?? false
     // Dew Agent's own commands carry its sparkle, as the Ask Dew row does: the sparkle means Dew Agent does it.
-    // (Ask Dew, Reword and Summarize all carry it, in Dew Agent's purple.)
-    let dewAgent = Self.dewAgentCommands.contains(command.id) || row.icon == .custom("dew.sparkle.filled")
+    // (Ask Dew, Reword and Summarize all carry it, in Dew Agent's purple.) The person's own icon for it stays as they
+    // chose it (`CommandRow.iconChosen`).
+    let dewAgent = !row.iconChosen && (Self.dewAgentCommands.contains(command.id) || row.icon == .custom("dew.sparkle.filled"))
     return LazySearchOption(
       id: "\(section)|cmd:\(command.id.rawValue)", action: .command(command.id), title: row.title,
       subtitle: repeatsPage ? nil : row.subtitle, subtitleIcon: repeatsPage ? nil : row.subtitleIcon,

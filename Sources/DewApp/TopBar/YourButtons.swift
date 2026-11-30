@@ -546,6 +546,7 @@ final class ButtonCluster: NSView {
   private var tips: [ButtonLayout.Item: ToolTip] = [:]
   private var overflowTip: ToolTip?
   private var observation: StateObservation?
+  private var iconsWatch: CommandIconsWatch?
   private(set) var state = State()
   /// The variant last fitted (`fit`), and its width.
   private var fitted: (fold: ButtonFold, width: CGFloat)?
@@ -593,6 +594,13 @@ final class ButtonCluster: NSView {
       self?.refresh(animation: animation)
     })
     rebuild()
+    // What the person's icons draw changed outside the layout (`CommandIcons.changed`): read again, and the home buttons
+    // drawn again.
+    iconsWatch = CommandIconsWatch { [weak self] in
+      guard let self else { return }
+      self.refresh(animation: nil)
+      for view in self.home.values { view.redrawIcon() }
+    }
   }
 
   @available(*, unavailable)
@@ -701,6 +709,8 @@ final class ButtonCluster: NSView {
         decors[item] = EditableDecor(item: item, place: place, app: app, host: view, id: "\(place == .topBar ? "topBar" : "sidebar").\(item.id)")
       }
     }
+    // The person's icon on a built-in's own button here (`BarButtons.chosen`).
+    for (b, view) in home { view.chosen = BarButtons.chosen(b, app: app) }
     // A home button not shown here (hidden, moved, or its rule hides it) isn't drawn.
     for (b, view) in home where !items.contains(.builtIn(b)) && fading[ObjectIdentifier(view)] == nil {
       view.isHidden = true

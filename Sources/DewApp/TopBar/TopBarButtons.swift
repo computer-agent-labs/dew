@@ -21,9 +21,15 @@ enum BarButtons {
 
   /// A command's glyph as a button: its row's, but New page's magnifier (its command-bar row's) would read as a second
   /// Lazy Search on a bar, so it's a plus there.
+  /// The person's own icon for the command (`CommandRow.iconChosen`) stays as they chose it.
   static func icon(_ id: CommandID, row: CommandRow?) -> IconSpec {
-    if id == .newPage { return .symbol("plus") }
+    if id == .newPage, row?.iconChosen != true { return .symbol("plus") }
     return row?.icon ?? .symbol("command")
+  }
+
+  /// A built-in's own button with the person's icon for its command (`CommandIcons`), and the glyphs it replaces.
+  static func chosen(_ b: ButtonLayout.BuiltIn, app: AppState) -> ChosenGlyph {
+    ChosenGlyph(icon: b == .backForward ? nil : app.preferences.buttonLayout.icons[b.command], rest: b.restSymbols)
   }
 
   /// The layout's `Counting`, as the editor checks a place's room.
@@ -60,6 +66,14 @@ enum BarButtons {
   /// The glyph a built-in shows away from its own place, as it is now: focus mode's target while on, Dew Agent filled while
   /// its chat shows or a reword runs, reload's stop while loading.
   static func liveIcon(_ b: ButtonLayout.BuiltIn, app: AppState) -> IconSpec {
+    let icon = ownLiveIcon(b, app: app)
+    // The person's icon at rest (`ChosenGlyph`): drawn as the person's own commands' are here.
+    if case .symbol(let name) = icon, let chosen = chosen(b, app: app).spec(for: name) { return chosen }
+    if case .custom = icon, let chosen = chosen(b, app: app).spec(for: nil) { return chosen }
+    return icon
+  }
+
+  private static func ownLiveIcon(_ b: ButtonLayout.BuiltIn, app: AppState) -> IconSpec {
     switch b {
     case .focusMode: return .symbol(app.focus.focusMode ? "target" : "circle.circle")
     case .dewAgent:
@@ -145,7 +159,9 @@ extension BarButtons {
   static func describe(_ item: ButtonLayout.Item, env: CommandEnvironment?,
                        library: BrowserLibrary? = nil) -> (title: String, icon: IconSpec, shortcut: [String]) {
     if case .builtIn(let b) = item {
-      return (b.title, b.icon, env?.shortcuts.keycaps(for: b.command) ?? [])
+      // The person's icon for its command (`CommandIcons`); back and forward keep their arrows.
+      let chosen = b == .backForward ? nil : env?.chosenIcon?(b.command)
+      return (b.title, chosen ?? b.icon, env?.shortcuts.keycaps(for: b.command) ?? [])
     }
     if item.isSpace { return ("Space", .symbol("square.dashed"), []) }
     if case .command(let id) = item, let env, let row = env.row(id) {
@@ -162,4 +178,54 @@ extension BarButtons {
     guard case .command(let id) = item else { return false }
     return env?.row(id)?.disabled ?? true
   }
+}
+
+/// The person's icon for a built-in's command on that built-in's own button (`TopBarButton`, `PillIconButton`): drawn
+/// instead of the button's glyph while the glyph is one of `rest`, its glyph at rest (none: any). The glyphs that say a
+/// state stay as Dew draws them: reload's Stop while loading, focus mode's target while on.
+struct ChosenGlyph: Equatable {
+  var icon: CommandIcon?
+  var rest: Set<String> = []
+
+  /// What the button draws for `symbol` (nil: a glyph with no symbol name, an asset): the chosen icon's `IconSpec`
+  /// (`CommandIcons.spec`) at rest, nil to draw its own.
+  func spec(for symbol: String?) -> IconSpec? {
+    guard let icon, rest.isEmpty || symbol.map(rest.contains) == true else { return nil }
+    return CommandIcons.spec(icon)
+  }
+
+  /// A chosen SF Symbol at rest, drawn as the button's own symbol (its ink, tint and hover); nil otherwise.
+  func symbolName(for symbol: String) -> String? {
+    guard case .symbol(let name)? = icon, rest.isEmpty || rest.contains(symbol), CommandIcons.symbolExists(name) else { return nil }
+    return name
+  }
+}
+
+extension ButtonLayout.BuiltIn {
+  /// Its button's glyphs at rest, the ones the person's icon replaces (`ChosenGlyph`); empty: every glyph it shows.
+  var restSymbols: Set<String> {
+    switch self {
+    case .focusMode: return ["circle.circle"]
+    case .reload: return ["arrow.clockwise"]
+    case .downloads: return ["arrow.down.circle"]
+    case .copyLink: return ["link"]
+    default: return []
+    }
+  }
+}
+
+/// Calls `redraw` when the person's icons may draw differently (`CommandIcons.changed`), for a surface whose own
+/// observation wouldn't see it: a drawn symbol arriving after the icon that names it. Stops when it goes.
+@MainActor
+final class CommandIconsWatch {
+  // Only read again in deinit, to remove it.
+  nonisolated(unsafe) private let token: NSObjectProtocol
+
+  init(_ redraw: @escaping @MainActor () -> Void) {
+    token = NotificationCenter.default.addObserver(forName: CommandIcons.changed, object: nil, queue: .main) { _ in
+      MainActor.assumeIsolated { redraw() }
+    }
+  }
+
+  deinit { NotificationCenter.default.removeObserver(token) }
 }

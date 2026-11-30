@@ -115,7 +115,7 @@ final class PromptCard: NSView {
        titleKeysLabel: String? = nil, text: String?, buttons: [Button], content: NSView? = nil, contentSpacing: CGFloat? = nil,
        width: CGFloat = PromptCard.width,
        fillsWidth: Bool = false, buttonsSideBySide: Bool = false, keysOnly: [Button] = [], keyRowAlways: Bool = true,
-       textTop: CGFloat = 18, identifier: String) {
+       textTop: CGFloat = 18, titleGlyph: (words: String, icon: IconSpec)? = nil, identifier: String) {
     self.textTop = textTop
     self.app = app
     cardWidth = width
@@ -151,6 +151,11 @@ final class PromptCard: NSView {
     self.title.stringValue = title ?? ""
     self.title.font = .boldSystemFont(ofSize: 22)
     self.title.alignment = .center
+    // An icon drawn in the title where its name is (Dew Agent's card for a button's new icon); the words stay its spoken name.
+    if let titleGlyph, let title, let drawn = Self.glyphTitle(title, words: titleGlyph.words, icon: titleGlyph.icon, font: .boldSystemFont(ofSize: 22)) {
+      self.title.attributedStringValue = drawn
+      self.title.setAccessibilityLabel(title)
+    }
     self.title.isHidden = (title ?? "").isEmpty
     // `ContentModalCard`'s title frame (a command dialog's `ModalDialogView` has none: `untagTitle`).
     if !self.title.isHidden { ViewAnchors.tag(self.title, "contentModal.title") }
@@ -257,6 +262,32 @@ final class PromptCard: NSView {
 
   /// A command dialog tags no title frame: only a content prompt's card does.
   func untagTitle() { ViewAnchors.untag(title) }
+
+  /// `title` with `icon` in place of `words`, drawn at the title's size in the label's colour of whatever appearance it's
+  /// drawn in (`IconGlyph`, as the buttons draw it), centred on the letters; nil when `words` isn't in it.
+  static func glyphTitle(_ title: String, words: String, icon: IconSpec, font: NSFont) -> NSAttributedString? {
+    guard let range = title.range(of: words) else { return nil }
+    let style = IconGlyph.Style(color: .labelColor, fontSize: font.pointSize, weight: .semibold, size: 0, height: 0)
+    guard let measured = IconGlyph.draw(icon, style, cache: nil, offline: true, appearance: NSApp.effectiveAppearance, scale: 2) else { return nil }
+    let size = measured.frame.size
+    let image = NSImage(size: size, flipped: false) { rect in
+      let appearance = NSAppearance.currentDrawing()
+      guard let drawn = IconGlyph.draw(icon, style, cache: nil, offline: true, appearance: appearance, scale: 2),
+            let context = NSGraphicsContext.current?.cgContext else { return false }
+      context.draw(drawn.image, in: rect)
+      return true
+    }
+    let attachment = NSTextAttachment()
+    attachment.image = image
+    attachment.bounds = CGRect(x: 0, y: (font.capHeight - size.height) / 2, width: size.width, height: size.height)
+    let out = NSMutableAttributedString(string: String(title[..<range.lowerBound]), attributes: [.font: font])
+    out.append(NSAttributedString(attachment: attachment))
+    out.append(NSAttributedString(string: String(title[range.upperBound...]), attributes: [.font: font]))
+    let centred = NSMutableParagraphStyle()
+    centred.alignment = .center
+    out.addAttribute(.paragraphStyle, value: centred, range: NSRange(location: 0, length: out.length))
+    return out
+  }
 
   /// The icon at the window's scale in the card's appearance, in the accent (or `iconColor`), at 30 pt: drawn here, as the
   /// palette or the window changes; `layout()` only places it.
@@ -1056,7 +1087,7 @@ final class PromptCard: NSView {
 
 /// The page questions on `PromptCard` (Content/Modals/PromptModalViews.swift's `PromptModalView`, and
 /// PageDialogModalViews.swift's): a confirmation, a page's alert / confirm / prompt, a permission and a camera,
-/// microphone or screen request, and Set up with Dew's preview (`SetupPreviewSheet`). The rest (sign-in, external apps,
+/// microphone or screen request, and Set up with Dew's preview. The rest (sign-in, external apps,
 /// certificates, devices, files, What's new, agents' questions) are not built yet: a placeholder card says so and closes.
 @MainActor
 enum PromptCards {

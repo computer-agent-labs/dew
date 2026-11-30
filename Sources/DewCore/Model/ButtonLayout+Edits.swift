@@ -15,8 +15,18 @@ public enum ButtonEdit: Equatable, Sendable {
   case show(ButtonLayout.Item, in: ButtonLayout.Place?, after: ButtonLayout.Item?)
   /// A button already on a bar into `in`, after `after` (nil: at the end).
   case move(ButtonLayout.Item, in: ButtonLayout.Place, after: ButtonLayout.Item?)
-  /// Dew's own buttons, as Reset to default.
+  /// Dew's own buttons, as Reset to default (the person's icons stay).
   case reset
+  /// The icon of a button's command, wherever its buttons and rows are (nil: Dew's own back).
+  case icon(ButtonLayout.Item, CommandIcon?)
+  /// Dew's own icons for every command (the places stay).
+  case resetIcons
+
+  /// `icon`'s new icon as `dew buttons icon --icon` takes it: its token, or `default` for Dew's.
+  public var iconArgument: String {
+    if case .icon(_, let icon) = self { return icon?.token ?? "default" }
+    return ""
+  }
 
   /// The verb as typed after `dew buttons`.
   public var verb: String {
@@ -26,6 +36,8 @@ public enum ButtonEdit: Equatable, Sendable {
     case .show: return "show"
     case .move: return "move"
     case .reset: return "reset"
+    case .icon: return "icon"
+    case .resetIcons: return "reset-icons"
     }
   }
 }
@@ -107,6 +119,8 @@ extension ButtonLayout {
     /// Nil: hidden.
     public var place: Place?
     public var state: State
+    /// The person's icon for its command; nil: Dew's.
+    public var icon: CommandIcon? = nil
   }
 
   /// Every button, place by place in order, then the hidden built-ins. `title` names one; `showsNow` says whether a
@@ -117,10 +131,11 @@ extension ButtonLayout {
       for item in items(place) {
         if case .unknown = item { continue }
         let name = item.isSpace ? "space" : title(item)
-        out.append(Entry(item: item, title: name, place: place, state: item.isSpace || showsNow(item) ? .shown : .whenNeeded))
+        out.append(Entry(item: item, title: name, place: place, state: item.isSpace || showsNow(item) ? .shown : .whenNeeded,
+                         icon: item.command.flatMap { icons[$0] }))
       }
     }
-    for b in hiddenBuiltIns { out.append(Entry(item: .builtIn(b), title: title(.builtIn(b)), place: nil, state: .hidden)) }
+    for b in hiddenBuiltIns { out.append(Entry(item: .builtIn(b), title: title(.builtIn(b)), place: nil, state: .hidden, icon: icons[b.command])) }
     return out
   }
 
@@ -164,9 +179,31 @@ extension ButtonLayout {
 
     switch edit {
     case .reset:
-      guard !isStandard else { throw ButtonEditProblem("Your buttons are already Dew's own.", refused: false) }
-      layout = .standard
+      guard !placesAreStandard else { throw ButtonEditProblem("Your buttons are already Dew's own.", refused: false) }
+      layout = resettingPlaces
       return done("Put back Dew's own buttons", "Put back Dew's own buttons", "Reset")
+
+    case .icon(let item, let icon):
+      if item == .builtIn(.backForward) { throw ButtonEditProblem("Back and forward keep their arrows.") }
+      guard let command = item.command else { throw ButtonEditProblem("Name the button whose icon changes.") }
+      let named = name(item)
+      guard let icon else {
+        guard icons[command] != nil else { throw ButtonEditProblem("\(named) already has Dew's icon.", refused: false) }
+        layout.setIcon(nil, for: command)
+        return done("Put back the icon for \(named)", "Put back the icon for \(named)", "Put back")
+      }
+      let shown = CommandIcons.describe(icon)
+      guard icons[command] != icon else { throw ButtonEditProblem("\(named) already shows \(shown).", refused: false) }
+      guard layout.setIcon(icon, for: command) else {
+        throw ButtonEditProblem("That's \(Self.maxIcons) icons already: put one back first.")
+      }
+      return done("\(named) now shows \(shown)", "Use \(shown) for \(named)", "Use")
+
+    case .resetIcons:
+      guard !icons.isEmpty else { throw ButtonEditProblem("Every button already has Dew's icon.", refused: false) }
+      let count = icons.count
+      layout.resetIcons()
+      return done("Put back Dew's icons", "Put back Dew's icons for \(count) command\(count == 1 ? "" : "s")", "Put back")
 
     case .hide(let item):
       if case .builtIn(let b) = item, !b.removable { throw ButtonEditProblem("The sidebar button can't be hidden: it brings the sidebar back.") }

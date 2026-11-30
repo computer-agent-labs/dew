@@ -54,6 +54,11 @@ final class CommandSystem {
       guard let app = env?.context as? AppState else { return true }
       return !app.requiresSignIn && app.onboarding == nil
     }
+    // The person's icons (`CommandIcons`): every command row carries the one chosen for it.
+    env.chosenIcon = { [weak env] id in
+      guard let app = env?.context as? AppState else { return nil }
+      return CommandIcons.icon(for: id, in: app.preferences.buttonLayout)
+    }
     env.recentPages.onReveal = { [weak env] in (env?.context as? AppState)?.ensureOverlayLayer?(.command) }
     // Labels read the layout through it, and every rebuild asks it for macOS's keys for the shortcuts in use.
     env.shortcuts.translator = translator

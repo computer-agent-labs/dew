@@ -502,6 +502,11 @@ final class SidebarCreateMenu: NSView {
 
     /// The row's icon in `app`: Dew Agent's mark for the page row in Agents (a new chat).
     @MainActor func symbol(in app: AppState) -> String { isNewChat(in: app) ? DewSymbol.dewAgent.rawValue : symbol }
+
+    /// The person's icon for its command (`CommandIcons`), drawn instead of `symbol`; nil: Dew's (and a new chat's).
+    @MainActor func chosenIcon(in app: AppState) -> IconSpec? {
+      isNewChat(in: app) ? nil : CommandIcons.icon(for: command, in: app.preferences.buttonLayout)
+    }
   }
 
   /// Wide enough for "New Incognito Workspace" with its shortcut.
@@ -538,7 +543,7 @@ final class SidebarCreateMenu: NSView {
       let isEnabled = enabled.contains(item)
       // A new chat has no keys of its own (⌘T is New Page's).
       let row = Row(item: item, title: item.title(in: app), keys: item.isNewChat(in: app) ? nil : keys?.glyphs(for: item.command),
-                    enabled: isEnabled, symbol: item.symbol(in: app))
+                    enabled: isEnabled, symbol: item.symbol(in: app), chosen: item.chosenIcon(in: app))
       row.onHover = { [weak self] inside in
         guard let self, isEnabled else { return }
         if inside { self.selected = item } else if self.selected == item { self.selected = nil }
@@ -656,10 +661,12 @@ final class SidebarCreateMenu: NSView {
     private let subtitle: NSTextField?
     private let keys: NSTextField?
     private let symbol: String
+    private let chosen: IconSpec?
     private var tracking: NSTrackingArea?
     private var shownSelected: Bool?
 
-    init(item: Item, title: String, keys: String?, enabled: Bool, symbol: String) {
+    init(item: Item, title: String, keys: String?, enabled: Bool, symbol: String, chosen: IconSpec? = nil) {
+      self.chosen = chosen
       self.item = item
       self.enabled = enabled
       self.symbol = symbol
@@ -714,7 +721,13 @@ final class SidebarCreateMenu: NSView {
       LayerMotion.set(fill, "opacity", to: isSelected ? 1 : 0, animation: fade)
       // The icon at 15 pt regular, primary, centred in its 20 pt frame, 8 pt in.
       let iconBox = CGRect(x: 8, y: (bounds.height - 20) / 2, width: 20, height: 20)
-      if let image = SymbolImages.image(symbol, pointSize: 15, weight: .regular, color: .labelColor, appearance: appearance, scale: scale) {
+      // Design exception I1: the person's own icon, an emoji among them: theirs, as a workspace's icon is.
+      if let chosen, let drawn = IconGlyph.draw(chosen, .init(color: .labelColor, fontSize: 15, size: 0, height: 0), cache: nil, offline: true,
+                                                appearance: appearance, scale: scale) {
+        drawn.apply(to: icon)
+        icon.bounds = CGRect(origin: .zero, size: drawn.frame.size)
+        icon.position = CGPoint(x: iconBox.midX, y: iconBox.midY)
+      } else if let image = SymbolImages.image(symbol, pointSize: 15, weight: .regular, color: .labelColor, appearance: appearance, scale: scale) {
         image.apply(to: icon)
         icon.bounds = CGRect(origin: .zero, size: image.size)
         icon.position = CGPoint(x: iconBox.midX, y: iconBox.midY)

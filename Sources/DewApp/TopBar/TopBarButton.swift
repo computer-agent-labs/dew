@@ -118,6 +118,19 @@ final class TopBarButton: NSView {
   /// Any icon instead of `symbol` ("Your buttons": one of the person's own commands, an emoji among them, or a built-in
   /// moved here): `IconGlyph(icon:font: .system(size: 16), size: icon.isIconLike ? nil : 16, imageCornerRadius: 3)`.
   var icon: IconSpec? { didSet { if icon != oldValue { updateImage(animated: true) } } }
+  /// A built-in's own button: the person's icon for its command (`BarButtons.chosen`), drawn at rest instead of
+  /// `symbol`: a symbol as its own (the band's ink, its tint), an emoji as `icon` is.
+  var chosen = ChosenGlyph() { didSet { if chosen != oldValue { updateImage(animated: true) } } }
+  /// Draws its icon again (`CommandIcons.changed`: what a chosen icon draws can change with it the same).
+  func redrawIcon() { updateImage() }
+  /// The symbol drawn: the chosen one at rest, else `symbol`.
+  private var drawnSymbol: String { chosen.symbolName(for: symbol) ?? symbol }
+  /// The icon drawn instead of a symbol: `icon`, else a chosen icon that isn't an SF Symbol, at rest.
+  private var drawnIcon: IconSpec? {
+    if let icon { return icon }
+    if case .symbol? = chosen.icon { return nil }
+    return chosen.spec(for: symbol)
+  }
   /// "Your buttons" while customizing: the glyph a little smaller (`ButtonEditing.glyphScale`), so its − and the glyph
   /// share the button's width. Composed with the hover's scale (on the content), set on the glyph.
   private(set) var editScale: CGFloat = 1
@@ -234,12 +247,14 @@ final class TopBarButton: NSView {
     // A glyph (a symbol, an emoji) at its own size, in no box; an image in a 16 pt one. Its width is the button's ideal
     // width, which decides what folds into the "…" (a 20 pt box made each of the person's own commands 30 pt or more,
     // not the 23 or so of its own size: at 760 pt one more of them folded).
-    let box: CGFloat = icon?.isIconLike == true ? 0 : 16
+    let drawnIcon = drawnIcon
+    let box: CGFloat = drawnIcon?.isIconLike == true ? 0 : 16
     // In the primary ink, not the band's: the person's own glyphs draw in the primary over the button's secondary (the
     // person's own Lock page glyph was near-black in the reference capture, grey here, measured 19 Nov), a
     // tint too (Dew Agent moved here is primary even while its chat shows). A built-in at home draws its
     // symbol below, in the band's ink or its tint.
-    if let icon, let drawn = IconGlyph.draw(icon, .init(color: .labelColor, fontSize: Metrics.topBarSymbolSize, size: box, height: box,
+    // Design exception I1: the person's own icon, an emoji among them: theirs, as a workspace's icon is.
+    if let icon = drawnIcon, let drawn = IconGlyph.draw(icon, .init(color: .labelColor, fontSize: Metrics.topBarSymbolSize, size: box, height: box,
                                                            imageCornerRadius: 3),
                                                 cache: nil, offline: true, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
       glyph.removeAnimation(forKey: "dew.contents")
@@ -249,7 +264,7 @@ final class TopBarButton: NSView {
       alphaValue = isEnabled ? 1 : StandardButtonMetrics.disabledOpacity
       return
     }
-    if let image = SymbolImages.image(symbol, pointSize: keyTitle != nil ? Metrics.dewAgentKeyGlyphSize : Metrics.topBarSymbolSize, color: ink, appearance: effectiveAppearance,
+    if let image = SymbolImages.image(drawnSymbol, pointSize: keyTitle != nil ? Metrics.dewAgentKeyGlyphSize : Metrics.topBarSymbolSize, color: ink, appearance: effectiveAppearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       // A new symbol or ink fades over on the change's curve, in the render server (the bitmap fades); else at once.
       if animated, let motion = changeMotion, glyph.contents != nil {

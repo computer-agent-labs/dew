@@ -83,6 +83,10 @@ public final class CommandEnvironment {
   public var now: () -> Date = Date.init
   /// Current keyboard focus (installed by the AppKit monitor; derived from the context by default).
   public var focusSnapshotProvider: (() -> KeyboardFocusSnapshot)?
+  /// The person's icon for a command (`CommandIcons.icon(for:in:)`, set by the app from its button layout): its rows
+  /// (`row(_:)`, `paletteCommands()`) carry it, so Lazy Search, ⌘K, Customize Buttons' list and a button for the
+  /// command all show it. Nil, or nil for a command: Dew's own.
+  public var chosenIcon: ((CommandID) -> IconSpec?)?
   /// Called when the app should quit (defaults to `context.terminateApp()`).
   public var terminate: (() -> Void)?
   /// Called right after a modal is presented, with its `modalID` (the app builds the Lazy Search model here, outside
@@ -299,7 +303,16 @@ public final class CommandEnvironment {
 
   /// Row for a command (nil when it has none or is inactive).
   public func row(_ id: CommandID) -> CommandRow? {
-    definition(id).flatMap { registry.row(of: $0, in: self, cached: paletteCachesFixedRows) }
+    definition(id).flatMap { registry.row(of: $0, in: self, cached: paletteCachesFixedRows) }.map { withChosenIcon(id, $0) }
+  }
+
+  /// `row` with the person's icon for `id`, when one is chosen and this Mac draws it (`chosenIcon`).
+  public func withChosenIcon(_ id: CommandID, _ row: CommandRow) -> CommandRow {
+    guard let icon = chosenIcon?(id) else { return row }
+    var row = row
+    row.icon = icon
+    row.iconChosen = true
+    return row
   }
 
   /// Human-readable title for any command, falling back to shortcut-only names for Settings-only commands.

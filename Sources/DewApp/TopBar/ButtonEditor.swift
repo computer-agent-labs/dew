@@ -320,8 +320,9 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
     self.app = app
     reset = PromptCard.ActionButton(app: app, spec: .init(title: "Reset to default", role: .secondaryAction, testID: "buttonEditor.reset",
                                                               shortcutEnabled: false) { [weak app] in
-      guard let app, !app.preferences.buttonLayout.isStandard else { return }
-      app.preferences.buttonLayout = .standard
+      // The places only: the person's icons have no UI here, so Reset doesn't take them (`resettingPlaces`).
+      guard let app, !app.preferences.buttonLayout.placesAreStandard else { return }
+      app.preferences.buttonLayout = app.preferences.buttonLayout.resettingPlaces
     })
     done = PromptCard.ActionButton(app: app, spec: .init(title: "Done", role: .mainAction, testID: "buttonEditor.done", shortcutEnabled: false) {
       [weak app] in app?.buttonEditing.done()
@@ -452,8 +453,8 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
 
   /// The parts for what it shows now, outside layout: the cards, the chips, the results.
   private func apply() {
-    reset.isEnabled = !shown.layout.isStandard
-    reset.partsOpacity = shown.layout.isStandard ? 0.5 : 1
+    reset.isEnabled = !shown.layout.placesAreStandard
+    reset.partsOpacity = shown.layout.placesAreStandard ? 0.5 : 1
     // Shown when needed.
     let wanted = Set(shown.whenNeeded.map(\.id))
     for (id, chip) in chips where !wanted.contains(id) {
@@ -981,7 +982,7 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
       self.builtIn = builtIn
       super.init(lines: 1)
       hoverable = true
-      icon = builtIn.icon
+      icon = BarButtons.describe(.builtIn(builtIn), env: app.commandSystem?.env).icon
       title.stringValue = builtIn.title
       lines[0].stringValue = "Drag into a bar to show it"
       setAccessibilityElement(true)

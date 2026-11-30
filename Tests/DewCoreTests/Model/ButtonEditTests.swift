@@ -217,6 +217,37 @@ final class ButtonEditTests: XCTestCase {
     XCTAssertEqual(problem(.reset)?.refused, false)
   }
 
+  // MARK: icons
+
+  func testIconSetsAndPutsBackACommandsIcon() throws {
+    let set = try apply(.icon(.builtIn(.downloads), .symbol("arrow.down.to.line")))
+    XCTAssertEqual(set.layout.icons[.toggleDownloadsManager], .symbol("arrow.down.to.line"))
+    XCTAssertEqual([set.summary, set.ask, set.button], ["Downloads now shows arrow.down.to.line", "Use arrow.down.to.line for Downloads?", "Use"])
+    XCTAssertEqual(problem(.icon(.builtIn(.downloads), .symbol("arrow.down.to.line")), on: set.layout)?.refused, false)
+    let emoji = try apply(.icon(.command(lock), .emoji("🚀")), to: set.layout)
+    XCTAssertEqual(emoji.ask, "Use 🚀 for Lock page?")
+    let back = try apply(.icon(.builtIn(.downloads), nil), to: emoji.layout)
+    XCTAssertEqual([back.summary, back.ask, back.button], ["Put back the icon for Downloads", "Put back the icon for Downloads?", "Put back"])
+    XCTAssertNil(back.layout.icons[.toggleDownloadsManager])
+    XCTAssertEqual(back.layout.icons[lock], .emoji("🚀"), "the others stay")
+    XCTAssertEqual(problem(.icon(.builtIn(.downloads), nil))?.message, "Downloads already has Dew's icon.")
+    XCTAssertEqual(problem(.icon(.builtIn(.backForward), .symbol("arrow.left")))?.message, "Back and forward keep their arrows.")
+  }
+
+  func testResetKeepsTheIconsAndResetIconsKeepsThePlaces() throws {
+    var layout = try apply(.hide(.builtIn(.dewAgent))).layout
+    layout.setIcon(.symbol("lock.fill"), for: lock)
+    layout.setIcon(.emoji("🚀"), for: .toggleDownloadsManager)
+    let reset = try apply(.reset, to: layout)
+    XCTAssertTrue(reset.layout.placesAreStandard)
+    XCTAssertEqual(reset.layout.icons.count, 2, "Reset to default keeps the icons")
+    let icons = try apply(.resetIcons, to: layout)
+    XCTAssertEqual(icons.ask, "Put back Dew's icons for 2 commands?")
+    XCTAssertTrue(icons.layout.icons.isEmpty)
+    XCTAssertFalse(icons.layout.contains(.dewAgent), "the places stay")
+    XCTAssertEqual(problem(.resetIcons)?.refused, false)
+  }
+
   // MARK: list
 
   func testEntriesSayWhereEachIsAndWhetherItShows() throws {
@@ -227,5 +258,7 @@ final class ButtonEditTests: XCTestCase {
     XCTAssertEqual(entries.first { $0.item == .command(lock) }, .init(item: .command(lock), title: "Lock page", place: .titleBar, state: .shown))
     XCTAssertEqual(entries.last, .init(item: .builtIn(.splitScreen), title: "Side page", place: nil, state: .hidden))
     XCTAssertEqual(entries.filter { $0.place == .sidebar }.map(\.title), ["Sidebar", "Ask Dew", "Lazy Search"])
+    layout.setIcon(.symbol("lock.fill"), for: lock)
+    XCTAssertEqual(layout.entries(title: title, showsNow: { _ in true }).first { $0.item == .command(lock) }?.icon, .symbol("lock.fill"))
   }
 }

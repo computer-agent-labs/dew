@@ -2,7 +2,8 @@ import AppKit
 import DewCore
 
 /// `dew buttons`: lists the buttons in the top bar, the title pill and the sidebar's
-/// row, and adds, hides, shows, moves or resets them as Customize Buttons does: the same synced layout
+/// row, and adds, hides, shows, moves or resets them as Customize Buttons does, or sets a command's icon
+/// (`CommandIcons`: every button and row for it follows) or puts Dew's back: the same synced layout
 /// (`Preferences.buttonLayout`), held to its rules (`ButtonLayout.applying`), each change with a toast and its Undo (⌘Z).
 /// A change is the person's: refused through `dew mcp` (`personOnlyVerbs`), except Dew Agent's after its card
 /// (`buttonsAllowedOnCard`).
@@ -20,15 +21,30 @@ extension DewCommands {
     if verb == "list" || verb == "ls" {
       let entries = layout.entries(title: name, showsNow: { Self.showsNow($0, app: app) })
       var lines: [String] = []
+      // "Downloads (icon: arrow.down.to.line)": the person's icon for its command, when there's one.
+      func shown(_ e: ButtonLayout.Entry, _ words: String) -> String {
+        e.icon.map { "\(words) (icon: \(CommandIcons.describe($0)))" } ?? words
+      }
       for place in ButtonLayout.Place.allCases {
-        let here = entries.filter { $0.place == place }.map { $0.state == .whenNeeded ? "\($0.title) (when needed)" : $0.title }
+        let here = entries.filter { $0.place == place }.map { shown($0, $0.state == .whenNeeded ? "\($0.title) (when needed)" : $0.title) }
         lines.append("\(place.title) (\(place.argument)): \(here.isEmpty ? "none" : here.joined(separator: ", "))")
       }
-      let hidden = entries.filter { $0.state == .hidden }.map(\.title)
+      let hidden = entries.filter { $0.state == .hidden }.map { shown($0, $0.title) }
       lines.append("Hidden: \(hidden.isEmpty ? "none" : hidden.joined(separator: ", "))")
-      let data: [[String: Any]] = entries.map { e in
-        ["button": e.title, "id": e.item.isSpace ? "space" : e.item.token, "place": e.place.map { $0.argument as Any } ?? NSNull(),
-         "state": e.state == .whenNeeded ? "when-needed" : e.state.rawValue]
+      // Icons for commands with no button: their rows show them.
+      let onBars = Set(entries.compactMap(\.item.command))
+      let others = layout.icons.filter { !onBars.contains($0.key) }.map { id, icon in
+        "\(name(.command(id))) (\(CommandIcons.describe(icon)))"
+      }.sorted()
+      if !others.isEmpty { lines.append("Other icons: \(others.joined(separator: ", "))") }
+      var data: [[String: Any]] = entries.map { e in
+        var row: [String: Any] = ["button": e.title, "id": e.item.isSpace ? "space" : e.item.token,
+                                  "place": e.place.map { $0.argument as Any } ?? NSNull(), "state": e.state == .whenNeeded ? "when-needed" : e.state.rawValue]
+        if let icon = e.icon { row["icon"] = icon.token }
+        return row
+      }
+      for (id, icon) in layout.icons where !onBars.contains(id) {
+        data.append(["button": name(.command(id)), "id": ButtonLayout.Item.command(id).token, "place": NSNull(), "state": "no-button", "icon": icon.token])
       }
       return Output(lines.joined(separator: "\n"), data: data)
     }
@@ -59,8 +75,23 @@ extension DewCommands {
       edit = .move(item, in: into, after: try after())
     case "reset":
       edit = .reset
+    case "icon":
+      // `icon <button> <icon>`, or `icon <button> --icon <icon>`: an SF Symbol's name or one emoji; `default` puts back Dew's.
+      let usage = "icon <button> <SF Symbol name, emoji or default>"
+      var words = rest
+      let typed: String
+      if let option = args[option: "icon"] { typed = option } else {
+        guard words.count >= 2 else { throw Failure("usage: dew buttons \(usage)", code: 2) }
+        typed = words.removeLast()
+      }
+      guard !words.isEmpty else { throw Failure("usage: dew buttons \(usage)", code: 2) }
+      let icon: CommandIcon?
+      do { icon = try CommandIcons.check(typed) } catch let problem as CommandIconProblem { throw Failure(problem.message) }
+      edit = .icon(try buttonItem(words.joined(separator: " ")), icon)
+    case "reset-icons":
+      edit = .resetIcons
     default:
-      throw Failure("no dew buttons \(verb): list, add, hide, show, move or reset", code: 2)
+      throw Failure("no dew buttons \(verb): list, add, hide, show, move, reset, icon or reset-icons", code: 2)
     }
     let result: ButtonEditResult
     do {

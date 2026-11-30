@@ -19,6 +19,8 @@ final class PanelHeader: NSView {
   private let rowProbe = AnchorHost()
   private var toolTips: [ToolTip] = []
   private var observation: StateObservation?
+  /// Redraws the person's icons on its own buttons when they may draw differently (`CommandIcons.changed`).
+  private var iconsWatch: CommandIconsWatch?
   /// Its row's top inside it, and the panel's left edge in the window.
   private var rowTop: CGFloat = 0
   private var minX: CGFloat = 0
@@ -133,13 +135,16 @@ final class PanelHeader: NSView {
     for tip in toolTips { tip.showWhen = { [weak self] in !(self?.isHiddenWhenOut ?? true) } }
     shown = readShown()
     chrome.alwaysShowTopBar = shown.alwaysShowTopBar
+    sidebarToggle.chosen = shown.toggleIcon
     tagDewAgent()
+    iconsWatch = CommandIconsWatch { [weak self] in self?.sidebarToggle.redrawIcon() }
     observation = StateObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
       let wasFullScreen = self.shown.fullScreen
       let wasDewAgent = (self.shown.dewAgentActive, self.shown.rewording)
       self.shown = self.readShown()
       self.chrome.alwaysShowTopBar = self.shown.alwaysShowTopBar
+      self.sidebarToggle.chosen = self.shown.toggleIcon
       self.tagDewAgent()
       if wasDewAgent != (self.shown.dewAgentActive, self.shown.rewording) { self.needsLayout = true }
       guard self.shown.fullScreen != wasFullScreen else { return }
@@ -162,6 +167,8 @@ final class PanelHeader: NSView {
     var dewAgentActive = false
     var rewording = false
     var dewAgentInSidebar = true
+    /// The person's icon for the sidebar button (`BarButtons.chosen`).
+    var toggleIcon = ChosenGlyph()
   }
 
   private var shown = Shown()
@@ -170,7 +177,8 @@ final class PanelHeader: NSView {
     Shown(fullScreen: app.isFullScreen, alwaysShowTopBar: !app.preferences.enableAutoHideTopBar,
           dewAgentActive: app.rightPanel.showing && app.rightPanel.sideViewType == .assistant,
           rewording: app.mainPaneTab?.liveState.isDewAgentRewording == true,
-          dewAgentInSidebar: app.preferences.buttonLayout.place(of: .dewAgent) == .sidebar)
+          dewAgentInSidebar: app.preferences.buttonLayout.place(of: .dewAgent) == .sidebar,
+          toggleIcon: BarButtons.chosen(.sidebarToggle, app: app))
   }
 
   /// Tips point at its Ask Dew while it shows and the row has it.

@@ -17,7 +17,7 @@ extension DewCommands {
   static let personOnlyVerbs: [String: [String]] = [
     "settings": ["set"], "shortcuts": ["set", "add", "remove", "reset"], "workspaces": ["delete"], "setup": ["apply", "undo"],
     "ui": ["click", "press", "pick", "type", "key"], "dialog": ["button"],
-    "buttons": ["add", "hide", "remove", "show", "move", "reset"],
+    "buttons": ["add", "hide", "remove", "show", "move", "reset", "icon", "reset-icons"],
   ]
 
   /// Set for the whole of a request that came through `dew mcp`, so what runs other commands (`run`, `press`, a batch's
