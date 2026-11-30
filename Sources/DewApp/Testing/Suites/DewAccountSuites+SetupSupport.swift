@@ -86,11 +86,11 @@ extension DewAccountSuites {
   /// answering the Keychain; the importer is put back on cleanup.
   @MainActor
   static func makeSetup(_ app: AppState, dock: RecordingDock, keychain: E2EScriptedKeychain, _ ctx: E2EContext,
-                        directory existing: URL? = nil, extraPages: Int = 0) throws -> OnboardingSystem {
+                        directory existing: URL? = nil, extraPages: Int = 0, extraVisits: Int = 0) throws -> OnboardingSystem {
     guard let commands = app.commandSystem, let importer = (NSApp.delegate as? AppDelegate)?.importer else {
       throw E2ESkip(description: "no command system or importer")
     }
-    let home = try SetupFixtureHome.make(extraPages: extraPages)
+    let home = try SetupFixtureHome.make(extraPages: extraPages, extraVisits: extraVisits)
     let locator = importer.locator, keys = importer.keyProvider
     importer.locator = BrowserImportLocator(homeDirectory: home)
     importer.keyProvider = keychain

@@ -13,8 +13,9 @@ import GRDB
 /// view) and Design 🎨, six favorites — plus a little history, a login, a cookie, an extension and, in Arc, two loaded
 /// from folders.
 enum SetupFixtureHome {
-  /// `extraPages`: that many more pages in Arc's Personal space (Set Up with Dew is offered from 15).
-  static func make(extraPages: Int = 0) throws -> URL {
+  /// `extraPages`: that many more pages in Arc's Personal space (Set Up with Dew is offered from 15). `extraVisits`: that
+  /// many more visits in Arc's history, four to a page, as a browser used for a while has.
+  static func make(extraPages: Int = 0, extraVisits: Int = 0) throws -> URL {
     let fm = FileManager.default
     let home = try FixtureChromeHome.make(withSecrets: true)
     let support = home.appendingPathComponent("Library/Application Support")
@@ -23,6 +24,7 @@ enum SetupFixtureHome {
     try fm.createDirectory(at: arc, withIntermediateDirectories: true)
     try JSONSerialization.data(withJSONObject: ["profile": [:] as [String: Any]]).write(to: arc.appendingPathComponent("Preferences"))
     try fm.copyItem(at: chrome.appendingPathComponent("History"), to: arc.appendingPathComponent("History"))
+    if extraVisits > 0 { try addVisits(extraVisits, to: arc.appendingPathComponent("History")) }
     try fm.copyItem(at: chrome.appendingPathComponent("Extensions"), to: arc.appendingPathComponent("Extensions"))
     try FixtureChromeHome.addSecrets(profile: arc)
     // Two Arc loads from folders (developer mode), one turned off there: the done page offers them, unticked.
@@ -90,6 +92,24 @@ enum SetupFixtureHome {
       ["global": [:] as [String: Any]], ["items": items, "spaces": spaces, "topAppsContainerIDs": [["default": [:] as [String: Any]], "fav"]],
     ]]]).write(to: support.appendingPathComponent("Arc/StorableSidebar.json"))
     return home
+  }
+
+  /// `count` visits more in a Chromium `History`: a page for every four, spread over the last 90 days.
+  private static func addVisits(_ count: Int, to history: URL) throws {
+    let queue = try DatabaseQueue(path: history.path)
+    let now = Int64((Date().timeIntervalSince1970 + 11_644_473_600) * 1_000_000)
+    let span = Int64(90 * 86_400) * 1_000_000
+    let sites = ["github.com/sam-rivera/api/issues", "www.youtube.com/watch?v=", "news.ycombinator.com/item?id=", "en.wikipedia.org/wiki/Page_"]
+    try queue.write { db in
+      for page in 0..<(count + 3) / 4 {
+        try db.execute(sql: "INSERT INTO urls(id, url, title) VALUES (?, ?, ?)",
+                       arguments: [1_000 + page, "https://\(sites[page % 4])\(page)", "Visited page \(page)"])
+      }
+      for visit in 0..<count {
+        try db.execute(sql: "INSERT INTO visits(id, url, visit_time) VALUES (?, ?, ?)",
+                       arguments: [1_000 + visit, 1_000 + visit / 4, now - span * Int64(visit) / Int64(count)])
+      }
+    }
   }
 
   /// An Ardia in `home` (`setupardia`): Chrome's profile as its engine's `Default`, and its own `session.json` (as
