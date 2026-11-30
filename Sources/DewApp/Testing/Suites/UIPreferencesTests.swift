@@ -736,7 +736,7 @@ extension UISuites {
       ctx.onCleanup {
         app.preferences.peekLockedPageLinks = lockedOn
         tabA.locked = false
-        if case .popup(let handle, _)? = app.modals.current { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) }
+        if case .popup(let handle, _)? = app.cards.top { app.runtime.closePopup(handle); app.cards.focusedPresenter.dismissPopup(browserID: handle.id) }
       }
       let pageA = try await shown("a")
       let leftover = try ctx.fixture("/popup/leftover.html")
@@ -744,8 +744,8 @@ extension UISuites {
       tabA.lockedURL = leftover
       _ = try await ctx.waitForJS(pageA, "!!document.getElementById('open-sign-in') && document.readyState === 'complete'", timeout: 15)
       _ = try await pageA.evaluateJavaScript("document.getElementById('open-sign-in').click(), true", userGesture: true)
-      try await ctx.waitUntil("the sign-in pop-up shows", timeout: 6) { if case .popup? = app.modals.current { return true }; return false }
-      guard case .popup(let signIn, _)? = app.modals.current else { throw E2EFailure(description: "no sign-in pop-up") }
+      try await ctx.waitUntil("the sign-in pop-up shows", timeout: 6) { if case .popup? = app.cards.top { return true }; return false }
+      guard case .popup(let signIn, _)? = app.cards.top else { throw E2EFailure(description: "no sign-in pop-up") }
       ctx.expect(!app.runtime.isPeek(signIn), "the sign-in pop-up, not Peek")
       _ = try await ctx.waitForJS(signIn, "location.pathname === '/popup/signin/authorize.html' && window.__ready === true", timeout: 10)
       _ = try await signIn.evaluateJavaScript("document.body.click(); true", userGesture: true)
@@ -756,11 +756,11 @@ extension UISuites {
       ctx.expect(signInEditor.storageAccessGrants.contains { $0.site.contains("localhost") }, "its grant line in the site's settings",
                  "\(signInEditor.storageAccessGrants)")
       app.runtime.closePopup(signIn)
-      app.modals.dismissPopup(browserID: signIn.id)
+      app.cards.focusedPresenter.dismissPopup(browserID: signIn.id)  // as the pop-up's own Close does (`handlePopup`)
       try await ctx.waitUntil("closed by Dew before it went back: the grant goes", timeout: 5) {
         app.engine.storageAccessGrants(onSite: leftover, profile: .shared).isEmpty
       }
-      try await ctx.waitUntil("the pop-up's card is gone", timeout: 5) { app.modals.current == nil }
+      try await ctx.waitUntil("the pop-up's card is gone", timeout: 5) { app.cards.top == nil }
 
       // The storage-access prompt names the page's site.
       let request = MockPermissionRequest.make(origin: URL(string: "https://accounts.google.com"), kinds: [.storageAccess])
