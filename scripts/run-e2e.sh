@@ -138,6 +138,10 @@ phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";;": a single ";" 
   case "$spec" in
     relaunch) PHASES=("persist-write:1" "persist-verify:0" "quit-clean:0") ;;
     window-relaunch) PHASES=("window-relaunch-seed:1" "window-relaunch-1:0" "window-relaunch-2:0" "window-relaunch-3:0") ;;
+    sidebar-relaunch)
+      PHASES=("sidebar-relaunch-resize:1" "sidebar-relaunch-collapse:0" "sidebar-relaunch-reopen:0")
+      PHASE_EXTRA=(sidebar-relaunch-resize "--account-data" sidebar-relaunch-collapse "--account-data"
+                   sidebar-relaunch-reopen "--account-data") ;;
     webkit-store-relaunch) PHASES=("webkit-store-write:1" "webkit-store-delete:0") ;;   # WebKitStoreRelaunchE2ESuites
     quit-marks)
       PHASES=("quit-marks-seed:1" "quit-marks-1:0" "quit-marks-2:0" "quit-marks-3:0" "quit-marks-4:0" "quit-marks-5:0" "quit-marks-6:0")

@@ -23,7 +23,53 @@ extension UISuites {
         addWindowRelaunchVerify(s, launch: n)
       })
     }
+    for (phase, name) in ["resize", "collapse", "reopen"].enumerated() {
+      suites.append(E2ESuite("sidebar-relaunch-\(name)", explicitOnly: true) { s in
+        s.test("sidebar width through a normal quit: \(name)", requires: [.shellDriver, .foreground]) { ctx in
+          let (driver, window) = try await ctx.shell()
+          let app = try ctx.unwrap((driver as? E2EShellAdapter)?.app, "app")
+          let windows = try ctx.unwrap(app.services.windows, "windows")
+          ctx.expectEqual(windows.open.count, 1, "one browser window is open")
+          try await ctx.env.ensureForeground(window)
+          let target: CGFloat = 255
+          switch phase {
+          case 0:
+            let screen = try ctx.unwrap(window.screen ?? NSScreen.main, "screen")
+            var frame = window.frame
+            frame.size.width = max(frame.width, LayoutState.smallWindowWidthThreshold + 50)
+            frame.origin.x = min(frame.origin.x, screen.visibleFrame.maxX - frame.width)
+            window.setFrame(frame, display: true)
+            if app.layout.leftPanelFloatingEnabled {
+              await E2EInput.press(.leftArrow, modifiers: .command, in: window)
+            }
+            try await Self.dragSidebar(in: window, by: target - app.layout.leftPanelWidth, ctx: ctx)
+            ctx.expect(abs(app.layout.leftPanelWidth - target) < 1, "the divider commits a 255 pt width", "\(app.layout.leftPanelWidth)")
+          case 1:
+            ctx.expect(abs(app.layout.leftPanelWidth - target) < 1, "the docked sidebar comes back at 255 pt", "\(app.layout.leftPanelWidth)")
+            try await Self.dragSidebar(in: window, by: -120, ctx: ctx)
+            ctx.expect(!app.layout.showLeftPanel, "dragging below the minimum collapses the sidebar")
+          default:
+            ctx.expect(!app.layout.showLeftPanel, "the sidebar is still collapsed at launch")
+            await E2EInput.press(.leftArrow, modifiers: .command, in: window)
+            ctx.expect(abs(app.layout.leftPanelWidth - target) < 1, "the sidebar reopens at 255 pt", "\(app.layout.leftPanelWidth)")
+          }
+          ctx.log("\(name): window \(app.windowID), visible width \(app.layout.leftPanelWidth), saved width \(app.layout.savedLeftPanelWidth)")
+          ctx.runner.requestRealQuit()
+        }
+      })
+    }
     return suites
+  }
+
+  @MainActor
+  private static func dragSidebar(in window: NSWindow, by dx: CGFloat, ctx: E2EContext) async throws {
+    try await ctx.waitUntil("the docked sidebar divider is on screen", timeout: 3) {
+      E2EViewFrames.frame("sidebar.divider", in: window).map { $0.height > 200 } == true
+    }
+    let divider = try ctx.unwrap(E2EViewFrames.frame("sidebar.divider", in: window), "sidebar divider")
+    let start = NSPoint(x: divider.minX + 2, y: divider.midY)
+    await E2EInput.hover(to: start, in: window)
+    await E2EInput.drag(from: start, to: NSPoint(x: start.x + dx, y: start.y), in: window)
   }
 
   /// The sidebar widths the seed resizes the two windows to (neither the default 315 nor a limit).
