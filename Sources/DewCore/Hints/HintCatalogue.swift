@@ -532,8 +532,11 @@ public enum TourStep: String, Codable, Sendable, CaseIterable {
   case split
   /// Open Dew Agent: nothing in Dew has to be memorised, it can be asked. Left out where Ask Dew is off. Last.
   case askDew
-  /// Set Up with Dew, when the person kept its tick on the welcome card after an import. No Show me: they answer it,
-  /// Go ahead or Not now, and with AI off the card asks for it to be turned on first. Left out without the tick.
+  /// Set Up with Dew, when the person kept its tick on the welcome card after an import: the walkthrough's last step
+  /// before it says they're all set up. The setup ran meanwhile, out of sight, so its result is ready: the card shows
+  /// its plan (`TourSetupCard`). After a quit, which loses that run, it asks for one again:
+  /// the person picks the prompt, or Not now; with AI off the card asks for it to be turned on first. Left out without
+  /// the tick.
   case dewAgentSetup
   /// "You're all set!"
   case finale
@@ -556,6 +559,22 @@ public enum TourStep: String, Codable, Sendable, CaseIterable {
     guard let index = all.firstIndex(of: self), index + 1 < all.count else { return nil }
     return all[index + 1]
   }
+}
+
+/// Onboarding's setup as the tour's Sort with Dew card shows it (`SetupInBackground`). Nil there: none ran this launch
+/// (a quit lost it), and the card asks for one.
+public enum TourSetupCard: Equatable, Sendable {
+  /// Still placing pages, or redoing the plan: Show it later.
+  case working
+  /// The plan waits in Dew Agent's chat, which the card rings: Open, Apply, or the card's Not now.
+  case ready
+  /// The plan is ready, and Dew Agent's panel shows another chat or is closed: the card's Show plan brings it back.
+  case readyElsewhere
+  /// Edit in chat answered the plan, and Dew Agent's panel left that chat before the person said what to change: the card's
+  /// Show chat brings it back, where they say it.
+  case editingElsewhere
+  /// It didn't get to a plan, and why: Next.
+  case couldNot(String)
 }
 
 public struct TourCopy: Sendable, Equatable {
@@ -648,12 +667,14 @@ public enum TourScript {
     return all.filter { locked || $0.2 != .sidebarLocked }
   }
 
-  /// `setup`: what Set Up with Dew would sort, for its card ("your 214 pages and 1,300 bookmarks").
+  /// `setup`: what Set Up with Dew would sort, for its card ("your 214 pages and 1,300 bookmarks"). `setupRun`:
+  /// onboarding's setup that ran during the tour, as its card shows it. `setupWaits`: the person chose to see that
+  /// setup later: the last card says where it is.
   public static func copy(_ step: TourStep, cohort: TourCohort, dewAgent: Bool = true, row: Bool = false,
                           rowOpen: Bool = true, setup: SetupCounts? = nil, dewAgentAvailability: AskDewAvailability? = nil,
                           hasPracticePages: Bool = true, awayInQuick: Bool = false,
                           quickInOtherWindow: Bool = false, otherLocalWorkspace: Bool = false,
-                          newChat: Bool = false) -> TourCopy {
+                          newChat: Bool = false, setupRun: TourSetupCard? = nil, setupWaits: Bool = false) -> TourCopy {
     let availability = dewAgentAvailability ?? (dewAgent ? .ready(panelOpen: false) : .unavailable)
     let dewAgentReady: Bool = { if case .ready = availability { true } else { false } }()
     switch step {
@@ -739,6 +760,28 @@ public enum TourScript {
                       bodyWithoutControl: "\(what) Open Lazy Search and type “Ask Dew”.",
                       command: .toggleAssistant, anchor: .dewAgentButton)
     case .dewAgentSetup:
+      // The setup that ran during the tour: its plan, or where it is.
+      switch setupRun {
+      case .working:
+        let body = "Dew Agent is placing your pages. Your plan shows here when it's ready."
+        return TourCopy(subtitle: "", title: "Dew Agent is still sorting", body: body, bodyWithoutKey: body)
+      case .ready:
+        let pages = setup?.text ?? "your pages"
+        let body = "Dew Agent has a plan for \(pages). Open it to look it over, then Apply. Nothing moves until you do."
+        return TourCopy(subtitle: "", title: "Your setup is ready", body: body, bodyWithoutKey: body, anchor: .dewAgentSetupPlan)
+      case .readyElsewhere:
+        let pages = setup?.text ?? "your pages"
+        let body = "Dew Agent has a plan for \(pages). Show it to look it over, then Apply. Nothing moves until you do."
+        return TourCopy(subtitle: "", title: "Your setup is ready", body: body, bodyWithoutKey: body)
+      case .editingElsewhere:
+        let body = "Tell Dew Agent what to change in your setup. Show the chat to go on."
+        return TourCopy(subtitle: "", title: "Dew Agent is waiting for you", body: body, bodyWithoutKey: body)
+      case .couldNot(let why):
+        let body = "\(why) Find Set Up with Dew in Lazy Search."
+        return TourCopy(subtitle: "", title: "Couldn't sort your pages", body: body, bodyWithoutKey: body)
+      case nil:
+        break
+      }
       // Their pages and bookmarks, sorted by Dew Agent, by their live counts; what it reads, said before it starts: it
       // asks a few questions, then shows the plan before anything moves.
       let sorts = "Dew Agent can sort \((setup?.text ?? "your pages and bookmarks")) into workspaces."
@@ -760,7 +803,8 @@ public enum TourScript {
       case .aiOff: " Turn on AI in Settings, or open Dew Help."
       case .unavailable: " Open Dew Help any time."
       }
-      let body = lead + end
+      // Onboarding's setup, to see later: where it waits, in place of the usual pointer.
+      let body = lead + (setupWaits ? " Your setup waits in Dew Agent." : end)
       return TourCopy(subtitle: "", title: "You're all set!", body: body, bodyWithoutKey: body)
     }
   }

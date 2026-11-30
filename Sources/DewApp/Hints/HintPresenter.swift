@@ -701,6 +701,8 @@ final class HintPresenter {
     case .dewAgentSetupPrompt: 27
     // (Dew Agent's New chat, in its panel's header.)
     case .dewAgentNewChat: 20
+    // (The plan's Open and Apply in the chat, side by side: `PromptCard.ActionButton.height`.)
+    case .dewAgentSetupPlan: PromptCard.ActionButton.height
     // (`WorkspaceActionsRow.height`.)
     case .tidyBroom, .clearButton: TabListRowMetrics.actionsHeight
     // (In the sidebar's bottom bar a corner button; in the workspace column, a tile.)
@@ -735,6 +737,7 @@ final class HintPresenter {
     case .allWorkspacesButton, .quickButton, .sidebarCreateButton, .agentsHubButton, .sharedWithMeButton: 10
     case .dewAgentSetupPrompt: 13.5
     case .dewAgentNewChat: 8
+    case .dewAgentSetupPlan: 10
     }
   }
 
@@ -760,6 +763,9 @@ final class HintPresenter {
       goAhead: { [weak self] in self?.app?.hints?.tourDewAgentSetupGoAhead() },
       notNow: { [weak self] in self?.app?.hints?.tourDewAgentSetupNotNow() },
       next: { [weak self] in self?.app?.hints?.tourNext() },
+      setupLater: { [weak self] in self?.app?.hints?.tourSetupLater() },
+      setupNext: { [weak self] in self?.app?.hints?.tourSetupNext() },
+      setupShowPlan: { [weak self] in self?.app?.hints?.tourSetupShowPlan() },
       openSidebar: { [weak self] in self?.app?.hints?.tourOpenSidebar() },
       turnOffTips: { [weak self] in if let app = self?.app { app.hints?.turnOffTips(in: app) } })
     let card = HintCardView(content: content, side: placement.side, tip: placement.tip, palette: app.palette, actions: actions)

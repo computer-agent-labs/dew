@@ -91,7 +91,7 @@ enum HintAnchors {
   static func visibleFrame(_ id: HintAnchorID, in window: NSWindow) -> NSRect? {
     // Dew Agent's panel closed slides out past the window's right edge on Core Animation, its views left where they were:
     // its controls are in sight only while it shows (the card rang the empty page where its prompt had been).
-    if id == .dewAgentSetupPrompt || id == .dewAgentNewChat, !dewAgentPanelShown(in: window) { return nil }
+    if id == .dewAgentSetupPrompt || id == .dewAgentNewChat || id == .dewAgentSetupPlan, !dewAgentPanelShown(in: window) { return nil }
     // A control in a hidden sidebar is never in sight, wherever its view was left (some of them still read as inside
     // the window: the ring was drawn over the page, by the window's left edge).
     if inSidebar.contains(id), !sidebarOnScreen(in: window) { return nil }
@@ -105,6 +105,7 @@ enum HintAnchors {
     case .lazySearchButton, .workspaceRow, .tidyBroom, .clearButton, .dewAgentButton, .allWorkspacesButton, .quickButton,
          .focusModeButton, .sidebarCreateButton, .nowPlayingCard, .agentsHubButton, .sharedWithMeButton,
          .agentsNewChatButton, .sidebarParts, .sidebarLocked, .sidebarPages, .sidebarSide, .dewAgentSetupPrompt, .dewAgentNewChat,
+         .dewAgentSetupPlan,
          .sidebarToggle:
       key = Self.key(id)
     }

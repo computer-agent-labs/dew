@@ -148,6 +148,8 @@ extension UISuites {
 
     @MainActor func cardPanel(_ w: NSWindow) -> HintPanel? { TipsE2E.cardPanel(w) }
 
+    @MainActor func keepWithCard(_ ctx: E2EContext, _ w: NSWindow, _ name: String) { TipsE2E.keepWithCard(ctx, w, name) }
+
     /// Every Tips panel the app holds, on screen or not (a window that showed a card and closed must leave none).
     @MainActor func panelsAlive() -> Int { NSApp.windows.filter { $0 is HintPanel }.count }
 
@@ -1602,25 +1604,7 @@ extension UISuites {
       let panel = try ctx.unwrap(cardPanel(w), "the last card's panel")
       let card = panel.frame
       ctx.expect(abs(card.midY - w.frame.midY) < w.frame.height * 0.2, "the last card sits around the middle, not low", "\(card) in \(w.frame)")
-      @MainActor func layered() -> CGImage? {
-        guard let base = E2ECapture.windowImage(w), w.frame.width > 0,
-              let context = CGContext(data: nil, width: base.width, height: base.height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return nil }
-        let scale = CGFloat(base.width) / w.frame.width
-        context.draw(base, in: CGRect(x: 0, y: 0, width: base.width, height: base.height))
-        if let layer = cardPanel(w), layer.alphaValue > 0, let image = E2ECapture.windowImage(layer) {
-          let f = layer.frame
-          context.setAlpha(layer.alphaValue)
-          context.draw(image, in: CGRect(x: (f.minX - w.frame.minX) * scale, y: (f.minY - w.frame.minY) * scale,
-                                         width: f.width * scale, height: f.height * scale))
-          context.setAlpha(1)
-        }
-        return context.makeImage()
-      }
-      @MainActor func keep(_ name: String) {
-        if let image = layered(), let png = E2ECapture.pngData(image) { _ = ctx.attach(png, name: name + ".png") } else { ctx.capture(w, name) }
-      }
+      @MainActor func keep(_ name: String) { keepWithCard(ctx, w, name) }
       let presenter = try ctx.unwrap(HintPresenter.lastShown, "the last card's presenter")
       let moves = app.preferences.enableAnimations && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
       let start = Date()

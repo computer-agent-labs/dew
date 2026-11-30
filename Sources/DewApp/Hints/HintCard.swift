@@ -102,6 +102,9 @@ private struct HintCardPlan {
   var size: CGSize = .zero
   var drawn: [HintDrawn] = []
   var quiet: (HintCardAction, CGRect)?
+  /// A second quiet action at the row's right, where the main one goes (Sort with Dew's Ready card: Skip tour at the
+  /// left, Not now at the right; the plan's own Open and Apply are in Dew Agent's chat).
+  var quietRight: (HintCardAction, CGRect)?
   var main: (HintCardAction, CGRect, wide: Bool)?
   /// The ✓'s disc, where "Got it!" was (a hint just done).
   var check: CGRect?
@@ -414,8 +417,26 @@ private enum HintCardPlanner {
           // The sidebar closed during a step in it: the way on is to open it again (Skip tour stays).
           plan.quiet = (skipTour, row)
           plan.main = (HintCardAction(title: "Open sidebar", id: "tour.card.openSidebar", perform: actions.openSidebar), row, false)
+        } else if model.step == .dewAgentSetup, !model.needsAI, model.setup == .working {
+          // Onboarding's setup still at work: the tour goes on without it if they like, and it waits in Dew Agent.
+          plan.quiet = (skipTour, row)
+          plan.main = (HintCardAction(title: "Show it later", id: "tour.card.later", perform: actions.setupLater), row, false)
+        } else if model.step == .dewAgentSetup, !model.needsAI, model.setup == .ready {
+          // The plan is in Dew Agent's chat beside it, with its own Open and Apply: the card goes on (Not now) or ends the tour.
+          plan.quiet = (skipTour, row)
+          plan.quietRight = (notNow, row)
+        } else if model.step == .dewAgentSetup, !model.needsAI, model.setup == .readyElsewhere || model.setup == .editingElsewhere {
+          // The setup's chat brought back to Dew Agent's panel: its plan, or where Dew Agent waits to hear what to change.
+          plan.quiet = (skipTour, row)
+          let title = model.setup == .editingElsewhere ? "Show chat" : "Show plan"
+          plan.main = (HintCardAction(title: title, id: "tour.card.showPlan", perform: actions.setupShowPlan), row, false)
+        } else if model.step == .dewAgentSetup, !model.needsAI, case .couldNot = model.setup {
+          // It couldn't run: the card says why, and Next goes on.
+          plan.quiet = (skipTour, row)
+          plan.main = (HintCardAction(title: "Next", id: "tour.card.next", perform: actions.setupNext), row, false)
         } else if model.step == .dewAgentSetup {
           // Theirs to answer: no Show me, and no Skip tour (Not now is the way past it); with AI off, "Turn on AI" first.
+          // (Onboarding's plan ready: the plan's own Open and Apply in the chat are the way on, Not now here.)
           plan.quiet = (notNow, row)
           if model.needsAI { plan.main = (HintCardAction(title: "Turn on AI", id: "tour.card.goAhead", perform: actions.goAhead), row, false) }
         } else if model.step == .askDew, model.needsAI {
@@ -462,6 +483,12 @@ struct HintCardActions {
   var notNow: () -> Void = {}
   /// A step's result card: on to the next step (`HintSystem.tourNext`).
   var next: () -> Void = {}
+  /// Sort with Dew while onboarding's setup still works: on, the setup waiting in Dew Agent (`HintSystem.tourSetupLater`).
+  var setupLater: () -> Void = {}
+  /// Sort with Dew when onboarding's setup couldn't run: on (`HintSystem.tourSetupNext`).
+  var setupNext: () -> Void = {}
+  /// Sort with Dew with the plan ready in a chat Dew Agent's panel isn't showing: that chat again (`tourSetupShowPlan`).
+  var setupShowPlan: () -> Void = {}
   /// A step in the sidebar with the sidebar closed: opens it (`HintSystem.tourOpenSidebar`).
   var openSidebar: () -> Void = {}
   /// A hint's "Turn off tips" (its right-click, VoiceOver).
@@ -862,6 +889,7 @@ final class HintCardView: NSView {
   private let foreground = HintForegroundView()
   private let words = HintWordsView()
   private var quiet: HintQuietButton?
+  private var quietRight: HintQuietButton?
   private var main: HintMainButton?
   private let check = CALayer()
   /// A hint's strip (its icon, title, ✓ and words).
@@ -914,6 +942,12 @@ final class HintCardView: NSView {
       button.frame = CGRect(x: row.minX - 8, y: row.minY, width: button.fittingWidth, height: row.height)
       foreground.addSubview(button)
       quiet = button
+    }
+    if let (action, row) = plan.quietRight {
+      let button = HintQuietButton(action: action)
+      button.frame = CGRect(x: row.maxX - button.fittingWidth + 8, y: row.minY, width: button.fittingWidth, height: row.height)
+      foreground.addSubview(button)
+      quietRight = button
     }
     if let (action, row, wide) = plan.main {
       let button = HintMainButton(action: action, wide: wide)
@@ -1039,6 +1073,7 @@ final class HintCardView: NSView {
     words.frame = cardRect
     words.needsDisplay = true
     quiet?.restyle(palette: palette)
+    quietRight?.restyle(palette: palette)
     main?.restyle(palette: palette, colour: content.colour(palette))
     strip?.restyle()
   }
@@ -1121,12 +1156,13 @@ final class HintCardView: NSView {
   func setMoving(_ now: Bool, animated: Bool) {
     guard now != moving else { return }
     moving = now
-    for button in [quiet, main] as [NSView?] {
+    for button in [quiet, quietRight, main] as [NSView?] {
       guard let button, let layer = button.layer else { continue }
       // motion: the buttons fade while the card waits for the window to settle before it moves to the next step
       LayerMotion.set(layer, "opacity", to: now ? 0.35 : 1, animation: animated ? .easeOut(duration: 0.15) : nil, gated: false)
     }
     quiet?.enabled = !now
+    quietRight?.enabled = !now
     main?.enabled = !now
   }
 
@@ -1199,7 +1235,7 @@ final class HintCardView: NSView {
       LayerMotion.replace(check, "transform", to: NSValue(caTransform3D: CATransform3DIdentity), animation: spring, gated: false)
     }
     LayerMotion.set(check, "opacity", to: 1, animation: spring, gated: false)
-    for button in [quiet, main] as [NSView?] {
+    for button in [quiet, quietRight, main] as [NSView?] {
       guard let button, let layer = button.layer else { continue }
       LayerMotion.set(layer, "opacity", to: 0, animation: spring, gated: false)
       button.isHidden = spring == nil

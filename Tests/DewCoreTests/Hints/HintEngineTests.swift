@@ -1352,6 +1352,16 @@ final class HintEngineTests: XCTestCase {
     XCTAssertEqual(HintCatalogue.titleLimit, 26)
     XCTAssertEqual(HintCatalogue.bodyLimit, 110)
     XCTAssertEqual(TourScript.bodyLimit, 150)
+    // Sort with Dew showing onboarding's setup at its longest (the most pages and capped bookmarks, the longest reason
+    // a setup toast gives), and the last card with it waiting.
+    let longestReason = "Too many pages to set up at once. Dew Agent can sort up to 10,000 pages at once. Archive or close some first."
+    let shown: [TourCopy] = [TourSetupCard.working, .ready, .readyElsewhere, .editingElsewhere, .couldNot(longestReason)].map {
+      TourScript.copy(.dewAgentSetup, cohort: .imported, setup: SetupCounts(pages: 10_000, bookmarks: 7_200), setupRun: $0)
+    } + [TourScript.copy(.finale, cohort: .imported, setupWaits: true)]
+    for copy in shown {
+      XCTAssertLessThanOrEqual(copy.title.count, HintCatalogue.titleLimit, copy.title)
+      XCTAssertLessThanOrEqual(copy.body.count, TourScript.bodyLimit, copy.body)
+    }
     for step in TourStep.allCases {
       for cohort in [TourCohort.fresh, .imported] {
         for avail in [AskDewAvailability.ready(panelOpen: false), .aiOff, .unavailable] {

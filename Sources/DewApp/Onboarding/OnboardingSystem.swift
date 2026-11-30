@@ -12,8 +12,8 @@ import DewCore
 final class OnboardingSystem {
   @ObservationIgnored let commands: CommandSystem
   @ObservationIgnored let store: OnboardingStateStore
-  /// There while the walkthrough waits for Set Up with Dew (started from the welcome card): a relaunch before the setup
-  /// settled starts the walkthrough then, so it isn't lost.
+  /// Left by a build before 2026-11-30, whose walkthrough waited for Set Up with Dew to settle (it runs beside the tour
+  /// now): a relaunch with it still there starts the walkthrough, so it isn't lost. Nothing writes it any more.
   @ObservationIgnored let walkthroughMarker: URL
   let model = OnboardingModel()
   /// Nil: no import page content (tests, a build without the importer): Start fresh only.
@@ -304,8 +304,8 @@ final class OnboardingSystem {
 
   var hasPendingWalkthrough: Bool { FileManager.default.fileExists(atPath: walkthroughMarker.path) }
 
-  /// Consumes a pending walkthrough marker (if any) when the user starts the walkthrough manually while Set Up with
-  /// Dew Agent is still running, returning its saved cohort.
+  /// Consumes a pending walkthrough marker (an older build's, `walkthroughMarker`) when the person starts the walkthrough
+  /// themselves, returning its saved cohort.
   func consumePendingWalkthroughCohort() -> TourCohort? {
     guard FileManager.default.fileExists(atPath: walkthroughMarker.path) else { return nil }
     let cohort = (try? String(contentsOf: walkthroughMarker, encoding: .utf8))
@@ -328,9 +328,11 @@ final class OnboardingSystem {
       app?.hints?.setupFinished(cohort: cohort, tour: startsWalkthroughOnCompletion, dewAgentSetup: false)
       return
     }
-    // Set Up with Dew starts immediately when they land in the browser, and the walkthrough with it.
-    setUpWithDew(app, false)
-    app.hints?.setupFinished(cohort: cohort, tour: startsWalkthroughOnCompletion, dewAgentSetup: false)
+    // The tour first, with Set Up with Dew running out of sight meanwhile, so its result is ready: its plan waits for
+    // the tour's Sort with Dew step (`HintSystem`). With no tour
+    // to show it (Tips off), it opens in Dew Agent's panel at once, as the command's does.
+    let tours = app.hints?.setupFinished(cohort: cohort, tour: startsWalkthroughOnCompletion, dewAgentSetup: true) ?? false
+    setUpWithDew(app, tours)
   }
 
   /// Launched with the walkthrough still waiting for a setup from the last run (it quit first): the walkthrough now.

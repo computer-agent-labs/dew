@@ -44,5 +44,7 @@ protocol HintsExtras: AnyObject {
 
 /// Onboarding's setup as the walkthrough reads it (`HintsExtras.backgroundSetup`).
 struct TourBackgroundSetup {
+  var phase: SetupInBackground
   var chatID: UUID?
+  var counts: SetupCounts?
 }

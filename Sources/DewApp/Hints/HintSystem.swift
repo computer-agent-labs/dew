@@ -1346,8 +1346,8 @@ final class HintSystem {
 
   /// Setup finished (`OnboardingSystem.finish`). `tour`: a new account's first time (a returning account gets none),
   /// and only with Tips on.
-  /// `dewAgentSetup`: kept for compatibility (onboarding now starts Set Up with Dew directly on landing instead of
-  /// scheduling `TourStep.dewAgentSetup`).
+  /// `dewAgentSetup`: the welcome card's Set Up with Dew tick was kept: onboarding starts the setup out of sight
+  /// (`DewAgentSetupService.start(inBackground:)`), and the tour's `dewAgentSetup` step shows its plan.
   /// Returns whether the tour runs.
   @discardableResult
   func setupFinished(cohort: TourCohort, tour: Bool, dewAgentSetup: Bool = false) -> Bool {
@@ -1530,6 +1530,34 @@ final class HintSystem {
   @ObservationIgnored private var setupOpenedAt: TimeInterval?
   /// Set Up with Dew was started from the tour: its chat is the person's work now, and stays open at the end.
   @ObservationIgnored private var tourStartedSetup = false
+  /// Onboarding's setup wasn't done at its step, and the person chose to see it later: the last card says where it is.
+  @ObservationIgnored private var setupShownLater = false
+
+  /// Onboarding's setup, run out of sight while this launch's tour goes on (`DewAgentSetupService.start(inBackground:)`).
+  /// Nil when none ran this launch (a quit loses it): the Sort with Dew step asks for one instead.
+  private var backgroundSetup: TourBackgroundSetup? { services.flatMap { AppExtras.hints?.backgroundSetup($0) } }
+
+  /// How the Sort with Dew card shows onboarding's setup (nil: none ran, and the card asks for one). Answered with Apply,
+  /// it's the plan's card that says so. Its plan ready while Dew Agent's panel shows another chat (New chat, the list, the
+  /// panel closed): the card brings it back (`tourSetupShowPlan`).
+  private var tourSetupCard: TourSetupCard? {
+    guard let setup = backgroundSetup else { return nil }
+    switch setup.phase {
+    case .working: return .working
+    // Saying what to change, in its chat: the card is aside (`updateTourCard`). Gone from Dew Agent (New chat, the list, the
+    // panel closed): the card brings the chat back.
+    case .editing: return setupChatShown(tour?.app) ? .working : .editingElsewhere
+    case .ready, .done: return setupChatShown(tour?.app) ? .ready : .readyElsewhere
+    case .couldNot(let why): return .couldNot(why)
+    }
+  }
+
+  /// Dew Agent's panel in `app` shows onboarding's setup chat.
+  private func setupChatShown(_ app: AppState?) -> Bool {
+    guard let app, Self.showsDewAgent(app), let id = backgroundSetup?.chatID,
+          let shown = AppExtras.hints?.panelThread(in: app) else { return false }
+    return shown == id
+  }
   /// The tour opened Dew Agent's panel itself (Ask Dew's Show me, Set Up with Dew's step); opened by the person's own
   /// key or button, it's theirs and stays.
   @ObservationIgnored private var tourOpenedDewAgent = false
@@ -1759,12 +1787,17 @@ final class HintSystem {
   static let showMeLetter: Duration = .milliseconds(110)
   static let showMeRowHold: Duration = .milliseconds(1200)
 
-  /// Set Up with Dew's card, "Go ahead": it starts as the command does (asking first past 2,000 pages), its card
+  /// Set Up with Dew's card, "Go ahead" (after a quit lost onboarding's setup): it starts as the command does, its card
   /// goes, and the finale comes once it's settled (applied, Not now, or left). With AI off the button is "Turn on AI":
   /// AI and Ask Dew come on, and the card asks again.
   func tourDewAgentSetupGoAhead() {
     guard var run = tour, run.step == .dewAgentSetup, run.prepared, !run.dewAgentSetupRunning,
           let app = run.app, app === keyApp else { return }
+    // Onboarding's setup is this step's: only "Turn on AI" goes on from here.
+    if backgroundSetup != nil {
+      if !askDewOn { turnOnAI() }
+      return
+    }
     guard askDewOn else { return turnOnAI() }
     defaults.removeObject(forKey: Self.dewAgentSetupKey)
     guard let hints = AppExtras.hints, hints.hasChat(app.services) else { return dewAgentSetupAnswered() }
@@ -1838,14 +1871,14 @@ final class HintSystem {
   /// it, though the setup was used before on this Mac or the chat is in Help mode (the card has no other way on).
   func tourOffersDewAgentSetup(in app: AppState) -> Bool {
     // Read through the card first: it's observed and `tour` isn't, so the bubble comes and goes with the step.
-    guard tourCard?.step == .dewAgentSetup, let run = tour, run.step == .dewAgentSetup, run.app === app else { return false }
+    guard tourCard?.step == .dewAgentSetup, let run = tour, run.step == .dewAgentSetup, run.app === app, backgroundSetup == nil else { return false }
     return !run.dewAgentSetupRunning
   }
 
   /// Dew Agent's Set Up with Dew bubble (`DewAgentSuggestionBubbles`), picked in the tour's window while its Set Up with
   /// Dew Agent step is up: that step's way on, as the card's Go ahead was. False otherwise: it starts as the command does.
   func tourDewAgentSetupPicked(in app: AppState) -> Bool {
-    guard let run = tour, run.step == .dewAgentSetup, run.prepared, run.app === app else { return false }
+    guard let run = tour, run.step == .dewAgentSetup, run.prepared, run.app === app, backgroundSetup == nil else { return false }
     tourDewAgentSetupGoAhead()
     return true
   }
@@ -1857,6 +1890,8 @@ final class HintSystem {
     switch tour?.step {
     case .dewAgentSetup:
       defaults.removeObject(forKey: Self.dewAgentSetupKey)
+      // Onboarding's plan, waiting: set aside as its own Not now does (nothing moves).
+      if backgroundSetup?.phase == .ready, let services { AppExtras.hints?.setBackgroundSetupAside(services) }
       dewAgentSetupAnswered()
     case .askDew where !askDewOn:
       defaults.removeObject(forKey: Self.dewAgentSetupKey)
@@ -1866,6 +1901,32 @@ final class HintSystem {
     default:
       break
     }
+  }
+
+  /// "Show it later" on Sort with Dew's card while onboarding's setup still works: on to the last card, which says it
+  /// waits in Dew Agent; its chat stays in the panel, which stays open at the end (no pop-up when it's done).
+  func tourSetupLater() {
+    guard tour?.step == .dewAgentSetup, backgroundSetup?.phase.isOver == false else { return }
+    defaults.removeObject(forKey: Self.dewAgentSetupKey)
+    setupShownLater = true
+    tourStartedSetup = true
+    dewAgentSetupAnswered()
+  }
+
+  /// "Show plan" on Sort with Dew's card while Dew Agent's panel shows another chat: the setup's chat again, open.
+  func tourSetupShowPlan() {
+    guard let run = tour, run.step == .dewAgentSetup, let app = run.app, let hints = AppExtras.hints, hints.hasChat(app.services)
+    else { return }
+    services?.actions.hints.automated { _ = hints.showBackgroundSetup(open: true, in: app, services: app.services) }
+    tourOpenedDewAgent = true
+    refreshTour()
+  }
+
+  /// Next on Sort with Dew's card when onboarding's setup couldn't run: on, as Not now.
+  func tourSetupNext() {
+    guard tour?.step == .dewAgentSetup else { return }
+    defaults.removeObject(forKey: Self.dewAgentSetupKey)
+    dewAgentSetupAnswered()
   }
 
   /// Set Up with Dew's step is over (started and settled, Not now, or not to be asked): on to the last card; after
@@ -1958,6 +2019,9 @@ final class HintSystem {
     lazySearchLine = nil
     tourDoneRow = nil
     cardDoneRow = nil
+    // The quiet watch reads the step's own inputs (`tourInputs`: Sort with Dew's setup, say), but is set up again only
+    // after one of the inputs it read changed: rebuilt now, so it reads this step's, as `presentCompact` does for its tip.
+    if isEnabled, !stopped { watchQuiet() }
     lookForTour()
   }
 
@@ -2006,7 +2070,9 @@ final class HintSystem {
             "\(tour.app.map { AppExtras.hints?.askFieldFocused(in: $0) == true } ?? false)", "\(env?.shortcuts.revision ?? 0)",
             env?.shortcuts.mappingMode.rawValue ?? "",
             // Set Up with Dew: a question asked, New chat pressed, the list or a chat opened (`setupNeedsNewChat`).
-            "\(tour.step == .dewAgentSetup && tour.app.map(setupNeedsNewChat) == true)"]
+            "\(tour.step == .dewAgentSetup && tour.app.map(setupNeedsNewChat) == true)",
+            // Onboarding's setup, as it runs: its chat there, its plan coming or ending first, and whether Dew Agent shows it.
+            tour.step == .dewAgentSetup ? backgroundSetup.map { "\($0.phase)|\($0.chatID?.uuidString ?? "")|\(setupChatShown(tour.app))" } ?? "" : ""]
   }
 
   /// The tour may show in its window now: setup's card is gone, the windows of the last quit are back, no modal is up.
@@ -2223,7 +2289,31 @@ final class HintSystem {
         return stepDone(.askDew, said: result(of: .askDew), performed: false)
       }
     }
-    if run.step == .dewAgentSetup, askDewOn, !run.dewAgentSetupRunning, !run.dewAgentSetupOpened, run.prepared,
+    if run.step == .dewAgentSetup, run.prepared, run.result == nil, let setup = backgroundSetup {
+      switch setup.phase {
+      case .done(applied: true):
+        return stepDone(.dewAgentSetup, said: "Your pages are sorted", performed: false)
+      case .done(applied: false):
+        // Not now on the plan's card in the chat (or its sheet): as the step's own Not now.
+        defaults.removeObject(forKey: Self.dewAgentSetupKey)
+        return dewAgentSetupAnswered()
+      case .working, .ready, .editing:
+        // Its chat in this window's Dew Agent panel, opened once it's there (closed by the person, it stays closed: the card
+        // brings it back): its progress, then its plan, which the card rings.
+        if !run.dewAgentSetupOpened, setup.chatID != nil, app.currentWorkspace?.isPrivate != true, let hints = AppExtras.hints,
+           hints.hasChat(app.services),
+           actions.hints.automated({ hints.showBackgroundSetup(open: true, in: app, services: app.services) }) != nil {
+          tourOpenedDewAgent = true
+          hints.letGoOfAskField(in: app)
+          if hints.askFieldFocused(in: app), let window = app.window, window.firstResponder is NSTextView { window.makeFirstResponder(nil) }
+          tour?.dewAgentSetupOpened = true
+          setupOpenedAt = ProcessInfo.processInfo.systemUptime
+        }
+      case .couldNot:
+        break
+      }
+    }
+    if run.step == .dewAgentSetup, backgroundSetup == nil, askDewOn, !run.dewAgentSetupRunning, !run.dewAgentSetupOpened, run.prepared,
        app.currentWorkspace?.isPrivate != true, let hints = AppExtras.hints, hints.hasChat(app.services) {
       // Its prompt is in Dew Agent's list, open
       // in this window. Open on a chat with something in it (Ask Dew's step may have left a question there), the card
@@ -2258,7 +2348,7 @@ final class HintSystem {
     } else {
       // Set Up with Dew's card names what it would sort, as it is now, and asks for a new chat when Dew Agent shows one
       // with something in it.
-      let setup = step == .dewAgentSetup ? app.map { SetupCounts(library: $0.library) } : nil
+      let setup = step == .dewAgentSetup ? backgroundSetup.map { $0.counts } ?? app.map { SetupCounts(library: $0.library) } : nil
       let newChat = step == .dewAgentSetup && app.map(setupNeedsNewChat) == true
       let avail = askDewAvailability(in: app ?? keyApp)
       let hasPractice = services?.actions.hasAnyPracticePages ?? false
@@ -2269,7 +2359,8 @@ final class HintSystem {
       let rowOpen = workspaceRowShowsOpen(app)
       copy = TourScript.copy(step, cohort: cohort, dewAgent: askDewOn, row: rowOn, rowOpen: rowOpen, setup: setup,
                              dewAgentAvailability: avail, hasPracticePages: hasPractice, awayInQuick: awayInQuick,
-                             quickInOtherWindow: quickElsewhere, otherLocalWorkspace: otherLocal, newChat: newChat)
+                             quickInOtherWindow: quickElsewhere, otherLocalWorkspace: otherLocal, newChat: newChat,
+                             setupRun: step == .dewAgentSetup ? tourSetupCard : nil, setupWaits: step == .finale && setupShownLater)
     }
     return app.map { asksForSidebar(step, in: $0) } == true ? TourScript.openSidebar(copy) : copy
   }
@@ -2364,6 +2455,7 @@ final class HintSystem {
   /// Next on a step's result card: on to the next step.
   func tourNext() {
     guard let run = tour, run.result != nil else { return }
+    if run.step == .dewAgentSetup { return dewAgentSetupAnswered() }
     send(.tourStepDone(run.step, performed: run.resultPerformed))
   }
 
@@ -2474,8 +2566,9 @@ final class HintSystem {
       covered = true
       hidden = true
     }
-    // Set Up with Dew is running: Dew Agent's chat and its preview are what's up.
-    if run.dewAgentSetupRunning {
+    // Set Up with Dew is running: Dew Agent's chat and its preview are what's up. So is onboarding's setup while the person
+    // says what to change in its chat: the card comes back on the new plan.
+    if run.dewAgentSetupRunning || (run.step == .dewAgentSetup && backgroundSetup?.phase == .editing && setupChatShown(app)) {
       covered = true
       hidden = true
     }
@@ -2609,7 +2702,8 @@ final class HintSystem {
                          windowNumber: window, resumed: resumed, hidden: hidden,
                          stepIndex: stepIndex, stepCount: steps.count + parts - 1,
                          needsAI: (step == .dewAgentSetup || step == .askDew) && !askDewOn, away: away, asks: copy.anchor,
-                         rowOpen: rowOpen, needsSidebar: needsSidebar, demo: demo, usesNextButton: usesNext, result: result)
+                         rowOpen: rowOpen, needsSidebar: needsSidebar, demo: demo, usesNextButton: usesNext, result: result,
+                         setup: step == .dewAgentSetup ? tourSetupCard : nil)
   }
 
   /// The tour is over (finished, skipped, or given up after two launches without a step done): cancel demos, close card,
@@ -2627,6 +2721,12 @@ final class HintSystem {
     tourStartedSetup = false
     tourOpenedDewAgent = false
     tourSkipsToSetup = false
+    setupShownLater = false
+    // Onboarding's setup not answered yet (the tour ended before its step, or there with Show it later): its chat is what
+    // Dew Agent's panel shows from now on, the panel as it was. Nothing pops up when it's done.
+    if let setup = backgroundSetup, !setup.phase.isOver, let services, AppExtras.hints?.hasChat(services) == true {
+      AppExtras.hints?.showBackgroundSetup(open: false, in: tour?.app.flatMap { $0.isClosed ? nil : $0 }, services: services)
+    }
     // The tick asked for this tour's Set Up with Dew card: ended without an answer (End walkthrough at that card, the
     // silent end), the next tour doesn't ask it.
     defaults.removeObject(forKey: Self.dewAgentSetupKey)
@@ -2930,6 +3030,8 @@ struct TourCardModel: Equatable {
   var waitingForWorkspaceRow = false
   /// The step was just done: what happened, said in place of its instructions until Next (`HintSystem.stepDone`).
   var result: String?
+  /// Sort with Dew's card: onboarding's setup that ran during the tour, as it shows it (nil: the card asks for one).
+  var setup: TourSetupCard?
 }
 
 /// A hint's sentence and its `{keys}` placeholder, in the shapes its surfaces need.
