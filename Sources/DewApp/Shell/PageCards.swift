@@ -45,8 +45,19 @@ enum PageCards {
       guard let presenter else { return }
       stackDidChange(tabID, presenter)
     }
+    presenter.onShownChange = { showing in pageCardShown(tabID, showing) }
     presenters[tabID] = presenter
     return presenter
+  }
+
+  /// A page's card came up or its last one went: the window showing the page remembers what had the keyboard and gives
+  /// it back once no card is up there, as for its own cards (`AppState.shellModalShownChanged`, design rule M12): the
+  /// find bar's field has it back once a page's prompt() is answered.
+  private static func pageCardShown(_ tabID: UUID, _ showing: Bool) {
+    guard let app = (NSApp.delegate as? AppDelegate)?.appState else { return }
+    for window in app.allWindows where [window.displayedPrimaryTab, window.displayedSecondaryTab].contains(where: { $0?.id == tabID }) {
+      window.shellModalShownChanged(showing)
+    }
   }
 
   /// `tabID`'s list when it has one.

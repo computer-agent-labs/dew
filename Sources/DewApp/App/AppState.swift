@@ -891,8 +891,8 @@ final class AppState {
     }
   }
 
-  /// What had the keyboard when the first of the window's own modals (`modals`: What's new, a page's question, a
-  /// confirmation) came up: given back once the last one goes (design rule M12).
+  /// What had the keyboard when the first card came up in this window (its own `modals`: What's new, a confirmation; or
+  /// a shown page's, `PageCards`): given back once the last one goes (design rule M12).
   @ObservationIgnored private weak var keyboardBeforeShellModal: NSResponder?
   /// That field's selection then (a field taking the keyboard back selects all of its text).
   @ObservationIgnored private var selectionBeforeShellModal: NSRange?
@@ -908,10 +908,16 @@ final class AppState {
   func shellModalShownChanged(_ showing: Bool) {
     guard let window else { return }
     if showing {
+      // The first card's: one more on top (the window's over a page's, or another page's) keeps what had it before both.
+      // With none up here yet it's taken afresh (told before the new card joins its list): one remembered for a page's
+      // card that left the screen unanswered is stale by now.
+      if keyboardBeforeShellModal != nil, cards.anyShownInWindow { return }
       keyboardBeforeShellModal = Self.keyboardHolder(in: window)
       selectionBeforeShellModal = (window.firstResponder as? NSTextView).flatMap { $0.isFieldEditor ? $0.selectedRange() : nil }
       return
     }
+    // Another card is still up here (the window's own or a shown page's): what had the keyboard waits for the last.
+    guard !cards.anyShownInWindow else { return }
     let before = keyboardBeforeShellModal, selection = selectionBeforeShellModal
     keyboardBeforeShellModal = nil
     selectionBeforeShellModal = nil
@@ -923,7 +929,8 @@ final class AppState {
       // Not a field left in the modal's own layer, nor a page taking it back by itself (the engine after its dialog).
       let layer = self.shellModalLayer ?? (window.windowController as? MainWindowController)?.modalLayer
       if let field = now as? NSView, field.window === window, field is NSText || field is NSTextField,
-         self.webArea(containing: field) == nil, !(layer.map { field.isDescendant(of: $0) } ?? false) { return }
+         self.webArea(containing: field) == nil, !(layer.map { field.isDescendant(of: $0) } ?? false),
+         PageCardsLayerView.containing(field) == nil { return }
       if window.isKeyWindow, let view = before as? NSView, view.window === window, view.acceptsFirstResponder,
          window.makeFirstResponder(view) {
         if let selection, let editor = (view as? NSTextField)?.currentEditor() as? NSTextView,
@@ -936,7 +943,7 @@ final class AppState {
       // first responder, `TwinModalLayer.releaseKeyboard`): it lets go, or the pass below would see a field typing and
       // leave the keyboard on nothing.
       if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor, let field = editor.delegate as? NSView,
-         field.window !== window || (layer.map { field.isDescendant(of: $0) } ?? false) {
+         field.window !== window || (layer.map { field.isDescendant(of: $0) } ?? false) || PageCardsLayerView.containing(field) != nil {
         window.makeFirstResponder(nil)
       }
       self.focusDisplayedPage()
