@@ -211,4 +211,18 @@ feature default and touches neither os_crypt, the cookie store's code nor profil
   page's window (Chrome's popup in an Incognito window opens its tabs there). Without the export the app keeps the
   stand-in, as before. Chromium private pages get it from engine `4C4C44AF` on.
 
+0054 joined the 158 release engine (2026-11-29): engine
+`4C4C443E-5555-3144-A1DF-D9B39CE28261` (`cef_binary_158.0.3+g8c29be2+chromium-158.0.8127.18_macosarm64_codecs_patched_official`),
+the same CEF and Chromium as above, built `--official` with every patch here applied in name order.
+
+- `0054-third-party-cookies-per-site.patch` (the per-site switch and the login
+  pop-up rule; third-party cookies stay off by default). A new file, `cef/libcef/browser/chrome/dew_third_party_cookies.cc`
+  (one line in `cef/BUILD.gn`), and a hook in `chrome/browser/storage_access_api/storage_access_grant_permission_context.cc`
+  at its three no-prompt refusals; no other patch touches those lines. Exports, all `dew_*_v1`:
+  `dew_third_party_cookies_on_site_v1` / `_on_site_allowed_v1` / `dew_third_party_cookies_sites_v1` (Chrome's user
+  bypass for one site), `dew_storage_access_grant_v1` / `_revoke_v1` / `dew_storage_access_grants_v1` (a STORAGE_ACCESS
+  grant for a site pair with a lifetime), `dew_watch_login_popup_v1` (the pop-up rule, on the pop-up's main-frame user
+  activation) and `dew_storage_access_refused_v1` (the refusals, to the app). No feature default changes. Without the
+  exports the app changes nothing and shows none of its UI. Release engines have it from `4C4C443E` on.
+
 Each patch is a unified diff relative to `chromium/src` (CEF's own files under `cef/`), applied with `git apply -p1`.

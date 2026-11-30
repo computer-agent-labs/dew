@@ -4,22 +4,15 @@ A patch here is on main but not yet in the release engine (`ThirdParty/cef/<dist
 release build): `scripts/build-codec-cef.sh` and the publisher's check only read `docs/engine-cef-patches/*.patch`,
 so releases go out without it. The app must fall back when the patch's exports are missing.
 
-Waiting now: 0051, 0054, 0055, and 0056 (below).
+Waiting now: 0051, 0053, 0055 and 0056 (below).
+
+On 2026-11-29: 0054 (third-party cookies per site) moved to the top level, with the
+official 158 engine that holds it (`4C4C443E-5555-3144-A1DF-D9B39CE28261`); its story is in `../README.md`.
 
 Before 2026-11-28: 0052 (extensions allowed in incognito see private pages) moved to the top level, with the official 158 engine that holds it (`4C4C44AF-5555-3144-A10B-786ABCDCF10B`); its story is in
 `../README.md`.
 
 - `0051-form-signal-v4-o1-narrow.patch`. Replaces `AutofillAgent`'s `QuerySelectorAll("input,select,textarea")` and single-field `<form>` false-latching with a fast per-turn coalesced Blink classifier (`chrome_client_impl.cc` + `autofill_agent.cc`, inspecting only the deduplicated dirty forms / form-less controls touched during the turn after post-insertion attributes settle, with bounded stack-buffer `<label>` scanning) and adds a C++ wake callback (`dew_set_form_wake_callback_v1`) so zero-JS subframes arm lazily without `ExecuteScript`. Exports `dew_native_form_signal_v4`, `dew_set_form_wake_callback_v1`, and `dew_blink_focused_control_is_candidate_v1`. Falls back cleanly to 0040 v3 / 0026 v2 when absent.
-
-- `0054-third-party-cookies-per-site.patch` (the per-site switch and the login
-  pop-up rule; third-party cookies stay off by default). A new file, `cef/libcef/browser/chrome/dew_third_party_cookies.cc`
-  (one line in `cef/BUILD.gn`), and a hook in `chrome/browser/storage_access_api/storage_access_grant_permission_context.cc`
-  at its three no-prompt refusals; no other patch touches those lines. Exports, all `dew_*_v1`:
-  `dew_third_party_cookies_on_site_v1` / `_on_site_allowed_v1` / `dew_third_party_cookies_sites_v1` (Chrome's user
-  bypass for one site), `dew_storage_access_grant_v1` / `_revoke_v1` / `dew_storage_access_grants_v1` (a STORAGE_ACCESS
-  grant for a site pair with a lifetime), `dew_watch_login_popup_v1` (the pop-up rule, on the pop-up's main-frame user
-  activation) and `dew_storage_access_refused_v1` (the refusals, to the app). No feature default changes. Without the
-  exports the app changes nothing and shows none of its UI.
 
 - `0055-fedcm-in-embedder.patch`. FedCM in Dew's windows,
   with Chromium's bubble. Three files of `chrome/browser/ui/views/webid/`, no other patch touches them:
