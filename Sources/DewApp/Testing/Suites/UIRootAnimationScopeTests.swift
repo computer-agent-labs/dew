@@ -216,14 +216,16 @@ extension UISuites {
 // `RootAnimationScope.parts`' frames: the shell's motions run in Core Animation (`LayerMotion`), so a view's frame is
 // its end frame from the motion's first turn and what's on screen is its layers' presentation. The frame as shown: the
 // view's layer (or the nearest one above it) through the presentation tree to the root's, across (the parts' x edges
-// and width, all the test reads; y stays the frame's).
+// and width, all the test reads; y stays the frame's), against where its views put it. Not the layer's model through
+// the model tree: a slide on a layer above (the sidebar sliding out moves its contents by its sublayer transform, its
+// frame staying where it shows until the slide ends) is in that model already, at its end.
 extension RootAnimationScope {
   static func shown(_ frame: NSRect, of view: NSView) -> NSRect {
     var holder: NSView? = view
     while let v = holder, v.layer == nil { holder = v.superview }
-    guard let layer = holder?.layer, let root = view.window?.contentView?.layer,
+    guard let holder, let layer = holder.layer, let root = view.window?.contentView?.layer,
           let shownLayer = layer.presentation(), let shownRoot = root.presentation() else { return frame }
-    let model = layer.convert(layer.bounds, to: root)
+    let model = holder.convert(holder.bounds, to: nil)
     let now = shownLayer.convert(shownLayer.bounds, to: shownRoot)
     guard model.width > 0 else { return frame }
     let scale = now.width / model.width

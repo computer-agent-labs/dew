@@ -89,6 +89,11 @@ final class FloatingPanel: NSView {
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
   }
 
+  /// Its outline shown or faded out (the panel docking in place: it becomes the frame's own ground).
+  func setOutlineShown(_ shown: Bool, animation: Animation?) {
+    LayerMotion.set(outline, "opacity", to: shown ? 1 : 0, animation: animation)
+  }
+
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     sync()

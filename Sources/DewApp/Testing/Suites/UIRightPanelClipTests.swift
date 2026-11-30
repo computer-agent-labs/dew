@@ -513,6 +513,123 @@ extension UISuites {
     // Extensions for next time; the card slides out as
     // the popup, its page in its box, at every pass of the slide (it was an empty box, then the manager). A test of its
     // own: the probe extension needs the real engine, which the rhythm above doesn't.
+    // The divider dragged across the minimum: under it the panel springs shut at once, mid-drag;
+    // back over it (or dragged out from the shut panel) it springs open to the pointer's width, then follows it; letting
+    // go changes nothing more. Plain writes the root springs (`RightPanelState.dividerCrossed`, rule 12), checked as the
+    // half-second test checks ⌘→: after each crossing, held still for a while (some short enough that the next crossing
+    // turns the spring round), the state flipped, the side card on its way or there, and there, the main card at rest
+    // where the state puts it (the spring settles within 0.3 s). Real drags of the handle: a press in an inactive window
+    // only brings it forward (the handle takes no first mouse), so the app is in front.
+    s.test("right panel: the divider dragged across the minimum, real drags: under it the panel springs shut mid-drag, back over it springs open to the pointer, and a drag from the shut panel springs it open",
+           timeout: 300, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let sideViewWas = app.rightPanel.sideViewType, widthWas = app.rightPanel.savedWidth
+      defer {
+        if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
+        app.rightPanel.sideViewType = sideViewWas
+      }
+      if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen(); await ctx.sleep(1.0) }
+      let t = try await ctx.workspace(d, "Divider crossing", tree: [("m", [])], urls: [try ctx.fixture("/theme/red.html")])
+      try await ctx.clickRow(d, w, t["m"])
+      try await ctx.waitUntil("main page displayed", timeout: 10) { ctx.isDisplayed(d, w, t["m"]) }
+      let main = try ctx.unwrap(d.e2eBrowser(tabID: t["m"]), "main browser")
+      let mainContainer = try ctx.unwrap(main.view.superview, "main page container")
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let sideHost = try ctx.unwrap(RightPanelFrames.sideCardHost(in: content), "the side card's host")
+      await ctx.sleep(1.0)
+      @MainActor func edge() -> CGFloat { mainContainer.convert(mainContainer.bounds, to: nil).maxX }
+      @MainActor func poll(_ seconds: Double, _ done: () -> Bool) async -> Bool {
+        let end = ProcessInfo.processInfo.systemUptime + seconds
+        while !done() {
+          if ProcessInfo.processInfo.systemUptime > end { return false }
+          await ctx.sleep(0.004)
+        }
+        return true
+      }
+      let closedPlace = edge()
+      @MainActor func open(_ kind: SideViewType) async -> Bool {
+        app.rightPanel.sideViewType = kind
+        if !app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
+        guard await poll(4, { sideHost.phase == .shown && edge() < closedPlace - 50 }) else { return false }
+        await ctx.sleep(0.3)
+        return true
+      }
+      guard await open(.cheatSheet) else { ctx.expect(false, "the panel opens", "side card \(sideHost.phase)"); return }
+      // Open at a width, the main card's edge is this much further in than the width (the gutter, the margin).
+      let inset = closedPlace - edge() - app.rightPanel.width
+      var lost: [String] = [], crossings = 0
+      /// A crossing just made, `label`: held still `interval`, then where it should be (open: at the drag's width).
+      @MainActor func check(_ label: String, opening: Bool, interval: Double) async {
+        crossings += 1
+        // The drag's last events are posted: the app handles them on its next turns.
+        let flipped = await poll(0.15) { app.rightPanel.showing == opening }
+        await ctx.sleep(interval)
+        let phase = sideHost.phase
+        let toward = opening ? phase == .entering || phase == .shown : phase == .leaving || phase == .hidden
+        var rest = true
+        if opening, phase == .shown {
+          rest = await poll(0.3) { abs(edge() - (closedPlace - inset - app.rightPanel.width)) < 1 }
+        } else if !opening, phase == .hidden {
+          rest = await poll(0.3) { abs(edge() - closedPlace) < 1 }
+        }
+        if !flipped || !toward || !rest {
+          lost.append(String(format: "%@ (%@, held %.0f ms): state %@, side card %@, main card's edge %.0f (%@ %.0f)",
+                             label, opening ? "open" : "close", interval * 1000, flipped ? "changed" : "unchanged", "\(phase)",
+                             edge(), opening ? "at the pointer" : "closed", opening ? closedPlace - inset - app.rightPanel.width : closedPlace))
+        }
+      }
+      // Some held long enough for the spring to settle, some short enough to turn it round.
+      let intervals = [0.42, 0.08, 0.5, 0.12, 0.45, 0.15, 0.55, 0.1, 0.48, 0.09, 0.4, 0.13]
+      var i = 0
+      @MainActor func next() -> Double { defer { i += 1 }; return intervals[i % intervals.count] }
+      for kind in [SideViewType.cheatSheet, .assistant] {
+        for round in 0..<6 {
+          guard await open(kind) else { lost.append("\(kind.rawValue) \(round): didn't open"); continue }
+          let a = mainContainer.convert(mainContainer.bounds, to: nil)
+          let press = NSPoint(x: (a.maxX + 4).rounded(), y: a.midY.rounded()), from = app.rightPanel.width
+          @MainActor func at(_ target: CGFloat) -> NSPoint { NSPoint(x: press.x + (from - target), y: press.y) }
+          let gesture = await E2EDragGesture.begin(at: press, in: w, hold: 0.05)
+          await gesture.move(to: at(from - 60), duration: 0.1, hz: 60)
+          await gesture.move(to: at(120), duration: 0.15, hz: 60)
+          await check("\(kind.rawValue) \(round), under", opening: false, interval: next())
+          await gesture.move(to: at(260), duration: 0.15, hz: 60)
+          await check("\(kind.rawValue) \(round), back over", opening: true, interval: next())
+          // Every other round, under again and let go there; else let go open. Either way the let go changes nothing.
+          let shut = round % 2 == 0
+          if shut {
+            await gesture.move(to: at(100), duration: 0.12, hz: 60)
+            await check("\(kind.rawValue) \(round), under again", opening: false, interval: next())
+          }
+          await gesture.release(hold: 0)
+          await ctx.sleep(0.3)
+          let stayed = shut ? !app.rightPanel.showing && sideHost.phase == .hidden && abs(edge() - closedPlace) < 1
+            : app.rightPanel.showing && sideHost.phase == .shown && abs(edge() - (closedPlace - inset - app.rightPanel.width)) < 1
+          if !stayed {
+            lost.append(String(format: "%@ %d, let go %@: state %@, side card %@, main card's edge %.0f", kind.rawValue, round,
+                               shut ? "shut" : "open", app.rightPanel.showing ? "open" : "shut", "\(sideHost.phase)", edge()))
+          }
+          // From the shut panel: pressed in the gutter at the window's edge and dragged out to 300 pt.
+          if shut, !app.rightPanel.isShowingOrOpening {
+            await ctx.sleep(0.2)
+            let p = NSPoint(x: (closedPlace + 4).rounded(), y: a.midY.rounded())
+            let fromShut = await E2EDragGesture.begin(at: p, in: w, hold: 0.05)
+            await fromShut.move(to: NSPoint(x: p.x - 300, y: p.y), duration: 0.25, hz: 60)
+            await check("\(kind.rawValue) \(round), from shut", opening: true, interval: next())
+            await fromShut.release(hold: 0)
+          }
+        }
+      }
+      ctx.log("divider crossings: \(lost.count) of \(crossings) left the window as it was")
+      ctx.expect(lost.isEmpty, "every crossing of the minimum springs the panel shut or open, and the let go changes nothing more",
+                 lost.joined(separator: "; "))
+      // The width chosen before, back (set while open: a width set on a shut panel opens it), then shut.
+      if !app.rightPanel.showing { _ = await open(.home) }
+      if app.rightPanel.showing { app.rightPanel.width = widthWas }
+      if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
+      _ = await poll(1.5) { sideHost.phase == .hidden }
+    }
+
     s.test("right panel: cmd-right over a docked extension popup, the card slides out as the popup, its page in it",
            timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()

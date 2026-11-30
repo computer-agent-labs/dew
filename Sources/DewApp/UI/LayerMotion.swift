@@ -24,6 +24,11 @@ import QuartzCore
 /// permission guide's among them) passes `gated: false`.
 @MainActor
 enum LayerMotion {
+  /// While set, a frame changed with no animation leaves the frame motions under way running instead of stopping them at
+  /// their ends: they are additive offsets, so they die away around the new frame. The root sets it for one layout pass,
+  /// a divider drag's plain resize while the spring of its crossing of the panel's minimum still runs (the cards track
+  /// the pointer with that spring settling under them). Frames only (`set(_:frame:)`); false everywhere else.
+  static var leavesMotionsRunning = false
   private static func runs(_ animation: Animation?, gated: Bool) -> Animation? {
     guard let animation else { return nil }
     return !gated || AnimationPolicy.app.enabled ? animation : nil
@@ -53,8 +58,10 @@ enum LayerMotion {
     layer.bounds = newBounds
     layer.position = newPosition
     guard let animation = runs(animation, gated: gated) else {
-      stop(layer, "bounds.size")
-      stop(layer, "position")
+      if !leavesMotionsRunning {
+        stop(layer, "bounds.size")
+        stop(layer, "position")
+      }
       return
     }
     if oldBounds.size != newBounds.size {
@@ -81,8 +88,10 @@ enum LayerMotion {
     view.frame = frame
     guard let layer = view.layer else { return }
     guard let animation = runs(animation, gated: gated) else {
-      stop(layer, "bounds.size")
-      stop(layer, "position")
+      if !leavesMotionsRunning {
+        stop(layer, "bounds.size")
+        stop(layer, "position")
+      }
       return
     }
     for (child, before) in resized where child.frame != before {

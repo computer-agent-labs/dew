@@ -524,9 +524,6 @@ extension NSTextField {
   func place(text: CGRect) {
     frame = CGRect(x: text.minX - 2, y: text.minY, width: text.width + 4, height: text.height)
   }
-
-  /// The rect its text takes inside its frame (the inverse of `place(text:)`).
-  var textRect: CGRect { frame.insetBy(dx: 2, dy: 0) }
 }
 
 /// A text's placement: its origin on the window's pixel grid, a half going right and down. Rounded in the window's

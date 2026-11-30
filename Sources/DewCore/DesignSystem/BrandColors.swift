@@ -12,10 +12,11 @@ extension Bundle {
 /// light/dark and high-contrast variants). Each resolves per appearance.
 public enum BrandColor: String, CaseIterable, Sendable {
   case zero, base, mandarin, raspberry, fig, peachCarbon
-  /// Mandarin as the app's accent (`Color.accentMain`). It holds the same values as `mandarin`: P3
-  /// #F75C00 in light windows (red leaning, so it stays vivid and reads at 3:1 on the light glass) and a soft #FF9957
-  /// in dark ones. Raspberry (#FF405C / #FF859E) and fig (#9C6BFF / #C7A8FF) changed the same way. The stoplights, the
-  /// brand's art and every accent read these.
+  /// Mandarin as the app's accent (`Color.accentMain`). It holds the same values as `mandarin`: P3 #F75C00 in light
+  /// windows (red leaning, so it stays vivid and reads at 3:1 on the light glass) and a soft #FF9957 in dark ones.
+  /// Raspberry (#FF405C / #FF6E90) and fig (#9C6BFF / #B78BFF) follow the same scheme; their dark values keep as much of
+  /// their light colour's strength as mandarin's does (about 80 %), so mandarin doesn't stand out in dark windows. The
+  /// stoplights, the brand's art and every accent read these.
   case mandarinAccent
   case alertRed, lightModeOnlyShadow, brandOrange, brandPurple, brandRed
 
@@ -56,8 +57,8 @@ public enum BrandColor: String, CaseIterable, Sendable {
     case .base: return (RGBA(r: 1, g: 0.996, b: 0.992), RGBA(r: 0.078, g: 0.086, b: 0.118))
     case .mandarin: return (RGBA(r: 0.969, g: 0.361, b: 0), RGBA(r: 1, g: 0.600, b: 0.341))
     case .mandarinAccent: return (RGBA(r: 0.969, g: 0.361, b: 0), RGBA(r: 1, g: 0.600, b: 0.341))
-    case .raspberry: return (RGBA(r: 1, g: 0.251, b: 0.361), RGBA(r: 1, g: 0.522, b: 0.620))
-    case .fig: return (RGBA(r: 0.612, g: 0.420, b: 1), RGBA(r: 0.780, g: 0.659, b: 1))
+    case .raspberry: return (RGBA(r: 1, g: 0.251, b: 0.361), RGBA(r: 1, g: 0.431, b: 0.565))
+    case .fig: return (RGBA(r: 0.612, g: 0.420, b: 1), RGBA(r: 0.718, g: 0.545, b: 1))
     case .peachCarbon: return (RGBA(r: 1, g: 0.945, b: 0.902), RGBA(r: 0.286, g: 0.298, b: 0.314))
     case .alertRed: return (RGBA(r: 0.918, g: 0.098, b: 0.259), RGBA(r: 1, g: 0.114, b: 0.290))
     case .lightModeOnlyShadow: return (RGBA(r: 0, g: 0, b: 0), RGBA(r: 0, g: 0, b: 0, a: 0))
@@ -74,10 +75,6 @@ public enum DewSymbol: String, CaseIterable, Sendable {
   case dewAgent = "dew.sparkle"
   /// Dew Agent filled (`dew.sparkle.3.svg`).
   case dewAgentFilled = "dew.sparkle.filled"
-  /// Dew logo, used as the favicon of internal pages (tinted accent).
-  case dewLogoFill = "dew.logo.fill"
-  /// Sign-in wordmark (height 26).
-  case dewWatermarkFill = "dew.watermark.fill"
   /// Incognito's hat and glasses: SF Symbols' `hat.widebrim.fill` over `eyeglasses` (bold),
   /// from their own outlines, in Ultralight, Regular and Black. The
   /// incognito workspace's tile badge and sidebar title, its top-bar tag, Lazy Search's banner and the command that makes

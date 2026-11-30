@@ -90,6 +90,15 @@ final class RootView: NSView {
   /// The geometry last laid out, and the animation the next layout runs under (the change's transaction).
   private var geometry: ShellGeometry?
   private var nextMotion: Animation?
+  /// Until when the spring of a divider drag's last crossing of the minimum runs (its settling time at the app's motion
+  /// speed). The drag's resizes meanwhile are plain, but leave it running (`LayerMotion.leavesMotionsRunning`): a change
+  /// without motion stops the cards' springs at their ends, and the drag's next event would cut the crossing's spring
+  /// short. Plain, the cards track the pointer and the pages reflow at once (a moving shrink holds a page at its earlier
+  /// size, `PageCard.shrinkHold`); each drag event on a spring of its own stacked hundreds of motions and held the
+  /// shrinking page till the drag stopped.
+  private var dividerSpringEnd: CFTimeInterval = 0
+  /// The next layout's plain changes leave the running frame motions alone (above).
+  private var nextLeavesMotionsRunning = false
   /// The Peek's state the cards' shadow was last laid out for (its own `.animation(openSpring, value: peekShown)`).
   private var shadowPeek = false
   /// What the shell lays out from, and what's in its place (`observeState`): a layout pass reads only these and its own
@@ -157,6 +166,8 @@ final class RootView: NSView {
     if let agentLabels { addSubview(agentLabels) }
     addSubview(splitHandle)
     addSubview(sidebar)
+    // A panel docked in place hands its header over to the top bar's left segment as it lands.
+    sidebar.onDockedInPlace = { [weak topBar] in topBar?.releaseHeldSegment() }
     addSubview(sidebarDivider)
     addSubview(buttonEditor)
     addSubview(workspaceSwitcher)
@@ -588,6 +599,12 @@ final class RootView: NSView {
     let geo: ShellGeometry = geoMade
     let motion = nextMotion
     nextMotion = nil
+    // A divider drag's plain resize while its crossing's spring runs: that spring goes on under it (`dividerSpringEnd`).
+    // Restored after, not cleared: another window's root laid out inside this pass leaves this one's as it was.
+    let leftMotionsRunning = LayerMotion.leavesMotionsRunning
+    LayerMotion.leavesMotionsRunning = nextLeavesMotionsRunning
+    nextLeavesMotionsRunning = false
+    defer { LayerMotion.leavesMotionsRunning = leftMotionsRunning }
     if pendingFocusHold {
       pendingFocusHold = false
       if let motion { submitFocusHold(Self.focusMotionHold(motion)) }
@@ -732,6 +749,8 @@ final class RootView: NSView {
     let sideLanded = sideHost.landed
     sideDim.active = dims && geo.sideHole != nil && sideLanded
     if let hole = geo.sideHole { sideDim.place(hole, cornerRadius: geo.cornerRadius, motion: motion) }
+    // A floating panel docking in place keeps the top bar's left segment under it until it lands (`Sidebar`).
+    topBar.heldUnderPanel = sidebar.holdsTopBarSegment(geo, motion: motion)
     step("topBar") { topBar.place(geo, motion: motion) }
     if let agentEdges {
       agentEdges.glows.frame = bounds
@@ -856,6 +875,8 @@ final class RootView: NSView {
     var keepsSideClosed: Bool
     /// The panel's width when it opens (`RightPanelState.openWidth`): where the side card rests while it's closed.
     var openWidth: CGFloat
+    /// The width is a divider drag crossing the minimum (`RightPanelState.dividerCrossed`).
+    var dividerCrossed: Bool
     var focusMode: Bool
     var colorScheme: ColorSchemeSetting
     var incognito: Bool
@@ -877,6 +898,7 @@ final class RootView: NSView {
       showHover = app.rightPanel.showHover
       keepsSideClosed = SidePaneCard.keepsClosed(app)
       openWidth = app.rightPanel.openWidth
+      dividerCrossed = app.rightPanel.dividerCrossed
       focusMode = app.focus.focusMode
       colorScheme = app.preferences.colorScheme
       incognito = app.palette.incognito
@@ -916,12 +938,15 @@ final class RootView: NSView {
     var sidebarVisible: Bool
     var sidebarDocked: Bool
     var rightPanelWidth: CGFloat
+    /// The width is a divider drag crossing the minimum (`RightPanelState.dividerCrossed`).
+    var dividerCrossed: Bool
     var peek: Bool
 
     init(_ state: ShellState) {
       sidebarVisible = state.input.sidebarVisible
       sidebarDocked = state.input.sidebarDocked
       rightPanelWidth = state.showHover ? 0 : state.input.rightPanelWidth
+      dividerCrossed = state.dividerCrossed
       peek = state.peek
     }
   }
@@ -941,9 +966,14 @@ final class RootView: NSView {
 
   /// RootView's transaction for the shell: a changed value's implicit animation takes over the change's own (`fastSnap`
   /// for the sidebar shown or docked and the split's width; the inner one wins when several change), unless the change
-  /// disables animations; a focus-mode toggle keeps its slowSmooth over them all.
+  /// disables animations; a focus-mode toggle keeps its slowSmooth over them all. A divider drag crossing the minimum
+  /// (`ImplicitKeys.dividerCrossed`) takes the interactive spring, though the drag disables animations.
   static func implicitMotion(_ motion: Animation?, flags: AnimationTransaction.Flags, old: ImplicitKeys, new: ImplicitKeys) -> Animation? {
     if flags.contains(.focusModeToggle) { return AnimationPolicy.app(.slowSmooth) }
+    // Under the minimum the panel springs shut, back over it springs open to the pointer, on the design system's
+    // interactive spring (keyed on the drag's mark: the change itself is a plain write, rule 12). The resizes that follow
+    // are plain and leave it running (`dividerSpringEnd`).
+    if old.rightPanelWidth != new.rightPanelWidth, new.dividerCrossed { return AnimationPolicy.app(.interactiveSpring()) }
     if flags.contains(.disablesAnimations) { return motion }
     // The Peek's spring is the shadow's own (`layoutShell`) and the cards' (`PageCard.place`), not the shell's.
     if old.sidebarVisible != new.sidebarVisible || old.sidebarDocked != new.sidebarDocked || old.rightPanelWidth != new.rightPanelWidth {
@@ -1064,7 +1094,15 @@ final class RootView: NSView {
       let old = self.state
       let new = ShellState(app)
       self.state = new
+      let now = CACurrentMediaTime()
+      let widthMoved = ImplicitKeys(old).rightPanelWidth != ImplicitKeys(new).rightPanelWidth
       self.nextMotion = Self.implicitMotion(motion, flags: self.stateObservation?.flags ?? [], old: ImplicitKeys(old), new: ImplicitKeys(new))
+      if widthMoved, new.dividerCrossed { self.dividerSpringEnd = now + (self.nextMotion?.duration ?? 0) }
+      // Set by every change that moves something (a width, or anything with a motion), so a later one in the same turn
+      // (a ⌘→ after a drag event) never inherits it; one that moves nothing leaves it as the change before set it.
+      if widthMoved || self.nextMotion != nil {
+        self.nextLeavesMotionsRunning = widthMoved && self.nextMotion == nil && app.rightPanel.dividerDragging && now < self.dividerSpringEnd
+      }
       // RootView's `onChange(of: ShellMotionKey)`: the shell is about to move, so the window holds its cursor rects and
       // the pages' engine windows until it has settled (`MainWindow.holdCursorRects`); not for the divider dragged.
       let shellMotion = MotionKey(old), moved = MotionKey(new)
@@ -1214,10 +1252,12 @@ final class RootView: NSView {
     for view in subviews where view !== signInCard && view !== setupCard && view !== toastsView && view !== keyDim && view !== standInDesktop
       && view !== setupDesktop && view !== modalLayer && !isDesktopPicture(view) {
       view.isHidden = view.isHidden || shows
+      // A view that doesn't un-hide itself (one made on demand too, as the corner) belongs in this list.
       if !shows, view === frameBackground || view === cardShadow || view === mainCard || view === topBar || view === sidebar
         || view === splitHandle || view === agentGlows || view === agentLabels || view === mainDim || view === sideDim
         || view === workspaceSwitcher || view === splitDropTarget || view === mainPaneDropTarget || view === sidePaneDropTarget
-        || view === sideHost {  // neither un-hides itself
+        || view === sideHost || view === cornerLayer || view === buttonEditor
+        || view is MissionControlBlur {  // neither un-hides itself
         view.isHidden = false
       }
     }

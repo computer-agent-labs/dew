@@ -644,9 +644,10 @@ extension UISuites {
       let content = try ctx.unwrap(w.contentView, "content view")
       let away = NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY)
       // The glide's sample once its first frame is committed: read in the same turn as the reveal, the drop box's
-      // presentation is still the one before it (no height, no offset). One that never moves stays at 0 and still fails.
+      // presentation is still the one before it (its height already there, no offset). One that never moves stays at 0
+      // and still fails.
       @MainActor func glideSample() async -> LockDropAnimationSample {
-        _ = await ctx.poll(timeout: 0.2) { (list.debugLockDropAnimationSample().dropHeight ?? 0) > 0 }
+        _ = await ctx.poll(timeout: 0.2) { abs(list.debugLockDropAnimationSample().dropOffsetY ?? 0) > 0.5 }
         return list.debugLockDropAnimationSample()
       }
       @MainActor func tipWindow() -> ToolTipWindow? {

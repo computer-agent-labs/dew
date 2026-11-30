@@ -25,8 +25,6 @@ public struct HindsightReading: Sendable {
 
   public init() {}
 
-  public var frontTabID: UUID? { front?.tabID }
-
   /// The page in front changed (nil: none, Dew isn't the active app, its window isn't key, a sheet covers it...).
   /// Returns what's due: the page that left, when it was read on since its last keep.
   /// `paused` (Hindsight paused): no page counts as in front, so what's read meanwhile doesn't add up toward a keep after

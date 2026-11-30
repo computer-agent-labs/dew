@@ -95,7 +95,6 @@ public final class SyncService {
   @ObservationIgnored public weak var modals: ModalCenter?
   /// Live sync, which follows the account and these switches.
   @ObservationIgnored public weak var live: LiveSyncService?
-  public var isLiveSyncActive: Bool { live?.isActive == true }
   @ObservationIgnored public var now: () -> Date = Date.init
   @ObservationIgnored private var started = false
   /// The account behind a token, from the account's last `GET /v1/me` (when its profile doesn't have it).

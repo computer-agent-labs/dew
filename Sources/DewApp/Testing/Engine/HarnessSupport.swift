@@ -14,21 +14,6 @@ enum WindowCapture {
     return unsafeBitCast(sym, to: CreateImage.self)
   }()
 
-  /// This app's visible windows alone, composed as the window server shows them (each at the window server's own alpha),
-  /// over `window`'s frame: what a person would see of them there, with no other app's windows (a shared test Mac).
-  static func captureOwnWindows(over window: NSWindow) -> CGImage? {
-    typealias FromArray = @convention(c) (CGRect, CFArray, UInt32) -> Unmanaged<CGImage>?
-    guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImageFromArray"),
-          let primary = NSScreen.screens.first else { return nil }
-    let ids = NSApp.orderedWindows.filter { $0.isVisible && $0.windowNumber > 0 }.map { CGWindowID($0.windowNumber) }
-    var values = ids.map { UnsafeRawPointer(bitPattern: UInt($0)) }
-    guard !values.isEmpty, let array = CFArrayCreate(nil, &values, values.count, nil) else { return nil }
-    // Global display coordinates: top-left origin of the primary display.
-    let f = window.frame
-    let rect = CGRect(x: f.minX, y: primary.frame.maxY - f.maxY, width: f.width, height: f.height)
-    return unsafeBitCast(sym, to: FromArray.self)(rect, array, 1)?.takeRetainedValue()  // kCGWindowImageBoundsIgnoreFraming
-  }
-
   static func capture(_ window: NSWindow) -> CGImage? {
     guard let fn else { return nil }
     // kCGWindowListOptionIncludingWindow = 1<<3, kCGWindowImageBoundsIgnoreFraming = 1

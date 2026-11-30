@@ -245,3 +245,316 @@ extension UISuites {
     }
   }
 }
+
+/// One frame of the window stream as sRGB pixels, a part of it in window points (from the window's top-left), read by
+/// `DockFrame.pixel`. Only `region` is decoded.
+private struct DockFrame {
+  let scale: CGFloat
+  let region: NSRect
+  private let width: Int
+  private let height: Int
+  private let buffer: [UInt8]
+
+  init?(_ image: CGImage, windowWidth: CGFloat, region: NSRect) {
+    let scale = CGFloat(image.width) / windowWidth
+    let crop = CGRect(x: region.minX * scale, y: region.minY * scale, width: region.width * scale, height: region.height * scale).integral
+    guard let part = image.cropping(to: crop), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+    var buffer = [UInt8](repeating: 0, count: part.width * part.height * 4)
+    let drawn = buffer.withUnsafeMutableBytes { raw -> Bool in
+      guard let c = CGContext(data: raw.baseAddress, width: part.width, height: part.height, bitsPerComponent: 8,
+                              bytesPerRow: part.width * 4, space: space,
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+      c.draw(part, in: CGRect(x: 0, y: 0, width: part.width, height: part.height))
+      return true
+    }
+    guard drawn else { return nil }
+    self.scale = scale
+    self.region = NSRect(x: crop.minX / scale, y: crop.minY / scale, width: CGFloat(part.width) / scale, height: CGFloat(part.height) / scale)
+    width = part.width
+    height = part.height
+    self.buffer = buffer
+  }
+
+  /// The pixel rows and columns of a rect in window points (from the top-left), clipped to the region.
+  func pixels(_ rect: NSRect) -> (xs: Range<Int>, ys: Range<Int>) {
+    let x0 = max(0, Int(((rect.minX - region.minX) * scale).rounded(.down))), x1 = min(width, Int(((rect.maxX - region.minX) * scale).rounded(.up)))
+    let y0 = max(0, Int(((rect.minY - region.minY) * scale).rounded(.down))), y1 = min(height, Int(((rect.maxY - region.minY) * scale).rounded(.up)))
+    return (x0..<max(x0, x1), y0..<max(y0, y1))
+  }
+
+  func rgb(_ x: Int, _ y: Int) -> (r: Int, g: Int, b: Int) {
+    let i = (y * width + x) * 4
+    return (Int(buffer[i]), Int(buffer[i + 1]), Int(buffer[i + 2]))
+  }
+
+  /// The close and minimize lights' colours (strongly red or orange, saturated), not glass tinted by the page.
+  func isLight(_ x: Int, _ y: Int) -> Bool {
+    let (r, g, b) = rgb(x, y)
+    let high = max(r, g, b), low = min(r, g, b)
+    return r == high && high > 170 && Double(high - low) / Double(high) > 0.55 && g < 210
+  }
+
+  /// The red fixture's own red (the page's band), not a tint through glass.
+  func isPageRed(_ x: Int, _ y: Int) -> Bool {
+    let (r, g, b) = rgb(x, y)
+    return r > 200 && g < 70 && b < 70
+  }
+
+  /// Bands of pixel rows with any light in `rect` (the stoplights' rows): their centres, in points from the top.
+  func lightRows(in rect: NSRect) -> [CGFloat] {
+    let (xs, ys) = pixels(rect)
+    var bands: [Range<Int>] = []
+    var start: Int?
+    for y in ys {
+      let lit = xs.contains { isLight($0, y) }
+      if lit, start == nil { start = y }
+      if !lit, let s = start { bands.append(s..<y); start = nil }
+    }
+    if let s = start { bands.append(s..<ys.upperBound) }
+    // Two pixels or more apart are separate rows (antialiased edges stay in one).
+    var merged: [Range<Int>] = []
+    for band in bands {
+      if let last = merged.last, band.lowerBound - last.upperBound <= 2 { merged[merged.count - 1] = last.lowerBound..<band.upperBound } else { merged.append(band) }
+    }
+    return merged.filter { $0.count >= Int(3 * scale) }.map { region.minY + CGFloat($0.lowerBound + $0.upperBound) / 2 / scale }
+  }
+
+  /// Pixels of the page's red in `rect`.
+  func pageRed(in rect: NSRect) -> Int {
+    let (xs, ys) = pixels(rect)
+    var n = 0
+    for y in ys where y % 2 == 0 { for x in xs where x % 2 == 0 && isPageRed(x, y) { n += 1 } }
+    return n
+  }
+
+  /// Mean brightness of each pixel row (`rows: true`) or column of `rect`, as differences between neighbours (what the
+  /// rows' words make, whatever the ground under them).
+  func profile(_ rect: NSRect, rows: Bool) -> [Double] {
+    let (xs, ys) = pixels(rect)
+    let outer = rows ? ys : xs, inner = rows ? xs : ys
+    var means: [Double] = []
+    for o in outer {
+      var sum = 0
+      for i in inner {
+        let (r, g, b) = rows ? rgb(i, o) : rgb(o, i)
+        sum += r + g + b
+      }
+      means.append(Double(sum) / Double(max(1, inner.count * 3)))
+    }
+    return zip(means.dropFirst(), means).map { $0.0 - $0.1 }
+  }
+
+  /// How far (points) what `frame` shows is from where `settled` shows it: the shift of `frame`'s profile that matches
+  /// `settled`'s best, within `reach` points either way.
+  static func shift(_ frame: [Double], _ settled: [Double], reach: CGFloat, scale: CGFloat) -> CGFloat {
+    let limit = Int(reach * scale)
+    var best = (shift: 0, cost: Double.infinity)
+    for s in -limit...limit {
+      var cost = 0.0, n = 0
+      for i in frame.indices where i + s >= 0 && i + s < settled.count {
+        cost += abs(frame[i] - settled[i + s])
+        n += 1
+      }
+      guard n > frame.count / 2 else { continue }
+      if cost / Double(n) < best.cost { best = (s, cost / Double(n)) }
+    }
+    return CGFloat(best.shift) / scale
+  }
+}
+
+/// A shell motion (`LayerMotion`'s, keyed "dew.") still runs on `view`'s layer or one under it.
+@MainActor private func shellMotionRuns(in view: NSView) -> Bool {
+  func runs(_ layer: CALayer) -> Bool {
+    if layer.animationKeys()?.contains(where: { $0.hasPrefix("dew.") }) == true { return true }
+    return layer.sublayers?.contains(where: runs) ?? false
+  }
+  return view.layer.map(runs) ?? false
+}
+
+/// With the sidebar hidden, the pointer at the window's left edge shows it as a panel over the page; locking it there
+/// (the shortcut, or the panel's sidebar button) keeps the sidebar still and moves only the page underneath. The bug
+/// this guards: the sidebar jumped up the header's height and slid back, two sets of stoplights drew at once at
+/// different heights, and the panel's glass went at once, showing the page under the rows.
+///
+/// On the left and, mirrored, on the right (Sidebar position Right, the right edge's panel), and on the left under developer
+/// Slow motion, whose slowed window clock the landing must follow. Read from the window stream
+/// (what the window server shows): on every frame from the dock on, one row of stoplights at the top bar's height; the
+/// sidebar's header row at its height; the sidebar's rows within 1 pt of where they end up and within 4.5 pt sideways (the docked
+/// column is 4 pt nearer the edge than the panel's); and none of the page's red under the sidebar's column. Then the top
+/// bar's own sidebar button is the one there. The page's own slide as it docks is `ui/sidebar: opening and closing it*`'s
+/// "docking" (UISidebarPageClipTests).
+extension UISuites {
+  func addFloatingSidebarDockTests(_ s: E2ESuite) {
+    // In front: a window on a desktop that isn't shown gets few frames drawn, and the stoplights are grey in a window that
+    // isn't key.
+    s.test("floating sidebar: docking the hover-shown panel (left or right, the shortcut or its button), only the page moves", timeout: 240,
+           requires: [.shellDriver, .fixtures, .realEngine, .captures, .foreground]) { ctx in
+      guard E2EWindowStream.isAvailable else { try ctx.skip("no Screen Recording permission (the window stream needs it)") }
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      if app.layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
+      let layout = app.layout
+      let red = try ctx.fixture("/theme/red.html")
+      let ids = try await ctx.workspace(d, "Dock", tree: [("t", []), ("a", []), ("b", []), ("c", []), ("e", [])],
+                                        urls: [red, try ctx.fixture("/tab", ["n": "alpha"]), try ctx.fixture("/tab", ["n": "beta"]),
+                                               try ctx.fixture("/tab", ["n": "gamma"]), try ctx.fixture("/tab", ["n": "delta"])])
+      let tabID = try ctx.unwrap(ids["t"], "tab")
+      try await ctx.clickRow(d, w, tabID)
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+      let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "browser")
+      let (floating, shown, placement) = (layout.leftPanelFloatingEnabled, layout.showLeftPanel, app.sidebarPlacement)
+      defer {
+        app.sidebarPlacement = placement
+        app.setLeftPanel(showing: shown, floating: floating)
+      }
+      let toggle = try ctx.unwrap(app.commandSystem?.env.shortcuts.shortcuts(for: .toggleLeftPanel).first, "the sidebar's shortcut")
+      let height = w.contentView?.bounds.height ?? w.frame.height
+      let windowWidth = w.contentView?.bounds.width ?? w.frame.width
+      let width = layout.savedLeftPanelWidth
+      let inset = ShellGeometry.floatingSidebarInset
+
+      @MainActor func view(_ matches: (NSView) -> Bool) -> NSView? {
+        var found: NSView?
+        func walk(_ v: NSView) {
+          if matches(v) { found = v; return }
+          for sub in v.subviews where found == nil { walk(sub) }
+        }
+        w.contentView.map(walk)
+        return found
+      }
+      let sidebar = try ctx.unwrap(view { $0 is Sidebar } as? Sidebar, "the sidebar's view")
+      let topBar = try ctx.unwrap(view { $0 is TopBar }, "the top bar's view")
+      /// The sidebar and the top bar have no shell motion left (a slide or a dock over, and a dock in place landed).
+      @MainActor func still() -> Bool { !sidebar.isDockingInPlace && !shellMotionRuns(in: sidebar) && !shellMotionRuns(in: topBar) }
+
+      // Each edge by each way, and once more with developer Slow motion (4× slower: the window's layers' clock, which the
+      // landing has to follow; a wall-clock wait landed a slowed glide early, the glass gone while the page was under it).
+      let cases = [SidebarPlacement.left, .right].flatMap { side in ["shortcut", "button"].map { (side, $0, false) } }
+        + [(SidebarPlacement.left, "shortcut", true)]
+      for (side, way, slow) in cases {
+        let file = "\(side.rawValue)-\(way)\(slow ? "-slow-motion" : "")"
+        let way = "\(side.rawValue), \(way)\(slow ? ", Slow motion 4× slower" : "")"
+        if slow {
+          let prefs = app.preferences
+          let (wasShown, wasOn) = (prefs.developerModeShown, prefs.developerMode)
+          ctx.onCleanup {
+            app.setDeveloperSpeed(.slowMotion, .normal)
+            app.setBoolPreference(.developerMode, wasOn)
+            prefs.developerModeShown = wasShown
+          }
+          prefs.developerModeShown = true
+          app.setBoolPreference(.developerMode, true)
+          app.setDeveloperSpeed(.slowMotion, .fourTimesSlower)
+        }
+        let onRight = side == .right
+        if app.sidebarPlacement != side { app.sidebarPlacement = side }
+        /// Window points from the left edge, measured in from the sidebar's own edge.
+        func x(_ inFromEdge: CGFloat) -> CGFloat { onRight ? windowWidth - inFromEdge : inFromEdge }
+        /// A rect `inFromEdge` to `inFromEdge + width` in from the sidebar's edge.
+        func strip(_ inFromEdge: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat) -> NSRect {
+          NSRect(x: onRight ? windowWidth - inFromEdge - width : inFromEdge, y: y, width: width, height: height)
+        }
+        app.setLeftPanel(showing: false, floating: true)
+        try await ctx.waitUntil("\(way): hidden, its slide over", timeout: slow ? 8 : 3) { !layout.showLeftPanel && still() }
+        // Shown as its edge shows it (after a 50 ms rest there).
+        for _ in 0..<3 where !layout.showLeftPanel {
+          await E2EInput.hover(to: NSPoint(x: x(0.5), y: height / 2), in: w)
+          try? await ctx.waitUntil("\(way): the edge reveals it", timeout: 0.6) { layout.showLeftPanel }
+        }
+        if !layout.showLeftPanel {
+          ctx.log("\(way): the edge didn't reveal it (the window isn't key?): shown as the edge does")
+          withAppAnimation(.fastSnap) { layout.showLeftPanel = true }
+          app.updateMouseShield()
+        }
+        try await ctx.waitUntil("\(way): the panel shows", timeout: 2) { layout.showLeftPanel && layout.leftPanelFloatingEnabled }
+        // The pointer on the panel keeps it open.
+        await E2EInput.hover(to: NSPoint(x: x(inset + width / 2), y: height / 2), in: w)
+        try await ctx.waitUntil("\(way): the panel is in, its slide over", timeout: slow ? 8 : 3) { layout.showLeftPanel && still() }
+        let pageTop = height - browser.view.convert(browser.view.bounds, to: nil).maxY
+        // The panel's own sidebar button (the top bar's, under the panel, has the same id).
+        let button = way.hasSuffix("button") ? try ctx.unwrap(view { $0.accessibilityIdentifier() == "topbar.sidebarToggle"
+          && sequence(first: $0, next: \.superview).contains { $0 is PanelHeader } }.map { $0.convert($0.bounds, to: nil) },
+          "the panel's sidebar button") : nil
+
+        let stream = try await E2EWindowStream.start(w, maxFrames: slow ? 500 : 150)
+        ctx.onCleanup { _ = await stream.stop() }
+        try await ctx.waitUntil("\(way): the window stream's first frame", timeout: 3) { stream.frameCount > 0 }
+        let t0 = ProcessInfo.processInfo.systemUptime
+        if let button {
+          await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
+        } else {
+          await LagInput.press(toggle, in: w)
+        }
+        try await ctx.waitUntil("\(way): docked", timeout: 2) { !layout.leftPanelFloatingEnabled && layout.showLeftPanel }
+        // Laid out for the dock (at the window's edge: gliding there, or landed), then until its motions are over.
+        try await ctx.waitUntil("\(way): the dock's motion is over", timeout: slow ? 8 : 3) {
+          (onRight ? abs(sidebar.frame.maxX - windowWidth) : abs(sidebar.frame.minX)) <= 0.5 && still()
+        }
+        let frames = await stream.stop().filter { $0.contentScale == 1 }
+        let docked = try ctx.unwrap(E2EViewFrames.frame("sidebar", in: w), "the docked sidebar")
+        ctx.expect(abs(onRight ? docked.maxX - windowWidth : docked.minX) <= 0.5 && abs(docked.width - width) <= 0.5,
+                   "\(way): docked at the window's edge, the sidebar's width",
+                   NSStringFromRect(docked))
+
+        // Window points from the top-left: the stoplights' corner (on the left whichever side the sidebar is), the
+        // sidebar's header row and its column's rows (clear of the workspace tiles and the panel's edges), the page's
+        // red band where the column is.
+        let region = NSRect(x: 0, y: 0, width: windowWidth, height: height)
+        let lightsArea = NSRect(x: 6, y: 0, width: 70, height: 60)
+        let header = strip(10, 0, width - 20, 60)
+        let rows = strip(64, 110, width - 90, min(300, height - 200))
+        let redStrip = strip(14, pageTop + 60, width - 24, 60)
+        let after = frames.filter { $0.time >= t0 }
+        // Settled: the window as it is now, landed (a landing changes nothing on screen, so the stream may send no frame
+        // of it). Every frame is measured against it, the last ones before the landing included.
+        let landed = try ctx.unwrap(ctx.capture(w, "dock-\(way)-landed"), "\(way): a capture once landed")
+        let settled = try ctx.unwrap(DockFrame(landed, windowWidth: w.frame.width, region: region), "\(way): a settled frame")
+        let settledRows = settled.profile(rows, rows: true), settledColumns = settled.profile(rows, rows: false)
+        let settledHeader = settled.profile(header, rows: true)
+        let lightRow = try ctx.unwrap(settled.lightRows(in: lightsArea).first, "\(way): the stoplights, settled")
+        var lines: [String] = [], doubled: [String] = [], missing = 0, worstDY: CGFloat = 0, worstDX: CGFloat = 0, redFrames = 0
+        var worstHeaderDY: CGFloat = 0
+        for (i, frame) in after.enumerated() {
+          guard let pixels = DockFrame(frame.image, windowWidth: w.frame.width, region: region) else { continue }
+          let lights = pixels.lightRows(in: lightsArea)
+          let dy = DockFrame.shift(pixels.profile(rows, rows: true), settledRows, reach: 60, scale: pixels.scale)
+          let dx = DockFrame.shift(pixels.profile(rows, rows: false), settledColumns, reach: 12, scale: pixels.scale)
+          let headerDY = DockFrame.shift(pixels.profile(header, rows: true), settledHeader, reach: 28, scale: pixels.scale)
+          worstHeaderDY = max(worstHeaderDY, abs(headerDY))
+          let pageRed = pixels.pageRed(in: redStrip)
+          if lights.isEmpty { missing += 1 }
+          if lights.count > 1 || lights.contains(where: { abs($0 - lightRow) > 1 }) { doubled.append(String(format: "%d", i)) }
+          worstDY = max(worstDY, abs(dy))
+          worstDX = max(worstDX, abs(dx))
+          if pageRed > 0 { redFrames += 1 }
+          lines.append(String(format: "%6.1fms lights at %@, header %.1f pt down, rows %.1f pt down %.1f pt across, page red under the column %d px",
+                              (frame.time - t0) * 1000, lights.map { String(format: "%.1f", $0) }.joined(separator: ","), headerDY, dy, dx,
+                              pageRed))
+          // The sidebar's side of the frames, for a look (every one with DEW_E2E_RECORD_VIDEO=1, for a review video).
+          let shot = strip(0, 0, width + 160, height)
+          if E2EVideoRecorder.isRequested || i % 6 == 0,
+             let part = frame.image.cropping(to: CGRect(x: shot.minX * pixels.scale, y: 0, width: shot.width * pixels.scale,
+                                                        height: shot.height * pixels.scale).integral),
+             let png = E2ECapture.pngData(part) {
+            ctx.attach(png, name: String(format: "dock-%@-%03d-%.0fms.png", file, i, (frame.time - t0) * 1000))
+          }
+        }
+        ctx.attach(Data(lines.joined(separator: "\n").utf8), name: "dock-\(file)-frames.txt", allowedWhenPrivate: true)
+        ctx.log(String(format: "%@: %d frames, stoplights at %.1f; doubled or off on %d, missing on %d; header off by up to %.1f pt down; rows off by up to %.1f pt down, %.1f across; the page's red under the column on %d",
+                       way, after.count, lightRow, doubled.count, missing, worstHeaderDY, worstDY, worstDX, redFrames))
+        ctx.expect(after.count >= 10, "\(way): frames recorded through the dock", "\(after.count)")
+        ctx.expect(doubled.isEmpty, "\(way): one row of stoplights, at the top bar's height, on every frame", "frames \(doubled.joined(separator: ","))")
+        ctx.expect(missing == 0, "\(way): the stoplights show on every frame", "missing on \(missing)")
+        ctx.expect(worstHeaderDY <= 1, "\(way): the sidebar's header row stays at its height on every frame",
+                   String(format: "%.1f pt", worstHeaderDY))
+        ctx.expect(worstDY <= 1, "\(way): the sidebar's rows stay at their height on every frame", String(format: "%.1f pt", worstDY))
+        ctx.expect(worstDX <= 4.5, "\(way): the sidebar's rows move at most the 4 pt to the docked column", String(format: "%.1f pt", worstDX))
+        ctx.expect(redFrames == 0, "\(way): the page never shows through the sidebar", "\(redFrames) frames")
+        // The top bar's own button, over the docked column, is the one there now (the panel's header is out).
+        let settledButton = try ctx.unwrap(E2EViewFrames.frame("topbar.sidebarToggle", in: w), "the sidebar button")
+        ctx.expect(onRight ? settledButton.minX > windowWidth - width : settledButton.maxX < width,
+                   "\(way): the sidebar button is over the docked column", NSStringFromRect(settledButton))
+      }
+    }
+  }
+}

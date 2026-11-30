@@ -30,8 +30,6 @@ public enum HintSignal: String, Codable, Sendable, CaseIterable {
   case pageOpened
   /// A New Page opened by the person (⌘T, the New Page button): they are about to look for something.
   case newPageOpened
-  /// A page that has been around for more than a day, picked again and again, and not locked.
-  case keptPageRevisited
   case pageLocked
   case sideOpened
   case workspaceSwitched
@@ -164,8 +162,6 @@ public struct HintBusy: OptionSet, Codable, Sendable, Hashable {
 public enum HintStat: String, Codable, Sendable {
   /// Pages of the workspace in front.
   case pagesInWorkspace
-  /// Its pages that aren't locked.
-  case unlockedPagesInWorkspace
   /// Pages in front that Clear would actually close (`LockedSection.isClearTarget`).
   case clearablePagesInWorkspace
   /// Workspaces the person can go to (not the private or special ones).
@@ -188,8 +184,6 @@ public enum HintFlag: String, Codable, Sendable {
   case dewAgentOn
   /// Ask Dew is on (Settings › AI): the chat can be opened.
   case askDewOn
-  /// Signed in to Dew: Dew Agent answers.
-  case signedIn
   /// The current workspace is a regular user workspace (not Quick, Shared with me, Private, Agents, or Playground).
   case regularWorkspace
   /// Global Lazy Search from anywhere is enabled and has a bound shortcut.
@@ -275,8 +269,6 @@ public struct HintContext: Sendable, Equatable {
     self.tipsOn = tipsOn; self.reduceHints = reduceHints; self.busy = busy; self.stats = stats; self.flags = flags
     self.visibleAnchors = visibleAnchors
   }
-
-  public var isQuiet: Bool { busy.isEmpty }
 }
 
 /// How a card left the screen.

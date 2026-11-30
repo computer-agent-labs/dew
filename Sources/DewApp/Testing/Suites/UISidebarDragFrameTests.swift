@@ -58,7 +58,9 @@ extension UISuites {
       list.resetTimings()
       let held = list.dragFrames.heldPasses
       timer.phase = "move"
-      await g.move(to: NSPoint(x: dst.minX + dst.width * 0.25, y: dst.minY + dst.height * 0.25), duration: 0.06, hz: 500)
+      // Near the row's foot, below the middle band where a held page pairs with the row (30–70 % of its height,
+      // `TabDragSession`): the slot under the target.
+      await g.move(to: NSPoint(x: dst.minX + dst.width * 0.25, y: dst.minY + 2), duration: 0.06, hz: 500)
       await E2EInput.settle(0.05)
       timer.phase = "idle"
       let passes = list.rebuildDurations.count

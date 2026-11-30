@@ -104,9 +104,6 @@ struct E2ECommandBarRow: Sendable, Equatable {
   func e2eMiniWindow(tabID: String) -> NSWindow?
   /// Writes pending state to disk (called before a relaunch phase ends).
   func e2eFlushPersistence() async
-  /// Optional: drive the drag engine directly (bypasses the row's drag-start gesture and the event queue) through
-  /// the UI track's own hook. Path in window coordinates. Returns false when unsupported.
-  func e2eSimulateDrag(tabID: String, path: [NSPoint]) async -> Bool
   /// Optional: split-screen drop target frame (window coordinates) while a drag is in flight.
   func e2eSplitDropTargetFrame() -> NSRect?
   /// Optional: "+" (new workspace) button frame in window coordinates.
@@ -135,7 +132,6 @@ struct E2ECommandBarRow: Sendable, Equatable {
 }
 
 extension E2EShellDriving {
-  func e2eSimulateDrag(tabID: String, path: [NSPoint]) async -> Bool { false }
   func e2eSplitDropTargetFrame() -> NSRect? { nil }
   func e2eNewWorkspaceButtonFrame() -> NSRect? { nil }
   func e2eTreeContext() -> E2ETreeContext { E2ETreeContext() }
@@ -170,8 +166,6 @@ private extension Array {
   func e2eCommandBarResults() -> [E2ECommandBarRow]
   /// Identifier of the presented modal ("lazySearch", "popup", "jsDialog", …) or nil.
   var e2ePresentedModalID: String? { get }
-  /// Last command executed through the shortcut pipeline / command bar (command id, e.g. "nextTab").
-  var e2eLastExecutedCommandID: String? { get }
   /// Seeds N synthetic history rows (for command-bar latency stress).
   func e2eSeedHistory(count: Int) async
 }

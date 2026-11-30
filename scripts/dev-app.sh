@@ -248,7 +248,7 @@ else
   print -r -- $! > "$INSTANCE/mock.pid"
   for i in {1..100}; do [[ -s "$INSTANCE/mock.json" ]] && break; sleep 0.1; done
   URL="$(mock_url "$INSTANCE")" || { print -u2 "the mock backend did not start (see $INSTANCE/mock.log)"; stop_instance "$INSTANCE"; exit 1 }
-  backend_args=("--dew-api=$URL/mock-api" "--dew-files=$URL/mock-files")
+  backend_args=("--dew-api=$URL/mock-api")
 fi
 
 # The app reads a file token store for copies with another bundle id or a mock backend (BackendWiring): a token written

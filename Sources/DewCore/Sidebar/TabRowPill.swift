@@ -9,6 +9,9 @@ import Foundation
 /// - Embossed: the active page, and in the current workspace a hovered page (lifted under the pointer)
 ///   and the other page on screen: the main page, or the side page while the split screen shows it (with the split
 ///   screen closed it keeps its grey, flat). Never the drag placeholder.
+/// - The Agents hub: only the page with the keyboard is lit, the chat or the side page; the other pane's page is plain,
+///   neither grey nor embossed.
+///   With the split screen closed, the chat.
 public struct TabRowPill: Equatable, Sendable {
   public enum Fill: Equatable, Sendable {
     case none, tint, hover, grey
@@ -23,7 +26,7 @@ extension TabRowPill {
   /// depend on workspace-switch, applet or split-screen state.
   public init(isActive: Bool, isPrimary: Bool, isSecondary: Bool, inCurrentWorkspace: @autoclosure () -> Bool,
               appletOpen: @autoclosure () -> Bool, sideShown: @autoclosure () -> Bool, hovered: Bool,
-              isDragPlaceholder: Bool) {
+              isDragPlaceholder: Bool, agentsHub: @autoclosure () -> Bool = false) {
     if !isActive && !isPrimary && !isSecondary && !hovered && !isDragPlaceholder {
       fill = .none
       isEmbossed = false
@@ -32,6 +35,17 @@ extension TabRowPill {
     let inCurrent = inCurrentWorkspace()
     let applet = isPrimary && appletOpen()
     let inPane = (isPrimary && !applet) || isSecondary
+    var isActive = isActive
+    if inCurrent && inPane && agentsHub() {
+      // With the split screen closed only the chat is on screen: its row is the lit one, whichever pane last had the
+      // keyboard (⌘→ leaves it on the side pane).
+      if !sideShown() { isActive = isPrimary && !applet }
+      if !isActive && !hovered && !isDragPlaceholder {
+        fill = .none
+        isEmbossed = false
+        return
+      }
+    }
     if inCurrent {
       if isActive || isDragPlaceholder || hovered {
         fill = !isActive && hovered ? .hover : .tint
@@ -79,6 +93,7 @@ extension TabRowPill {
       active = !applet && primary
     }
     self.init(isActive: active, isPrimary: primary, isSecondary: secondary, inCurrentWorkspace: current,
-              appletOpen: applet, sideShown: sideShown(), hovered: hovered, isDragPlaceholder: isDragPlaceholder)
+              appletOpen: applet, sideShown: sideShown(), hovered: hovered, isDragPlaceholder: isDragPlaceholder,
+              agentsHub: tab.workspace?.isAgents == true)
   }
 }

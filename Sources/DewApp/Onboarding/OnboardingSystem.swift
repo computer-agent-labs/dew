@@ -62,237 +62,8 @@ final class OnboardingSystem {
 
   // MARK: Agents
 
-  /// One row in Setup's Connect agents list: installed agents that write to the same config destination (e.g. the
-  /// shared `~/.agents/skills` folder) are grouped into one selectable row so checkboxes always match what gets written.
-  struct SetupAgentGroup: Identifiable, Equatable {
-    var id: String
-    var agents: [DewConnect.Agent]
-    var installed: Bool
-    var sharedDestination: Bool
-  }
-
-  /// Agents shown in Setup by default (detected ones bubble to the top; Claude Desktop and other desktop agents are
-  /// appended automatically when installed on this Mac).
-  static let setupAgents: [DewConnect.Agent] = [.claudeCode, .codex, .cursor, .gemini, .opencode]
-  let agentConnect = DewConnectModel()
-  private(set) var detectedAgents: Set<DewConnect.Agent> = []
-  private(set) var selectedAgents: Set<DewConnect.Agent> = []
-  private(set) var agentsLoaded = false
-  /// Per-agent errors from the last Connect attempt on the Setup Agents step (empty when everything succeeded).
-  private(set) var agentConnectErrors: [String] = []
-  /// Tests & snapshots: detected agents to display without touching the Mac's real home or agent configs.
-  @ObservationIgnored var agentsForSnapshots: Set<DewConnect.Agent>?
-
-  /// Ordered agents for the Setup Agents step: installed on this Mac first, then the remaining supported agents.
-  var orderedSetupAgents: [DewConnect.Agent] {
-    var list = Self.setupAgents
-    for extra in DewConnect.Agent.allCases where detectedAgents.contains(extra) && !list.contains(extra) {
-      list.append(extra)
-    }
-    return list.filter { detectedAgents.contains($0) } + list.filter { !detectedAgents.contains($0) }
-  }
-
-  /// Setup rows grouped by destination for installed agents: reuses `DewConnectModel`'s resolved rows (which honour
-  /// `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, etc.), plus any bundle-detected agent (such as Claude Desktop before its first
-  /// launch) not yet listed in `agentConnect.rows`.
-  var setupAgentGroups: [SetupAgentGroup] {
-    let ordered = orderedSetupAgents
-    var groups: [SetupAgentGroup] = []
-    var covered = Set<DewConnect.Agent>()
-    if agentsForSnapshots == nil, !agentConnect.rows.isEmpty {
-      for row in agentConnect.rows {
-        let active = ordered.filter { detectedAgents.contains($0) && row.agents.contains($0) && !covered.contains($0) }
-        guard !active.isEmpty else { continue }
-        for agent in active { covered.insert(agent) }
-        groups.append(SetupAgentGroup(
-          id: active.count > 1 ? row.id : active[0].rawValue,
-          agents: active, installed: true, sharedDestination: active.count > 1))
-      }
-      for agent in ordered where detectedAgents.contains(agent) && !covered.contains(agent) {
-        covered.insert(agent)
-        groups.append(SetupAgentGroup(id: agent.rawValue, agents: [agent], installed: true, sharedDestination: false))
-      }
-    } else {
-      let installedShared = ordered.filter { detectedAgents.contains($0) && $0.hasShell && $0 != .claudeCode }
-      var emittedShared = false
-      for agent in ordered where detectedAgents.contains(agent) {
-        if agent.hasShell && agent != .claudeCode {
-          if !emittedShared {
-            emittedShared = true
-            groups.append(SetupAgentGroup(
-              id: installedShared.count > 1 ? "shared-skills" : agent.rawValue,
-              agents: installedShared, installed: true, sharedDestination: installedShared.count > 1))
-          }
-        } else {
-          groups.append(SetupAgentGroup(id: agent.rawValue, agents: [agent], installed: true, sharedDestination: false))
-        }
-      }
-    }
-    for agent in ordered where !detectedAgents.contains(agent) {
-      groups.append(SetupAgentGroup(id: agent.rawValue, agents: [agent], installed: false, sharedDestination: false))
-    }
-    return groups
-  }
-
-  func loadAgentsIfNeeded() async {
-    agentApplyEpoch &+= 1
-    if let scripted = agentsForSnapshots {
-      detectedAgents = scripted
-      if !agentsLoaded {
-        selectedAgents = scripted
-        agentsLoaded = true
-      }
-      return
-    }
-    guard agentConnect.isAvailable else {
-      agentsLoaded = true
-      return
-    }
-    if agentConnect.machine == nil { await agentConnect.load() }
-    var detected = Set(agentConnect.rows.flatMap(\.agents))
-    // Claude Desktop's Application Support folder can linger after uninstall and may be absent before first launch,
-    // so check the installed app bundle for Setup visibility.
-    let claudeDesktopInstalled = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.anthropic.claudefordesktop") != nil
-    if claudeDesktopInstalled {
-      detected.insert(.claudeDesktop)
-    } else {
-      detected.remove(.claudeDesktop)
-    }
-    detectedAgents = detected
-    if !agentsLoaded {
-      selectedAgents = detected
-      agentsLoaded = true
-    }
-  }
-
-  func toggleAgent(_ agent: DewConnect.Agent) {
-    guard detectedAgents.contains(agent) else { return }
-    let targetGroup = setupAgentGroups.first { $0.installed && $0.agents.contains(agent) }?.agents ?? [agent]
-    toggleAgentGroup(targetGroup)
-  }
-
-  func toggleAgentGroup(_ agents: [DewConnect.Agent]) {
-    let valid = agents.filter { detectedAgents.contains($0) }
-    guard !valid.isEmpty else { return }
-    agentApplyEpoch &+= 1
-    agentConnectErrors = []
-    pathWarningAcknowledged = false
-    let allSelected = valid.allSatisfy { selectedAgents.contains($0) }
-    if allSelected {
-      for agent in valid { selectedAgents.remove(agent) }
-    } else {
-      for agent in valid { selectedAgents.insert(agent) }
-    }
-  }
-
-  func skipAgents() {
-    agentApplyEpoch &+= 1
-    selectedAgents = []
-    agentConnectErrors = []
-    pathWarningAcknowledged = false
-    model.advance()
-  }
-
-  private var pathWarningAcknowledged = false
-  private var agentApplyEpoch = 0
-
-  private func applySelectedAgents() async -> Bool {
-    guard agentsLoaded else { return false }
-    guard !selectedAgents.intersection(detectedAgents).isEmpty, agentsForSnapshots == nil,
-          let dew = DewConnectModel.thisDew?() else {
-      agentConnectErrors = []
-      pathWarningAcknowledged = false
-      return true
-    }
-    agentApplyEpoch &+= 1
-    let epoch = agentApplyEpoch
-    // Reload login-shell PATH and config state when retrying after an earlier error or PATH warning.
-    if !agentConnectErrors.isEmpty {
-      await agentConnect.load()
-    }
-    // Re-check page and apply epoch after awaiting: skipping, toggling, or navigating away/back invalidates this attempt.
-    guard model.page == .agents, epoch == agentApplyEpoch else { return false }
-    let chosen = selectedAgents.intersection(detectedAgents)
-    guard !chosen.isEmpty else {
-      agentConnectErrors = []
-      pathWarningAcknowledged = false
-      return true
-    }
-    guard let machine = agentConnect.machine else {
-      agentConnectErrors = []
-      pathWarningAcknowledged = false
-      return true
-    }
-    let shellAgents = Array(chosen.filter(\.hasShell))
-    let mcpAgents = Array(chosen.filter { !$0.hasShell })
-    var plans: [(plan: DewConnect.Plan, isShell: Bool)] = []
-    if !shellAgents.isEmpty {
-      plans.append((DewConnect.plan(.init(agents: shellAgents, parts: [.command, .skill]), dew: dew, on: machine), true))
-    }
-    if !mcpAgents.isEmpty {
-      plans.append((DewConnect.plan(.init(agents: mcpAgents, parts: [.command, .mcp]), dew: dew, on: machine), false))
-    }
-    // Check conflicts before writing anything, so a blocked or conflicting agent never leaves partial connections or
-    // CLI control enabled if the user clicks Not now.
-    var conflictErrors: [String] = []
-    var pathNotes: [String] = []
-    for entry in plans {
-      for step in entry.plan.steps where step.action == .blocked || step.action == .leftAlone {
-        let who = step.agents.isEmpty ? "Dew CLI" : step.agents.map(\.displayName).joined(separator: ", ")
-        let fallback = step.action == .leftAlone ? "existing config left alone" : "could not update config"
-        conflictErrors.append("\(who): \(step.reason ?? fallback)")
-      }
-      if entry.isShell, !entry.plan.notes.isEmpty {
-        pathNotes.append(contentsOf: entry.plan.notes)
-      }
-    }
-    if !conflictErrors.isEmpty {
-      pathWarningAcknowledged = false
-      agentConnectErrors = conflictErrors + pathNotes
-      return false
-    }
-    // Report shell PATH issues once so the user can fix their profile and retry (reloading PATH above), or click
-    // Connect again to connect anyway and finish PATH setup later in Settings without getting trapped in Setup.
-    if !pathNotes.isEmpty, !pathWarningAcknowledged {
-      pathWarningAcknowledged = true
-      agentConnectErrors = pathNotes + ["Click Connect again to continue now, or fix your shell PATH first (you can also finish PATH later in Settings)."]
-      return false
-    }
-    var commandOK = true
-    var agentConnected = false
-    var failures: [String] = []
-    for entry in plans {
-      let result = DewConnect.apply(entry.plan, dew: dew, on: machine)
-      for step in result.steps {
-        switch step.action {
-        case .blocked, .failed, .leftAlone:
-          if step.kind == .command { commandOK = false }
-          let who = step.agents.isEmpty ? "Dew CLI" : step.agents.map(\.displayName).joined(separator: ", ")
-          let fallback = step.action == .leftAlone ? "existing config left alone" : (step.action == .blocked ? "could not update config" : "connection failed")
-          failures.append("\(who): \(step.reason ?? fallback)")
-        case .add, .update, .unchanged:
-          if !result.blocked, step.kind == .skill || step.kind == .mcp {
-            agentConnected = true
-          }
-        case .remove:
-          break
-        }
-      }
-    }
-    if !failures.isEmpty {
-      if commandOK && agentConnected {
-        failures.append("Some selected agents connected, but CLI control stays off until all errors are resolved or skipped.")
-      }
-      agentConnectErrors = failures
-      return false
-    }
-    if commandOK && agentConnected {
-      env.context.setBoolPreference(.allowCommandLineControl, true)
-    }
-    agentConnectErrors = []
-    pathWarningAcknowledged = false
-    return true
-  }
+  /// Connect agents' page (`OnboardingExtras.agentsStep`): nil in a build without it, whose setup has no such page.
+  @ObservationIgnored private(set) lazy var agents: (any SetupAgentsStep)? = AppExtras.onboarding?.agentsStep(self)
 
   // MARK: Default browser
 
@@ -440,6 +211,7 @@ final class OnboardingSystem {
   private func canLeave(_ page: OnboardingPage) async -> Bool {
     switch page {
     case .apps: applyPickedApps()
+    case .agents: return await agents?.apply() ?? true
     case .browsing: installDewAdBlocker()
     case .defaultBrowser: return await makeDewDefault()
     case .welcome: keepInDockIfAsked()
@@ -508,6 +280,7 @@ final class OnboardingSystem {
     case .importData:
       prepareImportIfNeeded()
     case .apps: adoptAppsAlreadyAdded()
+    case .agents: Task { await agents?.load() }
     case .defaultBrowser: refreshDefaultBrowser()
     case .welcome:
       isInDock = dock.contains(Bundle.main.bundleURL, bundleID: Bundle.main.bundleIdentifier)
@@ -770,6 +543,7 @@ final class OnboardingSystem {
   /// The chevron. From what comes over back to the browsers, the page stops following the import, and a wait for a System
   /// Settings switch stops (it doesn't go on behind the browsers once the switch is on).
   func goBack() {
+    if model.page == .agents { agents?.wentBack() }
     if model.page == .look, editingCustomTheme { closeCustomTheme(); return }
     if model.page == .defaultBrowser, showingUsageStats { closeUsageStats(); return }
     if model.page == .importData, model.importStage == .what {
@@ -960,13 +734,6 @@ final class OnboardingSystem {
 
   /// The ad blocker isn't off (Dew's own, or an extension).
   var adBlockerOn: Bool { (extensionDefaults?.currentAdBlocker ?? ExtensionDefaults.builtIn) != ExtensionDefaults.off }
-
-  /// The extension blocking ads, when it's another than Dew's own (uBlock Origin Lite).
-  var adBlockerExtensionName: String? {
-    guard let provider = extensionDefaults, adBlockerOn,
-          provider.currentAdBlocker != ExtensionDefaults.builtIn, provider.currentAdBlocker != UBlockOriginLite.id else { return nil }
-    return provider.adBlockerChoices.first { $0.id == provider.currentAdBlocker }?.title
-  }
 
   /// The blocker that was on when the switch turned it off: on again, the same one comes back (an extension stays the
   /// extension), not Dew's own in its place.

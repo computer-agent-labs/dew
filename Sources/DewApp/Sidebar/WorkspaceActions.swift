@@ -135,6 +135,8 @@ final class WorkspaceActions: NSView {
     /// Pages above the line: it starts with the lock.
     var pagesAbove = false
     var accent = NSColor.clear
+    /// The frame under the line: Clear's hover words are read against it.
+    var frame = NSColor.clear
   }
 
   private var shown = Shown()
@@ -142,6 +144,7 @@ final class WorkspaceActions: NSView {
   private func readShown() -> Shown {
     var shown = Shown()
     shown.accent = app.palette.accent
+    shown.frame = app.palette.background
     shown.lockedSectionSetting = app.preferences.lockedSectionEnabled
     shown.lockedSection = shown.lockedSectionSetting
     shown.endsHover = app.sidebar.isDragging || app.workspaceRow.coversActionsRow || !app.layout.sidebarVisible
@@ -155,7 +158,7 @@ final class WorkspaceActions: NSView {
     // Clear closes the unlocked pages under the line, the split screen's too (`LockedSection.clearTargets`).
     shown.clearEnabled = ws.tabs.contains(where: LockedSection.isClearTarget)
     // Quick's broom is Organize (2026-11-16); Shared with me has none.
-    if let tidy = AppExtras.sidebar?.tidy(ws, app: app) {
+    if let tidy = AppExtras.sidebar?.tidy(ws, app: app), !ws.isSharedWithMe {
       shown.showsBroom = true
       shown.tidying = tidy.tidying
       shown.organizes = ws.isQuick
@@ -216,6 +219,7 @@ final class WorkspaceActions: NSView {
     dropHint.isHidden = true
     clear.isHidden = false
     clear.isEnabled = shown.clearEnabled
+    clear.ground = shown.frame
     let clearWidth = clear.intrinsicContentSize.width
     clear.frame = CGRect(x: trailing - clearWidth, y: 0, width: clearWidth, height: height)
     var buttonsStart = clear.frame.minX
@@ -282,6 +286,8 @@ final class WorkspaceActions: NSView {
     private let glyphRaster = StillLayer()
     private let label = Label(labelWithString: "Clear")
     private var hovering = false
+    /// Clear's: the frame under it, so its hover words stay readable on the boldest dark themes.
+    var ground = NSColor.clear { didSet { if ground != oldValue { needsLayout = true } } }
     private var tracking: NSTrackingArea?
     /// The broom at work: its sweep, not the still glyph, and no hover.
     var sweeping = false { didSet { if sweeping != oldValue { if sweeping { setHover(false) }; needsLayout = true; Pointer.refresh(self) } } }
@@ -323,6 +329,12 @@ final class WorkspaceActions: NSView {
       kind == .clear ? NSSize(width: ceil(label.intrinsicContentSize.width) - 4 + 14, height: 22) : NSSize(width: 26, height: 22)
     }
 
+    /// Dark ↔ light while hovered: the chip and Clear's words take that appearance's rule again.
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      needsLayout = true
+    }
+
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
@@ -330,7 +342,10 @@ final class WorkspaceActions: NSView {
       if kind == .clear {
         let size = label.intrinsicContentSize
         label.frame = CGRect(x: 7 - 2, y: (bounds.height - size.height) / 2, width: ceil(size.width), height: size.height)
-        label.textColor = hovering ? .mildDanger : NSColor.labelColor.opacity(0.65)
+        // Hovered, raspberry; in dark, lightened only where it wouldn't read on its chip over the frame (a bold dark theme).
+        let danger = ColorMath.isDark(appearance)
+          ? NSColor.mildDanger.readable(on: NSColor.mildDanger.opacity(0.12).flattened(over: ground)) : .mildDanger
+        label.textColor = hovering ? danger : NSColor.labelColor.opacity(0.65)
         chip.backgroundColor = NSColor.mildDanger.opacity(hovering ? 0.12 : 0).cgColor(in: appearance)
       } else {
         chip.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.08 : 0).cgColor(in: appearance)

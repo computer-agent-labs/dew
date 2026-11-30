@@ -174,7 +174,6 @@ extension UIAnchors {
   /// Dew Agent says it as it is (`whereToChange`), so no ids, keys or tools.
   public static let settingsWithoutAnchor: [String: String] = [
     "reduce-hints": "nowhere in the Settings window (Settings › General › Tips and shortcut hints is another switch)",
-    "glass-background": "nowhere in the Settings window",
     "theme-colors": "Settings › General › Theme › Personal, in the picker Personal opens",
   ]
 

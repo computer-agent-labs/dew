@@ -121,7 +121,6 @@ final class E2EBrowserProbe: BrowserHandleDelegate {
 
   init(name: String) { self.name = name }
 
-  var lastState: BrowserState? { stateEvents.last?.state }
   func changes(_ field: BrowserState.Fields) -> Int { stateEvents.filter { $0.fields.contains(field) }.count }
 
   func browserDidUpdateState(_ browser: any BrowserHandle, changed: BrowserState.Fields) {
@@ -449,10 +448,5 @@ extension E2EContext {
     let data = try? JSONSerialization.data(withJSONObject: [s], options: [])
     let arr = data.flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
     return String(arr.dropFirst().dropLast())
-  }
-
-  /// Requires the real Chromium engine (skips with a reason otherwise).
-  func requireRealEngine() throws {
-    if runner.engineIsMock { try skip("mock engine in use (DewEngineBootstrap returned nil or --mock-engine)") }
   }
 }

@@ -50,6 +50,26 @@ final class Sidebar: NSView {
   /// `SidebarContainer`'s placement when last on screen, and whether it was on screen at the last placing.
   private var shownPlacement: Placement?
   private var wasShown = true
+  /// Docking in place (`startDocking`): the panel locked while it shows glides to the docked column, toward these
+  /// frames, until `generation`'s landing.
+  private struct Docking {
+    var panel: CGRect
+    var column: CGRect
+    var generation: Int
+
+    /// The geometry still docks the shown sidebar where this glide is heading.
+    func heads(to geometry: ShellGeometry) -> Bool {
+      geometry.input.sidebarVisible && geometry.sidebarPanel == nil && geometry.floatingSidebarPanel == panel
+        && geometry.dockedSidebarColumn == column
+    }
+  }
+  private var docking: Docking?
+  private var dockingGeneration = 0
+  /// A dock in place landed (or a change cut it short): the top bar's own left segment takes over from the panel's
+  /// header, in the same commit (`TopBar.releaseHeldSegment`).
+  var onDockedInPlace: (() -> Void)?
+  /// A dock in place is still gliding (it hasn't landed).
+  var isDockingInPlace: Bool { docking != nil }
   /// Where the column is inside this view (below a floating panel's header).
   private var columnRect = CGRect.zero
   /// On the window's right (`ShellGeometry.Input.sidebarOnRight`): mirrored, the workspace tiles on the outer edge.
@@ -109,13 +129,16 @@ final class Sidebar: NSView {
         slideOutGeneration &+= 1
         let generation = slideOutGeneration
         slidingOut = (target, generation)
-        LayerMotion.set(layer, Self.slideKeyPath, to: target.minX - frame.minX, animation: animation)
-        let motion = animation.caAnimation(keyPath: Self.slideKeyPath, in: layer)
-        let seconds = motion.duration / Double(motion.speed == 0 ? 1 : motion.speed)
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 0.05) { [weak self] in
-          guard let self, self.slidingOut?.generation == generation else { return }
-          self.endSlideOut()
+        // Ended when the slide's animation ends, on the layer's own clock (developer mode's Slow motion slows it).
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in
+          MainActor.assumeIsolated {
+            guard let self, self.slidingOut?.generation == generation else { return }
+            self.endSlideOut()
+          }
         }
+        LayerMotion.set(layer, Self.slideKeyPath, to: target.minX - frame.minX, animation: animation)
+        CATransaction.commit()
         return
       }
     }
@@ -136,6 +159,8 @@ final class Sidebar: NSView {
     LayerMotion.set(layer, Self.slideKeyPath, to: 0, animation: nil)
     LayerMotion.set(self, frame: out.to, animation: nil)
     CATransaction.commit()
+    // Moved without a layout: its frame is reported here, as `place` does.
+    reportFrame()
   }
 
   /// Sliding out it takes no clicks: its frame still stands where it showed.
@@ -508,6 +533,13 @@ final class Sidebar: NSView {
     let onRight = geometry.input.sidebarOnRight
     self.onRight = onRight
     let current: Placement = geometry.sidebarPanel == nil ? .docked : .floating
+    if let docking {
+      // Still gliding to where the geometry docks it: nothing to place again.
+      if docking.heads(to: geometry) { return reportDropFrames() }
+      // Anything else (hidden again, resized, floating) starts from the docked place, at once.
+      landDocking()
+    }
+    if docksInPlace(geometry, motion: motion), let motion { return startDocking(geometry, motion: motion) }
     let placement = shown ? current : (shownPlacement ?? current)
     // `.transaction(value: placement)`: a placement swapped while off screen doesn't animate.
     let placementChanged = placement != (shownPlacement ?? placement)
@@ -605,9 +637,125 @@ final class Sidebar: NSView {
       laidInside = inside
       relayout(motion)
     }
-    // A slide lays nothing out inside: the applets' and the pinned "+"'s drop frames follow the sidebar here.
+    reportDropFrames()
+  }
+
+  /// A slide lays nothing out inside: the applets' and the pinned "+"'s drop frames follow the sidebar here.
+  private func reportDropFrames() {
     applets.reportDropFrame()
     pinnedPlus?.reportDropFrameSoon()
+  }
+
+  // MARK: Docking in place
+
+  /// The panel, on screen, docks on this change's curve (a hover-shown sidebar locked with the shortcut or its toggle).
+  private func docksInPlace(_ geometry: ShellGeometry, motion: Animation?) -> Bool {
+    guard motion != nil, AnimationPolicy.app.enabled, wasShown, slidingOut == nil, shownPlacement == .floating else { return false }
+    return geometry.input.sidebarVisible && geometry.sidebarPanel == nil
+  }
+
+  /// The top bar's left segment stays under the panel (covered) while this change docks it in place, or while a dock
+  /// in place still glides to what `geometry` has: the panel's own header is the one in sight until it lands.
+  func holdsTopBarSegment(_ geometry: ShellGeometry, motion: Animation?) -> Bool {
+    if let docking { return docking.heads(to: geometry) }
+    return docksInPlace(geometry, motion: motion)
+  }
+
+  /// Docks the shown panel where it is. The sidebar doesn't change: the panel, its header and its column stay as they
+  /// show and glide on the change's curve to the docked column's place (4 pt toward the edge; on the left the stoplights
+  /// and the toggle 8, to where the top bar has them over a docked sidebar; on the right the toggle stays, 15 pt in from
+  /// the window's edge as docked), while the page slides out from under it. Its shadow
+  /// and outline fade on the same curve. When the glide is over (`landDocking`) the panel gives way to the docked column
+  /// and the header to the top bar's left segment, which are exactly where they ended: nothing moves on screen.
+  ///
+  /// Not a morph of the sidebar's frame from the panel (4 pt down) to the column (48 pt down) with its insides laid out
+  /// at their new places at once: the rows would jump up the header's height and slide back down, the header would ride
+  /// down with the frame as it faded while the top bar's stoplights faded in above it (two sets), and the panel's glass
+  /// would go at once, showing the page under the rows.
+  private func startDocking(_ geometry: ShellGeometry, motion: Animation) {
+    let panel = geometry.floatingSidebarPanel
+    let column = geometry.dockedSidebarColumn
+    let glided = panel.offsetBy(dx: column.minX - geometry.floatingSidebarColumn.minX, dy: 0)
+    dockingGeneration &+= 1
+    let generation = dockingGeneration
+    docking = Docking(panel: panel, column: column, generation: generation)
+    shownPlacement = .docked
+    // Its frame keeps its size: no layout, the whole sidebar moves as one. It lands when that glide is over.
+    Self.afterMotion(motion, keyPath: "position", on: layer!) {
+      LayerMotion.set(self, frame: glided, animation: motion)
+    } then: { [weak self] in
+      guard let self, self.docking?.generation == generation else { return }
+      self.landDocking()
+    }
+    // The header over the docked column: its stoplights and toggle where the top bar's left segment has them.
+    let inset = panel.minY - geometry.topBar.minY
+    panelHeader.place(rowTop: TopBar.rowTop(geometry) - inset, minX: glided.minX, mirrored: onRight,
+                      outset: geometry.input.windowSize.width - glided.maxX, docking: true)
+    panelHeader.panelShown = false
+    panelHeader.layoutMotion = motion
+    panelHeader.layoutSubtreeIfNeeded()
+    panelHeader.layoutMotion = nil
+    // The column at the docked one's place (its bottom 4 pt lower, past the panel's: the frame's from there on).
+    columnRect = CGRect(x: column.minX - glided.minX, y: column.minY - glided.minY, width: column.width, height: column.height)
+    let inside = InsideKey(size: glided.size, column: columnRect, placement: .docked, onRight: onRight)
+    if inside != laidInside {
+      laidInside = inside
+      relayout(motion)
+    }
+    LayerMotion.set(panelShadow.layer!, "opacity", to: 0, animation: motion)
+    panelBackground.setOutlineShown(false, animation: motion)
+    reportFrame()
+    reportDropFrames()
+  }
+
+  /// Runs `add` (the motion) and then `land` once it's over on the window's own clock: developer Slow motion slows the
+  /// window's root layer, and a test's held clock holds it. A wall-clock wait for the motion's length ended a slowed glide
+  /// early. The end is a sentinel's: a no-op animation of `zPosition` (additive, 0 to 0) on `layer`, on the
+  /// same curve, whose stop lands it. A transaction's completion block didn't do: it doesn't wait for a motion its setter
+  /// added in a transaction of its own (`LayerMotion.set` of a scalar), and fired at once. A wall-clock backstop at the
+  /// motion's length on this layer's clock now covers a stop that never comes. `land` runs twice at most: it must check
+  /// it's still due (its generation).
+  private static func afterMotion(_ motion: Animation, keyPath: String, on layer: CALayer, _ add: () -> Void,
+                                  then land: @escaping @MainActor @Sendable () -> Void) {
+    let curve = motion.caAnimation(keyPath: keyPath, in: layer)
+    let layerSeconds = curve.duration / Double(curve.speed == 0 ? 1 : curve.speed)
+    // How fast this layer's clock runs against the wall's (its ancestors' speeds, Slow motion's root among them).
+    let now = CACurrentMediaTime()
+    let rate = layer.convertTime(now + 1, from: nil) - layer.convertTime(now, from: nil)
+    add()
+    if let sentinel = motion.caAnimation(keyPath: "zPosition", in: layer) as? CABasicAnimation {
+      sentinel.fromValue = 0
+      sentinel.toValue = 0
+      sentinel.isAdditive = true
+      sentinel.delegate = MotionEnd(land)
+      sentinelSerial &+= 1
+      layer.add(sentinel, forKey: "sidebar.motionEnd.\(sentinelSerial)")
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + layerSeconds / max(rate, 0.05) + 0.25) { land() }
+  }
+  private static var sentinelSerial = 0
+
+  /// The glide is over, or cut short: the docked column in the panel's place, the top bar's segment in its header's,
+  /// in one commit.
+  private func landDocking() {
+    guard let docking else { return }
+    self.docking = nil
+    // In a transaction of its own (and the top bar's change in it): a frame with the header gone and the top bar's
+    // segment still covered would show no stoplights.
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    LayerMotion.set(self, frame: docking.column, animation: nil)
+    columnRect = CGRect(origin: .zero, size: docking.column.size)
+    laidInside = InsideKey(size: docking.column.size, column: columnRect, placement: .docked, onRight: onRight)
+    relayout(nil)
+    panelBackground.isHidden = true
+    panelShadow.isHidden = true
+    LayerMotion.set(panelShadow.layer!, "opacity", to: 1, animation: nil)
+    panelBackground.setOutlineShown(true, animation: nil)
+    showHeader(false, motion: nil)
+    reportFrame()
+    onDockedInPlace?()
+    CATransaction.commit()
   }
 
   /// What the sidebar's insides are laid out for: a change lays them out again, a slide alone doesn't.
@@ -632,6 +780,11 @@ final class Sidebar: NSView {
                         outset: geometry.input.windowSize.width - panel.maxX)
       panelHeader.frame = CGRect(x: 0, y: 0, width: panel.width, height: height)
     }
+    showHeader(shows, motion: motion)
+  }
+
+  /// The panel's header comes or goes (on `motion`; at once the first time).
+  private func showHeader(_ shows: Bool, motion: Animation?) {
     guard shows != headerShown else { return }
     let first = headerShown == nil
     headerShown = shows
@@ -1166,5 +1319,15 @@ final class PinnedNewWorkspaceButton: NSView {
     registeredFrame = nil
     guard app.sidebar.dropFrames.newWorkspaceButtonOwner == owner else { return }
     app.sidebar.dropFrames.unregisterNewWorkspaceButton(owner: owner)
+  }
+}
+
+/// A sentinel animation's end (`Sidebar.afterMotion`): its stop, finished or removed, runs `land` on the main thread.
+private final class MotionEnd: NSObject, CAAnimationDelegate {
+  private let land: @MainActor @Sendable () -> Void
+  init(_ land: @escaping @MainActor @Sendable () -> Void) { self.land = land }
+  func animationDidStop(_ anim: CAAnimation, finished flag: Bool) {
+    let land = self.land
+    MainActor.assumeIsolated { land() }
   }
 }

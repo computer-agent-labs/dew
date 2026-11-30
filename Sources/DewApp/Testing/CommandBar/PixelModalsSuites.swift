@@ -462,7 +462,6 @@ final class PixelModals {
     }
     if let other = otherWorkspace {
       await present(.moveLinkRules(workspaceID: other)); await shot("move-link-rules", "rest")
-      await present(.workspaceInvite(workspaceID: other)); await shot("share", "workspace-invite")
     }
     let rest: [(String, String, Modal)] = [
       ("change-search-engine", "rest", .changeSearchEngine),

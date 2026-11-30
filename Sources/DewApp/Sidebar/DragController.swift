@@ -1276,13 +1276,12 @@ class DragPreviewPanelBase: NSPanel {
   }
 
   /// Grows the panel to hold `rect` (on screen; with `slack` around it when it has to grow), the preview staying where
-  /// it is on screen. One update: the window's new frame and the preview's new place show together.
+  /// it is on screen: the window's new frame and the preview's new place are set in the same turn.
   private final func stage(_ rect: CGRect, slack: CGSize = .zero) {
     guard !frame.contains(rect) else { return }
     let wanted = frame.union(rect.insetBy(dx: -slack.width, dy: -slack.height)).integral
     let place = CGPoint(x: frame.minX + scaler.frame.minX, y: frame.minY + scaler.frame.minY)
     FolderGulpCounters.resizes += 1
-    disableScreenUpdatesUntilFlush()
     setFrame(wanted, display: false)
     scaler.setFrameOrigin(NSPoint(x: place.x - wanted.minX, y: place.y - wanted.minY))
   }
