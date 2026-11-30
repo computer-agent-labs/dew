@@ -135,8 +135,9 @@ final class MultipleWindowsTests: XCTestCase {
     XCTAssertNil(library.firstWorkspaceInNoWindow, "Quick isn't a first free workspace: the app picks it next (`BrowserWindows`)")
   }
 
-  func testAnEmptyInboxShownInAnotherWindowStaysInTheSidebar() {
-    let inbox = Fixture.workspace("External links", in: library, id: Workspace.sharedWithMeWorkspaceId)
+  func testAnEmptyJunkDrawerStaysInTheSidebarAcrossWindows() {
+    let inbox = library.ensureQuick()
+    XCTAssertTrue(library.visibleWorkspaces.contains(inbox), "visible while empty with no window showing it")
     library.otherWindowsWorkspaces = [b, inbox]
     XCTAssertFalse(library.visibleWorkspacesInThisWindow.contains(inbox))
     XCTAssertTrue(library.visibleWorkspaces.contains(inbox))

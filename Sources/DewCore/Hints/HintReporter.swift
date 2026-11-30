@@ -10,6 +10,9 @@ import Foundation
 public final class HintReporter {
   /// The app's `HintSystem`. Nil: nobody listens (tests, previews, Tips off for this launch).
   public var sink: (@MainActor (HintEvent) -> Void)?
+  /// A link from another app that landed in Junk drawer before anyone listened (a link that launched Dew): the app's
+  /// `HintSystem` is told it after its launch (`releaseHeldLinkArrival`), so its tip isn't lost.
+  private var heldLinkArrival = false
   /// A page of the person's own picking in Lazy Search, by id (the tour's first step is about one page).
   public var onLazySearchPick: (@MainActor (UUID) -> Void)?
   /// A page the person marked done, by id and its workspace's id (the tour's Done step credits any page in the stage).
@@ -42,11 +45,23 @@ public final class HintReporter {
   public func endAutomated() { automatedDepth = max(0, automatedDepth - 1) }
 
   public func report(_ event: HintEvent) {
-    guard let sink, !isAutomated else { return }
+    guard !isAutomated else { return }
+    guard let sink else {
+      if case .signal(.linkArrivedInJunkDrawer) = event { heldLinkArrival = true }
+      return
+    }
     sink(event)
   }
 
   public func signal(_ signal: HintSignal) { report(.signal(signal)) }
+
+  /// Tells the listener a link arrival held from before it listened (`heldLinkArrival`), once. The `HintSystem` calls it
+  /// right after its launch event, so the arrival counts in this launch's session.
+  public func releaseHeldLinkArrival() {
+    guard heldLinkArrival, let sink else { return }
+    heldLinkArrival = false
+    sink(.signal(.linkArrivedInJunkDrawer))
+  }
 
   /// An agent-side event that teaches a workflow to the person (e.g. an agent thread opening a page or asking a question):
   /// bypasses `isAutomatedElsewhere` (the agent's own `dew` call), while still respecting explicit `automated` scopes.

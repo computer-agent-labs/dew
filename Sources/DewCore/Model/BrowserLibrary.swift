@@ -223,6 +223,15 @@ public final class BrowserLibrary {
   /// (`SessionStore.settleLegacyQuickWorkspaces`): the app says so once. Saved as ordinary, they
   /// aren't counted again.
   public var promotedLegacyQuickWorkspaces = 0
+  /// The id an incognito External links workspace got when External links went into Junk drawer
+  /// (`SessionStore.mergeLegacyExternalLinks`, saved): a window saved on External links reopens on it, else on Junk drawer.
+  public var legacyExternalLinksPrivateID: UUID?
+
+  /// The workspace a window saved on `id` reopens on: External links' old id is the incognito workspace it became, or
+  /// Junk drawer, where its pages went.
+  public func savedWindowWorkspaceID(_ id: UUID) -> UUID {
+    id == Workspace.legacyExternalLinksID ? legacyExternalLinksPrivateID ?? Workspace.quickWorkspaceId : id
+  }
   /// Threads that were working or waiting on the person when Dew last quit, as saved (their transcripts say whether Dew
   /// saved them on its way out): told to usage stats once the app has started, then emptied.
   public var interruptedAtLoad: [AgentThread] = []
@@ -657,17 +666,14 @@ public final class BrowserLibrary {
                                              open: [Workspace], archived: [Workspace], current: Workspace?) -> [LinkRule]? {
     var adopted: [LinkRule] = []
     var changed = false
-    let known = Set((open + archived).map(\.id)).union([Workspace.sharedWithMeWorkspaceId])
+    // Junk drawer is known even before it's made (a site that opened in External links, or in Quick Search, opens there).
+    let known = Set((open + archived).map(\.id)).union([Workspace.quickWorkspaceId])
     for row in rows {
       guard let openIn = row.openInWorkspace else { continue }
       row.openInWorkspace = nil
       changed = true
       guard let site = PagePreference.normalizedHost(row.host)?.lowercased(), !site.isEmpty else { continue }
-      let id: UUID? = switch openIn {
-      case .sharedWithMe: Workspace.sharedWithMeWorkspaceId
-      case .workspace(let workspaceId): UUID(uuidString: workspaceId)
-      }
-      if let id, known.contains(id) { adopted.append(LinkRule(text: site, workspaceID: id)) }
+      if let id = openIn.workspaceID, known.contains(id) { adopted.append(LinkRule(text: site, workspaceID: id)) }
     }
     for i in profiles.indices where !profiles[i].sites.isEmpty {
       let profile = profiles[i]

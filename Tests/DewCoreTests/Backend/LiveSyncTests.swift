@@ -202,8 +202,8 @@ final class LiveSyncEngineTests: XCTestCase {
 
 @MainActor
 final class LiveSyncRecordsTests: XCTestCase {
-  /// Quick is carried like any workspace, under its one id; private ones and Shared with me aren't.
-  func testRecordsLeaveOutPrivateAndSharedWithMeAndFreshPagesButCarryQuick() {
+  /// Junk drawer and its pages sync under its fixed ID. Private workspaces and unused New Pages stay here.
+  func testRecordsLeaveOutPrivateWorkspacesAndFreshPagesButCarryJunkDrawer() {
     let library = BrowserLibrary()
     let work = Fixture.workspace("Work", in: library)
     let page = Fixture.tab("https://example.com", title: "Example", in: work)
@@ -213,7 +213,6 @@ final class LiveSyncRecordsTests: XCTestCase {
     secret.isPrivate = true
     let hidden = Fixture.tab("https://secret.example", in: secret)
     library.saveLinkRule(LinkRule(text: "secret.example", workspaceID: secret.id))
-    Fixture.sharedWithMe(in: library)
     let quick = library.ensureQuick()
     let inQuick = Fixture.tab("https://quick.example", title: "Quick page", in: quick)
 
@@ -222,15 +221,71 @@ final class LiveSyncRecordsTests: XCTestCase {
     XCTAssertTrue(ids.contains("workspace/\(work.id.uuidString)"))
     XCTAssertTrue(ids.contains("page/\(page.id.uuidString)"))
     for gone in [fresh.id, hidden.id] { XCTAssertFalse(ids.contains("page/\(gone.uuidString)")) }
-    for gone in [secret.id, Workspace.sharedWithMeWorkspaceId] { XCTAssertFalse(ids.contains("workspace/\(gone.uuidString)")) }
+    XCTAssertFalse(ids.contains("workspace/\(secret.id.uuidString)"))
     XCTAssertTrue(ids.contains("workspace/\(Workspace.quickWorkspaceId.uuidString)"))
-    XCTAssertTrue(ids.contains("page/\(inQuick.id.uuidString)"))
+    let quickPage = LiveRecordKey(LiveSyncRecords.page, inQuick.id.uuidString)
+    XCTAssertEqual(records[quickPage]?["workspace"], .string(quick.id.uuidString))
     XCTAssertEqual(records[LiveRecordKey(LiveSyncRecords.workspace, work.id.uuidString)]?["autoClosing"], .bool(false),
                    "sent under its old name, false, so a Mac on an earlier build stops closing it")
     XCTAssertFalse(records.keys.contains { $0.collection == LiveSyncRecords.rule }, "a private workspace's rule stays here")
     XCTAssertNotNil(records[LiveRecordKey(LiveSyncRecords.site, LiveSyncRecords.defaultSiteID)])
     XCTAssertNotNil(records[LiveRecordKey(LiveSyncRecords.settings, LiveSyncRecords.libraryID)])
     XCTAssertNotNil(records[LiveRecordKey(LiveSyncRecords.profile, BrowserProfile.personalID.uuidString)])
+  }
+
+  func testAnOlderMacsExternalLinksRuleAppliesToJunkDrawer() {
+    let library = BrowserLibrary()
+    let quick = library.ensureQuick()
+    let sources = LiveSyncSources(library: library)
+    let id = UUID()
+    let key = LiveRecordKey(LiveSyncRecords.rule, id.uuidString)
+    let fields: LiveFields = ["text": .string("older.example"), "workspace": .string(Workspace.legacyExternalLinksID.uuidString)]
+
+    let (result, _) = LiveSyncApplier(sources: sources).apply(LiveApplyPlan(upserts: [key: fields]))
+    XCTAssertTrue(result.failed.isEmpty)
+    XCTAssertEqual(library.linkRules.first(where: { $0.id == id })?.workspaceID, quick.id)
+    XCTAssertEqual(LiveSyncRecords.all(sources)[key]?["workspace"], .string(quick.id.uuidString))
+  }
+
+  func testRecordsNamingTheLegacyWorkspaceCannotChangeJunkDrawerPagesOrFolders() throws {
+    let library = BrowserLibrary()
+    let quick = library.ensureQuick()
+    let folder = PageFolder(name: "Reading")
+    quick.insertFolder(folder)
+    let page = Fixture.tab("https://existing.example", title: "Original", in: quick)
+    page.setMembership(FolderMembership(folderID: folder.id))
+    let sources = LiveSyncSources(library: library)
+    let applier = LiveSyncApplier(sources: sources)
+    let previous = LiveSyncRecords.all(sources)
+    let legacy = Workspace.legacyExternalLinksID.uuidString
+    let workspaceKey = LiveRecordKey(LiveSyncRecords.workspace, legacy)
+    let pageKey = LiveRecordKey(LiveSyncRecords.page, page.id.uuidString)
+    let folderKey = LiveRecordKey(LiveSyncRecords.folder, folder.id.uuidString)
+    let oldPage = try XCTUnwrap(previous[pageKey])
+    let oldFolder = try XCTUnwrap(previous[folderKey])
+
+    let (result, summary) = applier.apply(LiveApplyPlan(upserts: [
+      workspaceKey: ["title": .string("External links")],
+      pageKey: ["workspace": .string(legacy), "url": .string("https://other.example"), "title": .string("Other")],
+      folderKey: ["workspace": .string(legacy), "name": .string("Other")],
+    ]))
+    XCTAssertEqual(result.failed, [workspaceKey, pageKey, folderKey])
+    XCTAssertTrue(summary.isEmpty)
+    XCTAssertNil(library.workspace(withID: Workspace.legacyExternalLinksID))
+    XCTAssertTrue(quick.tabs.first === page)
+    XCTAssertTrue(quick.folder(withID: folder.id) === folder)
+    let current = LiveSyncRecords.all(sources)
+    XCTAssertEqual(current[pageKey], oldPage)
+    XCTAssertEqual(current[folderKey], oldFolder)
+
+    // A patch without a workspace field still edits the existing record.
+    let (patch, _) = applier.apply(LiveApplyPlan(upserts: [
+      pageKey: ["title": .string("Edited")],
+      folderKey: ["name": .string("Edited")],
+    ]))
+    XCTAssertTrue(patch.failed.isEmpty)
+    XCTAssertEqual(page.title, "Edited")
+    XCTAssertEqual(folder.name, "Edited")
   }
 
   func testEveryRecordOfACollectionHasEveryField() {

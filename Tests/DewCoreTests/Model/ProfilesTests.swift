@@ -45,7 +45,7 @@ final class ProfilesTests: XCTestCase {
   func testAProfilesCardCountsTheWorkspacesItsListShows() {
     let archived = Fixture.workspace("Old", in: library)
     actions.archiveWorkspace(archived)
-    Fixture.sharedWithMe(in: library)
+    library.ensureQuick()
     let incognito = Fixture.workspace("Private", in: library)
     incognito.isPrivate = true
     XCTAssertEqual(library.workspaces(onProfile: BrowserProfile.personalID).count, 4, "every workspace on Personal")

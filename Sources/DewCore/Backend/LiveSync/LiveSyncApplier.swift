@@ -187,9 +187,9 @@ public struct LiveSyncApplier {
       }
       var reorder = false
       for (key, f) in upserts(LiveSyncRecords.workspace) {
-        // Agents is this Mac's in Part 1, and "Shared with me" and the tour's Playground are each
-        // Mac's: a record under one of their ids (a later build's, or another build's mistake) makes and changes nothing.
-        guard let id = UUID(uuidString: key.id), id != Workspace.sharedWithMeWorkspaceId, id != Workspace.agentsWorkspaceId,
+        // Agents is this Mac's, the tour's Playground each Mac's, and External links is merged into Junk drawer: a
+        // record under one of their ids (another build's mistake) makes and changes nothing.
+        guard let id = UUID(uuidString: key.id), id != Workspace.legacyExternalLinksID, id != Workspace.agentsWorkspaceId,
               id != Workspace.playgroundWorkspaceID else {
           fail(key); continue
         }
@@ -262,7 +262,7 @@ public struct LiveSyncApplier {
           if !library.workspaces.contains(workspace) {
             let key = workspace.sortKey
             let index = library.workspaces.firstIndex { $0.isSpecial || $0.sortKey > key } ?? library.workspaces.count
-            // (Before Dew's own: Quick, then Shared with me, keep their order, `Workspace.specialRank`.)
+            // (Before Dew's own: Junk drawer, then Agent hub, keep their order, `Workspace.specialRank`.)
             library.insertIntoWorkspaces(workspace, at: index)
             workspace.sortKey = key
           }
@@ -286,6 +286,8 @@ public struct LiveSyncApplier {
         let existing = allWorkspaces.lazy.compactMap { $0.folder(withID: id) }.first
         // A folder of a workspace kept here (Agents' too) stays where it is, whatever workspace the record names.
         if isKept(existing?.workspace) { fail(key); continue }
+        // One naming External links (merged into Junk drawer) changes nothing, not even where it is now.
+        if f["workspace"]?.uuid == Workspace.legacyExternalLinksID { fail(key); continue }
         guard let ws = (f["workspace"]?.uuid).flatMap(library.workspace(withID:)) ?? existing?.workspace, !isKept(ws) else { fail(key); continue }
         let folder = existing ?? PageFolder(id: id)
         if let from = folder.workspace, from !== ws { from.removeFolder(folder) }
@@ -378,8 +380,11 @@ public struct LiveSyncApplier {
         guard let id = UUID(uuidString: key.id) else { fail(key); continue }
         var tab = page(id)
         if isKept(tab?.workspace) { fail(key); continue }
+        // A page record naming External links (a workspace each Mac kept for itself, merged into Junk drawer) changes
+        // nothing, not even a page of that id here: a moved page's record says Junk drawer.
+        if f["workspace"]?.uuid == Workspace.legacyExternalLinksID { fail(key); continue }
         guard let ws = (f["workspace"]?.uuid).flatMap(library.workspace(withID:)) ?? tab?.workspace,
-              !isKept(ws), !ws.isSharedWithMe else { fail(key); continue }
+              !isKept(ws) else { fail(key); continue }
         if tab == nil {
           // The same id as an applet here: that applet's own record says where it goes.
           guard !library.allApplets.contains(where: { $0.id == id }) else { fail(key); continue }

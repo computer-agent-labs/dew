@@ -1,12 +1,11 @@
 import XCTest
 @testable import DewCore
 
-/// Air Traffic (2026-10-28/29): where a link opened from another app goes — the rule it follows (Preferences ›
-/// External links), else the preferred workspace — and whether it previews in the mini-window first.
+/// Where links from other apps go and when they preview in the mini-window.
 @MainActor
 final class ExternalLinkPlanTests: XCTestCase {
   private var library: BrowserLibrary!
-  private var shared: Workspace!
+  private var quick: Workspace!
   private var work: Workspace!
   private var home: Workspace!
 
@@ -14,7 +13,7 @@ final class ExternalLinkPlanTests: XCTestCase {
     library = Fixture.library()
     home = Fixture.workspace("Home", in: library)
     work = Fixture.workspace("Work", in: library)
-    shared = Fixture.workspace(Workspace.sharedWithMeTitle, in: library, id: Workspace.sharedWithMeWorkspaceId)
+    quick = library.ensureQuick()
   }
 
   private func plan(_ url: String) -> OpenInWorkspaceUseCase.Plan {
@@ -26,14 +25,25 @@ final class ExternalLinkPlanTests: XCTestCase {
     library.saveLinkRule(LinkRule(match: match, text: text, workspaceID: ws.id))
   }
 
-  func testNoRuleDefaultsToTheMiniWindowInSharedWithMe() {
-    let p = plan("https://example.com/a")
-    XCTAssertFalse(p.closePopOut)
-    XCTAssertTrue(p.targetWorkspace === shared)
-    XCTAssertNil(p.rule)
+  private var junkDrawerValues: [String] {
+    ["sharedWithMe", Workspace.quickWorkspaceId.uuidString, Workspace.legacyExternalLinksID.uuidString]
   }
 
-  func testPreferredWorkspaceAndPreviewModeFromTheExternalLinksTab() {
+  func testNoRuleDefaultsToTheMiniWindowInJunkDrawer() throws {
+    let p = plan("https://example.com/a")
+    XCTAssertFalse(p.closePopOut)
+    XCTAssertTrue(p.targetWorkspace === quick)
+    XCTAssertNil(p.rule)
+
+    for stored in junkDrawerValues {
+      let value = try XCTUnwrap(PagePreference.OpenInWorkspace(stringValue: stored))
+      XCTAssertEqual(value.stringValue, stored)
+      library.defaultPagePreference.openInWorkspace = value
+      XCTAssertTrue(plan("https://example.com").targetWorkspace === quick, stored)
+    }
+  }
+
+  func testPreferredWorkspaceAndPreviewMode() {
     library.defaultPagePreference.openInWorkspace = .workspace(workspaceId: work.id.uuidString)
     library.linkPreviewMode = .never
     XCTAssertEqual(library.defaultPagePreference.popOutSetting, .off, "the switch follows")
@@ -41,26 +51,51 @@ final class ExternalLinkPlanTests: XCTestCase {
     XCTAssertTrue(p.closePopOut, "never: main window")
     XCTAssertTrue(p.targetWorkspace === work)
     library.defaultPagePreference.openInWorkspace = .workspace(workspaceId: UUID().uuidString)
-    XCTAssertTrue(plan("https://example.com").targetWorkspace === shared, "a workspace that's gone: Shared with me")
+    XCTAssertTrue(plan("https://example.com").targetWorkspace === quick, "a workspace that's gone falls back to Junk drawer")
   }
 
-  /// Waypoints' "Other links open in": its `.sharedWithMe` choice is Shared with me, though Agents (Dew's own too, not
-  /// Quick) comes first in the list: the picker named Agents for it, with the links going to Shared with me.
-  func testOtherLinksOpenInNamesSharedWithMeNotAgents() {
-    let quick = WorkspaceSummary(id: Workspace.quickWorkspaceId, title: Workspace.quickTitle, icon: "⚡️", isSpecial: true, isQuick: true)
-    let agents = WorkspaceSummary(id: Workspace.agentsWorkspaceId, title: Workspace.agentsTitle, icon: Workspace.agentsIcon, isSpecial: true, isAgents: true)
-    let sharedSummary = WorkspaceSummary(id: Workspace.sharedWithMeWorkspaceId, title: Workspace.sharedWithMeTitle, icon: "tray.fill", isSpecial: true)
+  func testOtherLinksOpenInOffersOneJunkDrawerChoiceAndSelectsItForEverySavedForm() throws {
     let mine = WorkspaceSummary(id: work.id, title: "Work", icon: "💼")
+    let homeSummary = WorkspaceSummary(id: home.id, title: "Home", icon: "🏠")
+    let junk = WorkspaceSummary(id: quick.id, title: Workspace.quickTitle, icon: Workspace.quickIcon, isSpecial: true, isQuick: true)
+    let agents = WorkspaceSummary(id: Workspace.agentsWorkspaceId, title: Workspace.agentsTitle, icon: Workspace.agentsIcon, isSpecial: true, isAgents: true)
     let incognito = WorkspaceSummary(title: "Incognito", isPrivate: true)
-    let choices = WorkspaceSummary.linkFallbackChoices([mine, incognito, quick, agents, sharedSummary])
-    XCTAssertEqual(choices.map(\.title), ["Work 💼", "\(Workspace.quickTitle) ⚡️", Workspace.sharedWithMeTitle])
-    XCTAssertEqual(choices.last?.place, .sharedWithMe)
-    XCTAssertEqual(WorkspaceSummary.linkFallbackChoices([mine, agents]).last?.title, "\(Workspace.sharedWithMeTitle) 📬", "still offered when its summary is missing")
-    // A waypoint's own menu: no Agents (2026-11-26), except in the row of a rule already sending links there.
-    let all = [mine, incognito, quick, agents, sharedSummary]
-    XCTAssertEqual(WorkspaceSummary.linkRuleChoices(all).map(\.title), ["Work", Workspace.quickTitle, Workspace.sharedWithMeTitle])
-    XCTAssertEqual(WorkspaceSummary.linkRuleChoices(all, keeping: agents.id).map(\.id), [mine.id, quick.id, agents.id, sharedSummary.id])
-    XCTAssertEqual(WorkspaceSummary.linkRuleChoices(all, keeping: mine.id).map(\.id), [mine.id, quick.id, sharedSummary.id])
+    let playground = WorkspaceSummary(id: Workspace.playgroundWorkspaceID, title: "Playground")
+    let all = [mine, incognito, homeSummary, junk, agents, playground]
+    let choices = WorkspaceSummary.linkFallbackChoices(all)
+    XCTAssertEqual(choices.map(\.title), ["Work 💼", "Home 🏠", "\(Workspace.quickTitle) \(Workspace.quickIcon)"])
+    XCTAssertEqual(choices.map(\.place), [PagePreference.OpenInWorkspace(workspaceID: mine.id),
+                                          .workspace(workspaceId: homeSummary.id.uuidString),
+                                          .workspace(workspaceId: Workspace.quickWorkspaceId.uuidString)])
+    for stored in junkDrawerValues {
+      let value = try XCTUnwrap(PagePreference.OpenInWorkspace(stringValue: stored))
+      XCTAssertEqual(WorkspaceSummary.selectedLinkFallback(value, in: choices), 2, stored)
+    }
+    XCTAssertEqual(WorkspaceSummary.linkFallbackChoices([mine, agents]).last?.place, choices.last?.place,
+                   "still offered when its summary is missing")
+
+    // A waypoint can keep a rule that already names Agent hub.
+    XCTAssertEqual(WorkspaceSummary.linkRuleChoices(all).map(\.id), [mine.id, homeSummary.id, junk.id])
+    XCTAssertEqual(WorkspaceSummary.linkRuleChoices(all, keeping: agents.id).map(\.id), [mine.id, homeSummary.id, junk.id, agents.id])
+    XCTAssertEqual(WorkspaceSummary.linkRuleChoices(all, keeping: mine.id).map(\.id), [mine.id, homeSummary.id, junk.id])
+  }
+
+  func testLegacyRuleTargetNormalizesOnCreationDecodingAndEdit() throws {
+    let legacy = Workspace.legacyExternalLinksID
+    let made = LinkRule(text: "made.example", workspaceID: legacy)
+    XCTAssertEqual(made.workspaceID, quick.id)
+
+    let json = Data(#"{"text":"decoded.example","workspaceID":"\#(legacy.uuidString)"}"#.utf8)
+    let decoded = try JSONDecoder().decode(LinkRule.self, from: json)
+    XCTAssertEqual(decoded.workspaceID, quick.id)
+    library.saveLinkRule(decoded)
+    let routed = plan("https://decoded.example")
+    XCTAssertTrue(routed.targetWorkspace === quick)
+    XCTAssertEqual(routed.rule?.id, decoded.id, "the rule matched")
+
+    var edited = LinkRule(text: "edited.example", workspaceID: work.id)
+    edited.workspaceID = legacy
+    XCTAssertEqual(edited.workspaceID, quick.id)
   }
 
   func testARuleSendsItsLinksToItsWorkspace() {
@@ -115,7 +150,7 @@ final class ExternalLinkPlanTests: XCTestCase {
     let design = Fixture.workspace("Design", in: library)
     _ = rule("figma.com", to: design)
     WorkspaceArchivalUseCase.archive(design, in: library)
-    XCTAssertTrue(plan("https://figma.com/file/x").targetWorkspace === shared)
+    XCTAssertTrue(plan("https://figma.com/file/x").targetWorkspace === quick)
     XCTAssertNil(plan("https://figma.com/file/x").rule)
     WorkspaceArchivalUseCase.unarchive(design, in: library)
     XCTAssertTrue(plan("https://figma.com/file/x").targetWorkspace === design)

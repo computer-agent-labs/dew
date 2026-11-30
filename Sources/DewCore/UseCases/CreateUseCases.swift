@@ -271,8 +271,9 @@ public enum WorkspaceArchivalUseCase {
     for pref in prefs where pref.openInWorkspace == nil { pref.openInWorkspace = .workspace(workspaceId: workspace.id.uuidString) }
   }
 
+  /// Where the window goes when its workspace is archived or deleted and nothing else fits: Junk drawer.
   public static func fallbackCurrentWorkspace(in library: BrowserLibrary) -> Workspace? {
-    library.specialWorkspaces.first { $0.isSharedWithMe }
+    library.specialWorkspaces.first { $0.isQuick }
   }
 
   public static func archive(_ workspace: Workspace, in library: BrowserLibrary, timestamp: Date = Date()) {
@@ -309,8 +310,8 @@ public enum WorkspaceArchivalUseCase {
 }
 
 /// Where a link from another app opens (Air Traffic): the workspace of the rule it follows (`BrowserLibrary.linkRule(for:)`),
-/// else the default row's "Preferred workspace" (Preferences › External links; Shared with me when it's gone), and whether
-/// it previews in the mini-window first (`BrowserLibrary.linkPreviewMode`).
+/// else Waypoints' "Other links open in" (the default row's; Junk drawer by default and when its workspace is gone),
+/// and whether it previews in the mini-window first (`BrowserLibrary.linkPreviewMode`).
 @MainActor
 public enum OpenInWorkspaceUseCase {
   public struct Plan {
@@ -327,9 +328,8 @@ public enum OpenInWorkspaceUseCase {
       return Plan(closePopOut: !mode.previews(hasRule: true), targetWorkspace: match.workspace, rule: match.rule)
     }
     let defaultRow = library?.defaultPagePreference ?? PagePreference.makeBaseDefault()
-    var target = library?.workspacesArray.first { $0.isSharedWithMe }
-    if case .workspace(let id) = defaultRow.openInWorkspace, let uuid = UUID(uuidString: id),
-       let existing = library?.workspacesArray.first(where: { $0.id == uuid }) {
+    var target = library?.workspacesArray.first { $0.isQuick }
+    if let uuid = defaultRow.openInWorkspace?.workspaceID, let existing = library?.workspacesArray.first(where: { $0.id == uuid }) {
       target = existing
     }
     return Plan(closePopOut: !mode.previews(hasRule: false), targetWorkspace: target)

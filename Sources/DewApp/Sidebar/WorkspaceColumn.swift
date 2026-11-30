@@ -429,9 +429,8 @@ final class WorkspaceColumn: NSView {
     private var tracking: NSTrackingArea?
     private var observation: StateObservation?
     private let badge = NumberBadge()
-    /// Quick's, the Agents hub's and Shared with me's tips point at their tiles (`.quickButton` on Quick,
-    /// `.agentsHubButton`, `.sharedWithMeButton`): the tile itself carries the tour's tag, so a spot the tile's size
-    /// carries this one.
+    /// Junk drawer's and the Agents hub's tips point at their tiles (`.quickButton` on Junk drawer, `.agentsHubButton`):
+    /// the tile itself carries the tour's tag, so a spot the tile's size carries this one.
     private let hintSpot = HintAnchorSpot()
     /// ⌘ held: the number ⌘ and it takes (1…9).
     var number: Int?

@@ -334,7 +334,9 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
   /// Open in another window: the tile pressed into the glass, over the chip and under the icon.
   private let glass = PressedInGlass()
 
-  init(app: AppState, controller: WorkspaceRowController, workspace: Workspace) {
+  /// - Parameter rowAnchors: false for the bottom bar's recent-workspace button (`SidebarBottomWorkspaceButton`), whose
+  ///   workspace also has a tile in the row: it takes neither that tile's anchor and accessibility id nor the tour's.
+  init(app: AppState, controller: WorkspaceRowController, workspace: Workspace, rowAnchors: Bool = true) {
     self.workspace = workspace
     super.init(app: app, controller: controller)
     content.actions = ["opacity": NSNull(), "bounds": NSNull(), "position": NSNull()]
@@ -351,10 +353,12 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
     addSubview(badge)
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
-    setAccessibilityIdentifier("workspaceRow.tile.\(workspace.id.uuidString)")
-    ViewAnchors.tag(self, "workspaceRow.tile.\(workspace.id.uuidString)")
-    // The tour's Workspaces step rings the tile of the workspace to go back to (WorkspaceRowTile's `.hintAnchor`).
-    HintAnchors.tag(self, .homeWorkspaceTile, of: workspace.id)
+    if rowAnchors {
+      setAccessibilityIdentifier("workspaceRow.tile.\(workspace.id.uuidString)")
+      ViewAnchors.tag(self, "workspaceRow.tile.\(workspace.id.uuidString)")
+      // The tour's Workspaces step rings the tile of the workspace to go back to (WorkspaceRowTile's `.hintAnchor`).
+      HintAnchors.tag(self, .homeWorkspaceTile, of: workspace.id)
+    }
     let tip = ToolTip(on: self, app: app, side: .below) { [weak self] in
       guard let self, !self.inBottomBar, self.controller.isSettledIdle else { return [] }
       return [self.tip]

@@ -37,6 +37,26 @@ public struct LegacyImportService {
     self.database = database
   }
 
+  /// A SigmaOS workspace's pages not already here, in its order, with their subpages under them (not yet in a
+  /// workspace).
+  private static func tabs(of lw: LegacyWorkspace, skipping existing: Set<UUID>) -> (all: [BrowserTab], byID: [UUID: BrowserTab]) {
+    var all: [BrowserTab] = []
+    var byID: [UUID: BrowserTab] = [:]
+    for lt in lw.tabs where !existing.contains(lt.id) {
+      let tab = BrowserTab(id: lt.id, url: lt.url.flatMap(URL.init(string:)), title: lt.title)
+      tab.overriddenTitle = lt.overriddenTitle
+      tab.faviconURL = lt.faviconURL.flatMap(URL.init(string:))
+      tab.displayInSideView = lt.displayInSideView
+      tab.locked = lt.locked
+      tab.lockedURL = lt.lockedURL.flatMap(URL.init(string:))
+      tab.collapseChildren = lt.collapseChildren
+      tab.parent = lt.parentID.flatMap { byID[$0] }
+      byID[lt.id] = tab
+      all.append(tab)
+    }
+    return (all, byID)
+  }
+
   /// Records that a login import read every SigmaOS login store it found (`AppStateKey.legacyLoginsMarker`).
   public static func markLoginsRead(in database: AppDatabase) async {
     try? await database.writer.write { db in try AppStateRecord(key: AppStateKey.legacyLoginsMarker, value: "1").upsert(db) }
@@ -54,14 +74,38 @@ public struct LegacyImportService {
     }
 
     let existingTabIDs = Set(library.allTabs.map(\.id) + library.archivedWorkspaces.flatMap(\.tabs).map(\.id) + library.allApplets.map(\.id))
+    // Where SigmaOS's Shared with me went: Junk drawer, or the id an incognito one got (for the window it was left on).
+    var sharedWithMeWentTo = Workspace.quickWorkspaceId
     for lw in snapshot.workspaces {
+      // SigmaOS's Shared with me: its pages go to the top of Junk drawer, where links from other apps land. An
+      // incognito one (it can't go there) comes in as an ordinary incognito workspace, below.
+      if lw.isSharedWithMe, !lw.isPrivate {
+        // Empty and not the one SigmaOS was left on: nothing to bring. Left on it: Junk drawer is made to open on.
+        guard !lw.tabs.isEmpty || snapshot.currentWorkspaceID == lw.id else { continue }
+        let quick = library.ensureQuick()
+        let pages = Self.tabs(of: lw, skipping: existingTabIDs)
+        let kept = pages.all.filter { !$0.isFreshNewPage }
+        quick.insertIntoTabs(kept, at: 0)
+        // Its panes only when Junk drawer shows none; a Side page only beside the main page it's attached to.
+        if quick.primaryTab == nil, quick.secondaryTab == nil {
+          let main = lw.primaryTabID.flatMap { pages.byID[$0] }.flatMap { $0.workspace === quick ? $0 : nil }
+          quick.primaryTab = main
+          quick.secondaryTab = lw.secondaryTabID.flatMap { pages.byID[$0] }.flatMap { side in
+            side.workspace === quick && (quick.attachedMain(of: side).map { $0 === main } ?? true) ? side : nil
+          }
+        }
+        summary.tabs += kept.count
+        continue
+      }
       if library.workspace(withID: lw.id) != nil { summary.skippedExisting += 1; continue }
       if lw.isSharedWithMe && lw.tabs.isEmpty { continue }
       // SigmaOS's quick workspaces: ordinary workspaces now, except an unused one no site names, the
       // "+" a window was left on, which goes.
       if lw.autoClosing, !lw.isPrivate, !lw.isArchived, lw.tabs.allSatisfy({ ($0.url ?? "").hasPrefix(BrowserTab.newPageURLPrefix) }),
          !snapshot.pagePreferences.contains(where: { $0.openIn == lw.id.uuidString }) { continue }
-      let ws = Workspace(id: lw.id, title: lw.title, icon: lw.icon)
+      // An incognito Shared with me gets an id of its own: External links' old one means Junk drawer now.
+      let ws = Workspace(id: lw.isSharedWithMe ? UUID() : lw.id, title: lw.title, icon: lw.icon)
+      if lw.isSharedWithMe { sharedWithMeWentTo = ws.id }
       ws.iconURL = lw.iconURL.flatMap(URL.init(string:))
       ws.isPrivate = lw.isPrivate
       // SigmaOS's Separate Profiles: a profile of its own, keyed by the workspace's id (its Chromium profile's).
@@ -78,31 +122,22 @@ public struct LegacyImportService {
         library.insertIntoWorkspaces(ws, at: CreateWorkspaceUseCase.insertionIndex(in: library))
         summary.workspaces += 1
       }
-      var byID: [UUID: BrowserTab] = [:]
-      for lt in lw.tabs where !existingTabIDs.contains(lt.id) {
-        let tab = BrowserTab(id: lt.id, url: lt.url.flatMap(URL.init(string:)), title: lt.title)
-        tab.overriddenTitle = lt.overriddenTitle
-        tab.faviconURL = lt.faviconURL.flatMap(URL.init(string:))
-        tab.displayInSideView = lt.displayInSideView
-        tab.locked = lt.locked
-        tab.lockedURL = lt.lockedURL.flatMap(URL.init(string:))
-        tab.collapseChildren = lt.collapseChildren
-        ws.addToTabs(tab)
-        tab.parent = lt.parentID.flatMap { byID[$0] }
-        byID[lt.id] = tab
-        summary.tabs += 1
-      }
-      ws.primaryTab = lw.primaryTabID.flatMap { byID[$0] }
-      ws.secondaryTab = lw.secondaryTabID.flatMap { byID[$0] }
+      let pages = Self.tabs(of: lw, skipping: existingTabIDs)
+      for tab in pages.all { ws.addToTabs(tab) }
+      summary.tabs += pages.all.count
+      ws.primaryTab = lw.primaryTabID.flatMap { pages.byID[$0] }
+      ws.secondaryTab = lw.secondaryTabID.flatMap { pages.byID[$0] }
     }
-    if let currentID = snapshot.currentWorkspaceID, let current = library.workspaces.first(where: { $0.id == currentID }),
+    // SigmaOS left on Shared with me: where its pages went.
+    if let saved = snapshot.currentWorkspaceID, case let currentID = saved == LegacyWorkspace.sharedWithMeID ? sharedWithMeWentTo : saved,
+       let current = library.workspaces.first(where: { $0.id == currentID }),
        library.currentWorkspace == nil || library.currentWorkspace?.tabs.isEmpty == true {
       library.currentWorkspace = current
     }
 
     for lp in snapshot.pagePreferences {
       guard let host = lp.host else {
-        // The default row (Preferences › External links, Websites › Default), unless it was already changed here.
+        // The default row (Settings › Pages & Links, Websites › Default), unless it was already changed here.
         let current = library.defaultPagePreference
         guard SitePreferenceRules.matchesDefault(current, defaultPreference: current) else { continue }
         Self.applyDefault(lp, to: current)

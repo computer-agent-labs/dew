@@ -13,7 +13,7 @@ import Foundation
 public enum WorkspaceOverview {
   // MARK: Which workspaces, which pages
 
-  /// The workspaces with a card, in the sidebar's order: the open ones. Quick has one, as a card like any other.
+  /// The workspaces with a card, in the sidebar's order: the open ones. Junk drawer has one, as a card like any other.
   public static func workspaces(in library: BrowserLibrary) -> [Workspace] {
     library.workspaces
   }
@@ -199,8 +199,6 @@ public enum WorkspaceOverview {
     case sameWorkspace
     /// Pages don't cross between incognito and normal workspaces (`BrowserActions.canMove`).
     case incognitoBoundary
-    /// "Shared with me" takes no pages (pages can leave it).
-    case sharedWithMe
     /// The page can't be moved from here (closed meanwhile), or the workspace is gone (deleted, archived).
     case unavailable
   }
@@ -217,8 +215,7 @@ public enum WorkspaceOverview {
           library.workspaces.contains(target), target.archivedTimestamp == nil else { return .unavailable }
     if source === target { return .sameWorkspace }
     if (tab.isPrivatePage || library.agentThreadSourceIsPrivate(tab)) != target.isPrivate { return .incognitoBoundary }
-    // Quick takes pages (those without a home yet, 2026-11-16); Shared with me doesn't.
-    if target.isSharedWithMe { return .sharedWithMe }
+    // Junk drawer takes pages (those without a home yet).
     return .allowed
   }
 
@@ -230,7 +227,7 @@ public enum WorkspaceOverview {
 
   /// `moveTargets(in:incognito:)` from the cards' workspaces already listed (`workspaces(in:)`).
   public static func moveTargets(among workspaces: [Workspace], incognito: Bool) -> [Workspace] {
-    workspaces.filter { $0.isPrivate == incognito && !$0.isSharedWithMe }
+    workspaces.filter { $0.isPrivate == incognito }
   }
 
   /// The pages a move of `tab` takes: itself and its open subpages in the same part of the list (`BrowserActions.moveTab`

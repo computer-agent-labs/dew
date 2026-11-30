@@ -110,7 +110,7 @@ public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
   public var icon: String
   /// Uploaded icon image, if any.
   public var iconURL: URL?
-  /// Dew's own (Shared with me, Quick, Agents): can't be archived/deleted.
+  /// Dew's own (Junk drawer, Agents): can't be archived/deleted.
   public var isSpecial: Bool
   /// Quick (the one inbox): its name, icon and settings are Dew's; nothing in it is locked.
   public var isQuick: Bool
@@ -133,27 +133,33 @@ public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
   public var lastAccessed: Date?
   /// The tour's Playground (`Workspace.playgroundWorkspaceID`).
   public var isPlayground: Bool { id == Workspace.playgroundWorkspaceID }
-  /// One of Dew's own ("Shared with me", the Playground): can't be archived or deleted, and no link rule names it.
+  /// One of Dew's own (Junk drawer, Agent hub, the Playground): can't be archived or deleted.
   public var isBuiltIn: Bool { isSpecial || isPlayground }
-  /// Shared with me itself, by its fixed id: `isSpecial` covers Quick and Agents too.
-  public var isSharedWithMe: Bool { id == Workspace.sharedWithMeWorkspaceId }
 
-  /// The workspaces a waypoint can name: the open ones but incognito ones and the tour's Playground, then Quick and
-  /// "Shared with me". Never Agents, the agents' hub (2026-11-26), unless it is `kept`: a rule saved before that
-  /// keeps showing where its links go until it's moved or removed.
+  /// The workspaces a waypoint can name: the open ones but incognito ones and the tour's Playground, then Junk drawer.
+  /// Never Agents, the agents' hub, unless it is `kept`: an older rule that names it keeps showing where its links go
+  /// until it's moved or removed.
   public static func linkRuleChoices(_ workspaces: [WorkspaceSummary], keeping kept: UUID? = nil) -> [WorkspaceSummary] {
     let open = workspaces.filter { !$0.isPrivate }
     return open.filter { !$0.isBuiltIn } + open.filter { $0.isSpecial && (!$0.isAgents || $0.id == kept) }
   }
 
-  /// "Other links open in"'s choices (Waypoints' footer, was Pages & Links' "Preferred workspace"): the person's
-  /// workspaces and Quick, no incognito one, then "Shared with me" last, the default. Shared with me is found by its id,
-  /// never as "Dew's own, not Quick", which since the Agents workspace named Agents for `.sharedWithMe`.
+  /// "Other links open in"'s choices (Waypoints' footer): the person's workspaces, no incognito one, then Junk drawer
+  /// last, the default. Picking Junk drawer saves its id, so an older Mac sends those links to its Junk drawer; it's
+  /// the one shown for the default (`.junkDrawer`) too (`selectedLinkFallback`).
   public static func linkFallbackChoices(_ workspaces: [WorkspaceSummary]) -> [(title: String, place: PagePreference.OpenInWorkspace)] {
-    let own: [(title: String, place: PagePreference.OpenInWorkspace)] = workspaces.filter { (!$0.isBuiltIn || $0.isQuick) && !$0.isPrivate }
-      .map { (IconText.titleWithIcon($0), PagePreference.OpenInWorkspace.workspace(workspaceId: $0.id.uuidString)) }
-    let shared = workspaces.first(where: \.isSharedWithMe).map { IconText.titleWithIcon($0) } ?? "\(Workspace.sharedWithMeTitle) 📬"
-    return own + [(shared, .sharedWithMe)]
+    let own: [(title: String, place: PagePreference.OpenInWorkspace)] = workspaces.filter { !$0.isBuiltIn && !$0.isPrivate }
+      .map { (IconText.titleWithIcon($0), PagePreference.OpenInWorkspace(workspaceID: $0.id)) }
+    let junk = workspaces.first(where: \.isQuick).map { IconText.titleWithIcon($0) } ?? "\(Workspace.quickTitle) \(Workspace.quickIcon)"
+    return own + [(junk, PagePreference.OpenInWorkspace(workspaceID: Workspace.quickWorkspaceId))]
+  }
+
+  /// The choice of `choices` (`linkFallbackChoices`) that `openIn` names, by the workspace its links open in: the word,
+  /// Junk drawer's id and External links' old one all select Junk drawer. Nil for a workspace that isn't a choice.
+  public static func selectedLinkFallback(_ openIn: PagePreference.OpenInWorkspace,
+                                          in choices: [(title: String, place: PagePreference.OpenInWorkspace)]) -> Int? {
+    guard let id = openIn.workspaceID else { return nil }
+    return choices.firstIndex { $0.place.workspaceID == id }
   }
 
   public init(id: UUID = UUID(), title: String, icon: String = "", iconURL: URL? = nil, isSpecial: Bool = false, isPrivate: Bool = false,

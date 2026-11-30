@@ -24,8 +24,8 @@ extension BrowserActions {
   /// Whether New Folder can run. "New Folder with Selected Pages" can't when none of them can go in a folder (Side
   /// pages only), rather than make an empty folder and leave them where they are.
   public func canMakeNewFolder(in workspace: Workspace) -> Bool {
-    // Not in Shared with me, nor in Agents (its folders are its threads', made by them).
-    guard !workspace.isSharedWithMe, !workspace.isAgents else { return false }
+    // Not in Agents (its folders are its threads', made by them).
+    guard !workspace.isAgents else { return false }
     return !workspace.isSelectMode || canGroup(workspace.liveState.selection)
   }
 

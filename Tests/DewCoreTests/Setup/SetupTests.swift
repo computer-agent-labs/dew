@@ -56,13 +56,13 @@ final class SetupTests: XCTestCase {
 
   // MARK: What setup sees
 
-  func testTheScopeLeavesOutPrivateQuickAndSharedWorkspacesGroupsASitesLoosePagesAndReadsShelvesButUnsorted() {
+  func testTheScopeLeavesOutPrivateAndBuiltInWorkspacesGroupsASitesLoosePagesAndReadsShelvesButUnsorted() {
     let secret = Fixture.workspace("Secret", in: library)
     secret.isPrivate = true
     page("hidden", "https://bank.example/account", in: secret)
     let quick = library.ensureQuick()
     page("q", "https://quick.example", in: quick)
-    Fixture.sharedWithMe(in: library)
+    library.ensureAgents()
     let a = page("PR 1", "https://github.com/x/pull/1", in: w1)
     page("PR 2", "https://github.com/x/pull/2", in: w1)
     page("PR 3", "https://www.github.com/x/pull/3", in: w1)
@@ -72,7 +72,7 @@ final class SetupTests: XCTestCase {
     let sub = Fixture.tab("https://github.com/x/pull/1/files", title: "Files", in: w1, parent: a)
 
     let s = scope()
-    XCTAssertEqual(s.workspaces.map(\.workspace), [w1, w2], "private workspaces, Quick and Shared with me aren't setup's")
+    XCTAssertEqual(s.workspaces.map(\.workspace), [w1, w2], "private workspaces, Junk drawer and Agent hub aren't setup's")
     XCTAssertEqual(s.pages.map(\.page.title), ["Mail", "PR 1", "PR 2", "PR 3"],
                    "top-level Main pages as the sidebar shows them (locked first); New Pages and subpages aren't")
     XCTAssertFalse(s.pages.contains { $0.page === sub })

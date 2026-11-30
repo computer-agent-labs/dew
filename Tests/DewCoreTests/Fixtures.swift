@@ -16,11 +16,6 @@ enum Fixture {
   }
 
   @discardableResult
-  static func sharedWithMe(in library: BrowserLibrary) -> Workspace {
-    workspace(Workspace.sharedWithMeTitle, in: library, id: Workspace.sharedWithMeWorkspaceId)
-  }
-
-  @discardableResult
   static func tab(_ url: String, title: String = "", in workspace: Workspace, parent: BrowserTab? = nil) -> BrowserTab {
     let u = URL(string: url)!
     let t = BrowserTab(url: u, title: title.isEmpty ? (u.host() ?? "") : title)

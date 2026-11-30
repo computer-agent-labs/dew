@@ -653,13 +653,13 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 
   /// A link from another app (Dew as default browser), or an address picked in ⌥⌘N's bar (Air
   /// Traffic): the rule it follows picks the workspace (`OpenInWorkspaceUseCase.externalLinkPlan`;
-  /// none: the preferred one, "Shared with me" by default, where the page goes last). A page already open there at that
+  /// none: the preferred one, Junk drawer by default). A page already open there at that
   /// address is shown instead of a copy (another workspace picked for it gets one). It previews in a link's mini-window
-  /// ("Keep in <workspace>") unless Preferences › External links says otherwise; then it shows in the main window, with
+  /// ("Keep in <workspace>") unless Settings › Pages & Links says otherwise; then it shows in the main window, with
   /// a toast to change where it went. The mini-window opens on `screen` (⌥⌘N's bar's), else on the display in use.
   func openLinkFromOtherApp(_ url: URL, screen: NSScreen? = nil) {
     let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
-    let target = plan.targetWorkspace ?? app.actions.ensureSharedWithMe()
+    let target = plan.targetWorkspace ?? app.actions.ensureQuick()
     let tab: BrowserTab
     // Check first for a tab pre-created before `MainWindowController` during cold launch (matched by original URL so
     // immediate redirects or rule-driven workspace moves still adopt the exact pre-created tab with zero duplication).
@@ -687,6 +687,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
         tab.liveState.cameFromOtherApp = true
       }
     }
+    // A link that landed in Junk drawer (not one found already open there): its tip says links land there now.
+    if alreadyOpen == nil, tab.workspace?.isQuick == true { app.actions.hints.signal(.linkArrivedInJunkDrawer) }
     if plan.closePopOut {
       // Opening in the main window: lift any cold-launch external-link main-pane hold immediately so this tab shows.
       app.deferMainPaneUntilExternalLink = false

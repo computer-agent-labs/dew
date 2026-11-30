@@ -1463,7 +1463,7 @@ final class HintEngineTests: XCTestCase {
       let inQuick = TourScript.copy(.workspaces, cohort: .fresh, row: row, awayInQuick: true)
       XCTAssertEqual(inQuick.title, Workspace.quickTitle)
       XCTAssertTrue(inQuick.text(hasKey: true, away: true).contains(Workspace.quickTitle))
-      XCTAssertTrue(inQuick.text(hasKey: true, away: true).contains(Workspace.sharedWithMeTitle))
+      XCTAssertTrue(inQuick.text(hasKey: true, away: true).contains(Workspace.agentsTitle))
       let tipBody = HintCatalogue.workspaceTipBody(row: row)
       XCTAssertTrue(tipBody.contains(row ? "workspace name" : "sidebar"), tipBody)
       XCTAssertLessThanOrEqual(HintCatalogue.plainText(tipBody).count, HintCatalogue.bodyLimit, tipBody)
@@ -1566,33 +1566,56 @@ final class HintEngineTests: XCTestCase {
     XCTAssertTrue(doneRig.engine.openChances.contains(.markDone))
   }
 
-  func testLookedLostAndSharedArrivalDeferredAcrossTourAndQuiet() {
+  /// A link that launched Dew landed in Junk drawer before the tips listened: held, told when the tips release it after
+  /// their launch, and only once; other signals from before aren't kept.
+  @MainActor
+  func testALinkArrivalBeforeTheTipsListenIsToldWhenTheyDo() {
+    let reporter = HintReporter()
+    reporter.signal(.pageOpened)
+    reporter.signal(.linkArrivedInJunkDrawer)
+    var got: [HintEvent] = []
+    reporter.sink = { got.append($0) }
+    XCTAssertEqual(got, [], "nothing goes out when the listener comes")
+    reporter.releaseHeldLinkArrival()
+    reporter.releaseHeldLinkArrival()
+    XCTAssertEqual(got, [.signal(.linkArrivedInJunkDrawer)])
+  }
+
+  func testLookedLostAndJunkDrawerLinkArrivalDeferredAcrossTourAndQuiet() {
     var rig = Rig()
     rig.send(.launched(ordinary: true))
     rig.send(.setupFinished(cohort: .fresh, tour: true))
     rig.send(.signal(.lookedLost), after: 5)
-    rig.send(.signal(.sharedPageArrived), after: 5)
+    rig.send(.signal(.linkArrivedInJunkDrawer), after: 5)
     rig.send(.tourFinish, after: 10)
+    rig.context.visibleAnchors.remove(.quickButton)
     rig.use(3 * 60)
     XCTAssertEqual(rig.engine.openChances, [], "held during post-tour quiet")
     rig.use(3 * 60)
     XCTAssertTrue(rig.engine.openChances.contains(.askDew), "deferred lookedLost opens after quiet")
-    XCTAssertTrue(rig.engine.openChances.contains(.sharedWithMe), "deferred sharedPageArrived opens after quiet when tile visible")
+    XCTAssertFalse(rig.engine.openChances.contains(.linksInJunkDrawer), "Junk drawer is outside the visible anchors")
+    rig.context.visibleAnchors.insert(.quickButton)
+    rig.send(.activity)
+    XCTAssertTrue(rig.engine.openChances.contains(.linksInJunkDrawer), "deferred link arrival opens when Junk drawer is visible")
 
     var quietRig = Rig()
     quietRig.send(.launched(ordinary: true))
     quietRig.send(.setupFinished(cohort: .fresh, tour: true))
     quietRig.send(.tourFinish, after: 10)
     quietRig.use(60)
+    quietRig.send(.signal(.quickOpened), after: 5)
     quietRig.send(.signal(.lookedLost), after: 5)
-    quietRig.send(.signal(.sharedPageArrived), after: 5)
+    quietRig.send(.signal(.linkArrivedInJunkDrawer), after: 5)
     quietRig.use(5 * 60)
     XCTAssertTrue(quietRig.engine.openChances.contains(.askDew))
-    XCTAssertTrue(quietRig.engine.openChances.contains(.sharedWithMe))
+    XCTAssertTrue(quietRig.engine.openChances.contains(.linksInJunkDrawer))
     quietRig.send(.signal(.helpOpened), after: 2)
-    quietRig.send(.signal(.sharedWithMeOpened), after: 2)
     XCTAssertEqual(quietRig.engine.ledger.records["ask-dew"]?.retired, .mastered)
-    XCTAssertEqual(quietRig.engine.ledger.records["shared-with-me"]?.retired, .mastered)
+    XCTAssertNil(quietRig.engine.ledger.records[HintID.linksInJunkDrawer.rawValue]?.retired, "an earlier visit leaves the arrival tip eligible")
+    // Three links landed there: learned.
+    quietRig.send(.signal(.linkArrivedInJunkDrawer), after: 2)
+    quietRig.send(.signal(.linkArrivedInJunkDrawer), after: 2)
+    XCTAssertEqual(quietRig.engine.ledger.records[HintID.linksInJunkDrawer.rawValue]?.retired, .mastered, "three arrivals teach it")
   }
 
   func testSkipReceiptDeduplicatesAskDewNetWhileUnseenReceiptLeavesNetIntact() {

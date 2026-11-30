@@ -1057,7 +1057,7 @@ final class WorkspaceColumnPreview: NSView {
       var canClear = false
       init() {}
       @MainActor init(_ app: AppState, _ workspace: Workspace) {
-        // Quick's broom is Organize; Shared with me has none.
+        // Junk drawer's broom is Organize.
         let tidy = AppExtras.sidebar?.tidy(workspace, app: app)
         showsTidy = tidy != nil
         canTidy = tidy?.canTidy ?? false

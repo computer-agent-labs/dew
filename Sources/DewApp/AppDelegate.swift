@@ -267,7 +267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           _ = engine.pumpUntilAccountProfileReady(budgetMs: 25)
           _ = app.actions.ensureWorkspaceExists()
           let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
-          let target = plan.targetWorkspace ?? app.actions.ensureSharedWithMe()
+          let target = plan.targetWorkspace ?? app.actions.ensureQuick()
           let existing = target.openPage(at: url).flatMap {
             app.effects.miniWindows.isOpen($0) && !app.effects.miniWindows.isExternal($0) ? nil : $0
           }
@@ -470,7 +470,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
       } else if firstLaunch, !LaunchAfterShow.sameTurn, !app.requiresSignIn, app.onboarding == nil, let url = firstExternalHTTPURL {
         let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
-        let target = plan.targetWorkspace ?? app.actions.ensureSharedWithMe()
+        let target = plan.targetWorkspace ?? app.actions.ensureQuick()
         let existing = target.openPage(at: url).flatMap {
           app.effects.miniWindows.isOpen($0) && !app.effects.miniWindows.isExternal($0) ? nil : $0
         }

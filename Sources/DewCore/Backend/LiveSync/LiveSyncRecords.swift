@@ -231,7 +231,7 @@ public enum LiveSyncRecords {
 
   // MARK: Items
 
-  /// The workspaces live sync carries: open, then archived; never private ones, "Shared with me", Agents or the tour's
+  /// The workspaces live sync carries: open, then archived; never private ones, External links (gone), Agents or the tour's
   /// Playground. Quick is carried: its pages are the person's on every Mac, under its one id. Agents stays on this Mac,
   /// with its pages and folders: its threads sync as their own records (`agentThread`).
   public static func syncedWorkspaces(_ library: BrowserLibrary) -> [Workspace] {
@@ -239,7 +239,7 @@ public enum LiveSyncRecords {
     return (library.workspaces + archived).filter(isSynced)
   }
 
-  static func isSynced(_ ws: Workspace) -> Bool { !ws.isPrivate && !ws.isSharedWithMe && !ws.isAgents && !ws.isPlayground }
+  static func isSynced(_ ws: Workspace) -> Bool { !ws.isPrivate && !ws.isLegacyExternalLinks && !ws.isAgents && !ws.isPlayground }
 
   static func isSynced(_ ws: Workspace, in library: BrowserLibrary) -> Bool {
     library.contains(ws) && isSynced(ws) && !library.liveSyncDetachedWorkspaces().contains(ws.id.uuidString)

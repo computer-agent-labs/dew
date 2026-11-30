@@ -665,9 +665,6 @@ public final class BrowserActions {
     }
     if !url.absoluteString.hasPrefix(BrowserTab.newPageURLPrefix) { noteNavigation(in: workspace) }
     hints.signal(.pageOpened)
-    if workspace.isSharedWithMe, !newTab.isPlaygroundPractice, !newTab.isFreshNewPage {
-      hints.signal(.sharedPageArrived)
-    }
     if url.absoluteString.hasPrefix(BrowserTab.newPageURLPrefix), !displayInSideView, !workspace.isPrivate, !workspace.isBuiltIn {
       hints.signal(.newPageOpened)
     }
@@ -1512,9 +1509,6 @@ public final class BrowserActions {
     let membership = tab.membership
     source.removeFromTabs(tab)
     target.addToTabs(tab)
-    if target.isSharedWithMe, !tab.isPlaygroundPractice, !tab.isFreshNewPage {
-      hints.signal(.sharedPageArrived)
-    }
     if parent != nil { tab.parent = nil }
     for child in children {
       if !moved.contains(child) { child.parent = nil; continue }
@@ -1720,7 +1714,6 @@ public final class BrowserActions {
     if switched, userInitiated {
       if workspace.isQuick { hints.signal(.quickOpened) }
       if workspace.isAgents { hints.signal(.agentsHubOpened) }
-      if workspace.isSharedWithMe { hints.signal(.sharedWithMeOpened) }
       hints.signal(.workspaceSwitched)
     }
     if workspace.primaryTab == nil && workspace.secondaryTab == nil, let first = workspace.primaryTabs.first {
@@ -2064,23 +2057,9 @@ public final class BrowserActions {
       ]))
   }
 
-  /// The special External links inbox (fixed UUID, 📬, after the regular workspaces, hidden while empty and not
-  /// current). External links and "open in workspace" defaults land here.
-  @discardableResult
-  public func ensureSharedWithMe() -> Workspace {
-    if let existing = library.workspaces.first(where: \.isSharedWithMe) {
-      if existing.title != Workspace.sharedWithMeTitle { existing.title = Workspace.sharedWithMeTitle }
-      return existing
-    }
-    let ws = Workspace(id: Workspace.sharedWithMeWorkspaceId, title: Workspace.sharedWithMeTitle, icon: "📬")
-    library.addToWorkspaces(ws)
-    // After Junk drawer and Agent hub, in Dew's own order (`Workspace.specialRank`).
-    library.syncWorkspaceOrder()
-    return ws
-  }
-
   /// Junk drawer (fixed id, ⚡️, the first of Dew's own; never hidden): where Q goes, and the pages that don't have a
-  /// home yet (2026-11-16). Personal always, never incognito, never archived or deleted.
+  /// home yet, links from other apps that match no waypoint and pages Dew opens for the account among
+  /// them. Personal always, never incognito, never archived or deleted.
   @discardableResult
   public func ensureQuick() -> Workspace { library.ensureQuick() }
 

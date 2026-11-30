@@ -3,10 +3,10 @@ import DewCore
 
 /// The workspace row's icons (`WorkspaceRowView` hosts them; Core Animation moves them), every icon in the same 28 pt
 /// cell (an emoji and a picture take the same room, so the gaps are even). `WorkspaceGridPlan` places
-/// them (2026-11-09/10): one line while everything fits, then the workspaces in balanced rows, scrolling past
-/// three rows, 12 pt in from every side of the row and 18 pt apart at least (2026-11-16). Only the regular
-/// workspaces: Shared with me sits in the sidebar's bottom bar (`SidebarBottomWorkspaceButton`, 2026-11-16), and
-/// the "+" in its bottom-right corner (`SidebarCreateButton`, 2026-11-14). Their places are the plan's slots, so
+/// them: one line while everything fits, then the workspaces in balanced rows, scrolling past
+/// three rows, 12 pt in from every side of the row and 18 pt apart at least. Only the regular
+/// workspaces: Dew's own sit in the sidebar's bottom bar (`SidebarBottomWorkspaceButton`), and
+/// the "+" in its bottom-right corner (`SidebarCreateButton`). Their places are the plan's slots, so
 /// their drop frames are worked out from the plan rather than reported by the views.
 enum WorkspaceRowSlots {
   /// The cell: the selected workspace's chip, the hover's, the drop target's.
@@ -24,7 +24,7 @@ enum WorkspaceRowSlots {
     return app.sidebar.workspaceDrag?.projected(regular) ?? regular
   }
 
-  /// The special workspaces this window draws (Shared with me): the sidebar's bottom bar's, not the row's.
+  /// The special workspaces this window draws (Junk drawer, Agent hub): the sidebar's bottom bar's, not the row's.
   @MainActor static func special(_ app: AppState) -> [Workspace] {
     app.drawnWorkspaces.filter(\.isSpecial)
   }

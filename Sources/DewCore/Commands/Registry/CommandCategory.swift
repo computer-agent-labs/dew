@@ -63,7 +63,7 @@ public enum IconSpec: Hashable, Sendable {
   case image(URL, fallback: String)
   /// Keycaps, optionally "old → new" (About Shortcuts alert).
   case shortcuts([String], changedTo: [String]?)
-  /// One of Dew's own workspaces (Agent hub, Junk drawer, External links): its tile's glyph at rest, so a list of
+  /// One of Dew's own workspaces (Agent hub, Junk drawer): its tile's glyph at rest, so a list of
   /// workspaces shows the same icon as the sidebar, not the workspace's stored symbol (the Dew Agent sparkle on Agents). By
   /// its `SpecialWorkspaceGlyph` raw value: that type is SwiftUI-side, which the AppKit app's core leaves out.
   case workspaceGlyph(String)

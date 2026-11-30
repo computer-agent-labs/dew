@@ -514,7 +514,7 @@ public final class CommandEnvironment {
 extension CommandEnvironment: ModalCenterDelegate {
   public func modalCenterLazySearchClickOut(keyboardShortcut: Bool) {
     // Remove the fresh new pages (no undo); Q's goes back to where Q was pressed (`BrowserActions.discardNewPage`); leave an
-    // empty incognito workspace that closes or an empty Shared with me.
+    // empty incognito workspace that closes.
     for tabID in [context.primaryTabID, context.secondaryTabID].compactMap({ $0 }) {
       guard let tab = context.tab(tabID), tab.isFreshNewPage else { continue }
       context.discardNewPage(tabID)

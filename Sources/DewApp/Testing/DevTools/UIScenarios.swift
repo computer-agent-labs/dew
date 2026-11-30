@@ -1833,9 +1833,9 @@ enum UIScenarios {
         app.workspaceRowSettingChanged()
         app.toasts.clearAll()
         if !app.layout.showLeftPanel { app.layout.showLeftPanel = true }
-        // Shared with me hides while it's empty: one shared page so it's pinned at the row's end.
-        let shared = app.actions.ensureSharedWithMe()
-        if shared.tabs.isEmpty { _ = app.actions.createTab(in: shared, url: URL(string: "https://docs.example.com/shared/roadmap")!) }
+        // Junk drawer holds loose pages and links from other apps: one page so its icon is lit in the bottom bar.
+        let quick = app.actions.ensureQuick()
+        if quick.tabs.isEmpty { _ = app.actions.createTab(in: quick, url: URL(string: "https://docs.example.com/shared/roadmap")!) }
         DemoContent.seedApplets(app: app, count: 6)
         if let ws { DemoContent.seedFolder(app: app, in: ws) }
         if self == .wsrowmany || self == .wsrowtwo || self == .swipechain {

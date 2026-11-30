@@ -117,8 +117,12 @@ extension AppDelegate {
     let env = commands.env
     backend.openURL = { [weak app] url in
       guard let app else { return }
-      let inbox = app.actions.ensureSharedWithMe()
-      if let tab = app.actions.createTab(in: inbox, url: url, switchToTab: true, placement: .sectionTop) { app.actions.goToTab(tab) }
+      // Junk drawer, where links from elsewhere land, External links included.
+      let inbox = app.actions.ensureQuick()
+      if let tab = app.actions.createTab(in: inbox, url: url, switchToTab: true, placement: .sectionTop) {
+        app.actions.hints.signal(.linkArrivedInJunkDrawer)
+        app.actions.goToTab(tab)
+      }
     }
     backend.presentSignIn = { [weak env] in env?.modals.present(.signIn) }
     backend.toast = { [weak app] title, subtitle, icon, negative in

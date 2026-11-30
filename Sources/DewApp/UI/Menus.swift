@@ -91,8 +91,8 @@ enum TabRowMenu {
   /// move them to another folder (in this workspace or another one it can move to), as pages or as a new divider; take
   /// them out of their folder.
   static func folderItems(for tab: BrowserTab, pages: [BrowserTab], app: AppState) -> [DewMenuItem] {
-    // Folders in Quick too (Organize makes them there), not in Shared with me.
-    guard let workspace = tab.workspace, !workspace.isSharedWithMe, FolderLayout.isMain(tab) else { return [] }
+    // Folders in Junk drawer too (Organize makes them there).
+    guard let workspace = tab.workspace, FolderLayout.isMain(tab) else { return [] }
     let roots = pages.filter { $0.parent.map { !pages.contains($0) } ?? true }.filter(FolderLayout.isMain)
     let shared = app.actions.sharedFolder(of: roots)
     var items: [DewMenuItem] = [.divider]
@@ -107,7 +107,7 @@ enum TabRowMenu {
     })
     // Not the tour's Playground.
     let elsewhere = app.library.visibleWorkspaces.filter {
-      $0 !== workspace && !$0.isSharedWithMe && !$0.isPlayground && app.actions.canMove(tab, to: $0) && !FolderLayout.shownFolders(of: $0).isEmpty
+      $0 !== workspace && !$0.isPlayground && app.actions.canMove(tab, to: $0) && !FolderLayout.shownFolders(of: $0).isEmpty
     }
     let here = FolderLayout.shownFolders(of: workspace).filter { $0 !== shared }
     let entries = { (folders: [PageFolder]) -> [DewMenuItem] in
@@ -220,10 +220,10 @@ enum TabRowMenu {
     if !isSelectMode, app.actions.editsApplets(in: workspace) {
       items.append(.button("Pin page", systemImage: "square.grid.3x2", enabled: app.actions.canPinAsApplet(tab)) { app.actions.pinAsApplet(tab) })
     }
-    // Not across the private browsing boundary (`BrowserActions.canMove`). Quick takes pages too (pages without a home yet;
-    // 2026-11-16), not Shared with me or the tour's Playground; the tour's practice pages stay in the Playground.
+    // Not across the private browsing boundary (`BrowserActions.canMove`). Junk drawer takes pages too (pages without a
+    // home yet), not the tour's Playground; the tour's practice pages stay in the Playground.
     let targets = app.library.visibleWorkspaces.filter {
-      $0 !== workspace && !$0.isSharedWithMe && !$0.isPlayground && app.actions.canMove(tab, to: $0)
+      $0 !== workspace && !$0.isPlayground && app.actions.canMove(tab, to: $0)
     }
     items.append(.menu("Move to", systemImage: "arrow.left.arrow.right", enabled: !roots.contains(where: \.isPlaygroundPractice), targets.map { target in
       .button(target.titleWithIcon()) { for (i, t) in roots.enumerated() { app.actions.moveTab(t, to: target, stackUndo: i != 0) } }

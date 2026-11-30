@@ -6,24 +6,28 @@ import Observation
 @MainActor
 @Observable
 public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
-  public nonisolated static let sharedWithMeWorkspaceId = UUID(uuidString: "7CE2513D-2C5F-4A49-977C-5FB1382DCEA4")!
-  /// External links' name, the same on every Mac (formerly "Shared with me"; 2026-11-27).
-  public nonisolated static let sharedWithMeTitle = "External links"
-  /// Junk drawer (formerly Quick, renamed 2026-11-27): one inbox, the same id on every Mac. A new id, not SigmaOS's
-  /// (`EA18D4ED…`), which SigmaOS left on an ordinary workspace when it took Quick out.
+  /// The External links workspace's id, from older builds (where it was also called "Shared with me"). External
+  /// links went into Junk drawer, so there is one inbox, not two: no workspace has this id any more. Saved data and
+  /// older builds
+  /// still name it, so a page there moves to Junk drawer at load (`SessionStore.mergeLegacyExternalLinks`) and a rule or
+  /// a site row naming it opens in Junk drawer (`BrowserLibrary.resolvedLinkTarget`).
+  public nonisolated static let legacyExternalLinksID = UUID(uuidString: "7CE2513D-2C5F-4A49-977C-5FB1382DCEA4")!
+  /// Junk drawer (Quick in the code; Q opens it): one inbox for the pages that don't have a home yet, the same id on
+  /// every Mac. A new id, not `EA18D4ED…`, which SigmaOS left on an ordinary workspace when it took Quick out
+  /// (a SigmaOS import keeps that workspace's id). Links from other apps that match no waypoint land here too.
   public nonisolated static let quickWorkspaceId = UUID(uuidString: "B26731CF-5384-4C99-8ECB-2DCA3EB04A01")!
   /// Junk drawer's name and icon, the same on every Mac.
   public nonisolated static let quickTitle = "Junk drawer"
   public nonisolated static let quickIcon = "⚡️"
-  /// The Agent hub workspace (2026-11-17; renamed 2026-11-27): Dew's own,
-  /// always there, where agents' threads live, between Junk drawer and External links. The same id on every Mac, though
-  /// it stays on this one in Part 1 (not synced yet, `LiveSyncRecords.isSynced`).
+  /// The Agent hub workspace: Dew's own,
+  /// always there, where agents' threads live, after Junk drawer. The same id on every Mac, though
+  /// it stays on this one for now (not synced yet, `LiveSyncRecords.isSynced`).
   public nonisolated static let agentsWorkspaceId = UUID(uuidString: "5D0A4E7B-91C3-4F26-B8E1-3A6C2F9D7B14")!
   /// Its name, and the Dew Agent sparkle for its icon (`DewSymbol.dewAgent`, the custom symbol the tile draws), until the drawn
   /// special icons come.
   public nonisolated static let agentsTitle = "Agent hub"
   public nonisolated static let agentsIcon = "dew.sparkle"
-  /// The tour's Playground 🛝 (`PlaygroundPages`, the app's `HintSystem`): a fixed id like "Shared with me", so it is known
+  /// The tour's Playground 🛝 (`PlaygroundPages`, the app's `HintSystem`): a fixed id like Junk drawer's, so it is known
   /// everywhere without asking the tour. It is this Mac's only: never synced, never in a session's copy, never a place
   /// links go, and Dew puts it away itself when the tour is over.
   public nonisolated static let playgroundWorkspaceID = UUID(uuidString: "CB676635-46D3-4379-8C73-45B80BDE751F")!
@@ -377,18 +381,21 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
 
   // MARK: Derived
 
-  public var isSharedWithMe: Bool { id == Workspace.sharedWithMeWorkspaceId }
   public var isQuick: Bool { id == Workspace.quickWorkspaceId }
   /// The Agents workspace (the hub).
   public var isAgents: Bool { id == Workspace.agentsWorkspaceId }
-  /// One of Dew's own workspaces, not the person's to rename, archive or reorder: Junk drawer, Agent hub and External links.
-  public var isSpecial: Bool { isSharedWithMe || isQuick || isAgents }
-  /// Where it goes among the workspaces: the person's (0), then Dew's own left to right in the sidebar's bottom bar
-  /// between All workspaces and +: Junk drawer (1), Agent hub (2), External links (3).
-  public var specialRank: Int { isQuick ? 1 : isAgents ? 2 : isSharedWithMe ? 3 : 0 }
+  /// The External links workspace an earlier build saved (`legacyExternalLinksID`): its pages go to Junk drawer at load.
+  public var isLegacyExternalLinks: Bool { id == Workspace.legacyExternalLinksID }
+  /// External links by its earlier name, for the UI tests that still look for it.
+  public var isSharedWithMe: Bool { isLegacyExternalLinks }
+  /// One of Dew's own workspaces, not the person's to rename, archive or reorder: Junk drawer and Agent hub.
+  public var isSpecial: Bool { isQuick || isAgents }
+  /// Where it goes among the workspaces: the person's (0), then Dew's own left to right in the sidebar's bottom bar,
+  /// after the last workspace's button: Junk drawer (1), Agent hub (2).
+  public var specialRank: Int { isQuick ? 1 : isAgents ? 2 : 0 }
   public var isPlayground: Bool { id == Workspace.playgroundWorkspaceID }
-  /// One of Dew's own ("Shared with me", Quick, Agents, the tour's Playground): not the person's to archive, delete or
-  /// sort. The Playground sits among the person's workspaces, so it isn't `isSpecial` (those are pinned after them).
+  /// One of Dew's own (Junk drawer, Agent hub, the tour's Playground): not the person's to archive, delete or sort. The
+  /// Playground sits among the person's workspaces, so it isn't `isSpecial` (those are pinned after them).
   public var isBuiltIn: Bool { isSpecial || isPlayground }
   public var isSelectMode: Bool { !liveState.selection.isEmpty }
   public var onlyContainsFreshNewPage: Bool { tabs.isEmpty || (tabs.count == 1 && tabs[0].isFreshNewPage) }
@@ -396,7 +403,7 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   public var hasOwnDataStore: Bool { !isPrivate && profileID != nil }
 
   /// Dew's own workspace that's always there, while it holds nothing: its icon is grayed out. Agents
-  /// is grayed while no thread works, whatever pages it holds, and lit while one does (2026-11-17).
+  /// is grayed while no thread works, whatever pages it holds, and lit while one does.
   public var isGrayedOut: Bool {
     if isAgents { return (library?.workingAgentThreadCount ?? 0) == 0 }
     return isQuick && tabs.isEmpty

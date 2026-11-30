@@ -149,7 +149,14 @@ final class AppState {
 
   /// The workspace this window shows. The active window's is the library's current workspace (`BrowserWindows` keeps
   /// them the same), the one commands and model actions work on; another window keeps its own until it's active again.
-  var shownWorkspace: Workspace?
+  var shownWorkspace: Workspace? {
+    didSet { if let left = oldValue, left !== shownWorkspace { noteLeft(left) } }
+  }
+  /// The workspaces this window showed before, newest first, each once, at most 16: the sidebar's
+  /// bottom bar offers the newest one still there (`recentWorkspace`). Dew's own aren't kept: Junk drawer and Agent hub
+  /// have buttons there already. Only a change of what this window shows counts, not another window becoming active. A
+  /// new window starts with the workspace it was opened from (`startHistory(from:)`). In memory only.
+  private(set) var leftWorkspaceIDs: [UUID] = []
   /// The applet this window shows in its main pane (the active window's is the library's `activeApplet`).
   var activeApplet: BrowserTab?
   /// The browser window the user works in now (the last one made key): commands, the command bar, extension popups
@@ -316,6 +323,35 @@ final class AppState {
   /// The workspaces this window's sidebar draws, in order (`SidebarWorkspaces`).
   var drawnWorkspaces: [Workspace] { SidebarWorkspaces.shown(in: library, window: currentWorkspace) }
 
+  /// The bottom bar's recent workspace (left of Junk drawer, with the workspace row on): the workspace this window showed
+  /// last that is still open, isn't Dew's own or the tour's Playground and isn't the one it shows. One another window
+  /// shows counts too: a click brings that window forward, as its tile in the row does. Nil before
+  /// this window has left one or was opened from one (its button hides).
+  var recentWorkspace: Workspace? {
+    let current = currentWorkspace
+    for id in leftWorkspaceIDs where id != current?.id {
+      guard let ws = library.workspaces.first(where: { $0.id == id }), !ws.isBuiltIn, ws.archivedTimestamp == nil else { continue }
+      return ws
+    }
+    return nil
+  }
+
+  private func noteLeft(_ workspace: Workspace) {
+    guard !workspace.isBuiltIn else { return }
+    var ids = leftWorkspaceIDs.filter { $0 != workspace.id }
+    ids.insert(workspace.id, at: 0)
+    leftWorkspaceIDs = Array(ids.prefix(16))
+  }
+
+  /// A window the person opened (File › New Window) starts its list with the workspace `opener` showed, alone: its bottom
+  /// bar's first button goes back to where it came from. None when that's one of Dew's own or the one it shows itself;
+  /// from then on only what this window shows adds to it.
+  func startHistory(from opener: AppState) {
+    guard let from = opener.currentWorkspace, library.workspaces.contains(from), !from.isBuiltIn, from.archivedTimestamp == nil,
+          from !== currentWorkspace else { return }
+    leftWorkspaceIDs = [from.id]
+  }
+
   /// Another open window shows `workspace`: its tile says so, and picking it brings that window forward.
   func isShownInAnotherWindow(_ workspace: Workspace) -> Bool {
     // Every window opened, closed or made active changes the library's list: the tiles follow it.
@@ -376,9 +412,10 @@ final class AppState {
     frames.newWorkspaceButton = sidebar.dropFrames.newWorkspaceButton
     frames.newWorkspaceButtonPinned = sidebar.dropFrames.newWorkspaceButtonPinned
     frames.newWorkspaceButtonOwner = sidebar.dropFrames.newWorkspaceButtonOwner
-    // So does Shared with me in the bottom bar (`SidebarBottomWorkspaceButton`), for the same reason; it clears its own
+    // So do the bottom bar's workspace buttons (`SidebarBottomWorkspaceButton`), for the same reason; each clears its own
     // when it goes.
     frames.bottomBarWorkspaces = sidebar.dropFrames.bottomBarWorkspaces
+    frames.recentWorkspace = sidebar.dropFrames.recentWorkspace
     sidebar.dropFrames = frames
   }
 
@@ -1261,9 +1298,12 @@ struct SidebarDropFrames {
   var workspaces: [UUID: CGRect] = [:]
   /// Tiles in the scrolling column (the others are pinned below it).
   var scrollingWorkspaceIDs: Set<UUID> = []
-  /// The special workspaces' buttons in the sidebar's bottom bar with the workspace row on (Shared with me,
+  /// The special workspaces' buttons in the sidebar's bottom bar with the workspace row on (Junk drawer, Agent hub,
   /// `SidebarBottomWorkspaceButton`): their own, as the row resets `workspaces` whenever its tiles move or it closes.
   var bottomBarWorkspaces: [UUID: CGRect] = [:]
+  /// The bottom bar's recent-workspace button (`AppState.recentWorkspace`): its workspace and frame. Pages dropped on it
+  /// go there (`pageDropWorkspace(at:)`); a workspace dragged over it isn't reordered there (its tile is in the row).
+  var recentWorkspace: RecentWorkspaceFrame?
   /// Visible part of the scrolling workspace column.
   var workspaceListViewport: CGRect?
   var newWorkspaceButton: CGRect?
@@ -1319,6 +1359,19 @@ struct SidebarDropFrames {
     for (id, frame) in bottomBarWorkspaces where workspaces[id] == nil && frame.contains(point) { return (id, frame) }
     return nil
   }
+
+  /// Where a page dropped at `point` goes: a tile (`workspace(at:)`), or the recent-workspace button.
+  func pageDropWorkspace(at point: CGPoint) -> (id: UUID, frame: CGRect)? {
+    if let hit = workspace(at: point) { return hit }
+    if let recent = recentWorkspace, recent.frame.contains(point) { return (recent.id, recent.frame) }
+    return nil
+  }
+}
+
+/// The bottom bar's recent-workspace button's frame (window top-left) and the workspace it goes to.
+struct RecentWorkspaceFrame: Equatable {
+  var id: UUID
+  var frame: CGRect
 }
 
 /// Scripts injected into every page (typing detection feeds `isEditableFocused` through the engine).

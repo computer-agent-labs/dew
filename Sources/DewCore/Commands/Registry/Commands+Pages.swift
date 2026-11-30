@@ -195,8 +195,9 @@ public extension CommandEnvironment {
     case .tab(let id):
       // Done on a mini-window's applet or locked page isn't marked as done, nor asked about: it goes back to the main
       // window, as its close light and ⌥O take it. Not for a
-      // selection: a locked page in it is spared, where it is.
-      if let tab = context.tab(id), tab.isPoppedOut, tab.isLocked || context.isApplet(id) {
+      // selection: a locked page in it is spared, where it is. Nor a link's preview of a page that was already open
+      // where the link went (a page put in Junk drawer by hand, perhaps): it isn't the link's to close.
+      if let tab = context.tab(id), tab.isPoppedOut, tab.isLocked || context.isApplet(id) || context.previewsAlreadyOpenPage(id) {
         context.setPoppedOut(id, false)
         return
       }

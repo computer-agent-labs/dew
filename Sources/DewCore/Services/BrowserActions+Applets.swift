@@ -133,7 +133,8 @@ extension BrowserActions {
     }
     let origin = tab.appletOrigin
     let parent = origin.flatMap { returningParent(for: $0, in: eligible) }
-    let originWorkspace = eligible(origin.flatMap { library.workspace(withID: $0.workspaceID) })
+    // Pinned from External links (an earlier build): it goes back to Junk drawer, where External links' pages went.
+    let originWorkspace = eligible(origin.flatMap { library.workspace(withID: LinkRule.target($0.workspaceID)) })
     guard let destination = parent?.workspace ?? originWorkspace ?? eligible(fallback ?? library.currentWorkspace)
             ?? eligible(library.currentWorkspace) else { return }
     // The page it goes after (and after that page's subpages, for a top-level page); else first or the bottom.

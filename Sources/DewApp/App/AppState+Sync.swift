@@ -105,7 +105,6 @@ extension AppState {
 
   /// After the other Mac's changes: every window shows what's there now.
   private func finishLiveSync(_ summary: LiveSyncApplySummary) {
-    actions.ensureSharedWithMe()
     // Quick may have come from the other Mac with a locked page (an earlier build): it lets go, and the other
     // Mac is told (recorded).
     actions.ensureQuick().settleQuick()

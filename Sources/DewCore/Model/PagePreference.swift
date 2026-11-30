@@ -6,19 +6,34 @@ import Observation
 @MainActor
 @Observable
 public final class PagePreference: Identifiable {
+  /// Where a link opens. `.junkDrawer` is the default, stored and synced as "sharedWithMe", the word from when those
+  /// links went to External links (now part of Junk drawer); a row that picked Junk
+  /// drawer itself stores its id, as it always did. Both are kept as stored, so an older Mac still tells them apart (it
+  /// reads the word as its own External links). The word, Junk drawer's id and External links' old id all open in Junk
+  /// drawer here (`workspaceID`).
   public enum OpenInWorkspace: Hashable, Sendable {
     case workspace(workspaceId: String)
-    case sharedWithMe
+    case junkDrawer
 
     public var stringValue: String {
       switch self {
       case .workspace(let id): return id
-      case .sharedWithMe: return "sharedWithMe"
+      case .junkDrawer: return "sharedWithMe"
       }
     }
     public init?(stringValue: String?) {
       guard let stringValue, !stringValue.isEmpty else { return nil }
-      if stringValue == "sharedWithMe" { self = .sharedWithMe } else { self = .workspace(workspaceId: stringValue) }
+      self = stringValue == "sharedWithMe" ? .junkDrawer : .workspace(workspaceId: stringValue)
+    }
+
+    public init(workspaceID id: UUID) { self = .workspace(workspaceId: id.uuidString) }
+
+    /// The workspace links open in: Junk drawer's id for `.junkDrawer` and for External links' old id.
+    public var workspaceID: UUID? {
+      switch self {
+      case .workspace(let id): UUID(uuidString: id).map(LinkRule.target)
+      case .junkDrawer: Workspace.quickWorkspaceId
+      }
     }
   }
 
@@ -81,7 +96,7 @@ public final class PagePreference: Identifiable {
     p.adBlockSetting = .on
     p.popOutSetting = .on
     p.zoomFactor = 1
-    p.openInWorkspace = .sharedWithMe
+    p.openInWorkspace = .junkDrawer
     return p
   }
 

@@ -83,10 +83,10 @@ public struct HintEngine: Sendable {
   private var showing: Showing?
   private var recentPages: [(page: Int, at: Date)] = []
   private var nextToken = 1
-  /// Single-event deferrals retained across an active tour or `quietAfterTour` so early confusion or Shared-with-me
-  /// arrivals aren't lost to the 120s chance expiry.
+  /// Single-event deferrals retained across an active tour or `quietAfterTour` so early confusion or a link's arrival in
+  /// Junk drawer isn't lost to the 120s chance expiry.
   private var pendingLookedLost = false
-  private var pendingSharedArrival = false
+  private var pendingLinkArrival = false
 
   public init(catalogue: [HintDefinition] = HintCatalogue.all, ledger: HintLedger = HintLedger(), pacing: HintPacing = HintPacing(),
               calendar: Calendar = .current) {
@@ -349,10 +349,9 @@ public struct HintEngine: Sendable {
   private mutating func record(_ signal: HintSignal, context: HintContext, now: Date, effects: inout [HintEffect]) {
     // Mastery signals always drop pending deferrals, even while a tour is active (e.g. `.dewAgentAsked` during the tour).
     if signal == .dewAgentAsked || signal == .helpOpened { pendingLookedLost = false }
-    if signal == .sharedWithMeOpened { pendingSharedArrival = false }
 
     if ledger.tour.isActive {
-      // Retain at most one confusion or Shared-with-me arrival across the tour so it surfaces after quiet.
+      // Retain at most one confusion or link arrival across the tour so it surfaces after quiet.
       if signal == .lookedLost {
         if let def = HintCatalogue.definition(.askDew, in: catalogue),
            ledger.records[def.id.rawValue]?.retired == nil,
@@ -361,11 +360,11 @@ public struct HintEngine: Sendable {
         }
         return
       }
-      if signal == .sharedPageArrived {
-        if let def = HintCatalogue.definition(.sharedWithMe, in: catalogue),
+      if signal == .linkArrivedInJunkDrawer {
+        if let def = HintCatalogue.definition(.linksInJunkDrawer, in: catalogue),
            ledger.records[def.id.rawValue]?.retired == nil,
            !retireIfMastered(def, now: now, effects: &effects) {
-          pendingSharedArrival = true
+          pendingLinkArrival = true
         }
         return
       }
@@ -381,7 +380,7 @@ public struct HintEngine: Sendable {
     if times.count > 50 { times.removeFirst(times.count - 50) }
     ledger.recent[key] = times
 
-    // If a confusion event or Shared-with-me arrival happens during `quietAfterTour`, defer one chance until quiet ends
+    // If a confusion event or a link's arrival happens during `quietAfterTour`, defer one chance until quiet ends
     // so it doesn't silently expire after 120s while quiet holds tips back.
     if !ledger.tour.isActive, inQuietAfterTour {
       if signal == .lookedLost, let def = HintCatalogue.definition(.askDew, in: catalogue),
@@ -389,10 +388,10 @@ public struct HintEngine: Sendable {
          !retireIfMastered(def, now: now, effects: &effects) {
         pendingLookedLost = true
       }
-      if signal == .sharedPageArrived, let def = HintCatalogue.definition(.sharedWithMe, in: catalogue),
+      if signal == .linkArrivedInJunkDrawer, let def = HintCatalogue.definition(.linksInJunkDrawer, in: catalogue),
          ledger.records[def.id.rawValue]?.retired == nil,
          !retireIfMastered(def, now: now, effects: &effects) {
-        pendingSharedArrival = true
+        pendingLinkArrival = true
       }
     }
 
@@ -405,7 +404,7 @@ public struct HintEngine: Sendable {
     }
   }
 
-  /// Opens deferred `.lookedLost` / `.sharedPageArrived` chances once the tour and `quietAfterTour` have finished.
+  /// Opens deferred `.lookedLost` / `.linkArrivedInJunkDrawer` chances once the tour and `quietAfterTour` have finished.
   private mutating func flushDeferredChances(context: HintContext, now: Date, effects: inout [HintEffect]) {
     guard !ledger.tour.isActive, ledger.setupFinished, context.tipsOn, !inQuietAfterTour else { return }
     if pendingLookedLost {
@@ -419,19 +418,19 @@ public struct HintEngine: Sendable {
         }
       }
     }
-    if pendingSharedArrival {
-      if let def = HintCatalogue.definition(.sharedWithMe, in: catalogue) {
+    if pendingLinkArrival {
+      if let def = HintCatalogue.definition(.linksInJunkDrawer, in: catalogue) {
         let record = ledger.records[def.id.rawValue] ?? HintRecord()
         if record.retired != nil || retireIfMastered(def, now: now, effects: &effects) {
-          pendingSharedArrival = false
-        } else if context.visibleAnchors.contains(.sharedWithMeButton),
+          pendingLinkArrival = false
+        } else if context.visibleAnchors.contains(.quickButton),
                   (record.notBefore ?? .distantPast) <= now,
                   chances[def.id] == nil, showing?.hint != def.id, pending?.hint != def.id {
-          pendingSharedArrival = false
+          pendingLinkArrival = false
           chances[def.id] = Chance(openedAt: now, command: nil)
         }
       } else {
-        pendingSharedArrival = false
+        pendingLinkArrival = false
       }
     }
   }
@@ -719,7 +718,7 @@ public struct HintEngine: Sendable {
     netCooldowns = [:]
     recentPages = []
     pendingLookedLost = false
-    pendingSharedArrival = false
+    pendingLinkArrival = false
     ledger.records = [:]
     ledger.shortcuts = [:]
     ledger.totals = [:]

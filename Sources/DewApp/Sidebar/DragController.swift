@@ -402,7 +402,7 @@ final class DragController {
     let actions = app.actions
     // A folder with that page: a Main page of a workspace that has folders, and pages that can go in.
     let held = session.updateAttach(over: tab, fractionY: fractionY) { _, target in
-      guard let workspace = target.workspace, !workspace.isSharedWithMe, FolderLayout.isMain(target), target.parent == nil else { return false }
+      guard target.workspace != nil, FolderLayout.isMain(target), target.parent == nil else { return false }
       return actions.canGroup(session.roots + [target])
     }
     if held.changed { haptic = true }
@@ -774,7 +774,9 @@ final class DragController {
     }
     // Any tile but the dragged page's own workspace.
     let source = app.sidebar.tabDrag?.draggingTab.workspace ?? app.currentWorkspace
-    if let (id, _) = frames.workspace(at: point), id != source?.id, app.library.workspace(withID: id) != nil {
+    // Not an archived one: the recent-workspace button's frame can outlive a workspace another Mac just archived.
+    if let (id, _) = frames.pageDropWorkspace(at: point), id != source?.id,
+       app.library.workspace(withID: id).map({ $0.archivedTimestamp == nil }) == true {
       return .workspace(id)
     }
     // The other pane's card, with the split screen open (picked up by its title or its row): the main card sends a side
@@ -860,7 +862,9 @@ final class DragController {
         switch session.hoveredTarget {
         case .emptyArea(let section): TabDropResolver.dropOnSection(section, session: session, actions: actions)
         case .workspace(let id):
-          if let ws = app.library.workspace(withID: id) { TabDropResolver.dropOnWorkspace(ws, session: session, actions: actions) }
+          if let ws = app.library.workspace(withID: id), ws.archivedTimestamp == nil {
+            TabDropResolver.dropOnWorkspace(ws, session: session, actions: actions)
+          }
         case .newWorkspaceButton: TabDropResolver.dropOnNewWorkspaceButton(session: session, actions: actions)
         case .applets: TabDropResolver.dropOnApplets(session: session, actions: actions)
         case .splitScreen(let toSide):
@@ -900,7 +904,7 @@ final class DragController {
     } else if let session = app.sidebar.workspaceDrag {
       if let point = topLeftPoint(event), let (id, _) = app.sidebar.dropFrames.workspace(at: point) {
         if app.workspaceRow.isOn {
-          // The row: only on a regular tile (Shared with me and the "+" in the bottom bar, and the row's padding leave the order
+          // The row: only on a regular tile (Dew's own and the "+" in the bottom bar, and the row's padding leave the order
           // as it was). The dragged tile's own placeholder counts: the row draws it at its projected place,
           // so it is what's under the pointer once the tile has moved, and the session's place is what the drop commits
           // (its own place until it has moved: no change).

@@ -929,7 +929,13 @@ final class MiniWindowActions: NSView {
     }
     done.action = { [weak self] in
       guard let self else { return }
-      if self.tab.locked || self.tab.isApplet { self.app.effects.returnFromMiniWindow(self.tab) } else { self.app.markDoneByPointer([self.tab]) }
+      // A link's preview of a page that was already open where the link went (in Junk drawer, a page put there by hand
+      // perhaps) isn't the link's to close: Done brings it back, as for a locked page.
+      if self.tab.locked || self.tab.isApplet || self.app.effects.miniWindows.showsAlreadyOpenPage(self.tab) {
+        self.app.effects.returnFromMiniWindow(self.tab)
+      } else {
+        self.app.markDoneByPointer([self.tab])
+      }
     }
     popIn.action = { [weak self] in
       guard let self else { return }
@@ -974,7 +980,8 @@ final class MiniWindowActions: NSView {
       ToolTip(on: done, app: app) { [weak self] in
         guard let self else { return [] }
         if self.tab.locked { return [DewToolTip("Locked: back to the main window", shortcut: self.app.keycaps(.doneMainPage))] }
-        return [DewToolTip(self.tab.isApplet ? "Done: back to the main window" : "Mark as done", shortcut: self.app.keycaps(.doneMainPage))]
+        let back = self.tab.isApplet || self.app.effects.miniWindows.showsAlreadyOpenPage(self.tab)
+        return [DewToolTip(back ? "Done: back to the main window" : "Mark as done", shortcut: self.app.keycaps(.doneMainPage))]
       },
       ToolTip(on: popIn, app: app) { [weak self] in
         guard let self else { return [] }

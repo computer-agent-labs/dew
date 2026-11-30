@@ -157,8 +157,8 @@ final class WorkspaceActions: NSView {
     }
     // Clear closes the unlocked pages under the line, the split screen's too (`LockedSection.clearTargets`).
     shown.clearEnabled = ws.tabs.contains(where: LockedSection.isClearTarget)
-    // Quick's broom is Organize (2026-11-16); Shared with me has none.
-    if let tidy = AppExtras.sidebar?.tidy(ws, app: app), !ws.isSharedWithMe {
+    // Junk drawer's broom is Organize.
+    if let tidy = AppExtras.sidebar?.tidy(ws, app: app) {
       shown.showsBroom = true
       shown.tidying = tidy.tidying
       shown.organizes = ws.isQuick

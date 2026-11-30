@@ -2593,7 +2593,7 @@ extension UISuites {
     }
 
     // Occupied Quick during the Workspaces step: Quick already holds a real page, so the Lazy Search pill says "Esc closes
-    // search." (not "Esc takes you back."), Esc stays in Quick showing the away card naming Shared with me, and returning
+    // search." (not "Esc takes you back."), Esc stays in Quick showing the away card naming Agent hub, and returning
     // home completes the step directly to Ask Dew.
     s.test("tips: occupied Quick shows the Esc-closes-search pill and away card before returning home",
            requires: [.shellDriver, .fixtures]) { ctx in
@@ -2625,7 +2625,7 @@ extension UISuites {
       ctx.expectEqual(hints.tourCard?.title, Workspace.quickTitle, "in-Junk drawer card is titled Junk drawer")
       ctx.expectEqual(hints.tourCard?.anchor, .quickButton, "in-Junk drawer card points down at Junk drawer")
       let awayText = hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? ""
-      ctx.expect(awayText.contains(Workspace.sharedWithMeTitle) && awayText.contains(Workspace.agentsTitle), "away card explains Agent hub and External links down here", awayText)
+      ctx.expect(awayText.contains(Workspace.quickTitle) && awayText.contains(Workspace.agentsTitle), "away card explains Junk drawer and Agent hub down here", awayText)
       app.actions.goToWorkspace(home, userInitiated: true)
       try await wait(ctx, hints, "returning home advances straight to Ask Dew", timeout: 6) {
         app.currentWorkspace === home && hints.tourStep == .askDew && hints.tourCard?.step == .askDew && hints.tourCard?.hidden == false
@@ -2833,7 +2833,7 @@ extension UISuites {
       app.refreshDisplayedTabs(immediately: true)
       await ctx.sleep(0.6)
 
-      let skipInRegularWorkspace: Set<HintID> = [.siteSearch, .hindsight, .mediaPlayer, .agentsNewChat, .sharedWithMe]
+      let skipInRegularWorkspace: Set<HintID> = [.siteSearch, .hindsight, .mediaPlayer, .agentsNewChat]
       var tok = 8000
       for dark in [false, true] {
         let mode = dark ? "dark" : "light"

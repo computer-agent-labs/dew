@@ -1,8 +1,7 @@
 import Foundation
 
-/// An "always open in" rule (Air Traffic, decisions of 2026-10-28/29): a link
-/// from another app that matches opens in the rule's workspace. Rules are one list (Preferences › External links), for
-/// workspaces only: the workspace's profile comes along with it.
+/// An "always open in" rule (Air Traffic): a link from another app that matches opens in the rule's workspace. Rules
+/// are one list (Settings › Pages & Links › Waypoints), for workspaces only: the workspace's profile comes along with it.
 ///
 /// A rule matches when the link **contains** its text ("github.com" also catches gist.github.com and a
 /// search for "github.com"), or **is exactly** it, which ignores the scheme, a leading "www.", a trailing "/" and the
@@ -25,7 +24,10 @@ public struct LinkRule: Identifiable, Hashable, Sendable, Codable {
   public var match: Match
   /// As typed (the list shows it so); compared trimmed and lowercased (`key`).
   public var text: String
-  public var workspaceID: UUID
+  /// External links' id (an earlier build's rule, saved here or sent by an older Mac) reads as Junk drawer's, where
+  /// External links went: the rule opens there, its menu shows Junk drawer, and a save or sync writes
+  /// Junk drawer's id, which older builds know too.
+  public var workspaceID: UUID { didSet { if workspaceID == Workspace.legacyExternalLinksID { workspaceID = Self.target(workspaceID) } } }
   /// Its place in the list (`BrowserLibrary.linkRules`), set by the library.
   public var sortKey: Double = 0
 
@@ -33,8 +35,13 @@ public struct LinkRule: Identifiable, Hashable, Sendable, Codable {
     self.id = id
     self.match = match
     self.text = text
-    self.workspaceID = workspaceID
+    self.workspaceID = Self.target(workspaceID)
     self.sortKey = sortKey
+  }
+
+  /// Where a rule naming `id` opens: Junk drawer for External links' old id, else `id`.
+  public nonisolated static func target(_ id: UUID) -> UUID {
+    id == Workspace.legacyExternalLinksID ? Workspace.quickWorkspaceId : id
   }
 
   private enum CodingKeys: String, CodingKey { case id, match, text, workspaceID, sortKey }
@@ -44,7 +51,7 @@ public struct LinkRule: Identifiable, Hashable, Sendable, Codable {
     id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
     match = (try? c.decodeIfPresent(Match.self, forKey: .match)) ?? .contains
     text = try c.decode(String.self, forKey: .text)
-    workspaceID = try c.decode(UUID.self, forKey: .workspaceID)
+    workspaceID = Self.target(try c.decode(UUID.self, forKey: .workspaceID))
     sortKey = try c.decodeIfPresent(Double.self, forKey: .sortKey) ?? 0
   }
 
@@ -106,8 +113,7 @@ public struct LinkRule: Identifiable, Hashable, Sendable, Codable {
   }
 }
 
-/// How links from other apps preview in the mini-window first (Preferences › External links, 2026-10-29; it
-/// replaced the "Preview links in mini-window" switch and each site's "Open in mini-window" one).
+/// How links from other apps preview in the mini-window first (Settings › Pages & Links).
 public enum LinkPreviewMode: String, Hashable, Sendable, Codable, CaseIterable {
   /// Every link previews (the switch on, the default).
   case always

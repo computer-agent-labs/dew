@@ -111,7 +111,7 @@ public protocol CommandContext: AnyObject {
   func makeSubtab(_ tabID: UUID)
   func removeSubtab(_ tabID: UUID)
   func newFolder()
-  /// New Folder can make one here: not in Shared with me, nor for a selection of only Side pages.
+  /// New Folder can make one here: not in Agents, nor for a selection of only Side pages.
   var canMakeNewFolder: Bool { get }
   func tidyWorkspace(_ workspaceID: UUID)
   /// The last Set Up with Dew can still be put back (its record is kept a week on this Mac).
@@ -221,6 +221,8 @@ public protocol CommandContext: AnyObject {
   /// Opens an applet in the main pane, like a click on its tile.
   func goToApplet(_ tabID: UUID)
   func isApplet(_ tabID: UUID) -> Bool
+  /// A link's mini-window shows the page it found already open where the link went (`MiniWindowState.alreadyOpen`).
+  func previewsAlreadyOpenPage(_ tabID: UUID) -> Bool
   func canPinAsApplet(_ tabID: UUID) -> Bool
   func pinAsApplet(_ tabID: UUID)
   func unpinApplet(_ tabID: UUID)
@@ -599,6 +601,7 @@ public extension CommandContext {
   var appletIDs: [UUID] { [] }
   func goToApplet(_ tabID: UUID) {}
   func isApplet(_ tabID: UUID) -> Bool { false }
+  func previewsAlreadyOpenPage(_ tabID: UUID) -> Bool { false }
   func canPinAsApplet(_ tabID: UUID) -> Bool { false }
   func pinAsApplet(_ tabID: UUID) {}
   func unpinApplet(_ tabID: UUID) {}

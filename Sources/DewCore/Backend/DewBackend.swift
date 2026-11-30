@@ -24,7 +24,7 @@ public final class DewBackend {
   @ObservationIgnored public let extras = ExtrasBag()
 
   // App hooks (set by the app target).
-  /// Opens a page in a new tab of "Shared with me".
+  /// Opens a page in a new tab of Junk drawer.
   @ObservationIgnored public var openURL: ((URL) -> Void)?
   /// Shows the sign-in modal (a feature that needs an account was used while signed out).
   @ObservationIgnored public var presentSignIn: (() -> Void)?

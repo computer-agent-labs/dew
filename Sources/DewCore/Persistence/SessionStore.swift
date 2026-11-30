@@ -312,6 +312,9 @@ public final class SessionStore {
     if drained.currentWorkspace || drained.library {
       // An incognito workspace too: the app reopens in it, as it reopens in a quick one.
       batch.appState.append(AppStateRecord(key: AppStateKey.currentWorkspaceId, value: library.currentWorkspace?.id.uuidString))
+      if let rekeyed = library.legacyExternalLinksPrivateID {
+        batch.appState.append(AppStateRecord(key: AppStateKey.legacyExternalLinksPrivateId, value: rekeyed.uuidString))
+      }
     }
     // Shelves aren't among the library rows a whole library rewrites (an import or cloud session swaps no shelves):
     // written item by item, before that.
@@ -775,6 +778,7 @@ public final class SessionStore {
     var deletedProfileIDs: Set<UUID>
     var defaultProfileID: UUID?
     var currentWorkspaceID: UUID?
+    var legacyExternalLinksPrivateID: UUID?
     var globalPinnedExtensionIds: [String]
     var linkPreviewMode: LinkPreviewMode?
     var tweaksOff: Bool
@@ -915,6 +919,7 @@ public final class SessionStore {
       self.deletedProfileIDs = Set(rows.deletedProfiles.compactMap { UUID(uuidString: $0.id) })
       self.defaultProfileID = setting(SettingKey.defaultProfileId, as: String.self).flatMap(UUID.init(uuidString:))
       self.currentWorkspaceID = state[AppStateKey.currentWorkspaceId].flatMap { $0 }.flatMap(UUID.init(uuidString:))
+      self.legacyExternalLinksPrivateID = state[AppStateKey.legacyExternalLinksPrivateId].flatMap { $0 }.flatMap(UUID.init(uuidString:))
       self.globalPinnedExtensionIds = setting(SettingKey.globalPinnedExtensionIds, as: [String].self) ?? []
       self.linkPreviewMode = setting(SettingKey.linkPreviewMode, as: String.self).flatMap(LinkPreviewMode.init(rawValue:))
       self.tweaksOff = setting(SettingKey.tweaksOff, as: Bool.self) ?? false
@@ -1032,7 +1037,7 @@ public final class SessionStore {
         if r.archivedAt != nil { archived.append(ws) } else { active.append(ws) }
       }
     }
-    // Regular workspaces before Dew's own, which keep their fixed order (Quick, then Shared with me: `specialRank`).
+    // Regular workspaces before Dew's own, which keep their fixed order (Junk drawer, then Agent hub: `specialRank`).
     active = active.filter { !$0.isSpecial } + active.filter(\.isSpecial).sorted { $0.specialRank < $1.specialRank }
     let current = active.first { $0.id == prepared.currentWorkspaceID } ?? active.first { !$0.isSpecial } ?? active.first
 
@@ -1098,7 +1103,88 @@ public final class SessionStore {
     // Sites' "Add to workspace" and profiles' sites from before rules become rules (recorded: written with the next flush).
     library.adoptLegacyLinkRules()
     settleLegacyQuickWorkspaces(legacyQuick, in: library)
+    library.legacyExternalLinksPrivateID = mergeLegacyExternalLinks(in: library) ?? prepared.legacyExternalLinksPrivateID
     return library
+  }
+
+  /// External links, saved by a build from before it went into Junk drawer (one inbox, since two were confusing): its
+  /// pages go to the top of Junk drawer, in their order, the same pages (ids, subpages, Side pairs), locks let
+  /// go as Junk drawer's do; a New Page with nothing on it and no subpage goes. Shown when the window was on External
+  /// links: Junk drawer is shown then, with those pages in its panes; otherwise Junk drawer keeps its own. The old
+  /// workspace's row goes in the same save, so a second load finds nothing to do. An incognito one (only a SigmaOS
+  /// import could make one; its pages can't go to Junk drawer) becomes an ordinary incognito workspace under an id of
+  /// its own, with its pages, panes and archive state: returns that id, which windows saved on External links reopen
+  /// on. Recorded, so the moved pages sync with Junk drawer.
+  @discardableResult
+  static func mergeLegacyExternalLinks(in library: BrowserLibrary) -> UUID? {
+    let all = (library.workspaces + library.archivedWorkspaces).filter(\.isLegacyExternalLinks)
+    let rekeyed = all.first(where: \.isPrivate).map { rekeyLegacyExternalLinks($0, in: library) }
+    let legacy = all.filter { !$0.isPrivate }
+    guard !legacy.isEmpty else { return rekeyed }
+    let quick = library.ensureQuick()
+    for old in legacy {
+      let wasCurrent = library.currentWorkspace === old
+      let shown = (old.primaryTab, old.secondaryTab)
+      old.primaryTab = nil
+      old.secondaryTab = nil
+      let moving = old.tabs.filter { !$0.isFreshNewPage }
+      for tab in moving where tab.membership != nil && !quick.folders.contains(where: { $0.id == tab.membership?.folderID }) {
+        tab.setMembership(nil)
+      }
+      quick.insertIntoTabs(moving, at: 0)
+      if wasCurrent {
+        // External links' panes, empty ones too: Junk drawer's own (a split tied to another page) doesn't show instead.
+        let main = shown.0.flatMap { $0.workspace === quick ? $0 : nil }
+        quick.primaryTab = main
+        // A page attached to a main page shows only beside it (as at load).
+        quick.secondaryTab = shown.1.flatMap { side in
+          side.workspace === quick && (quick.attachedMain(of: side).map { $0 === main } ?? true) ? side : nil
+        }
+        library.currentWorkspace = quick
+      }
+      for tab in old.tabs { old.removeFromTabs(tab) }
+      if library.workspaces.contains(old) { library.removeFromWorkspaces(old) } else { library.removeFromArchivedWorkspaces(old) }
+    }
+    FolderLayout.normalize(quick)
+    return rekeyed
+  }
+
+  /// An incognito External links workspace as an ordinary incognito one with a new id: its name, icon, profile, settings,
+  /// archive state, place, pages (same ids, in order) and panes; current if it was.
+  private static func rekeyLegacyExternalLinks(_ old: Workspace, in library: BrowserLibrary) -> UUID {
+    let ws = Workspace(id: UUID(), title: old.title, icon: old.icon)
+    ws.iconURL = old.iconURL
+    ws.profileID = old.profileID
+    ws.closesWhenEmpty = old.closesWhenEmpty
+    ws.showBadge = old.showBadge
+    ws.pinnedExtensionIds = old.pinnedExtensionIds
+    ws.activeExtensionIds = old.activeExtensionIds
+    ws.createdAt = old.createdAt
+    let shown = (old.primaryTab, old.secondaryTab)
+    old.primaryTab = nil
+    old.secondaryTab = nil
+    let archived = old.archivedTimestamp
+    if let index = library.workspaces.firstIndex(of: old) {
+      library.insertIntoWorkspaces(ws, at: index)
+    } else {
+      library.addToArchivedWorkspaces(ws)
+      ws.archivedTimestamp = archived
+    }
+    // Its folders and dividers first, the same ones (ids, anchors), so its pages keep their places in them.
+    for folder in old.folders {
+      old.removeFolder(folder)
+      ws.insertFolder(folder)
+    }
+    ws.insertIntoTabs(old.tabs, at: 0)
+    // After its pages are in: each of them is marked as this workspace's private page (`isPrivate`).
+    ws.isPrivate = true
+    ws.primaryTab = shown.0
+    if let side = shown.1, ws.attachedMain(of: side).map({ $0 === shown.0 }) ?? true { ws.secondaryTab = side }
+    if library.currentWorkspace === old { library.currentWorkspace = ws }
+    if library.workspaces.contains(old) { library.removeFromWorkspaces(old) } else { library.removeFromArchivedWorkspaces(old) }
+    // The app state rows go with the next save (`AppStateKey.legacyExternalLinksPrivateId` among them), current or not.
+    library.changeLog.touchCurrentWorkspace()
+    return ws.id
   }
 
   /// Quick workspaces from before Quick was one inbox: each is an ordinary workspace now, with its

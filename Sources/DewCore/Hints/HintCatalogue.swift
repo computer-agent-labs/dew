@@ -59,7 +59,9 @@ public struct HintID: RawRepresentable, Hashable, Sendable, Codable, Expressible
   public static let findPage: HintID = "find-page"
   public static let markDone: HintID = "mark-done"
   public static let workspace: HintID = "workspace"
-  public static let sharedWithMe: HintID = "shared-with-me"
+  /// Links from other apps land in Junk drawer. Deliberately an id of its own, apart from the External links card's,
+  /// so someone who saw that card learns where they go now.
+  public static let linksInJunkDrawer: HintID = "links-in-junk-drawer"
   public static let split: HintID = "split"
   /// Attached side pages: pair two pages into one shared sidebar row that always opens side by side.
   public static let pairPages: HintID = "pair-pages"
@@ -242,8 +244,8 @@ public enum HintCatalogue {
       trigger: .all([.count(.quickLookupDone, atLeast: 2, within: .session), .flag(.regularWorkspace)]),
       mastery: [.quickOpened], masteryCommands: [.goToQuick], command: .goToQuick,
       copy: HintCopy(icon: "bolt", title: Workspace.quickTitle,
-                     body: "A place for loose pages so your workspaces stay tidy. Press {keys} for **\(Workspace.quickTitle)**.",
-                     bodyWithoutKey: "A place for loose pages so your workspaces stay tidy. **Click \(Workspace.quickTitle)** below.")),
+                     body: "A place for loose pages and links from other apps. Press {keys} for **\(Workspace.quickTitle)**.",
+                     bodyWithoutKey: "A place for loose pages and links from other apps. **Click \(Workspace.quickTitle)** below.")),
     // The page list no longer fits the sidebar: a folder when one site has three loose pages or more.
     HintDefinition(
       id: .folder, priority: 4, style: .card, anchor: .folderTarget, on: [.pageOpened],
@@ -407,16 +409,19 @@ public enum HintCatalogue {
     HintDefinition(
       id: .workspace, priority: 5, style: .card, anchor: .quickButton, on: [.workspaceSwitched, .workspaceCreated],
       trigger: .flag(.regularWorkspace),
-      mastery: [.quickOpened, .agentsHubOpened, .sharedWithMeOpened], byUse: 60 * 60,
+      mastery: [.quickOpened, .agentsHubOpened], byUse: 60 * 60,
       netNeeds: .flag(.regularWorkspace), repeatsStep: .workspaces,
       copy: HintCopy(icon: "rectangle.3.group", title: "Your workspaces vs Dew’s",
-                     body: "\(Workspace.quickTitle), \(Workspace.agentsTitle), and \(Workspace.sharedWithMeTitle) live below. Click your workspace name up top to see yours.")),
-    // External links: appears the first time a shared page or routed external link unhides the tile.
+                     body: "\(Workspace.quickTitle) and \(Workspace.agentsTitle) live below. Click your workspace name up top to see yours.")),
+    // The first link from another app (or a page Dew opens for the account) that lands in Junk drawer. Learned once
+    // three have landed there, not by a visit to Junk drawer (one before doesn't teach that links land there); else it
+    // goes once it's seen or closed.
     HintDefinition(
-      id: .sharedWithMe, priority: 4, style: .card, anchor: .sharedWithMeButton, on: [.sharedPageArrived],
-      mastery: [.sharedWithMeOpened],
-      copy: HintCopy(icon: "tray.and.arrow.down", title: Workspace.sharedWithMeTitle,
-                     body: "Links sent or routed here appear in this workspace. It hides again once it’s empty.")),
+      id: .linksInJunkDrawer, priority: 4, style: .card, anchor: .quickButton, on: [.linkArrivedInJunkDrawer],
+      mastery: [.linkArrivedInJunkDrawer], masteryCount: 3, command: .goToQuick,
+      copy: HintCopy(icon: "tray.and.arrow.down", title: Workspace.quickTitle,
+                     body: "Links from other apps and loose pages land here. Press {keys} for **\(Workspace.quickTitle)**.",
+                     bodyWithoutKey: "Links from other apps and loose pages land here. **Click \(Workspace.quickTitle)** below.")),
     // Split screen: flipping back and forth between two pages (beats Recent Pages at priority 4 > 3).
     HintDefinition(
       id: .split, priority: 4, style: .card, anchor: .activePageRow, on: [.flipBetweenTwoPages],
@@ -505,8 +510,8 @@ public enum HintCatalogue {
   /// Column-mode adaptation for `.workspace` tip copy (leads with Quick/Agents/Shared with me since the card points below).
   public static func workspaceTipBody(row: Bool) -> String {
     row
-      ? "\(Workspace.quickTitle), \(Workspace.agentsTitle), and \(Workspace.sharedWithMeTitle) live below. Click your workspace name up top to see yours."
-      : "\(Workspace.quickTitle), \(Workspace.agentsTitle), and \(Workspace.sharedWithMeTitle) here come with Dew. Your own workspaces live in the sidebar."
+      ? "\(Workspace.quickTitle) and \(Workspace.agentsTitle) live below. Click your workspace name up top to see yours."
+      : "\(Workspace.quickTitle) and \(Workspace.agentsTitle) here come with Dew. Your own workspaces live in the sidebar."
   }
 }
 
@@ -707,14 +712,14 @@ public enum TourScript {
       let away: String
       let awayWithoutKey: String
       if awayInQuick {
-        away = "This is \(Workspace.quickTitle), for loose pages (\(Workspace.agentsTitle) and \(Workspace.sharedWithMeTitle) live down here too). Click your workspace up top or press {keys2} to go back."
-        awayWithoutKey = "This is \(Workspace.quickTitle), for loose pages (\(Workspace.agentsTitle) and \(Workspace.sharedWithMeTitle) live down here too). Click your workspace up top to go back."
+        away = "This is \(Workspace.quickTitle), for loose pages (\(Workspace.agentsTitle) lives down here too). Click your workspace up top or press {keys2} to go back."
+        awayWithoutKey = "This is \(Workspace.quickTitle), for loose pages (\(Workspace.agentsTitle) lives down here too). Click your workspace up top to go back."
       } else {
         let whereOwn = row ? "up here" : "in the sidebar"
         away = "That's another workspace \(whereOwn), while \(Workspace.quickTitle) and \(Workspace.agentsTitle) live below. Click your starting workspace or press {keys2} to go back."
         awayWithoutKey = "That's another workspace \(whereOwn), while \(Workspace.quickTitle) and \(Workspace.agentsTitle) live below. Click your starting workspace to go back."
       }
-      let demo = "This is \(Workspace.quickTitle), for loose pages (\(Workspace.agentsTitle) and \(Workspace.sharedWithMeTitle) live down here too)."
+      let demo = "This is \(Workspace.quickTitle), for loose pages (\(Workspace.agentsTitle) lives down here too)."
       if row && !rowOpen {
         let openBody = cohort == .imported
           ? "Your spaces came over as workspaces. Click your workspace name to see them all, or {more} to edit it."

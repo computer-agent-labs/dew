@@ -110,10 +110,8 @@ public enum HintSignal: String, Codable, Sendable, CaseIterable {
   case agentWaiting
   /// Replied to a waiting agent through Lazy Search.
   case agentRepliedFromSearch
-  /// A shared page or routed external link landed in Shared with me.
-  case sharedPageArrived
-  /// The person switched to Shared with me themselves.
-  case sharedWithMeOpened
+  /// A link from another app, or a page Dew opened for the account, landed in Junk drawer.
+  case linkArrivedInJunkDrawer
   /// Dew Help was opened.
   case helpOpened
   /// Two pages were paired together into one split row (attached side page).
@@ -230,8 +228,6 @@ public enum HintAnchorID: String, Codable, Sendable, CaseIterable {
   case nowPlayingCard
   /// The Agents hub workspace tile (bottom bar or workspace rail).
   case agentsHubButton
-  /// The Shared with me workspace tile (bottom bar or workspace rail, shown when non-empty).
-  case sharedWithMeButton
   /// The "+ New chat" row inside the Agents hub sidebar.
   case agentsNewChatButton
   /// The sidebar's parts, top to bottom (applets, the workspace's name, the page list): the tour's sidebar step rings

@@ -288,6 +288,7 @@ extension AppState: CommandContext {
   var appletIDs: [UUID] { library.applets(for: currentWorkspace).map(\.id) }
   func goToApplet(_ tabID: UUID) { library.allApplets.first { $0.id == tabID }.map(actions.goToApplet) }
   func isApplet(_ tabID: UUID) -> Bool { library.allApplets.contains { $0.id == tabID } }
+  func previewsAlreadyOpenPage(_ tabID: UUID) -> Bool { findTab(tabID).map(effects.miniWindows.showsAlreadyOpenPage) ?? false }
   func canPinAsApplet(_ tabID: UUID) -> Bool { findTab(tabID).map(actions.canPinAsApplet) ?? false }
   func pinAsApplet(_ tabID: UUID) {
     guard let tab = findTab(tabID) else { return }
@@ -343,7 +344,7 @@ extension AppState: CommandContext {
 
   var canMakeNewFolder: Bool { currentWorkspace.map(actions.canMakeNewFolder(in:)) ?? false }
   func newFolder() {
-    // Folders in Quick too (Organize makes them there); not in Shared with me.
+    // Folders in Junk drawer too (Organize makes them there).
     guard let ws = currentWorkspace else { return }
     switch actions.newFolder(in: ws) {
     case .folder(let folder)?:

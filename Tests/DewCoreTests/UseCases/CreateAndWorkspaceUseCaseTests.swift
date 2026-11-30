@@ -154,13 +154,13 @@ final class CreateWorkspaceUseCaseTests: XCTestCase {
     XCTAssertFalse(CreateWorkspaceUseCase().execute(request(isPrivate: false, closesWhenEmpty: true)).closesWhenEmpty)
   }
 
-  /// A new workspace goes after the person's last one, before Dew's own (Quick, then Shared with me).
-  func testExecute_aNewWorkspaceGoesBeforeSharedWithMeAndQuick() {
+  /// A new workspace goes after the person's last one, before Dew's own (Junk drawer, then Agent hub).
+  func testExecute_aNewWorkspaceGoesBeforeBuiltIns() {
     let first = CreateWorkspaceUseCase().execute(request(title: "A"))
-    Fixture.sharedWithMe(in: library).addToTabs(BrowserTab(url: URL(string: "https://shared.example")!, title: "Shared"))
+    library.ensureAgents()
     library.ensureQuick()
     let made = CreateWorkspaceUseCase().execute(request(title: "B"))
-    XCTAssertEqual(library.workspaces.map(\.title), ["A", "B", Workspace.quickTitle, Workspace.sharedWithMeTitle])
+    XCTAssertEqual(library.workspaces.map(\.title), ["A", "B", Workspace.quickTitle, Workspace.agentsTitle])
     XCTAssertTrue(library.workspaces.first === first && library.workspaces[1] === made)
   }
 
@@ -193,7 +193,7 @@ final class CreateWorkspaceUseCaseTests: XCTestCase {
 
   func testInsertionIndex_keepsRegularsBeforeSpecialWorkspaces() {
     let a = Fixture.workspace("A", in: library)
-    let special = Fixture.sharedWithMe(in: library)
+    let special = library.ensureQuick()
     XCTAssertEqual(CreateWorkspaceUseCase.insertionIndex(in: library), 1)
     XCTAssertEqual(library.workspacesArray, [a, special])
   }
@@ -245,8 +245,7 @@ final class MoveWorkspaceUseCaseTests: XCTestCase {
 
   func testMovingUp_ineligibleSpecialWorkspace_isNoOp() {
     workspace("A")
-    let special = Fixture.sharedWithMe(in: library)
-    Fixture.tab("https://x", in: special) // non-empty so it's visible, but still special
+    let special = library.ensureQuick()
     XCTAssertNil(MoveWorkspaceUseCase.targetIndexMovingUp(special, in: library))
   }
 
@@ -290,11 +289,10 @@ final class WorkspaceArchivalUseCaseTests: XCTestCase {
 
   func testUnarchive_restoresAtEndOfRegulars_beforeSpecials() {
     let a = workspace("A"); workspace("B")
-    let special = Fixture.sharedWithMe(in: library)
-    library.currentWorkspace = special // special is hidden when empty and not current
+    library.ensureQuick()
     WorkspaceArchivalUseCase.archive(a, in: library)
     WorkspaceArchivalUseCase.unarchive(a, in: library)
-    XCTAssertEqual(library.workspacesArray.map(\.title), ["B", "A", Workspace.sharedWithMeTitle])
+    XCTAssertEqual(library.workspacesArray.map(\.title), ["B", "A", Workspace.quickTitle])
     XCTAssertTrue(library.archivedWorkspacesArray.isEmpty)
     XCTAssertNil(a.archivedTimestamp)
   }
@@ -326,7 +324,7 @@ final class WorkspaceArchivalUseCaseTests: XCTestCase {
 
   func testRestoreIndex_clampsWhenTheListShrank() {
     workspace("A")
-    Fixture.sharedWithMe(in: library)
+    library.ensureQuick()
     XCTAssertEqual(WorkspaceArchivalUseCase.restoreIndex(forOriginalIndex: 3, in: library), 1)
     XCTAssertEqual(WorkspaceArchivalUseCase.restoreIndex(forOriginalIndex: 0, in: library), 0)
   }
@@ -335,22 +333,24 @@ final class WorkspaceArchivalUseCaseTests: XCTestCase {
     let a = workspace("A"); let b = workspace("B")
     let prefA = PagePreference(host: "a.com"); prefA.openInWorkspace = .workspace(workspaceId: a.id.uuidString)
     let prefB = PagePreference(host: "b.com"); prefB.openInWorkspace = .workspace(workspaceId: b.id.uuidString)
-    let prefShared = PagePreference(host: "s.com"); prefShared.openInWorkspace = .sharedWithMe
-    [prefA, prefB, prefShared].forEach(library.addPagePreference)
+    let prefJunkDrawer = PagePreference(host: "s.com"); prefJunkDrawer.openInWorkspace = .junkDrawer
+    [prefA, prefB, prefJunkDrawer].forEach(library.addPagePreference)
     WorkspaceArchivalUseCase.detachPagePreferences(for: a, in: library)
     XCTAssertNil(prefA.openInWorkspace)
     XCTAssertEqual(prefB.openInWorkspace, .workspace(workspaceId: b.id.uuidString))
-    XCTAssertEqual(prefShared.openInWorkspace, .sharedWithMe)
+    XCTAssertEqual(prefJunkDrawer.openInWorkspace, .junkDrawer)
   }
 
-  func testFallbackCurrentWorkspace_isTheSharedWithMeSpecial() {
+  func testFallbackCurrentWorkspace_isJunkDrawer() {
     workspace("A")
-    let special = Fixture.sharedWithMe(in: library)
-    XCTAssertEqual(WorkspaceArchivalUseCase.fallbackCurrentWorkspace(in: library), special)
+    library.ensureAgents()
+    let quick = library.ensureQuick()
+    XCTAssertTrue(WorkspaceArchivalUseCase.fallbackCurrentWorkspace(in: library) === quick)
   }
 
-  func testFallbackCurrentWorkspace_nilWithoutSpecials() {
+  func testFallbackCurrentWorkspace_nilWithoutJunkDrawer() {
     workspace("A")
+    library.ensureAgents()
     XCTAssertNil(WorkspaceArchivalUseCase.fallbackCurrentWorkspace(in: library))
   }
 }

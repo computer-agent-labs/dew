@@ -205,8 +205,8 @@ final class Sidebar: NSView {
   /// on; shown while there's a workspace.
   private var cornerAllWorkspaces: AllWorkspacesButton?
   private var cornerCreate: SidebarCreateButton?
-  /// The special workspaces (Shared with me) between the two corners, as one centred group (`SidebarBottomWorkspaceButton`,
-  /// 2026-11-16): they come and go, and there may be more than one.
+  /// The recent workspace and Dew's own between the two corners, as one centred group (`SidebarBottomWorkspaceButton`):
+  /// the recent one comes and goes.
   private var bottomWorkspaces: [SidebarBottomWorkspaceButton] = []
   private var bottomObservation: StateObservation?
   /// This window has a workspace to list (`updateWorkspace`): the corner buttons show only then.
@@ -893,23 +893,31 @@ final class Sidebar: NSView {
     /// Agents: an agent waits on the person, or a chat works (its label says them).
     var needsYou = false
     var working = false
+    /// The recent workspace's button (`AppState.recentWorkspace`), first in the group.
+    var recent = false
+  }
+
+  /// What the group shows, left to right: the workspace this window showed before (when there is one), then Dew's
+  /// own.
+  private func bottomGroup() -> [(workspace: Workspace, recent: Bool)] {
+    (app.recentWorkspace.map { [($0, true)] } ?? []) + WorkspaceRowSlots.special(app).map { ($0, false) }
   }
 
   private func readBottomWorkspaces() -> [BottomWorkspace] {
-    WorkspaceRowSlots.special(app).map {
-      BottomWorkspace(id: $0.id, title: $0.displayTitle, badge: $0.showBadge, current: $0 === app.currentWorkspace,
-                      needsYou: $0.agentsNeedYou, working: $0.isAgents && !$0.isGrayedOut)
+    bottomGroup().map { ws, recent in
+      BottomWorkspace(id: ws.id, title: ws.displayTitle, badge: ws.showBadge, current: ws === app.currentWorkspace,
+                      needsYou: ws.agentsNeedYou, working: ws.isAgents && !ws.isGrayedOut, recent: recent)
     }
   }
 
-  /// One button per special workspace this window draws, kept by id, in their order.
+  /// One button per workspace of the group, kept by id (and whether it's the recent one), in their order.
   private func syncBottomWorkspaces() {
-    let special = WorkspaceRowSlots.special(app)
-    var old = Dictionary(bottomWorkspaces.map { ($0.workspace.id, $0) }, uniquingKeysWith: { first, _ in first })
+    struct Key: Hashable { var id: UUID; var recent: Bool }
+    var old = Dictionary(bottomWorkspaces.map { (Key(id: $0.workspace.id, recent: $0.isRecent), $0) }, uniquingKeysWith: { first, _ in first })
     var next: [SidebarBottomWorkspaceButton] = []
-    for workspace in special {
-      let button = old.removeValue(forKey: workspace.id) ?? {
-        let made = SidebarBottomWorkspaceButton(app: app, workspace: workspace)
+    for (workspace, recent) in bottomGroup() {
+      let button = old.removeValue(forKey: Key(id: workspace.id, recent: recent)) ?? {
+        let made = SidebarBottomWorkspaceButton(app: app, workspace: workspace, recent: recent)
         addSubview(made, positioned: .below, relativeTo: panelHeader)
         return made
       }()
@@ -1106,7 +1114,7 @@ final class Sidebar: NSView {
       create.isHidden = !showsCorners
       LayerMotion.set(create, frame: CGRect(x: left + columnWidth - side, y: cornerY, width: side, height: side), animation: layoutMotion)
     }
-    // The special workspaces between them, one group 4 pt apart, centred in the room the two corners leave.
+    // The recent workspace and Dew's own between them, one group 4 pt apart, centred in the room the two corners leave.
     if !bottomWorkspaces.isEmpty {
       let count = CGFloat(bottomWorkspaces.count)
       let group = count * side + (count - 1) * 4

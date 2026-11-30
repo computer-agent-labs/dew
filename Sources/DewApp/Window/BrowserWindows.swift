@@ -103,14 +103,17 @@ final class BrowserWindows {
   /// at launch), or behind every app's windows (`behindEverything`: an agent session's, opened while the person works in
   /// another app). Out of full screen either way. `windowID`: a saved window's (restored at launch), with its layout; nil,
   /// a new window, which starts with the active window's layout, its right panel closed (`WindowLayouts.copyLayout`).
+  /// - Parameter opener: the window it was opened from (File › New Window): its bottom bar's first button goes back to
+  ///   that window's workspace, there from the first frame (`AppState.startHistory(from:)`).
   @discardableResult
   func openWindow(showing workspace: Workspace?, frame: NSRect?, makeKey: Bool = true, behindEverything: Bool = false,
-                  windowID: UUID? = nil) -> AppState {
+                  windowID: UUID? = nil, opener: AppState? = nil) -> AppState {
     let id = windowID ?? UUID()
     if windowID == nil, let source = layoutSource {
       WindowLayouts.copyLayout(from: source.windowID, to: id, in: services.defaults)
     }
     let app = AppState(services: services, workspace: workspace, windowID: id)
+    if let opener { app.startHistory(from: opener) }
     add(app)
     let controller = MainWindowController(app: app, frame: frame)
     attach(controller, to: app)
@@ -147,7 +150,8 @@ final class BrowserWindows {
     let quick = isPrivate || free != nil ? nil : freeQuick
     let workspace = free ?? quick ?? (isPrivate ? services.actions.createPrivateWorkspace(goTo: false)
                                                 : services.actions.createUntitledWorkspace(goTo: false))
-    let app = openWindow(showing: workspace, frame: cascadedFrame())
+    // Its bottom bar's first button goes back to the workspace it was opened from.
+    let app = openWindow(showing: workspace, frame: cascadedFrame(), opener: active.flatMap { $0.isClosed ? nil : $0 })
     guard free == nil, app.isActiveWindow else { return app }
     if quick == nil, !isPrivate {
       if presentsSearch { app.startEditingWorkspace(workspace.id, attribute: .title) }
@@ -222,7 +226,9 @@ final class BrowserWindows {
     guard saved.count > 1 else { return }
     restoring = true
     for entry in saved {
-      guard let id = entry.workspaceID, let workspace = library.workspaces.first(where: { $0.id == id }),
+      // A window left on External links opens where its pages went (`BrowserLibrary.savedWindowWorkspaceID`).
+      guard let saved = entry.workspaceID, case let id = library.savedWindowWorkspaceID(saved),
+            let workspace = library.workspaces.first(where: { $0.id == id }),
             window(showing: workspace) == nil, !entries.contains(where: { $0.app.windowID == entry.id }) else { continue }
       // A launch in the background: behind the other apps' windows, not over the one in front (`orderFront` is the
       // branch with no window of ours showing yet).

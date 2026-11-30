@@ -321,6 +321,8 @@ final class HintSystem {
     guard isEnabled else { return }
     send(.launched(ordinary: ordinary))
     if setupDone, !engine.ledger.setupFinished { send(.setupFinished(cohort: .fresh, tour: false)) }
+    // A link that launched Dew landed in Junk drawer before Tips listened: told now, in this launch's session.
+    services?.actions.hints.releaseHeldLinkArrival()
     // A tour cut short by a quit after it ended: sweep any lingering practice pages or legacy Playground.
     if !engine.ledger.tour.isActive { sweepPracticePages() }
   }
@@ -724,7 +726,7 @@ final class HintSystem {
     if services.preferences.allowCommandLineControl || !services.library.agentThreads.isEmpty || AppExtras.hints?.agentMarksShown == true {
       context.flags.insert(.hasConnectedAgent)
     }
-    // The workspaces the person made or was given: not incognito ones or Dew's own (Quick, Shared with me, the Playground).
+    // The workspaces the person made or was given: not incognito ones or Dew's own (Junk drawer, Agent hub, the Playground).
     context.stats[.workspaces] = services.library.workspaces.filter { !$0.isPrivate && !$0.isBuiltIn }.count
     context.stats[.windowWidth] = Int(window.frame.width)
     context.stats.merge(statOverrides) { _, forced in forced }

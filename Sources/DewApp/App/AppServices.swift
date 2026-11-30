@@ -387,11 +387,9 @@ final class AppServices {
     // Before the first pages load: the engine keeps the values and gives them to every profile once it's ready.
     applyInitialEnginePreferencesIfNeeded()
     let ws = actions.ensureWorkspaceExists()
-    actions.ensureSharedWithMe()
     // Quick: always there, nothing in it locked (a Mac on an earlier build may have sent one).
     let quick = actions.ensureQuick()
     if quick.settleQuick() { FolderLayout.normalize(quick) }
-    // Agents (2026-11-17): always there, between Quick and Shared with me.
     // Agents: always there, after Junk drawer, in a build with agents (`AppExtras`).
     if AppExtras.isPresent { actions.ensureAgents() }
     // Agent runs the last quit cut off (or a crash): the private side carries on with them or asks.

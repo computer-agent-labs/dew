@@ -131,18 +131,124 @@ final class QuickMigrationTests: XCTestCase {
     XCTAssertEqual(second.promotedLegacyQuickWorkspaces, 0, "saved as ordinary, not counted again")
   }
 
-  /// Quick's own row, wherever its sort key put it, loads after the person's and before Shared with me
-  /// (`Workspace.specialRank`).
-  func testQuickLoadsBeforeSharedWithMe() throws {
-    try db.writer.write { db in
-      for (id, title, sortKey) in [(Workspace.quickWorkspaceId, "Quick", -10.0), (Workspace.sharedWithMeWorkspaceId, "Shared with me", 99.0)] {
-        try WorkspaceRecord(id: id.uuidString, sortKey: sortKey, title: title, icon: nil, iconURL: nil, isPrivate: false,
-                            autoClosing: false, archivedAt: nil, showBadge: false, pinnedExtensionIds: nil, activeExtensionIds: nil,
-                            primaryTabId: nil, secondaryTabId: nil, createdAt: Date()).insert(db)
-      }
+  // Save the workspace graph an earlier build could leave behind.
+  private func saveExternalLinks(to database: AppDatabase, archived: Bool = false, isPrivate: Bool = false,
+                                 isCurrent: Bool = true, savedSide: Bool = true)
+    -> (home: Workspace, quick: Workspace, legacy: Workspace, main: BrowserTab, child: BrowserTab, side: BrowserTab,
+               fresh: BrowserTab) {
+    let library = BrowserLibrary()
+    let home = Fixture.workspace("Home", in: library)
+    let quick = library.ensureQuick()
+    let quickMain = Fixture.tab("https://quick.example/main", in: quick)
+    let quickSide = Fixture.tab("https://quick.example/side", in: quick)
+    quickSide.displayInSideView = true
+    quickSide.attachedToID = quickMain.id
+    quick.primaryTab = quickMain
+    quick.secondaryTab = quickSide
+
+    let legacy = Workspace(id: Workspace.legacyExternalLinksID, title: "External links")
+    legacy.isPrivate = isPrivate
+    if archived {
+      library.addToArchivedWorkspaces(legacy)
+      legacy.archivedTimestamp = Date(timeIntervalSince1970: 1_000)
+    } else {
+      library.insertIntoWorkspaces(legacy, at: 1)
     }
-    let library = try SessionStore.loadLibrary(from: db)
-    XCTAssertEqual(library.workspaces.suffix(2).map(\.id), [Workspace.quickWorkspaceId, Workspace.sharedWithMeWorkspaceId])
+    let main = Fixture.tab("https://links.example/main", in: legacy)
+    let child = Fixture.tab("https://links.example/child", in: legacy, parent: main)
+    let side = Fixture.tab("https://links.example/side", in: legacy)
+    side.displayInSideView = true
+    side.attachedToID = main.id
+    let fresh = BrowserTab(url: BrowserTab.newPageURL)
+    legacy.addToTabs(fresh)
+    if !isPrivate {
+      let folder = PageFolder(name: "Links")
+      legacy.insertFolder(folder)
+      main.setMembership(FolderMembership(folderID: folder.id))
+      child.setMembership(main.membership)
+      main.locked = true
+      main.lockedURL = main.url
+    }
+    legacy.primaryTab = main
+    legacy.secondaryTab = savedSide ? side : nil
+    library.currentWorkspace = isCurrent ? legacy : home
+    XCTAssertTrue(SessionStore(database: database, library: library).flushSynchronously())
+    return (home, quick, legacy, main, child, side, fresh)
+  }
+
+  func testSavedExternalLinksMergeIntoJunkDrawerOnce() throws {
+    let cases = [
+      (name: "current", archived: false, current: true, savedSide: true),
+      (name: "current without an open Side pane", archived: false, current: true, savedSide: false),
+      (name: "open in the background", archived: false, current: false, savedSide: true),
+      (name: "archived", archived: true, current: false, savedSide: true),
+    ]
+    for example in cases {
+      let database = try AppDatabase.inMemory()
+      let old = saveExternalLinks(to: database, archived: example.archived, isCurrent: example.current, savedSide: example.savedSide)
+      let first = try SessionStore.loadLibrary(from: database)
+      let quick = try XCTUnwrap(first.workspace(withID: Workspace.quickWorkspaceId), example.name)
+      let ids = [old.main.id, old.child.id, old.side.id] + old.quick.tabs.map(\.id)
+      let currentID = example.current ? quick.id : old.home.id
+      let primaryID = example.current ? old.main.id : old.quick.primaryTab?.id
+      let secondaryID = example.current ? old.legacy.secondaryTab?.id : old.quick.secondaryTab?.id
+      XCTAssertEqual(quick.tabs.map(\.id), ids, example.name)
+      XCTAssertFalse(first.allTabs.contains { $0.id == old.fresh.id }, example.name)
+      XCTAssertEqual(first.currentWorkspace?.id, currentID, example.name)
+      XCTAssertEqual(quick.primaryTab?.id, primaryID, example.name)
+      XCTAssertEqual(quick.secondaryTab?.id, secondaryID, example.name)
+      let main = try XCTUnwrap(quick.tabs.first { $0.id == old.main.id }, example.name)
+      XCTAssertEqual(quick.tabs.first { $0.id == old.child.id }?.parent?.id, main.id, example.name)
+      XCTAssertEqual(quick.attachedSide(of: main)?.id, old.side.id, example.name)
+      XCTAssertFalse(main.locked, example.name)
+      XCTAssertNil(main.lockedURL, example.name)
+      XCTAssertNil(main.membership, example.name)
+      XCTAssertNil(first.workspace(withID: old.legacy.id), example.name)
+      XCTAssertNil(first.legacyExternalLinksPrivateID, example.name)
+      XCTAssertEqual(first.savedWindowWorkspaceID(old.legacy.id), quick.id, example.name)
+
+      XCTAssertTrue(SessionStore(database: database, library: first).flushSynchronously(), example.name)
+      let removed = try database.writer.read { db in
+        try WorkspaceRecord.fetchOne(db, key: Workspace.legacyExternalLinksID.uuidString) == nil
+      }
+      XCTAssertTrue(removed, example.name)
+      let second = try SessionStore.loadLibrary(from: database)
+      let reloaded = try XCTUnwrap(second.workspace(withID: quick.id), example.name)
+      XCTAssertTrue(second.changeLog.isEmpty, example.name)
+      XCTAssertEqual(reloaded.tabs.map(\.id), ids, example.name)
+      XCTAssertEqual(second.currentWorkspace?.id, currentID, example.name)
+      XCTAssertEqual(reloaded.primaryTab?.id, primaryID, example.name)
+      XCTAssertEqual(reloaded.secondaryTab?.id, secondaryID, example.name)
+    }
+  }
+
+  func testPrivateExternalLinksKeepsItsPagesAndPanesUnderANewID() throws {
+    for archived in [false, true] {
+      let database = try AppDatabase.inMemory()
+      let old = saveExternalLinks(to: database, archived: archived, isPrivate: true, isCurrent: !archived)
+      let first = try SessionStore.loadLibrary(from: database)
+      let id = try XCTUnwrap(first.legacyExternalLinksPrivateID)
+      XCTAssertNotEqual(id, old.legacy.id)
+      XCTAssertNotEqual(id, old.quick.id)
+      XCTAssertTrue(SessionStore(database: database, library: first).flushSynchronously())
+      let second = try SessionStore.loadLibrary(from: database)
+      for library in [first, second] {
+        let privateWorkspace = try XCTUnwrap(library.workspace(withID: id))
+        XCTAssertTrue(privateWorkspace.isPrivate)
+        XCTAssertFalse(privateWorkspace.isSpecial)
+        XCTAssertEqual(privateWorkspace.archivedTimestamp != nil, archived)
+        XCTAssertEqual(privateWorkspace.tabs.map(\.id), old.legacy.tabs.map(\.id))
+        XCTAssertTrue(privateWorkspace.tabs.allSatisfy(\.isPrivatePage))
+        XCTAssertEqual(privateWorkspace.primaryTab?.id, old.main.id)
+        XCTAssertEqual(privateWorkspace.secondaryTab?.id, old.side.id)
+        XCTAssertEqual(library.workspace(withID: old.quick.id)?.tabs.map(\.id), old.quick.tabs.map(\.id))
+        XCTAssertNil(library.workspace(withID: old.legacy.id))
+        XCTAssertEqual(library.currentWorkspace?.id, archived ? old.home.id : id)
+        XCTAssertEqual(library.legacyExternalLinksPrivateID, id)
+        XCTAssertEqual(library.savedWindowWorkspaceID(old.legacy.id), id)
+      }
+      XCTAssertTrue(second.changeLog.isEmpty)
+    }
   }
 
   /// SigmaOS's quick workspaces brought in by the import: ordinary workspaces, but the unused "+" no site names.
