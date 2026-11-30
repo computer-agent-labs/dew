@@ -20,7 +20,10 @@ final class PixelKitSuites: E2ESuiteProvider {
       s.test("kit extensions", timeout: 600, requires: needs) { ctx in
         let k = try await PixelKit(ctx)
         for look in PixelKit.looks {
-          await k.scenario("extensions", "extensions/manager/installed", look)
+          await k.scenario("extensions", "extensions/manager/installed", look, reset: false)
+          // A section's keys show while the pointer is over it (`hoveredSection`).
+          await k.hovered("extension.section.global", "extensions/manager/section-keys/\(look.name)")
+          if let installed = UIScenarios.Scenario(rawValue: "extensions") { await installed.reset(app: k.app); await ctx.sleep(0.4) }
           await k.scenario("extneedsyoutoast", "extensions/title-row/needs-ok", look)
           await k.scenario("extneedsyou", "extensions/manager/needs-ok", look)
           await k.scenario("extneedsyouprompt", "extensions/prompt/needs-you", look)
@@ -387,6 +390,20 @@ final class PixelKit {
     }
     save(w, path)
     for (i, overlay) in Self.overlays(except: w).enumerated() { save(overlay, "\(path)-popover\(i)") }
+  }
+
+  /// The pointer over the tagged view `frameID`, the main window captured at `pixel/kit/<state>`, then the pointer back to
+  /// an empty corner.
+  func hovered(_ frameID: String, _ state: String) async {
+    guard let frame = E2EViewFrames.frame(frameID, in: w) else {
+      ctx.expect(false, "\(state): no \(frameID) to hover")
+      return
+    }
+    await E2EInput.hover(to: NSPoint(x: frame.midX, y: frame.midY), in: w)
+    await ctx.sleep(0.6)
+    save(w, "pixel/kit/" + state)
+    await E2EInput.hover(to: NSPoint(x: w.frame.width - 24, y: 24), in: w)
+    await ctx.sleep(0.3)
   }
 
   /// The main window in light and in dark, as it is now.

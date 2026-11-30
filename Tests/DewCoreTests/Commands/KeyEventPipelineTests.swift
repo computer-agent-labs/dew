@@ -751,8 +751,8 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(env.modals.modal, .quitting)
     XCTAssertEqual(terminated, 0, "not at once: the card says the downloads will stop")
     let stop = try XCTUnwrap(AlertCatalogue.downloadsStop(2))
-    XCTAssertTrue(AlertCatalogue.quitting(activeDownloads: 2).contains(stop), "the card says the downloads will stop")
-    XCTAssertFalse(AlertCatalogue.quitting(activeDownloads: 0).contains(stop), "and only while some run")
+    XCTAssertTrue(AlertCatalogue.quittingStops(activeDownloads: 2)?.contains(stop) == true, "the card says the downloads will stop")
+    XCTAssertNil(AlertCatalogue.quittingStops(activeDownloads: 0), "and only while some run")
     XCTAssertEqual(pipeline.handleKeyDown(down("q", .command), snapshot: page), .consume)
     XCTAssertEqual(terminated, 1, "the second ⌘Q quits")
   }

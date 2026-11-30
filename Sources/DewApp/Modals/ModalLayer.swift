@@ -1002,10 +1002,12 @@ enum CommandDialogs {
       guard let sites = app.commandSystem?.sitePreferences else { return nil }
       return PreferencesListModal(sites: sites, env: env, app: app)
     case .quitting:
+      // The glass keys with what to do beside them, then only what quitting stops; no empty button row.
       return PromptCard(app: app, title: "Quitting Dew?", iconSpec: .symbol("👋"), titleKeys: ["command", "Q"],
-                            text: AlertCatalogue.quitting(activeDownloads: env.context.activeDownloadCount,
-                                                         dewAgentChats: env.context.dewAgentRunningChatCount), buttons: [],
-                            keyRowAlways: false, emptyButtonRow: true, identifier: "modal.dialog")
+                            titleKeysLabel: AlertCatalogue.quittingKeysLabel,
+                            text: AlertCatalogue.quittingStops(activeDownloads: env.context.activeDownloadCount,
+                                                               dewAgentChats: env.context.dewAgentRunningChatCount), buttons: [],
+                            keyRowAlways: false, identifier: "modal.dialog")
     case .setSearchEngine(let engine):
       return PromptCard(app: app, title: "Change default search engine", iconSpec: engine.logoIcon,
                             text: "Set **\(engine.name)** as your default search engine?", buttons: buttons([

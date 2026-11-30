@@ -76,12 +76,15 @@ public enum AlertCatalogue {
       ])
   }
 
-  /// "Quitting Dew?"'s text (⌘Q's first press): how to quit, and that the downloads in progress stop (quitting cancels
-  /// them, and they aren't resumed at the next launch).
-  /// `dewAgentChats`: Dew Agent's chats with a run going (`BrowserLibrary.dewAgentRunningThreadCount`): they stop, and offer
-  /// Continue at the next launch.
-  public static func quitting(activeDownloads: Int, dewAgentChats: Int = 0) -> String {
-    ["Hold or double tap ⌘Q to quit the app.", downloadsStop(activeDownloads), dewAgentStops(dewAgentChats)].compactMap { $0 }.joined(separator: "\n\n")
+  /// "Quitting Dew?"'s words beside its ⌘ Q keys (⌘Q's first press): the two ways to quit.
+  public static let quittingKeysLabel = "Hold, or press again"
+
+  /// "Quitting Dew?"'s text under its keys: that the downloads in progress stop (quitting cancels them, and they aren't
+  /// resumed at the next launch). `dewAgentChats`: Dew Agent's chats with a run going (`BrowserLibrary.dewAgentRunningThreadCount`):
+  /// they stop, and offer Continue at the next launch. Nil when quitting stops nothing.
+  public static func quittingStops(activeDownloads: Int, dewAgentChats: Int = 0) -> String? {
+    let stops = [downloadsStop(activeDownloads), dewAgentStops(dewAgentChats)].compactMap { $0 }
+    return stops.isEmpty ? nil : stops.joined(separator: "\n\n")
   }
 
   /// What quitting or restarting does to Dew Agent's runs going; nil when none is.

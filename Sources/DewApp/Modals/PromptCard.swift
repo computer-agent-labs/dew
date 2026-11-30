@@ -73,8 +73,10 @@ final class PromptCard: NSView {
   private let iconSpec: IconSpec?
   private let iconColor: NSColor?
   private let iconFlipped: Bool
-  /// Key caps under the title (`ModalDialogPageContent.keyboardShortcuts`), 8 pt down.
+  /// Keys under the title: the tips' glass keys (`HintGlassKey`), 14 pt down.
   private let titleKeys: [String]
+  /// Words beside `titleKeys` (the quit card's "Hold, or press again").
+  private let titleKeysLabel = Label(labelWithString: "")
   /// `ContentModalCard`'s title block keeps its key cap row, empty without keys, so 8 pt always follow a title;
   /// `ModalDialogView`'s has the row (and the 8 pt) only with keys (`keyRowAlways: false`, the command dialogs).
   private let keyRowAlways: Bool
@@ -98,9 +100,6 @@ final class PromptCard: NSView {
   /// `ContentModalCard(width: nil)`: as wide as its frame (Dew Agent's Help card spans the chat); `cardWidth` is then only
   /// what `fittingSize` measures at.
   private let fillsWidth: Bool
-  /// `ModalDialogView`'s button row with no buttons (the quitting nudge): an empty `VStack` still takes the card's 20 pt
-  /// spacing, so the card ends 20 pt lower than its text's padding (the app's card was 22 pt short with its key row).
-  private let emptyButtonRow: Bool
   /// `ContentModalCard.buttonsSideBySide` (with two buttons).
   private let sideBySide: Bool
 
@@ -110,14 +109,14 @@ final class PromptCard: NSView {
               contentSpacing: contentSpacing, width: width, keysOnly: keysOnly, identifier: identifier)
   }
 
-  /// A command dialog (Modals/Design/ModalDialogView.swift's `ModalDialogView`, skinny): the same card, any icon (an emoji,
-  /// a symbol) in `iconColor` (the accent by default), key caps under the title.
+  /// A command dialog (skinny): the same card, any icon (an emoji, a symbol) in `iconColor` (the accent by default), glass
+  /// keys under the title.
   init(app: AppState, title: String?, iconSpec: IconSpec?, iconColor: NSColor? = nil, iconFlipped: Bool = false, titleKeys: [String] = [],
-       text: String?, buttons: [Button], content: NSView? = nil, contentSpacing: CGFloat? = nil, width: CGFloat = PromptCard.width,
+       titleKeysLabel: String? = nil, text: String?, buttons: [Button], content: NSView? = nil, contentSpacing: CGFloat? = nil,
+       width: CGFloat = PromptCard.width,
        fillsWidth: Bool = false, buttonsSideBySide: Bool = false, keysOnly: [Button] = [], keyRowAlways: Bool = true,
-       emptyButtonRow: Bool = false, textTop: CGFloat = 18, identifier: String) {
+       textTop: CGFloat = 18, identifier: String) {
     self.textTop = textTop
-    self.emptyButtonRow = emptyButtonRow
     self.app = app
     cardWidth = width
     widenedWidth = width
@@ -175,6 +174,16 @@ final class PromptCard: NSView {
     }
     self.text.isHidden = (text ?? "").isEmpty
     for view in [self.title, self.text] { view.isSelectable = false; addSubview(view) }
+    self.titleKeysLabel.stringValue = titleKeysLabel ?? ""
+    self.titleKeysLabel.font = .systemFont(ofSize: 13, weight: .medium)
+    self.titleKeysLabel.textColor = .secondaryLabelColor
+    self.titleKeysLabel.isHidden = titleKeys.isEmpty || (titleKeysLabel ?? "").isEmpty
+    // The keys are layers: the words read as one line with them ("Command Q, Hold, or press again"), set on the cell,
+    // the element VoiceOver reads (`LabelCell`).
+    if !self.titleKeysLabel.isHidden {
+      self.titleKeysLabel.cell?.setAccessibilityValue(Keycap.spokenKeys(titleKeys) + ", " + (titleKeysLabel ?? ""))
+    }
+    addSubview(self.titleKeysLabel)
     // A link in the text (`Text` with markdown: the tint, no underline) opens when clicked: the field takes clicks then.
     if let text, text.contains("](") {
       self.text.selectsText = true
@@ -195,7 +204,7 @@ final class PromptCard: NSView {
     // Read from the left, it widens to keep its title on one line too, its icon before it.
     if !fillsWidth, let title, !title.isEmpty {
       let one = ceil(NSAttributedString(string: title, attributes: [.font: NSFont.boldSystemFont(ofSize: 22)]).size().width)
-      let needed = one + 40 + (iconSpec != nil ? Self.inlineIconRoom : 0) + 2
+      let needed = one + 40 + (iconSpec != nil && !Self.isKeysPicture(iconSpec) ? Self.inlineIconRoom : 0) + 2
       cardWidth = max(cardWidth, min(ModalButtonRow.widestCard, needed))
     }
     widenedWidth = cardWidth
@@ -370,17 +379,10 @@ final class PromptCard: NSView {
     for pick in picks { text.addAttribute(.font, value: pick.font, range: pick.range) }
   }
 
-  /// The title's key caps' look: plain for ⌘;, secondary with ⇧ or →, else primary (`KeycapView`'s).
-  private var titleKeyStyle: Keycap.Style {
-    titleKeys == ["command", ";"] ? .plain : (titleKeys.contains("shift") || titleKeys.contains("arrow.right") ? .secondary : .primary)
-  }
-
-  /// The row of 24 pt key caps: as tall as its tallest cap (`HStack` of `KeycapView`s), 26 pt (a 24 pt `square.fill` is
-  /// 28 × 26; the fixed 24 put the quitting dialog's caps a pixel high and its words under them 2 px high).
-  private var keysHeight: CGFloat {
-    Keycap.row(titleKeys, style: titleKeyStyle, colors: colors, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
-      .map(\.layout.height).max() ?? 24
-  }
+  /// The title's glass keys: a 24 pt face, 6 pt more after the title's 8, and room for their side under it.
+  private static let titleKeyHeight: CGFloat = 24
+  private static let titleKeysTop: CGFloat = 6
+  private var keysHeight: CGFloat { Self.titleKeysTop + Self.titleKeyHeight + HintGlassKey.travel }
   /// The title's and text's width: 220 pt in a skinny card, the card's inside when it fills its width.
   private func textWidth(_ inner: CGFloat) -> CGFloat { fillsWidth || leading ? inner : min(220, inner) }
 
@@ -388,7 +390,13 @@ final class PromptCard: NSView {
   /// full width, not centred.
   private var leading: Bool { !fillsWidth }
   /// Read from the left, the icon sits before the title on its row, not above it.
-  private var inlineIcon: Bool { leading && iconSpec != nil }
+  private var inlineIcon: Bool { leading && iconSpec != nil && !Self.isKeysPicture(iconSpec) }
+  /// "About Shortcuts"' picture of keys (`.shortcuts`) is wider than an icon: on its own row over the title, from the left,
+  /// never in the 30 pt box before it.
+  private static func isKeysPicture(_ icon: IconSpec?) -> Bool {
+    if case .shortcuts = icon { return true }
+    return false
+  }
   /// The icon's 30 pt and the 10 pt after it, before an inline title.
   private static let inlineIconRoom: CGFloat = 40
 
@@ -597,7 +605,7 @@ final class PromptCard: NSView {
     if !titleKeys.isEmpty { h += keysHeight }
     if m.text > 0 { h += textTop + m.text + (contentSpacing == nil ? 18 : 0) }
     if content != nil { h += (contentSpacing ?? 20) + m.content }
-    if m.buttons > 0 || emptyButtonRow { h += 20 + m.buttons }
+    if m.buttons > 0 { h += 20 + m.buttons }
     return h + 20
   }
 
@@ -626,7 +634,10 @@ final class PromptCard: NSView {
         icon.frame = CGRect(x: box.midX - s.width / 2, y: box.midY - s.height / 2, width: s.width, height: s.height)
       } else if let drawn = drawnIcon, let glyph = drawn.glyph {
         glyph.apply(to: icon)
-        icon.frame = drawn.frame.offsetBy(dx: box.minX, dy: box.minY)
+        // The keys picture's first key face at the title's 20 pt (its bitmap starts the glass key's shadow margin before it).
+        icon.frame = Self.isKeysPicture(iconSpec) && leading
+          ? CGRect(origin: CGPoint(x: 20 - Emboss.reach, y: box.minY + drawn.frame.minY), size: drawn.frame.size)
+          : drawn.frame.offsetBy(dx: box.minX, dy: box.minY)
       }
       if iconFlipped { icon.setAffineTransform(CGAffineTransform(scaleX: -1, y: 1)) }
       if !inlineIcon { y += 10 + 30 }
@@ -647,11 +658,25 @@ final class PromptCard: NSView {
     for cap in titleCaps { cap.removeFromSuperlayer() }
     titleCaps = []
     if !titleKeys.isEmpty, let host = layer {
-      // (`ContentKeyCapRow` / `ModalDialogView`'s row: macOS's order, ⌥⌘←.)
-      let drawn = Keycap.row(titleKeys, style: titleKeyStyle, colors: colors, appearance: appearance, scale: scale)
-      let w = drawn.reduce(0) { $0 + $1.layout.width }
-      _ = Keycap.place(drawn, in: &titleCaps, parent: host, x: leading ? 20 : (bounds.width - w) / 2, midY: y + keysHeight / 2, scale: scale)
+      // (macOS's order, ⌥⌘←; the glass keys 4 pt apart, the words 10 pt after them.)
+      let more = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+      let drawn = ShortcutModifiers.menuOrdered(titleKeys).compactMap {
+        HintGlassKey.drawn($0, height: Self.titleKeyHeight, more: more, appearance: appearance, scale: scale)
+      }
+      let w = drawn.reduce(0) { $0 + $1.layout.width } + 4 * CGFloat(max(drawn.count - 1, 0))
+      let midY = y + Self.titleKeysTop + Self.titleKeyHeight / 2
+      let keysX = leading ? 20 : (bounds.width - w) / 2
+      // (`place` gives back the keys' width.)
+      let end = keysX + Keycap.place(drawn, in: &titleCaps, parent: host, x: keysX, midY: midY, scale: scale, spacing: 4)
       for cap in titleCaps { cap.zPosition = 10 }
+      if !titleKeysLabel.isHidden {
+        titleKeysLabel.sizeToFit()
+        let size = titleKeysLabel.frame.size
+        // 10 pt after the keys (a field draws its words 2 pt in, as the title's 18 for 20), centred on the row with the
+        // keys' side included.
+        let rowMid = midY + HintGlassKey.travel / 2
+        titleKeysLabel.frame = CGRect(x: end + 8, y: rowMid - size.height / 2, width: size.width, height: size.height)
+      }
       y += keysHeight
     }
     if !text.isHidden {

@@ -155,11 +155,20 @@ final class ModalSearchList: NSView {
     ceil(NSAttributedString(string: string, attributes: [.font: NSFont.systemFont(ofSize: 14)]).size().width)
   }
 
-  /// The option's key caps' width (`KeycapView`s side by side).
+  /// An option's keys: the tips' glass keys (`HintGlassKey`, design rule K16: never the accent), 20 pt faces 4 pt
+  /// apart, in macOS's order (⌥⌘←).
+  static let keyHeight: CGFloat = 20
+  static let keySpacing: CGFloat = 4
+  static func glassKeys(_ labels: [String], appearance: NSAppearance, scale: CGFloat) -> [Keycap.Drawn] {
+    let more = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    return ShortcutModifiers.menuOrdered(labels).compactMap { HintGlassKey.drawn($0, height: keyHeight, more: more, appearance: appearance, scale: scale) }
+  }
+
+  /// The option's keys' width (`glassKeys`).
   static func capsWidth(_ option: ModalOption, colors: PaletteColors, appearance: NSAppearance, scale: CGFloat) -> CGFloat {
-    guard let labels = option.shortcutLabels else { return 0 }
-    let style: Keycap.Style = labels.contains("shift") || labels.contains("arrow.right") ? .secondary : .primary
-    return Keycap.row(labels, style: style, colors: colors, appearance: appearance, scale: scale).reduce(0) { $0 + $1.layout.width }
+    guard let labels = option.shortcutLabels, !labels.isEmpty else { return 0 }
+    // Measured, not drawn (`HintGlassKey.size`: the face `drawn` lays out).
+    return labels.reduce(0) { $0 + HintGlassKey.size(key: $1, height: keyHeight).width } + keySpacing * CGFloat(labels.count - 1)
   }
 
   /// Each shown row's top, and the rows' end last (`rows.count + 1` values), from `rebuild()`.
@@ -754,12 +763,12 @@ final class ModalSearchList: NSView {
       for cap in caps { cap.removeFromSuperlayer() }
       caps = []
       if let labels = option.shortcutLabels, let host = layer {
-        let style: Keycap.Style = labels.contains("shift") || labels.contains("arrow.right") ? .secondary : .primary
-        // In macOS's order (⌥⌘←).
-        let drawn = Keycap.row(labels, style: style, colors: colors, appearance: appearance, scale: scale)
-        let w = drawn.reduce(0) { $0 + $1.layout.width }
+        // The glass keys (`glassKeys`), their face centred on the row less the side's room under it.
+        let drawn = ModalSearchList.glassKeys(labels, appearance: appearance, scale: scale)
+        let w = drawn.reduce(0) { $0 + $1.layout.width } + ModalSearchList.keySpacing * CGFloat(max(drawn.count - 1, 0))
         end -= w
-        _ = Keycap.place(drawn, in: &caps, parent: host, x: end, midY: bounds.height / 2, scale: scale)
+        _ = Keycap.place(drawn, in: &caps, parent: host, x: end, midY: (bounds.height - HintGlassKey.travel) / 2, scale: scale,
+                             spacing: ModalSearchList.keySpacing)
       }
       if let rightText = highlighted && optionHeld ? (option.optionRightText ?? option.rightText) : option.rightText {
         right.isHidden = false

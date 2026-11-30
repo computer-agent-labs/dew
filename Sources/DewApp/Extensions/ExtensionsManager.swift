@@ -1085,9 +1085,11 @@ final class ExtensionsManager: NSView {
       for cap in caps { cap.removeFromSuperlayer() }
       caps = []
       if !keys.isEmpty, let host = layer {
-        // In macOS's order (⌥⌘←).
-        let drawn = Keycap.row(keys, size: 16, style: .primary, colors: colors, appearance: appearance, scale: scale)
-        _ = Keycap.place(drawn, in: &caps, parent: host, x: x, midY: rowTop + rowHeight / 2, scale: scale)
+        // The tips' glass keys (`HintGlassKey`, design rule K16: never the accent), 16 pt faces 4 pt apart, in macOS's order (⌥⌘←),
+        // their face centred on the row less the side's room under it.
+        let more = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let drawn = ShortcutModifiers.menuOrdered(keys).compactMap { HintGlassKey.drawn($0, height: 16, more: more, appearance: appearance, scale: scale) }
+        _ = Keycap.place(drawn, in: &caps, parent: host, x: x, midY: rowTop + (rowHeight - HintGlassKey.travel) / 2, scale: scale, spacing: 4)
       }
     }
   }

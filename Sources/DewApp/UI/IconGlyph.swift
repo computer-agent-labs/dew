@@ -7,8 +7,6 @@ import DewCore
 /// `imageCornerRadius`; an image not loaded yet shows its fallback glyph. The Dew mark's fallback (`DewMark.fallbackSymbol`:
 /// a page's icon in Lazy Search and the command bar) is the quiet placeholder while the image is still looked for, and the
 /// Dew mark once it's known to be missing (`CommandImageCache.foundNothing`; `DewMarkGlyph`, `FaviconPlaceholder`).
-///
-/// Not built yet: the faint plate behind a see-through site icon, the shortcuts icon (`Stub`).
 @MainActor
 enum IconGlyph {
   struct Drawn {
@@ -266,15 +264,16 @@ enum IconGlyph {
   }
 
   /// A loaded image `.fill`ed into the box, clipped to it and its corners.
-  /// `IconGlyph.shortcuts`: the keys as caps two thirds of the box (primary), 2 pt apart, and with `changedTo` "is now"
-  /// (rounded semibold, half a cap, secondary, 4 pt either side) then the new keys; a sixth of a cap above and below. At
-  /// its own width, centred on the box.
+  /// "About Shortcuts"' picture: the tips' glass keys (`HintGlassKey`) two thirds of the box, 4 pt apart, and with
+  /// `changedTo` "is now" (rounded semibold, half a key, secondary, 4 pt either side) then the new keys. The row (the keys'
+  /// side under them included) centred on the box, at its own width.
   private static func shortcuts(_ keys: [String], changedTo: [String]?, _ style: Style, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
-    let keySize = style.size * (2 / 3)
+    let keySize = (style.size * (2 / 3)).rounded()
+    let more = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     func caps(_ tokens: [String]) -> [Keycap.Drawn] {
-      // In macOS's order (⌥⌘←).
+      // The glass keys (design rule K16: never the accent), in macOS's order (⌥⌘←).
       ShortcutModifiers.menuOrdered(tokens).compactMap {
-        Keycap.image($0, size: keySize, style: .primary, palette: style.palette, appearance: appearance, scale: scale)
+        HintGlassKey.drawn($0, height: keySize, more: more, appearance: appearance, scale: scale)
       }
     }
     let before = caps(keys), after = changedTo.map(caps) ?? []
@@ -286,19 +285,20 @@ enum IconGlyph {
       appearance.performAsCurrentDrawingAppearance { color = NSColor.secondaryLabelColor.usingColorSpace(.extendedSRGB) ?? color }
       label = NSAttributedString(string: "is now", attributes: [.font: font, .foregroundColor: color])
     }
-    // The row's items: caps, the label with its 4 pt padding, caps; 2 pt between each.
+    // The row's items: keys, the label with its 4 pt padding, keys; 4 pt between each.
     var widths: [CGFloat] = before.map(\.layout.width)
     if let label { widths.append(ceil(label.size().width) + 8) }
     widths += after.map(\.layout.width)
     guard !widths.isEmpty else { return nil }
-    let rowWidth = widths.reduce(0, +) + CGFloat(widths.count - 1) * 2
+    let rowWidth = widths.reduce(0, +) + CGFloat(widths.count - 1) * 4
     let capHeight = (before + after).map(\.layout.height).max() ?? keySize
     let box = CGSize(width: style.size, height: style.height)
-    // Laid out as a row (points from the box's top left, y down): the row centred on the box, a sixth of a cap above,
-    // each cap centred on the row, every origin on a pixel (a half going right and down). Each cap's picture at its own
-    // pixels: squeezed into its layout box on a canvas of a fractional height, the caps came out a pixel low and shaded
-    // differently.
-    let row = CGPoint(x: (box.width - rowWidth) / 2, y: (box.height - (capHeight + keySize / 3)) / 2 + keySize / 6)
+    // Laid out as a row (points from the box's top left, y down): the row, the keys' side under them included, centred
+    // on the box, each key's face at the row's top, every origin on a pixel (a half going right and down). Each key's
+    // picture at its own pixels: squeezed into its layout box on a canvas of a fractional height, the caps came out a
+    // pixel low and shaded differently (captures of the editor showed it).
+    let rowHeight = capHeight + HintGlassKey.travel
+    let row = CGPoint(x: (box.width - rowWidth) / 2, y: (box.height - rowHeight) / 2)
     enum Item { case cap(Keycap.Drawn), label(NSAttributedString) }
     var items: [(item: Item, rect: CGRect)] = []
     var x: CGFloat = 0
@@ -306,14 +306,14 @@ enum IconGlyph {
       let at = CGPoint(x: halfUp(row.x + x, scale: scale), y: halfUp(row.y + (capHeight - cap.layout.height) / 2, scale: scale))
       items.append((.cap(cap), CGRect(x: at.x - cap.margin, y: at.y - cap.margin, width: CGFloat(cap.image.width) / scale,
                                       height: CGFloat(cap.image.height) / scale)))
-      x += cap.layout.width + 2
+      x += cap.layout.width + 4
     }
     before.forEach(place)
     if let label {
       let s = label.size()
-      items.append((.label(label), CGRect(x: halfUp(row.x + x + 4, scale: scale), y: halfUp(row.y + (capHeight - s.height) / 2, scale: scale),
+      items.append((.label(label), CGRect(x: halfUp(row.x + x + 4, scale: scale), y: halfUp(row.y + (rowHeight - s.height) / 2, scale: scale),
                                           width: s.width, height: s.height)))
-      x += ceil(s.width) + 8 + 2
+      x += ceil(s.width) + 8 + 4
     }
     after.forEach(place)
     let bounds = items.map(\.rect).reduce(items[0].rect) { $0.union($1) }
