@@ -4,19 +4,19 @@ import XCTest
 @MainActor
 final class OnboardingModelTests: XCTestCase {
   func testPages() {
-    XCTAssertEqual(OnboardingPage.allCases, [.importData, .apps, .look, .appIcon, .basics, .ai, .agents, .browsing, .defaultBrowser, .welcome])
+    XCTAssertEqual(OnboardingPage.allCases, [.importData, .apps, .look, .appIcon, .basics, .sync, .ai, .agents, .browsing, .defaultBrowser, .welcome])
     let model = OnboardingModel()
     XCTAssertEqual(model.page, .importData)
     XCTAssertEqual(model.importStage, .pick)
   }
 
-  /// Arc / Zen: the import brings applets, so Pick your apps is off the path: nine steps (Pick your icon after the look,
-  /// Search your way, AI, Connect your agents, Browse in peace).
+  /// Arc / Zen: the import brings applets, so Pick your apps is off the path: ten steps (Pick your icon after the look,
+  /// Search your way, Sync, AI, Connect your agents, Browse in peace).
   func testArcPathHasEightSteps() async {
     let model = OnboardingModel()
     model.showsApps = false
-    XCTAssertEqual(model.path, [.importData, .look, .appIcon, .basics, .ai, .agents, .browsing, .defaultBrowser, .welcome])
-    XCTAssertEqual(model.stepCount, 9)
+    XCTAssertEqual(model.path, [.importData, .look, .appIcon, .basics, .sync, .ai, .agents, .browsing, .defaultBrowser, .welcome])
+    XCTAssertEqual(model.stepCount, 10)
     XCTAssertEqual(model.step, 1)
     model.importStage = .done
     await model.next()
@@ -32,17 +32,20 @@ final class OnboardingModelTests: XCTestCase {
     XCTAssertEqual(model.page, .appIcon, "back from Search your way: Pick your icon")
     await model.next()
     await model.next()
-    XCTAssertEqual(model.page, .ai)
+    XCTAssertEqual(model.page, .sync, "Sync after Search your way")
     XCTAssertEqual(model.step, 5)
     await model.next()
-    XCTAssertEqual(model.page, .agents)
+    XCTAssertEqual(model.page, .ai)
     XCTAssertEqual(model.step, 6)
     await model.next()
-    XCTAssertEqual(model.page, .browsing)
+    XCTAssertEqual(model.page, .agents)
     XCTAssertEqual(model.step, 7)
     await model.next()
-    XCTAssertEqual(model.page, .defaultBrowser)
+    XCTAssertEqual(model.page, .browsing)
     XCTAssertEqual(model.step, 8)
+    await model.next()
+    XCTAssertEqual(model.page, .defaultBrowser)
+    XCTAssertEqual(model.step, 9)
     model.back()
     XCTAssertEqual(model.page, .browsing, "back from the default browser: Browse in peace")
     model.back()
@@ -50,18 +53,20 @@ final class OnboardingModelTests: XCTestCase {
     model.back()
     XCTAssertEqual(model.page, .ai, "then AI")
     model.back()
+    XCTAssertEqual(model.page, .sync, "then Sync")
+    model.back()
     XCTAssertEqual(model.page, .basics, "then Search your way")
     model.go(to: .defaultBrowser)
     await model.next()
     XCTAssertEqual(model.page, .welcome)
-    XCTAssertEqual(model.step, 9)
+    XCTAssertEqual(model.step, 10)
   }
 
-  /// Start fresh (or a browser that brings no applets): Pick your apps second, ten steps.
+  /// Start fresh (or a browser that brings no applets): Pick your apps second, eleven steps.
   func testFreshPathHasNineSteps() async {
     let model = OnboardingModel()
     model.showsApps = true
-    XCTAssertEqual(model.stepCount, 10)
+    XCTAssertEqual(model.stepCount, 11)
     model.go(to: .apps)
     XCTAssertEqual(model.page, .apps)
     XCTAssertEqual(model.step, 2)
@@ -72,7 +77,7 @@ final class OnboardingModelTests: XCTestCase {
     XCTAssertEqual(model.page, .appIcon)
     XCTAssertEqual(model.step, 4)
     model.go(to: .welcome)
-    XCTAssertEqual(model.step, 10)
+    XCTAssertEqual(model.step, 11)
   }
 
   func testGoToSkipsPagesOffThePath() {
@@ -216,12 +221,13 @@ final class OnboardingModelTests: XCTestCase {
     try Data(#"{"completed":false,"page":"somethingGone"}"#.utf8).write(to: store.url)
     XCTAssertNil(store.load().resumePage, "a page that no longer exists starts over")
     store.saveProgress(page: .look, startedFresh: false, importLanded: true, showsApps: true,
-                       importEligibleForDewAgent: true, importBroughtSpaces: true, setUpWithDew: false)
+                       importEligibleForDewAgent: true, importBroughtSpaces: true, setUpWithDew: false, syncOn: false)
     XCTAssertEqual(store.load().showsApps, true, "Pick your apps' place on the path is kept")
     XCTAssertEqual(store.load().importLanded, true)
     XCTAssertEqual(store.load().importEligibleForDewAgent, true)
     XCTAssertEqual(store.load().importBroughtSpaces, true)
     XCTAssertEqual(store.load().setUpWithDew, false)
+    XCTAssertEqual(store.load().syncOn, false, "the Sync step's Off is kept")
     XCTAssertTrue(store.shouldPresent(arguments: ["Dew"]), "still to finish")
     store.markCompleted(at: Date(timeIntervalSince1970: 100))
     XCTAssertNil(store.load().resumePage, "done: nothing to resume")

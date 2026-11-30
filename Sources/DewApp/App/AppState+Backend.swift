@@ -30,13 +30,16 @@ extension AppState {
   /// auto-sync's Workspaces & Pages turns on by itself, so its workspaces come without asking. Once per account and
   /// folder: turned off later, it stays off. Data the account doesn't own (a shared Mac, another account's) keeps the
   /// guard (`SyncService.accountSeen`).
+  /// Set once auto-sync was turned on for the account's synced library here, or once setup's Sync step chose for them.
+  static func syncLibraryKey(_ userID: String) -> String { "sync.autoOnForSyncedLibrary.\(userID)" }
+
   func syncLibraryOnNewMac(_ account: DewAccount) {
     // No sync yet (launch, before `installCloudSync`): nothing is marked done, and installing it comes back here.
     // Only while setup is pending in this window (signing in on a new Mac): never for a sign-in elsewhere (tests that
     // plant synced records included).
     guard onboarding != nil, account.profile?.hasSyncedLibrary == true, account.ownsOpenData, let sync = backend?.sync,
           let id = account.profile?.userID else { return }
-    let key = "sync.autoOnForSyncedLibrary.\(id)"
+    let key = Self.syncLibraryKey(id)
     guard !defaults.bool(forKey: key), !OnboardingStateStore(userDataDirectory: services.dataDirectory).load().completed else { return }
     defaults.set(true, forKey: key)
     guard !sync.autoSync.contains(.session) else { return }

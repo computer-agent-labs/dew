@@ -1,0 +1,316 @@
+import AppKit
+import DewCore
+import QuartzCore
+
+// The Sync step: its column on the left (what syncs and its switch), two Macs syncing on the right.
+
+// MARK: - The column
+
+/// Every Mac, in sync: the Sync switch (auto-sync's Workspaces & Pages, applied when the person leaves the step:
+/// `OnboardingSystem.applySyncChoice`), then "What syncs" 20 pt under it as the AI step's 44 pt rows 8 apart
+/// (`SetupAIGroupRow`), with no line under them. The rows dim to 45 % while the switch is off, as the
+/// AI step's do.
+@MainActor
+final class SyncColumn: SetupPageColumn {
+  /// What live sync carries, in a line each.
+  static let synced: [(symbol: String, title: String, detail: String)] = [
+    ("rectangle.stack", "Workspaces & pages", "Your folders and pages, as you left them"),
+    ("clock.arrow.circlepath", "History", "Find what you saw on any Mac"),
+    ("slider.horizontal.3", "Settings & shortcuts", "Your look, search and keys"),
+  ]
+  /// How it works, under the rows.
+  static let how = "Changes reach your other Macs in a second or two. Private workspaces never leave this Mac."
+
+  private let toggle: SetupSettingRow
+  private let rows = SetupBox()
+  private let note: NSTextField
+  private var shownOn: Bool?
+
+  init(app: AppState, system: OnboardingSystem) {
+    toggle = SetupSettingRow(id: "setup.sync.toggle", title: "Sync", state: SyncColumn.toggleState(system)) { [weak system] in
+      guard let system else { return }
+      system.setSync(!system.syncOn)
+    }
+    note = SetupText.wrapping(SyncColumn.how, font: .systemFont(ofSize: SetupRowDetail.size), color: .secondaryLabelColor, lineSpacing: 2)
+    let primary = SetupPrimaryButton(title: "Continue") { [weak system] in
+      guard let system else { return }
+      Task { await system.model.next() }
+    }
+    super.init(app: app, system: system, title: "Every Mac, in sync", subtitle: "", primary: primary)
+    let groupRows = SyncColumn.synced.map { SetupAIGroupRow(symbol: $0.symbol, title: $0.title, detail: $0.detail) }
+    for row in groupRows { rows.addSubview(row) }
+    let label = SetupSectionLabel("What syncs")
+    let toggle = self.toggle, rows = self.rows, note = self.note
+    let stack = SetupStack(parts: [toggle, label, rows, note]) { width in
+      var out: [(NSView, CGRect)] = [(toggle, CGRect(x: 0, y: 0, width: width, height: 48))]
+      var y: CGFloat = 48 + 20
+      let lh = label.height(width: width)
+      out.append((label, CGRect(x: 0, y: y, width: width, height: lh)))
+      y += lh
+      for (k, row) in groupRows.enumerated() { row.frame = CGRect(x: 0, y: CGFloat(k) * (44 + 8), width: SetupMetrics.columnWidth, height: 44) }
+      let gh = CGFloat(groupRows.count) * 44 + CGFloat(max(0, groupRows.count - 1)) * 8
+      out.append((rows, CGRect(x: 0, y: y, width: width, height: gh)))
+      y += gh + 14
+      let nh = SetupText.height(note, width: width)
+      out.append((note, CGRect(x: 0, y: y, width: width, height: nh)))
+      return (out, y + nh)
+    }
+    setContent(stack, animation: nil)
+    start()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  private static func toggleState(_ system: OnboardingSystem) -> SetupSettingRow.State {
+    let on = system.syncOn
+    return .init(detail: "", toggle: on, symbol: on ? "arrow.triangle.2.circlepath" : "pause.circle",
+                 symbolColor: on ? .accentMain : .secondaryLabelColor)
+  }
+
+  override func readState() {
+    super.readState()
+    _ = system.syncOn
+  }
+
+  override func refresh(animation: Animation?) {
+    super.refresh(animation: animation)
+    toggle.update(Self.toggleState(system), animation: animation)
+    let on = system.syncOn
+    guard on != shownOn, let layer = rows.layer else { return }
+    // As the AI step's groups: at once the first time, then ease-in-out 0.2 s at the app's length.
+    let animated = shownOn != nil
+    shownOn = on
+    LayerMotion.set(layer, "opacity", to: on ? 1 : 0.45, animation: animated ? Motion.scaled(.easeInOut(duration: 0.2)) : nil, gated: false)
+  }
+}
+
+// MARK: - The picture
+
+/// Two Macs syncing, on the right of the Sync step: the app picture's glass frame (`SetupAppPreview`'s: the window's
+/// size scaled to fit, 16 × scale corners, the floating panel's shadow) filled with the clouds picture (Lavender to sky's
+/// dithered art, light or dark with the window: sync goes through the cloud), with this Mac and another side by side, and two
+/// lanes of dots between them, the top one going right, the bottom one left. While sync is on, each lane's dots light up
+/// in turn in the accent (a 1.6 s loop); off, they stop and go grey and quiet. Loops pause with Reduce Motion or
+/// animations off (design rule M7): the dots stay lit. Hidden from VoiceOver and from clicks.
+@MainActor
+final class SetupSyncPicture: NSView {
+  static let dotsPerLane = 7
+  /// The loop's period, and the share of it a dot stays lit.
+  static let period: CFTimeInterval = 1.6
+
+  private(set) var on: Bool
+  private let holder = SetupDecor()
+  private let shadowView = CardShadow(style: .glassPanel)
+  private let glass: PanelGlass
+  /// The clouds, clipped to the frame's corners, drawn as the new page draws its picture (aspect fill, no smoothing).
+  private let sky = SetupDecor()
+  private let skyPicture = StillLayer()
+  /// The laptops' screens, solid in the window's own colour so the clouds don't show through them: under the glyphs,
+  /// filling the hole each one draws around.
+  private let screensView = SetupDecor()
+  private let screens = [SetupLayers.quiet(CALayer()), SetupLayers.quiet(CALayer())]
+  private let left = SetupSymbol("laptopcomputer", pointSize: 80, weight: .light, color: .secondaryLabelColor)
+  private let right = SetupSymbol("laptopcomputer", pointSize: 80, weight: .light, color: .secondaryLabelColor)
+  private let leftLabel = SetupText.line("This Mac", font: .systemFont(ofSize: 12.5, weight: .medium), color: .labelColor)
+  private let rightLabel = SetupText.line("Your other Macs", font: .systemFont(ofSize: 12.5, weight: .medium), color: .labelColor)
+  /// Both lanes, faded as one when sync turns off: a view of their own over the glass (a layer added straight to the
+  /// holder's went under its subviews' layers, behind the glass).
+  private let lanesView = SetupDecor()
+  private var lanes: CALayer { lanesView.layer! }
+  private var dots: [(layer: CALayer, lane: Int, index: Int)] = []
+
+  init(app: AppState, on: Bool) {
+    self.on = on
+    glass = PanelGlass(app: app)
+    super.init(frame: .zero)
+    wantsLayer = true
+    addSubview(holder)
+    holder.addSubview(shadowView)
+    glass.fillColor = .staticBackground
+    holder.addSubview(glass)
+    holder.addSubview(sky)
+    sky.wantsLayer = true
+    sky.layer?.masksToBounds = true
+    sky.layer?.cornerCurve = .continuous
+    skyPicture.contentsGravity = .resize
+    skyPicture.magnificationFilter = .nearest
+    skyPicture.minificationFilter = .nearest
+    sky.layer?.addSublayer(skyPicture)
+    holder.addSubview(screensView)
+    for screen in screens {
+      screen.cornerCurve = .continuous
+      screen.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+      screensView.layer?.addSublayer(screen)
+    }
+    for view in [left, right] as [NSView] { holder.addSubview(view) }
+    holder.addSubview(leftLabel)
+    holder.addSubview(rightLabel)
+    holder.addSubview(lanesView)
+    for lane in 0..<2 {
+      for index in 0..<Self.dotsPerLane {
+        let dot = SetupLayers.quiet(CALayer())
+        lanes.addSublayer(dot)
+        dots.append((dot, lane, index))
+      }
+    }
+    lanes.opacity = on ? 1 : 0.5
+    for layer in macLayers { layer.opacity = on ? 1 : Self.offMacs }
+    setAccessibilityElement(false)
+    // Reduce Motion turned on or off while it shows: the loop stops or starts (as the setup spinner, `PreviewOverlays`).
+    NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displayOptionsChanged),
+                                                      name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+  }
+
+  /// On the next turn of the run loop: `Motion.reduceMotion`'s cache follows the same notice, maybe after this one.
+  @objc private func displayOptionsChanged() { DispatchQueue.main.async { [weak self] in self?.updateLoop() } }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func accessibilityChildren() -> [Any]? { [] }
+
+  /// The Macs and their names, quieter while sync is off.
+  private static let offMacs: Float = 0.6
+  private var macLayers: [CALayer] { [screensView, left, right, leftLabel, rightLabel].compactMap { ($0 as NSView).layer } }
+
+  /// The loop plays: on, in a window, with animations allowed and Reduce Motion off.
+  private var loops: Bool {
+    on && window != nil && Motion.animationsAllowed && !Motion.reduceMotion && AnimationPolicy.app.enabled
+  }
+
+  /// The switch changed: the lanes fade (ease-in-out 0.2 s at the app's length), the loop starts or stops.
+  func setOn(_ value: Bool, animated: Bool) {
+    guard value != on else { return }
+    on = value
+    let motion = animated ? Motion.scaled(.easeInOut(duration: 0.2)) : nil
+    LayerMotion.set(lanes, "opacity", to: value ? 1 : 0.5, animation: motion, gated: false)
+    for layer in macLayers { LayerMotion.set(layer, "opacity", to: value ? 1 : CGFloat(Self.offMacs), animation: motion, gated: false) }
+    colorDots()
+    updateLoop()
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    updateLoop()
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+    colorDots()
+  }
+
+  override func layout() {
+    super.layout()
+    let size = SetupPreviewSpec.windowSize
+    let scale = max(0.0001, min(bounds.width / size.width, bounds.height / size.height))
+    let w = size.width * scale, h = size.height * scale
+    holder.frame = CGRect(x: (bounds.width - w) / 2, y: (bounds.height - h) / 2, width: w, height: h)
+    let local = holder.bounds
+    let radius = 16 * scale
+    shadowView.frame = local
+    shadowView.show([CardShadow.Card(rect: local, cornerRadius: radius, coverRadius: radius)], animation: nil)
+    glass.frame = local
+    glass.cornerRadius = radius
+    let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    let art = NewPageBackdrop.lavenderSky.look(dark: dark).picture
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    sky.frame = local
+    sky.layer?.cornerRadius = radius
+    skyPicture.contents = art?.image
+    if let art {
+      // Its edges on the screen's pixels, as the new page places it (`NewPage.filledFrame`).
+      skyPicture.frame = NewPage.filledFrame(width: art.image.width, height: art.image.height, in: local,
+                                             scale: window?.backingScaleFactor ?? 2)
+    }
+    CATransaction.commit()
+
+    // The Macs at 23 % and 77 % across, a little above the middle, their names 10 pt under them: each
+    // 120 pt in the window's points, scaled with it.
+    let point = (120 * scale).rounded()
+    for symbol in [left, right] where symbol.pointSize != point { symbol.pointSize = point }
+    let laptop = left.intrinsicContentSize
+    let midY = local.height * 0.46
+    for (view, x) in [(left, local.width * 0.23), (right, local.width * 0.77)] {
+      view.frame = CGRect(x: x - laptop.width / 2, y: midY - laptop.height / 2, width: laptop.width, height: laptop.height)
+    }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    screensView.frame = local
+    var screenColor = NSColor.staticBackground.cgColor
+    effectiveAppearance.performAsCurrentDrawingAppearance { screenColor = NSColor.staticBackground.cgColor }
+    for (screen, view) in zip(screens, [left, right]) {
+      view.layoutSubtreeIfNeeded()
+      guard let hole = view.hole() else { screen.isHidden = true; continue }
+      // One pixel under the glyph's softened edge all round, so no cloud shows in a seam.
+      let px = 1 / (window?.backingScaleFactor ?? 2)
+      screen.isHidden = false
+      screen.frame = hole.rect.offsetBy(dx: view.frame.minX, dy: view.frame.minY).insetBy(dx: -px, dy: -px)
+      screen.cornerRadius = hole.corner * 2
+      screen.backgroundColor = screenColor
+    }
+    CATransaction.commit()
+    for (label, view) in [(leftLabel, left), (rightLabel, right)] {
+      let s = SetupText.size(label)
+      SetupText.place(label, x: view.frame.midX - s.width / 2, y: view.frame.maxY + 10, width: s.width)
+    }
+
+    // The lanes between the screens: from 14 pt past one laptop's edge to 14 pt before the other's, level with the
+    // screens' middle, 20 pt apart.
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    lanesView.frame = local
+    let start = left.frame.maxX + 14, end = right.frame.minX - 14
+    let screenMid = left.frame.minY + laptop.height * 0.4
+    let d: CGFloat = 9
+    let step = Self.dotsPerLane > 1 ? (end - start - d) / CGFloat(Self.dotsPerLane - 1) : 0
+    for (dot, lane, index) in dots {
+      let y = screenMid + (lane == 0 ? -10 : 10) - d / 2
+      dot.frame = CGRect(x: start + CGFloat(index) * step, y: y, width: d, height: d)
+      dot.cornerRadius = d / 2
+    }
+    CATransaction.commit()
+    colorDots()
+  }
+
+  private func colorDots() {
+    var color: CGColor = SetupColors.accent.cgColor
+    if !on { effectiveAppearance.performAsCurrentDrawingAppearance { color = NSColor.tertiaryLabelColor.cgColor } }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    for dot in dots { dot.layer.backgroundColor = color }
+    CATransaction.commit()
+  }
+
+  /// Each dot dim (22 %) and lit (100 %) in turn: a dot's light rises and falls over 30 % of the loop, the next dot on its
+  /// lane 8 % of the loop later, the top lane from the left, the bottom one from the right.
+  private func updateLoop() {
+    for dot in dots { dot.layer.removeAnimation(forKey: "dew.sync") }
+    guard loops else {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      for dot in dots { dot.layer.opacity = 1 }
+      CATransaction.commit()
+      return
+    }
+    let now = CACurrentMediaTime()
+    for (layer, lane, index) in dots {
+      layer.opacity = 0.22
+      let order = lane == 0 ? index : Self.dotsPerLane - 1 - index
+      let pulse = CAKeyframeAnimation(keyPath: "opacity")
+      pulse.values = [0.22, 1, 0.22, 0.22]
+      pulse.keyTimes = [0, 0.15, 0.3, 1]
+      // motion: a loop keeps its designed period (design rule M1).
+      pulse.duration = Self.period
+      pulse.repeatCount = .infinity
+      // motion: the loop's phase, in parts of its designed period.
+      pulse.beginTime = layer.convertTime(now, from: nil) - Self.period + Double(order) * Self.period * 0.08
+      pulse.isRemovedOnCompletion = false
+      layer.add(pulse, forKey: "dew.sync")
+    }
+  }
+}

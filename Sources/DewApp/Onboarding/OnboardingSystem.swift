@@ -185,8 +185,12 @@ final class OnboardingSystem {
     }
     model.canLeave = { [weak self] page in await self?.canLeave(page) ?? true }
     model.onComplete = { [weak self] in self?.finish() }
-    // A build without Dew Agent has no AI or Connect agents page.
-    model.leftOut = { AppExtras.onboarding == nil ? [.ai, .agents] : [] }
+    // A build without Dew Agent has no AI or Connect agents page; one without Dew's server has no Sync.
+    model.leftOut = { [weak commands] in
+      var out: Set<OnboardingPage> = AppExtras.onboarding == nil ? [.ai, .agents] : []
+      if commands?.env.backend == nil { out.insert(.sync) }
+      return out
+    }
     if preloadDefaultBrowser, needsOnboarding { refreshDefaultBrowser() }
   }
 
@@ -224,6 +228,7 @@ final class OnboardingSystem {
   private func canLeave(_ page: OnboardingPage) async -> Bool {
     switch page {
     case .apps: applyPickedApps()
+    case .sync: applySyncChoice()
     case .agents: return await agents?.apply() ?? true
     case .browsing: installDewAdBlocker()
     case .defaultBrowser: return await makeDewDefault()
@@ -246,6 +251,7 @@ final class OnboardingSystem {
     updatePath()
     model.go(to: page)
     setUpWithDew = state.setUpWithDew ?? true
+    syncOn = state.syncOn ?? true
   }
 
   private var currentImportEligibleForDewAgent: Bool? {
@@ -270,7 +276,8 @@ final class OnboardingSystem {
       showsApps: model.showsApps,
       importEligibleForDewAgent: currentImportEligibleForDewAgent,
       importBroughtSpaces: currentImportBroughtSpaces,
-      setUpWithDew: setUpWithDew
+      setUpWithDew: setUpWithDew,
+      syncOn: syncOn
     )
   }
 
@@ -785,6 +792,28 @@ final class OnboardingSystem {
   func closeUsageStats() {
     model.moveWithinPage(back: true)
     showingUsageStats = false
+  }
+
+  /// The Sync step's switch (`SyncColumn`): on unless the person turns it off on the page. It's only a choice until
+  /// they leave the step forwards (`applySyncChoice`), so nothing goes up while they're still deciding. Kept with setup's
+  /// progress, so Back to it after a relaunch shows what they chose.
+  private(set) var syncOn = true {
+    didSet { if oldValue != syncOn { saveProgressIfActive() } }
+  }
+
+  func setSync(_ on: Bool) { syncOn = on }
+
+  /// Leaving the Sync step: on, auto-sync's Workspaces & Pages (everything live sync carries; Cookies stays as it was);
+  /// off, auto-sync off on this Mac. As Settings › Account › Sync sets it (live sync itself only runs for the account
+  /// that owns the open data).
+  private func applySyncChoice() {
+    // Sync is installed at launch (`services.sync`), long before anyone reaches this step.
+    guard let sync = env.backend?.sync else { return }
+    // Their choice stands: a synced library seen later in setup doesn't turn sync back on (`syncLibraryOnNewMac`).
+    if let app, let id = env.backend?.account.profile?.userID { app.defaults.set(true, forKey: AppState.syncLibraryKey(id)) }
+    let wanted: AutoSyncOptions = syncOn ? sync.autoSync.union(.session) : []
+    guard wanted != sync.autoSync else { return }
+    sync.setAutoSync(wanted, showNotification: false)
   }
 
   /// Settings › AI's "AI" switch: every Dew AI feature.

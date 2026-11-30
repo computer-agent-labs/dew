@@ -334,6 +334,50 @@ final class SetupSymbol: SetupDecor {
     glyph.contentsScale = g.scale
     glyph.frame = CGRect(x: (bounds.width - g.size.width) / 2, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
   }
+
+  /// The see-through middle the glyph draws around (a laptop's screen), in this view's points, and the inset of its top
+  /// corners: found in the drawn picture's ink, down its middle and then across. Nil when the glyph has no such hole.
+  func hole() -> (rect: CGRect, corner: CGFloat)? {
+    guard let g = render() else { return nil }
+    let w = g.image.width, h = g.image.height
+    guard w > 4, h > 4 else { return nil }
+    var pixels = [UInt8](repeating: 0, count: w * h * 4)
+    let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
+      guard let context = CGContext(data: bytes.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                    space: CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+      else { return false }
+      context.draw(g.image, in: CGRect(x: 0, y: 0, width: w, height: h))
+      return true
+    }
+    guard drawn else { return nil }
+    // The outline is the glyph's strongest ink; a faint wash inside it (the laptop's screen is tinted) is still the
+    // hole. Half the strongest counts, so the hole stops at the middle of the edge's softened pixels.
+    var strongest: UInt8 = 0
+    for i in stride(from: 3, to: pixels.count, by: 4) where pixels[i] > strongest { strongest = pixels[i] }
+    guard strongest > 0 else { return nil }
+    let edge = strongest / 2
+    func ink(_ x: Int, _ y: Int) -> Bool { pixels[(y * w + x) * 4 + 3] > edge }
+    let cx = w / 2
+    var y = 0
+    while y < h, !ink(cx, y) { y += 1 }
+    while y < h, ink(cx, y) { y += 1 }
+    let top = y
+    while y < h, !ink(cx, y) { y += 1 }
+    let bottom = y
+    guard top < h, bottom < h, bottom - top > 2 else { return nil }
+    let row = (top + bottom) / 2
+    var left = cx, right = cx
+    while left > 0, !ink(left - 1, row) { left -= 1 }
+    while right < w - 1, !ink(right + 1, row) { right += 1 }
+    guard left > 0, right < w - 1, right - left > 2 else { return nil }
+    var firstRow = cx
+    while firstRow > left, !ink(firstRow - 1, top) { firstRow -= 1 }
+    let s = g.scale
+    let rect = CGRect(x: CGFloat(left) / s, y: CGFloat(top) / s, width: CGFloat(right - left + 1) / s,
+                      height: CGFloat(bottom - top) / s)
+    return (rect.offsetBy(dx: glyph.frame.minX, dy: glyph.frame.minY), CGFloat(firstRow - left) / s)
+  }
 }
 
 /// A button the setup draws itself: pressed while held with the pointer on it, acting on release. `press` is its

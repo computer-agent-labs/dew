@@ -60,7 +60,7 @@ extension OnboardingSystem {
     case .appIcon:
       // The Dock under the window, the icon picked in it.
       spec.overlay = .dock(icon: appIcon.rawValue)
-    case .look, .basics, .ai, .agents, .defaultBrowser, .welcome:
+    case .look, .basics, .sync, .ai, .agents, .defaultBrowser, .welcome:
       break
     }
     if model.page != .importData, colorScheme == .magic { spec.frameTint = previewMagicTint.opacity(0.15) }
@@ -111,8 +111,8 @@ extension OnboardingSystem {
 // MARK: - The setup view
 
 /// The setup in the card (SetupPages.swift's `SetupView`, in AppKit): `SetupCard` with the step's column on the left
-/// and, on the right, the app (`SetupAppPreview`, the spec `OnboardingSystem.appPreviewSpec` gives) or, on the last
-/// step, the member card. A new column (the page, and on the import page its stage) comes in from 12 pt to the side it
+/// and, on the right, the app (`SetupAppPreview`, the spec `OnboardingSystem.appPreviewSpec` gives), on the Sync step
+/// two Macs syncing (`SetupSyncPicture`), or, on the last step, the member card. A new column (the page, and on the import page its stage) comes in from 12 pt to the side it
 /// goes (ease-out 0.25 s after 0.08 s) while the old one fades out (ease-in 0.12 s); the app changes with the step under
 /// ease-in-out 0.3 s; the member card comes in from 96 % (ease-in-out 0.35 s) as the app fades. `pageDidAppear` runs on
 /// every page, the first included.
@@ -127,7 +127,11 @@ final class SetupView: NSView {
   private var columnKey = ""
   private var page: OnboardingPage
   private var showsWelcome = false
+  /// What the right side shows: the app, two Macs syncing (the Sync step) or the member card (the welcome).
+  private enum Right { case app, sync, welcome }
+  private var right = Right.app
   private var preview: SetupAppPreview?
+  private var syncPicture: SetupSyncPicture?
   private var member: NSView?
   private var memberCard: MemberCardView?
   private var shownSpec: SetupPreviewSpec?
@@ -156,11 +160,12 @@ final class SetupView: NSView {
     card.layoutSubtreeIfNeeded()
     needsLayout = true
     showColumn(key: currentColumnKey, animated: false)
-    showRight(welcome: page == .welcome, animated: false)
+    showRight(rightFor(page), animated: false)
     observation = StateObservation(read: { [weak self] in
       guard let self else { return }
       _ = self.currentColumnKey
       _ = self.model.isBack
+      if self.model.page == .sync { _ = self.system.syncOn }
       if self.model.page == .welcome {
         _ = self.system.memberName
         _ = self.system.memberSince
@@ -203,15 +208,17 @@ final class SetupView: NSView {
     let key = currentColumnKey
     let keyChanged = key != columnKey
     let welcome = model.page == .welcome
-    let welcomeChanged = welcome != showsWelcome
+    let wanted = rightFor(model.page)
     if keyChanged {
       // A drag going on ends with its column (Return mid-drag moved the step on): its copy goes, and no drop lands on
       // another page.
       finishPickDrag(landedIn: nil, animated: false)
       showColumn(key: key, animated: true)
     }
-    if welcomeChanged {
-      showRight(welcome: welcome, animated: true)
+    if wanted != right {
+      showRight(wanted, animated: true)
+    } else if wanted == .sync {
+      syncPicture?.setOn(system.syncOn, animated: true)
     } else if welcome {
       memberCard?.update(.init(name: system.memberName, memberSince: system.memberSince, look: system.memberLook))
       if memberCard?.fixedTilt != system.memberCardTiltForSnapshots { memberCard?.fixedTilt = system.memberCardTiltForSnapshots }
@@ -275,6 +282,7 @@ final class SetupView: NSView {
       return LookColumn(app: app, system: system)
     case .appIcon: return AppIconColumn(app: app, system: system)
     case .basics: return SearchColumn(app: app, system: system)
+    case .sync: return SyncColumn(app: app, system: system)
     case .ai: return AIColumn(app: app, system: system)
     // A build without it has no such page (`OnboardingModel.path`).
     case .agents: return system.agents?.column(app: app, system: system) ?? NSView()
@@ -289,12 +297,29 @@ final class SetupView: NSView {
 
   // MARK: The right side
 
-  private func showRight(welcome: Bool, animated: Bool) {
-    showsWelcome = welcome
+  private func rightFor(_ page: OnboardingPage) -> Right {
+    switch page {
+    case .welcome: return .welcome
+    case .sync: return .sync
+    default: return .app
+    }
+  }
+
+  private func showRight(_ kind: Right, animated: Bool) {
+    right = kind
+    showsWelcome = kind == .welcome
     // `.animationWrapper(.easeInOut(duration: 0.35), value: model.page == .welcome)`.
     let animation = animated ? AnimationPolicy.app(.easeInOut(duration: 0.35)) : nil
     let slot = card.rightSlot
-    if welcome {
+    // What leaves: the member card shrinks to 96 % as it fades, the others only fade.
+    if kind != .welcome, let member { SetupTransition.remove(member, animation: animation, scale: 0.96) }
+    if kind != .welcome { member = nil; memberCard = nil }
+    if kind != .app, let preview { SetupTransition.remove(preview, animation: animation) }
+    if kind != .app { preview = nil; shownSpec = nil }
+    if kind != .sync, let syncPicture { SetupTransition.remove(syncPicture, animation: animation) }
+    if kind != .sync { syncPicture = nil }
+    switch kind {
+    case .welcome:
       // `MemberCard`: it fills the right side and tilts toward the pointer anywhere over it.
       let cardView = MemberCardView(content: .init(name: system.memberName, memberSince: system.memberSince, look: system.memberLook),
                                         idPrefix: "setup")
@@ -307,10 +332,16 @@ final class SetupView: NSView {
       SetupTransition.insert(cardView, animation: animation, scale: 0.96)
       member = cardView
       memberCard = cardView
-      if let preview { SetupTransition.remove(preview, animation: animation) }
-      preview = nil
-      shownSpec = nil
-    } else {
+    case .sync:
+      // Two Macs on the app's glass frame, dots going both ways between them while the switch is on.
+      let picture = SetupSyncPicture(app: app, on: system.syncOn)
+      slot.addSubview(picture)
+      picture.frame = slot.bounds
+      picture.autoresizingMask = [.width, .height]
+      ViewAnchors.tag(picture, "setup.syncPicture")
+      SetupTransition.insert(picture, animation: animation)
+      syncPicture = picture
+    case .app:
       let spec = system.appPreviewSpec
       let picture = SetupAppPreview(app: app, spec: spec)
       shownSpec = spec
@@ -319,9 +350,6 @@ final class SetupView: NSView {
       ViewAnchors.tag(picture, "setup.preview")
       SetupTransition.insert(picture, animation: animation)
       preview = picture
-      if let member { SetupTransition.remove(member, animation: animation, scale: 0.96) }
-      member = nil
-      memberCard = nil
     }
   }
 

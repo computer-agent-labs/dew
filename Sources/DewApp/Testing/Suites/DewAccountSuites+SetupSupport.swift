@@ -17,6 +17,7 @@ extension DewAccountSuites {
     let mode: ShortcutMappingMode
     let singleKeys: Bool
     let aiEnabled: Bool?
+    let autoSync: AutoSyncOptions?
     let workspace: Workspace?
     let applets: Set<UUID>
     let workspaces: [Workspace]
@@ -30,6 +31,7 @@ extension DewAccountSuites {
       mode = settings?.shortcutMappingMode ?? .modern
       singleKeys = settings?.enableSingleKeyShortcuts ?? true
       aiEnabled = app.backend?.ai.enabled
+      autoSync = app.backend?.sync?.autoSync
       workspace = app.currentWorkspace
       applets = Set(app.library.allApplets.map(\.id))
       workspaces = app.library.workspaces
@@ -44,6 +46,8 @@ extension DewAccountSuites {
         env.settings.settings.enableSingleKeyShortcuts = singleKeys
       }
       if let aiEnabled { app.backend?.ai.enabled = aiEnabled }
+      // The Sync step's choice, applied on its Continue.
+      if let autoSync, let sync = app.backend?.sync, sync.autoSync != autoSync { sync.setAutoSync(autoSync, showNotification: false) }
       for tab in app.library.allApplets where !applets.contains(tab.id) { app.library.removeApplet(tab) }
       // An import into a library of one empty Home takes the Home away: it comes back where it was.
       for (index, kept) in workspaces.enumerated() where !app.library.workspaces.contains(where: { $0 === kept }) {

@@ -6,9 +6,10 @@ import Observation
 /// basics, the default browser, then the welcome card. Sign-in itself is the card's first state, before these. The
 /// basics are split over several pages: `basics` is Search your way, keeping its raw value so a setup saved on it picks
 /// up there; `browsing` is Browse in peace, after it. `appIcon`: Settings' App icon choices, after the look. `ai`: AI
-/// on or off, its own page, after Search your way.
+/// on or off, its own page, after Search your way. `sync`: what syncs, how, and its switch, between Search your way and
+/// AI.
 public enum OnboardingPage: String, CaseIterable, Sendable {
-  case importData = "import", apps, look, appIcon, basics, ai, agents, browsing, defaultBrowser, welcome
+  case importData = "import", apps, look, appIcon, basics, sync, ai, agents, browsing, defaultBrowser, welcome
 }
 
 /// Where the import page is: picking a browser, picking its profiles (when it has two or more), what comes over,
@@ -18,7 +19,7 @@ public enum OnboardingImportStage: String, Sendable {
 }
 
 /// The setup's pages and where it is among them. The path skips Pick your apps when the import brought applets (Arc's
-/// favorites, Zen's essentials), so the step dots count 8 there and 9 when apps show. Continue runs the page's gate (the
+/// favorites, Zen's essentials), so the step dots count 10 there and 11 when apps show. Continue runs the page's gate (the
 /// default-browser prompt) and moves on; back is the header's chevron; the last page completes.
 @MainActor
 @Observable
@@ -158,9 +159,11 @@ public struct OnboardingStateStore: Sendable {
     public var importBroughtSpaces: Bool?
     /// Whether the Welcome card's "Set Up with Dew" checkbox stayed checked.
     public var setUpWithDew: Bool?
+    /// The Sync step's switch, as they left it.
+    public var syncOn: Bool?
     public init(completed: Bool = false, completedAt: Date? = nil, page: String? = nil, startedFresh: Bool? = nil,
                 importLanded: Bool? = nil, showsApps: Bool? = nil, importEligibleForDewAgent: Bool? = nil,
-                importBroughtSpaces: Bool? = nil, setUpWithDew: Bool? = nil) {
+                importBroughtSpaces: Bool? = nil, setUpWithDew: Bool? = nil, syncOn: Bool? = nil) {
       self.completed = completed
       self.completedAt = completedAt
       self.page = page
@@ -170,6 +173,7 @@ public struct OnboardingStateStore: Sendable {
       self.importEligibleForDewAgent = importEligibleForDewAgent
       self.importBroughtSpaces = importBroughtSpaces
       self.setUpWithDew = setUpWithDew
+      self.syncOn = syncOn
     }
 
     /// Where setup picks up: a page past the import's (the import page itself starts over, its flow isn't kept).
@@ -193,12 +197,12 @@ public struct OnboardingStateStore: Sendable {
   /// Setup is on `page` (not done yet): kept for a relaunch.
   public func saveProgress(page: OnboardingPage, startedFresh: Bool, importLanded: Bool, showsApps: Bool? = nil,
                            importEligibleForDewAgent: Bool? = nil, importBroughtSpaces: Bool? = nil,
-                           setUpWithDew: Bool? = nil) {
+                           setUpWithDew: Bool? = nil, syncOn: Bool? = nil) {
     guard !load().completed else { return }
     try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     let state = State(page: page.rawValue, startedFresh: startedFresh, importLanded: importLanded, showsApps: showsApps,
                       importEligibleForDewAgent: importEligibleForDewAgent, importBroughtSpaces: importBroughtSpaces,
-                      setUpWithDew: setUpWithDew)
+                      setUpWithDew: setUpWithDew, syncOn: syncOn)
     try? JSONEncoder().encode(state).write(to: url, options: .atomic)
   }
 
