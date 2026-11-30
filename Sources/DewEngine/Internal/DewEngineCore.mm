@@ -1,6 +1,7 @@
 // DewEngineCore: Chromium lifecycle, command line, profiles (request contexts), downloads, shutdown.
 #import "DewInternal.h"
 #import "DewClient.h"
+#import "DewEngineInfo.h"
 #import "DewPumpActivity.h"
 #include "DewQuitMarks.h"
 #include "DewFeatureSwitches.h"
@@ -464,10 +465,10 @@ static std::string PatchSwitch(const char* name) {
   return std::string("dew-") + name;
 }
 
-// Chromium patches in the CEF framework (packaging writes DewChromiumPatches into its Info.plist).
+// Chromium patches in the CEF framework (scripts/build-codec-cef.sh lists them in its Info.plist: DewChromiumPatches;
+// DewEngineInfo.h).
 NSArray<NSString*>* ChromiumPatches() {
-  id v = CEFInfoDictionary()[@"DewChromiumPatches"];
-  return [v isKindOfClass:NSArray.class] ? v : @[];
+  return EngineInfoPatches(CEFInfoDictionary());
 }
 
 // "High refresh rate", live (Chromium patch 0027, `DewEngineSettings.liveMainFrameRate`): every renderer starts with

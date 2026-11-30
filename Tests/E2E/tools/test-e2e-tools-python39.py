@@ -115,7 +115,6 @@ class BuildManifest(unittest.TestCase):
             (framework / 'Chromium Embedded Framework').write_bytes(engine)
             (app / 'Contents/Info.plist').write_bytes(plistlib.dumps(
                 dict(CFBundleExecutable='Dew', CFBundleShortVersionString='1.2', CFBundleVersion='34')))
-            (framework / 'Resources/Info.plist').write_bytes(plistlib.dumps(dict(DewEngineBuild='test')))
             (root / 'scripts/one.sh').write_text('echo one\n')
             git = ['git', '-C', str(root), '-c', 'user.name=test', '-c', 'user.email=test@example.invalid']
             subprocess.run(git + ['init', '-q'], check=True)
@@ -125,12 +124,18 @@ class BuildManifest(unittest.TestCase):
                 (tools / 'sw_vers').write_text('#!/bin/sh\necho 0\n')
                 (tools / 'sw_vers').chmod(0o755)
             output = tmp / 'build-identity.json'
-            subprocess.run([sys.executable, str(TOOLS / 'build-manifest.py'), str(app), str(root), str(output)], check=True,
-                           env=dict(os.environ, PATH=str(tools) + os.pathsep + os.environ['PATH']))
-            data = json.loads(output.read_text())
+            # The engine's labels: Dew<Name>.
+            for label, labels, build, patches in (
+                    ('labels', dict(DewEngineBuild='test', DewChromiumPatches=['0001-a']), 'test', ['0001-a']),
+                    ('none (stock)', {}, 'dev', [])):
+                with self.subTest(label):
+                    (framework / 'Resources/Info.plist').write_bytes(plistlib.dumps(labels))
+                    subprocess.run([sys.executable, str(TOOLS / 'build-manifest.py'), str(app), str(root), str(output)],
+                                   check=True, env=dict(os.environ, PATH=str(tools) + os.pathsep + os.environ['PATH']))
+                    data = json.loads(output.read_text())
+                    self.assertEqual((data['engineBuild'], data['patches']), (build, patches))
             self.assertEqual(data['executableSHA256'], hashlib.sha256(executable).hexdigest())
             self.assertEqual(data['engineSHA256'], hashlib.sha256(engine).hexdigest())
-            self.assertEqual(data['engineBuild'], 'test')
             self.assertEqual((data['version'], data['build']), ('1.2', '34'))
             self.assertEqual(len(data['sourceRevision']), 40)
 
