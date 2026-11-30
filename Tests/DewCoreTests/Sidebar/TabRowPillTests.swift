@@ -7,9 +7,10 @@ import XCTest
 @MainActor
 final class TabRowPillTests: XCTestCase {
   private func pill(active: Bool = false, primary: Bool = false, secondary: Bool = false, current: Bool = true,
-                    appletOpen: Bool = false, sideShown: Bool = false, hovered: Bool = false, placeholder: Bool = false) -> TabRowPill {
+                    appletOpen: Bool = false, sideShown: Bool = false, hovered: Bool = false, placeholder: Bool = false,
+                    agentsHub: Bool = false) -> TabRowPill {
     TabRowPill(isActive: active, isPrimary: primary, isSecondary: secondary, inCurrentWorkspace: current, appletOpen: appletOpen,
-               sideShown: sideShown, hovered: hovered, isDragPlaceholder: placeholder)
+               sideShown: sideShown, hovered: hovered, isDragPlaceholder: placeholder, agentsHub: agentsHub)
   }
 
   func testTheActivePageIsTintedAndEmbossed() {
@@ -29,6 +30,20 @@ final class TabRowPillTests: XCTestCase {
     XCTAssertEqual(pill(primary: true), TabRowPill(fill: .grey, isEmbossed: true))
     // Focus on the main page: the side page while the split screen shows it.
     XCTAssertEqual(pill(secondary: true, sideShown: true), TabRowPill(fill: .grey, isEmbossed: true))
+  }
+
+  func testTheAgentsHubLightsOnlyThePageWithTheKeyboard() {
+    // Focus on the side page: the chat's row is plain.
+    XCTAssertEqual(pill(primary: true, sideShown: true, agentsHub: true), TabRowPill(fill: .none, isEmbossed: false))
+    XCTAssertEqual(pill(active: true, secondary: true, sideShown: true, agentsHub: true), TabRowPill(fill: .tint, isEmbossed: true))
+    // Focus on the chat: the side page's row is plain.
+    XCTAssertEqual(pill(secondary: true, sideShown: true, agentsHub: true), TabRowPill(fill: .none, isEmbossed: false))
+    XCTAssertEqual(pill(active: true, primary: true, sideShown: true, agentsHub: true), TabRowPill(fill: .tint, isEmbossed: true))
+    // Still lifted under the pointer.
+    XCTAssertEqual(pill(primary: true, sideShown: true, hovered: true, agentsHub: true), TabRowPill(fill: .hover, isEmbossed: true))
+    // The split screen closed with the keyboard left on the side pane (⌘→): the chat, the page on screen, is the lit one.
+    XCTAssertEqual(pill(primary: true, sideShown: false, agentsHub: true), TabRowPill(fill: .tint, isEmbossed: true))
+    XCTAssertEqual(pill(active: true, secondary: true, sideShown: false, agentsHub: true), TabRowPill(fill: .none, isEmbossed: false))
   }
 
   func testTheSidePageWithTheSplitScreenClosedKeepsItsGreyFlat() {

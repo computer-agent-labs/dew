@@ -1294,7 +1294,7 @@ final class TabRow: NSView {
         pill = TabRowPill(isActive: pillActive, isPrimary: isPrimary, isSecondary: isSecondary, inCurrentWorkspace: inCurrent,
                           appletOpen: applet,
                           sideShown: preview ? tab.workspace?.secondaryTab != nil : row.windowSplitShowsSide, hovered: hovered,
-                          isDragPlaceholder: dragged)
+                          isDragPlaceholder: dragged, agentsHub: workspace?.isAgents == true)
         activeInList = active
       }
       highlighted = row.isHighlighted
