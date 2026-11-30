@@ -560,7 +560,12 @@ final class SidebarCreateMenu: NSView {
     setAccessibilityLabel("Create")
     setAccessibilityIdentifier("sidebar.createMenu")
     ViewAnchors.tag(self, "sidebar.createMenu")
+    // A drawn icon's outline made after the rows drew: laid out (and so drawn) again (`CommandIcons.changed`).
+    iconsWatch = CommandIconsWatch { [weak self] in self?.rows.values.forEach { $0.needsLayout = true } }
   }
+
+  /// Draws the rows again when a drawn icon's outline is made.
+  private var iconsWatch: CommandIconsWatch?
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }

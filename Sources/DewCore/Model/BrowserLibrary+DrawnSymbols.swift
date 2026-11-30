@@ -63,15 +63,22 @@ extension BrowserLibrary {
 
   /// A symbol as another Mac has it (live sync): made, or replaced whole. Kept even when this Dew can't draw it (a newer
   /// format): it goes back unchanged.
-  func takeSyncedDrawnSymbol(_ symbol: DrawnSymbol) {
-    if let i = drawnSymbols.firstIndex(where: { $0.id == symbol.id }) {
-      guard drawnSymbols[i] != symbol else { return }
-      drawnSymbols[i] = symbol
-    } else {
-      drawnSymbols.append(symbol)
-      drawnSymbols.sort(by: Self.drawnOrder)
+  func takeSyncedDrawnSymbol(_ symbol: DrawnSymbol) { takeSyncedDrawnSymbols([symbol], deleting: []) }
+
+  /// A sync's symbols taken in at once (`LiveSyncApplier`): those deleted on another Mac removed, then each one made or
+  /// replaced whole, as `takeSyncedDrawnSymbol` does. One change to `drawnSymbols`, so the catalog takes them in once
+  /// (`DrawnSymbolCatalog.take`) however many came.
+  func takeSyncedDrawnSymbols(_ incoming: [DrawnSymbol], deleting: Set<UUID>) {
+    var byID = Dictionary(drawnSymbols.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    var touched: [UUID] = []
+    for id in deleting where byID.removeValue(forKey: id) != nil { touched.append(id) }
+    for symbol in incoming where byID[symbol.id] != symbol {
+      byID[symbol.id] = symbol
+      touched.append(symbol.id)
     }
-    changeLog.touchDrawnSymbol(symbol.id)
+    guard !touched.isEmpty else { return }
+    drawnSymbols = byID.values.sorted(by: Self.drawnOrder)
+    touched.forEach(changeLog.touchDrawnSymbol)
   }
 
   static func drawnOrder(_ a: DrawnSymbol, _ b: DrawnSymbol) -> Bool { (a.createdAt, a.id.uuidString) < (b.createdAt, b.id.uuidString) }

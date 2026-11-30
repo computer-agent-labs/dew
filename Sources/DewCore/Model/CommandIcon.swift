@@ -9,8 +9,8 @@ public enum CommandIcon: Hashable, Sendable {
   case symbol(String)
   /// One emoji ("🚀", `TweakCheck.isOneEmoji`).
   case emoji(String)
-  /// A symbol Dew Agent drew, by its id (the custom-symbol design's own records): parsed, kept and synced as it is; this
-  /// build doesn't draw it (`CommandIcons.spec`), so the command shows Dew's icon.
+  /// A symbol drawn for the person (`DrawnSymbol`), by its id (lowercase UUID text): drawn while this Mac has it
+  /// (`DrawnSymbolCatalog`); until its record syncs in, the command shows Dew's icon and the choice is kept.
   case custom(String)
   /// A kind a newer build added, as its whole token: kept as it is, never drawn.
   case unknown(String)
@@ -46,11 +46,10 @@ public struct CommandIconProblem: Error, Equatable, Sendable, CustomStringConver
 }
 
 /// The person's icons, as every surface draws them (`icon(for:in:)`), names them (`describe`) and takes a new one
-/// (`check`). The custom-symbol design (another PR) fills in `.custom` here, in `spec`, `describe` and `check`: nothing
-/// else changes.
+/// (`check`). A drawn symbol (`.custom`) is looked up in `DrawnSymbolCatalog`, from any thread.
 public enum CommandIcons {
-  /// Posted when what a command's icon draws may have changed: the layout's icons (`Preferences.buttonLayout`), and, once
-  /// the custom-symbol design is in, its symbols (one can sync after the icon that names it). Surfaces that draw a
+  /// Posted when what a command's icon draws may have changed: the layout's icons (`Preferences.buttonLayout`), and the
+  /// drawn symbols (`DrawnSymbolCatalog`: one can sync after the icon that names it). Surfaces that draw a
   /// command's icon outside an observation of the layout redraw on it.
   public static let changed = Notification.Name("DewCommandIconsChanged")
 
@@ -58,13 +57,15 @@ public enum CommandIcons {
   /// symbol from a newer macOS, a drawn symbol, a newer build's kind).
   public static func icon(for id: CommandID, in layout: ButtonLayout) -> IconSpec? { layout.icons[id].flatMap(spec) }
 
-  /// An icon as `IconSpec` draws it: a symbol this Mac has and an emoji (as workspace icons are drawn); nil otherwise.
+  /// An icon as `IconSpec` draws it: a symbol this Mac has, an emoji (as workspace icons are drawn), a drawn symbol this
+  /// Mac has and can draw; nil otherwise.
   public static func spec(_ icon: CommandIcon) -> IconSpec? {
     switch icon {
     case .symbol(let name): return symbolExists(name) ? .symbol(name) : nil
     case .emoji(let emoji): return TweakCheck.isOneEmoji(emoji) ? .symbol(emoji) : nil
-    // The custom-symbol design maps it to its drawing (`IconSpec.drawn(id)`) once its store has the symbol.
-    case .custom: return nil
+    case .custom(let id):
+      guard let uuid = DrawnSymbol.id(from: id), DrawnSymbolCatalog.lookUp(uuid)?.isDrawable == true else { return nil }
+      return .drawn(id)
     case .unknown: return nil
     }
   }
@@ -74,21 +75,28 @@ public enum CommandIcons {
     switch icon {
     case .symbol(let name): return name
     case .emoji(let emoji): return emoji
-    // The custom-symbol design names it ("Teapot (drawn)").
-    case .custom: return "a drawn symbol"
+    case .custom(let id):
+      return DrawnSymbol.id(from: id).flatMap(DrawnSymbolCatalog.lookUp).map { "\($0.name) (drawn)" } ?? "a drawn symbol"
     case .unknown: return "an icon from a newer Dew"
     }
   }
 
   /// The one check `dew buttons icon` and Dew Agent's `buttons` tool run on an icon as typed: an SF Symbol this Mac has
-  /// (`symbol:` optional), or one emoji (`emoji:` optional); nil for `default`, which puts back Dew's. A symbol it
-  /// doesn't have names close ones that it does, for one retry.
+  /// (`symbol:` optional), one emoji (`emoji:` optional), or a drawn symbol this Mac has, a draft included
+  /// (`custom:<id>`); nil for `default`, which puts back Dew's. A symbol it doesn't have names close ones that it does,
+  /// for one retry.
   public static func check(_ text: String) throws -> CommandIcon? {
     var typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !typed.isEmpty else { throw CommandIconProblem("Name an icon: an SF Symbol's name, or one emoji.") }
     if ["default", "dew", "dew's", "reset", "none"].contains(typed.lowercased()) { return nil }
-    // The custom-symbol design accepts the ids its store knows here.
-    if typed.lowercased().hasPrefix("custom:") { throw CommandIconProblem("Custom symbols aren't here yet.") }
+    if typed.lowercased().hasPrefix("custom:") {
+      let id = String(typed.dropFirst("custom:".count)).lowercased()
+      guard let uuid = DrawnSymbol.id(from: id), let known = DrawnSymbolCatalog.lookUp(uuid) else {
+        throw CommandIconProblem("There's no drawn icon \(typed) on this Mac.")
+      }
+      guard known.isDrawable else { throw CommandIconProblem("\(known.name) can't be drawn by this Dew.") }
+      return .custom(id)
+    }
     if typed.hasPrefix("emoji:") { typed = String(typed.dropFirst("emoji:".count)) }
     if TweakCheck.isOneEmoji(typed) { return .emoji(typed) }
     if typed.hasPrefix("symbol:") { typed = String(typed.dropFirst("symbol:".count)) }

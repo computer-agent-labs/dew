@@ -207,6 +207,9 @@ final class AppServices {
     preferences = Preferences(defaults: defaults)
     // "Your buttons": a deleted command tweak's buttons go with it (here or by sync); one that's only off stays, hidden.
     library.tweakRemoved.append { [preferences] id in preferences.buttonLayout.removeCommand(UserCommands.id(id)) }
+    // A drawn symbol a command's icon names is in use: never trimmed past the cap (`BrowserLibrary.trimDrawnSymbols`).
+    library.feedsDrawnSymbolCatalog = true
+    library.drawnSymbolInUse = { [preferences] id in preferences.buttonLayout.icons.values.contains(.custom(DrawnSymbol.text(for: id))) }
     let onboardingCompleted = LaunchPrefetch.onboardingState(for: userDataDirectory)?.completed
       ?? OnboardingStateStore(userDataDirectory: userDataDirectory).load().completed
     tips = Tips(defaults: defaults, isOn: { [preferences] in preferences.enableNudges },

@@ -10,6 +10,65 @@ import Foundation
 public enum DrawnSymbolCatalog {
   public static let didChange = Notification.Name("DrawnSymbolCatalog.didChange")
 
+  /// What any thread may ask of a symbol by id (`CommandIcons` names and checks icons off the main actor): its name,
+  /// whether it's a draft, and whether this Dew can draw it. Kept with every change, under `lock`.
+  public struct Known: Equatable, Sendable {
+    public var name: String
+    public var isDraft: Bool
+    public var isDrawable: Bool
+  }
+
+  private nonisolated static let lock = NSLock()
+  nonisolated(unsafe) private static var known: [UUID: Known] = [:]
+
+  /// A symbol by id, from any thread: the library's, else a draft; nil when neither has it.
+  public nonisolated static func lookUp(_ id: UUID) -> Known? {
+    lock.lock()
+    defer { lock.unlock() }
+    return known[id]
+  }
+
+  private static func changed() {
+    var next: [UUID: Known] = [:]
+    for (id, s) in drafts { next[id] = Known(name: s.name, isDraft: true, isDrawable: drawable(s)) }
+    for (id, s) in saved { next[id] = Known(name: s.name, isDraft: false, isDrawable: drawable(s)) }
+    lock.lock()
+    known = next
+    lock.unlock()
+    postSoon()
+  }
+
+  /// Whether `symbol` passes the checks (`DrawnSymbol.isDrawable`, a whole parse), once per source: every change
+  /// rebuilds `known`, and a sync can bring 200 symbols in.
+  private static var checked: [UUID: (svg: String, format: Int, ok: Bool)] = [:]
+  private static func drawable(_ symbol: DrawnSymbol) -> Bool {
+    // Compared, not hashed: the same source is the same string, which compares at once.
+    if let c = checked[symbol.id], c.svg == symbol.svg, c.format == symbol.format { return c.ok }
+    checks += 1
+    let ok = symbol.isDrawable
+    checked[symbol.id] = (symbol.svg, symbol.format, ok)
+    return ok
+  }
+
+  /// How many sources were checked (tests).
+  static var checks = 0
+
+  /// `didChange` and `CommandIcons.changed` once on the main thread's next turn, however many changes and outlines came
+  /// in this one (a library load starts one per symbol): each redraws every listener. A command's icon can name a symbol
+  /// that arrives later (the two sync apart), so what draws command icons draws again.
+  private static var postPending = false
+  private static func postSoon() {
+    guard !postPending else { return }
+    postPending = true
+    DispatchQueue.main.async {
+      MainActor.assumeIsolated {
+        postPending = false
+        NotificationCenter.default.post(name: didChange, object: nil)
+        NotificationCenter.default.post(name: CommandIcons.changed, object: nil)
+      }
+    }
+  }
+
   private static var saved: [UUID: DrawnSymbol] = [:]
   private static var drafts: [UUID: DrawnSymbol] = [:]
   private struct Key: Hashable { var id: UUID; var svg: String; var weight: CGFloat }
@@ -73,7 +132,7 @@ public enum DrawnSymbolCatalog {
       // Still its source: kept, and what draws it draws again.
       if symbol(key.id)?.svg == key.svg {
         outlines[key] = made.path
-        NotificationCenter.default.post(name: didChange, object: nil)
+        postSoon()
       }
       return made
     }
@@ -96,30 +155,59 @@ public enum DrawnSymbolCatalog {
   public static func take(_ symbols: [DrawnSymbol]) {
     let next = Dictionary(symbols.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     guard next != saved else { return }
+    let before = saved
     saved = next
     forgetUnused()
-    // Regular's outlines start now, as the library loads or syncs, so most are made before the first frame draws them.
-    for id in next.keys { if let key = key(id, weight: 0), outlines[key] == nil { _ = start(key) } }
-    NotificationCenter.default.post(name: didChange, object: nil)
+    // The weights the app draws command icons at start now, as the library loads or syncs, so most are made before the
+    // first frame draws them: regular (the top bar, rows, menus), medium (Lazy Search's header, the command bar's) and
+    // semibold (the title pill). Only the new and changed sources: the rest started when they came.
+    for (id, symbol) in next where before[id]?.svg != symbol.svg {
+      for weight in Self.warmWeights { if let key = key(id, weight: weight), outlines[key] == nil { _ = start(key) } }
+    }
+    changed()
   }
 
-  /// A draft Dew Agent drew, shown before the person keeps it (never synced or saved).
-  public static func addDraft(_ symbol: DrawnSymbol) {
+  /// A draft Dew Agent (or `dew symbol draw`) drew, shown before the person keeps it (never synced or saved). Drafts nobody
+  /// used for a day go, and past `maxDrafts` the oldest: never one a card is asking about (`hold`).
+  public static func addDraft(_ symbol: DrawnSymbol, now: Date = Date()) {
+    drafts = drafts.filter { held[$0.key] != nil || now.timeIntervalSince($0.value.createdAt) < Self.draftLife }
     drafts[symbol.id] = symbol
-    NotificationCenter.default.post(name: didChange, object: nil)
+    let spare = drafts.values.filter { $0.id != symbol.id && held[$0.id] == nil }
+      .sorted { ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString) }
+    for old in spare.prefix(max(0, drafts.count - Self.maxDrafts)) { drafts[old.id] = nil }
+    forgetUnused()
+    changed()
   }
+
+  /// At most this many drafts (an outside agent drawing through `dew symbol draw` included).
+  public static let maxDrafts = 20
+
+  /// Drafts a card is asking about: kept past their day and the cap until the card is answered (`release`).
+  private static var held: [UUID: Int] = [:]
+  public static func hold(_ id: UUID) { held[id, default: 0] += 1 }
+  public static func release(_ id: UUID) {
+    guard let n = held[id] else { return }
+    held[id] = n > 1 ? n - 1 : nil
+  }
+
+  /// The weights made ahead (`NSFont.Weight.rawValue`): regular, medium, semibold.
+  static let warmWeights: [CGFloat] = [0, 0.23, 0.3]
+
+  /// How long a draft nobody used is kept.
+  public static let draftLife: TimeInterval = 24 * 3600
 
   public static func removeDrafts(_ ids: some Sequence<UUID>) {
     var changed = false
     for id in ids where drafts.removeValue(forKey: id) != nil { changed = true }
     guard changed else { return }
     forgetUnused()
-    NotificationCenter.default.post(name: didChange, object: nil)
+    Self.changed()
   }
 
   /// Outlines of sources no symbol has any more.
   private static func forgetUnused() {
     outlines = outlines.filter { key, _ in symbol(key.id)?.svg == key.svg }
+    checked = checked.filter { id, _ in symbol(id) != nil }
   }
 
   /// Back to empty (tests).
@@ -128,5 +216,11 @@ public enum DrawnSymbolCatalog {
     drafts = [:]
     outlines = [:]
     making = [:]
+    checked = [:]
+    checks = 0
+    held = [:]
+    lock.lock()
+    known = [:]
+    lock.unlock()
   }
 }

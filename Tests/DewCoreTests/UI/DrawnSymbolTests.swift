@@ -13,6 +13,11 @@ final class DrawnSymbolTests: XCTestCase {
     super.tearDown()
   }
 
+  /// The main queue's next turn, once: the catalog's coalesced notices have gone out.
+  private func drainMain() async {
+    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in DispatchQueue.main.async { done.resume() } }
+  }
+
   // MARK: The subset's checks
 
   /// Model-written, so untrusted: each refusal says what to change.
@@ -121,8 +126,9 @@ final class DrawnSymbolTests: XCTestCase {
 
   // MARK: The library and the catalog
 
-  func testKeepingChecksAndTheCatalogFollows() throws {
+  func testKeepingChecksAndTheCatalogFollows() async throws {
     let library = BrowserLibrary()
+    library.feedsDrawnSymbolCatalog = true
     var changes = 0
     let token = NotificationCenter.default.addObserver(forName: DrawnSymbolCatalog.didChange, object: nil, queue: nil) { _ in changes += 1 }
     defer { NotificationCenter.default.removeObserver(token) }
@@ -135,6 +141,7 @@ final class DrawnSymbolTests: XCTestCase {
     XCTAssertEqual(kept.name, "Ring")
     XCTAssertEqual(DrawnSymbolCatalog.symbol(kept.id), kept)
     XCTAssertNotNil(DrawnSymbolCatalog.outline(kept.id, weight: 0))
+    await drainMain()
     XCTAssertGreaterThan(changes, 0, "what draws it hears of it")
 
     library.removeDrawnSymbol(id: kept.id)
@@ -144,6 +151,67 @@ final class DrawnSymbolTests: XCTestCase {
     library.takeSyncedDrawnSymbol(DrawnSymbol(name: "Later", svg: "<svg2/>", format: 2))
     XCTAssertEqual(library.drawnSymbols.count, 1)
     XCTAssertNil(DrawnSymbolCatalog.outline(library.drawnSymbols[0].id, weight: 0))
+  }
+
+  /// A draft nobody used for a day goes; a drawing job keeps only its finished draft (`DewAgentDrawIconTests`).
+  func testOldDraftsGo() {
+    let old = DrawnSymbol(name: "Old", svg: ring, createdAt: Date(timeIntervalSince1970: 1_000))
+    DrawnSymbolCatalog.addDraft(old, now: Date(timeIntervalSince1970: 1_000))
+    let fresh = DrawnSymbol(name: "Fresh", svg: ring, createdAt: Date(timeIntervalSince1970: 1_000 + DrawnSymbolCatalog.draftLife + 1))
+    DrawnSymbolCatalog.addDraft(fresh, now: fresh.createdAt)
+    XCTAssertNil(DrawnSymbolCatalog.symbol(old.id))
+    XCTAssertNotNil(DrawnSymbolCatalog.symbol(fresh.id))
+  }
+
+  /// At most `maxDrafts` (an outside agent can draw through `dew symbol draw`): the oldest go, never one a card holds.
+  func testDraftsAreCappedButNotOneOnACard() {
+    let start = Date(timeIntervalSince1970: 1_000)
+    let onCard = DrawnSymbol(name: "On a card", svg: ring, createdAt: start)
+    DrawnSymbolCatalog.addDraft(onCard, now: start)
+    DrawnSymbolCatalog.hold(onCard.id)
+    let more = (1...25).map { DrawnSymbol(name: "D\($0)", svg: ring, createdAt: start + Double($0)) }
+    for draft in more { DrawnSymbolCatalog.addDraft(draft, now: draft.createdAt) }
+    let left = ([onCard] + more).filter { DrawnSymbolCatalog.symbol($0.id) != nil }
+    XCTAssertEqual(left.count, DrawnSymbolCatalog.maxDrafts)
+    XCTAssertNotNil(DrawnSymbolCatalog.symbol(onCard.id), "the one on a card stays")
+    XCTAssertNotNil(DrawnSymbolCatalog.symbol(more.last!.id), "the newest stay")
+    XCTAssertNil(DrawnSymbolCatalog.symbol(more[0].id), "the oldest went")
+    // Past its day too, until the card is answered.
+    DrawnSymbolCatalog.addDraft(DrawnSymbol(name: "Later", svg: ring), now: start + DrawnSymbolCatalog.draftLife + 60)
+    XCTAssertNotNil(DrawnSymbolCatalog.symbol(onCard.id))
+    DrawnSymbolCatalog.release(onCard.id)
+    DrawnSymbolCatalog.addDraft(DrawnSymbol(name: "Later still", svg: ring), now: start + DrawnSymbolCatalog.draftLife + 61)
+    XCTAssertNil(DrawnSymbolCatalog.symbol(onCard.id), "then it goes")
+  }
+
+  /// A sync bringing 200 symbols in, even one at a time, checks each source once (a whole parse each, on the main
+  /// thread), not every symbol again with each one: 200 checks, not 20,100.
+  func testManySymbolsCheckEachSourceOnce() async {
+    let library = BrowserLibrary()
+    library.feedsDrawnSymbolCatalog = true
+    // Near the subset's limits: 58 segments of long numbers, each drawing its own.
+    func drawing(_ n: Int) -> String {
+      let points = (0..<58).map { i in
+        String(format: "L%.9f %.9f", 20 + Double((i * 7 + n) % 80), 20 + Double((i * 13 + n) % 80))
+      }
+      return #"<svg viewBox="0 0 120 120"><path d="M20.000000001 20.000000001 "# + points.joined(separator: " ")
+        + #"" fill="none" stroke="black" stroke-linejoin="round" stroke-linecap="round"/></svg>"#
+    }
+    let symbols = (0..<200).map { DrawnSymbol(name: "S\($0)", svg: drawing($0)) }
+    XCTAssertTrue(symbols[0].isDrawable, "a drawing the checks take")
+    let started = Date()
+    for symbol in symbols { library.takeSyncedDrawnSymbol(symbol) }
+    let took = Date().timeIntervalSince(started)
+    XCTAssertEqual(DrawnSymbolCatalog.checks, 200, "each source checked once")
+    XCTAssertLessThan(took, 3, "200 one at a time on the main thread: \(took) s")
+    // A sync's batch: one change, its new sources checked once.
+    let batch = (200..<210).map { DrawnSymbol(name: "S\($0)", svg: drawing($0)) }
+    library.takeSyncedDrawnSymbols(batch, deleting: [symbols[0].id])
+    XCTAssertEqual(DrawnSymbolCatalog.checks, 210)
+    XCTAssertEqual(library.drawnSymbols.count, 209)
+    XCTAssertNil(DrawnSymbolCatalog.lookUp(symbols[0].id), "the deleted one went")
+    XCTAssertEqual(DrawnSymbolCatalog.lookUp(batch[0].id)?.isDrawable, true)
+    await DrawnSymbolCatalog.settle()
   }
 
   func testDraftsAreDrawnButNotKept() async {
@@ -170,6 +238,7 @@ final class DrawnSymbolTests: XCTestCase {
     heard = false
     let made = await DrawnSymbolCatalog.outlineMade(draft.id, weight: 0.4)
     XCTAssertNotNil(made)
+    await drainMain()
     XCTAssertTrue(heard, "what draws it hears it's ready")
     XCTAssertNotNil(DrawnSymbolCatalog.outline(draft.id, weight: 0.4), "kept")
   }
@@ -178,14 +247,16 @@ final class DrawnSymbolTests: XCTestCase {
   /// The library's symbols start at regular as they load or sync, so most are made before the first frame.
   func testPendingMissingAndStartedOnLoad() async {
     let library = BrowserLibrary()
+    library.feedsDrawnSymbolCatalog = true
     let synced = DrawnSymbol(name: "Ring", svg: ring)
     library.takeSyncedDrawnSymbol(synced)
     if case .missing = DrawnSymbolCatalog.state(UUID(), weight: 0) {} else { XCTFail("an id that isn't here is missing") }
     await DrawnSymbolCatalog.settle()
     if case .ready = DrawnSymbolCatalog.state(synced.id, weight: 0) {} else { XCTFail("regular was made as it loaded") }
-    if case .pending = DrawnSymbolCatalog.state(synced.id, weight: 0.3) {} else { XCTFail("semibold is made when asked") }
+    if case .ready = DrawnSymbolCatalog.state(synced.id, weight: 0.3) {} else { XCTFail("semibold too: the title pill's") }
+    if case .pending = DrawnSymbolCatalog.state(synced.id, weight: 0.4) {} else { XCTFail("bold, which nothing warms, is made when asked") }
     await DrawnSymbolCatalog.settle()
-    if case .ready = DrawnSymbolCatalog.state(synced.id, weight: 0.3) {} else { XCTFail("then ready") }
+    if case .ready = DrawnSymbolCatalog.state(synced.id, weight: 0.4) {} else { XCTFail("then ready") }
     let later = DrawnSymbol(name: "Later", svg: "<svg2/>", format: 2)
     library.takeSyncedDrawnSymbol(later)
     if case .missing = DrawnSymbolCatalog.state(later.id, weight: 0) {} else { XCTFail("a newer format is missing, not pending") }
@@ -213,6 +284,29 @@ final class DrawnSymbolTests: XCTestCase {
       let box = try DrawnSymbolOutline.make(ring, weight: weight).boundingBoxOfPath
       XCTAssertEqual(estimate.width, box.width, accuracy: 1, "\(weight)")
       XCTAssertEqual(estimate.height, box.height, accuracy: 1, "\(weight)")
+    }
+  }
+
+  /// What sizes itself to a drawn icon (a top bar button's width) holds its slot at the estimate while the outline is made,
+  /// then takes the outline's frame: for real drawings, at 16 pt at 2x, within a pixel of each other, so nothing shifts.
+  func testTheHeldSlotDoesntShiftTheLayout() throws {
+    let drawings = [
+      #"<svg viewBox="0 0 120 120"><path d="M34 46 H82 C88 62 88 80 76 92 H40 C28 80 28 62 34 46 Z" fill="none" stroke="black" stroke-width="8.5"/><path d="M46 46 C46 34 70 34 70 46" fill="none" stroke="black" stroke-width="8.5"/><circle cx="58" cy="24" r="5" fill="black"/><path d="M31 76 C22 72 16 64 12 50" fill="none" stroke="black" stroke-width="8.5"/><path d="M86 56 C106 54 106 80 82 82" fill="none" stroke="black" stroke-width="8.5"/></svg>"#,
+      #"<svg viewBox="0 0 120 120"><g fill="none" stroke="black" stroke-width="8.5"><path d="M58 14 V74 H22 Z"/><path d="M68 26 C84 40 92 56 94 74 H68 Z"/><path d="M12 86 H108 L100 98 C98 102 95 104 90 104 H30 C25 104 22 102 20 98 Z"/></g></svg>"#,
+      #"<svg viewBox="0 0 120 120"><g fill="none" stroke="black" stroke-width="8.5"><path d="M60 12 C74 12 80 26 84 40 C88 52 98 60 98 78 C98 96 82 108 60 108 C38 108 22 96 22 78 C22 60 32 52 36 40 C40 26 46 12 60 12 Z"/></g><circle cx="60" cy="78" r="15" fill="black"/></svg>"#,
+      ring,
+    ]
+    func frame(_ box: CGRect) -> CGSize {
+      let k: CGFloat = 16 / 100, scale: CGFloat = 2
+      return CGSize(width: ((k * box.width * scale) - 0.0001).rounded(.up) / scale, height: ((k * box.height * scale) - 0.0001).rounded(.up) / scale)
+    }
+    for (i, svg) in drawings.enumerated() {
+      for weight: CGFloat in [0, 0.23, 0.3] {
+        let held = frame(try XCTUnwrap(DrawnSymbolOutline.estimatedBox(svg, weight: weight)))
+        let drawn = frame(try DrawnSymbolOutline.make(svg, weight: weight).boundingBoxOfPath)
+        XCTAssertEqual(held.width, drawn.width, accuracy: 0.5, "drawing \(i) at \(weight)")
+        XCTAssertEqual(held.height, drawn.height, accuracy: 0.5, "drawing \(i) at \(weight)")
+      }
     }
   }
 
@@ -259,6 +353,61 @@ final class DrawnSymbolTests: XCTestCase {
     XCTAssertNil(library.drawnSymbol(withID: made[1].id), "the oldest unused went")
   }
 
+  // MARK: A command's icon (`CommandIcon.custom`)
+
+  /// A command's icon names a drawn symbol by id: drawn and named while this Mac has it, a draft included; checked when
+  /// it's set; looked up from any thread (`ButtonLayout`'s edits name icons off the main actor).
+  func testACommandsIconCanBeADrawnSymbol() async throws {
+    let library = BrowserLibrary()
+    library.feedsDrawnSymbolCatalog = true
+    let kept = try library.keepDrawnSymbol(DrawnSymbol(name: "Ring", svg: ring)).get()
+    let id = DrawnSymbol.text(for: kept.id)
+    XCTAssertEqual(CommandIcons.spec(.custom(id)), .drawn(id))
+    XCTAssertEqual(CommandIcons.describe(.custom(id)), "Ring (drawn)")
+    XCTAssertEqual(try CommandIcons.check("custom:\(id.uppercased())"), .custom(id), "an id as typed, any case")
+    let draft = DrawnSymbol(name: "Kite", svg: ring)
+    DrawnSymbolCatalog.addDraft(draft)
+    XCTAssertEqual(try CommandIcons.check("custom:\(DrawnSymbol.text(for: draft.id))"), .custom(DrawnSymbol.text(for: draft.id)), "a draft")
+
+    let missing = UUID().uuidString.lowercased()
+    XCTAssertNil(CommandIcons.spec(.custom(missing)), "not synced yet: the command keeps Dew's icon")
+    XCTAssertEqual(CommandIcons.describe(.custom(missing)), "a drawn symbol")
+    XCTAssertThrowsError(try CommandIcons.check("custom:\(missing)")) {
+      XCTAssertEqual(($0 as? CommandIconProblem)?.message, "There's no drawn icon custom:\(missing) on this Mac.")
+    }
+    let later = DrawnSymbol(name: "Later", svg: "<svg2/>", format: 2)
+    library.takeSyncedDrawnSymbol(later)
+    XCTAssertNil(CommandIcons.spec(.custom(DrawnSymbol.text(for: later.id))), "a newer format isn't drawn")
+    XCTAssertThrowsError(try CommandIcons.check("custom:\(DrawnSymbol.text(for: later.id))"))
+
+    let offMain = await Task.detached { CommandIcons.describe(.custom(id)) }.value
+    XCTAssertEqual(offMain, "Ring (drawn)")
+  }
+
+  /// A symbol that arrives after the icon naming it redraws what draws command icons.
+  func testASymbolArrivingRedrawsCommandIcons() async throws {
+    var heard = 0
+    let token = NotificationCenter.default.addObserver(forName: CommandIcons.changed, object: nil, queue: nil) { _ in heard += 1 }
+    defer { NotificationCenter.default.removeObserver(token) }
+    let library = BrowserLibrary()
+    library.feedsDrawnSymbolCatalog = true
+    library.takeSyncedDrawnSymbol(DrawnSymbol(name: "Ring", svg: ring))
+    await drainMain()
+    XCTAssertGreaterThan(heard, 0)
+
+    // Many changes in one turn (a library load starts an outline per symbol) post once: each post redraws every listener.
+    heard = 0
+    for n in 0..<5 { DrawnSymbolCatalog.addDraft(DrawnSymbol(name: "D\(n)", svg: ring)) }
+    await drainMain()
+    XCTAssertEqual(heard, 1, "one redraw for the burst")
+
+    // A copy of the library (a check, a test, an import) never replaces what the app's draws from.
+    let copy = BrowserLibrary()
+    copy.restoreDrawnSymbols([])
+    XCTAssertEqual(DrawnSymbolCatalog.symbol(library.drawnSymbols[0].id)?.name, "Ring")
+  }
+
+  // MARK: Storage
   // MARK: Storage
 
   func testSymbolsAreSavedAndComeBack() async throws {

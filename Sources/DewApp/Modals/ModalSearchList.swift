@@ -194,6 +194,9 @@ final class ModalSearchList: NSView {
     return CGRect(x: 0, y: rowTops[k], width: width, height: rowTops[k + 1] - rowTops[k])
   }
 
+  /// Draws the rows again when a drawn icon's outline is made (`CommandIcons.changed`).
+  private var iconsWatch: CommandIconsWatch?
+
   init(env: CommandEnvironment, app: AppState, fixedPlaceholder: String? = nil, placeholder: String = "", initialText: String? = nil,
        style: Style = .standard, iconName: String? = nil, celebratingCompletion: Bool = false, primary: Bool = true, maxContentHeight: CGFloat = 250,
        options: [ModalOption], searchOptionsOverride: ((String) -> [ModalOption])? = nil, hint: Hint? = nil, cancel: (() -> Void)? = nil,
@@ -219,6 +222,8 @@ final class ModalSearchList: NSView {
     glass = PanelGlass(app: app)
     colors = PaletteColors(app.palette)
     super.init(frame: .zero)
+    // A drawn icon's outline made after the rows drew: drawn again then (`CommandIcons.changed`).
+    iconsWatch = CommandIconsWatch { [weak self] in self?.rebuild() }
     wantsLayer = true
     glass.cornerRadius = 14
     glass.rimInset = 1

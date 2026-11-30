@@ -598,18 +598,23 @@ public struct LiveSyncApplier {
 
     /// Drawn symbols: taken whole, as written. Not checked here: a Mac checks what it draws (`DrawnSymbolCatalog`), and a
     /// format a newer Dew added must come back unchanged.
+    /// Taken in at once (`takeSyncedDrawnSymbols`): one change to the library, so the catalog checks each source once.
     mutating func drawnSymbols() {
+      let had = Dictionary(library.drawnSymbols.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+      var deleting = Set<UUID>()
       for key in deletes(LiveSyncRecords.symbol) {
-        guard let id = UUID(uuidString: key.id), library.drawnSymbol(withID: id) != nil else { continue }
-        library.removeDrawnSymbol(id: id)
+        guard let id = UUID(uuidString: key.id), had[id] != nil else { continue }
+        deleting.insert(id)
         summary.deleted += 1
       }
+      var incoming: [DrawnSymbol] = []
+      var taken: [UUID: Int] = [:]
       for (key, f) in upserts(LiveSyncRecords.symbol) {
         guard let id = UUID(uuidString: key.id) else { fail(key); continue }
         // Still sealed (a build that didn't know drawn symbols kept them as they came, and this Mac can't open them
         // yet): it waits, never taken as its sealed text (`LiveSyncService.openLearned`).
         if ["name", "svg"].contains(where: { f[$0].map(SyncKey.isSealed) == true }) { fail(key); continue }
-        let existing = library.drawnSymbol(withID: id)
+        let existing = taken[id].map { incoming[$0] } ?? (deleting.contains(id) ? nil : had[id])
         guard let svg = f["svg"]?.string ?? existing?.svg, svg.utf8.count <= DrawnSymbolSVG.maxBytes * 2 else { fail(key); continue }
         var s = existing ?? DrawnSymbol(id: id, name: "Icon", svg: svg)
         s.svg = svg
@@ -617,9 +622,13 @@ public struct LiveSyncApplier {
         if let v = f["format"]?.number, v.isFinite { s.format = Int(min(max(v, 1), 1_000)) }
         if let v = f["by"]?.string { s.by = DrawnSymbol.maker(v) }
         if let v = f["created"]?.date { s.createdAt = Date(timeIntervalSince1970: (v.timeIntervalSince1970 * 1000).rounded() / 1000) }
-        library.takeSyncedDrawnSymbol(s)
+        if let i = taken[id] { incoming[i] = s } else {
+          taken[id] = incoming.count
+          incoming.append(s)
+        }
         if existing == nil { summary.created += 1 } else { summary.changed += 1 }
       }
+      library.takeSyncedDrawnSymbols(incoming, deleting: deleting)
     }
 
     // MARK: Shelves

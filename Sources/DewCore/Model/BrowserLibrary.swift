@@ -64,7 +64,12 @@ public final class BrowserLibrary {
   public internal(set) var tweaks: [Tweak] = [] { didSet { tweaksChanged() } }
   /// Symbols drawn for the person (`DrawnSymbol`), oldest first. Changed through `BrowserLibrary+DrawnSymbols.swift`; what
   /// draws them reads `DrawnSymbolCatalog`, which follows this list.
-  public internal(set) var drawnSymbols: [DrawnSymbol] = [] { didSet { DrawnSymbolCatalog.take(drawnSymbols) } }
+  public internal(set) var drawnSymbols: [DrawnSymbol] = [] { didSet { if feedsDrawnSymbolCatalog { DrawnSymbolCatalog.take(drawnSymbols) } } }
+  /// Whether what draws icons reads this library's drawn symbols (`DrawnSymbolCatalog`, one for the app): the app's own
+  /// library (`AppServices`), never a copy loaded for a check, a test or an import, which would replace them.
+  @ObservationIgnored public var feedsDrawnSymbolCatalog = false {
+    didSet { if feedsDrawnSymbolCatalog, !oldValue { DrawnSymbolCatalog.take(drawnSymbols) } }
+  }
   /// Whether a drawn symbol is in use (a command's icon names it): such a one is never trimmed (`trimDrawnSymbols`). Set
   /// by what keeps the icons.
   @ObservationIgnored public var drawnSymbolInUse: (@MainActor (UUID) -> Bool)?

@@ -275,11 +275,14 @@ final class PromptCard: NSView {
   /// A command dialog tags no title frame: only a content prompt's card does.
   func untagTitle() { ViewAnchors.untag(title) }
 
+  /// The weight a title's icon is drawn at (`glyphTitle`): what waits for a drawn icon's outline waits for this one.
+  static let glyphWeight: NSFont.Weight = .semibold
+
   /// `title` with `icon` in place of `words`, drawn at the title's size in the label's colour of whatever appearance it's
   /// drawn in (`IconGlyph`, as the buttons draw it), centred on the letters; nil when `words` isn't in it.
   static func glyphTitle(_ title: String, words: String, icon: IconSpec, font: NSFont) -> NSAttributedString? {
     guard let range = title.range(of: words) else { return nil }
-    let style = IconGlyph.Style(color: .labelColor, fontSize: font.pointSize, weight: .semibold, size: 0, height: 0)
+    let style = IconGlyph.Style(color: .labelColor, fontSize: font.pointSize, weight: glyphWeight, size: 0, height: 0)
     guard let measured = IconGlyph.draw(icon, style, cache: nil, offline: true, appearance: NSApp.effectiveAppearance, scale: 2) else { return nil }
     let size = measured.frame.size
     let image = NSImage(size: size, flipped: false) { rect in

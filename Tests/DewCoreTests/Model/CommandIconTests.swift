@@ -67,7 +67,7 @@ final class CommandIconTests: XCTestCase {
     XCTAssertNil(try CommandIcons.check("default"), "Dew's own back")
     let refused: [(String, String)] = [
       ("", "Name an icon: an SF Symbol's name, or one emoji."),
-      ("custom:4f1c0b2e", "Custom symbols aren't here yet."),
+      ("custom:4f1c0b2e", "There's no drawn icon custom:4f1c0b2e on this Mac."),
       ("a rocket", "An icon is an SF Symbol's name, like lock.fill, or one emoji."),
       ("🚀🚀", "An icon is an SF Symbol's name, like lock.fill, or one emoji."),
     ]

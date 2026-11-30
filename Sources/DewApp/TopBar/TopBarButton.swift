@@ -175,6 +175,9 @@ final class TopBarButton: NSView {
   var progressFrameID: String?
   private var progressProbe: NSView?
   private var glyphSize = CGSize(width: 16, height: 16)
+  /// Whether its glyph shows a symbol's picture (a drawn icon once its outline is made, not the held slot's empty
+  /// one): E2E.
+  private(set) var showsDrawnSymbol = false
   private var hovering = false
   private var tracking: NSTrackingArea?
   /// The asset name `updateImage` gave as the name (a caller's own name stays).
@@ -259,9 +262,11 @@ final class TopBarButton: NSView {
       drawn.apply(to: glyph)
       glyph.contentsScale = window?.backingScaleFactor ?? 2
       glyphSize = drawn.frame.size
+      showsDrawnSymbol = drawn.symbol != nil
       alphaValue = isEnabled ? 1 : StandardButtonMetrics.disabledOpacity
       return
     }
+    showsDrawnSymbol = false
     if let image = SymbolImages.image(drawnSymbol, pointSize: keyTitle != nil ? Metrics.dewAgentKeyGlyphSize : Metrics.topBarSymbolSize, color: ink, appearance: effectiveAppearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       // A new symbol or ink fades over on the change's curve, in the render server (the bitmap fades); else at once.

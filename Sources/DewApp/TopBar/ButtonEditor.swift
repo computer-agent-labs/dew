@@ -316,6 +316,15 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
     var overHidden = false
   }
 
+  /// Draws the rows again when a drawn icon's outline is made (`CommandIcons.changed`).
+  private var iconsWatch: CommandIconsWatch?
+
+  /// Every row laid out (and so its icon drawn) again.
+  private func relayoutRows() {
+    func walk(_ view: NSView) { view.needsLayout = true; view.subviews.forEach(walk) }
+    walk(self)
+  }
+
   init(app: AppState) {
     self.app = app
     reset = PromptCard.ActionButton(app: app, spec: .init(title: "Reset to default", role: .secondaryAction, testID: "buttonEditor.reset",
@@ -330,6 +339,8 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
     hiddenSection = HiddenSection(app: app)
     space = SpaceChip(app: app)
     super.init(frame: CGRect(x: 0, y: 0, width: Self.width, height: 200))
+    // A drawn icon's outline made after the rows drew: laid out (and so drawn) again (`CommandIcons.changed`).
+    iconsWatch = CommandIconsWatch { [weak self] in self?.relayoutRows() }
     wantsLayer = true
     layer?.addSublayer(surface)
     layer?.addSublayer(border)

@@ -1550,6 +1550,9 @@ extension UISuites {
     s.test("your buttons: a command's icon shows on its button, a built-in's and its Lazy Search row; reset-icons puts Dew's back",
            requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
+      // At 2x on the host's Retina screen when the run asks for it (`DEW_E2E_PIXEL_2X=1`, design rule P1); nothing
+      // otherwise.
+      try await PixelScreen.moveToTwoX(w, ctx)
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")
       let system = try ctx.unwrap(app.commandSystem, "command system")

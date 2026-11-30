@@ -1464,6 +1464,8 @@ final class UISuites: E2ESuiteProvider {
       addFaviconPersistWriteTest(s)
       // Also before the tree: it includes the saved profile's workspace (UIProfilePersistTests.swift).
       addProfilePersistWriteTest(s)
+      // A command's drawn icon in the top bar (UIDrawnSymbolsTests.swift).
+      addDrawnSymbolPersistWriteTest(s)
       // Before the tree is recorded too: it includes the incognito workspace.
       s.test("shell: an incognito workspace with two pages, kept through the relaunch", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
         let (d, _) = try await ctx.shell()
@@ -1560,6 +1562,7 @@ final class UISuites: E2ESuiteProvider {
       // First: nothing has loaded the pages whose icons it checks.
       addFaviconPersistVerifyTest(s)
       addProfilePersistVerifyTest(s)
+      addDrawnSymbolPersistVerifyTest(s)
       // Dew Agent's report back after the relaunch (Private/).
       s.addTests(at: "beforeTree")
       s.test("shell: identical tree after relaunch (ids, order, hierarchy, areas, active pages, current workspace)", requires: [.shellDriver, .foreground]) { ctx in

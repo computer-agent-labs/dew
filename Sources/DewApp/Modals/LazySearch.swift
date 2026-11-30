@@ -127,6 +127,9 @@ final class LazySearch: NSView {
   private var setAsideSelection: NSRange?
   private var lastFocusRequests = 0
 
+  /// Draws the rows again when a drawn icon's outline is made (`CommandIcons.changed`).
+  private var iconsWatch: CommandIconsWatch?
+
   init(system: CommandSystem, app: AppState, model: LazySearchModel, sessionID: UUID?, isWarmUp: Bool = false) {
     self.system = system
     self.app = app
@@ -143,6 +146,8 @@ final class LazySearch: NSView {
     modifierChips = LazySearchModifiers.allCases.map { (modifier: $0, chip: FieldKeyChip(animatesHover: true)) }
     field = NavigableField(Self.fieldConfig(model, app: app, sessionID: sessionID, insertion: nil, count: model.flatOptions.count, isWarmUp: isWarmUp))
     super.init(frame: .zero)
+    // A drawn icon's outline made after the rows drew (off the main thread): drawn again then (`CommandIcons.changed`).
+    iconsWatch = CommandIconsWatch { [weak self] in self?.update() }
     wantsLayer = true
     clip.wantsLayer = true
     clip.layer?.masksToBounds = true

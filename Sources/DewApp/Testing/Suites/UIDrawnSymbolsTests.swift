@@ -19,6 +19,50 @@ extension UISuites {
     ("Lighthouse", #"<svg viewBox="0 0 120 120"><g fill="none" stroke="black" stroke-width="8.5"><path d="M46 58 L40 108 L80 108 L74 58"/><line x1="36" y1="56" x2="84" y2="56"/><path d="M45 56 V36 H75 V56"/><path d="M47 36 A13 13 0 0 1 73 36"/><line x1="31" y1="44" x2="17" y2="40"/><line x1="89" y1="44" x2="103" y2="40"/></g></svg>"#),
   ]
 
+  /// Relaunch phase 1 (`scripts/run-e2e.sh relaunch`): a drawn symbol kept, and the icon of New Folder's button in the
+  /// top bar.
+  func addDrawnSymbolPersistWriteTest(_ s: E2ESuite) {
+    s.test("drawn symbols: a command's drawn icon in the top bar, kept for the relaunch", requires: [.shellDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let kept = try app.library.keepDrawnSymbol(DrawnSymbol(name: "Teapot", svg: UISuites.drawnSamples[0].svg)).get()
+      let id = DrawnSymbol.text(for: kept.id)
+      var layout = app.preferences.buttonLayout
+      ctx.expect(layout.add(.newFolder, to: .topBar) || layout.items(.topBar).contains(.command(.newFolder)), "New Folder's button in the top bar")
+      ctx.expect(layout.setIcon(.custom(id), for: .newFolder), "its icon the drawn one")
+      app.preferences.buttonLayout = layout
+      try await ctx.waitUntil("its button draws it", timeout: 10) { Self.ownButton(.newFolder, in: w)?.showsDrawnSymbol == true }
+      try ctx.persistExpected(["drawnSymbol": id])
+    }
+  }
+
+  /// Relaunch phase 2: at launch the outline is made off the main thread and the first frame can draw while it's
+  /// pending (a held, empty slot): the button must end up drawn, not left blank or showing Dew's icon.
+  func addDrawnSymbolPersistVerifyTest(_ s: E2ESuite) {
+    s.test("drawn symbols: after a relaunch the command's drawn icon is drawn in the top bar, not left blank", requires: [.shellDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let id = try ctx.unwrap(ctx.persistedExpected()["drawnSymbol"], "the drawn symbol's id")
+      ctx.expect(app.library.drawnSymbols.contains { DrawnSymbol.text(for: $0.id) == id }, "the symbol is back")
+      ctx.expectEqual(app.preferences.buttonLayout.icons[.newFolder], .custom(id), "and New Folder's icon names it")
+      try await ctx.waitUntil("New Folder's button draws the drawn icon", timeout: 10) {
+        guard let button = Self.ownButton(.newFolder, in: w) else { return false }
+        return button.icon == .drawn(id) && button.showsDrawnSymbol
+      }
+    }
+  }
+
+  /// One of the person's own buttons in the top bar, by its command.
+  @MainActor static func ownButton(_ command: CommandID, in w: NSWindow) -> TopBarButton? {
+    var found: TopBarButton?
+    func walk(_ v: NSView) {
+      if found == nil, let b = v as? TopBarButton, b.accessibilityIdentifier() == "topbar.own.\(command.rawValue)" { found = b }
+      v.subviews.forEach(walk)
+    }
+    (w.contentView?.superview ?? w.contentView).map(walk)
+    return found
+  }
+
   func addDrawnSymbolsTests(_ s: E2ESuite) {
     s.test("drawn symbols: drawn as the SF Symbols beside them in the top bar, light and dark; one not here draws nothing",
            requires: [.shellDriver, .fixtures, .captures]) { ctx in

@@ -133,6 +133,7 @@ extension DewCommands {
   /// while nothing else changed it since.
   static func applyButtons(_ layout: ButtonLayout, summary: String, app: AppState) {
     let before = app.preferences.buttonLayout
+    keepDrawnDrafts(in: layout, app: app)
     app.preferences.buttonLayout = layout
     // Dew Agent's change, after its card: the chat's step carries the Undo, so no second one here.
     guard !buttonsAllowedOnCard else { return }
@@ -167,6 +168,16 @@ extension DewCommands {
       return nil
     }
     return part
+  }
+
+  /// A drawn draft the layout now names (Dew Agent's `make_icon`) becomes the person's: kept in the library, and so synced,
+  /// before the icon that names it. An Undo of the icon leaves the symbol (it's small, and a redo or another Mac may name
+  /// it); past 200, unused ones go (`BrowserLibrary.trimDrawnSymbols`).
+  static func keepDrawnDrafts(in layout: ButtonLayout, app: AppState) {
+    for case .custom(let text) in layout.icons.values {
+      guard let id = DrawnSymbol.id(from: text), DrawnSymbolCatalog.isDraft(id), let draft = DrawnSymbolCatalog.symbol(id) else { continue }
+      if case .success = app.library.keepDrawnSymbol(draft) { DrawnSymbolCatalog.removeDrafts([id]) }
+    }
   }
 
   /// A button by name: a built-in ("downloads", "Side page"), "space", or a command (its id or title, as `dew run` takes
