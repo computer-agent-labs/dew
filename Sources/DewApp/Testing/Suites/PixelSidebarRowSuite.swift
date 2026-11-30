@@ -239,6 +239,10 @@ enum PixelSidebarRow {
       await setScheme(rig, scheme)
       shoot(rig, "spacing", "rest", scheme.rawValue)
     }
+    // Hovered, for the spacing with the pointer on the workspace section: its end
+    // lights the title's pill and shows the ⋯; its name is the workspaces button. Shots only; where the pointer can't
+    // be moved (a virtual test Mac), they're skipped.
+    await spacingHoverShots(rig, "rest", name: true)
     await setScheme(rig, .light)
     // Window coordinates (y up). Rows are 40 pt with the 36 pt pill in the middle.
     let title = try ctx.unwrap(frame(rig, "sidebar.workspaceTitle"), "the title")
@@ -270,6 +274,7 @@ enum PixelSidebarRow {
       await setScheme(rig, scheme)
       shoot(rig, "spacing", "divider", scheme.rawValue)
     }
+    await spacingHoverShots(rig, "divider", name: false)
     await setScheme(rig, .light)
     let titleNow = try ctx.unwrap(frame(rig, "sidebar.workspaceTitle"), "the title")
     var pills: [NSRect] = []
@@ -281,6 +286,33 @@ enum PixelSidebarRow {
     ctx.log("spacing divider: title \(titleNow) first page \(firstPage)")
     ctx.expect(abs(titleNow.minY - firstPage.maxY - toFirst) < 1, "the hairline's row and New Page between the title and the first page (80 pt)",
                "\(titleNow.minY - firstPage.maxY)")
+  }
+
+  /// The column with the pointer on the title's end (its pill lit, the ⋯) and, with `name`, on its name (the workspaces
+  /// button), in both looks.
+  static func spacingHoverShots(_ rig: Rig, _ state: String, name: Bool) async {
+    for scheme in schemes {
+      await setScheme(rig, scheme)
+      let look = scheme.rawValue
+      guard let t = frame(rig, "sidebar.workspaceTitle") else { return }
+      await E2EInput.hover(to: NSPoint(x: t.maxX - 30, y: t.midY), in: rig.w)
+      let lit = await rig.ctx.poll(timeout: 2) { frame(rig, "workspaceRow.settings") != nil }
+      guard lit else {
+        rig.ctx.log("spacing \(state): the pointer didn't reach the title here; no hover shots")
+        await E2EInput.hover(to: rig.away, in: rig.w)
+        return
+      }
+      await rig.ctx.sleep(0.5)
+      shoot(rig, "spacing", "\(state)-hover", look)
+      if name, let n = frame(rig, "workspaceRow.titleText") {
+        await E2EInput.hover(to: NSPoint(x: n.midX, y: n.midY), in: rig.w)
+        await rig.ctx.sleep(1.0)
+        shoot(rig, "spacing", "\(state)-hovername", look)
+      }
+      await E2EInput.hover(to: rig.away, in: rig.w)
+      try? await closeRow(rig)
+      await rig.ctx.sleep(0.5)
+    }
   }
 
   static func title(_ ctx: E2EContext) async throws {
