@@ -907,7 +907,12 @@ enum GeneralPreferences {
           // GeneralPreferencesView's "Share usage stats" (docs/analytics.md): the switch AppState hands to the analytics client.
           Settings.Row(title: "Share usage stats", subtitle: "Tells the Dew team which features you use. Never your pages, sites or typing.",
                            control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.shareUsageStats) },
-                                            set: { ctx.setBoolPreference(.shareUsageStats, $0) })),
+                                            set: { ctx.setBoolPreference(.shareUsageStats, $0) }),
+                           // Its ⓘ: What Dew shares over Settings (`UsageStatsSheet`).
+                           info: { [weak env, weak app] in
+                             guard let env, let app else { return }
+                             PreferencesView.sheets(for: env)?.present(sheet: UsageStatsSheet.sheet(app: app))
+                           }),
         ] + nightlyUpdatesRows()),
         Settings.Group(title: "Search", footer: nil, rows: [
           Settings.Row(title: "Search engine", subtitle: "Where Lazy Search sends a search.", control: .picker(id: nil, titles: engines.map(\.displayTitle),

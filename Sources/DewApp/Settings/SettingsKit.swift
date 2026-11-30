@@ -75,6 +75,8 @@ enum Settings {
     /// The subtitle on one line, cut at its end (`.lineLimit(1)`: How Tidy sorts' text), and its accessibility id.
     var subtitleOneLine = false
     var subtitleID: String?
+    /// A switch's ⓘ before it (`SettingsInfoButton`): what it opens.
+    var info: (() -> Void)?
   }
 
   /// `SettingsToggle.SideButton`: its title, its id (`preferences.button.<id>`) and what it does.
@@ -122,7 +124,7 @@ enum Settings {
     case .spinner: kind = "spinner"
     }
     let menu = "\(r.pickerDividersBefore.sorted())\(r.pickerSymbols.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" })"
-    return "\(r.title)|\(r.subtitle ?? "")|\(kind)|\(r.custom == nil ? "" : r.customIsLive ? "live" : "custom")|\(r.indent)|\(r.controlDisabled)|\(r.controlWidth ?? -1)|\(r.unavailable)|\(r.frameID ?? "")|\(r.accessibilityID ?? "")|\(r.controlFrameID ?? "")|\(r.controlAccessibilityID ?? "")|\(menu)|\(r.buttonValueID ?? "")|\(r.warning)|\(r.installProblem.map { "\($0.id):\($0.isRetrying):\($0.meanwhile)" } ?? "")|\(r.sideButton.map { "\($0.title):\($0.id)" } ?? "")|\(r.subtitleOneLine)|\(r.subtitleID ?? "")"
+    return "\(r.title)|\(r.subtitle ?? "")|\(kind)|\(r.custom == nil ? "" : r.customIsLive ? "live" : "custom")|\(r.indent)|\(r.controlDisabled)|\(r.controlWidth ?? -1)|\(r.unavailable)|\(r.frameID ?? "")|\(r.accessibilityID ?? "")|\(r.controlFrameID ?? "")|\(r.controlAccessibilityID ?? "")|\(menu)|\(r.buttonValueID ?? "")|\(r.warning)|\(r.info != nil)|\(r.installProblem.map { "\($0.id):\($0.isRetrying):\($0.meanwhile)" } ?? "")|\(r.sideButton.map { "\($0.title):\($0.id)" } ?? "")|\(r.subtitleOneLine)|\(r.subtitleID ?? "")"
   }
 }
 
@@ -515,6 +517,8 @@ final class SettingsRowView: NSView {
   private var control: NSView?
   /// `sideButton`'s button, before the control.
   private var side: StandardButton?
+  /// The switch's ⓘ (`row.info`), 10 pt before it.
+  private var infoButton: SettingsInfoButton?
   private var custom: NSView?
   private let chevron = StillLayer()
   private let value = Label(labelWithString: "")
@@ -631,6 +635,11 @@ final class SettingsRowView: NSView {
       setAccessibilityIdentifier("preferences.link.\(id ?? row.title)")
       ViewAnchors.tag(self, "preferences.link.\(id ?? row.title)")
       Pointer.button(self) { [weak self] in self.map { !$0.row.unavailable } ?? false }
+    }
+    if case let .toggle(id, _, _, _, _) = row.control, row.info != nil {
+      let button = SettingsInfoButton(app: app, title: row.title, id: id ?? row.title) { [weak self] in self?.row.info?() }
+      addSubview(button)
+      infoButton = button
     }
     if let control {
       addSubview(control)
@@ -759,6 +768,7 @@ final class SettingsRowView: NSView {
     if let control {
       end = (control is NSPopUpButton ? end - slotWidth : end - controlSize.width) - 12
       if case .button = row.control, value.superview === self { end -= value.intrinsicContentSize.width - 4 + 12 }
+      if infoButton != nil { end -= SettingsInfoButton.side + SettingsInfoButton.gap }
     }
     if let side { end -= SettingsButton.size(side).width + 12 }
     return end
@@ -814,6 +824,12 @@ final class SettingsRowView: NSView {
         label.frame = CGRect(x: (s.width - ls.width) / 2, y: (s.height - ls.height) / 2, width: ls.width, height: ls.height)
       }
       end = (control is NSPopUpButton ? control.frame.maxX - slotWidth : control.frame.minX) - 12
+      if let infoButton {
+        // 10 pt before the switch, centred on it.
+        let side = SettingsInfoButton.side
+        infoButton.frame = CGRect(x: control.frame.minX - SettingsInfoButton.gap - side, y: snapCentre((rowHeight - side) / 2), width: side, height: side)
+        end = infoButton.frame.minX - 12
+      }
       if case .button = row.control, value.superview === self {
         let vs = value.intrinsicContentSize
         end -= vs.width - 4
@@ -1043,6 +1059,63 @@ final class SettingsInstallStrip: NSView {
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     needsLayout = true
+  }
+}
+
+/// A setting's ⓘ: "info.circle" at 14 pt in grey, a plain button with
+/// the pointing hand and its tooltip, that opens more about the setting.
+@MainActor
+final class SettingsInfoButton: NSView {
+  static let side: CGFloat = 16
+  static let gap: CGFloat = 10
+  private let action: () -> Void
+  private let glyph = StillLayer()
+  private var tip: ToolTip?
+
+  init(app: AppState, title: String, id: String, action: @escaping () -> Void) {
+    self.action = action
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.addSublayer(glyph)
+    tip = ToolTip(on: self, app: app, text: { "What this shares" })
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+    setAccessibilityLabel("About \(title)")
+    AccessibilityFixes.setIdentifier("preferences.info.\(id)", on: self)
+    ViewAnchors.tag(self, "preferences.info.\(id)")
+    Pointer.button(self)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override func layout() {
+    super.layout()
+    guard let g = SymbolImages.image("info.circle", pointSize: 14, color: .secondaryLabelColor, appearance: effectiveAppearance,
+                                    scale: window?.backingScaleFactor ?? 2) else { return }
+    g.apply(to: glyph)
+    glyph.frame = CGRect(x: (bounds.width - g.size.width) / 2, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
+  // Pointer action: none — a button
+  override func mouseDown(with event: NSEvent) {}
+
+  // Pointer action: none — a button
+  override func mouseUp(with event: NSEvent) {
+    guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+    action()
+  }
+
+  override func accessibilityPerformPress() -> Bool {
+    action()
+    return true
   }
 }
 

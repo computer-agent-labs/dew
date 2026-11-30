@@ -169,6 +169,29 @@ final class PixelSettingsSuites: E2ESuiteProvider {
         }
       }
 
+      s.test("settings: Share usage stats' info button opens What Dew shares over Settings", timeout: 180, requires: shell) { ctx in
+        let px = try await PixelSettings(ctx)
+        defer { px.finish() }
+        // As a new account (design rule P2): Classic sidebar off.
+        let classic = px.app.boolPreference(.classicSidebar)
+        ctx.onCleanup { px.app.setBoolPreference(.classicSidebar, classic) }
+        px.app.setBoolPreference(.classicSidebar, false)
+        for look in PixelSettings.looks {
+          await px.setLook(look)
+          let opened = await px.open(.general, waitFor: "preferences.general.list")
+          ctx.expect(opened, "Settings › General opens")
+          let row = await px.reveal("preferences.info.Share usage stats", in: "preferences.general.list")
+          ctx.expect(row, "Share usage stats has its info button")
+          guard row else { continue }
+          await px.shot("general-usage-stats-row/\(look.name)")
+          await px.click("preferences.info.Share usage stats")
+          let sheet = await px.waitFor("preferences.sheet.usageStats")
+          ctx.expect(sheet, "the info button opens What Dew shares over Settings")
+          if sheet { await px.shot("sheet-usage-stats/\(look.name)") }
+          ctx.expect(px.env.modals.shownSettingsSheetID == "usageStats", "Settings says its sheet is What Dew shares")
+        }
+      }
+
       // Settings › AI's rows: the AI settings' tests.
       s.addTests(at: "settings.aiRows")
 

@@ -1836,7 +1836,10 @@ final class SetupPromptCallout: SetupBox {
     disc.fillColor = tint.cgColor(in: appearance)
     if let g = SymbolImages.image(icon, pointSize: 9.5, weight: .bold, color: done ? .white : SetupColors.onAccent, appearance: appearance, scale: scale) {
       g.apply(to: glyph)
-      glyph.frame = CGRect(x: discRect.midX - g.size.width / 2, y: discRect.midY - g.size.height / 2, width: g.size.width, height: g.size.height)
+      // Centred by eye, not by its box (`SetupCalloutGlyph`).
+      let nudge = SetupCalloutGlyph.offset(icon)
+      glyph.frame = CGRect(x: discRect.midX - g.size.width / 2 + nudge.width, y: discRect.midY - g.size.height / 2 + nudge.height,
+                           width: g.size.width, height: g.size.height)
     }
     let x: CGFloat = 10 + 18 + 9
     let w = max(0, bounds.width - x - 12)

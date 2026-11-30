@@ -191,6 +191,7 @@ final class SetupView: NSView {
       }
     }
     if model.page == .look, system.editingCustomTheme { return "look.custom" }
+    if model.page == .defaultBrowser, system.showingUsageStats { return "defaultBrowser.usageStats" }
     return model.page.rawValue
   }
 
@@ -269,7 +270,10 @@ final class SetupView: NSView {
     // A build without it has no such page (`OnboardingModel.path`).
     case .agents: return NSView()
     case .browsing: return BrowsingColumn(app: app, system: system)
-    case .defaultBrowser: return DefaultBrowserColumn(app: app, system: system)
+    case .defaultBrowser:
+      // See what’s shared: What Dew shares in the column (`UsageStatsColumn`).
+      if system.showingUsageStats { return UsageStatsColumn(app: app, system: system) }
+      return DefaultBrowserColumn(app: app, system: system)
     case .welcome: return WelcomeColumn(app: app, system: system)
     }
   }
@@ -1505,9 +1509,10 @@ private final class DefaultBrowserColumn: SetupPageColumn {
     _ = system.defaultBrowserName
     _ = system.defaultBrowserURL
     _ = system.defaultDeclined
+    _ = system.shareUsageStats
   }
 
-  override func refresh(animation: Animation?) {
+  private func refreshColumn(animation: Animation?) {
     super.refresh(animation: animation)
     let already = system.dewIsDefault
     titleView.update(title: already ? "Dew is your default" : "Make it the default", subtitle: "")
@@ -1518,8 +1523,17 @@ private final class DefaultBrowserColumn: SetupPageColumn {
     guard key != contentKey else { return }
     let first = contentKey == nil
     contentKey = key
-    setContent(SetupDefaultBrowserContent(already: already, name: system.defaultBrowserName, url: system.defaultBrowserURL,
-                                              declined: system.defaultDeclined), animation: first ? nil : animation)
+    let content = SetupDefaultBrowserContent(already: already, name: system.defaultBrowserName, url: system.defaultBrowserURL,
+                                                 declined: system.defaultDeclined, tick: SetupUsageStatsTick(system: system))
+    browserContent = content
+    setContent(content, animation: first ? nil : animation)
+  }
+
+  private weak var browserContent: SetupDefaultBrowserContent?
+
+  override func refresh(animation: Animation?) {
+    refreshColumn(animation: animation)
+    browserContent?.tick.update(on: system.shareUsageStats)
   }
 }
 
@@ -1534,8 +1548,11 @@ private final class SetupDefaultBrowserContent: SetupBox, SetupFlexible {
   private let dewName = SetupText.line("Dew", font: .systemFont(ofSize: 13.5, weight: .semibold))
   private let check: CALayer?
   private let callout: SetupPromptCallout?
+  /// "Share usage stats" and See what’s shared, 14 pt under the switch's glass.
+  let tick: SetupUsageStatsTick
 
-  init(already: Bool, name: String?, url: URL?, declined: Bool) {
+  init(already: Bool, name: String?, url: URL?, declined: Bool, tick: SetupUsageStatsTick) {
+    self.tick = tick
     if !already, let name {
       current = (SetupAppIcon(image: SetupIconCache.image(at: url), size: 80),
                  SetupText.line(name, font: .systemFont(ofSize: 13.5), color: .secondaryLabelColor), SetupDecor())
@@ -1565,6 +1582,7 @@ private final class SetupDefaultBrowserContent: SetupBox, SetupFlexible {
     addSubview(dew)
     addSubview(dewName)
     if let check { layer?.addSublayer(check) }
+    addSubview(tick)
     if let callout { addSubview(callout) }
   }
 
@@ -1575,7 +1593,7 @@ private final class SetupDefaultBrowserContent: SetupBox, SetupFlexible {
 
   func heightRange(width: CGFloat) -> ClosedRange<CGFloat> {
     let calloutPart = callout.map { $0.height(width: width) + 5 } ?? 0
-    return (columnHeight + 14 + calloutPart)...CGFloat.greatestFiniteMagnitude
+    return (columnHeight + 14 + SetupUsageStatsTick.height + 14 + calloutPart)...CGFloat.greatestFiniteMagnitude
   }
 
   override func height(width: CGFloat) -> CGFloat { heightRange(width: width).lowerBound }
@@ -1583,9 +1601,11 @@ private final class SetupDefaultBrowserContent: SetupBox, SetupFlexible {
   override func layout() {
     super.layout()
     let calloutH = callout.map { $0.height(width: bounds.width) } ?? 0
-    let boxH = max(0, bounds.height - 14 - (callout == nil ? 0 : calloutH + 5))
+    let tickH = SetupUsageStatsTick.height
+    let boxH = max(0, bounds.height - 14 - tickH - 14 - (callout == nil ? 0 : calloutH + 5))
     box.frame = CGRect(x: 0, y: 0, width: bounds.width, height: boxH)
-    if let callout { callout.frame = CGRect(x: 0, y: boxH + 14, width: bounds.width, height: calloutH) }
+    tick.frame = CGRect(x: 0, y: boxH + 14, width: bounds.width, height: tickH)
+    if let callout { callout.frame = CGRect(x: 0, y: boxH + 14 + tickH + 14, width: bounds.width, height: calloutH) }
     // The row (22 apart), centred in the box: [the current browser] → [Dew].
     let nameH = SetupText.size(dewName).height
     let colH = 80 + 8 + nameH

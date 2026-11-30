@@ -501,8 +501,9 @@ final class OnboardingSystem {
     // Off the import page (Continue, Continue without it, Start fresh): a wait for a System Settings switch stops, so
     // nothing comes in later behind another page.
     if model.page != .importData { stopWaitingForSwitch() }
-    // Look opens on its tiles, coming back to it too.
+    // Look opens on its tiles, coming back to it too; the default browser's step on its own column, not What Dew shares.
     if model.page != .look { editingCustomTheme = false }
+    if model.page != .defaultBrowser { showingUsageStats = false }
     switch model.page {
     case .importData:
       prepareImportIfNeeded()
@@ -770,6 +771,7 @@ final class OnboardingSystem {
   /// Settings switch stops (it doesn't go on behind the browsers once the switch is on).
   func goBack() {
     if model.page == .look, editingCustomTheme { closeCustomTheme(); return }
+    if model.page == .defaultBrowser, showingUsageStats { closeUsageStats(); return }
     if model.page == .importData, model.importStage == .what {
       importFollower?.cancel()
       if stopWaitingForSwitch() { importFlow?.problem = nil }
@@ -927,6 +929,29 @@ final class OnboardingSystem {
   var settings: CommandSettings { env.settings.settings }
 
   var extensionDefaults: (any ExtensionDefaultsProviding)? { env.extensions as? any ExtensionDefaultsProviding }
+
+  /// Settings › General's "Share usage stats" (docs/analytics.md), on the default browser's step as a tick
+  /// off, nothing at all is sent, as from Settings.
+  var shareUsageStats: Bool {
+    get { env.context.boolPreference(.shareUsageStats) }
+    set { env.context.setBoolPreference(.shareUsageStats, newValue) }
+  }
+
+  /// The default browser's step shows What Dew shares (`AnalyticsDisclosure`) in its column, the switch on top: a move
+  /// inside the step, as Look's Personal picker. Done, or the chevron, goes back.
+  var showingUsageStats = false
+
+  /// "See what’s shared".
+  func showUsageStats() {
+    model.moveWithinPage(back: false)
+    showingUsageStats = true
+  }
+
+  /// Back to the default browser's own column.
+  func closeUsageStats() {
+    model.moveWithinPage(back: true)
+    showingUsageStats = false
+  }
 
   /// Settings › AI's "AI" switch: every Dew AI feature.
   var aiOn: Bool { AppExtras.isPresent && (env.backend?.ai.enabled ?? true) }
