@@ -55,7 +55,8 @@ extension UISuites {
             try await Self.expectSidebarFrame(width: target, in: window, ctx: ctx)
           }
           ctx.log("\(name): window \(app.windowID), visible width \(app.layout.leftPanelWidth), saved width \(app.layout.savedLeftPanelWidth)")
-          ctx.runner.requestRealQuit()
+          // Closing the only window and pressing ⌘Q go through different shutdown paths.
+          ctx.runner.requestRealQuit(phase == 0 ? .closeLight : .commandQ)
         }
       })
     }
