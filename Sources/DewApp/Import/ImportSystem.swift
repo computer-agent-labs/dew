@@ -772,9 +772,6 @@ final class ImportSystem {
     PermissionGuide.shared.present(request)
   }
 
-  /// Kept for the old call sites (the Safari help alert).
-  func openFullDiskAccessSettings() { openSettings(for: .fullDiskAccess) }
-
   /// Checks every second (and whenever Dew comes back to the front) until Full Disk Access is on (Safari's folders
   /// `types` need can be read), then goes on. Coming back without it shows "Quit & Reopen" too: macOS can hold a new
   /// grant back until the app restarts.
@@ -954,9 +951,6 @@ final class ImportSystem {
     flow.cancelFlag?.cancel()
     flow.progress?.cancelling = true
   }
-
-  /// Old "Reset import".
-  func resetImport(_ flow: ImportFlow) { cancelImport(flow) }
 
   /// Asks again for what was declined (the Keychain, a folder) and imports just those kinds.
   func retryDeclined(_ flow: ImportFlow) {

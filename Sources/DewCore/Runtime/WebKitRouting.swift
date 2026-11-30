@@ -446,8 +446,6 @@ public final class WebKitRouting {
     return openInApp(url, bundleID)
   }
 
-  public func dismissBar(_ tab: BrowserTab) { tab.liveState.protectedVideoBar = nil }
-
   private func saveChoice(_ engine: PageEngine, for url: URL, tab: BrowserTab) {
     guard let host = PagePreference.normalizedHost(url.host())?.lowercased() else { return }
     let library = runtime.library

@@ -207,8 +207,6 @@ public final class Preferences {
   public var sidebarPlacement: SidebarPlacement { didSet { defaults.set(sidebarPlacement.rawValue, forKey: Keys.sidebarPlacement) } }
   /// "Notifications — From webpages" (default: show all).
   public var notificationSetting: WebNotificationSetting { didSet { defaults.set(notificationSetting.rawValue, forKey: Keys.notificationSetting) } }
-  /// "Glass Window Background" (Team section; default off).
-  public var glassBackground: Bool { didSet { defaults.set(glassBackground, forKey: Keys.glassBackground) } }
   /// Settings › Advanced › Experimental "Play protected video with WebKit": pages on Dew's
   /// DRM list open in a WebKit page (FairPlay) with a Safari-shaped user agent, with the fallback to Chromium and to
   /// Safari or Chrome (`WebKitRouting`). On by default; off, nothing of it runs and WebKit never loads.
@@ -308,7 +306,6 @@ public final class Preferences {
     }
     notificationSetting = defaults.string(forKey: Keys.notificationSetting).flatMap(WebNotificationSetting.init(rawValue:)) ?? .all
     sidebarPlacement = defaults.string(forKey: Keys.sidebarPlacement).flatMap(SidebarPlacement.init(rawValue:)) ?? .left
-    glassBackground = defaults.object(forKey: Keys.glassBackground) as? Bool ?? false
     preferHardwareVideoOnYouTube = defaults.object(forKey: Keys.preferHardwareVideoOnYouTube) as? Bool ?? true
     playProtectedVideoWithWebKit = defaults.object(forKey: Keys.playProtectedVideoWithWebKit) as? Bool ?? true
     peekAppletLinks = defaults.object(forKey: Keys.peekAppletLinks) as? Bool ?? true
@@ -356,7 +353,6 @@ public final class Preferences {
     case .prefer60FPS: return prefer60FPS
     case .enableNudges: return enableNudges
     case .onlyColorLoadedTabIcons: return onlyColorLoadedTabIcons
-    case .glassBackground: return glassBackground
     case .preferHardwareVideoOnYouTube: return preferHardwareVideoOnYouTube
     case .preloadTopSites: return preloadTopSites
     case .playProtectedVideoWithWebKit: return playProtectedVideoWithWebKit
@@ -389,7 +385,6 @@ public final class Preferences {
     case .prefer60FPS: highRefreshRate = value ? .off : .on
     case .enableNudges: enableNudges = value
     case .onlyColorLoadedTabIcons: onlyColorLoadedTabIcons = value
-    case .glassBackground: glassBackground = value
     case .preferHardwareVideoOnYouTube: preferHardwareVideoOnYouTube = value
     case .preloadTopSites: preloadTopSites = value
     case .playProtectedVideoWithWebKit: playProtectedVideoWithWebKit = value
@@ -473,7 +468,6 @@ public final class Preferences {
     public static let enableNudges = "enableNudges"
     public static let notificationSetting = "notificationSetting"
     public static let sidebarPlacement = "sidebarPlacement"
-    public static let glassBackground = "glassBackground"
     public static let preferHardwareVideoOnYouTube = "preferHardwareVideoOnYouTube"
     public static let preloadTopSites = "preloadTopSites"
     public static let playProtectedVideoWithWebKit = "playProtectedVideoWithWebKit"

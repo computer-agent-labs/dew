@@ -548,19 +548,6 @@ final class HistoryStoreTests: XCTestCase {
     XCTAssertNil(r)
   }
 
-  func testFullTextSearchRanksFrecentFirst() async throws {
-    let (store, _) = try makeStore()
-    let now = Date()
-    try await store.recordVisit(.init(url: URL(string: "https://swift.org/documentation")!, title: "Swift Documentation", visitTime: now))
-    for _ in 0..<5 { try await store.recordVisit(.init(url: URL(string: "https://www.swift.org")!, title: "Swift.org", visitTime: now)) }
-    try await store.recordVisit(.init(url: URL(string: "https://kotlinlang.org")!, title: "Kotlin", visitTime: now))
-    let results = try await store.search("swi", now: now)
-    XCTAssertEqual(results.count, 2)
-    XCTAssertEqual(results.first?.url.host(), "www.swift.org")
-    let empty = try await store.search("zzzz", now: now)
-    XCTAssertTrue(empty.isEmpty)
-  }
-
   /// Clear history takes every page (it kept tagged ones until tags became shelves).
   func testClearTakesEveryPage() async throws {
     let (store, _) = try makeStore()

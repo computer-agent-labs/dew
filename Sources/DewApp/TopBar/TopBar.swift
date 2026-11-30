@@ -406,6 +406,20 @@ final class TopBar: NSView {
     needsLayout = true
   }
 
+  /// The sidebar docking in place from its floating panel (`Sidebar.holdsTopBarSegment`): the left segment (on the right,
+  /// the sidebar's buttons at the cluster's end) stays covered, as under the panel, while the panel's header glides to its
+  /// place; the docked segment shows once the panel lands (`releaseHeldSegment`), exactly where that header ended.
+  var heldUnderPanel = false {
+    didSet { if heldUnderPanel != oldValue { needsLayout = true } }
+  }
+
+  /// The panel docked in place has landed: the left segment shows now, at once, in the sidebar's commit.
+  func releaseHeldSegment() {
+    guard heldUnderPanel else { return }
+    heldUnderPanel = false
+    layoutSubtreeIfNeeded()
+  }
+
   /// The curve the next layout's moves run on (the shell's change), nil otherwise.
   private var layoutMotion: Animation?
   /// Full screen as last laid out: a change moves the bar's insides on fastSnap.
@@ -975,7 +989,8 @@ final class TopBar: NSView {
     // The sidebar on the right: the stoplights alone (none in full screen); the floating panel doesn't cover them.
     let onRight = geometry.input.sidebarOnRight
     let rightColumnWidth = geometry.topBarSidebarSegmentWidth
-    let inline = onRight && rightColumnWidth == nil
+    // Docking in place, the sidebar's buttons stay where the floating panel covers them until it lands (`heldUnderPanel`).
+    let inline = onRight && (rightColumnWidth == nil || heldUnderPanel)
     let homeBefore = buttonsHome
     // Set (once) by `sideRowSplit` while the side title's width can fold the row; taken off otherwise.
     if !(onRight && inline && geometry.sideCard != nil), sidePill?.onTitleWidthChange != nil { sidePill?.onTitleWidthChange = nil }
@@ -990,15 +1005,15 @@ final class TopBar: NSView {
     let buttonsSlideHome = homeBefore == .inline && buttonsHome == .sidebar
     sidebarToggle.symbol = onRight ? "sidebar.right" : "sidebar.left"
     let showsLeft = geometry.showsTopBarLeftSegment && !(onRight && s.fullScreen)
-    let covered = geometry.sidebarPanelShown && !onRight
+    let covered = (geometry.sidebarPanelShown || heldUnderPanel) && !onRight
     layoutMotion = leftArriving ? nil : motion
     var rowEnd: CGFloat = 0
     // Customized only while the segment shows and the floating panel (which has its own row) doesn't cover it: the two
     // would register the same drop area.
     switch buttonsHome {
-    case .left: sidebarRow.editable = showsLeft && !geometry.sidebarPanelShown
+    case .left: sidebarRow.editable = showsLeft && !covered
     case .sidebar: sidebarRow.editable = true
-    case .inline: sidebarRow.editable = geometry.showsTopBarMainSegment && !geometry.sidebarPanelShown
+    case .inline: sidebarRow.editable = geometry.showsTopBarMainSegment && !geometry.sidebarPanelShown && !heldUnderPanel
     }
     if showsLeft, onRight {
       let x = Self.cardStoplightsInset
@@ -1072,7 +1087,7 @@ final class TopBar: NSView {
       _ = Self.placeSidebarRowMirrored(toggle: sidebarToggle, row: sidebarRow, probe: sidebarProbe, minX: minX + Metrics.appMargin,
                                        maxX: bounds.width - Self.stoplightsInset, rowTop: rowTop, packed: false, put: put)
     }
-    sidebarFade.show(sidebarSegment, geometry.showsTopBarSidebarSegment && rightColumnWidth != nil,
+    sidebarFade.show(sidebarSegment, geometry.showsTopBarSidebarSegment && rightColumnWidth != nil && !heldUnderPanel,
                      animation: buttonsSlideHome ? nil : motion)
     // The page's row and the right-hand buttons: wiped from the top as they come and go (`TopBarWipe`). Leaving, they keep
     // their last layout under the wipe.
@@ -1127,7 +1142,7 @@ final class TopBar: NSView {
     }
     if buttonsHome == .inline {
       sidebarToggle.isHidden = !showsMain
-      inlineCovered = geometry.sidebarPanelShown
+      inlineCovered = geometry.sidebarPanelShown || heldUnderPanel
       // Onto the band beside the page (the sidebar hidden): their ink fades over on the shell's curve as they slide there,
       // as the right-hand buttons' does; at once, they switched colour on the first frame (a recording).
       fadesSidebarButtons(layoutMotion) {
@@ -1136,7 +1151,9 @@ final class TopBar: NSView {
         for view in [sidebarToggle, sidebarRow, lazySearch] as [NSView] { Self.look(view, rightLook) }
       }
       sidebarRow.layoutMotion = layoutMotion
-      if showsMain {
+      // Held under a panel docking in place they keep their place and take no room: the page's row gets the docked
+      // layout's on the change's curve, not at the landing.
+      if showsMain, !heldUnderPanel {
         let split = sideRowSplit(geometry, end: end)
         sidebarRow.overflowBefore = split == nil ? nil : .builtIn(.lazySearch)
         sidePill?.projectFold = split?.project
@@ -1149,7 +1166,7 @@ final class TopBar: NSView {
         clusterShown = split?.shown[0]
         // 10 pt before the toggle's group; with none of the right-hand buttons showing, the pill's 30 pt before it.
         end = start - (clusterShown?.isEmpty == true ? 0 : 10)
-      } else {
+      } else if !showsMain {
         sidebarRow.isHidden = true
       }
       // Under the panel only their room (`.opacity(covered ? 0 : 1)`), on the change's curve.

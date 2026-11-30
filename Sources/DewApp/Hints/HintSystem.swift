@@ -694,7 +694,6 @@ final class HintSystem {
       if regular { context.flags.insert(.regularWorkspace) }
       if workspace.isAgents { context.flags.insert(.inAgentsHub) }
       context.stats[.pagesInWorkspace] = workspace.tabs.count
-      context.stats[.unlockedPagesInWorkspace] = workspace.tabs.reduce(0) { $0 + ($1.locked ? 0 : 1) }
       context.stats[.clearablePagesInWorkspace] = workspace.tabs.reduce(0) { $0 + (LockedSection.isClearTarget($1) ? 1 : 0) }
       if let active = workspace.primaryTab, !active.displayInSideView, LockedSection.isClearTarget(active) {
         context.flags.insert(.activePageClearable)
@@ -717,7 +716,6 @@ final class HintSystem {
     // Dew Agent can be asked (Settings › AI), and answers someone signed in.
     if askDewOn { context.flags.insert(.askDewOn) }
     if services.backend?.ai.isOn(.previews) == true { context.flags.insert(.previewsOn) }
-    if services.backend?.account.isSignedIn == true { context.flags.insert(.signedIn) }
     if app.nowPlaying.card != nil { context.flags.insert(.mediaCardVisible) }
     if !(NSApp.keyWindow is MiniWindow), app.layout.showLeftPanel, app.crashNote == nil, app.readyUpdateVersion == nil {
       context.flags.insert(.sidebarFooterFree)
@@ -2431,9 +2429,6 @@ final class HintSystem {
   /// The workspaces are a row that opens from the workspace's name in this window (Classic sidebar off).
   private func rowIsOn(_ app: AppState) -> Bool { app.workspaceRow?.isOn == true }
 
-  /// A window wide enough for two pages side by side (the `split` hint's rule).
-  private func splitFits(_ app: AppState) -> Bool { (app.window?.frame.width ?? 0) >= 1000 }
-
   /// The steps this tour runs, for its dots: dormant steps (`.workspaceRow`, `.split`) stay out unless
   /// explicitly being shown (e.g. a UI scenario).
   private func tourSteps(including step: TourStep) -> [TourStep] {
@@ -3009,21 +3004,6 @@ enum HintText {
       case .icon(let name): return name == "done" ? "check mark" : "More"
       }
     }.joined().trimmingCharacters(in: .whitespaces)
-  }
-
-  /// A compact hint as a toast: its keycaps sit on their own line after a short label. A sentence that ends at its
-  /// keys ("Next time, press {keys}.") becomes that label; one that goes on after them keeps its words as the toast's
-  /// text, the keys written as glyphs (`glyphs`: "⇧Z"), and the keycaps under it.
-  static func toastLine(_ text: String, keys: [String], glyphs: String?) -> (text: String, keysLabel: String?) {
-    guard !keys.isEmpty, let range = text.range(of: "{keys}") else { return (withoutKeys(text), nil) }
-    let before = text[..<range.lowerBound].trimmingCharacters(in: .whitespaces)
-    let after = text[range.upperBound...].trimmingCharacters(in: .whitespaces)
-    let endsAtKeys = after.allSatisfy { ".!:;, ".contains($0) }
-    if endsAtKeys {
-      let label = before.hasSuffix(":") ? String(before.dropLast()) : before
-      return ("", label.isEmpty ? nil : label)
-    }
-    return (text.replacingOccurrences(of: "{keys}", with: glyphs ?? keys.joined(separator: " ")), nil)
   }
 
   static func names(of busy: HintBusy) -> [String] {

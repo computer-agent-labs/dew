@@ -51,7 +51,7 @@ extension UISuites {
         ctx.capture(w, "leftover-open-app-question")
         ctx.expect(opened.isEmpty, "nothing opened before the answer")
         // A card at the top right: no key answers it, its Open <App> does, past its double-click guard.
-        guard case .externalProtocol(let request)? = app.modals.all.last(where: { if case .externalProtocol = $0 { true } else { false } }) else {
+        guard case .externalProtocol(let request)? = app.cards.shownInWindow.last(where: { if case .externalProtocol = $0 { true } else { false } }) else {
           try ctx.fail("no open-app question")
         }
         let name = PromptCopy.appName(at: NSWorkspace.shared.urlForApplication(toOpen: request.url)) ?? "another app"
@@ -78,7 +78,7 @@ extension UISuites {
         opened = []
         let first = try await openAppLinkSubpage()
         try await ctx.waitUntil("\"Open <app>?\" asked", timeout: 5) { asked() }
-        guard case .externalProtocol(let request)? = app.modals.all.last(where: { if case .externalProtocol = $0 { true } else { false } }) else {
+        guard case .externalProtocol(let request)? = app.cards.shownInWindow.last(where: { if case .externalProtocol = $0 { true } else { false } }) else {
           try ctx.fail("no open-app question")
         }
         let name = PromptCopy.appName(at: NSWorkspace.shared.urlForApplication(toOpen: request.url)) ?? "another app"

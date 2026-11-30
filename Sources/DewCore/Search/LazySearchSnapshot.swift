@@ -114,8 +114,6 @@ public struct LazySearchSnapshot: Sendable {
   /// The suggestion Dew offers now (`Suggestions.offer`): the empty list's quiet row. Nil in incognito.
   public var suggestion: LazySearchSuggestion?
   public var walkthroughOnPagesStep: Bool
-  /// Keycaps of the Command Line's own shortcut (the "Search all Dew Commands" row), `[]` when it has none.
-  public var commandLineKeycaps: [String] = ["command", "k"]
 
   // Shelves (★), set by `setShelves`.
   /// What ★ needs that depends on Shelves alone, built once per change to them (`ShelfIndex`, kept in
@@ -450,7 +448,6 @@ public struct LazySearchSnapshot: Sendable {
       if env.copySeen?.count != count { env.copySeen = (count, now, false) }
       snapshot.freshCopy = env.copySeen.map { !$0.done && now.timeIntervalSince($0.at) < 300 } ?? false
     }
-    snapshot.commandLineKeycaps = env.shortcuts.keycaps(for: .lazySearchCommands)
     if let library = ctx.shelfLibrary {
       let id = ObjectIdentifier(library)
       // Usually built already, off the main actor, right after the change (`prewarmShelves`).

@@ -65,12 +65,6 @@ final class E2EShellAdapter: E2EShellDriving {
     return Self.snapshots(disk)
   }
 
-  /// Current workspace id as persisted (relaunch checks).
-  func persistedCurrentWorkspaceID() -> String? {
-    guard let app, let disk = try? SessionStore.loadLibrary(from: app.database) else { return nil }
-    return disk.currentWorkspace?.id.uuidString
-  }
-
   /// The window's modals (prompts, popups) then the command system's modal (Lazy Search, alerts, "Quitting Dew?").
   func e2ePresentedModalIDs() -> [String] {
     var ids = app?.cards.presentersWithMiniWindows.flatMap(\.stack).map(\.id) ?? []
@@ -256,8 +250,6 @@ final class E2EShellAdapter: E2EShellDriving {
 
   func e2eSplitDropTargetFrame() -> NSRect? { app?.sidebar.dropFrames.splitScreen.flatMap(windowRect(fromTopLeft:)) }
   func e2eNewWorkspaceButtonFrame() -> NSRect? { liveDropFrames?.newWorkspaceButton.flatMap(windowRect(fromTopLeft:)) }
-  /// The applets section of the current workspace's column (window coordinates).
-  func e2eAppletsFrame() -> NSRect? { app?.sidebar.dropFrames.applets.flatMap(windowRect(fromTopLeft:)) }
 
   func e2eSidebarScrollView() -> NSScrollView? { app?.dragController.tabList?.table?.enclosingScrollView }
 
@@ -311,16 +303,6 @@ final class E2EShellAdapter: E2EShellDriving {
   }
 
   func e2eFlushPersistence() async { app?.session.flushSynchronously() }
-
-  // MARK: Drag through the UI track's hook (fallback / comparison only)
-
-  func e2eSimulateDrag(tabID: String, path: [NSPoint]) async -> Bool {
-    guard let app, let t = tab(tabID), let content = e2eMainWindow?.contentView else { return false }
-    let topLeft = path.map { p -> CGPoint in let c = content.convert(p, from: nil); return CGPoint(x: c.x, y: content.bounds.height - c.y) }
-    app.dragController.simulateDrag(tab: t, path: topLeft)
-    await settle(0.15)
-    return true
-  }
 
   private func settle(_ s: TimeInterval = 0.05) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
 }

@@ -47,9 +47,6 @@ public struct WorkspaceSwipeRecognizer: Equatable, Sendable {
 
   public init(nativeTracking: Bool = false) { self.nativeTracking = nativeTracking }
 
-  /// A sideways gesture is being tracked or drained (the row stays out meanwhile).
-  public var isTrackingHorizontal: Bool { state == .horizontal || state == .committed || state == .draining }
-
   public mutating func reset() {
     state = .idle
     pathX = 0

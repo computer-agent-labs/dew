@@ -1288,27 +1288,6 @@ final class SetupSlot: SetupBox {
   }
 }
 
-/// One view centred at its own size (`frame(maxWidth: .infinity, maxHeight: .infinity)` around it).
-@MainActor
-final class SetupCentered: SetupBox {
-  let child: NSView
-
-  init(child: NSView) {
-    self.child = child
-    super.init(frame: .zero)
-    addSubview(child)
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override func layout() {
-    super.layout()
-    let s = child.intrinsicContentSize
-    child.frame = CGRect(x: (bounds.width - s.width) / 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
-  }
-}
-
 // MARK: - Cards, rows and controls
 
 /// The selected page's and the applet tiles' raised fill (Account/SignInAppPreview.swift's `PreviewEmbossed`): the shape

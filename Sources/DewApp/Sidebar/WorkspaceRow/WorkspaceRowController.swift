@@ -84,7 +84,6 @@ final class WorkspaceRowController {
   /// The window's workspace switches when the swipe began (`BrowserLibrary.workspaceSwitchCount`): a ⌘↑ / ⌘↓, a click
   /// or anything else that switches before the swipe lands wins, even a round trip back to where it began.
   @ObservationIgnored private var swipeOrigin: Int?
-  @ObservationIgnored private var deferredGlyph: CGRect?
   @ObservationIgnored weak var glyphAnchor: NSView?
   @ObservationIgnored weak var sidebarAnchor: NSView?
   @ObservationIgnored private var deferredTitle: (CGRect, CGRect, CGRect, CGRect)?
@@ -102,13 +101,6 @@ final class WorkspaceRowController {
   @ObservationIgnored private var identityFrame: CGRect = .zero
   @ObservationIgnored private var nameFrame: CGRect = .zero
   @ObservationIgnored private(set) var iconFrame: CGRect = .zero
-  /// The title icon's glyph (its lifted circle is centred on it): where the drip starts.
-  @ObservationIgnored private(set) var glyphFrame: CGRect = .zero
-
-  func glyphLaidOut(_ frame: CGRect) {
-    guard !swipe.isActive else { deferredGlyph = frame; return }
-    glyphFrame = frame
-  }
 
   /// Read the actual native anchor after the final workspace has laid out. Geometry callbacks are not guaranteed
   /// to repeat when the same title stays in the same place (cancel), or when only its glyph width changes.
@@ -117,7 +109,7 @@ final class WorkspaceRowController {
       let local = anchor.convert(anchor.bounds, to: view)
       return local.offsetBy(dx: rowFrame.minX, dy: rowFrame.minY)
     }
-    return glyphFrame.isEmpty ? iconFrame : glyphFrame
+    return iconFrame
   }
 
   /// The row's view (it converts window points into the sidebar's coordinates and runs the animations).
@@ -263,7 +255,6 @@ final class WorkspaceRowController {
     swipeSession = nil
     handoffToken = nil
     deferredTitle = nil
-    deferredGlyph = nil
     if swipe.isActive { swipe.end() }
     scrollRoute = .idle
     pointerPoll?.invalidate()
@@ -1163,7 +1154,6 @@ final class WorkspaceRowController {
 
   /// After a swipe: the title's places are read again (its geometry reports were ignored meanwhile).
   private func titleSettled() {
-    if let glyph = deferredGlyph { glyphFrame = glyph; deferredGlyph = nil }
     if let (title, identity, name, icon) = deferredTitle {
       deferredTitle = nil
       acceptTitle(title: title, identity: identity, name: name, icon: icon)

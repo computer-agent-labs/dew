@@ -23,7 +23,6 @@ enum LockDropAreaView {
 /// `WorkspaceActionsRow.rowHeight(atTop:)` (Rows/WorkspaceActionsRow.swift): the Tidy and Clear hairline's row.
 enum WorkspaceActionsRow {
   static let height = TabListRowMetrics.actionsHeight
-  static let roomBelow = TabListRowMetrics.actionsRoomBelow
   static func rowHeight(atTop: Bool) -> CGFloat { TabListRowMetrics.actionsRowHeight(atTop: atTop) }
 }
 

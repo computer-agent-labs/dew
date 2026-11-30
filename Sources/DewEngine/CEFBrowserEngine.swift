@@ -68,8 +68,6 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     }
   }
 
-  var liveHandles: [CEFBrowserHandle] { Array(handles.values) }
-
   func waitForPageWidthFitResizeEnd(_ handle: CEFBrowserHandle, waiting: Bool) {
     let id = handle.core.handleIdentifier
     if waiting {

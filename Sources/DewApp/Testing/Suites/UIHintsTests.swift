@@ -195,21 +195,6 @@ extension UISuites {
       ctx.log("practice page words \(words) (end \(Int(bottom)) pt down the page), card \(card)")
     }
 
-    /// Clicks sidebar rows one after the other, as someone going back and forth between pages. Unhurried: a row
-    /// counts its own two clicks as a double click (which asks for the page's new name, and a name field with the
-    /// keyboard is typing) whenever they come within the double-click time, whatever was clicked in between.
-    @MainActor func clickRows(_ ctx: E2EContext, _ d: any E2EShellDriving, _ w: NSWindow, _ t: E2ETree, _ names: [String]) async throws {
-      let app = (NSApp.delegate as? AppDelegate)?.appState
-      for name in names {
-        try await ctx.clickRow(d, w, t[name])
-        try await ctx.waitUntil("page \(name) in front", timeout: 3) { d.e2eActiveTabID() == t[name] }
-        await ctx.sleep(NSEvent.doubleClickInterval / 2 + 0.1)
-      }
-      let renaming = app?.sidebar.renamingTabID.map { id in t.byName.first { $0.value == id.uuidString }?.key ?? id.uuidString }
-      ctx.expect(renaming == nil && !(w.firstResponder is NSTextView), "no row asked for a new name and no field took the keyboard",
-                 "renaming \(renaming ?? "none"), first responder \(String(describing: w.firstResponder))")
-    }
-
     /// Triggers the Overview card anchored at All Workspaces, then waits its 1.5 s settle delay.
     @MainActor func bringOverviewCard(_ hints: HintSystem) {
       hints.send(.signal(.quickOpened))

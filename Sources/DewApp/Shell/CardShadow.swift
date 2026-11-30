@@ -573,18 +573,6 @@ final class CardShadow: NSView {
     }
   }
 
-  /// Back to full size and opaque at once (before the shadow is shown for another card).
-  func resetTransition() {
-    guard let layer else { return }
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    layer.removeAnimation(forKey: "dew.transform")
-    LayerMotion.stop(layer, "opacity")
-    layer.opacity = 1
-    layer.transform = CATransform3DIdentity
-    CATransaction.commit()
-  }
-
   // MARK: The slice
 
   private struct SliceKey: Hashable {
