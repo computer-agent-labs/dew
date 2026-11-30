@@ -441,7 +441,7 @@ public enum HintCatalogue {
       copy: HintCopy(icon: "ellipsis.bubble.fill", title: "Confused? Ask Dew",
                      body: "Ask how to do anything in Dew, or let Dew Agent change settings for you. Press {keys}.",
                      bodyWithoutKey: "Ask how to do anything in Dew, or let Dew Agent change settings. Type **“Ask Dew”** in Lazy Search.")),
-    // Non-blocking parting strip queued once on explicit Skip tour or 3-minute auto-abandon.
+    // Non-blocking parting strip queued once on Skip tour.
     HintDefinition(
       id: .tourSkipped, priority: 8, style: .compact, command: .toggleAssistant,
       copy: HintCopy(icon: "ellipsis.bubble.fill", title: "Tips as you browse",

@@ -202,7 +202,7 @@ final class HintSystem {
   @ObservationIgnored private var tourRunSerial = 0
   @ObservationIgnored private var searchDemoTask: Task<Void, Never>?
   @ObservationIgnored private var workspaceOpenTask: Task<Void, Never>?
-  /// Source window for the one-shot Skip/abandon footer receipt (`tourSkipped`).
+  /// Source window for the one-shot Skip tour footer receipt (`tourSkipped`).
   @ObservationIgnored private weak var skipReceiptApp: AppState?
   /// While the last card is up: Return and Esc are its "Start browsing" (its panel can't take the keyboard, so they'd
   /// reach the page). ⌘, ⌥ and ⌃ keys pass through.
@@ -1053,7 +1053,7 @@ final class HintSystem {
         return send(.notPresented(token: token))
       }
     }
-    // The Skip/abandon footer receipt only presents in the source window where the tour ended.
+    // The Skip tour footer receipt only presents in the source window where the tour ended.
     if presentation.hint == .tourSkipped, let source = skipReceiptApp, app !== source {
       return send(.notPresented(token: token))
     }
@@ -2342,7 +2342,6 @@ final class HintSystem {
         if app.currentWorkspace?.isQuick == true {
           self.tour?.quickWasEmptyBeforeHop = quickEmpty
         }
-        send(.tourOutwardHop)
       }
       if rowIsOn(app), services?.commandSystem?.env.modals.modal == nil { app.workspaceRow?.pinOpen() }
       refreshTour()
@@ -2613,7 +2612,8 @@ final class HintSystem {
                          rowOpen: rowOpen, needsSidebar: needsSidebar, demo: demo, usesNextButton: usesNext, result: result)
   }
 
-  /// The tour is over (finished, skipped, or abandoned): cancel demos, close card, sweep practice pages cleanly.
+  /// The tour is over (finished, skipped, or given up after two launches without a step done): cancel demos, close card,
+  /// sweep practice pages cleanly.
   private func endTour() {
     cancelSearchDemo()
     watchFinaleKeys(false)

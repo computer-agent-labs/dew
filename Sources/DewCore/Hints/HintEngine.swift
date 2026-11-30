@@ -47,8 +47,6 @@ public struct HintPacing: Sendable, Equatable {
   /// Back and forth between two pages this many times in `flipWindow`.
   public var flips = 4
   public var flipWindow: TimeInterval = 120
-  /// Foreground active use without step progress before an ignored tour auto-abandons as skipped.
-  public var tourAbandonAfter: TimeInterval = 3 * 60
   /// The crucial hints show after enough use even when their moment never came (`HintDefinition.byUse`).
   public var safetyNets = true
 
@@ -178,19 +176,13 @@ public struct HintEngine: Sendable {
       }
       ledger.tour.step = next
       ledger.tour.launchesWithoutProgress = 0
-      ledger.tour.progressActive = 0
       effects.append(.tour(.show(next, cohort: ledger.tour.cohort ?? .fresh, resumed: false)))
-    case .tourOutwardHop:
-      if ledger.tour.isActive, ledger.tour.step == .workspaces {
-        ledger.tour.progressActive = 0
-      }
     case .tourSkip:
       if ledger.tour.isActive { endTour(completed: false, queueReceipt: true, now: now, effects: &effects) }
     case .tourSkipTo(let step):
       guard ledger.tour.isActive, let at = ledger.tour.step, let from = TourStep.allCases.firstIndex(of: at),
             let to = TourStep.allCases.firstIndex(of: step), to > from else { break }
       ledger.tour.step = step
-      ledger.tour.progressActive = 0
       effects.append(.tour(.show(step, cohort: ledger.tour.cohort ?? .fresh, resumed: false)))
     case .tourFinish:
       if ledger.tour.isActive { endTour(completed: true, queueReceipt: false, now: now, effects: &effects) }
@@ -201,9 +193,6 @@ public struct HintEngine: Sendable {
       ledger.impressions.removeAll { now.timeIntervalSince($0) > 7 * 86_400 }
       ledger.lastImpressionActive = ledger.activeSeconds
     }
-
-    // Evaluated after `switch event` so a user action completing a step or hopping on the deadline event wins over timeout.
-    checkTourAbandon(context: context, now: now, effects: &effects)
 
     for (id, chance) in chances where now.timeIntervalSince(chance.openedAt) > pacing.chanceLifetime {
       chances[id] = nil
@@ -221,7 +210,7 @@ public struct HintEngine: Sendable {
   /// Events that are the person doing something (the rest are the app talking to the engine).
   private static func isActivity(_ event: HintEvent) -> Bool {
     switch event {
-    case .launched, .activity, .signal, .pageSwitched, .command, .shortcutChance, .tourStepDone, .tourOutwardHop,
+    case .launched, .activity, .signal, .pageSwitched, .command, .shortcutChance, .tourStepDone,
          .tourSkip, .tourSkipTo, .tourFinish, .tourRestart, .setupFinished:
       return true
     case .ended(_, let ending, _):
@@ -231,31 +220,18 @@ public struct HintEngine: Sendable {
     }
   }
 
-  private func tourAbandonPaused(context: HintContext) -> Bool {
-    guard let step = ledger.tour.step else { return true }
-    if step == .dewAgentSetup || step == .finale { return true }
-    if step == .askDew, !context.flags.contains(.askDewOn) { return true }
-    return false
-  }
-
   private mutating func tick(_ event: HintEvent, context: HintContext, now: Date, effects: inout [HintEffect]) {
     guard Self.isActivity(event) else { return }
     var ordinaryLaunch: Bool?
     if case .launched(let ordinary) = event { ordinaryLaunch = ordinary }
     var newSession = ordinaryLaunch != nil || ledger.lastEventAt == nil || ledger.sessionStartedAt == nil
-    var activeDelta: TimeInterval = 0
     if let last = ledger.lastEventAt {
       let delta = now.timeIntervalSince(last)
       if delta >= pacing.sessionGap { newSession = true }
       // A clock set back gives a negative gap: no time counted, and nothing else is hurt (pacing runs on active time).
       else if delta > 0, delta <= pacing.idleLimit, !newSession {
         ledger.activeSeconds += delta
-        activeDelta = delta
       }
-    }
-    if activeDelta > 0, ledger.tour.isActive, context.tipsOn, !context.busy.contains(.inactive),
-       !tourAbandonPaused(context: context) {
-      ledger.tour.progressActive = (ledger.tour.progressActive ?? 0) + activeDelta
     }
     ledger.lastEventAt = now
     if newSession {
@@ -274,13 +250,6 @@ public struct HintEngine: Sendable {
     if let ordinaryLaunch { launched(ordinary: ordinaryLaunch && context.tipsOn, now: now, effects: &effects) }
   }
 
-  private mutating func checkTourAbandon(context: HintContext, now: Date, effects: inout [HintEffect]) {
-    guard ledger.tour.isActive, context.tipsOn, !context.busy.contains(.inactive),
-          !tourAbandonPaused(context: context),
-          (ledger.tour.progressActive ?? 0) >= pacing.tourAbandonAfter else { return }
-    endTour(completed: false, queueReceipt: true, now: now, effects: &effects)
-  }
-
   private func dayKey(_ date: Date) -> String {
     let c = calendar.dateComponents([.year, .month, .day], from: date)
     return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
@@ -296,7 +265,6 @@ public struct HintEngine: Sendable {
     if ledger.tour.launchesWithoutProgress >= 2 {
       endTour(completed: false, queueReceipt: false, now: now, effects: &effects)
     } else {
-      ledger.tour.progressActive = 0
       effects.append(.tour(.show(step, cohort: ledger.tour.cohort ?? .fresh, resumed: true)))
     }
   }
@@ -311,7 +279,6 @@ public struct HintEngine: Sendable {
     ledger.tour.step = .first
     ledger.tour.cohort = cohort
     ledger.tour.launchesWithoutProgress = 0
-    ledger.tour.progressActive = 0
     ledger.stats.toursStarted += 1
     effects.append(.tour(.show(.first, cohort: cohort, resumed: false)))
   }
@@ -325,7 +292,6 @@ public struct HintEngine: Sendable {
     ledger.tour.status = completed ? .completed : .skipped
     ledger.tour.step = nil
     ledger.tour.launchesWithoutProgress = 0
-    ledger.tour.progressActive = nil
     ledger.tourEndedActive = ledger.activeSeconds
     if queueReceipt, let def = HintCatalogue.definition(.tourSkipped, in: catalogue),
        ledger.records[HintID.tourSkipped.rawValue]?.retired == nil {
@@ -646,7 +612,7 @@ public struct HintEngine: Sendable {
     record.shows += 1
     record.lastShown = now
     setRecord(record, card.hint, card.command)
-    // Presenting the Skip/abandon receipt uses up `ask-dew`'s 15-minute net (needs `shows == 0`), leaving `lastShown`
+    // Presenting the Skip tour receipt uses up `ask-dew`'s 15-minute net (needs `shows == 0`), leaving `lastShown`
     // nil so later mastery isn't miscounted as `masteredAfterShown`. `.lookedLost` still triggers `ask-dew`.
     if card.hint == .tourSkipped {
       var askRecord = ledger.records[HintID.askDew.rawValue] ?? HintRecord()

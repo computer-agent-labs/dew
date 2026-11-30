@@ -1616,40 +1616,31 @@ final class HintEngineTests: XCTestCase {
     XCTAssertEqual(unseen.wake()?.hint, .askDew)
   }
 
-  func testThreeMinuteNoProgressAutoAbandonsPausesAndRespectsDeadlinePrecedence() {
+  func testTheTourNeverEndsOnItsOwnTime() {
     var rig = Rig()
     rig.send(.launched(ordinary: true))
     rig.send(.setupFinished(cohort: .fresh, tour: true))
-    rig.use(150)
+    // An hour of use on the first card with no step done (a slow read, the sidebar tried out), then a last read of
+    // nearly the idle limit: the tour is still there, no Skip receipt queued.
+    rig.use(60 * 60)
+    rig.send(.activity, after: 290)
     XCTAssertTrue(rig.engine.ledger.tour.isActive)
-    rig.send(.tourStepDone(.sidebar, performed: true), after: 35)
-    XCTAssertTrue(rig.engine.ledger.tour.isActive)
+    XCTAssertEqual(rig.engine.ledger.tour.step, .sidebar)
+    XCTAssertFalse(rig.engine.openChances.contains(.tourSkipped))
+    rig.send(.tourStepDone(.sidebar, performed: true), after: 5)
+    XCTAssertEqual(rig.engine.ledger.tour.step, .lazySearch)
+    // On a later step, and on Ask Dew with AI on, the same.
+    rig.use(30 * 60)
     XCTAssertEqual(rig.engine.ledger.tour.step, .lazySearch)
     rig.send(.tourStepDone(.lazySearch, performed: true), after: 5)
-    XCTAssertEqual(rig.engine.ledger.tour.step, .done)
-    rig.context.tipsOn = false
-    rig.use(240)
-    XCTAssertTrue(rig.engine.ledger.tour.isActive)
-    rig.context.tipsOn = true
-    rig.context.busy = [.inactive]
-    rig.use(240)
-    XCTAssertTrue(rig.engine.ledger.tour.isActive)
-    rig.context.busy = []
     rig.send(.tourStepDone(.done, performed: true), after: 5)
     rig.send(.tourStepDone(.workspaceRow, performed: false), after: 5)
-    rig.send(.tourOutwardHop, after: 100)
-    rig.use(100)
-    XCTAssertTrue(rig.engine.ledger.tour.isActive)
     rig.send(.tourStepDone(.workspaces, performed: true), after: 5)
     rig.send(.tourStepDone(.split, performed: false), after: 5)
     XCTAssertEqual(rig.engine.ledger.tour.step, .askDew)
-    rig.context.flags.remove(.askDewOn)
-    rig.use(240)
-    XCTAssertTrue(rig.engine.ledger.tour.isActive, "clock pauses on askDew while AI is off")
-    rig.context.flags.insert(.askDewOn)
-    rig.use(180)
-    XCTAssertEqual(rig.engine.ledger.tour.status, .skipped)
-    XCTAssertTrue(rig.engine.openChances.contains(.tourSkipped))
+    rig.use(30 * 60)
+    XCTAssertTrue(rig.engine.ledger.tour.isActive)
+    XCTAssertEqual(rig.engine.ledger.stats.toursSkippedAt, [:])
   }
 
   func testResetTipsClearsPracticedAndDeferredSignals() {

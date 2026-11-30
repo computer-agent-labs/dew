@@ -40,8 +40,6 @@ public struct TourState: Codable, Equatable, Sendable {
   public var launchesWithoutProgress = 0
   /// Tour steps the person actually performed themselves (not skipped, left out, or watched via Show me).
   public var practiced: [TourStep] = []
-  /// `activeSeconds` when the current step began or made progress (for the 3-minute no-progress auto-abandon clock).
-  public var progressActive: Double?
 
   public init() {}
   public var isActive: Bool { status == .active }
@@ -59,7 +57,6 @@ public struct TourState: Codable, Equatable, Sendable {
     } else {
       practiced = status == .completed ? TourStep.allCases : []
     }
-    progressActive = try c.decodeIfPresent(Double.self, forKey: .progressActive)
   }
 }
 

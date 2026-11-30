@@ -323,8 +323,6 @@ public enum HintEvent: Sendable, Equatable {
   /// A step finished (`performed`: true only when the person did the skill themselves; false for Show me, already-open
   /// panels, or left-out/configuration bypasses).
   case tourStepDone(TourStep, performed: Bool)
-  /// The person completed the outward hop of `.workspaces`: resets the no-progress abandon clock.
-  case tourOutwardHop
   /// "Skip tour", the `endWalkthrough` command.
   case tourSkip
   /// "Skip tour" with Set Up with Dew's tick kept: the tour goes straight to that step's card, a later one
