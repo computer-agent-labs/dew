@@ -139,6 +139,8 @@ final class Sidebar: NSView {
     LayerMotion.set(layer, Self.slideKeyPath, to: 0, animation: nil)
     LayerMotion.set(self, frame: out.to, animation: nil)
     CATransaction.commit()
+    // Moved without a layout: its frame is reported here, as `place` does.
+    reportFrame()
   }
 
   /// Sliding out it takes no clicks: its frame still stands where it showed.
