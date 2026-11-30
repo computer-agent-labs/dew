@@ -4,14 +4,14 @@
 import AppKit
 import DewCore
 
-/// Pixel captures, area sidebar-row.
-/// The sidebar in row mode ("Classic sidebar" off: the workspaces drop in a row under the title), the workspace title, the
-/// row and its tiles, the drip that pours it out (held frame by frame), the page rows, Workspace Settings and its icon
-/// picker, a workspace switch (swipe frames, a tile's pick), ⌘ held, and the Workspaces sheet (captured only).
-/// The same spec runs in today's app and in the AppKit twin; each capture is the window's own pixels, cropped to the
-/// surface, written to `artifacts/pixel/sidebar-row/<surface>/<state>/<appearance>.png` so the two runs pair one to
-/// one. The whole window goes beside it under `artifacts/pixel-context/…` (not counted).
-/// Everything is made with fixed names, icons and pages so both runs draw the same thing. Explicit only:
+/// Pixel sweep, area sidebar-row. The sidebar in row mode ("Classic sidebar" off: the
+/// workspaces drop in a row under the title), the workspace title, the row and its tiles, the drip that pours it out
+/// (held frame by frame), the page rows, Workspace Settings and its icon picker, a workspace switch (swipe frames, a
+/// tile's pick), ⌘ held, and the Workspaces sheet (captured only). Each capture is the window's own pixels, cropped to
+/// the surface, written to
+/// `artifacts/pixel/sidebar-row/<surface>/<state>/<appearance>.png` so the two runs pair one to one
+/// in a pixel diff. The whole window goes beside it under `artifacts/pixel-context/…` (not
+/// counted). Everything is made with fixed names, icons and pages so both runs draw the same thing. Explicit only:
 /// `pixel-sidebar-row` (one suite name per area: the registry keeps only the first suite of a name).
 final class PixelSidebarRowSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
@@ -19,6 +19,9 @@ final class PixelSidebarRowSuites: E2ESuiteProvider {
       s.summary = "Pixel sweep, sidebar in row mode: title, row, tiles, drip frames, page rows, Workspace Settings, icon picker, switch frames, ⌘ held, Workspaces sheet."
       let needs: Set<E2ERequirement> = [.shellDriver, .captures, .fixtures, .foreground]
       s.test("title: rest, hover, unread, long name; ink", timeout: 300, requires: needs) { ctx in try await PixelSidebarRow.title(ctx) }
+      s.test("spacing: pinned pages, locked pages and pages around the title", timeout: 300, requires: needs) { ctx in
+        try await PixelSidebarRow.spacing(ctx)
+      }
       s.test("row: rest, tile hover, unread, drop target, keyboard focus, pressed; ink", timeout: 300, requires: needs) { ctx in
         try await PixelSidebarRow.row(ctx)
       }
@@ -88,6 +91,8 @@ enum PixelSidebarRow {
       w.setContentSize(previousSize)
       if let start { app.actions.goToWorkspace(start) }
     }
+    try await PixelScreen.moveToTwoX(w, ctx)
+    ctx.log("symbols route: \(PixelSymbols.note); \(PixelSymbols.routeProbe(scale: w.backingScaleFactor))")
     w.setContentSize(contentSize)
     app.layout.leftPanelWidth = sidebarWidth
     app.colorScheme = .light
@@ -149,6 +154,7 @@ enum PixelSidebarRow {
   @discardableResult
   static func write(_ ctx: E2EContext, _ image: CGImage, _ path: String, context: Bool = false) -> URL? {
     if E2EPrivacy.enabled && !E2EPrivacy.keepsCaptures { return nil }
+    guard ctx.environmentBlock == nil else { ctx.log("pixel \(path): not kept (ENV)"); return nil }
     let root = ctx.runner.outputDirectory.appendingPathComponent("artifacts", isDirectory: true)
       .appendingPathComponent(context ? "pixel-context" : "pixel", isDirectory: true)
       .appendingPathComponent(area, isDirectory: true)
@@ -180,6 +186,13 @@ enum PixelSidebarRow {
 
   static func frame(_ rig: Rig, _ id: String) -> NSRect? { E2EViewFrames.frame(id, in: rig.w) }
 
+  /// Every scroll view under `view`, outermost first.
+  static func scrollViews(in view: NSView?) -> [NSScrollView] {
+    guard let view else { return [] }
+    let own: [NSScrollView] = (view as? NSScrollView).map { [$0] } ?? []
+    return own + view.subviews.flatMap { scrollViews(in: $0) }
+  }
+
   static func popoverWindow(_ rig: Rig, _ id: String) -> NSWindow? {
     NSApp.windows.first { $0 !== rig.w && $0.isVisible && E2EViewFrames.frame(id, in: $0) != nil }
   }
@@ -203,6 +216,105 @@ enum PixelSidebarRow {
 
   // MARK: Title
 
+  /// The column as people have it, with pinned, locked and unlocked pages: six pinned pages, two locked pages above
+  /// the hairline and four under it; then none locked, the hairline right under the title. The title's icon is as far
+  /// from the pinned pages as from the first locked page's icon or the hairline (`TabColumnView.appletsToTitle` 23,
+  /// `titleToFirstPage` 10, `titleToActions` 10: 33 pt as you see them), and its name starts where the pages' names do
+  /// (`WorkspaceRowTitle.nameGap`).
+  static func spacing(_ ctx: E2EContext) async throws {
+    let rig = try await rig(ctx, pageCount: 6)
+    let app = rig.app
+    var pinned: [BrowserTab] = []
+    for name in ["Mail", "Calendar", "Docs", "Music", "Maps", "Notes"] {
+      if let tab = app.actions.addApplet(url: try ctx.fixture("/tab", ["n": name]), title: name, open: false) { pinned.append(tab) }
+    }
+    ctx.onCleanup { for tab in pinned where tab.isApplet { app.actions.unpinApplet(tab) } }
+    try ctx.require(pinned.count == 6, "six pinned pages", "\(pinned.count)")
+    // Two pages locked: they go above the hairline (`toggleLock` moves them), the other four stay under it.
+    let locked = Array(rig.pages[1...2])
+    for page in locked { app.actions.toggleLock(page, notify: false) }
+    try await ctx.waitUntil("two locked pages", timeout: 3) { locked.allSatisfy(\.locked) }
+    await ctx.sleep(1.0)
+    for scheme in schemes {
+      await setScheme(rig, scheme)
+      shoot(rig, "spacing", "rest", scheme.rawValue)
+    }
+    // Hovered, for the spacing with the pointer on the workspace section: its end
+    // lights the title's pill and shows the ⋯; its name is the workspaces button. Shots only; where the pointer can't
+    // be moved (a virtual test Mac), they're skipped.
+    await spacingHoverShots(rig, "rest", name: true)
+    await setScheme(rig, .light)
+    // Window coordinates (y up). Rows are 40 pt with the 36 pt pill in the middle.
+    let title = try ctx.unwrap(frame(rig, "sidebar.workspaceTitle"), "the title")
+    var lockedPills: [NSRect] = []
+    for page in locked {
+      lockedPills.append(try ctx.unwrap(await ctx.rowFrame(rig.d, page.id.uuidString), "a locked row").insetBy(dx: 0, dy: 2))
+    }
+    let firstLocked = try ctx.unwrap(lockedPills.max { $0.maxY < $1.maxY }, "the first locked row")
+    ctx.log("spacing: title \(title) first locked \(firstLocked) applets \(String(describing: frame(rig, "applets")))")
+    ctx.expect(abs(title.minY - firstLocked.maxY - 10) < 1,
+               "10 pt from the title's pill to the first locked page's", "\(title.minY - firstLocked.maxY)")
+    if let applets = frame(rig, "applets") {
+      ctx.expect(abs(applets.minY - title.maxY - 23) < 1, "23 pt from the applets to the title's pill",
+                 "\(applets.minY - title.maxY)")
+    }
+    if let name = frame(rig, "workspaceRow.titleText") {
+      // A page's name: its pill's 5 pt, the 25 pt icon column, 5 pt.
+      let pageName = Metrics.tabPadding + Metrics.leftIconWidth + Metrics.tabPadding
+      ctx.expect(abs(name.minX - title.minX - pageName) < 1, "the name starts where the pages' names do",
+                 "\(name.minX - title.minX) vs \(pageName)")
+    }
+
+    // None locked: the hairline is the list's first row, 10 pt under the title's pill (its line 21 pt under it), then
+    // 8 pt to the New Page button's pill and its 40 pt row to the first page's.
+    for page in locked { app.actions.toggleLock(page, notify: false) }
+    try await ctx.waitUntil("no locked pages", timeout: 3) { !locked.contains(where: \.locked) }
+    await ctx.sleep(1.0)
+    for scheme in schemes {
+      await setScheme(rig, scheme)
+      shoot(rig, "spacing", "divider", scheme.rawValue)
+    }
+    await spacingHoverShots(rig, "divider", name: false)
+    await setScheme(rig, .light)
+    let titleNow = try ctx.unwrap(frame(rig, "sidebar.workspaceTitle"), "the title")
+    var pills: [NSRect] = []
+    for page in rig.pages {
+      if let r = await ctx.rowFrame(rig.d, page.id.uuidString) { pills.append(r.insetBy(dx: 0, dy: 2)) }
+    }
+    let firstPage = try ctx.unwrap(pills.max { $0.maxY < $1.maxY }, "the first page's row")
+    let toFirst: CGFloat = 10 + 22 + 8 + 40   // `titleToActions`, the hairline's row, `actionsToFirstPage`, New Page's row
+    ctx.log("spacing divider: title \(titleNow) first page \(firstPage)")
+    ctx.expect(abs(titleNow.minY - firstPage.maxY - toFirst) < 1, "the hairline's row and New Page between the title and the first page (80 pt)",
+               "\(titleNow.minY - firstPage.maxY)")
+  }
+
+  /// The column with the pointer on the title's end (its pill lit, the ⋯) and, with `name`, on its name (the workspaces
+  /// button), in both looks.
+  static func spacingHoverShots(_ rig: Rig, _ state: String, name: Bool) async {
+    for scheme in schemes {
+      await setScheme(rig, scheme)
+      let look = scheme.rawValue
+      guard let t = frame(rig, "sidebar.workspaceTitle") else { return }
+      await E2EInput.hover(to: NSPoint(x: t.maxX - 30, y: t.midY), in: rig.w)
+      let lit = await rig.ctx.poll(timeout: 2) { frame(rig, "workspaceRow.settings") != nil }
+      guard lit else {
+        rig.ctx.log("spacing \(state): the pointer didn't reach the title here; no hover shots")
+        await E2EInput.hover(to: rig.away, in: rig.w)
+        return
+      }
+      await rig.ctx.sleep(0.5)
+      shoot(rig, "spacing", "\(state)-hover", look)
+      if name, let n = frame(rig, "workspaceRow.titleText") {
+        await E2EInput.hover(to: NSPoint(x: n.midX, y: n.midY), in: rig.w)
+        await rig.ctx.sleep(1.0)
+        shoot(rig, "spacing", "\(state)-hovername", look)
+      }
+      await E2EInput.hover(to: rig.away, in: rig.w)
+      try? await closeRow(rig)
+      await rig.ctx.sleep(0.5)
+    }
+  }
+
   static func title(_ ctx: E2EContext) async throws {
     let rig = try await rig(ctx)
     let titleRect = { () -> NSRect in
@@ -213,6 +325,10 @@ enum PixelSidebarRow {
       await setScheme(rig, scheme)
       let look = scheme.rawValue
       logTitleGlyph(rig)
+      // Every drawn layer in the icon's slot, in window points: where the app puts the workspace's glyph.
+      if let icon = frame(rig, "workspaceRow.icon") {
+        for line in PixelSymbols.layers(in: rig.w, rect: icon) { ctx.log("\(look): title icon layer \(line)") }
+      }
       shoot(rig, "title", "rest", look, rect: titleRect())
       let t = try ctx.unwrap(frame(rig, "sidebar.workspaceTitle"), "the title")
       // Its end: the fill and the ⋯, the row not dropped (off the workspaces button).
@@ -242,8 +358,8 @@ enum PixelSidebarRow {
     }
   }
 
-  /// Diagnosis (the twin's title glyph sat half a pixel high): the title's view under its icon and any raised sublayer
-  /// with a picture (the twin's glyph layer, zPosition 5), in window points. Today's title is SwiftUI (none listed).
+  /// Diagnosis (the app's title glyph sat half a pixel high): the title's view under its icon and any raised sublayer
+  /// with a picture (the app's glyph layer, zPosition 5), in window points.
   static func logTitleGlyph(_ rig: Rig) {
     guard let t = frame(rig, "sidebar.workspaceTitle"), let root = rig.w.contentView?.superview ?? rig.w.contentView else { return }
     var view = root.hitTest(root.convert(NSPoint(x: t.minX + 24, y: t.midY), from: nil))
@@ -585,6 +701,20 @@ enum PixelSidebarRow {
       await ctx.sleep(0.8)
       let pop = try ctx.unwrap(popoverWindow(rig, "workspaceSettings.iconPicker"), "the picker's window")
       shootWindow(rig, pop, "picker", "emojis", look)
+      // Scrolled: from macOS 26 the grid fades out under the search (`SoftTopScrollEdge`, eased in over its first 16
+      // pt), half way at 8 pt and whole at 60 (a section's title under the edge). The grid's own scroll view: the
+      // popover's scroll view whose content is taller than it.
+      if let grid = scrollViews(in: pop.contentView).first(where: { ($0.documentView?.bounds.height ?? 0) > $0.contentView.bounds.height + 60 }) {
+        for (y, state) in [(CGFloat(8), "emojis-scrolled-8"), (60, "emojis-scrolled-60"), (0, "")] {
+          let clip = grid.contentView, doc = grid.documentView?.bounds.height ?? 0
+          clip.scroll(to: NSPoint(x: 0, y: clip.isFlipped ? y : max(0, doc - clip.bounds.height - y)))
+          grid.reflectScrolledClipView(clip)
+          await ctx.sleep(0.6)
+          if !state.isEmpty { shootWindow(rig, pop, "picker", state, look) }
+        }
+      } else {
+        ctx.log("\(look): no scrolling grid in the picker")
+      }
 
       let pickerFrame = try ctx.unwrap(E2EViewFrames.frame("workspaceSettings.iconPicker", in: pop), "the picker")
       // The tabs: three equal buttons across the picker's top (30 pt tall).
@@ -677,7 +807,7 @@ enum PixelSidebarRow {
     }
   }
 
-  /// Diagnosis (the twin's incoming preview drew no text): every text field in the swipe's previews, how it
+  /// Diagnosis (the app's incoming preview once drew no text): every text field in the swipe's previews, how it
   /// stands.
   static func logPreviewText(_ rig: Rig) {
     guard let root = rig.w.contentView?.superview ?? rig.w.contentView else { return }

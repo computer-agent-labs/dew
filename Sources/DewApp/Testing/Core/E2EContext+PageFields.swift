@@ -5,9 +5,9 @@ import AppKit
 import DewCore
 
 // A page's text field from E2E: its view, focusing a field in it and typing into it (with the key-window override that
-// typing needs in background runs). Shared by the typing track (KeyboardTypingSuites)
-// and the account suites (DewAccountTests), in a file of its own so the suites the AppKit twin runs build without the
-// typing track, which waits for its surface there.
+// typing needs in background runs). Shared by the typing suites (KeyboardTypingSuites)
+// and the account suites (DewAccountTests), in a file of its own so the suites the app runs build without the
+// typing suites, which wait for their surface there.
 extension E2EContext {
   /// The page's `RenderWidgetHostViewCocoa` inside a browser's view.
   func pageView(in view: NSView) -> NSView? {

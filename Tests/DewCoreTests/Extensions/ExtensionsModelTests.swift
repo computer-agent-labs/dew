@@ -132,14 +132,6 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertFalse(model.isPinned(onePassword, in: home))
   }
 
-  func testLauncherDecision() {
-    XCTAssertEqual(model.launcherAction(in: work), .showLauncher)
-    model.move(ubol, to: .disabled, from: work)
-    XCTAssertEqual(model.launcherAction(in: work), .togglePopup(onePassword))
-    model.move(onePassword, to: .disabled, from: work)
-    XCTAssertEqual(model.launcherAction(in: work), .openManager)
-  }
-
   func testTitleRowCompactRule() {
     XCTAssertEqual(ExtensionTitleRowLayout.make(rowWidth: 300, pinnedCount: 2), .init(showsMenu: false, inlineCount: 2, overflowCount: 0))
     XCTAssertEqual(ExtensionTitleRowLayout.make(rowWidth: 300, pinnedCount: 5), .init(showsMenu: true, inlineCount: 3, overflowCount: 2))

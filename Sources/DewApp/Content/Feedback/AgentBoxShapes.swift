@@ -1,10 +1,9 @@
 import CoreGraphics
 import DewCore
 
-// The maths of the box round what an agent acts on or points out, with no view in it: today's SwiftUI overlays
-// (AgentCursorOverlay's box, AgentPointOverlay's `AgentCornerBrackets`), the AppKit twin's Core Graphics paths
-// (`TwinAgentShapes.brackets`, TwinAgentCursorOverlay) and the E2E suites that check the drawn page (UIAgentCursorTests,
-// UIAgentPointTests) all read it from here, so the two apps and their tests can't drift apart.
+// The maths of the box round what an agent acts on or points out, with no view in it: the Core Graphics paths
+// (`AgentShapes.brackets`, AgentCursorOverlay) and the E2E suites that check the drawn page (UIAgentCursorTests,
+// UIAgentPointTests) all read it from here, so the paths and their tests can't drift apart.
 
 /// The box round what the agent acts on: the pointing box's outset and corner.
 enum AgentCursorBox {

@@ -291,6 +291,7 @@ cef_content_setting_types_t DewCefContentSettingType(DewContentSetting setting) 
     case DewContentSettingJavaScript: return CEF_CONTENT_SETTING_TYPE_JAVASCRIPT;
     case DewContentSettingClipboard: return CEF_CONTENT_SETTING_TYPE_CLIPBOARD_READ_WRITE;
     case DewContentSettingScreenCapture: return CEF_CONTENT_SETTING_TYPE_DISPLAY_CAPTURE;
+    case DewContentSettingSignInPrompts: return CEF_CONTENT_SETTING_TYPE_FEDERATED_IDENTITY_API;
   }
   return CEF_CONTENT_SETTING_TYPE_NOTIFICATIONS;
 }
@@ -435,7 +436,7 @@ typedef void (^WebsiteDataListCompletion)(NSString*);
 WebsiteDataClearFn NativeWebsiteDataClear() {
   static const auto clear = [] {
     void* image = FrameworkImage();
-    return image ? reinterpret_cast<WebsiteDataClearFn>(dlsym(image, "dew_clear_website_data_v1")) : nullptr;
+    return image ? reinterpret_cast<WebsiteDataClearFn>(dew::EngineExport(image, "clear_website_data_v1")) : nullptr;
   }();
   return clear;
 }
@@ -532,7 +533,8 @@ NSString* WebOrigin(NSString* address) {
 - (void)websiteDataForProfile:(DewProfileKind)kind
                     profileID:(NSString*)profileID
                    completion:(WebsiteDataListCompletion)completion {
-  static const auto list = reinterpret_cast<WebsiteDataListFn>(dlsym(FrameworkImage(), "dew_list_website_data_v1"));
+  static const auto list = reinterpret_cast<WebsiteDataListFn>(
+      dew::EngineExport(FrameworkImage(), "list_website_data_v1"));
   if (!list) {
     completion(nil);
     return;
@@ -551,9 +553,13 @@ NSString* WebOrigin(NSString* address) {
   } unavailable:^{ completion(nil); }];
 }
 
++ (BOOL)screenSharePickerSupported {
+  return dew::DisplayCaptureSupported();
+}
+
 + (BOOL)strictCertificateErrorsSupported {
-  static const bool supported = dlsym(FrameworkImage(), "dew_certificate_error_is_strict_v1") != nullptr &&
-                                dlsym(FrameworkImage(), "dew_hsts_active_v1") != nullptr;
+  static const bool supported = dew::EngineExport(FrameworkImage(), "certificate_error_is_strict_v1") != nullptr &&
+                                dew::EngineExport(FrameworkImage(), "hsts_active_v1") != nullptr;
   return supported;
 }
 
@@ -561,7 +567,7 @@ NSString* WebOrigin(NSString* address) {
                   profile:(DewProfileKind)kind
                 profileID:(NSString*)profileID
                completion:(void (^)(BOOL active))completion {
-  static const auto ask = reinterpret_cast<HSTSActiveFn>(dlsym(FrameworkImage(), "dew_hsts_active_v1"));
+  static const auto ask = reinterpret_cast<HSTSActiveFn>(dew::EngineExport(FrameworkImage(), "hsts_active_v1"));
   if (!ask || host.length == 0) {
     completion(NO);
     return;
@@ -666,7 +672,7 @@ NSString* WebOrigin(NSString* address) {
     return;
   }
   static const auto clear = reinterpret_cast<WebsiteDataClearSitesFn>(
-      dlsym(FrameworkImage(), "dew_clear_sites_website_data_v1"));
+      dew::EngineExport(FrameworkImage(), "clear_sites_website_data_v1"));
   if (clear) {
     [self withWebsiteDataProfile:kind profileID:profileID run:^(CefRefPtr<CefRequestContext> context) {
       std::vector<std::string> names;

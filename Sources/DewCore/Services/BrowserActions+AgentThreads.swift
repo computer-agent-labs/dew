@@ -128,6 +128,23 @@ extension BrowserActions {
     return true
   }
 
+  /// A thread's chat put in the hub's middle without going there (the hub opening on New chat: the switch that follows
+  /// shows it, `goToWorkspace`); as `openAgentThreadChat` places it, another thread's page beside it going back to its
+  /// folder (a window showing the hub closes the split screen it emptied; a switch into it does, `goToWorkspace`). Its use
+  /// is now: a New chat used again isn't due for the 7-day sweep while it's shown.
+  public func placeAgentThreadChat(_ id: UUID) {
+    guard let thread = library.agentThread(id), let chat = thread.tabID.flatMap(library.tab(withID:)),
+          let hub = chat.workspace, hub.isAgents else { return }
+    let splitOpen = hub.secondaryTab != nil && hub === library.currentWorkspace
+      && fx.rightPanelShown.map { $0.showing && $0.view == .sideWebView } == true
+    setBesideInHub(chat, false, in: hub)
+    if let side = hub.secondaryTab, library.agentThread(owning: side)?.id != id { setBesideInHub(side, false, in: hub) }
+    if splitOpen, hub.secondaryTab == nil { fx.setSplitScreen(open: false) }
+    hub.liveState.focusedOn = .primary
+    setPrimary(chat, in: hub)
+    noteAgentThreadUse(id)
+  }
+
   /// The Agents hub's one live wall page (`dew://agents/live`, "Agents at work") in its
   /// middle, the hub in front: its sidebar row's click, and where the address goes when it's typed or opened anywhere.
   /// `stray`, a page with that address that isn't the hub's wall (typed in another workspace, or a second one in the hub),
@@ -225,12 +242,7 @@ extension BrowserActions {
   public func archiveAgentThreads(_ ids: [UUID], automatically: Bool = false, announce: Bool = true) {
     let leaving = ids.compactMap { library.agentThread($0) }.filter { $0.archivedAt == nil }
     let hub = library.workspaces.first(where: \.isAgents)
-    // Empty as saved, with no page under its chat (a PDF opened over it) and nothing live in its chat.
-    func discardable(_ thread: AgentThread) -> Bool {
-      thread.isEmpty && agentThreadIsLive?(thread.id) != true
-        && !(hub.map { agentThreadPages(thread.id, in: $0).contains { $0.dewPage != .agentThread } } ?? false)
-    }
-    let empty = leaving.filter(discardable)
+    let empty = leaving.filter(agentThreadIsDiscardable)
     // The hub moves off the whole batch at once, so deleting the empty ones never shows one about to be archived.
     if let hub, !empty.isEmpty { stepHubOff(Set(leaving.map(\.id)), in: hub) }
     for thread in empty { deleteAgentThread(thread.id) }
@@ -352,6 +364,32 @@ extension BrowserActions {
       }
     }
     if let hub, let folder = thread.folderID.flatMap(hub.folder(withID:)) { hub.removeFolder(folder) }
+  }
+
+  /// Empty as saved (`AgentThread.isEmpty`), with no page under its chat (a PDF opened over it) and nothing live in its
+  /// chat: deleted rather than archived, with nothing to undo.
+  func agentThreadIsDiscardable(_ thread: AgentThread) -> Bool {
+    let hub = library.workspaces.first(where: \.isAgents)
+    return thread.isEmpty && agentThreadIsLive?(thread.id) != true
+      && !(hub.map { agentThreadPages(thread.id, in: $0).contains { $0.dewPage != .agentThread } } ?? false)
+  }
+
+  /// At launch: this Mac's hub chats nobody asked anything in go, quietly and for good (older builds' New chat kept
+  /// one at once, and it stayed as an empty row). Only a discardable one that is New chat's kind
+  /// (`AgentThread.isUnstartedHubChat`): never a named, worked-in or archived chat, a job's worker, or one with pages. The
+  /// one in the middle of a hub a window shows stays: it's New chat's now, used again next time.
+  @discardableResult
+  public func removeEmptyHubChats() -> [UUID] {
+    let hub = library.workspaces.first(where: \.isAgents)
+    let onScreen = hub.map { library.currentWorkspace === $0 || library.isShownInOtherWindow($0) } ?? false
+    let shown = onScreen ? hub?.primaryTab?.id : nil
+    let empty = library.agentThreads
+      .filter { $0.isUnstartedHubChat && (shown == nil || $0.tabID != shown) && agentThreadIsDiscardable($0) }.map(\.id)
+    guard !empty.isEmpty else { return [] }
+    // The hub moves off them all at once, as an archive does (`archiveAgentThreads`).
+    if let hub { stepHubOff(Set(empty), in: hub) }
+    for id in empty { deleteAgentThread(id) }
+    return empty
   }
 
   /// A thread's pages in the hub: its chat's tab, its folder's pages and their subpages.

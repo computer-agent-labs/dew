@@ -4,10 +4,9 @@
 import AppKit
 import DewCore
 
-/// Dew's tooltips, in the page rows' embossed glass: a bubble of their own (`DewToolTipWindow`) with no pointer, a
-/// little off the control on the side its call site names, centred on it, slid to stay on the screen, and out past the
-/// whole row for a control in a row. Before (2026-10-29): a bubble with a soft tip, its corner as the tip at
-/// the screen's edge.
+/// Dew's tooltips: a bubble of their own (`ToolTipWindow`) in the page rows' glass emboss, with no pointer, a little
+/// off the control on the side its call site names, centred on it, slid to stay on the screen, and out past the whole
+/// row for a control in a row.
 extension UISuites {
   func addToolTipTests(_ s: E2ESuite) {
     // In front: Dew's tooltips show only while it is the active app.
@@ -23,8 +22,8 @@ extension UISuites {
       let startFrame = w.frame
       let gap = DewToolTipMetrics.gap
 
-      @MainActor func shown() -> DewToolTipWindow? {
-        w.childWindows?.compactMap { $0 as? DewToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
+      @MainActor func shown() -> ToolTipWindow? {
+        w.childWindows?.compactMap { $0 as? ToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
       }
       /// Moves the pointer off every control, over the page (no tooltips there).
       @MainActor func away(_ label: String) async throws {
@@ -89,7 +88,7 @@ extension UISuites {
       let swap = (CACurrentMediaTime() - moved) * 1000
       ctx.log("next tooltip after \(Int(swap)) ms")
       ctx.expect(swap < 250, "the next button's tooltip shows at once", "\(Int(swap)) ms")
-      ctx.expect(w.childWindows?.filter { $0 is DewToolTipWindow && $0.isVisible }.count == 1, "one tooltip at a time")
+      ctx.expect(w.childWindows?.filter { $0 is ToolTipWindow && $0.isVisible }.count == 1, "one tooltip at a time")
 
       // With the pointer resting on the button it goes by itself after a few seconds, and stays away until the pointer
       // has left and come back.
@@ -239,14 +238,14 @@ extension UISuites {
       // The same while it still waits (New Page's tooltip as the pointer went down onto this card): it never shows.
       try await away("update card, left while waiting")
       try await ctx.waitUntil("no bubble fading out either", timeout: 2) {
-        w.childWindows?.contains(where: { $0 is DewToolTipWindow && $0.isVisible }) != true
+        w.childWindows?.contains(where: { $0 is ToolTipWindow && $0.isVisible }) != true
       }
       await E2EInput.hover(to: NSPoint(x: restart.midX, y: restart.midY), in: w)
       leaveWithNoExit()
       // Not even for a moment (the watch while shown would take one away within 0.2 s).
       var flashed = false
       for _ in 0..<40 {
-        if w.childWindows?.contains(where: { $0 is DewToolTipWindow && $0.isVisible }) == true { flashed = true }
+        if w.childWindows?.contains(where: { $0 is ToolTipWindow && $0.isVisible }) == true { flashed = true }
         await ctx.sleep(0.03)
       }
       ctx.expect(!flashed && shown() == nil, "no tooltip for a button the pointer left while its tooltip waited, with no exit")
@@ -275,8 +274,8 @@ extension UISuites {
       try await ctx.clickRow(d, w, t["other"])
       try await ctx.env.ensureForeground(w)
 
-      @MainActor func shown() -> DewToolTipWindow? {
-        w.childWindows?.compactMap { $0 as? DewToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
+      @MainActor func shown() -> ToolTipWindow? {
+        w.childWindows?.compactMap { $0 as? ToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
       }
       /// Rests the pointer on a row's title.
       @MainActor func rest(on id: String) async throws -> NSRect {
@@ -351,10 +350,10 @@ extension UISuites {
       ctx.onCleanup { w.setFrame(restored, display: true) }
       await UISuites.keepOffScreenEdges(w, ctx)
 
-      @MainActor func shown() -> DewToolTipWindow? {
-        w.childWindows?.compactMap { $0 as? DewToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
+      @MainActor func shown() -> ToolTipWindow? {
+        w.childWindows?.compactMap { $0 as? ToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
       }
-      @MainActor func hover(_ label: String, _ control: NSRect) async throws -> DewToolTipWindow {
+      @MainActor func hover(_ label: String, _ control: NSRect) async throws -> ToolTipWindow {
         await E2EInput.hover(to: NSPoint(x: w.frame.width * 0.6, y: w.frame.height * 0.5), in: w)
         try await ctx.waitUntil("\(label): no tooltip before", timeout: 3) { shown() == nil }
         await ctx.sleep(0.6)
@@ -426,8 +425,8 @@ extension UISuites {
       try await ctx.waitUntil("the page has back", timeout: 5) { E2EViewFrames.frame("topbar.back", in: w) != nil }
       await ctx.sleep(0.4)  // the button scales in
 
-      @MainActor func shown() -> DewToolTipWindow? {
-        w.childWindows?.compactMap { $0 as? DewToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
+      @MainActor func shown() -> ToolTipWindow? {
+        w.childWindows?.compactMap { $0 as? ToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
       }
       /// Hovers Go back afresh and returns its tooltip's keycaps.
       @MainActor func backKeys(_ label: String) async throws -> [String] {

@@ -1,14 +1,12 @@
 import AppKit
 import ImageIO
-import SwiftUI
 import UniformTypeIdentifiers
 import XCTest
 @testable import DewCore
 
-/// The max glass twin's checks: each window answers its own opacity, a Centre picture is
-/// laid out at its own screen's scale, a photo's orientation is applied, a glaze landing wakes only the windows that
-/// asked for it and a picture file's facts are read once per version, and glass hosted in a view of its own follows its
-/// window's wallpaper state. Runs with `make test` (and the lab's `make test GLASS=lab`).
+/// Max glass across windows: each window answers its own opacity, a Centre picture is laid out at its own screen's
+/// scale, a photo's orientation is applied, a glaze landing wakes only the windows that asked for it and a picture
+/// file's facts are read once per version. Runs with `make test` (and the lab's `make test GLASS=lab`).
 @MainActor
 final class MaxGlassWholePRTests: XCTestCase {
   private let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -207,41 +205,5 @@ final class MaxGlassWholePRTests: XCTestCase {
     let missing = url.deletingLastPathComponent().appendingPathComponent("maxglass-none-\(UUID()).heic")
     XCTAssertNil(MaxGlassDesktop.stamp(missing))
     XCTAssertEqual(MaxGlassDesktop.facts(missing).count, 0)
-  }
-
-  // MARK: Glass in a hosting view of its own
-
-  private func liveGlassCount(in view: NSView) -> Int {
-    (view is MaxGlassView ? 1 : 0) + view.subviews.reduce(0) { $0 + liveGlassCount(in: $1) }
-  }
-
-  func testHostedGlassOverTheDesktopFollowsItsWindowsWallpaperState() throws {
-    guard #available(macOS 26, *) else { throw XCTSkip("our glass needs macOS 26") }
-    try XCTSkipUnless(MaxGlass.mode == .own && MaxGlassBackdrop.shared.backdrop == .wallpaper, "our glass, wallpaper style")
-    let state = MaxGlassHostState()
-    let window = makeWindow(opaque: true)
-    let host = NSHostingView(rootView: Color.clear.frame(width: 120, height: 40)
-      .liquidGlass(in: Rectangle())
-      .environment(\.maxGlassOverDesktop, true)   // as the workspace title's circle, in a hosting view of its own
-      .maxGlassHostState(state))
-    host.frame = NSRect(x: 0, y: 0, width: 200, height: 100)
-    window.contentView = host
-    defer { window.contentView = nil; window.close() }
-
-    func settled(at expected: Int) -> Int {
-      var count = -1
-      for _ in 0..<40 {
-        host.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
-        count = liveGlassCount(in: host)
-        if count == expected { break }
-      }
-      return count
-    }
-    XCTAssertEqual(settled(at: 1), 1, "a live window: the glass samples live")
-    state.wallpaperWindow = true
-    XCTAssertEqual(settled(at: 0), 0, "over the window's desktop picture: clear, no second live backdrop")
-    state.wallpaperWindow = false
-    XCTAssertEqual(settled(at: 1), 1, "the window fell back to live glass: live again")
   }
 }

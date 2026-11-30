@@ -11,6 +11,28 @@ import UserNotifications
 // it ("You can't mix modern clients with legacy clients"). Dew's delegate (`AgentNotifications`) is the centre's and
 // shares it with Chromium's. Needs this Dew allowed by macOS for the delivery checks.
 extension SelfTestRunner {
+  /// Patch 0038 hands Chromium's notification delegate to the centre's delegate (Dew's) by selector, as it does here:
+  /// `respondsToSelector:`, then the call: `-dew_add/removeChromiumNotificationDelegate:` must reach the shared
+  /// centre. Needs no permission from macOS, so it runs in every `prompts` run.
+  func notificationDelegateSelectorChecks() {
+    let delegate: NSObject = AgentNotifications.shared
+    let sharing = AgentNotifications.shared.sharing
+    let before = sharing.chromiumDelegate  // Chromium's, if its notification service runs: put back after
+    for prefix in ["dew"] {
+      let add = NSSelectorFromString("\(prefix)_addChromiumNotificationDelegate:")
+      let remove = NSSelectorFromString("\(prefix)_removeChromiumNotificationDelegate:")
+      let answers = delegate.responds(to: add) && delegate.responds(to: remove)
+      let standIn = NSObject()
+      if answers { _ = delegate.perform(add, with: standIn) }
+      let added = sharing.chromiumDelegate === standIn
+      if answers { _ = delegate.perform(remove, with: standIn) }
+      let removed = sharing.chromiumDelegate == nil
+      check("notifications-delegate-selectors-\(prefix)", answers && added && removed,
+            "answers=\(answers) added=\(added) removed=\(removed)")
+    }
+    if let before { sharing.add(before) }
+  }
+
   func siteBannerChecks(_ t: HarnessTab) async {
     guard DewEngineBootstrap.siteNotificationsUseUserNotifications else {
       notes.append("site banners: engine without patch 0038 (NSUserNotificationCenter), not checked")

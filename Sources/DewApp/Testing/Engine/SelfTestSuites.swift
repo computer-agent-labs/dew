@@ -419,6 +419,105 @@ extension SelfTestRunner {
 
   // MARK: prompts (dialogs, auth, permissions, media capture, external protocols, downloads, menus, keys)
 
+  /// Patch 0053: getDisplayMedia answered with one of Dew's pages (tab capture: no Screen Recording, no macOS prompt), with
+  /// its sound; the share reports to the page that runs it, Stop ends its track; preferCurrentTab offers only the page
+  /// that asked. A window or a screen needs a click in macOS's picker: a hand check.
+  func checkScreenSharePicker(_ t: HarnessTab) async {
+    guard DewEngineBootstrap.screenSharePicker else {
+      envBlocked("screenshare-page", "no patch 0053 in this engine")
+      return
+    }
+    let shown = harness.newTab(url: fixture("basic2.html"), select: false)
+    _ = await waitLoaded(shown.handle)
+    var options: ScreenShareOptions?
+    harness.mediaHandler = { r in options = r.screenShare; r.share(.page(shown.handle.id), sound: true) }
+    let shared = await eval(t.handle, Self.screenShareJS("{video: true, audio: true}"), gesture: true)
+    let state = t.handle.state.screenShare
+    check("screenshare-page", (shared ?? "").hasPrefix("\"ok:browser:1:") && options?.pageSound == true && options?.thisPageOnly == false
+            && state?.kind == .page && state?.sharedPage == shown.handle.id,
+          "result=\(shared ?? "nil") options=\(String(describing: options)) state=\(String(describing: state))")
+    t.handle.stopScreenShare()
+    let ended = await waitUntil(5) { t.handle.state.screenShare == nil }
+    let track = await eval(t.handle, "window.__share ? window.__share.getVideoTracks()[0].readyState : 'none'")
+    check("screenshare-stop", ended && track == "\"ended\"", "state cleared=\(ended) track=\(track ?? "nil")")
+    // Share this page instead keeps the person's sound choice: shared without sound, the page switched to brings none.
+    harness.mediaHandler = { r in r.share(.page(shown.handle.id), sound: false) }
+    let quiet = await eval(t.handle, Self.screenShareJS("{video: true, audio: true}"), gesture: true)
+    let other = harness.newTab(url: fixture("basic.html"), select: false)
+    _ = await waitLoaded(other.handle)
+    let canSwitch = t.handle.state.screenShare?.canSwitch == true
+    t.handle.shareInstead(other.handle.id)
+    let switched = await waitUntil(5) { t.handle.state.screenShare?.sharedPage == other.handle.id }
+    let afterSwitch = await eval(t.handle, "window.__share.getAudioTracks().length + ':' + window.__share.getVideoTracks()[0].readyState")
+    check("screenshare-switch-keeps-sound-off", (quiet ?? "").hasPrefix("\"ok:browser:0:") && canSwitch && switched
+            && afterSwitch == "\"0:live\"",
+          "result=\(quiet ?? "nil") canSwitch=\(canSwitch) switched=\(switched) after=\(afterSwitch ?? "nil")")
+    t.handle.stopScreenShare()
+    _ = await waitUntil(5) { t.handle.state.screenShare == nil }
+    other.handle.close(force: true)
+    // getUserMedia's "desktop" source can't open a capture with the picker on: refused before any card is asked.
+    var desktopAsked = false
+    harness.mediaHandler = { r in desktopAsked = true; r.respond(allowed: [], remember: false) }
+    let desktop = await eval(t.handle, """
+      navigator.mediaDevices.getUserMedia({video: {mandatory: {chromeMediaSource: 'desktop'}}})
+        .then(s => { s.getTracks().forEach(t => t.stop()); return 'ok'; }, e => 'err:' + e.name)
+      """, gesture: true)
+    check("screenshare-desktop-gum-refused", !desktopAsked && (desktop ?? "").hasPrefix("\"err:"),
+          "result=\(desktop ?? "nil") asked=\(desktopAsked)")
+    // preferCurrentTab: only the page that asked.
+    options = nil
+    harness.mediaHandler = { r in options = r.screenShare; r.share(.page(t.handle.id), sound: false) }
+    let current = await eval(t.handle, Self.screenShareJS("{video: true, preferCurrentTab: true}"), gesture: true)
+    t.handle.stopScreenShare()
+    check("screenshare-this-page", (current ?? "").hasPrefix("\"ok:browser:0:") && options?.thisPageOnly == true,
+          "result=\(current ?? "nil") options=\(String(describing: options))")
+    // A window's sound is only ever its app's: a page asking windowAudio "system" (Blink's default) gets the app's sound
+    // where macOS can give it (15.2: the picker names the window's app), and a silent window where it can't, never the
+    // Mac's; "exclude" gets none. The engine answers the pick with what it reports here (patch 0053's
+    // DewWindowAudio); the pick itself needs a click in macOS's picker.
+    let appSound = ProcessInfo.processInfo.isOperatingSystemAtLeast(
+      OperatingSystemVersion(majorVersion: 15, minorVersion: 2, patchVersion: 0))
+    var windowSound: [String: Bool] = [:]
+    for ask in ["system", "window", "exclude"] {
+      options = nil
+      harness.mediaHandler = { r in options = r.screenShare; r.respond(allowed: [], remember: false) }
+      _ = await eval(t.handle, Self.screenShareJS("{video: true, audio: true, windowAudio: '\(ask)'}"), gesture: true)
+      windowSound[ask] = options?.windowSound
+    }
+    check("screenshare-window-sound-is-the-apps",
+          windowSound["system"] == appSound && windowSound["window"] == appSound && windowSound["exclude"] == false,
+          "windowSound=\(windowSound) macOS 15.2+=\(appSound)")
+    // Refused: NotAllowedError, nothing shared.
+    harness.mediaHandler = { r in r.respond(allowed: [], remember: false) }
+    let refused = await eval(t.handle, Self.screenShareJS("{video: true}"), gesture: true)
+    check("screenshare-refused", refused == "\"err:NotAllowedError\"" && t.handle.state.screenShare == nil, "result=\(refused ?? "nil")")
+    harness.mediaHandler = nil
+    shown.handle.close(force: true)
+  }
+
+  /// Shares with `constraints` and waits for a frame: "ok:<displaySurface>:<audio tracks>:<frames>", or "err:<name>".
+  static func screenShareJS(_ constraints: String) -> String {
+    """
+    (async () => {
+      try {
+        const s = await navigator.mediaDevices.getDisplayMedia(\(constraints));
+        window.__share = s;
+        const v = s.getVideoTracks()[0];
+        const el = document.createElement('video');
+        el.muted = true; el.srcObject = s; document.body.appendChild(el);
+        await el.play();
+        let frames = 0;
+        await new Promise(done => {
+          const tick = () => { frames++; if (frames >= 2) done(); else el.requestVideoFrameCallback(tick); };
+          el.requestVideoFrameCallback(tick);
+          setTimeout(done, 5000);
+        });
+        return 'ok:' + v.getSettings().displaySurface + ':' + s.getAudioTracks().length + ':' + frames;
+      } catch (e) { return 'err:' + e.name; }
+    })()
+    """
+  }
+
   func suitePrompts() async {
     let t = harness.newTab(url: fixture("dialogs.html"))
     _ = await waitLoaded(t.handle)
@@ -467,6 +566,7 @@ extension SelfTestRunner {
           "result=\(notif ?? "nil") canAllowOnce=\(notifOnce) log=\(harness.permissionLog)")
     // With `--system-notifications` (macOS's notifications, off in test launches): sites' banners through
     // UNUserNotificationCenter beside Dew's own (patch 0038).
+    notificationDelegateSelectorChecks()
     if harness.options.passthroughSwitches["system-notifications"] != nil { await siteBannerChecks(t) }
     // Chrome's permission page buttons are off (Google Meet's <usermedia>): an Allow through the CEF prompt aborted the app.
     let elements = await eval(t.handle, "['usermedia', 'camera', 'microphone', 'geolocation'].map(n => document.createElement(n).constructor.name).join()")
@@ -616,15 +716,20 @@ extension SelfTestRunner {
     forgetMediaPermission(t.handle)
     var screenKinds: Set<MediaCaptureKind> = []
     harness.mediaHandler = { r in screenKinds = r.kinds; r.respond(allowed: r.kinds, remember: false) }
-    let screen = await eval(t.handle, "screen()", gesture: true)
+    // With the screen share picker (patch 0053) an Allow opens macOS's picker, which needs a click: the shares are checked
+    // by `checkScreenSharePicker` with a page instead.
+    let screen: String? = DewEngineBootstrap.screenSharePicker ? nil : await eval(t.handle, "screen()", gesture: true)
     let hasTCC = CGPreflightScreenCaptureAccess()
-    if hasTCC {
+    if DewEngineBootstrap.screenSharePicker {
+      envBlocked("getdisplaymedia", "patch 0053: a screen is picked in macOS's picker (a click); pages are shared in screenshare-*")
+    } else if hasTCC {
       check("getdisplaymedia", screen == "\"ok:1\"" && screenKinds.contains(.screenVideo), "result=\(screen ?? "nil") kinds=\(screenKinds)")
     } else {
       // Without macOS Screen Recording permission the request flow is still ours; capture itself fails.
       check("getdisplaymedia-request-flow", screenKinds.contains(.screenVideo), "kinds=\(screenKinds) result=\(screen ?? "nil") (no Screen Recording TCC: manual check needed)")
     }
     harness.mediaHandler = nil
+    await checkScreenSharePicker(t)
     harness.permissionHandler = nil
 
     // External protocol → app prompt (never Chrome's dialog), app declines.
@@ -837,17 +942,29 @@ extension SelfTestRunner {
     await chromiumUIOffChecks()
   }
 
-  /// Chromium's own UI a person would have to answer stays off. The switches are on the browser's command line;
-  /// pages see no FedCM (no account chooser can open). Chrome's save-password bubble shows in a scratch profile where the
-  /// test turns it back on (the positive control) and not in the shared one. Printing is Chrome's print preview (an
-  /// allowed exception), held while the page that asks isn't shown. The prefs per profile are checked in `profiles`.
+  /// Chromium's own UI a person would have to answer stays off. The switches are on the browser's command line.
+  /// FedCM is an exception, with Chromium patch 0055: its core prompts are on, every FedCM feature beyond them is named
+  /// off; without the patch pages see no FedCM (no account chooser can open). The `fedcm` suite tests its UI. Chrome's
+  /// save-password bubble shows in a scratch profile where the test turns it back on (the positive control) and not in
+  /// the shared one. Printing is Chrome's print preview (an allowed exception), held while the page that asks isn't
+  /// shown. The prefs per profile are checked in `profiles`.
   func chromiumUIOffChecks() async {
     let disabled = DewEngineBootstrap.chromiumSwitch("disable-features") ?? ""
     let blinkDisabled = DewEngineBootstrap.chromiumSwitch("disable-blink-features") ?? ""
     let silentDebugger = DewEngineBootstrap.chromiumSwitch("silent-debugger-extension-api")
-    check("chromium-ui-switches",
-          silentDebugger != nil && disabled.split(separator: ",").contains("FedCm") && blinkDisabled.split(separator: ",").contains("FedCm"),
-          "silent-debugger-extension-api=\(silentDebugger != nil) disable-features=\(disabled) disable-blink-features=\(blinkDisabled)")
+    let disabledNames = Set(disabled.split(separator: ",").map(String.init))
+    let blinkDisabledNames = Set(blinkDisabled.split(separator: ",").map(String.init))
+    let fedcmOn = engine.supportsSignInPrompts
+    // With FedCM on, the extras stay named off (the omnibox chip, the ambient bubble, IdP registration, autofill…).
+    let fedcmExtras: Set<String> = ["FedCmAmbientUI", "FedCmAmbientBubble", "FedCmIdPRegistration", "FedCmDelegation", "FedCmAutofill",
+                                    "FedCmLightweightMode", "FedCmEmbedderInitiatedLogin", "SegmentationPlatformFedCmUser"]
+    let fedcmSwitches = fedcmOn
+      ? !disabledNames.contains("FedCm") && !blinkDisabledNames.contains("FedCm") && disabledNames.isSuperset(of: fedcmExtras)
+        && blinkDisabledNames.contains("FedCmIdPRegistration")
+      : disabledNames.contains("FedCm") && blinkDisabledNames.contains("FedCm")
+    check("chromium-ui-switches", silentDebugger != nil && fedcmSwitches,
+          "fedcm=\(fedcmOn ? "on" : "off") silent-debugger-extension-api=\(silentDebugger != nil) disable-features=\(disabled) "
+            + "disable-blink-features=\(blinkDisabled)")
     // CEF's own --disable-features stay: Dew adds its list after CEF's instead of replacing it (156 and 158 both turn off
     // LensOverlay and AutofillActorMode; on 158 a replaced list turned AperitifHelpers back on and no page loaded).
     // KillOnInvalidNavigationHeaders, which CEF also turns off, stays on in Dew (DewEngineCore.mm).
@@ -882,13 +999,19 @@ extension SelfTestRunner {
     }
 
     let t = await openTab(fixture("chromium-ui.html"))
-    let api = await eval(t.handle, "[typeof IdentityCredential, typeof IdentityProvider, typeof navigator.login].join(',')") ?? "nil"
-    // Without FedCM the identity member is unknown and the request ends at once; with it, Chrome would fetch the
-    // config (missing here) and could show its chooser.
+    let api = await eval(t.handle, "[typeof IdentityCredential, typeof IdentityProvider, typeof navigator.login, "
+                         + "typeof (window.IdentityProvider && IdentityProvider.register)].join(',')") ?? "nil"
+    // Without FedCM the identity member is unknown and the request ends at once; with it, the config (missing here)
+    // fails the request without a dialog. IdP registration stays off either way.
+    // With FedCM on, Chromium delays a failed request's rejection on purpose (so a site can't time the IdP's answers);
+    // the DevTools FedCm domain turns that off for the test.
+    if fedcmOn { _ = try? await t.handle.devToolsMethod("FedCm.enable", params: ["disableRejectionDelay": true]) }
     _ = await eval(t.handle, "window.fedcmResult = 'pending'; runFedCm(); true", gesture: true)
-    let fedcm = await evalWait(t.handle, "window.fedcmResult !== 'pending'", equals: "true", timeout: 5) == "true"
+    let fedcm = await evalWait(t.handle, "window.fedcmResult !== 'pending'", equals: "true", timeout: 15) == "true"
     let fedcmResult = await eval(t.handle, "window.fedcmResult") ?? "nil"
-    check("fedcm-off", api == "\"undefined,undefined,undefined\"" && fedcm, "api=\(api) result=\(fedcmResult)")
+    check(fedcmOn ? "fedcm-api" : "fedcm-off",
+          api == (fedcmOn ? "\"function,function,object,undefined\"" : "\"undefined,undefined,undefined,undefined\"") && fedcm,
+          "api=\(api) result=\(fedcmResult)")
 
     // Before the print checks: a print preview left waiting in a localhost page holds that site's renderer, where the
     // passkey fixture runs (measured: its first evals waited 3 minutes once).
@@ -1418,13 +1541,18 @@ extension SelfTestRunner {
           "printed while \(droppedState); now \(dropped.handle.state.url?.absoluteString ?? "nil"), title \"\(dropped.handle.state.title ?? "nil")\"")
     await closeTab(dropped)
 
-    // The stand-in has print's shape: no prototype, not a constructor, its name and length, read as native code (a Proxy
-    // reads without its name), and Function.prototype.toString is the page's own (scripts that check for a real browser
-    // look at these).
+    // Native Blink print hold (patch 0056: window.print is the genuine native function) vs the JS Proxy stand-in
+    // fallback on older engines or when disabled: assert the exact expected shape for this run's active mode.
+    let printDiag = DewEngineBootstrap.diagnostics(harness.engine)
+    let printEnv = ProcessInfo.processInfo.environment
+    let nativePrintHold = (printDiag["nativePrintHold"] as? Bool) == true
+      && printEnv["DEW_ENGINE_NO_NATIVE_BOOTSTRAP"] == nil
+      && printEnv["DEW_ENGINE_NO_NATIVE_PRINT_HOLD"] == nil
+    let expectedPrintStr = nativePrintHold ? "function print() { [native code] }" : "function () { [native code] }"
     let shape = await eval(t.handle, "[String(print), 'prototype' in print, (() => { try { new print(); return 'constructed'; } catch (e) { return e instanceof TypeError ? 'TypeError' : String(e); } })(), print.name, print.length, String(Function.prototype.toString), Function.prototype.toString.name].join('|')") ?? "nil"
     check("print-stand-in-shape",
-          shape == "\"function () { [native code] }|false|TypeError|print|0|function toString() { [native code] }|toString\"",
-          "print=\(shape)")
+          shape == "\"\(expectedPrintStr)|false|TypeError|print|0|function toString() { [native code] }|toString\"",
+          "nativePrintHold=\(nativePrintHold) print=\(shape)")
 
     // Frames of a hidden page print themselves: the same-origin one (called from the page) and one from another site
     // (asked with postMessage); each frame's beforeprint is counted in the page's title. Held while hidden, the preview
@@ -2112,6 +2240,159 @@ extension SelfTestRunner {
     check("main-world-bridge-posts-once", got && msgs.count == 1 && msgs.first?.body == "main", "messages=\(msgs.map { "\($0.name):\($0.body) main=\($0.main)" })")
     tab.handle.close(force: true)
   }
+  // MARK: nodew (developer mode's "Run this page without Dew")
+
+  /// "Run this page without Dew" (`BrowserHandle.setRunsWithoutDew`): the page reloads with nothing of Dew's in its main
+  /// frame or a cross-site frame (no `window.dew`, the passkey stand-ins' getters native), its content still counts as
+  /// loaded, it holds across a same-site navigation, and a navigation to another site has Dew's scripts again.
+  func suiteNoDew() async {
+    // The checks read the page as developer mode's own tools do (a page without Dew refuses the app's script calls).
+    await DeveloperMode.$bypassesNoDewGate.withValue(true) { await noDewChecks() }
+  }
+
+  private func noDewChecks() async {
+    engine.setUserScripts([BrokenLinkRepair.userScript])
+    defer { engine.setUserScripts([]) }
+    let tab = harness.newTab(url: fixture("crossorigin-frame.html"))
+    let h = tab.handle
+    _ = await waitLoaded(h)
+    let otherHost = altFixtures.host ?? "localhost"
+    let env = ProcessInfo.processInfo.environment
+    let diag = DewEngineBootstrap.diagnostics(engine)
+    let zeroJSSubframes = (diag["nativeSubframeBootstrap"] as? Bool) == true
+      && (diag["nativePasskeyGate"] as? Bool) == true
+      && (diag["passkeyDialog"] as? Bool) == true
+      && env["DEW_ENGINE_NO_NATIVE_BOOTSTRAP"] == nil
+      && env["DEW_ENGINE_NO_NATIVE_BROKEN_LINK"] == nil
+      && env["DEW_ENGINE_NO_NATIVE_EDIT"] == nil
+      && env["DEW_ENGINE_NO_NATIVE_PRINT_HOLD"] == nil
+      && env["DEW_ENGINE_NO_NATIVE_MEDIA_WAKE"] == nil
+      && env["DEW_ENGINE_NO_EDIT_OBSERVER"] == nil
+      && env["DEW_ENGINE_NO_MEDIA_OBSERVER"] == nil
+      && env["DEW_ENGINE_NO_NATIVE_FORM_SIGNAL"] == nil
+      && env["DEW_MEDIA_EAGER"] == nil
+      && env["DEW_PASSKEY_JS_GATE"] == nil
+    let brokenLinkJS = "(() => { const a = document.createElement('a'); a.setAttribute('href', 'https://example.com%5C/p'); let seen = null; a.addEventListener('click', e => { e.preventDefault(); seen = a.getAttribute('href'); }); document.body.appendChild(a); a.click(); a.remove(); return seen; })()"
+    // What the cross-site frame's main world has, posted up to the page (its own world, read from the main frame).
+    func frameProbe() async -> String? {
+      _ = await eval(h, "window.__frameDew = null; window.addEventListener('message', e => { window.__frameDew = e.data; }); true")
+      for _ in 0..<20 {
+        _ = h.runScript("parent.postMessage('frame:' + typeof window.dew + '|' + (\(brokenLinkJS)), '*')") { $0.host() == otherHost }
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        if let answer = await eval(h, "window.__frameDew"), answer != "null" { return answer }
+      }
+      return nil
+    }
+    let credentialsNative = "(() => { const d = Object.getOwnPropertyDescriptor(Navigator.prototype, 'credentials'); "
+      + "return !!(d && d.get && /\\[native code\\]/.test(Function.prototype.toString.call(d.get))); })()"
+    // The page report's console read: nothing recorded beforehand, the renderer's own kept messages read on demand
+    // (`DeveloperConsole`), an uncaught error with its line included.
+    _ = await eval(h, "console.error('nodew-console-error'); console.log('nodew-console-log'); setTimeout(() => { throw new Error('nodew-uncaught') }, 0); true")
+    try? await Task.sleep(nanoseconds: 300_000_000)
+    let console = await DeveloperConsole.read(h) ?? []
+    let texts = console.map(\.message)
+    check("console-read-on-demand", texts.contains("nodew-console-error") && texts.contains { $0.contains("nodew-uncaught") }
+          && !texts.contains("nodew-console-log"), "messages: \(texts.suffix(8))")
+    let mainBefore = await eval(h, "typeof window.dew")
+    let mainLinkBefore = await eval(h, brokenLinkJS)
+    let frameBefore = await frameProbe()
+    let expectedFrameBefore = zeroJSSubframes
+      ? "\"frame:undefined|https://example.com/p\""
+      : "\"frame:object|https://example.com/p\""
+    check("dew-scripts-there-before",
+          mainBefore == "\"object\"" && mainLinkBefore == "\"https://example.com/p\"" && frameBefore == expectedFrameBefore,
+          "main=\(mainBefore ?? "nil") link=\(mainLinkBefore ?? "nil") frame=\(frameBefore ?? "nil")")
+
+    h.setRunsWithoutDew(true)
+    _ = await waitUntil(8) { h.state.runsWithoutDew && h.state.isLoading }
+    _ = await waitUntil(15) { !h.state.isLoading && h.state.mainContentLoadedAt != nil }
+    check("no-dew-on-for-site", h.state.runsWithoutDew && h.state.runsWithoutDewSite == fixtures.host, "site=\(h.state.runsWithoutDewSite ?? "nil")")
+    check("no-dew-content-loaded", h.state.mainContentLoadedAt != nil, "the load's end stands in for DOMContentLoaded's report")
+    let mainOff = await eval(h, "typeof window.dew")
+    let mainLinkOff = await eval(h, brokenLinkJS)
+    let gateOff = await eval(h, credentialsNative)
+    let frameOff = await frameProbe()
+    check("no-dew-main-frame", mainOff == "\"undefined\"" && mainLinkOff == "\"https://example.com%5C/p\"",
+          "typeof window.dew = \(mainOff ?? "nil") link = \(mainLinkOff ?? "nil")")
+    check("no-dew-passkey-stand-ins", gateOff == "true", "navigator.credentials getter native = \(gateOff ?? "nil")")
+    check("no-dew-cross-site-frame", frameOff == "\"frame:undefined|https://example.com%5C/p\"", "frame=\(frameOff ?? "nil")")
+    // The app's own script calls are refused for the visit (page tweaks, Hindsight, agents' reads…).
+    let refused = await DeveloperMode.$bypassesNoDewGate.withValue(false) { () -> String in
+      do { _ = try await h.evaluateJavaScript("1"); return "ran" } catch { return String(describing: error) }
+    }
+    let refusedWorld = await DeveloperMode.$bypassesNoDewGate.withValue(false) { () -> String in
+      do { _ = try await h.devToolsMethod("Page.createIsolatedWorld", params: ["frameId": "x"]); return "ran" } catch { return String(describing: error) }
+    }
+    check("no-dew-refuses-app-scripts", refused.contains("without Dew") && refusedWorld.contains("without Dew"), "evaluate: \(refused); world: \(refusedWorld)")
+    // The page report's console read goes through on a page without Dew (it only reads).
+    _ = await eval(h, "console.warn('nodew-console-without-dew'); true")
+    let consoleWithout = await DeveloperMode.$bypassesNoDewGate.withValue(false) { await DeveloperConsole.read(h) }
+    check("console-read-without-dew", consoleWithout?.contains { $0.message == "nodew-console-without-dew" && !$0.isError } == true,
+          "messages: \(consoleWithout?.map(\.message).suffix(6) ?? [])")
+
+    // A link to another app (mailto:) or a load that commits nothing doesn't end the visit: only another site's document.
+    _ = h.runScript("location.href = 'mailto:dew-selftest@example.com'") { $0.host() == self.fixtures.host }
+    try? await Task.sleep(nanoseconds: 1_500_000_000)
+    let afterMailto = await eval(h, "typeof window.dew")
+    check("no-dew-holds-after-mailto", h.state.runsWithoutDew && afterMailto == "\"undefined\"", "runs=\(h.state.runsWithoutDew) dew=\(afterMailto ?? "nil")")
+
+    // The same site: still without Dew.
+    h.load(fixture("basic.html?nodew-same-site"))
+    _ = await waitUntil(15) { h.state.documentURL?.query() == "nodew-same-site" && !h.state.isLoading }
+    let sameSite = await eval(h, "typeof window.dew")
+    check("no-dew-holds-on-the-site", h.state.runsWithoutDew && sameSite == "\"undefined\"", "runs=\(h.state.runsWithoutDew) dew=\(sameSite ?? "nil")")
+
+    // Another site: Dew's scripts again, and the switch reads off.
+    h.load(altFixture("basic.html?nodew-other-site"))
+    _ = await waitUntil(15) { h.state.documentURL?.query() == "nodew-other-site" && !h.state.isLoading }
+    let otherSite = await eval(h, "typeof window.dew")
+    check("dew-back-on-another-site", !h.state.runsWithoutDew && otherSite == "\"object\"", "runs=\(h.state.runsWithoutDew) dew=\(otherSite ?? "nil")")
+    h.close(force: true)
+  }
+
+  // MARK: slowmotion: developer mode's Slow motion on a page (`DeveloperSlowMotion`)
+
+  /// A CSS animation's progress over one second of wall time: about a second at Normal, about a quarter at 4× slower
+  /// (the page's own session, `Animation.setPlaybackRate`), a second again once back at Normal (the session closed),
+  /// and still slowed after a reload while slowed (the rate holds in the page's next document).
+  func suiteSlowMotion() async {
+    let tab = harness.newTab(url: fixture("basic.html?slowmotion"))
+    let h = tab.handle
+    _ = await waitLoaded(h)
+    let setUp = "(() => { const s = document.createElement('style'); s.textContent = '@keyframes dewslow { from { transform: translateX(0) } to { transform: translateX(100px) } } #dewslow { width: 10px; height: 10px; background: red; animation: dewslow 100s linear infinite }'; document.head.appendChild(s); const d = document.createElement('div'); d.id = 'dewslow'; document.body.appendChild(d); return true; })()"
+    let time = "(() => { const a = document.getAnimations()[0]; return a ? String(a.currentTime) : 'none'; })()"
+    /// The animation's progress, in its milliseconds, over a second.
+    func progress() async -> Double? {
+      guard let a = (await eval(h, time)).flatMap({ Double($0.trimmingCharacters(in: CharacterSet(charactersIn: "\""))) }) else { return nil }
+      try? await Task.sleep(nanoseconds: 1_000_000_000)
+      guard let b = (await eval(h, time)).flatMap({ Double($0.trimmingCharacters(in: CharacterSet(charactersIn: "\""))) }) else { return nil }
+      return b - a
+    }
+    _ = await eval(h, setUp)
+    let normal = await progress() ?? 0
+    check("slowmotion-normal", normal > 700 && normal < 1400, "progress over 1 s: \(Int(normal)) ms")
+
+    let slow = DeveloperSlowMotion()
+    slow.setRate(DeveloperSpeed.fourTimesSlower.rate)
+    slow.slow(h)
+    _ = await waitUntil(5) { slow.count == 1 }
+    try? await Task.sleep(nanoseconds: 500_000_000)  // the session opens and the rate is set
+    let slowed = await progress() ?? 0
+    check("slowmotion-4x-slower", slowed > 150 && slowed < 400, "progress over 1 s: \(Int(slowed)) ms (Normal: \(Int(normal)))")
+
+    h.reload(ignoringCache: false)
+    _ = await waitLoaded(h)
+    _ = await eval(h, setUp)
+    let reloaded = await progress() ?? 0
+    check("slowmotion-holds-after-reload", reloaded > 150 && reloaded < 400, "progress over 1 s: \(Int(reloaded)) ms")
+
+    slow.setRate(1)
+    try? await Task.sleep(nanoseconds: 500_000_000)
+    let back = await progress() ?? 0
+    check("slowmotion-back-to-normal", back > 700 && back < 1400 && slow.count == 0, "progress over 1 s: \(Int(back)) ms, pages slowed: \(slow.count)")
+    h.close(force: true)
+  }
+
   // MARK: evalbusy (network): why evaluateJavaScript right after load can take seconds on heavy sites
 
   /// For each URL (SELFTEST_EVAL_URLS, comma-separated): load it visible, then time evaluations right after the load
@@ -2476,6 +2757,209 @@ extension SelfTestRunner {
     check("cookie-readback", bh?.domain == host && bh?.isSecure == true && bh?.sameSitePolicy?.rawValue == "none" && bh?.isSessionOnly == true
             && bs?.isHTTPOnly == true && bs?.sameSitePolicy == .sameSiteStrict && bs?.isSessionOnly == false,
           back.map { "\($0.name)@\($0.domain) s=\($0.isSecure) h=\($0.isHTTPOnly) ss=\($0.sameSitePolicy?.rawValue ?? "-") sess=\($0.isSessionOnly)" }.joined(separator: "; "))
+    await thirdPartyCookiesPerSite()
+  }
+
+  /// Third-party cookies per site and the login pop-up rule (pending Chromium patch 0054), with third-party
+  /// cookies blocked: a localhost frame on a 127.0.0.1 page (two sites) can't see its own cookie, and its
+  /// requestStorageAccess() without a click is refused and reported. A click in a pop-up the page opened by a click, while
+  /// it shows localhost, grants localhost storage access on 127.0.0.1 for 30 days: the frame's next requestStorageAccess()
+  /// resolves without a click and sees the cookie. Removing the grant refuses it again. "Allow on this site" for 127.0.0.1
+  /// lets the frame see its cookie with no call at all; reset blocks it again. A pop-up opened without a click grants
+  /// nothing. Not run on an engine without the patch.
+  func thirdPartyCookiesPerSite() async {
+    guard engine.supportsThirdPartyCookiesPerSite else {
+      notes.append("third-party cookies per site: engine without patch 0054, not run")
+      return
+    }
+    engine.setThirdPartyCookiesAllowed(false)
+    let embeddedHost = altFixtures.host ?? "localhost"
+    let embeddedSite = "http://\(embeddedHost)"
+    let topLevelSite = "http://\(fixtures.host ?? "127.0.0.1")"
+    let page = fixture("basic.html")
+    let cookie = HTTPCookie(properties: [.domain: embeddedHost, .path: "/", .name: "tpc", .value: "1", .secure: "TRUE",
+                                         .sameSitePolicy: "none", .expires: Date().addingTimeInterval(3600)])!
+    let set = await engine.setCookies([cookie], profile: .shared)
+    let frame = altFixture("tpc-frame.html").absoluteString.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+    let t = harness.newTab(url: fixture("tpc-top.html?frame=" + frame))
+    _ = await waitLoaded(t.handle)
+    /// The frame's answer to "read" or "rsa": {cookie, has, rsa}.
+    func ask(_ cmd: String) async -> [String: Any] {
+      guard let outer = await eval(t.handle, "ask('\(cmd)')"),
+            let inner = try? JSONSerialization.jsonObject(with: Data(outer.utf8), options: .fragmentsAllowed) as? String,
+            let answer = try? JSONSerialization.jsonObject(with: Data(inner.utf8)) as? [String: Any] else { return [:] }
+      return answer
+    }
+    func reloadPage() async {
+      t.handle.reload(ignoringCache: false)
+      _ = await waitLoaded(t.handle)
+    }
+
+    let blocked = await ask("read")
+    check("tpc-blocked-by-default", set == 1 && blocked["cookie"] as? Bool == false, "set \(set), frame \(blocked)")
+    let refusedBefore = harness.storageAccessRefusals.count
+    let noClick = await ask("rsa")
+    let refused = await waitUntil(3) { self.harness.storageAccessRefusals.count > refusedBefore }
+    let refusal = harness.storageAccessRefusals.last
+    check("tpc-refused-without-click-reported",
+          noClick["rsa"] as? String == "denied" && refused && refusal?.site == embeddedSite && refusal?.topLevelSite == topLevelSite
+            && refusal?.reason == .noClick,
+          "frame \(noClick), signal \(String(describing: refusal))")
+
+    // A pop-up opened without a click: a click in it grants nothing.
+    let quiet = harness.childOpens.count
+    _ = await eval(t.handle, "openPopup('\(altFixture("basic.html").absoluteString)')")
+    if await waitUntil(6, { self.harness.childOpens.count > quiet }), let popup = harness.childOpens.last?.child {
+      _ = await waitLoaded(popup)
+      _ = await eval(popup, "document.body.click(); true", gesture: true)
+      await sleepSeconds(1)
+      check("tpc-popup-without-click-no-grant", engine.storageAccessGrants(onSite: page, profile: .shared).isEmpty,
+            "grants \(engine.storageAccessGrants(onSite: page, profile: .shared))")
+      popup.close(force: true)
+      _ = await waitUntil(5) { self.harness.closedIDs.contains(popup.id) }
+    } else {
+      check("tpc-popup-without-click-no-grant", false, "no pop-up opened")
+    }
+
+    // A page of its own a click opened (not a pop-up window): a click in it grants nothing, though it shows localhost.
+    // window.open without a window's features, then a target=_blank link.
+    for (name, way, open) in [("tpc-tab-opened-by-click-no-grant", "window.open without features", { _ = await self.eval(t.handle, "openTab('\(self.altFixture("basic.html").absoluteString)')", gesture: true) }),
+                        ("tpc-link-opened-page-no-grant", "a target=_blank link", {
+                          _ = await self.eval(t.handle, "setLink('\(self.altFixture("basic.html").absoluteString)')")
+                          await self.clickElement(t.handle, "#tl")
+                        })] as [(String, String, () async -> Void)] {
+      let opens = harness.childOpens.count
+      await open()
+      if await waitUntil(6, { self.harness.childOpens.count > opens }), let opened = harness.childOpens.last {
+        _ = await waitLoaded(opened.child)
+        _ = await eval(opened.child, "document.body.click(); true", gesture: true)
+        await sleepSeconds(1)
+        check(name, opened.disposition != .newPopup && engine.storageAccessGrants(onSite: page, profile: .shared).isEmpty,
+              "\(way): \(opened.disposition), grants \(engine.storageAccessGrants(onSite: page, profile: .shared))")
+        opened.child.close(force: true)
+        _ = await waitUntil(5) { self.harness.closedIDs.contains(opened.child.id) }
+      } else {
+        check(name, false, "\(way): no page opened")
+      }
+    }
+
+    // The login pop-up rule: opened by a click, then a click in it while it shows localhost.
+    func grants() -> [StorageAccessGrant] { engine.storageAccessGrants(onSite: page, profile: .shared) }
+    /// A pop-up opened by a click on the page, at `url`, loaded.
+    func clickOpenedPopup(_ url: URL) async -> (any BrowserHandle)? {
+      let opens = harness.childOpens.count
+      _ = await eval(t.handle, "openPopup('\(url.absoluteString)')", gesture: true)
+      guard await waitUntil(6, { self.harness.childOpens.count > opens }), let popup = harness.childOpens.last?.child else { return nil }
+      _ = await waitLoaded(popup)
+      return popup
+    }
+    func closed(_ popup: any BrowserHandle) async -> Bool { await waitUntil(5) { self.harness.closedIDs.contains(popup.id) } }
+
+    let signalsBefore = harness.storageAccessGrantSignals.count
+    guard let popup = await clickOpenedPopup(altFixture("basic.html")) else {
+      check("tpc-popup-grant", false, "no pop-up opened")
+      harness.closeTab(t)
+      return
+    }
+    let noGrantYet = grants().isEmpty
+    _ = await eval(popup, "document.body.click(); true", gesture: true)
+    let granted = await waitUntil(5) { !grants().isEmpty }
+    let grant = grants().first
+    let days = (grant?.expires?.timeIntervalSinceNow ?? 0) / 86_400
+    let signal = harness.storageAccessGrantSignals.count > signalsBefore ? harness.storageAccessGrantSignals.last : nil
+    check("tpc-popup-grant",
+          noGrantYet && granted && grant?.site == embeddedSite && days > 29.9 && days < 30.1
+            && signal?.site == embeddedSite && signal?.topLevelSite == topLevelSite,
+          "grant \(String(describing: grant)) (\(String(format: "%.2f", days)) days), signal \(String(describing: signal))")
+    // A sign-in pop-up closes itself: the grant stays.
+    _ = await eval(popup, "window.close(); true")
+    let selfClosed = await closed(popup)
+    await sleepSeconds(0.5)
+    check("tpc-popup-closes-itself-keeps-grant", selfClosed && grants().first?.site == embeddedSite,
+          "closed \(selfClosed), grants \(grants())")
+
+    let afterGrant = await ask("rsa")
+    check("tpc-popup-grant-lets-frame-in", afterGrant["rsa"] as? String == "ok" && afterGrant["cookie"] as? Bool == true,
+          "frame \(afterGrant)")
+
+    // A grant there before the pop-up (only extended by its click) stays when the app closes the pop-up.
+    if let extending = await clickOpenedPopup(altFixture("basic.html")) {
+      _ = await eval(extending, "document.body.click(); true", gesture: true)
+      await sleepSeconds(0.5)
+      extending.close(force: true)
+      let wasClosed = await closed(extending)
+      await sleepSeconds(0.5)
+      check("tpc-popup-extended-grant-stays", wasClosed && grants().first?.site == embeddedSite, "grants \(grants())")
+    } else {
+      check("tpc-popup-extended-grant-stays", false, "no pop-up opened")
+    }
+
+    let revoked = engine.revokeStorageAccess(for: embeddedSite, onSite: page, profile: .shared)
+    await reloadPage()
+    let afterRevoke = await ask("rsa")
+    check("tpc-grant-removed", revoked && engine.storageAccessGrants(onSite: page, profile: .shared).isEmpty
+            && afterRevoke["rsa"] as? String == "denied" && afterRevoke["cookie"] as? Bool == false,
+          "revoked \(revoked), frame \(afterRevoke)")
+
+    // A pop-up the person closes (the app closes it) before it went back to the opener's site: the grant it made goes.
+    if let ad = await clickOpenedPopup(altFixture("basic.html")) {
+      _ = await eval(ad, "document.body.click(); true", gesture: true)
+      let made = await waitUntil(5) { !grants().isEmpty }
+      ad.close(force: true)
+      let wasClosed = await closed(ad)
+      let gone = await waitUntil(3) { grants().isEmpty }
+      check("tpc-popup-closed-by-person-removes-grant", made && wasClosed && gone, "made \(made), grants \(grants())")
+    } else {
+      check("tpc-popup-closed-by-person-removes-grant", false, "no pop-up opened")
+    }
+    // One that went back to the opener's site after the click (an OAuth callback) finished like a sign-in: it stays.
+    if let oauth = await clickOpenedPopup(altFixture("basic.html")) {
+      _ = await eval(oauth, "document.body.click(); true", gesture: true)
+      let made = await waitUntil(5) { !grants().isEmpty }
+      oauth.load(fixture("basic2.html"))
+      _ = await waitLoaded(oauth)
+      oauth.close(force: true)
+      let wasClosed = await closed(oauth)
+      await sleepSeconds(0.5)
+      check("tpc-popup-back-on-opener-keeps-grant", made && wasClosed && grants().first?.site == embeddedSite,
+            "made \(made), grants \(grants())")
+      _ = engine.revokeStorageAccess(for: embeddedSite, onSite: page, profile: .shared)
+    } else {
+      check("tpc-popup-back-on-opener-keeps-grant", false, "no pop-up opened")
+    }
+    // A pop-up a click in the embedded frame opened (Google's sign-in button is a google.com frame on the site): the
+    // grant is on the top-level page's site, not on the frame's (the frame's would make it localhost on localhost: none).
+    let fromFrameOpens = harness.childOpens.count
+    _ = await ask("arm \(altFixture("basic.html").absoluteString)")
+    await clickElement(t.handle, "#f")
+    if await waitUntil(6, { self.harness.childOpens.count > fromFrameOpens }), let fromFrame = harness.childOpens.last?.child {
+      _ = await waitLoaded(fromFrame)
+      _ = await eval(fromFrame, "document.body.click(); true", gesture: true)
+      let made = await waitUntil(5) { !grants().isEmpty }
+      _ = await eval(fromFrame, "window.close(); true")
+      let wasClosed = await closed(fromFrame)
+      check("tpc-popup-from-frame-grant-on-top-level-site", made && wasClosed && grants().first?.site == embeddedSite,
+            "made \(made), closed \(wasClosed), grants on \(topLevelSite) \(grants())")
+      _ = engine.revokeStorageAccess(for: embeddedSite, onSite: page, profile: .shared)
+    } else {
+      check("tpc-popup-from-frame-grant-on-top-level-site", false, "no pop-up opened from the frame")
+    }
+
+    // "Allow on this site" (Chrome's user bypass): the frame sees its cookie without asking; reset blocks it again.
+    let allowedSet = engine.setThirdPartyCookies(true, onSite: page, profile: .shared)
+    await reloadPage()
+    let allowed = await ask("read")
+    check("tpc-site-allow",
+          allowedSet && engine.areThirdPartyCookiesAllowed(onSite: page, profile: .shared)
+            && engine.thirdPartyCookieSites(profile: .shared).contains(topLevelSite) && allowed["cookie"] as? Bool == true,
+          "set \(allowedSet), sites \(engine.thirdPartyCookieSites(profile: .shared)), frame \(allowed)")
+    let reset = engine.setThirdPartyCookies(false, onSite: page, profile: .shared)
+    await reloadPage()
+    let afterReset = await ask("read")
+    check("tpc-site-reset", reset && !engine.areThirdPartyCookiesAllowed(onSite: page, profile: .shared)
+            && afterReset["cookie"] as? Bool == false,
+          "reset \(reset), frame \(afterReset)")
+    harness.closeTab(t)
   }
   // MARK: cookieimport (docs/cookies.md: WebKit store → model → Chromium, shared + isolated profile, read back)
 
@@ -3175,7 +3659,7 @@ extension SelfTestRunner {
           handle.setVisible(true)
           handle.activate()
           handle.load(fixture("basic.html"))
-        case "late-attach":  // the page loads (and is checked) before SwiftUI puts the host view in the window
+        case "late-attach":  // the page loads (and is checked) before the host view goes in the window
           w.makeKeyAndOrderFront(nil)
           handle.setVisible(true)
           handle.activate()

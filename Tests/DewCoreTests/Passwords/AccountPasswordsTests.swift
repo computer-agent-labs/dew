@@ -151,6 +151,42 @@ final class AccountPasswordsTests: XCTestCase {
     XCTAssertEqual(Set(keychain.items.compactMap { $0.attributes[kSecAttrSecurityDomain as String] as? String }), ["dew-account:bob"])
   }
 
+  /// A login's one-time code is a generic password beside it: the account's own (its security domain as the service),
+  /// synced under the same flag, never another account's, replaced rather than doubled, and gone with its login.
+  func testOneTimeCodesLiveBesideTheirLoginsInEachAccount() throws {
+    let keychain = FakeKeychain()
+    let ann = store(keychain, account: "ann", sync: true), bob = store(keychain, account: "bob")
+    let seed = try XCTUnwrap(OneTimeCodeSeed.parse("otpauth://totp/GitHub:octo?secret=JBSWY3DPEHPK3PXP&issuer=GitHub"))
+    try ann.save(host: "github.com", username: "octo", password: "pw", label: "")
+    try ann.saveOneTimeCode(seed, host: "github.com", username: "octo")
+    try ann.saveOneTimeCode(seed, host: "github.com", username: "octo")
+    let codes = keychain.items.filter { $0.attributes[kSecAttrType as String] != nil }
+    XCTAssertEqual(codes.count, 1, "saved again: replaced")
+    let item = try XCTUnwrap(codes.first?.attributes)
+    XCTAssertEqual(item[kSecAttrService as String] as? String, "dew-account:ann")
+    XCTAssertEqual(item[kSecAttrAccount as String] as? String, "github.com/octo")
+    XCTAssertEqual((item[kSecAttrCreator as String] as? NSNumber)?.uint32Value, KeychainPasswordStore.creator)
+    XCTAssertEqual((item[kSecAttrType as String] as? NSNumber)?.uint32Value, 0x4477_4F54, "'DwOT'")
+    XCTAssertEqual(item[kSecAttrSynchronizable as String] as? Bool, true, "the login's iCloud flag")
+    XCTAssertFalse((item[kSecAttrLabel as String] as? String ?? "").contains("JBSW"), "no secret in its attributes")
+
+    XCTAssertEqual(try ann.oneTimeCode(host: "github.com", username: "octo"), seed)
+    XCTAssertEqual(try ann.loginsWithOneTimeCodes(), [SavedCredential(host: "github.com", username: "octo").id])
+    XCTAssertNil(try bob.oneTimeCode(host: "github.com", username: "octo"), "another account's code is never read")
+    XCTAssertEqual(try bob.loginsWithOneTimeCodes(), [])
+    XCTAssertEqual(try ann.credentials().count, 1, "a code isn't a login")
+    try bob.delete(host: "github.com", username: "octo")
+    XCTAssertEqual(try ann.oneTimeCode(host: "github.com", username: "octo"), seed, "another account's delete leaves it")
+    try ann.saveOneTimeCode(nil, host: "github.com", username: "octo")
+    XCTAssertNil(try ann.oneTimeCode(host: "github.com", username: "octo"))
+    try ann.saveOneTimeCode(seed, host: "github.com", username: "octo")
+    try ann.delete(host: "github.com", username: "octo")
+    XCTAssertTrue(keychain.items.isEmpty, "the login took its code with it")
+    XCTAssertThrowsError(try store(keychain, account: nil).saveOneTimeCode(seed, host: "github.com", username: "octo")) {
+      XCTAssertEqual($0 as? PasswordStoreError, .noAccount)
+    }
+  }
+
   func testTheAccountsItemsStillSyncThroughICloud() throws {
     let keychain = FakeKeychain()
     try store(keychain, account: "ann", sync: true).save(host: "github.com", username: "octo", password: "pw", label: "")

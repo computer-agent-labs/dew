@@ -325,7 +325,7 @@ final class CommandTweakTests: XCTestCase {
   func testAPromptPastedFromElsewhere() {
     XCTAssertEqual(CommandTweakStep(step("ask", .string("Summarize {page}\r\nas\tbullets\r"))), .ask("Summarize {page}\nas bullets"))
     let t = Tweak(recipe: TweakRecipe(name: "X", kind: .command, steps: [step("frobnicate", .null)]))
-    XCTAssertEqual(TweaksPreferencesView.subtitle(t, workspaceTitle: nil, problems: TweakCheck.check(t.recipe).problems),
+    XCTAssertEqual(TweaksSettingsText.subtitle(t, workspaceTitle: nil, problems: TweakCheck.check(t.recipe).problems),
                    "Command · Needs a newer Dew", "a command step this Dew doesn't know")
   }
 }

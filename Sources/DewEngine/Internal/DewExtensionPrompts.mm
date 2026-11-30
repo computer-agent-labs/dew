@@ -162,11 +162,12 @@ const ChromePromptExports& ChromeExports() {
   static const ChromePromptExports exports = [] {
     ChromePromptExports e;
     void* handle = FrameworkImage();
-    if (!handle || !dlsym(handle, "dew_extension_prompts_v1")) {
+    if (!handle || !dew::EngineExport(handle, "extension_prompts_v1")) {
       return e;
     }
-    e.setHandler = (void (*)(bool (*)(int, int, const char*), void (*)(int)))dlsym(handle, "dew_extension_prompts_set_handler");
-    e.answer = (bool (*)(int, int))dlsym(handle, "dew_extension_prompts_answer");
+    e.setHandler = (void (*)(bool (*)(int, int, const char*), void (*)(int)))
+        dew::EngineExport(handle, "extension_prompts_set_handler");
+    e.answer = (bool (*)(int, int))dew::EngineExport(handle, "extension_prompts_answer");
     if (!e.setHandler || !e.answer) {
       e = ChromePromptExports();
     }

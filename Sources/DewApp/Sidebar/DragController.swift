@@ -60,7 +60,7 @@ final class DragController {
   /// split screen on the side card, or on the drop area that comes in on the right while the split screen is closed
   /// (`beginTabDrag`). Nothing in the list was picked up: no pick-up band or lock wait there. Returns whether the drag
   /// started. `from`: where the title is (window, top-left): the page's row comes off it (`liftOff`), and the title leaves
-  /// the bar meanwhile (`TitleBarPill`), so the bar's title turns into the row the pointer carries.
+  /// the bar meanwhile (`TitlePill`), so the bar's title turns into the row the pointer carries.
   @discardableResult
   func beginAddressDrag(_ tab: BrowserTab, from title: CGRect? = nil) -> Bool {
     guard Self.addressCarries(tab, app: app) else { return false }
@@ -1028,14 +1028,12 @@ private final class EdgeScrollTicker: NSObject {
 }
 
 /// Borderless, non-activating floating panel that follows the cursor: the drag preview's panel,
-/// with the gulp into a closed folder. Shared by today's app (`DragPreviewPanel`, DragController+SwiftUI.swift: the
-/// preview in SwiftUI) and the AppKit twin (`DragPreviewPanel`, DragPreview+Twin.swift: the preview in AppKit), so both
-/// play the same gulp; a subclass puts its preview's view in (`install`), shows it (`prepareShow` first) and drops it
-/// (`clear`).
+/// with the gulp into a closed folder. Its subclass (`DragPreviewPanel`, DragPreview.swift: the preview in AppKit) puts
+/// its preview's view in (`install`), shows it (`prepareShow` first) and drops it (`clear`).
 ///
-/// Only `clear` and `stepScaleChanged` are for a subclass; the rest is `final`. A subclass in another file (both
-/// arms' are) otherwise lists them in its class metadata, and Debug's file-by-file build didn't link: the methods
-/// taking `@MainActor @Sendable` closures (`gulp`, `startGulp`, `stepGulp`) came out undefined for `DragPreviewPanel`.
+/// Only `clear` and `stepScaleChanged` are for a subclass; the rest is `final`. A subclass in another file otherwise
+/// lists them in its class metadata, and Debug's file-by-file build didn't link: the methods taking
+/// `@MainActor @Sendable` closures (`gulp`, `startGulp`, `stepGulp`) came out undefined for `DragPreviewPanel`.
 class DragPreviewPanelBase: NSPanel {
   /// The preview sits in two plain views a gulp animates (`gulp`): `mover` carries its way into the icon and its fade,
   /// `scaler` its shrink. Out of a gulp both fill the panel.
@@ -1435,11 +1433,11 @@ class DragPreviewPanelBase: NSPanel {
   /// Drops the preview (and the drag session it references) once hidden: the subclass's.
   func clear() {}
 
-  /// Draws `stepScale` (the SwiftUI arm's steps): the subclass's. Today's preview rescales its SwiftUI
-  /// (DragController+SwiftUI.swift); the twin's scales `gulpScaler`'s layer (DragPreview+Twin.swift).
+  /// Draws `stepScale` (the stepped arm's steps): the subclass's, which scales `gulpScaler`'s layer
+  /// (DragPreview.swift).
   func stepScaleChanged() {}
 
-  /// For a subclass that draws `stepScale` on the preview's layer (the twin's): `scaler`'s layer, the point a step
+  /// For a subclass that draws `stepScale` on the preview's layer (the app's): `scaler`'s layer, the point a step
   /// scales it about (the cursor point) and the layer's anchor (from the view's frame), both in the mover's space (the
   /// panel's, unflipped), as the Core Animation arm's shrink takes them (`FolderGulpPath.pivotTranslation`).
   var gulpScaler: (layer: CALayer, pivot: CGPoint, anchor: CGPoint)? {

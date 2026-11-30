@@ -32,6 +32,42 @@ final class PasswordCSVTests: XCTestCase {
     XCTAssertEqual(try PasswordCSV.credentials(fromCSV: bitwarden).rows, [PasswordCSV.Row(host: "figma.com", username: "f@x.io", password: "pw")])
 
     XCTAssertThrowsError(try PasswordCSV.credentials(fromCSV: "a,b\n1,2")) { XCTAssertEqual($0 as? PasswordCSV.ParseError, .missingColumns) }
+  }
+
+  /// A login's one-time code comes along from each export's column (the Passwords app's and 1Password's `OTPAuth`,
+  /// 1Password's `totp`, Bitwarden's `login_totp`), as a link or a setup key; one that isn't a time-based code is left
+  /// out and counted, and its login still comes in. Importing saves it beside the login.
+  func testOneTimeCodesComeAlongFromEachExport() throws {
+    let link = "otpauth://totp/GitHub:octocat?secret=JBSWY3DPEHPK3PXP&issuer=GitHub"
+    let seed = try XCTUnwrap(OneTimeCodeSeed.parse(link))
+    let exports = [
+      "Title,URL,Username,Password,Notes,OTPAuth\ngithub.com,https://github.com/,octocat,pw,,\"\(link)\"\n",
+      "Title,Url,Username,Password,OTPAuth,Favorite\nGitHub,https://github.com,octocat,pw,\(link),false\n",
+      "title,website,username,password,totp\nGitHub,github.com,octocat,pw,JBSW Y3DP EHPK 3PXP\n",
+      "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n,,login,GitHub,,,0,https://github.com,octocat,pw,\(link)\n",
+    ]
+    for export in exports {
+      let parsed = try PasswordCSV.credentials(fromCSV: export)
+      XCTAssertEqual(parsed.rows.first?.oneTimeCode?.secret, seed.secret, export)
+      XCTAssertEqual(parsed.codesSkipped, 0, export)
+    }
+    let mixed = """
+      Title,URL,Username,Password,Notes,OTPAuth
+      a,https://a.example.com,ann,pw,,otpauth://hotp/a?secret=JBSWY3DPEHPK3PXP&counter=3
+      b,https://b.example.com,bob,pw,,
+      """
+    let parsed = try PasswordCSV.credentials(fromCSV: mixed)
+    XCTAssertEqual(parsed.rows.map(\.username), ["ann", "bob"], "a counter code doesn't keep its login out")
+    XCTAssertTrue(parsed.rows.allSatisfy { $0.oneTimeCode == nil })
+    XCTAssertEqual(parsed.codesSkipped, 1)
+
+    let store = InMemoryPasswordStore([(SavedCredential(host: "github.com", username: "octocat"), "old")])
+    try store.saveOneTimeCode(seed, host: "github.com", username: "octocat")
+    let rows = [PasswordCSV.Row(host: "https://www.example.com/", username: "me", password: "pw", oneTimeCode: seed),
+                PasswordCSV.Row(host: "github.com", username: "octocat", password: "new")]
+    XCTAssertEqual(store.importLogins(rows, keepingSaved: false), PasswordImportResult(saved: 2, codes: 1))
+    XCTAssertEqual(try store.oneTimeCode(host: "www.example.com", username: "me"), seed, "saved beside the login, by its normalised host")
+    XCTAssertEqual(try store.oneTimeCode(host: "github.com", username: "octocat"), seed, "a row without a code leaves the login's")
     XCTAssertThrowsError(try PasswordCSV.credentials(fromCSV: "")) { XCTAssertEqual($0 as? PasswordCSV.ParseError, .empty) }
   }
 
@@ -142,10 +178,24 @@ final class PasswordStoreEditTests: XCTestCase {
     try store.replace(original, host: "gist.github.com", username: "octo", password: "hunter2", label: "")
     XCTAssertEqual(try store.credentials().map(\.host), ["gist.github.com"])
 
+    // Its one-time code moves with it, and goes when it's deleted.
+    let seed = try XCTUnwrap(OneTimeCodeSeed.parse("JBSWY3DPEHPK3PXP"))
+    try store.saveOneTimeCode(seed, host: "gist.github.com", username: "octo")
+    try store.replace(SavedCredential(host: "gist.github.com", username: "octo"), host: "gist.github.com", username: "octo", password: "hunter2", label: "x")
+    XCTAssertEqual(try store.oneTimeCode(host: "gist.github.com", username: "octo"), seed, "a password or label edit keeps it")
+
     store.refusesSaves = true
     let moved = SavedCredential(host: "gist.github.com", username: "octo")
     XCTAssertThrowsError(try store.replace(moved, host: "github.com", username: "octocat", password: "hunter3", label: ""))
     XCTAssertEqual(try store.password(host: "gist.github.com", username: "octo"), "hunter2", "the login wasn't lost")
+    XCTAssertEqual(try store.oneTimeCode(host: "gist.github.com", username: "octo"), seed, "nor its code")
+
+    store.refusesSaves = false
+    try store.replace(moved, host: "github.com", username: "octocat", password: "hunter2", label: "")
+    XCTAssertEqual(try store.oneTimeCode(host: "github.com", username: "octocat"), seed, "moved with the login")
+    XCTAssertNil(try store.oneTimeCode(host: "gist.github.com", username: "octo"))
+    try store.delete(host: "github.com", username: "octocat")
+    XCTAssertEqual(try store.loginsWithOneTimeCodes(), [])
   }
 }
 
@@ -161,6 +211,11 @@ private final class RefusingPasswordStore: PasswordStore, @unchecked Sendable {
     try inner.save(host: host, username: username, password: password, label: label)
   }
   func delete(host: String, username: String) throws { try inner.delete(host: host, username: username) }
+  func oneTimeCode(host: String, username: String) throws -> OneTimeCodeSeed? { try inner.oneTimeCode(host: host, username: username) }
+  func saveOneTimeCode(_ seed: OneTimeCodeSeed?, host: String, username: String) throws {
+    try inner.saveOneTimeCode(seed, host: host, username: username)
+  }
+  func loginsWithOneTimeCodes() throws -> Set<String> { try inner.loginsWithOneTimeCodes() }
 }
 
 final class KeychainPasswordStoreQueryTests: XCTestCase {

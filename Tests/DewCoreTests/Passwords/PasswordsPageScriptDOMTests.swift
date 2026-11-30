@@ -253,6 +253,138 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     }
   }
 
+  /// One-time codes for the person: a code box reports its focus as a code field, and a pick fills the code there, one
+  /// digit per box when the code is split over one-character boxes. A code never goes into a login field.
+  func testThePersonsCodeFillsTheCodeBox() async throws {
+    let origin = "https://login.example.com"
+    let pages = [
+      ("one box", #"<form id="f" action="javascript:void(0)"><label>Verification code <input id="c" autocomplete="one-time-code" inputmode="numeric" maxlength="6"></label><button>Verify</button></form>"#,
+       ["c"]),
+      ("split boxes", #"<form id="f" action="javascript:void(0)"><input id="d0" autocomplete="one-time-code" inputmode="numeric" maxlength="1"><input id="d1" maxlength="1"><input id="d2" maxlength="1"><input id="d3" maxlength="1"><input id="d4" maxlength="1"><input id="d5" maxlength="1"><button>Verify</button></form>"#,
+       ["d0", "d1", "d2", "d3", "d4", "d5"]),
+    ]
+    for (name, page, ids) in pages {
+      try await load(page)
+      try await js("document.getElementById('\(ids[0])').focus(); 0")
+      try await until { self.recorder.last("focus") != nil }
+      let focus = try XCTUnwrap(recorder.last("focus"))
+      XCTAssertEqual(focus["field"] as? String, "code", name)
+      let token = try XCTUnwrap(focus["token"] as? String)
+      try await dispatch(.fillCode(origin: origin, pageOrigin: origin, token: token, code: "123456"))
+      let values = try await js("[\(ids.map { "document.getElementById('\($0)').value" }.joined(separator: ","))].join('|')") as? String
+      XCTAssertEqual(values, ids.count == 1 ? "123456" : "1|2|3|4|5|6", name)
+    }
+    // A login's fields never report as a code field.
+    try await load(Self.loginForm)
+    try await js("document.getElementById('u').focus(); 0")
+    try await until { self.recorder.last("focus") != nil }
+    XCTAssertEqual(recorder.last("focus")?["field"] as? String, "username")
+  }
+
+  /// Dew Agent's code step (`agentFill` with a code): filled and sent when the page wants an authenticator's code (or doesn't
+  /// say); left, with what it wants, when the page texted or emailed one; a form that does more than take the code isn't
+  /// filled; with an Allow for the code step only, a sign-in form is left (`needsAllow`); a code box in the sign-in form
+  /// itself is filled with the password, or the form isn't sent without it. A code step whose words or button do more
+  /// than sign in, or with no form, gets nothing.
+  func testDewAgentFillsOnlyACodeTheLoginHas() async throws {
+    struct Row {
+      var name: String; var page: String; var username: String? = nil; var password: String? = nil; var code: String? = "123456"
+      var codeValue: String; var sent: Bool; var answer: [String: AnyHashable]
+    }
+    let codeForm = #"<form id="f" action="javascript:void(0)"><input id="c" autocomplete="one-time-code" inputmode="numeric" maxlength="6"><button type="submit">Verify</button></form>"#
+    let rows = [
+      Row(name: "an authenticator's code", page: "<h2>Enter the code from your authenticator app</h2>" + codeForm,
+          codeValue: "123456", sent: true, answer: ["code": true, "submitted": true, "codeKind": "app"]),
+      Row(name: "a code page that doesn't say", page: "<h2>Two-step verification</h2>" + codeForm,
+          codeValue: "123456", sent: true, answer: ["code": true, "submitted": true, "codeKind": "unknown"]),
+      Row(name: "a texted code", page: "<h2>We texted a code to (•••) •••-••42</h2>" + codeForm,
+          codeValue: "", sent: false, answer: ["codeKind": "phone"]),
+      Row(name: "an emailed code", page: "<p>Check your inbox: we sent a code to your email.</p>" + codeForm,
+          codeValue: "", sent: false, answer: ["codeKind": "email"]),
+      Row(name: "no code saved for the login", page: "<h2>Enter the code from your authenticator app</h2>" + codeForm, code: nil,
+          codeValue: "", sent: false, answer: ["codeKind": "app"]),
+      Row(name: "a code with another field", page: #"<h2>Authenticator app</h2><form id="f" action="javascript:void(0)"><input id="n" name="nickname" placeholder="Device nickname"><input id="c" autocomplete="one-time-code" maxlength="6"><button type="submit">Verify</button></form>"#,
+          codeValue: "", sent: false, answer: ["notLogin": true]),
+      Row(name: "a sign-in form while only the code step is allowed", page: #"<form id="f" action="javascript:void(0)"><input id="u" type="email" autocomplete="username"><input id="p" type="password" autocomplete="current-password"><button type="submit">Sign in</button></form><input id="c" type="hidden">"#,
+          codeValue: "", sent: false, answer: ["needsAllow": true]),
+      Row(name: "a sign-in form with an authenticator's code box", page: #"<p>Use your authenticator app</p><form id="f" action="javascript:void(0)"><input id="u" type="email" autocomplete="username"><input id="p" type="password" autocomplete="current-password"><input id="c" autocomplete="one-time-code" maxlength="6"><button type="submit">Sign in</button></form>"#,
+          username: "octo@example.com", password: "hunter2", codeValue: "123456", sent: true,
+          answer: ["user": true, "pass": true, "submitted": true, "code": true, "button": "Sign in"]),
+      // A code step that does more than sign in, or one Dew wouldn't send, gets nothing (so no code sits
+      // on the page); a sign-in's own code step that offers a recovery code or a reset still gets the code.
+      Row(name: "turning off two-step verification", page: "<h2>Turn off two-factor authentication</h2><p>Enter the code from your authenticator app</p>" + codeForm,
+          codeValue: "", sent: false, answer: ["notLogin": true]),
+      Row(name: "a withdrawal's confirm step", page: #"<h2>Confirm withdrawal of 0.5 BTC</h2><p>Enter the code from your authenticator app</p><form id="f" action="javascript:void(0)"><input id="c" autocomplete="one-time-code" maxlength="6"><button type="submit">Submit</button></form>"#,
+          codeValue: "", sent: false, answer: ["notLogin": true]),
+      Row(name: "confirming access before a change", page: "<h1>Confirm access</h1><p>Authentication code from your app</p>" + codeForm,
+          codeValue: "", sent: false, answer: ["notLogin": true]),
+      // A sign-in's code step Dew can't send itself: the person's, for that reason (not "does more than sign in").
+      Row(name: "a code box with no form", page: #"<form id="f" action="javascript:void(0)"></form><h2>Authenticator app</h2><input id="c" autocomplete="one-time-code" maxlength="6"><button>Verify</button>"#,
+          codeValue: "", sent: false, answer: ["cantSend": true, "codeKind": "app"]),
+      Row(name: "split boxes that send themselves", page: #"<h2>Enter the code from your authenticator app</h2><form id="f" action="javascript:void(0)"><input id="c" autocomplete="one-time-code" inputmode="numeric" maxlength="1"><input maxlength="1"><input maxlength="1"><input maxlength="1"><input maxlength="1"><input maxlength="1"></form>"#,
+          codeValue: "", sent: false, answer: ["cantSend": true]),
+      Row(name: "a script's own Verify button", page: #"<h2>Authenticator app</h2><form id="f" action="javascript:void(0)"><input id="c" autocomplete="one-time-code" maxlength="6"><button type="button">Verify</button></form>"#,
+          codeValue: "", sent: false, answer: ["cantSend": true]),
+      // Money moving, on both sides of the words: a send or payment isn't a sign-in; a new code or Google's own
+      // "Verify it's you" is.
+      Row(name: "sending crypto", page: #"<h2>Send 0.5 BTC to bc1qxy2k</h2><p>Enter the code from your authenticator app</p><form id="f" action="javascript:void(0)"><input id="c" autocomplete="one-time-code" maxlength="6"><button type="submit">Continue</button></form>"#,
+          codeValue: "", sent: false, answer: ["notLogin": true]),
+      Row(name: "a payment", page: "<h2>Pay $49.00 to Cable Corner</h2><p>Enter the code from your authenticator app</p>" + codeForm,
+          codeValue: "", sent: false, answer: ["notLogin": true]),
+      // An authenticator page's other ways in (Okta, Duo, SMS) and Amazon's Seller Central are sign-ins.
+      Row(name: "a code step offering a text, SMS or push instead", page: "<h2>Enter the code from your authenticator app</h2>" + codeForm +
+          "<p><a href=\"#\">Send a text instead</a> <a href=\"#\">Send SMS</a> <a href=\"#\">Send push</a> <a href=\"#\">Send the code again</a> <a href=\"#\">Send verification code</a></p>",
+          codeValue: "123456", sent: true, answer: ["code": true, "submitted": true]),
+      Row(name: "Seller Central's code step", page: "<h1>Amazon Seller Central</h1><h2>Two-Step Verification</h2><p>Enter the code from your authenticator app</p>" + codeForm,
+          codeValue: "123456", sent: true, answer: ["code": true, "submitted": true]),
+      Row(name: "a code step offering a new code", page: "<h2>Enter the code from your authenticator app</h2>" + codeForm +
+          "<p>Didn't get it? <a href=\"#\">Resend code</a> · <a href=\"#\">Send a new code</a> · <a href=\"#\">Send code again</a></p>",
+          codeValue: "123456", sent: true, answer: ["code": true, "submitted": true]),
+      Row(name: "Google's Verify it's you", page: "<h1>Verify it’s you</h1><p>Get a verification code from the Google Authenticator app</p>" + codeForm,
+          codeValue: "123456", sent: true, answer: ["code": true, "submitted": true]),
+      Row(name: "a code form whose button does more", page: #"<h2>Authenticator app</h2><form id="f" action="javascript:void(0)"><input id="c" autocomplete="one-time-code" maxlength="6"><button type="submit">Confirm and continue</button></form>"#,
+          codeValue: "", sent: false, answer: ["notLogin": true]),
+      Row(name: "a sign-in's code step offering a recovery code", page: "<h2>Two-factor authentication</h2><p>Open your two-factor authenticator (TOTP) app to view your authentication code.</p>" + codeForm + "<p>Having problems? Use a recovery code or request a reset.</p>",
+          codeValue: "123456", sent: true, answer: ["code": true, "submitted": true]),
+      Row(name: "a change-password form while only the code step is allowed", page: #"<form id="f" action="javascript:void(0)"><input id="p" type="password" autocomplete="current-password"><input type="password" autocomplete="new-password"><button type="submit">Change password</button></form><input id="c" type="hidden">"#,
+          codeValue: "", sent: false, answer: ["notLogin": true]),
+      // A sign-in form with a code box whose button Dew doesn't press: the code is left, and the answer names the button.
+      Row(name: "a sign-in form with a code box whose button Dew doesn't press", page: #"<p>Use your authenticator app</p><form id="f" action="javascript:void(0)"><input id="u" type="email" autocomplete="username"><input id="p" type="password" autocomplete="current-password"><input id="c" autocomplete="one-time-code" maxlength="6"><button type="submit">Log in and continue</button></form>"#,
+          username: "octo@example.com", password: "hunter2", codeValue: "", sent: false,
+          answer: ["user": true, "pass": true, "submitted": false, "codeKind": "app", "button": "Log in and continue"]),
+      // One whose words say it does more than sign in: nothing filled, and it's told so.
+      Row(name: "a sign-in form with a code box to close the account", page: #"<p>Use your authenticator app</p><form id="f" action="javascript:void(0)"><input id="u" type="email" autocomplete="username"><input id="p" type="password" autocomplete="current-password"><input id="c" autocomplete="one-time-code" maxlength="6"><button type="submit">Sign in to close your account</button></form>"#,
+          username: "octo@example.com", password: "hunter2", codeValue: "", sent: false,
+          answer: ["notLogin": true, "user": false, "pass": false]),
+      Row(name: "a sign-in form with a texted code box", page: #"<p>We'll text a code to your phone</p><form id="f" action="javascript:void(0)"><input id="u" type="email" autocomplete="username"><input id="p" type="password" autocomplete="current-password"><input id="c" autocomplete="one-time-code" maxlength="6"><button type="submit">Sign in</button></form>"#,
+          username: "octo@example.com", password: "hunter2", codeValue: "", sent: false,
+          answer: ["user": true, "pass": true, "submitted": false, "codeKind": "phone"]),
+    ]
+    for row in rows {
+      try await load(row.page)
+      try await js("window.__sent = 0; document.getElementById('f').addEventListener('submit', function () { window.__sent++; }); 0")
+      let raw = try await js(PasswordsPageScript.dispatchScript(.agentFill(origin: "https://login.example.com", pageOrigin: "https://login.example.com",
+                                                                            token: "", username: row.username, password: row.password, code: row.code)))
+      let answer = try XCTUnwrap(raw as? [String: Any], row.name)
+      for (key, value) in row.answer {
+        XCTAssertTrue((answer[key] as? NSObject)?.isEqual(value.base as AnyObject) == true, "\(row.name): \(key) in \(answer)")
+      }
+      if row.sent {
+        let deadline = Date().addingTimeInterval(3)
+        while (try await js("window.__sent") as? Int ?? 0) < 1, Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
+      }
+      try await Task.sleep(for: .milliseconds(300))
+      let codeValue = try await js("document.getElementById('c').value") as? String
+      XCTAssertEqual(codeValue, row.codeValue, "\(row.name): the code box")
+      let sent = try await js("window.__sent") as? Int
+      XCTAssertEqual(sent == 1, row.sent, "\(row.name): sent")
+      if row.password == nil, row.answer["needsAllow"] != nil {
+        let password = try await js("document.getElementById('p').value") as? String
+        XCTAssertEqual(password, "", "\(row.name): nothing filled")
+      }
+    }
+  }
+
   func testPointerDownOnAFieldShowsTheList() async throws {
     try await load(Self.loginForm)
     try await until { self.recorder.last("fields") != nil }

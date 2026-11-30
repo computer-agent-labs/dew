@@ -1,67 +1,22 @@
+// Max glass's view: a free path is a closure
+// giving a CGPath, and the view and the outline are public, for the app target.
 import AppKit
 import QuartzCore
-import SwiftUI
 
-/// Our glass behind a view, in `shape` (the twin's `liquidGlass(in:)`, MaxGlass.swift): a `MaxGlassView` the size of the
-/// view, cut to the shape.
-struct MaxGlassBackground<S: Shape>: View {
-  let shape: S
-  @Environment(\.colorScheme) private var colorScheme
-  @Environment(\.displayScale) private var displayScale
-  /// Read so a window turning opaque or see-through (`MaxGlassWallpaperView`) re-checks the backdrop's sampling.
-  @Environment(\.maxGlassWallpaperWindow) private var wallpaperWindow
-  @Environment(\.maxGlassParked) private var parked
-
-  var body: some View {
-    MaxGlassRepresentable(outline: MaxGlassOutline(shape), dark: colorScheme == .dark, wallpaperWindow: wallpaperWindow,
-                          parked: parked)
-      .allowsHitTesting(false)
-      .accessibilityHidden(true)
-  }
-}
-
-/// The thin edge line on a small glass, as Apple's has, (`MaxGlassRim`: the tooltips, a page's hover card, a folder peek), over the
-/// glass's fill so the fill can't wash it out (under the 65 % / 85 % fill a line on the glass's own layer showed at a
-/// third of its strength in light and next to none in dark). The inner half of a stroke
-/// two device pixels wide, so one device pixel on the shape's edge at any scale; static, drawn once. In the lab, none
-/// over Apple's glass (⌃⌥⌘G), which draws its own, nor in the other arms.
-public struct MaxGlassRimOverlay<S: Shape>: View {
-  let shape: S
-  @Environment(\.colorScheme) private var colorScheme
-  @Environment(\.displayScale) private var displayScale
-
-  public init(_ shape: S) { self.shape = shape }
-
-  public var body: some View {
-    if MaxGlassRim.drawn(mode: MaxGlass.mode, backdrop: MaxGlassBackdrop.shared.backdrop) {
-      let (white, alpha) = MaxGlassRim.colour(dark: colorScheme == .dark)
-      shape.stroke(Color(white: white, opacity: alpha), lineWidth: MaxGlassRim.lineWidth(displayScale: displayScale))
-        .clipShape(shape)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-  }
-}
-
-/// How a glass is cut: a corner radius on the layer for the shapes Dew's glass uses (no extra pass), a mask for any other.
+/// How a glass is cut: a corner radius on the layer for the shapes Dew's glass uses (no extra pass).
+///
+/// There is no free-path cut: a glass cut by its own path mask had to work out which way was up from its layer chain,
+/// and a glass laid out before its window took that chain in cut itself upside down for good (the + menu's popover,
+/// 0.0.156). A tipped or free shape is a `.rect(radius: 0, continuous: false)` glass inside a flipped layer-backed host
+/// whose `layer.mask` takes the shape's top-down path as it is (`DewPopoverFrameView`, `HintCardView`, the folder
+/// peek). `make lint` keeps it so.
 public enum MaxGlassOutline {
   case rect(radius: CGFloat, continuous: Bool)
   case capsule
   case circle
-  case path(AnyShape)
 
-  public init<S: Shape>(_ shape: S) {
-    switch shape {
-    case is Rectangle: self = .rect(radius: 0, continuous: false)
-    case let r as RoundedRectangle: self = .rect(radius: r.cornerSize.width, continuous: r.style == .continuous)
-    case is Capsule: self = .capsule
-    case is Circle: self = .circle
-    default: self = .path(AnyShape(shape))
-    }
-  }
-
-  /// Whether `other` cuts the same way (a free path never counts as the same: it's rare and can't be compared).
-  func sameCut(as other: MaxGlassOutline) -> Bool {
+  /// Whether `other` cuts the same way.
+  public func sameCut(as other: MaxGlassOutline) -> Bool {
     switch (self, other) {
     case let (.rect(a, c), .rect(b, d)): a == b && c == d
     case (.capsule, .capsule), (.circle, .circle): true
@@ -69,61 +24,13 @@ public enum MaxGlassOutline {
     }
   }
 
-  /// The corner radius and curve for a box of `size` (none for a free path: that one takes a mask).
-  func corner(in size: CGSize) -> (CGFloat, CALayerCornerCurve) {
+  /// The corner radius and curve for a box of `size`.
+  public func corner(in size: CGSize) -> (CGFloat, CALayerCornerCurve) {
     switch self {
     case let .rect(radius, continuous): (radius, continuous ? .continuous : .circular)
     case .capsule: (min(size.width, size.height) / 2, .continuous)
     case .circle: (min(size.width, size.height) / 2, .circular)
-    case .path: (0, .circular)
     }
-  }
-
-  /// A free path's cut for the hosted layer `layer` of a flipped view (`MaxGlassView`, `MaxGlassMaterialView`): `shape`
-  /// laid out top-left based, as SwiftUI gives it, then turned the way `layer`'s sublayers really lie. Whether they lie
-  /// top-down isn't the layer's own `isGeometryFlipped` but the count of flips from it up to the window (`liesTopDown`):
-  /// AppKit flips the layers of the views above it as it pleases. Both views cut the same way here (one flipped
-  /// the path and the other didn't, so a shape that differs top to bottom came out upside down in one of them). Laid out
-  /// again when the view moves to another superview.
-  @MainActor static func mask(_ shape: AnyShape, in bounds: CGRect, for layer: CALayer) -> CGPath {
-    let path = shape.path(in: bounds).cgPath
-    guard !liesTopDown(layer) else { return path }
-    var flip = CGAffineTransform(translationX: 0, y: bounds.minY + bounds.maxY).scaledBy(x: 1, y: -1)
-    return path.copy(using: &flip) ?? path
-  }
-
-  /// Whether `layer`'s sublayers (and its mask) lie top-down on screen: an odd number of flipped layers from it up to
-  /// the top of its tree, which the window draws bottom-up (Core Animation's own way on the Mac).
-  static func liesTopDown(_ layer: CALayer) -> Bool {
-    var flipped = false
-    var next: CALayer? = layer
-    while let current = next {
-      if current.isGeometryFlipped { flipped.toggle() }
-      next = current.superlayer
-    }
-    return flipped
-  }
-}
-
-private struct MaxGlassRepresentable: NSViewRepresentable {
-  let outline: MaxGlassOutline
-  let dark: Bool
-  let wallpaperWindow: Bool
-  let parked: Bool
-
-  func makeNSView(context: Context) -> MaxGlassView {
-    let view = MaxGlassView()
-    view.outline = outline
-    view.dark = dark
-    view.parked = parked
-    return view
-  }
-
-  func updateNSView(_ view: MaxGlassView, context: Context) {
-    view.outline = outline
-    view.dark = dark
-    view.parked = parked
-    view.matchWindowOpacity()
   }
 }
 
@@ -137,16 +44,16 @@ private struct MaxGlassRepresentable: NSViewRepresentable {
 ///
 /// Like Apple's, it changes colour when its window stops being key (`MaxGlassKeyLook`; a child panel's glass follows its
 /// owner window): the filter chain is set again then, and only then (no per-frame cost). Apple's thin edge line on the
-/// small glass is drawn over the fill, by the surface (`MaxGlassRimOverlay`), not here.
-final class MaxGlassView: NSView {
+/// small glass is drawn over the fill, by the surface (`MaxGlassRimOverlay`; the app: `MaxGlassRimView`), not here.
+public final class MaxGlassView: NSView {
   /// The outline may be handed over on every update (each frame of a sidebar slide, for every tile): lay out again only
   /// when the cut really changed, so a glass that just moves costs no layer work.
-  var outline: MaxGlassOutline = .rect(radius: 0, continuous: false) {
+  public var outline: MaxGlassOutline = .rect(radius: 0, continuous: false) {
     didSet { if !outline.sameCut(as: oldValue) { cutChanged = true; needsLayout = true } }
   }
   private var cutChanged = true
   private var laidOutSize: CGSize?
-  var dark = false { didSet { if dark != oldValue { applyRecipe() } } }
+  public var dark = false { didSet { if dark != oldValue { applyRecipe() } } }
   /// The window's key look (`MaxGlassKeyLook`).
   private(set) var keyLook = true { didSet { if keyLook != oldValue { applyRecipe() } } }
   /// A child panel's top-level window, watched for its key and main changes (nil in a main window: its own are watched).
@@ -155,25 +62,50 @@ final class MaxGlassView: NSView {
   let ownerObservers = MaxGlassObservers()
   /// Parked off the window (`maxGlassParked`): the backdrop goes off half a second later, once any slide out has surely
   /// ended, and back on at once when it's unparked (the same update that starts the slide in).
-  var parked = false {
+  private var suppressingParkedDidSet = false
+  public var parked = false {
     didSet {
-      guard parked != oldValue else { return }
-      parkWork?.cancel()
-      parkWork = nil
-      if parked {
-        let work = DispatchWorkItem { [weak self] in
-          MainActor.assumeIsolated {
-            guard let self, self.parked else { return }
-            self.backdropOff = true
-            self.updateEnabled()
-          }
-        }
-        parkWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
-      } else {
-        backdropOff = false
-        updateEnabled()
+      guard !suppressingParkedDidSet, parked != oldValue else { return }
+      applyParked(immediately: false)
+    }
+  }
+
+  /// Sets `parked`, turning the backdrop off immediately when the caller (`Sidebar`) has already waited out the
+  /// slide-out animation instead of adding a second 0.5 s delay.
+  public func setParked(_ parked: Bool, immediately: Bool) {
+    if self.parked == parked {
+      if parked, immediately, !backdropOff {
+        applyParked(immediately: true)
       }
+      return
+    }
+    suppressingParkedDidSet = true
+    self.parked = parked
+    suppressingParkedDidSet = false
+    applyParked(immediately: parked && immediately)
+  }
+
+  private func applyParked(immediately: Bool) {
+    parkWork?.cancel()
+    parkWork = nil
+    if parked {
+      if immediately {
+        backdropOff = true
+        updateEnabled()
+        return
+      }
+      let work = DispatchWorkItem { [weak self] in
+        MainActor.assumeIsolated {
+          guard let self, self.parked else { return }
+          self.backdropOff = true
+          self.updateEnabled()
+        }
+      }
+      parkWork = work
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+    } else {
+      backdropOff = false
+      updateEnabled()
     }
   }
   private var parkWork: DispatchWorkItem?
@@ -188,16 +120,15 @@ final class MaxGlassView: NSView {
   /// The light glass's milky veil over the blur (Apple's face fill colour), clear in dark glass; with Reduce
   /// Transparency, the solid stand-in for the whole glass.
   private let tone = CALayer()
-  private var shapeMask: CAShapeLayer?
   /// Our flat colour in place of the glass (`MaxGlassRecipe.drawsFlat`: Reduce Transparency, or no private classes).
   private var reduceTransparency = MaxGlassRecipe.drawsFlat
 
-  override init(frame: NSRect) {
+  public override init(frame: NSRect) {
     super.init(frame: frame)
     // A layer-hosting view: its layer is set before wantsLayer, and AppKit never draws into it.
     layer = root
     wantsLayer = true
-    root.isGeometryFlipped = true   // the view is flipped; a hosted layer isn't by itself (a free path's cut: `MaxGlassOutline.mask`)
+    root.isGeometryFlipped = true   // the view is flipped; a hosted layer isn't by itself
     root.addSublayer(backdrop)
     if let tail {
       tail.setValue(backdrop.value(forKey: "groupName"), forKey: "groupName")
@@ -216,7 +147,7 @@ final class MaxGlassView: NSView {
                                            object: nil)
   }
 
-  @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+  @available(*, unavailable) public required init?(coder: NSCoder) { fatalError() }
 
   @objc private func keyStateChanged() {
     watchOwner()
@@ -246,47 +177,34 @@ final class MaxGlassView: NSView {
     applyRecipe()
   }
 
-  override var isFlipped: Bool { true }
-  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  public override var isFlipped: Bool { true }
+  public override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
   /// In an opaque window (wallpaper glass) there's nothing behind the window to see: the backdrop samples only the
   /// window's own layers, without WindowServer's behind-window capture. In a see-through window it sees what's behind.
-  override func viewWillMove(toWindow newWindow: NSWindow?) {
+  public override func viewWillMove(toWindow newWindow: NSWindow?) {
     super.viewWillMove(toWindow: newWindow)
     if let window {
       for name in MaxGlassKeyLook.windowNotifications + MaxGlassKeyLook.orderNotifications {
         NotificationCenter.default.removeObserver(self, name: name, object: window)
       }
-      NotificationCenter.default.removeObserver(self, name: MaxGlassWallpaperView.picturesDidChange, object: window)
     }
   }
 
-  /// Under another superview or in another window the layers above may flip otherwise (a host laid out before it went
-  /// in its window counted a shorter chain): a free path's cut is laid out again (`MaxGlassOutline.mask`).
-  override func viewDidMoveToSuperview() {
-    super.viewDidMoveToSuperview()
-    if case .path = outline { cutChanged = true; needsLayout = true }
-  }
-
-  override func viewDidMoveToWindow() {
+  public override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    if case .path = outline { cutChanged = true; needsLayout = true }
     matchWindowOpacity()
     if let window {
       for name in MaxGlassKeyLook.windowNotifications + MaxGlassKeyLook.orderNotifications {
         NotificationCenter.default.addObserver(self, selector: #selector(keyStateChanged), name: name, object: window)
       }
-      NotificationCenter.default.addObserver(self, selector: #selector(windowPicturesChanged),
-                                             name: MaxGlassWallpaperView.picturesDidChange, object: window)
     }
     keyStateChanged()
   }
 
-  @objc private func windowPicturesChanged() { matchWindowOpacity() }
-
   /// Also when the window turns opaque or see-through while this glass shows (its screen's picture became readable or
   /// not): its host calls it as the window's backing changes, after the window's opacity has changed.
-  func matchWindowOpacity() {
+  public func matchWindowOpacity() {
     guard let window, MaxGlassRecipe.isSupported else { return }
     let aware = !window.isOpaque
     for layer in [backdrop] + [tail].compactMap({ $0 })
@@ -295,7 +213,7 @@ final class MaxGlassView: NSView {
     }
   }
 
-  override func layout() {
+  public override func layout() {
     super.layout()
     // A move alone (the same size and cut) leaves the layers as they are.
     guard cutChanged || laidOutSize != bounds.size else { return }
@@ -312,13 +230,6 @@ final class MaxGlassView: NSView {
     case let .rect(radius, continuous): cut(radius: radius, curve: continuous ? .continuous : .circular)
     case .capsule: cut(radius: min(bounds.width, bounds.height) / 2, curve: .continuous)
     case .circle: cut(radius: min(bounds.width, bounds.height) / 2, curve: .circular)
-    case let .path(shape):
-      root.cornerRadius = 0
-      root.masksToBounds = false
-      let mask = shapeMask ?? CAShapeLayer()
-      mask.frame = bounds
-      mask.path = MaxGlassOutline.mask(shape, in: bounds, for: root)
-      if shapeMask == nil { shapeMask = mask; root.mask = mask }
     }
     updateEnabled(transaction: false)
   }
@@ -333,7 +244,6 @@ final class MaxGlassView: NSView {
   }
 
   private func cut(radius: CGFloat, curve: CALayerCornerCurve) {
-    if shapeMask != nil { root.mask = nil; shapeMask = nil }
     root.cornerRadius = radius
     root.cornerCurve = curve
     root.masksToBounds = true

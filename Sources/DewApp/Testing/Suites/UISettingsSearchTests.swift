@@ -116,5 +116,82 @@ extension UISuites {
         try await ctx.waitUntil("Settings closes", timeout: 3) { env.modals.modal == nil }
       }
     }
+
+    // Rows whose controls moved into a sheet over Settings › AI (`AISettingsSheets`) are found as before; Enter marks
+    // their row on the page and opens nothing, as Waypoints' row (Settings has one way of showing a sub-view).
+    s.test("settings search: Enter on How Tidy sorts, Folders or auto mode's sign-ins marks its row on AI and opens no sheet; with Use your files off, its switch",
+           timeout: 120, requires: [.shellDriver, .foreground, .captures]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let ai = try E2EDew.backend(ctx).ai
+      let saved = (enabled: ai.enabled, chat: ai.isSwitchedOn(.chat), files: ai.isSwitchedOn(.files), tidy: ai.isSwitchedOn(.tidyTabs))
+      let savedAfter = SettingsJump.after
+      SettingsJump.after = { _, _ in }
+      ctx.onCleanup {
+        SettingsJump.after = savedAfter
+        SettingsJump.clear()
+        env.modals.dismiss()
+        ai.enabled = saved.enabled
+        ai.set(.chat, on: saved.chat)
+        ai.set(.files, on: saved.files)
+        ai.set(.tidyTabs, on: saved.tidy)
+      }
+      ai.enabled = true
+      ai.set(.chat, on: true)
+      ai.set(.files, on: true)
+      ai.set(.tidyTabs, on: true)
+      @MainActor func mark() -> NSView? {
+        func find(_ v: NSView) -> NSView? {
+          if v.identifier?.rawValue == "settings.search.mark" { return v }
+          for sub in v.subviews { if let found = find(sub) { return found } }
+          return nil
+        }
+        return w.contentView.flatMap { find($0.superview ?? $0) }
+      }
+      @MainActor func search(_ text: String, for anchor: String) async throws {
+        SettingsJump.clear()
+        env.modals.dismiss()
+        await ctx.sleep(0.3)
+        env.modals.present(.accountPreferences(nil))
+        try await ctx.waitUntil("Settings with its search field", timeout: 4) { E2EViewFrames.frame("preferences.search", in: w) != nil }
+        await ctx.sleep(0.5)
+        await E2EInput.type(text, in: w)
+        try await ctx.waitUntil("\(anchor) is listed", timeout: 3) { E2EViewFrames.frame("preferences.search.result.\(anchor)", in: w) != nil }
+        await E2EInput.press(.returnKey, in: w)
+      }
+      @MainActor func expectMarked(_ frame: String, _ what: String) async throws {
+        try await ctx.waitUntil("\(what) is marked", timeout: 3) { mark() != nil }
+        if let target = E2EViewFrames.frame(frame, in: w), let m = mark() {
+          let marked = m.convert(m.bounds, to: nil)
+          ctx.expect(abs(marked.midY - target.midY) < 2 && abs(marked.height - target.height) < 2, "the brackets sit on \(what)",
+                     "mark \(marked) \(what) \(target)")
+        } else {
+          ctx.expect(false, "\(what) is on screen after the jump")
+        }
+      }
+
+      try await search("how tidy", for: "settings.tidy-instructions")
+      try await ctx.waitUntil("AI is shown", timeout: 3) { env.modals.shownPreferencesCategory == .dewAgent }
+      try await expectMarked("settings.tidy-instructions", "How Tidy sorts' row")
+      ctx.expect(env.modals.shownSettingsSheetID == nil, "no sheet: the row's Edit opens it")
+      await ctx.sleep(0.4)
+      ctx.capture(w, "settings-search/4-jump-tidy-row")
+
+      try await search("folders", for: "preferences.find.dew-agent-folders")
+      try await expectMarked("preferences.find.dew-agent-folders", "the Folders row")
+      ctx.expect(env.modals.shownSettingsSheetID == nil, "no sheet: the row's Manage opens it")
+      await ctx.sleep(0.4)
+      ctx.capture(w, "settings-search/5-jump-folders-row")
+
+      // Auto mode's sign-ins switch is in its sheet: the jump marks Auto mode's row, whose Configure opens it.
+      try await search("allow sign", for: "preferences.find.auto-sign-ins")
+      try await expectMarked("preferences.find.auto-mode", "Auto mode's row")
+      ctx.expect(env.modals.shownSettingsSheetID == nil, "no sheet: Configure opens it")
+
+      ai.set(.files, on: false)
+      try await search("folders", for: "preferences.find.dew-agent-folders")
+      try await expectMarked("preferences.find.ai-\(AIFeature.files.rawValue)", "Use your files' switch")
+    }
   }
 }

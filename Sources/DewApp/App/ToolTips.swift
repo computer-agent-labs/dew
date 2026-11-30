@@ -39,16 +39,27 @@ enum ToolTipGate {
       guard let app = services?.windows.open.first(where: { $0.window === window }),
             app.layout.leftPanelFloatingEnabled, app.layout.sidebarVisible else { return false }
       let width = app.sidebar.liveResizeWidth ?? app.layout.savedLeftPanelWidth
-      return point.x <= ShellGeometry.floatingSidebarPanelMaxX(sidebarWidth: width)
+      return ShellGeometry.isOverFloatingSidebar(point.x, windowWidth: window.frame.width, sidebarWidth: width,
+                                                 sidebarOnRight: app.layout.sidebarOnRight)
+    }
+    // A sidebar on the right: tooltips asked for on a control's trailing side open toward the page.
+    DewToolTipCenter.shared.mirroredSides = { [weak services = app.services] window, point in
+      var root = window
+      while let parent = root.parent { root = parent }
+      guard let app = services?.windows.open.first(where: { $0.window === root }), app.layout.sidebarOnRight,
+            app.layout.sidebarVisible, let width = root.contentView?.bounds.width else { return false }
+      let column = app.sidebar.liveResizeWidth ?? app.layout.savedLeftPanelWidth
+      let reach = app.layout.leftPanelFloatingEnabled ? ShellGeometry.floatingSidebarPanelMaxX(sidebarWidth: column) : column
+      return window === root && point.x >= width - reach
     }
     track(app)
   }
 
-  /// A modal is up over the main window's controls: one of the shell's (Peek, a pop-up, a page's question), or a
-  /// command modal drawn in this window (Lazy Search, Settings; not an extension's pop-up, a mini-window's modal or
-  /// ⌥⌘N's bar, which are drawn elsewhere).
+  /// A modal is up over the main window's controls: one of the window's own (Peek, Dew's questions; a page's card covers
+  /// only its page), or a command modal drawn in this window (Lazy Search, Settings; not an extension's pop-up, a
+  /// mini-window's modal or ⌥⌘N's bar, which are drawn elsewhere).
   private static func coveredByModal(_ app: AppState) -> Bool {
-    if app.modals.current != nil { return true }
+    if app.cards.coversWindow { return true }
     guard app.isActiveWindow, let modals = app.commandSystem?.env.modals else { return false }
     return CommandModalLayer.showsContent(modals)
   }

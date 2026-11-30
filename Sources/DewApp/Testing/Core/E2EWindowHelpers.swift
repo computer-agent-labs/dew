@@ -28,9 +28,11 @@ enum E2EWindowHelpers {
     return (window, frame)
   }
 
-  /// `window` light then dark, for people (review stills).
+  /// `window` light then dark, for people (review stills), in a shots run only (`E2EShots`): a routine run takes none,
+  /// and skips the theme flips and the waits for them.
   static func captureBothAppearances(_ ctx: E2EContext, _ window: NSWindow, _ name: String, always: Bool = false,
                                      includingToolTips: Bool = false, prepare: (@MainActor () async throws -> Void)? = nil) async throws {
+    guard always || E2EShots.enabled else { return }
     let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
     let saved = app.preferences.colorScheme
     defer { app.colorScheme = saved }
@@ -53,7 +55,7 @@ enum E2EWindowHelpers {
     // A popover's own popovers too (the model menu's permission picker, a child of its window), back to front.
     func descendants(_ w: NSWindow) -> [NSWindow] { (w.childWindows ?? []).flatMap { [$0] + descendants($0) } }
     let popovers = descendants(window)
-      .filter { $0.isVisible && $0.alphaValue > 0.05 && (isPopoverPart($0) || (includingToolTips && String(describing: type(of: $0)).hasSuffix("ToolTipWindow"))) }
+      .filter { $0.isVisible && $0.alphaValue > 0.05 && (isPopoverPart($0) || (includingToolTips && $0 is ToolTipWindow)) }
       .sorted { $0.orderedIndex > $1.orderedIndex }
     guard !popovers.isEmpty, !(E2EPrivacy.enabled && !E2EPrivacy.keepsCaptures),
           let base = E2ECapture.windowImage(window) else { return ctx.capture(window, name) }

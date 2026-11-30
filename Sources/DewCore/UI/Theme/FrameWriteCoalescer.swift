@@ -1,8 +1,7 @@
 import AppKit
 
-// The theme picker's once-a-frame save (ThemePickerView.swift), in a file of its own so the
-// AppKit twin's picker (TwinThemePicker.swift) saves the same way: the twin builds without ThemePickerView.swift, which
-// imports SwiftUI. Public for the twin (another module); otherwise as it was in ThemePickerView.swift.
+// The theme picker's once-a-frame save (ThemePicker.swift). Public for the app (another
+// module).
 
 // MARK: - Once a frame
 

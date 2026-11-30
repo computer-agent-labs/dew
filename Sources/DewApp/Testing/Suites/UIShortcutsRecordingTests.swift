@@ -309,35 +309,29 @@ extension UISuites {
       ctx.expect(env.keyboard.recording == nil, "nothing records at the end")
 
       // VoiceOver reads the rows in the list's order, also rows that came into sight after the ones below them: one jump
-      // far down, then back up a little (the AppKit app makes a row as the list reaches it). The AppKit app only: its views
-      // are the accessibility tree; today's app (SwiftUI) builds its tree only for an assistive client, so a walk in
-      // process reads nothing there, and its `LazyVStack` orders its own rows.
-      if E2EMotionFrames.isTwin {
-        try await step("rows in reading order after a jump down and a scroll back up") {
-          try await toFirstRows()
-          E2EInput.scroll(dy: -(list.height * 3), at: center, in: w)
-          try await listAtRest()
-          E2EInput.scroll(dy: list.height * 0.8, at: center, in: w)
-          try await listAtRest()
-          let titles = Set(env.shortcutSettingsCommands().map(\.row.title))
-          let sight = w.convertToScreen(list)
-          var read: [(title: String, top: CGFloat)] = []
-          @MainActor func walk(_ element: any NSAccessibilityProtocol, depth: Int) {
-            guard depth < 40 else { return }
-            let text = (element.accessibilityValue() as? String) ?? element.accessibilityLabel() ?? ""
-            let frame = element.accessibilityFrame()
-            if titles.contains(text), sight.contains(NSPoint(x: frame.midX, y: frame.midY)) { read.append((text, frame.maxY)) }
-            for child in element.accessibilityChildren() ?? [] {
-              if let child = child as? any NSAccessibilityProtocol { walk(child, depth: depth + 1) }
-            }
+      // far down, then back up a little (the app makes a row as the list reaches it; its views are the accessibility tree).
+      try await step("rows in reading order after a jump down and a scroll back up") {
+        try await toFirstRows()
+        E2EInput.scroll(dy: -(list.height * 3), at: center, in: w)
+        try await listAtRest()
+        E2EInput.scroll(dy: list.height * 0.8, at: center, in: w)
+        try await listAtRest()
+        let titles = Set(env.shortcutSettingsCommands().map(\.row.title))
+        let sight = w.convertToScreen(list)
+        var read: [(title: String, top: CGFloat)] = []
+        @MainActor func walk(_ element: any NSAccessibilityProtocol, depth: Int) {
+          guard depth < 40 else { return }
+          let text = (element.accessibilityValue() as? String) ?? element.accessibilityLabel() ?? ""
+          let frame = element.accessibilityFrame()
+          if titles.contains(text), sight.contains(NSPoint(x: frame.midX, y: frame.midY)) { read.append((text, frame.maxY)) }
+          for child in element.accessibilityChildren() ?? [] {
+            if let child = child as? any NSAccessibilityProtocol { walk(child, depth: depth + 1) }
           }
-          if let content = w.contentView { walk(content, depth: 0) }
-          ctx.log("read \(read.count) command titles in the list")
-          let inOrder = zip(read, read.dropFirst()).allSatisfy { $0.top > $1.top }
-          ctx.expect(read.count >= 3 && inOrder, "the rows read top to bottom", "\(read.count) read, tops \(read.map { Int($0.top) })")
         }
-      } else {
-        ctx.log("reading order: AppKit app only (today's SwiftUI builds its accessibility tree only for an assistive client)")
+        if let content = w.contentView { walk(content, depth: 0) }
+        ctx.log("read \(read.count) command titles in the list")
+        let inOrder = zip(read, read.dropFirst()).allSatisfy { $0.top > $1.top }
+        ctx.expect(read.count >= 3 && inOrder, "the rows read top to bottom", "\(read.count) read, tops \(read.map { Int($0.top) })")
       }
     }
 
@@ -655,8 +649,8 @@ extension UISuites {
       }
       captureRow("shortcuts-off-key-row")
 
-      @MainActor func shown() -> DewToolTipWindow? {
-        w.childWindows?.compactMap { $0 as? DewToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
+      @MainActor func shown() -> ToolTipWindow? {
+        w.childWindows?.compactMap { $0 as? ToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
       }
       // Onto the row first: its hover brings in the remove buttons, which move the keys left.
       await E2EInput.hover(to: NSPoint(x: row.minX + 40, y: row.midY), in: w)

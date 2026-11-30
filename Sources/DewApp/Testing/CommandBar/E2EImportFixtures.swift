@@ -7,9 +7,9 @@ import DewCore
 import DewEngine
 import GRDB
 
-// The import's fixtures, shared by the command-bar track (CommandTrackSuites.swift) and the setup suites
+// The import's fixtures, shared by the command bar's suites (CommandTrackSuites.swift) and the setup suites
 // (SetupFlowTests, DewSetupDewAgentTests): a fake Chrome home and a scripted Keychain. Their own file, so the suites the
-// AppKit twin runs (Set up with Dew) build without the command-bar track, which waits for its surface there.
+// app runs (Set up with Dew) build without the command bar's suites, which wait for its surface there.
 
 /// A fake home with a Chrome profile ("Personal"): 2 visited pages, a bookmarks bar (Mail, Work/Tracker) + other
 /// bookmark, a session with one window, one Web Store extension.

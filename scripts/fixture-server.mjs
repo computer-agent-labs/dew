@@ -56,6 +56,21 @@
 //   /stress/dom?n=N              server-rendered heavy DOM page (n rows)
 //   /stress/iframes?n=N&cross=1  page with N iframes (alternating cross-origin when cross=1)
 //   /mock-api/…, /mock-files/…  mock Dew backend (scripts/mock-dew/index.mjs documents its routes)
+//   FedCM identity provider (the RP page is engine/fedcm-rp.html, the IdP is the alt origin as
+//   http://localhost:<port>; one made-up account, no real one):
+//   /.well-known/web-identity    the IdP's provider list (its /fedcm/config.json)
+//   /fedcm/config.json           accounts, client metadata, assertion and login endpoints
+//   /fedcm/accounts              the account while the dew_idp=1 cookie is set (approved for "dew-rp" once it signed
+//                                in there, until logout or __mode?reset=1), else none
+//   /fedcm/client_metadata       privacy policy and terms on the RP's origin (/fedcm/privacy, /fedcm/terms: hit counted)
+//   /fedcm/assertion  POST       {"token":"fixture-token"}, or FedCM's error with a More details URL in error mode
+//   /fedcm/login                 the login_url pop-up: after the mode's delay (or its button) it signs in (/fedcm/signin),
+//                                says navigator.login.setStatus('logged-in'), then IdentityProvider.close(); reports
+//                                key "fedcm.login" = typeof IdentityProvider
+//   /fedcm/signin  GET|POST      sets dew_idp=1 and Set-Login: logged-in;  /fedcm/logout: clears both, logged-out
+//   /fedcm/forget                clears the cookies only (the browser still thinks it's signed in: a mismatch)
+//   /fedcm/__mode?error=0|1&loginDelay=ms&reset=1   assertion errors on/off, the login pop-up's delay (default
+//                                300 ms); reset: not approved, no login reports
 import http from 'node:http';
 import https from 'node:https';
 import os from 'node:os';
@@ -247,6 +262,80 @@ function notFound(res, pathname) {
 // ---------- mock Dew backend (/mock-api, /mock-files; scripts/mock-dew) ----------
 const dewMock = createDewMock({send, sendJSON, sendHTML, readBody, log, origin: () => origin});
 
+// ---------- FedCM identity provider (/fedcm/…; engine/fedcm-rp.html is its relying party) ----------
+const fedcmMode = {error: false, loginDelay: 300, approved: false};
+
+function fedcmCookies(req) {
+  return Object.fromEntries((req.headers.cookie || '').split(/;\s*/).filter(Boolean).map((c) => { const i = c.indexOf('='); return [c.slice(0, i), c.slice(i + 1)]; }));
+}
+
+async function fedcmRoute(req, res, p, q) {
+  const self = `http://${req.headers.host}`;
+  const json = (body, headers = {}) => sendJSON(res, 200, body, headers);
+  // Secure is allowed on http://localhost; FedCM's own fetches send only SameSite=None cookies.
+  const cookie = (name, value, maxAge) => `${name}=${value}; Path=/; Max-Age=${maxAge}; SameSite=None; Secure`;
+  if (p === '/.well-known/web-identity') return json({provider_urls: [`${self}/fedcm/config.json`]});
+  if (p === '/fedcm/__mode') {
+    if (q.has('error')) fedcmMode.error = q.get('error') === '1';
+    if (q.has('loginDelay')) fedcmMode.loginDelay = clampInt(q.get('loginDelay'), 300, 0, 60000);
+    if (q.get('reset') === '1') { fedcmMode.approved = false; reports.delete('fedcm.login'); }
+    return json(fedcmMode);
+  }
+  if (p === '/fedcm/config.json') {
+    return json({accounts_endpoint: '/fedcm/accounts', client_metadata_endpoint: '/fedcm/client_metadata',
+                 id_assertion_endpoint: '/fedcm/assertion', login_url: '/fedcm/login',
+                 branding: {background_color: '#1a73e8', color: '#ffffff', name: 'Fixture IdP'}});
+  }
+  if (p === '/fedcm/accounts') {
+    const c = fedcmCookies(req);
+    if (c.dew_idp !== '1') return json({accounts: []});
+    return json({accounts: [{id: 'fixture-1', name: 'Fixture Person', given_name: 'Fixture', email: 'fixture.person@example.com',
+                             approved_clients: fedcmMode.approved ? ['dew-rp'] : []}]});
+  }
+  if (p === '/fedcm/client_metadata') {
+    return json({privacy_policy_url: `${origin}/fedcm/privacy`, terms_of_service_url: `${origin}/fedcm/terms`});
+  }
+  if (p === '/fedcm/privacy' || p === '/fedcm/terms') return sendHTML(res, 200, page(p.slice(7), `<h1>${p.slice(7)}</h1><script>F.ready();</script>`));
+  if (p === '/fedcm/details') return sendHTML(res, 200, page('More details', '<h1>More details</h1><script>F.ready();</script>'));
+  if (p === '/fedcm/assertion' && req.method === 'POST') {
+    await readBody(req);
+    const cors = {'Access-Control-Allow-Origin': req.headers.origin || origin, 'Access-Control-Allow-Credentials': 'true'};
+    if (fedcmMode.error) return json({error: {code: 'invalid_request', url: `${self}/fedcm/details`}}, cors);
+    fedcmMode.approved = true;
+    return json({token: 'fixture-token'}, cors);
+  }
+  if (p === '/fedcm/signin') {
+    if (req.method === 'POST') await readBody(req);
+    const headers = {'Set-Cookie': cookie('dew_idp', '1', 86400), 'Set-Login': 'logged-in'};
+    return req.method === 'POST' ? json({ok: true}, headers)
+      : sendHTML(res, 200, page('Signed in', '<p>Signed in to the fixture IdP.</p><script>F.ready();</script>'), headers);
+  }
+  if (p === '/fedcm/logout' || p === '/fedcm/forget') {
+    const headers = {'Set-Cookie': cookie('dew_idp', '', 0)};
+    if (p === '/fedcm/logout') { headers['Set-Login'] = 'logged-out'; fedcmMode.approved = false; }
+    return sendHTML(res, 200, page('Signed out', '<p>Signed out of the fixture IdP.</p><script>F.ready();</script>'), headers);
+  }
+  if (p === '/fedcm/login') {
+    return sendHTML(res, 200, page('Fixture IdP sign-in', `<h1>Fixture IdP</h1><p id="s">Signing in as Fixture Person.</p>
+<button id="go">Sign in now</button>
+<script>
+let started = false;
+async function done() {
+  if (started) return; started = true;
+  await fetch('/fedcm/signin', {method: 'POST', credentials: 'include'});
+  try { await navigator.login.setStatus('logged-in'); } catch (e) {}
+  // Sent and answered before the pop-up closes itself (IdentityProvider.close() ends the page).
+  await fetch('/__report?key=fedcm.login', {method: 'POST', body: JSON.stringify(typeof IdentityProvider)});
+  if (typeof IdentityProvider !== 'undefined') IdentityProvider.close();
+}
+document.getElementById('go').onclick = done;
+setTimeout(done, ${fedcmMode.loginDelay});
+F.ready();
+</script>`));
+  }
+  return false;
+}
+
 // One-shot behaviour of the next request for a pathname (/__next): {delay: ms} or {fail: true}.
 const nextRequest = new Map();
 
@@ -418,6 +507,10 @@ async function route(req, res, url, isAlt) {
       return sendHTML(res, 401, page('Auth required', '<h1>401</h1><script>F.report("authorized", false); F.ready();</script>'), {'WWW-Authenticate': 'Basic realm="Dew E2E"'});
     }
     return sendHTML(res, 200, page('Authorized', `<h1>Welcome ${esc(user)}</h1><script>F.report("authorized", true); F.ready();</script>`));
+  }
+  if (p === '/.well-known/web-identity' || p.startsWith('/fedcm/')) {
+    const handled = await fedcmRoute(req, res, p, q);
+    if (handled !== false) return handled;
   }
   if (p === '/echo/headers') return sendJSON(res, 200, {method: req.method, url: req.url, headers: req.headers});
   if (p === '/cookie/set') {

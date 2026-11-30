@@ -20,6 +20,7 @@ enum E2ESettledCapture {
 
   /// `window`'s pixels once they stop changing (see the type), or a single grab for a motion frame. `settled` says which.
   static func image(_ window: NSWindow, name: String) -> (image: CGImage?, settled: Bool) {
+    PixelScreen.grabbed(window, name)   // a 2x test's grab is at 2x
     if isMotionFrame(name) { return (E2ECapture.windowImage(window), true) }
     let carets = hideCarets(in: window)
     defer { restore(carets) }

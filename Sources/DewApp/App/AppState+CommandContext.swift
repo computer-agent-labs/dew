@@ -369,14 +369,19 @@ extension AppState: CommandContext {
 
   // MARK: Actions: web content
 
-  func reload(_ tabID: UUID, ignoringCache: Bool) { findTab(tabID).map { runtime.reload($0, ignoringCache: ignoringCache) } }
+  func reload(_ tabID: UUID, ignoringCache: Bool) { reload(tabID, ignoringCache: ignoringCache, byPerson: true) }
+  /// `byPerson` false: an agent's or a script's reload (`dew reload`, AppleScript), which the third-party cookie nudge
+  /// doesn't count as the person's.
+  func reload(_ tabID: UUID, ignoringCache: Bool, byPerson: Bool) {
+    findTab(tabID).map { runtime.reload($0, ignoringCache: ignoringCache, byPerson: byPerson) }
+  }
   func goBack(_ tabID: UUID) { findTab(tabID).map { runtime.goBack($0) } }
   func goForward(_ tabID: UUID) { findTab(tabID).map { runtime.goForward($0) } }
 
   func startFind(_ tabID: UUID) {
     guard let tab = findTab(tabID) else { return }
     if tab.liveState.findQuery.isEmpty, let s = NSPasteboard(name: .find).string(forType: .string) { tab.liveState.findQuery = s }
-    FindBarView.setShown(true, for: tab.liveState)
+    FindBar.setShown(true, for: tab.liveState)
     tab.liveState.findFocusRequests += 1
   }
 
@@ -420,15 +425,15 @@ extension AppState: CommandContext {
   /// What File › Print prints: a Peek or a pop-up up over the page in the key window is what's in front (its own keys
   /// have no ⌘P, so it's the menu's), else the page.
   func printTarget(_ tabID: UUID) -> (any BrowserHandle)? {
-    if popupModalTabID != nil, case .popup(let handle, _) = keyWindowModals.current { return handle }
+    if popupModalTabID != nil, let popup = cards.focusedPopup { return popup.handle }
     return findTab(tabID).flatMap { runtime.browser(for: $0) }
   }
 
-  func evaluatePageScript(_ tabID: UUID, script: String, mainFrameOnly: Bool) {
+  func runPageFocusScript(_ tabID: UUID, script: String, mainFrameOnly: Bool) {
     guard let browser = findTab(tabID).flatMap({ runtime.browser(for: $0) }) ?? popupModalBrowser(id: tabID) else { return }
     // Never in what's under an error card or a certificate warning (another site's page, on WebKit).
     guard runtime.errorCard(shownBy: browser) == nil else { return }
-    Task { @MainActor in _ = try? await browser.evaluateJavaScript(script, userGesture: true) }
+    browser.runFocusScript(script, mainFrameOnly: mainFrameOnly)
   }
 
   // MARK: Actions: workspaces
@@ -795,6 +800,25 @@ extension AppState: CommandContext {
   var themeLockedByIncognito: Bool { showsIncognito }
   var showsClassicSidebar: Bool { preferences.classicSidebarShown }
 
+  // MARK: Developer mode (`DeveloperTools`)
+
+  var showsDeveloperMode: Bool { preferences.developerModeShown }
+  var showsSignInPrompts: Bool { engine.supportsSignInPrompts }
+  var developerMode: Bool { preferences.developerMode }
+  private var developerPage: (any BrowserHandle)? { activeTabID.flatMap { findTab($0) }.flatMap { runtime.browser(for: $0) } }
+  var activePageRunsWithoutDew: Bool {
+    guard preferences.developerMode, let id = activeTabID, let tab = findTab(id) else { return false }
+    return tab.liveState.runsWithoutDewSite != nil
+  }
+  var activePageIsChromium: Bool { developerPage?.pageEngine == .chromium }
+  func performDeveloperAction(_ action: DeveloperAction) { services.developer.perform(action, in: self) }
+  func developerSpeed(_ control: DeveloperSpeed.Control) -> DeveloperSpeed { preferences.developerSpeed(control) }
+  func setDeveloperSpeed(_ control: DeveloperSpeed.Control, _ speed: DeveloperSpeed) {
+    guard preferences.developerSpeed(control) != speed else { return }
+    preferences.setDeveloperSpeed(control, speed)
+    services.developer.speedsChanged()
+  }
+
   /// In incognito the picker shows `ThemePickerView.incognitoMessage` and stays on the theme in use.
   func showThemePicker() {
     if preferences.colorScheme != .custom { colorScheme = .custom }
@@ -813,6 +837,19 @@ extension AppState: CommandContext {
   func setHighRefreshRate(_ mode: HighRefreshRate) -> Bool {
     preferences.highRefreshRate = mode
     return HighRefreshRateWatch.shared?.setMode(mode) ?? false
+  }
+
+  /// Every window's sidebar moves (the setting is app-wide), at once: animated, a sidebar would sweep across the page
+  /// to the other side, a hidden one too, from past one edge to past the other.
+  var sidebarPlacement: SidebarPlacement {
+    get { preferences.sidebarPlacement }
+    set {
+      guard newValue != preferences.sidebarPlacement else { return }
+      // Outside any animation; nothing in the shell animates the side changing by itself (`ShellAnimations`).
+      preferences.sidebarPlacement = newValue
+      for app in allWindows { app.layout.sidebarOnRight = newValue.isRight }
+      for app in allWindows { app.updateMouseShield() }
+    }
   }
 
   var notificationSetting: WebNotificationSetting {
@@ -1108,8 +1145,8 @@ extension AppState: CommandContext {
   func importUnpackedExtension() { extensions?.loadUnpacked() }
 
   func handlePopup(_ popupID: UUID, action: PopupAction) {
-    let modals = keyWindowModals
-    guard case .popup(let handle, let sourceID) = modals.current else { return }
+    let modals = cards.focusedPresenter
+    guard case let (handle, sourceID)? = cards.focusedPopup else { return }
     let isPeek = runtime.isPeek(handle)
     // A Peek in a mini-window only closes or pops out to a mini-window of its own: no keeping it
     // as a page or sending it to split screen from there.
@@ -1154,7 +1191,7 @@ extension AppState: CommandContext {
   var isShowingTip: Bool { hints?.isShowingTip ?? false }
 
   /// The main window's; a mini-window's questions hold only its own keys (`isMiniWindowPrompting`).
-  var isShowingUIModal: Bool { modals.current != nil }
+  var isShowingUIModal: Bool { cards.coversWindow || cards.focusedPageCard != nil }
 
   func isMiniWindowPrompting(_ tabID: UUID) -> Bool { effects.miniWindows.isPrompting(tabID) }
 
@@ -1164,37 +1201,32 @@ extension AppState: CommandContext {
     let miniTabID = miniWindowTabID
     if let miniTabID, effects.miniWindows.prompt(for: miniTabID)?.request != nil { return nil }
     if let commandModals = commandSystem?.env.modals, CommandModalLayer.showsContent(commandModals, miniWindowTabID: miniTabID) { return nil }
-    guard case .popup(let handle, _) = keyWindowModals.current else { return nil }
-    return Self.popupModalID(handle.id)
+    guard let popup = cards.focusedPopup else { return nil }
+    return Self.popupModalID(popup.handle.id)
   }
 
   /// The popup on top (`popupModalTabID`) is a Peek.
   var popupModalIsPeek: Bool { shownPeek != nil }
 
   var popupModalURL: URL? {
-    guard popupModalTabID != nil, case .popup(let handle, _) = keyWindowModals.current else { return nil }
-    return handle.state.url
+    guard popupModalTabID != nil, let popup = cards.focusedPopup else { return nil }
+    return popup.handle.state.url
   }
 
   /// The Peek on top in the key window, if one is.
   var shownPeek: (any BrowserHandle)? {
-    guard popupModalTabID != nil, case .popup(let handle, _) = keyWindowModals.current, runtime.isPeek(handle) else { return nil }
-    return handle
+    guard popupModalTabID != nil, let popup = cards.focusedPopup, runtime.isPeek(popup.handle) else { return nil }
+    return popup.handle
   }
 
   func startFindInPeek() {
     guard let peek = shownPeek, let find = runtime.peekFind(for: peek) else { return }
     if find.findQuery.isEmpty, let s = NSPasteboard(name: .find).string(forType: .string) { find.findQuery = s }
-    FindBarView.setShown(true, for: find)
+    FindBar.setShown(true, for: find)
     find.findFocusRequests += 1
   }
 
   var peekIsFinding: Bool { shownPeek.flatMap { runtime.peekFind(for: $0) }?.isFinding == true }
-
-  /// The questions of the key window: the key mini-window's (`MiniWindowController.modals`), else the main window's.
-  var keyWindowModals: ModalPresenter {
-    miniWindowTabID.flatMap { effects.miniWindows.modals(for: $0) } ?? modals
-  }
 
   /// Stable pseudo tab id for a popup browser (popups have no model tab until adopted).
   static func popupModalID(_ id: BrowserID) -> UUID {
@@ -1246,7 +1278,7 @@ extension AppState: CommandContext {
 
   /// The popup modal behind a `popupModalID`, in the main window or a mini-window.
   func popupModalBrowser(id: UUID) -> (any BrowserHandle)? {
-    for presenter in [modals] + effects.miniWindowTabs.compactMap({ effects.miniWindows.modals(for: $0.id) }) {
+    for presenter in cards.presentersWithMiniWindows {
       for case .popup(let handle, _) in presenter.stack where Self.popupModalID(handle.id) == id { return handle }
     }
     return nil
@@ -1255,8 +1287,7 @@ extension AppState: CommandContext {
   /// A popup modal's page (it has no tab) whose view contains `responder`, in the main window or its mini-window.
   func popupModalBrowser(containing responder: NSResponder) -> (any BrowserHandle)? {
     guard let view = responder as? NSView else { return nil }
-    let presenters = [modals] + (view.window.flatMap { effects.miniWindows.tabID(for: $0) }.flatMap { effects.miniWindows.modals(for: $0) }.map { [$0] } ?? [])
-    for presenter in presenters {
+    for presenter in cards.presenters(for: view.window) {
       for case .popup(let handle, _) in presenter.stack where view.isDescendant(of: handle.view) { return handle }
     }
     return nil
@@ -1289,7 +1320,8 @@ extension AppState: CommandContext {
     return WorkspaceSummary(id: ws.id, title: ws.displayTitle, icon: iconName, iconURL: ws.iconURL, isSpecial: ws.isSpecial,
                             isPrivate: ws.isPrivate, hasOwnProfile: ws.hasOwnDataStore, closesWhenEmpty: ws.closesWhenEmpty,
                             archivedAt: ws.archivedTimestamp, tabCount: ws.tabs.count, lastAccessed: ws.liveState.lastAccessed,
-                            profileID: ws.profileID, isQuick: ws.isQuick, isAgents: ws.isAgents)
+                            profileID: ws.profileID, isQuick: ws.isQuick, isAgents: ws.isAgents,
+                            glyph: SpecialWorkspaceGlyph.glyph(for: ws)?.rawValue)
   }
 
   private func summary(of tab: BrowserTab) -> TabSummary {

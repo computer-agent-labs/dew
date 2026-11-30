@@ -766,29 +766,23 @@ extension UISuites {
       }
       await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: window)
       // Out of full screen with the pointer away, no glyph is lit: in full screen the lights are hidden, so the hover the
-      // fig light's click left got no exit, and the AppKit app's glyphs came back lit. Today's draws them in SwiftUI, out
-      // of reach here (its hover ends with the view).
+      // fig light's click left got no exit, and the glyphs came back lit.
       window.toggleFullScreen(nil)
       try await ctx.waitUntil("\(name): out of full screen again", timeout: 8) { !window.styleMask.contains(.fullScreen) }
       await ctx.sleep(1)
-      let module = String(reflecting: UISuites.self).split(separator: ".").first.map(String.init) ?? ""
-      if NSClassFromString("\(module).TwinRootView") != nil {
-        try await ctx.waitUntil("\(name): the fig light's button is back", timeout: 5) {
-          window.standardWindowButton(.zoomButton) !== window.titleBarZoomButton
-        }
-        let shown = twinGlyphsShown(of: try ctx.unwrap(window.standardWindowButton(.zoomButton), "\(name): the fig light's button"))
-        ctx.expect(shown.count == 3 && !shown.contains(true), "\(name): out of full screen with the pointer away, the lights' glyphs are off",
-                   "glyphs \(shown)")
-      } else {
-        ctx.log("\(name): today's app: its glyphs are SwiftUI's, not checked here")
+      try await ctx.waitUntil("\(name): the fig light's button is back", timeout: 5) {
+        window.standardWindowButton(.zoomButton) !== window.titleBarZoomButton
       }
+      let shown = trafficLightGlyphsShown(of: try ctx.unwrap(window.standardWindowButton(.zoomButton), "\(name): the fig light's button"))
+      ctx.expect(shown.count == 3 && !shown.contains(true), "\(name): out of full screen with the pointer away, the lights' glyphs are off",
+                 "glyphs \(shown)")
     }
 
     /// Whether each of the AppKit app's stoplights shows its glyph, in the group holding the fig light's `button` (its
-    /// `TwinTrafficLights`, read by reflection: the state is the light's own), not another group of the window (the
+    /// `TrafficLights`, read by reflection: the state is the light's own), not another group of the window (the
     /// floating panel's header stays in it, transparent).
-    @MainActor func twinGlyphsShown(of button: NSView) -> [Bool] {
-      guard let group = sequence(first: button, next: \.superview).first(where: { String(describing: type(of: $0)) == "TwinTrafficLights" })
+    @MainActor func trafficLightGlyphsShown(of button: NSView) -> [Bool] {
+      guard let group = sequence(first: button, next: \.superview).first(where: { String(describing: type(of: $0)) == "TrafficLights" })
       else { return [] }
       return group.subviews.compactMap { light in Mirror(reflecting: light).children.first { $0.label == "shown" }?.value as? Bool }
     }

@@ -19,7 +19,7 @@ final class TopBarChromeNSView: TopBarTrackingNSView {
   override var mouseDownCanMoveWindow: Bool { false }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-  // Pointer action: top-bar-drag
+  // Pointer action: top-bar-drag, empty-chrome-click
   override func mouseDown(with event: NSEvent) {
     guard let window else { return }
     // Pointer action: top-bar-drag
@@ -27,8 +27,14 @@ final class TopBarChromeNSView: TopBarTrackingNSView {
       window.zoom(nil)
       return
     }
-    window.makeFirstResponder(nil)
+    // Modern: a click (not a drag) on the empty strip leaves the page's field (`EmptyChromeClick`). With the page holding
+    // the keyboard it keeps it; a Dew field that had it (a rename) ends, and the keyboard goes home (`KeyboardHome`).
+    // Classic: the page gets the keyboard back with its caret where it was.
+    let leaves = EmptyChromeClick.leavesField(in: window)
+    if !(leaves && EmptyChromeClick.pageHasKeyboard(in: window)) { window.makeFirstResponder(nil) }
+    let origin = window.frame.origin
     window.performDrag(with: event)
+    if leaves, window.frame.origin == origin { EmptyChromeClick.clicked(in: window) }
   }
 
   // Pointer action: top-bar-menu
@@ -67,7 +73,7 @@ enum TopBarMenus {
 /// under the pointer (a floating top bar revealed by the top-edge hover).
 class TopBarTrackingNSView: NSView {
   /// Final, as nothing overrides it: a non-whole-module build mangled its type without the main actor here and with it in
-  /// a subclass's metadata, which then named a getter that doesn't exist (the twin's Debug link failed on it).
+  /// a subclass's metadata, which then named a getter that doesn't exist (the app's Debug link failed on it).
   final var onHover: (@MainActor (Bool) -> Void)?
   /// The pointing hand over it, as a cursor rect. Not in hidden-desktop test runs, which never own the pointer.
   final var pointer = false {
@@ -94,9 +100,13 @@ class TopBarTrackingNSView: NSView {
   /// Whether `event` is over the view.
   final func contains(_ event: NSEvent) -> Bool { bounds.contains(convert(event.locationInWindow, from: nil)) }
 
+  /// One area for the view's life: `.inVisibleRect` keeps it on the view as it moves and resizes. It was made anew at
+  /// every geometry change, and AppKit sends no exit for an area taken away: the title's handle narrows as its hover
+  /// brings reload in, so a quick pointer that left while it laid out kept the pill hovered (reload and the website's
+  /// scheme showing) until it came back (found by hand).
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
-    if let trackingArea { removeTrackingArea(trackingArea) }
+    if let trackingArea, trackingAreas.contains(where: { $0 === trackingArea }) { return }
     var options: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeAlways, .inVisibleRect]
     if tracksMoves { options.insert(.mouseMoved) }
     // Pointer action: none — the buttons' hover look

@@ -376,8 +376,8 @@ extension Commands {
         return CommandRow(title: "\(allowing ? "Block" : "Allow") third-party cookies", subtitle: "currently \(allowing ? "allowing" : "blocking")",
                           icon: .symbol("line.3.crossed.swirl.circle.fill"), category: .settingsPrivacy, keywords: "settings preferences", priority: .low)
       }) { inv in
+        // Applies at once (Chrome's cookie_controls_mode is live): no restart to ask for.
         inv.context.setBoolPreference(.allowThirdPartyCookies, !inv.context.boolPreference(.allowThirdPartyCookies))
-        inv.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: inv.env, laterReturnsTo: nil), large: false))
       },
 
       CommandDefinition(.toggleQuitProtection, persistedID: false, row: { env in

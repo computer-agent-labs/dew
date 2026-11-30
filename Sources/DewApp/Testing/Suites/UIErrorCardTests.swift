@@ -1,3 +1,4 @@
+
 #if DEW_HARNESS_BUNDLE
 @testable import Dew
 #endif
@@ -661,7 +662,7 @@ extension UISuites {
         small.isReleasedWhenClosed = false
         ctx.env.registerOwnWindow(small)
         ctx.onCleanup { small.orderOut(nil) }
-        // The card alone at `size` (UIErrorCardTests+SwiftUI.swift: today's `ErrorPageView`; the twin's own).
+        // The card alone at `size` (the app's `ErrorPage`).
         small.contentView = RaccoonE2E.smallCard(app: app, tab: tab, error: LoadError(code: -106, description: "ERR_INTERNET_DISCONNECTED", failedURL: nil),
                                                  size: size)
         small.orderFront(nil)
@@ -800,3 +801,19 @@ enum RaccoonE2E {
   }
 }
 
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
+import AppKit
+import DewCore
+
+extension RaccoonE2E {
+  /// The error card alone at `size`, for "at 240×200 pt, the smallest card that offers Find the Raccoon"
+  /// (UIErrorCardTests.swift): the app's `ErrorPage`, with no band over it.
+  static func smallCard(app: AppState, tab: BrowserTab, error: LoadError, size: CGSize) -> NSView {
+    let card = ErrorPage(app: app, tab: tab, error: error)
+    card.frame = NSRect(origin: .zero, size: size)
+    card.autoresizingMask = [.width, .height]
+    return card
+  }
+}

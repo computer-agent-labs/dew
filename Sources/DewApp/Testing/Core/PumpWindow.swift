@@ -7,7 +7,7 @@ import QuartzCore
 import DewCore
 import DewEngine
 
-// Shared with suites the AppKit twin compiles, apart from PumpPerfSuite.swift, which waits in the twin.
+// Shared with suites the app compiles (docs/app-ui.md), apart from PumpPerfSuite.swift, which waits in the app.
 
 /// Measures one window: the pump's turns (diff of `-[DewEngineCore pumpStats]`), frame pacing, main-thread lag (a block
 /// posted to the main queue every 10 ms), main-thread and process CPU.

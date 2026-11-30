@@ -82,6 +82,83 @@ final class DewSyncSuites: E2ESuiteProvider {
         try await ctx.waitUntil("signed out", timeout: 3) { !backend.account.isSignedIn }
       }
 
+      s.test("versions: Settings › Account lists earlier versions; Restore asks, then rewinds the sidebar (mock)",
+             requires: [.fixtures, .shellDriver]) { ctx in
+        try Self.refusePrivateRun(ctx)
+        try await E2EDew.resetMock(ctx)
+        let (_, w) = try await ctx.shell()
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+        let backend = try E2EDew.backend(ctx)
+        let sync = try ctx.unwrap(backend.sync, "cloud sync")
+        let live = try ctx.unwrap(app.liveSync, "live sync")
+        let email = "sync-versions@example.com"
+        try await E2EDew.signIn(ctx, email: email)
+        let savedAutoSync = sync.autoSync
+        let savedPoll = live.pollInterval, savedUrgent = live.urgentDelay
+        live.pollInterval = .seconds(1)
+        live.urgentDelay = .milliseconds(200)
+        let ws = Workspace(title: "Versions E2E", icon: "🕰️")
+        ctx.onCleanup {
+          env.modals.dismiss()
+          if app.library.contains(ws) { app.library.removeFromWorkspaces(ws) }
+          sync.setAutoSync(savedAutoSync, showNotification: false)
+          live.pollInterval = savedPoll
+          live.urgentDelay = savedUrgent
+        }
+        app.library.insertIntoWorkspaces(ws, at: CreateWorkspaceUseCase.insertionIndex(in: app.library))
+        let first = BrowserTab(url: try ctx.fixture("/nav/a.html"), title: "Version A")
+        let second = BrowserTab(url: try ctx.fixture("/nav/b.html"), title: "Version B")
+        ws.addToTabs(first)
+        ws.addToTabs(second)
+        sync.setAutoSync([.session], showNotification: false)
+        func pageTitles() async throws -> Set<String> {
+          Set((try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)")["records"].array ?? [])
+            .filter { $0["collection"].string == "page" && $0["deleted"].bool != true }
+            .compactMap { $0["fields"]["title"].string })
+        }
+        try await ctx.waitUntil("the pages are records", timeout: 30) { try await pageTitles().isSuperset(of: ["Version A", "Version B"]) }
+        // The server's copy two hours ago (the mock has no cron).
+        let copied = try await E2EDew.mock(ctx, "POST", "/__mock/versions",
+                                           body: ["email": email, "at": Date().timeIntervalSince1970 * 1000 - 2 * 3_600_000])
+        let versionID = try ctx.unwrap(copied["id"].string, "the version's id")
+        // Since then: a new page.
+        let third = BrowserTab(url: try ctx.fixture("/nav/c.html"), title: "Version C")
+        ws.addToTabs(third)
+        try await ctx.waitUntil("the new page is a record", timeout: 30) { try await pageTitles().contains("Version C") }
+
+        env.modals.present(.accountPreferences(.account))
+        let row = try await ctx.visibleControl("preferences.link.sync.versions", in: w, "Restore a previous version",
+                                               scrollingIn: "preferences.account.list")
+        await ctx.sleep(0.3)
+        ctx.capture(w, "versions-settings-row")
+        await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: w)
+        try await ctx.waitUntil("the list shows over Settings", timeout: 10) {
+          E2EViewFrames.frame("preferences.versions.row.\(versionID)", in: w) != nil && env.modals.modal == .accountPreferences(.account)
+        }
+        await ctx.sleep(0.3)
+        ctx.capture(w, "versions-list")
+        let restore = try ctx.unwrap(E2EViewFrames.frame("preferences.button.versions.restore.\(versionID)", in: w), "Restore")
+        await E2EInput.click(at: NSPoint(x: restore.midX, y: restore.midY), in: w)
+        try await ctx.waitUntil("it asks first", timeout: 3) { E2EViewFrames.frame("modal.button.Restore", in: w) != nil }
+        await ctx.sleep(0.3)
+        ctx.capture(w, "versions-confirm")
+        ctx.expectEqual(try await E2EDew.mock(ctx, "GET", "/__mock/versions?email=\(email)")["restores"].int, 0, "nothing restored until confirmed")
+        let confirm = try ctx.unwrap(E2EViewFrames.frame("modal.button.Restore", in: w), "the Restore button")
+        await E2EInput.click(at: NSPoint(x: confirm.midX, y: confirm.midY), in: w)
+
+        try await ctx.waitUntil("the sidebar goes back: the newer page closes", timeout: 30) {
+          !ws.tabs.contains { $0.title == "Version C" } && ws.tabs.count == 2
+        }
+        ctx.expectEqual(ws.tabs.map(\.title), ["Version A", "Version B"], "the pages it had then, in their order")
+        ctx.expect(!(try await pageTitles()).contains("Version C"), "the newer page is deleted on the server too")
+        ctx.expectEqual(try await E2EDew.mock(ctx, "GET", "/__mock/versions?email=\(email)")["restores"].int, 1, "one restore")
+        try await ctx.waitUntil("the list closes", timeout: 5) { E2EViewFrames.frame("preferences.sheet.versions", in: w) == nil }
+        // The copy the restore kept first ("Before restore") is listed, so it can be undone.
+        let kinds = (try await E2EDew.mock(ctx, "GET", "/__mock/versions?email=\(email)")["versions"].array ?? []).compactMap { $0["kind"].string }
+        ctx.expect(kinds.contains("restore"), "a copy from before the restore", "\(kinds)")
+      }
+
       s.test("live: this Mac's edits go up as records within seconds, and another Mac's come down without a snapshot",
              requires: [.fixtures]) { ctx in
         try Self.refusePrivateRun(ctx)

@@ -111,6 +111,14 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     NotificationCenter.default.removeObserver(self, name: NSApplication.didBecomeActiveNotification, object: nil)
   }
 
+  var nativePasskeyGateActive: Bool { DewEngineCore.nativePasskeyGateActive }
+
+  /// "Run this page without Dew"'s visit is the page's site: the app's registrable domain (`DeveloperMode.site`).
+  static func installSiteOfHost() {
+    guard DewBrowser.siteOfHost == nil else { return }
+    DewBrowser.siteOfHost = { host in DeveloperMode.site(of: host) }
+  }
+
   func setUserScripts(_ scripts: [UserScript]) {
     core.setUserScripts(scripts.map { s in
       let u = DewUserScript()
@@ -302,6 +310,7 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     case .javascript: setting = .javaScript
     case .clipboard: setting = .clipboard
     case .screenCapture: setting = .screenCapture
+    case .signInPrompts: setting = .signInPrompts
     }
     let v: DewContentSettingValue
     switch value {
@@ -314,6 +323,37 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
   }
 
   func setThirdPartyCookiesAllowed(_ allowed: Bool) { core.setThirdPartyCookiesAllowed(allowed) }
+
+  var supportsThirdPartyCookiesPerSite: Bool { core.supportsThirdPartyCookiesPerSite }
+
+  var supportsSignInPrompts: Bool { core.fedcmEnabled }
+
+  @discardableResult
+  func setThirdPartyCookies(_ allowed: Bool, onSite site: URL, profile: ProfileKind) -> Bool {
+    let (pk, id) = Self.coreProfile(profile)
+    return core.setThirdPartyCookies(allowed, onSite: site, profile: pk, profileID: id)
+  }
+
+  func areThirdPartyCookiesAllowed(onSite site: URL, profile: ProfileKind) -> Bool {
+    let (pk, id) = Self.coreProfile(profile)
+    return core.thirdPartyCookiesAllowed(onSite: site, profile: pk, profileID: id)
+  }
+
+  func thirdPartyCookieSites(profile: ProfileKind) -> [String] {
+    let (pk, id) = Self.coreProfile(profile)
+    return core.thirdPartyCookieSites(for: pk, profileID: id)
+  }
+
+  func storageAccessGrants(onSite site: URL, profile: ProfileKind) -> [StorageAccessGrant] {
+    let (pk, id) = Self.coreProfile(profile)
+    return core.storageAccessGrants(onSite: site, profile: pk, profileID: id).map { StorageAccessGrant(site: $0.site, expires: $0.expires) }
+  }
+
+  @discardableResult
+  func revokeStorageAccess(for embeddedSite: String, onSite site: URL, profile: ProfileKind) -> Bool {
+    let (pk, id) = Self.coreProfile(profile)
+    return core.revokeStorageAccess(forSite: embeddedSite, onSite: site, profile: pk, profileID: id)
+  }
 
   func setColorScheme(_ scheme: BrowserColorScheme) {
     switch scheme {

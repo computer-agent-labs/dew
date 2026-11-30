@@ -1,0 +1,520 @@
+diff --git a/cef/BUILD.gn b/cef/BUILD.gn
+index 4d5ed33..97e5be1 100644
+--- a/cef/BUILD.gn
++++ b/cef/BUILD.gn
+@@ -604,6 +604,7 @@ source_set("libcef_static") {
+     "libcef/browser/chrome/chrome_content_browser_client_cef.h",
+     "libcef/browser/chrome/chrome_context_menu_handler.cc",
+     "libcef/browser/chrome/chrome_context_menu_handler.h",
++    "libcef/browser/chrome/dew_third_party_cookies.cc",
+     "libcef/browser/chrome/chrome_startup_browser_creator.cc",
+     "libcef/browser/chrome/chrome_startup_browser_creator.h",
+     "libcef/browser/chrome/chrome_web_contents_view_delegate_cef.h",
+diff --git a/cef/libcef/browser/chrome/dew_third_party_cookies.cc b/cef/libcef/browser/chrome/dew_third_party_cookies.cc
+new file mode 100644
+index 0000000..7d30d6f
+--- /dev/null
++++ b/cef/libcef/browser/chrome/dew_third_party_cookies.cc
+@@ -0,0 +1,440 @@
++// Dew (patch 0054, third-party cookies per site).
++//
++// Dew blocks third-party cookies by default (Chrome's "Block third-party
++// cookies", profile.cookie_controls_mode = 1). These exports let the app:
++//  - allow them on one site, as Chrome's "Site not working?" control does
++//    (CookieSettings::SetCookieSettingForUserBypass: a COOKIES allow keyed by
++//    the top-level site, which CefRequestContext::SetContentSetting can't
++//    write: its default scope keys COOKIES by the requesting site);
++//  - give an embedded site its cookies on one top-level site for a while
++//    (a STORAGE_ACCESS grant with a lifetime, which CEF can't give: its
++//    SetContentSetting takes no constraints). A frame's requestStorageAccess()
++//    then resolves without a click: Chromium returns a stored grant before
++//    its user-gesture check (PermissionContextBase::RequestPermission);
++//  - watch a login pop-up (one the app arms: a pop-up window a click opened)
++//    and write that grant on a click or key in it, narrower than Chromium's
++//    old 3PCD pop-up heuristic (gone by 140, never under a block): on the pop-up
++//    main frame's user activation while it shows another site than its
++//    opener's, that site gets the grant on the opener's site, 30 days by
++//    default, extended and never shortened;
++//  - hear when a frame's requestStorageAccess() is refused without a prompt
++//    (storage_access_grant_permission_context.cc), so it can offer the
++//    per-site allow.
++// Exports, not a CEF API change (a new API changes CEF's API hash). All of
++// them run on the UI thread only and refuse elsewhere.
++
++#include <set>
++#include <string>
++#include <vector>
++
++#include "base/files/file_path.h"
++#include "base/functional/callback_helpers.h"
++#include "base/json/json_writer.h"
++#include "base/memory/scoped_refptr.h"
++#include "base/time/time.h"
++#include "base/values.h"
++#include "cef/libcef/browser/browser_host_base.h"
++#include "cef/libcef/browser/thread_util.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/content_settings/cookie_settings_factory.h"
++#include "chrome/browser/content_settings/host_content_settings_map_factory.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "components/content_settings/core/browser/cookie_settings.h"
++#include "components/content_settings/core/browser/host_content_settings_map.h"
++#include "components/content_settings/core/common/content_settings.h"
++#include "components/content_settings/core/common/content_settings_constraints.h"
++#include "components/content_settings/core/common/content_settings_metadata.h"
++#include "components/content_settings/core/common/content_settings_pattern.h"
++#include "components/content_settings/core/common/content_settings_types.h"
++#include "content/public/browser/browser_context.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/storage_partition.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/browser/web_contents_observer.h"
++#include "content/public/browser/web_contents_user_data.h"
++#include "net/base/schemeful_site.h"
++#include "services/network/public/mojom/cookie_manager.mojom.h"
++#include "url/gurl.h"
++
++// Defined in chrome/browser/storage_access_api/
++// storage_access_grant_permission_context.cc (patch 0054).
++extern void (*g_dew_storage_access_refused)(content::RenderFrameHost*,
++                                            const GURL&,
++                                            const GURL&,
++                                            int);
++
++namespace {
++
++using DewJsonDone = void (*)(void* context, const char* json);
++using DewPopupGrantedFn = void (*)(int popup_browser_id,
++                                   const char* embedded_site,
++                                   const char* top_level_site);
++using DewStorageAccessRefusedFn = void (*)(int browser_id,
++                                           const char* embedded_site,
++                                           const char* top_level_site,
++                                           int reason);
++
++DewStorageAccessRefusedFn g_refused_client = nullptr;
++
++// The profile of browser |browser_id| when it's positive (a private page's own
++// off-the-record profile included), else the loaded profile at |profile_path|
++// (CefRequestContext::GetCachePath()).
++Profile* DewProfile(const char* profile_path, int browser_id) {
++  if (!CEF_CURRENTLY_ON_UIT()) {
++    return nullptr;
++  }
++  Profile* profile = nullptr;
++  if (browser_id > 0) {
++    auto browser = CefBrowserHostBase::GetBrowserForBrowserId(browser_id);
++    content::WebContents* contents =
++        browser ? browser->GetWebContents() : nullptr;
++    profile = contents
++                  ? Profile::FromBrowserContext(contents->GetBrowserContext())
++                  : nullptr;
++  } else if (g_browser_process && profile_path && *profile_path) {
++    ProfileManager* manager = g_browser_process->profile_manager();
++    profile = manager ? manager->GetProfileByPath(base::FilePath(profile_path))
++                      : nullptr;
++  }
++  return profile && !profile->ShutdownStarted() ? profile : nullptr;
++}
++
++GURL DewWebURL(const char* spec) {
++  GURL url(spec ? spec : "");
++  return url.is_valid() && url.SchemeIsHTTPOrHTTPS() ? url : GURL();
++}
++
++// Sends the profile's STORAGE_ACCESS grants to the network service, as
++// StorageAccessGrantPermissionContext::NotifyPermissionSetInternal does after
++// writing one, so the next request from the frame carries its cookies.
++void DewPushStorageAccessGrants(Profile* profile,
++                                HostContentSettingsMap* map) {
++  ContentSettingsForOneType grants =
++      map->GetSettingsForOneType(ContentSettingsType::STORAGE_ACCESS);
++  std::erase_if(grants, [](const ContentSettingPatternSource& setting) {
++    return setting.GetContentSetting() != CONTENT_SETTING_ALLOW;
++  });
++  profile->GetDefaultStoragePartition()
++      ->GetCookieManagerForBrowserProcess()
++      ->SetContentSettings(ContentSettingsType::STORAGE_ACCESS,
++                           std::move(grants), base::DoNothing());
++}
++
++// 1: granted (or a grant lasting at least as long is already there), 0: the
++// person blocked storage access for the pair or by default (never overridden),
++// -1: refused (bad input, same site, no profile).
++int DewGrantStorageAccess(Profile* profile,
++                          const GURL& embedded,
++                          const GURL& top_level,
++                          base::TimeDelta lifetime) {
++  if (!profile || !embedded.is_valid() || !top_level.is_valid() ||
++      !lifetime.is_positive() ||
++      net::SchemefulSite(embedded) == net::SchemefulSite(top_level)) {
++    return -1;
++  }
++  HostContentSettingsMap* map =
++      HostContentSettingsMapFactory::GetForProfile(profile);
++  if (!map) {
++    return -1;
++  }
++  content_settings::SettingInfo info;
++  const ContentSetting current = map->GetContentSetting(
++      embedded, top_level, ContentSettingsType::STORAGE_ACCESS, &info);
++  if (current == CONTENT_SETTING_BLOCK) {
++    return 0;
++  }
++  if (current == CONTENT_SETTING_ALLOW &&
++      !info.primary_pattern.MatchesAllHosts() &&
++      (info.metadata.expiration().is_null() ||
++       info.metadata.expiration() >= map->Now() + lifetime)) {
++    return 1;
++  }
++  content_settings::ContentSettingConstraints constraints(map->Now());
++  constraints.set_lifetime(lifetime);
++  map->SetContentSettingDefaultScope(embedded, top_level,
++                                     ContentSettingsType::STORAGE_ACCESS,
++                                     CONTENT_SETTING_ALLOW, constraints);
++  DewPushStorageAccessGrants(profile, map);
++  return 1;
++}
++
++void DewOnStorageAccessRefused(content::RenderFrameHost* rfh,
++                               const GURL& requesting,
++                               const GURL& embedding,
++                               int reason) {
++  if (!g_refused_client || !requesting.is_valid() || !embedding.is_valid()) {
++    return;
++  }
++  auto browser = CefBrowserHostBase::GetBrowserForHost(rfh);
++  g_refused_client(browser ? browser->GetIdentifier() : 0,
++                   net::SchemefulSite(requesting).Serialize().c_str(),
++                   net::SchemefulSite(embedding).Serialize().c_str(), reason);
++}
++
++// Watches a pop-up's page for the person's clicks and keys (Chromium's user
++// activation of its primary main frame).
++class DewLoginPopupWatch
++    : public content::WebContentsObserver,
++      public content::WebContentsUserData<DewLoginPopupWatch> {
++ public:
++  DewLoginPopupWatch(const DewLoginPopupWatch&) = delete;
++  DewLoginPopupWatch& operator=(const DewLoginPopupWatch&) = delete;
++  ~DewLoginPopupWatch() override = default;
++
++  void FrameReceivedUserActivation(content::RenderFrameHost* rfh) override {
++    if (!rfh || !rfh->IsInPrimaryMainFrame()) {
++      return;
++    }
++    const GURL url = rfh->GetLastCommittedURL();
++    if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) {
++      return;
++    }
++    const net::SchemefulSite site(url);
++    if (site == opener_site_ || !granted_.insert(site).second) {
++      return;
++    }
++    Profile* profile =
++        Profile::FromBrowserContext(web_contents()->GetBrowserContext());
++    if (DewGrantStorageAccess(profile, url, opener_url_, lifetime_) == 1 &&
++        granted_client_) {
++      auto browser = CefBrowserHostBase::GetBrowserForContents(web_contents());
++      granted_client_(browser ? browser->GetIdentifier() : 0,
++                      site.Serialize().c_str(),
++                      opener_site_.Serialize().c_str());
++    }
++  }
++
++ private:
++  friend class content::WebContentsUserData<DewLoginPopupWatch>;
++
++  DewLoginPopupWatch(content::WebContents* contents,
++                     const GURL& opener_url,
++                     base::TimeDelta lifetime,
++                     DewPopupGrantedFn granted_client)
++      : content::WebContentsObserver(contents),
++        content::WebContentsUserData<DewLoginPopupWatch>(*contents),
++        opener_url_(opener_url),
++        opener_site_(opener_url),
++        lifetime_(lifetime),
++        granted_client_(granted_client) {}
++
++  const GURL opener_url_;
++  const net::SchemefulSite opener_site_;
++  const base::TimeDelta lifetime_;
++  const DewPopupGrantedFn granted_client_;
++  std::set<net::SchemefulSite> granted_;
++
++  WEB_CONTENTS_USER_DATA_KEY_DECL();
++};
++
++WEB_CONTENTS_USER_DATA_KEY_IMPL(DewLoginPopupWatch);
++
++}  // namespace
++
++// Third-party cookies on |site_url|'s site: |allow| 1 allows them while that
++// site is the top-level page (Chrome's user bypass: COOKIES allow, any
++// embedded site, keyed by the top-level schemeful site, durable), 0 resets it
++// (Chrome's ResetThirdPartyCookieSetting). In browser |browser_id|'s profile
++// when positive, else the profile at |profile_path|. 1 done, -1 refused.
++extern "C" __attribute__((visibility("default"))) int
++dew_third_party_cookies_on_site_v1(const char* profile_path,
++                                   int browser_id,
++                                   const char* site_url,
++                                   int allow) {
++  Profile* profile = DewProfile(profile_path, browser_id);
++  const GURL url = DewWebURL(site_url);
++  scoped_refptr<content_settings::CookieSettings> settings =
++      profile ? CookieSettingsFactory::GetForProfile(profile) : nullptr;
++  if (!settings || !url.is_valid()) {
++    return -1;
++  }
++  if (allow) {
++    settings->SetCookieSettingForUserBypass(url);
++  } else {
++    settings->ResetThirdPartyCookieSetting(url);
++  }
++  return 1;
++}
++
++// 1 if a site-scoped exception allows third-party cookies on |site_url|'s
++// site (the allow above, or one made another way), 0 if not (third-party
++// cookies allowed everywhere counts as 0), -1 refused. Profile as above.
++extern "C" __attribute__((visibility("default"))) int
++dew_third_party_cookies_on_site_allowed_v1(const char* profile_path,
++                                           int browser_id,
++                                           const char* site_url) {
++  Profile* profile = DewProfile(profile_path, browser_id);
++  const GURL url = DewWebURL(site_url);
++  scoped_refptr<content_settings::CookieSettings> settings =
++      profile ? CookieSettingsFactory::GetForProfile(profile) : nullptr;
++  if (!settings || !url.is_valid()) {
++    return -1;
++  }
++  content_settings::SettingInfo info;
++  const bool allowed = settings->IsThirdPartyAccessAllowed(url, &info);
++  return allowed && !info.secondary_pattern.MatchesAllHosts() ? 1 : 0;
++}
++
++// The sites where a site-scoped exception allows third-party cookies (the
++// allow above, or one made another way), given to |done| before returning as
++// JSON: [{"site": "https://fancode.com"}]. false if refused.
++extern "C" __attribute__((visibility("default"))) bool
++dew_third_party_cookies_sites_v1(const char* profile_path,
++                                 int browser_id,
++                                 void* context,
++                                 DewJsonDone done) {
++  Profile* profile = DewProfile(profile_path, browser_id);
++  HostContentSettingsMap* map =
++      profile ? HostContentSettingsMapFactory::GetForProfile(profile) : nullptr;
++  if (!map || !done) {
++    return false;
++  }
++  base::ListValue list;
++  for (const ContentSettingPatternSource& setting :
++       map->GetSettingsForOneType(ContentSettingsType::COOKIES)) {
++    if (setting.GetContentSetting() != CONTENT_SETTING_ALLOW ||
++        !setting.primary_pattern.MatchesAllHosts() ||
++        setting.secondary_pattern.MatchesAllHosts()) {
++      continue;
++    }
++    const GURL site = setting.secondary_pattern.ToRepresentativeUrl();
++    if (!site.is_valid() || !site.SchemeIsHTTPOrHTTPS()) {
++      continue;
++    }
++    base::DictValue entry;
++    entry.Set("site", net::SchemefulSite(site).Serialize());
++    list.Append(std::move(entry));
++  }
++  std::string json;
++  base::JSONWriter::Write(list, &json);
++  done(context, json.c_str());
++  return true;
++}
++
++// Lets |embedded_url|'s site use its cookies while embedded in
++// |top_level_url|'s site, for |lifetime_days| (Chrome's STORAGE_ACCESS grant,
++// keyed by the two schemeful sites, with a lifetime). A grant already lasting
++// as long is kept; a block the person set (for the pair or by default) is
++// never overridden. 1 granted, 0 blocked by the person, -1 refused.
++extern "C" __attribute__((visibility("default"))) int
++dew_storage_access_grant_v1(const char* profile_path,
++                            int browser_id,
++                            const char* embedded_url,
++                            const char* top_level_url,
++                            int lifetime_days) {
++  return DewGrantStorageAccess(DewProfile(profile_path, browser_id),
++                               DewWebURL(embedded_url),
++                               DewWebURL(top_level_url),
++                               base::Days(lifetime_days));
++}
++
++// Removes the grant above for the pair (back to "ask"). 1 done, -1 refused.
++extern "C" __attribute__((visibility("default"))) int
++dew_storage_access_revoke_v1(const char* profile_path,
++                             int browser_id,
++                             const char* embedded_url,
++                             const char* top_level_url) {
++  Profile* profile = DewProfile(profile_path, browser_id);
++  const GURL embedded = DewWebURL(embedded_url);
++  const GURL top_level = DewWebURL(top_level_url);
++  HostContentSettingsMap* map =
++      profile ? HostContentSettingsMapFactory::GetForProfile(profile) : nullptr;
++  if (!map || !embedded.is_valid() || !top_level.is_valid()) {
++    return -1;
++  }
++  map->SetContentSettingDefaultScope(embedded, top_level,
++                                     ContentSettingsType::STORAGE_ACCESS,
++                                     CONTENT_SETTING_DEFAULT);
++  DewPushStorageAccessGrants(profile, map);
++  return 1;
++}
++
++// The storage-access grants on |top_level_url|'s site, given to |done| before
++// returning as JSON: [{"site": "https://google.com", "expires": <seconds since
++// 1970, 0 for none>}]. Expired ones are left out. false if refused.
++extern "C" __attribute__((visibility("default"))) bool
++dew_storage_access_grants_v1(const char* profile_path,
++                             int browser_id,
++                             const char* top_level_url,
++                             void* context,
++                             DewJsonDone done) {
++  Profile* profile = DewProfile(profile_path, browser_id);
++  const GURL top_level = DewWebURL(top_level_url);
++  HostContentSettingsMap* map =
++      profile ? HostContentSettingsMapFactory::GetForProfile(profile) : nullptr;
++  if (!map || !top_level.is_valid() || !done) {
++    return false;
++  }
++  const base::Time now = map->Now();
++  base::ListValue list;
++  for (const ContentSettingPatternSource& setting :
++       map->GetSettingsForOneType(ContentSettingsType::STORAGE_ACCESS)) {
++    if (setting.GetContentSetting() != CONTENT_SETTING_ALLOW ||
++        setting.primary_pattern.MatchesAllHosts() ||
++        setting.secondary_pattern.MatchesAllHosts() ||
++        !setting.secondary_pattern.Matches(top_level)) {
++      continue;
++    }
++    const base::Time expires = setting.metadata.expiration();
++    if (!expires.is_null() && expires <= now) {
++      continue;
++    }
++    const GURL site = setting.primary_pattern.ToRepresentativeUrl();
++    if (!site.is_valid()) {
++      continue;
++    }
++    base::DictValue entry;
++    entry.Set("site", net::SchemefulSite(site).Serialize());
++    entry.Set("expires",
++              expires.is_null() ? 0.0 : expires.InSecondsFSinceUnixEpoch());
++    list.Append(std::move(entry));
++  }
++  std::string json;
++  base::JSONWriter::Write(list, &json);
++  done(context, json.c_str());
++  return true;
++}
++
++// Watches pop-up |popup_browser_id|, opened by a click on a page at
++// |opener_url| (the opener's top-level page): each click or key in the
++// pop-up's page while it shows another site than the opener's gives that site
++// a storage-access grant on the opener's site for |lifetime_days| (as above;
++// once per site per pop-up). |granted| (may be null) hears each grant written.
++// The watch goes with the pop-up. 1 watching (or already), -1 refused.
++extern "C" __attribute__((visibility("default"))) int
++dew_watch_login_popup_v1(int popup_browser_id,
++                         const char* opener_url,
++                         int lifetime_days,
++                         DewPopupGrantedFn granted) {
++  if (!CEF_CURRENTLY_ON_UIT() || lifetime_days <= 0) {
++    return -1;
++  }
++  const GURL opener = DewWebURL(opener_url);
++  auto browser = CefBrowserHostBase::GetBrowserForBrowserId(popup_browser_id);
++  content::WebContents* contents =
++      browser ? browser->GetWebContents() : nullptr;
++  if (!contents || !opener.is_valid()) {
++    return -1;
++  }
++  if (!DewLoginPopupWatch::FromWebContents(contents)) {
++    DewLoginPopupWatch::CreateForWebContents(
++        contents, opener, base::Days(lifetime_days), granted);
++  }
++  return 1;
++}
++
++// Tells |refused| (null stops it) when a frame's requestStorageAccess() is
++// refused without a prompt: the browser, the embedded and top-level schemeful
++// sites, and why (1: cookies blocked for the embedded site, 2: no click in the
++// frame, 3: the embedded site never visited as a top-level page). 1 done, -1
++// refused.
++extern "C" __attribute__((visibility("default"))) int
++dew_storage_access_refused_v1(DewStorageAccessRefusedFn refused) {
++  if (!CEF_CURRENTLY_ON_UIT()) {
++    return -1;
++  }
++  g_refused_client = refused;
++  g_dew_storage_access_refused = refused ? &DewOnStorageAccessRefused : nullptr;
++  return 1;
++}
+diff --git a/chrome/browser/storage_access_api/storage_access_grant_permission_context.cc b/chrome/browser/storage_access_api/storage_access_grant_permission_context.cc
+index 3e63ca0..300ef90 100644
+--- a/chrome/browser/storage_access_api/storage_access_grant_permission_context.cc
++++ b/chrome/browser/storage_access_api/storage_access_grant_permission_context.cc
+@@ -62,8 +62,33 @@
+ #include "third_party/blink/public/mojom/devtools/console_message.mojom-shared.h"
+ #include "third_party/blink/public/mojom/devtools/inspector_issue.mojom.h"
+ 
++// Dew (patch 0054, third-party cookies per site): set by the embedder
++// (cef/libcef/browser/chrome/dew_third_party_cookies.cc) to hear when a
++// frame's requestStorageAccess() is refused without a prompt, with the frame,
++// the embedded origin, the top-level origin and why (1: cookies blocked for
++// the embedded site, 2: no click in the frame, 3: the embedded site was never
++// visited as a top-level page). UI thread only.
++extern void (*g_dew_storage_access_refused)(content::RenderFrameHost*,
++                                            const GURL&,
++                                            const GURL&,
++                                            int);
++void (*g_dew_storage_access_refused)(content::RenderFrameHost*,
++                                     const GURL&,
++                                     const GURL&,
++                                     int) = nullptr;
++
+ namespace {
+ 
++void DewStorageAccessRefused(
++    content::RenderFrameHost* rfh,
++    const permissions::PermissionRequestData& request_data,
++    int reason) {
++  if (g_dew_storage_access_refused && rfh) {
++    g_dew_storage_access_refused(rfh, request_data.requesting_origin,
++                                 request_data.embedding_origin, reason);
++  }
++}
++
+ // This is mutable for testing purposes.
+ static int implicit_grant_limit = 0;
+ 
+@@ -347,6 +372,7 @@ void StorageAccessGrantPermissionContext::DecidePermission(
+   if (setting == CONTENT_SETTING_BLOCK) {
+     RecordOutcomeSample(RequestOutcome::kDeniedByCookieSettings,
+                         requesting_site);
++    DewStorageAccessRefused(rfh, *request_data, 1);
+     std::move(callback).Run(content::PermissionResult(
+         blink::mojom::PermissionStatus::DENIED,
+         content::PermissionStatusSource::UNSPECIFIED));
+@@ -422,6 +448,7 @@ void StorageAccessGrantPermissionContext::DecidePermission(
+         "requestStorageAccess: Must be handling a user gesture to use.");
+     RecordOutcomeSample(RequestOutcome::kDeniedByPrerequisites,
+                         requesting_site);
++    DewStorageAccessRefused(rfh, *request_data, 2);
+     std::move(callback).Run(content::PermissionResult(
+         blink::mojom::PermissionStatus::DENIED,
+         content::PermissionStatusSource::UNSPECIFIED));
+@@ -497,6 +524,7 @@ void StorageAccessGrantPermissionContext::OnCheckedUserInteractionHeuristic(
+         blink::mojom::ConsoleMessageLevel::kError,
+         "requestStorageAccess: Request denied because the embedded site has "
+         "never been interacted with as a top-level context");
++    DewStorageAccessRefused(rfh, *request_data, 3);
+     NotifyPermissionSetInternal(
+         *request_data, std::move(callback),
+         /*persist=*/false, PermissionDecision::kDeny,

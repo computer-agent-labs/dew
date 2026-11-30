@@ -250,7 +250,7 @@ extension UISuites {
       ctx.metric("ui.sidebar.loading_step.row_bodies", Double(rows.0 + rows.1) / Double(steps), unit: "per step")
       ctx.metric("ui.sidebar.loading_step.pill_closures", Double(pills.0 + pills.1) / Double(steps), unit: "per step")
       ctx.metric("ui.sidebar.loading_step.root_layouts", Double(roots) / Double(steps), unit: "per step")
-      if !TabRowView.loadingSpringEveryTick {
+      if !TabRow.loadingSpringEveryTick {
         // A step or two of slack for anything else that came by (the window's own updates).
         ctx.expect(rows.0 <= 2 && rows.1 <= 2, "no row redrew for the steps", "selected \(rows.0), other \(rows.1)")
         ctx.expect(pills.0 <= 2 && pills.1 <= 2, "no pill closure redrew for the steps", "selected \(pills.0), other \(pills.1)")

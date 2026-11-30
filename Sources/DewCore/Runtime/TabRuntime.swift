@@ -143,7 +143,7 @@ public final class TabRuntime {
   /// goes, before the caller dismisses its card; the browser may be a tab's by the next turn.
   public var onPopupGone: (@MainActor (_ popup: any BrowserHandle) -> Void)?
   /// A tab's page started loading a new document (main frame).
-  public var onDocumentLoadStarted: (@MainActor (UUID) -> Void)?
+  public var onDocumentLoadStarted: (@MainActor (UUID, URL?) -> Void)?
   /// A tab's first real document started loading (`startedFirstLoad` flipped false -> true), used to dismiss the
   /// AppKit pre-first-load cover synchronously without waiting for a SwiftUI pass.
   public var onFirstLoadStarted: (@MainActor (UUID) -> Void)?
@@ -161,6 +161,9 @@ public final class TabRuntime {
   /// and `load(url)` run, so visible panes can attach `browser.view` into their window before `CreateBrowserView`
   /// builds the ghost window at `(0, 0)`.
   public var onBrowserBeforeLoad: (@MainActor (BrowserTab, any BrowserHandle) -> Void)?
+  /// A browser was registered for a tab (made, adopted, or a spare taken). Set only while developer mode's Slow motion
+  /// is (`DeveloperSlowMotion`): nil otherwise.
+  public var onBrowserAttached: (@MainActor (BrowserTab, any BrowserHandle) -> Void)?
 
   /// The pages with a media session now (each window's player card lists them).
   public let mediaSessionPages = MediaSessionPages()
@@ -215,6 +218,12 @@ public final class TabRuntime {
   private var activeDownloads: [Int: any DownloadItem] = [:]
   /// Popup browsers (modal) keyed by browser id → source tab id.
   private var popups: [BrowserID: UUID] = [:]
+  /// When to offer "Allow third-party cookies on this site". The days it showed per site are kept
+  /// (never a private page's).
+  private lazy var cookieNudge = ThirdPartyCookieNudge(shownAt: savedCookieNudges())
+  /// The page each pop-up came from, for the nudge, until the pop-up's browser closes (`popups` can go first: a pop-up
+  /// closing itself is let go by `closePopup`).
+  private var cookieNudgePopups: [BrowserID: UUID] = [:]
   private var popupHandles: [BrowserID: any BrowserHandle] = [:] {
     didSet {
       guard let onPopupGone else { return }
@@ -342,6 +351,8 @@ public final class TabRuntime {
     var id: Int
   }
   var toolbarHoldDuration: TimeInterval = 1.5
+  /// Ends a hold at its deadline (tests set a `ManualScheduler`).
+  var toolbarHoldScheduler: any ShellScheduler = ClockScheduler()
   /// The error card's own retries (`ErrorAutoRetry`): fed from the engine's state (`apply`) and the pages on screen; the
   /// app tells it about the Mac's connection (`setOnline`).
   /// The page's window is really on screen (not minimised, not on another desktop or covered, the app not hidden): set
@@ -748,7 +759,7 @@ public final class TabRuntime {
         holdToolbar(of: tab)
         mainDocumentStarted(in: tab, url: committedURL)
         if webKitRouting.isOn || handle.pageEngine == .webkit { webKitRouting.documentCommitted(tab, browser: handle) }
-        onDocumentLoadStarted?(tab.id)
+        onDocumentLoadStarted?(tab.id, committedURL)
       }
       if preloadFinished, !state.isLoading, state.lastError == nil, hasCommittedDocument {
         tab.liveState.loadState = .loaded(nil)
@@ -1019,6 +1030,7 @@ public final class TabRuntime {
     var state = handle.state
     if suppressMainContentLoaded { state.mainContentLoadedAt = nil }
     apply(state, to: tab, changed: applyLoading ? .all : BrowserState.Fields.all.subtracting(.loading))
+    onBrowserAttached?(tab, handle)
   }
 
   // MARK: Profiles
@@ -1147,6 +1159,7 @@ public final class TabRuntime {
     live.isAudible = false
     live.hasVideo = false
     live.isInPictureInPicture = false
+    setScreenShare(nil, of: tab)  // its shares end with its browser
     editableFocusDisplayTasks.removeValue(forKey: tab.id)?.cancel()
     cancelSlowPageCheck(for: tab.id)
     live.isEditableFocused = false
@@ -1270,6 +1283,7 @@ public final class TabRuntime {
     live.isAudible = false
     live.hasVideo = false
     live.isInPictureInPicture = false
+    setScreenShare(nil, of: tab)
     editableFocusDisplayTasks.removeValue(forKey: tab.id)?.cancel()
     cancelSlowPageCheck(for: tab.id)
     live.isEditableFocused = false
@@ -1453,11 +1467,13 @@ public final class TabRuntime {
   }
   /// A crashed page reloads as `reloadCrashed` does (in place; a crash within `crashRetryWindow` of it is a crash again);
   /// a page stuck since its last report (its card showing, or waited on), as the card's Reload does (a plain reload can't
-  /// commit in the stuck renderer).
-  public func reload(_ tab: BrowserTab, ignoringCache: Bool = false, startsHidden: Bool? = nil) {
+  /// commit in the stuck renderer). `byPerson`: the person's own reload (⌘R, the reload button), which the third-party
+  /// cookie nudge counts (`ThirdPartyCookieNudge`); Dew's own reloads (a sign-in's, a setting's) don't.
+  public func reload(_ tab: BrowserTab, ignoringCache: Bool = false, startsHidden: Bool? = nil, byPerson: Bool = false) {
     if tab.liveState.trouble == .notResponding || hangSpells[tab.id] != nil { reloadUnresponsivePage(tab); return }
     if tab.liveState.isCrashed, browsers[tab.id] != nil { reloadCrashed(tab); return }
     crashReloads[tab.id] = nil
+    if byPerson { cookieNudge.reloaded(page: tab.id, at: Date()) }
     let hidden = startsHidden ?? (!visibleTabIDs.isEmpty && !visibleTabIDs.contains(tab.id))
     guard let b = browsers[tab.id] else { ensureBrowser(for: tab, startsHidden: hidden); return }
     // A page whose browser is in another cookie jar than its workspace's (moved from a workspace
@@ -1526,6 +1542,12 @@ public final class TabRuntime {
     return popups[id].flatMap(findTab)?.liveState.popupContentSizes[id]
   }
 
+  /// The width a page's `popup` asked for when it opened (`window.open`'s `width=`); nil when it asked for none.
+  public func popupRequestedWidth(of popup: any BrowserHandle) -> CGFloat? {
+    let id = registeredID(of: popup)
+    return popups[id].flatMap(findTab)?.liveState.popupRequestedWidths[id]
+  }
+
   /// The page a download came from: the one whose browser started it (a popup's: the page that opened it), and whether
   /// Dew Agent is off for it (a private page or popup). Nil when no page has that browser.
   public func downloadSource(_ browser: BrowserID) -> (tab: BrowserTab, dewAgentIsOff: Bool)? {
@@ -1553,6 +1575,9 @@ public final class TabRuntime {
     postedPopups.remove(id)
     pendingPosts[id] = nil
     popupLocks[id] = nil
+    // The page sees its pop-up gone now (`window.closed`) and may ask for its cookies at once: the nudge counts the close
+    // here, before the browser's own close comes (`didClose`).
+    if let sourceID = cookieNudgePopups.removeValue(forKey: id) { cookieNudge.popupClosed(page: sourceID, at: Date()) }
     guard let sourceID = popups.removeValue(forKey: id) else { return }
     popupHandles[id] = nil
     findTab(sourceID)?.liveState.forgetPopup(id)
@@ -1775,10 +1800,87 @@ public final class TabRuntime {
     browsers.keys.compactMap(findTab).filter { !$0.isApplet && !$0.liveState.isDiscarded }.map(candidate(for:))
   }
 
+  /// The screen share `tab` runs changed: its row and the shared page's row show it (`TabLiveState.screenShare`,
+  /// `sharedBy`).
+  func setScreenShare(_ share: ScreenShareState?, of tab: BrowserTab) {
+    let changed = tab.liveState.screenShare != share
+    if changed { tab.liveState.screenShare = share }
+    // Every unload and discard comes here: with this page's share as it was and no page marked, there's nothing to do.
+    guard changed || !sharedMarks.isEmpty else { return }
+    refreshSharedMarks()
+  }
+
+  /// Every page's `sharedBy` from the shares running now: a live page shown in a page's share is marked with that page
+  /// (with several, any one of them, so the mark stays while one still shares it); every other page marked before loses
+  /// its mark, also one whose browser has gone (unloaded, closed, moved to the other engine) or that left the library.
+  private func refreshSharedMarks() {
+    // The pages sharing a page, in a fixed order (by id: only these are sorted), the first owning its mark.
+    let sharers = browsers.keys.compactMap { id in findTab(id)?.liveState.screenShare?.sharedPage.map { (id: id, page: $0) } }
+    var owners: [BrowserID: UUID] = [:]
+    for sharer in sharers.sorted(by: { $0.id.uuidString < $1.id.uuidString }) where owners[sharer.page] == nil {
+      owners[sharer.page] = sharer.id
+    }
+    var marked: [UUID: WeakTab] = [:]
+    if !owners.isEmpty {
+      for (id, handle) in browsers {
+        guard let owner = owners[handle.id], let page = findTab(id) else { continue }
+        if page.liveState.sharedBy != owner { page.liveState.sharedBy = owner }
+        marked[id] = WeakTab(page)
+      }
+    }
+    for (id, old) in sharedMarks where marked[id] == nil {
+      if let page = old.tab, page.liveState.sharedBy != nil { page.liveState.sharedBy = nil }
+    }
+    sharedMarks = marked
+  }
+
+  /// The pages `refreshSharedMarks` marked, held weakly (a closed page may come back with ⌘Z, its mark gone).
+  private var sharedMarks: [UUID: WeakTab] = [:]
+  private struct WeakTab {
+    weak var tab: BrowserTab?
+    init(_ tab: BrowserTab) { self.tab = tab }
+  }
+
+  /// The page that runs the screen share `tab` is in: itself while it shares, or the page sharing it.
+  public func screenShareOwner(of tab: BrowserTab) -> BrowserTab? {
+    if tab.liveState.screenShare != nil { return tab }
+    return tab.liveState.sharedBy.flatMap(findTab)
+  }
+
+  /// Ends the screen share `tab` runs or is shown in (its row's mark).
+  public func stopScreenShare(involving tab: BrowserTab) {
+    guard let owner = screenShareOwner(of: tab) else { return }
+    browser(for: owner)?.stopScreenShare()
+  }
+
+  /// The page sharing another page that could share `tab` instead (Chrome's "Share this tab instead"): `tab` is a live
+  /// Chromium page that isn't in a share, of the same kind of profile, and the share's page allows switching.
+  public func shareInsteadOwner(for tab: BrowserTab) -> BrowserTab? {
+    guard tab.liveState.screenShare == nil, tab.liveState.sharedBy == nil, !tab.isApplet, !BrowserTab.isInternal(tab.url),
+          let handle = browser(for: tab), handle.pageEngine == .chromium, !handle.state.isDiscarded else { return nil }
+    let askingIsPrivate = isPrivate(tab)
+    return browsers.keys.lazy.compactMap(findTab).first {
+      $0.liveState.screenShare?.canSwitch == true && $0.id != tab.id && self.isPrivate($0) == askingIsPrivate
+    }
+  }
+
+  /// Shares `tab` instead in the share `shareInsteadOwner(for:)` finds.
+  public func shareInstead(_ tab: BrowserTab) {
+    guard let owner = shareInsteadOwner(for: tab), let page = browser(for: tab) else { return }
+    browser(for: owner)?.shareInstead(page.id)
+  }
+
+  /// The page whose browser is `id`.
+  public func tab(forBrowser id: BrowserID) -> BrowserTab? {
+    browsers.first { $0.value.id == id }.flatMap { findTab($0.key) }
+  }
+
   private func candidate(for tab: BrowserTab) -> SuspensionPolicy.Candidate {
     SuspensionPolicy.Candidate(id: tab.id, lastAccessed: lastUsed(tab), isVisible: visibleTabIDs.contains(tab.id),
                                isPlayingAudio: tab.liveState.isPlayingAudio, inMiniWindow: tab.liveState.miniWindowID != nil,
-                               isCapturingMedia: browsers[tab.id].map { $0.state.isCapturingCamera || $0.state.isCapturingMicrophone || $0.state.isCapturingScreen } ?? false,
+                               // A page shown in a screen share counts too: freed, its share would end.
+                               isCapturingMedia: tab.liveState.sharedBy != nil
+                                 || (browsers[tab.id].map { $0.state.isCapturingCamera || $0.state.isCapturingMicrophone || $0.state.isCapturingScreen } ?? false),
                                notificationsAlwaysAllowed: library.pagePreference(for: tab.url, isPrivate: isPrivate(tab))?.notifications == .always,
                                hasPopup: tab.liveState.popupBrowserID != nil,
                                hasNonRestorableState: editableTabs.contains(tab.id),
@@ -2005,12 +2107,17 @@ public final class TabRuntime {
   public var closedWindowGracePeriod: Duration = .seconds(10)
   /// Between two pages freed: one page's browser closes per run-loop turn, never a burst in one frame.
   var closedWindowReleaseSpacing: Duration = .milliseconds(16)
+  /// The time closed windows' passes read (since launch) and sleep on: macOS's clock, or a test's virtual one.
+  var closedWindowNow: @MainActor () -> Duration = { ContinuousClock.now - TabRuntime.closedWindowClockOrigin }
+  var closedWindowSleep: @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+  nonisolated private static let closedWindowClockOrigin = ContinuousClock.now
   /// Workspaces a closed window showed that no window has shown since, with when they're next looked at: the end of
   /// their grace period, then every grace period while a page is kept for what it's doing (capturing, in a mini-window,
   /// typed into…), so it's freed soon after that ends.
   private var closedWorkspaces: [UUID: ClosedWorkspace] = [:]
   private struct ClosedWorkspace {
-    var due: ContinuousClock.Instant
+    /// On `closedWindowNow`'s clock.
+    var due: Duration
     /// Which closing this is: a workspace shown and closed again gets a new one, and a pass that started on the old one
     /// leaves it alone.
     var generation: Int
@@ -2039,7 +2146,7 @@ public final class TabRuntime {
   public func releasePagesOfClosedWindow(showing workspace: Workspace) {
     guard !isShown(workspace) else { return }
     closedWorkspaceGeneration += 1
-    closedWorkspaces[workspace.id] = ClosedWorkspace(due: ContinuousClock.now + closedWindowGracePeriod, generation: closedWorkspaceGeneration)
+    closedWorkspaces[workspace.id] = ClosedWorkspace(due: closedWindowNow() + closedWindowGracePeriod, generation: closedWorkspaceGeneration)
     observeShownWorkspaces()
     scheduleClosedWorkspaceTimer()
   }
@@ -2086,8 +2193,10 @@ public final class TabRuntime {
     closedWorkspaceTimer?.cancel()
     closedWorkspaceTimer = nil
     guard let deadline = closedWorkspaces.values.map(\.due).min() else { return }
+    let sleep = closedWindowSleep, wait = max(.zero, deadline - closedWindowNow())
     closedWorkspaceTimer = Task { @MainActor [weak self] in
-      do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+      do { try await sleep(wait) } catch { return }
+      guard !Task.isCancelled else { return }
       // Its own task: a window showing one of them meanwhile cancels the timer, not a pass that's freeing pages.
       Task { @MainActor [weak self] in await self?.releaseClosedWorkspacePages() }
     }
@@ -2098,7 +2207,7 @@ public final class TabRuntime {
   private func releaseClosedWorkspacePages() async {
     guard !releasingClosedWorkspaces else { return }
     forgetShownWorkspaces()
-    let now = ContinuousClock.now
+    let now = closedWindowNow()
     let due = closedWorkspaces.filter { $0.value.due <= now }.map { ($0.key, $0.value.generation) }
     guard !due.isEmpty else { scheduleClosedWorkspaceTimer(); return }
     releasingClosedWorkspaces = true
@@ -2123,11 +2232,11 @@ public final class TabRuntime {
         free(tab, orClose: true)
         pass.freed += 1
         closedWindowFreedCount += 1
-        try? await Task.sleep(for: closedWindowReleaseSpacing)
+        try? await closedWindowSleep(closedWindowReleaseSpacing)
       }
       // Done once nothing is kept; a page kept for now is looked at again a grace period later.
       if closedWorkspaces[id]?.generation == generation {
-        closedWorkspaces[id] = kept ? ClosedWorkspace(due: ContinuousClock.now + closedWindowGracePeriod, generation: generation) : nil
+        closedWorkspaces[id] = kept ? ClosedWorkspace(due: closedWindowNow() + closedWindowGracePeriod, generation: generation) : nil
       }
     }
     lastClosedWindowRelease = pass
@@ -2308,6 +2417,53 @@ public final class TabRuntime {
         browser.setUserAgentOverride(wanted) { [weak browser] in browser?.reload(ignoringCache: false) }
       }
     }
+  }
+
+  // MARK: Third-party cookies per site (patch 0054)
+
+  /// Third-party cookies on `site`'s site changed: its open pages reload, so their frames see it.
+  public func reloadPages(onSiteOf site: URL) {
+    guard let host = SiteMatching.host(of: site) else { return }
+    let target = SiteMatching.registrableSite(of: host)
+    for (id, _) in browsers {
+      guard let tab = findTab(id), let tabHost = SiteMatching.host(of: tab.url),
+            SiteMatching.registrableSite(of: tabHost) == target else { continue }
+      reload(tab)
+    }
+  }
+
+  /// A frame of `browser`'s page was refused its cookies: offer to allow them on the page's site when the refusal looks
+  /// like a broken sign-in (`ThirdPartyCookieNudge`): a toast with the one action, which allows them and reloads.
+  /// Refusals that reached a page, and the last one's reason (diagnostics, E2E).
+  public private(set) var storageAccessRefusalsSeen = 0
+  public private(set) var lastStorageAccessRefusal: StorageAccessRefusal?
+
+  fileprivate func storageAccessRefused(_ browser: any BrowserHandle, topLevelSite: String, reason: StorageAccessRefusal) {
+    storageAccessRefusalsSeen += 1
+    lastStorageAccessRefusal = reason
+    guard let tab = tab(for: browser), let url = browsers[tab.id]?.state.url ?? tab.url, let host = SiteMatching.host(of: url),
+          engine.supportsThirdPartyCookiesPerSite, !engine.areThirdPartyCookiesAllowed(onSite: url, profile: browser.profile),
+          let trigger = cookieNudge.refused(page: tab.id, site: topLevelSite, reason: reason, at: Date()) else { return }
+    if !isPrivate(tab) { saveCookieNudges(cookieNudge.shownAt) }
+    let copy = ThirdPartyCookieNudge.copy(trigger, host: SiteMatching.registrableSite(of: host))
+    let profile = browser.profile
+    actions.fx.present(toast: ActionToast(title: copy.title, subtitle: copy.text, icon: "eye.slash", sticky: true, actionTitle: copy.action) { [weak self] in
+      guard let self else { return }
+      self.engine.setThirdPartyCookies(true, onSite: url, profile: profile)
+      self.reloadPages(onSiteOf: url)
+    })
+  }
+
+  private static let cookieNudgeKey = "thirdPartyCookieNudgeShown"
+
+  private func savedCookieNudges() -> [String: Date] {
+    let saved = preferences.store.dictionary(forKey: Self.cookieNudgeKey) as? [String: Double] ?? [:]
+    return saved.mapValues { Date(timeIntervalSince1970: $0) }.filter { Date().timeIntervalSince($0.value) < ThirdPartyCookieNudge.quietPeriod }
+  }
+
+  private func saveCookieNudges(_ shown: [String: Date]) {
+    let recent = shown.filter { Date().timeIntervalSince($0.value) < ThirdPartyCookieNudge.quietPeriod }
+    preferences.store.set(recent.mapValues(\.timeIntervalSince1970), forKey: Self.cookieNudgeKey)
   }
 
   // MARK: Camera / microphone from a site's row
@@ -2597,7 +2753,8 @@ public final class TabRuntime {
     guard retiringBrowsers[tab.id] != nil, browser.addresses.document?.absoluteString.hasPrefix("about:blank") != true else { return }
     let document = tab.liveState.documentGeneration
     Task { @MainActor [weak self, weak tab, weak browser] in
-      let drawn = (try? await browser?.evaluateJavaScript(Self.drawnAfterContent)) == "1"
+      // Only asks whether the page drew: let through on a page that runs without Dew (developer mode).
+      let drawn = await DeveloperMode.$bypassesNoDewGate.withValue(true) { (try? await browser?.evaluateJavaScript(Self.drawnAfterContent)) == "1" }
       guard drawn, let self, let tab, let browser, self.browsers[tab.id] === browser,
             tab.liveState.documentGeneration == document else { return }
       self.finishEngineSwitch(of: tab)
@@ -2847,10 +3004,15 @@ public final class TabRuntime {
       errorRetry.refresh(tab.id, page: errorRetryPage(tab, state: state))
     }
     if changed.contains(.favicon), let f = state.faviconURL, tab.faviconURL != f { tab.faviconURL = f }
+    if changed.contains(.developer) {
+      let site = state.runsWithoutDew ? (state.runsWithoutDewSite ?? "") : nil
+      if live.runsWithoutDewSite != site { live.runsWithoutDewSite = site }
+    }
     if changed.contains(.audio) {
       if live.isAudible != state.isAudible { live.isAudible = state.isAudible }
       if live.isMuted != state.isMuted { live.isMuted = state.isMuted }
     }
+    if changed.contains(.capture), live.screenShare != state.screenShare { setScreenShare(state.screenShare, of: tab) }
     if changed.contains(.fullscreen) {
       if live.isFullscreen != state.isFullscreen { live.isFullscreen = state.isFullscreen }
       if !state.isFullscreen, live.fullscreenExitPending { live.fullscreenExitPending = false }
@@ -2974,9 +3136,7 @@ public final class TabRuntime {
     toolbarHoldCount += 1
     let id = toolbarHoldCount
     toolbarHolds[tab.id] = ToolbarHold(origin: origin, until: .now + .seconds(toolbarHoldDuration), id: id)
-    let duration = toolbarHoldDuration
-    Task { @MainActor [weak self, weak tab] in
-      try? await Task.sleep(for: .seconds(duration))
+    toolbarHoldScheduler.schedule(after: .seconds(toolbarHoldDuration)) { [weak self, weak tab] in
       guard let self, let tab, self.toolbarHolds[tab.id]?.id == id else { return }
       self.toolbarHolds[tab.id] = nil
       if let browser = self.browsers[tab.id] { self.updateToolbar(of: tab, state: browser.state) }
@@ -3352,14 +3512,17 @@ public final class TabRuntime {
     let url = child.state.url ?? URL(string: "about:blank")!
     let authorizing = authorizationOpens.remove(registeredID(of: browser)) != nil
       || disposition == .newForegroundTab && LeftoverPages.isAuthorizationPage(url)
+    let byClick = clickedOpens.remove(registeredID(of: browser)) != nil
     // A click of the person's on a link of a page (not a sign-in's window, nor a page opening one by itself).
-    let clicked = clickedOpens.remove(registeredID(of: browser)) != nil && !authorizing && source != nil
+    let clicked = byClick && !authorizing && source != nil
     if let source, opensInPeek(disposition, from: browser, source: source) {
       // An identity provider's sign-in (Google's account picker) shows in the sign-in pop-up, as a site's own would,
       // followed as a Peek is: signed in, it closes and its page is signed in.
       if authorizing {
         didOpenChild(browser, child: child, disposition: .newPopup, features: features)
         guard popups[registeredID(of: child)] != nil else { return }
+        // A sign-in pop-up as a page's own is: patch 0054's login pop-up rule (the engine arms only pop-up windows).
+        if byClick, let opener = browser.state.url ?? source.url { child.watchAsLoginPopup(openedFrom: opener) }
         signInLinkPopups.insert(registeredID(of: child))
         followSignIn(child, openedBy: source, isPopup: false, followsOwnSite: true)
         return
@@ -3378,7 +3541,9 @@ public final class TabRuntime {
     case .newPopup:
       guard let source else { fallthrough }
       popups[child.id] = source.id
+      cookieNudgePopups[child.id] = source.id
       popupHandles[child.id] = child
+      if let width = features.width, width > 0 { source.liveState.popupRequestedWidths[child.id] = CGFloat(width) }
       child.delegate = delegateProxy
       source.liveState.popupBrowserID = child.id
       followSignIn(child, openedBy: source, isPopup: true)
@@ -3589,6 +3754,7 @@ public final class TabRuntime {
     signedInPages[registered] = nil
     peekFinds[registered] = nil
     forgetCertificateWarning(registered)
+    if let sourceID = cookieNudgePopups.removeValue(forKey: registered) { cookieNudge.popupClosed(page: sourceID, at: Date()) }
     if let sourceID = popups.removeValue(forKey: registered) {
       popupHandles[registered] = nil
       findTab(sourceID)?.liveState.forgetPopup(registered)
@@ -3598,6 +3764,7 @@ public final class TabRuntime {
     guard let id = tabIDByBrowser.removeValue(forKey: registered) else { return }
     if browsers[id]?.id == browser.id {
       browsers[id] = nil
+      cookieNudge.forget(page: id)
       editableTabs.remove(id)
       typedTabs.remove(id)
       hiddenSince[id] = nil
@@ -4044,10 +4211,13 @@ public final class TabRuntime {
     // sign-in popup) shows over that popup, where the person is looking: as a page in the sidebar it was hidden behind
     // it. Its popup's page is the asker; the popup below comes back once the extension closes its window. The same over
     // a page in a mini-window, popup or not: the sidebar is in the main window, behind it. An extension's tab or normal
-    // window is a page, wherever the person is. With neither, over the page in the main window (a
-    // new page in the sidebar was jarring); a page only when there's none to show it over.
+    // window is a page, wherever the person is. With neither, over the page in the main window (a new page in the
+    // sidebar is jarring); a page only when there's none to show it over. A pop-up the engine made for
+    // a page (FedCM's sign-in) shows over that page, wherever the focus is (the other pane of a split,
+    // another window): it's that page's sign-in.
+    let asker = browser.unparentedOpener.flatMap(askingTab(for:))
     if disposition == .newPopup,
-       let source = host?.pageWithPopupShown() ?? host?.pageInFocusedMiniWindow() ?? host?.pageInFocusedWindow(),
+       let source = asker ?? host?.pageWithPopupShown() ?? host?.pageInFocusedMiniWindow() ?? host?.pageInFocusedWindow(),
        !source.isPrivatePage || browser.profile.isIncognito {
       popups[browser.id] = source.id
       popupHandles[browser.id] = browser
@@ -4437,7 +4607,7 @@ public final class TabRuntime {
         runtime.finishEngineSwitch(of: tab)
       }
       if runtime.webKitRouting.isOn || browser.pageEngine == .webkit { runtime.webKitRouting.documentCommitted(tab, browser: browser) }
-      runtime.onDocumentLoadStarted?(tab.id)
+      runtime.onDocumentLoadStarted?(tab.id, browser.state.documentURL)
     }
     func browserDidCancelMainFrameNavigation(_ browser: any BrowserHandle) {
       guard let runtime, let tab = runtime.tab(for: browser), let reload = runtime.crashReloads[tab.id] else { return }
@@ -4462,6 +4632,10 @@ public final class TabRuntime {
     }
     func browserDidRequestClose(_ browser: any BrowserHandle) { runtime?.requestClose(browser) }
     func browserDidClose(_ browser: any BrowserHandle) { runtime?.didClose(browser) }
+    func browser(_ browser: any BrowserHandle, storageAccessRefusedFor site: String, on topLevelSite: String,
+                 reason: StorageAccessRefusal) {
+      runtime?.storageAccessRefused(browser, topLevelSite: topLevelSite, reason: reason)
+    }
     func browser(_ browser: any BrowserHandle, didReceiveScriptMessage name: String, body: String, origin: URL?, isMainFrame: Bool) {
       guard let runtime else { return }
       guard let tab = runtime.tab(for: browser) else {
@@ -4628,6 +4802,7 @@ extension TabLiveState {
   func forgetPopup(_ id: BrowserID) {
     if popupBrowserID == id { popupBrowserID = nil }
     popupContentSizes[id] = nil
+    popupRequestedWidths[id] = nil
   }
 }
 

@@ -21,6 +21,11 @@ extension UISuites {
            timeout: 300, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      // The fixtures are served from this Mac, so each page's pill would also show its project's button, which
+      // takes the side title's room. These pages stand for any site's: no project button.
+      let localProjects = app.preferences.localProjects
+      app.preferences.localProjects = false
+      ctx.onCleanup { app.preferences.localProjects = localProjects }
       let panel = app.rightPanel
       let (wasType, wasShowing) = (panel.sideViewType, panel.showing)
       let ids = try await ctx.workspace(d, "Address drag", tree: [("main", [])], urls: [try ctx.fixture("/nav/a.html")])

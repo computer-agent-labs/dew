@@ -13,7 +13,9 @@ final class E2EVirtualDisplay {
   let displayID: CGDirectDisplayID
 
   /// `hiDPI`: a Retina screen, `width` × `height` points at twice as many pixels (windows on it take backing scale 2).
-  init?(width: Int = 1920, height: Int = 1080, name: String = "Dew E2E display", hiDPI: Bool = false) {
+  /// `serial`: macOS makes no second display with the same vendor, product and serial while one is up, in this process or
+  /// another (`firstFree`); by default 1, or 2 for a Retina one.
+  init?(width: Int = 1920, height: Int = 1080, name: String = "Dew E2E display", hiDPI: Bool = false, serial: UInt32? = nil) {
     guard let descriptorClass = NSClassFromString("CGVirtualDisplayDescriptor") as? NSObject.Type,
           let settingsClass = NSClassFromString("CGVirtualDisplaySettings") as? NSObject.Type,
           let displayClass: AnyClass = NSClassFromString("CGVirtualDisplay"),
@@ -28,7 +30,7 @@ final class E2EVirtualDisplay {
     descriptor.setValue(NSValue(size: NSSize(width: 530, height: 300)), forKey: "sizeInMillimeters")
     descriptor.setValue(NSNumber(value: UInt32(0x5347)), forKey: "vendorID")
     descriptor.setValue(NSNumber(value: UInt32(0xE2E)), forKey: "productID")
-    descriptor.setValue(NSNumber(value: UInt32(hiDPI ? 2 : 1)), forKey: "serialNum")
+    descriptor.setValue(NSNumber(value: serial ?? UInt32(hiDPI ? 2 : 1)), forKey: "serialNum")
     let terminated: @convention(block) (AnyObject?, AnyObject?) -> Void = { _, _ in }
     descriptor.setValue(unsafeBitCast(terminated, to: AnyObject.self), forKey: "terminationHandler")
 
@@ -59,6 +61,15 @@ final class E2EVirtualDisplay {
     guard unsafeBitCast(applyIMP, to: Apply.self)(display, apply, settings) else { return nil }
     self.display = display
     displayID = id
+  }
+
+  /// The first of `serials` macOS makes a display for: runs side by side on one Mac each get their own, and macOS
+  /// remembers no more displays than the list holds.
+  static func firstFree(_ serials: ClosedRange<UInt32>, width: Int, height: Int, name: String, hiDPI: Bool) -> E2EVirtualDisplay? {
+    for serial in serials {
+      if let display = E2EVirtualDisplay(width: width, height: height, name: name, hiDPI: hiDPI, serial: serial) { return display }
+    }
+    return nil
   }
 
   /// Its screen, once AppKit lists it.

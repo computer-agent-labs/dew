@@ -1,3 +1,4 @@
+
 #if DEW_HARNESS_BUNDLE
 @testable import Dew
 #endif
@@ -15,10 +16,9 @@ extension UISuites {
   func addPreferencesTests(_ s: E2ESuite) {
     let shell: Set<E2ERequirement> = [.shellDriver, .fixtures]
 
-    // Both apps: today's card animates its mode (`.animationWrapper(.fastSnap, value: editing)`), so the twin's rebuild
-    // fades its rows too (`expectMotion`). Cancel is captured for comparison.
-    // In front: today's Settings plays its own appearance only in an active window (in background mode it stays clear,
-    // as the pixel kit's Settings captures found), and its rows take a tap only in a key one.
+    // A saved login's card crossfades its rows on a change of mode, on the fast snap (`expectMotion`). Cancel is
+    // captured for comparison.
+    // In front, in an active, key window: in background mode the pixel kit's Settings captures came out clear.
     s.test("settings: a saved login's card fades its rows in on Edit and out on Cancel", timeout: 90,
            requires: [.shellDriver, .foreground]) { ctx in
       let (_, w) = try await ctx.shell()
@@ -169,7 +169,8 @@ extension UISuites {
       }
     }
 
-    s.test("settings: Third-party cookies asks for a restart; Later returns to Websites", requires: shell) { ctx in
+    // The switch applies at once (Chrome's cookie_controls_mode is live), so it asks for no restart.
+    s.test("settings: Third-party cookies applies at once, with no restart question", requires: shell) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
@@ -181,16 +182,28 @@ extension UISuites {
       env.modals.present(.accountPreferences(.websiteSettings(.settings)))
       try await ctx.clickSettingsSwitch("Third-party cookies", on: "websites", in: w)
       try await ctx.waitUntil("the preference flipped", timeout: 2) { app.preferences.allowThirdPartyCookies != saved }
-      // Asked over Settings (sub-views are sheets): Later closes the question, Settings stays.
-      try await ctx.waitUntil("\"Preferences changed\" shows over Settings", timeout: 2) {
-        E2EViewFrames.frame("modal.button.Later", in: w) != nil && env.modals.modal == .accountPreferences(.websiteSettings(.settings))
+      // The question was presented in the switch's own setter, so it would be up by now.
+      try ctx.require(E2EViewFrames.frame("modal.button.Later", in: w) == nil, "no \"Preferences changed\" question")
+      try ctx.require(env.modals.modal == .accountPreferences(.websiteSettings(.settings)), "Settings › Websites stays")
+      ctx.capture(w, "preferences-third-party-cookies-no-restart")
+    }
+
+    // Sign-in prompts applies at once too (Chromium's FEDERATED_IDENTITY_API default is live).
+    s.test("settings: Sign-in prompts applies at once, with no restart question", requires: shell) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      guard app.engine.supportsSignInPrompts else { try ctx.skip("the engine has no patch 0055 (no switch)") }
+      let saved = app.preferences.allowSignInPrompts
+      defer {
+        env.modals.dismiss()
+        app.setBoolPreference(.allowSignInPrompts, saved)
       }
-      ctx.capture(w, "preferences-restart-alert")
-      let later = try await ctx.visibleControl("modal.button.Later", in: w, "Later")
-      await E2EInput.click(at: NSPoint(x: later.midX, y: later.midY), in: w)
-      try await ctx.waitUntil("Later leaves Settings › Websites", timeout: 2) {
-        E2EViewFrames.frame("modal.button.Later", in: w) == nil && env.modals.modal == .accountPreferences(.websiteSettings(.settings))
-      }
+      env.modals.present(.accountPreferences(.websiteSettings(.settings)))
+      try await ctx.clickSettingsSwitch("Sign-in prompts", on: "websites", in: w)
+      try await ctx.waitUntil("the preference flipped", timeout: 2) { app.preferences.allowSignInPrompts != saved }
+      try ctx.require(E2EViewFrames.frame("modal.button.Later", in: w) == nil, "no \"Preferences changed\" question")
+      ctx.capture(w, "preferences-sign-in-prompts")
     }
 
     // The locked-pages confirmation is a sheet over Settings, not in its place (Settings never came back after it): a
@@ -281,6 +294,9 @@ extension UISuites {
         E2EViewFrames.frame("preferences.sheet.waypoints", in: w) == nil && env.modals.modal == .accountPreferences(.pagesAndLinks)
       }
     }
+
+    // Settings › AI's rows and sheets: the AI settings' tests.
+    s.addTests(at: "settings.ai")
 
     // Settings › Advanced "High refresh rate" (`HighRefreshRate`): a menu of Off, Always and When plugged in, When plugged
     // in on a Mac that never chose. A pick that changes the rate switches open pages at once on an
@@ -464,10 +480,317 @@ extension UISuites {
       try await clickSwitch(expecting: true)
       ctx.expect(await ctx.poll(timeout: 3, interval: 0.1) { faded() }, "faded again while on", "\(String(describing: last))")
     }
+
+    // Before/after shots for the third-party-cookie change: Settings › Websites, a site's menu and a
+    // storage-access prompt, in light and dark. The same test runs on main and on the change's head.
+    s.test("capture: third-party cookies surfaces (Settings › Websites, a site's menu, the storage-access prompt)",
+           timeout: 90, requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let commands = try ctx.unwrap(app.commandSystem, "commands")
+      let savedAllow = app.preferences.allowThirdPartyCookies
+      let savedScheme = app.preferences.colorScheme
+      app.setBoolPreference(.allowThirdPartyCookies, false)
+      ctx.onCleanup {
+        env.modals.dismiss()
+        app.preferences.colorScheme = savedScheme
+        app.updatePalette()
+        app.setBoolPreference(.allowThirdPartyCookies, savedAllow)
+      }
+      /// `rebuild`: a borderless window's content made again in each appearance (its background colour is read once).
+      @MainActor func shots(_ name: String, _ window: NSWindow, rebuild: (() -> NSView)? = nil) async {
+        for dark in [false, true] {
+          app.preferences.colorScheme = dark ? .dark : .light
+          app.updatePalette()
+          if let rebuild, let appearance = NSAppearance(named: dark ? .darkAqua : .aqua) {
+            window.appearance = appearance
+            // Built in that appearance: a layer colour set as the view is made resolves then, before it's in the window.
+            var built: NSView?
+            appearance.performAsCurrentDrawingAppearance { built = rebuild() }
+            window.contentView = built
+          }
+          await ctx.sleep(0.5)
+          ctx.capture(window, "\(name)-\(dark ? "dark" : "light")")
+        }
+        app.preferences.colorScheme = .light
+        app.updatePalette()
+      }
+      env.modals.present(.accountPreferences(.websiteSettings(.settings)))
+      try await ctx.waitUntil("Settings › Websites", timeout: 5) { env.modals.modal == .accountPreferences(.websiteSettings(.settings)) }
+      await shots("pair-settings-websites", w)
+      env.modals.dismiss()
+
+      let url = try ctx.fixture("/tab", ["n": "tpc"])
+      let t = try await ctx.workspace(d, "Third-party cookie shots", tree: [("page", [])], urls: [url])
+      let tab = try ctx.unwrap(UUID(uuidString: t["page"]).flatMap(app.library.tab(withID:)), "the page")
+      let menu = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 350, height: 720), styleMask: [.borderless], backing: .buffered, defer: false)
+      ctx.env.registerOwnWindow(menu)
+      ctx.onCleanup { menu.orderOut(nil) }
+      menu.contentView = Self.siteMenuView(app: app, commands: commands, host: url.host(), pageURL: url, tabID: tab.id)
+      menu.orderFront(nil)
+      await ctx.sleep(1)
+      await shots("pair-site-menu", menu) { Self.siteMenuView(app: app, commands: commands, host: url.host(), pageURL: url, tabID: tab.id) }
+      menu.orderOut(nil)
+
+      let request = MockPermissionRequest.make(origin: URL(string: "https://accounts.google.com"), kinds: [.storageAccess])
+      request.pageURL = URL(string: "https://www.fancode.com/")
+      let prompt = ModalPresenter.Modal.permission(request, tabTitle: "FanCode")
+      app.modals.present(prompt)
+      // A card centred over the window (presented with no page; a page's own shows over its page, `PageCards`).
+      try await ctx.waitUntil("the prompt shows", timeout: 5) { app.modals.owns(prompt.id) }
+      try? await Task.sleep(for: .milliseconds(400))
+      await shots("pair-storage-access-prompt", w)
+      app.modals.remove(id: prompt.id)
+    }
+
+    // Third-party cookies per site, on an engine with
+    // pending patch 0054. Two pages, each embedding the other fixture host's frame (127.0.0.1 and localhost are two
+    // sites; a port alone isn't): a frame that asks for its cookies without a click right after a pop-up of its page
+    // closed brings the toast "Sign-in may need third-party cookies" / "on <site>", whose action allows them on the
+    // site and reloads it (the frame then sees its cookie); two reloads after a refusal bring the other toast. The site
+    // menu shows the switch ("Allowed"), a login pop-up's grant under it with Remove (which takes it away), and "Each
+    // website" lists the site. The storage-access prompt names the page's site. Captured in light and dark (1x on the
+    // host, and drawn at 2x).
+    s.test("third-party cookies per site: the toasts after a pop-up and after two reloads allow them on the site; the site menu's switch and a pop-up's grant with Remove; Each website lists the site; the prompt names the page's site",
+           timeout: 180, requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let commands = try ctx.unwrap(app.commandSystem, "commands")
+      let sites = try ctx.unwrap(commands.sitePreferences, "site settings")
+      guard app.engine.supportsThirdPartyCookiesPerSite else { try ctx.skip("the engine has no patch 0054") }
+      let fixtures = try ctx.unwrap(ctx.fixtures, "fixture server")
+      let alt = try ctx.unwrap(fixtures.altOrigin, "the fixtures' other origin")
+      @MainActor func on(_ host: String, _ base: URL, _ path: String) -> URL {
+        var c = URLComponents(url: base, resolvingAgainstBaseURL: false)!
+        c.host = host
+        c.path = path
+        return c.url!
+      }
+      let savedAllow = app.preferences.allowThirdPartyCookies
+      let savedScheme = app.preferences.colorScheme
+      app.setBoolPreference(.allowThirdPartyCookies, false)
+      ctx.onCleanup {
+        app.toasts.clearAll()
+        app.modals.dismiss()
+        app.preferences.colorScheme = savedScheme
+        app.updatePalette()
+        app.setBoolPreference(.allowThirdPartyCookies, savedAllow)
+      }
+      // Page a: 127.0.0.1 with a localhost frame. Page b: localhost with a 127.0.0.1 frame.
+      let topA = try ctx.fixture("/engine/tpc-top.html", ["frame": on("localhost", alt, "/engine/tpc-frame.html").absoluteString])
+      let topB = on("localhost", try ctx.fixture("/engine/tpc-top.html", ["frame": on("127.0.0.1", alt, "/engine/tpc-frame.html").absoluteString]),
+                    "/engine/tpc-top.html")
+      let t = try await ctx.workspace(d, "Third-party cookies", tree: [("a", []), ("b", [])], urls: [topA, topB])
+      /// A page of the workspace, shown (a page loads once it's shown), loaded and ready.
+      @MainActor func shown(_ name: String) async throws -> any BrowserHandle {
+        await d.e2eSelectTab(id: t[name])
+        try await ctx.waitUntil("page \(name) has its browser", timeout: 10) { d.e2eBrowser(tabID: t[name]) != nil }
+        let page = try ctx.unwrap(d.e2eBrowser(tabID: t[name]), "page \(name)")
+        _ = try await ctx.waitForJS(page, "typeof ask === 'function' && document.readyState === 'complete'", timeout: 15)
+        return page
+      }
+      let tabA = try ctx.unwrap(UUID(uuidString: t["a"]).flatMap(app.library.tab(withID:)), "page a's tab")
+      let tabB = try ctx.unwrap(UUID(uuidString: t["b"]).flatMap(app.library.tab(withID:)), "page b's tab")
+      let a = try await shown("a")
+      // The frame's site visited first: page a opens it on its own, where it sets its cookie first-party (as a site you
+      // signed in to does), then goes back.
+      var seed = URLComponents(url: on("localhost", alt, "/engine/tpc-frame.html"), resolvingAgainstBaseURL: false)!
+      seed.queryItems = [URLQueryItem(name: "set", value: "1")]
+      a.load(try ctx.unwrap(seed.url, "the frame's own page"))
+      _ = try await ctx.waitForJS(a, "location.search.includes('set') && document.cookie.includes('tpc=1')", timeout: 15)
+      a.load(topA)
+      _ = try await ctx.waitForJS(a, "typeof ask === 'function' && document.readyState === 'complete'", timeout: 15)
+      /// The frame's answer: whether it sees its cookie, after asking for it ("rsa") or not ("read").
+      @MainActor func frameSeesCookie(_ page: any BrowserHandle, _ cmd: String) async -> Bool {
+        let json = (try? await page.evaluateJavaScript("ask('\(cmd)')", userGesture: false)) ?? nil
+        let inner = json.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8), options: .fragmentsAllowed) as? String }
+        return inner?.contains("\"cookie\":true") == true
+      }
+      /// `rebuild`: a borderless window's content made again in each appearance (its background colour is read once).
+      @MainActor func capture(_ name: String, _ window: NSWindow, rebuild: (() -> NSView)? = nil) async {
+        for dark in [false, true] {
+          app.preferences.colorScheme = dark ? .dark : .light
+          app.updatePalette()
+          if let rebuild, let appearance = NSAppearance(named: dark ? .darkAqua : .aqua) {
+            window.appearance = appearance
+            // Built in that appearance: a layer colour set as the view is made resolves then, before it's in the window.
+            var built: NSView?
+            appearance.performAsCurrentDrawingAppearance { built = rebuild() }
+            window.contentView = built
+          }
+          window.contentView?.layoutSubtreeIfNeeded()
+          await ctx.sleep(0.4)
+          ctx.capture(window, "\(name)-\(dark ? "dark" : "light")")
+          ctx.capture2x(rebuild != nil ? window.contentView : (window.contentView?.superview ?? window.contentView), "\(name)-\(dark ? "dark" : "light")-2x")
+        }
+        app.preferences.colorScheme = .light
+        app.updatePalette()
+      }
+      @MainActor func toast(_ title: String) -> Toast? { app.toasts.visibleToasts.first { $0.title == title } }
+
+      // A pop-up of page a closes (by its page: no click in it, so no grant), then the frame asks: the toast after a pop-up.
+      _ = try await a.evaluateJavaScript("window.__p = window.open('\(on("localhost", alt, "/engine/basic.html").absoluteString)', 'tpc', 'width=480,height=480'); true",
+                                         userGesture: true)
+      try await ctx.waitUntil("page a's pop-up opened", timeout: 6) { app.runtime.popupHandle(for: tabA) != nil }
+      // Loaded first: a close asked before the pop-up's browser exists is lost.
+      _ = try await ctx.waitForJS(try ctx.unwrap(app.runtime.popupHandle(for: tabA), "the pop-up"), "document.readyState === 'complete'", timeout: 10)
+      _ = try await a.evaluateJavaScript("window.__p.close(); true", userGesture: false)
+      try await ctx.waitUntil("…and closed", timeout: 15) { app.runtime.popupHandle(for: tabA) == nil }
+      let refusalsBefore = app.runtime.storageAccessRefusalsSeen
+      ctx.expect(!(await frameSeesCookie(a, "rsa")), "page a's frame is refused its cookie")
+      try await ctx.waitUntil("the refusal reaches the page", timeout: 5) { app.runtime.storageAccessRefusalsSeen > refusalsBefore }
+      ctx.log("refusal reason: \(String(describing: app.runtime.lastStorageAccessRefusal))")
+      let afterPopup = ThirdPartyCookieNudge.copy(.afterPopup, host: "127.0.0.1")
+      try await ctx.waitUntil("the toast after a pop-up", timeout: 5) { toast(afterPopup.title) != nil }
+      ctx.expectEqual(toast(afterPopup.title)?.text, "on 127.0.0.1", "its text names the site")
+      ctx.expectEqual(toast(afterPopup.title)?.action?.title, afterPopup.action, "its action")
+      let afterPopupID = try ctx.unwrap(toast(afterPopup.title)?.id, "the toast")
+      try await ctx.waitUntil("the toast is drawn", timeout: 5) { E2EViewFrames.frame("toast.\(afterPopupID)", in: w) != nil }
+      // A toast fades with its window's key state: only a run in front shows it (`--foreground` on the host).
+      if !E2EBackground.enabled { try? await ctx.env.ensureForeground(w) }
+      await capture("tpc-toast-after-popup", w)
+      // As its action's click does: performed, then the toast goes.
+      app.toasts.performAction(id: try ctx.unwrap(toast(afterPopup.title)?.id, "the toast"))
+      ctx.expect(toast(afterPopup.title) == nil, "the toast goes once its action runs")
+      var lastFrame = "", lastAllowed = false
+      let allowedAndSeen = await ctx.poll(timeout: 15, interval: 0.25) {
+        lastAllowed = app.engine.areThirdPartyCookiesAllowed(onSite: topA, profile: .shared)
+        let json = (try? await a.evaluateJavaScript("ask('read')", userGesture: false)) ?? nil
+        lastFrame = json.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8), options: .fragmentsAllowed) as? String } ?? "nil"
+        return lastAllowed && lastFrame.contains("\"cookie\":true")
+      }
+      ctx.log("after Allow, the frame: \(lastFrame)")
+      if !allowedAndSeen {
+        ctx.log("after Allow: allowed on the site \(lastAllowed), sites \(app.engine.thirdPartyCookieSites(profile: .shared)), page a's profile \(a.profile), frame \(lastFrame)")
+      }
+      try ctx.require(allowedAndSeen, "Allowed on 127.0.0.1, page a reloaded and its frame sees its cookie")
+
+      // "Each website" lists 127.0.0.1 (its only setting is the allow).
+      ctx.expect(sites.listedHosts(thirdPartyCookiesBlockedEverywhere: true).contains("127.0.0.1"), "Each website lists 127.0.0.1",
+                 "\(sites.listedHosts(thirdPartyCookiesBlockedEverywhere: true))")
+
+      // A login pop-up's grant: a click in a click-opened pop-up showing localhost.
+      _ = try await a.evaluateJavaScript("window.__p = window.open('\(on("localhost", alt, "/engine/basic.html").absoluteString)', 'tpc', 'width=480,height=480'); true",
+                                         userGesture: true)
+      try await ctx.waitUntil("a second pop-up of page a", timeout: 6) { app.runtime.popupHandle(for: tabA) != nil }
+      let popup = try ctx.unwrap(app.runtime.popupHandle(for: tabA), "the pop-up")
+      _ = try await ctx.waitForJS(popup, "document.readyState === 'complete'", timeout: 10)
+      _ = try await popup.evaluateJavaScript("document.body.click(); true", userGesture: true)
+      try await ctx.waitUntil("localhost has a grant on 127.0.0.1", timeout: 5) {
+        app.engine.storageAccessGrants(onSite: topA, profile: .shared).contains { $0.site.contains("localhost") }
+      }
+      _ = try await popup.evaluateJavaScript("window.close(); true", userGesture: false)
+
+      // The site menu: "Third-party cookies: Allowed", the grant's line and Remove.
+      let menu = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 350, height: 720), styleMask: [.borderless], backing: .buffered, defer: false)
+      ctx.env.registerOwnWindow(menu)
+      ctx.onCleanup { menu.orderOut(nil) }
+      menu.contentView = Self.siteMenuView(app: app, commands: commands, host: topA.host(), pageURL: topA, tabID: tabA.id)
+      menu.orderFront(nil)
+      try await ctx.waitUntil("the site menu shows the switch and the grant", timeout: 5) {
+        E2EViewFrames.frame("sitePreferences.thirdPartyCookies", in: menu) != nil
+          && E2EViewFrames.frame("sitePreferences.storageAccessGrant.remove", in: menu) != nil
+      }
+      await capture("tpc-site-menu-allowed-grant", menu) { Self.siteMenuView(app: app, commands: commands, host: topA.host(), pageURL: topA, tabID: tabA.id) }
+      let remove = try ctx.unwrap(E2EViewFrames.frame("sitePreferences.storageAccessGrant.remove", in: menu), "Remove")
+      await E2EInput.click(at: NSPoint(x: remove.midX, y: remove.midY), in: menu)
+      try await ctx.waitUntil("Remove takes the grant away", timeout: 5) {
+        app.engine.storageAccessGrants(onSite: topA, profile: .shared).isEmpty
+          && E2EViewFrames.frame("sitePreferences.storageAccessGrant.remove", in: menu) == nil
+      }
+      // Blocked again (the switch's other choice), as a site first shows it.
+      let editor = try ctx.unwrap(commands.sitePreferenceEditor(host: topA.host(), privateProfile: nil, pageURL: topA), "the site's editor")
+      editor.setThirdPartyCookiesAllowed(false)
+      ctx.expect(!app.engine.areThirdPartyCookiesAllowed(onSite: topA, profile: .shared), "Blocked on 127.0.0.1 again")
+      menu.contentView = Self.siteMenuView(app: app, commands: commands, host: topA.host(), pageURL: topA, tabID: tabA.id)
+      try await ctx.waitUntil("the site menu again", timeout: 5) { E2EViewFrames.frame("sitePreferences.thirdPartyCookies", in: menu) != nil }
+      await capture("tpc-site-menu-blocked", menu) { Self.siteMenuView(app: app, commands: commands, host: topA.host(), pageURL: topA, tabID: tabA.id) }
+      menu.orderOut(nil)
+
+      // Page b: a refusal, two reloads, a refusal again: the toast after reloads.
+      let b = try await shown("b")
+      ctx.expect(!(await frameSeesCookie(b, "rsa")), "page b's frame is refused its cookie")
+      for _ in 0..<2 {
+        app.runtime.reload(tabB, byPerson: true)  // as ⌘R or the reload button: the person's reload
+        _ = try await ctx.waitForJS(b, "typeof ask === 'function' && document.readyState === 'complete'", timeout: 15)
+      }
+      _ = await frameSeesCookie(b, "rsa")
+      let afterReloads = ThirdPartyCookieNudge.copy(.afterReloads, host: "localhost")
+      try await ctx.waitUntil("the toast after two reloads", timeout: 5) { toast(afterReloads.title) != nil }
+      ctx.expectEqual(toast(afterReloads.title)?.text, afterReloads.text, "its text")
+      let afterReloadsID = try ctx.unwrap(toast(afterReloads.title)?.id, "the toast")
+      try await ctx.waitUntil("the toast is drawn", timeout: 5) { E2EViewFrames.frame("toast.\(afterReloadsID)", in: w) != nil }
+      // A toast fades with its window's key state: only a run in front shows it (`--foreground` on the host).
+      if !E2EBackground.enabled { try? await ctx.env.ensureForeground(w) }
+      await capture("tpc-toast-after-reloads", w)
+      app.toasts.clearAll()
+
+      // Dew's own sign-in pop-up: an identity provider's page that a click on a locked page opened as a page shows in the
+      // sign-in pop-up (TabRuntime's `authorizing`), which the login pop-up rule arms as well. A click in it while it shows
+      // the provider (localhost) gives it a grant on the page's site (its grant line shows in the site's settings), and
+      // the pop-up closed by Dew before it went back takes that grant away again.
+      let lockedOn = app.preferences.peekLockedPageLinks
+      app.preferences.peekLockedPageLinks = true
+      tabA.locked = true
+      ctx.onCleanup {
+        app.preferences.peekLockedPageLinks = lockedOn
+        tabA.locked = false
+        if case .popup(let handle, _)? = app.modals.current { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) }
+      }
+      let pageA = try await shown("a")
+      let leftover = try ctx.fixture("/popup/leftover.html")
+      pageA.load(leftover)
+      tabA.lockedURL = leftover
+      _ = try await ctx.waitForJS(pageA, "!!document.getElementById('open-sign-in') && document.readyState === 'complete'", timeout: 15)
+      _ = try await pageA.evaluateJavaScript("document.getElementById('open-sign-in').click(), true", userGesture: true)
+      try await ctx.waitUntil("the sign-in pop-up shows", timeout: 6) { if case .popup? = app.modals.current { return true }; return false }
+      guard case .popup(let signIn, _)? = app.modals.current else { throw E2EFailure(description: "no sign-in pop-up") }
+      ctx.expect(!app.runtime.isPeek(signIn), "the sign-in pop-up, not Peek")
+      _ = try await ctx.waitForJS(signIn, "location.pathname === '/popup/signin/authorize.html' && window.__ready === true", timeout: 10)
+      _ = try await signIn.evaluateJavaScript("document.body.click(); true", userGesture: true)
+      try await ctx.waitUntil("the provider has a grant on 127.0.0.1", timeout: 5) {
+        app.engine.storageAccessGrants(onSite: leftover, profile: .shared).contains { $0.site.contains("localhost") }
+      }
+      let signInEditor = try ctx.unwrap(commands.sitePreferenceEditor(host: leftover.host(), privateProfile: nil, pageURL: leftover), "the site's editor")
+      ctx.expect(signInEditor.storageAccessGrants.contains { $0.site.contains("localhost") }, "its grant line in the site's settings",
+                 "\(signInEditor.storageAccessGrants)")
+      app.runtime.closePopup(signIn)
+      app.modals.dismissPopup(browserID: signIn.id)
+      try await ctx.waitUntil("closed by Dew before it went back: the grant goes", timeout: 5) {
+        app.engine.storageAccessGrants(onSite: leftover, profile: .shared).isEmpty
+      }
+      try await ctx.waitUntil("the pop-up's card is gone", timeout: 5) { app.modals.current == nil }
+
+      // The storage-access prompt names the page's site.
+      let request = MockPermissionRequest.make(origin: URL(string: "https://accounts.google.com"), kinds: [.storageAccess])
+      request.pageURL = URL(string: "https://www.fancode.com/")
+      ctx.expectEqual(PromptCopy.rows(for: request.kinds, pageURL: request.pageURL).first?.label, "Use its cookies and site data on fancode.com",
+                      "the prompt's row")
+      let prompt = ModalPresenter.Modal.permission(request, tabTitle: "FanCode")
+      app.modals.present(prompt)
+      // A card centred over the window (presented with no page; a page's own shows over its page, `PageCards`).
+      try await ctx.waitUntil("the prompt shows", timeout: 5) { app.modals.owns(prompt.id) }
+      try? await Task.sleep(for: .milliseconds(400))
+      await capture("tpc-storage-access-prompt", w)
+      app.modals.remove(id: prompt.id)
+    }
   }
 }
 
 private extension E2EContext {
+  /// `view` drawn at 2x into a PNG artifact (the hosts' screens are 1x): AppKit draws it, so effects macOS composites on
+  /// top (glass behind it, shadows outside it) don't show; the 1x `capture` of its window has them.
+  func capture2x(_ view: NSView?, _ name: String) {
+    guard let view, view.bounds.width > 0, view.bounds.height > 0,
+          let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width * 2), pixelsHigh: Int(view.bounds.height * 2),
+                                     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                     bytesPerRow: 0, bitsPerPixel: 0) else { return }
+    rep.size = view.bounds.size
+    view.cacheDisplay(in: view.bounds, to: rep)
+    if let png = rep.representation(using: .png, properties: [:]) { _ = attach(png, name: E2EContext.slug(name) + ".png") }
+  }
+
   /// Clicks a switch on the open Settings tab `page` (its `SettingsPage` id), scrolling the tab until the switch is in sight.
   func clickSettingsSwitch(_ id: String, on page: String, in w: NSWindow) async throws {
     let f = try await visibleControl("preferences.toggle.\(id)", in: w, "\(id) switch", scrollingIn: "preferences.\(page).list")
@@ -479,5 +802,37 @@ private extension E2EContext {
     let close = try await visibleControl("preferences.close", in: w, "close button")
     await E2EInput.click(at: NSPoint(x: close.midX, y: close.midY), in: w)
     try await waitUntil("Preferences closed", timeout: 2) { env.modals.modal == nil }
+  }
+}
+
+/// Settings' sheets, for specs in other suites too (Settings › AI's rows: `E2EContext.showEveryAIRow`, in `Private/`).
+extension E2EContext {
+  /// Clicks a Settings row's button that opens a sheet over Settings (`preferences.button.<button>`, scrolled into view on
+  /// `page`) and waits for the sheet (`preferences.sheet.<sheet>`).
+  func openSettingsSheet(_ button: String, sheet: String, on page: String, in w: NSWindow) async throws {
+    let f = try await visibleControl("preferences.button.\(button)", in: w, "\(button) button", scrollingIn: "preferences.\(page).list")
+    await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
+    try await waitUntil("the \(sheet) sheet is up", timeout: 3) { E2EViewFrames.frame("preferences.sheet.\(sheet)", in: w) != nil }
+  }
+
+  /// Closes the sheet over Settings with its ✕ and waits for it to go.
+  func closeSettingsSheet(_ sheet: String, in w: NSWindow) async throws {
+    let close = try await visibleControl("preferences.sheet.close", in: w, "the sheet's ✕")
+    await E2EInput.click(at: NSPoint(x: close.midX, y: close.midY), in: w)
+    try await waitUntil("the \(sheet) sheet closed", timeout: 3) { E2EViewFrames.frame("preferences.sheet.\(sheet)", in: w) == nil }
+  }
+}
+
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
+import AppKit
+import DewCore
+
+extension UISuites {
+  /// The Dew logo in the app's windows (`SetupLogo`, as `DewLogoImage`), 32 pt across.
+  @MainActor
+  static func renderedDewLogo() -> NSImage? {
+    SetupLogo.image().map { NSImage(cgImage: $0, size: NSSize(width: 32, height: 32)) }
   }
 }

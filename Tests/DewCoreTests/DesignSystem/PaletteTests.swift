@@ -1,5 +1,5 @@
+import AppKit
 import Observation
-import SwiftUI
 import XCTest
 @testable import DewCore
 
@@ -9,13 +9,10 @@ final class PaletteTests: XCTestCase {
 
   // MARK: Setting
 
-  func testColorSchemeSettingTitlesAndDefault() {
+  func testColorSchemeSettingSavedValuesAndDefault() {
     XCTAssertEqual(ColorSchemeSetting.default, .magic)
     XCTAssertEqual(ColorSchemeSetting.allCases.map(\.rawValue), ["light", "dark", "system", "magic", "custom"])
-    XCTAssertEqual(ColorSchemeSetting.custom.displayTitle, "🎨 Personal")
     XCTAssertNil(ColorSchemeSetting.custom.webViewColorScheme, "Personal's own Light / Dark / Auto decides (its appearance)")
-    XCTAssertEqual(ColorSchemeSetting.magic.displayTitle, "🔮 Magic")
-    XCTAssertTrue(ColorSchemeSetting.magic.subtitle.hasPrefix("Magically matches the active webpage"))
     XCTAssertNil(ColorSchemeSetting.magic.webViewColorScheme)
     XCTAssertEqual(ColorSchemeSetting.dark.webViewColorScheme, .dark)
   }
@@ -67,8 +64,8 @@ final class PaletteTests: XCTestCase {
     palette.includeFaviconColor = true
     XCTAssertNotEqual(palette.accent, .accentMain)
     // monoChromeSafe grey: readable lightness per appearance.
-    XCTAssertLessThan(palette.accent.hsluv(for: Appearances.light).lightness, 50)
-    XCTAssertGreaterThan(palette.accent.hsluv(for: Appearances.dark).lightness, 50)
+    XCTAssertLessThan(palette.accent.rgba(for: Appearances.light).hsluv.lightness, 50)
+    XCTAssertGreaterThan(palette.accent.rgba(for: Appearances.dark).hsluv.lightness, 50)
     // Monochrome accent → accentAlt stays fig.
     XCTAssertEqual(palette.accentAlt, .accentSide)
   }
@@ -86,7 +83,7 @@ final class PaletteTests: XCTestCase {
     magic.apply(page: PageColors(themeColor: RGBA(hex: "FFFFFF"), accentOverride: yellow))
     XCTAssertGreaterThanOrEqual(lightContrast(magic), 2.99, "a light page accent, deepened")
     let source = try! XCTUnwrap(PageColors(themeColor: RGBA(hex: "FFFFFF"), accentOverride: yellow).accentCandidate())
-    XCTAssertEqual(magic.accent.hsluv(for: Appearances.light).hue, source.hsluv.hue, accuracy: 1, "its hue kept")
+    XCTAssertEqual(magic.accent.rgba(for: Appearances.light).hsluv.hue, source.hsluv.hue, accuracy: 1, "its hue kept")
     assertHex(magic.accent.rgba(for: Appearances.dark), source.hex)   // dark windows keep it
     let deep = Palette(setting: .magic)
     deep.apply(page: PageColors(themeColor: RGBA(hex: "3B5998")))
@@ -103,14 +100,14 @@ final class PaletteTests: XCTestCase {
   func testAccentAltIsAccentRehuedTo273() {
     let palette = Palette(setting: .magic)
     palette.apply(page: PageColors(themeColor: RGBA(hex: "3B5998")))
-    XCTAssertEqual(palette.accentAlt.hsluv(for: Appearances.light).hue, 273.2, accuracy: 0.05)
-    XCTAssertEqual(palette.accentAlt.hsluv(for: Appearances.light).lightness, palette.accent.hsluv(for: Appearances.light).lightness, accuracy: 0.05)
+    XCTAssertEqual(palette.accentAlt.rgba(for: Appearances.light).hsluv.hue, 273.2, accuracy: 0.05)
+    XCTAssertEqual(palette.accentAlt.rgba(for: Appearances.light).hsluv.lightness, palette.accent.rgba(for: Appearances.light).hsluv.lightness, accuracy: 0.05)
 
     // No page accent: fig itself, as Light and Dark (mandarin re-hued reads as a washed lavender, as on the Side drop
     // area).
     palette.apply(page: nil)
     XCTAssertEqual(palette.accent, .accentMain)
-    XCTAssertEqual(palette.accentAlt, .accentSide)
+    XCTAssertEqual(palette.accentAlt, NSColor.accentSide)
   }
 
   // MARK: Magic background & appearance
@@ -178,7 +175,7 @@ final class PaletteTests: XCTestCase {
     assertHex(palette.accent.rgba(for: Appearances.dark), "FF6600", tolerance: 0)
     // A light window reads it a little deeper (3:1 on the light glass), its hue kept.
     XCTAssertGreaterThanOrEqual(palette.accent.srgbRGBA(for: Appearances.light).contrastRatio(with: Palette.lightGlass), 2.99)
-    XCTAssertEqual(palette.accent.hsluv(for: Appearances.light).hue, RGBA(hex: "FF6600")!.hsluv.hue, accuracy: 1)
+    XCTAssertEqual(palette.accent.rgba(for: Appearances.light).hsluv.hue, RGBA(hex: "FF6600")!.hsluv.hue, accuracy: 1)
     // The title bar takes the dark neutral, with its appearance, whatever appearance resolves it.
     assertHex(palette.titleBar.rgba(for: Appearances.light), RGBA(hex: "1F2536")!.highlighted(.low).hex)
     assertHex(palette.titleBar.rgba(for: Appearances.dark), RGBA(hex: "1F2536")!.highlighted(.low).hex)
@@ -375,8 +372,8 @@ final class PaletteTests: XCTestCase {
     XCTAssertTrue(palette.systemIsDark)
     palette.updateSystemAppearance(Appearances.light)
     XCTAssertFalse(palette.systemIsDark)
-    assertHex(Color(hex: "#82B6F5")?.rgba(for: Appearances.light), "82B6F5", tolerance: 0)
-    XCTAssertNil(Color(hex: "xyz"))
+    assertHex(NSColor(hex: "#82B6F5")?.rgba(for: Appearances.light), "82B6F5", tolerance: 0)
+    XCTAssertNil(NSColor(hex: "xyz"))
   }
 
   func testPageTitleColourIgnoresThemeColour() {

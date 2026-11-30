@@ -184,6 +184,9 @@ NS_SWIFT_UI_ACTOR
 /// framework can't be loaded. For the newer-engine data guard (`EngineDataMarker`).
 @property(class, nonatomic, readonly) NSInteger chromiumMajorVersion;
 @property(class, nonatomic, readonly, copy) NSString* chromiumVersion;
+/// Dew's passkey gate is enforced inside Blink (patch 0049) in this launch's renderers: process-wide, so a page that runs
+/// without Dew's scripts (developer mode) still has it.
+@property(class, nonatomic, readonly) BOOL nativePasskeyGateActive;
 
 - (instancetype)init NS_UNAVAILABLE;
 
@@ -249,6 +252,9 @@ NS_SWIFT_UI_ACTOR
 /// The engine has pending patch 0024: certificate errors on hosts that only allow secure connections can't be
 /// continued past, and `hstsActiveForHost` answers.
 + (BOOL)strictCertificateErrorsSupported;
+/// The engine has pending patch 0053 and it's on: screen shares are answered with the source the app picks (a page, or a
+/// window or a screen in macOS's picker).
++ (BOOL)screenSharePickerSupported;
 /// Whether `host` only allows secure connections in the profile (HSTS: Chromium's preload list and what sites asked
 /// for there; for a private profile or one not loaded, the preload list only). NO when the engine can't say (an
 /// engine without 0024).
@@ -325,6 +331,8 @@ NS_SWIFT_UI_ACTOR
 // MARK: Profile-wide settings (applied to every profile, now and when one is created)
 /// Chrome's "Block third-party cookies" (`profile.cookie_controls_mode`); NO blocks them.
 - (void)setThirdPartyCookiesAllowed:(BOOL)allowed;
+/// FedCM is on: the framework has Chromium patch 0055 and DEW_ENGINE_NO_FEDCM isn't set.
+@property(nonatomic, readonly) BOOL fedcmEnabled;
 /// WebKit routing's protected playback watch: the renderer's media observer installs its EME hooks only with it (new
 /// pages get it in their `extra_info` "drmWatch", live ones and their documents by "dew.drmwatch"); turned off, the
 /// hooks report nothing. Off by default.
@@ -408,6 +416,11 @@ NS_SWIFT_UI_ACTOR
 - (void)testInstallCRXAtPath:(NSString*)path completion:(void (^)(NSString* _Nullable identifier, NSString* _Nullable error))completion;
 /// Tests: Chrome checks every extension's update URL now (developerPrivate.autoUpdate) and installs updates.
 - (void)testCheckExtensionUpdatesWithCompletion:(void (^)(NSString* _Nullable error))completion;
+/// Developer mode's extension diagnostics: evaluates `script` in the shared profile's extension management page
+/// (chrome://extensions, where `chrome.developerPrivate` and `chrome.activityLogPrivate` are), awaiting a promise. The
+/// completion has the JSON value, or an error.
+- (void)evaluateInExtensionManagement:(NSString*)script
+                           completion:(void (^)(NSString* _Nullable json, NSString* _Nullable error))completion;
 
 /// Tests: an import's install still has its quiet-tab window open (`installWebStoreExtension:…`).
 @property(nonatomic, readonly) BOOL testHasQuietExtensionInstalls;
@@ -497,6 +510,46 @@ NS_SWIFT_UI_ACTOR
 /// E2E: the hourly limit starts over.
 + (void)resetMainFreezeBudgetForTesting;
 - (NSArray<DewBrowser*>*)allBrowsers;
+@end
+
+/// An embedded site's storage-access grant on a top-level site (pending Chromium patch 0054): `site` is the embedded
+/// schemeful site ("https://google.com"), `expires` when Chromium drops it (nil: kept until removed).
+@interface DewStorageAccessGrant : NSObject
+@property(nonatomic, readonly, copy) NSString* site;
+@property(nonatomic, readonly, nullable) NSDate* expires;
+- (instancetype)initWithSite:(NSString*)site expires:(nullable NSDate*)expires NS_DESIGNATED_INITIALIZER;
+- (instancetype)init NS_UNAVAILABLE;
+@end
+
+/// Third-party cookies per site and the login pop-up rule (pending Chromium patch 0054). Third-party cookies stay
+/// blocked by default. Without the patch's exports, `supportsThirdPartyCookiesPerSite` is NO, setters
+/// return NO and readers return nothing.
+@interface DewEngineCore (ThirdPartyCookies)
+@property(nonatomic, readonly) BOOL supportsThirdPartyCookiesPerSite;
+/// Allows third-party cookies while `site`'s site is the page (Chrome's "allow on this site"), or resets that. A private
+/// page's profile is reached through one of its open pages (NO when none is open).
+- (BOOL)setThirdPartyCookies:(BOOL)allowed
+                      onSite:(NSURL*)site
+                     profile:(DewProfileKind)kind
+                   profileID:(nullable NSString*)profileID NS_SWIFT_NAME(setThirdPartyCookies(_:onSite:profile:profileID:));
+- (BOOL)thirdPartyCookiesAllowedOnSite:(NSURL*)site
+                               profile:(DewProfileKind)kind
+                             profileID:(nullable NSString*)profileID
+    NS_SWIFT_NAME(thirdPartyCookiesAllowed(onSite:profile:profileID:));
+/// The schemeful sites ("https://fancode.com") where third-party cookies are allowed by a site exception.
+- (NSArray<NSString*>*)thirdPartyCookieSitesForProfile:(DewProfileKind)kind
+                                             profileID:(nullable NSString*)profileID
+    NS_SWIFT_NAME(thirdPartyCookieSites(for:profileID:));
+/// The storage-access grants on `site`'s site (a login pop-up's, or a prompt's), unexpired.
+- (NSArray<DewStorageAccessGrant*>*)storageAccessGrantsOnSite:(NSURL*)site
+                                                     profile:(DewProfileKind)kind
+                                                   profileID:(nullable NSString*)profileID
+    NS_SWIFT_NAME(storageAccessGrants(onSite:profile:profileID:));
+- (BOOL)revokeStorageAccessForSite:(NSString*)embeddedSite
+                            onSite:(NSURL*)site
+                           profile:(DewProfileKind)kind
+                         profileID:(nullable NSString*)profileID
+    NS_SWIFT_NAME(revokeStorageAccess(forSite:onSite:profile:profileID:));
 @end
 
 NS_ASSUME_NONNULL_END

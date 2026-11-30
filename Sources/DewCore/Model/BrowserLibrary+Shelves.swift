@@ -382,12 +382,6 @@ extension BrowserLibrary {
   @discardableResult
   public func removeFromShelves(url: URL) -> [ShelfItem] { removeShelfItems(shelvedPages(for: url).map(\.id)) }
 
-  /// Unsorted's faded pages (`ShelfAging.faded`) off Shelves.
-  @discardableResult
-  public func clearFadedUnsorted(now: Date = Date()) -> [ShelfItem] {
-    removeShelfItems(unsortedPages.filter { ShelfAging(addedAt: $0.addedAt, now: now) == .faded }.map(\.id))
-  }
-
   /// Every Unsorted page off Shelves.
   @discardableResult
   public func clearUnsorted() -> [ShelfItem] { removeShelfItems(unsortedPages.map(\.id)) }

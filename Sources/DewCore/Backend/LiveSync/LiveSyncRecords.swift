@@ -492,7 +492,8 @@ public enum LiveSyncRecords {
   nonisolated static let perMacSwitches: Set<AppPreference> = [.prefer60FPS, .enableAutomaticPageSuspension,
                                                                 .enableAutoHideTopbar, .preferHardwareVideoOnYouTube,
                                                                 .preloadTopSites,
-                                                                .glassBackground, .enableAnimations, .playProtectedVideoWithWebKit]
+                                                                .glassBackground, .enableAnimations, .playProtectedVideoWithWebKit,
+                                                                .developerMode]
   /// The switches that go with the account (`AppPreference` raw values are their fields).
   nonisolated static let syncedSwitches: [AppPreference] = AppPreference.allCases.filter { !perMacSwitches.contains($0) }
 

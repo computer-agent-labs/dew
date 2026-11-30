@@ -69,7 +69,6 @@ public final class OnboardingModel {
   public var stepCount: Int { path.count }
   /// The current page's dot, from 1.
   public var step: Int { (path.firstIndex(of: page) ?? 0) + 1 }
-  public var isLastPage: Bool { page == path.last }
 
   /// The chevron goes back: from what comes over to profiles (when shown) or the browsers, from profiles to the
   /// browsers, and from a page to the one before. Not while an import runs or once it's done (what came over stays),

@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>tpc frame</title>
+<!-- Embedded on another site by tpc-top.html. "read": whether the unpartitioned cookie tpc=1 is visible and
+     hasStorageAccess(); "rsa": requestStorageAccess() with no click in the frame, then the same. Opened on its own with
+     ?set, it sets tpc=1 first-party, as a site you visited does. "arm URL": the next click in the frame opens URL in a
+     pop-up, as Google's sign-in button frame does on the page that embeds it. -->
+<script>
+if (self === top && new URLSearchParams(location.search).has('set')) {
+  document.cookie = 'tpc=1; SameSite=None; Secure; Path=/; Max-Age=3600';
+}
+let armed = null;
+addEventListener('click', () => {
+  if (armed) { window.open(armed, 'tpcpopup', 'width=480,height=480'); armed = null; }
+});
+addEventListener('message', async e => {
+  const { id, cmd } = e.data || {};
+  let rsa = null;
+  if (typeof cmd === 'string' && cmd.startsWith('arm ')) { armed = cmd.slice(4); }
+  if (cmd === 'rsa') {
+    try { await document.requestStorageAccess(); rsa = 'ok'; } catch (err) { rsa = 'denied'; }
+  }
+  let has = null;
+  try { has = await document.hasStorageAccess(); } catch (err) { has = 'error'; }
+  const names = document.cookie.split(';').map(c => c.split('=')[0].trim()).filter(Boolean);
+  e.source.postMessage({ id, cookie: document.cookie.includes('tpc=1'), has, rsa, names, origin: location.origin }, '*');
+});
+</script>

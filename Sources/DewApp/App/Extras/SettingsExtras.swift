@@ -12,6 +12,8 @@ extension AppExtras {
 protocol SettingsExtras: AnyObject {
   /// Settings › AI. `navigate` shows another tab or opens a sub-page's sheet.
   func aiPage(env: CommandEnvironment, app: AppState, navigate: @escaping (PreferencesCategory) -> Void) -> NSView
+  /// Settings › Plan & usage. `present` opens one of its sheets over Settings.
+  func planPage(env: CommandEnvironment, app: AppState, present: @escaping (SettingsSheet) -> Void) -> NSView
   /// The row under a saved login's fields while it isn't being edited (what Dew Agent may do with it).
   func loginRow(system: PasswordsSystem, credential: SavedCredential, accent: NSColor, changed: @escaping () -> Void)
     -> (any LoginCardRow)?

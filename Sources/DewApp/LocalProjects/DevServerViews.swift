@@ -1,350 +1,798 @@
 import AppKit
 import DewCore
-import SwiftUI
 
-/// Start for a project that isn't running. Start shows what runs (the command,
-/// the script's own text, its hooks and `.npmrc` settings) and asks, unless the person agreed to exactly that before.
-struct DevServerStartButton<Label: View>: View {
-  @Environment(AppState.self) private var app
-  let plan: DevServerPlan
-  let tab: BrowserTab?
-  var started: () -> Void = {}
-  @ViewBuilder let label: (_ start: @escaping () -> Void) -> Label
-  @State private var asking = false
+// Dev servers Dew runs (LocalProjects/DevServerViews.swift, in AppKit): Start's agreement, the card's controls, and the
+// log drawer over the bottom of the page.
 
-  var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      label {
-        if app.localProjects.servers.memory.hasAgreed(plan.agreement, in: plan.folder.path) { run() } else { asking = true }
-      }
-      if asking {
-        DevServerAgreement(plan: plan, keeps: app.localProjects.servers.keepsOnQuit, run: run) { asking = false }
-          .transition(.opacity)
-      }
-    }
-    .animationWrapper(.easeOut(duration: 0.2), value: asking)
+/// The card's and the agreement's buttons (`DevServerButton`): `StandardButtonStyle`, the accent (85 % hovered) with white
+/// words when prominent, else the primary at 6 % (11 % hovered); 7 pt corners, 12.5 pt medium, 10 pt across, 6 pt down.
+@MainActor
+final class DevServerButton: StandardButton {
+  private let words = Label(labelWithString: "")
+  private let prominent: Bool
+  private let app: AppState
+
+  init(app: AppState, title: String, id: String, prominent: Bool = false, action: @escaping () -> Void) {
+    self.app = app
+    self.prominent = prominent
+    super.init(frame: .zero)
+    radius = 7
+    words.stringValue = title
+    words.font = .systemFont(ofSize: 12.5, weight: .medium)
+    words.lineBreakMode = .byTruncatingTail
+    content.addSubview(words)
+    self.action = action
+    setAccessibilityLabel(title)
+    setAccessibilityIdentifier(id)
+    ViewAnchors.tag(self, id)
+    applyColours()
+  }
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  private func applyColours() {
+    let accent = app.palette.accent
+    color = prominent ? accent : NSColor.labelColor.opacity(0.06)
+    hoveredColor = prominent ? accent.withAlphaComponent(0.85) : NSColor.labelColor.opacity(0.11)
+    words.textColor = prominent ? .white : .labelColor
   }
 
-  private func run() {
-    asking = false
-    app.localProjects.start(plan, from: tab, toasts: app.toasts)
-    started()
+  override var fittingSize: NSSize {
+    let text = words.intrinsicContentSize
+    return NSSize(width: ceil(text.width) - 2 * TitlePill.textInset + 20, height: ceil(text.height) + 12)
+  }
+
+  override func layout() {
+    super.layout()
+    content.frame = bounds
+    let text = words.intrinsicContentSize
+    words.frame = CGRect(x: 10 - TitlePill.textInset, y: (bounds.height - ceil(text.height)) / 2,
+                         width: max(0, bounds.width - 20 + 2 * TitlePill.textInset), height: ceil(text.height))
   }
 }
 
-/// "Dew will run `npm run dev`, which runs `vite --host`, in ~/code/storefront", before a Start of something not agreed
-/// to yet: its hooks and `.npmrc` settings too, and what served the page last when that was something else.
-struct DevServerAgreement: View {
-  let plan: DevServerPlan
-  let keeps: Bool
-  let run: () -> Void
-  let cancel: () -> Void
+/// A rounded panel, the primary at 4 %, 9 pt corners, 10 pt in (`DevServerAgreement`'s and `DevServerControls`'
+/// background), laid out top-down.
+@MainActor
+class DevServerPanel: NSView {
+  let app: AppState
+  /// The panel's height at its width, from its last layout.
+  private(set) var height: CGFloat = 0
+  private var placed: [(NSView, CGFloat)] = []
 
-  var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      if let last = plan.lastServedBy {
-        Label("This page was last served by \(last).", systemImage: "exclamationmark.triangle.fill")
-          .font(.system(size: 12, weight: .medium)).foregroundStyle(.orange)
-          .fixedSize(horizontal: false, vertical: true)
-          .accessibilityIdentifier("devServer.agreement.lastServedBy")
-          .e2eFrame("devServer.agreement.lastServedBy")
-      }
-      Text("Dew will run").font(.system(size: 12)).foregroundStyle(.secondary)
-      code(plan.command).accessibilityIdentifier("devServer.agreement.command")
-      if !plan.script.isEmpty, plan.script != plan.command {
-        Text("which runs").font(.system(size: 12)).foregroundStyle(.secondary)
-        code(plan.script).accessibilityIdentifier("devServer.agreement.script").e2eFrame("devServer.agreement.script")
-      }
-      ForEach(plan.hooks, id: \.self) { hook in
-        Text(hook.hasPrefix("pre") ? "first:" : "then:").font(.system(size: 12)).foregroundStyle(.secondary)
-        code(hook).accessibilityIdentifier("devServer.agreement.hook")
-      }
-      if !plan.settings.isEmpty {
-        Text("with the project's settings:").font(.system(size: 12)).foregroundStyle(.secondary)
-        code(plan.settings.joined(separator: "\n")).accessibilityIdentifier("devServer.agreement.settings")
-      }
-      Text("in \(ProjectReader.shortPath(plan.folder)). This runs the project's own code. " + (keeps ? "It keeps running when Dew quits." : "It stops when Dew quits."))
-        .font(.system(size: 12)).foregroundStyle(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
-      HStack(spacing: 6) {
-        DevServerButton(title: "Run", id: "devServer.agreement.run", prominent: true, action: run)
-        DevServerButton(title: "Cancel", id: "devServer.agreement.cancel", action: cancel)
-      }
-    }
-    .padding(10)
-    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-    .accessibilityIdentifier("devServer.agreement")
-    .e2eFrame("devServer.agreement")
+  init(app: AppState) {
+    self.app = app
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.cornerRadius = 9
+    layer?.cornerCurve = .continuous
+  }
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+  override var isFlipped: Bool { true }
+
+  /// `view` under the last one, `gap` above it.
+  func stack(_ view: NSView, gap: CGFloat = 8) {
+    addSubview(view)
+    placed.append((view, gap))
   }
 
-  /// All of it, scrolling when it's long (`DevServerLook.codeScrolls`): this is what the person agrees to run.
-  private func code(_ text: String) -> some View {
-    let words = Text(text)
-      .font(.system(size: 12, design: .monospaced))
-      .textSelection(.enabled)
-      .fixedSize(horizontal: false, vertical: true)
-      .padding(.horizontal, 8).padding(.vertical, 5)
-      .frame(maxWidth: .infinity, alignment: .leading)
-    return Group {
-      if DevServerLook.codeScrolls(text) {
-        ScrollView { words }.frame(height: DevServerLook.codeScrollHeight).scrollIndicators(.visible)
+  /// Lays the stack out at `width` and returns its height.
+  @discardableResult
+  func fit(width: CGFloat) -> CGFloat {
+    var y: CGFloat = 10
+    let inner = width - 20
+    for (index, (view, gap)) in placed.enumerated() {
+      if index > 0 { y += gap }
+      let h: CGFloat
+      if let label = view as? NSTextField {
+        h = ceil(label.sizeThatFits(NSSize(width: inner, height: .greatestFiniteMagnitude)).height)
+      } else if let block = view as? CodeBlock {
+        h = block.height(width: inner)
       } else {
-        words
+        h = view.fittingSize.height
       }
+      view.frame = CGRect(x: 10, y: y, width: inner, height: h)
+      y += h
     }
-    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+    height = y + 10
+    frame.size = CGSize(width: width, height: height)
+    return height
+  }
+
+  override func layout() {
+    super.layout()
+    layer?.backgroundColor = NSColor.labelColor.opacity(0.04).cgColor(in: effectiveAppearance)
+  }
+
+  func words(_ string: String, size: CGFloat = 12, weight: NSFont.Weight = .regular, color: NSColor = .secondaryLabelColor) -> WrapLabel {
+    let label = WrapLabel(wrappingLabelWithString: string)
+    label.font = .systemFont(ofSize: size, weight: weight)
+    label.textColor = color
+    return label
   }
 }
 
-/// The card's row for a server Dew runs: its state, and Show log, Restart and Stop (or Start again once it ended).
-struct DevServerControls: View {
-  @Environment(AppState.self) private var app
-  let run: DevServers.Run
-  let tab: BrowserTab
-  /// Its page isn't answering yet.
-  var starting = false
-  let close: () -> Void
-
-  private var servers: DevServers { app.localProjects.servers }
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      HStack(spacing: 7) {
-        Circle().fill(DevServerLogDrawer.colour(run.phase)).frame(width: 7, height: 7)
-        Text(DevServerLogDrawer.status(run, starting: starting)).font(.system(size: 12, weight: .medium))
-          .accessibilityIdentifier("devServer.status")
-        Text(run.command).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(.secondary)
-          .lineLimit(1).truncationMode(.middle)
-        Spacer(minLength: 0)
-      }
-      HStack(spacing: 6) {
-        DevServerButton(title: "Show log", id: "devServer.showLog") {
-          servers.drawers.insert(tab.id)
-          close()
-        }
-        if run.isRunning {
-          DevServerButton(title: "Restart", id: "devServer.restart") { restart() }
-            .disabled(run.phase == .stopping)
-          DevServerButton(title: "Stop", id: "devServer.stop") { Task { await servers.stop(run.folder) } }
-            .disabled(run.phase == .stopping)
-        } else {
-          DevServerButton(title: "Start again", id: "devServer.startAgain", prominent: true) { restart() }
-        }
-      }
-    }
-    .padding(10)
-    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-    .accessibilityIdentifier("devServer.controls")
+/// Buttons side by side, 6 pt apart.
+@MainActor
+final class ButtonsRow: NSView {
+  init(_ buttons: [NSView]) {
+    super.init(frame: .zero)
+    buttons.forEach { addSubview($0) }
   }
-
-  private func restart() { app.localProjects.restart(run.folder, toasts: app.toasts) }
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+  override var isFlipped: Bool { true }
+  override var fittingSize: NSSize {
+    let sizes = subviews.map(\.fittingSize)
+    return NSSize(width: sizes.reduce(0) { $0 + ceil($1.width) } + CGFloat(max(0, sizes.count - 1)) * 6, height: sizes.map { ceil($0.height) }.max() ?? 0)
+  }
+  override func layout() {
+    super.layout()
+    var x: CGFloat = 0
+    for view in subviews {
+      let size = view.fittingSize
+      view.frame = CGRect(x: x, y: 0, width: ceil(size.width), height: ceil(size.height))
+      x += ceil(size.width) + 6
+    }
+  }
 }
 
-/// The log drawer under a page whose project's server Dew runs: its output with its colours, file:line links into the
-/// editor, and the server's controls. Closing it leaves the server running.
-struct DevServerLogDrawer: View {
-  @Environment(AppState.self) private var app
-  let tab: BrowserTab
-  let run: DevServers.Run
+/// A command shown in full (`code`): 12 pt monospaced, selectable, at most 6 lines, the primary at 6 %, 6 pt corners,
+/// 8 pt across and 5 pt down.
+@MainActor
+final class CodeBlock: NSView {
+  private let label = WrapLabel(wrappingLabelWithString: "")
+  /// Long code scrolls (`DevServerLook.codeScrolls`), never cut: it's what the person agrees to run.
+  private let scrolls: Bool
+  private let scroll = NSScrollView()
+  private let document = FlippedView()
+  init(_ text: String, id: String? = nil) {
+    scrolls = DevServerLook.codeScrolls(text)
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.cornerRadius = 6
+    layer?.cornerCurve = .continuous
+    layer?.masksToBounds = true
+    label.stringValue = text
+    label.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+    label.textColor = .labelColor
+    label.isSelectable = true
+    document.addSubview(label)
+    scroll.documentView = document
+    scroll.drawsBackground = false
+    scroll.contentView.drawsBackground = false
+    scroll.hasVerticalScroller = scrolls
+    scroll.autohidesScrollers = false
+    addSubview(scroll)
+    if let id {
+      setAccessibilityElement(true)
+      setAccessibilityLabel(text)
+      setAccessibilityIdentifier(id)
+      ViewAnchors.tag(self, id)
+    }
+  }
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+  override var isFlipped: Bool { true }
+  /// All of its words at `width` (they wrap inside 8 pt each side, 5 pt above and below).
+  private func wordsHeight(width: CGFloat) -> CGFloat {
+    ceil(label.sizeThatFits(NSSize(width: max(0, width - 16), height: .greatestFiniteMagnitude)).height) + 10
+  }
+  /// Its height at `width`: all of it, or the scrolling block's.
+  func height(width: CGFloat) -> CGFloat { scrolls ? DevServerLook.codeScrollHeight : wordsHeight(width: width) }
+  override func layout() {
+    super.layout()
+    layer?.backgroundColor = NSColor.labelColor.opacity(0.06).cgColor(in: effectiveAppearance)
+    scroll.frame = bounds
+    let h = wordsHeight(width: bounds.width)
+    document.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(h, bounds.height))
+    label.frame = CGRect(x: 8, y: 5, width: max(0, bounds.width - 16), height: max(0, h - 10))
+  }
+}
 
-  static let height: CGFloat = 260
-  private var servers: DevServers { app.localProjects.servers }
-  /// Dew started it and the page isn't answering yet.
-  private var starting: Bool {
-    if case .notRunning? = app.localProjects.state(for: tab.url)?.state { return true }
-    return tab.liveState.loadError != nil
+/// "Dew will run `npm run dev`, which runs `vite --host`, in ~/code/storefront" (`DevServerAgreement`), before a Start of
+/// something not agreed to yet: its hooks and the project's run settings too, and what served the page last when that
+/// was something else.
+@MainActor
+final class DevServerAgreement: DevServerPanel {
+  init(app: AppState, plan: DevServerPlan, keeps: Bool, run: @escaping () -> Void, cancel: @escaping () -> Void) {
+    super.init(app: app)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.group)
+    setAccessibilityIdentifier("devServer.agreement")
+    ViewAnchors.tag(self, "devServer.agreement")
+    if let last = plan.lastServedBy {
+      let warning = words("⚠︎ This page was last served by \(last).", weight: .medium, color: .systemOrange)
+      warning.setAccessibilityIdentifier("devServer.agreement.lastServedBy")
+      ViewAnchors.tag(warning, "devServer.agreement.lastServedBy")
+      stack(warning)
+    }
+    stack(words("Dew will run"))
+    stack(CodeBlock(plan.command, id: "devServer.agreement.command"))
+    if !plan.script.isEmpty, plan.script != plan.command {
+      stack(words("which runs"))
+      stack(CodeBlock(plan.script, id: "devServer.agreement.script"))
+    }
+    for hook in plan.hooks {
+      stack(words(hook.hasPrefix("pre") ? "first:" : "then:"))
+      stack(CodeBlock(hook, id: "devServer.agreement.hook"))
+    }
+    if !plan.settings.isEmpty {
+      stack(words("with the project's settings:"))
+      stack(CodeBlock(plan.settings.joined(separator: "\n"), id: "devServer.agreement.settings"))
+    }
+    stack(words("in \(ProjectReader.shortPath(plan.folder)). This runs the project's own code. "
+                + (keeps ? "It keeps running when Dew quits." : "It stops when Dew quits.")))
+    stack(ButtonsRow([DevServerButton(app: app, title: "Run", id: "devServer.agreement.run", prominent: true, action: run),
+                          DevServerButton(app: app, title: "Cancel", id: "devServer.agreement.cancel", action: cancel)]))
+  }
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+}
+
+/// The card's row for a server Dew runs (`DevServerControls`): its state, its command, and Show log, Restart and Stop (or
+/// Start again once it ended).
+@MainActor
+final class DevServerControls: DevServerPanel {
+  init(app: AppState, run: DevServers.Run, tab: BrowserTab, starting: Bool, close: @escaping () -> Void) {
+    super.init(app: app)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.group)
+    setAccessibilityIdentifier("devServer.controls")
+    let status = StatusLine(phase: run.phase, words: DevServerLook.status(run, starting: starting), command: run.command)
+    stack(status)
+    let servers = app.localProjects.servers
+    var buttons: [NSView] = [DevServerButton(app: app, title: "Show log", id: "devServer.showLog") {
+      servers.drawers.insert(tab.id)
+      close()
+    }]
+    let folder = run.folder
+    if run.isRunning {
+      let restart = DevServerButton(app: app, title: "Restart", id: "devServer.restart") { app.localProjects.restart(folder, toasts: app.toasts) }
+      let stop = DevServerButton(app: app, title: "Stop", id: "devServer.stop") { Task { await servers.stop(folder) } }
+      if run.phase == .stopping {
+        for button in [restart, stop] { button.isEnabled = false; button.alphaValue = 0.5 }
+      }
+      buttons += [restart, stop]
+    } else {
+      buttons.append(DevServerButton(app: app, title: "Start again", id: "devServer.startAgain", prominent: true) {
+        app.localProjects.restart(folder, toasts: app.toasts)
+      })
+    }
+    stack(ButtonsRow(buttons))
+  }
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+}
+
+/// A server's dot (7 pt), its state (12 pt medium) and its command (11.5 pt monospaced, secondary, cut in the middle).
+@MainActor
+final class StatusLine: NSView {
+  private let dot = CALayer()
+  private let phase: DevServers.Phase
+  private let state = Label(labelWithString: "")
+  private let command = Label(labelWithString: "")
+  init(phase: DevServers.Phase, words: String, command text: String, size: CGFloat = 12, commandColor: NSColor = .secondaryLabelColor) {
+    self.phase = phase
+    super.init(frame: .zero)
+    wantsLayer = true
+    dot.cornerRadius = 3.5
+    layer?.addSublayer(dot)
+    state.stringValue = words
+    state.font = .systemFont(ofSize: size, weight: .medium)
+    state.setAccessibilityIdentifier("devServer.status")
+    command.stringValue = text
+    command.font = .monospacedSystemFont(ofSize: 11.5, weight: .regular)
+    command.textColor = commandColor
+    command.lineBreakMode = .byTruncatingMiddle
+    addSubview(state)
+    addSubview(command)
+  }
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+  override var isFlipped: Bool { true }
+  override var fittingSize: NSSize { NSSize(width: 300, height: 18) }
+  override func layout() {
+    super.layout()
+    dot.backgroundColor = DevServerLook.colour(phase).cgColor(in: effectiveAppearance)
+    dot.frame = CGRect(x: 0, y: (bounds.height - 7) / 2, width: 7, height: 7)
+    let s = state.intrinsicContentSize
+    state.frame = CGRect(x: 14 - TitlePill.textInset, y: (bounds.height - ceil(s.height)) / 2, width: ceil(s.width), height: ceil(s.height))
+    let x = state.frame.maxX + 7 - TitlePill.textInset
+    let c = command.intrinsicContentSize
+    command.frame = CGRect(x: x - TitlePill.textInset, y: (bounds.height - ceil(c.height)) / 2,
+                           width: max(0, bounds.width - x + TitlePill.textInset), height: ceil(c.height))
+  }
+}
+
+// MARK: - The log drawer
+
+/// The log drawer's place over a page card (PaneContent's `.overlay(alignment: .bottom)`): sized to the card, it follows
+/// the card's page and shows the drawer of the server Dew runs for that page's project while the page's drawer is open.
+/// Only the drawer takes the pointer.
+@MainActor
+final class DevServerDrawerLayer: NSView {
+  private let app: AppState
+  private(set) weak var tab: BrowserTab?
+  private var observation: StateObservation?
+  private var drawer: DevServerDrawer?
+
+  init(app: AppState) {
+    self.app = app
+    super.init(frame: .zero)
+    isHidden = true
+  }
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+  override var isFlipped: Bool { true }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard let drawer, !isHidden else { return nil }
+    return drawer.frame.contains(convert(point, from: superview)) ? super.hitTest(point) : nil
   }
 
-  var body: some View {
-    VStack(spacing: 0) {
-      header
-      Divider().overlay(Color.white.opacity(0.08))
-      lines
+  private struct Shown: Equatable {
+    var runID: UUID?
+    var phase: DevServers.Phase?
+    var starting = false
+  }
+
+  /// Follows `tab`'s drawer (`DevServerDrawerOverlay`): shown while it's open and Dew runs its project's server.
+  func follow(_ tab: BrowserTab?) {
+    self.tab = tab
+    observation?.cancel()
+    observation = StateObservation(value: { [weak self] in self?.read() }, changed: { [weak self] animation in self?.apply(animation) })
+    apply(nil)
+  }
+
+  private func read() -> Shown {
+    guard let tab, tab.liveState.miniWindowID == nil, app.localProjects.servers.drawers.contains(tab.id),
+          let run = app.localProjects.serverRun(for: tab.url) else { return Shown() }
+    var starting = tab.liveState.loadError != nil
+    if case .notRunning? = app.localProjects.state(for: tab.url)?.state { starting = true }
+    return Shown(runID: run.id, phase: run.phase, starting: starting)
+  }
+
+  private func apply(_ animation: Animation?) {
+    let shown = read()
+    guard let tab, shown.runID != nil, let run = app.localProjects.serverRun(for: tab.url) else {
+      if let drawer {
+        // Out on `.move(edge: .bottom).combined(with: .opacity)`.
+        self.drawer = nil
+        let motion = AnimationPolicy.app(animation ?? .fastSnap)
+        LayerMotion.set(drawer, frame: drawer.frame.offsetBy(dx: 0, dy: drawer.frame.height), animation: motion)
+        if let layer = drawer.layer { LayerMotion.set(layer, "opacity", to: 0, animation: motion) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { drawer.removeFromSuperview() }
+      }
+      isHidden = drawer == nil
+      return
     }
-    .frame(height: Self.height)
-    .background(Color(white: 0.11))
-    .clipShape(UnevenRoundedRectangle(topLeadingRadius: 10, topTrailingRadius: 10, style: .continuous))
-    .shadow(color: .black.opacity(0.25), radius: 12, y: -2)
-    .environment(\.colorScheme, .dark)
-    .environment(\.openURL, OpenURLAction { url in
-      guard let link = EditorLink.fromDrawerURL(url) else { return .systemAction }
-      ProjectApps.open(link.file, line: link.line, column: link.column, defaults: app.services.machineDefaults)
-      return .handled
+    isHidden = false
+    if let drawer, drawer.runID == run.id {
+      drawer.update(run: run, starting: shown.starting)
+      return
+    }
+    drawer?.removeFromSuperview()
+    let made = DevServerDrawer(app: app, tab: tab, run: run, starting: shown.starting)
+    addSubview(made)
+    drawer = made
+    let target = drawerFrame()
+    LayerMotion.set(made, frame: target.offsetBy(dx: 0, dy: target.height), animation: nil)
+    made.layer?.opacity = 0
+    let motion = AnimationPolicy.app(animation ?? .fastSnap)
+    LayerMotion.set(made, frame: target, animation: motion)
+    if let layer = made.layer { LayerMotion.set(layer, "opacity", to: 1, animation: motion) }
+  }
+
+  private func drawerFrame() -> CGRect {
+    CGRect(x: 10, y: bounds.height - DevServerLook.height, width: max(0, bounds.width - 20), height: DevServerLook.height)
+  }
+
+  override func layout() {
+    super.layout()
+    if let drawer { drawer.frame = drawerFrame() }
+  }
+}
+
+/// The log drawer (`DevServerLogDrawer`): 260 pt over the bottom of the page, dark whatever the theme, its top corners
+/// 10 pt, a shadow upward; a 34 pt header (the state's dot, the project's name, its state, the command, then Copy log,
+/// Restart and Stop or Start again, and close, which leaves the server running) over the output: 11.5 pt monospaced,
+/// its colours kept, file:line references linked into the editor, kept at its end while it's scrolled there.
+@MainActor
+final class DevServerDrawer: NSView {
+  private let app: AppState
+  private let tab: BrowserTab
+  let runID: UUID
+  private var run: DevServers.Run
+  private let dot = CALayer()
+  private let name = Label(labelWithString: "")
+  private let state = Label(labelWithString: "")
+  private let command = Label(labelWithString: "")
+  private var icons: [DrawerIcon] = []
+  /// What `icons` were made for: Restart and Stop while it runs, Start again once it doesn't.
+  private var iconsRunning: Bool?
+  private let divider = CALayer()
+  private var lines: DevServerLines!
+
+  init(app: AppState, tab: BrowserTab, run: DevServers.Run, starting: Bool) {
+    self.app = app
+    self.tab = tab
+    self.run = run
+    runID = run.id
+    super.init(frame: .zero)
+    wantsLayer = true
+    appearance = NSAppearance(named: .darkAqua)
+    layer?.backgroundColor = DevServerLook.ground.cgColor
+    layer?.cornerRadius = 10
+    layer?.cornerCurve = .continuous
+    layer?.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+    layer?.masksToBounds = false
+    layer?.shadowColor = NSColor.black.cgColor
+    layer?.shadowOpacity = 0.25
+    layer?.shadowRadius = 12
+    layer?.shadowOffset = CGSize(width: 0, height: 2)
+    dot.cornerRadius = 3.5
+    layer?.addSublayer(dot)
+    name.font = .systemFont(ofSize: 12, weight: .semibold)
+    name.textColor = .labelColor
+    state.font = .systemFont(ofSize: 11.5)
+    state.textColor = .secondaryLabelColor
+    state.setAccessibilityIdentifier("devServer.drawer.status")
+    command.font = .monospacedSystemFont(ofSize: 11.5, weight: .regular)
+    command.textColor = .tertiaryLabelColor
+    command.lineBreakMode = .byTruncatingMiddle
+    for view in [name, state, command] { addSubview(view) }
+    divider.backgroundColor = NSColor.white.withAlphaComponent(0.08).cgColor
+    layer?.addSublayer(divider)
+    let defaults = app.services.machineDefaults
+    lines = DevServerLines(output: run.output, folder: run.folder, root: run.root) { url in
+      guard let target = EditorLink.fromDrawerURL(url) else { return }
+      ProjectApps.open(target.file, line: target.line, column: target.column, defaults: defaults)
+    }
+    addSubview(lines)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.group)
+    setAccessibilityIdentifier("devServer.drawer")
+    ViewAnchors.tag(self, "devServer.drawer")
+    update(run: run, starting: starting)
+  }
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+  override var isFlipped: Bool { true }
+
+  /// The run's state changed: the header again (its dot, words and buttons).
+  func update(run: DevServers.Run, starting: Bool) {
+    self.run = run
+    name.stringValue = run.name
+    state.stringValue = DevServerLook.status(run, starting: starting)
+    command.stringValue = run.command
+    // Its buttons change only with running or not: made again only then, so a press isn't on a button that went
+    // (a new output line or phase would replace it between the press and the release).
+    needsLayout = true
+    guard iconsRunning != run.isRunning else { return }
+    iconsRunning = run.isRunning
+    icons.forEach { $0.removeFromSuperview() }
+    let servers = app.localProjects.servers
+    let folder = run.folder
+    let tabID = tab.id
+    let app = self.app
+    var made: [DrawerIcon] = [DrawerIcon(app: app, symbol: "doc.on.doc", label: "Copy log", id: "devServer.drawer.copy") { [weak self] in
+      guard let self else { return }
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setString(self.run.output.log.plainText, forType: .string)
+      app.toasts.post(Toast(title: "Copied the log", icon: "doc.on.doc", iconColorRole: .accent))
+    }]
+    if run.isRunning {
+      made.append(DrawerIcon(app: app, symbol: "arrow.clockwise", label: "Restart", id: "devServer.drawer.restart") { app.localProjects.restart(folder, toasts: app.toasts) })
+      made.append(DrawerIcon(app: app, symbol: "stop.fill", label: "Stop", id: "devServer.drawer.stop") { Task { await servers.stop(folder) } })
+    } else {
+      made.append(DrawerIcon(app: app, symbol: "play.fill", label: "Start again", id: "devServer.drawer.startAgain") { app.localProjects.restart(folder, toasts: app.toasts) })
+    }
+    let running = run.isRunning
+    made.append(DrawerIcon(app: app, symbol: "xmark", label: running ? "Hide log" : "Close", id: "devServer.drawer.close") {
+      servers.drawers.remove(tabID)
+      if !running { Task { await servers.stop(folder) } }
     })
-    .accessibilityIdentifier("devServer.drawer")
-    .e2eFrame("devServer.drawer")
+    icons = made
+    icons.forEach { addSubview($0) }
+    needsLayout = true
   }
 
-  private var header: some View {
-    HStack(spacing: 8) {
-      Circle().fill(Self.colour(run.phase)).frame(width: 7, height: 7)
-      Text(run.name).font(.system(size: 12, weight: .semibold))
-      Text(Self.status(run, starting: starting)).font(.system(size: 11.5)).foregroundStyle(.secondary)
-        .accessibilityIdentifier("devServer.drawer.status")
-      Text(run.command).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(.tertiary)
-        .lineLimit(1).truncationMode(.middle)
-      Spacer(minLength: 8)
-      DrawerIcon(symbol: "doc.on.doc", label: "Copy log", id: "devServer.drawer.copy") {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(run.output.log.plainText, forType: .string)
-        app.toasts.post(Toast(title: "Copied the log", icon: "doc.on.doc", iconColorRole: .accent))
-      }
-      if run.isRunning {
-        DrawerIcon(symbol: "arrow.clockwise", label: "Restart", id: "devServer.drawer.restart") { app.localProjects.restart(run.folder, toasts: app.toasts) }
-        DrawerIcon(symbol: "stop.fill", label: "Stop", id: "devServer.drawer.stop") { Task { await servers.stop(run.folder) } }
-      } else {
-        DrawerIcon(symbol: "play.fill", label: "Start again", id: "devServer.drawer.startAgain") { app.localProjects.restart(run.folder, toasts: app.toasts) }
-      }
-      DrawerIcon(symbol: "xmark", label: run.isRunning ? "Hide log" : "Close", id: "devServer.drawer.close") {
-        servers.drawers.remove(tab.id)
-        if !run.isRunning { Task { await servers.stop(run.folder) } }
-      }
+  override func layout() {
+    super.layout()
+    dot.backgroundColor = DevServerLook.colour(run.phase).cgColor
+    dot.frame = CGRect(x: 12, y: (34 - 7) / 2, width: 7, height: 7)
+    var x: CGFloat = 12 + 7 + 8
+    for label in [name, state] {
+      let size = label.intrinsicContentSize
+      label.frame = CGRect(x: x - TitlePill.textInset, y: (34 - ceil(size.height)) / 2, width: ceil(size.width), height: ceil(size.height))
+      x = label.frame.maxX - TitlePill.textInset + 8
     }
-    .padding(.horizontal, 12)
-    .frame(height: 34)
+    var right = bounds.width - 12
+    for icon in icons.reversed() {
+      right -= 24
+      icon.frame = CGRect(x: right, y: (34 - 22) / 2, width: 24, height: 22)
+    }
+    let c = command.intrinsicContentSize
+    command.frame = CGRect(x: x - TitlePill.textInset, y: (34 - ceil(c.height)) / 2,
+                           width: max(0, right - 8 - x + 2 * TitlePill.textInset), height: ceil(c.height))
+    divider.frame = CGRect(x: 0, y: 34, width: bounds.width, height: 1)
+    lines.frame = CGRect(x: 0, y: 35, width: bounds.width, height: max(0, bounds.height - 35))
+    layer?.shadowPath = CGPath(rect: bounds, transform: nil)
   }
-
-  /// Only this reads the output: new lines redraw the drawer's list, nothing else. Rows are made as they scroll into
-  /// view (`LazyVStack`), each line's links found once (`DevServerOutput.links`).
-  private var lines: some View {
-    DrawerLines(output: run.output, folder: run.folder, root: run.root)
-  }
-
-  static func status(_ run: DevServers.Run, starting: Bool = false) -> String { DevServerLook.status(run, starting: starting) }
-
-  static func colour(_ phase: DevServers.Phase) -> Color { Color(nsColor: DevServerLook.colour(phase)) }
 }
 
-private struct DrawerLines: View {
-  let output: DevServerOutput
-  let folder: URL
-  let root: URL?
+/// One of the drawer's header buttons (`DrawerIcon`): a 11 pt semibold symbol in white at 80 %, 24×22 pt, white at 10 %
+/// while hovered, 6 pt corners; its tooltip.
+@MainActor
+final class DrawerIcon: StandardButton {
+  private var tip: ToolTip?
+  init(app: AppState, symbol: String, label: String, id: String, action: @escaping () -> Void) {
+    super.init(frame: .zero)
+    color = .clear
+    hoveredColor = NSColor.white.withAlphaComponent(0.1)
+    radius = 6
+    let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+    let image = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config) ?? NSImage())
+    image.contentTintColor = NSColor(white: 0.8, alpha: 1)
+    image.frame = CGRect(x: 0, y: 0, width: 24, height: 22)
+    content.addSubview(image)
+    self.action = action
+    setAccessibilityLabel(label)
+    setAccessibilityIdentifier(id)
+    ViewAnchors.tag(self, id)
+    tip = ToolTip(on: self, app: app) { [DewToolTip(label)] }
+  }
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+  override func layout() { super.layout(); content.frame = bounds }
+  /// The whole icon takes the press (not its symbol), and a click while the window isn't key (Dew behind another app)
+  /// works too.
+  override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
 
-  var body: some View {
+/// The drawer's output (`DrawerLines`): its lines in 11.5 pt monospaced, 1 pt apart, 12 pt in and 8 pt above and below,
+/// each wrapping and selectable on its own with its file:line references linked into the editor; kept at its end while
+/// it's scrolled there. Rows are made only as they scroll into view, so a chatty server's tens of thousands of lines
+/// cost only what's on screen: a line's height is one line's unless it's too long for the width, and new output is
+/// taken once per run-loop turn (lines off the top removed, new ones inserted, an unfinished one again).
+@MainActor
+final class DevServerLines: NSView, NSTableViewDataSource, NSTableViewDelegate {
+  private let output: DevServerOutput
+  private let folder: URL
+  private let root: URL?
+  private let openLink: (URL) -> Void
+  private let scroll = NSScrollView()
+  private let table = NSTableView()
+  private let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("line"))
+  private var observation: StateObservation?
+  private var refreshQueued = false
+  /// The lines shown, by number: `first` + row (`DevServerLog.dropped` + index).
+  private var first = 0
+  private var lines: [String] = []
+  /// Heights of lines too long for one line, by number, at `measuredWidth`.
+  private var tall: [Int: CGFloat] = [:]
+  private var measuredWidth: CGFloat = 0
+
+  static let font = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
+  /// A line's height: the font's ascent, descent and leading, rounded up.
+  private static let lineHeight = ceil(font.ascender - font.descender + font.leading)
+  private static let charWidth = ("M" as NSString).size(withAttributes: [.font: font]).width
+  private static let inset = NSSize(width: 12, height: 8)
+  private static let cellID = NSUserInterfaceItemIdentifier("devServer.line")
+
+  init(output: DevServerOutput, folder: URL, root: URL?, openLink: @escaping (URL) -> Void) {
+    self.output = output
+    self.folder = folder
+    self.root = root
+    self.openLink = openLink
+    super.init(frame: .zero)
+    column.resizingMask = .autoresizingMask
+    table.addTableColumn(column)
+    table.headerView = nil
+    table.style = .plain
+    table.backgroundColor = .clear
+    table.intercellSpacing = NSSize(width: 0, height: 1)
+    table.selectionHighlightStyle = .none
+    table.allowsEmptySelection = true
+    table.focusRingType = .none
+    table.rowSizeStyle = .custom
+    table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
+    table.dataSource = self
+    table.delegate = self
+    table.setAccessibilityIdentifier("devServer.drawer.lines")
+    scroll.documentView = table
+    scroll.drawsBackground = false
+    scroll.contentView.drawsBackground = false
+    scroll.hasVerticalScroller = true
+    scroll.autohidesScrollers = true
+    scroll.automaticallyAdjustsContentInsets = false
+    scroll.contentInsets = NSEdgeInsets(top: Self.inset.height, left: 0, bottom: Self.inset.height, right: 0)
+    addSubview(scroll)
+    observation = StateObservation(value: { output.log }, changed: { [weak self] _ in self?.queueRefresh() })
+    refresh()
+  }
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+  override var isFlipped: Bool { true }
+
+  override func layout() {
+    super.layout()
+    let wasAtEnd = isAtEnd()
+    scroll.frame = bounds
+    column.width = scroll.contentSize.width
+    // Measured again once a resize ends, not at each of its steps.
+    if !inLiveResize { remeasure() }
+    anchorToBottom()
+    if wasAtEnd { scrollToEnd() }
+  }
+
+  private var textWidth: CGFloat { max(1, scroll.contentSize.width - 2 * Self.inset.width) }
+
+  override func viewDidEndLiveResize() {
+    super.viewDidEndLiveResize()
+    needsLayout = true
+  }
+
+  /// The width lines are measured at: none until it has one (a line is one line high till then), then the long lines
+  /// only, those that wrap at the old width or the new one.
+  private func remeasure() {
+    let width = scroll.contentSize.width > 2 * Self.inset.width ? textWidth : 0
+    guard width != measuredWidth else { return }
+    let narrowest = measuredWidth == 0 ? width : min(width, measuredWidth)
+    measuredWidth = width
+    tall = [:]
+    guard width > 0 else { return }
+    let long = IndexSet(lines.indices.filter { CGFloat(Self.columns(lines[$0])) * Self.charWidth > narrowest })
+    if !long.isEmpty { table.noteHeightOfRows(withIndexesChanged: long) }
+  }
+
+  /// A line's width in columns, at least what's drawn: a tab counts 8, anything past ASCII 2 (CJK and emoji are two
+  /// columns wide in a monospaced font), its colour codes too.
+  private static func columns(_ line: String) -> Int {
+    var count = 0
+    for scalar in line.unicodeScalars { count += scalar.value == 9 ? 8 : scalar.value < 0x80 ? 1 : 2 }
+    return count
+  }
+
+  /// Output comes in bursts: taken once the turn's done.
+  private func queueRefresh() {
+    guard !refreshQueued else { return }
+    refreshQueued = true
+    DispatchQueue.main.async { [weak self] in self?.refresh() }
+  }
+
+  private func refresh() {
+    refreshQueued = false
     let log = output.log
+    let newFirst = log.dropped
     let shown = log.shownLines
-    let first = log.dropped
-    ScrollView {
-      LazyVStack(alignment: .leading, spacing: 1) {
-        ForEach(first..<(first + shown.count), id: \.self) { number in
-          LogLine(line: shown[number - first], number: number, output: output, folder: folder, root: root)
-        }
+    let atEnd = isAtEnd()
+    let oldEnd = first + lines.count
+    if newFirst < first || newFirst > oldEnd || newFirst + shown.count < oldEnd {
+      // Not a continuation of what's shown (the first time, or a log that started again): all of it.
+      first = newFirst
+      lines = shown
+      tall = [:]
+      table.reloadData()
+    } else {
+      let gone = newFirst - first
+      var changed = IndexSet()
+      table.beginUpdates()
+      if gone > 0 {
+        table.removeRows(at: IndexSet(0..<gone), withAnimation: [])
+        lines.removeFirst(gone)
+        for number in first..<newFirst { tall[number] = nil }
       }
-      .padding(.horizontal, 12)
-      .padding(.vertical, 8)
-      .frame(maxWidth: .infinity, alignment: .leading)
+      first = newFirst
+      // The last line kept may have been unfinished and grown.
+      if let last = lines.indices.last, lines[last] != shown[last] {
+        lines[last] = shown[last]
+        tall[first + last] = nil
+        changed.insert(last)
+      }
+      let added = lines.count..<shown.count
+      if !added.isEmpty {
+        lines.append(contentsOf: shown[added])
+        table.insertRows(at: IndexSet(added), withAnimation: [])
+      }
+      table.endUpdates()
+      if !changed.isEmpty {
+        table.noteHeightOfRows(withIndexesChanged: changed)
+        table.reloadData(forRowIndexes: changed, columnIndexes: IndexSet(integer: 0))
+      }
     }
-    .defaultScrollAnchor(.bottom)
-    .defaultScrollAnchor(.bottom, for: .sizeChanges)
-    .accessibilityIdentifier("devServer.drawer.lines")
-  }
-}
-
-private struct LogLine: View, Equatable {
-  let line: String
-  let number: Int
-  let output: DevServerOutput
-  let folder: URL
-  let root: URL?
-
-  nonisolated static func == (a: LogLine, b: LogLine) -> Bool { a.line == b.line && a.number == b.number }
-
-  var body: some View {
-    Text(attributed)
-      .font(.system(size: 11.5, design: .monospaced))
-      .foregroundStyle(Color(white: 0.86))
-      .textSelection(.enabled)
-      .fixedSize(horizontal: false, vertical: true)
-      .frame(maxWidth: .infinity, alignment: .leading)
+    anchorToBottom()
+    if atEnd { scrollToEnd() }
   }
 
-  /// The line's coloured runs, with its file:line references as links into the editor.
-  private var attributed: AttributedString {
-    let runs = AnsiText.runs(line)
-    var out = AttributedString()
-    for run in runs {
-      var piece = AttributedString(run.text)
-      if let colour = run.style.colour { piece.foregroundColor = AnsiPalette.colour(colour) }
-      if run.style.dim { piece.foregroundColor = (piece.foregroundColor ?? Color(white: 0.86)).opacity(0.55) }
-      if run.style.bold { piece.inlinePresentationIntent = .stronglyEmphasized }
-      if run.style.underline { piece.underlineStyle = .single }
-      out += piece
-    }
-    let plain = String(out.characters)
-    for link in output.links(number, plain: plain, folder: folder, root: root) {
-      guard let url = EditorLink.drawerURL(link) else { continue }
-      let from = plain.distance(from: plain.startIndex, to: link.range.lowerBound)
-      let length = plain.distance(from: link.range.lowerBound, to: link.range.upperBound)
-      let lower = out.characters.index(out.startIndex, offsetBy: from)
-      let upper = out.characters.index(lower, offsetBy: length)
-      out[lower..<upper].link = url
-      out[lower..<upper].underlineStyle = .single
-    }
-    return out
+  /// Fewer lines than fill it: they sit at its bottom.
+  private func anchorToBottom() {
+    table.tile()
+    let top = max(Self.inset.height, scroll.frame.height - rowsHeight - Self.inset.height)
+    guard abs(scroll.contentInsets.top - top) > 0.5 else { return }
+    scroll.contentInsets = NSEdgeInsets(top: top, left: 0, bottom: Self.inset.height, right: 0)
   }
-}
 
-/// The drawer over a page, its own view so only it reads the servers (the pane's content doesn't redraw with them).
-struct DevServerDrawerOverlay: View {
-  @Environment(AppState.self) private var app
-  let tab: BrowserTab
+  /// The rows' own height: a table is never shorter than its clip view, so its frame can't say.
+  private var rowsHeight: CGFloat { table.numberOfRows > 0 ? table.rect(ofRow: table.numberOfRows - 1).maxY : 0 }
 
-  var body: some View {
-    if tab.liveState.miniWindowID == nil, app.localProjects.servers.drawers.contains(tab.id),
-       let run = app.localProjects.serverRun(for: tab.url) {
-      DevServerLogDrawer(tab: tab, run: run)
-        .padding(.horizontal, 10)
-        .transition(.move(edge: .bottom).combined(with: .opacity))
-    }
+  /// Scrolled to its end (or all of it shows): new lines keep it there.
+  private func isAtEnd() -> Bool {
+    let clip = scroll.contentView
+    return clip.bounds.maxY >= rowsHeight + scroll.contentInsets.bottom - 4
   }
-}
 
-/// The 16 terminal colours as the drawer draws them (on its dark background), and the 256-colour cube
-/// (`DevServerLook.ansi`).
-enum AnsiPalette {
-  static func colour(_ index: Int) -> Color { Color(nsColor: DevServerLook.ansi(index)) }
-}
-
-private struct DrawerIcon: View {
-  let symbol: String
-  let label: String
-  let id: String
-  let action: () -> Void
-  @State private var hovering = false
-
-  var body: some View {
-    Button(action: action) {
-      Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
-        .frame(width: 24, height: 22)
-        .background(Color.white.opacity(hovering ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .foregroundStyle(Color(white: 0.8))
-    // Pointer action: none — the hover look
-    .onHover { hovering = $0 }
-    .dewToolTip([DewToolTip(label)])
-    .accessibilityLabel(label)
-    .accessibilityIdentifier(id)
-    .e2eFrame(id)
+  private func scrollToEnd() {
+    table.tile()
+    let clip = scroll.contentView
+    let y = max(-scroll.contentInsets.top, rowsHeight + scroll.contentInsets.bottom - clip.bounds.height)
+    clip.scroll(to: NSPoint(x: 0, y: y))
+    scroll.reflectScrolledClipView(clip)
   }
+
+  private func attributed(_ row: Int) -> NSAttributedString {
+    DevServerLook.attributed(lines[row], number: first + row, output: output, folder: folder, root: root, font: Self.font)
+  }
+
+  // MARK: The table
+
+  func numberOfRows(in tableView: NSTableView) -> Int { lines.count }
+
+  func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+    guard lines.indices.contains(row), measuredWidth > 0 else { return Self.lineHeight }
+    // Its raw text (colour codes and all) fits on one line: so does what's drawn.
+    if CGFloat(Self.columns(lines[row])) * Self.charWidth <= measuredWidth { return Self.lineHeight }
+    let number = first + row
+    if let height = tall[number] { return height }
+    let size = attributed(row).boundingRect(with: NSSize(width: measuredWidth, height: .greatestFiniteMagnitude),
+                                            options: [.usesLineFragmentOrigin, .usesFontLeading])
+    let height = max(Self.lineHeight, ceil(size.height))
+    tall[number] = height
+    return height
+  }
+
+  func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+    let cell = tableView.makeView(withIdentifier: Self.cellID, owner: nil) as? DevServerLineCell ?? {
+      let cell = DevServerLineCell(openLink: openLink)
+      cell.identifier = Self.cellID
+      return cell
+    }()
+    cell.show(attributed(row))
+    return cell
+  }
+
+  func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
 }
 
-/// The card's and the agreement's buttons.
-struct DevServerButton: View {
-  @Environment(Palette.self) private var palette
-  let title: String
-  let id: String
-  var prominent = false
-  let action: () -> Void
+/// One line of the drawer's output (`LogLine`): the line's text, selectable, its links opening the editor.
+@MainActor
+final class DevServerLineCell: NSView {
+  private let text: SelectableText
 
-  var body: some View {
-    Button(action: action) { Text(title).lineLimit(1) }
-      .buttonStyle(StandardButtonStyle(color: prominent ? palette.accent : Color.primary.opacity(0.06),
-                                       hoveredColor: prominent ? palette.accent.opacity(0.85) : Color.primary.opacity(0.11), radius: 7,
-                                       font: .system(size: 12.5, weight: .medium), horizontalPadding: 10, verticalPadding: 6))
-      .foregroundStyle(prominent ? Color.white : Color.primary)
-      .accessibilityIdentifier(id)
-      .e2eFrame(id)
+  init(openLink: @escaping (URL) -> Void) {
+    text = SelectableText(NSAttributedString(), openLink: openLink)
+    super.init(frame: .zero)
+    // A link: the link colour, underlined, under a pointing hand.
+    text.linkTextAttributes = [.foregroundColor: NSColor.linkColor, .underlineStyle: NSUnderlineStyle.single.rawValue,
+                               .cursor: NSCursor.pointingHand]
+    addSubview(text)
+  }
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+  override var isFlipped: Bool { true }
+
+  func show(_ line: NSAttributedString) {
+    text.textStorage?.setAttributedString(line)
+    // A reused row doesn't keep the selection it had in another line.
+    text.setSelectedRange(NSRange(location: 0, length: 0))
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    text.frame = CGRect(x: 12, y: 0, width: max(1, bounds.width - 24), height: bounds.height)
   }
 }

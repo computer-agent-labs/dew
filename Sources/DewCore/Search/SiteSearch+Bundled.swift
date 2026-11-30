@@ -25,8 +25,8 @@ extension SiteSearch {
   ]
 
   /// The built-in keywords in Settings' groups (the first few as "Popular", then `categories`' in order), narrowed to
-  /// those whose name or keyword has every word of `find`: over 250, one long list would bury them. Settings › General ›
-  /// Site Search's list, in today's view and the AppKit twin's.
+  /// those whose name or keyword has every word of `find`: over 250, one long list would bury them. Settings › General
+  /// › Site Search's list.
   public static func settingsGroups(matching find: String) -> [(title: String, sites: [SiteSearch])] {
     let words = find.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
     let shown = builtIn.filter { site in words.allSatisfy { site.name.lowercased().contains($0) || site.keyword.contains($0) } }

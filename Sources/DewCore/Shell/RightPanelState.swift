@@ -226,11 +226,40 @@ public final class RightPanelState {
 
   private var storedWidth: CGFloat
 
+  /// A width the open panel takes for now, over the person's (`savedWidth`): its side page's card is wider than its pane
+  /// (`AppState.fitSideCard`). Never saved: the person's width comes back when it's cleared, and stays what an open
+  /// restores and what's saved. Only ever wider than theirs; capped, as theirs is, at `maxWidth`. nil: none.
+  public private(set) var temporaryWidth: CGFloat?
+  /// The person set the width (the divider dragged) while it was grown: their width stands, and the grow is dropped.
+  @ObservationIgnored public var temporaryWidthDropped: (@MainActor () -> Void)?
+
+  /// Grows the open panel to `proposed` for now (`temporaryWidth`), or gives the person's width back (nil, or a width no
+  /// wider than theirs). Animated as any width change (`RootView`). Nothing is saved.
+  public func setTemporaryWidth(_ proposed: CGFloat?) {
+    let grown = proposed.flatMap { $0 > min(savedWidth, maxWidth) ? $0 : nil }
+    guard grown != temporaryWidth else { return }
+    temporaryWidth = grown
+    guard storedWidth > 0, pendingOpen == nil, !contentCollapsePending else { return }
+    let width = fittedWidth
+    guard width != storedWidth else { return }
+    storedWidth = width
+    contentWidth = width
+  }
+
+  /// The open panel's width: the person's (`savedWidth`), or `temporaryWidth` while that's wider, within the window's
+  /// share for the side view (`maxWidth`) and never below `minWidth`.
+  private var fittedWidth: CGFloat { max(Self.minWidth, min(max(savedWidth, temporaryWidth ?? 0), maxWidth)) }
+
   /// Width of the side card / hole. Setting it (live resize) also moves `contentWidth`, clamps to
-  /// `maxWidth`, and treats anything below 200 as closed (0).
+  /// `maxWidth`, and treats anything below 200 as closed (0). A width set while the panel is grown for a card
+  /// (`temporaryWidth`) is the person's: the grow is dropped (`temporaryWidthDropped`).
   public var width: CGFloat {
     get { storedWidth }
     set {
+      if temporaryWidth != nil {
+        temporaryWidth = nil
+        temporaryWidthDropped?()
+      }
       // Opened by its width (the split handle dragged open) on Ask Dew: an entry, once.
       // Not the scheduled second step of `showing = true` (that one counted already), nor a resize of an open panel.
       let opens = !showing && pendingOpen == nil
@@ -311,7 +340,7 @@ public final class RightPanelState {
   /// Nothing is persisted (the preference stays).
   public func fitToWindow() {
     guard storedWidth > 0, pendingOpen == nil else { return }
-    let width = max(Self.minWidth, min(savedWidth, maxWidth))
+    let width = fittedWidth
     guard width != storedWidth else { return }
     storedWidth = width
     if !contentCollapsePending {
@@ -369,6 +398,8 @@ public final class RightPanelState {
       }
       pendingOpen = openStepRunner?(step) ?? scheduler.schedule(after: Self.openStepDelay, step)
     } else {
+      // A grow for a card ends with the panel: it opens next at the person's width.
+      temporaryWidth = nil
       applyWidth(0, updatesContent: false)
       contentCollapsePending = true
       noteClosed()

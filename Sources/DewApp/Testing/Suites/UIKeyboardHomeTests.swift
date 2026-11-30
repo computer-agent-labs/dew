@@ -45,7 +45,7 @@ extension UISuites {
       @MainActor func atRest(_ label: String) async throws {
         try await ctx.env.ensureForeground(w)
         br.focusContent()
-        _ = try await ctx.js(br, "(document.activeElement && document.activeElement.blur(), scrollTo(0, 0), true)")
+        _ = try await ctx.js(br, "(window.__dewFieldHold && window.__dewFieldHold.end(), document.activeElement && document.activeElement.blur(), scrollTo(0, 0), true)")
         try await ctx.waitUntil("\(label): the page has the keyboard to start", timeout: 3) { pageHasKeyboard() && !br.state.isEditableFocused }
       }
       /// When the last closing key was posted: how long the page then took to have the keyboard is logged (the hand-over's
@@ -192,8 +192,10 @@ extension UISuites {
           try await expectHome("\(style), a click on the top bar")
         }
 
-        // From a page field, a click on chrome brings the caret back (as Chrome after a click on its toolbar): the page's
-        // own focus comes back with the keyboard, so a letter typed next goes into the field. Y: no shortcut of Dew's.
+        // From a page field, under Classic a click on chrome brings the caret back (as Chrome after a click on its
+        // toolbar): the page's own focus comes back with the keyboard, so a letter typed next goes into the field. Under
+        // Modern the click leaves the field (`EmptyChromeClick`): the letter goes to the page, not into the field. Y: no
+        // shortcut of Dew's.
         try await ctx.step("\(style): a click on the top bar's empty strip from a page field, then a letter") {
           guard let spot = try await topBarSpot() else { return }
           try await atRest("\(style) caret")
@@ -205,8 +207,15 @@ extension UISuites {
           let typed = await ctx.poll(timeout: 2) { (try? await ctx.js(br, "document.getElementById('text').value"))?.string == "y" }
           let value = (try? await ctx.js(br, "document.getElementById('text').value"))?.string ?? "?"
           let focused = (try? await ctx.js(br, "document.activeElement && document.activeElement.id"))?.string ?? ""
-          ctx.expect(typed, "\(style), a click on the top bar from a page field: a letter typed next goes into the field",
-                     "the field reads '\(value)', the page's focus is on '\(focused)', the keyboard is with \(holder())")
+          if mode == .classic {
+            ctx.expect(typed, "\(style), a click on the top bar from a page field: a letter typed next goes into the field",
+                       "the field reads '\(value)', the page's focus is on '\(focused)', the keyboard is with \(holder())")
+          } else {
+            ctx.expect(!typed && focused != "text" && pageHasKeyboard(),
+                       "\(style), a click on the top bar from a page field leaves the field: a letter typed next isn't in it",
+                       "the field reads '\(value)', the page's focus is on '\(focused)', the keyboard is with \(holder())")
+            _ = try? await ctx.js(br, "(window.__dewFieldHold && window.__dewFieldHold.end(), true)")
+          }
           _ = try await ctx.js(br, "(document.getElementById('text').value = '', document.activeElement && document.activeElement.blur(), true)")
         }
 

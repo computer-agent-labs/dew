@@ -150,7 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private func completeDidFinishLaunching() {
     PowerOffQuit.install()   // after AppKit's own quit handler, which it wraps
     LaunchMarks.mark("app.powerOffInstalled")
-    MaxGlass.log(MaxGlass.arm)   // the "max glass" twin's arm, for every perf result (MaxGlass.swift)
+    MaxGlass.log(MaxGlass.arm)   // the glass's arm, for every perf result (MaxGlass.swift)
     #if DEW_MAX_GLASS_LAB   // the lab's keys and strict exit; the product has neither
     if MaxGlass.strict, MaxGlass.mode == .own, !MaxGlass.isSupported {
       MaxGlass.log("VOID: our glass was asked for, and this macOS draws our flat colour (unsupported)")
@@ -682,7 +682,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return firstLaunch && !LaunchAfterShow.sameTurn && !app.showsWelcomeCard
           && !wantsFullScreen
           && !hasPendingDewURL
-          && app.toasts.visibleToasts.isEmpty && app.modals.current == nil && !app.isCommandModalShowing
+          && app.toasts.visibleToasts.isEmpty && !app.cards.anyShownInWindow && !app.isCommandModalShowing
           && !showsRaccoon
       }
       let deferChromeForRestoredTab = firstLaunch && !LaunchAfterShow.sameTurn && !playsGlassIntro
@@ -1543,18 +1543,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // extensions. Setup installs them itself.
     if !needsOnboarding { app.extensions?.installDefaultsAtLaunch() }
     if !automatedRun { onboarding.resumeWalkthroughIfWaiting() }
-    commands.sitePreferences = SitePreferencesHost(
-      store: LibrarySitePreferenceStore(library: app.library) { [weak app] preference in
-        // Rows live in the library (each saved when it changes); re-apply zoom to the open pages the row covers.
-        app?.runtime.sitePreferenceDidChange(host: preference?.host)
-        // The default row is every site's default in the engine.
-        if preference == nil { app?.enginePreferences.applyDefaultContentSettings() }
-      },
-      engine: app.engine,
-      // A private page's edits: kept in memory, re-applied to the open private pages they cover (nothing to save).
-      privateStore: PrivateSitePreferenceStore(library: app.library) { [weak app] preference, contentSettings in
-        app?.runtime.sitePreferenceDidChange(host: preference?.host, privateContentSettings: contentSettings)
-      })
+    let siteStore = LibrarySitePreferenceStore(library: app.library) { [weak app] preference in
+      // Rows live in the library (each saved when it changes); re-apply zoom to the open pages the row covers.
+      app?.runtime.sitePreferenceDidChange(host: preference?.host)
+      // The default row is every site's default in the engine.
+      if preference == nil { app?.enginePreferences.applyDefaultContentSettings() }
+    }
+    // A private page's edits: kept in memory, re-applied to the open private pages they cover (nothing to save).
+    let privateSiteStore = PrivateSitePreferenceStore(library: app.library) { [weak app] preference, contentSettings in
+      app?.runtime.sitePreferenceDidChange(host: preference?.host, privateContentSettings: contentSettings)
+    }
+    // Third-party cookies allowed or blocked on a site: its open pages reload.
+    siteStore.onThirdPartyCookiesChange = { [weak app] site in app?.runtime.reloadPages(onSiteOf: site) }
+    privateSiteStore.onThirdPartyCookiesChange = { [weak app] site in app?.runtime.reloadPages(onSiteOf: site) }
+    commands.sitePreferences = SitePreferencesHost(store: siteStore, engine: app.engine, privateStore: privateSiteStore)
     return commands
   }
 
@@ -1586,9 +1588,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       passwords?.popupDidNavigate(popup)
       // Open-app questions the popup's previous document asked: Cancel, wherever they show.
       guard let app else { return }
-      for presenter in app.allWindows.map(\.modals) + app.effects.miniWindowTabs.compactMap({ app.effects.miniWindows.modals(for: $0.id) }) {
-        presenter.popupNavigated(popup)
-      }
+      for presenter in ModalCards.allPresenters(app) { presenter.popupNavigated(popup) }
     }
     app.runtime.onPopupGone = { [weak passwords] popup in passwords?.popupGone(popup) }
     passwords.pageOfBrowser = { [weak app] browser in app?.runtime.tab(for: browser)?.id }
@@ -1606,9 +1606,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                        showsDismissButton: true))
     }
     app.runtime.webKitRouting.log = { line in NSLog("Dew: %@", line) }
-    app.runtime.onDocumentLoadStarted = { [weak passwords] id in
+    app.runtime.onDocumentLoadStarted = { [weak passwords, weak app] id, url in
       passwords?.tabDidNavigate(id)
-      // What an agent pointed out was on the document that's gone, and so were Dew's world's contexts.
+      // Dew Agent's "Always": the tab the person asked from leaving their site ends it for that question. What an agent
+      // pointed out was on the document that's gone, and so were Dew's world's contexts.
+      if let app { AppExtras.appChat?.documentLoadStarted(id, url: url, in: app) }
       AgentPresence.shared.changePointings { $0.pageChanged(id) }
       DewWorldContexts.shared.forget(id)
     }
@@ -1617,6 +1619,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       app?.updateNotificationMuting()
     }
     app.runtime.onBrowserGone = { [weak passwords, weak app] id in
+      PageCards.browserGone(id)
       AgentPresence.shared.changePointings { $0.pageChanged(id) }
       DewWorldContexts.shared.forget(id)
       passwords?.tabDidClose(id)
@@ -1676,12 +1679,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // or take the keyboard from it.
     extensions.isQuestionShowing = { [weak self] in
       guard let app = self?.appState else { return false }
-      if !app.modals.all.isEmpty { return true }
-      // A needs-you card the window shows too (a held ask, a chat's).
-      let needsYou = app.services.needsYou
-      if !needsYou.cards(for: needsYou.host(of: app)).isEmpty { return true }
-      if let tabID = app.miniWindowTabID, !needsYou.cards(for: .miniWindow(tabID)).isEmpty { return true }
-      return app.miniWindowTabID.flatMap { app.effects.miniWindows.modals(for: $0)?.all.isEmpty == false } == true
+      return app.cards.questionInWindow || app.cards.questionInFocusedMiniWindow
     }
     extensions.setSidePopupVisible = { [weak self, weak extensions] visible in
       guard let app = self?.appState else { return }
@@ -1703,6 +1701,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
       }
       app.refreshDisplayedTabs()
+    }
+    extensions.sidePopupToManager = { [weak self] swap in
+      guard let app = self?.appState, app.rightPanel.isShowingOrOpening,
+            case .modal(.extensionPopup) = app.rightPanel.sideViewType else { return false }
+      if swap {
+        app.rightPanel.sideViewType = .extensions
+        app.refreshDisplayedTabs()
+      }
+      return true
     }
     extensions.sideLeft = { [weak self, weak extensions] window in
       guard let app = window as? AppState ?? self?.appState, case .modal(.extensionPopup) = app.rightPanel.sideViewType,
@@ -1860,10 +1867,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// prompt stack, a card at the top right included: centred, What's New would hide it) or one of Dew's own
   /// (Help, Settings, Lazy Search, the report sheet).
   static func isFreeForWhatsNew(_ app: AppState) -> Bool {
-    // A needs-you card the window shows counts as a question too.
-    let needsYou = app.services.needsYou
-    return app.onboarding == nil && !app.requiresSignIn && app.modals.all.isEmpty && app.commandSystem?.env.modals.modal == nil
-      && needsYou.cards(for: needsYou.host(of: app)).isEmpty
+    app.onboarding == nil && !app.requiresSignIn && !app.cards.questionInWindow && app.commandSystem?.env.modals.modal == nil
   }
 
   /// Tries again when onboarding finishes, the person signs in or the modal closes (same rules; re-arms while still
@@ -2322,7 +2326,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   @objc func findInPage(_ sender: Any?) {
     guard let (find, _) = findTarget() else { return }
     if find.findQuery.isEmpty, let s = NSPasteboard(name: .find).string(forType: .string) { find.findQuery = s }
-    FindBarView.setShown(true, for: find)
+    FindBar.setShown(true, for: find)
     find.findFocusRequests += 1
   }
   @objc func findNext(_ sender: Any?) { find(forward: true) }
@@ -2334,7 +2338,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // that search.
     if !find.isFinding {
       find.findOpensBackward = !forward
-      FindBarView.setShown(true, for: find)
+      FindBar.setShown(true, for: find)
       return
     }
     find.findOpensBackward = false

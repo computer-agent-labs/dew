@@ -33,7 +33,7 @@ enum BarButtons {
   static func counting(_ app: AppState) -> ButtonLayout.Counting { { runs($0, app: app) } }
 
   /// A place's buttons that show now (by their rule), spaces only between two of them. Back and forward and reload are
-  /// the title pill's to place (`TitleBarPill`); they're left out here.
+  /// the title pill's to place (`TitlePill`); they're left out here.
   static func shown(_ place: ButtonLayout.Place, app: AppState) -> [ButtonLayout.Item] {
     ButtonLayout.spacedOut(app.preferences.buttonLayout.items(place).filter { item in
       switch item {
@@ -109,12 +109,17 @@ enum BarButtons {
 struct ButtonFold: Identifiable {
   let shown: [ButtonLayout.Item]
   let folded: [ButtonLayout.Item]
+  /// Ask Dew shows its glyph on its key, not its words (`dewAgentWords` variants: the sidebar's row too narrow for them).
+  var compactDewAgent = false
   /// How many folded: the variant with none folded is the same view whatever comes or goes (a download starting, a
   /// button added), so the place's buttons aren't torn down and rebuilt, and they glide (keyed by how many showed, a
   /// download starting would rebuild the whole cluster).
-  var id: Int { folded.count }
+  var id: Int { folded.count * 2 + (compactDewAgent ? 1 : 0) }
 
-  static func variants(_ items: [ButtonLayout.Item]) -> [ButtonFold] {
+  /// The most buttons first. `dewAgentWords` (the sidebar's row, where Ask Dew says its name): each fold with Ask Dew
+  /// shown comes with its words, then with its glyph, before one more button folds (the narrowest sidebar keeps Ask Dew
+  /// and Lazy Search whole).
+  static func variants(_ items: [ButtonLayout.Item], dewAgentWords: Bool = false) -> [ButtonFold] {
     var out: [ButtonFold] = []
     var seen = Set<Int>()
     for keep in stride(from: items.count, through: 0, by: -1) {
@@ -122,6 +127,7 @@ struct ButtonFold: Identifiable {
       // A space folding with its neighbour gives the same variant twice.
       guard seen.insert(folded.count).inserted else { continue }
       out.append(ButtonFold(shown: shown, folded: folded))
+      if dewAgentWords, shown.contains(.builtIn(.dewAgent)) { out.append(ButtonFold(shown: shown, folded: folded, compactDewAgent: true)) }
     }
     return out
   }

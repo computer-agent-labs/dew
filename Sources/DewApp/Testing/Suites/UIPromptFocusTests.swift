@@ -14,7 +14,7 @@ extension UISuites {
       browser.focusContent()
       browser.load(try ctx.fixture("/auth/basic", ["user": "dew", "pass": "os"]))
       try await ctx.waitUntil("the sign-in card shows", timeout: 10) {
-        if case .httpAuth? = app.modals.current { return true } else { return false }
+        if case .httpAuth? = app.cards.top { return true } else { return false }
       }
       await ctx.sleep(0.5)
       // Tab and ⇧Tab move between its fields (its layer sits outside the window's key-view loop, where Tab stayed put).
@@ -47,7 +47,7 @@ extension UISuites {
         setTimeout(function () { var a = prompt('Name?', ''); document.title = 'Answered ' + a; }, 0), true
         """)
       try await ctx.waitUntil("prompt()'s card shows", timeout: 10) {
-        if case .jsDialog? = app.modals.current { return true } else { return false }
+        if case .jsDialog? = app.cards.top { return true } else { return false }
       }
       await ctx.sleep(0.5)
       await E2EInput.type("dew\n", in: w)
@@ -108,7 +108,7 @@ extension UISuites {
           setTimeout(function () { var a = prompt('Name?', ''); document.title = 'Answered ' + a; }, 0), true
           """)
         try await ctx.waitUntil("\(label): prompt()'s card shows", timeout: 10) {
-          if case .jsDialog? = app.modals.current { return true } else { return false }
+          if case .jsDialog? = app.cards.top { return true } else { return false }
         }
         await ctx.sleep(0.5)
         await E2EInput.type("\(answer)\n", in: w)
@@ -152,13 +152,13 @@ extension UISuites {
         setTimeout(function () { var a = prompt('Name?', ''); document.title = 'Answered ' + a; }, 0), true
         """)
       try await ctx.waitUntil("prompt()'s card shows", timeout: 10) {
-        if case .jsDialog? = app.modals.current { return true } else { return false }
+        if case .jsDialog? = app.cards.top { return true } else { return false }
       }
       await ctx.sleep(0.5)
       keyboard("the question up")
       await E2EInput.type("dew\n", in: w)
       try await ctx.waitUntil("the page got the answer", timeout: 10) { tab.title == "Answered dew" }
-      try await ctx.waitUntil("the card is gone", timeout: 5) { app.modals.current == nil }
+      try await ctx.waitUntil("the card is gone", timeout: 5) { app.cards.top == nil }
       await ctx.sleep(0.3)   // the hand-back is on the next turn
       keyboard("answered")
       ctx.capture(w, "find-bar-after-prompt-answered")
@@ -178,7 +178,7 @@ extension UISuites {
     try await ctx.clickRow(d, w, tabID)
     let browser = try await ctx.readyBrowser(d, w, tabID)
     let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
-    ctx.onCleanup { app.modals.dismiss() }
+    ctx.onCleanup { app.cards.topList.dismiss() }
     return (app, w, tab, browser)
   }
 }

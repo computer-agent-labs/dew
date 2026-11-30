@@ -31,7 +31,8 @@ public enum KeyColorExtraction {
     private let lock = NSLock()
     private let make: () -> (CIContext, CIContext?)
     private let releaseAfter: TimeInterval?
-    private let queue = DispatchQueue(label: "dew.keycolor.contexts", qos: .utility)
+    /// Runs a release after `releaseAfter` seconds (tests run it themselves).
+    private let releaseLater: @Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void
     private var contexts: (CIContext, CIContext?)?
     private var inUse = 0
     private var generation = 0
@@ -40,8 +41,11 @@ public enum KeyColorExtraction {
     var made: Int { lock.withLock { madeCount } }
 
     /// `releaseAfter` nil: never let go.
-    init(releaseAfter: TimeInterval?, make: @escaping () -> (CIContext, CIContext?)) {
+    init(releaseAfter: TimeInterval?, releaseLater: (@Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void)? = nil,
+         make: @escaping () -> (CIContext, CIContext?)) {
       self.releaseAfter = releaseAfter
+      let queue = DispatchQueue(label: "dew.keycolor.contexts", qos: .utility)
+      self.releaseLater = releaseLater ?? { delay, release in queue.asyncAfter(deadline: .now() + delay, execute: release) }
       self.make = make
     }
 
@@ -69,7 +73,7 @@ public enum KeyColorExtraction {
         return inUse == 0 ? generation : nil
       }
       guard let idleSince, let releaseAfter else { return }
-      queue.asyncAfter(deadline: .now() + releaseAfter) { [weak self] in self?.release(ifIdleSince: idleSince) }
+      releaseLater(releaseAfter) { [weak self] in self?.release(ifIdleSince: idleSince) }
     }
 
     /// Lets the contexts go now unless a call runs (tests).

@@ -7,7 +7,7 @@ import Foundation
 /// | type | when | fields |
 /// |---|---|---|
 /// | `fields` | a login field was found (title-bar key button) | `hasPassword` |
-/// | `focus` | a username or current-password field is focused / emptied / the page scrolled | `field`, `rect` (CSS px, frame viewport), `dpr`, `empty`, `typed` |
+/// | `focus` | a username, current-password or one-time-code field is focused / emptied / the page scrolled | `field` (`username`, `password`, `code`), `rect` (CSS px, frame viewport), `dpr`, `empty`, `typed` |
 /// | `hide` / `blur` | the field got text / lost focus | |
 /// | `key` | ↑ ↓ ⏎ ⎋ in the field while the suggestions show | `key` |
 /// | `submit` | a form with a password was submitted / the page is left / the form disappeared (a sign-up or change-password form's new password) | `username`, `password` |
@@ -59,13 +59,28 @@ public enum PasswordsPageScript {
     /// Dew Agent's sign-in (`PasswordsController.agentFill`): the form is sent after the fill, and a first step with only a
     /// username (no field reported yet: `token` "", the top frame only) is found and filled too.
     public var agent: Bool?
+    /// A one-time code (the login's current authenticator code): the person's pick on a code field, or, for Dew Agent, the
+    /// code step of its sign-in (or a code box in the sign-in form itself) when the page doesn't ask for a texted or
+    /// emailed code.
+    public var code: String?
+    /// Dew Agent's sign-in whose Allow covers only its code step now (the password went in): a username or password form is
+    /// left alone and answered `needsAllow`.
+    public var codeOnly: Bool?
 
     public static func fill(origin: String, pageOrigin: String, token: String, username: String, password: String) -> Self {
       Self(action: .fill, targetOrigin: origin, pageOrigin: pageOrigin, token: token, username: username, password: password)
     }
 
-    public static func agentFill(origin: String, pageOrigin: String, token: String, username: String, password: String) -> Self {
-      Self(action: .fill, targetOrigin: origin, pageOrigin: pageOrigin, token: token, username: username, password: password, agent: true)
+    public static func fillCode(origin: String, pageOrigin: String, token: String, code: String) -> Self {
+      Self(action: .fill, targetOrigin: origin, pageOrigin: pageOrigin, token: token, code: code)
+    }
+
+    /// Dew Agent's fill: `username` and `password` nil when its Allow covers only the code step (`codeOnly`); `code` when the
+    /// login has a one-time code.
+    public static func agentFill(origin: String, pageOrigin: String, token: String, username: String?, password: String?,
+                                 code: String? = nil) -> Self {
+      Self(action: .fill, targetOrigin: origin, pageOrigin: pageOrigin, token: token, username: username, password: password, agent: true,
+           code: code, codeOnly: password == nil && username == nil ? true : nil)
     }
 
     public static func list(origin: String, token: String, showing: Bool, highlighted: Bool) -> Self {
@@ -107,7 +122,8 @@ public enum PasswordsPageScript {
                      date: 1, 'datetime-local': 1, time: 1, week: 1 };
   // Non-text inputs that never flip into a password box (keep `hidden` watched for K1 hidden -> password transitions).
   var TYPE_WATCH_SKIP = { checkbox: 1, radio: 1, button: 1, submit: 1, reset: 1, image: 1, file: 1, range: 1, color: 1 };
-  var watchedUser = null, watchedPass = null, watchedNew = null, announced = false;
+  var CODE_TYPES = { '': 1, text: 1, tel: 1, number: 1 };
+  var watchedUser = null, watchedPass = null, watchedNew = null, watchedCode = null, announced = false;
   var listShowing = false, highlighted = false, lastPosted = null;
   // Patch 0026's native path (FieldDetector): the engine wakes the shared watch, which then observes the page only while
   // this script is eager. `watchHandle` is the watch's { wake() }.
@@ -161,14 +177,88 @@ public enum PasswordsPageScript {
     var r = el.getBoundingClientRect();
     return { x: r.left, y: r.top, width: r.width, height: r.height };
   }
+  // A one-time-code box (the detector's `one-time-code`: its autocomplete, or a code's label and shape).
+  function isCode(el) {
+    return !!el && el.tagName === 'INPUT' && CODE_TYPES[(el.type || '').toLowerCase()] === 1 && visible(el) && !el.disabled && !el.readOnly &&
+      typeOf(el) === 'one-time-code';
+  }
+  // The code box to fill: the watched one, else the first in `root` (a form, or the page).
+  function findCode(root) {
+    if (watchedCode && watchedCode.isConnected && visible(watchedCode) && (!root || root === document || root.contains(watchedCode))) return watchedCode;
+    var all = (root || document).querySelectorAll('input');
+    for (var i = 0; i < all.length; i++) if (isCode(all[i])) return all[i];
+    return null;
+  }
+  // A code split over one-character boxes (one per digit): the box and the ones after it, as many as the code has
+  // digits; else the box alone.
+  function codeBoxes(el, length) {
+    if (el.maxLength !== 1) return [el];
+    var root = el.form || (el.parentElement && el.parentElement.parentElement) || document;
+    var boxes = Array.prototype.slice.call(root.querySelectorAll('input')).filter(function (b) {
+      return b.maxLength === 1 && visible(b) && !b.disabled && !b.readOnly && CODE_TYPES[(b.type || '').toLowerCase()] === 1;
+    });
+    var start = boxes.indexOf(el);
+    var run = start < 0 ? [] : boxes.slice(start, start + length);
+    return run.length === length ? run : [el];
+  }
+  function setValue(el, value) {
+    valueSetter.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  function fillCode(code, el) {
+    var boxes = codeBoxes(el, code.length);
+    if (boxes.length === 1) setValue(el, code);
+    else boxes.forEach(function (b, i) { setValue(b, code.charAt(i)); });
+    // As the password's: a firm leave's hold doesn't keep Dew's own fill out of the box.
+    if (window.__dewFieldHold) window.__dewFieldHold.endAll();
+    boxes[boxes.length - 1].focus();
+    listShowing = false; highlighted = false;
+    return boxes;
+  }
+  // What the code step asks for, as the page words it: an authenticator app's code (Dew fills one), or one sent to the
+  // person's phone or email (theirs to type). An app named anywhere wins ("the code from your app, or one we texted").
+  var APP_WORDS = /authenticator|authenticat\w* app|\bauth app|\b(your|an|the|mobile) app\b|two-factor app|2fa app|totp|1password|authy|time-based/i;
+  var PHONE_WORDS = /\b(text(ed)?|sms|phone|mobile|cell|whatsapp)\b|ending in \d|\+\d[\d\s•*-]{4,}|[•*]{2,}\s?\d{2}/i;
+  var EMAIL_WORDS = /e-?mail|inbox|@[a-z0-9-]+\./i;
+  // The words a code step shows: the box's own, its form and what's around it (a heading above it says "We texted a code
+  // to …"), the page's headings and its title. What the page shows (innerText leaves out a step it hid), not every
+  // hidden form's labels.
+  function wordsAround(el) {
+    var text = [el.getAttribute('aria-label'), el.getAttribute('placeholder'), el.name, el.labels && el.labels.length ? el.labels[0].textContent : ''].join(' ');
+    var n = el.form || el;
+    for (var k = 0; k < (el.form ? 2 : 4) && n.parentElement && n.parentElement !== document.documentElement; k++) n = n.parentElement;
+    text += ' ' + String(n.innerText || n.textContent || '').slice(0, 3000);
+    var heads = document.querySelectorAll('h1,h2,h3,legend,[role=heading]');
+    for (var h = 0; h < heads.length && h < 20; h++) if (visible(heads[h])) text += ' ' + String(heads[h].innerText || heads[h].textContent || '').slice(0, 200);
+    return text + ' ' + document.title;
+  }
+  // A code step that does more than sign in: a code asked for to turn off two-step verification, confirm access before a
+  // change, or approve a withdrawal, payment or deletion. Its code is the person's to give, whatever the button says.
+  // Not "reset" or "recovery code": a sign-in's own code step offers both ("Use a recovery code", "request a reset").
+  // "Send" only before money (an amount, a currency, funds, a coin): a sign-in's code step says "Send a text instead",
+  // "Send push", "Send the code again"; and not "send … to …", which "Send the code to my phone" is too. "Buy" and "sell"
+  // as whole words ("Seller Central" is a sign-in). Not "order" ("in order to keep your account safe") or "Verify it's
+  // you", which Google words both its sign-in and its re-checks with.
+  var NOT_SIGN_IN_STEP = /\b(disabl\w*|turn(ing)? off|deactivat\w*|remov\w*|delet\w*|withdraw\w*|transfer\w*|payments?|pay|buy(s|ing)?|sell(s|ing)?|send\s+([$€£¥]|\d|money|funds|payments?|crypto|bitcoin|ether|(btc|eth|usdc|usdt|sol)\b)|purchas\w*|authori[sz]\w*|approv\w*|close (your |my |the )?account|regenerat\w*|confirm access|sudo|re-?authenticat\w*|(change|update) (your |my |the )?(password|email|phone|number|two-factor|2fa))\b/i;
+  function codeKind(el) {
+    var text = wordsAround(el);
+    if (APP_WORDS.test(text)) return 'app';
+    if (PHONE_WORDS.test(text)) return 'phone';
+    if (EMAIL_WORDS.test(text)) return 'email';
+    return 'unknown';
+  }
   function announce() {
     if (announced) return;
     announced = true;
     post({ type: 'fields', token: token, hasPassword: !!(watchedPass || watchedNew) });
   }
+  var focusedEl = null;
   function postFocus(el) {
-    post({ type: 'focus', token: token, field: isPass(el) ? 'password' : 'username', rect: rectOf(el), dpr: window.devicePixelRatio || 1,
-           empty: el.value === '', typed: watchedUser && watchedUser !== el ? String(watchedUser.value || '').slice(0, 256) : '' });
+    focusedEl = el;
+    var code = el === watchedCode;
+    post({ type: 'focus', token: token, field: code ? 'code' : isPass(el) ? 'password' : 'username', rect: rectOf(el), dpr: window.devicePixelRatio || 1,
+           empty: el.value === '', typed: !code && watchedUser && watchedUser !== el ? String(watchedUser.value || '').slice(0, 256) : '' });
     if (!isTop) { try { window.parent.postMessage({ __dewPwOffset: { token: token, x: 0, y: 0 } }, '*'); } catch (e) {} }
   }
   function watch(c) {
@@ -180,7 +270,7 @@ public enum PasswordsPageScript {
         if (el === watchedNew) return;
         if (el.value === '') postFocus(el); else post({ type: 'hide', token: token });
       });
-      el.addEventListener('focusout', function () { post({ type: 'blur', token: token }); });
+      el.addEventListener('focusout', function () { if (focusedEl === el) focusedEl = null; post({ type: 'blur', token: token }); });
       el.addEventListener('keydown', function (e) {
         // The user's own keys only: page script must not drive the list (a synthetic Enter would ask for a fill).
         if (!e.isTrusted) return;
@@ -198,6 +288,25 @@ public enum PasswordsPageScript {
     if (c.fresh) watchedNew = c.fresh;
     announce();
     if (NATIVE) { settleTypeWatch(); if (watchHandle) watchHandle.wake(); }
+  }
+  // A code box the person is in: its list (the page's logins with a one-time code) shows while it's empty.
+  function watchCode(el) {
+    watchedCode = el;
+    if (el.__dewPwWatched) return;
+    el.__dewPwWatched = true;
+    el.addEventListener('input', function () {
+      if (document.activeElement !== el) return;
+      if (el.value === '') postFocus(el); else post({ type: 'hide', token: token });
+    });
+    el.addEventListener('focusout', function () { if (focusedEl === el) focusedEl = null; post({ type: 'blur', token: token }); });
+    el.addEventListener('keydown', function (e) {
+      if (!e.isTrusted) return;
+      var key = { ArrowUp: 'up', ArrowDown: 'down', Enter: 'enter', Escape: 'escape' }[e.key];
+      if (key && listShowing && (key !== 'enter' || highlighted)) {
+        e.preventDefault(); e.stopPropagation();
+        post({ type: 'key', token: token, key: key });
+      }
+    }, true);
   }
   function capture(form) {
     var pass = watchedNew && watchedNew.value ? watchedNew : watchedPass, user = watchedUser;
@@ -231,8 +340,15 @@ public enum PasswordsPageScript {
       post({ type: 'username', token: token, username: username.slice(0, 512) });
     }
   }
-  function fill(username, password, agent) {
+  // The login form a fill goes to: the watched fields, else (nothing focused yet) the page's first.
+  function findLogin(agent) {
     var user = watchedUser, pass = watchedPass;
+    // For Dew Agent, a step the page has put away (an email and password step hidden or gone once the code step shows)
+    // isn't the sign-in in front of it; a hidden username beside a shown password still is.
+    if (agent) {
+      if (pass && !visible(pass)) pass = null;
+      if (user && !pass && !visible(user)) user = null;
+    }
     if (!user && !pass) {
       var c = null, all = Array.prototype.slice.call(document.querySelectorAll('input'));
       for (var i = 0; i < all.length && !c; i++) { var k = isPass(all[i]) && classify(all[i]); if (k && k.list) c = k; }
@@ -251,19 +367,68 @@ public enum PasswordsPageScript {
       });
       if (boxes.length === 1) pass = boxes[0];
     }
+    return { user: user, pass: pass };
+  }
+  function fill(username, password, agent, code) {
+    var found = findLogin(agent), user = found.user, pass = found.pass;
     // Dew Agent fills only a form that does nothing but sign in.
     if (agent && (user || pass) && !loginOnly(user, pass)) return { user: false, pass: false, submitted: false, notLogin: true };
-    function set(el, value) {
-      valueSetter.call(el, value);
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-      el.dispatchEvent(new Event('change', { bubbles: true }));
-    }
+    // A code box in the sign-in form itself: filled with the login's code unless the page wants a texted or emailed one,
+    // and the form isn't sent without it. A page whose words say the step does more than sign in gets nothing at all.
+    var form = agent && (user || pass) ? formOf(pass || user) : null;
+    var codeEl = form ? findCode(form) : null, kind = codeEl ? codeKind(codeEl) : null;
+    if (codeEl && NOT_SIGN_IN_STEP.test(wordsAround(codeEl))) return { user: false, pass: false, submitted: false, notLogin: true };
+    // Only into a sign-in Dew sends itself: a code left in a form Dew doesn't send would sit there for anyone to read.
+    var useCode = !!(codeEl && typeof code === 'string' && kind !== 'phone' && kind !== 'email' && sendCheck(pass || user).ok);
     var filledUser = !!(user && typeof username === 'string'), filledPass = !!(pass && typeof password === 'string');
-    if (filledUser) set(user, username);
-    if (filledPass) { set(pass, password); pass.focus(); } else if (user) { user.focus(); }
+    if (filledUser) setValue(user, username);
+    // A firm leave's hold (`PageFocusScripts.leaveField`) doesn't keep Dew's own fill out of the field.
+    if ((filledPass || user) && window.__dewFieldHold) window.__dewFieldHold.endAll();
+    if (filledPass) { setValue(pass, password); pass.focus(); } else if (user) { user.focus(); }
+    if (useCode) fillCode(code, codeEl);
     listShowing = false; highlighted = false;
-    var sent = agent && (filledUser || filledPass) ? send(pass || user) : { sent: false, button: null };
-    return { user: filledUser, pass: filledPass, submitted: sent.sent, button: sent.button };
+    var sent = agent && (filledUser || filledPass) && (!codeEl || useCode) ? send(pass || user) : { sent: false, button: null };
+    // A code box left because Dew wouldn't press the form's button: the answer names that button.
+    if (agent && codeEl && !useCode) { var left = sendCheck(pass || user); if (!left.ok) sent.button = left.name; }
+    var out = { user: filledUser, pass: filledPass, submitted: sent.sent, button: sent.button };
+    if (useCode) out.code = true; else if (codeEl) out.codeKind = kind;
+    return out;
+  }
+  function formOf(el) { return el && (el.form || (el.closest && el.closest('form'))) || null; }
+  // Dew Agent's fill (`agentFill`): its sign-in form, or, with none on the page, its code step.
+  function agentFill(p) {
+    var found = findLogin(true);
+    if (found.user || found.pass) {
+      // A form that does more than sign in is refused before anything else (no card for a form Dew won't fill).
+      if (!loginOnly(found.user, found.pass)) return { user: false, pass: false, submitted: false, notLogin: true };
+      // The password went in: a username or password form now is another sign-in, which the person allows again.
+      if (p.codeOnly === true) return { needsAllow: true };
+      return fill(p.username, p.password, true, p.code);
+    }
+    var el = findCode(document);
+    if (!el) return { user: false, pass: false, submitted: false };
+    var kind = codeKind(el);
+    if (typeof p.code !== 'string' || kind === 'phone' || kind === 'email') return { codeKind: kind };
+    // The code goes only into a sign-in's code step that Dew sends itself: in a form, nothing in it but the code, the
+    // page's words not those of turning off two-step verification, confirming access or approving a payment, and a
+    // button that only signs in. Anything else is the person's: nothing is filled, so no code sits on the page.
+    if (NOT_SIGN_IN_STEP.test(wordsAround(el))) return { notLogin: true };
+    var boxes = codeBoxes(el, p.code.length);
+    if (formOf(el) && !onlyFields(boxes)) return { notLogin: true };
+    // A step Dew can't send itself (no form, no button, or one Dew doesn't take for a sign-in's, like boxes that send
+    // themselves or a script's own button) is the person's too, for its own reason; a button that does more isn't.
+    var check = sendCheck(el);
+    if (!check.ok) return check.name && NOT_ONLY_SIGN_IN.test(check.name) ? { notLogin: true } : { codeKind: kind, cantSend: true };
+    fillCode(p.code, el);
+    var sent = send(el);
+    return { code: true, submitted: sent.sent, button: sent.button, codeKind: kind };
+  }
+  // The person's pick on a code box: the watched box (the one they're in), else the page's first.
+  function personCode(code) {
+    var el = findCode(document);
+    if (!el) return { code: false };
+    fillCode(code, el);
+    return { code: true };
   }
   // A sign-in form for Dew Agent: no field but the username and password a person would fill (a remember-me box, hidden
   // ones). Any other field with a part in what the form does (a new email, a new or confirm password, a name) makes it
@@ -277,8 +442,23 @@ public enum PasswordsPageScript {
     for (var i = 0; i < inputs.length; i++) {
       var x = inputs[i], kind = (x.type || '').toLowerCase();
       if (x === user || x === pass || x.disabled || BOXES[kind] === 1) continue;
+      // A code box beside the password is a two-step sign-in's (filled with the login's code, or left to the person).
+      if (visible(x) && typeOf(x) === 'one-time-code') continue;
       // Fields a person doesn't see (a password step keeps its username in one) don't change what the form visibly
       // does, unless one is named for a new value ("new_email") and would set it.
+      if (kind === 'hidden' || !visible(x)) { if (setsNew(x)) return false; continue; }
+      return false;
+    }
+    return true;
+  }
+  // A code step's form: nothing in it but its code boxes (and the boxes and hidden fields `loginOnly` lets by).
+  function onlyFields(keep) {
+    var form = formOf(keep[0]);
+    if (!form) return true;
+    var inputs = form.querySelectorAll('input,select,textarea');
+    for (var i = 0; i < inputs.length; i++) {
+      var x = inputs[i], kind = (x.type || '').toLowerCase();
+      if (keep.indexOf(x) >= 0 || x.disabled || BOXES[kind] === 1) continue;
       if (kind === 'hidden' || !visible(x)) { if (setsNew(x)) return false; continue; }
       return false;
     }
@@ -303,23 +483,33 @@ public enum PasswordsPageScript {
   // Dew Agent's sign-in sends the form it filled, as its own submit button would (a click, so a page listening for the
   // button's click hears it too), a moment after the fill so the page's own handlers have taken the values in. Not
   // sent: no form, no enabled submit button, or one that does more than sign in (`button` says which).
-  function send(el) {
-    var form = el && (el.form || (el.closest && el.closest('form')));
-    if (!form) return { sent: false, button: null };
+  // The form's submit button, and whether Dew would press it (`ok`), without pressing it.
+  function sendCheck(el) {
+    var form = formOf(el);
+    if (!form) return { ok: false, button: null, name: null };
     var buttons = form.querySelectorAll('button,input[type=submit],input[type=image]'), button = null;
     for (var i = 0; i < buttons.length && !button; i++) {
       var b = buttons[i], kind = (b.getAttribute('type') || (b.tagName === 'BUTTON' ? 'submit' : '')).toLowerCase();
       if ((kind === 'submit' || kind === 'image') && !b.disabled && visible(b)) button = b;
     }
-    if (!button) return { sent: false, button: null };
+    if (!button) return { ok: false, button: null, name: null };
     var name = nameOf(button);
-    if (!SIGN_IN_BUTTON.test(name) || NOT_ONLY_SIGN_IN.test(name)) return { sent: false, button: name };
+    return { ok: SIGN_IN_BUTTON.test(name) && !NOT_ONLY_SIGN_IN.test(name), button: button, name: name };
+  }
+  function send(el) {
+    var check = sendCheck(el);
+    if (!check.ok) return { sent: false, button: check.name };
+    var button = check.button;
     setTimeout(function () { try { button.click(); } catch (e) {} }, 120);
-    return { sent: true, button: name };
+    return { sent: true, button: check.name };
   }
   function handle(p, topAgent) {
     if (!p || (p.token !== token && !topAgent)) return;
-    if (p.action === 'fill') return fill(p.username, p.password, p.agent === true);
+    if (p.action === 'fill') {
+      if (p.agent === true) return agentFill(p);
+      if (typeof p.code === 'string') return personCode(p.code);
+      return fill(p.username, p.password, false);
+    }
     else if (p.action === 'list') { listShowing = !!p.showing; highlighted = !!p.highlighted; }
   }
   function relay(p) {
@@ -337,6 +527,12 @@ public enum PasswordsPageScript {
 
   document.addEventListener('focusin', function (e) {
     var c = classify(e.target);
+    // Not a login's field: a one-time-code box (never a username: the detector keeps them apart).
+    if (!c && isCode(e.target)) {
+      watchCode(e.target);
+      if (e.target.value === '') postFocus(e.target); else post({ type: 'hide', token: token });
+      return;
+    }
     if (!c) return;
     watch(c);
     if (!c.list) { if (listShowing) post({ type: 'hide', token: token }); return; }
@@ -346,6 +542,12 @@ public enum PasswordsPageScript {
   // page may not have focus yet so focus events come late / never.
   document.addEventListener('pointerdown', function (e) {
     var c = classify(e.target);
+    if (!c && isCode(e.target)) {
+      var box = e.target;
+      watchCode(box);
+      setTimeout(function () { if (box.value === '') postFocus(box); }, 0);
+      return;
+    }
     if (!c) return;
     watch(c);
     if (!c.list) return;
@@ -372,7 +574,7 @@ public enum PasswordsPageScript {
     clearTimeout(scrollTimer);
     scrollTimer = setTimeout(function () {
       var el = document.activeElement;
-      if ((el === watchedUser || el === watchedPass) && el.value === '') postFocus(el);
+      if ((el === watchedUser || el === watchedPass || el === watchedCode) && el.value === '') postFocus(el);
     }, 300);
   }
   window.addEventListener('scroll', reposition, true);
@@ -479,7 +681,7 @@ public enum PasswordsPageScript {
   }
   var scanFirst = function () { var first = firstLoginPassword(); if (first) watch(first); if (NATIVE) settleTypeWatch(); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', scanFirst, { once: true });
-  else if (window.__dewFieldsLateReason === 'focusin' || window.__dewFieldsLateReason === 'pointerdown') setTimeout(scanFirst, 0);
+  else if (window.__dewFieldsLateReason === 'focusin' || window.__dewFieldsLateReason === 'pointerdown' || window.__dewFieldsLateReason === 'keydown') setTimeout(scanFirst, 0);
   else scanFirst();
 
   Object.defineProperty(window, '__dewPasswords', {
@@ -493,6 +695,10 @@ public enum PasswordsPageScript {
         if (p.token === '') return null;
         relay(p);
         return 'relayed';
+      },
+      repostOffset: function () {
+        if (isTop || !focusedEl || document.activeElement !== focusedEl) return;
+        try { window.parent.postMessage({ __dewPwOffset: { token: token, x: 0, y: 0 } }, '*'); } catch (e) {}
       }
     }),
     writable: false, enumerable: false, configurable: false
@@ -505,7 +711,7 @@ public enum PasswordsPageScript {
 /// A validated message from the content script. Bodies come from page main worlds and are untrusted: unknown types,
 /// malformed tokens, oversized strings and non-finite numbers are rejected.
 public enum PasswordsPageMessage: Equatable, Sendable {
-  public enum Field: String, Sendable { case username, password }
+  public enum Field: String, Sendable { case username, password, code }
   public enum Key: String, Sendable { case up, down, enter, escape }
 
   case fields(token: String, hasPassword: Bool)

@@ -162,6 +162,8 @@ public final class PageComebacks {
   var mouseIsDown: () -> Bool = { NSEvent.pressedMouseButtons != 0 }
   /// Checks run on armed one-shot timers (tests call `check()` themselves).
   var usesTimer = true
+  /// Runs the fade's end and a probe's second ask (tests set a `ManualScheduler`).
+  var scheduler: any ShellScheduler = ClockScheduler()
   /// A page needs its view in a window for a picture (unit tests' pages have none).
   var needsWindow = true
   /// The page's window can draw it now: on screen, not covered all over, not minimised, on this Space (tests set it).
@@ -338,7 +340,8 @@ public final class PageComebacks {
       let document = live.documentGeneration
       Task { @MainActor [weak self, weak tab, weak handle, weak comeback] in
         // A reload or navigation can end the wait with an error (its document went): that's no hand-over.
-        let drawn = (try? await handle?.evaluateJavaScript(Self.twoFrames)) == "1"
+        // Only asks whether the page drew: let through on a page that runs without Dew (developer mode).
+        let drawn = await DeveloperMode.$bypassesNoDewGate.withValue(true) { (try? await handle?.evaluateJavaScript(Self.twoFrames)) == "1" }
         guard let self, let tab, let comeback else { return }
         self.probing.remove(tab.id)
         guard tab.liveState.comeback === comeback, comeback.phase == .coming else { return }
@@ -349,8 +352,10 @@ public final class PageComebacks {
           self.stateChanged(tab)
         } else {
           // The same document and no answer (a dialog, a busy page): ask again shortly, within the 10 s limit.
-          try? await Task.sleep(for: .milliseconds(250))
-          self.stateChanged(tab)
+          self.scheduler.schedule(after: .milliseconds(250)) { [weak self, weak tab] in
+            guard let self, let tab else { return }
+            self.stateChanged(tab)
+          }
         }
       }
     }
@@ -609,9 +614,7 @@ public final class PageComebacks {
     comeback.phase = .live
     stats.handovers += 1
     comingSince[tab.id] = nil
-    let fade = timing.fade
-    Task { @MainActor [weak self, weak tab, weak comeback] in
-      try? await Task.sleep(for: .seconds(fade + 0.05))
+    scheduler.schedule(after: .seconds(timing.fade + 0.05)) { [weak self, weak tab, weak comeback] in
       guard let tab, let comeback, tab.liveState.comeback === comeback else { return }
       self?.end(tab, comeback)
     }

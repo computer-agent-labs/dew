@@ -4,7 +4,7 @@
 import Foundation
 
 // Shared by the crash note suite (UICrashNoteComebackTests) and Help's reports suite (UIReportsTests), so a suite the
-// AppKit twin runs doesn't depend on one it still leaves out.
+// app runs doesn't depend on one it still leaves out.
 extension UISuites {
   /// A crash report in macOS's format with the fields `CrashReports` reads.
   static func crashReport(bundleID: String, appName: String, pid: Int32, launched: Date, boot: String) -> String {

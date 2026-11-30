@@ -81,7 +81,7 @@ final class AgentPresence {
   /// glow and label over it (`withMarkersHidden`).
   private(set) var markersHidden = 0
   /// The empty part of each page's title row, left of its title (window points, x): where its marker label goes, on the
-  /// card's top edge (`AgentEdgeLabel`). Published by the title pill (`TitleBarPill`). Stored outside `@Observable` and
+  /// card's top edge (`AgentEdgeLabel`). Published by the title pill (`TitlePill`). Stored outside `@Observable` and
   /// signalled via `titleGapsRevision` only while an agent has marks or questions active, so window resizes never notify
   /// Observation when no agent is present.
   @ObservationIgnored private var storedTitleGaps: [UUID: ClosedRange<CGFloat>] = [:]
@@ -356,7 +356,7 @@ final class AgentPresence {
   }
 
   /// What another agent's command hears when it tries to answer a page's question (`answerByPerson`).
-  static let onlyYouAnswer = "Only you can answer this."
+  static let onlyYouAnswer = NeedsYou.onlyYouAnswer
 
   /// Why the person's typed answer can't be taken as it is, or nil (`DewCommands`: too long for its thread's synced
   /// record).

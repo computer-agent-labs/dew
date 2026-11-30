@@ -3,7 +3,8 @@ import Foundation
 /// The Agents workspace's sidebar (the hub): a projection of its threads
 /// inside the tab list's rows, in place of Main and Side. Ordinary workspaces' rows don't change.
 ///
-/// Top to bottom: New chat; Chats (threads not running: done, idle, waiting on the person, newest first); Working
+/// Top to bottom: Agents at work (the live wall); New chat (lit while its chat, not asked anything yet, is in the middle:
+/// `AgentHub.showsNewChat`; that chat has no row of its own until its first question); Chats (threads not running: done, idle, waiting on the person, newest first); Working
 /// (running now); Archived, folded at the very bottom with its count. A thread with pages of its own (`AgentThread.folderID`)
 /// is its folder's row with its chat's tab first on the card, then its pages; one without is its chat's row. The
 /// sections follow the threads' states and times, never where a page was dropped.
@@ -13,8 +14,10 @@ extension SidebarRowsBuilder {
     var hub = HubBase()
     hub.archivedOpen = workspace.liveState.archivedThreadsOpen
     let shown = AgentHub.threads(in: workspace)
-    hub.chats = shown.filter { $0.hubSection == .chats }
-    hub.working = shown.filter { $0.hubSection == .working }
+    // New chat's own chat has no row until its first question; its tab isn't a loose page either.
+    let listed = shown.filter { !AgentHub.isNewChat($0, in: workspace) }
+    hub.chats = listed.filter { $0.hubSection == .chats }
+    hub.working = listed.filter { $0.hubSection == .working }
     // The latest archived first, whatever happened in them before.
     hub.archived = shown.filter { $0.hubSection == .archived }.sorted {
       ($0.archivedAt ?? .distantPast, $0.latestAt, $0.id.uuidString) > ($1.archivedAt ?? .distantPast, $1.latestAt, $1.id.uuidString)
@@ -26,7 +29,8 @@ extension SidebarRowsBuilder {
   /// The hub's rows (`HubBase`), with the drag projection applied inside a thread's folder: a page moves only among its
   /// thread's pages (`AgentHub.accepts`).
   static func hubRows(_ hub: HubBase, in workspace: Workspace, drag: TabDragSession?) -> [SidebarRow] {
-    var rows: [SidebarRow] = [.init(kind: .newChat), .init(kind: .liveWall)]
+    // Agents at work first, then New chat.
+    var rows: [SidebarRow] = [.init(kind: .liveWall), .init(kind: .newChat)]
     func add(_ thread: AgentThread) {
       guard let tab = thread.tabID.flatMap({ id in workspace.tabs.first { $0.id == id } }) else { return }
       guard let folder = thread.folderID.flatMap(workspace.folder(withID:)) else {
@@ -71,6 +75,34 @@ public enum AgentHub {
     let ids = Set(workspace.tabs.map(\.id))
     return library.agentThreads.filter { $0.tabID.map { ids.contains($0) } == true }
       .sorted { ($0.latestAt, $0.id.uuidString) > ($1.latestAt, $1.id.uuidString) }
+  }
+
+  /// `thread` is the hub's New chat before its first question (`AgentThread.isUnstartedHubChat`): nothing live in its
+  /// chat either (words, a setup run in it: `BrowserLibrary.agentThreadIsLive`), and no page opened under its
+  /// chat (a page there keeps its row, so the page has one too).
+  public static func isNewChat(_ thread: AgentThread, in workspace: Workspace) -> Bool {
+    guard thread.isUnstartedHubChat, workspace.library?.agentThreadIsLive?(thread.id) != true else { return false }
+    guard let chat = thread.tabID else { return true }
+    return !workspace.tabs.contains { $0.parent?.id == chat }
+  }
+
+  /// New chat's row is lit: the hub's middle shows a chat nothing was asked in yet (`isNewChat`). A window's setup pane
+  /// over it is the window's to check.
+  public static func showsNewChat(in workspace: Workspace) -> Bool {
+    guard workspace.isAgents, let library = workspace.library, let primary = workspace.primaryTab,
+          let thread = library.agentThread(owning: primary), thread.tabID == primary.id else { return false }
+    return isNewChat(thread, in: workspace)
+  }
+
+  /// How long away from the hub makes going back to it select New chat: half a day.
+  public static let awayAge: TimeInterval = 12 * 60 * 60
+
+  /// Going into the hub now selects New chat: no window has shown it since launch, or none for `awayAge`
+  /// (`WorkspaceLiveState.hubLeftAt`). Back sooner, it shows the chat it showed.
+  public static func wantsNewChat(_ workspace: Workspace, now: Date) -> Bool {
+    guard workspace.isAgents else { return false }
+    guard let left = workspace.liveState.hubLeftAt else { return true }
+    return now.timeIntervalSince(left) >= awayAge
   }
 
   /// A thread's folder's pages as its card lists them: its chat's tab (and subpages) first, always, then the others in their order, the one shown beside the chat too (it keeps its

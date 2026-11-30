@@ -1,0 +1,1579 @@
+diff --git a/third_party/blink/renderer/core/dom/document.cc b/third_party/blink/renderer/core/dom/document.cc
+index 26b3866..3b6c9c1 100644
+--- a/third_party/blink/renderer/core/dom/document.cc
++++ b/third_party/blink/renderer/core/dom/document.cc
+@@ -431,6 +431,9 @@
+ 
+ namespace blink {
+ 
++void DewFlushHeldPrint(LocalFrame* frame);
++void DewFlushDeferredMedia(Document& doc);
++
+ namespace {
+ 
+ constexpr char kSelectName[] = "select";
+@@ -2393,8 +2396,13 @@ void Document::DidChangeVisibilityState() {
+   DispatchEvent(
+       *Event::CreateBubble(event_type_names::kWebkitvisibilitychange));
+ 
+-  if (IsPageVisible())
++  if (IsPageVisible()) {
+     GetDocumentAnimations().MarkAnimationsCompositorPending();
++    if (LocalFrame* frame = GetFrame()) {
++      DewFlushHeldPrint(frame);
++    }
++    DewFlushDeferredMedia(*this);
++  }
+ 
+   if (hidden() && canvas_font_cache_)
+     canvas_font_cache_->PruneAll();
+@@ -4407,6 +4415,9 @@ void Document::DispatchLoadEventAndFinalize() {
+     DispatchHandleLoadComplete();
+     FontFaceSetDocument::DidLayout(*this);
+   }
++  if (IsPageVisible()) {
++    DewFlushDeferredMedia(*this);
++  }
+ 
+   if (SvgExtensions())
+     AccessSVGExtensions().StartAnimations();
+diff --git a/third_party/blink/renderer/core/dom/events/event_dispatcher.cc b/third_party/blink/renderer/core/dom/events/event_dispatcher.cc
+index e326ad1..fe3832a 100644
+--- a/third_party/blink/renderer/core/dom/events/event_dispatcher.cc
++++ b/third_party/blink/renderer/core/dom/events/event_dispatcher.cc
+@@ -27,9 +27,15 @@
+ 
+ #include "third_party/blink/renderer/core/dom/events/event_dispatcher.h"
+ 
++#include <atomic>
++#include <cstdint>
+ #include <optional>
+ 
++#include "base/containers/flat_map.h"
+ #include "base/feature_list.h"
++#include "base/no_destructor.h"
++#include "base/time/time.h"
++#include "base/unguessable_token.h"
+ #include "base/memory/scoped_refptr.h"
+ #include "build/build_config.h"
+ #include "third_party/blink/public/common/features.h"
+@@ -55,7 +61,13 @@
+ #include "third_party/blink/renderer/core/frame/local_dom_window.h"
+ #include "third_party/blink/renderer/core/frame/local_frame.h"
+ #include "third_party/blink/renderer/core/frame/settings.h"
++#include "third_party/blink/renderer/core/html/forms/html_form_control_element.h"
++#include "third_party/blink/renderer/core/html/forms/html_form_element.h"
+ #include "third_party/blink/renderer/core/html/forms/html_input_element.h"
++#include "third_party/blink/renderer/core/html/media/html_media_element.h"
++#include "third_party/blink/renderer/platform/bindings/script_forbidden_scope.h"
++#include "third_party/blink/renderer/platform/heap/collection_support/heap_hash_set.h"
++#include "third_party/blink/renderer/platform/heap/persistent.h"
+ #include "third_party/blink/renderer/core/html/forms/html_select_element.h"
+ #include "third_party/blink/renderer/core/html/html_element.h"
+ #include "third_party/blink/renderer/core/inspector/inspector_trace_events.h"
+@@ -69,6 +81,92 @@
+ #include "ui/events/keycodes/dom/keycode_converter.h"
+ namespace blink {
+ 
++bool DewBrokenLinkRepairActive();
++void DewRepairBrokenLinkBeforeDispatch(Node& target, bool is_trusted);
++bool DewFormElementIsCandidate(const HTMLFormElement& form);
++void DewNotifyMediaElementImmediate(HTMLMediaElement* el);
++
++namespace {
++
++using DewTokenCallback = void (*)(uint64_t token_hi, uint64_t token_lo);
++using DewFormSubmitCallback = void (*)(uint64_t token_hi,
++                                       uint64_t token_lo,
++                                       int is_focus_click);
++std::atomic<DewTokenCallback> g_dew_trusted_input_cb{nullptr};
++std::atomic<DewFormSubmitCallback> g_dew_form_submit_cb{nullptr};
++std::atomic<bool> g_dew_native_media_events{false};
++
++base::flat_map<LocalFrameToken, base::TimeTicks>& DewFrameTrustedInputs() {
++  static base::NoDestructor<base::flat_map<LocalFrameToken, base::TimeTicks>>
++      times;
++  return *times;
++}
++
++void DewRecordFrameTrustedInput(const LocalFrameToken& token) {
++  const base::TimeTicks now = base::TimeTicks::Now();
++  auto& times = DewFrameTrustedInputs();
++  if (times.size() > 64) {
++    base::EraseIf(times, [now](const auto& entry) {
++      return (now - entry.second) > base::Seconds(10);
++    });
++  }
++  times[token] = now;
++}
++
++void DewNotifyTrustedInputOnce(Document& doc,
++                               const LocalFrameToken& token,
++                               DewTokenCallback cb) {
++  DEFINE_STATIC_LOCAL(
++      Persistent<GCedHeapHashSet<WeakMember<Document>>>, notified_docs,
++      (MakeGarbageCollected<GCedHeapHashSet<WeakMember<Document>>>()));
++  if (!notified_docs->insert(&doc).is_new_entry) {
++    return;
++  }
++  const auto& raw = token.value();
++  cb(raw.GetHighForSerialization(), raw.GetLowForSerialization());
++}
++
++}  // namespace
++
++void DewSetNativeMediaEventsActive(bool active) {
++  g_dew_native_media_events.store(active, std::memory_order_relaxed);
++}
++
++extern "C" __attribute__((visibility("default"))) int
++dew_set_trusted_input_callback_v1(void (*cb)(uint64_t token_hi,
++                                                 uint64_t token_lo)) {
++  g_dew_trusted_input_cb.store(cb, std::memory_order_release);
++  return 1;
++}
++
++extern "C" __attribute__((visibility("default"))) int
++dew_set_form_submit_callback_v1(void (*cb)(uint64_t token_hi,
++                                               uint64_t token_lo,
++                                               int is_focus_click)) {
++  g_dew_form_submit_cb.store(cb, std::memory_order_release);
++  return 1;
++}
++
++extern "C" __attribute__((visibility("default"))) int
++dew_frame_had_recent_trusted_input_v1(uint64_t token_hi,
++                                          uint64_t token_lo,
++                                          int window_ms) {
++  const auto unguessable =
++      base::UnguessableToken::Deserialize(token_hi, token_lo);
++  if (!unguessable) {
++    return 0;
++  }
++  const auto& times = DewFrameTrustedInputs();
++  auto it = times.find(LocalFrameToken(*unguessable));
++  if (it == times.end()) {
++    return 0;
++  }
++  return (base::TimeTicks::Now() - it->second) <
++                 base::Milliseconds(window_ms > 0 ? window_ms : 1000)
++             ? 1
++             : 0;
++}
++
+ namespace {
+ 
+ // Returns the activation target for an activation event dispatched to `node`.
+@@ -232,6 +330,76 @@ DispatchEventResult EventDispatcher::Dispatch() {
+   auto& document = node_->GetDocument();
+   LocalFrame* frame = document.GetFrame();
+ 
++  // Dew (patch 0056): native hooks for capture-time broken-link repair,
++  // trusted input (edit badge), per-frame recent user input (lazy subframe
++  // focus gate + click on autofocused input including its UA shadow tree),
++  // form submission safety net, and encrypted/PiP media wake.
++  if (frame) {
++    const AtomicString& etype = event_->type();
++    if ((etype == event_type_names::kClick ||
++         etype == event_type_names::kAuxclick ||
++         etype == event_type_names::kContextmenu) &&
++        DewBrokenLinkRepairActive() &&
++        !ScriptForbiddenScope::IsScriptForbidden()) {
++      DewRepairBrokenLinkBeforeDispatch(*node_, event_->isTrusted());
++      frame = document.GetFrame();
++    }
++    if (frame && event_->isTrusted()) {
++      if (etype == event_type_names::kPointerdown ||
++          etype == event_type_names::kPointerup ||
++          etype == event_type_names::kKeydown) {
++        DewRecordFrameTrustedInput(frame->GetLocalFrameToken());
++        if ((etype == event_type_names::kPointerdown ||
++             etype == event_type_names::kKeydown) &&
++            !frame->IsMainFrame() &&
++            !ScriptForbiddenScope::IsScriptForbidden()) {
++          Element* focused = document.FocusedElement();
++          if (focused && IsA<HTMLFormControlElement>(focused) &&
++              (node_ == focused ||
++               focused->IsShadowIncludingInclusiveAncestorOf(*node_))) {
++            if (auto cb = g_dew_form_submit_cb.load(std::memory_order_relaxed)) {
++              if (LocalDOMWindow* win = document.domWindow();
++                  win && win->CanExecuteScripts(kNotAboutToExecuteScript)) {
++                const LocalFrameToken dew_token = frame->GetLocalFrameToken();
++                cb(dew_token.value().GetHighForSerialization(),
++                   dew_token.value().GetLowForSerialization(),
++                   etype == event_type_names::kKeydown ? 2 : 1);
++                frame = document.GetFrame();
++              }
++            }
++          }
++        }
++      } else if (etype == event_type_names::kInput) {
++        if (auto cb = g_dew_trusted_input_cb.load(std::memory_order_relaxed)) {
++          DewNotifyTrustedInputOnce(document, frame->GetLocalFrameToken(), cb);
++        }
++      }
++    }
++    if (frame && etype == event_type_names::kSubmit && !frame->IsMainFrame() &&
++        !ScriptForbiddenScope::IsScriptForbidden()) {
++      if (auto cb = g_dew_form_submit_cb.load(std::memory_order_relaxed)) {
++        if (const auto* form = DynamicTo<HTMLFormElement>(node_)) {
++          if ((event_->isTrusted() || DewFormElementIsCandidate(*form)) &&
++              document.domWindow() &&
++              document.domWindow()->CanExecuteScripts(
++                  kNotAboutToExecuteScript)) {
++            const LocalFrameToken dew_token = frame->GetLocalFrameToken();
++            cb(dew_token.value().GetHighForSerialization(),
++               dew_token.value().GetLowForSerialization(), 0);
++            frame = document.GetFrame();
++          }
++        }
++      }
++    } else if (frame &&
++               g_dew_native_media_events.load(std::memory_order_relaxed) &&
++               (etype == event_type_names::kEncrypted ||
++                etype == event_type_names::kEnterpictureinpicture)) {
++      if (auto* media = DynamicTo<HTMLMediaElement>(node_)) {
++        DewNotifyMediaElementImmediate(media);
++      }
++    }
++  }
++
+   UIEventTiming event_timing(frame, *event_);
+ 
+   if (event_->type() == event_type_names::kChange && event_->isTrusted() &&
+diff --git a/third_party/blink/renderer/core/frame/local_dom_window.cc b/third_party/blink/renderer/core/frame/local_dom_window.cc
+index 98dfaab..b286730 100644
+--- a/third_party/blink/renderer/core/frame/local_dom_window.cc
++++ b/third_party/blink/renderer/core/frame/local_dom_window.cc
+@@ -26,11 +26,16 @@
+ 
+ #include "third_party/blink/renderer/core/frame/local_dom_window.h"
+ 
++#include <atomic>
++#include <cstdint>
+ #include <memory>
+ #include <optional>
+ #include <utility>
+ 
+ #include "base/command_line.h"
++#include "base/containers/flat_map.h"
++#include "base/no_destructor.h"
++#include "base/unguessable_token.h"
+ #include "base/metrics/histogram_macros.h"
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/trace_event/trace_id_helper.h"
+@@ -177,6 +182,205 @@
+ 
+ namespace blink {
+ 
++namespace {
++
++std::atomic<bool> g_dew_print_hold_active{false};
++
++constexpr uint8_t kDewHookBrokenLink = 1 << 0;
++constexpr uint8_t kDewHookPrintHold = 1 << 1;
++
++// Per-frame native hook enable flags set by Dew's renderer helper so Blink-only
++// hooks (broken-link repair, print hold) honor Developer mode "Run this page
++// without Dew", non-web schemes (chrome-extension://), and DEW_SKIP_SCRIPTS.
++base::flat_map<LocalFrameToken, uint8_t>& DewFrameNativeHooks() {
++  static base::NoDestructor<base::flat_map<LocalFrameToken, uint8_t>> hooks;
++  return *hooks;
++}
++
++uint8_t DewEffectiveFrameHooks(const LocalFrame* frame) {
++  if (!frame) {
++    return 0;
++  }
++  const auto& hooks = DewFrameNativeHooks();
++  auto it = hooks.find(frame->GetLocalFrameToken());
++  if (it != hooks.end()) {
++    return it->second;
++  }
++  // Unset blank child iframes (e.g. synchronously created about:blank/srcdoc
++  // before OnLoadStart/OnContextCreated) inherit their local parent's flags,
++  // so web blank iframes get Dew hooks while no-Dew/extension ones inherit 0.
++  for (const LocalFrame* cur = frame; cur && !cur->IsMainFrame();) {
++    const Document* cur_doc = cur->GetDocument();
++    if (cur_doc) {
++      const KURL& url = cur_doc->Url();
++      if (!url.IsEmpty() && !url.IsAboutBlankUrl() && !url.IsAboutSrcdocUrl()) {
++        return 0;
++      }
++    }
++    const auto* parent = DynamicTo<LocalFrame>(cur->Tree().Parent());
++    if (!parent) {
++      return 0;
++    }
++    auto pit = hooks.find(parent->GetLocalFrameToken());
++    if (pit != hooks.end()) {
++      // Only print-hold applies to blank-of-web iframes (matching JS
++      // kBootPrintHold); broken-link repair applies to http(s) documents only.
++      return pit->second & kDewHookPrintHold;
++    }
++    cur = parent;
++  }
++  return 0;
++}
++
++struct DewPrintHoldState {
++  int shown = -1;  // -1 unknown (use Document::IsPageVisible), 0 hidden, 1 shown
++  WeakPersistent<LocalDOMWindow> held_window;
++  WeakPersistent<Document> held_document;
++};
++
++base::flat_map<LocalFrameToken, DewPrintHoldState>& DewPrintHoldStates() {
++  static base::NoDestructor<base::flat_map<LocalFrameToken, DewPrintHoldState>>
++      states;
++  return *states;
++}
++
++void DewRunHeldPrint(WeakPersistent<LocalDOMWindow> win,
++                     WeakPersistent<Document> doc) {
++  if (!win || !doc || !win->GetFrame() ||
++      win->GetFrame()->DomWindow() != win.Get() || win->document() != doc.Get()) {
++    return;
++  }
++  win->print(nullptr);
++}
++
++bool DewShouldHoldPrint(LocalDOMWindow* window) {
++  if (!g_dew_print_hold_active.load(std::memory_order_relaxed) || !window ||
++      !window->GetFrame() || !window->document()) {
++    return false;
++  }
++  if ((DewEffectiveFrameHooks(window->GetFrame()) & kDewHookPrintHold) == 0) {
++    return false;
++  }
++  const LocalFrameToken token = window->GetFrame()->GetLocalFrameToken();
++  auto& states = DewPrintHoldStates();
++  auto it = states.find(token);
++  const int shown = (it != states.end()) ? it->second.shown : -1;
++  const bool visible =
++      (shown < 0) ? window->document()->IsPageVisible() : (shown == 1);
++  if (visible) {
++    return false;
++  }
++  DewPrintHoldState& state = states[token];
++  state.held_window = window;
++  state.held_document = window->document();
++  return true;
++}
++
++void DewDropHeldPrintForFrame(LocalFrame* frame) {
++  if (!frame) {
++    return;
++  }
++  const LocalFrameToken token = frame->GetLocalFrameToken();
++  DewPrintHoldStates().erase(token);
++  DewFrameNativeHooks().erase(token);
++}
++
++void DewClearHeldPrintForFrame(LocalFrame* frame) {
++  if (!frame) {
++    return;
++  }
++  auto& states = DewPrintHoldStates();
++  auto it = states.find(frame->GetLocalFrameToken());
++  if (it != states.end()) {
++    it->second.held_window.Clear();
++    it->second.held_document.Clear();
++  }
++}
++
++}  // namespace
++
++bool DewFrameHasBrokenLinkRepair(const Document& doc) {
++  return (DewEffectiveFrameHooks(doc.GetFrame()) & kDewHookBrokenLink) != 0;
++}
++
++void DewFlushHeldPrint(LocalFrame* frame) {
++  if (!g_dew_print_hold_active.load(std::memory_order_relaxed) || !frame) {
++    return;
++  }
++  auto& states = DewPrintHoldStates();
++  auto it = states.find(frame->GetLocalFrameToken());
++  if (it == states.end() || !it->second.held_window ||
++      !it->second.held_document) {
++    return;
++  }
++  const int shown = it->second.shown;
++  const bool visible =
++      (shown < 0) ? (frame->GetDocument() && frame->GetDocument()->IsPageVisible())
++                  : (shown == 1);
++  if (!visible) {
++    return;
++  }
++  WeakPersistent<LocalDOMWindow> win = it->second.held_window;
++  WeakPersistent<Document> doc = it->second.held_document;
++  it->second.held_window.Clear();
++  it->second.held_document.Clear();
++  if (frame->DomWindow() != win.Get() || win->document() != doc.Get()) {
++    return;
++  }
++  if (auto runner = win->GetTaskRunner(TaskType::kInternalDefault)) {
++    runner->PostTask(FROM_HERE, BindOnce(&DewRunHeldPrint, win, doc));
++  }
++}
++
++extern "C" __attribute__((visibility("default"))) int
++dew_native_print_hold_v1(int enable) {
++  g_dew_print_hold_active.store(enable != 0, std::memory_order_relaxed);
++  return 1;
++}
++
++extern "C" __attribute__((visibility("default"))) int
++dew_set_frame_native_hooks_v1(uint64_t token_hi,
++                              uint64_t token_lo,
++                              int flags) {
++  const auto unguessable =
++      base::UnguessableToken::Deserialize(token_hi, token_lo);
++  if (!unguessable) {
++    return 0;
++  }
++  const LocalFrameToken token(*unguessable);
++  LocalFrame* frame = LocalFrame::FromFrameToken(token);
++  if (!frame) {
++    return 0;
++  }
++  const uint8_t mask = static_cast<uint8_t>(flags & 0xFF);
++  DewFrameNativeHooks()[token] = mask;
++  if ((mask & kDewHookPrintHold) == 0) {
++    DewClearHeldPrintForFrame(frame);
++  }
++  return 1;
++}
++
++extern "C" __attribute__((visibility("default"))) int
++dew_set_frame_shown_v1(uint64_t token_hi, uint64_t token_lo, int shown) {
++  const auto unguessable =
++      base::UnguessableToken::Deserialize(token_hi, token_lo);
++  if (!unguessable) {
++    return 0;
++  }
++  const LocalFrameToken token(*unguessable);
++  LocalFrame* frame = LocalFrame::FromFrameToken(token);
++  if (!frame) {
++    return 0;
++  }
++  auto& states = DewPrintHoldStates();
++  DewPrintHoldState& state = states[token];
++  state.shown = shown < 0 ? -1 : (shown != 0 ? 1 : 0);
++  if (state.shown == 1 && state.held_window) {
++    DewFlushHeldPrint(frame);
++  }
++  return 1;
++}
++
+ namespace {
+ bool IsRunningMicrotasks(ScriptState* script_state) {
+   if (auto* microtask_queue = ToMicrotaskQueue(script_state)) {
+@@ -1050,6 +1254,7 @@ void LocalDOMWindow::DispatchPagehideEvent(
+   // pagehide handlers can observe it via performance.getSpeculations().
+   DOMWindowPerformance::performance(*this)->PromoteNavigationDestinationURL();
+ 
++  DewClearHeldPrintForFrame(GetFrame());
+   DispatchEvent(
+       *PageTransitionEvent::Create(event_type_names::kPagehide, persistence),
+       document_.Get());
+@@ -1126,6 +1331,7 @@ void LocalDOMWindow::FrameDestroyed() {
+   if (!GetFrame()) {
+     return;
+   }
++  DewDropHeldPrintForFrame(GetFrame());
+   // Manually flush any remaining buffered performance entries before the window
+   // is destroyed.
+   DOMWindowPerformance::performance(*this)->FlushPerformanceEntries();
+@@ -1525,6 +1731,10 @@ void LocalDOMWindow::print(ScriptState* script_state) {
+     return;
+   }
+ 
++  if (DewShouldHoldPrint(this)) {
++    return;
++  }
++
+   CountUseOnlyInSameOriginIframe(WebFeature::kSameOriginIframeWindowPrint);
+   CountUseOnlyInCrossOriginIframe(WebFeature::kCrossOriginWindowPrint);
+ 
+diff --git a/third_party/blink/renderer/core/html/html_anchor_element.cc b/third_party/blink/renderer/core/html/html_anchor_element.cc
+index a9f2c1b..ffd639d 100644
+--- a/third_party/blink/renderer/core/html/html_anchor_element.cc
++++ b/third_party/blink/renderer/core/html/html_anchor_element.cc
+@@ -24,7 +24,13 @@
+ 
+ #include "third_party/blink/renderer/core/html/html_anchor_element.h"
+ 
++#include <atomic>
++#include <cstdint>
+ #include <utility>
++#include <vector>
++
++#include <unicode/uchar.h>
++#include <unicode/utf16.h>
+ 
+ #include "base/command_line.h"
+ #include "base/metrics/histogram_macros.h"
+@@ -39,6 +45,7 @@
+ #include "third_party/blink/renderer/core/ad_tracker/ad_tracker.h"
+ #include "third_party/blink/renderer/core/css/scroll_target_group_scope.h"
+ #include "third_party/blink/renderer/core/css/style_engine.h"
++#include "third_party/blink/renderer/core/dom/flat_tree_traversal.h"
+ #include "third_party/blink/renderer/core/dom/id_target_observer.h"
+ #include "third_party/blink/renderer/core/dom/layout_tree_builder_traversal.h"
+ #include "third_party/blink/renderer/core/dom/scroll_marker_group_data.h"
+@@ -82,6 +89,12 @@
+ 
+ namespace blink {
+ 
++bool DewFrameHasBrokenLinkRepair(const Document& doc);
++bool DewBrokenLinkRepairActive();
++KURL DewRepairBrokenHref(const Document& doc, StringView raw_href);
++KURL DewRepairBrokenElementHref(const Element& element);
++void DewRepairBrokenLinkBeforeDispatch(Node& target, bool is_trusted);
++
+ namespace {
+ 
+ }  // namespace
+@@ -507,6 +520,12 @@ void HTMLAnchorElementBase::HandleClick(MouseEvent& event) {
+       FastGetAttribute(html_names::kHrefAttr)));
+   AppendServerMapMousePosition(url, &event);
+   KURL completed_url = GetDocument().CompleteURL(url.ToString());
++  if (!completed_url.IsValid()) {
++    KURL repaired = DewRepairBrokenHref(GetDocument(), url.ToString());
++    if (repaired.IsValid()) {
++      completed_url = std::move(repaired);
++    }
++  }
+ 
+   // Schedule the ping before the frame load. Prerender in Chrome may kill the
+   // renderer as soon as the navigation is sent out.
+@@ -730,4 +749,287 @@ Element* HTMLAnchorElement::ResolveScrollTargetElement() const {
+   return DynamicTo<Element>(anchor_node);
+ }
+ 
++namespace {
++
++std::atomic<bool> g_dew_broken_link_repair_active{false};
++
++bool DewIsASCIIWhitespaceChar(UChar ch) {
++  return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f' ||
++         ch == '\v';
++}
++
++bool DewIsValidHostChar(UChar ch) {
++  if (ch >= 0x80) {
++    return true;
++  }
++  if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
++      (ch >= '0' && ch <= '9')) {
++    return true;
++  }
++  return ch == '-' || ch == '.' || ch == '_' || ch == '~' || ch == ':' ||
++         ch == '@' || ch == '[' || ch == ']';
++}
++
++int DewHexValue(UChar ch) {
++  if (ch >= '0' && ch <= '9') {
++    return static_cast<int>(ch - '0');
++  }
++  if (ch >= 'A' && ch <= 'F') {
++    return static_cast<int>(ch - 'A' + 10);
++  }
++  if (ch >= 'a' && ch <= 'f') {
++    return static_cast<int>(ch - 'a' + 10);
++  }
++  return -1;
++}
++
++bool DewIsUnicodeLetterOrNumber(UChar32 cp) {
++  if (u_isalpha(cp) || u_isdigit(cp)) {
++    return true;
++  }
++  const int8_t cat = u_charType(cp);
++  return cat == U_LETTER_NUMBER || cat == U_OTHER_NUMBER;
++}
++
++// Strict UTF-8 decoder matching JS decodeURIComponent; returns false on
++// malformed UTF-8 or if any decoded code point matches /[\p{L}\p{N}]/u.
++bool DewCheckDecodedUTF8Bytes(const std::vector<uint8_t>& bytes) {
++  size_t i = 0;
++  const size_t n = bytes.size();
++  while (i < n) {
++    const uint8_t b0 = bytes[i];
++    UChar32 cp = 0;
++    if (b0 < 0x80) {
++      cp = b0;
++      i += 1;
++    } else if ((b0 & 0xE0) == 0xC0) {
++      if (i + 1 >= n) {
++        return false;
++      }
++      const uint8_t b1 = bytes[i + 1];
++      if ((b1 & 0xC0) != 0x80) {
++        return false;
++      }
++      cp = ((b0 & 0x1F) << 6) | (b1 & 0x3F);
++      if (cp < 0x80) {
++        return false;
++      }
++      i += 2;
++    } else if ((b0 & 0xF0) == 0xE0) {
++      if (i + 2 >= n) {
++        return false;
++      }
++      const uint8_t b1 = bytes[i + 1];
++      const uint8_t b2 = bytes[i + 2];
++      if ((b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80) {
++        return false;
++      }
++      cp = ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F);
++      if (cp < 0x800 || (cp >= 0xD800 && cp <= 0xDFFF)) {
++        return false;
++      }
++      i += 3;
++    } else if ((b0 & 0xF8) == 0xF0) {
++      if (i + 3 >= n) {
++        return false;
++      }
++      const uint8_t b1 = bytes[i + 1];
++      const uint8_t b2 = bytes[i + 2];
++      const uint8_t b3 = bytes[i + 3];
++      if ((b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80 || (b3 & 0xC0) != 0x80) {
++        return false;
++      }
++      cp = ((b0 & 0x07) << 18) | ((b1 & 0x3F) << 12) | ((b2 & 0x3F) << 6) |
++           (b3 & 0x3F);
++      if (cp < 0x10000 || cp > 0x10FFFF) {
++        return false;
++      }
++      i += 4;
++    } else {
++      return false;
++    }
++    if (DewIsUnicodeLetterOrNumber(cp)) {
++      return false;
++    }
++  }
++  return true;
++}
++
++void DewMaybeRepairAnchorHref(HTMLAnchorElementBase& anchor) {
++  const AtomicString& href = anchor.FastGetAttribute(html_names::kHrefAttr);
++  if (href.IsNull() || href.empty()) {
++    return;
++  }
++  const UChar c0 = href[0];
++  if (c0 != 'h' && c0 != 'H' && c0 > ' ' && c0 < 128) {
++    return;
++  }
++  if (anchor.Href().IsValid()) {
++    return;
++  }
++  KURL repaired = DewRepairBrokenHref(
++      anchor.GetDocument(), StripLeadingAndTrailingHtmlSpaces(href));
++  if (repaired.IsValid()) {
++    anchor.SetHref(AtomicString(repaired.GetString()));
++  }
++}
++
++}  // namespace
++
++bool DewBrokenLinkRepairActive() {
++  return g_dew_broken_link_repair_active.load(std::memory_order_relaxed);
++}
++
++// Dew (patch 0056): exact C++ port of BrokenLinkRepair.swift. Invoked ONLY when
++// KURL completion failed (!url.IsValid()), so valid links pay 0 instructions.
++// Respects per-frame native hook opt-in (Developer mode "Run this page without
++// Dew", non-web schemes, and DEW_SKIP_SCRIPTS).
++KURL DewRepairBrokenHref(const Document& doc, StringView raw_href) {
++  if (!g_dew_broken_link_repair_active.load(std::memory_order_relaxed) ||
++      raw_href.empty() || !DewFrameHasBrokenLinkRepair(doc)) {
++    return KURL();
++  }
++  StringView view = raw_href;
++  wtf_size_t pos = 0;
++  const wtf_size_t len = view.length();
++  while (pos < len && DewIsASCIIWhitespaceChar(view[pos])) {
++    ++pos;
++  }
++  wtf_size_t scheme_len = 0;
++  if (len - pos >= 7 &&
++      EqualIgnoringAsciiCase(StringView(view, pos, 7), "http://")) {
++    scheme_len = 7;
++  } else if (len - pos >= 8 &&
++             EqualIgnoringAsciiCase(StringView(view, pos, 8), "https://")) {
++    scheme_len = 8;
++  } else {
++    return KURL();
++  }
++  const wtf_size_t auth_start = pos + scheme_len;
++  wtf_size_t auth_end = auth_start;
++  while (auth_end < len) {
++    const UChar ch = view[auth_end];
++    if (ch == '/' || ch == '?' || ch == '#') {
++      break;
++    }
++    ++auth_end;
++  }
++  const wtf_size_t auth_len = auth_end - auth_start;
++  wtf_size_t cut = auth_len;
++  for (wtf_size_t i = 0; i < auth_len; ++i) {
++    if (!DewIsValidHostChar(view[auth_start + i])) {
++      cut = i;
++      break;
++    }
++  }
++  if (cut == 0 || cut >= auth_len) {
++    return KURL();
++  }
++  // Decode tail (percent-escapes + literal code points) and reject malformed
++  // escapes/UTF-8 or any letter/number (/[\p{L}\p{N}]/u).
++  std::vector<uint8_t> pct_bytes;
++  wtf_size_t ti = auth_start + cut;
++  while (ti < auth_end) {
++    const UChar ch = view[ti];
++    if (ch == '%') {
++      if (ti + 2 >= auth_end) {
++        return KURL();
++      }
++      const int hi = DewHexValue(view[ti + 1]);
++      const int lo = DewHexValue(view[ti + 2]);
++      if (hi < 0 || lo < 0) {
++        return KURL();
++      }
++      pct_bytes.push_back(static_cast<uint8_t>((hi << 4) | lo));
++      ti += 3;
++      continue;
++    }
++    if (!pct_bytes.empty()) {
++      if (!DewCheckDecodedUTF8Bytes(pct_bytes)) {
++        return KURL();
++      }
++      pct_bytes.clear();
++    }
++    UChar32 cp = ch;
++    if (U16_IS_LEAD(ch) && ti + 1 < auth_end && U16_IS_TRAIL(view[ti + 1])) {
++      cp = U16_GET_SUPPLEMENTARY(ch, view[ti + 1]);
++      ti += 2;
++    } else {
++      if (U16_IS_SURROGATE(ch)) {
++        return KURL();
++      }
++      ti += 1;
++    }
++    if (DewIsUnicodeLetterOrNumber(cp)) {
++      return KURL();
++    }
++  }
++  if (!pct_bytes.empty() && !DewCheckDecodedUTF8Bytes(pct_bytes)) {
++    return KURL();
++  }
++  // Require /[^.]\.[^.]/ in host.
++  bool has_dot_between = false;
++  for (wtf_size_t i = 1; i + 1 < cut; ++i) {
++    if (view[auth_start + i] == '.' && view[auth_start + i - 1] != '.' &&
++        view[auth_start + i + 1] != '.') {
++      has_dot_between = true;
++      break;
++    }
++  }
++  if (!has_dot_between) {
++    return KURL();
++  }
++  StringBuilder rebuilt;
++  rebuilt.Append(StringView(view, pos, scheme_len));
++  rebuilt.Append(StringView(view, auth_start, cut));
++  if (auth_end < len) {
++    rebuilt.Append(StringView(view, auth_end, len - auth_end));
++  }
++  KURL repaired(NullUrl(), rebuilt.ToString());
++  return repaired.IsValid() ? repaired : KURL();
++}
++
++KURL DewRepairBrokenElementHref(const Element& element) {
++  const AtomicString& href = element.FastGetAttribute(html_names::kHrefAttr);
++  if (href.empty()) {
++    return KURL();
++  }
++  return DewRepairBrokenHref(element.GetDocument(),
++                             StripLeadingAndTrailingHtmlSpaces(href));
++}
++
++// Capture-time rewrite matching BrokenLinkRepair.swift: runs before page
++// click/auxclick/contextmenu handlers so handlers calling preventDefault() and
++// reading a.href also receive the repaired URL. Untrusted events inspect only
++// the direct target (zero path walk on synthetic benchmark clicks); trusted
++// events walk FlatTreeTraversal::Parent (including shadow roots).
++void DewRepairBrokenLinkBeforeDispatch(Node& target, bool is_trusted) {
++  if (!g_dew_broken_link_repair_active.load(std::memory_order_relaxed) ||
++      !DewFrameHasBrokenLinkRepair(target.GetDocument())) {
++    return;
++  }
++  if (!is_trusted) {
++    if (auto* anchor = DynamicTo<HTMLAnchorElementBase>(&target)) {
++      DewMaybeRepairAnchorHref(*anchor);
++    }
++    return;
++  }
++  for (Node* cur = &target; cur; cur = FlatTreeTraversal::Parent(*cur)) {
++    if (auto* anchor = DynamicTo<HTMLAnchorElementBase>(cur)) {
++      const AtomicString& href = anchor->FastGetAttribute(html_names::kHrefAttr);
++      if (href.IsNull()) {
++        continue;
++      }
++      DewMaybeRepairAnchorHref(*anchor);
++      return;
++    }
++  }
++}
++
++extern "C" __attribute__((visibility("default"))) int
++dew_native_broken_link_repair_v1(int enable) {
++  g_dew_broken_link_repair_active.store(enable != 0, std::memory_order_relaxed);
++  return 1;
++}
++
+ }  // namespace blink
+diff --git a/third_party/blink/renderer/core/html/media/html_media_element.cc b/third_party/blink/renderer/core/html/media/html_media_element.cc
+index a85e37f..8394007 100644
+--- a/third_party/blink/renderer/core/html/media/html_media_element.cc
++++ b/third_party/blink/renderer/core/html/media/html_media_element.cc
+@@ -33,6 +33,8 @@
+ #include <variant>
+ 
+ #include "base/auto_reset.h"
++#include "third_party/blink/renderer/platform/heap/collection_support/heap_hash_set.h"
++#include "v8/include/v8-exception.h"
+ #include "base/check_is_test.h"
+ #include "base/containers/span.h"
+ #include "base/feature_list.h"
+@@ -157,9 +159,32 @@ using WeakMediaElementSet = GCedHeapHashSet<WeakMember<HTMLMediaElement>>;
+ using DocumentElementSetMap =
+     HeapHashMap<WeakMember<Document>, Member<WeakMediaElementSet>>;
+ 
++void DewSetNativeMediaEventsActive(bool active);
++
+ namespace {
+ 
+ std::atomic<bool> g_dew_media_hook_active{false};
++using DewMediaWakeCallback = void (*)(uint64_t token_hi,
++                                      uint64_t token_lo,
++                                      int kind);
++std::atomic<DewMediaWakeCallback> g_dew_media_wake_cb{nullptr};
++bool g_dew_media_wake_in_progress = false;
++
++using DewDeferredMediaMap =
++    GCedHeapHashMap<WeakMember<Document>, WeakMember<HTMLMediaElement>>;
++using DewArmedMediaDocsSet = GCedHeapHashSet<WeakMember<Document>>;
++
++DewDeferredMediaMap& DewDeferredMediaByDocument() {
++  DEFINE_STATIC_LOCAL(Persistent<DewDeferredMediaMap>, deferred,
++                      (MakeGarbageCollected<DewDeferredMediaMap>()));
++  return *deferred;
++}
++
++DewArmedMediaDocsSet& DewArmedMediaDocs() {
++  DEFINE_STATIC_LOCAL(Persistent<DewArmedMediaDocsSet>, armed,
++                      (MakeGarbageCollected<DewArmedMediaDocsSet>()));
++  return *armed;
++}
+ 
+ v8::Local<v8::Object> DewMediaHookTarget(v8::Local<v8::Context> ctx) {
+   // Store the private callback on the per-document inner global (prototype of
+@@ -175,7 +200,36 @@ void NotifyDewMediaHook(HTMLMediaElement* el) {
+     return;
+   }
+   LocalDOMWindow* window = el->GetDocument().domWindow();
+-  if (!window || !window->CanExecuteScripts(kNotAboutToExecuteScript)) {
++  if (!window || !window->GetFrame() ||
++      !window->CanExecuteScripts(kNotAboutToExecuteScript)) {
++    return;
++  }
++  auto wake_cb = g_dew_media_wake_cb.load(std::memory_order_acquire);
++  bool need_arm = false;
++  {
++    ScriptState* script_state = ToScriptStateForMainWorld(window->GetFrame());
++    if (!script_state || !script_state->ContextIsValid()) {
++      need_arm = (wake_cb != nullptr);
++    } else {
++      ScriptState::Scope scope(script_state);
++      v8::Isolate* isolate = script_state->GetIsolate();
++      v8::Local<v8::Context> ctx = script_state->GetContext();
++      v8::Local<v8::Private> priv = v8::Private::ForApi(
++          isolate, v8::String::NewFromUtf8Literal(isolate, "dew.mediaHook"));
++      v8::Local<v8::Value> fn_val;
++      if (!DewMediaHookTarget(ctx)->GetPrivate(ctx, priv).ToLocal(&fn_val) ||
++          !fn_val->IsFunction()) {
++        need_arm = (wake_cb != nullptr);
++      }
++    }
++  }
++  if (need_arm && wake_cb && !g_dew_media_wake_in_progress) {
++    base::AutoReset<bool> guard(&g_dew_media_wake_in_progress, true);
++    const LocalFrameToken dew_token = window->GetFrame()->GetLocalFrameToken();
++    wake_cb(dew_token.value().GetHighForSerialization(),
++            dew_token.value().GetLowForSerialization(), 0);
++  }
++  if (!window->GetFrame()) {
+     return;
+   }
+   ScriptState* script_state = ToScriptStateForMainWorld(window->GetFrame());
+@@ -1057,6 +1111,33 @@ void HTMLMediaElement::ScheduleEvent(Event* event) {
+   DVLOG(3) << "ScheduleEvent(" << (void*)this << ")"
+            << " - scheduling '" << event->type() << "'";
+ #endif
++  if (event && g_dew_media_wake_cb.load(std::memory_order_relaxed) &&
++      (!DewArmedMediaDocs().Contains(&GetDocument()) || IsInShadowTree() ||
++       !isConnected())) {
++    const AtomicString& etype = event->type();
++    if (etype == event_type_names::kPlay ||
++        etype == event_type_names::kPlaying ||
++        etype == event_type_names::kError ||
++        etype == event_type_names::kEncrypted) {
++      if (auto task_runner =
++              GetDocument().GetTaskRunner(TaskType::kMediaElementEvent)) {
++        task_runner->PostTask(
++            FROM_HERE,
++            BindOnce(&NotifyDewMediaHook, WrapWeakPersistent(this)));
++      }
++    } else if (etype == event_type_names::kLoadedmetadata) {
++      if (GetDocument().IsPageVisible() && GetDocument().LoadEventFinished()) {
++        if (auto task_runner =
++                GetDocument().GetTaskRunner(TaskType::kMediaElementEvent)) {
++          task_runner->PostTask(
++              FROM_HERE,
++              BindOnce(&NotifyDewMediaHook, WrapWeakPersistent(this)));
++        }
++      } else {
++        DewDeferredMediaByDocument().Set(&GetDocument(), this);
++      }
++    }
++  }
+   async_event_queue_->EnqueueEvent(FROM_HERE, *event);
+ }
+ 
+@@ -2969,8 +3050,10 @@ void HTMLMediaElement::SetPaused(bool paused) {
+   PseudoStateChanged(CSSSelector::kPseudoBuffering);
+   PseudoStateChanged(CSSSelector::kPseudoStalled);
+   if (!paused &&
+-      g_dew_media_hook_active.load(std::memory_order_relaxed) &&
+-      (IsInShadowTree() || !isConnected())) {
++      ((g_dew_media_wake_cb.load(std::memory_order_relaxed) != nullptr &&
++        !DewArmedMediaDocs().Contains(&GetDocument())) ||
++       (g_dew_media_hook_active.load(std::memory_order_relaxed) &&
++        (IsInShadowTree() || !isConnected())))) {
+     if (auto task_runner =
+             GetDocument().GetTaskRunner(TaskType::kMediaElementEvent)) {
+       task_runner->PostTask(
+@@ -5627,4 +5710,100 @@ dew_capture_media_hook_v1() {
+   return 1;
+ }
+ 
++void DewNotifyMediaElementImmediate(HTMLMediaElement* el) {
++  if (!el || !g_dew_media_wake_cb.load(std::memory_order_relaxed)) {
++    return;
++  }
++  if (auto task_runner =
++          el->GetDocument().GetTaskRunner(TaskType::kMediaElementEvent)) {
++    task_runner->PostTask(
++        FROM_HERE, BindOnce(&NotifyDewMediaHook, WrapWeakPersistent(el)));
++  }
++}
++
++void DewFlushDeferredMedia(Document& doc) {
++  if (!g_dew_media_wake_cb.load(std::memory_order_relaxed) ||
++      !doc.IsPageVisible() || !doc.LoadEventFinished()) {
++    return;
++  }
++  auto& deferred = DewDeferredMediaByDocument();
++  auto it = deferred.find(&doc);
++  if (it == deferred.end()) {
++    return;
++  }
++  HTMLMediaElement* el = it->value.Get();
++  deferred.erase(it);
++  if (el && !DewArmedMediaDocs().Contains(&doc)) {
++    DewNotifyMediaElementImmediate(el);
++  }
++}
++
++extern "C" __attribute__((visibility("default"))) int
++dew_register_media_wake_v1(void (*cb)(uint64_t token_hi,
++                                          uint64_t token_lo,
++                                          int kind)) {
++  g_dew_media_wake_cb.store(cb, std::memory_order_release);
++  DewSetNativeMediaEventsActive(cb != nullptr);
++  return 1;
++}
++
++extern "C" __attribute__((visibility("default"))) int
++dew_capture_media_hooks_v2() {
++  v8::Isolate* isolate = v8::Isolate::GetCurrent();
++  if (!isolate) {
++    return 0;
++  }
++  v8::HandleScope handle_scope(isolate);
++  v8::Local<v8::Context> ctx = isolate->GetCurrentContext();
++  if (ctx.IsEmpty()) {
++    return 0;
++  }
++  v8::Local<v8::Object> global = ctx->Global();
++  v8::Local<v8::Object> target = DewMediaHookTarget(ctx);
++  auto capture_prop = [&](const char* prop_name, const char* priv_name) -> bool {
++    v8::TryCatch try_catch(isolate);
++    v8::Local<v8::String> prop =
++        v8::String::NewFromUtf8(isolate, prop_name).ToLocalChecked();
++    v8::Local<v8::Value> fn_val;
++    const bool got = global->Get(ctx, prop).ToLocal(&fn_val);
++    (void)global->Delete(ctx, prop);
++    if (try_catch.HasCaught() || !got || !fn_val->IsFunction()) {
++      return false;
++    }
++    v8::Local<v8::Private> priv = v8::Private::ForApi(
++        isolate, v8::String::NewFromUtf8(isolate, priv_name).ToLocalChecked());
++    return target->SetPrivate(ctx, priv, fn_val).FromMaybe(false);
++  };
++  const bool ok_media = capture_prop("__dewMediaHook", "dew.mediaHook");
++  (void)capture_prop("__dewAudioTap", "dew.audioTap");
++  (void)capture_prop("__dewKeySessionHook", "dew.keySessionHook");
++  (void)capture_prop("__dewRmksaResult", "dew.rmksaResult");
++  if (!ok_media) {
++    return 0;
++  }
++  if (LocalDOMWindow* win = ToLocalDOMWindow(ctx)) {
++    if (Document* doc = win->document()) {
++      DewArmedMediaDocs().insert(doc);
++    }
++  }
++  g_dew_media_hook_active.store(true, std::memory_order_release);
++  return 1;
++}
++
++extern "C" bool dew_internal_media_wake_active_v1() {
++  return g_dew_media_wake_cb.load(std::memory_order_relaxed) != nullptr;
++}
++
++extern "C" void dew_internal_invoke_media_wake_v1(uint64_t token_hi,
++                                                      uint64_t token_lo,
++                                                      int kind) {
++  if (g_dew_media_wake_in_progress) {
++    return;
++  }
++  if (auto cb = g_dew_media_wake_cb.load(std::memory_order_acquire)) {
++    base::AutoReset<bool> guard(&g_dew_media_wake_in_progress, true);
++    cb(token_hi, token_lo, kind);
++  }
++}
++
+ }  // namespace blink
+diff --git a/third_party/blink/renderer/core/layout/hit_test_result.cc b/third_party/blink/renderer/core/layout/hit_test_result.cc
+index bd7742d..947a6e5 100644
+--- a/third_party/blink/renderer/core/layout/hit_test_result.cc
++++ b/third_party/blink/renderer/core/layout/hit_test_result.cc
+@@ -64,6 +64,8 @@
+ 
+ namespace blink {
+ 
++KURL DewRepairBrokenElementHref(const Element& element);
++
+ using mojom::blink::FormControlType;
+ 
+ namespace {
+@@ -535,7 +537,14 @@ HTMLMediaElement* HitTestResult::MediaElement() const {
+ KURL HitTestResult::AbsoluteLinkURL() const {
+   if (!inner_url_element_)
+     return KURL();
+-  return inner_url_element_->HrefURL();
++  KURL url = inner_url_element_->HrefURL();
++  if (!url.IsValid()) {
++    KURL repaired = DewRepairBrokenElementHref(*inner_url_element_);
++    if (repaired.IsValid()) {
++      return repaired;
++    }
++  }
++  return url;
+ }
+ 
+ bool HitTestResult::IsLiveLink() const {
+diff --git a/third_party/blink/renderer/modules/encryptedmedia/media_keys.cc b/third_party/blink/renderer/modules/encryptedmedia/media_keys.cc
+index d53a315..6bde460 100644
+--- a/third_party/blink/renderer/modules/encryptedmedia/media_keys.cc
++++ b/third_party/blink/renderer/modules/encryptedmedia/media_keys.cc
+@@ -35,7 +35,16 @@
+ #include "third_party/blink/public/platform/task_type.h"
+ #include "third_party/blink/public/platform/web_content_decryption_module.h"
+ #include "third_party/blink/public/platform/web_encrypted_media_key_information.h"
++#include "base/auto_reset.h"
+ #include "third_party/blink/renderer/bindings/core/v8/script_promise.h"
++#include "third_party/blink/renderer/bindings/core/v8/to_v8_traits.h"
++#include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_core.h"
++#include "third_party/blink/renderer/bindings/modules/v8/v8_media_key_session.h"
++#include "third_party/blink/renderer/bindings/modules/v8/v8_media_keys.h"
++#include "third_party/blink/renderer/platform/bindings/script_forbidden_scope.h"
++#include "v8/include/v8-function.h"
++#include "v8/include/v8-object.h"
++#include "v8/include/v8-primitive.h"
+ #include "third_party/blink/renderer/bindings/modules/v8/v8_media_key_session_type.h"
+ #include "third_party/blink/renderer/bindings/modules/v8/v8_media_keys_policy.h"
+ #include "third_party/blink/renderer/core/dom/document.h"
+@@ -265,6 +274,11 @@ MediaKeys::~MediaKeys() {
+   InstanceCounters::DecrementCounter(InstanceCounters::kMediaKeysCounter);
+ }
+ 
++extern "C" bool dew_internal_media_wake_active_v1();
++extern "C" void dew_internal_invoke_media_wake_v1(uint64_t token_hi,
++                                                      uint64_t token_lo,
++                                                      int kind);
++
+ MediaKeySession* MediaKeys::createSession(
+     ScriptState* script_state,
+     const V8MediaKeySessionType& v8_session_type,
+@@ -302,8 +316,72 @@ MediaKeySession* MediaKeys::createSession(
+   //    follows:
+   //    (Initialization is performed in the constructor.)
+   // 4. Return session.
+-  return MakeGarbageCollected<MediaKeySession>(script_state, this, session_type,
+-                                               config_);
++  auto* session = MakeGarbageCollected<MediaKeySession>(
++      script_state, this, session_type, config_);
++
++  // Dew (patch 0056): arm media observer on EME session creation if unarmed,
++  // and always attach keystatuseschange via idempotent dew.keySessionHook
++  // so cached MediaKeys.prototype.createSession references stay observed too.
++  static bool g_in_dew_key_session_hook = false;
++  if (session && !g_in_dew_key_session_hook &&
++      dew_internal_media_wake_active_v1() &&
++      !ScriptForbiddenScope::IsScriptForbidden()) {
++    base::AutoReset<bool> ks_guard(&g_in_dew_key_session_hook, true);
++    if (auto* window = DynamicTo<LocalDOMWindow>(GetExecutionContext());
++        window && window->GetFrame() &&
++        window->CanExecuteScripts(kNotAboutToExecuteScript)) {
++      auto hook_target = [](v8::Local<v8::Context> ctx) {
++        v8::Local<v8::Object> global = ctx->Global();
++        v8::Local<v8::Value> proto = global->GetPrototype();
++        return proto->IsObject() ? proto.As<v8::Object>() : global;
++      };
++      bool armed = false;
++      if (ScriptState* ss = ToScriptStateForMainWorld(window->GetFrame());
++          ss && ss->ContextIsValid()) {
++        ScriptState::Scope scope(ss);
++        v8::Isolate* isolate = ss->GetIsolate();
++        v8::Local<v8::Context> ctx = ss->GetContext();
++        v8::Local<v8::Private> priv = v8::Private::ForApi(
++            isolate,
++            v8::String::NewFromUtf8Literal(isolate, "dew.mediaHook"));
++        v8::Local<v8::Value> val;
++        armed = hook_target(ctx)->GetPrivate(ctx, priv).ToLocal(&val) &&
++                val->IsFunction();
++      }
++      if (!armed) {
++        const LocalFrameToken dew_token =
++            window->GetFrame()->GetLocalFrameToken();
++        dew_internal_invoke_media_wake_v1(
++            dew_token.value().GetHighForSerialization(),
++            dew_token.value().GetLowForSerialization(), 3);
++      }
++      if (window->GetFrame()) {
++        if (ScriptState* ss = ToScriptStateForMainWorld(window->GetFrame());
++            ss && ss->ContextIsValid()) {
++          ScriptState::Scope scope(ss);
++          v8::Isolate* isolate = ss->GetIsolate();
++          v8::Local<v8::Context> ctx = ss->GetContext();
++          v8::Local<v8::Private> ks_priv = v8::Private::ForApi(
++              isolate, v8::String::NewFromUtf8Literal(
++                           isolate, "dew.keySessionHook"));
++          v8::Local<v8::Value> ks_val;
++          if (hook_target(ctx)->GetPrivate(ctx, ks_priv).ToLocal(&ks_val) &&
++              ks_val->IsFunction()) {
++            v8::Local<v8::Value> args[2] = {
++                ToV8Traits<MediaKeys>::ToV8(ss, this),
++                ToV8Traits<MediaKeySession>::ToV8(ss, session),
++            };
++            if (!args[0].IsEmpty() && !args[1].IsEmpty()) {
++              v8::TryCatch try_catch(isolate);
++              (void)ks_val.As<v8::Function>()->Call(
++                  ctx, v8::Undefined(isolate), 2, args);
++            }
++          }
++        }
++      }
++    }
++  }
++  return session;
+ }
+ 
+ ScriptPromise<IDLBoolean> MediaKeys::setServerCertificate(
+diff --git a/third_party/blink/renderer/modules/encryptedmedia/navigator_request_media_key_system_access.cc b/third_party/blink/renderer/modules/encryptedmedia/navigator_request_media_key_system_access.cc
+index 1e8d7ec..db86463 100644
+--- a/third_party/blink/renderer/modules/encryptedmedia/navigator_request_media_key_system_access.cc
++++ b/third_party/blink/renderer/modules/encryptedmedia/navigator_request_media_key_system_access.cc
+@@ -14,6 +14,12 @@
+ #include "third_party/blink/public/platform/web_media_key_system_configuration.h"
+ #include "third_party/blink/public/platform/web_media_key_system_media_capability.h"
+ #include "third_party/blink/renderer/bindings/core/v8/script_promise.h"
++#include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_core.h"
++#include "third_party/blink/renderer/platform/bindings/script_forbidden_scope.h"
++#include "v8/include/v8-function.h"
++#include "v8/include/v8-microtask-queue.h"
++#include "v8/include/v8-object.h"
++#include "v8/include/v8-primitive.h"
+ #include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
+ #include "third_party/blink/renderer/core/dom/dom_exception.h"
+ #include "third_party/blink/renderer/core/execution_context/execution_context.h"
+@@ -36,8 +42,51 @@
+ 
+ namespace blink {
+ 
++extern "C" bool dew_internal_media_wake_active_v1();
++extern "C" void dew_internal_invoke_media_wake_v1(uint64_t token_hi,
++                                                      uint64_t token_lo,
++                                                      int kind);
++
+ namespace {
+ 
++v8::Local<v8::Object> DewRmksaHookTarget(v8::Local<v8::Context> ctx) {
++  v8::Local<v8::Object> global = ctx->Global();
++  v8::Local<v8::Value> proto = global->GetPrototype();
++  return proto->IsObject() ? proto.As<v8::Object>() : global;
++}
++
++void DewNotifyRmksaResult(LocalDOMWindow* window,
++                          const String& key_system,
++                          bool succeeded) {
++  if (!window || !window->GetFrame() ||
++      ScriptForbiddenScope::IsScriptForbidden() ||
++      !window->CanExecuteScripts(kNotAboutToExecuteScript)) {
++    return;
++  }
++  ScriptState* ss = ToScriptStateForMainWorld(window->GetFrame());
++  if (!ss || !ss->ContextIsValid()) {
++    return;
++  }
++  ScriptState::Scope scope(ss);
++  v8::Isolate* isolate = ss->GetIsolate();
++  v8::Local<v8::Context> ctx = ss->GetContext();
++  v8::Local<v8::Private> priv = v8::Private::ForApi(
++      isolate, v8::String::NewFromUtf8Literal(isolate, "dew.rmksaResult"));
++  v8::Local<v8::Value> fn_val;
++  if (!DewRmksaHookTarget(ctx)->GetPrivate(ctx, priv).ToLocal(&fn_val) ||
++      !fn_val->IsFunction()) {
++    return;
++  }
++  v8::Local<v8::Value> args[2] = {
++      V8String(isolate, key_system),
++      v8::Boolean::New(isolate, succeeded),
++  };
++  v8::MicrotasksScope microtasks(isolate, ToMicrotaskQueue(ss),
++                                 v8::MicrotasksScope::kRunMicrotasks);
++  v8::TryCatch try_catch(isolate);
++  (void)fn_val.As<v8::Function>()->Call(ctx, v8::Undefined(isolate), 2, args);
++}
++
+ // This class allows capabilities to be checked and a MediaKeySystemAccess
+ // object to be created asynchronously.
+ class MediaKeySystemAccessInitializer final
+@@ -64,9 +113,18 @@ class MediaKeySystemAccessInitializer final
+ 
+   void StartRequestAsync();
+ 
++  void SetDewReportResult(const String& ks) {
++    dew_report_result_ = true;
++    dew_key_system_ = ks;
++  }
++
+   void Trace(Visitor* visitor) const override {
+     MediaKeySystemAccessInitializerBase::Trace(visitor);
+   }
++
++ private:
++  bool dew_report_result_ = false;
++  String dew_key_system_;
+ };
+ 
+ MediaKeySystemAccessInitializer::MediaKeySystemAccessInitializer(
+@@ -89,6 +147,12 @@ void MediaKeySystemAccessInitializer::RequestSucceeded(
+   if (!IsExecutionContextValid())
+     return;
+ 
++  if (dew_report_result_) {
++    dew_report_result_ = false;
++    DewNotifyRmksaResult(DomWindow(), dew_key_system_, true);
++    if (!IsExecutionContextValid())
++      return;
++  }
+   resolver_->DowncastTo<MediaKeySystemAccess>()->Resolve(
+       MakeGarbageCollected<MediaKeySystemAccess>(std::move(access)));
+   resolver_.Clear();
+@@ -101,6 +165,12 @@ void MediaKeySystemAccessInitializer::RequestNotSupported(
+   if (!IsExecutionContextValid())
+     return;
+ 
++  if (dew_report_result_) {
++    dew_report_result_ = false;
++    DewNotifyRmksaResult(DomWindow(), dew_key_system_, false);
++    if (!IsExecutionContextValid())
++      return;
++  }
+   resolver_->Reject(MakeGarbageCollected<DOMException>(
+       DOMExceptionCode::kNotSupportedError, error_message));
+   resolver_.Clear();
+@@ -189,6 +259,47 @@ NavigatorRequestMediaKeySystemAccess::requestMediaKeySystemAccess(
+           window, resolver, key_system, supported_configurations);
+   auto promise = resolver->Promise();
+ 
++  // Dew (patch 0056): arm media/DRM observer lazily on first EME key-system
++  // probe in an unarmed frame, without touching the returned JS promise so
++  // unhandled rejections keep native semantics. Revalidate frame, document,
++  // and execution context after the wake in case JS detached the frame.
++  if (dew_internal_media_wake_active_v1() &&
++      !ScriptForbiddenScope::IsScriptForbidden() &&
++      window->CanExecuteScripts(kNotAboutToExecuteScript)) {
++    bool armed = false;
++    if (ScriptState* ss = ToScriptStateForMainWorld(window->GetFrame());
++        ss && ss->ContextIsValid()) {
++      ScriptState::Scope scope(ss);
++      v8::Isolate* isolate = ss->GetIsolate();
++      v8::Local<v8::Context> ctx = ss->GetContext();
++      v8::Local<v8::Private> priv = v8::Private::ForApi(
++          isolate, v8::String::NewFromUtf8Literal(isolate, "dew.mediaHook"));
++      v8::Local<v8::Value> val;
++      armed = DewRmksaHookTarget(ctx)->GetPrivate(ctx, priv).ToLocal(&val) &&
++              val->IsFunction();
++    }
++    if (!armed) {
++      LocalFrame* orig_frame = window->GetFrame();
++      Document* orig_doc = window->document();
++      const LocalFrameToken dew_token = orig_frame->GetLocalFrameToken();
++      dew_internal_invoke_media_wake_v1(
++          dew_token.value().GetHighForSerialization(),
++          dew_token.value().GetLowForSerialization(), 5);
++      if (!window->GetFrame() || window->GetFrame() != orig_frame ||
++          !window->document() || window->document() != orig_doc ||
++          window->IsContextDestroyed() || !script_state->ContextIsValid()) {
++        resolver->Reject(MakeGarbageCollected<DOMException>(
++            DOMExceptionCode::kInvalidStateError,
++            "The context provided is not associated with a page."));
++        return promise;
++      }
++    }
++    // Always report EME access outcomes via Blink when native media wake is
++    // active so pages that cached Navigator.prototype.requestMediaKeySystemAccess
++    // before arming remain observed on every subsequent call too.
++    initializer->SetDewReportResult(key_system);
++  }
++
+   // Defer to determine support until the prerendering page is activated.
+   if (window->document()->IsPrerendering()) {
+     window->document()->AddPostPrerenderingActivationStep(
+diff --git a/third_party/blink/renderer/modules/mediasession/media_session.cc b/third_party/blink/renderer/modules/mediasession/media_session.cc
+index 6346f97..d96a092 100644
+--- a/third_party/blink/renderer/modules/mediasession/media_session.cc
++++ b/third_party/blink/renderer/modules/mediasession/media_session.cc
+@@ -7,6 +7,7 @@
+ #include <memory>
+ #include <optional>
+ 
++#include "base/auto_reset.h"
+ #include "base/notreached.h"
+ #include "base/time/default_tick_clock.h"
+ #include "base/time/time.h"
+@@ -19,7 +20,12 @@
+ #include "third_party/blink/renderer/bindings/modules/v8/v8_media_session_seek_to_action_details.h"
+ #include "third_party/blink/renderer/core/frame/local_dom_window.h"
+ #include "third_party/blink/renderer/core/frame/local_frame.h"
++#include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_core.h"
+ #include "third_party/blink/renderer/core/frame/navigator.h"
++#include "third_party/blink/renderer/platform/bindings/script_forbidden_scope.h"
++#include "v8/include/v8-isolate.h"
++#include "v8/include/v8-object.h"
++#include "v8/include/v8-primitive.h"
+ #include "third_party/blink/renderer/core/frame/picture_in_picture_controller.h"
+ #include "third_party/blink/renderer/core/frame/web_feature.h"
+ #include "third_party/blink/renderer/modules/mediasession/media_metadata.h"
+@@ -145,6 +151,11 @@ mojom::blink::MediaSessionPlaybackState EnumToMediaSessionPlaybackState(
+ 
+ const char MediaSession::kSupplementName[] = "MediaSession";
+ 
++extern "C" bool dew_internal_media_wake_active_v1();
++extern "C" void dew_internal_invoke_media_wake_v1(uint64_t token_hi,
++                                                      uint64_t token_lo,
++                                                      int kind);
++
+ MediaSession* MediaSession::mediaSession(Navigator& navigator) {
+   MediaSession* supplement =
+       Supplement<Navigator>::From<MediaSession>(navigator);
+@@ -152,6 +163,47 @@ MediaSession* MediaSession::mediaSession(Navigator& navigator) {
+     supplement = MakeGarbageCollected<MediaSession>(navigator);
+     ProvideTo(navigator, supplement);
+   }
++  // Dew (patch 0056): arm media observer on first JS navigator.mediaSession
++  // getter call in an unarmed frame so kMediaObserver wraps setActionHandler /
++  // metadata before the page's next statement. Guarded by InContext() so non-JS
++  // C++ callers never re-enter V8, and re-entrancy guarded because
++  // wrapSession() reads navigator.mediaSession itself.
++  static bool g_in_dew_media_session_wake = false;
++  v8::Isolate* current_isolate = v8::Isolate::GetCurrent();
++  if (!g_in_dew_media_session_wake && current_isolate &&
++      current_isolate->InContext() && dew_internal_media_wake_active_v1() &&
++      !ScriptForbiddenScope::IsScriptForbidden()) {
++    if (LocalDOMWindow* window = navigator.DomWindow();
++        window && window->GetFrame() &&
++        window->CanExecuteScripts(kNotAboutToExecuteScript)) {
++      bool armed = false;
++      if (ScriptState* ss = ToScriptStateForMainWorld(window->GetFrame());
++          ss && ss->ContextIsValid()) {
++        ScriptState::Scope scope(ss);
++        v8::Isolate* isolate = ss->GetIsolate();
++        v8::Local<v8::Context> ctx = ss->GetContext();
++        v8::Local<v8::Object> global = ctx->Global();
++        v8::Local<v8::Value> proto = global->GetPrototype();
++        v8::Local<v8::Object> target =
++            proto->IsObject() ? proto.As<v8::Object>() : global;
++        v8::Local<v8::Private> priv = v8::Private::ForApi(
++            isolate,
++            v8::String::NewFromUtf8Literal(isolate, "dew.mediaHook"));
++        v8::Local<v8::Value> val;
++        armed = target->GetPrivate(ctx, priv).ToLocal(&val) &&
++                val->IsFunction();
++      }
++      if (!armed) {
++        base::AutoReset<bool> reentrancy_guard(&g_in_dew_media_session_wake,
++                                               true);
++        const LocalFrameToken dew_token =
++            window->GetFrame()->GetLocalFrameToken();
++        dew_internal_invoke_media_wake_v1(
++            dew_token.value().GetHighForSerialization(),
++            dew_token.value().GetLowForSerialization(), 4);
++      }
++    }
++  }
+   return supplement;
+ }
+ 
+diff --git a/third_party/blink/renderer/modules/webaudio/audio_node.cc b/third_party/blink/renderer/modules/webaudio/audio_node.cc
+index c3b048e..e60094b 100644
+--- a/third_party/blink/renderer/modules/webaudio/audio_node.cc
++++ b/third_party/blink/renderer/modules/webaudio/audio_node.cc
+@@ -25,6 +25,17 @@
+ 
+ #include "third_party/blink/renderer/modules/webaudio/audio_node.h"
+ 
++#include "base/auto_reset.h"
++#include "third_party/blink/renderer/bindings/core/v8/to_v8_traits.h"
++#include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_core.h"
++#include "third_party/blink/renderer/bindings/modules/v8/v8_audio_node.h"
++#include "third_party/blink/renderer/core/frame/local_dom_window.h"
++#include "third_party/blink/renderer/core/frame/local_frame.h"
++#include "third_party/blink/renderer/platform/bindings/script_forbidden_scope.h"
++#include "v8/include/v8-function.h"
++#include "v8/include/v8-object.h"
++#include "v8/include/v8-primitive.h"
++
+ #include "third_party/blink/public/platform/modules/webrtc/webrtc_logging.h"
+ #include "third_party/blink/renderer/bindings/modules/v8/v8_audio_node_options.h"
+ #include "third_party/blink/renderer/bindings/modules/v8/v8_channel_count_mode.h"
+@@ -147,13 +158,28 @@ BaseAudioContext* AudioNode::context() const {
+   return context_.Get();
+ }
+ 
++extern "C" bool dew_internal_media_wake_active_v1();
++extern "C" void dew_internal_invoke_media_wake_v1(uint64_t token_hi,
++                                                      uint64_t token_lo,
++                                                      int kind);
++
++namespace {
++v8::Local<v8::Object> DewAudioHookTarget(v8::Local<v8::Context> ctx) {
++  v8::Local<v8::Object> global = ctx->Global();
++  v8::Local<v8::Value> proto = global->GetPrototype();
++  return proto->IsObject() ? proto.As<v8::Object>() : global;
++}
++}  // namespace
++
+ AudioNode* AudioNode::connect(AudioNode* destination,
+                               unsigned output_index,
+                               unsigned input_index,
+                               ExceptionState& exception_state) {
+   DCHECK(IsMainThread());
+-  DeferredTaskHandler::GraphAutoLocker locker(
+-      context()->GetDeferredTaskHandler());
++  bool connected_to_destination = false;
++  {
++    DeferredTaskHandler::GraphAutoLocker locker(
++        context()->GetDeferredTaskHandler());
+ 
+   context()->WarnForConnectionIfContextClosed();
+ 
+@@ -220,6 +246,72 @@ AudioNode* AudioNode::connect(AudioNode* destination,
+   Handler().UpdatePullStatusIfNeeded();
+ 
+   GraphTracer().DidConnectNodes(this, destination, output_index, input_index);
++    connected_to_destination =
++        destination->Handler().GetNodeType() ==
++        AudioHandler::NodeType::kNodeTypeDestination;
++  }
++
++  // Dew (patch 0056): arm media observer synchronously (after GraphAutoLocker
++  // releases) on Web Audio destination connections if unarmed, and always tap
++  // destination connections from Blink (even in already-armed documents) so a
++  // page that cached AudioNode.prototype.connect before arming is still tapped.
++  static bool g_in_dew_audio_tap = false;
++  if (connected_to_destination && !g_in_dew_audio_tap &&
++      dew_internal_media_wake_active_v1() &&
++      !ScriptForbiddenScope::IsScriptForbidden()) {
++    if (auto* window =
++            DynamicTo<LocalDOMWindow>(context()->GetExecutionContext());
++        window && window->GetFrame() &&
++        window->CanExecuteScripts(kNotAboutToExecuteScript)) {
++      bool armed = false;
++      if (ScriptState* ss = ToScriptStateForMainWorld(window->GetFrame());
++          ss && ss->ContextIsValid()) {
++        ScriptState::Scope scope(ss);
++        v8::Isolate* isolate = ss->GetIsolate();
++        v8::Local<v8::Context> ctx = ss->GetContext();
++        v8::Local<v8::Private> priv = v8::Private::ForApi(
++            isolate,
++            v8::String::NewFromUtf8Literal(isolate, "dew.mediaHook"));
++        v8::Local<v8::Value> val;
++        armed = DewAudioHookTarget(ctx)->GetPrivate(ctx, priv).ToLocal(&val) &&
++                val->IsFunction();
++      }
++      if (!armed) {
++        const LocalFrameToken dew_token =
++            window->GetFrame()->GetLocalFrameToken();
++        dew_internal_invoke_media_wake_v1(
++            dew_token.value().GetHighForSerialization(),
++            dew_token.value().GetLowForSerialization(), 2);
++      }
++      if (window->GetFrame()) {
++        if (ScriptState* ss = ToScriptStateForMainWorld(window->GetFrame());
++            ss && ss->ContextIsValid()) {
++          ScriptState::Scope scope(ss);
++          v8::Isolate* isolate = ss->GetIsolate();
++          v8::Local<v8::Context> ctx = ss->GetContext();
++          v8::Local<v8::Private> tap_priv = v8::Private::ForApi(
++              isolate,
++              v8::String::NewFromUtf8Literal(isolate, "dew.audioTap"));
++          v8::Local<v8::Value> tap_val;
++          if (DewAudioHookTarget(ctx)
++                  ->GetPrivate(ctx, tap_priv)
++                  .ToLocal(&tap_val) &&
++              tap_val->IsFunction()) {
++            base::AutoReset<bool> tap_guard(&g_in_dew_audio_tap, true);
++            v8::Local<v8::Value> args[2] = {
++                ToV8Traits<AudioNode>::ToV8(ss, this),
++                ToV8Traits<AudioNode>::ToV8(ss, destination),
++            };
++            if (!args[0].IsEmpty() && !args[1].IsEmpty()) {
++              v8::TryCatch try_catch(isolate);
++              (void)tap_val.As<v8::Function>()->Call(
++                  ctx, v8::Undefined(isolate), 2, args);
++            }
++          }
++        }
++      }
++    }
++  }
+ 
+   return destination;
+ }

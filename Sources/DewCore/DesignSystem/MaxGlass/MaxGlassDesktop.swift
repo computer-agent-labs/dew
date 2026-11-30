@@ -1,7 +1,7 @@
 import AppKit
 import ImageIO
 
-/// What a screen's desktop really shows, for the twin's wallpaper glass (`MaxGlassWallpaper`). `NSWorkspace`'s
+/// What a screen's desktop really shows, for the app's wallpaper glass (`MaxGlassWallpaper`). `NSWorkspace`'s
 /// `desktopImageURL` only knows picture files: for a solid-colour wallpaper (System Settings › Wallpaper › Colors) and
 /// for wallpapers macOS draws itself (dynamic, Aerials, Sequoia…) it hands back the stock
 /// `/System/Library/CoreServices/DefaultDesktop.heic` instead (an Electric Blue desktop came out as the stock

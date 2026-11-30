@@ -1,9 +1,6 @@
 import AppKit
 import DewCore
 
-// SwiftUI's side (the `.hintAnchor(...)` modifiers and their NSViewRepresentable) is in HintAnchors+SwiftUI.swift, so the
-// AppKit twin compiles HintSystem's anchors without SwiftUI.
-
 /// Where the controls Tips point at are on screen: an always-on copy of the `E2EViewFrames` idea (that one only exists
 /// under `--e2e`). A control tags itself with `.hintAnchor(...)`; the tag is a background view that takes no clicks and
 /// doesn't affect layout, and its frame is read only when a hint asks (nothing is measured per frame).
@@ -133,15 +130,5 @@ enum HintAnchors {
       if !rect.isNull, rect.width >= 8, rect.height >= 8 { return rect }
     }
     return nil
-  }
-}
-
-/// A control's tag (`.hintAnchor(...)`'s background view): it takes no clicks and registers itself while in a window.
-final class HintAnchorProbeView: NSView {
-  var key = ""
-  override func hitTest(_ point: NSPoint) -> NSView? { nil }
-  override func viewDidMoveToWindow() {
-    super.viewDidMoveToWindow()
-    if window != nil { HintAnchors.register(self, key: key) } else { HintAnchors.unregister(self, key: key) }
   }
 }

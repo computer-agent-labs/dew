@@ -42,9 +42,23 @@ public final class PreviewCommandContext: CommandContext {
     themePickerRequests += 1
   }
   public var notificationSetting: WebNotificationSetting = .all
+  public var sidebarPlacement: SidebarPlacement = .left
   public var highRefreshRate: HighRefreshRate = .pluggedIn
   /// What `setHighRefreshRate` answers (tests: an engine without patch 0027 answers false).
   public var highRefreshRateIsLive = true
+  /// Developer mode (tests turn it on).
+  public var developerMode = false
+  public var showsDeveloperMode: Bool { developerMode }
+  /// An engine with FedCM (tests turn it on): Websites › "Sign-in prompts" exists.
+  public var signInPromptsAvailable = false
+  public var showsSignInPrompts: Bool { signInPromptsAvailable }
+  public var activePageRunsWithoutDew = false
+  public var activePageIsChromium = true
+  public var developerActions: [DeveloperAction] = []
+  public func performDeveloperAction(_ action: DeveloperAction) { developerActions.append(action) }
+  public var developerSpeeds: [DeveloperSpeed.Control: DeveloperSpeed] = [:]
+  public func developerSpeed(_ control: DeveloperSpeed.Control) -> DeveloperSpeed { developerSpeeds[control] ?? .normal }
+  public func setDeveloperSpeed(_ control: DeveloperSpeed.Control, _ speed: DeveloperSpeed) { developerSpeeds[control] = speed }
   @discardableResult
   public func setHighRefreshRate(_ mode: HighRefreshRate) -> Bool {
     highRefreshRate = mode
@@ -237,9 +251,9 @@ public final class PreviewCommandContext: CommandContext {
   public func showDevTools(_ tabID: UUID) { record("showDevTools(\(tabID))") }
   public func startAgentPick(_ tabID: UUID) { record("startAgentPick(\(tabID))") }
   public func printPage(_ tabID: UUID) { record("printPage(\(tabID))") }
-  public func evaluatePageScript(_ tabID: UUID, script: String, mainFrameOnly: Bool) {
+  public func runPageFocusScript(_ tabID: UUID, script: String, mainFrameOnly: Bool) {
     scripts.append((tabID, script))
-    record("evaluatePageScript(\(tabID),mainFrameOnly:\(mainFrameOnly))")
+    record("runPageFocusScript(\(tabID),mainFrameOnly:\(mainFrameOnly))")
   }
 
   // MARK: Workspaces

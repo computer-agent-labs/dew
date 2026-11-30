@@ -10,10 +10,9 @@ extension AppExtras {
 /// show.
 @MainActor
 protocol SidebarExtras: AnyObject {
-  /// The Agents hub's own rows (its New chat and a section's label), applied to `current` when it's the right kind,
-  /// else made. `kind` is the AppKit app's row kind (`RowContent.Kind`); generic because the SwiftUI app builds this
-  /// file too and has no such kind.
-  func hubRow<Kind>(_ kind: Kind, reusing current: NSView?, app: AppState) -> NSView?
+  /// The Agents hub's own rows (`RowContent.Kind.newChat`, `.liveWall`, `.hubHeader`), applied to `current` when it's
+  /// the right kind, else made.
+  func hubRow(_ kind: RowContent.Kind, reusing current: NSView?, app: AppState) -> NSView?
   /// Whether `view` is one of the hub's rows (`hubRow`): a row that isn't built yet never reuses one.
   func isHubRow(_ view: NSView) -> Bool
   /// An agent thread's icon (`AgentThreadIconLook`), at `size` points, square.

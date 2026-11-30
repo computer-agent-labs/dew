@@ -29,21 +29,46 @@ final class DewBackgroundMenusTests: XCTestCase {
     XCTAssertFalse(DewBackgroundMenus.opensMenu(nil))
   }
 
-  func testAMarkedControlOpensAMenuWhereItIsShown() {
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
+  /// A view marked `opensMenu(_:)` (a ⋯ button that pops its menu up): a click on it, or on anything in it, lists its items
+  /// as they are at the click and a pick runs one; a view over it takes the click, and a hidden or removed one isn't hit.
+  func testAMarkedViewOpensAMenuWhereItIsShownAndListsItsItems() {
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
     let content = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
     window.contentView = content
-    let probe = MenuControlProbeView(frame: NSRect(x: 10, y: 10, width: 30, height: 20))
-    content.addSubview(probe)
-    XCTAssertTrue(DewBackgroundMenus.opensMenu(at: NSPoint(x: 20, y: 20), in: window))
+    var picked: [String] = [], title = "Rename"
+    let marked = NSView(frame: NSRect(x: 10, y: 10, width: 30, height: 20))
+    marked.opensMenu { [.button(title) { picked.append("rename") }, .menu("Color", [.button("Blue") { picked.append("blue") }])] }
+    let inside = NSView(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
+    marked.addSubview(inside)
+    content.addSubview(marked)
+    let point = NSPoint(x: 15, y: 15)
+    XCTAssertTrue(DewBackgroundMenus.opensMenu(at: point, in: window), "on what's inside it")
+    XCTAssertTrue(DewBackgroundMenus.opensMenu(at: NSPoint(x: 35, y: 25), in: window))
     XCTAssertFalse(DewBackgroundMenus.opensMenu(at: NSPoint(x: 100, y: 100), in: window), "elsewhere in the window")
-    let other = NSWindow(contentRect: window.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-    XCTAssertFalse(DewBackgroundMenus.opensMenu(at: NSPoint(x: 20, y: 20), in: other), "in another window")
-    probe.isHidden = true
-    XCTAssertFalse(DewBackgroundMenus.opensMenu(at: NSPoint(x: 20, y: 20), in: window), "hidden")
-    probe.isHidden = false
-    probe.removeFromSuperview()
-    XCTAssertFalse(DewBackgroundMenus.opensMenu(at: NSPoint(x: 20, y: 20), in: window), "gone")
+    title = "Rename…"
+    let entries = DewBackgroundMenus.items(at: point, in: window) ?? []
+    XCTAssertEqual(entries.map(\.title), ["Rename…", "Color"], "read at the click")
+    if case .found(let blue, _) = DewMenuEntry.find("Color > Blue", in: entries) { blue.pick() } else { XCTFail("Color › Blue") }
+    XCTAssertEqual(picked, ["blue"])
+
+    let unreadable = NSView(frame: NSRect(x: 100, y: 10, width: 30, height: 20))
+    unreadable.opensMenu()
+    content.addSubview(unreadable)
+    XCTAssertTrue(DewBackgroundMenus.opensMenu(at: NSPoint(x: 110, y: 15), in: window))
+    XCTAssertNil(DewBackgroundMenus.items(at: NSPoint(x: 110, y: 15), in: window), "a mark without items can't be listed")
+
+    let over = NSView(frame: content.bounds)
+    content.addSubview(over)
+    XCTAssertFalse(DewBackgroundMenus.opensMenu(at: point, in: window), "under another view")
+    XCTAssertNil(DewBackgroundMenus.items(at: point, in: window))
+    over.removeFromSuperview()
+    marked.isHidden = true
+    XCTAssertFalse(DewBackgroundMenus.opensMenu(at: point, in: window), "hidden")
+    marked.isHidden = false
+    marked.removeFromSuperview()
+    XCTAssertFalse(DewBackgroundMenus.opensMenu(at: point, in: window), "gone")
   }
 
   func testTheMenuBarsMenusAreLeftAlone() {

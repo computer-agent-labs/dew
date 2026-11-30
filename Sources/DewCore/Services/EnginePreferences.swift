@@ -4,6 +4,7 @@ import Foundation
 /// - Appearance: Light/Dark override page appearance, and so do the Custom theme's Light / Dark; System, Magic and
 ///   Custom's Auto follow macOS in every profile.
 /// - Advanced › "Third-party cookies": Chrome's "Block third-party cookies" when off.
+/// - Websites › "Sign-in prompts": Chromium's FEDERATED_IDENTITY_API default for every profile (FedCM's own prompts).
 /// - Websites › Default: the default permission of every site (Chrome gets it as the default content setting of every
 /// profile; site rows are per-origin settings on top).
 /// - Advanced › "Notifications — From webpages: Never": notifications blocked by default for every site.
@@ -24,6 +25,7 @@ public final class EnginePreferences {
     applyColorScheme()
     applyThirdPartyCookies()
     applyDefaultContentSettings()
+    applySignInPrompts()
   }
 
   /// Magic follows macOS for pages; only its native frame follows the sampled page colour. Custom's Light / Dark force it
@@ -48,6 +50,12 @@ public final class EnginePreferences {
 
   public func applyThirdPartyCookies() {
     engine.setThirdPartyCookiesAllowed(preferences.allowThirdPartyCookies)
+  }
+
+  /// FedCM's prompts that a site shows on its own (One Tap): allowed or blocked for every site, at once. Chromium never
+  /// applies this to a sign-in button the person clicks (FedCM's active mode).
+  public func applySignInPrompts() {
+    engine.setDefaultContentSetting(.signInPrompts, value: preferences.allowSignInPrompts ? .allow : .block)
   }
 
   /// Websites › Default and the notification setting.

@@ -682,6 +682,9 @@ extension DewCommands {
         if (pick.hidden || getComputedStyle(pick).display === 'none' || (want === null && !shownBox(select))) return { error: 'hidden', label: pick.text.trim() };
         // Focus leaving closes the list if it's open, as a person's pick does.
         if (select.ownerDocument.activeElement === select) select.blur();
+        // A firm leave's hold (`PageFocusScripts.leaveField`) doesn't keep the pick out of the list.
+        const fieldHold = (select.ownerDocument.defaultView || window).__dewFieldHold;
+        if (fieldHold) fieldHold.endAll();
         select.focus();
         // The page's focus and blur handlers ran: still there, on, shown and (for Dew Agent) what was judged.
         if (!pick.isConnected || !select.isConnected || pick.closest('select') !== select || (held && (select.multiple || select.size > 1))) return { error: 'gone' };

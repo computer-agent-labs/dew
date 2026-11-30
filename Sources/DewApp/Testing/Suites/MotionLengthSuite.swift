@@ -1,3 +1,4 @@
+
 #if DEW_HARNESS_BUNDLE
 @testable import Dew
 #endif
@@ -12,7 +13,7 @@ import DewCore
 final class MotionLengthSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("motion-length", explicitOnly: true) { s in
-      s.summary = "Animations at × 0.75 of today's: shell, ⌘T backdrop and toasts; same ends; animations off and Reduce Motion as today."
+      s.summary = "Animations at × 0.75 of the unscaled lengths: shell, ⌘T backdrop and toasts; same ends; animations off and Reduce Motion unscaled."
       let needs: Set<E2ERequirement> = [.shellDriver, .foreground, .fixtures, .realEngine]
       s.test("shell: sidebar, focus mode and ⌘T's backdrop play at × 0.75, to the same ends", timeout: 900, requires: needs) { ctx in
         try await MotionLengthChecks.shell(ctx)
@@ -20,7 +21,7 @@ final class MotionLengthSuites: E2ESuiteProvider {
       s.test("toast: slides in at × 0.75 with the same bounce", timeout: 300, requires: needs) { ctx in
         try await MotionLengthChecks.toast(ctx)
       }
-      s.test("animations off stays instant and Reduce Motion keeps today's lengths", timeout: 600, requires: needs) { ctx in
+      s.test("animations off stays instant and Reduce Motion keeps the unscaled lengths", timeout: 600, requires: needs) { ctx in
         try await MotionLengthChecks.offAndReduced(ctx)
       }
     }]
@@ -143,7 +144,7 @@ enum MotionLengthChecks {
                  String(format: "%.0f ms", t * 1000))
       // A 120 ms spring is ± 0.15 at 60 Hz (its fit rests on a few frames); a 400 ms one ± 0.1.
       let slack = move.token < 0.2 ? 0.15 : 0.1
-      ctx.expect(abs(s / t - 0.75) < slack, "\(move.name) plays at × 0.75 of today's",
+      ctx.expect(abs(s / t - 0.75) < slack, "\(move.name) plays at × 0.75 of the unscaled length",
                  String(format: "measured × %.2f (%.0f vs %.0f ms)", s / t, s * 1000, t * 1000))
       // Same end: the last value of every run at both lengths, within a point (a 1x screen rounds a settled edge).
       let ends = (today[move.name]?.ends ?? []) + (shorter[move.name]?.ends ?? [])
@@ -205,7 +206,7 @@ enum MotionLengthChecks {
     guard let today = result[1], let shorter = result[0.75] else { return }
     ctx.expect(today.peak > 1.05 && abs(shorter.peak - today.peak) < 0.02, "the toast keeps its bounce (same overshoot)",
                String(format: "peak %.3f vs %.3f", shorter.peak, today.peak))
-    ctx.expect(abs(shorter.settle / today.settle - 0.75) < 0.12, "the toast is in place at × 0.75 of today's",
+    ctx.expect(abs(shorter.settle / today.settle - 0.75) < 0.12, "the toast is in place at × 0.75 of the unscaled time",
                String(format: "× %.2f (%.0f vs %.0f ms)", shorter.settle / today.settle, shorter.settle * 1000, today.settle * 1000))
     ctx.expect((today.ends + shorter.ends).allSatisfy { abs($0 - 1) < 0.001 }, "the toast ends in its place at both lengths")
   }
@@ -233,7 +234,7 @@ enum MotionLengthChecks {
     for move in moves {
       if let t = MotionMeasure.median(today[move.name]?.fits ?? []), let r = MotionMeasure.median(reduced[move.name]?.fits ?? []) {
         ctx.metric("motion.\(move.name).reduce_motion_ratio", r / t, unit: "ratio")
-        ctx.expect(abs(r / t - 1) < 0.1, "\(move.name) with Reduce Motion is today's length",
+        ctx.expect(abs(r / t - 1) < 0.1, "\(move.name) with Reduce Motion is the unscaled length",
                    String(format: "× %.2f (%.0f vs %.0f ms)", r / t, r * 1000, t * 1000))
       } else {
         ctx.expect(false, "\(move.name): fitted today and with Reduce Motion")
@@ -244,7 +245,7 @@ enum MotionLengthChecks {
       if todayBetween.allSatisfy({ $0 <= 1 }) {
         ctx.expect(offBetween.allSatisfy { $0 <= 1 }, "\(move.name) with animations off is instant, as today", "frames in between \(offBetween)")
       } else if let a = MotionMeasure.median(off[move.name]?.fits ?? []), let b = MotionMeasure.median(offToday[move.name]?.fits ?? []) {
-        ctx.expect(abs(a / b - 1) < 0.1, "\(move.name) with animations off keeps today's length",
+        ctx.expect(abs(a / b - 1) < 0.1, "\(move.name) with animations off keeps the unscaled length",
                    String(format: "× %.2f (%.0f vs %.0f ms)", a / b, a * 1000, b * 1000))
       } else {
         ctx.expect(false, "\(move.name) with animations off: measured at both")
@@ -254,5 +255,95 @@ enum MotionLengthChecks {
         ctx.expect(hi - lo < 1, "\(move.name) ends in the same place every way", String(format: "ends %.2f…%.2f", lo, hi))
       }
     }
+  }
+}
+
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
+import AppKit
+import DewCore
+import QuartzCore
+
+// What the motion-length specs read of the app's curves.
+extension MotionMeasure {
+  /// `fastSnap`'s and `slowSmooth`'s responses as designed (s).
+  static var fastSnapResponse: Double { Animation.fastSnapResponse }
+  static var slowSmoothResponse: Double { Animation.slowSmoothResponse }
+
+  /// The ⌘T / ⌘K backdrop's opacity on screen now (the render server's, mid-fade); nil before the layer is made.
+  static func backdropOpacity(in w: NSWindow) -> Double? {
+    find(ModalLayer.self, in: w.contentView?.superview).map { Double($0.e2eBackdropOpacity) }
+  }
+
+  /// `view`'s left edge in its window as drawn now. The app sets a view's frame to its end at once and moves its layer on
+  /// the render server (`LayerMotion`, additive), so the frame alone never moves: add each layer's offset on screen
+  /// (presentation against model: position, and a transform's or sublayer transform's translation) up to the window.
+  static func onScreenMinX(of view: NSView) -> Double {
+    var x = Double(view.convert(view.bounds, to: nil).minX)
+    var layer = view.layer
+    while let l = layer {
+      if let shown = l.presentation() {
+        x += Double(shown.position.x - l.position.x) + Double(shown.transform.m41 - l.transform.m41)
+        if let parent = l.superlayer, let up = parent.presentation() { x += Double(up.sublayerTransform.m41 - parent.sublayerTransform.m41) }
+      }
+      layer = l.superlayer
+    }
+    return x
+  }
+
+  /// The toast stack's slide-in, a value per frame (0 → 1, past 1 with its bounce) while armed.
+  static var toastSlide: MotionProbeLog { ToastSlideProbe.log }
+}
+
+/// The rig for `motion-length-raw` (MotionLengthRawSuite.swift): a small layer's position run 0 → 100 pt with
+/// `LayerMotion` on the curve through `Motion.scaled`, not gated (as the raw places are), read from the render server
+/// once a frame.
+@MainActor
+final class MotionRawProbeRig: NSObject {
+  private let view = NSView(frame: NSRect(x: 2, y: 2, width: 8, height: 8))
+  private let dot = CALayer()
+  private let log = MotionProbeLog()
+  private var link: CADisplayLink?
+
+  init(in content: NSView) {
+    super.init()
+    view.wantsLayer = true
+    dot.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+    view.layer?.addSublayer(dot)
+    content.addSubview(view)
+  }
+
+  func remove() {
+    link?.invalidate()
+    link = nil
+    log.armed = false
+    view.removeFromSuperview()
+  }
+
+  /// One run of `curve` through `Motion.scaled` (raw, `gated: false`): the samples from 0 to 1.
+  func run(_ curve: MotionRawCurve, _ ctx: E2EContext) async -> [(t: CFTimeInterval, v: Double)] {
+    let animation: Animation = switch curve {
+    case .ease: .easeOut(duration: 0.35)
+    case .bouncy: .spring(response: 0.3, dampingFraction: 0.5)
+    }
+    LayerMotion.set(dot, "position.x", to: CGFloat(0), animation: nil, gated: false)
+    await ctx.sleep(0.3)
+    log.samples = []
+    log.armed = true
+    if link == nil {
+      let link = view.displayLink(target: self, selector: #selector(tick(_:)))
+      link.add(to: .main, forMode: .common)
+      self.link = link
+    }
+    log.note(0)
+    LayerMotion.set(dot, "position.x", to: CGFloat(100), animation: Motion.scaled(animation), gated: false)
+    await ctx.sleep(1.4)
+    log.armed = false
+    return log.samples.map { (t: $0.t, v: $0.value) }
+  }
+
+  @objc private func tick(_ link: CADisplayLink) {
+    log.note(Double((dot.presentation() ?? dot).position.x) / 100)
   }
 }

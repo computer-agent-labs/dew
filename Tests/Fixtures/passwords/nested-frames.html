@@ -1,0 +1,200 @@
+<!doctype html>
+<html data-fixture="passwords.nested-frames">
+<head>
+<meta charset="utf-8">
+<title>Nested subframes — Passwords &amp; AutoFill fixture</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; font: 14px system-ui; }
+  .pad { padding-top: 24px; padding-left: 32px; }
+  iframe { display: block; border: 0; background: #fafafa; }
+  input { font: 14px system-ui; padding: 6px 8px; border: 1px solid #bbb; border-radius: 4px; width: 170px; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+var params = new URLSearchParams(location.search);
+var mode = params.get('mode') || 'top';
+var root = document.getElementById('root');
+
+if (mode === 'top') {
+  // 1) Same-origin 3-deep chain: main -> local-outer -> local-mid -> local-leaf-pw (tests grandparent arming)
+  // 2) Cross-site OOPIF nested chain (Passwords): main (127.0.0.1) -> cross-mid-pw (localhost) -> cross-leaf-pw (127.0.0.1)
+  // 3) Cross-site OOPIF nested chain (Autofill): main (127.0.0.1) -> cross-mid-af (localhost) -> cross-leaf-af (127.0.0.1)
+  // 4) Autofocused plain text input in a zero-JS subframe (tests event_dispatcher.cc UA shadow-root pointerdown hook).
+  // 5) Keyboard-only plain text input in a zero-JS subframe (tests event_dispatcher.cc trusted keydown hook after focus).
+  root.innerHTML =
+    '<div style="position:relative;height:660px">' +
+      '<iframe id="local-outer" style="position:absolute;left:24px;top:20px;width:360px;height:210px"></iframe>' +
+      '<iframe id="cross-mid-pw" style="position:absolute;left:410px;top:20px;width:340px;height:210px"></iframe>' +
+      '<iframe id="cross-mid-af" style="position:absolute;left:24px;top:250px;width:340px;height:210px"></iframe>' +
+      '<iframe id="autofocus-sf" style="position:absolute;left:410px;top:250px;width:340px;height:210px"></iframe>' +
+      '<iframe id="keydown-sf" style="position:absolute;left:24px;top:480px;width:340px;height:150px"></iframe>' +
+    '</div>';
+
+  window.__points = {};
+  window.__readyFrames = {};
+  window.addEventListener('message', function (e) {
+    var d = e.data;
+    if (!d || typeof d !== 'object') return;
+    if (d.__nfReady) {
+      window.__readyFrames[d.__nfReady] = true;
+      if (window.__readyFrames['local-leaf-pw'] && window.__readyFrames['cross-leaf-pw'] &&
+          window.__readyFrames['cross-leaf-af'] && window.__readyFrames['autofocus-sf'] &&
+          window.__readyFrames['keydown-sf']) {
+        F.ready();
+      }
+      return;
+    }
+    if (d.__nfRect) {
+      var frames = document.querySelectorAll('iframe');
+      for (var i = 0; i < frames.length; i++) {
+        if (frames[i].contentWindow !== e.source) continue;
+        var r = frames[i].getBoundingClientRect();
+        window.__points[d.__nfRect.tag] = {
+          x: d.__nfRect.x + r.left + frames[i].clientLeft,
+          y: d.__nfRect.y + r.top + frames[i].clientTop,
+          offsetX: d.__nfRect.offsetX + r.left + frames[i].clientLeft,
+          offsetY: d.__nfRect.offsetY + r.top + frames[i].clientTop
+        };
+        break;
+      }
+    }
+  });
+
+  var origin = location.origin;
+  // Use distinct hostname (localhost vs 127.0.0.1) so Chromium's Site Isolation puts cross-mid-* in a genuine OOPIF
+  // renderer process, exercising dew.armAncestors -> dew.armSubframe -> dew.armSubframeAck -> dew.ancestorsArmed IPC.
+  var altUrl = new URL(F.config.altOrigin || location.origin);
+  altUrl.hostname = (location.hostname === 'localhost') ? '127.0.0.1' : 'localhost';
+  var crossSite = altUrl.origin;
+  document.getElementById('local-outer').src =
+    origin + '/passwords/nested-frames.html?mode=wrap&w=310&h=170&next=' +
+    encodeURIComponent(origin + '/passwords/nested-frames.html?mode=wrap&w=260&h=130&next=' +
+      encodeURIComponent(origin + '/passwords/nested-frames.html?mode=leaf-pw&tag=local-leaf-pw'));
+  document.getElementById('cross-mid-pw').src =
+    crossSite + '/passwords/nested-frames.html?mode=wrap&w=280&h=150&next=' +
+    encodeURIComponent(origin + '/passwords/nested-frames.html?mode=leaf-pw&tag=cross-leaf-pw');
+  document.getElementById('cross-mid-af').src =
+    crossSite + '/passwords/nested-frames.html?mode=wrap&w=280&h=150&next=' +
+    encodeURIComponent(origin + '/passwords/nested-frames.html?mode=leaf-af&tag=cross-leaf-af');
+  document.getElementById('autofocus-sf').src =
+    origin + '/passwords/nested-frames.html?mode=leaf-autofocus&tag=autofocus-sf';
+  document.getElementById('keydown-sf').src =
+    origin + '/passwords/nested-frames.html?mode=leaf-keydown&tag=keydown-sf';
+
+  window.__askRect = function (iframeId, tag) {
+    delete window.__points[tag];
+    document.getElementById(iframeId).contentWindow.postMessage({ __nfAskRect: tag }, '*');
+    return true;
+  };
+} else if (mode === 'wrap') {
+  // Intermediate wrapper frame with NO forms (stays zero-JS until child arms it).
+  root.className = 'pad';
+  var child = document.createElement('iframe');
+  child.id = 'child';
+  child.style.width = (params.get('w') || '260') + 'px';
+  child.style.height = (params.get('h') || '130') + 'px';
+  child.src = params.get('next') || 'about:blank';
+  root.appendChild(child);
+
+  window.addEventListener('message', function (e) {
+    var d = e.data;
+    if (!d || typeof d !== 'object') return;
+    if (d.__nfReady) {
+      window.parent.postMessage(d, '*');
+    } else if (d.__nfAskRect) {
+      child.contentWindow.postMessage(d, '*');
+    } else if (d.__nfRect) {
+      var r = child.getBoundingClientRect();
+      window.parent.postMessage({
+        __nfRect: {
+          tag: d.__nfRect.tag,
+          x: d.__nfRect.x + r.left + child.clientLeft,
+          y: d.__nfRect.y + r.top + child.clientTop,
+          offsetX: d.__nfRect.offsetX + r.left + child.clientLeft,
+          offsetY: d.__nfRect.offsetY + r.top + child.clientTop
+        }
+      }, '*');
+    }
+  });
+} else if (mode === 'leaf-pw') {
+  var tag = params.get('tag') || 'leaf-pw';
+  root.style.padding = '10px 0 0 12px';
+  root.innerHTML =
+    '<form id="f" action="javascript:void(0)">' +
+      '<input id="u" name="username" autocomplete="username" placeholder="Username">' +
+      '<input id="p" name="password" type="password" autocomplete="current-password" placeholder="Password">' +
+    '</form>';
+  window.addEventListener('message', function (e) {
+    if (e.data && e.data.__nfAskRect === tag) {
+      var r = document.getElementById('u').getBoundingClientRect();
+      window.parent.postMessage({
+        __nfRect: { tag: tag, x: r.left + r.width / 2, y: r.top + r.height / 2, offsetX: 0, offsetY: 0 }
+      }, '*');
+    }
+  });
+  window.addEventListener('load', function () {
+    window.parent.postMessage({ __nfReady: tag }, '*');
+  });
+} else if (mode === 'leaf-af') {
+  // Form-less hint-named card boxes (no <form>, no autocomplete): BOTH cross-mid-af AND cross-leaf-af
+  // stay 100% zero-JS under 0051 v4 until the user clicks #cn!
+  var tagAf = params.get('tag') || 'leaf-af';
+  root.style.padding = '10px 0 0 12px';
+  root.innerHTML =
+    '<div id="pay">' +
+      '<input id="cn" name="cardnumber" placeholder="Card number">' +
+      '<input id="ce" name="exp-date" placeholder="MM / YY">' +
+      '<input id="cc" name="cvc" placeholder="CVC">' +
+    '</div>';
+  window.addEventListener('message', function (e) {
+    if (e.data && e.data.__nfAskRect === tagAf) {
+      var r = document.getElementById('cn').getBoundingClientRect();
+      window.parent.postMessage({
+        __nfRect: { tag: tagAf, x: r.left + r.width / 2, y: r.top + r.height / 2, offsetX: 0, offsetY: 0 }
+      }, '*');
+    }
+  });
+  window.addEventListener('load', function () {
+    window.parent.postMessage({ __nfReady: tagAf }, '*');
+  });
+} else if (mode === 'leaf-autofocus') {
+  // Plain text <input> with no form/autocomplete/hint, already focused at load so OnFocusedNodeChanged does NOT arm
+  // the zero-JS subframe. Clicking it hits its UA shadow-root inner editor without changing focus, exercising
+  // event_dispatcher.cc's focused->IsShadowIncludingInclusiveAncestorOf(*node_) pointerdown safety net.
+  var tagAuto = params.get('tag') || 'autofocus-sf';
+  root.style.padding = '10px 0 0 12px';
+  root.innerHTML = '<input id="af" type="text" placeholder="Note" autofocus>';
+  window.addEventListener('message', function (e) {
+    if (e.data && e.data.__nfAskRect === tagAuto) {
+      var af = document.getElementById('af');
+      if (document.activeElement !== af) af.focus();
+      var r = af.getBoundingClientRect();
+      window.parent.postMessage({
+        __nfRect: { tag: tagAuto, x: r.left + r.width / 2, y: r.top + r.height / 2, offsetX: 0, offsetY: 0 }
+      }, '*');
+    }
+  });
+  window.addEventListener('load', function () {
+    var af = document.getElementById('af');
+    if (document.activeElement !== af) af.focus();
+    window.parent.postMessage({ __nfReady: tagAuto }, '*');
+  });
+} else if (mode === 'leaf-keydown') {
+  // Non-candidate plain text <input> focused without pointer input in this frame (simulating Tab from parent),
+  // exercising event_dispatcher.cc's trusted kKeydown arming safety net when the user types into it.
+  var tagKd = params.get('tag') || 'keydown-sf';
+  root.style.padding = '10px 0 0 12px';
+  root.innerHTML = '<input id="kd" type="text" placeholder="Memo">';
+  window.addEventListener('load', function () {
+    window.parent.postMessage({ __nfReady: tagKd }, '*');
+  });
+}
+</script>
+</body>
+</html>

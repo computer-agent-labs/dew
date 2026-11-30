@@ -1,8 +1,6 @@
 import AppKit
 import DewCore
 
-// Moved from FolderRowViews.swift (no behaviour change): SwiftUI-free, so the AppKit twin shares it.
-
 /// "Copy All Links" and "Paste Link into Folder".
 @MainActor
 enum FolderLinkActions {

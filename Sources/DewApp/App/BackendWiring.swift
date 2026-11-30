@@ -101,7 +101,11 @@ extension AppDelegate {
     // Auto mode allowing sign-ins: the Mac's setting, as auto mode is, sealed with its own token.
     DewAgentSignInSettings.store = app.machineDefaults
     DewAgentSignInSettings.installSeal(DewAgentAutoModeSeal(store: Self.sealStore(options: options, name: "dew-agent-auto-sign-ins"), purpose: "dewAgentAutoSignIns"))
-    confirmAutoModeChangedOutside(app: app, backend: backend)
+    // Auto mode deciding sites: the Mac's setting too, with its own token.
+    DewAgentSiteSettings.store = app.machineDefaults
+    DewAgentSiteSettings.installSeal(DewAgentAutoModeSeal(store: Self.sealStore(options: options, name: "dew-agent-auto-sites"), purpose: "dewAgentAutoSites"))
+    // Only a build with Dew Agent asks about its auto mode.
+    if AppExtras.isPresent { confirmAutoModeChangedOutside(app: app, backend: backend) }
     if let accountData = app.accountData {
       backend.account.accountData = accountData
       // A session for another account, or Log out: the app opens that account's data (or none) in place.
@@ -170,12 +174,15 @@ extension AppDelegate {
       app?.offerSigmaOSDataIfNeeded()
       // Classic sidebar's switch: the account's flag, as the server says now.
       if let app, let profile = backend?.account.profile { AppDelegate.showClassicSidebar(profile.has(.classicSidebar), app: app) }
+      // Developer mode's switch: the account's flag, as the server says now (a dev build has it anyway).
+      if let app, let profile = backend?.account.profile { AppDelegate.showDeveloperMode(profile.has(.developer), app: app) }
     }
     // Signed out (a session the server ended keeps this data open): no account, no switch.
     let signedOut = backend.account.onSignedOut
     backend.account.onSignedOut = { [weak app] in
       signedOut?()
       if let app { AppDelegate.showClassicSidebar(false, app: app) }
+      if let app { AppDelegate.showDeveloperMode(false, app: app) }
     }
     app.reconcileAccountOnboarding()
     let dataDirectory = options.dataDirectory
@@ -193,6 +200,15 @@ extension AppDelegate {
     let was = app.preferences.classicSidebar
     app.preferences.classicSidebarShown = shown
     if app.preferences.classicSidebar != was { app.preferenceDidChange(.classicSidebar) }
+  }
+
+  /// Developer mode's switch shown or not (`Preferences.developerModeShown`; the app's own launches only): the account's
+  /// `developer` flag, or a dev build. Hidden, developer mode is off and its tools stop.
+  static func showDeveloperMode(_ flagged: Bool, app: AppState) {
+    let shown = flagged || DeveloperMode.isDevBuild
+    guard AppServices.gatesClassicSidebar, app.preferences.developerModeShown != shown else { return }
+    app.preferences.developerModeShown = shown
+    app.services.developer.settingChanged()
   }
 
   /// A Dew sign-in link (clicked in a page, opened by another app): checked with the backend, then the sign-in

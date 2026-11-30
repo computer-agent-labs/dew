@@ -1,0 +1,171 @@
+diff --git a/chrome/browser/ui/views/webid/fedcm_account_selection_view_desktop.cc b/chrome/browser/ui/views/webid/fedcm_account_selection_view_desktop.cc
+--- a/chrome/browser/ui/views/webid/fedcm_account_selection_view_desktop.cc
++++ b/chrome/browser/ui/views/webid/fedcm_account_selection_view_desktop.cc
+@@ -48,6 +48,8 @@
+ #include "components/permissions/permission_request_manager.h"
+ #include "components/tabs/public/tab_interface.h"
+ #include "components/web_modal/web_contents_modal_dialog_manager.h"
++#include "content/public/browser/page_navigator.h"
++#include "content/public/browser/web_contents.h"
+ #include "content/public/common/content_features.h"
+ #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
+ #include "services/metrics/public/cpp/ukm_builders.h"
+@@ -85,6 +87,16 @@
+     return tabs::TabInterface::GetFromContents(opener);
+   }
+   return nullptr;
++}
++
++// Dew (patch 0055, FedCM in an embedder's windows): a page in an embedder's own
++// window (Dew's NSWindow, not a Chrome views::Widget) has no top-level widget
++// for the tab-modal dialog to parent to, and CreateDialogWidget() dereferenced
++// null (button mode's loading dialog crashed the browser). Without one, every
++// FedCM dialog is the bubble, as for the dialogs that have no modal yet.
++bool DewHasViewsTopLevelWidget(content::WebContents* contents) {
++  return contents && views::Widget::GetWidgetForNativeWindow(
++                         contents->GetTopLevelNativeWindow());
+ }
+ 
+ }  // namespace
+@@ -665,14 +677,18 @@
+ }
+ 
+ void FedCmAccountSelectionView::ShowUrl(LinkType link_type, const GURL& url) {
+-  BrowserWindowInterface* browser =
+-      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
+-          delegate_->GetWebContents());
+-  TabStripModel* tab_strip_model = browser->GetTabStripModel();
+-
+-  CHECK(tab_strip_model, base::NotFatalUntil::M162);
+-  // Add a tab for the URL at the end of the tab strip, in the foreground.
+-  tab_strip_model->delegate()->AddTabAt(url, -1, true);
++  // Dew (patch 0055): the privacy policy and terms links open through the
++  // page's own OpenURL, as a new foreground tab the embedder places
++  // (CefRequestHandler::OnOpenURLFromTab), instead of a tab added to the
++  // Browser found by tab, which wasn't checked for null.
++  if (content::WebContents* contents = delegate_->GetWebContents()) {
++    contents->OpenURL(
++        content::OpenURLParams(url, content::Referrer(),
++                               WindowOpenDisposition::kNewForegroundTab,
++                               ui::PAGE_TRANSITION_LINK,
++                               /*is_renderer_initiated=*/false),
++        /*navigation_handle_callback=*/{});
++  }
+ 
+   switch (link_type) {
+     case LinkType::TERMS_OF_SERVICE:
+@@ -730,6 +746,10 @@
+ 
+   CHECK(!dialog_widget_);
+   CHECK(tab_);
++  // Dew (patch 0055): no modal without a views top-level widget.
++  if (has_modal_support && !DewHasViewsTopLevelWidget(web_contents())) {
++    has_modal_support = false;
++  }
+   if (!account_selection_view_ || !parked_dialog_view_) {
+     account_selection_view_ =
+         CreateDialogView(has_modal_support, rp_data, idp_title, rp_context,
+@@ -1283,6 +1303,17 @@
+         widget_delegate_.get()->AsDialogDelegate(),
+         /*context=*/gfx::NativeWindow(),
+         /*parent=*/top_level_widget->GetNativeView()));
++  }
++
++  // Dew (patch 0055): on macOS a widget's buttons look disabled while neither
++  // it nor its parent paints as active (kInactiveWidgetControlsAppearDisabled).
++  // In Chrome the bubble's parent is the browser window the person is using;
++  // in an embedder's window it's the page's hidden Chrome window, never active,
++  // so "Continue as" drew its disabled label (grey on the IdP's colour). The
++  // bubble paints as active for as long as it's this view's.
++  dew_paint_as_active_lock_.reset();
++  if (!DewHasViewsTopLevelWidget(web_contents())) {
++    dew_paint_as_active_lock_ = dialog_widget->LockPaintAsActive();
+   }
+ 
+   extensions::SecurityDialogTracker::GetInstance()->AddSecurityDialog(
+@@ -1938,6 +1969,16 @@
+     return;
+   }
+ 
++  // Dew (patch 0055): this permission step is modal only; without a views
++  // top-level widget the request ends instead (the ambient bubble is off in
++  // Dew, so this isn't reached; kept as a guard).
++  if (!DewHasViewsTopLevelWidget(web_contents())) {
++    // `this` may be deleted after this call.
++    std::ignore =
++        NotifyDelegate([&]() { delegate_->OnDismiss(DismissReason::kOther); });
++    return;
++  }
++
+   // Reset the state like other methods that show UI. Unlike Show(), the
+   // delegate is not notified that the accounts were displayed, since it was
+   // notified when the ambient bubble was shown.
+diff --git a/chrome/browser/ui/views/webid/fedcm_account_selection_view_desktop.h b/chrome/browser/ui/views/webid/fedcm_account_selection_view_desktop.h
+--- a/chrome/browser/ui/views/webid/fedcm_account_selection_view_desktop.h
++++ b/chrome/browser/ui/views/webid/fedcm_account_selection_view_desktop.h
+@@ -26,6 +26,7 @@
+ #include "content/public/browser/render_frame_host.h"
+ #include "content/public/browser/web_contents_observer.h"
+ #include "ui/views/input_event_activation_protector.h"
++#include "ui/views/widget/widget.h"
+ #include "ui/views/widget/widget_delegate.h"
+ #include "ui/views/widget/widget_observer.h"
+ #include "ui/views/window/dialog_delegate.h"
+@@ -714,6 +715,10 @@
+   // Widget that owns the view.
+   std::unique_ptr<views::Widget> dialog_widget_;
+ 
++  // Dew (patch 0055): keeps the bubble painting as active in an embedder's
++  // window, whose page has no views top-level widget (see CreateDialogWidget).
++  std::unique_ptr<views::Widget::PaintAsActiveLock> dew_paint_as_active_lock_;
++
+   base::ScopedObservation<views::Widget, views::WidgetObserver>
+       dialog_widget_observation_{this};
+ 
+diff --git a/chrome/browser/ui/views/webid/fedcm_modal_dialog_view.cc b/chrome/browser/ui/views/webid/fedcm_modal_dialog_view.cc
+--- a/chrome/browser/ui/views/webid/fedcm_modal_dialog_view.cc
++++ b/chrome/browser/ui/views/webid/fedcm_modal_dialog_view.cc
+@@ -39,6 +39,14 @@
+                    popup_window_height);
+ }
+ 
++// Dew (patch 0055, FedCM in an embedder's windows): set while ShowPopupWindow()
++// asks the source's delegate to open the IdP's pop-up. The embedder's
++// CefRequestHandler::OnOpenURLFromTab runs inside that call (UI thread), and
++// reads it to let Chromium make this one pop-up (FedCM keeps its WebContents,
++// and IdentityProvider.close() in it closes it) while it opens every other
++// browser-initiated URL itself.
++int g_dew_fedcm_popup_opening = 0;
++
+ }  // namespace
+ 
+ FedCmModalDialogView::FedCmModalDialogView(
+@@ -81,8 +89,10 @@
+           url, disposition, ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
+   base::WeakPtr<FedCmModalDialogView> weak_this =
+       weak_ptr_factory_.GetWeakPtr();
++  ++g_dew_fedcm_popup_opening;
+   content::WebContents* popup_window = delegate->OpenURLFromTab(
+       source_window_, params, /*navigation_handle_callback=*/{});
++  --g_dew_fedcm_popup_opening;
+ 
+   if (!weak_this) {
+     return nullptr;
+@@ -205,3 +215,17 @@
+ }
+ 
+ }  // namespace webid
++
++// Dew (patch 0055): 1, this engine has the patch (FedCM's dialogs fall back to
++// the bubble in an embedder's windows; its pop-up can be told apart).
++extern "C" __attribute__((visibility("default"))) int
++dew_fedcm_in_embedder_v1() {
++  return 1;
++}
++
++// Dew (patch 0055): non-zero while FedCM's IdP pop-up is being opened (inside
++// FedCmModalDialogView::ShowPopupWindow's OpenURLFromTab). UI thread.
++extern "C" __attribute__((visibility("default"))) int
++dew_fedcm_popup_opening_v1() {
++  return webid::g_dew_fedcm_popup_opening;
++}

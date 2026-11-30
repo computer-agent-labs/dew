@@ -1,3 +1,4 @@
+
 #if DEW_HARNESS_BUNDLE
 @testable import Dew
 #endif
@@ -31,8 +32,9 @@ extension UISuites {
       let folder = try ctx.unwrap(workspace.folders.first, "a folder")
       ctx.expectEqual(app.sidebar.renamingFolderItemID, folder.id, "its name ready to type")
       try await ctx.waitUntil("the folder's row", timeout: 3) { E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w) != nil }
-      // Typed as soon as its row shows: every letter is the name's, none a Dew shortcut. The twin's field once took the
-      // keys a turn after its row showed: a letter ran its shortcut and Return went to what that opened.
+      // Typed as soon as its row shows: every letter is the name's, none a Dew shortcut. The app's field once took the
+      // keys a turn after its row showed: a letter ran its shortcut and Return went to what that opened (seen after
+      // the `repro-tabload` suite).
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
       await E2EInput.type("Reading", in: w)
       ctx.expect(env.modals.modal == nil, "no shortcut ran while the name was typed", "\(env.modals.modal.map(\.screenName) ?? "")")
@@ -458,7 +460,10 @@ extension UISuites {
       await ctx.sleep(0.4)
       ctx.expect(abs(folderCaret.width - Metrics.leftIconWidth) < 0.5 && abs(folderCaret.height - 26) < 0.5,
                  "the folder caret's box is a page caret's 25 × 26 pt", "\(folderCaret.size)")
-      ctx.expect(abs(folderCaret.midY - folderIcon.midY) < 0.5, "the folder caret's box is level with its icon",
+      // Level to the pixel: the 17 pt icon can't sit centred in the 26 pt box at 1x, where its origin goes to a whole
+      // pixel (SwiftUI's rounding, which the AppKit app's frames show), half a point off.
+      let pixel = 1 / max(1, w.backingScaleFactor)
+      ctx.expect(abs(folderCaret.midY - folderIcon.midY) <= pixel / 2 + 0.01, "the folder caret's box is level with its icon",
                  "\(folderCaret) and \(folderIcon)")
       ctx.capture(w, "folder-caret-hovered")
       ctx.expect(E2EViewFrames.frame(optionsTag, in: w) == nil, "the divider's ⋯ goes with the pointer")
@@ -770,8 +775,8 @@ extension UISuites {
       try await ctx.waitUntil("the peek once more", timeout: 3) { app.sidebar.peekItemID == folder.id }
       // The peek comes out where the row's tooltips would go. Resting on the closed folder's ✓, the peek steps aside
       // and the ✓ shows its tooltip, the ✓ still under the pointer.
-      @MainActor func tooltip() -> DewToolTipWindow? {
-        w.childWindows?.compactMap { $0 as? DewToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
+      @MainActor func tooltip() -> ToolTipWindow? {
+        w.childWindows?.compactMap { $0 as? ToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
       }
       let doneID = "folderRow.done.\(folder.id.uuidString)", doneTip = "Mark the folder's pages as done"
       var done = try ctx.unwrap(E2EViewFrames.visibleFrame(doneID, in: w), "the closed folder's ✓")
@@ -1130,5 +1135,54 @@ final class E2EFrameBurst: @unchecked Sendable {
     ctx.log("\(name): \(all.count) frames in \(String(format: "%.2f", all.last?.at ?? 0)) s")
     let steps = FolderDropIn.trace.map { "\($0.step) \(String(format: "%.3f", $0.at - startedAt))" }
     ctx.log("\(name) steps: \(steps.joined(separator: ", "))")
+  }
+}
+
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
+import AppKit
+import DewCore
+
+// UISidebarFolderTests' helpers: the peek's names and room, and an emoji drawn whole.
+extension UISuites {
+  /// The name the peek shows for a page (`FolderPeekList.title`).
+  @MainActor
+  static func peekTitle(of page: BrowserTab) -> String { FolderPeekList.title(of: page) }
+
+  /// The peek's room around its bubble for the shadow (`PeekBubble.margin`).
+  @MainActor
+  static var peekMargin: CGFloat { PeekBubble.margin }
+
+  /// The ink size of `emoji` at `size` pt drawn in a window with room all around it, on `background` (the system font
+  /// at that size, centred).
+  @MainActor
+  static func wholeEmojiInkSize(_ emoji: String, size: CGFloat, background: E2ECapture.Pixel) -> CGSize? {
+    let canvas = CGSize(width: size + 30, height: size + 30)
+    let color = NSColor(srgbRed: CGFloat(background.r) / 255, green: CGFloat(background.g) / 255, blue: CGFloat(background.b) / 255, alpha: 1)
+    let host = EmojiCanvas(frame: CGRect(origin: .zero, size: canvas))
+    host.text = NSAttributedString(string: emoji, attributes: [.font: NSFont.systemFont(ofSize: size)])
+    host.background = color
+    let window = NSWindow(contentRect: CGRect(origin: .zero, size: canvas), styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    defer { window.close() }
+    host.layoutSubtreeIfNeeded()
+    guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return nil }
+    host.cacheDisplay(in: host.bounds, to: rep)
+    guard let image = rep.cgImage else { return nil }
+    let repScale = CGFloat(rep.pixelsWide) / canvas.width
+    return inkSize(image, area: CGRect(origin: .zero, size: canvas), scale: repScale, background: background)
+  }
+
+  private final class EmojiCanvas: NSView {
+    var text = NSAttributedString()
+    var background = NSColor.clear
+    override func draw(_ dirtyRect: NSRect) {
+      background.setFill()
+      bounds.fill()
+      let size = text.size()
+      text.draw(at: CGPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2))
+    }
   }
 }

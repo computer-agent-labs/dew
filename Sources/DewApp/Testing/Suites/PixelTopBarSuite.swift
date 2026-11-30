@@ -5,12 +5,12 @@ import AppKit
 import DewCore
 import DewEngine
 
-/// Pixel captures, the top bar's area: every state of the top bar and the title pill, driven
-/// through the app's own commands and posted pointer moves and captured the same way in today's app and the AppKit twin
-/// (this file has no SwiftUI, so the twin runs it too). Each capture is named `pixel/topbar/<surface>/<state>/<appearance>`
-/// and is the top bar's strip (the window's top 55 pt: the bar and 6 pt of the page card) unless it says otherwise, so the
-/// sidebar's rows and the page below don't count here. Window 1200 × 760, fixed workspace and page names, no times shown.
-/// Compares nothing itself: a diff script does, on the two runs' artifacts.
+/// Pixel sweep, the top bar's area: every state of the top bar and the title pill, driven
+/// through the app's own commands and posted pointer moves and captured the same way every run. Each capture is named
+/// `pixel/topbar/<surface>/<state>/<appearance>` and is the top bar's strip (the window's top 55 pt: the bar and 6 pt
+/// of the page card) unless it says otherwise, so the sidebar's rows and the page below don't count here. Window 1200 ×
+/// 760, fixed workspace and page names, no times shown. Compares nothing itself: a pixel diff
+/// does, on the two runs' artifacts.
 final class PixelTopBarSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("pixel-topbar", explicitOnly: true) { s in
@@ -61,6 +61,8 @@ enum PixelTopBar {
     app.preferences.buttonLayout = .standard
     app.preferences.showURLInTitleBar = false
     app.colorScheme = .light
+    try await PixelScreen.moveToTwoX(w, ctx)
+    ctx.log("symbols route: \(PixelSymbols.note); \(PixelSymbols.routeProbe(scale: w.backingScaleFactor))")
     w.setContentSize(size)
     let tree = try await ctx.workspace(d, "Pixel", tree: [("page", [])], urls: [url])
     // The harness's workspace names carry a random number; the sidebar and the breadcrumb would show it.
@@ -91,11 +93,11 @@ enum PixelTopBar {
   /// test Mac: no hover all run), so it steps off and on again, up to four times.
   static func hover(_ ctx: E2EContext, _ sc: Scene, _ id: String) async throws {
     let p = try center(ctx, id, in: sc.w)
-    let before = E2ECapture.windowImage(sc.w).flatMap { E2ECapture.pngData($0) }
+    let before = PixelScreen.image(sc.w).flatMap { E2ECapture.pngData($0) }
     for attempt in 0..<4 {
       await E2EInput.hover(to: NSPoint(x: p.x + (attempt.isMultiple(of: 2) ? 0 : 1), y: p.y), in: sc.w)
       let changed = await ctx.poll(timeout: 1.5, interval: 0.1) {
-        E2ECapture.windowImage(sc.w).flatMap { E2ECapture.pngData($0) } != before
+        PixelScreen.image(sc.w).flatMap { E2ECapture.pngData($0) } != before
       }
       if changed { return }
       await park(sc)
@@ -118,7 +120,7 @@ enum PixelTopBar {
 
   /// `region` cropped from the window's own pixels, as PNG bytes.
   static func grab(_ sc: Scene, _ region: Region) -> (Data, Int, Int)? {
-    guard let image = E2ECapture.windowImage(sc.w) else { return nil }
+    guard let image = PixelScreen.image(sc.w) else { return nil }
     let r = rect(region, sc)
     let scale = CGFloat(image.width) / sc.w.frame.width
     let crop = CGRect(x: r.minX * scale, y: (sc.w.frame.height - r.maxY) * scale, width: r.width * scale, height: r.height * scale).integral
@@ -144,7 +146,7 @@ enum PixelTopBar {
 
   /// Another of our windows (a popover's), whole, once it has settled (as `shot`).
   static func windowShot(_ ctx: E2EContext, _ window: NSWindow, _ name: String) async {
-    @MainActor func grab() -> Data? { E2ECapture.windowImage(window).flatMap { E2ECapture.pngData($0) } }
+    @MainActor func grab() -> Data? { PixelScreen.image(window).flatMap { E2ECapture.pngData($0) } }
     var last = grab()
     var settled = false
     for _ in 0..<20 {
@@ -158,17 +160,17 @@ enum PixelTopBar {
     ctx.log("captured \(name) (window)\(settled ? "" : " (still changing)")")
   }
 
-  /// Focus mode's button hovered (the real pointer warped onto it), then a move to the page posted with the real pointer
-  /// left on the button: the button is back at rest, as a person's move off it leaves it. Today's hover follows the
-  /// events (SwiftUI's, in its hosting view); the twin's went by the hardware pointer and stayed lit (the
-  /// ◎ in "Your buttons"' own-new-page and editor captures was its hovered look, 237 / 241 px). Both apps run it.
+  /// Focus mode's button hovered (the real pointer warped onto it), then a move to the page posted with the real
+  /// pointer left on the button: the button is back at rest, as a person's move off it leaves it. The hover follows the
+  /// events: it once went by the hardware pointer and stayed lit (the ◎ in "Your buttons"' own-new-page
+  /// and editor captures was its hovered look, 237 / 241 px).
   static func addHoverGuard(_ s: E2ESuite) {
     s.test("topbar: a hovered button lets go on a move off it, the real pointer still on it", timeout: 90, requires: requires) { ctx in
       let sc = try await scene(ctx, try ctx.fixture("/nav/a.html"))
       let id = "topbar.focusMode"
       let frame = try ctx.unwrap(E2EViewFrames.frame(id, in: sc.w), id)
       @MainActor func button() -> Data? {
-        guard let image = E2ECapture.windowImage(sc.w) else { return nil }
+        guard let image = PixelScreen.image(sc.w) else { return nil }
         let scale = CGFloat(image.width) / sc.w.frame.width
         let r = frame.insetBy(dx: -4, dy: -4)
         let crop = CGRect(x: r.minX * scale, y: (sc.w.frame.height - r.maxY) * scale, width: r.width * scale, height: r.height * scale).integral
@@ -220,6 +222,14 @@ enum PixelTopBar {
     s.test("topbar: the bar at rest, the left segment's buttons hovered, a stoplight hovered, the window not key", timeout: 120, requires: requires) { ctx in
       let sc = try await scene(ctx, try ctx.fixture("/nav/a.html"))
       await shoot(ctx, sc, "bar", "rest")
+      // Each button's frame and the drawn layers in it, to the thousandth (the glyphs sat a device pixel off the
+      // reference capture at 2x, not at 1x).
+      for id in ["topbar.sidebarToggle", "topbar.dewAgent", "topbar.lazySearch", "topbar.focusMode", "topbar.splitScreen"] {
+        ctx.log("bar layout \(Int(sc.w.backingScaleFactor))x \(PixelSymbols.frameLine(id, in: sc.w))")
+        if let r = E2EViewFrames.frame(id, in: sc.w) {
+          for line in PixelSymbols.layers(in: sc.w, rect: r) { ctx.log("bar layout   \(id) \(line)") }
+        }
+      }
       try await hover(ctx, sc, "topbar.sidebarToggle")
       await shoot(ctx, sc, "sidebar-toggle", "hover")
       try await hover(ctx, sc, "topbar.lazySearch")
@@ -478,7 +488,7 @@ enum PixelTopBar {
       let field = try ctx.unwrap(E2EViewFrames.frame("buttonEditor.search", in: sc.w), "the search's frame")
       let area = field.insetBy(dx: -10, dy: -10)
       @MainActor func pixels() -> (CGImage, [UInt8])? {
-        guard let image = E2ECapture.windowImage(sc.w) else { return nil }
+        guard let image = PixelScreen.image(sc.w) else { return nil }
         let scale = CGFloat(image.width) / sc.w.frame.width
         let crop = CGRect(x: area.minX * scale, y: (sc.w.frame.height - area.maxY) * scale, width: area.width * scale,
                           height: area.height * scale).integral
@@ -536,6 +546,13 @@ enum PixelTopBar {
       await shoot(ctx, sc, "your-buttons", "editor", .window)
       app.buttonEditing.done()
       await ctx.sleep(0.6)
+      // With the sidebar hidden the page's pill follows the band's buttons, so at 640 pt Dew's own buttons all
+      // fit: four of the person's own in each place give the narrow window a "…", as the ui suite's narrow window has.
+      app.preferences.buttonLayout = .dewAgentInTopBar
+      for id: CommandID in [.lockMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage] {
+        app.preferences.buttonLayout.add(id, to: .topBar)
+        app.preferences.buttonLayout.add(id, to: .titleBar)
+      }
       sc.w.setContentSize(NSSize(width: 640, height: size.height))
       try? await ctx.waitUntil("the top bar's …", timeout: 3) {
         E2EViewFrames.frame("topbar.overflow.topBar", in: sc.w) != nil || E2EViewFrames.frame("topbar.overflow.titleBar", in: sc.w) != nil
@@ -544,6 +561,7 @@ enum PixelTopBar {
       await park(sc)
       await shoot(ctx, sc, "your-buttons", "overflow-narrow")
       sc.w.setContentSize(size)
+      app.preferences.buttonLayout = .standard
     }
   }
 }

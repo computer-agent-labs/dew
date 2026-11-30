@@ -54,8 +54,8 @@ extension UISuites {
       @MainActor func card() -> PageHoverCardWindow? {
         w.childWindows?.compactMap { $0 as? PageHoverCardWindow }.first { $0.isVisible && $0.alphaValue > 0.9 && $0.tabID != nil }
       }
-      @MainActor func toolTip() -> DewToolTipWindow? {
-        w.childWindows?.compactMap { $0 as? DewToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
+      @MainActor func toolTip() -> ToolTipWindow? {
+        w.childWindows?.compactMap { $0 as? ToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
       }
       @MainActor func away(_ label: String) async throws {
         await E2EInput.hover(to: NSPoint(x: w.frame.width * 0.6, y: w.frame.height * 0.5), in: w)

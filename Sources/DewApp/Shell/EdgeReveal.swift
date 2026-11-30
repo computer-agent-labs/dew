@@ -101,12 +101,14 @@ final class EdgeRevealController {
   // MARK: Sidebar
 
   // Pointer action: sidebar-edge
-  private func handleSidebar(x: CGFloat, yFromTop: CGFloat, size: CGSize) {
+  private func handleSidebar(x windowX: CGFloat, yFromTop: CGFloat, size: CGSize) {
     guard layout.leftPanelFloatingEnabled else {
       revealedByHover = false
       cancelSidebarTimers()
       return
     }
+    // In from the sidebar's own edge of the window: the left one's, or the right one's mirrored.
+    let x = ShellGeometry.inFromSidebarEdge(windowX, windowWidth: size.width, sidebarOnRight: layout.sidebarOnRight)
     let inside = yFromTop >= 0 && yFromTop <= size.height
     if !layout.showLeftPanel {
       if x <= 1 && x >= -200 && inside {
@@ -254,7 +256,8 @@ final class EdgeRevealController {
     let size = window.frame.size
     let y = size.height - p.y
     guard y >= 0, y <= size.height else { return false }
-    return p.x >= -200 && p.x <= ShellGeometry.floatingSidebarPanelMaxX(sidebarWidth: layout.savedLeftPanelWidth)
+    let x = ShellGeometry.inFromSidebarEdge(p.x, windowWidth: size.width, sidebarOnRight: layout.sidebarOnRight)
+    return x >= -200 && x <= ShellGeometry.floatingSidebarPanelMaxX(sidebarWidth: layout.savedLeftPanelWidth)
   }
 
   // MARK: Top bar
@@ -332,13 +335,14 @@ final class EdgeRevealController {
 }
 
 extension AppState {
-  /// Pages under the revealed floating sidebar's panel, a modal or the pointer on a Tips card don't get hover events
-  /// (old `_ignoresMouseMoveEvents`).
+  /// Pages under the revealed floating sidebar's panel, one of the window's modals or the pointer on a Tips card don't get
+  /// hover events, nor a page under its own card (`PageCards`).
   func updateMouseShield() {
     let covered = (layout.leftPanelFloatingEnabled && layout.showLeftPanel) || isAnyModalShowing || buttonEditing.isEditing
       || pointerOnHintCard
     for tab in [displayedPrimaryTab, displayedSecondaryTab].compactMap({ $0 }) {
-      runtime.browser(for: tab)?.setIgnoresMouseMoves(covered)
+      // "Send to Agent" picking: Dew's overlay takes the pointer, and the page mustn't hover under it (`ShellExtras.isPicking`).
+      runtime.browser(for: tab)?.setIgnoresMouseMoves(covered || PageCards.hasCard(tab.id) || AppExtras.shell?.isPicking(tab.id, app: self) == true)
     }
   }
 }

@@ -1,5 +1,6 @@
 import DewCore
 import Foundation
+import AppKit
 
 /// `dew dialog` over a certificate warning (Chrome's model): there's no card to answer, so a page
 /// showing one (or a Peek or pop-up over it) is the question. `accept` is its Continue anyway, never on a host that only
@@ -161,5 +162,14 @@ extension DewCommands {
     data[readout.dataKey] = readout.data
     output.data = data
     return output
+  }
+}
+
+// The page area's colours for an error card's picture (`DewCommands.pageImage`), from the AppKit palette.
+
+extension DewCommands {
+  /// `ErrorPage`'s: the palette's background, and Go back's accent (the side view's on a side page).
+  static func warningColours(_ palette: Palette, side: Bool) -> AgentErrorCard.Readout.Colours {
+    AgentErrorCard.Readout.Colours(background: palette.background, accent: side ? palette.accentAlt : palette.accent)
   }
 }
