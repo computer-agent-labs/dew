@@ -448,6 +448,17 @@ final class ButtonLayoutTests: XCTestCase {
     XCTAssertEqual(SidebarRowFold.split([cluster, row], folding: 1, project: true).project, .icon)
     XCTAssertEqual(SidebarRowFold.split([cluster, row], folding: 2, project: true).folded, [], "the project alone in the …")
     XCTAssertEqual(SidebarRowFold.split([cluster, row], folding: 3, project: true).folded, [own])
+    // Ask Dew's words on its key (the sidebar's row): the first to go, before the project button and any fold.
+    let wordSteps = SidebarRowFold.steps(rowWidths: widths, rowWithOverflow: rowWithOverflow, project: (120, 34), dewAgentWords: 40)
+    XCTAssertEqual(wordSteps.count, projectSteps.count + 1)
+    XCTAssertEqual(wordSteps[0], projectSteps[0] + 40)
+    let words = SidebarRowFold.split([cluster, row], folding: 0, project: true, dewAgentWords: true)
+    XCTAssertFalse(words.compactDewAgent)
+    XCTAssertEqual(words.project, .whole)
+    let glyph = SidebarRowFold.split([cluster, row], folding: 1, project: true, dewAgentWords: true)
+    XCTAssertTrue(glyph.compactDewAgent)
+    XCTAssertEqual(glyph.project, .whole, "its words go before the project button does anything")
+    XCTAssertEqual(SidebarRowFold.split([cluster, row], folding: 2, project: true, dewAgentWords: true).project, .icon)
     // The main pill: the project to its icon, then into the "…", then its own buttons fold as before.
     XCTAssertEqual(ProjectFold.pillSteps(variants: 3, project: true).map(\.variant), [0, 0, 0, 1, 2])
     XCTAssertEqual(ProjectFold.pillSteps(variants: 3, project: true).map(\.project), [.whole, .icon, .folded, .folded, .folded])

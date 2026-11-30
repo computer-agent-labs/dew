@@ -521,21 +521,31 @@ public enum SidebarRowFold {
   /// The steps with a project button first (`ProjectFold`): the row whole with the project's whole width (`project.whole`),
   /// then its icon's, then the project in the "…" (`rowWithOverflow`: the row whole and its "…"), then `rowWidths` from
   /// one button folded on. Without a project, `rowWidths` as they are.
-  public static func steps(rowWidths: [CGFloat], rowWithOverflow: CGFloat, project: (whole: CGFloat, icon: CGFloat)?) -> [CGFloat] {
-    guard let project, let whole = rowWidths.first else { return rowWidths }
-    return [whole + project.whole, whole + project.icon, rowWithOverflow] + rowWidths.dropFirst()
+  /// `dewAgentWords`: how much wider Ask Dew's key is with its words than with its glyph (it says its name in the
+  /// sidebar's row where there's room): one more step before all of them, everything out and its words, then its glyph
+  /// (`rowWidths` are with its glyph).
+  public static func steps(rowWidths: [CGFloat], rowWithOverflow: CGFloat, project: (whole: CGFloat, icon: CGFloat)?,
+                           dewAgentWords: CGFloat? = nil) -> [CGFloat] {
+    guard let whole = rowWidths.first else { return rowWidths }
+    var steps = rowWidths
+    if let project { steps = [whole + project.whole, whole + project.icon, rowWithOverflow] + rowWidths.dropFirst() }
+    if let dewAgentWords, dewAgentWords > 0, let first = steps.first { steps.insert(first + dewAgentWords, at: 0) }
+    return steps
   }
 
-  /// `split` with the project's two steps first (`steps`): how it shows, and the buttons that show and fold.
-  public static func split(_ sections: [[ButtonLayout.Item]], folding count: Int, project: Bool)
-    -> (shown: [[ButtonLayout.Item]], folded: [ButtonLayout.Item], project: ProjectFold?) {
+  /// `split` with Ask Dew's words first when they're a step (`dewAgentWords`), then the project's two steps (`steps`):
+  /// how the project button shows, whether Ask Dew's key shows its glyph, and the buttons that show and fold.
+  public static func split(_ sections: [[ButtonLayout.Item]], folding count: Int, project: Bool, dewAgentWords: Bool = false)
+    -> (shown: [[ButtonLayout.Item]], folded: [ButtonLayout.Item], project: ProjectFold?, compactDewAgent: Bool) {
+    let compact = !dewAgentWords || count > 0
+    let count = dewAgentWords ? max(0, count - 1) : count
     guard project else {
       let split = split(sections, folding: count)
-      return (split.shown, split.folded, nil)
+      return (split.shown, split.folded, nil, compact)
     }
     let fold: ProjectFold = count <= 0 ? .whole : count == 1 ? .icon : .folded
     let split = split(sections, folding: max(0, count - 2))
-    return (split.shown, split.folded, fold)
+    return (split.shown, split.folded, fold, compact)
   }
 
   /// How many fold: the fewest whose row (`widths[k]`: the buttons' width with the first k folded and the "…", k from 0

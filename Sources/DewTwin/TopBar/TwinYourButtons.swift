@@ -847,17 +847,24 @@ final class TwinButtonCluster: NSView {
   /// laid out, no popover closed).
   var wholeWidth: CGFloat {
     guard let all = ButtonFold.variants(state.items).first else { return 0 }
-    return place == .topBar ? width(all, fullWidth, overflowWidth: Metrics.topBarButtonMaxWidth) : widths(all, proposal: .infinity).total
+    return place == .topBar ? width(all, { self.fullWidth($0) }, overflowWidth: Metrics.topBarButtonMaxWidth) : widths(all, proposal: .infinity).total
+  }
+
+  /// How much wider Ask Dew's key is with its words than with its glyph, nil when it isn't among the row's (`keyButton`).
+  var dewAgentWordsExtra: CGFloat? {
+    guard state.items.contains(.builtIn(.dewAgent)), keyButton(.builtIn(.dewAgent)) != nil else { return nil }
+    return fullWidth(.builtIn(.dewAgent), compact: false) - fullWidth(.builtIn(.dewAgent), compact: true)
   }
 
   /// Its width showing `shown` and, when `overflow`, the "…", as it lays them out with room for all (`wholeWidth`):
   /// worked out only, for a fold decided outside it (`SidebarRowFold`).
-  func wholeWidth(shown: [ButtonLayout.Item], overflow: Bool) -> CGFloat {
+  /// `compact`: Ask Dew's key (the sidebar's row) with its glyph, not its words.
+  func wholeWidth(shown: [ButtonLayout.Item], overflow: Bool, compact: Bool = true) -> CGFloat {
     let fold = ButtonFold(shown: shown, folded: [])
     let gap: CGFloat = place == .topBar ? 8 : 5
     // With room for all, each its whole width (what `widths` with no limit comes to, without asking each button its
     // ideal width: this is worked out for every way the side card's row can fold).
-    let buttons = width(fold, fullWidth, overflowWidth: 0, more: false)
+    let buttons = width(fold, { self.fullWidth($0, compact: compact) }, overflowWidth: 0, more: false)
     return buttons + (overflow ? Metrics.topBarButtonMaxWidth + (shown.isEmpty ? 0 : gap) : 0)
   }
 
@@ -866,9 +873,11 @@ final class TwinButtonCluster: NSView {
   /// within it glide, as a fold that stays does.
   @discardableResult
   func show(_ fold: ButtonFold) -> CGFloat {
-    let w = wholeWidth(shown: fold.shown, overflow: showsOverflow && hasMore(fold))
-    let foldChanged = fitted.map { $0.fold.folded != fold.folded || $0.fold.shown != fold.shown } ?? true
+    let w = wholeWidth(shown: fold.shown, overflow: showsOverflow && hasMore(fold), compact: fold.compactDewAgent)
+    let foldChanged = fitted.map { $0.fold.folded != fold.folded || $0.fold.shown != fold.shown || $0.fold.compactDewAgent != fold.compactDewAgent } ?? true
     fitted = (fold, w)
+    // Ask Dew's key: its words, or its glyph (`SidebarRowFold`'s first step).
+    if let key = keyButton(.builtIn(.dewAgent)) { key.keyCompact = fold.compactDewAgent }
     if foldChanged {
       overflowList?.items = fold.folded
       if !hasMore(fold) { overflowPopover?.close() }

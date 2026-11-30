@@ -420,7 +420,7 @@ final class TwinTopBar: NSView {
   /// 10 pt after each group that shows. The pill's parts: its minimum and the 5 pt its title keeps off them. Worked out in
   /// the bar's layout (a change, not each frame of its motion).
   private func sideRowSplit(_ geometry: ShellGeometry, end: CGFloat)
-    -> (shown: [[ButtonLayout.Item]], folded: [ButtonLayout.Item], project: ProjectFold?)? {
+    -> (shown: [[ButtonLayout.Item]], folded: [ButtonLayout.Item], project: ProjectFold?, compactDewAgent: Bool)? {
     guard geometry.sideCard != nil, !geometry.input.rightPanelOverlay, let sidePill, sidePill.tab != nil,
           !app.buttonEditing.isEditing else { return nil }
     let sections = [rightCluster.state.items, sidebarRow.state.items]
@@ -441,8 +441,9 @@ final class TwinTopBar: NSView {
       }
       // A local page's project button in the side pill goes first: to its icon, then into the row's "…".
       let project = sidePill.projectWidths
+      let dewAgentWords = sidebarRow.dewAgentWordsExtra
       let widths = SidebarRowFold.steps(rowWidths: SidebarRowFold.widths(sections, measure: measure),
-                                        rowWithOverflow: measure(sections, true), project: project)
+                                        rowWithOverflow: measure(sections, true), project: project, dewAgentWords: dewAgentWords)
       let start = key.start + ShellGeometry.handleColumn + Self.cardInset
       let room = end - Self.buttonSize(sidebarToggle).width - 30 - start
       // The pill's own parts as it lays them out (at least its minimum wide): what its words don't get, less its project
@@ -450,7 +451,8 @@ final class TwinTopBar: NSView {
       let laid = max(room - (widths.last ?? 0), sidePill.minimumWidth)
       let parts = laid - sidePill.wordsRoom(width: laid) - (sidePill.laidMins == nil ? 0 : sidePill.laidProjectWidth)
       let depends = SidebarRowFold.dependsOnTitle(room: room, parts: parts, reserve: Self.sidePillReserve, widths: widths)
-      fit = SidebarRowFit(room: room, parts: parts, widths: widths, dependsOnTitle: depends, project: project != nil)
+      fit = SidebarRowFit(room: room, parts: parts, widths: widths, dependsOnTitle: depends, project: project != nil,
+                          dewAgentWords: (dewAgentWords ?? 0) > 0)
       if sidebarRowFoldAnswers.count >= 8 { sidebarRowFoldAnswers.removeAll(keepingCapacity: true) }
       sidebarRowFoldAnswers[key] = fit
     }
@@ -459,7 +461,7 @@ final class TwinTopBar: NSView {
     let count = fit.folded(titleWidth: fit.dependsOnTitle ? sidePill.titleWordsWidth : 0)
     lastSidebarRowFit = (fit, count)
     watchTitle(fit.dependsOnTitle, of: sidePill)
-    return SidebarRowFold.split(sections, folding: count, project: fit.project)
+    return SidebarRowFold.split(sections, folding: count, project: fit.project, dewAgentWords: fit.dewAgentWords)
   }
 
   /// A new side title lays the bar out again only while its width can change how many fold, and only when it does at the
@@ -484,6 +486,8 @@ final class TwinTopBar: NSView {
     var dependsOnTitle: Bool
     /// The side pill has a project button (`widths` start with its two steps).
     var project: Bool
+    /// Ask Dew's words are the first step.
+    var dewAgentWords: Bool
 
     func folded(titleWidth: CGFloat) -> Int {
       let need = SidebarRowFold.pillNeed(parts: parts, titleNeed: SidebarRowFold.need(titleWidth: titleWidth), reserve: TwinTopBar.sidePillReserve)
@@ -1143,7 +1147,8 @@ final class TwinTopBar: NSView {
         sidebarRow.openProject = { [weak self] anchor in self?.sidePill?.openProjectCard(from: anchor) }
         let start = Self.placeSidebarRowMirrored(toggle: sidebarToggle, row: sidebarRow, probe: sidebarProbe, minX: 0, maxX: end,
                                                  rowTop: rowTop, packed: true,
-                                                 fold: split.map { ButtonFold(shown: $0.shown[1], folded: $0.folded) }, put: put)
+                                                 fold: split.map { ButtonFold(shown: $0.shown[1], folded: $0.folded, compactDewAgent: $0.compactDewAgent) },
+                                                 put: put)
         clusterShown = split?.shown[0]
         // 10 pt before the toggle's group; with none of the right-hand buttons showing, the pill's 30 pt before it.
         end = start - (clusterShown?.isEmpty == true ? 0 : 10)

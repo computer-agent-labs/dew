@@ -196,10 +196,13 @@ struct TopBarView: View {
     var room: CGFloat
     var widths: [CGFloat]
     var withOverflow: CGFloat
+    /// How much wider Ask Dew's key is with its words (nil: not in the row).
+    var dewAgentWords: CGFloat?
 
     /// The steps for a pill with a project button `project` wide whole and as its icon (`SidebarRowFold.steps`).
     func steps(project: Project?) -> [CGFloat] {
-      SidebarRowFold.steps(rowWidths: widths, rowWithOverflow: withOverflow, project: project.map { ($0.whole, $0.icon) })
+      SidebarRowFold.steps(rowWidths: widths, rowWithOverflow: withOverflow, project: project.map { ($0.whole, $0.icon) },
+                           dewAgentWords: dewAgentWords)
     }
 
     /// How many fold for a title needing `need` in a pill with its own `parts` and its project button.
@@ -245,12 +248,16 @@ struct TopBarView: View {
 struct SideRowFold: Equatable {
   var count: Int
   var project: Bool
+  /// Ask Dew's words are its first step (its key in the row, `SidebarRowFold.steps`).
+  var dewAgentWords = false
 
   /// What it makes of the buttons as they are: the right-hand ones that show, the sidebar's row's, what the one "…"
   /// lists, and how the project button shows.
   @MainActor func split(_ app: AppState) -> SideRowSplit {
-    let split = SidebarRowFold.split([BarButtons.shown(.topBar, app: app), BarButtons.shown(.sidebar, app: app)], folding: count, project: project)
-    return SideRowSplit(cluster: split.shown[0], row: split.shown[1], folded: split.folded, project: split.project)
+    let split = SidebarRowFold.split([BarButtons.shown(.topBar, app: app), BarButtons.shown(.sidebar, app: app)], folding: count,
+                                     project: project, dewAgentWords: dewAgentWords)
+    return SideRowSplit(cluster: split.shown[0], row: split.shown[1], folded: split.folded, project: split.project,
+                        compactDewAgent: split.compactDewAgent)
   }
 }
 
@@ -261,6 +268,8 @@ struct SideRowSplit: Equatable {
   var folded: [ButtonLayout.Item]
   /// The side page's project button (nil without one); folded, it's in the row's "…" too.
   var project: ProjectFold?
+  /// Ask Dew's key shows its glyph, not its words.
+  var compactDewAgent = true
 
   /// The row has its "…": a button or the project folded.
   var hasOverflow: Bool { !folded.isEmpty || project == .folded }
@@ -432,19 +441,25 @@ private struct TopBarMainSegments: View {
     guard let sideWidth, onRight, !rightColumnDocked, app.splitScreenShowsSideTab, !app.buttonEditing.isEditing else { return nil }
     let sections = [BarButtons.shown(.topBar, app: app), BarButtons.shown(.sidebar, app: app)]
     let button = Metrics.topBarButtonMaxWidth
+    // Ask Dew in the row: its key with its glyph here (its words are a step of their own, `dewAgentWords`).
     func measure(_ shown: [[ButtonLayout.Item]], _ overflow: Bool) -> CGFloat {
       let cluster = TopBarRightButtons.width(ButtonFold(shown: shown[0], folded: []))
-      let row = shown[1].reduce(CGFloat(0)) { $0 + ($1.isSpace ? ButtonSpaceSlot.barWidth : button) } + (overflow ? button : 0)
+      let row = shown[1].reduce(CGFloat(0)) {
+        $0 + ($1.isSpace ? ButtonSpaceSlot.barWidth : $1 == .builtIn(.dewAgent) ? DewAgentKeyWidth.glyph : button)
+      } + (overflow ? button : 0)
       let parts = shown[1].count + (overflow ? 1 : 0)
       return (cluster > 0 ? cluster + 10 : 0) + (parts > 0 ? row + CGFloat(parts - 1) * 5 + 10 : 0)
     }
     let widths = SidebarRowFold.widths(sections, measure: measure)
     let room = sideWidth - ShellGeometry.handleColumn - TopBarView.cardInset - 15 - TopBarView.buttonsSpacing - button
-    let fit = SideTitleNeed.Fit(room: room, widths: widths, withOverflow: measure(sections, true))
+    let dewAgent = sections[1].contains(.builtIn(.dewAgent))
+    let fit = SideTitleNeed.Fit(room: room, widths: widths, withOverflow: measure(sections, true),
+                                dewAgentWords: dewAgent ? DewAgentKeyWidth.words - DewAgentKeyWidth.glyph : nil)
     sideTitleNeed.fit = fit
     _ = titleFolds
     let project = sideTitleNeed.project
-    return SideRowFold(count: fit.folded(need: sideTitleNeed.need, parts: sideTitleNeed.parts, project: project), project: project != nil)
+    return SideRowFold(count: fit.folded(need: sideTitleNeed.need, parts: sideTitleNeed.parts, project: project), project: project != nil,
+                       dewAgentWords: dewAgent)
   }
 
   /// The URL row's (`topbar.dragStrip`) and the right-hand buttons' (`topbar.dragStrip.right`) window chrome.
@@ -650,7 +665,8 @@ struct TopBarLeftSegment: View {
   /// coming to it or leaving it glides).
   private func row(_ items: [ButtonLayout.Item], editing: Bool, split: SideRowSplit?) -> some View {
     let folds = split != nil || (width ?? .infinity) >= Metrics.sidebarMinWidth
-    let variants = split.map { [ButtonFold(shown: $0.row, folded: $0.folded)] } ?? ButtonFold.variants(items, dewAgentWords: true)
+    let variants = split.map { [ButtonFold(shown: $0.row, folded: $0.folded, compactDewAgent: $0.compactDewAgent)] }
+      ?? ButtonFold.variants(items, dewAgentWords: true)
     return ViewThatFits(in: .horizontal) {
       ForEach(variants) { fold in
         HStack(spacing: 5) {
@@ -813,6 +829,14 @@ struct TopBarDewAgentButton: View {
 }
 
 private struct DewAgentButtonCompactKey: EnvironmentKey { static let defaultValue = false }
+
+/// Ask Dew's key's width in the sidebar's row (`DewAgentKeyStyle`): its words or its glyph and the key's insets, worked
+/// out, not measured (the side card's one row decides its fold from them, `SidebarRowFold`).
+@MainActor enum DewAgentKeyWidth {
+  static let words = ceil(("Ask Dew" as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).width)
+    + 2 * Metrics.dewAgentKeyWordsInset
+  static let glyph = Metrics.dewAgentKeyGlyphSize + 2 * Metrics.dewAgentKeyGlyphInset
+}
 
 extension EnvironmentValues {
   /// Ask Dew's key shows its glyph, not its words (`ButtonFold.compactDewAgent`).
