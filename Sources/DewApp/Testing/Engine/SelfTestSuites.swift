@@ -16,11 +16,6 @@ private final class WidgetWindowsSeen { var windows: [ObjectIdentifier: NSWindow
 extension SelfTestRunner {
   // MARK: Helpers
 
-  func isColor(_ c: NSColor?, _ r: Double, _ g: Double, _ b: Double, tol: Double = 0.16) -> Bool {
-    guard let c else { return false }
-    return abs(c.redComponent - r) < tol && abs(c.greenComponent - g) < tol && abs(c.blueComponent - b) < tol
-  }
-
   /// Polls window captures until the pixel at page point (x, y) satisfies `test`. Returns elapsed ms. The host view may
   /// not be in a window yet (a host can add it in a later layout pass, 38–56 ms after the window is shown): waits for
   /// it within the same timeout. `requireWindow: false` restores the old behaviour (give up at once without a window)
@@ -64,11 +59,6 @@ extension SelfTestRunner {
     guard !xs.isEmpty else { return -1 }
     let s = xs.sorted()
     return s[s.count / 2]
-  }
-
-  func closeAllTabs() async {
-    for t in harness.tabs { t.handle.close(force: true) }
-    _ = await waitUntil(5) { self.harness.tabs.isEmpty }
   }
 
   // MARK: core (M-E1)

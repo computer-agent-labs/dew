@@ -290,7 +290,7 @@ run_app() {
         --use-fake-device-for-media-stream
         "${keep_showing[@]}"
         "${probe_ext[@]}"
-        "--dew-api=${DEW_E2E_DEW_API:-$FX_URL/mock-api}" "--dew-files=$FX_URL/mock-files")
+        "--dew-api=${DEW_E2E_DEW_API:-$FX_URL/mock-api}")
   # A cloned real profile is never reset (that would wipe the data the run is meant to exercise).
   (( reset )) && [[ -z "$DEW_E2E_REAL_PROFILE" ]] && args+=(--reset-state)
   [[ -n "$DEW_E2E_REAL_PROFILE" ]] && args+=(--e2e-private)

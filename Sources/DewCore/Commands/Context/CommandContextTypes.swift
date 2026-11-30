@@ -347,7 +347,7 @@ public enum AppPreference: String, Sendable, CaseIterable {
   /// Settings › General "Page previews": a page's card when the pointer rests on its row (`PageHoverCard`).
   case pagePreviews
   /// "Only Color Loaded Page Icons", shown in Advanced.
-  case onlyColorLoadedTabIcons, glassBackground
+  case onlyColorLoadedTabIcons
   /// Experimental: YouTube is told AV1 isn't supported on a Mac that decodes it in software (`YouTubeVideoCodec`).
   case preferHardwareVideoOnYouTube
   /// Settings › Advanced › Performance: preload top Lazy Search site matches in Dew's spare browser while typing.

@@ -256,8 +256,6 @@ final class DevServerOutput {
 }
 
 extension DevServers.Run {
-  /// The exit code of an ended run (nil while it runs).
-  var phaseCode: Int32? { if case .exited(let code) = phase { return code } else { return nil } }
   var isRunning: Bool { phase == .running || phase == .stopping }
 }
 

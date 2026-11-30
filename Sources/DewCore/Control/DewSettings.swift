@@ -123,7 +123,6 @@ public enum DewSettings {
     .bool("page-previews", section: "General", title: "Page previews", .pagePreviews),
     .bool("suggestions", section: "General", title: "Suggestions", .suggestions),
     .bool("usage-stats", section: "General", title: "Share usage stats", .shareUsageStats, keywords: "analytics telemetry tracking privacy posthog"),
-    .bool("glass-background", section: "General", title: "Glass window background", .glassBackground),
     .bool("locked-pages-first", section: "General", title: "Keep locked pages first (with Classic sidebar on)", .orderedLockedTabList),
     DewSetting("downloads-folder", section: "General", title: "Save downloads to (a folder, or \"ask\")", kind: .text,
                get: { $0.context.downloadsFolder?.path ?? "ask" },
@@ -272,7 +271,7 @@ public enum DewSettings {
   /// The one AI setting a card may change is Tidy's instructions: it sends nothing new anywhere and
   /// only shapes how Tidy sorts, within Tidy's own rules.
   public static let helpCardKeys: Set<String> = [
-    "theme", "animations", "always-show-top-bar", "sidebar-position", "url-in-title-bar", "reduce-hints", "tips", "glass-background",
+    "theme", "animations", "always-show-top-bar", "sidebar-position", "url-in-title-bar", "reduce-hints", "tips",
     "locked-pages-first", "downloads-folder",
     "preview-links", "peek-applet-links", "peek-locked-page-links", "link-preview",
     "search-engine", "translation-language",

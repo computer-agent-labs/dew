@@ -252,7 +252,7 @@ enum IntroLaunch {
     open.arguments = ["-n", copy.path, "--env", "DEW_LAUNCH_MARKS=1", "--stderr", stderrFile.path,
                       "--args", "-ApplePersistenceIgnoreState", "YES", "--use-mock-keychain",
                       "--passwords-test-store", "--user-data-dir=\(root.appendingPathComponent("profile").path)", "--settings-in-profile",
-                      "--dew-api=http://127.0.0.1:9/mock-api", "--dew-files=http://127.0.0.1:9/mock-files",
+                      "--dew-api=http://127.0.0.1:9/mock-api",
                       "--intro", "--intro-watch=\(watch.path)", "--intro-watch-press=9", "--intro-watch-no-pictures",
                       "--system-notifications", "--chromium-dns"]
     try open.run()
@@ -784,7 +784,7 @@ enum IntroLaunch {
     open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
     open.arguments = ["-n", Bundle.main.bundleURL.path, "--args", "-ApplePersistenceIgnoreState", "YES", "--use-mock-keychain",
                       "--passwords-test-store", "--user-data-dir=\(root.appendingPathComponent("profile").path)", "--settings-in-profile",
-                      "--dew-api=http://127.0.0.1:9/mock-api", "--dew-files=http://127.0.0.1:9/mock-files",
+                      "--dew-api=http://127.0.0.1:9/mock-api",
                       "--component-updater=disable-background-downloads", "--intro", "--intro-watch=\(watch.path)"]
     if !clickGetStarted, !keyGetStarted { open.arguments?.append("--intro-watch-press=9") }
     open.arguments?.append(contentsOf: extra)

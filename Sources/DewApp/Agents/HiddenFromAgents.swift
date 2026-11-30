@@ -6,8 +6,8 @@ import DewCore
 /// they show coding agents' threads and answer agents' questions, so what comes in through `dew` doesn't see or drive
 /// them. A window screenshot has a
 /// plain placeholder where they are. `dew ui` clicks, scrolls, typing and keys aimed at them are refused, and so are
-/// typing and keys while an agent's permission card has the keyboard (Return would answer it), the page commands
-/// (`text`, `html`, `js`, `screenshot --page`…) and opening the pages. A `dew` from an agent and one from the person at
+/// the page commands (`text`, `html`, `js`, `screenshot --page`…) and opening the pages. (An agent's permission card
+/// takes no Return: its Allow is a click only.) A `dew` from an agent and one from the person at
 /// a terminal look the same, so this holds for every `dew` call; the person sees and uses them in Dew as ever.
 ///
 /// Where they are on screen comes from a probe view behind each (`HiddenFromAgentsProbe`), read when a command asks.
@@ -36,20 +36,6 @@ enum HiddenFromAgents {
 
   static func unregister(_ view: NSView) {
     probes = probes.filter { $0.view != nil && $0.view !== view }
-  }
-
-  /// The permission cards that have the keyboard (Return allows): a view of each, for its window.
-  private static var cardsWithKeys: [String: Weak] = [:]
-
-  /// `view`: one in the card (nil: it doesn't have the keys, or is gone).
-  static func setCardHasKeys(_ card: String, _ view: NSView?) {
-    cardsWithKeys[card] = view.map(Weak.init)
-    cardsWithKeys = cardsWithKeys.filter { $0.value.view != nil }
-  }
-
-  /// Whether an agent's permission card in `window` takes Return and Esc now.
-  static func cardHasKeys(in window: NSWindow) -> Bool {
-    cardsWithKeys.values.contains { $0.view?.window === window }
   }
 
   /// Where hidden pages are in `window`, in its coordinates (bottom-left), cut to the window's content.

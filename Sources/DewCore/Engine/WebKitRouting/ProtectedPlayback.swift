@@ -92,9 +92,6 @@ public enum ProtectedPlaybackClassifier {
   /// page opened, 23 Nov), and that explicit error is saved; at 20 s the two race and the error won. A licence that
   /// comes later than that can't play in WebKit anyway, so waiting longer saves no working player.
   public static let webKitKeyWaitSeconds: Double = 15
-  /// `requestMediaKeySystemAccess` refusals settle this long before the watcher reports one: players try several key
-  /// systems and configurations in turn, and a later grant means the page found one.
-  public static let accessSettleSeconds: Double = 2
 
   public enum KeySystemClass: Sendable, Equatable { case fairPlay, widevine, playReady, clearKey, unknown }
 

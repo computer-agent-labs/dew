@@ -132,7 +132,7 @@ launch_once() {   # $1 spec, $2 out dir, $3 profile, $4 reset(0/1)
   local t0=$(( int(EPOCHREALTIME * 1000) ))
   local -a args
   args=(--use-mock-keychain "--user-data-dir=$profile" "--e2e=$spec" "--e2e-output=$out" "--fixtures-url=$PERF_FX_URL"
-        "--dew-api=$PERF_FX_URL/mock-api" "--dew-files=$PERF_FX_URL/mock-files"
+        "--dew-api=$PERF_FX_URL/mock-api"
         --disable-backgrounding-occluded-windows "--e2e-launch-t0=$t0")
   [[ -n "${PERF_EXTRA:-}" ]] && args+=(${=PERF_EXTRA})
   (( reset )) && args+=(--reset-state)

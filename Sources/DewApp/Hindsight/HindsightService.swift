@@ -171,12 +171,6 @@ final class HindsightService: HindsightControlling {
     offerWorkspaceObservers = []
   }
 
-  /// Active time in front counts toward the offer; at the hour it's shown, once.
-  func countOfferUse(_ seconds: TimeInterval) {
-    guard NSApp.isActive else { return }
-    recordOfferUse(seconds)
-  }
-
   private func recordOfferUse(_ seconds: TimeInterval) {
     guard !isOn else { return }
     let used = defaults.double(forKey: Self.offerUseKey) + seconds

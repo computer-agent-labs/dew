@@ -74,10 +74,6 @@ public enum DewSymbol: String, CaseIterable, Sendable {
   case dewAgent = "dew.sparkle"
   /// Dew Agent filled (`dew.sparkle.3.svg`).
   case dewAgentFilled = "dew.sparkle.filled"
-  /// Dew logo, used as the favicon of internal pages (tinted accent).
-  case dewLogoFill = "dew.logo.fill"
-  /// Sign-in wordmark (height 26).
-  case dewWatermarkFill = "dew.watermark.fill"
   /// Incognito's hat and glasses: SF Symbols' `hat.widebrim.fill` over `eyeglasses` (bold),
   /// from their own outlines, in Ultralight, Regular and Black. The
   /// incognito workspace's tile badge and sidebar title, its top-bar tag, Lazy Search's banner and the command that makes

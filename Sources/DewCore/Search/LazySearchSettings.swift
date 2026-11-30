@@ -26,7 +26,6 @@ public enum LazySearchSettings {
     "url-in-title-bar": "address url title bar",
     "reduce-hints": "hint hints",
     "tips": "nudge nudges tip",
-    "glass-background": "glass transparent translucent window background",
     "locked-pages-first": "locked pinned pages first",
     "downloads-folder": "download downloads folder save",
     "notifications": "notification notify",

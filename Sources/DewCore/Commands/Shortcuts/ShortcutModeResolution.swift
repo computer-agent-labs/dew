@@ -13,14 +13,6 @@ public extension ShortcutMode.Preference {
     case .preferWebsite: return "Always the website"
     }
   }
-
-  var modeDescription: String {
-    switch self {
-    case .preferDew: return "prefer Dew shortcuts"
-    case .preferWebsiteInFocusMode: return "prefer website shortcuts in Focus mode"
-    case .preferWebsite: return "prefer website shortcuts"
-    }
-  }
 }
 
 /// Which mapping applies for the key window.

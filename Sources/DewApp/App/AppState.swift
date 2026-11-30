@@ -1081,7 +1081,7 @@ final class AppState {
     case .enableNudges, .reduceHints:
       hints?.settingsChanged()
     case .showLinksOnHover, .enableAutomaticPageSuspension, .pagePreviews,
-         .showUrlInTitleBar, .onlyColorLoadedTabIcons, .glassBackground, .peekAppletLinks,
+         .showUrlInTitleBar, .onlyColorLoadedTabIcons, .peekAppletLinks,
          .peekLockedPageLinks, .suggestions, .automaticPageWidthFit, .localProjectsKeepServers:
       break
     case .localProjects:

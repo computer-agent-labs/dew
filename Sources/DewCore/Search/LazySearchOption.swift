@@ -137,7 +137,6 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
     /// An answer worked out on the Mac (`LazySearchLocalAnswer`): its kind's glyph, what it answers small and muted, and
     /// the answer large and bold at the end, as Spotlight and Raycast show a sum.
     case answer
-    public var keycapSize: Double { self == .command ? 18 : 15 }
   }
 
   /// Stable within a query (section + payload), so highlight and scrolling survive recomputation.

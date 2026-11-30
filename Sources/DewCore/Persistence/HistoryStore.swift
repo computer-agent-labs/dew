@@ -47,16 +47,7 @@ public struct AddToHistoryUseCase: Sendable {
   }
 }
 
-public struct HistorySearchResult: Sendable, Equatable, Identifiable {
-  public var id: Int64
-  public var url: URL
-  public var title: String
-  public var faviconURL: URL?
-  public var visitCountScore: Double
-  public var lastVisitAt: Date?
-}
-
-/// History persistence + search (FTS5 over title/url, frecency ranking). Off-main.
+/// History persistence. Off-main.
 public actor HistoryStore {
   let database: AppDatabase
   private let useCase = AddToHistoryUseCase()
@@ -107,37 +98,6 @@ public actor HistoryStore {
       try item.update(db)
       return true
     }
-  }
-
-  /// Full-text search. Each whitespace-separated token is a prefix query; results ranked by
-  /// `visitCountScore` with a 10-day time decay (old LazySearch frecency), then bm25.
-  public func search(_ text: String, limit: Int = 20, now: Date = Date()) throws -> [HistorySearchResult] {
-    let tokens = text.split(whereSeparator: { $0.isWhitespace || $0 == "/" || $0 == "." || $0 == ":" })
-      .map { $0.replacingOccurrences(of: "\"", with: "") }
-      .filter { !$0.isEmpty }
-    guard !tokens.isEmpty else { return try recent(limit: limit) }
-    let pattern = tokens.map { "\"\($0)\"*" }.joined(separator: " ")
-    let rows = try database.writer.read { db in
-      try Row.fetchAll(db, sql: """
-        SELECT historyItem.id, historyItem.url, historyItem.title, historyItem.overriddenTitle, historyItem.faviconURL,
-               historyItem.visitCountScore, historyItem.lastVisitAt
-        FROM historyItem JOIN historyItemFTS ON historyItemFTS.rowid = historyItem.id
-        WHERE historyItemFTS MATCH ?
-        ORDER BY bm25(historyItemFTS) LIMIT ?
-        """, arguments: [pattern, limit * 5])
-    }
-    let results = rows.compactMap(Self.result(from:))
-    return Array(results.sorted { Self.frecency($0, now: now) > Self.frecency($1, now: now) }.prefix(limit))
-  }
-
-  public func recent(limit: Int = 20) throws -> [HistorySearchResult] {
-    let rows = try database.writer.read { db in
-      try Row.fetchAll(db, sql: """
-        SELECT id, url, title, overriddenTitle, faviconURL, visitCountScore, lastVisitAt
-        FROM historyItem ORDER BY lastVisitAt DESC LIMIT ?
-        """, arguments: [limit])
-    }
-    return rows.compactMap(Self.result(from:))
   }
 
   public func itemCount() throws -> Int {
@@ -423,22 +383,5 @@ public actor HistoryStore {
       let itemID: Int64 = row["itemId"], count: Int = row["n"]
       try update.execute(arguments: [count, Double(count) * AddToHistoryUseCase.visitScore, itemID])
     }
-  }
-
-  static func result(from row: Row) -> HistorySearchResult? {
-    guard let id: Int64 = row["id"], let urlString: String = row["url"], let url = URL(string: urlString) else { return nil }
-    let overridden: String? = row["overriddenTitle"]
-    let title: String? = row["title"]
-    let faviconString: String? = row["faviconURL"]
-    return HistorySearchResult(id: id, url: url, title: overridden ?? title ?? (url.host() ?? urlString),
-                               faviconURL: faviconString.flatMap(URL.init(string:)),
-                               visitCountScore: row["visitCountScore"] ?? 0, lastVisitAt: row["lastVisitAt"])
-  }
-
-  static func frecency(_ r: HistorySearchResult, now: Date) -> Double {
-    let days = max(0, now.timeIntervalSince(r.lastVisitAt ?? .distantPast) / 86_400)
-    let decay = days > 10 ? 10 / days : 1
-    let depthPenalty = r.url.path.split(separator: "/").count > 1 ? 0.1 : 1
-    return r.visitCountScore * decay * (0.5 + 0.5 * depthPenalty)
   }
 }

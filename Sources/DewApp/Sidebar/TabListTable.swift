@@ -1298,7 +1298,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       plan(table, from: oldMain, to: newMain, animate: animate, smoothLockDrop: lockDropOnly),
       plan(sideTable, from: Array(old[oldStart...]), to: Array(newRows[newStart...]), animate: animate),
     ]
-    // When `.actions` flips between row 0 (no top padding) and below `.lockDropArea` (+roomBelow top padding), record
+    // When `.actions` flips between row 0 (no top padding) and below `.lockDropArea` (+actionsRoomBelow top padding), record
     // its old bottom edge (with any in-flight slide) so the hairline itself slides smoothly with the rows below it
     // instead of snapping by 6 pt on frame 0.
     let wasFirst = Self.isActions(old.first), isFirst = Self.isActions(newRows.first)

@@ -5,7 +5,6 @@ import Foundation
 /// headings; everything else is the system font (SF Pro, 13pt body). Press Start 2P (SIL Open Font License,
 /// `Licenses/manual.json`) is the pixel font of the mascot's pet name on the Welcome member card.
 public enum DewFont {
-  public static let brandFamily = "BrandDisplay"
   /// Press Start 2P's PostScript name.
   public static let pixelPostScriptName = "PressStart2P-Regular"
 

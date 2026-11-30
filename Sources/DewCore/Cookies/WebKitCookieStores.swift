@@ -12,18 +12,6 @@ public enum WebKitCookieStores {
     [home.appendingPathComponent("Library/Cookies/Cookies.binarycookies", isDirectory: false),
      home.appendingPathComponent("Library/HTTPStorages/\(bundleID).binarycookies", isDirectory: false)]
   }
-
-  /// `WKWebsiteDataStore(forIdentifier:)` (macOS 14+):
-  /// `<home>/Library/WebKit/WebsiteDataStore/<UUID>/Cookies/Cookies.binarycookies` when sandboxed,
-  /// `~/Library/WebKit/<bundle-id>/WebsiteDataStore/<UUID>/Cookies/Cookies.binarycookies` when not.
-  public static func identifierStoreFile(home: URL, bundleID: String, identifier: UUID, sandboxed: Bool) -> URL {
-    var base = home.appendingPathComponent("Library/WebKit", isDirectory: true)
-    if !sandboxed { base.appendPathComponent(bundleID, isDirectory: true) }
-    return base
-      .appendingPathComponent("WebsiteDataStore", isDirectory: true)
-      .appendingPathComponent(identifier.uuidString, isDirectory: true)
-      .appendingPathComponent("Cookies/Cookies.binarycookies", isDirectory: false)
-  }
   // A store kept in a cookie file of its own (SigmaOS's stores) uses that file as is: see
   // `LegacyStoreLocator.defaultCookieFileURL` / `workspaceCookieFileURL`.
 }

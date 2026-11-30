@@ -64,8 +64,8 @@ enum TabListRowMetrics {
 
   /// The Tidy and Clear hairline's own height (`WorkspaceActionsRow.height`).
   static let actionsHeight: CGFloat = 22
-  /// Under the hairline to the first row's pill, with that row's own room above its pill (`WorkspaceActionsRow.roomBelow`:
-  /// `TabColumnView.actionsToFirstPage`, 8 pt).
+  /// Under the hairline to the first row's pill, with that row's own room above its pill (`Sidebar.actionsToFirstPage`,
+  /// 8 pt).
   static let actionsRoomBelow: CGFloat = 8 - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
   /// The hairline's row (`WorkspaceActionsRow.rowHeight`): as the list's first row it starts right under the title; under
   /// the Locked section it keeps the same room above as below.
