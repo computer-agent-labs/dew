@@ -199,7 +199,7 @@ public enum DewSettings {
     .bool("classic-sidebar", section: "Advanced", title: "Classic sidebar (off: the workspace row and the Locked section)", .classicSidebar),
     .bool("play-protected-video-with-webkit", section: "Advanced", title: "Play protected video with WebKit (the DRM list's sites open in WebKit)",
           .playProtectedVideoWithWebKit),
-    .bool("developer-mode", section: "Advanced", title: "Developer mode (the Developer menu; only where Settings shows the switch)", .developerMode),
+    .bool("developer-mode", section: "Advanced", title: "Developer mode (the Developer menu; only where Settings shows it)", .developerMode),
     .bool("command-line", section: "AI", title: "Allow agents", .allowCommandLineControl),
     tidyInstructions,
   ] + aiSwitches
