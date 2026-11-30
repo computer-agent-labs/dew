@@ -63,6 +63,17 @@ final class TwinSidebar: NSView {
   private var shownCard: String?
   /// The curve the next layout's moves run on (a card coming, going or growing), nil otherwise.
   private var layoutMotion: Animation?
+  /// Dragged narrower than its narrowest (its divider, down to nothing): what doesn't fit is cut at the column's edge on
+  /// the page's side (the mask; the left one with the sidebar on the right), kept through the slide away when let go
+  /// there, until it's shown again. Only that edge: the applets reach above the column, which stays as it is.
+  private var clipsNarrow = false
+  private let narrowMask: CALayer = {
+    let mask = CALayer()
+    mask.backgroundColor = NSColor.black.cgColor
+    return mask
+  }()
+  /// Room the mask leaves past its other edges (the top, the bottom and the window's).
+  private static let narrowMaskOutset: CGFloat = 40
   /// On screen (not hidden past the window's edge).
   var isShownOnScreen: Bool { wasShown }
   /// `.disabled(parked && !shown)`: 0.6 s after it slid away (`.fastSnap`, or `.slowSmooth` with focus mode) its controls
@@ -521,6 +532,24 @@ final class TwinSidebar: NSView {
       TwinLayerMotion.set(self, frame: CGRect(x: hiddenX, y: frame.minY, width: frame.width, height: frame.height), animation: nil)
     }
     move(to: CGRect(x: x, y: frame.minY, width: frame.width, height: frame.height), shown: shown, animation: slide)
+    // Below the narrowest width the parts at their fixed sizes no longer fit: the workspace row's corners, the applets and
+    // the title stuck out of the narrow column over the page while dragging it shut (report, 30 Nov).
+    if shown { clipsNarrow = placement == .docked && frame.width < Metrics.sidebarMinWidth }
+    if clipsNarrow {
+      let outset = Self.narrowMaskOutset
+      let cut = CGRect(x: onRight ? 0 : -outset, y: -outset, width: frame.width + outset, height: frame.height + 2 * outset)
+      if layer?.mask !== narrowMask {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        narrowMask.frame = cut
+        CATransaction.commit()
+        layer?.mask = narrowMask
+      }
+      // On the sidebar's own curve: the release's spring widens it while it slides away.
+      TwinLayerMotion.set(narrowMask, frame: cut, animation: slide)
+    } else if layer?.mask === narrowMask {
+      layer?.mask = nil
+    }
     columnRect = CGRect(x: column.minX - frame.minX, y: column.minY - frame.minY, width: column.width, height: column.height)
     // Moved without a new size (hidden past the window's edge, shown again, or docked to floating at one width): no
     // layout comes, so the sidebar's frame is reported here, as today's app's global frame follows its offset.
