@@ -230,24 +230,26 @@ final class TwinSidebar: NSView {
   /// A row pass is waiting (the command bar's commit lines, `TwinCommandBarCommits`).
   var hasPendingRows: Bool { controller.hasPendingRebuild }
 
-  /// SidebarView's `titleToActions`: the title's pill 1 pt above the line's 22 pt row (the line 12 pt under the pill), or
-  /// Main's label next to a Side section.
-  static let titleToActions: CGFloat = 12 - 22 / 2
-  /// SidebarView's `appletsToTitle` and `actionsToFirstPage` (`titleToFirstPage` 12 − 4): the gaps Tips' line from the
-  /// workspaces crosses the sidebar in (`HintPresenter.clearHeight`). The applets 12 pt above the title, as far as the
-  /// line or the first locked page under it (2026-11-29).
-  static let appletsToTitle: CGFloat = 12
-  static let actionsToFirstPage: CGFloat = 12 - 4
-  /// SidebarView's `rowTopExtra`: with the workspace row on, the column 1.5 pt lower under the top bar (10 % more room
-  /// from its buttons to the applets; 2026-11-29).
-  static let rowTopExtra: CGFloat = 1.5
+  /// SidebarView's `titleToActions`: the title's pill 10 pt above the line's 22 pt row (the line 21 pt under the pill, 33
+  /// under the title's icon), or Main's label next to a Side section.
+  static let titleToActions: CGFloat = 21 - 22 / 2
+  /// SidebarView's `titleToFirstPage`: the title's pill 10 pt above a first locked page's (33 pt icon to icon).
+  static let titleToFirstPage: CGFloat = 10
+  /// SidebarView's `appletsToTitle` and `actionsToFirstPage`: the gaps Tips' line from the workspaces crosses the sidebar
+  /// in (`HintPresenter.clearHeight`). The applets 23 pt above the title's pill, so its icon is 33 pt under the pinned
+  /// pages, as far as from the line or the first locked page's icon under it (2026-11-29).
+  static let appletsToTitle: CGFloat = 23
+  static let actionsToFirstPage: CGFloat = 8
+  /// SidebarView's `rowTopExtra`: with the workspace row on, the column 3 pt lower under the top bar (the buttons about
+  /// half as far from the pinned pages as the title is; 2026-11-29).
+  static let rowTopExtra: CGFloat = 3
 
-  /// SidebarView's `titleToList(of:)`: the room under the title's pill to the list. 2 pt to the line or to Main's
-  /// label (next to a Side section); 12 pt less the row's own 2 pt above its pill to a first locked page, or to the New
+  /// SidebarView's `titleToList(of:)`: the room under the title's pill to the list. 10 pt to the line or to Main's
+  /// label (next to a Side section); 10 pt less the row's own 2 pt above its pill to a first locked page, or to the New
   /// Page button of a workspace without pages, or to its unused New Page in the button's place. From the model, so it
   /// doesn't change when a drag brings Main's label.
   static func titleToList(of workspace: Workspace) -> CGFloat {
-    let toRow = 12 - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
+    let toRow = titleToFirstPage - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
     // The hub's list starts with New chat, as far from the title as an empty workspace's New Page.
     if workspace.isAgents { return toRow }
     let hasMain = !workspace.primaryTabs.isEmpty || !workspace.folders.isEmpty
@@ -281,7 +283,7 @@ final class TwinSidebar: NSView {
     var appletCount = 0
     /// The Locked section (Classic sidebar off), and then the room under the title to the list.
     var lockedSection = false
-    var titleToList: CGFloat = 1  // `titleToActions`
+    var titleToList: CGFloat = 10  // `titleToActions`
     /// Full screen (the floating panel's header has no stoplights' room to slide from).
     var fullScreen = false
   }
@@ -774,7 +776,7 @@ final class TwinSidebar: NSView {
     defer { TwinLaunchTally.end("sidebar.ownLayout", launchTally) }
     super.layout()
     let c = columnRect.width > 0 ? columnRect : bounds
-    // SidebarView: 8 pt in, 1 pt down; the workspace column 44 pt + 8 (no column with the workspace row on).
+    // SidebarView: 8 pt in, 1 pt down (and `rowTopExtra` more with the workspace row on); the workspace column 44 pt + 8 (no column with the workspace row on).
     let shown = self.shown
     let row = shown.rowOn
     let left: CGFloat = c.minX + 8 + (row ? 0 : Metrics.workspaceTilePitch + 8)
@@ -804,11 +806,11 @@ final class TwinSidebar: NSView {
     let partsEnd = nowPlaying.map { cardFrame($0).minY - 8 } ?? slotBottom(c)
     hintParts.frame = CGRect(x: left, y: top, width: columnWidth, height: max(0, partsEnd - top))
     hintParts.isHidden = !hasWorkspace
-    // TabColumnView: the applets (when shown) and 12 pt, the title (36), then with Classic sidebar on 1 pt, the actions row
+    // TabColumnView: the applets (when shown) and 23 pt, the title (36), then with Classic sidebar on 10 pt, the actions row
     // (22) and 8 − 2 pt to the list (its rows' pills are 2 pt inside them); with the Locked section, `titleToList` to the
     // list.
     if shown.showsApplets {
-      // Centred on the first workspace tile (42 pt to its 38: 2 pt above the tile's top), 12 pt above the title.
+      // Centred on the first workspace tile (42 pt to its 38: 2 pt above the tile's top), 23 pt above the title.
       applets.isHidden = false
       y += row ? 0 : (Metrics.workspaceTileSize - AppletGrid.tileHeight) / 2
       let h = TwinApplets.height(width: columnWidth, count: shown.appletCount)
@@ -823,7 +825,7 @@ final class TwinSidebar: NSView {
     rowTitle?.frame = workspaceTitle.frame
     y += Metrics.tabPillHeight
     // With the Locked section (Classic sidebar off) the line is the list's row (`.actions`), and the title keeps
-    // `titleToList` from the list; with it on, as before: 1 pt to the fixed row above the list.
+    // `titleToList` from the list; with it on, as before: 10 pt to the fixed row above the list.
     let lockedSection = shown.lockedSection
     // No workspace at all (SidebarView's `if let workspace … else`): no page column (title, line, list, card), only the
     // row's pinned "+" or nothing. (`hasWorkspace` is kept by `updateWorkspace`; the column's workspace is nil only then.)
@@ -838,9 +840,9 @@ final class TwinSidebar: NSView {
     } else {
       y += Self.titleToActions
       TwinLayerMotion.set(actionsRow, frame: CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: 22), animation: layoutMotion)
-      // `actionsToFirstPage` (`titleToFirstPage` 12 − 4 = 8 pt) under the 22 pt row, less the first row's 2 pt above its
-      // pill (it was 4: the list sat 4 pt high).
-      y += 22 + (12 - 4) - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
+      // `actionsToFirstPage` (8 pt) under the 22 pt row, less the first row's 2 pt above its pill (it was 4: the list sat
+      // 4 pt high).
+      y += 22 + Self.actionsToFirstPage - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
     }
     let bleed = TabListContainerView.bleed
     // The workspace row's corners: All workspaces at the column's left, the "+" at its right, on the bottom margin.

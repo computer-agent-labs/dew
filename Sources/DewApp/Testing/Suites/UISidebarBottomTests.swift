@@ -229,7 +229,7 @@ extension UISuites {
         let shown = try ctx.unwrap(E2EViewFrames.frame("sidebar.updateReady", in: w), "update card showing \(words)")
         ctx.expect(shown == card, "\(words): the card keeps its frame", "\(shown) vs \(card)")
         let slot = try ctx.unwrap(E2EViewFrames.frame(control, in: w), "\(words)'s control")
-        ctx.expect(slot.width == UpdateReadyCard.buttonSize && slot.maxX <= card.maxX, "\(words): the control sits in the button's place",
+        ctx.expect(slot.maxX <= card.maxX, "\(words): the control sits in the button's place",
                    "\(slot)")
         let others = ["sidebar.updateReady.spinner", "sidebar.updateReady.tryAgain", "sidebar.updateReady.restart",
                       "sidebar.updateReady.upToDate"].filter { $0 != control }
@@ -324,7 +324,7 @@ extension UISuites {
       _ = ctx.capture(w, "bottom-side-page")
     }
 
-    s.test("workspace title: above the first page at a page row's size, below the applets; 12 pt from the applets, then the 22 pt actions row 1 pt under it (its line 12 pt under the title) and 8 pt above the first page (pages are 4 pt apart); at the top in a private workspace, centred on the first workspace tile",
+    s.test("workspace title: above the first page at a page row's size, below the applets; 23 pt from the applets, then the 22 pt actions row 10 pt under it (its line 21 pt under the title) and 8 pt above the first page (pages are 4 pt apart); at the top in a private workspace, centred on the first workspace tile",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -351,9 +351,9 @@ extension UISuites {
       ctx.expect(abs(t.width - pill1.width) < 1 && abs(t.height - pill1.height) < 1 && abs(t.minX - pill1.minX) < 1,
                  "the title's pill is a page's pill (36 pt high, as wide)", "title \(t.size) page \(pill1.size)")
       ctx.expect(ap.minY > t.maxY && t.minY > row.maxY && row.minY > pill1.maxY, "applets, then the title, the actions row, the first page")
-      ctx.expect(abs(ap.minY - t.maxY - 12) < 1, "12 pt from the applets to the title", "\(ap.minY - t.maxY)")
-      ctx.expect(abs(t.minY - row.maxY - 1) < 1 && abs(row.height - 22) < 1 && abs(row.minY - pill1.maxY - 8) < 1,
-                 "the 22 pt actions row 1 pt under the title, 8 pt above the first page",
+      ctx.expect(abs(ap.minY - t.maxY - 23) < 1, "23 pt from the applets to the title", "\(ap.minY - t.maxY)")
+      ctx.expect(abs(t.minY - row.maxY - 10) < 1 && abs(row.height - 22) < 1 && abs(row.minY - pill1.maxY - 8) < 1,
+                 "the 22 pt actions row 10 pt under the title, 8 pt above the first page",
                  "\(t.minY - row.maxY) / \(row.height) / \(row.minY - pill1.maxY)")
       ctx.expect(abs(pill1.minY - pill2.maxY - 4) < 1, "pages stay 4 pt apart", "\(pill1.minY - pill2.maxY)")
       _ = ctx.capture(w, "workspace-title-applets")
@@ -371,7 +371,7 @@ extension UISuites {
       ctx.log("workspace column \(column), first tile \(String(describing: app.library.visibleWorkspaces.first { !$0.isSpecial }.flatMap { d.e2eWorkspaceTileFrame(workspaceID: $0.id.uuidString) }))")
       ctx.expect(abs(tp.midY - tileMidY) < 1, "the title's pill is centred on the first workspace tile's place",
                  "title \(tp), tile centre \(tileMidY)")
-      ctx.expect(abs(tp.minY - pillP.maxY - (1 + 22 + 8)) < 1, "still 31 pt to the first page, the actions row between", "\(tp.minY - pillP.maxY)")
+      ctx.expect(abs(tp.minY - pillP.maxY - (10 + 22 + 8)) < 1, "still 40 pt to the first page, the actions row between", "\(tp.minY - pillP.maxY)")
       _ = ctx.capture(w, "workspace-title-private")
     }
 

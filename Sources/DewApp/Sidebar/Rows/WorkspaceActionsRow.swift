@@ -17,12 +17,12 @@ struct WorkspaceActionsRow: View {
   var atTop = true
   @Environment(AppState.self) private var app
 
-  /// The hairline's own height; the title above keeps 1 pt from it (the line 12 pt under its pill).
+  /// The hairline's own height; the title above keeps 10 pt from it (the line 21 pt under its pill).
   static let height: CGFloat = 22
   /// Under it to the first row's pill, with that row's own 2 pt: Clear's hover pill as far from the New Page button's
   /// as the title's is from the row (`TabColumnView.actionsToFirstPage`).
   static let roomBelow: CGFloat = TabColumnView.actionsToFirstPage - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
-  /// The row in the list: as the first row it starts right under the title's 2 pt; under the Locked section it keeps
+  /// The row in the list: as the first row it starts right under the title's 10 pt; under the Locked section it keeps
   /// the same room above as below, so the last locked page is as far from the line as the New Page button.
   static func rowHeight(atTop: Bool) -> CGFloat { (atTop ? 0 : roomBelow) + height + roomBelow }
 

@@ -226,23 +226,26 @@ struct TabColumnView: View {
   let workspace: Workspace
   @Environment(AppState.self) private var app
 
-  /// From the applets to the title's pill, and from that pill to the first page's (more than between
-  /// pages, which are 4 pt apart). The same 12 pt above and below the title (the applets as far from it
-  /// as the hairline or the first locked page under it; it was 16 above).
-  static let appletsToTitle: CGFloat = 12
-  static let titleToFirstPage: CGFloat = 12
-  /// With the workspace row on, the column starts this much lower under the top bar (`SidebarView`): 10 % more room from
-  /// the top bar's buttons to the applets (about 14 pt from the sidebar button's glyph to the tiles).
-  static let rowTopExtra: CGFloat = 1.5
-  /// The workspace's hairline (`WorkspaceActionsRow`, the list's row since 2026-11-11) sits between them: 1 pt under the
-  /// title's pill, so the line in the middle of its 22 pt is `titleToFirstPage` under the pill (2026-11-29; it was
-  /// 2 pt, 13 to the line), and its 22 pt 8 pt above the first row's pill (Clear's hover pill as far from it as the
-  /// title's is from the row). With a Locked section (`LockedSection`) the title is followed by its first page instead,
-  /// at `titleToFirstPage`, and the hairline comes after its last one.
-  static let titleToActions: CGFloat = titleToFirstPage - WorkspaceActionsRow.height / 2
-  static let actionsToFirstPage: CGFloat = titleToFirstPage - 4
-  /// The room under the title's pill, to the list: 1 pt to the hairline or to Main's label (next to a Side section);
-  /// 12 pt less the row's own 2 pt above its pill to a first locked page, or to the New Page button of a workspace
+  /// From the applets to the title's pill, and from that pill to the first page's (more than between pages,
+  /// which are 4 pt apart). The title's icon is as far from the pinned pages above it as from the hairline or the first
+  /// locked page's icon under it, as you see them: 33 pt each. The pill numbers differ because what shows differs: the
+  /// icon's top is 10 pt inside the title's pill, its bottom 12 pt; a page's icon starts 11 pt inside its pill; the
+  /// hairline is a line. Before: 16 pt above the pill, 12 to a locked page, 13 to the line.
+  static let appletsToTitle: CGFloat = 23
+  static let titleToFirstPage: CGFloat = 10
+  /// With the workspace row on, the column starts this much lower under the top bar (`SidebarView`), so the top bar's
+  /// buttons are about half as far from the pinned pages as the title is: 17 pt from the sidebar button's glyph to the
+  /// tiles, 12 from Ask Dew's pill.
+  static let rowTopExtra: CGFloat = 3
+  /// The workspace's hairline (`WorkspaceActionsRow`, the list's row since 2026-11-11) sits between them: 10 pt under
+  /// the title's pill, so the line in the middle of its 22 pt is 21 pt under the pill (33 pt under the title's icon, as
+  /// above), and its 22 pt 8 pt above the first row's pill (Clear's hover pill as far from it as the title's is from the
+  /// row). With a Locked section (`LockedSection`) the title is followed by its first page instead, at
+  /// `titleToFirstPage`, and the hairline comes after its last one.
+  static let titleToActions: CGFloat = 21 - WorkspaceActionsRow.height / 2
+  static let actionsToFirstPage: CGFloat = 8
+  /// The room under the title's pill, to the list: 10 pt to the hairline or to Main's label (next to a Side section);
+  /// 10 pt less the row's own 2 pt above its pill to a first locked page, or to the New Page button of a workspace
   /// without pages (it has no hairline). From the model, so it doesn't change when a drag brings Main's label.
   static func titleToList(of workspace: Workspace) -> CGFloat {
     let toRow = titleToFirstPage - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2

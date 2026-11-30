@@ -944,6 +944,7 @@ private struct WorkspaceTitlePreview: View {
       }
         .frame(height: Metrics.workspaceTitleIconSize)
         .frame(width: Metrics.leftIconWidth)
+        .offset(y: -WorkspaceRowTitleView.iconLift)   // level with the name, as the title's
       if workspace.isPrivate && workspace.icon != Workspace.incognitoIcon {
         DewImage.symbol(.incognito).font(.system(size: 14)).foregroundColor(Color.primary.opacity(0.8))
           .padding(.trailing, -3)

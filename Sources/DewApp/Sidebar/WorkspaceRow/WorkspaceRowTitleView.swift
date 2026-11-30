@@ -39,6 +39,10 @@ struct WorkspaceRowTitleView: View {
   /// pages' names do (design rule S5). It was 8, the raised circle's 2.5 pt overhang and 5 pt clear; the circle now ends
   /// 2.5 pt before the name.
   static let nameGap: CGFloat = Metrics.tabPadding
+  /// The icon (and its circle) this much above the title's middle, so it sits level with the name: centred, a glyph's
+  /// visible middle is 0.75 pt under the name's capitals' and a house's weight is low, so it read as dropped
+  /// (a line through the icon and "Pixel Home" sloped). Up 1.5 pt, its bottom is on the name's baseline.
+  static let iconLift: CGFloat = 1.5
   /// The ⋯ (a page row's action).
   static let moreWidth: CGFloat = Metrics.leftIconWidth
 
@@ -200,6 +204,7 @@ struct WorkspaceRowTitleView: View {
           .allowsHitTesting(false)
       }
     }
+    .offset(y: -Self.iconLift)
     .frame(width: Metrics.leftIconWidth, height: Metrics.tabPillHeight, alignment: .center)
     .e2eFrame("workspaceRow.icon")
   }

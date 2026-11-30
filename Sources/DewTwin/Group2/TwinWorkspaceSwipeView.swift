@@ -735,7 +735,7 @@ final class TwinWorkspaceColumnPreview: NSView {
     guard workspace != nil else { return }
     let width = bounds.width
     var y: CGFloat = 0
-    // The applets, 12 pt above the title (the row on: no tile to centre on).
+    // The applets, 23 pt above the title (the row on: no tile to centre on).
     if let applets {
       let h = applets.height(width: width)
       applets.frame = CGRect(x: 0, y: y, width: width, height: h)
@@ -743,7 +743,7 @@ final class TwinWorkspaceColumnPreview: NSView {
     }
     title.frame = CGRect(x: 0, y: y, width: width, height: Metrics.tabPillHeight)
     y += Metrics.tabPillHeight
-    // With Classic sidebar on, as the column has it: 1 pt to the fixed line, in its row's height at the top (22 + 6);
+    // With Classic sidebar on, as the column has it: 10 pt to the fixed line, in its row's height at the top (22 + 6);
     // otherwise the list draws its own line and the title keeps `titleToList` from the list.
     if shown.lockedSection {
       y += shown.titleToList
@@ -997,7 +997,7 @@ final class TwinWorkspaceColumnPreview: NSView {
         let w = max(box, drawn.frame.width)
         drawn.apply(to: icon)
         icon.contentsScale = scale
-        var place = drawn.frame.offsetBy(dx: column.midX - w / 2 + (w - box) / 2, dy: (bounds.height - box) / 2)
+        var place = drawn.frame.offsetBy(dx: column.midX - w / 2 + (w - box) / 2, dy: (bounds.height - box) / 2 - TwinWorkspaceRowTitle.iconLift)
         // A symbol: its own frame centred in the column (`SidebarIconView(ignoreSizeForIcons:)`).
         if let x = drawn.ownWidthMinX(centredOn: column.midX) { place.origin.x = x }
         icon.frame = place
@@ -1011,7 +1011,7 @@ final class TwinWorkspaceColumnPreview: NSView {
         hat.frame = CGRect(x: x, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
         x += image.size.width - 3 + TwinWorkspaceRowTitle.nameGap
       }
-      // The name's room less the HStack's 8 pt gap before its Spacer, cut as SwiftUI cuts (`TwinWorkspaceRowTitle`'s name,
+      // The name's room less the HStack's 5 pt gap (`nameGap`) before its Spacer, cut as SwiftUI cuts (`TwinWorkspaceRowTitle`'s name,
       // measured).
       let room = max(0, bounds.width - Metrics.tabPadding - x - TwinWorkspaceRowTitle.nameGap)
       name.attributedStringValue = TwinTailCut.cut(ws.title, attributes: [

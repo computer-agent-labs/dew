@@ -216,9 +216,11 @@ enum PixelSidebarRow {
 
   // MARK: Title
 
-  /// The column as people have it: six pinned pages, two locked pages above the hairline and four under it. The title
-  /// is as far from the applets as from the first locked page (12 pt each, `TabColumnView.appletsToTitle` /
-  /// `titleToFirstPage`), and its name starts where the pages' names do (`WorkspaceRowTitleView.nameGap`).
+  /// The column as people have it, with pinned, locked and unlocked pages: six pinned pages, two locked pages above
+  /// the hairline and four under it; then none locked, the hairline right under the title. The title's icon is as far
+  /// from the pinned pages as from the first locked page's icon or the hairline (`TabColumnView.appletsToTitle` 23,
+  /// `titleToFirstPage` 10, `titleToActions` 10: 33 pt as you see them), and its name starts where the pages' names do
+  /// (`WorkspaceRowTitleView.nameGap`).
   static func spacing(_ ctx: E2EContext) async throws {
     let rig = try await rig(ctx, pageCount: 6)
     let app = rig.app
@@ -246,10 +248,11 @@ enum PixelSidebarRow {
     }
     let firstLocked = try ctx.unwrap(lockedPills.max { $0.maxY < $1.maxY }, "the first locked row")
     ctx.log("spacing: title \(title) first locked \(firstLocked) applets \(String(describing: frame(rig, "applets")))")
-    ctx.expect(abs(title.minY - firstLocked.maxY - 12) < 1, "12 pt from the title to the first locked page",
-               "\(title.minY - firstLocked.maxY)")
+    ctx.expect(abs(title.minY - firstLocked.maxY - 10) < 1,
+               "10 pt from the title's pill to the first locked page's", "\(title.minY - firstLocked.maxY)")
     if let applets = frame(rig, "applets") {
-      ctx.expect(abs(applets.minY - title.maxY - 12) < 1, "12 pt from the applets to the title", "\(applets.minY - title.maxY)")
+      ctx.expect(abs(applets.minY - title.maxY - 23) < 1, "23 pt from the applets to the title's pill",
+                 "\(applets.minY - title.maxY)")
     }
     if let name = frame(rig, "workspaceRow.titleText") {
       // A page's name: its pill's 5 pt, the 25 pt icon column, 5 pt.
@@ -257,6 +260,27 @@ enum PixelSidebarRow {
       ctx.expect(abs(name.minX - title.minX - pageName) < 1, "the name starts where the pages' names do",
                  "\(name.minX - title.minX) vs \(pageName)")
     }
+
+    // None locked: the hairline is the list's first row, 10 pt under the title's pill (its line 21 pt under it), then
+    // 8 pt to the New Page button's pill and its 40 pt row to the first page's.
+    for page in locked { app.actions.toggleLock(page, notify: false) }
+    try await ctx.waitUntil("no locked pages", timeout: 3) { !locked.contains(where: \.locked) }
+    await ctx.sleep(1.0)
+    for scheme in schemes {
+      await setScheme(rig, scheme)
+      shoot(rig, "spacing", "divider", scheme.rawValue)
+    }
+    await setScheme(rig, .light)
+    let titleNow = try ctx.unwrap(frame(rig, "sidebar.workspaceTitle"), "the title")
+    var pills: [NSRect] = []
+    for page in rig.pages {
+      if let r = await ctx.rowFrame(rig.d, page.id.uuidString) { pills.append(r.insetBy(dx: 0, dy: 2)) }
+    }
+    let firstPage = try ctx.unwrap(pills.max { $0.maxY < $1.maxY }, "the first page's row")
+    let toFirst: CGFloat = 10 + 22 + 8 + 40   // `titleToActions`, the hairline's row, `actionsToFirstPage`, New Page's row
+    ctx.log("spacing divider: title \(titleNow) first page \(firstPage)")
+    ctx.expect(abs(titleNow.minY - firstPage.maxY - toFirst) < 1, "the hairline's row and New Page between the title and the first page (80 pt)",
+               "\(titleNow.minY - firstPage.maxY)")
   }
 
   static func title(_ ctx: E2EContext) async throws {

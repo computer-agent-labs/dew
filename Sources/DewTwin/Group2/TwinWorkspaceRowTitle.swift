@@ -71,6 +71,9 @@ final class TwinWorkspaceRowTitle: NSView {
   /// From the icon's column (a page row's favicon column) to the name: a page row's 5 pt, so the name starts where the
   /// pages' names do (today's `WorkspaceRowTitleView.nameGap`; 2026-11-29). It was 8.
   static let nameGap: CGFloat = 5
+  /// Today's `WorkspaceRowTitleView.iconLift`: the icon, its circle, chevron and dot 1.5 pt above the title's middle, level
+  /// with the name (2026-11-29).
+  static let iconLift: CGFloat = 1.5
   static let moreWidth: CGFloat = Metrics.leftIconWidth
 
   init(app: AppState) {
@@ -374,11 +377,11 @@ final class TwinWorkspaceRowTitle: NSView {
     }
     let drawn = drawnIcon?.drawn
     let column = CGRect(x: Metrics.tabPadding, y: 0, width: Metrics.leftIconWidth, height: bounds.height)
-    var glyph = CGRect(x: column.midX - box / 2, y: (bounds.height - box) / 2, width: box, height: box)
+    var glyph = CGRect(x: column.midX - box / 2, y: (bounds.height - box) / 2 - Self.iconLift, width: box, height: box)
     if let drawn {
       // The glyph's box, centred in the column (a wider glyph takes its own width).
       let w = max(box, drawn.frame.width)
-      glyph = CGRect(x: column.midX - w / 2, y: (bounds.height - box) / 2, width: w, height: box)
+      glyph = CGRect(x: column.midX - w / 2, y: (bounds.height - box) / 2 - Self.iconLift, width: w, height: box)
       var place = drawn.frame.offsetBy(dx: glyph.minX + (w - box) / 2, dy: glyph.minY)
       // A symbol: its own frame centred in the column (`SidebarIconView(ignoreSizeForIcons:)`).
       if let x = drawn.ownWidthMinX(centredOn: column.midX) { place.origin.x = x }
