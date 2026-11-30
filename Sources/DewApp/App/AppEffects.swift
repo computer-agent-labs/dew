@@ -621,6 +621,9 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     AppExtras.appChat?.workspaceSwitched(in: app)
   }
 
+  /// Into the hub after a while away, before the switch: New chat in its middle (`selectHubNewChat`).
+  func hubEnteredAfterAway(_ hub: Workspace) { AppExtras.appChat?.hubEnteredAfterAway(hub, in: app) }
+
   /// `ActionEffects` requirement (sidebar drops outside the window): a method with an extra defaulted parameter would not
   /// witness it, and the protocol's no-op default would run instead.
   func openMiniWindows(for tabs: [BrowserTab]) { openMiniWindows(for: tabs, external: false) }

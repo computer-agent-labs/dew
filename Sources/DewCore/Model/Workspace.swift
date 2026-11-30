@@ -536,6 +536,9 @@ public final class WorkspaceLiveState {
   }
   public var hoveringTab: BrowserTab?
   public var lastAccessed: Date?
+  /// The Agents hub only: when a window last stopped showing it (`BrowserActions.windowDidLeave`). Not saved: after a
+  /// launch, the first time into the hub counts as back after a while (`AgentHub.wantsNewChat`).
+  @ObservationIgnored public var hubLeftAt: Date?
   /// Quick only: the workspace this window showed before it went to Quick, and the applet open over it. Closing Quick's
   /// last page goes back there, as if Quick had closed (`BrowserActions.leaveEmptiedQuick`).
   @ObservationIgnored public var cameFrom: TabLiveState.QuickSource?

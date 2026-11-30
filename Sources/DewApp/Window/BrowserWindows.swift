@@ -671,6 +671,7 @@ extension BrowserWindows: ActionEffects {
   func restoreRightPanel(_ shown: RightPanelShown) { (closing?.effects ?? activeEffects).restoreRightPanel(shown) }
   func didActivate(_ tab: BrowserTab) { effects(for: tab).didActivate(tab) }
   func didSwitchWorkspace(from: Workspace?, to: Workspace) { activeEffects.didSwitchWorkspace(from: from, to: to) }
+  func hubEnteredAfterAway(_ hub: Workspace) { activeEffects.hubEnteredAfterAway(hub) }
   func openMiniWindows(for tabs: [BrowserTab]) { activeEffects.openMiniWindows(for: tabs) }
   func openCommandBarForNewPage(inSide: Bool) { activeEffects.openCommandBarForNewPage(inSide: inSide) }
   /// The runtime is the app's, shared by every window: any window's effects reach it. Without this the protocol's

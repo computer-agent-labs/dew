@@ -84,6 +84,10 @@ public final class BrowserLibrary {
   /// list and no workspace resumes it (`DewAgentChatController.agentThreadsLeft`): by hand,
   /// by the 7-day sweep or deleted (`BrowserActions.archiveAgentThreads`, `deleteAgentThread`).
   @ObservationIgnored public var onAgentThreadsLeft: (@MainActor ([UUID]) -> Void)?
+  /// Something lives in a thread's chat in memory that its saved thread doesn't show yet: words, a run, or a setup in it
+  /// (a first send still waiting isn't). The hub's New chat keeps its row while it is
+  /// (`AgentHub.isNewChat`). Nil without Dew Agent.
+  @ObservationIgnored public var agentThreadIsLive: (@MainActor (UUID) -> Bool)?
   /// Others told about the same threads leaving, by owner (`DewCommands`: an outside agent's session ends with its thread).
   @ObservationIgnored public var agentThreadsLeftObservers: [String: @MainActor ([UUID]) -> Void] = [:]
   /// Told about threads brought back from Archived (Undo, Unarchive), by owner.

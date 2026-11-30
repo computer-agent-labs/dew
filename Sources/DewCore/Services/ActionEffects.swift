@@ -122,6 +122,9 @@ public protocol ActionEffects: AnyObject {
   func didActivate(_ tab: BrowserTab)
   /// The current workspace changed.
   func didSwitchWorkspace(from: Workspace?, to: Workspace)
+  /// The person is going into the Agents hub after a while away (`AgentHub.wantsNewChat`), just before the switch: its New
+  /// chat is put in its middle, and takes the keyboard once shown.
+  func hubEnteredAfterAway(_ hub: Workspace)
   /// Open these tabs as mini-windows (pop-outs), cascaded.
   func openMiniWindows(for tabs: [BrowserTab])
   /// Open the command bar ("Lazy Search") for a fresh New Page (main or side).
@@ -161,6 +164,7 @@ public extension ActionEffects {
   func restoreRightPanel(_ shown: RightPanelShown) {}
   func didActivate(_ tab: BrowserTab) {}
   func didSwitchWorkspace(from: Workspace?, to: Workspace) {}
+  func hubEnteredAfterAway(_ hub: Workspace) {}
   func openMiniWindows(for tabs: [BrowserTab]) {}
   func openCommandBarForNewPage(inSide: Bool) {}
   func reopenInWorkspaceProfile(_ tabs: [BrowserTab]) -> Bool { false }
@@ -190,6 +194,7 @@ final class UndoMutedEffects: ActionEffects {
   func restoreRightPanel(_ shown: RightPanelShown) { base.restoreRightPanel(shown) }
   func didActivate(_ tab: BrowserTab) { base.didActivate(tab) }
   func didSwitchWorkspace(from: Workspace?, to: Workspace) { base.didSwitchWorkspace(from: from, to: to) }
+  func hubEnteredAfterAway(_ hub: Workspace) { base.hubEnteredAfterAway(hub) }
   func openMiniWindows(for tabs: [BrowserTab]) { base.openMiniWindows(for: tabs) }
   func openCommandBarForNewPage(inSide: Bool) { base.openCommandBarForNewPage(inSide: inSide) }
   func reopenInWorkspaceProfile(_ tabs: [BrowserTab]) -> Bool { base.reopenInWorkspaceProfile(tabs) }
@@ -227,10 +232,13 @@ public final class RecordingEffects: ActionEffects {
   public private(set) var newPageCommandBarRequests: [Bool] = []
   public private(set) var linkRuleMoveOffers: [Workspace] = []
   public private(set) var reopenRequests: [[BrowserTab]] = []
+  /// Each `hubEnteredAfterAway`: the hub its New chat was asked for in.
+  public private(set) var hubNewChats: [Workspace] = []
   /// What `reopenInWorkspaceProfile` answers: whether a page was in another cookie jar and opened again.
   public var reopensPages = false
   public init() {}
   public func present(toast: ActionToast) { toasts.append(toast) }
+  public func hubEnteredAfterAway(_ hub: Workspace) { hubNewChats.append(hub) }
   public func registerUndo(title: String, menuName: String?, stack: Bool, scope: UndoScope, undo: @escaping @MainActor () -> Void,
                            cleanup: (@MainActor () -> Void)?) {
     undoStack.append((title, stack, undo))

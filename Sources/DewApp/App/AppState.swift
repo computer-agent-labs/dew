@@ -325,7 +325,11 @@ final class AppState {
   /// Launches the initial view state (`refreshDisplayedTabs`).
   func start() {
     refreshDisplayedTabs(immediately: true)
+    AppExtras.appChat?.windowStarted(self)
   }
+
+  /// Whether this window has looked at the hub it opened on (`enterHubIfAway`, in `Private/`).
+  @ObservationIgnored var openedOnHubChecked = false
 
   func shutdown() {
     // (Live sync's state goes with it.)

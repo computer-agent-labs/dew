@@ -435,7 +435,11 @@ final class AppServices {
     later("services.memoryWatch") { [weak self] in self?.startMemoryPressureWatch() }
     // Agents' 7-day sweep: after the first picture (so its toast has a window), whenever Dew
     // comes to the front, and at the next deadline.
-    later("services.agentSweep") { [weak self] in self?.sweepAgentThreads() }
+    later("services.agentSweep") { [weak self] in
+      // Older builds' empty New chats go first, once a launch.
+      self?.actions.removeEmptyHubChats()
+      self?.sweepAgentThreads()
+    }
     agentSweepObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
                                                                 queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.sweepAgentThreads() }
