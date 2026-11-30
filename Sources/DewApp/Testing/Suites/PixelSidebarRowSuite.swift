@@ -92,7 +92,6 @@ enum PixelSidebarRow {
       if let start { app.actions.goToWorkspace(start) }
     }
     try await PixelScreen.moveToTwoX(w, ctx)
-    ctx.log("symbols route: \(PixelSymbols.note); \(PixelSymbols.routeProbe(scale: w.backingScaleFactor))")
     w.setContentSize(contentSize)
     app.layout.leftPanelWidth = sidebarWidth
     app.colorScheme = .light
@@ -327,7 +326,7 @@ enum PixelSidebarRow {
       logTitleGlyph(rig)
       // Every drawn layer in the icon's slot, in window points: where the app puts the workspace's glyph.
       if let icon = frame(rig, "workspaceRow.icon") {
-        for line in PixelSymbols.layers(in: rig.w, rect: icon) { ctx.log("\(look): title icon layer \(line)") }
+        for line in PixelLayers.layers(in: rig.w, rect: icon) { ctx.log("\(look): title icon layer \(line)") }
       }
       shoot(rig, "title", "rest", look, rect: titleRect())
       let t = try ctx.unwrap(frame(rig, "sidebar.workspaceTitle"), "the title")
@@ -735,13 +734,13 @@ enum PixelSidebarRow {
       await ctx.sleep(0.8)
       shootWindow(rig, pop, "picker", "icons", look)
       // Where the app puts the grid's cells and their glyphs (window points, y down), to a fraction of a pixel.
-      ctx.log("\(look): picker layout \(Int(pop.backingScaleFactor))x, \(PixelSymbols.frameLine("workspaceSettings.iconPicker", in: pop))")
+      ctx.log("\(look): picker layout \(Int(pop.backingScaleFactor))x, \(PixelLayers.frameLine("workspaceSettings.iconPicker", in: pop))")
       for name in ["house.fill", "briefcase.fill", "camera.fill", "photo.fill", "terminal.fill"] {
         let id = "workspaceSettings.iconCell.\(name)"
-        ctx.log("\(look): picker layout \(PixelSymbols.frameLine(id, in: pop))")
+        ctx.log("\(look): picker layout \(PixelLayers.frameLine(id, in: pop))")
         if let r = E2EViewFrames.frame(id, in: pop) {
           let down = CGRect(x: r.minX, y: pop.frame.height - r.maxY, width: r.width, height: r.height)
-          for line in PixelSymbols.layers(in: pop, rect: down.insetBy(dx: 2, dy: 2)) { ctx.log("\(look): picker layout   \(name) \(line)") }
+          for line in PixelLayers.layers(in: pop, rect: down.insetBy(dx: 2, dy: 2)) { ctx.log("\(look): picker layout   \(name) \(line)") }
         }
       }
       await E2EInput.click(at: tab(2), in: pop)

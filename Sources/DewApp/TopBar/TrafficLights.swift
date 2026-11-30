@@ -207,8 +207,6 @@ final class TrafficLights: NSView {
     private let fill = StillShapeLayer()
     private let ring = StillShapeLayer()
     private let glyph = StillLayer()
-    /// The glyph as a resizable symbol is drawn (`SymbolImages.resizable`), in `glyph`.
-    private let glyphShape = StillShapeLayer()
     /// The system zoom button while it's in the light (the fig light only); made again each time it comes back.
     private var zoom: NativeZoomButtonNSView?
     /// This light is the fig light: it carries the system zoom button while it may act as one.
@@ -236,7 +234,6 @@ final class TrafficLights: NSView {
       // (a layer dump of the reference), not paths. A path's edge also tinted the pixel just past each light's top,
       // bottom and sides (16 px a capture).
       for sublayer in [fill, ring] { sublayer.cornerCurve = .circular }
-      glyphShape.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
       ring.borderWidth = 1
       ring.compositingFilter = "multiplyBlendMode"
       glyph.opacity = 0
@@ -281,28 +278,28 @@ final class TrafficLights: NSView {
       LayerMotion.replace(ring, "borderColor",
                               to: (isKey ? color.opacity(0.5) : NSColor.secondaryLabelColor.opacity(0.5)).cgColor(in: appearance),
                               animation: motion)
-      // The glyph fits a box half the light (the minus √2 times that, as wide as the others' diagonal), at its own size
-      // and placement as a resizable symbol is laid out (`SymbolImages.resizable`; the hovered × filled 6 × 6 px in the
-      // reference capture, 4.5 before).
+      // The glyph's ink fits a box half the light (the minus √2 times that, as wide as the others' diagonal), centred on
+      // it: the symbol drawn at the size that fits, at its own pixels (a 12 pt bitmap shrunk into the box came out soft,
+      // and fitting the image rather than its ink drew the × small inside its margins).
       let box = symbol == "minus" ? (size.width / 2) * 2.squareRoot() : size.width / 2
       let scale = window?.backingScaleFactor ?? 2
-      let cell = CGRect(x: (size.width - box) / 2, y: (size.height - box) / 2, width: box, height: box)
-      if let resizable = SymbolImages.resizable(symbol, pointSize: 12, weight: .heavy, in: cell, scale: scale) {
-        SymbolImages.clear(glyph)
-        glyph.contents = nil
-        if glyphShape.superlayer !== glyph { glyph.addSublayer(glyphShape) }
-        glyph.frame = resizable.frame
-        glyphShape.frame = glyph.bounds
-        glyphShape.path = resizable.path
-        glyphShape.fillColor = StoplightGlyph.ink.cgColor(in: appearance)
-        glyphShape.contentsScale = scale
-      } else if let image = SymbolImages.image(symbol, pointSize: 12, weight: .heavy, color: StoplightGlyph.ink,
-                                              appearance: appearance, scale: scale) {
-        glyphShape.removeFromSuperlayer()
-        let fit = min(box / image.size.width, box / image.size.height)
-        let drawn = CGSize(width: image.size.width * fit, height: image.size.height * fit)
-        image.apply(to: glyph)
-        glyph.frame = CGRect(x: (size.width - drawn.width) / 2, y: (size.height - drawn.height) / 2, width: drawn.width, height: drawn.height)
+      let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .heavy, scale: .medium)
+      if let reference = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config),
+         let ink = IconGlyph.inkBounds(reference, key: "stoplight|\(symbol)", appearance: appearance), ink.width > 0, ink.height > 0 {
+        let pointSize = 12 * min(box / ink.width, box / ink.height)
+        // The ink's middle in the bitmap actually drawn, in its own pixels: AppKit doesn't scale a symbol's margins with
+        // its size, so the 12 pt image's middle, scaled, put the − a pixel high at 2x (macOS 27.2.1), and an ink box
+        // measured on a finer render of the image still put the × and arrows a pixel off at 2x.
+        if let image = SymbolImages.image(symbol, pointSize: pointSize, weight: .heavy, color: StoplightGlyph.ink, appearance: appearance,
+                                          scale: scale),
+           let drawnInk = IconGlyph.inkPixels(image.image) {
+          image.apply(to: glyph)
+          // The bitmap at its own pixels, so it isn't stretched by a fraction of one; the ink's middle (y down in the
+          // image) on the light's.
+          let pixels = CGSize(width: CGFloat(image.image.width) / scale, height: CGFloat(image.image.height) / scale)
+          let inkMid = CGPoint(x: drawnInk.midX / scale, y: drawnInk.midY / scale)
+          glyph.frame = Pixel.origin(CGRect(origin: CGPoint(x: size.width / 2 - inkMid.x, y: size.height / 2 - inkMid.y), size: pixels), scale: scale)
+        }
       }
       zoom?.frame = bounds
     }

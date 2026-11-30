@@ -1142,7 +1142,7 @@ final class SignInButton: NSView, ListRow {
     let ls = label.intrinsicContentSize
     var glyphWidth: CGFloat = 0
     if let image {
-      SymbolImages.clear(icon); icon.contents = image
+      icon.contents = image
       glyphWidth = 14
       icon.bounds = CGRect(x: 0, y: 0, width: 14, height: 14)
     } else if let symbol, let g = SymbolImages.image(symbol, pointSize: kind == .secondary ? 13 : 14, color: ink, appearance: appearance,

@@ -397,7 +397,7 @@ final class RecentPagesSwitcherView: NSView {
           workspaceIcon.frame = drawn.frame.offsetBy(dx: sx, dy: (height - 16) / 2)
         } else {
           // Nothing to draw (not loaded yet, an empty symbol): its 16 pt slot stays empty.
-          SymbolImages.clear(workspaceIcon); workspaceIcon.contents = nil
+          workspaceIcon.contents = nil
         }
         sx += 16 + 4
         let ws = workspaceTitle.intrinsicContentSize

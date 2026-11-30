@@ -89,11 +89,9 @@ final class WorkspaceRowTitle: NSView {
     line - drawn.frame.minY - inkMid
   }
 
-  /// How far down a symbol's picture the middle of its ink sits (points): its outline's when it shows as a shape (the
-  /// outline is what the layer draws, `SymbolImages.Rendered.apply`), else its picture's.
+  /// How far down a symbol's picture the middle of its ink sits (points).
   static func inkMiddle(_ symbol: SymbolImages.Rendered) -> CGFloat {
-    if let outline = symbol.outline, !outline.boundingBoxOfPath.isNull { return outline.boundingBoxOfPath.midY }
-    return inkMiddle(symbol.image, height: symbol.size.height)
+    inkMiddle(symbol.image, height: symbol.size.height)
   }
 
   /// How far down a drawn icon's frame the middle of its ink sits (points): an SF Symbol's own (where `apply(to:)`

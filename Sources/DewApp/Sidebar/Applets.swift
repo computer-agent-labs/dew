@@ -635,7 +635,7 @@ final class Applets: NSView {
       second.textColor = ink
       let plusImage = SymbolImages.image("plus", pointSize: 12, color: ink, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
       let plusSize = plusImage?.size ?? .zero
-      SymbolImages.clear(plus); plus.contents = plusImage?.image
+      plus.contents = plusImage?.image
       plus.contentsScale = plusImage?.scale ?? 2
       let fs = first.intrinsicContentSize
       let addWidth = fs.width - 4 + 6 + plusSize.width

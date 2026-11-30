@@ -38,20 +38,7 @@
    SwiftUICore or Charts (Swift Charts is SwiftUI), in any form: attributes (`@_exported`, `@preconcurrency`,
    `@_spi(…)`), an access level (`public import`), `import struct SwiftUI.X`, or after a `;`. The iOS app has its own UI and isn't read. The built app's side is
    scripts/check-no-swiftui.sh, which `make build` runs: no binary links or imports from SwiftUI.
-9. Not run by `make lint` (run it by hand after adding icons, ~4 s): every SF Symbol the sources draw is on the app's
-   outline tables' name list (`tools/symbol-outlines/names.py --check`),
-   so a symbol main starts drawing can't miss SymbolOutlines-26/27.txt unseen (the app would draw it as
-   AppKit's bitmap, on macOS 27 a point off SwiftUI's frame; 25 such names slipped in between 19 and 26 Nov). Scanned:
-   the code (not comments or multi-line strings) of every .swift under Sources/DewCore, DewShared
-   and DewApp, plus names.py's built set (`"\\(n).circle.fill"` …). An SF Symbol is a name in macOS 26's own names and
-   aliases (tools/symbol-outlines/sf-symbols-26.txt.gz). Many are English words ("pause", "return", "left"), so a one-word
-   name counts only where it is drawn: the value of a symbol call site (`systemName:`, `systemSymbolName:`,
-   `systemImage:`, `symbol:`, `icon:`, `.symbol(`, `SymbolImages.image(`, a `…Symbol(` initializer …, either ternary
-   branch), beside a dotted symbol in a list, ternary or dictionary's values, or returned from a property or function
-   named for a symbol, icon, glyph or image; a dotted name counts anywhere in code. Not seen: names put together at run
-   time beyond `"base\\(flag ? "a" : "b")"` and the built set, a one-word name passed through a plain variable, names
-   new in macOS 27. A listed name the tables leave out by design passes, and a word that isn't an icon can go on the list
-   without remaking the tables. Checked for the checkout's own tools.
+9. Retired: the SF Symbol outline tables' name check went with the tables (the app draws AppKit's own symbols).
 10. No harness function body declares a type (`struct`, `enum`, `class`, `actor`) under Sources/DewApp/Testing or
    Sources/DewApp/Testing: it goes at file scope, `private`. Every build type-checks the app module's declarations
    (Swift's emit-module job), and that job skips function bodies only when they declare no type, so one local
@@ -106,7 +93,6 @@ import argparse
 import collections
 import os
 import re
-import subprocess
 import sys
 import unicodedata
 
@@ -913,24 +899,11 @@ def drm_routes(root):
     return [] if gen.main(["--check", "--quiet"]) == 0 else ["the DRM routing table is stale (scripts/generate-drm-routes.py)"]
 
 
-def symbol_outlines(root):
-    """Rule 9: every SF Symbol named in Sources is on the app's outline tables' name list (the checkout's own
-    tools/symbol-outlines/names.py --check; nothing without it)."""
-    script = os.path.join(root, "tools", "symbol-outlines", "names.py")
-    if not os.path.exists(script):
-        return []
-    proc = subprocess.run([sys.executable, script, "--check", root], capture_output=True, text=True)
-    if proc.returncode == 0:
-        return []
-    lines = [line for line in (proc.stdout + proc.stderr).splitlines() if line.strip()] or [f"exit {proc.returncode}"]
-    return ["symbol outlines: " + line for line in lines]
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Dew's source-text rules (no system tooltips, pointer-action marks, "
                                                  "no `.dewPlain` on button-style menus, keyboard-taking panels take the keyboard where "
                                                  "`PanelKeyboard` decides, test switches only through TestLaunch, no harness file deeper than "
-                                                 "Release leaves out, no SwiftUI, every SF Symbol on the app's outline tables' name list, "
+                                                 "Release leaves out, no SwiftUI, "
                                                  "no type declared in a harness function body, harness files import the app guarded, the shortcut style "
                                                  "never called Traditional, no label ending in an ellipsis, every clear-glass site listed, "
                                                  "every animation length through Motion).")
@@ -948,8 +921,6 @@ def main(argv=None):
         else:
             print(f"note: {KNOWN} lists Sources/{rel}: {code[:80]}, which is gone or fixed now: take it off the list")
     problems += drm_routes(args.root)
-    # Rule 9 isn't run here: a source-text scan can't tell every drawn symbol from a word (it can still err both
-    # ways), a false failure would block other PRs, and it costs ~4 s a run.
     for problem in problems:
         print(f"lint: {problem}")
     ok = not new and not problems

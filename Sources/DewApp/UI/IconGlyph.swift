@@ -14,21 +14,11 @@ enum IconGlyph {
     /// Where the image goes, from the box's top left (a glyph wider than its box overflows it, centred).
     let frame: CGRect
     var scale: CGFloat = 2
-    /// An SF Symbol drawn at its own size (`natural`): the symbol, and where its image is in `image` (points from the
-    /// top left), so `apply(to:)` can show it as `SymbolImages` does (`SymbolImages.Rendered`).
+    /// An SF Symbol drawn at its own size (`natural`): the symbol as `SymbolImages` draws it.
     var symbol: SymbolImages.Rendered? = nil
-    var symbolOrigin: CGPoint = .zero
 
-    /// Shows the icon in `layer`, sized to `frame`: an SF Symbol as `SymbolImages` shows it (a shape layer with its
-    /// outline, `DEW_SYMBOLS=pdfpath`), anything else as `image`. Clear it with `SymbolImages.clear(_:)` before the
-    /// layer shows something else.
+    /// Shows the icon in `layer`, sized to `frame`.
     func apply(to layer: CALayer) {
-      if let symbol, symbol.isLayered {
-        symbol.apply(to: layer, in: frame.size, at: symbolOrigin)
-        layer.contentsScale = scale
-        return
-      }
-      SymbolImages.clear(layer)
       layer.contents = image
       layer.contentsScale = scale
     }
@@ -182,11 +172,10 @@ enum IconGlyph {
 
   /// A glyph at its own size, centred on the box (overflowing it when wider), its origin on a pixel, a half going right
   /// and down (drawn on the half, the glyph came out blurred a pixel left).
-  /// `symbol`: the same SF Symbol from `SymbolImages`, which `Drawn.apply(to:)` shows as a shape layer.
+  /// `symbol`: the same SF Symbol from `SymbolImages`, drawn in its own frame.
   private static func natural(_ image: NSImage, box: CGSize, tint: NSColor?, appearance: NSAppearance, scale: CGFloat,
                               symbol: SymbolImages.Rendered? = nil) -> Drawn? {
-    // The symbol's own frame when there is one (SwiftUI's from the table on macOS 27), not AppKit's image: that one came out
-    // a point smaller in some launches, and the glyph then fell back to AppKit's bitmap for that whole launch.
+    // The symbol's own frame when there is one.
     let s = symbol?.size ?? image.size
     // From the box's top left, y down.
     let at = CGPoint(x: halfUp((box.width - s.width) / 2, scale: scale), y: halfUp((box.height - s.height) / 2, scale: scale))
@@ -196,14 +185,14 @@ enum IconGlyph {
           let drawn = render(frame.size, box: frame.size, appearance: appearance, scale: scale, { rect in
             // The picture's y runs up.
             let target = CGRect(x: rect.minX + at.x - frame.minX, y: rect.maxY - (at.y - frame.minY) - s.height, width: s.width, height: s.height)
-            if let symbol, !symbol.isLayered, let ctx = NSGraphicsContext.current?.cgContext {
-              // A picture, not a shape: the symbol's own picture in its frame (already in the ink).
+            if let symbol, let ctx = NSGraphicsContext.current?.cgContext {
+              // The symbol's own picture in its frame (already in the ink).
               ctx.draw(symbol.image, in: target)
             } else {
               draw(image, in: target, tint: tint)
             }
           }) else { return nil }
-    return Drawn(image: drawn.image, frame: frame, scale: scale, symbol: symbol, symbolOrigin: CGPoint(x: at.x - frame.minX, y: at.y - frame.minY))
+    return Drawn(image: drawn.image, frame: frame, scale: scale, symbol: symbol)
   }
 
   /// Fitted in the box, keeping its aspect. `glyph`: the part of the image that fits (a symbol's drawn bounds, in the
@@ -245,28 +234,36 @@ enum IconGlyph {
     guard let drawn = render(s, box: s, appearance: appearance, scale: k, { rect in
             image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
           }) else { return nil }
-    let cg = drawn.image
-    let w = cg.width, h = cg.height
+    guard let ink = inkPixels(drawn.image) else { return nil }
+    let h = CGFloat(drawn.image.height)
+    let px = CGFloat(drawn.image.width) / s.width
+    let rect = CGRect(x: ink.minX / px, y: (h - ink.maxY) / px, width: ink.width / px, height: ink.height / px)
+    inkCache[key] = rect
+    return rect
+  }
+
+  /// The box of `image`'s ink in its pixels, from its top left (y down): the pixels with alpha over `cutoff` (1/8 by
+  /// default).
+  nonisolated static func inkPixels(_ image: CGImage, cutoff: Int = 32) -> CGRect? {
+    let w = image.width, h = image.height
+    guard w > 0, h > 0 else { return nil }
     var pixels = [UInt8](repeating: 0, count: w * h * 4)
     let drewInto = pixels.withUnsafeMutableBytes { buffer -> Bool in
       guard let context = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
                                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-      context.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+      context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
       return true
     }
     guard drewInto else { return nil }
     // The context's rows run from the top of the picture.
     var minX = w, maxX = -1, minRow = h, maxRow = -1
     for row in 0..<h {
-      for x in 0..<w where pixels[row * w * 4 + x * 4 + 3] > 32 {
+      for x in 0..<w where Int(pixels[row * w * 4 + x * 4 + 3]) > cutoff {
         minX = min(minX, x); maxX = max(maxX, x); minRow = min(minRow, row); maxRow = max(maxRow, row)
       }
     }
     guard maxX >= minX, maxRow >= minRow else { return nil }
-    let px = CGFloat(w) / s.width
-    let rect = CGRect(x: CGFloat(minX) / px, y: CGFloat(h - 1 - maxRow) / px, width: CGFloat(maxX - minX + 1) / px, height: CGFloat(maxRow - minRow + 1) / px)
-    inkCache[key] = rect
-    return rect
+    return CGRect(x: minX, y: minRow, width: maxX - minX + 1, height: maxRow - minRow + 1)
   }
 
   /// A loaded image `.fill`ed into the box, clipped to it and its corners.

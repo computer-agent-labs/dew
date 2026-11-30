@@ -397,12 +397,12 @@ final class DewMenuList: NSView, NSPopoverDelegate {
       let mid = wraps ? (DewMenuList.rowHeight - Self.line) / 2 + Self.line / 2 : bounds.height / 2
       if leading {
         let scale = window?.backingScaleFactor ?? 2
-        SymbolImages.clear(glyph); glyph.contents = nil
+        glyph.contents = nil
         if item.checked, let g = SymbolImages.image("checkmark", pointSize: 12, weight: .semibold, color: ink, appearance: appearance, scale: scale) {
           g.apply(to: glyph)
           glyph.frame = CGRect(x: x + (16 - g.size.width) / 2, y: mid - g.size.height / 2, width: g.size.width, height: g.size.height)
         } else if let image = item.image {
-          SymbolImages.clear(glyph); glyph.contents = image
+          glyph.contents = image
           glyph.contentsGravity = .resizeAspect
           glyph.frame = CGRect(x: x, y: mid - 8, width: 16, height: 16)
         } else if let symbol = item.systemImage,

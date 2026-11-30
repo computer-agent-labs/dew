@@ -165,7 +165,7 @@ final class ButtonListRow: NSView {
         iconLayer.contentsScale = scale
         iconFrame = drawn.frame
       } else {
-        SymbolImages.clear(iconLayer); iconLayer.contents = nil
+        iconLayer.contents = nil
       }
     }
     if let frame = iconFrame {

@@ -751,7 +751,7 @@ final class ModalSearchList: NSView {
       var x: CGFloat = 20
       icon.isHidden = iconDrawn == nil
       if let drawn = iconDrawn {
-        SymbolImages.clear(icon); icon.contents = drawn.image
+        icon.contents = drawn.image
         icon.contentsScale = drawn.scale
         icon.frame = drawn.frame.offsetBy(dx: x, dy: (bounds.height - 30) / 2)
       }
@@ -1250,7 +1250,7 @@ final class RenameTabModal: NSView {
     well.frame = CGRect(x: 20.5, y: mid - 15.5, width: 31, height: 31)
     well.backgroundColor = background.highlighted(.low).cgColor(in: appearance)
     if let drawn = iconDrawn {
-      SymbolImages.clear(icon); icon.contents = drawn.image
+      icon.contents = drawn.image
       icon.contentsScale = drawn.scale
       icon.frame = drawn.frame.offsetBy(dx: well.frame.midX - 12.5, dy: well.frame.midY - 12.5)
     }

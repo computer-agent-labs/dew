@@ -650,7 +650,6 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
   /// move it too.
   private func layoutGlyph(_ glyph: SpecialWorkspaceGlyph, cell: CGRect, appearance: NSAppearance, scale: CGFloat) {
     if drawnIcon != nil || icon.contents != nil {
-      SymbolImages.clear(icon)
       icon.contents = nil
       drawnIcon = nil
     }

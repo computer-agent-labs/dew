@@ -172,10 +172,9 @@ final class SectionLabel: NSView {
        let image = SymbolImages.image(symbol, pointSize: 12, weight: .semibold, color: color, appearance: appearance, scale: scale) {
       // Drawn again only when the image is another (SymbolImages caches by symbol, resolved colour and scale): a layout in
       // between leaves a cross-fade running; a new scale or appearance draws it again.
-      if glyph.contents as AnyObject? !== image.image || image.outline != nil || image.opaqueImage != nil {
+      if glyph.contents as AnyObject? !== image.image {
         if let laid = laidSymbol, laid != symbol, wasFocused == true, focused, glyph.contents != nil, let motion {
           // The old glyph fades out from where it shows as the new one fades in over it, each on the change's curve.
-          SymbolImages.clear(glyph)
           fading.contents = glyph.contents
           fading.contentsScale = glyph.contentsScale
           let shown = CGFloat(glyph.presentation()?.opacity ?? glyph.opacity)

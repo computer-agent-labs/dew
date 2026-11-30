@@ -1087,16 +1087,15 @@ final class Toasts: NSView {
       case .accentAlt: palette.accentAlt
       }
       if let symbol = SymbolImages.image(toast.icon, pointSize: 16, weight: .semibold, color: iconColor, appearance: appearance, scale: scale) {
-        // A shape, or Dew Agent's full-colour mark (never cut out of the ink: it came out an orange square).
-        if symbol.isLayered || symbol.isPicture {
+        // Dew Agent's full-colour mark, as it is (never cut out of the ink: it came out an orange square).
+        if symbol.isPicture {
           icon.mask = nil
           icon.backgroundColor = nil
           symbol.apply(to: icon)
         } else {
-          // Not a shape (`target`): its colour on the layer, cut to the glyph. A Display P3 accent (mandarin: red 1.066
-          // in extended sRGB) then blends unclamped at the glyph's edges; the glyph's own bitmap is 8-bit sRGB, its red
-          // clamped (Focus mode's toast: 178 px, edges 3-8 levels).
-          SymbolImages.clear(icon)
+          // Its colour on the layer, cut to the glyph. A Display P3 accent (mandarin: red 1.066 in extended sRGB) then
+          // blends unclamped at the glyph's edges; the glyph's own bitmap is 8-bit sRGB, its red clamped (Focus mode's
+          // toast: 178 px, edges 3-8 levels).
           icon.contents = nil
           icon.backgroundColor = iconColor.cgColor(in: appearance)
           let cut = icon.mask ?? StillLayer()

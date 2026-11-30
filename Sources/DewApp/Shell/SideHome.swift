@@ -808,7 +808,7 @@ final class PlainButton: NSView {
     var x: CGFloat = 0
     if let g = symbolImage() {
       glyph.isHidden = false
-      SymbolImages.clear(glyph); glyph.contents = g.image
+      glyph.contents = g.image
       glyph.contentsScale = g.scale
       glyph.frame = Pixel.origin(CGRect(x: 0, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height),
                                      scale: window?.backingScaleFactor ?? 2)

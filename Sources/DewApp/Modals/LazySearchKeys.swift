@@ -69,7 +69,7 @@ final class BarKeycap {
     let dark = ColorMath.isDark(appearance)
     let ink: NSColor = emphasized ? NSColor.labelColor.opacity(0.85) : .secondaryLabelColor
     var content = CGSize.zero
-    SymbolImages.clear(glyph); glyph.contents = nil
+    glyph.contents = nil
     // The shared key table (`KeyGlyph`), as `BarKeycap.face`.
     switch KeyGlyph.face(for: token) {
     case .symbol(let name):
@@ -79,7 +79,7 @@ final class BarKeycap {
       }
     case .text(let string):
       if let drawn = Self.text(string, ink: ink, appearance: appearance, scale: scale) {
-        SymbolImages.clear(glyph); glyph.contents = drawn.image
+        glyph.contents = drawn.image
         glyph.contentsScale = scale
         content = drawn.size
       }
@@ -764,7 +764,7 @@ extension LazySearch {
         starImage.apply(to: star)
         star.frame = CGRect(x: 6, y: (size.height - starSize.height) / 2, width: starSize.width, height: starSize.height)
       } else {
-        SymbolImages.clear(star); star.contents = nil
+        star.contents = nil
       }
       text.contents = Raster.draw(size: textSize, scale: scale, appearance: appearance) {
         attributed.draw(in: CGRect(origin: .zero, size: textSize))  // `.byTruncatingHead` cuts it to the width

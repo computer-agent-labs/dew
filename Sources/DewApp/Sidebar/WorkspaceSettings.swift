@@ -647,8 +647,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       name.place(text: CGRect(x: badge.frame.maxX + 5, y: (bounds.height - ns.height) / 2, width: wordsWidth, height: ns.height))
       let slot = CGRect(x: badge.frame.maxX + 5 + wordsWidth + 5, y: 0, width: chevronWidth, height: bounds.height)
       if let chevronSymbol {
-        // Centred by its picture's box, on a pixel (`Rendered.origin`). By its frame's middle the ⇕ sat a pixel above
-        // the reference (ink centre 197.4 px vs 198.4).
+        // Centred, on a pixel (`Rendered.origin`).
         chevron.frame = CGRect(origin: chevronSymbol.origin(centredIn: slot, scale: window?.backingScaleFactor ?? 2), size: chevronSymbol.size)
       } else {
         chevron.position = CGPoint(x: slot.midX, y: slot.midY)

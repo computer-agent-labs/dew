@@ -62,7 +62,6 @@ enum PixelTopBar {
     app.preferences.showURLInTitleBar = false
     app.colorScheme = .light
     try await PixelScreen.moveToTwoX(w, ctx)
-    ctx.log("symbols route: \(PixelSymbols.note); \(PixelSymbols.routeProbe(scale: w.backingScaleFactor))")
     w.setContentSize(size)
     let tree = try await ctx.workspace(d, "Pixel", tree: [("page", [])], urls: [url])
     // The harness's workspace names carry a random number; the sidebar and the breadcrumb would show it.
@@ -225,9 +224,9 @@ enum PixelTopBar {
       // Each button's frame and the drawn layers in it, to the thousandth (the glyphs sat a device pixel off the
       // reference capture at 2x, not at 1x).
       for id in ["topbar.sidebarToggle", "topbar.dewAgent", "topbar.lazySearch", "topbar.focusMode", "topbar.splitScreen"] {
-        ctx.log("bar layout \(Int(sc.w.backingScaleFactor))x \(PixelSymbols.frameLine(id, in: sc.w))")
+        ctx.log("bar layout \(Int(sc.w.backingScaleFactor))x \(PixelLayers.frameLine(id, in: sc.w))")
         if let r = E2EViewFrames.frame(id, in: sc.w) {
-          for line in PixelSymbols.layers(in: sc.w, rect: r) { ctx.log("bar layout   \(id) \(line)") }
+          for line in PixelLayers.layers(in: sc.w, rect: r) { ctx.log("bar layout   \(id) \(line)") }
         }
       }
       try await hover(ctx, sc, "topbar.sidebarToggle")

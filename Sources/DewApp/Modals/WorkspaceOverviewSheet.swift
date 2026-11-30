@@ -722,7 +722,7 @@ final class WorkspaceOverviewSheet: NSView {
   static func place(_ layer: CALayer, symbol: String, pointSize: CGFloat, weight: NSFont.Weight, color: NSColor, x: CGFloat, midY: CGFloat,
                     appearance: NSAppearance, scale: CGFloat) -> CGFloat {
     guard let image = SymbolImages.image(symbol, pointSize: pointSize, weight: weight, color: color, appearance: appearance, scale: scale) else {
-      SymbolImages.clear(layer); layer.contents = nil
+      layer.contents = nil
       return 0
     }
     image.apply(to: layer)
@@ -2270,7 +2270,7 @@ extension WorkspaceOverviewSheet {
       emoji.isHidden = true
       favicon.isHidden = false
       if let image = looks.favicon {
-        SymbolImages.clear(favicon); favicon.contents = image.layerContents(forContentsScale: scale)
+        favicon.contents = image.layerContents(forContentsScale: scale)
         favicon.contentsScale = scale
         favicon.contentsGravity = .resize
         favicon.minificationFilter = .trilinear
@@ -2285,15 +2285,15 @@ extension WorkspaceOverviewSheet {
           favicon.opacity = 0.1
           return
         }
-        SymbolImages.clear(favicon); favicon.contents = nil
+        favicon.contents = nil
       } else if let mark = DewMarkImage.image(points: box.width, icon: looks.markPick ?? DewMarkImage.pick, appearance: appearance,
                                              scale: scale) {
-        SymbolImages.clear(favicon); favicon.contents = mark
+        favicon.contents = mark
         favicon.contentsScale = scale
         favicon.contentsGravity = .resize
         favicon.frame = box
       } else {
-        SymbolImages.clear(favicon); favicon.contents = nil
+        favicon.contents = nil
       }
     }
 

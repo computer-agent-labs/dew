@@ -38,7 +38,7 @@ final class PixelSidebarColumnSuites: E2ESuiteProvider {
           // The walk's rect is y down from the window's top; the tile's frame is the window's own (y up).
           let down = NSRect(x: tile.minX, y: px.w.frame.height - tile.maxY, width: tile.width, height: tile.height)
           px.ctx.log("tile \(down)")
-          for line in PixelSymbols.layers(in: px.w, rect: down) { px.ctx.log("tile layer \(line)") }
+          for line in PixelLayers.layers(in: px.w, rect: down) { px.ctx.log("tile layer \(line)") }
         }
         // A tile as a page's drop target.
         await px.with({ px.ws.liveState.isTabDropTarget = true }, undo: { px.ws.liveState.isTabDropTarget = false }) {
@@ -420,9 +420,6 @@ final class PixelSidebar {
     w = shell.1
     app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
     scheme = app.colorScheme
-    // The symbols' route in this launch (the app's outline table and its size): an A/A pass found the app's glyphs
-    // drawn one way in one launch and another in the next.
-    ctx.log("symbols route: \(PixelSymbols.note); \(PixelSymbols.routeProbe(scale: w.backingScaleFactor))")
     let frame = w.frame, shown = app.layout.showLeftPanel
     let floating = app.layout.leftPanelFloatingEnabled
     ctx.onCleanup { [app, w] in

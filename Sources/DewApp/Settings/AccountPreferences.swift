@@ -264,7 +264,7 @@ final class AccountProfileRow: NSView {
     avatar.frame = CGRect(x: 14, y: (bounds.height - size) / 2, width: size, height: size)
     if let url = profile.profileURL, let image = AvatarImages.cached(url) {
       // The picture fills the circle (a first layout before it came drew the letter, unclipped).
-      SymbolImages.clear(avatar); avatar.contents = image
+      avatar.contents = image
       avatar.contentsScale = scale
       avatar.contentsGravity = .resizeAspectFill
       avatar.masksToBounds = true
@@ -744,12 +744,11 @@ final class AutoSyncGrid: NSView {
         }
       }
       if let symbol {
-        // Centred in the 28 pt line by its picture's box, on a pixel.
+        // Centred in the 28 pt line, on a pixel.
         icon.frame = CGRect(origin: symbol.origin(centredIn: CGRect(x: 0, y: 15, width: bounds.width, height: 28), scale: scale),
                             size: symbol.size)
         symbol.apply(to: icon)
       } else {
-        SymbolImages.clear(icon)
         icon.contents = image
         icon.contentsScale = scale
         icon.frame = CGRect(x: (bounds.width - size.width) / 2, y: 15 + (28 - size.height) / 2, width: size.width, height: size.height)

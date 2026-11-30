@@ -509,7 +509,6 @@ final class CornerCard: NSView {
     CATransaction.setDisableActions(true)
     switch icon {
     case .symbol(let name):
-      SymbolImages.clear(iconLayer)
       if let image = SymbolImages.image(name, pointSize: 12, weight: .semibold, color: ink.discInk, appearance: appearance, scale: scale) {
         image.apply(to: iconLayer)
       }

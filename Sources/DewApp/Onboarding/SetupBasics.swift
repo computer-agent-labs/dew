@@ -817,13 +817,13 @@ final class SetupGlassMenu: NSView {
       iconLayer.frame = box
       let scale = window?.backingScaleFactor ?? 2
       if logo {
-        SymbolImages.clear(iconLayer); iconLayer.contents = SetupLogo.image()
+        iconLayer.contents = SetupLogo.image()
       } else if let iconSpec, let drawn = IconGlyph.draw(iconSpec, .init(color: nil, fontSize: 14, size: 18, height: 18), cache: nil,
                                                              offline: false, appearance: appearance, scale: scale) {
         drawn.apply(to: iconLayer)
         iconLayer.frame = drawn.frame.offsetBy(dx: box.minX, dy: box.minY)
       } else {
-        SymbolImages.clear(iconLayer); iconLayer.contents = nil
+        iconLayer.contents = nil
       }
       let x = box.maxX + 10
       var trailing = bounds.width - 9

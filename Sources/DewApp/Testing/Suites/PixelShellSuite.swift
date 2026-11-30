@@ -247,8 +247,6 @@ enum PixelShell {
     let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
     let rig = Rig(ctx: ctx, d: d, w: w, app: app, savedScheme: app.colorScheme)
     try await PixelScreen.moveToTwoX(w, ctx)
-    // The symbols' route in this launch (an A/A pass drew the app's glyphs one way in one launch, another in the next).
-    ctx.log("symbols route: \(PixelSymbols.note); \(PixelSymbols.routeProbe(scale: w.backingScaleFactor))")
     ctx.onCleanup { app.colorScheme = rig.savedScheme }
     await dismissCommandBar(rig)
     ctx.onCleanup { await dismissCommandBar(rig) }
@@ -1116,7 +1114,7 @@ enum PixelShell {
       logBackdrops(ctx, r.w, "main window")
       await snap(r, "mini-window", "rest", window: mini)
       // Every drawn layer in the title's middle, with its opacity: the title is the primary at 80 %, not full ink.
-      for line in PixelSymbols.layers(in: mini, rect: NSRect(x: 230, y: 6, width: 170, height: 32)) { ctx.log("mini title layer \(line)") }
+      for line in PixelLayers.layers(in: mini, rect: NSRect(x: 230, y: 6, width: 170, height: 32)) { ctx.log("mini title layer \(line)") }
       // The label showing the page's title ("Tab 7"), if one does (the AppKit app's): its own opacity and its ink's alpha.
       @MainActor func labels(_ view: NSView) -> [NSTextField] {
         ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(labels)

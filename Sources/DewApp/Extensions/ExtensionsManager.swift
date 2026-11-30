@@ -1077,7 +1077,7 @@ final class ExtensionsManager: NSView {
         glyph.setAffineTransform(CGAffineTransform(scaleX: self.scale, y: self.scale))
         x += drawn.frame.width + 8
       } else {
-        SymbolImages.clear(glyph); glyph.contents = nil
+        glyph.contents = nil
       }
       let l = label.intrinsicContentSize
       // The cell keeps 2 pt each side of its words (`naturalWidth` ends at the words): the label starts 2 pt early and,

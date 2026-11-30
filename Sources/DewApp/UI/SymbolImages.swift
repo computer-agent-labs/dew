@@ -1,244 +1,30 @@
 import AppKit
 import DewCore
 
-/// SF Symbols as layer contents (SwiftUI's `Image(systemName:)` with `.font(.system(size:weight:))` and a foreground
-/// style): rendered once per symbol, size, weight, colour, appearance and scale.
-///
-/// SwiftUI puts most symbols on screen as a `CAShapeLayer` with the glyph's outline, and only a
-/// shape layer gives its bytes: the same outline drawn into a bitmap, by Core Graphics or by Core Animation offscreen,
-/// stays a level or more apart on the edges. So a layer showing a symbol takes it with `apply(to:)`, which hands it a
-/// shape layer when `SymbolOutlines` has the outline. The other symbols SwiftUI draws as an image tinted on the
-/// layer: `apply(to:)` gives those the glyph in the ink made opaque, with the ink's alpha as
-/// the layer's opacity, which is SwiftUI's bytes for the system greys. `image` (the bitmap, always made) is for
-/// drawing a symbol into something else.
+/// SF Symbols as layer contents (`Image(systemName:)` with `.font(.system(size:weight:))` and a foreground style):
+/// AppKit's own bitmap of the symbol in the ink, rendered once per symbol, size, weight, colour, appearance and scale.
+/// A layer shows one with `apply(to:)`; `image` is for drawing a symbol into something else.
 @MainActor
 enum SymbolImages {
   struct Rendered {
     let image: CGImage
     let size: CGSize
     let scale: CGFloat
-    /// The glyph's outline in the image (points, y down), and its ink, when SwiftUI draws it as a shape
-    /// (`SymbolOutlines`, `DEW_SYMBOLS=pdfpath`).
-    let outline: CGPath?
-    let ink: CGColor?
-    /// Not a shape (`DEW_SYMBOLS=pdfpath`): the glyph in the ink made opaque, shown at `inkAlpha`.
-    let opaqueImage: CGImage?
-    let inkAlpha: CGFloat
-    /// A single-layer picture's box in `size` (macOS 27, `SymbolOutlines.Placed.box`); nil otherwise.
-    var pictureBox: CGRect? = nil
+    /// The ink's alpha, which `image`'s alpha carries on top of the glyph's coverage.
+    var inkAlpha: CGFloat = 1
     /// A full-colour picture, not a glyph to tint: Dew Agent's mark (`DewMark.drawsMark`). Shown as it is, never as a mask.
     var isPicture = false
 
-    /// Where the symbol's frame goes when SwiftUI centres the symbol in `container` (points, y down): a picture by its
-    /// box, not its frame, the box's offset rounded to a pixel at `scale` in the container (on macOS 27 at 2x, 16 of
-    /// the icon picker's 18 single-layer icons and the top bar's translator land where
-    /// SwiftUI puts them; centred by the frame, 9 icons and the translator sat a pixel off). Otherwise the frame
-    /// centred.
+    /// Where the symbol's frame goes when it's centred in `container` (points, y down), on a pixel at `scale`: a bitmap
+    /// started on a half point is resampled over two pixels at 1x, soft.
     func origin(centredIn container: CGRect, scale: CGFloat) -> CGPoint {
-      guard let box = pictureBox else { return CGPoint(x: container.midX - size.width / 2, y: container.midY - size.height / 2) }
-      return CGPoint(x: container.minX + Pixel.round((container.width - box.width) / 2, scale: scale) - box.minX,
-                     y: container.minY + Pixel.round((container.height - box.height) / 2, scale: scale) - box.minY)
+      CGPoint(x: Pixel.round(container.midX - size.width / 2, scale: scale), y: Pixel.round(container.midY - size.height / 2, scale: scale))
     }
 
-    /// Shows the symbol in `layer`: a sublayer with the outline (or the opaque glyph at the ink's alpha), placed where
-    /// the layer would show `image` as its contents (its contents gravity, at any size it's laid out at later); with
-    /// `DEW_SYMBOLS=bitmap`, `image` as the contents. A layer given a symbol this way is cleared with
-    /// `SymbolImages.clear(_:)` before it shows something else or nothing.
+    /// Shows the symbol as `layer`'s contents.
     func apply(to layer: CALayer) {
-      guard isLayered else {
-        SymbolImages.clear(layer)
-        layer.contents = image
-        layer.contentsScale = scale
-        return
-      }
-      apply(to: layer, in: size, at: .zero)
-    }
-
-    /// Whether `apply(to:)` shows the symbol as a sublayer (an outline, or the opaque glyph at the ink's alpha) rather
-    /// than as `image`.
-    var isLayered: Bool { outline != nil || opaqueImage != nil }
-
-    /// The symbol as a sublayer of `layer` when the layer's contents would be a picture of `canvas` points with the
-    /// symbol's image at `origin` in it (from its top left, y down): `IconGlyph` / `WorkspaceIconImage` pictures
-    /// with a symbol in them. `isLayered` only; the caller shows its own picture otherwise.
-    func apply(to layer: CALayer, in canvas: CGSize, at origin: CGPoint) {
-      layer.contents = nil
-      let shape = layer.sublayers?.first(where: { $0 is Shape }) as? Shape ?? {
-        let shape = Shape()
-        layer.insertSublayer(shape, at: 0)
-        return shape
-      }()
-      shape.place(in: canvas, at: origin)
-      if let outline, let ink {
-        shape.show(outline, size: size, ink: ink, scale: scale)
-      } else if let opaqueImage {
-        shape.show(opaqueImage, size: size, opacity: inkAlpha, scale: scale)
-      }
-    }
-  }
-
-  /// SwiftUI's `Image(systemName: name).resizable().font(.system(size: pointSize, weight: weight))
-  /// .aspectRatio(contentMode: .fit).frame(box)` as a shape (y down, in `box`'s space), measured (SwiftUI's
-  /// layers for multiply, minus, the zoom arrows, chevron.left and xmark, heavy and regular, at nine sizes from 6 to
-  /// 20 pt; the rule below gives every frame and path box to 0.001 pt):
-  /// - The symbol's own size is its glyph's box at `pointSize`, each side rounded up to a pixel, no margins (multiply
-  ///   at 12 pt heavy: 9 × 9; minus 11 × 3; the zoom arrows 12 × 12). AppKit's image (11 × 11, 13 × 5, 14 × 14) has
-  ///   margins.
-  /// - It's fitted into `box` keeping that shape and centred; then each edge of that frame goes to the nearest pixel.
-  /// - The glyph is stretched to the rounded frame on each axis on its own (minus at 6 pt: 6/11 across, 2/3 down), from
-  ///   the frame's top left, but sits below the top by its own box's rounding at `pointSize`, not stretched (multiply:
-  ///   9 − 8.62 = 0.38 pt at every size).
-  ///
-  /// nil where the symbol isn't one outline of the table (`SymbolOutlines`).
-  static func resizable(_ name: String, pointSize: CGFloat, weight: NSFont.Weight, in box: CGRect,
-                        scale: CGFloat) -> (frame: CGRect, path: CGPath)? {
-    guard SymbolOutlines.route == .pdfpath, scale > 0,
-          let entry = SymbolOutlines.entry(name, weight: weight), entry.fills == 1, !entry.picture, entry.drawing == nil
-    else { return nil }
-    let unit = entry.outline.boundingBoxOfPath
-    guard unit.width > 0, unit.height > 0, box.width > 0, box.height > 0 else { return nil }
-    let k = pointSize / 100
-    func cell(_ v: CGFloat) -> CGFloat { (k * v * scale - 0.0001).rounded(.up) / scale }
-    let cw = cell(unit.width), ch = cell(unit.height)
-    let fit = min(box.width / cw, box.height / ch)
-    let w = cw * fit, h = ch * fit
-    let x0 = box.midX - w / 2, y0 = box.midY - h / 2
-    let left = Pixel.round(x0, scale: scale), right = Pixel.round(x0 + w, scale: scale)
-    let top = Pixel.round(y0, scale: scale), bottom = Pixel.round(y0 + h, scale: scale)
-    let frame = CGRect(x: left, y: top, width: right - left, height: bottom - top)
-    guard frame.width > 0, frame.height > 0 else { return nil }
-    let slack = ch - k * unit.height
-    // In the frame's own space.
-    var move = CGAffineTransform(translationX: 0, y: slack)
-      .scaledBy(x: frame.width / cw * k, y: frame.height / ch * k)
-      .translatedBy(x: -unit.minX, y: -unit.minY)
-    guard let path = entry.outline.copy(using: &move) else { return nil }
-    return (frame, path)
-  }
-
-  /// Takes a symbol `apply(to:)` gave `layer` off it.
-  nonisolated static func clear(_ layer: CALayer) {
-    layer.sublayers?.first { $0 is Shape }?.removeFromSuperlayer()
-  }
-
-  /// A symbol's outline over its layer: where the layer's contents would be drawn (`contentsGravity` in its bounds,
-  /// refitted whenever they change), y down, flipped for a layer that isn't. Never animated.
-  final class Shape: CAShapeLayer {
-    private var outline: CGPath?
-    private var flippedOutline: CGPath?
-    private var size: CGSize = .zero
-    /// The picture the symbol sits in (its layer's contents' size; zero: the symbol's own) and where in it (y down).
-    private var canvas: CGSize = .zero
-    private var offset: CGPoint = .zero
-    /// A fit while in no view's tree waits for the next turn of the run loop to be done again.
-    private var refitPending = false
-
-    override init() {
-      super.init()
-      actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull(),
-                 "anchorPoint": NSNull(), "contents": NSNull(), "contentsScale": NSNull(), "hidden": NSNull(), "opacity": NSNull()]
-      anchorPoint = .zero
-    }
-
-    override init(layer: Any) { super.init(layer: layer) }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    func place(in canvas: CGSize, at offset: CGPoint) {
-      self.canvas = canvas
-      self.offset = offset
-    }
-
-    func show(_ outline: CGPath, size: CGSize, ink: CGColor, scale: CGFloat) {
-      if self.outline !== outline {
-        self.outline = outline
-        var flip = CGAffineTransform(translationX: 0, y: size.height).scaledBy(x: 1, y: -1)
-        flippedOutline = outline.copy(using: &flip)
-      }
-      self.size = size
-      contents = nil
-      opacity = 1
-      fillColor = ink
-      contentsScale = scale
-      fit()
-    }
-
-    func show(_ image: CGImage, size: CGSize, opacity: CGFloat, scale: CGFloat) {
-      outline = nil
-      flippedOutline = nil
-      self.size = size
-      contents = image
-      self.opacity = Float(opacity)
-      contentsScale = scale
-      fit()
-    }
-
-    override func resize(withOldSuperlayerSize size: CGSize) { fit() }
-
-    /// Whether `layer`'s space runs down the screen in its window, read from the view tree (`Shadow.runsDown`'s rule:
-    /// the nearest view's `isFlipped`, turned by each geometry-flipped plain layer on the way), and whether a view was
-    /// found. `contentsAreFlipped()` gives that only once AppKit has flipped the view's layer in its window: read while a
-    /// row was still being built, it turned the symbol upside down for good (the workspace title's
-    /// house and the top bar's search glyph, upside down in the first light capture).
-    private static func runsDown(_ layer: CALayer) -> (down: Bool, inView: Bool) {
-      var flips = false
-      var current: CALayer? = layer
-      while let l = current {
-        if let view = l.delegate as? NSView {
-          let id = ObjectIdentifier(l)
-          let own = MainActor.assumeIsolated { view.layer.map(ObjectIdentifier.init) == id ? view.isFlipped : nil }
-          if let own { return (own != flips, true) }
-        }
-        if l.isGeometryFlipped { flips.toggle() }
-        current = l.superlayer
-      }
-      return (flips, false)
-    }
-
-    private func fit() {
-      guard let superlayer, size.width > 0, size.height > 0 else { return }
-      let own = Self.runsDown(self), host = Self.runsDown(superlayer)
-      let flipped = own.inView ? own.down : contentsAreFlipped()
-      let superFlipped = host.inView ? host.down : superlayer.contentsAreFlipped()
-      if !own.inView, !refitPending {
-        // In no view's tree yet (its layer not added): fitted again on the next turn of the run loop, once it is.
-        refitPending = true
-        nonisolated(unsafe) weak var shape = self
-        DispatchQueue.main.async {
-          shape?.refitPending = false
-          if let shape, Self.runsDown(shape).inView { shape.fit() }
-        }
-      }
-      let picture = canvas.width > 0 && canvas.height > 0 ? canvas : size
-      let r = SymbolImages.gravityRect(superlayer.contentsGravity, content: picture, in: superlayer.bounds, flipped: superFlipped)
-      let kx = r.width / picture.width, ky = r.height / picture.height
-      // The symbol's image in the picture: `offset` from its top left (y down), "top" being maxY in an unflipped layer.
-      let x = r.minX + offset.x * kx
-      let y = superFlipped ? r.minY + offset.y * ky : r.maxY - (offset.y + size.height) * ky
-      bounds = CGRect(origin: .zero, size: size)
-      position = CGPoint(x: x, y: y)
-      setAffineTransform(kx == 1 && ky == 1 ? .identity : CGAffineTransform(scaleX: kx, y: ky))
-      path = flipped ? outline : flippedOutline
-    }
-  }
-
-  /// Where a layer draws contents of `content` points in `bounds` for `gravity` (Core Animation's rule; `flipped`: the
-  /// layer's y runs down, so "top" is its minY).
-  nonisolated static func gravityRect(_ gravity: CALayerContentsGravity, content: CGSize, in bounds: CGRect, flipped: Bool) -> CGRect {
-    let w = content.width, h = content.height
-    switch gravity {
-    case .resize: return bounds
-    case .resizeAspect, .resizeAspectFill:
-      let k = gravity == .resizeAspect ? min(bounds.width / w, bounds.height / h) : max(bounds.width / w, bounds.height / h)
-      return CGRect(x: bounds.midX - w * k / 2, y: bounds.midY - h * k / 2, width: w * k, height: h * k)
-    default:
-      let g = gravity.rawValue.lowercased()
-      let x = g.hasSuffix("left") || g == "left" ? bounds.minX : g.hasSuffix("right") || g == "right" ? bounds.maxX - w : bounds.midX - w / 2
-      let top = g.hasPrefix("top"), bottom = g.hasPrefix("bottom")
-      // Unflipped, "top" is maxY.
-      let y = top ? (flipped ? bounds.minY : bounds.maxY - h) : bottom ? (flipped ? bounds.maxY - h : bounds.minY) : bounds.midY - h / 2
-      return CGRect(x: x, y: y, width: w, height: h)
+      layer.contents = image
+      layer.contentsScale = scale
     }
   }
 
@@ -248,13 +34,34 @@ enum SymbolImages {
     var weight: CGFloat
     var color: String
     var scale: CGFloat
-    /// Drawn in dark, for the symbols drawn differently there (`SymbolOutlines.drawnDifferentlyInDark`) only.
-    var dark = false
   }
 
   private static var cache: [Key: Rendered] = [:]
 
-  private static let extendedSRGB = CGColorSpace(name: CGColorSpace.extendedSRGB)!
+  private struct InkKey: Hashable {
+    var name: String
+    var pointSize: CGFloat
+    var weight: CGFloat
+    var scale: CGFloat
+  }
+
+  private static var inkMiddles: [InkKey: CGPoint] = [:]
+
+  /// The middle of `rendered`'s ink (`name` at `pointSize` and `weight`, as `image` drew it), in points from its top
+  /// left (y down), for centring a symbol by what it shows rather than by AppKit's image, whose margins are uneven (the
+  /// workspace tile's star sat a pixel low by its frame). The bitmap's bytes are read once per symbol, size, weight and
+  /// scale, when a workspace icon first asks (`WorkspaceIconImage`), never per draw or layout, and the same in any
+  /// colour: the glyph's coverage over 1/8, whatever the ink's alpha (the cutoff scaled by it). The image's own middle
+  /// when it has no ink.
+  static func inkMiddle(_ name: String, pointSize: CGFloat, weight: NSFont.Weight = .regular, of rendered: Rendered) -> CGPoint {
+    let key = InkKey(name: name, pointSize: pointSize, weight: weight.rawValue, scale: rendered.scale)
+    if let known = inkMiddles[key] { return known }
+    let cutoff = Int((32 * min(1, max(0, rendered.inkAlpha))).rounded())
+    let middle = IconGlyph.inkPixels(rendered.image, cutoff: cutoff).map { CGPoint(x: $0.midX / rendered.scale, y: $0.midY / rendered.scale) }
+      ?? CGPoint(x: rendered.size.width / 2, y: rendered.size.height / 2)
+    inkMiddles[key] = middle
+    return middle
+  }
 
   private static var spoken: [String: (isSymbol: Bool, name: String?)] = [:]
 
@@ -283,30 +90,6 @@ enum SymbolImages {
     return out
   }
 
-  /// AppKit's `symbol` drawn at the top left of SwiftUI's `frame` in a given ink, when its glyph lines up with `outline`
-  /// filled there, its cut-outs taken out (every pixel within two levels); nil when it doesn't.
-  private static func appKitFill(_ symbol: NSImage, in frame: CGSize, scale: CGFloat, appearance: NSAppearance,
-                                 outline: SymbolOutlines.Placed) -> ((CGColor) -> CGImage?)? {
-    let size = symbol.size
-    let w = Int((frame.width * scale).rounded(.up)), h = Int((frame.height * scale).rounded(.up))
-    guard w > 0, h > 0 else { return nil }
-    let at = CGRect(x: 0, y: frame.height - size.height, width: size.width, height: size.height)
-    let appKit = SymbolOutlines.coverage(w: w, h: h, scale: scale) { _ in
-      Tint.draw(symbol, in: at, color: .black)
-    }
-    let filled = SymbolOutlines.coverage(w: w, h: h, scale: scale) { ctx in
-      ctx.translateBy(x: 0, y: frame.height)
-      ctx.scaleBy(x: 1, y: -1)
-      SymbolOutlines.fill(outline, in: ctx, color: CGColor(gray: 0, alpha: 1))
-    }
-    guard zip(appKit, filled).allSatisfy({ abs(Int($0) - Int($1)) <= 2 }) else { return nil }
-    return { color in
-      Raster.draw(size: frame, scale: scale, appearance: appearance) {
-        Tint.draw(symbol, in: at, color: NSColor(cgColor: color) ?? .black)
-      }
-    }
-  }
-
   /// `name` at `pointSize` in `color`, resolved in `appearance`; nil for an unknown symbol.
   static func image(_ name: String, pointSize: CGFloat, weight: NSFont.Weight = .regular, color: NSColor,
                     appearance: NSAppearance, scale: CGFloat) -> Rendered? {
@@ -316,32 +99,32 @@ enum SymbolImages {
     if DewMark.drawsMark(name) {
       let side = DewMark.side(forPointSize: pointSize)
       guard let mark = DewMarkImage.image(points: side, appearance: appearance, scale: scale) else { return nil }
-      return Rendered(image: mark, size: CGSize(width: side, height: side), scale: scale, outline: nil, ink: nil, opaqueImage: nil, inkAlpha: 1, isPicture: true)
+      return Rendered(image: mark, size: CGSize(width: side, height: side), scale: scale, isPicture: true)
     }
     var resolved = color
     appearance.performAsCurrentDrawingAppearance { resolved = color.usingColorSpace(.extendedSRGB) ?? color }
-    // SwiftUI draws a few symbols differently under the dark colour scheme (macOS 27): the table's dark drawing then.
-    let dark = SymbolOutlines.route == .pdfpath && SymbolOutlines.drawnDifferentlyInDark.contains(name)
-      && appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     let key = Key(name: name, pointSize: pointSize, weight: weight.rawValue,
                   color: "\(resolved.redComponent),\(resolved.greenComponent),\(resolved.blueComponent),\(resolved.alphaComponent)",
-                  scale: scale, dark: dark)
+                  scale: scale)
     if let cached = cache[key] { return cached }
     // Monochrome: one colour over the whole glyph, its cut-outs left clear (a one-colour palette painted every layer:
     // `questionmark.circle.fill` came out a plain disc with no "?").
     let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight, scale: .medium)
     // An SF Symbol, else one of Dew's own (`DewSymbol`, DewCore's catalog: Dew Agent's sparkle).
-    let system = NSImage(systemSymbolName: name, accessibilityDescription: nil)
-    guard let symbol = (system ?? DewImage.nsImage(named: name))?.withSymbolConfiguration(config) else {
-      return nil
-    }
+    guard let symbol = (NSImage(systemSymbolName: name, accessibilityDescription: nil) ?? DewImage.nsImage(named: name))?
+      .withSymbolConfiguration(config) else { return nil }
     symbol.isTemplate = true
     let size = symbol.size
+    // The bitmap is whole pixels, the symbol drawn in it at the screen's scale from its bottom left, and its size (what a
+    // layer is sized to) is those pixels. Where AppKit's size isn't whole pixels (a fractional point size, as the
+    // stoplights' glyph drawn at 12 × its fit), a bitmap made to fill its whole pixels and then shown at the fractional
+    // size was resampled twice.
     let pixels = CGSize(width: (size.width * scale).rounded(.up), height: (size.height * scale).rounded(.up))
+    let pixelSize = CGSize(width: pixels.width / scale, height: pixels.height / scale)
     guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(pixels.width), pixelsHigh: Int(pixels.height),
                                      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                      colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
-    rep.size = size
+    rep.size = pixelSize
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
     appearance.performAsCurrentDrawingAppearance {
@@ -349,53 +132,8 @@ enum SymbolImages {
       Tint.draw(symbol, in: CGRect(origin: .zero, size: size), color: resolved)
     }
     NSGraphicsContext.restoreGraphicsState()
-    guard var cg = rep.cgImage else { return nil }
-    // Dew's own symbols too (Dew Agent's sparkle, the incognito hat: DewCore's catalog), from the same table (symgen's
-    // `bundle=`), drawn as shapes like SF Symbols.
-    let placed = SymbolOutlines.placed(name, pointSize: pointSize, weight: weight, symbol: symbol, scale: scale, dark: dark)
-    let outline = placed.flatMap { $0.isShape ? $0.path : nil }
-    func cgInk(_ color: NSColor) -> CGColor? {
-      CGColor(colorSpace: extendedSRGB, components: [color.redComponent, color.greenComponent, color.blueComponent, color.alphaComponent])
-    }
-    let ink = outline == nil ? nil : cgInk(resolved)
-    // macOS 27: the symbol takes SwiftUI's frame, not AppKit's image (SymbolOutlines.Frame), and its bitmaps are the
-    // outline filled in it, as SwiftUI's pictures are there.
-    var frameSize = size
-    var swiftFill: ((CGColor) -> CGImage?)?
-    if let placed, let swiftFrame = placed.size {
-      frameSize = swiftFrame
-      swiftFill = { color in
-        Raster.draw(size: swiftFrame, scale: scale, appearance: appearance) {
-          guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-          ctx.translateBy(x: 0, y: swiftFrame.height)
-          ctx.scaleBy(x: 1, y: -1)
-          // Its cut-outs taken out (photo.fill's sun, terminal.fill's >_, a slash's gap).
-          SymbolOutlines.fill(placed, in: ctx, color: color)
-        }
-      }
-      // A multi-layer symbol: AppKit's image at the frame's top left where its glyph lines up with SwiftUI's (within two
-      // levels of the outline filled), as SwiftUI's picture of it is AppKit's there (a test Mac: circle.circle,
-      // arrow.down.circle and ellipsis at 16 pt exact); else the outline filled (ellipsis at 13 pt: AppKit's sits
-      // elsewhere in its box, 204 levels off).
-      if placed.layers > 1, let symbolFill = appKitFill(symbol, in: swiftFrame, scale: scale, appearance: appearance, outline: placed) {
-        swiftFill = symbolFill
-      }
-      if let filled = cgInk(resolved).flatMap({ swiftFill?($0) }) { cg = filled }
-    }
-    // Not a shape: the glyph in the ink made opaque, for the layer's opacity (a see-through ink only; an opaque one is
-    // `image` already).
-    var opaque: CGImage? = nil
-    if outline == nil, system != nil, SymbolOutlines.route == .pdfpath, resolved.alphaComponent < 1 {
-      if let swiftFill {
-        opaque = cgInk(resolved.withAlphaComponent(1)).flatMap { swiftFill($0) }
-      } else {
-        opaque = Raster.draw(size: size, scale: scale, appearance: appearance) {
-          Tint.draw(symbol, in: CGRect(origin: .zero, size: size), color: resolved.withAlphaComponent(1))
-        }
-      }
-    }
-    let rendered = Rendered(image: cg, size: frameSize, scale: scale, outline: outline, ink: ink, opaqueImage: opaque,
-                            inkAlpha: resolved.alphaComponent, pictureBox: placed?.box)
+    guard let cg = rep.cgImage else { return nil }
+    let rendered = Rendered(image: cg, size: pixelSize, scale: scale, inkAlpha: resolved.alphaComponent)
     cache[key] = rendered
     return rendered
   }

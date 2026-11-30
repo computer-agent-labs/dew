@@ -586,7 +586,6 @@ final class AgentDialogCard: SizedModal {
     case .symbol(let name):
       iconTile.backgroundColor = NSColor.labelColor.opacity(0.09).cgColor(in: appearance)
       if let glyph = SymbolImages.image(name, pointSize: 15, weight: .medium, color: iconColor ?? accent, appearance: appearance, scale: scale) {
-        SymbolImages.clear(iconLayer)
         iconLayer.contents = glyph.image
         iconLayer.contentsScale = scale
         iconLayer.frame = Pixel.centred(glyph.size, on: CGPoint(x: tile.midX, y: tile.midY), scale: scale)

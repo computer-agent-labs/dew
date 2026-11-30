@@ -502,7 +502,7 @@ final class IconPicker: NSView, NSTextFieldDelegate {
         glyph.isHidden = false
         drawn.apply(to: glyph)
         glyph.contentsScale = scale
-        // Centred in the cell (a picture by its box, rounded to a pixel in the cell: `origin`).
+        // Centred in the cell, on a pixel (`Rendered.origin`).
         glyph.frame = CGRect(origin: drawn.origin(centredIn: cell.rect, scale: scale), size: drawn.size)
       }
       CATransaction.commit()

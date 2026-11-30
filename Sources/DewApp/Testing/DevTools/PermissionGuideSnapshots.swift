@@ -218,7 +218,7 @@ final class StandInSettingsView: NSView {
       var rx = left + 10
       if row.dew {
         let image = NSApp.applicationIconImage ?? NSImage()
-        SymbolImages.clear(row.icon); row.icon.contents = image.layerContents(forContentsScale: scale)
+        row.icon.contents = image.layerContents(forContentsScale: scale)
         row.icon.contentsGravity = .resizeAspect
         row.icon.frame = CGRect(x: rx, y: mid - 10, width: 20, height: 20)
       } else if let index = rows.firstIndex(where: { $0.label === row.label }),

@@ -701,7 +701,6 @@ final class WorkspaceColumn: NSView {
         // picture is. In the icon's layer, so the icon's sink, shrink and gray move it too.
         drawn = nil
         if drawnIcon != nil || icon.contents != nil {
-          SymbolImages.clear(icon)
           icon.contents = nil
           drawnIcon = nil
         }
@@ -1012,13 +1011,6 @@ final class NewWorkspaceTile: NSView {
   private let glyph = StillLayer()
   private var hovering = false
   private var tracking: NSTrackingArea?
-  /// The "+" as last drawn (at title size, small scale), and what it was drawn from.
-  private var drawnGlyph: (key: GlyphKey, image: NSImage)?
-
-  private struct GlyphKey: Equatable {
-    var pulse: Bool
-    var color: NSColor
-  }
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -1069,30 +1061,14 @@ final class NewWorkspaceTile: NSView {
       color = resolved.withAlphaComponent(1)
     }
     let scale = window?.backingScaleFactor ?? 2
-    // The symbol's own outline and frame (`SymbolImages`; `.title` small is 18 pt at medium scale: AppKit's image for
-    // both is 19 × 19): AppKit's 22 pt small image came out 19 × 18 in some launches, its "+" a pixel shorter.
+    // `.title` small: 18 pt at medium scale (`SymbolImages`, drawn at the window's scale). AppKit's 22 pt small image
+    // drawn through `layerContents` came out soft at 1x and 2x (before/after sweep, 2026-11-30).
     if let symbol = SymbolImages.image("plus", pointSize: 18, weight: shown.pulse ? .semibold : .medium, color: color,
-                                      appearance: appearance, scale: scale), symbol.isLayered {
+                                      appearance: appearance, scale: scale) {
       symbol.apply(to: glyph)
-      glyph.contentsScale = scale
-      glyph.frame = Pixel.centred(symbol.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
-      glyph.opacity = Float(inkAlpha) * (showHover || shown.pulse ? 1 : 0.5)
-      return
-    }
-    SymbolImages.clear(glyph)
-    let key = GlyphKey(pulse: shown.pulse, color: color)
-    var image = drawnGlyph?.key == key ? drawnGlyph?.image : nil
-    if image == nil {
-      let config = NSImage.SymbolConfiguration(pointSize: 22, weight: shown.pulse ? .semibold : .medium, scale: .small)
-        .applying(.init(paletteColors: [color]))
-      image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)?.withSymbolConfiguration(config)
-      if let image { drawnGlyph = (key, image) }
-    }
-    if let image {
-      glyph.contents = image.layerContents(forContentsScale: scale)
-      glyph.contentsScale = scale
-      // On whole pixels (at a half pixel it was blurred over two).
-      glyph.frame = Pixel.centred(image.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
+      // On whole pixels (at a half pixel it was blurred over two), at the bitmap's own pixel size.
+      let pixels = CGSize(width: (symbol.size.width * scale).rounded(.up) / scale, height: (symbol.size.height * scale).rounded(.up) / scale)
+      glyph.frame = Pixel.centred(pixels, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
       glyph.opacity = Float(inkAlpha) * (showHover || shown.pulse ? 1 : 0.5)
     }
   }

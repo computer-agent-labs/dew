@@ -830,7 +830,7 @@ final class AgentMarkerLabel: NSView {
           image.apply(to: dot)
           dot.contentsGravity = .center
         } else {
-          SymbolImages.clear(dot); dot.contents = nil
+          dot.contents = nil
           dot.backgroundColor = colour.cgColor(in: appearance)
           dot.cornerRadius = 3.5
         }

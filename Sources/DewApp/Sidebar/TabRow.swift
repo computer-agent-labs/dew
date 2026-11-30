@@ -2506,7 +2506,7 @@ final class TabRow: NSView {
         context.draw(image.image, in: CGRect(x: 0, y: h, width: w, height: h))
         return true
       }
-      SymbolImages.clear(slotGlyph); slotGlyph.contents = pair.layerContents(forContentsScale: scale)
+      slotGlyph.contents = pair.layerContents(forContentsScale: scale)
       slotGlyph.contentsScale = scale
       slotGlyph.bounds = CGRect(x: 0, y: 0, width: w, height: h * 2)
       slotGlyph.position = CGPoint(x: slot.midX, y: slot.midY)

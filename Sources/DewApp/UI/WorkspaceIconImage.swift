@@ -12,29 +12,22 @@ enum WorkspaceIconImage {
     /// From the box's top left (a glyph overflows its box, centred).
     let frame: CGRect
     var scale: CGFloat = 2
-    /// An SF Symbol at its own size: the symbol, and where its image is in `image` (points from the top left), so
-    /// `apply(to:)` can show it at its own frame (`SymbolImages.Rendered`).
+    /// An SF Symbol at its own size: the symbol, and where its image is in `image` (points from the top left).
     var symbol: SymbolImages.Rendered? = nil
     var symbolOrigin: CGPoint = .zero
+    /// The symbol's ink middle in its image (points, y down: `SymbolImages.inkMiddle`).
+    var symbolInkMiddle: CGPoint?
 
-    /// For an SF Symbol at its own size: where `frame` starts across so the symbol's own frame is centred on `midX`
-    /// (the glyph's width, not the box's). Centring the box and snapping the glyph inside it put an odd-width glyph
-    /// half a point over, a pixel right on screen (house.fill, 21 pt, in the workspace title's 25 pt
-    /// column). Nil for anything else.
+    /// For an SF Symbol at its own size: where `frame` starts across so the symbol's ink is centred on `midX` (the
+    /// glyph's own width, not the box's), on a pixel (an ink middle can be a quarter point at 2x). Centring the box and
+    /// snapping the glyph inside it put an odd-width glyph half a point over, a pixel right on screen (measured:
+    /// house.fill, 21 pt, in the workspace title's 25 pt column). Nil for anything else.
     func ownWidthMinX(centredOn midX: CGFloat) -> CGFloat? {
-      symbol.map { midX - $0.size.width / 2 - symbolOrigin.x }
+      symbol.map { Pixel.round(midX - (symbolInkMiddle?.x ?? $0.size.width / 2) - symbolOrigin.x, scale: scale) }
     }
 
-    /// Shows the icon in `layer`, sized to `frame`: an SF Symbol as `SymbolImages` shows it (a shape layer with its
-    /// outline, `DEW_SYMBOLS=pdfpath`), anything else as `image`. Clear it with `SymbolImages.clear(_:)` before the
-    /// layer shows something else.
+    /// Shows the icon in `layer`, sized to `frame`.
     func apply(to layer: CALayer) {
-      if let symbol, symbol.isLayered {
-        symbol.apply(to: layer, in: frame.size, at: symbolOrigin)
-        layer.contentsScale = scale
-        return
-      }
-      SymbolImages.clear(layer)
       layer.contents = image
       layer.contentsScale = scale
     }
@@ -206,28 +199,29 @@ enum WorkspaceIconImage {
         }) else { return nil }
         return Drawn(image: drawn.image, frame: CGRect(origin: frame.origin, size: canvas), scale: scale)
       }
-      // At its own size, centred on the box with its origin on a pixel as SwiftUI places a view (a half going right and
-      // down; drawn on the half, the glyph came out blurred a pixel left, measured 20 Nov). Its size is the symbol's
-      // own frame (`SymbolImages`: SwiftUI's from the table on macOS 27, AppKit's image elsewhere), never AppKit's image
-      // on 27: that one came out a point smaller in some launches (star 18 pt medium 24 × 23 against 25 × 24 in others),
-      // and every tile's and title's glyph then fell back to AppKit's bitmap for that whole launch.
+      // At its own size, its ink's middle on the box's (AppKit's image has uneven
+      // margins, and centred by its frame the tile's star sat a pixel low), its origin on a pixel (a half going right and
+      // down; drawn on the half, the glyph came out blurred a pixel left, measured). The ink is measured once
+      // per symbol, size, weight and scale (`SymbolImages.inkMiddle`).
       let symbol = SymbolImages.image(name, pointSize: fontSize, weight: weight, color: ink, appearance: appearance, scale: scale)
       let s = symbol?.size ?? image.size
-      let at = CGPoint(x: IconGlyph.halfUp((box - s.width) / 2, scale: scale), y: IconGlyph.halfUp((box - s.height) / 2, scale: scale))
+      let middle = symbol.map { SymbolImages.inkMiddle(name, pointSize: fontSize, weight: weight, of: $0) }
+        ?? CGPoint(x: s.width / 2, y: s.height / 2)
+      let at = CGPoint(x: IconGlyph.halfUp(box / 2 - middle.x, scale: scale), y: IconGlyph.halfUp(box / 2 - middle.y, scale: scale))
       let frame = CGRect(x: min(0, at.x), y: min(0, at.y), width: max(box, at.x + s.width) - min(0, at.x),
                          height: max(box, at.y + s.height) - min(0, at.y))
       guard let drawn = render(frame.size, box: frame.size, appearance: appearance, scale: scale, { rect in
         // The picture's y runs up.
         let target = CGRect(x: rect.minX + at.x - frame.minX, y: rect.maxY - (at.y - frame.minY) - s.height, width: s.width, height: s.height)
-        if let symbol, !symbol.isLayered, let ctx = NSGraphicsContext.current?.cgContext {
-          // A picture, not a shape: the symbol's own picture in its frame (already in the ink).
+        if let symbol, let ctx = NSGraphicsContext.current?.cgContext {
+          // The symbol's own picture in its frame (already in the ink).
           ctx.draw(symbol.image, in: target)
         } else {
           Tint.draw(image, in: target, color: ink)
         }
       }) else { return nil }
       return Drawn(image: drawn.image, frame: frame, scale: scale, symbol: symbol,
-                   symbolOrigin: CGPoint(x: at.x - frame.minX, y: at.y - frame.minY))
+                   symbolOrigin: CGPoint(x: at.x - frame.minX, y: at.y - frame.minY), symbolInkMiddle: middle)
     case .custom(let symbol):
       guard let image = DewImage.nsImage(named: symbol.rawValue) else { return nil }
       let height = fontSize * 1.2

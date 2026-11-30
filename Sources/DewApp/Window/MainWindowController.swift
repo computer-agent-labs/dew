@@ -831,7 +831,6 @@ extension MainWindowController {
   /// RenderBox/Metal setup overlaps engine boot without touching `NSScreen.main` before `app.run()`).
   static func warmLaunchShadowSlices() {
     CardShadow.warmUpSlices()
-    SymbolOutlines.warmUp()
   }
 
   /// The window's content: the whole shell (`RootView`).

@@ -249,7 +249,6 @@ final class TopBarButton: NSView {
                                                 cache: nil, offline: true, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
       glyph.removeAnimation(forKey: "dew.contents")
       leaveLayerSymbol()
-      SymbolImages.clear(glyph)
       drawn.apply(to: glyph)
       glyph.contentsScale = window?.backingScaleFactor ?? 2
       glyphSize = drawn.frame.size
@@ -266,9 +265,8 @@ final class TopBarButton: NSView {
       }
       leaveLayerSymbol()
       // A layer symbol: a new symbol or ink fades over on the change's curve, in the render server (the bitmap fades);
-      // else at once (`apply(to:)`: a shape layer for most).
+      // else at once.
       if animated, let motion = changeMotion, glyph.contents != nil {
-        SymbolImages.clear(glyph)
         LayerMotion.replace(glyph, "contents", to: image.image, animation: motion)
         glyph.contentsScale = image.scale
       } else {
@@ -297,7 +295,6 @@ final class TopBarButton: NSView {
     let color = ink.cgColor(in: effectiveAppearance)
     let motion = animated && glyph.mask === glyphMask ? changeMotion : nil
     glyph.removeAnimation(forKey: "dew.contents")
-    SymbolImages.clear(glyph)
     glyph.contents = nil
     glyphMask.contentsGravity = .resizeAspect
     glyphMask.contentsScale = scale

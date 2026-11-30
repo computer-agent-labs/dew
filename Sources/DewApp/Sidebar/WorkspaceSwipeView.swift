@@ -876,7 +876,7 @@ final class WorkspaceColumnPreview: NSView {
         addHint.textColor = color
         let plusImage = SymbolImages.image("plus", pointSize: 12, color: color, appearance: appearance, scale: scale)
         let ps = plusImage?.size ?? .zero
-        SymbolImages.clear(plus); plus.contents = plusImage?.image
+        plus.contents = plusImage?.image
         plus.contentsScale = plusImage?.scale ?? scale
         let fs = addTitle.intrinsicContentSize
         let addWidth = fs.width - 4 + 6 + ps.width

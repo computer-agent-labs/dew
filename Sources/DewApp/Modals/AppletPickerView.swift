@@ -413,7 +413,6 @@ final class AppletPickerView: NSView {
 
     private func drawFavicon(size: CGFloat, at origin: CGPoint, appearance: NSAppearance, scale: CGFloat) {
       if let image = faviconImage, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-        SymbolImages.clear(favicon)
         favicon.contents = cg
         favicon.contentsGravity = .resizeAspect
         favicon.frame = CGRect(origin: origin, size: CGSize(width: size, height: size))

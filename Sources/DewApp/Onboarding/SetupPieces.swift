@@ -329,8 +329,8 @@ final class SetupSymbol: SetupDecor {
 
   override func layout() {
     super.layout()
-    guard let g = render() else { SymbolImages.clear(glyph); glyph.contents = nil; return }
-    SymbolImages.clear(glyph); glyph.contents = g.image
+    guard let g = render() else { glyph.contents = nil; return }
+    glyph.contents = g.image
     glyph.contentsScale = g.scale
     glyph.frame = CGRect(x: (bounds.width - g.size.width) / 2, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
   }

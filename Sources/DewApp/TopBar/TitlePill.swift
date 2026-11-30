@@ -2428,8 +2428,7 @@ final class PillIconButton: NSView {
     guard let image = SymbolImages.image(symbol, pointSize: 13, weight: .semibold, color: color, appearance: appearance,
                                         scale: scale) else { return }
     image.apply(to: glyph)
-    // Centred by its box (a picture's: on macOS 27 at 2x the reference capture's translator glyph sat 5 pt into its
-    // 24 pt button and a frame-centred one 4), its bitmap 1:1 on whole pixels (`PixelSnap`).
+    // Centred, on a pixel, its bitmap 1:1 on whole pixels (`PixelSnap`).
     PixelSnap.place(glyph, CGRect(origin: image.origin(centredIn: bounds, scale: scale), size: image.size), in: self)
     restScale()
   }

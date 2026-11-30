@@ -479,7 +479,7 @@ final class MissionControlOverlayView: NSView {
         workspaceIcon.contentsScale = scale
         workspaceIcon.frame = drawn.frame.offsetBy(dx: box.minX, dy: box.minY)
       } else {
-        SymbolImages.clear(workspaceIcon); workspaceIcon.contents = nil
+        workspaceIcon.contents = nil
       }
       workspaceTitle.font = row.font
       workspaceTitle.textColor = ink
