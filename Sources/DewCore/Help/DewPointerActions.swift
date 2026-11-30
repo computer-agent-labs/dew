@@ -148,6 +148,9 @@ public enum DewPointerActions {
     // Pinned pages
     .init("applet-drag", how: "Drag a pinned page",
           does: "Moves it among the pinned pages; dragged onto the page list it's unpinned there.", keywords: "drag pinned page applet reorder unpin"),
+    .init("setup-app-drag", how: "In Setup's Pick your pinned pages, drag an app onto a pinned page slot",
+          does: "Picks it in that slot, as a click on it does; dragged onto another slot it moves there.",
+          keywords: "setup onboarding pick pinned pages applets apps drag drop slot"),
     .init("applet-menu", how: "Right-click a pinned page",
           does: "Unpin, Reload, Free or Copy Link.", keywords: "pinned page applet menu context unpin reload"),
 

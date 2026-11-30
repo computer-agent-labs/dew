@@ -562,6 +562,217 @@ extension DewAccountSuites {
       try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
     }
 
+    s.test("setup: an app dragged onto a pinned page slot is picked in that slot; picks move along, refused drops change nothing, and the sidebar follows the slots",
+           requires: [.fixtures, .shellDriver]) { ctx in
+      try await E2EDew.resetMock(ctx)
+      let backend = try E2EDew.backend(ctx)
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      try await E2EDew.signIn(ctx, email: "setup-drag@example.com", name: "Drag Tester", newAccount: true)
+      let restore = SetupRestore(app: app)
+      ctx.onCleanup {
+        app.onboarding = nil
+        restore.restore()
+        backend.account.logOut()
+        await Self.waitForWindowToSettle(w, ctx)
+      }
+      let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
+      setup.allowsDockChange = false
+      app.onboarding = setup
+      _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "the browsers page", timeout: 5)
+      try await Self.waitForSetupCard(w, app, ctx)
+      try await Self.click("setup.startFresh", "Start fresh", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.apps", in: w, "Pick your apps")
+      guard let scope = app.currentWorkspace?.editableAppletScope else {
+        try ctx.skip("this profile's current workspace is private: nothing to pick")
+      }
+      // Four places for the picks (a profile with more applets: some taken off on the clone, put back afterwards).
+      let set = app.library.applets(in: scope)
+      let freed = setup.appletPlaces >= 4 ? [] : Array(set.suffix(4 - setup.appletPlaces).reversed())
+      let freedAt = freed.map { tab in set.firstIndex { $0 === tab } ?? set.count }
+      for tab in freed { app.library.removeApplet(tab) }
+      ctx.onCleanup {
+        for tab in app.library.applets(in: scope) where !set.contains(where: { $0 === tab }) { app.library.removeApplet(tab) }
+        for (tab, index) in zip(freed, freedAt).reversed() { app.library.insertApplet(tab, in: scope, at: index) }
+      }
+      try ctx.require(setup.appletPlaces >= 4, "four places for the picks", "\(setup.appletPlaces)")
+      let places = setup.appletPlaces
+      let first = BrowserLibrary.maxApplets - places
+      // The preview zooms in on the applets as the page comes.
+      try await ctx.waitUntil("the applets' places on the preview", timeout: 3) { E2EViewFrames.frame("setup.slot.5", in: w) != nil }
+      try await Task.sleep(for: .milliseconds(400))
+      let film = E2EVideoRecorder.isRequested
+        ? E2EWindowFilm(window: w, directory: ctx.artifactDirectory.appendingPathComponent("setup-apps-drag-video")) : nil
+      @MainActor func center(_ id: String, _ what: String) async throws -> NSPoint {
+        let frame = try await ctx.visibleControl(id, in: w, what)
+        return NSPoint(x: frame.midX, y: frame.midY)
+      }
+      /// `app`'s tile dragged onto place `slot` (or `to`), held there while `over` checks what the preview shows, let go.
+      @MainActor func drag(_ app: String, toSlot slot: Int? = nil, to point: NSPoint? = nil,
+                           over: (@MainActor () async throws -> Void)? = nil) async throws {
+        let from = try await center("setup.app.\(app)", "\(app)'s tile")
+        var to = point ?? .zero
+        if point == nil { to = try await center("setup.slot.\(slot ?? 0)", "place \(slot ?? 0)") }
+        film?.mark("drag \(app)")
+        let gesture = await E2EDragGesture.begin(at: from, in: w)
+        await gesture.move(to: to, duration: 0.6)
+        await gesture.hover(0.3)
+        try await over?()
+        await gesture.release()
+        // The tile's copy settles (into its place, or back) before the next.
+        try await Task.sleep(for: .milliseconds(350))
+      }
+      @MainActor func shown() -> [SetupPreviewSpec.Icon?] { Array(setup.previewSpec.applets.dropFirst(first)) }
+      /// The dragged copy fills place `slot` (its frame the place's, within 2 pt).
+      @MainActor func copyFills(_ slot: Int, _ what: String) {
+        let copy = E2EViewFrames.frame("setup.appDrag", in: w), place = E2EViewFrames.frame("setup.slot.\(slot)", in: w)
+        let fits = copy.flatMap { c in place.map { p in
+          abs(c.minX - p.minX) <= 2 && abs(c.minY - p.minY) <= 2 && abs(c.width - p.width) <= 2 && abs(c.height - p.height) <= 2
+        } } ?? false
+        ctx.expect(fits, "\(what): the copy \(copy.map { "\($0)" } ?? "none") fills place \(slot) \(place.map { "\($0)" } ?? "none")")
+      }
+      /// The window in Light and Dark, then Light again.
+      @MainActor func captureLooks(_ name: String) async throws {
+        for look in [ColorSchemeSetting.light, .dark] {
+          setup.colorScheme = look
+          try await Task.sleep(for: .milliseconds(400))
+          ctx.capture(w, "\(name)-\(look.rawValue)")
+        }
+        setup.colorScheme = .light
+        try await Task.sleep(for: .milliseconds(200))
+      }
+      setup.colorScheme = .light
+
+      // GitHub onto the first free place: while it's over it, that place shows it (faded) and nothing is picked yet.
+      try await drag("github", toSlot: first) {
+        ctx.expectEqual(setup.previewSpec.dropSlot, first, "over the first free place: it lands there")
+        ctx.expectEqual(shown().first, .asset("github"), "the preview shows it in that place")
+        ctx.expect(setup.pickedApps.isEmpty, "nothing picked until it's dropped")
+        copyFills(first, "over the first free place")
+        try await captureLooks("setup-apps-drag-over")
+      }
+      ctx.expectEqual(setup.pickedApps, ["github"], "dropped: picked, as a click would")
+      ctx.expect(setup.previewSpec.dropSlot == nil && setup.pickDrag == nil, "the drag is over")
+      ctx.expectEqual(shown().first, .asset("github"), "it shows in the place it was dropped on")
+      // Linear onto GitHub's place: it goes there, GitHub moves along one.
+      try await drag("linear", toSlot: first) {
+        ctx.expectEqual(setup.previewSpec.dropSlot, first, "over GitHub's place: it lands there")
+        ctx.expectEqual(Array(shown().prefix(2)), [.asset("linear"), .asset("github")], "GitHub makes room")
+        copyFills(first, "over GitHub's place")
+      }
+      ctx.expectEqual(setup.pickedApps, ["linear", "github"], "Linear in GitHub's place, GitHub after it")
+      // Notion onto the last place: after the picks (no gap), the first free place.
+      try await drag("notion", toSlot: BrowserLibrary.maxApplets - 1) {
+        ctx.expectEqual(setup.previewSpec.dropSlot, first + 2, "over the last place: it lands after the picks")
+        copyFills(first + 2, "over the last place: the copy fills the place it lands in, not the one under the pointer")
+      }
+      ctx.expectEqual(setup.pickedApps, ["linear", "github", "notion"], "Notion after the picks")
+      try await captureLooks("setup-apps-dropped")
+      // A pick dragged from one place to the next across the gap between them: a place shows it all the way (no
+      // blink to none), and it moves to the one it's let go over.
+      do {
+        let from = try await center("setup.app.notion", "Notion's tile")
+        let second = try await center("setup.slot.\(first + 1)", "place \(first + 1)")
+        let target = try await center("setup.slot.\(first)", "place \(first)")
+        let gesture = await E2EDragGesture.begin(at: from, in: w)
+        await gesture.move(to: second, duration: 0.5)
+        await gesture.hover(0.2)
+        ctx.expectEqual(setup.previewSpec.dropSlot, first + 1, "over the second place")
+        var unlit: [Int] = []
+        // 2 pt steps or less from centre to centre, so the gap (about 11 pt at this size) is crossed in several.
+        let steps = max(24, Int((hypot(target.x - second.x, target.y - second.y) / 2).rounded(.up)))
+        for k in 1...steps {
+          let t = CGFloat(k) / CGFloat(steps)
+          await gesture.move(to: NSPoint(x: second.x + (target.x - second.x) * t, y: second.y + (target.y - second.y) * t), duration: 0.02)
+          if setup.previewSpec.dropSlot == nil { unlit.append(k) }
+        }
+        ctx.expectEqual(unlit, [], "crossing the gap, a place shows it at every step")
+        await gesture.hover(0.2)
+        await gesture.release()
+        try await Task.sleep(for: .milliseconds(350))
+      }
+      ctx.expectEqual(setup.pickedApps, ["notion", "linear", "github"], "Notion moved to the first place")
+      let column = try await center("setup.appsCount", "the picks' count")
+      // Over a place, then off the places (back over the column, by the count): the copy fills the place, then is the
+      // tile's size under the pointer again; let go there, nothing lands, nothing changes.
+      do {
+        let slackTile = try await ctx.visibleControl("setup.app.slack", in: w, "Slack's tile")
+        let over = try await center("setup.slot.\(first)", "place \(first)")
+        let gesture = await E2EDragGesture.begin(at: NSPoint(x: slackTile.midX, y: slackTile.midY), in: w)
+        await gesture.move(to: over, duration: 0.5)
+        await gesture.hover(0.3)
+        copyFills(first, "Slack over the first place")
+        await gesture.move(to: column, duration: 0.5)
+        await gesture.hover(0.3)
+        ctx.expectEqual(setup.previewSpec.dropSlot, nil, "off the places: no place shows it")
+        let copy = E2EViewFrames.frame("setup.appDrag", in: w)
+        ctx.expect(copy.map { abs($0.width - slackTile.width) <= 2 && abs($0.height - slackTile.height) <= 2 && $0.contains(column) } ?? false,
+                   "off the places: the copy is the tile's size, under the pointer (\(copy.map { "\($0)" } ?? "none"))")
+        await gesture.release()
+        try await Task.sleep(for: .milliseconds(350))
+      }
+      ctx.expectEqual(setup.pickedApps, ["notion", "linear", "github"], "dropped off the places: nothing picked")
+      if first > 0 {
+        try await drag("slack", toSlot: 0) {
+          ctx.expectEqual(setup.previewSpec.dropSlot, nil, "over an applet that was there before: no place shows it")
+        }
+        ctx.expectEqual(setup.pickedApps, ["notion", "linear", "github"], "dropped on an applet that was there before: nothing picked")
+      }
+      // Every place taken (by clicks, as before): one more dragged in is refused.
+      for id in ["figma", "spotify", "whatsapp"].prefix(places - 3) {
+        let choice = try ctx.unwrap(OnboardingSystem.appChoices.first { $0.id == id }, id)
+        try await Self.click("setup.app.\(choice.icon)", choice.name, in: w, ctx)
+      }
+      ctx.expectEqual(setup.pickedApps.count, places, "every place taken")
+      let full = setup.pickedApps
+      try await drag("slack", toSlot: first) {
+        ctx.expectEqual(setup.previewSpec.dropSlot, nil, "no place left: no place shows it")
+      }
+      ctx.expectEqual(setup.pickedApps, full, "no place left: nothing picked")
+      // A click still unpicks.
+      for id in full.dropFirst(3) {
+        let choice = try ctx.unwrap(OnboardingSystem.appChoices.first { $0.id == id }, id)
+        try await Self.click("setup.app.\(choice.icon)", choice.name, in: w, ctx)
+      }
+      try await Self.click("setup.app.linear", "Linear", in: w, ctx)
+      ctx.expectEqual(setup.pickedApps, ["notion", "github"], "a click on a picked tile unpicks it")
+      _ = try await film?.finish()
+      let before = Set(set.map(\.id))
+      @MainActor func added() -> [String] {
+        app.library.applets(in: scope).filter { !before.contains($0.id) }.compactMap { $0.url?.host() }
+      }
+      // Return mid-drag: Pin 2 pages goes on (the step's key), and the drag ends with its page: its copy goes, nothing
+      // stays lit, and letting go on the next page drops nothing.
+      do {
+        let from = try await center("setup.app.slack", "Slack's tile")
+        let over = try await center("setup.slot.\(first + 2)", "place \(first + 2)")
+        let gesture = await E2EDragGesture.begin(at: from, in: w)
+        await gesture.move(to: over, duration: 0.5)
+        await gesture.hover(0.2)
+        ctx.expectEqual(setup.previewSpec.dropSlot, first + 2, "over the free place")
+        E2EInput.pressNow(.returnKey, in: w)
+        _ = try await ctx.visibleControl("setup.page.look", in: w, "Look, after Return")
+        ctx.expect(setup.pickDrag == nil, "the drag ended with its page")
+        await gesture.hover(0.1)
+        await gesture.release()
+        try await Task.sleep(for: .milliseconds(350))
+        ctx.expect(E2EViewFrames.frame("setup.appDrag", in: w) == nil, "no copy of Slack's tile left over the setup")
+        ctx.expectEqual(setup.pickedApps, ["notion", "github"], "let go on the next page: nothing dropped")
+      }
+      ctx.expectEqual(added(), ["www.notion.so", "github.com"], "the picks became applets in the slots' order")
+      // Back, GitHub dragged onto Notion's place: Continue puts the pinned pages in that order.
+      try await Self.click("setup.back", "Back", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.apps", in: w, "Pick your apps again")
+      try await Task.sleep(for: .milliseconds(400))
+      try await drag("github", toSlot: first)
+      ctx.expectEqual(setup.pickedApps, ["github", "notion"], "GitHub in Notion's place")
+      try await Self.click("setup.primary", "Continue", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.look", in: w, "Look again")
+      ctx.expectEqual(added(), ["github.com", "www.notion.so"], "the pinned pages follow the new order")
+      setup.model.complete()
+      try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
+    }
+
     s.test("setup: a double-click on Continue or Back moves one step, not two",
            requires: ui) { ctx in
       try await E2EDew.resetMock(ctx)

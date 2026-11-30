@@ -410,6 +410,9 @@ class SetupButton: SetupBox {
     if isEnabledButton, inside, !(guardsRepeatClick && event.clickCount > 1) { action() }
   }
 
+  /// The press let go of without a click (a press that became a drag).
+  func cancelPress() { setPressed(false) }
+
   private func setPressed(_ pressed: Bool) {
     guard pressed != isPressed else { return }
     isPressed = pressed
@@ -1343,6 +1346,10 @@ final class SetupEmbossed {
 /// 85 % / 13 %, the accent at 10 % over it in dark).
 @MainActor
 final class SetupSelectableCard: SetupDecor {
+  /// Not picked: white 55 % light, 8 % dark, and its 0.5 pt hairline (black 7 % light, white 10 % dark).
+  static func plainFill(dark: Bool) -> NSColor { NSColor.white.withAlphaComponent(dark ? 0.08 : 0.55) }
+  static func hairline(dark: Bool) -> NSColor { dark ? NSColor.white.withAlphaComponent(0.1) : NSColor.black.withAlphaComponent(0.07) }
+
   var selected: Bool { didSet { if selected != oldValue { needsLayout = true } } }
   var cornerRadius: CGFloat { didSet { needsLayout = true } }
   private let embossed = SetupEmbossed()
@@ -1387,9 +1394,9 @@ final class SetupSelectableCard: SetupDecor {
       ring.strokeColor = SetupColors.accent.cgColor(in: appearance)
     } else {
       plain.path = path
-      plain.fillColor = NSColor.white.withAlphaComponent(dark ? 0.08 : 0.55).cgColor
+      plain.fillColor = Self.plainFill(dark: dark).cgColor
       hairline.path = SetupLayers.border(bounds, radius: cornerRadius, lineWidth: 0.5)
-      hairline.strokeColor = (dark ? NSColor.white.withAlphaComponent(0.1) : NSColor.black.withAlphaComponent(0.07)).cgColor
+      hairline.strokeColor = Self.hairline(dark: dark).cgColor
     }
   }
 }

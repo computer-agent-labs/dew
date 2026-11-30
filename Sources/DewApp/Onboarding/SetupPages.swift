@@ -41,8 +41,11 @@ extension OnboardingSystem {
     case .apps:
       // The applets there before setup, then the picks as they'll land.
       if let app { spec = SetupPreviewSpec.library(app.library, excludingApplets: Set(addedApplets.values)) }
-      let picks = pickedApps.compactMap { id in Self.appChoices.first { $0.id == id } }
+      // A tile dragged over a place that takes it: the picks as they'd be after the drop, its place drawn faded.
+      let shown = shownPicks
+      let picks = shown.picks.compactMap { id in Self.appChoices.first { $0.id == id } }
       spec = spec.withApplets(adding: picks.map { .asset($0.icon) })
+      spec.dropSlot = shown.dropSlot
       spec.dashedEmpty = true
       // The page quieter, so the applets read first.
       spec.pageVeil = 0.2
@@ -178,6 +181,7 @@ final class SetupView: NSView {
 
   override func removeFromSuperview() {
     observation?.cancel()
+    finishPickDrag(landedIn: nil, animated: false)
     super.removeFromSuperview()
   }
 
@@ -200,7 +204,12 @@ final class SetupView: NSView {
     let keyChanged = key != columnKey
     let welcome = model.page == .welcome
     let welcomeChanged = welcome != showsWelcome
-    if keyChanged { showColumn(key: key, animated: true) }
+    if keyChanged {
+      // A drag going on ends with its column (Return mid-drag moved the step on): its copy goes, and no drop lands on
+      // another page.
+      finishPickDrag(landedIn: nil, animated: false)
+      showColumn(key: key, animated: true)
+    }
     if welcomeChanged {
       showRight(welcome: welcome, animated: true)
     } else if welcome {
@@ -320,6 +329,132 @@ final class SetupView: NSView {
     super.layout()
     card.frame = bounds
     pageTag?.frame = bounds
+  }
+
+  // MARK: Dragging an app onto the applets (Pick your apps)
+
+  /// An app tile being dragged: a copy of it (`SetupPickCopy`), the tile itself faded to 35 % meanwhile, as a dragged
+  /// applet's place is (`Applets`). Under the pointer the copy is the tile; over the place it would land in, it leaves the
+  /// pointer and grows to fill that place as the preview's pinned page, going from place to place as the landing
+  /// moves, and back under the pointer off
+  /// the places.
+  private struct PickDragging {
+    let tile: SetupAppTile
+    let copy: SetupPickCopy
+    /// The pointer's place in the copy as the tile, and the tile's size.
+    let grab: CGPoint
+    let tileSize: CGSize
+    /// The place the copy fills (nil: it's the tile, under the pointer).
+    var filled: Int?
+  }
+
+  private var pickDragging: PickDragging?
+
+  /// `tile` picked up with the pointer at `windowPoint`.
+  fileprivate func beginPickDrag(_ tile: SetupAppTile, at windowPoint: NSPoint) {
+    finishPickDrag(landedIn: nil, animated: false)
+    let frame = convert(tile.bounds, from: tile)
+    let copy = SetupPickCopy(choice: tile.choice)
+    addSubview(copy)
+    copy.showTile(frame: frame, animation: nil)
+    ViewAnchors.tag(copy, "setup.appDrag")
+    let start = convert(windowPoint, from: nil)
+    pickDragging = PickDragging(tile: tile, copy: copy, grab: CGPoint(x: start.x - frame.minX, y: start.y - frame.minY), tileSize: frame.size)
+    tile.alphaValue = 0.35
+    system.dragPick(.init(id: tile.choice.id, slot: nil))
+  }
+
+  /// The pointer moved to `windowPoint`: the preview shows where it would land, and the copy fills that place, or
+  /// follows the pointer as the tile when there's none.
+  fileprivate func movePickDrag(to windowPoint: NSPoint, from tile: SetupAppTile) {
+    guard var drag = pickDragging, drag.tile === tile else { return }
+    let point = convert(windowPoint, from: nil)
+    system.dragPick(.init(id: drag.tile.choice.id, slot: appletPlace(at: point)))
+    let landing = system.shownPicks.dropSlot
+    let atPointer = CGRect(origin: CGPoint(x: point.x - drag.grab.x, y: point.y - drag.grab.y), size: drag.tileSize)
+    let animation = AnimationPolicy.app(OnboardingSystem.pickMotion)
+    if Motion.reduceMotion {
+      // Reduce Motion (design rule M7): no growing or gliding. The copy stays the tile under the pointer and fades out
+      // over a place that takes it, where the preview draws the pinned page instead.
+      LayerMotion.set(drag.copy, frame: atPointer, animation: nil)
+      drag.copy.fade(to: landing == nil ? 1 : 0, animation: animation)
+    } else if landing != drag.filled {
+      if let landing, let place = placeFrame(landing), let scale = preview?.appletScale {
+        drag.copy.fill(frame: place, scale: scale, animation: animation)
+      } else {
+        drag.copy.showTile(frame: atPointer, animation: animation)
+      }
+    } else if landing == nil {
+      // The tile under the pointer follows it at once; a move back from a place still under way settles round it.
+      LayerMotion.leavesMotionsRunning = true
+      LayerMotion.set(drag.copy, frame: atPointer, animation: nil)
+      LayerMotion.leavesMotionsRunning = false
+    }
+    drag.filled = Motion.reduceMotion ? nil : landing
+    pickDragging = drag
+  }
+
+  /// Let go at `windowPoint`: picked in the place under it if that takes it (the copy, already filling it, fades as the
+  /// preview's pinned page comes in under it), else nothing changes and the copy goes back to its tile.
+  fileprivate func endPickDrag(at windowPoint: NSPoint, from tile: SetupAppTile) {
+    guard let drag = pickDragging, drag.tile === tile else { return }
+    let landed = system.dropPick(drag.tile.choice.id, onSlot: appletPlace(at: convert(windowPoint, from: nil)))
+    finishPickDrag(landedIn: landed, animated: true)
+  }
+
+  /// The applet place under `point` (this view's points): anywhere over the grid, 4 pt round it included, the nearest
+  /// place, so a gap between two (8 pt at the window's size, wider as the preview zooms) never reads as none; nil: off
+  /// the grid, or no preview.
+  private func appletPlace(at point: CGPoint) -> Int? {
+    guard let preview, !showsWelcome else { return nil }
+    let frames = preview.appletPlaceFrames.map { convert($0, from: preview) }
+    guard let grid = frames.dropFirst().reduce(frames.first, { $0?.union($1) }),
+          grid.insetBy(dx: -4, dy: -4).contains(point) else { return nil }
+    func distance(_ r: CGRect) -> CGFloat {
+      hypot(max(r.minX - point.x, 0, point.x - r.maxX), max(r.minY - point.y, 0, point.y - r.maxY))
+    }
+    return frames.indices.min { distance(frames[$0]) < distance(frames[$1]) }
+  }
+
+  /// Applet place `slot`'s frame in this view's points.
+  private func placeFrame(_ slot: Int) -> CGRect? {
+    guard let preview, !showsWelcome else { return nil }
+    let frames = preview.appletPlaceFrames
+    return frames.indices.contains(slot) ? convert(frames[slot], from: preview) : nil
+  }
+
+  private func finishPickDrag(landedIn slot: Int?, animated: Bool) {
+    guard let drag = pickDragging else { return }
+    pickDragging = nil
+    system.dragPick(nil)
+    let animation = animated ? AnimationPolicy.app(OnboardingSystem.pickMotion) : nil
+    let copy = drag.copy, tile = drag.tile
+    guard let animation else {
+      copy.removeFromSuperview()
+      tile.alphaValue = 1
+      return
+    }
+    if slot != nil || Motion.reduceMotion {
+      // Picked: the copy fills its place (it already does, unless the drop came before the move to it) and fades as the
+      // pinned page comes in under it. Under Reduce Motion it just fades where it is.
+      tile.alphaValue = 1
+      if !Motion.reduceMotion, let slot, let place = placeFrame(slot), let scale = preview?.appletScale {
+        copy.fill(frame: place, scale: scale, animation: animation)
+      }
+      copy.fade(to: 0, animation: animation)
+    } else {
+      // Back to its tile.
+      copy.showTile(frame: convert(tile.bounds, from: tile), animation: animation)
+    }
+    // motion: the copy goes once its move has run (the curve's own length)
+    DispatchQueue.main.asyncAfter(deadline: .now() + animation.duration) { [weak self, weak copy, weak tile] in
+      MainActor.assumeIsolated {
+        copy?.removeFromSuperview()
+        // Not a tile picked up again meanwhile: it stays faded while it's dragged.
+        guard let tile, self?.pickDragging?.tile !== tile else { return }
+        tile.alphaValue = 1
+      }
+    }
   }
 }
 
@@ -1263,6 +1398,169 @@ private final class SetupAppsGrid: SetupBox {
   }
 }
 
+/// An app tile being dragged (`SetupView`'s `PickDragging`): as the tile, its card (white 55 % light, 8 % dark, a hairline,
+/// r12) with the logo on its white 28 pt plate and its name, and the sidebar drag card's soft shadow (`DragPreview`); filling
+/// a pinned page place, the preview's pinned page there at the preview's scale: the light chip (white 42 % light, 6 % dark)
+/// in the applets' emboss, the logo 18 pt in window points, on a small white plate in dark when it's a dark mark
+/// (`PreviewWindow.applets`, `PreviewFavicon`). Its frame and every part move together on the change's curve (design rule M6), the
+/// tile's parts fading out as the pinned page's fade in. Never hit, not for VoiceOver.
+@MainActor
+private final class SetupPickCopy: NSView {
+  let choice: OnboardingSystem.AppChoice
+  /// Filling a place: the preview's scale (window points to these); nil: the tile.
+  private var placeScale: CGFloat?
+  private let card = StillLayer()
+  private let chip = StillLayer()
+  private let chipShadow = StillLayer()
+  private let chipFill = StillLayer()
+  private let chipLight = StillLayer()
+  private let plate = StillLayer()
+  private let iconBox = StillLayer()
+  private let iconPicture = StillLayer()
+  private let nameLabel: NSTextField
+  /// The emboss pictures' size, dark and scale as last drawn.
+  private var embossDrawn: (size: CGSize, dark: Bool, ink: CGFloat)?
+
+  init(choice: OnboardingSystem.AppChoice) {
+    self.choice = choice
+    nameLabel = SetupText.line(choice.name, font: .systemFont(ofSize: 12, weight: .medium))
+    super.init(frame: .zero)
+    wantsLayer = true
+    setAccessibilityElement(false)
+    guard let layer else { return }
+    layer.masksToBounds = false
+    layer.shadowRadius = 3
+    layer.shadowOffset = .zero
+    card.cornerCurve = .continuous
+    card.borderWidth = 0.5
+    chipFill.cornerCurve = .continuous
+    for picture in [chipShadow, chipLight] { picture.contentsGravity = .resize }
+    for part in [chipShadow, chipFill, chipLight] { chip.addSublayer(part) }
+    iconBox.masksToBounds = true
+    iconBox.cornerCurve = .continuous
+    iconPicture.contentsGravity = .resize
+    iconPicture.minificationFilter = .trilinear
+    iconBox.addSublayer(iconPicture)
+    layer.addSublayer(card)
+    layer.addSublayer(chip)
+    // The tile's white plate and its shadow, as `SetupAppTile` has them.
+    SetupAppTile.addPlate(plate, to: layer)
+    layer.addSublayer(iconBox)
+    addSubview(nameLabel)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func accessibilityChildren() -> [Any]? { [] }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    apply(nil)
+  }
+
+  /// The tile at `frame`.
+  func showTile(frame: CGRect, animation: Animation?) {
+    placeScale = nil
+    LayerMotion.set(self, frame: frame, animation: animation)
+    apply(animation)
+  }
+
+  /// Filling the place at `frame`, the preview drawn at `scale`.
+  func fill(frame: CGRect, scale: CGFloat, animation: Animation?) {
+    placeScale = scale
+    LayerMotion.set(self, frame: frame, animation: animation)
+    apply(animation)
+  }
+
+  func fade(to opacity: CGFloat, animation: Animation?) {
+    guard let layer, CGFloat(layer.opacity) != opacity else { return }
+    LayerMotion.set(layer, "opacity", to: opacity, animation: animation)
+  }
+
+  /// Every part where the state puts it, on `animation`.
+  private func apply(_ animation: Animation?) {
+    guard let layer else { return }
+    let appearance = effectiveAppearance
+    let dark = ColorMath.isDark(appearance)
+    let size = bounds.size
+    let local = CGRect(origin: .zero, size: size)
+    let filled = placeScale != nil
+    let s = placeScale ?? 1
+    func move(_ part: CALayer, _ frame: CGRect) { LayerMotion.set(part, frame: frame, animation: animation) }
+    func show(_ part: CALayer, _ shown: Bool) {
+      let to: CGFloat = shown ? 1 : 0
+      if CGFloat(part.opacity) != to { LayerMotion.set(part, "opacity", to: to, animation: animation) }
+    }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.shadowColor = NSColor.labelColor.cgColor(in: appearance)
+    card.backgroundColor = SetupSelectableCard.plainFill(dark: dark).cgColor
+    card.borderColor = SetupSelectableCard.hairline(dark: dark).cgColor
+    chipFill.backgroundColor = PreviewAppletEmboss.fill(dark: dark).cgColor
+    iconPicture.contents = NSImage(named: "signin-fav-\(choice.icon)")?
+      .layerContents(forContentsScale: (window?.backingScaleFactor ?? 2) * max(1, s) * 1.5)
+    CATransaction.commit()
+    // The tile's soft shadow, or the pinned page's own emboss.
+    let shadow: CGFloat = filled ? 0 : 0.2
+    if CGFloat(layer.shadowOpacity) != shadow { LayerMotion.set(layer, "shadowOpacity", to: shadow, animation: animation) }
+    // The card and the chip, both the copy's whole frame, one fading into the other.
+    let radius = filled ? Metrics.tabRowCornerRadius * s : 12
+    move(card, local)
+    LayerMotion.set(card, "cornerRadius", to: radius, animation: animation)
+    show(card, !filled)
+    move(chip, local)
+    move(chipFill, local)
+    LayerMotion.set(chipFill, "cornerRadius", to: radius, animation: animation)
+    drawEmboss(size: size, scale: s, dark: dark)
+    let reach = Emboss.reach * s
+    move(chipShadow, CGRect(x: -reach, y: -reach, width: size.width + 2 * reach, height: size.height + 2 * reach))
+    move(chipLight, local)
+    show(chip, filled)
+    // The logo: on the tile's plate above the name, or centred in the place at the preview's size.
+    let ns = SetupText.size(nameLabel)
+    let icon: CGFloat = filled ? 18 * s : 18
+    let center: CGPoint
+    if filled {
+      center = CGPoint(x: size.width / 2, y: size.height / 2)
+    } else {
+      let top = (size.height - (28 + 5 + ns.height)) / 2
+      center = CGPoint(x: size.width / 2, y: top + 14)
+    }
+    let plateSide = filled ? icon : 28
+    move(plate, CGRect(x: center.x - plateSide / 2, y: center.y - plateSide / 2, width: plateSide, height: plateSide))
+    LayerMotion.set(plate, "cornerRadius", to: filled ? Metrics.faviconCornerRadius * icon / Metrics.faviconSize : 7.5, animation: animation)
+    show(plate, !filled)
+    let plated = filled && dark && PreviewFavicon.needsPlate(.asset(choice.icon))
+    move(iconBox, CGRect(x: center.x - icon / 2, y: center.y - icon / 2, width: icon, height: icon))
+    LayerMotion.set(iconBox, "cornerRadius", to: Metrics.faviconCornerRadius * icon / Metrics.faviconSize, animation: animation)
+    LayerMotion.replace(iconBox, "backgroundColor", to: (plated ? NSColor.white : NSColor.clear).cgColor, animation: animation)
+    let inner = plated ? icon * PreviewFavicon.plateInset : icon
+    move(iconPicture, CGRect(x: (icon - inner) / 2, y: (icon - inner) / 2, width: inner, height: inner))
+    // The name under the plate, gone in the place.
+    nameLabel.textColor = .labelColor
+    // The text's box 2 pt wider each side than its words, as `SetupText.place` puts it (no room: cut short).
+    let nameFrame = CGRect(x: (size.width - ns.width) / 2 - 2, y: center.y + (filled ? icon / 2 : 14) + 5, width: ns.width + 4, height: ns.height)
+    LayerMotion.set(nameLabel, frame: nameFrame, animation: animation)
+    if let label = nameLabel.layer { show(label, !filled) }
+  }
+
+  /// The applets' emboss pictures (`Emboss`, as `PreviewAppletEmboss` draws them) for a place of `size` at `scale`.
+  private func drawEmboss(size: CGSize, scale: CGFloat, dark: Bool) {
+    let ink = (window?.backingScaleFactor ?? 2) * scale
+    let points = CGSize(width: size.width / scale, height: size.height / scale)
+    guard placeScale != nil, embossDrawn.map({ $0.size != points || $0.dark != dark || $0.ink != ink }) ?? true else { return }
+    embossDrawn = (points, dark, ink)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    chipShadow.contents = Emboss.shadowImage(size: points, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, scale: ink)
+    chipLight.contents = Emboss.lightImage(size: points, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, scale: ink)
+    CATransaction.commit()
+  }
+}
+
 /// An app's tile: every logo on the same white tile (28 pt, r7.5, black 12 % shadow r1.5 1 down), like an app icon, so
 /// they read as one set; its name 5 pt under it (12 pt medium, 85 % until picked); on a choice's card, the tick (14 pt)
 /// 5 pt in at the top right when picked.
@@ -1270,6 +1568,12 @@ private final class SetupAppsGrid: SetupBox {
 private final class SetupAppTile: SetupButton {
   let choice: OnboardingSystem.AppChoice
   var on = false { didSet { if on != oldValue { apply() } } }
+  /// Where the button went down (window points), and whether the press has become a drag: moved 10 pt, as a pinned
+  /// page is picked up in the sidebar (`Applets`), it's dragged onto the preview's applet places (`SetupView`) and
+  /// isn't a click. The setup it was picked up in, kept: a step moved on mid-drag takes the tile out of it.
+  private var pressPoint: NSPoint?
+  private var dragging = false
+  private weak var dragHost: SetupView?
   private let card = SetupSelectableCard(selected: false, cornerRadius: 12)
   private let plate = SetupLayers.quiet(StillLayer())
   private let favicon: SetupFaviconView
@@ -1282,14 +1586,7 @@ private final class SetupAppTile: SetupButton {
     nameLabel = SetupText.line(choice.name, font: .systemFont(ofSize: 12, weight: .medium))
     super.init(press: .signIn, action: action)
     addSubview(card)
-    plate.backgroundColor = NSColor.white.cgColor
-    plate.cornerRadius = 7.5
-    plate.cornerCurve = .continuous
-    plate.shadowColor = NSColor.black.cgColor
-    plate.shadowOpacity = 0.12
-    plate.shadowRadius = 1.5
-    layer?.addSublayer(plate)
-    plate.shadowOffset = Shadow.offset(down: 1, for: plate)
+    if let layer { Self.addPlate(plate, to: layer) }
     favicon.appearance = NSAppearance(named: .aqua)
     addSubview(favicon)
     addSubview(nameLabel)
@@ -1301,11 +1598,62 @@ private final class SetupAppTile: SetupButton {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
+  /// The logo's white 28 pt plate (r7.5), black 12 % shadow r1.5 1 down, added to `parent` (its shadow's offset set once
+  /// it's in the view tree, `Shadow`).
+  static func addPlate(_ plate: CALayer, to parent: CALayer) {
+    plate.backgroundColor = NSColor.white.cgColor
+    plate.cornerRadius = 7.5
+    plate.cornerCurve = .continuous
+    plate.shadowColor = NSColor.black.cgColor
+    plate.shadowOpacity = 0.12
+    plate.shadowRadius = 1.5
+    parent.addSublayer(plate)
+    plate.shadowOffset = Shadow.offset(down: 1, for: plate)
+  }
+
   private func apply() {
     card.selected = on
     radio.isHidden = !on
     setAccessibilitySelected(on)
     needsLayout = true
+  }
+
+  private var setupView: SetupView? {
+    var view = superview
+    while let next = view {
+      if let setup = next as? SetupView { return setup }
+      view = next.superview
+    }
+    return nil
+  }
+
+  // Pointer action: setup-app-drag
+  override func mouseDown(with event: NSEvent) {
+    pressPoint = event.locationInWindow
+    dragging = false
+    super.mouseDown(with: event)
+  }
+
+  // Pointer action: setup-app-drag
+  override func mouseDragged(with event: NSEvent) {
+    if !dragging, isEnabledButton, let start = pressPoint,
+       hypot(event.locationInWindow.x - start.x, event.locationInWindow.y - start.y) >= 10, let setup = setupView {
+      dragging = true
+      dragHost = setup
+      cancelPress()
+      setup.beginPickDrag(self, at: start)
+    }
+    guard dragging else { return super.mouseDragged(with: event) }
+    dragHost?.movePickDrag(to: event.locationInWindow, from: self)
+  }
+
+  // Pointer action: setup-app-drag
+  override func mouseUp(with event: NSEvent) {
+    pressPoint = nil
+    guard dragging else { return super.mouseUp(with: event) }
+    dragging = false
+    dragHost?.endPickDrag(at: event.locationInWindow, from: self)
+    dragHost = nil
   }
 
   override func layout() {

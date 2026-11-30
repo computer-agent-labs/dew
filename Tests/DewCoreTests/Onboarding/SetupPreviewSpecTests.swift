@@ -105,6 +105,32 @@ final class SetupPreviewSpecTests: XCTestCase {
     XCTAssertEqual(Array(spec.applets.suffix(2)), [.asset("slack"), .asset("notion")], "two places left: the first two picks")
   }
 
+  /// Pick your apps' drop on the preview's places: two applets already there (places 0 and 1), four places for picks.
+  func testADroppedTileLandsInThePlaceItIsDroppedOn() {
+    func drop(_ id: String, _ slot: Int, _ picks: [String], places: Int = 4) -> ([String], Int)? {
+      SetupPickDrop.place(id, onSlot: slot, picks: picks, places: places).map { ($0.picks, $0.slot) }
+    }
+    let rows: [(String, String, Int, [String], ([String], Int)?)] = [
+      ("on the first free place", "slack", 2, [], (["slack"], 2)),
+      ("on a later free place: after the last pick, no gap", "slack", 5, ["gmail"], (["gmail", "slack"], 3)),
+      ("on a pick's place: there, the picks after it moved along", "slack", 2, ["gmail", "figma"], (["slack", "gmail", "figma"], 2)),
+      ("a pick moved to another pick's place", "figma", 2, ["gmail", "figma"], (["figma", "gmail"], 2)),
+      ("a pick moved to a free place: after the others", "gmail", 5, ["gmail", "figma"], (["figma", "gmail"], 3)),
+      ("a pick dropped on its own place: nothing moves", "figma", 3, ["gmail", "figma"], (["gmail", "figma"], 3)),
+      ("on an applet that was there before setup", "slack", 1, [], nil),
+      ("outside the six", "slack", 6, [], nil),
+      ("a new pick with every place taken", "slack", 5, ["gmail", "figma", "notion", "linear"], nil),
+    ]
+    for (what, id, slot, picks, want) in rows {
+      let got = drop(id, slot, picks)
+      XCTAssertEqual(got?.0, want?.0, what)
+      XCTAssertEqual(got?.1, want?.1, what)
+    }
+    XCTAssertEqual(drop("figma", 5, ["gmail", "figma", "notion", "linear"])?.0, ["gmail", "notion", "linear", "figma"],
+                   "with every place taken, a pick still moves")
+    XCTAssertNil(drop("slack", 0, [], places: 0), "no places at all")
+  }
+
   func testExcludedAppletsAreLeftOut() {
     let (library, _) = arcLibrary()
     let mail = library.applets(for: library.currentWorkspace)[0]

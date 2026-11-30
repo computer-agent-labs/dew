@@ -27,7 +27,9 @@ enum LayerMotion {
   /// While set, a frame changed with no animation leaves the frame motions under way running instead of stopping them at
   /// their ends: they are additive offsets, so they die away around the new frame. The root sets it for one layout pass,
   /// a divider drag's plain resize while the spring of its crossing of the panel's minimum still runs (the cards track
-  /// the pointer with that spring settling under them). Frames only (`set(_:frame:)`); false everywhere else.
+  /// the pointer with that spring settling under them), and Setup's dragged app tile following the pointer while its
+  /// move back from a pinned page place settles (`SetupView.movePickDrag`). Frames only (`set(_:frame:)`); false
+  /// everywhere else.
   static var leavesMotionsRunning = false
   private static func runs(_ animation: Animation?, gated: Bool) -> Animation? {
     guard let animation else { return nil }

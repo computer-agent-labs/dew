@@ -151,6 +151,9 @@ public struct SetupPreviewSpec: Equatable, Sendable {
   public var checkBadges = false
   /// Empty applet places show a "+" in their well (a free spot, waiting for a pick).
   public var dashedEmpty = false
+  /// The applet place an app tile dragged over the preview lands in (Pick your apps): its app drawn there faded, the
+  /// picks after it moved along to make room (`SetupPickDrop`). Nil: no drag over a place that takes it.
+  public var dropSlot: Int?
   /// The sidebar with the workspace row (Classic sidebar off, as a new account's app is): no workspace column, the
   /// workspace's icon and name as its title, All workspaces and "+" in the sidebar's foot, and the Locked section as
   /// the list has it: its pages without a lock, then its line (`WorkspaceActionsRow`). The sign-in's too.
@@ -403,6 +406,25 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     let all = (existing + picks).prefix(BrowserLibrary.maxApplets).map { Icon?.some($0) }
     spec.applets = all + Array(repeating: nil, count: max(0, BrowserLibrary.maxApplets - all.count))
     return spec
+  }
+}
+
+/// Pick your apps: an app tile dropped on one of the preview's six applet places. The places hold the applets already
+/// there (not setup's), then the picks in order, then the free ones. Dropped on a pick's place, the app goes there and
+/// the picks from it on move along one; on a free place, it goes after the last pick (the sidebar has no gaps), the
+/// first free place. A pick already made moves to where it's dropped. Refused (nil): a place holding an applet that was
+/// there before setup, a place outside the six, or a new pick with no place left.
+public enum SetupPickDrop {
+  /// The picks with `id` dropped on `slot`, and the place it lands in; `places` is how many places the picks have.
+  public static func place(_ id: String, onSlot slot: Int, picks: [String], places: Int,
+                           slots: Int = BrowserLibrary.maxApplets) -> (picks: [String], slot: Int)? {
+    let existing = max(0, slots - places)
+    guard slot >= existing, slot < slots else { return nil }
+    var rest = picks.filter { $0 != id }
+    guard rest.count < places else { return nil }
+    let at = min(slot - existing, rest.count)
+    rest.insert(id, at: at)
+    return (rest, existing + at)
   }
 }
 

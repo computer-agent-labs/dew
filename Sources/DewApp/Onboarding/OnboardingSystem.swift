@@ -55,8 +55,21 @@ final class OnboardingSystem {
     AppChoice(id: "youtube", name: "YouTube", icon: "youtube"), AppChoice(id: "discord", name: "Discord", icon: "discord"),
   ]
 
-  /// Picked tiles, in the order picked.
+  /// Picked tiles, in the order they show in the applets: the order picked, or where each was dropped on the preview.
   private(set) var pickedApps: [String] = []
+  /// An app tile dragged over the preview's applet places: the app, and the place under the pointer (nil: none).
+  struct PickDrag: Equatable {
+    var id: String
+    var slot: Int?
+  }
+  /// The drag going on (nil: none). The preview shows where it would land; nothing is picked until it's dropped.
+  private(set) var pickDrag: PickDrag?
+  /// A drop changed the picks' order (more than a pick added after the others): Continue then puts the pinned pages this
+  /// setup added in that order. Clicks alone never move one.
+  @ObservationIgnored private var picksReordered = false
+  /// The tiles whose pinned pages this setup added itself (not ones it found already pinned, `adoptAppsAlreadyAdded`):
+  /// the only ones a drag's order moves.
+  @ObservationIgnored private var addedThisSetup: Set<String> = []
   /// The applets setup added, by tile: going back and unpicking one takes it off again.
   @ObservationIgnored var addedApplets: [String: UUID] = [:]
 
@@ -617,17 +630,62 @@ final class OnboardingSystem {
     }
   }
 
-  /// Continue on Pick your apps: the picks become applets (not opened), and the ones unpicked since go.
+  /// An app tile dragged over the preview: over `drag.slot` (nil: over no place), or let go (nil). Moves on fastSnap.
+  func dragPick(_ drag: PickDrag?) {
+    guard drag != pickDrag else { return }
+    withAppAnimation(Self.pickMotion) { pickDrag = drag }
+  }
+
+  /// The picks' moves on the preview: fastSnap, or under Reduce Motion a short crossfade (design rule M7; the preview
+  /// keys its drop outline by place then, so it fades rather than moves).
+  static var pickMotion: Animation { Motion.reduceMotion ? .easeInOut(duration: 0.15) : .fastSnap }
+
+  /// An app tile dropped on the preview's place `slot` (nil: off the places): picked there, or a pick moved there, as
+  /// `SetupPickDrop` places it, with the same limit as a click. The place it landed in; nil: refused, nothing changes.
+  @discardableResult
+  func dropPick(_ id: String, onSlot slot: Int?) -> Int? {
+    let placed = slot.flatMap { SetupPickDrop.place(id, onSlot: $0, picks: pickedApps, places: appletPlaces) }
+    if let placed, placed.picks != pickedApps, placed.picks != pickedApps + [id] { picksReordered = true }
+    withAppAnimation(Self.pickMotion) {
+      pickDrag = nil
+      if let placed, placed.picks != pickedApps { pickedApps = placed.picks }
+    }
+    return placed?.slot
+  }
+
+  /// The picks as the preview shows them: with a drag over a place that takes it, as they'd be after the drop, and the
+  /// place it would land in.
+  var shownPicks: (picks: [String], dropSlot: Int?) {
+    guard let drag = pickDrag, let slot = drag.slot,
+          let placed = SetupPickDrop.place(drag.id, onSlot: slot, picks: pickedApps, places: appletPlaces) else { return (pickedApps, nil) }
+    return (placed.picks, placed.slot)
+  }
+
+  /// Continue on Pick your apps: the picks become applets (not opened), and the ones unpicked since go. After a drag
+  /// changed the picks' order, the pinned pages this setup added follow it, after the rest; pages that were pinned before
+  /// (a relaunch's, found by `adoptAppsAlreadyAdded`) never move.
   private func applyPickedApps() {
     guard let app else { return }
     for (id, tabID) in addedApplets where !pickedApps.contains(id) {
       if let tab = app.library.allApplets.first(where: { $0.id == tabID }) { app.library.removeApplet(tab) }
       addedApplets[id] = nil
+      addedThisSetup.remove(id)
     }
     for id in pickedApps where addedApplets[id] == nil {
       guard let catalog = AppletCatalog.all.first(where: { $0.id == id }) else { continue }
-      if let tab = app.actions.addApplet(url: catalog.url, title: catalog.name, open: false) { addedApplets[id] = tab.id }
+      if let tab = app.actions.addApplet(url: catalog.url, title: catalog.name, open: false) {
+        addedApplets[id] = tab.id
+        addedThisSetup.insert(id)
+      }
     }
+    guard picksReordered else { return }
+    let set = app.library.applets(for: app.library.currentWorkspace)
+    let ours = pickedApps.filter(addedThisSetup.contains).compactMap { id in addedApplets[id].flatMap { tabID in set.first { $0.id == tabID } } }
+    let others = set.filter { tab in !ours.contains { $0 === tab } }
+    // Only when they're out of order: a move is a change to sync.
+    guard set.map(\.id) != (others + ours).map(\.id) else { return }
+    // Each to the end in turn (they're the set's last, added after the rest): the others keep their places.
+    for tab in ours { app.library.moveApplet(tab, to: set.count - 1) }
   }
 
   /// The tiles' apps already among the applets that setup isn't keeping track of: added before a relaunch (setup starts
