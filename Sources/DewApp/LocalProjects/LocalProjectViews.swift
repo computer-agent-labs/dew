@@ -10,6 +10,8 @@ struct LocalProjectChip: View {
   @Environment(Palette.self) private var palette
   let tab: BrowserTab
   let side: Bool
+  /// Its mark alone (`ProjectFold.icon`): the pill is short of room for its words.
+  var iconOnly = false
   @State private var showing = false
   @State private var hovering = false
 
@@ -37,7 +39,8 @@ struct LocalProjectChip: View {
 
   var body: some View {
     if let (address, state) = app.localProjects.state(for: tab.url),
-       let label = Self.label(state, run: app.localProjects.servers.run(for: state)) {
+       let whole = Self.label(state, run: app.localProjects.servers.run(for: state)) {
+      let label = iconOnly ? whole.iconOnly : whole
       let accent = side ? palette.accentAlt : palette.accent
       Button { showing.toggle() } label: {
         HStack(spacing: 5) {
@@ -75,8 +78,8 @@ struct LocalProjectChip: View {
       .dewPointerStyle(.link)
       // Pointer action: none — the hover look
       .onHover { hovering = $0 }
-      .dewToolTip([DewToolTip(label.help)])
-      .accessibilityLabel(LocalProjectButtonMetrics.accessibility(label, errors: app.localProjects.errors.count(for: tab)))
+      .dewToolTip([DewToolTip(whole.help)])
+      .accessibilityLabel(LocalProjectButtonMetrics.accessibility(whole, errors: app.localProjects.errors.count(for: tab)))
       .accessibilityIdentifier("topbar.localProject")
       .e2eFrame(side ? "topbar.side.localProject" : "topbar.localProject")
       // A guarded folder not read yet: opening the card reads it and macOS asks; the card stays beside its prompt.
@@ -97,6 +100,37 @@ struct LocalProjectChip: View {
         if !showing { showing = true }
       }
     }
+  }
+}
+
+extension View {
+  /// The project's card for `tab`'s page, from this view (the "…" a folded project button is in, `ProjectFold.folded`).
+  func localProjectCard(tab: BrowserTab?, isPresented: Binding<Bool>) -> some View {
+    modifier(LocalProjectCardPopover(tab: tab, isPresented: isPresented))
+  }
+}
+
+/// `localProjectCard`: the card `LocalProjectChip` opens, from somewhere else.
+private struct LocalProjectCardPopover: ViewModifier {
+  let tab: BrowserTab?
+  @Binding var isPresented: Bool
+  @Environment(AppState.self) private var app
+  @Environment(Palette.self) private var palette
+
+  func body(content: Content) -> some View {
+    content
+      .dewPopover(isPresented: $isPresented, arrowEdge: .bottom,
+                  staysWhileDewIsBehind: app.localProjects.found(for: tab?.url)?.guardedPlace != nil) {
+        if let tab, let (address, _) = app.localProjects.state(for: tab.url) {
+          LocalProjectCard(tab: tab, address: address) { isPresented = false }
+            .inWindowAppearance()
+            .environment(palette)
+            .environment(app)
+            .e2eFrame("localProject.card")
+        }
+      }
+      .onChange(of: isPresented) { _, open in if open, let tab { app.localProjects.cardOpened(for: tab.url, tab: tab.id) } }
+      .onChange(of: tab?.url) { isPresented = false }
   }
 }
 

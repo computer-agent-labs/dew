@@ -37,6 +37,7 @@ final class TwinLocalProjectChip: NSView {
   private var reopenObservation: TwinObservation?
   private var popover: DewPopover?
   private var card: TwinLocalProjectCard?
+  private weak var cardAnchor: NSView?
 
   init(app: AppState, side: Bool) {
     self.app = app
@@ -120,7 +121,7 @@ final class TwinLocalProjectChip: NSView {
     super.layout()
     // Its card points at all of it as it grows or shrinks (a count appearing), as today's popover follows its button:
     // a click anywhere on it is the button's, which closes the card.
-    if let popover, popover.isShown, popover.positioningRect != bounds { popover.positioningRect = bounds }
+    if let popover, popover.isShown, cardAnchor === self, popover.positioningRect != bounds { popover.positioningRect = bounds }
     guard let label else { return }
     let appearance = effectiveAppearance
     let open = cardShown
@@ -206,12 +207,15 @@ final class TwinLocalProjectChip: NSView {
   }
 
   /// A click: the card opens under the button (and looks again), or closes.
-  func toggleCard() {
+  /// Its card from `anchor`: itself, or the "…" it folded into (`ProjectFold.folded`).
+  func toggleCard(from anchor: NSView? = nil) {
     if cardShown { closeCard(); return }
     guard let tab, let (address, _) = app.localProjects.state(for: tab.url) else { return }
     let card = TwinLocalProjectCard(app: app, tab: tab, address: address) { [weak self] in self?.closeCard() }
     self.card = card
-    let popover = card.present(from: self) { [weak self, weak card] in
+    let anchor = anchor ?? self
+    cardAnchor = anchor
+    let popover = card.present(from: anchor) { [weak self, weak card] in
       // An earlier card's close doesn't take the one open now.
       guard let self, self.card === card else { return }
       self.card = nil

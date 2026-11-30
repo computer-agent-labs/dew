@@ -374,31 +374,87 @@ final class ButtonLayoutTests: XCTestCase {
     XCTAssertNil(LiveSyncRecords.buttonLayout(.string("x")))
   }
 
-  /// A right sidebar hidden in split screen: its row (Dew Agent and Lazy Search, 75 pt whole, a 35 pt "…" folded) folds only
-  /// when that gives the side page's title what it needs (its own width, at most 80) and the whole row doesn't. Measured
-  /// inputs: the words' room with the row whole as laid out (a 390 pt side card: 13 pt on a real page with forward
-  /// and the focus marker, 48 with the marker alone), and titles' widths at the bar's 13 pt medium.
-  func testTheSidebarsRowFoldsOnlyWhenThatGivesTheTitleWhatItNeeds() {
-    let morning: CGFloat = 126, home: CGFloat = 37  // "Morning - Wikipedia", "Home"
-    let rows: [(words: CGFloat, title: CGFloat, folds: Bool, why: String)] = [
-      (13, morning, false, "a real page: 53 folded, short of 80: the icon alone"),
-      (48, morning, true, "the marker alone: 88 folded"),
-      (73, morning, true, "wider: 113 folded"),
-      (93, morning, false, "the title has its 80 with the row whole"),
-      (-7, morning, false, "short even folded"),
-      (48, home, false, "a short title has its whole width with the row whole"),
-      (13, home, true, "a short title: 53 folded is all it needs"),
-      (13, 0, false, "no title: nothing to fold for"),
-    ]
-    for row in rows {
-      XCTAssertEqual(SidebarRowFold.folds(wordsWithRowWhole: row.words, titleWidth: row.title, rowWidth: 75, foldedWidth: 35, buttons: 2),
-                     row.folds, row.why)
+  /// A right sidebar hidden in split screen: the right-hand buttons and the sidebar's row fold as one row into one "…"
+  /// just before Lazy Search, in one order (the person's own and moved built-ins, then the side page's button, focus mode,
+  /// Ask Dew), never Lazy Search, and only as much as the side page's pill needs. Swept a point at a time over a side
+  /// card's room: a wider room never folds more, what shows at one room still shows at every wider one, and short of the
+  /// room even folded it all folds (never back to whole). Widths as the bar lays them out: a button 35 pt, 5 pt apart
+  /// (the right-hand groups 8), 10 pt between the groups and before the toggle; the pill's parts 52 pt (back and the
+  /// favicon), its least 120.
+  func testTheSidebarsRowAndTheRightHandButtonsFoldAsOneRowInOneOrder() throws {
+    let own = ButtonLayout.Item.command(.reloadPage)
+    let cluster: [ButtonLayout.Item] = [.builtIn(.focusMode), .builtIn(.downloads), .space(0), own, .builtIn(.splitScreen)]
+    let row: [ButtonLayout.Item] = [.builtIn(.dewAgent), .builtIn(.lazySearch)]
+    XCTAssertEqual(SidebarRowFold.foldOrder([cluster, row]),
+                   [own, .builtIn(.downloads), .builtIn(.splitScreen), .builtIn(.focusMode), .builtIn(.dewAgent)],
+                   "own and moved first, the last-placed first; then side page, focus mode, Dew Agent; never Lazy Search")
+    func measure(_ shown: [[ButtonLayout.Item]], _ overflow: Bool) -> CGFloat {
+      let c = shown[0].reduce(CGFloat(0)) { $0 + ($1.isSpace ? 24 : 35) } + CGFloat(max(0, shown[0].count - 1)) * 8
+      let buttons = shown[1].count + (overflow ? 1 : 0)
+      let r = CGFloat(buttons) * 35 + CGFloat(max(0, buttons - 1)) * 5
+      return (c > 0 ? c + 10 : 0) + (r > 0 ? r + 10 : 0)
     }
-    XCTAssertFalse(SidebarRowFold.folds(wordsWithRowWhole: 13, titleWidth: morning, rowWidth: 35, foldedWidth: 35, buttons: 1),
-                   "one button: folding it frees nothing")
+    let widths = SidebarRowFold.widths([cluster, row], measure: measure)
+    XCTAssertEqual(widths.count, 6)
+    for title in [CGFloat(126), 37, 0] {  // "Morning - Wikipedia", "Home", none
+      let need = SidebarRowFold.pillNeed(parts: 52, titleNeed: SidebarRowFold.need(titleWidth: title), reserve: 120)
+      var last: (count: Int, shown: Set<ButtonLayout.Item>)?
+      for room in stride(from: CGFloat(100), through: 600, by: 1) {
+        let count = SidebarRowFold.folded(room: room, need: need, widths: widths)
+        let split = SidebarRowFold.split([cluster, row], folding: count)
+        let shown = Set(split.shown.joined())
+        XCTAssertTrue(shown.contains(.builtIn(.lazySearch)), "Lazy Search never folds (room \(room))")
+        XCTAssertFalse(split.folded.contains(.builtIn(.lazySearch)))
+        if count < widths.count - 1 { XCTAssertGreaterThanOrEqual(room - widths[count], need, "folds no fewer than fit") }
+        for fewer in 0..<count { XCTAssertLessThan(room - widths[fewer], need, "folds no more than it must (room \(room))") }
+        if let last {
+          XCTAssertLessThanOrEqual(count, last.count, "a wider room never folds more (title \(title), room \(room))")
+          XCTAssertTrue(last.shown.isSubset(of: shown), "what showed still shows (title \(title), room \(room))")
+        }
+        last = (count, shown)
+      }
+      XCTAssertEqual(last?.count, 0, "with room for everything nothing folds")
+      XCTAssertEqual(SidebarRowFold.folded(room: 100, need: need, widths: widths), 5, "short of room even folded: all of it")
+    }
+    // The "…" lists them in bar order, without spaces; a space stays only between two buttons that show.
+    let two = SidebarRowFold.split([cluster, row], folding: 2)
+    XCTAssertEqual(two.shown, [[.builtIn(.focusMode), .space(0), .builtIn(.splitScreen)], row])
+    XCTAssertEqual(two.folded, [.builtIn(.downloads), own])
+    XCTAssertEqual(SidebarRowFold.split([cluster, row], folding: 3).shown[0], [.builtIn(.focusMode)], "no space left at an end")
+    // One button: its "…" frees nothing, so it never folds.
+    XCTAssertEqual(SidebarRowFold.folded(room: 0, need: 120, widths: [45, 45]), 0)
+    // A local page's project button in the side page's pill: to its icon, then into the "…", before any button folds;
+    // swept the same way (its whole width 120 pt, as "storefront · main"; its icon 34).
+    let rowWithOverflow = measure([cluster, row], true)
+    let projectSteps = SidebarRowFold.steps(rowWidths: widths, rowWithOverflow: rowWithOverflow, project: (120, 34))
+    XCTAssertEqual(projectSteps.count, widths.count + 2)
+    let need = SidebarRowFold.pillNeed(parts: 52, titleNeed: 80, reserve: 120)
+    var lastStep: (count: Int, project: ProjectFold, shown: Set<ButtonLayout.Item>)?
+    for room in stride(from: CGFloat(100), through: 800, by: 1) {
+      let count = SidebarRowFold.folded(room: room, need: need, widths: projectSteps)
+      let split = SidebarRowFold.split([cluster, row], folding: count, project: true)
+      let project = try XCTUnwrap(split.project)
+      let shown = Set(split.shown.joined())
+      if project < .folded { XCTAssertTrue(split.folded.isEmpty, "the project goes first (room \(room))") }
+      XCTAssertTrue(shown.contains(.builtIn(.lazySearch)))
+      if let lastStep {
+        XCTAssertLessThanOrEqual(count, lastStep.count, "a wider room never folds more (room \(room))")
+        XCTAssertLessThanOrEqual(project, lastStep.project, "the project never folds further in a wider room (room \(room))")
+        XCTAssertTrue(lastStep.shown.isSubset(of: shown))
+      }
+      lastStep = (count, project, shown)
+    }
+    XCTAssertEqual(lastStep?.project, .whole)
+    XCTAssertEqual(SidebarRowFold.split([cluster, row], folding: 1, project: true).project, .icon)
+    XCTAssertEqual(SidebarRowFold.split([cluster, row], folding: 2, project: true).folded, [], "the project alone in the …")
+    XCTAssertEqual(SidebarRowFold.split([cluster, row], folding: 3, project: true).folded, [own])
+    // The main pill: the project to its icon, then into the "…", then its own buttons fold as before.
+    XCTAssertEqual(ProjectFold.pillSteps(variants: 3, project: true).map(\.variant), [0, 0, 0, 1, 2])
+    XCTAssertEqual(ProjectFold.pillSteps(variants: 3, project: true).map(\.project), [.whole, .icon, .folded, .folded, .folded])
+    XCTAssertEqual(ProjectFold.pillSteps(variants: 3, project: false).map(\.variant), [0, 1, 2])
     // The title is read only where it can change the answer.
-    XCTAssertFalse(SidebarRowFold.dependsOnTitle(wordsWithRowWhole: 93, rowWidth: 75, foldedWidth: 35, buttons: 2))
-    XCTAssertFalse(SidebarRowFold.dependsOnTitle(wordsWithRowWhole: -50, rowWidth: 75, foldedWidth: 35, buttons: 2))
-    XCTAssertTrue(SidebarRowFold.dependsOnTitle(wordsWithRowWhole: 13, rowWidth: 75, foldedWidth: 35, buttons: 2))
+    XCTAssertFalse(SidebarRowFold.dependsOnTitle(room: 600, parts: 52, reserve: 120, widths: widths))
+    XCTAssertFalse(SidebarRowFold.dependsOnTitle(room: 100, parts: 52, reserve: 120, widths: widths))
+    XCTAssertTrue(SidebarRowFold.dependsOnTitle(room: widths[0] + 125, parts: 52, reserve: 120, widths: widths))
   }
 }

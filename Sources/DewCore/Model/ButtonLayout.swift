@@ -459,11 +459,14 @@ public enum ButtonFit {
   public static let breadcrumbMinimum: CGFloat = 40
 }
 
-/// A right sidebar hidden in split screen puts its buttons at the end of the side card's row, before its toggle, where
-/// the side page's title may have little room left. Decided from what fits, as the row is laid out: the title needs its
-/// own words' width, at most `titleWords`. With the row whole the title has that: everything shows. Else, folded into
-/// its "…" (never the toggle, how the sidebar comes back) the row frees enough: it folds. Else the row stays whole and
-/// the title shows its icon alone.
+/// A right sidebar hidden in split screen puts its buttons at the end of the side card's row, after the right-hand ones
+/// and before its toggle, where the side page's title may have little room left. The two groups fold as one row into
+/// one "…", just before Lazy Search. A local page's project button in the side page's pill goes first: to its icon,
+/// then into the "…"; then the person's own buttons and the built-ins moved there (the last-placed first), then the side
+/// page's button, then focus mode, then Ask Dew. Lazy Search and the toggle never fold. Decided from what fits, as
+/// the row is laid out: the fewest folded that leave the side page's pill what it needs (its own parts and its title's
+/// words, at most `titleWords`, never less than its least room); if none does, all of them. A wider row never folds
+/// more, so the folded buttons don't change back and forth as the width moves.
 public enum SidebarRowFold {
   /// The most the title asks for: about eleven characters at the bar's 13 pt medium ("Morning - W…" is 87 pt,
   /// "Morning…" 62). A shorter title asks for its own width ("Home": 36).
@@ -472,18 +475,103 @@ public enum SidebarRowFold {
   /// What the title's words need: its own width, at most `titleWords`.
   public static func need(titleWidth: CGFloat) -> CGFloat { min(max(0, titleWidth), titleWords) }
 
-  /// Whether the row folds, given the room the title's words have with the row whole (`wordsWithRowWhole`, negative when
-  /// short of even its icon), the title's own width, the row's width whole and folded, and how many buttons it has.
-  public static func folds(wordsWithRowWhole: CGFloat, titleWidth: CGFloat, rowWidth: CGFloat, foldedWidth: CGFloat,
-                           buttons: Int) -> Bool {
-    let need = need(titleWidth: titleWidth)
-    guard need > 0, buttons > 1, foldedWidth < rowWidth else { return false }
-    return wordsWithRowWhole < need && wordsWithRowWhole + (rowWidth - foldedWidth) >= need
+  /// The order the row's buttons fold in (`sections` in bar order: the right-hand buttons', then the sidebar's row's):
+  /// the person's own, the spaces' neighbours and the built-ins moved there first, the last-placed first; then the side
+  /// page's button, focus mode and Ask Dew. Lazy Search isn't in it (the toggle isn't in the sections).
+  public static func foldOrder(_ sections: [[ButtonLayout.Item]]) -> [ButtonLayout.Item] {
+    let items = sections.joined().filter { item in
+      switch item {
+      case .builtIn(.lazySearch), .builtIn(.sidebarToggle), .space, .unknown: return false
+      default: return true
+      }
+    }
+    func rank(_ item: ButtonLayout.Item) -> Int {
+      switch item {
+      case .builtIn(.splitScreen): return 1
+      case .builtIn(.focusMode): return 2
+      case .builtIn(.dewAgent): return 3
+      default: return 0
+      }
+    }
+    return items.enumerated().sorted { a, b in
+      let ra = rank(a.element), rb = rank(b.element)
+      return ra != rb ? ra < rb : a.offset > b.offset
+    }.map(\.element)
   }
 
-  /// Whether the title's width can change the answer at this room: only between the row whole leaving it nothing more to
-  /// want and folding being no help at all (so a page's title is read, and measured, only then).
-  public static func dependsOnTitle(wordsWithRowWhole: CGFloat, rowWidth: CGFloat, foldedWidth: CGFloat, buttons: Int) -> Bool {
-    buttons > 1 && foldedWidth < rowWidth && wordsWithRowWhole < titleWords && wordsWithRowWhole + (rowWidth - foldedWidth) > 0
+  /// `sections` with the first `count` of `foldOrder(sections)` folded: each section's buttons that show (spaced out:
+  /// a space goes with a neighbour) and what the one "…" lists, in bar order.
+  public static func split(_ sections: [[ButtonLayout.Item]], folding count: Int)
+    -> (shown: [[ButtonLayout.Item]], folded: [ButtonLayout.Item]) {
+    let gone = Set(foldOrder(sections).prefix(max(0, count)))
+    let shown = sections.map { ButtonLayout.spacedOut($0.filter { !gone.contains($0) }) }
+    return (shown, sections.joined().filter { gone.contains($0) })
+  }
+
+  /// The row's width with each count folded, from none to all (`folded`'s `widths`): `measure` gets each section's buttons
+  /// that show and whether the "…" does.
+  public static func widths(_ sections: [[ButtonLayout.Item]],
+                            measure: (_ shown: [[ButtonLayout.Item]], _ overflow: Bool) -> CGFloat) -> [CGFloat] {
+    (0...foldOrder(sections).count).map { count in
+      let split = split(sections, folding: count)
+      return measure(split.shown, !split.folded.isEmpty)
+    }
+  }
+
+  /// The steps with a project button first (`ProjectFold`): the row whole with the project's whole width (`project.whole`),
+  /// then its icon's, then the project in the "…" (`rowWithOverflow`: the row whole and its "…"), then `rowWidths` from
+  /// one button folded on. Without a project, `rowWidths` as they are.
+  public static func steps(rowWidths: [CGFloat], rowWithOverflow: CGFloat, project: (whole: CGFloat, icon: CGFloat)?) -> [CGFloat] {
+    guard let project, let whole = rowWidths.first else { return rowWidths }
+    return [whole + project.whole, whole + project.icon, rowWithOverflow] + rowWidths.dropFirst()
+  }
+
+  /// `split` with the project's two steps first (`steps`): how it shows, and the buttons that show and fold.
+  public static func split(_ sections: [[ButtonLayout.Item]], folding count: Int, project: Bool)
+    -> (shown: [[ButtonLayout.Item]], folded: [ButtonLayout.Item], project: ProjectFold?) {
+    guard project else {
+      let split = split(sections, folding: count)
+      return (split.shown, split.folded, nil)
+    }
+    let fold: ProjectFold = count <= 0 ? .whole : count == 1 ? .icon : .folded
+    let split = split(sections, folding: max(0, count - 2))
+    return (split.shown, split.folded, fold)
+  }
+
+  /// How many fold: the fewest whose row (`widths[k]`: the buttons' width with the first k folded and the "…", k from 0
+  /// to all of them) leaves the pill `need` of its `room` (the room it has with no buttons at all); else all of them, unless
+  /// folding them all frees nothing (one button: its "…" is as wide), then none.
+  public static func folded(room: CGFloat, need: CGFloat, widths: [CGFloat]) -> Int {
+    guard let whole = widths.first, let least = widths.last else { return 0 }
+    for (k, width) in widths.enumerated() where room - width >= need { return k }
+    return least < whole ? widths.count - 1 : 0
+  }
+
+  /// What the pill needs: its own `parts` and its title's words (`need`), never less than its least room (`reserve`).
+  public static func pillNeed(parts: CGFloat, titleNeed: CGFloat, reserve: CGFloat) -> CGFloat {
+    max(reserve, parts + titleNeed)
+  }
+
+  /// Whether the title's width can change how many fold at this room: only when its words' least (none) and most
+  /// (`titleWords`) give different answers (so a page's title is read, and measured, only then).
+  public static func dependsOnTitle(room: CGFloat, parts: CGFloat, reserve: CGFloat, widths: [CGFloat]) -> Bool {
+    folded(room: room, need: pillNeed(parts: parts, titleNeed: 0, reserve: reserve), widths: widths)
+      != folded(room: room, need: pillNeed(parts: parts, titleNeed: titleWords, reserve: reserve), widths: widths)
+  }
+}
+
+/// How a local page's project button shows in a title pill short of room, the title keeping its least: whole (its
+/// mark, project and branch),
+/// its mark alone, or in the "…".
+public enum ProjectFold: Int, Comparable, Sendable {
+  case whole, icon, folded
+
+  public static func < (a: ProjectFold, b: ProjectFold) -> Bool { a.rawValue < b.rawValue }
+
+  /// A title pill's ways to show, the most first, for a pill that folds its own buttons (`variants` of them, the most
+  /// shown first): with a project button, it goes to its icon, then into the "…", before any of the others fold.
+  public static func pillSteps(variants: Int, project: Bool) -> [(variant: Int, project: ProjectFold?)] {
+    let rest = (0..<max(1, variants)).map { (variant: $0, project: project ? ProjectFold.folded : nil) }
+    return project ? [(0, .whole), (0, .icon)] + rest : rest
   }
 }

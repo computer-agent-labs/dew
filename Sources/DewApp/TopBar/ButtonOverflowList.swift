@@ -13,6 +13,10 @@ struct ButtonOverflowList: View {
   let items: [ButtonLayout.Item]
   /// The place whose "…" it is.
   let place: ButtonLayout.Place
+  /// A local page whose project button folded into this "…" (`ProjectFold.folded`): its row first, opening its card
+  /// (`openProject`) from the "…".
+  var project: BrowserTab? = nil
+  var openProject: (() -> Void)? = nil
   let close: () -> Void
   @Environment(\.colorScheme) private var colorScheme
   @Environment(Palette.self) private var palette: Palette?
@@ -21,6 +25,14 @@ struct ButtonOverflowList: View {
     let env = app.commandSystem?.env
     let editing = app.buttonEditing.isEditing
     VStack(alignment: .leading, spacing: 2) {
+      if !editing, let project, let label = TitleBarPill.projectLabel(tab: project, app: app) {
+        row(title: LocalProjectButtonMetrics.accessibility(label, errors: app.localProjects.errors.count(for: project)),
+            icon: .symbol(label.mark.rawValue), shortcut: [], disabled: false, id: "localProject") {
+          close()
+          // Once the list has gone: one popover from the "…" at a time.
+          DispatchQueue.main.async { openProject?() }
+        }
+      }
       ForEach(items, id: \.self) { item in
         let info = Self.describe(item, env: env, library: app.library)
         if editing {

@@ -112,12 +112,12 @@ final class TwinTitlePill: NSView {
     }
   }
   /// The top bar lays the row out again when the title changes, while its width can decide whether a right sidebar's row
-  /// folds (`TwinTopBar.sidebarRowFolds`); nil otherwise, so a title change costs nothing more.
+  /// folds (`TwinTopBar.sideRowSplit`); nil otherwise, so a title change costs nothing more.
   var onTitleWidthChange: (() -> Void)?
   /// The title's words' width at 13 pt medium, measured once per title: what it asks for when a right sidebar's row may
   /// fold (`SidebarRowFold`), never measured again in a layout or a slide.
   /// Counts each change of what it shows: what a right sidebar's row fold is worked out from, unchanged while this is
-  /// (`TwinTopBar.sidebarRowFolds`).
+  /// (`TwinTopBar.sideRowSplit`).
   private(set) var shownVersion = 0
   /// The room its title's words have in a pill `width` wide, as `layout` gives it at rest: the width less its left-hand
   /// controls, its right-hand buttons as it picks them there and their 5 pt at the end, the 10 pt between, and the favicon
@@ -127,11 +127,34 @@ final class TwinTitlePill: NSView {
     // worked out from what it shows.
     if let laidMins { return width - laidMins.left - laidMins.right - 10 - 19 }
     let s = shown
-    let sum = rightButtons(chosenFold(s, width: width), s, hovering: false).reduce(0) { $0 + self.width(of: $1, s) }
+    let step = chosenStep(s, width: width)
+    let sum = rightButtons(step.fold, s, hovering: false, project: step.project).reduce(0) { $0 + self.width(of: $1, s, project: step.project) }
     return width - leftControlsWidth(s) - (5 + sum) - 10 - 19
   }
   /// What its last layout kept off the left and right of the title (`layout`'s `leftMin` and `rightMin`).
   private(set) var laidMins: (left: CGFloat, right: CGFloat)?
+  /// The project button's width in that layout (in `laidMins.right`; 0 folded or without one).
+  private(set) var laidProjectWidth: CGFloat = 0
+  /// How the project button shows when the side card's row decides it (`SidebarRowFold`: folded, it's in the row's "…");
+  /// nil: whole, or as the main row's pill picks (`TitleBarPill.project`).
+  var projectFold: ProjectFold? {
+    didSet {
+      guard projectFold != oldValue else { return }
+      needsLayout = true
+      minimumMayHaveChanged()
+    }
+  }
+  /// The project button's whole and icon-only widths, nil without one (`TitleBarPill.projectWidths`).
+  var projectWidths: (whole: CGFloat, icon: CGFloat)? {
+    let s = shown
+    guard let label = s.project else { return nil }
+    return (LocalProjectButtonMetrics.width(label, errors: s.projectErrors), LocalProjectButtonMetrics.width(label.iconOnly, errors: s.projectErrors))
+  }
+  /// The title's least room while its project button is whole or its icon (`TitleBarPill.projectTitleRoom`): its favicon
+  /// and its own words, at most `ButtonFit.titleMinimum`'s.
+  private var projectTitleRoom: CGFloat { 16 + 4 + min(titleWordsWidth, ButtonFit.titleMinimum - 20) }
+  /// The project's card from the "…" it folded into (the main row's own, or the side row's).
+  func openProjectCard(from anchor: NSView) { project.toggleCard(from: anchor) }
   var titleWordsWidth: CGFloat {
     let text = shown.title
     if let cached = titleWidthCache, cached.text == text { return cached.width }
@@ -147,8 +170,9 @@ final class TwinTitlePill: NSView {
   private var ownViews: [PillButton: NSView] = [:]
   private var ownTips: [PillButton: TwinToolTip] = [:]
   private var decors: [ButtonLayout.Item: TwinEditableDecor] = [:]
-  /// The variant last laid out (what folds into the "…").
+  /// The variant last laid out (what folds into the "…"), and how its project button showed.
   private var laidFold: ButtonFold?
+  private var laidProject: ProjectFold = .whole
   /// The right-hand buttons were laid out once: a button coming in after that fades in on `.transition(.opacity)` under
   /// the layout's curve even on its first arrival (reload on the pill's first hover), as today's does; only the pill's
   /// own first layout puts them at once (a new pill's buttons are there with it).
@@ -364,8 +388,8 @@ final class TwinTitlePill: NSView {
     default:
       let made = TwinPillIconButton(symbol: "ellipsis")
       made.setAccessibilityLabel("More buttons")
-      made.setAccessibilityIdentifier("topbar.overflow.titleBar")
-      E2EViewFramesTwin.tag(made, "topbar.overflow.titleBar")
+      made.setAccessibilityIdentifier(side ? "topbar.side.overflow.titleBar" : "topbar.overflow.titleBar")
+      E2EViewFramesTwin.tag(made, side ? "topbar.side.overflow.titleBar" : "topbar.overflow.titleBar")
       made.action = { [weak self] in self?.toggleOverflow() }
       ownTips[button] = TwinToolTip(on: made, app: app) { [DewToolTip("More buttons")] }
       view = made
@@ -427,7 +451,8 @@ final class TwinTitlePill: NSView {
       }
     }
     overflowList?.items = fold?.folded ?? []
-    if fold?.folded.isEmpty != false { overflowPopover?.close() }
+    overflowList?.project = laidProject == .folded ? tab : nil
+    if fold?.folded.isEmpty != false, laidProject != .folded { overflowPopover?.close() }
   }
 
   /// The "…"'s list of the folded buttons (`ButtonOverflowList` in `.dewPopover(arrowEdge: .bottom)`).
@@ -438,6 +463,8 @@ final class TwinTitlePill: NSView {
     }
     guard let anchor = ownViews[.overflow] else { return }
     let list = TwinButtonOverflowList(app: app, place: .titleBar, items: laidFold?.folded ?? [])
+    list.project = laidProject == .folded ? tab : nil
+    list.openProject = { [weak self, weak anchor] in if let self, let anchor { self.openProjectCard(from: anchor) } }
     overflowList = list
     overflowPopover = list.present(from: anchor) { [weak self] in
       self?.overflowList = nil
@@ -680,8 +707,10 @@ final class TwinTitlePill: NSView {
 
   /// A button's room: the project's from its label (`TitleBarPill.situationalWidth`), the extensions' a place each and
   /// a little after (`TwinExtensionPillCluster.width(places:)`, wider than buttons), the others' their own.
-  private func width(of button: PillButton, _ s: Shown) -> CGFloat {
-    if button == .project, let label = s.project { return LocalProjectButtonMetrics.width(label, errors: s.projectErrors) }
+  private func width(of button: PillButton, _ s: Shown, project: ProjectFold = .whole) -> CGFloat {
+    if button == .project, let label = s.project {
+      return LocalProjectButtonMetrics.width(project == .icon ? label.iconOnly : label, errors: s.projectErrors)
+    }
     if button == .extensions { return TwinExtensionPillCluster.width(places: s.extensionPlaces) }
     return button.width
   }
@@ -724,11 +753,12 @@ final class TwinTitlePill: NSView {
     let left = CGFloat(1 + (focus ? 1 : 0) + (summary ? 1 : 0)) * iconWidth
       + (isPrivate ? TwinIncognitoTag.width + TwinIncognitoTag.leading : 0) + navigation
     let crumb = app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true && tab.workspace != nil
-    let projectWidth = projectLabel(tab: tab, app: app).map { LocalProjectButtonMetrics.width($0, errors: app.localProjects.errors.count(for: tab)) } ?? 0
+    // The project button at its least: in the "…" (`ProjectFold`).
+    let project = projectLabel(tab: tab, app: app) != nil
     let situational = (live.pageWidthFitFactor != nil ? 1 : 0) + (live.hasVideo ? 1 : 0) + (app.passwords?.showsKeyButton(tabID: tab.id) == true ? 1 : 0)
       + (AppExtras.topBar?.showsTranslator(on: tab, app: app) == true ? 1 : 0)
-    let right = CGFloat(situational + (foldable(app).isEmpty ? 0 : 1)) * iconWidth
-      + TwinExtensionPillCluster.width(places: extensionPlaceCount(app)) + projectWidth
+    let right = CGFloat(situational + (foldable(app).isEmpty && !project ? 0 : 1)) * iconWidth
+      + TwinExtensionPillCluster.width(places: extensionPlaceCount(app))
     return left + 10 + ButtonFit.titleMinimum + (crumb ? ButtonFit.breadcrumbMinimum : 0) + right
   }
 
@@ -738,10 +768,10 @@ final class TwinTitlePill: NSView {
   /// on the main row's pill only, and so the workspace's pinned extensions, right before copy link (after the ones that
   /// come and go, so those never move them), or last without it; spaces only between two buttons; the "…" last when some
   /// folded.
-  private func rightButtons(_ fold: ButtonFold?, _ s: Shown, hovering: Bool) -> [PillButton] {
+  private func rightButtons(_ fold: ButtonFold?, _ s: Shown, hovering: Bool, project: ProjectFold) -> [PillButton] {
     var situational: [PillButton] = []
-    // A page served from this Mac: its project, first, next to the title.
-    if s.project != nil { situational.append(.project) }
+    // A page served from this Mac: its project, first, next to the title (folded: in the "…").
+    if s.project != nil, project != .folded { situational.append(.project) }
     if s.pageWidthFitFactor != nil { situational.append(.widthFit) }
     if s.hasVideo { situational.append(.pip) }
     if s.showsPasswords { situational.append(.passwords) }
@@ -770,7 +800,11 @@ final class TwinTitlePill: NSView {
       out.append(button)
     }
     while out.last?.isSpace == true { out.removeLast() }
-    return out + (fold?.folded.isEmpty == false ? [.overflow] : [])
+    // A pill that doesn't fold its own buttons has a "…" for its project alone when it decides that itself (`projectFold`
+    // nil: not the side card's row, whose "…" it is in then).
+    let more = fold.map { !$0.folded.isEmpty || (project == .folded && s.project != nil) }
+      ?? (project == .folded && s.project != nil && projectFold == nil)
+    return out + (more ? [.overflow] : [])
   }
 
   /// The left-hand controls' width (`leftControlsWidth`): the title keeps clear of them.
@@ -780,17 +814,36 @@ final class TwinTitlePill: NSView {
       + (s.hasBackForward ? CGFloat([s.canBack, s.canForward].filter { $0 }.count) * Self.navigationWidth : 0)
   }
 
-  /// The first variant that fits the pill's width, the most buttons first (`ViewThatFits` over `ButtonFold.variants`):
-  /// one fits when its buttons leave the title its least (`ButtonFit.titleMinimum`, and the breadcrumb's).
-  private func chosenFold(_ s: Shown, width: CGFloat) -> ButtonFold? {
-    guard showsOwnButtons else { return nil }
-    let variants = ButtonFold.variants(s.foldable)
-    let fixed = leftControlsWidth(s) + 10 + ButtonFit.titleMinimum + (s.crumb != nil ? ButtonFit.breadcrumbMinimum : 0)
-    for variant in variants {
-      let buttons = rightButtons(variant, s, hovering: false).reduce(0) { $0 + self.width(of: $1, s) }
-      if fixed + buttons <= width { return variant }
+  /// The first way that fits the pill's width, the most first (`ViewThatFits` over `ButtonFold.variants`, a local page's
+  /// project button going to its icon and into the "…" before any of them, `ProjectFold.pillSteps`): one fits when its
+  /// buttons leave the title its least (`ButtonFit.titleMinimum`, and the breadcrumb's). A pill that doesn't fold its
+  /// own shows the project as `projectFold` says.
+  private func chosenStep(_ s: Shown, width: CGFloat) -> (fold: ButtonFold?, project: ProjectFold) {
+    guard showsOwnButtons else {
+      // The side page's pill deciding its own project button (the side card's row doesn't): to its icon, then into a "…"
+      // of its own, before its title has less than its least (`TitleBarPill`'s side branch).
+      guard projectFold == nil, s.project != nil, !miniWindow else { return (nil, projectFold ?? .whole) }
+      let fixed = leftControlsWidth(s) + 10 + projectTitleRoom + (s.crumb != nil ? ButtonFit.breadcrumbMinimum : 0)
+      for project in [ProjectFold.whole, .icon] {
+        let buttons = rightButtons(nil, s, hovering: false, project: project).reduce(0) { $0 + self.width(of: $1, s, project: project) }
+        if fixed + buttons <= width { return (nil, project) }
+      }
+      return (nil, .folded)
     }
-    return variants.last
+    let variants = ButtonFold.variants(s.foldable)
+    let steps = ProjectFold.pillSteps(variants: variants.count, project: s.project != nil)
+    let fixed = leftControlsWidth(s) + 10 + ButtonFit.titleMinimum + (s.crumb != nil ? ButtonFit.breadcrumbMinimum : 0)
+    func fold(_ i: Int) -> ButtonFold? { variants.indices.contains(i) ? variants[i] : nil }
+    // While the project button is out, the title's own least (`projectTitleRoom`) in place of `titleMinimum`.
+    let titleRoom = s.project == nil ? ButtonFit.titleMinimum : projectTitleRoom
+    for step in steps {
+      let project = step.project ?? .whole
+      let buttons = rightButtons(fold(step.variant), s, hovering: false, project: project).reduce(0) { $0 + self.width(of: $1, s, project: project) }
+      let title = project == .folded ? 0 : titleRoom - ButtonFit.titleMinimum
+      if fixed + title + buttons <= width { return (fold(step.variant), project) }
+    }
+    let last = steps.last
+    return (last.flatMap { fold($0.variant) }, last?.project ?? .whole)
   }
 
   /// What follows from what it shows, outside layout: the symbols and their ids, the site's popover going with another
@@ -864,6 +917,8 @@ final class TwinTitlePill: NSView {
       (widthFit, ["\(prefix).button.arrow.left.and.right"]),
       (self, [miniWindow ? "miniWindow.titleBar.\(id)" : side ? "topbar.side.titleBar" : "topbar.titleBar"]),
       (titleGroup, id.isEmpty ? [] : ["\(miniWindow ? "miniWindow" : "topbar").title.\(id)"]),
+      // Its words alone (today's `Text`'s frame), not the breadcrumb and favicon before them.
+      (title, id.isEmpty ? [] : ["\(miniWindow ? "miniWindow" : "topbar").titleWords.\(id)"]),
       // The title's room ("Your buttons": it keeps `ButtonFit.titleMinimum` before buttons fold).
       (titleArea, ["\(prefix).titleArea"]),
     ]
@@ -950,7 +1005,8 @@ final class TwinTitlePill: NSView {
       + (s.isPrivate ? TwinIncognitoTag.width + TwinIncognitoTag.leading : 0)
     // The right-hand buttons with everything that may fold in the "…" (the main row's pill), reload while hovered.
     let least = showsOwnButtons ? ButtonFold.variants(s.foldable).last : nil
-    let right = rightButtons(least, s, hovering: hoveringPill).reduce(0) { $0 + self.width(of: $1, s) }
+    let leastProject: ProjectFold = showsOwnButtons ? .folded : projectFold ?? (miniWindow ? .whole : .folded)
+    let right = rightButtons(least, s, hovering: hoveringPill, project: leastProject).reduce(0) { $0 + self.width(of: $1, s, project: leastProject) }
     let crumb = s.crumb.map { TwinBreadcrumb.fixedWidth(icon: $0.icon) + 5 } ?? 0
     return controls + 5 + crumb + 15 + 4 + 5 + right
   }
@@ -1069,9 +1125,16 @@ final class TwinTitlePill: NSView {
     // The buttons in the layout's order ("Your buttons", `rightButtons`), the main row's pill folding what has no room
     // into a "…". Each built-in comes and goes on `.transition(.opacity)`, under the layout's curve (at once without one);
     // one coming in is at its place at once, the others move over for it.
-    let fold = chosenFold(s, width: bounds.width)
-    let buttons = rightButtons(fold, s, hovering: hoveringPill)
+    let step = chosenStep(s, width: bounds.width)
+    let fold = step.fold
+    let buttons = rightButtons(fold, s, hovering: hoveringPill, project: step.project)
     laidFold = fold
+    laidProject = step.project
+    if !showsOwnButtons {
+      // Its "…" for the project alone (`chosenStep`): what its list shows (`layoutYourButtons` is the main row's).
+      overflowList?.project = laidProject == .folded ? tab : nil
+      if laidProject != .folded || projectFold != nil { overflowPopover?.close() }
+    }
     let fixed: [PillButton: TwinPillIconButton] = [.reload: reload, .pip: pip, .passwords: passwords, .translator: translator, .copyLink: copyLink,
                                                    .widthFit: widthFit]
     let wanted = Set(buttons)
@@ -1096,16 +1159,18 @@ final class TwinTitlePill: NSView {
         decors[item]?.update(editing: false, dragged: false, visible: false, frame: .zero, in: self, motion: layoutMotion)
       }
     }
+    var projectWidth: CGFloat = 0
     for button in buttons.reversed() {
-      let buttonWidth = self.width(of: button, s)
+      let buttonWidth = self.width(of: button, s, project: step.project)
       right -= buttonWidth
       let frame = CGRect(x: right, y: 0, width: buttonWidth, height: height)
       let view: NSView
       if button == .project {
         project.ink = ink
         project.accent = s.accent
-        project.label = s.project
+        project.label = step.project == .icon ? s.project?.iconOnly : s.project
         project.errors = s.projectErrors
+        projectWidth = buttonWidth
         let arriving = project.isHidden || project.frame.isEmpty
         if arriving { TwinLayerMotion.set(project, frame: frame, animation: nil) } else { put(project, frame) }
         if arriving { fadeProject(in: true) }
@@ -1301,17 +1366,19 @@ final class TwinTitlePill: NSView {
     // drawn (5 pt zone and all): `left + 5` let a short title start 14 pt sooner than today's and keep more of its words
     // ("Github –…" for today's "Github…", kit overflow at 760 pt).
     let leftMin = leftControlsWidth(s), rightMin = bounds.width - right + 5 - 5
-    if laidMins?.left != leftMin || laidMins?.right != rightMin {
+    if laidMins?.left != leftMin || laidMins?.right != rightMin || laidProjectWidth != projectWidth {
       laidMins = (leftMin, rightMin)
+      laidProjectWidth = projectWidth
       // A right sidebar's row fold is worked out from these (`wordsRoom`): the bar lays the row out again.
       onMinimumWidthChange?()
     }
     let room = max(0, bounds.width - leftMin - rightMin - 10)
     let groupWidth = min(natural, room)
-    // Short of room, the breadcrumb and the title share it (neither under half while both need more): halves of what the
-    // `HStack(spacing: 5)` leaves them, the 5 pt between them neither's (`crumbWidth` carries it). Counted in the
-    // breadcrumb's half, a crumb a point or two over half was cut ("Ho…" where today keeps "Home", 760 pt).
-    let shownCrumb = crumbWidth == 0 ? 0 : min(crumbWidth, max((groupWidth - 5) / 2 + 5, groupWidth - (15 + 4 + textWidth)))
+    // Short of room, the title first (today's `.layoutPriority(1)` on it; 2026-11-29: the title wins): the
+    // breadcrumb gets what the title's whole words leave, its name down to "…" (its icon, the ellipsis, the slash and the
+    // 5 pt before the favicon), before the title gives up any.
+    let crumbLeast = s.crumb.map { TwinBreadcrumb.fixedWidth(icon: $0.icon) + Self.ellipsisWidth + 5 } ?? 0
+    let shownCrumb = crumbWidth == 0 ? 0 : min(crumbWidth, max(crumbLeast, groupWidth - (15 + 4 + textWidth)))
     // Centred in the pill when both sides' minimums allow, else pushed off the larger one.
     var x = (bounds.width - groupWidth) / 2
     x = max(x, leftMin + 5)

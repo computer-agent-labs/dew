@@ -413,66 +413,86 @@ final class TwinTopBar: NSView {
   /// Full screen as last laid out: a change moves the bar's insides on fastSnap.
   private var laidFullScreen = false
 
-  /// A right sidebar hidden in split screen: whether its row folds into its "…" for the side page's title
-  /// (`SidebarRowFold`, today's `TopBarMainSegments.sidebarRowFolds`). The title's words with the row whole: from the
-  /// side row's start (the handle's column and the card's inset past the main card) to the toggle at `end`, less the toggle,
-  /// the row whole and the right-hand buttons all out with their gaps, and the pill's own parts (its minimum and the
-  /// 5 pt its title keeps off them). The right-hand buttons are counted all out either way, so folding can't change
-  /// what it's worked out from. Worked out in the bar's layout (a change, not each frame of its motion).
-  private func sidebarRowFolds(_ geometry: ShellGeometry, end: CGFloat) -> Bool {
-    guard geometry.sideCard != nil, !geometry.input.rightPanelOverlay, let sidePill, sidePill.tab != nil else { return false }
+  /// A right sidebar hidden in split screen, the side page showing: the right-hand buttons and the sidebar's row as one
+  /// row with one "…" (`SidebarRowFold`, today's `TopBarMainSegments.sideRowSplit`); nil otherwise (each folds on its
+  /// own, as while customizing). The pill's room: from the side row's start (the handle's column and the card's inset past
+  /// the main card) to the toggle at `end`, less the toggle and the 30 pt after the pill; the buttons take theirs with
+  /// 10 pt after each group that shows. The pill's parts: its minimum and the 5 pt its title keeps off them. Worked out in
+  /// the bar's layout (a change, not each frame of its motion).
+  private func sideRowSplit(_ geometry: ShellGeometry, end: CGFloat)
+    -> (shown: [[ButtonLayout.Item]], folded: [ButtonLayout.Item], project: ProjectFold?)? {
+    guard geometry.sideCard != nil, !geometry.input.rightPanelOverlay, let sidePill, sidePill.tab != nil,
+          !app.buttonEditing.isEditing else { return nil }
+    let sections = [rightCluster.state.items, sidebarRow.state.items]
     // Worked out again only when what it's worked out from changes (the bar lays out on many passes of a slide).
     // A few answers kept: a toggle goes back and forth between two layouts, and a held shortcut between them many times.
-    let key = SidebarRowFoldKey(end: end, start: geometry.mainCard.maxX - geometry.topBar.minX, rowItems: sidebarRow.state.items,
-                                clusterItems: rightCluster.state.items, pill: ObjectIdentifier(sidePill), pillShown: sidePill.shownVersion,
-                                pillLeft: sidePill.laidMins?.left ?? -1, pillRight: sidePill.laidMins?.right ?? -1)
+    let key = SidebarRowFoldKey(end: end, start: geometry.mainCard.maxX - geometry.topBar.minX, rowItems: sections[1],
+                                clusterItems: sections[0], pill: ObjectIdentifier(sidePill), pillShown: sidePill.shownVersion,
+                                pillLeft: sidePill.laidMins?.left ?? -1, pillRight: sidePill.laidMins?.right ?? -1,
+                                pillProject: sidePill.laidProjectWidth)
+    let fit: SidebarRowFit
     if let known = sidebarRowFoldAnswers[key] {
-      lastSidebarRowFit = known.fit
-      watchTitle(known.dependsOnTitle, of: sidePill)
-      return known.folds
+      fit = known
+    } else {
+      let measure = { [rightCluster, sidebarRow] (shown: [[ButtonLayout.Item]], overflow: Bool) -> CGFloat in
+        let cluster = shown[0].isEmpty ? 0 : rightCluster.wholeWidth(shown: shown[0], overflow: false)
+        let row = shown[1].isEmpty && !overflow ? 0 : sidebarRow.wholeWidth(shown: shown[1], overflow: overflow)
+        return (cluster > 0 ? cluster + 10 : 0) + (row > 0 ? row + 10 : 0)
+      }
+      // A local page's project button in the side pill goes first: to its icon, then into the row's "…".
+      let project = sidePill.projectWidths
+      let widths = SidebarRowFold.steps(rowWidths: SidebarRowFold.widths(sections, measure: measure),
+                                        rowWithOverflow: measure(sections, true), project: project)
+      let start = key.start + ShellGeometry.handleColumn + Self.cardInset
+      let room = end - Self.buttonSize(sidebarToggle).width - 30 - start
+      // The pill's own parts as it lays them out (at least its minimum wide): what its words don't get, less its project
+      // button as laid out (which `widths` counts).
+      let laid = max(room - (widths.last ?? 0), sidePill.minimumWidth)
+      let parts = laid - sidePill.wordsRoom(width: laid) - (sidePill.laidMins == nil ? 0 : sidePill.laidProjectWidth)
+      let depends = SidebarRowFold.dependsOnTitle(room: room, parts: parts, reserve: Self.sidePillReserve, widths: widths)
+      fit = SidebarRowFit(room: room, parts: parts, widths: widths, dependsOnTitle: depends, project: project != nil)
+      if sidebarRowFoldAnswers.count >= 8 { sidebarRowFoldAnswers.removeAll(keepingCapacity: true) }
+      sidebarRowFoldAnswers[key] = fit
     }
-    let buttons = key.rowItems.count
-    let button = Metrics.topBarButtonMaxWidth
-    let rowWidth = sidebarRow.wholeWidth
-    let cluster = rightCluster.wholeWidth
-    let start = key.start + ShellGeometry.handleColumn + Self.cardInset
-    // The pill's frame as the row lays it out with the row whole; laid out at least its minimum wide and cut at the
-    // frame, what's past the frame is no room for words.
-    let pill = end - Self.buttonSize(sidebarToggle).width - 10 - rowWidth - 10 - cluster - 30 - start
-    let pillMinimum = sidePill.minimumWidth
-    let laid = max(pill, pillMinimum)
-    let words = sidePill.wordsRoom(width: laid) - (laid - pill)
     // The title is read (and measured, once per title) only where its width can change the answer; there a new title
     // lays the bar out again.
-    let depends = SidebarRowFold.dependsOnTitle(wordsWithRowWhole: words, rowWidth: rowWidth, foldedWidth: button, buttons: buttons)
-    let folds = depends && SidebarRowFold.folds(wordsWithRowWhole: words, titleWidth: sidePill.titleWordsWidth, rowWidth: rowWidth,
-                                                 foldedWidth: button, buttons: buttons)
-    if sidebarRowFoldAnswers.count >= 8 { sidebarRowFoldAnswers.removeAll(keepingCapacity: true) }
-    lastSidebarRowFit = (words, rowWidth, button, buttons, folds)
-    sidebarRowFoldAnswers[key] = (depends, folds, lastSidebarRowFit)
-    watchTitle(depends, of: sidePill)
-    return folds
+    let count = fit.folded(titleWidth: fit.dependsOnTitle ? sidePill.titleWordsWidth : 0)
+    lastSidebarRowFit = (fit, count)
+    watchTitle(fit.dependsOnTitle, of: sidePill)
+    return SidebarRowFold.split(sections, folding: count, project: fit.project)
   }
 
-  /// A new side title lays the bar out again only while its width can fold the row, and only when it changes the row's
-  /// fold at the room the row last had (`lastSidebarRowFit`); set or taken off only on a change.
+  /// A new side title lays the bar out again only while its width can change how many fold, and only when it does at the
+  /// room the row last had (`lastSidebarRowFit`); set or taken off only on a change.
   private func watchTitle(_ watching: Bool, of pill: TwinTitlePill) {
     if watching, pill.onTitleWidthChange == nil {
       pill.onTitleWidthChange = { [weak self, weak pill] in
-        guard let self, let pill, let fit = self.lastSidebarRowFit else { return }
-        let folds = SidebarRowFold.folds(wordsWithRowWhole: fit.words, titleWidth: pill.titleWordsWidth, rowWidth: fit.rowWidth,
-                                         foldedWidth: fit.foldedWidth, buttons: fit.buttons)
-        if folds != fit.folds { self.needsLayout = true }
+        guard let self, let pill, let last = self.lastSidebarRowFit else { return }
+        if last.fit.folded(titleWidth: pill.titleWordsWidth) != last.count { self.needsLayout = true }
       }
     }
     if !watching, pill.onTitleWidthChange != nil { pill.onTitleWidthChange = nil }
   }
-  /// The room `sidebarRowFolds` last worked out from, and its answer.
-  private var lastSidebarRowFit: SidebarRowFit?
-  private typealias SidebarRowFit = (words: CGFloat, rowWidth: CGFloat, foldedWidth: CGFloat, buttons: Int, folds: Bool)
+  /// The room `sideRowSplit` last worked out from, and how many it folded.
+  private var lastSidebarRowFit: (fit: SidebarRowFit, count: Int)?
+  /// What the fold is worked out from beside the side page: the pill's room with no buttons, its own parts, the buttons'
+  /// width with each count folded, and whether the title's width can change the answer.
+  private struct SidebarRowFit {
+    var room: CGFloat
+    var parts: CGFloat
+    var widths: [CGFloat]
+    var dependsOnTitle: Bool
+    /// The side pill has a project button (`widths` start with its two steps).
+    var project: Bool
 
-  /// What `sidebarRowFolds` worked out, by what it worked it out from.
-  private var sidebarRowFoldAnswers: [SidebarRowFoldKey: (dependsOnTitle: Bool, folds: Bool, fit: SidebarRowFit?)] = [:]
+    func folded(titleWidth: CGFloat) -> Int {
+      let need = SidebarRowFold.pillNeed(parts: parts, titleNeed: SidebarRowFold.need(titleWidth: titleWidth), reserve: TwinTopBar.sidePillReserve)
+      return SidebarRowFold.folded(room: room, need: need, widths: widths)
+    }
+  }
+
+  /// What `sideRowSplit` worked out, by what it worked it out from.
+  private var sidebarRowFoldAnswers: [SidebarRowFoldKey: SidebarRowFit] = [:]
   private struct SidebarRowFoldKey: Hashable {
     var end: CGFloat
     var start: CGFloat
@@ -482,6 +502,7 @@ final class TwinTopBar: NSView {
     var pillShown: Int
     var pillLeft: CGFloat
     var pillRight: CGFloat
+    var pillProject: CGFloat
   }
 
   /// The sidebar's buttons' new ink and look, fading over on `motion` (`TwinTopBarButton.changeMotion`). The curve
@@ -841,20 +862,20 @@ final class TwinTopBar: NSView {
   /// its floating panel the row starts at `minX` (`HStack(spacing: 10) { row; Spacer(minLength: 0); toggle }`); `packed`
   /// (the end of the right-hand cluster) it sits right before the toggle, 10 pt apart, as wide as its buttons. Returns
   /// where the buttons start.
-  /// `foldTo`: packed, the room its buttons fold into (`SidebarRowFold`: its "…" alone); nil, all of them out.
+  /// `fold`: packed, what it shows and its "…" lists, decided with the right-hand buttons (`SidebarRowFold`); nil, all
+  /// of its buttons out.
   static func placeSidebarRowMirrored(toggle: TwinTopBarButton, row: TwinButtonCluster, probe: NSView, minX: CGFloat, maxX: CGFloat,
-                                      rowTop: CGFloat, packed: Bool, foldTo: CGFloat? = nil, put: (NSView, CGRect) -> Void) -> CGFloat {
+                                      rowTop: CGFloat, packed: Bool, fold: ButtonFold? = nil, put: (NSView, CGRect) -> Void) -> CGFloat {
     let rowHeight = Metrics.topBarRowHeight
     let toggleSize = buttonSize(toggle)
     let toggleX = maxX - toggleSize.width
     put(toggle, CGRect(x: toggleX, y: rowTop + (rowHeight - toggleSize.height) / 2, width: toggleSize.width, height: toggleSize.height))
     var start = toggleX
-    let showsRow = !row.state.items.isEmpty || row.state.editing
-    row.showsOverflow = !packed || foldTo != nil
+    let showsRow = !row.state.items.isEmpty || row.state.editing || fold.map { !$0.folded.isEmpty || row.overflowProject != nil } == true
+    row.showsOverflow = !packed || fold != nil
     row.isHidden = !showsRow
     if showsRow {
-      let room = packed ? foldTo ?? .infinity : toggleX - leftRowGap - minX
-      let rowWidth = row.fit(room: max(0, room))
+      let rowWidth = packed ? fold.map { row.show($0) } ?? row.fit(room: .infinity) : row.fit(room: max(0, toggleX - leftRowGap - minX))
       let rowX = packed ? toggleX - 10 - rowWidth : minX
       put(row, CGRect(x: rowX, y: rowTop, width: rowWidth, height: rowHeight))
       row.needsLayout = true
@@ -873,7 +894,7 @@ final class TwinTopBar: NSView {
   }
 
   /// The side page's pill's least room in split screen, before the buttons after it fold (`TopBarView.sidePillReserve`).
-  static let sidePillReserve: CGFloat = 120
+  nonisolated static let sidePillReserve: CGFloat = 120
 
   static func rowTop(_ geometry: ShellGeometry) -> CGFloat {
     geometry.margin + (Metrics.topBarHeight - geometry.margin - Metrics.topBarRowHeight) / 2
@@ -954,7 +975,7 @@ final class TwinTopBar: NSView {
     let rightColumnWidth = geometry.topBarSidebarSegmentWidth
     let inline = onRight && rightColumnWidth == nil
     let homeBefore = buttonsHome
-    // Set (once) by `sidebarRowFolds` while the side title's width can fold the row; taken off otherwise.
+    // Set (once) by `sideRowSplit` while the side title's width can fold the row; taken off otherwise.
     if !(onRight && inline && geometry.sideCard != nil), sidePill?.onTitleWidthChange != nil { sidePill?.onTitleWidthChange = nil }
     let home: ButtonsHome = !onRight ? .left : inline ? .inline : .sidebar
     // Moved to another band, they take its look as they're moved in (AppKit works out a view's appearance again as it
@@ -1095,6 +1116,14 @@ final class TwinTopBar: NSView {
     // from its edge; with a right sidebar's buttons at its end, 10 pt before them.
     var end = rightColumnWidth.map { bounds.width - $0 - Self.cardInset } ?? bounds.width - 15
     inlineCovered = false
+    // Beside the side page with a right sidebar's buttons after them: the right-hand buttons that show, decided with
+    // the sidebar's row (`sideRowSplit`).
+    var clusterShown: [ButtonLayout.Item]?
+    if buttonsHome != .inline {
+      sidebarRow.overflowBefore = nil
+      sidebarRow.overflowProject = nil
+      sidePill?.projectFold = nil
+    }
     if buttonsHome == .inline {
       sidebarToggle.isHidden = !showsMain
       inlineCovered = geometry.sidebarPanelShown
@@ -1107,10 +1136,17 @@ final class TwinTopBar: NSView {
       }
       sidebarRow.layoutMotion = layoutMotion
       if showsMain {
+        let split = sideRowSplit(geometry, end: end)
+        sidebarRow.overflowBefore = split == nil ? nil : .builtIn(.lazySearch)
+        sidePill?.projectFold = split?.project
+        sidebarRow.overflowProject = split?.project == .folded ? sidePill?.tab : nil
+        sidebarRow.openProject = { [weak self] anchor in self?.sidePill?.openProjectCard(from: anchor) }
         let start = Self.placeSidebarRowMirrored(toggle: sidebarToggle, row: sidebarRow, probe: sidebarProbe, minX: 0, maxX: end,
-                                                 rowTop: rowTop, packed: true, foldTo: sidebarRowFolds(geometry, end: end) ? Metrics.topBarButtonMaxWidth : nil,
-                                                 put: put)
-        end = start - 10
+                                                 rowTop: rowTop, packed: true,
+                                                 fold: split.map { ButtonFold(shown: $0.shown[1], folded: $0.folded) }, put: put)
+        clusterShown = split?.shown[0]
+        // 10 pt before the toggle's group; with none of the right-hand buttons showing, the pill's 30 pt before it.
+        end = start - (clusterShown?.isEmpty == true ? 0 : 10)
       } else {
         sidebarRow.isHidden = true
       }
@@ -1129,7 +1165,7 @@ final class TwinTopBar: NSView {
       room = end - start - minimum
     }
     rightCluster.layoutMotion = layoutMotion
-    let clusterWidth = rightCluster.fit(room: max(0, room))
+    let clusterWidth = clusterShown.map { rightCluster.show(ButtonFold(shown: $0, folded: [])) } ?? rightCluster.fit(room: max(0, room))
     rightCluster.isHidden = !showsMain
     var right = end - clusterWidth
     if showsMain {

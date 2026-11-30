@@ -59,6 +59,13 @@ struct LocalProjectChipLabel: Equatable {
   var dot: Bool { button.dot }
   var help: String { button.help }
   var accessibility: String { button.accessibility }
+  /// Its mark alone (and the server's dot), for a pill short of room (`ProjectFold.icon`): no words, no changed-files dot.
+  var iconOnly: LocalProjectChipLabel {
+    var label = self
+    label.button.text = nil
+    label.button.dot = false
+    return label
+  }
 
   /// What the button shows for `state` (and the server Dew runs for it). Nil: no button.
   @MainActor

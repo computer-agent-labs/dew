@@ -496,6 +496,24 @@ final class TwinButtonCluster: NSView {
   var editable = true { didSet { if editable != oldValue { refresh(animation: nil, notify: false) } } }
   /// Narrower than the narrowest sidebar, the sidebar's row hides what has no room, with no "…".
   var showsOverflow = true { didSet { if showsOverflow != oldValue { needsLayout = true } } }
+  /// A local page whose project button folded into this "…" (`SidebarRowFold`, the side page's beside a right sidebar's
+  /// row): the "…" shows for it alone too, its list has its row first, and `openProject` opens its card from the "…".
+  var overflowProject: BrowserTab? {
+    didSet {
+      guard overflowProject !== oldValue else { return }
+      overflowList?.project = overflowProject
+      if overflowProject == nil, fitted?.fold.folded.isEmpty != false { overflowPopover?.close() }
+      needsLayout = true
+    }
+  }
+  var openProject: ((NSView) -> Void)?
+
+  /// The "…" shows for `fold`: something folded, or the project (`overflowProject`).
+  private func hasMore(_ fold: ButtonFold) -> Bool { !fold.folded.isEmpty || overflowProject != nil }
+
+  /// The "…" goes just before this one when it shows (`SidebarRowFold`: a right sidebar's row beside the side page puts
+  /// it before Lazy Search); at the end otherwise.
+  var overflowBefore: ButtonLayout.Item? { didSet { if overflowBefore != oldValue { needsLayout = true } } }
   /// The band's ink and look (nil: the window's).
   var ink: ToolbarInk? { didSet { if ink != oldValue { applyInk() } } }
   /// The curve its buttons' new ink or look fades over on (`TwinTopBarButton.changeMotion`), set around a move to a band
@@ -756,7 +774,8 @@ final class TwinButtonCluster: NSView {
 
   /// The variant's width with each button `width(item)` wide: the top bar's groups (8 pt apart, the hairline after
   /// downloads within its group) or the row's buttons 5 pt apart, and the "…" after them.
-  private func width(_ fold: ButtonFold, _ width: (ButtonLayout.Item) -> CGFloat, overflowWidth: CGFloat) -> CGFloat {
+  /// `more`: whether the "…" counts (nil: as it shows, `hasMore`).
+  private func width(_ fold: ButtonFold, _ width: (ButtonLayout.Item) -> CGFloat, overflowWidth: CGFloat, more: Bool? = nil) -> CGFloat {
     let gap: CGFloat = place == .topBar ? 8 : 5
     var parts: [CGFloat] = []
     if place == .topBar {
@@ -771,7 +790,7 @@ final class TwinButtonCluster: NSView {
     } else {
       parts = fold.shown.map(width)
     }
-    if showsOverflow, !fold.folded.isEmpty { parts.append(overflowWidth) }
+    if more ?? (showsOverflow && hasMore(fold)) { parts.append(overflowWidth) }
     return parts.reduce(0, +) + CGFloat(max(0, parts.count - 1)) * gap
   }
 
@@ -798,7 +817,7 @@ final class TwinButtonCluster: NSView {
   /// `fold`'s widths in `proposal` as today's views share it (`stack`): the top bar's groups 8 pt apart, each its buttons
   /// with no gap (and downloads' 1 pt hairline), or the row's buttons 5 pt apart; the "…" after them. Each shown item's
   /// width, the "…"'s, and the whole.
-  private func widths(_ fold: ButtonFold, proposal: CGFloat) -> (items: [ButtonLayout.Item: CGFloat], overflow: CGFloat, total: CGFloat) {
+  private func widths(_ fold: ButtonFold, proposal: CGFloat, more: Bool? = nil) -> (items: [ButtonLayout.Item: CGFloat], overflow: CGFloat, total: CGFloat) {
     let gap: CGFloat = place == .topBar ? 8 : 5
     let groups: [[ButtonLayout.Item]] = place == .topBar ? BarButtons.groups(fold.shown) : fold.shown.map { [$0] }
     // A group's parts: its items, and the hairline after downloads (nil).
@@ -811,7 +830,7 @@ final class TwinButtonCluster: NSView {
       return parts
     }
     var outer = groupParts.map { parts in (least: parts.reduce(0) { $0 + $1.least }, most: parts.reduce(0) { $0 + $1.most }) }
-    let more = showsOverflow && !fold.folded.isEmpty
+    let more = more ?? (showsOverflow && hasMore(fold))
     if more { outer.append((least: min(Metrics.topBarButtonMaxWidth, overflow.intrinsicContentSize.width), most: Metrics.topBarButtonMaxWidth)) }
     let sizes = Self.stack(outer, spacing: gap, proposal: proposal)
     var items: [ButtonLayout.Item: CGFloat] = [:]
@@ -829,6 +848,31 @@ final class TwinButtonCluster: NSView {
   var wholeWidth: CGFloat {
     guard let all = ButtonFold.variants(state.items).first else { return 0 }
     return place == .topBar ? width(all, fullWidth, overflowWidth: Metrics.topBarButtonMaxWidth) : widths(all, proposal: .infinity).total
+  }
+
+  /// Its width showing `shown` and, when `overflow`, the "…", as it lays them out with room for all (`wholeWidth`):
+  /// worked out only, for a fold decided outside it (`SidebarRowFold`).
+  func wholeWidth(shown: [ButtonLayout.Item], overflow: Bool) -> CGFloat {
+    let fold = ButtonFold(shown: shown, folded: [])
+    let gap: CGFloat = place == .topBar ? 8 : 5
+    let buttons = place == .topBar ? width(fold, fullWidth, overflowWidth: 0, more: false) : widths(fold, proposal: .infinity, more: false).total
+    return buttons + (overflow ? Metrics.topBarButtonMaxWidth + (shown.isEmpty ? 0 : gap) : 0)
+  }
+
+  /// Shows `fold` as it is (decided outside it, `SidebarRowFold`): its buttons, and its "…" listing its `folded` (which
+  /// may be another place's too); returns its width, laid out with room for all (`wholeWidth(shown:overflow:)`). Changes
+  /// within it glide, as a fold that stays does.
+  @discardableResult
+  func show(_ fold: ButtonFold) -> CGFloat {
+    let w = wholeWidth(shown: fold.shown, overflow: showsOverflow && hasMore(fold))
+    let foldChanged = fitted.map { $0.fold.folded != fold.folded || $0.fold.shown != fold.shown } ?? true
+    fitted = (fold, w)
+    if foldChanged {
+      overflowList?.items = fold.folded
+      if !hasMore(fold) { overflowPopover?.close() }
+      needsLayout = true
+    }
+    return w
   }
 
   /// Picks the first variant that fits `room` (else the last: all of them in the "…"), and returns the width it takes
@@ -928,6 +972,14 @@ final class TwinButtonCluster: NSView {
       }
       x += width
     }
+    var overflowLaid = false
+    func layOverflow() {
+      let size = CGSize(width: sized.overflow, height: overflow.intrinsicContentSize.height)
+      let frame = CGRect(x: x, y: (height - size.height) / 2, width: size.width, height: size.height)
+      if overflow.isHidden || overflow.frame.isEmpty { TwinLayerMotion.set(overflow, frame: frame, animation: nil) } else { put(overflow, frame) }
+      contentHeight = max(contentHeight, size.height)
+      x += size.width
+    }
     if self.place == .topBar {
       for (g, group) in BarButtons.groups(fold.shown).enumerated() {
         if g > 0 { x += gap }
@@ -943,22 +995,27 @@ final class TwinButtonCluster: NSView {
         }
       }
     } else {
+      // The "…" before `overflowBefore` (laid where its turn comes), else after them all, below.
+      let before = showsOverflow && hasMore(fold) ? overflowBefore.flatMap { fold.shown.firstIndex(of: $0) } : nil
       for (i, item) in fold.shown.enumerated() {
         if i > 0 { x += gap }
+        if i == before {
+          layOverflow()
+          x += gap
+        }
         lay(item)
       }
+      overflowLaid = before != nil
     }
     for (item, view) in views where !shownSet.contains(item) {
       view.isHidden = true
       decors[item]?.update(editing: state.editing, dragged: false, visible: false, frame: .zero, in: self, motion: nil)
     }
-    let showsMore = showsOverflow && !fold.folded.isEmpty
+    let showsMore = showsOverflow && hasMore(fold)
     overflow.isHidden = !showsMore
-    if showsMore {
+    if showsMore, !overflowLaid {
       if !fold.shown.isEmpty { x += gap }
-      let size = CGSize(width: sized.overflow, height: overflow.intrinsicContentSize.height)
-      put(overflow, CGRect(x: x, y: (height - size.height) / 2, width: size.width, height: size.height))
-      contentHeight = max(contentHeight, size.height)
+      layOverflow()
     }
     // Folded into the "…", a built-in's guide anchor is on the "…".
     let anchors = ButtonLayout.anchorIDs(showsMore ? fold.folded : [])
@@ -1063,6 +1120,8 @@ final class TwinButtonCluster: NSView {
       return
     }
     let list = TwinButtonOverflowList(app: app, place: place, items: fitted?.fold.folded ?? [])
+    list.project = overflowProject
+    list.openProject = { [weak self] in if let self { self.openProject?(self.overflow) } }
     overflowList = list
     overflowPopover = list.present(from: overflow) { [weak self] in
       self?.overflowList = nil

@@ -272,6 +272,10 @@ final class TwinButtonOverflowList: NSView, NSPopoverDelegate {
   private unowned let app: AppState
   let place: ButtonLayout.Place
   var items: [ButtonLayout.Item] { didSet { if items != oldValue { rebuild() } } }
+  /// A local page whose project button folded into this "…" (`ProjectFold.folded`): its row first, opening its card
+  /// (`openProject`) from the "…" (`ButtonOverflowList.project`).
+  var project: BrowserTab? { didSet { if project !== oldValue { rebuild() } } }
+  var openProject: (() -> Void)?
   private var rows: [NSView] = []
   private let divider = TwinStillLayer()
   private weak var popover: DewPopover?
@@ -313,7 +317,7 @@ final class TwinButtonOverflowList: NSView, NSPopoverDelegate {
 
   /// Its height for what it lists.
   var fittingHeight: CGFloat {
-    let n = CGFloat(items.count) + (editing ? 0 : 1)
+    let n = CGFloat(items.count) + (editing ? 0 : 1) + (projectRow ? 1 : 0)
     let gaps = CGFloat(max(0, rows.count - 1)) * 2 + (editing ? 0 : 9 + 2)
     return 6 + n * TwinButtonListRow.height + gaps + 6
   }
@@ -342,6 +346,9 @@ final class TwinButtonOverflowList: NSView, NSPopoverDelegate {
   }
 
   func close() { popover?.close() }
+
+  /// The project's row shows (not while customizing).
+  private var projectRow: Bool { project != nil && !editing }
 
   nonisolated func popoverDidClose(_ notification: Notification) {
     MainActor.assumeIsolated {
@@ -373,6 +380,21 @@ final class TwinButtonOverflowList: NSView, NSPopoverDelegate {
     rows.forEach { $0.removeFromSuperview() }
     rows.removeAll()
     let env = app.commandSystem?.env
+    if projectRow, let project, let label = TwinTitlePill.projectLabel(tab: project, app: app) {
+      let row = TwinButtonListRow(icon: .symbol(label.mark.rawValue),
+                                  title: LocalProjectButtonMetrics.accessibility(label, errors: app.localProjects.errors.count(for: project)))
+      row.followPalette { [weak app] in app?.palette }
+      row.setAccessibilityIdentifier("buttonOverflow.localProject")
+      E2EViewFramesTwin.tag(row, "buttonOverflow.localProject")
+      row.action = { [weak self] in
+        guard let self else { return }
+        let open = self.openProject
+        self.close()
+        // Once the list has gone: one popover from the "…" at a time.
+        DispatchQueue.main.async { open?() }
+      }
+      rows.append(row)
+    }
     for item in items {
       let info = BarButtons.describe(item, env: env, library: app.library)
       if editing {
