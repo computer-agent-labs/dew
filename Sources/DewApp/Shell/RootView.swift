@@ -1248,10 +1248,12 @@ final class RootView: NSView {
     for view in subviews where view !== signInCard && view !== setupCard && view !== toastsView && view !== keyDim && view !== standInDesktop
       && view !== setupDesktop && view !== modalLayer && !isDesktopPicture(view) {
       view.isHidden = view.isHidden || shows
+      // A view that doesn't un-hide itself (one made on demand too, as the corner) belongs in this list.
       if !shows, view === frameBackground || view === cardShadow || view === mainCard || view === topBar || view === sidebar
         || view === splitHandle || view === agentGlows || view === agentLabels || view === mainDim || view === sideDim
         || view === workspaceSwitcher || view === splitDropTarget || view === mainPaneDropTarget || view === sidePaneDropTarget
-        || view === sideHost {  // neither un-hides itself
+        || view === sideHost || view === cornerLayer || view === buttonEditor
+        || view is MissionControlBlur {  // neither un-hides itself
         view.isHidden = false
       }
     }
