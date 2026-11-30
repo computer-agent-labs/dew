@@ -6,8 +6,7 @@
 // Wire format as the real server speaks it: `Authorization: Bearer dew_…`, JSON, 2xx = success,
 // `{"error": {"code", "message"}}` otherwise (401 `unauthorized` for a missing or unknown token).
 //
-// Areas (one module each, so tracks don't collide): account.mjs (sign-in, /v1/me, app status), sync.mjs (live sync's records),
-// dewAgent.mjs (chat, models, transcribe, search),
+// Areas (one module each, so changes don't collide): account.mjs (sign-in, /v1/me, app status), sync.mjs (live sync's records),
 // reports.mjs (problems and ideas from Help, with their threads), rates.mjs (the day's currency rates), google.mjs (the Google suggestion and S2 favicon endpoints the iOS app calls natively, at /mock-api/__google/…).
 // More areas come from the repository's Private/scripts/mock-dew when it's there (`optionalAreas`); without them, their
 // routes answer 404 like any unknown one.
@@ -21,8 +20,8 @@
 //                                        excerpt)
 //   GET    /__mock/magic-link?email=E    the last sign-in email to E ({code, linkToken, url})
 //   POST   /__mock/user                  create/update a user {email, name?, withToken?, setupFinished?,
-//                                         serverWithoutSetupFlag?, flags?} (→ {user, token?}); `flags`: the test
-//                                         cohorts' flags /v1/me answers (none unless given)
+//                                         serverWithoutSetupFlag?, flags?, …an optional area's fields} (→ {user,
+//                                         token?}); `flags`: the test cohorts' flags /v1/me answers (none unless given)
 import crypto from 'node:crypto';
 import {existsSync} from 'node:fs';
 
@@ -90,8 +89,8 @@ export function createDewMock(helpers) {
     },
   };
 
-  const areas = [createAccountRoutes(ctx), createSyncRoutes(ctx), createDewAgentRoutes(ctx), createLegacyRoutes(ctx), createGoogleRoutes(ctx), createReportsRoutes(ctx),
-                 createRatesRoutes(ctx)];
+  const areas = [createAccountRoutes(ctx), createSyncRoutes(ctx), ...optionalAreas.map((create) => create(ctx)), createLegacyRoutes(ctx),
+                 createGoogleRoutes(ctx), createReportsRoutes(ctx), createRatesRoutes(ctx)];
 
   async function control(req, res, path, q, body) {
     if (path === '/__mock/state') {

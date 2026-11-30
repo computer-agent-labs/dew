@@ -10,7 +10,7 @@
 # `--no-activate`), so a scripted run doesn't take the user's focus; --foreground brings it in front instead.
 #
 # Usage: scripts/dev-app.sh [start] [--name N] [--try] [--signed-out] [--setup] [--reset] [--foreground] [--release] [--sigmaos-offer] [--search-from-any-app]
-#                          [--first-launch] [--real-profile [--title T]] [--backend dev|URL] [-- app args...]
+#                          [--first-launch] [--real-profile [--title T]] [--backend dev|URL] [--billing FIXTURE] [-- app args...]
 #        scripts/dev-app.sh stop [--name N|--all] [--purge]   quit the instance and its mock (--all: every instance of
 #                                                          this checkout; --purge: delete their data too)
 #        scripts/dev-app.sh status [--name N]             profile, backend URL and pids
@@ -55,6 +55,10 @@
 #                  account again. Instance `try` unless --name. With --app, another worktree's build (`--try --app
 #                  <worktree>/build/DerivedData/Build/Products/Debug/Dew.app`); a second build open at the same time
 #                  needs its own --name (each instance has its own account).
+#   --billing FIXTURE  billing on for the demo account, as one of the mock's fixtures (Private/scripts/mock-dew/billing.mjs;
+#                  a checkout without Private/ has no billing and refuses it):
+#                  free, free-ceiling, pro, pro-low, max, out, cancelling, max-to-pro. Plan & usage, the credit prompts and a test checkout page
+#                  then show. Without it billing is off, as on the real server today.
 #   --release      the Release build (build/DerivedData/Build/Products/Release; CONFIG=Release make build)
 #   --app PATH     another copy of the build (scripts/permission-trial.sh's, with its own bundle id)
 #   --glass-lab    the developer-only glass lab (`make build GLASS=lab`, in build/DerivedData-maxglass; every build
@@ -89,7 +93,7 @@ DEMO_ID=DE000000-0000-4000-8000-000000000001
 
 cmd=start
 [[ $# -gt 0 && "$1" != -* ]] && { cmd="$1"; shift }
-name="" signed_out=0 setup=0 reset=0 purge=0 all=0 foreground=0 this_desktop=0 config=Debug app_override="" sigmaos_offer=0 search_any_app=0 real=0 title="" first=0 maxglass=0 backend="" try=0
+name="" signed_out=0 setup=0 reset=0 purge=0 all=0 foreground=0 this_desktop=0 config=Debug app_override="" sigmaos_offer=0 search_any_app=0 real=0 title="" first=0 maxglass=0 backend="" try=0 billing=""
 typeset -a app_args
 while (( $# )); do
   case "$1" in
@@ -115,6 +119,8 @@ while (( $# )); do
     --backend) backend="${2:?--backend needs dev or a URL}"; shift ;;
     --backend=*) backend="${1#*=}" ;;
     --try) try=1 ;;
+    --billing) billing="${2:?--billing needs a fixture}"; shift ;;
+    --billing=*) billing="${1#*=}" ;;
     --) shift; app_args=("$@"); break ;;
     *) print -u2 "unknown option: $1"; exit 2 ;;
   esac
@@ -334,7 +340,7 @@ if (( try )); then
   [[ -n "$account_token" ]] || { print -u2 "unreadable $ACCOUNT_FILE: \`stop --name $name --purge\` and start again"; exit 1 }
 elif (( ! signed_out )); then
   curl -sf -o /dev/null -X POST "$URL/mock-api/__mock/user" -H 'Content-Type: application/json' \
-    -d "{\"email\":\"$DEMO_EMAIL\",\"id\":\"$DEMO_ID\",\"name\":\"Demo User\",\"plan\":\"Pro\",\"tokens\":[\"$account_token\"]}" \
+    -d "{\"email\":\"$DEMO_EMAIL\",\"id\":\"$DEMO_ID\",\"name\":\"Demo User\",\"plan\":\"Pro\",\"tokens\":[\"$account_token\"]${billing:+,\"billing\":\"$billing\"}}" \
     || { print -u2 "could not create the demo account"; stop_instance "$INSTANCE"; exit 1 }
 fi
 if (( ! signed_out )); then
@@ -481,6 +487,7 @@ if (( first )) && [[ -n "$bundle_id" ]]; then
   fi
 fi
 account="$DEMO_EMAIL (Pro)"
+[[ -n "$billing" ]] && account="$DEMO_EMAIL (billing on: $billing)"
 (( signed_out )) && account="signed out"
 (( real )) && account="signed out, on a snapshot of this Mac's real Dew profile"
 (( try )) && account="$account_email (throwaway, on the dev server; Settings › Account)"

@@ -87,11 +87,6 @@ final class DewAPIClientTests: XCTestCase {
 
   // MARK: Sync
 
-  // MARK: Dew Agent
-
-
-
-
 }
 
 /// A bodiless 204.

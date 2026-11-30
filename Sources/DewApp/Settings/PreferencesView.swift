@@ -11,6 +11,12 @@ import DewCore
 /// Every tab's page is built. The pages under them (Site Search under General, Website data under Websites, Agent access
 /// under AI) open as sheets over their tab (`SettingsSheet`), as do Waypoints and every question a
 /// row asks; Settings under a sheet is blurred, dimmed and out of reach.
+/// Plans and usage are on for the account (billing, the private side's: `DewCoreExtras.billingIsOn`).
+@MainActor
+private func billingIsOn(_ env: CommandEnvironment) -> Bool {
+  env.backend.map { DewExtras.core?.billingIsOn($0) == true } ?? false
+}
+
 @MainActor
 final class PreferencesView: NSView {
   private let env: CommandEnvironment
@@ -41,6 +47,8 @@ final class PreferencesView: NSView {
   private struct TabsState: Equatable {
     var accent: NSColor
     var hasTweaks: Bool
+    /// Billing is on for the account: the Plan & usage tab shows.
+    var hasBilling = false
   }
 
   static let pageHeight = SettingsMetrics.pageHeight
@@ -52,6 +60,8 @@ final class PreferencesView: NSView {
     search = PrefSearchField(app: app, placeholder: "Search settings")
     let wanted = selected ?? .general
     let missing = (wanted == .tweaks && env.context.tweakLibrary?.tweaks.isEmpty != false)
+      || (wanted == .planAndUsage && (!billingIsOn(env) || AppExtras.settings == nil))
+      || (wanted == .account && env.backend == nil)
     // A sub-page opens as a sheet over its tab: Site Search over General, and so on.
     let shown = missing ? .general : wanted
     self.selected = PreferencesModalView.sheetHost(shown) ?? shown
@@ -95,7 +105,8 @@ final class PreferencesView: NSView {
   }
 
   private func tabsState() -> TabsState {
-    TabsState(accent: app.palette.accent, hasTweaks: env.context.tweakLibrary?.tweaks.isEmpty == false)
+    TabsState(accent: app.palette.accent, hasTweaks: env.context.tweakLibrary?.tweaks.isEmpty == false,
+              hasBilling: billingIsOn(env))
   }
 
   private func makeTabs(accent: NSColor) {
@@ -118,6 +129,8 @@ final class PreferencesView: NSView {
 
   private func tabsChanged() {
     let state = tabsState()
+    // Billing turned off (signed out, or the server's word) while its page shows: Account in its place.
+    if selected == .planAndUsage, !state.hasBilling { select(.account) }
     if tabs.map(\.category) != PreferencesCategory.allCases.filter(isAvailable) {
       makeTabs(accent: state.accent)
     } else {
@@ -158,6 +171,12 @@ final class PreferencesView: NSView {
   private func isAvailable(_ category: PreferencesCategory) -> Bool {
     switch category {
     case .tweaks: return selected == .tweaks || env.context.tweakLibrary?.tweaks.isEmpty == false
+    // Only while billing is on for the account; it stays while it's open.
+    case .planAndUsage: return billingIsOn(env) && AppExtras.settings != nil
+    // Account: only with Dew's server.
+    case .account: return env.backend != nil
+    // AI: a build without it has no AI tab; its agents' settings are in Advanced (`agentAccessHost`).
+    case .dewAgent: return AppExtras.settings != nil
     default: return true
     }
   }
@@ -165,6 +184,12 @@ final class PreferencesView: NSView {
   /// A row's link: a sub-page opens as a sheet over this tab; another tab is shown.
   private func go(_ category: PreferencesCategory) {
     if let sub = subPageSheet(category) { present(sheet: sub) } else { select(category) }
+  }
+
+  /// Shows `category`'s tab from outside Settings' own rows (Dew Agent's out-of-credits card while Settings is open).
+  func go(to category: PreferencesCategory) {
+    endSearch(unfocus: true)
+    select(category)
   }
 
   private func select(_ category: PreferencesCategory) {
@@ -189,6 +214,9 @@ final class PreferencesView: NSView {
       view = AppExtras.settings?.aiPage(env: env, app: app) { [weak self] in self?.go($0) }
         ?? GeneralPreferences.advanced(env: env, app: app) { [weak self] in self?.go($0) }
     case .account: view = AccountPreferences.page(env: env, app: app)
+    case .planAndUsage:
+      view = AppExtras.settings?.planPage(env: env, app: app) { [weak self] in self?.present(sheet: $0) }
+        ?? GeneralPreferences.page(env: env, app: app) { [weak self] in self?.go($0) }
     case .shortcuts: view = ShortcutsPage(env: env, app: app)
     case .profiles: view = ProfilesPage(app: app, env: env)
     case .passwordManager: view = PasswordsPage(app: app, env: env)
@@ -1134,6 +1162,7 @@ enum GeneralPreferences {
     page = built
     return built
   }
+
 
 
 }

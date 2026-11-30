@@ -103,6 +103,14 @@ public struct DewAPIClient: Sendable {
     _ = try await send(request("DELETE", "/v1/sync", token: token))
   }
 
+  // MARK: Dew Agent
+
+
+
+
+
+
+
   // MARK: Plumbing
 
   public func request(_ method: String, _ path: String, token: String? = nil, body: Data? = nil) -> URLRequest {
@@ -129,7 +137,7 @@ public struct DewAPIClient: Sendable {
 
   static func check(_ data: Data, _ response: HTTPURLResponse) throws {
     guard (200..<300).contains(response.statusCode) else {
-      throw DewAPIError.response(status: response.statusCode, data: data)
+      throw DewAPIError.response(status: response.statusCode, data: data, retryAfter: response.value(forHTTPHeaderField: "Retry-After"))
     }
   }
 

@@ -141,9 +141,13 @@ public enum PreferencesCategory: Hashable, Sendable, CaseIterable {
   case passwordManager, profiles, shortcuts
   /// Settings › Tweaks (`TweaksPreferencesView`): shown once there's a tweak.
   case tweaks
-  case account, advanced
-  /// AI › Agent access: what agents may read and control (`AgentAccessView`), a page of its own under the AI tab, as
-  /// Websites › Data is under Websites.
+  case account
+  /// Plan & usage: the plan, AI credits, buying more and billing. Shown only while billing is
+  /// on for the signed-in account.
+  case planAndUsage
+  case advanced
+  /// Agent access: what agents may read and control (`AgentAccessView`), a page of its own under the AI tab (Advanced in
+  /// a build without AI; `agentAccessHost`), as Websites › Data is under Websites.
   case agentAccess
   /// General › Site Search: Lazy Search's keywords (`SiteSearchPreferencesView`), a page of its own under General.
   case siteSearch
@@ -151,7 +155,7 @@ public enum PreferencesCategory: Hashable, Sendable, CaseIterable {
   public enum WebsiteSection: Hashable, Sendable { case settings, manageWebsiteData }
 
   public static var allCases: [PreferencesCategory] {
-    [.general, .dewAgent, .pagesAndLinks, .websiteSettings(.settings), .passwordManager, .profiles, .shortcuts, .tweaks, .account, .advanced]
+    [.general, .dewAgent, .pagesAndLinks, .websiteSettings(.settings), .passwordManager, .profiles, .shortcuts, .tweaks, .account, .planAndUsage, .advanced]
   }
 
   /// The tab Agent access is a sub-page of, with "Let agents control Dew": AI, or Advanced in a build without AI (which
@@ -174,6 +178,7 @@ public enum PreferencesCategory: Hashable, Sendable, CaseIterable {
     case .shortcuts: return "Shortcuts"
     case .tweaks: return "Tweaks"
     case .account: return "Account"
+    case .planAndUsage: return "Plan & usage"
     case .advanced: return "Advanced"
     }
   }
@@ -190,6 +195,7 @@ public enum PreferencesCategory: Hashable, Sendable, CaseIterable {
     case .shortcuts: return .symbol("keyboard")
     case .tweaks: return .symbol("wand.and.stars")
     case .account: return .symbol("person.circle")
+    case .planAndUsage: return .symbol("creditcard")
     case .advanced: return .symbol("slider.horizontal.3")
     }
   }

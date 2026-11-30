@@ -67,6 +67,7 @@ public final class DewBackend {
                            accountID: { [weak account] in account?.profile.map { $0.userID ?? $0.email.lowercased() } },
                            defaults: self.accountDefaults)
     currencyRates = CurrencyRatesStore(api: api, defaults: defaults, firstLook: 180)
+    DewExtras.core?.backendMade(self)
   }
 
   /// `start` ran (E2E: at a launch, after the window's first frame).
@@ -80,6 +81,7 @@ public final class DewBackend {
     account.onSignedOut = { [weak self] in
       signedOut?()
       self?.reports.clear()
+      if let self { DewExtras.core?.backendSignedOut(self) }
     }
     reports.start()
     currencyRates.start()
@@ -92,6 +94,7 @@ public final class DewBackend {
     account.stop()
     reports.stop()
     currencyRates.stop()
+    DewExtras.core?.backendSignedOut(self)
     sync?.stop()
     sync = nil
     openURL = nil

@@ -135,6 +135,14 @@ public final class DewAccount {
   public private(set) var nameError: String?
   /// Today's Dew Agent use (from the check-in).
   public private(set) var dewAgentUsage: DewAgentUsage?
+  /// The plan and credits, only while billing is on for the account. Nil: nothing of billing
+  /// shows. Turned on by a check-in or `GET /v1/billing` that has it; turned off only by the server's 404 `billing_off`
+  /// (`turnBillingOff`) or signing out. A check-in without it while it's on doesn't turn it off (the server leaves it out
+  /// when its billing provider doesn't answer): `onBillingMissing` asks `GET /v1/billing` instead. Not kept between
+  /// launches: it comes with the launch's check-in.
+  public private(set) var billing: DewBilling?
+  /// A check-in came without `billing` while it was on (`DewBillingStore.refresh` settles it).
+  @ObservationIgnored public var onBillingMissing: (@MainActor () -> Void)?
   public private(set) var isCheckingIn = false
   /// Last background failure (check-in), for the Account tab.
   public private(set) var lastError: String?
@@ -605,6 +613,7 @@ public final class DewAccount {
     token = nil
     profile = nil
     dewAgentUsage = nil
+    billing = nil
     isSignedIn = false
     signInStep = .idle
     nameError = nil
@@ -662,6 +671,7 @@ public final class DewAccount {
     token = nil
     profile = nil
     dewAgentUsage = nil
+    billing = nil
     let wasSignedIn = isSignedIn
     isSignedIn = false
     signInStep = .working
@@ -677,7 +687,23 @@ public final class DewAccount {
     p.lastDump = checkIn.user.lastDump
     profile = p
     dewAgentUsage = checkIn.ai
+    if let fresh = checkIn.billing {
+      billing = fresh
+    } else if billing != nil {
+      onBillingMissing?()
+    }
     persistProfile()
+  }
+
+  /// A newer plan and credits (`GET /v1/billing`, a plan change, a 402): billing is on for the account.
+  public func updateBilling(_ newer: DewBilling) {
+    guard isSignedIn else { return }
+    billing = newer
+  }
+
+  /// The server said billing is off for the account (404 `billing_off`): nothing of it shows.
+  public func turnBillingOff() {
+    billing = nil
   }
 
   private func apply(_ user: DewUser, to p: inout Profile) {
@@ -754,7 +780,7 @@ public final class DewAccount {
       return "That code isn't right, or it has expired. Check the email or ask for a new one."
     case .http(_, let message?) where !message.isEmpty:
       return message
-    case .http, .decoding, .notSignedIn, .aiOff, .aiHistory, .aiBusy:
+    case .http, .decoding, .notSignedIn, .aiOff, .aiHistory, .aiBusy, .outOfCredits, .planRequired, .dailyLimit:
       return "Something went wrong signing in. Please try again."
     }
   }

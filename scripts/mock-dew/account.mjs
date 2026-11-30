@@ -97,7 +97,12 @@ export function createAccountRoutes(ctx) {
     // --- The account ----------------------------------------------------------------------------------------------
     if (path === '/v1/me') {
       const user = ctx.requireUser(req, res); if (!user) return;
-      if (m === 'GET') return sendJSON(res, 200, {user: ctx.apiUser(user), sync: {head: ctx.headView(user)}, ai: user.ai});
+      if (m === 'GET') {
+        // `billing` only while it's on for the account (the billing area, when the mock has it), as the server.
+        const billing = ctx.billingView?.(user);
+        const ai = billing ? {...user.ai, ...ctx.billingAI(user)} : user.ai;
+        return sendJSON(res, 200, {user: ctx.apiUser(user), sync: {head: ctx.headView(user)}, ai, ...(billing ? {billing} : {})});
+      }
       if (m === 'PATCH') {
         const b = body();
         if (b.setupFinished === false) return ctx.sendError(res, 400, 'bad_request', '`setupFinished` can only be true.');

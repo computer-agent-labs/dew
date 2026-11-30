@@ -101,13 +101,17 @@ public enum AccountMarks {
 public struct DewCheckIn: Decodable, Sendable, Equatable {
   public var user: DewUser
   public var ai: DewAgentUsage?
+  /// The account's plan and credits, only when billing is on for it. Nil (absent, or a shape this
+  /// version can't read): the app shows nothing of billing.
+  public var billing: DewBilling?
 
-  enum CodingKeys: String, CodingKey { case user, sync, ai }
+  enum CodingKeys: String, CodingKey { case user, sync, ai, billing }
   struct Sync: Decodable { let head: DewSyncHead? }
 
-  public init(user: DewUser, ai: DewAgentUsage? = nil) {
+  public init(user: DewUser, ai: DewAgentUsage? = nil, billing: DewBilling? = nil) {
     self.user = user
     self.ai = ai
+    self.billing = billing
   }
 
   public init(from decoder: any Decoder) throws {
@@ -115,6 +119,7 @@ public struct DewCheckIn: Decodable, Sendable, Equatable {
     user = try c.decode(DewUser.self, forKey: .user)
     user.syncHead = (try? c.decodeIfPresent(Sync.self, forKey: .sync))?.flatMap { $0.head }
     ai = try? c.decodeIfPresent(DewAgentUsage.self, forKey: .ai)
+    billing = (try? c.decodeIfPresent(DewBilling.self, forKey: .billing)) ?? nil
   }
 }
 
@@ -206,11 +211,32 @@ public struct DewAgentUsage: Codable, Sendable, Equatable {
   public var setupPages: Int?
   /// How many it could place with a whole day's budget: past this a library is too big for any day.
   public var setupPagesDay: Int?
+  /// The account's first Set Up is free (billing on): pinned to that Set Up's chat (`chat`, its
+  /// cache key: the chat's id), with what's left of it in pages. Nil: none, or it's used.
+  public var freeSetup: FreeSetup?
 
-  public init(requests: Int = 0, used: Double = 0, setupPages: Int? = nil, setupPagesDay: Int? = nil) {
+  public struct FreeSetup: Codable, Sendable, Equatable {
+    public var chat: String
+    public var pages: Int
+
+    public init(chat: String, pages: Int) {
+      self.chat = chat
+      self.pages = pages
+    }
+  }
+
+  public init(requests: Int = 0, used: Double = 0, setupPages: Int? = nil, setupPagesDay: Int? = nil, freeSetup: FreeSetup? = nil) {
     self.requests = requests
     self.used = used
     self.setupPages = setupPages
     self.setupPagesDay = setupPagesDay
+    self.freeSetup = freeSetup
+  }
+
+  /// What a Change… round in Set Up chat `chat` may use, in pages: what's left today, or in the free first Set Up's own
+  /// chat, its free remainder when that's more. Nil when the server doesn't say.
+  public func changePagesLeft(chat: UUID) -> Int? {
+    guard let free = freeSetup, free.chat == chat.uuidString else { return setupPages }
+    return max(setupPages ?? 0, free.pages)
   }
 }

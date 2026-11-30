@@ -72,6 +72,14 @@ public enum DewAPIError: Error, Equatable, LocalizedError, Sendable {
   /// The server's `ai_busy`: the model's provider was busy or failing, after the server's own quick retries; asked again
   /// later (`retryAfter`, seconds, the server's `Retry-After`) it may answer. Never a day's limit (`daily_limit`).
   case aiBusy(retryAfter: TimeInterval?)
+  /// The server's 402 `out_of_credits` (billing on for the account): Dew's models are stopped until
+  /// the credits come back (`resetsAt`), more are bought, or the plan changes. Never for a coding agent's own sign-in.
+  case outOfCredits(DewOutOfCredits)
+  /// The server's 402 `plan_required`: the model asked for is on paid plans only (billing on, a Free account).
+  case planRequired(DewPlanRequired)
+  /// The server's 429 `daily_limit`: the day's AI budget is spent (Free's daily ceiling with billing on). Asked again before
+  /// `retryAfter` (seconds, the server's `Retry-After`) it says the same.
+  case dailyLimit(retryAfter: TimeInterval?, message: String?)
 
   public var errorDescription: String? {
     switch self {
@@ -86,6 +94,10 @@ public enum DewAPIError: Error, Equatable, LocalizedError, Sendable {
     case .aiOff(nil): return "AI is off in Settings › AI."
     case .aiHistory: return "This chat can't go on. Start a new chat to keep going."
     case .aiBusy: return "Dew Agent is busy right now. Try again in a moment."
+    case .outOfCredits(let info): return dewBillingWords?.describe(self) ?? info.message ?? "You're out of credits."
+    case .planRequired(let info): return dewBillingWords?.describe(self) ?? info.message ?? "This model is on a paid plan."
+    case .dailyLimit(_, let message?) where !message.isEmpty: return message
+    case .dailyLimit: return "You've used a lot of AI today. It'll be back tomorrow."
     }
   }
 
@@ -102,12 +114,30 @@ public enum DewAPIError: Error, Equatable, LocalizedError, Sendable {
   }
 
   /// A non-2xx answer: `.aiHistory` for the server's `ai_history`, `.aiBusy` for its `ai_busy` (with its `Retry-After`),
-  /// else `.http` with the server's message.
+  /// `.outOfCredits` for a 402 `out_of_credits`, `.dailyLimit` for a 429 `daily_limit`, else `.http` with the server's
+  /// message.
   static func response(status: Int, data: Data, retryAfter: String? = nil) -> DewAPIError {
-    let code = ((try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? [String: Any])?["code"] as? String
+    let error = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? [String: Any]
+    let code = error?["code"] as? String
+    let after = retryAfter.flatMap { TimeInterval($0.trimmingCharacters(in: .whitespaces)) }
     if status == 400, code == "ai_history" { return .aiHistory }
-    if code == "ai_busy" { return .aiBusy(retryAfter: retryAfter.flatMap { TimeInterval($0.trimmingCharacters(in: .whitespaces)) }) }
+    if code == "ai_busy" { return .aiBusy(retryAfter: after) }
+    if status == 402, code == "out_of_credits" {
+      return .outOfCredits(DewOutOfCredits(plan: (error?["plan"] as? String).flatMap(DewPlanID.init(rawValue:)),
+                                           resetsAt: DewBillingDate.parse(error?["resetsAt"]), message: error?["message"] as? String))
+    }
+    if status == 402, code == "plan_required" {
+      return .planRequired(DewPlanRequired(model: error?["model"] as? String, plan: (error?["plan"] as? String).flatMap(DewPlanID.init(rawValue:)),
+                                           message: error?["message"] as? String))
+    }
+    if status == 429, code == "daily_limit" { return .dailyLimit(retryAfter: after, message: serverMessage(data)) }
     return .http(status: status, message: serverMessage(data))
+  }
+
+  /// The server said the account's credits are spent (`outOfCredits`).
+  public var outOfCredits: DewOutOfCredits? {
+    if case .outOfCredits(let info) = self { return info }
+    return nil
   }
 
   /// `{"error": {"message"}}` (Dew), `{"error": "…"}`, or the first 200 characters of the body.

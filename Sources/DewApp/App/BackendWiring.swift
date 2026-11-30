@@ -154,6 +154,8 @@ extension AppDelegate {
       env.modals.present(.askForName)
     }
     app.runtime.navigationInterceptor = { [weak self, weak app] url, tabID in
+      // Billing's pages and plan links (`BackendExtras.intercepts`): a checkout come back, a plan's "Get started".
+      if let app, AppExtras.backendWiring?.intercepts(url, tabID: tabID, in: app) == true { return true }
       guard let self, self.handleDewURL(url) else { return false }
       // A page that only held the link (opened from an email) is closed: reloading it would replay a used link.
       if let app, let tabID, let tab = app.findTab(tabID), let apiBase = app.backend?.config.apiBase,
@@ -163,8 +165,9 @@ extension AppDelegate {
       return true
     }
     app.runtime.isInterceptedURL = { [weak app] url in
-      guard let apiBase = app?.backend?.config.apiBase else { return false }
-      return DewMagicLink.parse(url, apiBase: apiBase) != nil
+      guard let backend = app?.backend else { return false }
+      return DewMagicLink.parse(url, apiBase: backend.config.apiBase) != nil
+        || AppExtras.backendWiring?.isInterceptedURL(url, backend: backend) == true
     }
     // Dew Agent's features on this backend (rewording, Rename downloads, the chat, Tidy) and billing's pages.
     AppExtras.backendWiring?.backendWired(backend, app: app, env: env)
