@@ -69,7 +69,8 @@ enum BarButtons {
     let icon = ownLiveIcon(b, app: app)
     // The person's icon at rest (`ChosenGlyph`): drawn as the person's own commands' are here.
     if case .symbol(let name) = icon, let chosen = chosen(b, app: app).spec(for: name) { return chosen }
-    if case .custom = icon, let chosen = chosen(b, app: app).spec(for: nil) { return chosen }
+    // A custom asset (Ask Dew's) by its name: lit (its chat showing) it keeps its own.
+    if case .custom(let name) = icon, let chosen = chosen(b, app: app).spec(for: name) { return chosen }
     return icon
   }
 
@@ -209,6 +210,8 @@ extension ButtonLayout.BuiltIn {
     case .reload: return ["arrow.clockwise"]
     case .downloads: return ["arrow.down.circle"]
     case .copyLink: return ["link"]
+    // At rest only: lit while its chat shows or a reword runs, it says so with its own filled glyph.
+    case .dewAgent: return ["dew.sparkle"]
     default: return []
     }
   }

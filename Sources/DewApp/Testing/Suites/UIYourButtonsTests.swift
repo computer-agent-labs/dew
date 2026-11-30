@@ -1607,6 +1607,12 @@ extension UISuites {
       // Lazy Search's row for the command shows it too.
       try await lazySearchRow(.symbol("flame.fill"), "command-icons-lazy-search")
 
+      // Ask Dew: the person's icon at rest; lit (its chat showing, a reword running) it keeps its own filled glyph.
+      ctx.expectEqual(await dew("buttons", "icon", "Ask", "Dew", "bubble.left").status, 0, "an icon for Ask Dew")
+      let dewAgent = BarButtons.chosen(.dewAgent, app: app)
+      ctx.expect(dewAgent.spec(for: "dew.sparkle") != nil, "at rest: the chosen icon")
+      ctx.expect(dewAgent.spec(for: "dew.sparkle.filled") == nil, "lit: its own glyph")
+
       // What it says when it can't; an agent through dew mcp can't change it.
       let typo = await dew("buttons", "icon", "Lock", "page", "flame.filll")
       ctx.expect(typo.status == 1 && typo.stderr.contains("There's no icon called flame.filll on this Mac. Close ones:") && typo.stderr.contains("flame.fill"),
@@ -1618,7 +1624,7 @@ extension UISuites {
 
       // Reset puts the places back and keeps the icons; reset-icons puts Dew's back.
       ctx.expectEqual(await dew("buttons", "reset").status, 0, "reset")
-      ctx.expect(app.preferences.buttonLayout.placesAreStandard && app.preferences.buttonLayout.icons.count == 2, "the places back, the icons kept")
+      ctx.expect(app.preferences.buttonLayout.placesAreStandard && app.preferences.buttonLayout.icons.count == 3, "the places back, the icons kept")
       let back = await dew("buttons", "reset-icons")
       ctx.expect(back.status == 0 && back.stdout == "Put back Dew's icons", "reset-icons", back.stdout + back.stderr)
       ctx.expectEqual(app.preferences.buttonLayout, .standard, "Dew's own buttons and icons")
