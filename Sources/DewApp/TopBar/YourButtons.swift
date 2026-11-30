@@ -535,6 +535,9 @@ final class ButtonCluster: NSView {
 
   private let overflow: TopBarButton
   private var overflowPopover: DewPopover?
+  /// This row's hold on a floating sidebar while its "…" list is open (`LayoutState.sidebarButtonOverflowID`).
+  private let overflowHoldID = UUID()
+  private var overflowHoldWatch: StateObservation?
   private var overflowList: ButtonOverflowList?
   private let outline = StillShapeLayer()
   private let downloadsDivider = StillLayer()
@@ -1130,8 +1133,26 @@ final class ButtonCluster: NSView {
     list.project = overflowProject
     list.openProject = { [weak self] in if let self { self.openProject?(self.overflow) } }
     overflowList = list
-    overflowPopover = list.present(from: overflow) { [weak self] in
+    let hold = overflowHoldID
+    let popover = list.present(from: overflow) { [weak self, weak app = app] in
       self?.overflowList = nil
+      self?.overflowHoldWatch = nil
+      if let app, app.layout.sidebarButtonOverflowID == hold { app.layout.sidebarButtonOverflowID = nil }
+    }
+    overflowPopover = popover
+    // The floating sidebar panel's row (`PanelHeader`) holds the panel out while its list is open, as the sidebar's other
+    // popovers do: the pointer going down the list, past the panel's edge, could hide the panel from under it. Not the
+    // top bar's strip (the same place's row while the panel is hidden): held, the hidden panel would come out over it.
+    let layout = app.layout
+    if popover.isShown, layout.leftPanelFloatingEnabled, layout.showLeftPanel,
+       sequence(first: self as NSView, next: \.superview).contains(where: { $0 is PanelHeader }) {
+      layout.sidebarButtonOverflowID = hold
+      // Taken back (the panel hidden on purpose, `LayoutState.showLeftPanel`): the list goes with the panel.
+      overflowHoldWatch = StateObservation(value: { [weak layout] in layout?.sidebarButtonOverflowID }, changed: { [weak self, weak popover] _ in
+        guard let self, let popover, self.overflowPopover === popover, popover.isShown, layout.sidebarButtonOverflowID == nil else { return }
+        self.overflowHoldWatch = nil
+        popover.close()
+      })
     }
   }
 }

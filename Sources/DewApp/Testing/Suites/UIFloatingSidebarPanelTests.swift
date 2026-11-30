@@ -6,6 +6,9 @@ import DewCore
 
 private final class Sizes { var samples = 0; var off = 0; var seen = Set<String>() }
 
+/// Whether a menu began tracking (set from its notification, on the main thread).
+private final class MenuTracking: @unchecked Sendable { var began = false }
+
 private final class Moves { var worst: CGFloat = 0; var samples = 0; var parts: [String: CGPoint] = [:]; var drift: CGFloat = 0; var driftPart = "" }
 
 /// The floating sidebar comes out as a panel over the page instead of moving it (`SidebarContainer`,
@@ -242,6 +245,223 @@ extension UISuites {
       ctx.expect(frame.minX >= titleOnScreen.maxX - 20 && frame.minX <= titleOnScreen.maxX + 40,
                  "the popover opens beside the title on screen", "popover x \(frame.minX), title right edge \(titleOnScreen.maxX)")
       ctx.expect(layout.showingLeftPanelPopover, "it holds the sidebar open")
+    }
+
+    // A bug: in a floating sidebar the left edge revealed, a folder's Change Icon picker
+    // closed on a click on its tabs, and the sidebar went with it. Two defects found: the picker held nothing, so the
+    // edge's hover rules could hide the sidebar while it was open; and a divider's row never noticed its picker was
+    // asked for (it never opened). The first close as reported isn't reproduced (a direct real-pointer path passes on
+    // main); now the picker holds the sidebar out as the workspace's settings and the "+" menu do, and lets go when it
+    // closes. A move off the sidebar just before the picker opens sets off a hide first (the hover's 100 ms), as a
+    // pointer crossing to its menu's Change Icon can.
+    s.test("floating sidebar: a folder's or divider's icon picker holds it out through a tab switch and the pointer over the page, and lets go when it closes",
+           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let layout = app.layout
+      if layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
+      let t = try await ctx.workspace(d, "Floating icon", tree: [("f1", [])])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "the workspace")
+      let (floating, shown) = (layout.leftPanelFloatingEnabled, layout.showLeftPanel)
+      ctx.onCleanup {
+        app.sidebar.iconPickerItemID = nil
+        app.setLeftPanel(showing: shown, floating: floating)
+      }
+      app.commandSystem?.env.run(.newFolder)
+      try await ctx.waitUntil("a folder", timeout: 3) { !workspace.folders.isEmpty }
+      app.sidebar.renamingFolderItemID = nil
+      let folder = try ctx.unwrap(workspace.folders.first, "the folder")
+      let divider = app.actions.createDivider(in: folder)
+      app.sidebar.renamingFolderItemID = nil
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let height = content.bounds.height
+      let away = NSPoint(x: content.bounds.maxX - 60, y: height / 2)
+      // The Icons tab's cells are SF Symbols' names (plain ASCII); the Emojis tab's aren't.
+      let prefix = "workspaceSettings.iconCell."
+      /// The window and, while it shows, the picker's own window, each captured with its frame on screen (in points),
+      /// so the two can be put together as they were on screen.
+      @MainActor func shot(_ name: String) {
+        ctx.log("shot \(name)-window frame \(NSStringFromRect(w.frame))")
+        _ = ctx.capture(w, "\(name)-window")
+        if let pw = windowShowing("iconPicker.tab.Icons")?.0 {
+          ctx.log("shot \(name)-picker frame \(NSStringFromRect(pw.frame))")
+          _ = ctx.capture(pw, "\(name)-picker")
+        }
+      }
+      for (what, id, rowID) in [("folder", folder.id, "folderRow.\(folder.id.uuidString)"),
+                                ("divider", divider.id, "dividerRow.\(divider.id.uuidString)")] {
+        app.setLeftPanel(showing: false, floating: true)
+        try await ctx.env.ensureForeground(w)
+        await ctx.sleep(0.8)
+        for _ in 0..<3 where !layout.showLeftPanel {
+          await E2EInput.hover(to: NSPoint(x: 0.5, y: height / 2), in: w)
+          await ctx.sleep(0.12)
+        }
+        try await ctx.waitUntil("\(what): the left edge reveals the sidebar", timeout: 2) { layout.showLeftPanel }
+        await ctx.sleep(0.5)
+        let row = try ctx.unwrap(E2EViewFrames.frame(rowID, in: w), "the \(what)'s row")
+        await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
+        // A move off the panel to the key window, then at once what its menu's Change Icon asks (`Menus`): the hover's
+        // hide is set off before the picker opens.
+        if let move = E2EInput.mouseEvent(.mouseMoved, at: away, in: w) { E2EInput.dispatch(move, via: .send) }
+        ctx.expect(w.isKeyWindow, "\(what): the browser window is key as the hide is set off")
+        app.sidebar.iconPickerItemID = id
+        try await ctx.waitUntil("\(what): the picker opens", timeout: 3) { windowShowing("iconPicker.tab.Icons") != nil }
+        ctx.expect(layout.showingLeftPanelPopover, "\(what): the picker holds the sidebar")
+        // Past the hover's 100 ms, before any other move: the hide set off before the picker opened didn't run.
+        await ctx.sleep(0.25)
+        ctx.expect(layout.showLeftPanel && layout.sidebarVisible, "\(what): the hide set off before it opened didn't run")
+        shot("icon-picker-\(what)-opened")
+        let (pw, iconsTab) = try ctx.unwrap(windowShowing("iconPicker.tab.Icons"), "the \(what)'s picker")
+        // Into the picker. With the main window key, AppKit hands it the moves over a panel that takes none (in its own
+        // coordinates, past the sidebar): both are sent, as the window server would.
+        let onTab = pw.convertPoint(toScreen: NSPoint(x: iconsTab.midX, y: iconsTab.midY))
+        await E2EInput.hover(to: w.convertPoint(fromScreen: onTab), in: w)
+        await E2EInput.hover(to: NSPoint(x: iconsTab.midX, y: iconsTab.midY), in: pw)
+        await ctx.sleep(0.3)
+        await E2EInput.click(at: NSPoint(x: iconsTab.midX, y: iconsTab.midY), in: pw)
+        let symbols = {
+          let values = E2EViewFrames.ids(prefix: prefix, in: pw).map { $0.dropFirst(prefix.count) }
+          return !values.isEmpty && values.allSatisfy { $0.allSatisfy(\.isASCII) }
+        }
+        try await ctx.waitUntil("\(what): the click switches to the Icons tab", timeout: 2) { symbols() }
+        await ctx.sleep(0.6)
+        ctx.expect(windowShowing("iconPicker.tab.Icons")?.0 === pw, "\(what): the picker is still open after the tab switch")
+        ctx.expect(layout.sidebarVisible, "\(what): the sidebar is still out after the tab switch")
+        // Over the page, far from the sidebar: still held.
+        await E2EInput.hover(to: away, in: w)
+        await ctx.sleep(0.8)
+        ctx.expect(layout.showLeftPanel && layout.sidebarVisible, "\(what): the sidebar stays out while the picker is open")
+        ctx.expect(windowShowing("iconPicker.tab.Icons") != nil, "\(what): the picker stays open")
+        shot("icon-picker-\(what)-icons-tab-pointer-on-page")
+        // Esc closes it; the hold goes, and with the pointer away the sidebar hides.
+        await E2EInput.press(.escape, in: pw)
+        try await ctx.waitUntil("\(what): Esc closes the picker and lets go of the sidebar", timeout: 3) {
+          windowShowing("iconPicker.tab.Icons") == nil && !layout.showingLeftPanelPopover && app.sidebar.iconPickerItemID == nil
+        }
+        await E2EInput.hover(to: NSPoint(x: away.x - 4, y: away.y + 4), in: w)
+        try await ctx.waitUntil("\(what): with the pointer away, the sidebar hides", timeout: 3) {
+          !layout.showLeftPanel && !layout.sidebarVisible
+        }
+      }
+    }
+
+    // The same report, through the window server as a person does it: the real pointer to the left edge, a right-click
+    // on the folder, Change Icon typed into its menu, the pointer into the picker and a click on Icons. Events posted
+    // to a window skip what the window server decides (which window is key, where moves go, the menu's tracking), and
+    // the reported picker closed before its sidebar hid. Needs the Mac's PostEvent grant (physical Macs); without it
+    // the events never arrive and it says so.
+    s.test("floating sidebar: a folder's icon picker opened from its menu survives real clicks on its tabs and the pointer over the page",
+           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let layout = app.layout
+      if layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
+      // Page previews on, and two pages each shown once (a title each), r1 shown: r2's row gets a hover card.
+      let previews = app.preferences.pagePreviews
+      app.preferences.pagePreviews = true
+      ctx.onCleanup { app.preferences.pagePreviews = previews }
+      let t = try await ctx.workspace(d, "Floating icon real", tree: [("r1", []), ("r2", [])])
+      for name in ["r2", "r1"] {
+        try await ctx.clickRow(d, w, t[name])
+        await ctx.sleep(1.0)
+      }
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "the workspace")
+      let (floating, shown) = (layout.leftPanelFloatingEnabled, layout.showLeftPanel)
+      ctx.onCleanup {
+        app.sidebar.iconPickerItemID = nil
+        app.setLeftPanel(showing: shown, floating: floating)
+      }
+      app.commandSystem?.env.run(.newFolder)
+      try await ctx.waitUntil("a folder", timeout: 3) { !workspace.folders.isEmpty }
+      app.sidebar.renamingFolderItemID = nil
+      let folder = try ctx.unwrap(workspace.folders.first, "the folder")
+      app.setLeftPanel(showing: false, floating: true)
+      try await ctx.env.ensureForeground(w)
+      await ctx.sleep(0.8)
+      let screenHeight = try ctx.unwrap(NSScreen.screens.first, "the main display").frame.maxY
+      /// A real pointer event at `point` in `window` (through the window server).
+      @MainActor func post(_ type: CGEventType, _ point: NSPoint, in window: NSWindow, button: CGMouseButton = .left) {
+        let screen = window.convertPoint(toScreen: point)
+        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: screen.x, y: screenHeight - screen.y),
+                mouseButton: button)?.post(tap: .cghidEventTap)
+      }
+      /// The real pointer along a line, as a hand moves it (60 moves a second).
+      @MainActor func glide(from a: NSPoint, to b: NSPoint, in window: NSWindow, steps: Int = 18) async {
+        for i in 1...steps {
+          let k = CGFloat(i) / CGFloat(steps)
+          post(.mouseMoved, NSPoint(x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k), in: window)
+          await ctx.sleep(1.0 / 60)
+        }
+      }
+      @MainActor func key(_ code: CGKeyCode) async {
+        for down in [true, false] {
+          CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)?.post(tap: .cghidEventTap)
+          await ctx.sleep(0.03)
+        }
+      }
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let height = content.bounds.height
+      let middle = NSPoint(x: content.bounds.midX, y: height / 2)
+      guard CGPreflightPostEventAccess() else { throw E2EEnvBlocked(description: "no event-posting access: real clicks needed") }
+      await glide(from: middle, to: NSPoint(x: 0.5, y: height / 2), in: w)
+      try await ctx.waitUntil("the real pointer at the left edge reveals the sidebar", timeout: 2) { layout.showLeftPanel }
+      await ctx.sleep(0.5)
+      let row = try ctx.unwrap(E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w), "the folder's row")
+      let onRow = NSPoint(x: row.midX, y: row.midY)
+      await glide(from: NSPoint(x: 0.5, y: height / 2), to: onRow, in: w)
+      await ctx.sleep(0.3)
+      let tracking = MenuTracking()
+      let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { _ in
+        tracking.began = true
+      }
+      ctx.onCleanup { NotificationCenter.default.removeObserver(observer) }
+      post(.rightMouseDown, onRow, in: w, button: .right)
+      await ctx.sleep(0.05)
+      post(.rightMouseUp, onRow, in: w, button: .right)
+      try await ctx.waitUntil("the folder's menu opens", timeout: 3) { tracking.began }
+      await ctx.sleep(0.3)
+      // "Ch" picks Change Icon by type-select (Copy All Links is the other C), Return runs it.
+      await key(8)
+      await key(4)
+      await ctx.sleep(0.2)
+      await key(36)
+      try await ctx.waitUntil("Change Icon opens the picker", timeout: 3) { windowShowing("iconPicker.tab.Icons") != nil }
+      await ctx.sleep(0.4)
+      let (pw, iconsTab) = try ctx.unwrap(windowShowing("iconPicker.tab.Icons"), "the picker")
+      let tabInW = w.convertPoint(fromScreen: pw.convertPoint(toScreen: NSPoint(x: iconsTab.midX, y: iconsTab.midY)))
+      // As reported: down the sidebar over a page's row first, resting there (its hover card comes), then over to
+      // the picker's tabs.
+      let pageRow = await ctx.rowFrame(d, t["r2"])
+      let page = try ctx.unwrap(pageRow, "page r2's row")
+      let onPage = NSPoint(x: page.midX, y: page.midY)
+      await glide(from: onRow, to: onPage, in: w)
+      try await ctx.waitUntil("resting on page r2's row brings its hover card", timeout: 3) {
+        NSApp.windows.contains { $0.isVisible && $0 is PageHoverCardWindow }
+      }
+      await ctx.sleep(0.3)
+      await glide(from: onPage, to: tabInW, in: w, steps: 30)
+      await ctx.sleep(0.4)
+      ctx.log("before the click: picker key \(pw.isKeyWindow), main key \(w.isKeyWindow), sidebar shown \(layout.showLeftPanel) visible \(layout.sidebarVisible)")
+      post(.leftMouseDown, tabInW, in: w)
+      await ctx.sleep(0.06)
+      post(.leftMouseUp, tabInW, in: w)
+      let prefix = "workspaceSettings.iconCell."
+      let symbols = {
+        let values = E2EViewFrames.ids(prefix: prefix, in: pw).map { $0.dropFirst(prefix.count) }
+        return !values.isEmpty && values.allSatisfy { $0.allSatisfy(\.isASCII) }
+      }
+      _ = await ctx.poll(timeout: 1) { symbols() }
+      await ctx.sleep(0.6)
+      ctx.log("after the click: picker shown \(windowShowing("iconPicker.tab.Icons") != nil), Icons tab \(symbols()), sidebar shown \(layout.showLeftPanel) visible \(layout.sidebarVisible)")
+      ctx.expect(windowShowing("iconPicker.tab.Icons")?.0 === pw, "the picker is still open after a real click on its Icons tab")
+      ctx.expect(symbols(), "the click switched to the Icons tab")
+      ctx.expect(layout.sidebarVisible, "the sidebar is still out after the click")
+      await glide(from: tabInW, to: NSPoint(x: content.bounds.maxX - 60, y: height / 2), in: w)
+      await ctx.sleep(0.8)
+      ctx.expect(windowShowing("iconPicker.tab.Icons") != nil && layout.sidebarVisible, "with the pointer over the page, both stay")
+      await key(53)
+      try await ctx.waitUntil("Esc closes the picker", timeout: 3) { windowShowing("iconPicker.tab.Icons") == nil }
     }
   }
 }

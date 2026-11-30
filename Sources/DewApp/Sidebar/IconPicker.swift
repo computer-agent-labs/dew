@@ -86,6 +86,7 @@ final class IconPicker: NSView, NSTextFieldDelegate {
       let button = TabButton(title: title)
       button.action = { [weak self] in self?.select(tab: i) }
       addSubview(button)
+      ViewAnchors.tag(button, "iconPicker.tab.\(title)")
       tabButtons.append(button)
     }
     defaultButton.isBordered = false
@@ -652,21 +653,40 @@ final class IconPicker: NSView, NSTextFieldDelegate {
 }
 
 /// A folder's or divider's icon picker in a popover beside its row (`FolderIconPicker`, 270 pt; its arrow at the row),
-/// shown while the app asks for it (`iconPickerItemID`).
+/// shown while the app asks for it (`iconPickerItemID`). While it's open it holds a floating sidebar out
+/// (`LayoutState.sidebarIconPickerHold`), as the workspace's settings and the "+" menu do.
 @MainActor
 final class IconPickerPresenter: NSObject, NSPopoverDelegate {
   private var popover: DewPopover?
   private var shownID: UUID?
+  /// This showing's own token (`LayoutState.sidebarIconPickerHold`): a late close of an older showing (the same folder's
+  /// row replaced while its picker faded out) never lets go of a newer one's hold or ask.
+  private var presentation: UUID?
   private weak var app: AppState?
+  /// Itself while its picker is open: the row going away (its folder deleted, the list rebuilt) closes the picker as its
+  /// anchor leaves the window, and that close still reaches here to let go of the sidebar's hold.
+  private var keptWhileShown: IconPickerPresenter?
+  /// Watches its hold while it shows: taken back (the sidebar hidden on purpose, `LayoutState.showLeftPanel`), the
+  /// picker goes with the sidebar.
+  private var holdWatch: StateObservation?
 
   func update(anchor: NSView, id: UUID, app: AppState, selected: @escaping () -> String?, pick: @escaping (String?) -> Void) {
     self.app = app
-    let shows = app.sidebar.iconPickerItemID == id && anchor.window != nil
-    guard shows else {
-      if shownID == id { close() }
-      return
+    // Its row left the window and is back while the old picker fades out: that one gives way to a new one here (its
+    // close would otherwise drop the ask once the fade ends). Only for that close: one the person asked for (Esc, a click
+    // outside) fades out as it is.
+    if let fading = popover, fading.isClosing, fading.closedForAnchorLoss {
+      let fadedID = shownID
+      fading.delegate = nil
+      popover = nil
+      shownID = nil
+      letGo()
+      dropAskLater(fadedID)
     }
-    guard popover == nil else { return }
+    let shows = app.sidebar.iconPickerItemID == id && anchor.window != nil
+    // No longer asked for, or the row now shows another folder or divider: the open picker goes.
+    if let shownID, !shows || shownID != id { close() }
+    guard shows, popover == nil else { return }
     let picker = IconPicker(app: app, sections: false, hasDefault: true, width: 270, selected: selected, onPick: pick)
     picker.frame = CGRect(x: 0, y: 0, width: 270, height: picker.popoverHeight)
     // On the frame's frost, which the popover gives content with no fill of its own (`DewPopoverFallbackFill`).
@@ -682,24 +702,79 @@ final class IconPickerPresenter: NSObject, NSPopoverDelegate {
     popover.appearance = NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
     self.popover = popover
     shownID = id
-    // Beside the row, on the page's side: leading with the sidebar on the right.
+    let token = UUID()
+    presentation = token
+    keptWhileShown = self
+    // Without the hold, EdgeReveal could hide the floating sidebar while the picker was open.
+    app.layout.sidebarIconPickerHold = token
+    holdWatch = StateObservation(value: { [weak app] in app?.layout.sidebarIconPickerHold }, changed: { [weak self] _ in
+      guard let self, let app = self.app, self.popover != nil, app.layout.sidebarIconPickerHold == nil else { return }
+      let id = self.shownID
+      self.close()
+      if let id, app.sidebar.iconPickerItemID == id { app.sidebar.iconPickerItemID = nil }
+    })
+    // Beside the row, on the page's side: leading with the sidebar on the right. Refused (`PanelKeyboard`), its close
+    // comes on the next turn and lets go then.
     popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: app.layout.sidebarOnRight ? .minX : .maxX)
   }
 
+  /// Closed from here: no longer asked for, or its row left the window or shows another item.
   private func close() {
     guard let popover else { return }
+    let id = shownID
     self.popover = nil
     shownID = nil
     popover.delegate = nil
     popover.performClose(nil)
+    letGo()
+    dropAskLater(id)
   }
 
+  /// The person closing it (Esc, a click outside): the ask goes as the close starts, not after its fade, or a row put in
+  /// place for the same item meanwhile (the list rebuilt) would open it again.
+  func popoverWillClose(_ notification: Notification) {
+    guard let popover, (notification.object as? DewPopover) === popover, !popover.closedForAnchorLoss, let app,
+          app.layout.sidebarIconPickerHold == presentation, app.sidebar.iconPickerItemID == shownID else { return }
+    app.sidebar.iconPickerItemID = nil
+  }
+
+  /// Closed by the person (Esc, a click outside) or refused: the ask goes, unless a newer showing has taken over. Closed
+  /// because its row left the window (the list replacing the row, with animations off the close is at once): as `close`.
   func popoverDidClose(_ notification: Notification) {
     guard popover != nil else { return }
     let id = shownID
     popover = nil
     shownID = nil
-    if let app, app.sidebar.iconPickerItemID == id { app.sidebar.iconPickerItemID = nil }
+    if (notification.object as? DewPopover)?.closedForAnchorLoss == true {
+      letGo()
+      dropAskLater(id)
+      return
+    }
+    if let app, app.layout.sidebarIconPickerHold == presentation, app.sidebar.iconPickerItemID == id {
+      app.sidebar.iconPickerItemID = nil
+    }
+    letGo()
+  }
+
+  /// A row put in its place for the same item shows it again in the same turn; if none has by the next turn, the ask
+  /// goes, or the same item's Change Icon could never ask again (and no folder's peek would open).
+  private func dropAskLater(_ id: UUID?) {
+    guard let id else { return }
+    DispatchQueue.main.async { [weak app] in
+      MainActor.assumeIsolated {
+        guard let app, app.layout.sidebarIconPickerHold == nil, app.sidebar.iconPickerItemID == id else { return }
+        app.sidebar.iconPickerItemID = nil
+      }
+    }
+  }
+
+  /// Its hold on a floating sidebar goes, unless a newer showing has taken it since; then it lets itself go.
+  private func letGo() {
+    holdWatch?.cancel()
+    holdWatch = nil
+    if let app, let presentation, app.layout.sidebarIconPickerHold == presentation { app.layout.sidebarIconPickerHold = nil }
+    presentation = nil
+    keptWhileShown = nil
   }
 }
 
@@ -766,7 +841,10 @@ final class IconCustomDrop: NSView {
     guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
     let panel = NSOpenPanel()
     panel.allowedContentTypes = [.image]
-    if panel.runModal() == .OK, let url = panel.url { take(url) }
+    // Run as its popover's own dialog: clicks in it don't close the editor behind it (`DewPopover.runModal`).
+    let run = { panel.runModal() }
+    let answer = DewPopover.owning(self).map { $0.runModal(run) } ?? run()
+    if answer == .OK, let url = panel.url { take(url) }
   }
 
   override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { .copy }

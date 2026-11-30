@@ -83,6 +83,165 @@ extension UISuites {
       }
       app.sidebar.iconPickerItemID = nil
     }
+
+    // The list replaces a row by taking the old one out before the new one is in. With animations off the old row's
+    // picker closes at once, and that close would take the ask (and the sidebar's hold) from the new row for the same
+    // item, and the picker would vanish. A close for a row leaving the window leaves both to a replacement in the
+    // same turn; with none by the next turn, the ask goes.
+    s.test("popover: a folder's icon picker survives its row being replaced in one turn with animations off; a row gone for good lets go",
+           requires: shell) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let animations = app.preferences.enableAnimations
+      app.preferences.enableAnimations = false
+      // An item no row shows: only these presenters answer its ask.
+      let id = UUID()
+      let (old, new) = (NSView(frame: NSRect(x: content.bounds.midX, y: content.bounds.midY, width: 200, height: 28)),
+                        NSView(frame: NSRect(x: content.bounds.midX, y: content.bounds.midY, width: 200, height: 28)))
+      let (first, second) = (IconPickerPresenter(), IconPickerPresenter())
+      @MainActor func update(_ presenter: IconPickerPresenter, _ anchor: NSView) {
+        presenter.update(anchor: anchor, id: id, app: app, selected: { nil }, pick: { _ in })
+      }
+      ctx.onCleanup {
+        app.sidebar.iconPickerItemID = nil
+        update(first, old)
+        update(second, new)
+        old.removeFromSuperview()
+        new.removeFromSuperview()
+        app.preferences.enableAnimations = animations
+      }
+      content.addSubview(old)
+      app.sidebar.iconPickerItemID = id
+      update(first, old)
+      try await ctx.waitUntil("the picker opens beside the old row", timeout: 3) { windowShowing("iconPicker.tab.Icons") != nil }
+      ctx.expect(app.layout.sidebarIconPickerHold != nil, "it holds the sidebar")
+      // Replaced in one turn, as `HostingCellView.set` does: out, then the new row in and synced.
+      old.removeFromSuperview()
+      content.addSubview(new)
+      update(second, new)
+      await ctx.sleep(0.3)
+      ctx.expectEqual(app.sidebar.iconPickerItemID, id, "the ask stays for the new row")
+      ctx.expect(app.layout.sidebarIconPickerHold != nil, "the new row's picker holds the sidebar")
+      ctx.expect(windowShowing("iconPicker.tab.Icons") != nil, "the picker shows beside the new row")
+      // The new row gone with nothing in its place: the picker, its hold and the ask go.
+      new.removeFromSuperview()
+      try await ctx.waitUntil("a row gone for good lets go of the ask and the hold", timeout: 2) {
+        app.sidebar.iconPickerItemID == nil && app.layout.sidebarIconPickerHold == nil && windowShowing("iconPicker.tab.Icons") == nil
+      }
+      // With animations on: the same row out and back in one turn while its picker fades out. The fading
+      // picker gives way to a new one, and its fade ending drops neither the ask nor the hold.
+      app.preferences.enableAnimations = true
+      content.addSubview(old)
+      app.sidebar.iconPickerItemID = id
+      update(first, old)
+      try await ctx.waitUntil("the picker opens again", timeout: 3) { windowShowing("iconPicker.tab.Icons") != nil }
+      await ctx.sleep(0.3)
+      old.removeFromSuperview()
+      content.addSubview(old)
+      update(first, old)
+      await ctx.sleep(0.6)
+      ctx.expectEqual(app.sidebar.iconPickerItemID, id, "the ask stays for the row back in the window")
+      ctx.expect(app.layout.sidebarIconPickerHold != nil, "its picker holds the sidebar")
+      ctx.expect(windowShowing("iconPicker.tab.Icons") != nil, "the picker shows beside the row again")
+      // Esc while the row stays: the row refreshing during the fade (its hover, its accent) doesn't
+      // bring back the picker the person just closed.
+      let (pw, _) = try ctx.unwrap(windowShowing("iconPicker.tab.Icons"), "the picker")
+      await E2EInput.press(.escape, in: pw)
+      update(first, old)
+      await ctx.sleep(0.05)
+      update(first, old)
+      try await ctx.waitUntil("Esc closes it for good, the row refreshing during its fade", timeout: 2) {
+        windowShowing("iconPicker.tab.Icons") == nil && app.sidebar.iconPickerItemID == nil && app.layout.sidebarIconPickerHold == nil
+      }
+      await ctx.sleep(0.3)
+      ctx.expect(windowShowing("iconPicker.tab.Icons") == nil, "and it stays closed")
+      // Esc, and a row put in place for the same item during the fade (the list rebuilt): the new row opens
+      // nothing, the ask went as the close started.
+      app.sidebar.iconPickerItemID = id
+      update(first, old)
+      try await ctx.waitUntil("the picker opens once more", timeout: 3) { windowShowing("iconPicker.tab.Icons") != nil }
+      await ctx.sleep(0.3)
+      let (again, _) = try ctx.unwrap(windowShowing("iconPicker.tab.Icons"), "the picker")
+      await E2EInput.press(.escape, in: again)
+      content.addSubview(new)
+      update(second, new)
+      await ctx.sleep(0.4)
+      ctx.expect(windowShowing("iconPicker.tab.Icons") == nil, "a row for the same item during the fade opens nothing")
+      ctx.expect(app.sidebar.iconPickerItemID == nil && app.layout.sidebarIconPickerHold == nil, "the ask and the hold are gone")
+    }
+
+    // The workspace editor's Custom tab opens a file chooser
+    // (`IconCustomDrop`, `NSOpenPanel.runModal`), and a press in it counted as a click outside the editor, which closed
+    // it behind the chooser, and a press on the browser window behind it cancelled a new workspace still being set up.
+    // A dialog the editor runs as its own (`DewPopover.runModal`) takes its clicks without closing it, and a press on the
+    // window behind cancels nothing; once the dialog is gone, that same click outside cancels the new workspace. An
+    // app-modal panel of the test's own stands in for the chooser (the real one is the system's).
+    s.test("popover: a dialog a new workspace's editor runs takes clicks; a press behind it cancels nothing; after it, a click outside cancels the workspace",
+           requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      _ = try await ctx.workspace(d, "Editor dialog", tree: [("e1", [])])
+      await ctx.sleep(0.4)
+      let created = app.actions.createUntitledWorkspace()
+      ctx.onCleanup { if app.library.workspaces.contains(created) { app.actions.deleteWorkspace(created, undoable: false) } }
+      try await ctx.waitUntil("the new workspace's editor opens", timeout: 3) { windowShowing("workspaceSettings.name") != nil }
+      await ctx.sleep(0.4)
+      ctx.expect(WorkspaceSettings.cancelsOnClickOutside(created), "a click outside would cancel it")
+      let (editorWindow, _) = try ctx.unwrap(windowShowing("workspaceSettings.name"), "the editor")
+      let editor = try ctx.unwrap((editorWindow as? DewPopoverWindow)?.owner, "the editor's popover")
+      let dialog = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 320, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+      dialog.isReleasedWhenClosed = false
+      dialog.center()
+      ctx.onCleanup {
+        if NSApp.modalWindow === dialog { endModal() }
+        dialog.orderOut(nil)
+      }
+      // Started from the run loop, not from a main-queue block: inside one, the main queue (and this test's own steps)
+      // wouldn't run until the dialog ended. A timer in the dialog's own mode ends it after 6 s whatever happens.
+      let stop = Timer(timeInterval: 6, repeats: false) { _ in
+        MainActor.assumeIsolated { if NSApp.modalWindow != nil { endModal() } }
+      }
+      RunLoop.main.add(stop, forMode: .modalPanel)
+      ctx.onCleanup { stop.invalidate() }
+      nonisolated(unsafe) let runner = (editor: editor, dialog: dialog)
+      RunLoop.main.perform(inModes: [.default]) {
+        MainActor.assumeIsolated { _ = runner.editor.runModal { NSApp.runModal(for: runner.dialog) } }
+      }
+      try await ctx.waitUntil("the dialog runs app-modal", timeout: 3) { NSApp.modalWindow === dialog }
+      let inside = NSPoint(x: dialog.contentLayoutRect.midX, y: dialog.contentLayoutRect.midY)
+      await E2EInput.click(at: inside, in: dialog)
+      await E2EInput.click(at: inside, in: dialog, button: .right)
+      // A press on the browser window behind the dialog, through the app as AppKit hands it on (its monitors see it).
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let outside = NSPoint(x: content.bounds.maxX - 60, y: content.bounds.midY)
+      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        if let e = E2EInput.mouseEvent(type, at: outside, in: w) { E2EInput.dispatch(e, via: .send) }
+      }
+      await ctx.sleep(0.4)
+      ctx.expect(app.library.workspaces.contains(created), "the new workspace is still there")
+      ctx.expect(windowShowing("workspaceSettings.name") != nil, "its editor is still open behind the dialog")
+      endModal()
+      dialog.orderOut(nil)
+      try await ctx.waitUntil("the dialog is gone", timeout: 2) { NSApp.modalWindow == nil }
+      await ctx.sleep(0.2)
+      ctx.expect(windowShowing("workspaceSettings.name") != nil && app.library.workspaces.contains(created),
+                 "the editor and the workspace are still there once the dialog is gone")
+      await E2EInput.click(at: outside, in: w)
+      try await ctx.waitUntil("the same click outside now cancels the new workspace", timeout: 4) {
+        !app.library.workspaces.contains(created) && windowShowing("workspaceSettings.name") == nil
+      }
+    }
+  }
+}
+
+/// Ends the app-modal session: `stopModal` takes effect once the modal loop handles its next event, and from outside an
+/// event (a timer, a test's step) none may come, so one is posted.
+@MainActor private func endModal() {
+  NSApp.stopModal()
+  if let wake = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                                   context: nil, subtype: 0, data1: 0, data2: 0) {
+    NSApp.postEvent(wake, atStart: true)
   }
 }
 

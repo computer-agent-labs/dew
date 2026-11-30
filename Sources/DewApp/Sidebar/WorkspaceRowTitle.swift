@@ -269,9 +269,10 @@ final class WorkspaceRowTitle: NSView {
       }
       shownWorkspaceID = id
     }
-    let wasOpen = app.layout.showingLeftPanelPopover
+    // The settings' own flag: another sidebar popover's hold (a folder's icon picker) isn't these settings.
+    let wasOpen = app.layout.showingSidebarSettingsPopover
     settings.update(anchor: self, workspace: ws, sidebarShown: shown.sidebarShown)
-    if wasOpen, !app.layout.showingLeftPanelPopover { closedAt = Date() }
+    if wasOpen, !app.layout.showingSidebarSettingsPopover { closedAt = Date() }
     if row.glyphAnchor !== bubble { row.glyphAnchor = bubble }
     let label = shown.rowVisible ? "Hide workspaces" : "\(shown.title), show workspaces"
     if accessibilityLabel() != label { setAccessibilityLabel(label) }
