@@ -197,6 +197,61 @@ extension UISuites {
       E2EInput.modifierTransitions(.command, down: false, in: w)
     }
 
+    // report (30 Nov): the sidebar's edge dragged shut, its parts (the row's corner buttons at the bottom, the
+    // applets, the title) kept their sizes and showed past the narrow column over the page, down to the window's edge.
+    // Past the column's edge only the page shows: the window's pixels there match the page's further along the same line.
+    s.test("workspace row: the sidebar dragged narrower than its narrowest shows nothing past its edge, its corner buttons too",
+           requires: shell.union([.captures])) { ctx in
+      if !E2EMotionFrames.isTwin { try ctx.skip("the AppKit app's: today's SwiftUI app is being retired") }
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
+      ctx.onCleanup { app.sidebar.liveResizeWidth = nil }
+      // A plain page: a yellow band at its top, white under it, one line of text.
+      let tree = try await ctx.workspace(d, "Narrow sidebar", tree: [("narrow", [])], urls: [try ctx.fixture("/theme/none.html")])
+      await d.e2eSelectTab(id: tree["narrow"])
+      _ = try await ctx.readyBrowser(d, w, tree["narrow"])
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let placement = app.sidebarPlacement
+      ctx.onCleanup { app.sidebarPlacement = placement }
+      // On either side: the edge facing the page is the right one, or the left with the sidebar on the right.
+      for side in [SidebarPlacement.left, .right] {
+        app.sidebarPlacement = side
+        // `in` pt in from the column's edge, over the page (window coordinates).
+        func page(_ inward: CGFloat, _ width: CGFloat) -> CGFloat {
+          side == .left ? width + inward : content.bounds.maxX - width - inward
+        }
+        for width: CGFloat in [20, 0] {
+          app.sidebar.liveResizeWidth = width
+          // As the edge's drag sets it (no animation); the shell lays out and the window server draws it.
+          await ctx.sleep(1.2)
+          let name = "sidebar-dragged-\(side.rawValue)-\(Int(width))"
+          let image = try ctx.unwrap(ctx.capture(w, name), "capture \(name)")
+          var stuck: [String] = []
+          @MainActor func dark(_ x: CGFloat, _ y: CGFloat) -> Bool {
+            guard let c = WindowCapture.pixel(image, in: w, at: NSPoint(x: x, y: y)) else { return false }
+            return max(c.redComponent, c.greenComponent, c.blueComponent) < 0.5
+          }
+          // Bottom-left coordinates: from the corner buttons' line (8 pt up, 35 tall) to under the top bar (its
+          // stoplights and buttons), every 10 pt, past the page's line of text (its row, a few words in from its left).
+          for y in stride(from: CGFloat(25), through: content.bounds.maxY - 60, by: 10) {
+            if stride(from: CGFloat(80), through: 480, by: 3).contains(where: { dark(page($0, width), y) }) { continue }
+            guard let ref = WindowCapture.pixel(image, in: w, at: NSPoint(x: page(600, width), y: y)) else { continue }
+            for inward in stride(from: CGFloat(4), through: 60, by: 4) {
+              let x = page(inward, width)
+              guard let here = WindowCapture.pixel(image, in: w, at: NSPoint(x: x, y: y)) else { continue }
+              let apart = max(abs(here.redComponent - ref.redComponent), abs(here.greenComponent - ref.greenComponent),
+                              abs(here.blueComponent - ref.blueComponent))
+              if apart > 0.08 { stuck.append("(\(Int(x)), \(Int(y)))") }
+            }
+          }
+          ctx.expect(stuck.isEmpty, "\(side.rawValue), at \(Int(width)) pt: nothing of the sidebar shows past its edge",
+                     "\(stuck.count) points differ from the page: \(stuck.prefix(10).joined(separator: " "))")
+        }
+        app.sidebar.liveResizeWidth = nil
+      }
+    }
+
     s.test("workspace row: a page held on the title opens the row and drops on another workspace's tile", requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
