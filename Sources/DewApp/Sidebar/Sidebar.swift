@@ -109,13 +109,16 @@ final class Sidebar: NSView {
         slideOutGeneration &+= 1
         let generation = slideOutGeneration
         slidingOut = (target, generation)
-        LayerMotion.set(layer, Self.slideKeyPath, to: target.minX - frame.minX, animation: animation)
-        let motion = animation.caAnimation(keyPath: Self.slideKeyPath, in: layer)
-        let seconds = motion.duration / Double(motion.speed == 0 ? 1 : motion.speed)
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 0.05) { [weak self] in
-          guard let self, self.slidingOut?.generation == generation else { return }
-          self.endSlideOut()
+        // Ended when the slide's animation ends, on the layer's own clock (developer mode's Slow motion slows it).
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in
+          MainActor.assumeIsolated {
+            guard let self, self.slidingOut?.generation == generation else { return }
+            self.endSlideOut()
+          }
         }
+        LayerMotion.set(layer, Self.slideKeyPath, to: target.minX - frame.minX, animation: animation)
+        CATransaction.commit()
         return
       }
     }
