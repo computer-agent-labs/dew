@@ -68,7 +68,9 @@ final class E2EMotionClock {
                                                               order, { [weak self] _, _ in
         MainActor.assumeIsolated {
           guard let self, !self.released else { return }
-          for view in self.views { view.e2eHoldsOwnTime(true) }
+          // Found again: a SwiftUI view the action makes (a page's card host, made with its first card) is held from the
+          // turn it appears, not left on its own clock until the next step.
+          self.findViews()
         }
       }) else { continue }
       CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
