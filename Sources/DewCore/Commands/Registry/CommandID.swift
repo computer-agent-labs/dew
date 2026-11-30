@@ -214,11 +214,8 @@ public extension CommandID {
   static let showEmojiPicker: CommandID = "showEmojiPicker"
   static let pasteAndMatchStyle: CommandID = "pasteAndMatchStyle"
   static let toggleQuitProtection: CommandID = "settings.toggleQuitProtection"
-  static let toggleEngineFeature: CommandID = "settings.toggleWebKitPlus"
   static let toggleShowLinksOnHover: CommandID = "settings.toggleShowLinksOnHover"
   static let toggleAutomaticPageSuspension: CommandID = "settings.toggleAutomaticPageSuspension"
-  static let saveState: CommandID = "saveState"
-  static let loadState: CommandID = "loadState"
 
   // MARK: Help
   static let openFeedbackForm: CommandID = "openFeedbackForm"

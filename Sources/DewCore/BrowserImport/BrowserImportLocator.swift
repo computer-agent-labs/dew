@@ -377,13 +377,6 @@ public enum ImportFileAccess {
     }
   }
 
-  /// Whether the file can be read now (false when missing or blocked by privacy protection).
-  public static func canRead(_ url: URL) -> Bool {
-    guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
-    try? handle.close()
-    return true
-  }
-
   /// A file that looks missing may sit in a folder macOS won't let us list (privacy protection): report that as
   /// `permissionDenied` so the app asks for access instead of saying "not found".
   public static func missingFileError(_ url: URL) -> BrowserImportError {
@@ -395,14 +388,6 @@ public enum ImportFileAccess {
       if case .permissionDenied = classify(error, url: folder) { return .permissionDenied(url.path) }
       return .notFound(url.path)
     }
-  }
-
-  /// Needs the user to authorize access (exists or hidden behind an unlistable folder, and can't be read).
-  public static func needsAuthorization(_ url: URL) -> Bool {
-    guard !canRead(url) else { return false }
-    if FileManager.default.fileExists(atPath: url.path) { return true }
-    if case .permissionDenied = missingFileError(url) { return true }
-    return false
   }
 
   public static func readData(_ url: URL) throws(BrowserImportError) -> Data {

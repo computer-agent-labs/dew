@@ -1,12 +1,13 @@
 import AppKit
 import DewCore
 
-/// The split screen's handle between the cards (`SplitHandleView`): a 4 × 40 pt pill on the frame's medium highlight,
-/// the accent while hovered or dragged (at 70 % while dragged), stretched to 115 % tall then (99 % otherwise), on the
-/// interactive spring; an 80 pt tall hit area the gutter's width. Dragging it sets the side page's width directly (no
-/// animation, rubber-banded past its limits); letting go under the minimum closes the panel on a 0.5-damped
-/// interactive spring. A double click shows or hides the panel (fastSnap). The frame-resize pointer over it (none in
-/// hidden-desktop tests). A drag cut off (the window closing) ends there, its width saved.
+/// The split screen's handle between the cards: a 4 × 40 pt pill on the frame's medium highlight, the accent while
+/// hovered or dragged (at 70 % while dragged), stretched to 115 % tall then (99 % otherwise), on the interactive spring;
+/// an 80 pt tall hit area the gutter's width. Dragging it sets the side page's width directly (no animation,
+/// rubber-banded past its limits); dragged under the minimum the panel shuts at once, back over it (or dragged out from a
+/// shut panel) it opens to the pointer, both on the interactive spring (response 0.15, damping 0.86), then follows the
+/// pointer again. Letting go changes nothing more. A double click shows or hides the panel (fastSnap). The frame-resize
+/// pointer over it (none in hidden-desktop tests). A drag cut off (the window closing) ends there, its width saved.
 @MainActor
 final class SplitHandle: NSView {
   private let app: AppState
@@ -135,11 +136,11 @@ final class SplitHandle: NSView {
       guard abs(event.locationInWindow.x - start.x) >= Self.clickSlop else { return }
       dragMoved = true
     }
-    app.rightPanel.dividerDragging = true
     // The panel follows the pointer: no animation, and none of the root's implicit ones (a spring on every drag event
-    // re-laid out the window and resized both pages on each of its frames).
+    // re-laid out the window and resized both pages on each of its frames), but for crossing the minimum, which the root
+    // springs (`RightPanelState.dividerCrossed`, `RootView.implicitMotion`): plain writes, rule 12.
     AnimationTransaction.withoutAnimations {
-      app.rightPanel.width = app.rightPanel.rubberBandedWidth(start.width - (event.locationInWindow.x - start.x))
+      app.rightPanel.dragDivider(to: start.width - (event.locationInWindow.x - start.x))
     }
   }
 
@@ -150,7 +151,7 @@ final class SplitHandle: NSView {
     guard newWindow == nil, dragStart != nil else { return }
     dragStart = nil
     dragMoved = false
-    app.rightPanel.dividerDragging = false
+    app.rightPanel.endDividerDrag()
   }
 
   // Pointer action: split-resize
@@ -159,10 +160,8 @@ final class SplitHandle: NSView {
     dragStart = nil
     dragMoved = false
     update(animated: false)
-    app.rightPanel.dividerDragging = false
-    withAppAnimation(.interactiveSpring(dampingFraction: 0.5)) {
-      if app.rightPanel.width < Metrics.rightPanelMinWidth { app.rightPanel.showing = false }
-    }
+    // The panel is already where the drag left it, open or shut: the drag's width is saved.
+    app.rightPanel.endDividerDrag()
     app.refreshDisplayedTabs()
   }
 }

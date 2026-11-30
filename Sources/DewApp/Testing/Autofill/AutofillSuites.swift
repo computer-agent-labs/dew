@@ -422,8 +422,11 @@ final class AutofillSuites: E2ESuiteProvider {
           let passwordsTab = try await ctx.visibleControl("autofill.section.passwords", in: w, "the Passwords tab")
           await E2EInput.click(at: NSPoint(x: passwordsTab.midX, y: passwordsTab.midY), in: w)
           // Its rows show only once it's unlocked: a prompt it asked first has counted by then.
-          _ = try await ctx.visibleControl("passwords.row", in: w, "the saved login's row", timeout: 5)
+          let loginRow = try await ctx.visibleControl("passwords.row", in: w, "the saved login's row", timeout: 5)
           ctx.expectEqual(authenticator.count, before + 1, "the Passwords tab opened on the Cards tab's unlock")
+          // A click on a saved login reaches its row (the header's fill above the list once took every click).
+          await E2EInput.click(at: NSPoint(x: loginRow.midX, y: loginRow.midY), in: w)
+          try await ctx.waitUntil("the login's details", timeout: 5) { E2EViewFrames.frame("passwords.detail", in: w) != nil }
           let cardsTab = try await ctx.visibleControl("autofill.section.cards", in: w, "the Cards tab")
           await E2EInput.click(at: NSPoint(x: cardsTab.midX, y: cardsTab.midY), in: w)
           _ = try await ctx.visibleControl("autofill.card.row.0", in: w, "the saved card's row", timeout: 5)

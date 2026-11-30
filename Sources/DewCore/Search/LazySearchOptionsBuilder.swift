@@ -1028,13 +1028,6 @@ struct LazySearchOptionsBuilder {
     return .symbol(mark)
   }
 
-  private func matchingWorkspaces() -> [WorkspaceSummary] {
-    let query = text.lowercased()
-    let visible = snapshot.visibleWorkspaces
-    if query.isEmpty { return Array(visible.prefix(3)) }
-    return Array(visible.filter { $0.title.lowercased().contains(query) }.prefix(3))
-  }
-
   /// Folders whose name has every typed word (only while typing), the current workspace's first; at most 3.
   private func matchingFolders() -> [FolderSummary] {
     let terms = text.lowercased().split(separator: " ", omittingEmptySubsequences: true)
@@ -1153,11 +1146,6 @@ struct LazySearchOptionsBuilder {
                      subtitle: "– \(row.shown)", icon: .symbol(row.key == "theme" ? "circle.lefthalf.filled" : "slider.horizontal.3"))
   }
 
-  /// Old `CommandLine.showMoreCommand`.
-  private func showAllCommandsOption() -> LazySearchOption {
-    LazySearchOption(id: "|showAllCommands", action: .optionFilter(.command), title: "Search all Dew Commands", icon: .symbol("ellipsis"),
-                     keycaps: snapshot.commandLineKeycaps.isEmpty ? nil : snapshot.commandLineKeycaps, style: .command)
-  }
   static let dewAgentCommands: Set<CommandID> = [.summarizeMainPage, .summarizeSidePage]
 
   // MARK: - Filters

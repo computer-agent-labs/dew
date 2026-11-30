@@ -449,9 +449,6 @@ final class ModalSearchList: NSView {
 
   override func cancelOperation(_ sender: Any?) { dismiss() }
 
-  /// The rows again, as the options they come from changed (a colour picked under the field).
-  func refreshOptions() { rebuild() }
-
   /// New options in place of the old (worked out again when what they read changes), what's typed kept.
   func replaceOptions(_ options: [ModalOption]) {
     self.options = options

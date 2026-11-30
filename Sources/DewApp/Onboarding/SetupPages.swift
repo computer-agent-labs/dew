@@ -268,7 +268,7 @@ final class SetupView: NSView {
     case .basics: return SearchColumn(app: app, system: system)
     case .ai: return AIColumn(app: app, system: system)
     // A build without it has no such page (`OnboardingModel.path`).
-    case .agents: return NSView()
+    case .agents: return system.agents?.column(app: app, system: system) ?? NSView()
     case .browsing: return BrowsingColumn(app: app, system: system)
     case .defaultBrowser:
       // See what’s shared: What Dew shares in the column (`UsageStatsColumn`).

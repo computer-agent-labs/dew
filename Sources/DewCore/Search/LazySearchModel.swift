@@ -547,9 +547,6 @@ public final class LazySearchModel {
     }
   }
 
-  /// Agents mode is open ("agents" ⇥): agents with no page to show are listed too.
-  public var isAgentsMode: Bool { filterValue == .agents }
-
   /// Header icon: the highlighted row's icon while typing (not for workspace rows; the ⌘ action's icon while ⌘ is
   /// held), else the filter's icon.
   public var headerIcon: IconSpec? {
@@ -1793,12 +1790,6 @@ extension LazySearchModel {
       ?? SiteSearch.builtIn(forHost: host).map(yoursInstead)
     siteSearchByHost[host] = .some(site)
     return site
-  }
-
-  /// The built-in Site Search keywords with yours over them.
-  public var knownSiteSearches: [SiteSearch] {
-    let custom = env.settings.settings.siteSearchShortcuts
-    return custom.keys.sorted().compactMap { SiteSearch.match($0, custom: custom) } + SiteSearch.builtIn.filter { custom[$0.keyword] == nil }
   }
 
   /// Sites you've searched on (`SiteSearch.learned`), once a presentation; none whose keyword is yours.

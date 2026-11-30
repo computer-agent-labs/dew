@@ -59,8 +59,10 @@ extension UISuites {
       ctx.expect(abs(b.state.zoomLevel - cmdPlus) < 0.01, "\(other) is still at its 110 %", "level \(b.state.zoomLevel)")
     }
 
+    // In front: the fit's renderer script measures only a page that is shown (`document.hidden` false), and a
+    // background run's hidden desktop gives its first sample none, after which it doesn't observe the page.
     s.test("page width fit: temporary root zoom keeps the right edge and the other tab's actual size",
-           requires: web) { ctx in
+           requires: web.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")

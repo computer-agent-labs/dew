@@ -106,18 +106,6 @@ public extension KeyTranslating {
   func prepareCommandKeys(for shortcuts: [Shortcut]) {}
 }
 
-/// Bundled US/ABC table (tests, and fallback).
-@MainActor
-public final class USKeyTranslator: KeyTranslating {
-  public init() {}
-  public func shortcutCharacters(forKeyCode keyCode: UInt16, command: Bool) -> ShortcutKeyCharacters {
-    let character = USKeyLayout.characters[keyCode]
-    return ShortcutKeyCharacters(label: character, numberRowDigit: KeyboardLayoutCharacters.numberRowDigit(keyCode, layoutID: nil))
-  }
-  public func types(_ character: Character) -> Bool { USKeyLayout.typed.contains(character) }
-  public var currentLayoutID: String? { "com.apple.keylayout.US" }
-}
-
 /// One keyboard layout's `uchr` data, translated key by key with `UCKeyTranslate`.
 /// Built from an input source without selecting it, so tests can load any installed layout
 /// (`KeyboardLayoutCharacters(sourceID: "com.apple.keylayout.Dvorak")`).

@@ -378,6 +378,78 @@ final class RightPanelTests: ShellTestCase {
     panel.dividerDragging = false
     XCTAssertFalse(testDefaults.bool(forKey: "showRightPanel"), "dragged closed")
     XCTAssertEqual(testDefaults.double(forKey: "rightPanelWidth"), 360, "its width kept")
+
+    // The split handle's own calls: crossing the minimum mid-drag, either way, is marked for the
+    // divider's spring; the resizes between and the let go aren't, and nothing after the drag inherits the mark.
+    panel.width = 300
+    panel.dragDivider(to: 250)
+    XCTAssertFalse(panel.dividerCrossed, "a resize over the minimum")
+    panel.dragDivider(to: 120)
+    XCTAssertFalse(panel.showing, "under the minimum: shut, mid-drag")
+    XCTAssertTrue(panel.dividerCrossed, "the root springs this close")
+    panel.dragDivider(to: 60)
+    XCTAssertTrue(panel.dividerCrossed, "on under the minimum, shut: nothing changed, the mark stays for the root")
+    panel.dragDivider(to: 280)
+    XCTAssertTrue(panel.showing, "back over the minimum: open again")
+    XCTAssertEqual(panel.width, 280, "at the pointer's width")
+    XCTAssertTrue(panel.dividerCrossed, "the root springs this open")
+    panel.dragDivider(to: 310)
+    XCTAssertEqual(panel.width, 310)
+    XCTAssertFalse(panel.dividerCrossed, "then it resizes with the pointer")
+    panel.dragDivider(to: 90)
+    XCTAssertTrue(panel.dividerCrossed)
+    XCTAssertTrue(testDefaults.bool(forKey: "showRightPanel"), "not saved mid-drag")
+    panel.endDividerDrag()
+    XCTAssertFalse(panel.showing, "let go: as the drag left it")
+    XCTAssertFalse(panel.dividerDragging)
+    XCTAssertFalse(testDefaults.bool(forKey: "showRightPanel"), "saved shut")
+    XCTAssertEqual(testDefaults.double(forKey: "rightPanelWidth"), 300, "the width before the drag, not the last one it passed")
+    XCTAssertEqual(panel.savedWidth, 300)
+    panel.toggleShowing()
+    scheduler.advance(by: .milliseconds(10))
+    XCTAssertEqual(panel.width, 300, "⌘→ opens it at the width before the drag")
+    XCTAssertFalse(panel.dividerCrossed, "any other open takes the usual slide")
+
+    // Let go over the minimum: it stays at the width the drag left. ⌘→ mid-drag: an unmarked close, and the drag's next
+    // event (shut, under the minimum) changes nothing.
+    panel.dragDivider(to: 330)
+    panel.endDividerDrag()
+    XCTAssertTrue(panel.showing)
+    XCTAssertEqual(panel.width, 330)
+    XCTAssertFalse(panel.dividerCrossed)
+    panel.dragDivider(to: 260)
+    panel.toggleShowing()
+    XCTAssertFalse(panel.showing)
+    XCTAssertFalse(panel.dividerCrossed, "⌘→ mid-drag slides as usual")
+    panel.dragDivider(to: 100)
+    XCTAssertFalse(panel.dividerCrossed)
+    panel.endDividerDrag()
+    XCTAssertFalse(panel.showing)
+
+    // A shut panel dragged open: nothing until the drag reaches the minimum, then a marked open at the pointer's width.
+    panel.dragDivider(to: 150)
+    XCTAssertFalse(panel.showing)
+    panel.dragDivider(to: 220)
+    XCTAssertTrue(panel.showing)
+    XCTAssertEqual(panel.width, 220)
+    XCTAssertTrue(panel.dividerCrossed, "springs open")
+    panel.endDividerDrag()
+    XCTAssertEqual(testDefaults.double(forKey: "rightPanelWidth"), 220)
+    panel.toggleShowing()
+    XCTAssertFalse(panel.dividerCrossed, "the next close slides as usual")
+
+    // ⌘→ mid-drag, after the drag shut it: it opens at the width from before the drag, not the last one it passed.
+    panel.toggleShowing()
+    scheduler.advance(by: .milliseconds(10))
+    XCTAssertEqual(panel.width, 220)
+    panel.dragDivider(to: 205)
+    panel.dragDivider(to: 120)
+    XCTAssertFalse(panel.showing)
+    panel.toggleShowing()
+    scheduler.advance(by: .milliseconds(10))
+    XCTAssertEqual(panel.width, 220, "the width before the drag")
+    panel.endDividerDrag()
+    XCTAssertTrue(panel.showing)
   }
 
   func testRestoresOpenPanelFromDefaults() {
@@ -601,8 +673,10 @@ final class RightPanelTests: ShellTestCase {
     panel.extensionSidePanelDidLeave = { left.append($0) }
     panel.showExtensionSidePanel("ext")
 
-    panel.width = 100          // the drag: below the minimum, 0 wide already
-    panel.showing = false      // its end (ShellChrome)
+    panel.dragDivider(to: 300)
+    panel.dragDivider(to: 100)  // the drag: below the minimum, shut already
+    XCTAssertEqual(left, [], "back over the minimum in the same drag, it would show the extension again")
+    panel.endDividerDrag()      // its end (SplitHandle's mouse-up)
 
     XCTAssertEqual(left, ["ext"])
     XCTAssertEqual(panel.sideViewType, .home)

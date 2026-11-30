@@ -1042,8 +1042,10 @@ extension UISuites {
       ctx.capture(w, "main-window-after-close-light-with-alert")
       app.actions.goToTab(tab)
       try await ctx.waitUntil("the page shows in the main window", timeout: 5) { b.view.window === w }
+      // Drawn there, not only in its list: the main card shows the page's cards on the root's next layout.
       try await ctx.waitUntil("its alert shows over it there", timeout: 3) {
         app.cards.shownInWindow.contains { if case .jsDialog = $0 { return true } else { return false } }
+          && PageCards.host(for: tab.id)?.window === w
       }
       await E2EInput.press(.returnKey, in: w)
       try await ctx.waitForJS(b, "window.__result.alertDone === true", timeout: 5)

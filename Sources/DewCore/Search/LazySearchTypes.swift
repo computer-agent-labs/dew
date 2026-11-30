@@ -141,14 +141,6 @@ public struct LazySearchModifiers: OptionSet, Hashable, Sendable {
     }
   }
 
-  public var modifierName: String {
-    switch self {
-    case .here: return "here"
-    case .side: return "side"
-    default: return ""
-    }
-  }
-
   /// Modifiers for the currently pressed keyboard modifiers.
   public static func pressed(_ flags: ShortcutModifiers) -> LazySearchModifiers {
     LazySearchModifiers(allCases.filter { flags.contains($0.correspondingFlag) })

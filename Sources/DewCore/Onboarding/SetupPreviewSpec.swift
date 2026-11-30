@@ -158,7 +158,7 @@ public struct SetupPreviewSpec: Equatable, Sendable {
   /// The workspace column's room in the sidebar (its tiles' pitch and the 8 pt after it), which the row gives the pages.
   public static let workspaceColumnRoom: CGFloat = 52
   /// The Locked section's line in the list (`WorkspaceActionsRow.height`) and the room above and below it
-  /// (`WorkspaceActionsRow.roomBelow`).
+  /// (`TabListRowMetrics.actionsRoomBelow`).
   public static let lockLineHeight: CGFloat = 22
   public static let lockLineRoomAround: CGFloat = 6
 

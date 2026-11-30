@@ -45,10 +45,8 @@ struct LaunchOptions: Sendable {
   var unpackedExtensions: [URL] = []
   /// Start with an empty profile (deletes the user data directory first; only honoured with --user-data-dir).
   var resetState = false
-  /// Dew backend to use instead of api.dewbrowser.com (E2E mock:
-  /// `--dew-api=http://127.0.0.1:8765/mock-api --dew-files=http://127.0.0.1:8765/mock-files`).
+  /// Dew backend to use instead of api.dewbrowser.com (E2E mock: `--dew-api=http://127.0.0.1:8765/mock-api`).
   var dewAPIBase: URL?
-  var dewFilesBase: URL?
   /// Keep a `--user-data-dir` profile's settings in the profile folder (`settings.plist`) instead of a suite in
   /// ~/Library/Preferences, so they go with the folder (`--settings-in-profile`, scripts/dev-app.sh).
   var settingsInProfile = false
@@ -91,7 +89,6 @@ struct LaunchOptions: Sendable {
         case "load-extension": o.unpackedExtensions += (value ?? "").split(separator: ",").map { URL(fileURLWithPath: String($0)) }
         case "reset-state": o.resetState = true
         case "dew-api": o.dewAPIBase = value.flatMap(URL.init(string:))
-        case "dew-files": o.dewFilesBase = value.flatMap(URL.init(string:))
         case "settings-in-profile": o.settingsInProfile = true
         case "sigmaos-offer": o.sigmaOSOffer = true
         case "search-from-any-app": o.searchFromAnyApp = true

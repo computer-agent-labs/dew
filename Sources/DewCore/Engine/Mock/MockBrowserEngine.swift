@@ -870,13 +870,6 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     return req
   }
 
-  @discardableResult
-  public func simulateMediaCapture(_ kinds: Set<MediaCaptureKind>) -> MockMediaCaptureRequest {
-    let req = MockMediaCaptureRequest(origin: state.url, kinds: kinds, site: state.url)
-    delegate?.browser(self, requestsMediaCapture: req)
-    return req
-  }
-
   /// The renderer processes the page reports (`rendererProcessIDs`).
   public var simulatedRendererPIDs: [Int32] = []
   public func rendererProcessIDs() async -> [Int32] { state.isDiscarded ? [] : simulatedRendererPIDs }
@@ -1199,12 +1192,6 @@ public final class MockPermissionRequest: PermissionRequest {
   public private(set) var dismissedUnseen = false
   public var onClose: (@MainActor () -> Void)?
   init(origin: URL?, kinds: Set<PermissionKind>) { self.origin = origin; self.kinds = kinds }
-  /// The engine closed it unanswered (the asking frame went away), as Chromium's `OnDismissPermissionPrompt`.
-  public func simulateEngineClose() {
-    guard decision == nil else { return }
-    decision = .dismiss
-    onClose?()
-  }
   /// A request no page made (UI scenarios, tests).
   public static func make(origin: URL?, kinds: Set<PermissionKind>) -> MockPermissionRequest { .init(origin: origin, kinds: kinds) }
   public func dismissUnseen() {

@@ -371,7 +371,6 @@ public struct DewTOML {
   struct ValueState {
     var depth = 0
     var multiline: String?
-    var commentAt: String.Index?
 
     var closed: Bool { depth <= 0 && multiline == nil }
 

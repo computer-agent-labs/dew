@@ -39,8 +39,9 @@ final class SignInCard: NSView, NSTextFieldDelegate {
   private let providers = SignInProviders()
   private var observation: StateObservation?
   // The fields keep what's typed across the steps.
-  private let email = SignInField(placeholder: "Email")
-  private let code = SignInField(placeholder: "6-digit code", font: .monospacedSystemFont(ofSize: 15, weight: .medium))
+  private let email = SignInField(placeholder: "Email", contentType: .emailAddress)
+  private let code = SignInField(placeholder: "6-digit code", font: .monospacedSystemFont(ofSize: 15, weight: .medium),
+                                 contentType: .oneTimeCode)
   private let name = SignInField(placeholder: "Your name")
   private var confirmEnabled = false
   /// Esc while the card is in its window: the step's `.keyboardShortcut(.cancelAction)` button.
@@ -1161,7 +1162,9 @@ final class SignInField: NSView {
     set { field.stringValue = newValue }
   }
 
-  init(placeholder: String, font: NSFont = .systemFont(ofSize: 14)) {
+  /// `contentType`: what macOS's AutoFill may offer (the email's addresses, the code from Mail or Messages); none gets
+  /// nothing (`NativeFieldAutoFill`).
+  init(placeholder: String, font: NSFont = .systemFont(ofSize: 14), contentType: NSTextContentType? = nil) {
     super.init(frame: .zero)
     wantsLayer = true
     layer?.cornerRadius = 9
@@ -1174,6 +1177,7 @@ final class SignInField: NSView {
     field.focusRingType = .none
     field.font = font
     field.placeholderString = placeholder
+    field.contentType = contentType
     field.cell?.isScrollable = true
     field.cell?.wraps = false
     addSubview(field)

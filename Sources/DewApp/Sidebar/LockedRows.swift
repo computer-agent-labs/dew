@@ -176,8 +176,8 @@ final class LockDropHint: NSView {
   }
 }
 
-/// The Tidy and Clear line as a row of the list (the Locked section's end): the line's 22 pt, with `roomBelow` under it,
-/// and as much above it unless it's the list's first row (`TabListRowMetrics.actionsRowHeight(atTop:)`).
+/// The Tidy and Clear line as a row of the list (the Locked section's end): the line's 22 pt, with `actionsRoomBelow`
+/// under it, and as much above it unless it's the list's first row (`TabListRowMetrics.actionsRowHeight(atTop:)`).
 @MainActor
 final class ActionsListRow: NSView {
   let actions: WorkspaceActions
@@ -216,7 +216,7 @@ final class ActionsListRow: NSView {
 
 /// The Side section's line under its locked pages (`SideLockLine`): the lock (as Main's, never under the panel), the line
 /// 6 pt on, and "Drop to lock" (12 pt medium, primary at 50 %) 6 pt after it while a page is dragged; tabContentInset in,
-/// tabContentInset − 3 from the end, 22 pt with `roomBelow` above and below. While the drag's target
+/// tabContentInset − 3 from the end, 22 pt with `actionsRoomBelow` above and below. While the drag's target
 /// (`.sideLockedSection`) it's in the Side section's colour on a 12 % plate, 7 pt corners.
 @MainActor
 final class SideLockLine: NSView {

@@ -33,21 +33,6 @@ public struct BrowserImporter: Sendable {
     return readOrder.filter { !asks.contains($0) } + asks
   }
 
-  /// The files a Safari import needs, for the types selected (to ask for folder access up front).
-  public func safariLocations(for types: Set<ImportDataType>) -> [URL] {
-    var urls: [URL] = []
-    let library = locator.dataDirectory(for: .safari)
-    if types.contains(.history) { urls.append(library.appendingPathComponent("History.db")) }
-    if types.contains(.bookmarks) { urls.append(library.appendingPathComponent("Bookmarks.plist")) }
-    if types.contains(.cookies) {
-      // The sandboxed Safari's container, unless only the legacy location has cookies.
-      let files = locator.safariCookieFiles
-      urls.append(files.first(where: { FileManager.default.fileExists(atPath: $0.path) }) ?? files[0])
-    }
-    if types.contains(.session) { urls.append(locator.safariTabsDatabase) }
-    return urls
-  }
-
   // MARK: Read
 
   /// Reads `types` from `profile` (the browser's first profile when nil). The Keychain is asked at most once, at the

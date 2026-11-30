@@ -175,9 +175,10 @@ extension UISuites {
 
     // The layers beside the root take the hover too, not only the clicks: AppKit sends the root's tracking area its
     // moves whatever covers it. A control's hover look is its capture's change, pointer on it vs away (mean per
-    // channel, 0 = none; about 15-22 with nothing over it).
+    // channel, 0 = none; about 15-22 with nothing over it). In front: the gate is a local event monitor, and background
+    // mode's tracking-area events go straight to their owners, past every monitor (`E2EVirtualPointer`).
     s.test("command layer: buttons under Settings or a question don't hover, nor one lit as it opens; they hover again once it closes; under a page's question the sidebar does",
-           timeout: 150, requires: [.shellDriver, .fixtures]) { ctx in
+           timeout: 150, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let system = try ctx.unwrap(app.commandSystem, "command system")

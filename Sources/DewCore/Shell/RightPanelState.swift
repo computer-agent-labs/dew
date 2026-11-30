@@ -33,6 +33,18 @@ public final class RightPanelState {
   /// What a divider drag would save (showing, and the width when requested open), saved once when it ends: each save
   /// rewrites the windows' layouts (`ShellLayoutStore`), too much for every drag event.
   @ObservationIgnored private var pendingWidthSave: (showing: Bool, width: Double?)?
+  /// The panel's last width change was a divider drag crossing the minimum (`dragDivider`): under it, the panel shut;
+  /// back over it (or a drag from the shut panel reaching it), it opened at the pointer's width. The shell moves that
+  /// change on the interactive spring (`Animation.interactiveSpring()`, the root's width animation), not its usual
+  /// slide or the drag's no motion. Set with the width by that change, cleared by any other width change, so it holds
+  /// whenever the root draws the change and never reaches a later open or close. Not observed: it changes only with the
+  /// width.
+  @ObservationIgnored public private(set) var dividerCrossed = false
+  /// `dragDivider`'s write is under way (`applyWidth` marks the width it sets when it crosses the minimum).
+  @ObservationIgnored private var draggingDivider = false
+  /// The width chosen before the divider drag began (`savedWidth`): a drag that ends shut keeps it, not the last one
+  /// the drag passed over the minimum.
+  @ObservationIgnored private var widthBeforeDrag: CGFloat?
   public static let minWidth: CGFloat = 200
   public static let initialWidth: CGFloat = 400
   /// Delay between setting `contentWidth` and `width` when opening.
@@ -243,6 +255,7 @@ public final class RightPanelState {
     let width = fittedWidth
     guard width != storedWidth else { return }
     storedWidth = width
+    dividerCrossed = false
     contentWidth = width
   }
 
@@ -288,6 +301,40 @@ public final class RightPanelState {
   /// Handle-drag rubber band: past `maxWidth` the width grows as `max + sqrt(overshoot)`.
   public func rubberBandedWidth(_ proposed: CGFloat) -> CGFloat {
     LayoutState.rubberBandedWidth(proposed, limit: maxWidth)
+  }
+
+  /// A drag of the split handle, the panel's width now `proposed` (rubber-banded past its maximum), as a live resize sets
+  /// it: under the minimum it shuts, at once, mid-drag; back over it (or a shut panel dragged out to it), it opens at the
+  /// pointer's width. Those two changes are marked (`dividerCrossed`): the shell springs them. The drag's width is saved
+  /// once, when it ends (`endDividerDrag`). A plain write, never in an animated transaction (rule 12).
+  public func dragDivider(to proposed: CGFloat) {
+    if !dividerDragging { widthBeforeDrag = savedWidth }
+    dividerDragging = true
+    draggingDivider = true
+    width = rubberBandedWidth(proposed)
+    draggingDivider = false
+    // Shut by the drag: the width it opens at again (⌘→ mid-drag too) is the one from before the drag.
+    if !showing { keepWidthBeforeDrag() }
+  }
+
+  /// The split handle let go (or its drag cut off): the panel stays as the drag left it, open or shut, and the drag's
+  /// width is saved, once. Ended shut (under the minimum, or closed meanwhile), the width it opens at again is the one
+  /// from before the drag, and the close is the person's: an extension's side panel in it closes, as any close of it
+  /// does (`setShowing(false)` on the panel the drag already shut; its width doesn't change, so nothing moves).
+  public func endDividerDrag() {
+    if !showing {
+      keepWidthBeforeDrag()
+      setShowing(false)
+    }
+    widthBeforeDrag = nil
+    dividerDragging = false
+  }
+
+  /// The width from before the divider drag as the one to open at (and to save when the drag ends).
+  private func keepWidthBeforeDrag() {
+    guard let before = widthBeforeDrag, before != savedWidth else { return }
+    savedWidth = before
+    pendingWidthSave = (pendingWidthSave?.showing ?? false, Double(before))
   }
 
   /// `width ≥ 200`. Setting `true` runs the two-step open to `savedWidth`; `false` closes (an extension
@@ -343,6 +390,7 @@ public final class RightPanelState {
     let width = fittedWidth
     guard width != storedWidth else { return }
     storedWidth = width
+    dividerCrossed = false
     if !contentCollapsePending {
       contentWidth = width
     }
@@ -429,6 +477,9 @@ public final class RightPanelState {
     if !dividerDragging { savePendingWidth() }
     if requestedShowing { savedWidth = proposed }
 
+    // A drag crossing the minimum, either way: the shell springs it (`dividerCrossed`). A width that doesn't change
+    // (the drag on under the minimum, shut) leaves the mark for the root to read.
+    if width != storedWidth { dividerCrossed = draggingDivider && (width >= Self.minWidth) != (storedWidth >= Self.minWidth) }
     storedWidth = width
     if updatesContent {
       // The clamped value, never the requested one.

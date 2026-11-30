@@ -65,10 +65,6 @@ public struct HintID: RawRepresentable, Hashable, Sendable, Codable, Expressible
   public static let pairPages: HintID = "pair-pages"
   public static let askDew: HintID = "ask-dew"
   public static let tourSkipped: HintID = "tour-skipped"
-  // Retired legacy IDs (kept as constants only for backwards-compatible ledger decoding and scenario lookups):
-  public static let lock: HintID = "lock"
-  public static let history: HintID = "history"
-  public static let boomerang: HintID = "boomerang"
   /// "Faster with a shortcut": one hint for every command, remembered per command (`HintLedger.shortcuts`).
   public static let shortcut: HintID = "shortcut"
   /// "Try Dew’s single-key way": a classic shortcut used where Dew has its own.
@@ -159,8 +155,6 @@ public struct HintDefinition: Sendable, Equatable {
   /// Tour step this hint backs up: eligible whenever the person has not performed that step themselves (skipped, left
   /// out, or watched via Show me). Nil: eligible regardless of tour steps performed.
   public var repeatsStep: TourStep?
-  /// Convenience view for callers checking whether a hint backs up any tour step.
-  public var repeatsTour: Bool { repeatsStep != nil }
   public var copy: HintCopy
 
   public init(id: HintID, priority: Int, style: HintStyle, anchor: HintAnchorID? = nil, on: Set<HintSignal> = [],
