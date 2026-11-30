@@ -625,6 +625,49 @@ final class DewAccountSuites: E2ESuiteProvider {
         ctx.captureScreen(screen, "full-screen-title-bar-after-sign-in")
       }
 
+      // The welcome card hides the shell's views while it shows; the ones that don't show themselves again (the needs-you
+      // corner, made on demand, Customize Buttons' layer and Mission Control's blur) come back with the shell.
+      s.test("welcome: signing in brings back the needs-you corner, Customize Buttons' layer and Mission Control's blur",
+             requires: ui) { ctx in
+        try await E2EDew.resetMock(ctx)
+        let backend = try E2EDew.backend(ctx)
+        let (_, w) = try await ctx.shell()
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let controller = try ctx.unwrap(app.services.windows.controller(of: app), "window controller")
+        let content = try ctx.unwrap(w.contentView, "content view")
+        let oldGate = app.enforcesAccountGate
+        let oldOnboarding = app.onboarding
+        await Self.waitForWindowToSettle(w, ctx)
+        let frame = w.frame
+        defer {
+          app.enforcesAccountGate = oldGate
+          app.onboarding = oldOnboarding
+          w.setFrame(frame, display: true)
+        }
+        ctx.onCleanup { await Self.waitForWindowToSettle(w, ctx) }
+        @MainActor func first<View: NSView>(_ type: View.Type, in view: NSView) -> View? {
+          if let match = view as? View { return match }
+          for subview in view.subviews { if let match = first(type, in: subview) { return match } }
+          return nil
+        }
+        // There before the card, as after a needs-you card or a page's question.
+        app.ensureOverlayLayer?(.corner)
+        let corner = try ctx.unwrap(NeedsYouLayer.find(in: content), "the needs-you corner")
+        let editor = try ctx.unwrap(first(ButtonEditorLayer.self, in: content), "Customize Buttons' layer")
+        let blur = try ctx.unwrap(first(MissionControlBlur.self, in: content), "Mission Control's blur")
+        let views: [(String, NSView)] = [("the needs-you corner", corner), ("Customize Buttons' layer", editor), ("Mission Control's blur", blur)]
+        for (name, view) in views { ctx.expect(!view.isHiddenOrHasHiddenAncestor, "\(name) shows before the card") }
+        backend.account.logOut()
+        app.onboarding = nil
+        app.enforcesAccountGate = true
+        try await Self.waitForCard(w, controller, ctx)
+        _ = try await E2EDew.signIn(ctx)
+        try await ctx.waitUntil("signed in, the browser back", timeout: 10) { !app.showsWelcomeCard }
+        await Self.waitForWindowToSettle(w, ctx)
+        _ = await ctx.poll(timeout: 2) { views.allSatisfy { !$0.1.isHiddenOrHasHiddenAncestor } }
+        for (name, view) in views { ctx.expect(!view.isHiddenOrHasHiddenAncestor, "\(name) shows again after the card") }
+      }
+
       s.test("welcome: Apple signs in inside the sign-in card", requires: ui) { ctx in
         try await E2EDew.resetMock(ctx)
         let backend = try E2EDew.backend(ctx)
