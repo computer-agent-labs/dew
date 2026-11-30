@@ -2293,14 +2293,16 @@ extension SelfTestRunner {
     let texts = console.map(\.message)
     check("console-read-on-demand", texts.contains("nodew-console-error") && texts.contains { $0.contains("nodew-uncaught") }
           && !texts.contains("nodew-console-log"), "messages: \(texts.suffix(8))")
-    let mainBefore = await eval(h, "typeof window.dew")
-    let mainLinkBefore = await eval(h, brokenLinkJS)
-    let frameBefore = await frameProbe()
-    let expectedFrameBefore = zeroJSSubframes
-      ? "\"frame:undefined|https://example.com/p\""
-      : "\"frame:object|https://example.com/p\""
+    // evaluateJavaScript returns JSON, which writes `/` as `\/`: compare the decoded strings.
+    func decoded(_ json: String?) -> String? {
+      json.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8), options: .fragmentsAllowed) as? String } ?? json
+    }
+    let mainBefore = decoded(await eval(h, "typeof window.dew"))
+    let mainLinkBefore = decoded(await eval(h, brokenLinkJS))
+    let frameBefore = decoded(await frameProbe())
+    let expectedFrameBefore = zeroJSSubframes ? "frame:undefined|https://example.com/p" : "frame:object|https://example.com/p"
     check("dew-scripts-there-before",
-          mainBefore == "\"object\"" && mainLinkBefore == "\"https://example.com/p\"" && frameBefore == expectedFrameBefore,
+          mainBefore == "object" && mainLinkBefore == "https://example.com/p" && frameBefore == expectedFrameBefore,
           "main=\(mainBefore ?? "nil") link=\(mainLinkBefore ?? "nil") frame=\(frameBefore ?? "nil")")
 
     h.setRunsWithoutDew(true)
@@ -2308,14 +2310,14 @@ extension SelfTestRunner {
     _ = await waitUntil(15) { !h.state.isLoading && h.state.mainContentLoadedAt != nil }
     check("no-dew-on-for-site", h.state.runsWithoutDew && h.state.runsWithoutDewSite == fixtures.host, "site=\(h.state.runsWithoutDewSite ?? "nil")")
     check("no-dew-content-loaded", h.state.mainContentLoadedAt != nil, "the load's end stands in for DOMContentLoaded's report")
-    let mainOff = await eval(h, "typeof window.dew")
-    let mainLinkOff = await eval(h, brokenLinkJS)
+    let mainOff = decoded(await eval(h, "typeof window.dew"))
+    let mainLinkOff = decoded(await eval(h, brokenLinkJS))
     let gateOff = await eval(h, credentialsNative)
-    let frameOff = await frameProbe()
-    check("no-dew-main-frame", mainOff == "\"undefined\"" && mainLinkOff == "\"https://example.com%5C/p\"",
+    let frameOff = decoded(await frameProbe())
+    check("no-dew-main-frame", mainOff == "undefined" && mainLinkOff == "https://example.com%5C/p",
           "typeof window.dew = \(mainOff ?? "nil") link = \(mainLinkOff ?? "nil")")
     check("no-dew-passkey-stand-ins", gateOff == "true", "navigator.credentials getter native = \(gateOff ?? "nil")")
-    check("no-dew-cross-site-frame", frameOff == "\"frame:undefined|https://example.com%5C/p\"", "frame=\(frameOff ?? "nil")")
+    check("no-dew-cross-site-frame", frameOff == "frame:undefined|https://example.com%5C/p", "frame=\(frameOff ?? "nil")")
     // The app's own script calls are refused for the visit (page tweaks, Hindsight, agents' reads…).
     let refused = await DeveloperMode.$bypassesNoDewGate.withValue(false) { () -> String in
       do { _ = try await h.evaluateJavaScript("1"); return "ran" } catch { return String(describing: error) }
