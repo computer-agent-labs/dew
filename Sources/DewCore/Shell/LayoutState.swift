@@ -151,6 +151,12 @@ public final class LayoutState {
     set {
       guard showLeftPanel != newValue else { return }
       leftPanelWidth = newValue ? savedLeftPanelWidth : 0
+      // Hidden (on purpose: the toggle, the command, the tour; the edge's hover hide holds off while a sidebar popover
+      // is open): an icon picker's or the "…" list's hold doesn't keep it out, they close with it.
+      if !newValue {
+        sidebarIconPickerHold = nil
+        sidebarButtonOverflowID = nil
+      }
     }
   }
 
@@ -213,17 +219,24 @@ public final class LayoutState {
   /// The main window's corner radius (read from the window at launch; the page cards are concentric with it).
   public var windowCornerRadius: CGFloat = ShellGeometry.defaultWindowCornerRadius
 
-  /// A popover anchored in the sidebar is open (keeps a floating sidebar open): a workspace's settings, or the create
-  /// menu. Setting it is the settings popovers' own flag: one closing late never clears the create menu's hold (or the
-  /// other way).
+  /// A popover anchored in the sidebar is open (keeps a floating sidebar open): a workspace's settings, the create
+  /// menu, a folder's or divider's icon picker, or the button row's "…" list. Setting it is the settings popovers' own flag: one closing late never
+  /// clears another's hold (or the other way).
   public var showingLeftPanelPopover: Bool {
-    get { showingSidebarSettingsPopover || showingSidebarCreateMenu }
+    get { showingSidebarSettingsPopover || showingSidebarCreateMenu || sidebarIconPickerHold != nil || sidebarButtonOverflowID != nil }
     set { showingSidebarSettingsPopover = newValue }
   }
   /// A workspace's settings popover hangs from the sidebar's title (`showingLeftPanelPopover`'s setter).
   public var showingSidebarSettingsPopover: Bool = false
   /// The create menu hangs from the sidebar's bottom-right "+" (`SidebarCreateButton`).
   public var showingSidebarCreateMenu: Bool = false
+  /// A folder's or divider's icon picker (Change Icon) hangs beside its row (`IconPickerPresenter`): its showing's own
+  /// token. Without the hold, a floating sidebar revealed by the edge could hide from under the open picker. A token,
+  /// not a flag: an older showing closing late (its row replaced while it faded out) never lets go of a newer one's.
+  public var sidebarIconPickerHold: UUID?
+  /// The sidebar's button row's "…" list is open (`ButtonCluster`, its place the sidebar): it hangs below the "…" and
+  /// reaches past a narrow panel. By the row's own id: the floating panel's row and the strip's are two.
+  public var sidebarButtonOverflowID: UUID?
 
   /// An extension popup hangs from its icon in the top bar's title pill: keeps a floating top bar shown (opened with a
   /// shortcut while it's hidden) until the popup closes.

@@ -384,6 +384,20 @@ final class LayoutStateTests: ShellTestCase {
 
     layout.showingLeftPanelPopover = false
     XCTAssertEqual(layout.effectiveLeftPanelWidth, 0)
+
+    // An icon picker's and the "…" list's holds: each keeps it out on its own; hiding it on purpose takes both back,
+    // and the workspace settings' own flag clearing doesn't (one popover closing never lets go of another's hold).
+    layout.isSmallWindow = true
+    layout.showLeftPanel = true
+    layout.sidebarIconPickerHold = UUID()
+    layout.sidebarButtonOverflowID = UUID()
+    layout.showingLeftPanelPopover = false
+    XCTAssertTrue(layout.keepsFloatingSidebarOpen)
+    // Hidden through the property itself, as focus mode, the registered command and the tour hide it.
+    layout.showLeftPanel = false
+    XCTAssertNil(layout.sidebarIconPickerHold)
+    XCTAssertNil(layout.sidebarButtonOverflowID)
+    XCTAssertFalse(layout.sidebarVisible, "hidden on purpose, the sidebar goes")
   }
 
   // MARK: - New: persistence (native plist values) and restore
