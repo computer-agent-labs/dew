@@ -43,13 +43,16 @@ final class CheatSheet: NSView {
   private var shownFade: CGFloat = 0
   private var observation: StateObservation?
   /// What `layout()` shows, as `takeState()` last read it: the palette's colours, Expert Mode, the sections;
-  /// and the width the list was last laid out at (it's laid out again only when they or the width change).
+  /// and the width the list was last laid out at.
   private var colors: PaletteColors
   private var expertOn = false
   private var shownSections: [(title: String, entries: [Entry])] = []
   private var listWidth: CGFloat = -1
-  /// The backing scale the list was last laid out at (a kept sheet can come back in another window's).
+  /// The backing scale the list was last built at (a kept sheet can come back in another window's).
   private var listScale: CGFloat = 0
+  /// The rows' content changed since the list was last built: the sections, the Side Page switch, the colours or the
+  /// appearance. A change of width alone moves the built rows (`FlippedList.reflow`) instead of building them again.
+  private var rowsChanged = true
 
   private struct Entry: Equatable { var id: String; var title: String; var keycaps: [String] }
 
@@ -142,11 +145,11 @@ final class CheatSheet: NSView {
       scroll.contentView.scroll(to: .zero)
       scroll.reflectScrolledClipView(scroll.contentView)
     }
-    let rowsChanged = newColors != colors || newSplit != includeSplitScreen || !Self.same(newSections, shownSections)
+    let changed = newColors != colors || newSplit != includeSplitScreen || !Self.same(newSections, shownSections)
     colors = newColors
     includeSplitScreen = newSplit
     shownSections = newSections
-    if rowsChanged { listWidth = -1 }
+    if changed { rowsChanged = true }
     needsLayout = true
   }
 
@@ -156,7 +159,7 @@ final class CheatSheet: NSView {
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    listWidth = -1
+    rowsChanged = true
     needsLayout = true
   }
 
@@ -277,31 +280,78 @@ final class CheatSheet: NSView {
     search.frame = CGRect(x: textX, y: 8 + (contentHeight - fieldHeight) / 2, width: max(0, width - textX - 5), height: fieldHeight)
     y = searchBox.frame.maxY
     scroll.frame = CGRect(x: inset + 10, y: y, width: width - 10, height: max(0, bounds.height - y))
-    // The rows again only when what they show, their width or the screen's scale changed (the list isn't rebuilt per
-    // layout pass).
+    // The rows built again only when what they show or the screen's scale changed; a new width alone (each step of a
+    // divider drag or a window resize) moves the built ones, as building them again at every step dropped about half
+    // a drag's frames.
     let scale = window?.backingScaleFactor ?? 2
-    if scroll.bounds.width != listWidth || scale != listScale {
+    if rowsChanged || scale != listScale {
+      rowsChanged = false
       listWidth = scroll.bounds.width
       listScale = scale
       list.layout(sections: shownSections.map { ($0.title, $0.entries.map { ($0.title, $0.keycaps) }) }, includeSplit: includeSplitScreen,
                   width: scroll.bounds.width, colors: colors, appearance: appearance, scale: scale)
+    } else if scroll.bounds.width != listWidth {
+      listWidth = scroll.bounds.width
+      list.reflow(width: listWidth)
     }
     updateTopEdge()
   }
 
-  /// The scrolling list: titles and rows, laid out by hand.
+  /// The scrolling list: titles and rows, laid out by hand. Built for its rows (`layout`), and moved to a new width
+  /// (`reflow`): the titles' widths, the rules and what sits in the key-cap column depend on it, and every label's
+  /// origin goes on the pixel grid again where the list now is (`Label`, `TextPixels`).
   final class FlippedList: NSView {
     override var isFlipped: Bool { true }
     private var labels: [NSTextField] = []
     private var lines: [CALayer] = []
     private var caps: [CALayer] = []
+    /// The titles, each with its frame as laid out (before `Label` put it on the pixel grid; its width is the list's).
+    private var headers: [(label: NSTextField, frame: CGRect)] = []
+    private var placed: [Row] = []
+    private var builtScale: CGFloat = 2
+
+    /// One row as laid out: its name's frame (before the pixel grid), its rule, and in the key-cap column (`column`
+    /// wide, at the trailing edge) its caps and the side page row's " + key" (its frame's x is worked out again).
+    private struct Row {
+      var label: NSTextField
+      var frame: CGRect
+      var line: CALayer
+      var column: CGFloat
+      var caps: [(layer: CALayer, width: CGFloat, margin: CGFloat)]
+      var plusKey: (label: NSTextField, frame: CGRect)?
+    }
+
+    /// The built rows at a new width, placed as `layout` places them at it: nothing made or removed. Each label is
+    /// given its frame as laid out, never the one it has: put on the grid from where it already was, a title drifted
+    /// half a pixel at a time over a drag's steps (3 pt by the end of one).
+    func reflow(width: CGFloat) {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      for (header, laid) in headers { header.frame = CGRect(x: laid.minX, y: laid.minY, width: width, height: laid.height) }
+      for row in placed {
+        row.label.frame = row.frame
+        let cx = width - row.column
+        let lineX = row.label.frame.maxX + 8 + 5
+        row.line.frame = CGRect(x: lineX, y: row.line.frame.minY, width: max(0, cx - 8 - 5 - lineX), height: row.line.frame.height)
+        // As `Keycap.place`: each cap's origin on the pixel grid.
+        var x = cx
+        for cap in row.caps {
+          cap.layer.frame.origin.x = (x * builtScale).rounded() / builtScale - cap.margin
+          x += cap.width
+        }
+        if let (plusKey, laid) = row.plusKey { plusKey.frame = CGRect(origin: CGPoint(x: x - 2, y: laid.minY), size: laid.size) }
+      }
+      frame.size.width = width
+      CATransaction.commit()
+    }
 
     func layout(sections: [(String, [(String, [String])])], includeSplit: Bool, width: CGFloat, colors: PaletteColors, appearance: NSAppearance,
                 scale: CGFloat) {
       labels.forEach { $0.removeFromSuperview() }
       lines.forEach { $0.removeFromSuperlayer() }
       caps.forEach { $0.removeFromSuperlayer() }
-      labels = []; lines = []; caps = []
+      labels = []; lines = []; caps = []; headers = []; placed = []
+      builtScale = scale
       wantsLayer = true
       let keycapWidth: CGFloat = includeSplit ? 110 : 92
       var y: CGFloat = 0
@@ -322,6 +372,7 @@ final class CheatSheet: NSView {
         y += 16
         let hs = header.intrinsicContentSize
         header.frame = CGRect(x: 0, y: y, width: width, height: hs.height)
+        headers.append((header, header.frame))
         addSubview(header)
         labels.append(header)
         y += hs.height + 4
@@ -364,13 +415,19 @@ final class CheatSheet: NSView {
                               width: max(0, cx - 8 - 5 - (label.frame.maxX + 8 + 5)), height: 1)
           layer?.addSublayer(line)
           lines.append(line)
+          let firstCap = caps.count
           if let host = layer { Keycap.place(drawn, in: &caps, parent: host, x: cx, midY: y + rowHeight / 2, scale: scale) }
+          var plus: (NSTextField, CGRect)?
           if let plusKey {
             let ps = plusKey.intrinsicContentSize
             plusKey.frame = CGRect(x: cx + drawn.reduce(0) { $0 + $1.layout.width } - 2, y: y + (rowHeight - ps.height) / 2, width: ps.width, height: ps.height)
+            plus = (plusKey, plusKey.frame)
             addSubview(plusKey)
             labels.append(plusKey)
           }
+          placed.append(Row(label: label, frame: CGRect(x: 0, y: y + (rowHeight - ls.height) / 2, width: ls.width, height: ls.height),
+                            line: line, column: max(keycapWidth, capsWidth),
+                            caps: zip(caps[firstCap...], drawn).map { ($0, $1.layout.width, $1.margin) }, plusKey: plus))
           y += rowHeight
         }
       }

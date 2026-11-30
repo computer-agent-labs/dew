@@ -222,5 +222,72 @@ extension UISuites {
       _ = ctx.capture(w, "cheatsheet-side-page-on")
       kept.model.includeSplitScreen = false
     }
+
+    // Divider drags: building all the sheet's rows again on every step (about 8 ms each) drops about half the drag's
+    // frames, so a new width alone moves the built rows; they must land where a sheet built at that width
+    // and place puts them, on the window's pixel grid (a title put on it from where it already was drifted 3 pt over
+    // one drag). In a window, its right edge still and its width changed in fractional steps, as a divider drag does.
+    s.test("side views: the cheat sheet at a new width keeps its built rows, placed as a sheet built there (a drag in fractional steps, narrower and wider; Side Page off and on)",
+           requires: [.shellDriver]) { ctx in
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let right: CGFloat = 900
+      @MainActor func window() -> NSWindow {
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: right + 40, height: 700), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        return window
+      }
+      @MainActor func make(width: CGFloat, sidePage: Bool, in window: NSWindow) -> CheatSheet {
+        let model = CheatSheetModel()
+        model.includeSplitScreen = sidePage
+        let sheet = CheatSheet(env: env, palette: app.palette, kept: model)
+        window.contentView?.addSubview(sheet)
+        resize(sheet, to: width)
+        return sheet
+      }
+      @MainActor func resize(_ sheet: CheatSheet, to width: CGFloat) {
+        sheet.frame = CGRect(x: right - width, y: 20, width: width, height: 640)
+        sheet.needsLayout = true
+        sheet.layoutSubtreeIfNeeded()
+      }
+      @MainActor func list(_ sheet: CheatSheet) -> NSView? { sheet.subviews.lazy.compactMap { $0 as? NSScrollView }.first?.documentView }
+      /// The list's frame, its labels' (text and frame) and its own layers' frames (the rules and key caps; not the
+      /// labels' backing layers), in order.
+      @MainActor func placed(_ sheet: CheatSheet) -> (texts: [String], frames: [CGRect], views: [ObjectIdentifier]) {
+        guard let list = list(sheet) else { return ([], [], []) }
+        let labels = list.subviews.compactMap { $0 as? NSTextField }
+        let layers = (list.layer?.sublayers ?? []).filter { !($0.delegate is NSView) }
+        return (labels.map(\.stringValue), [list.frame] + labels.map(\.frame) + layers.map(\.frame),
+                labels.map { ObjectIdentifier($0) } + layers.map { ObjectIdentifier($0) })
+      }
+      func near(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) < 0.001 && abs(a.minY - b.minY) < 0.001 && abs(a.width - b.width) < 0.001 && abs(a.height - b.height) < 0.001
+      }
+      let moving = window(), fresh = window()
+      ctx.onCleanup { moving.close(); fresh.close() }
+      for sidePage in [false, true] {
+        for (from, to) in [(CGFloat(400), CGFloat(260.3)), (260, 561.7), (400, 213.5)] {
+          let name = "\(Int(from)) to \(to) pt, Side Page \(sidePage ? "on" : "off")"
+          let sheet = make(width: from, sidePage: sidePage, in: moving)
+          let before = placed(sheet)
+          // A drag's steps: 7.37 pt apart, then the last one.
+          let step: CGFloat = to < from ? -7.37 : 7.37
+          var width = from
+          while (to - width) / step > 1 { width += step; resize(sheet, to: width) }
+          resize(sheet, to: to)
+          let moved = placed(sheet)
+          let built = make(width: to, sidePage: sidePage, in: fresh)
+          let expected = placed(built)
+          ctx.expect(!expected.texts.isEmpty && expected.texts.count > 20, "\(name): the sheet built its rows", "\(expected.texts.count) labels")
+          ctx.expect(moved.views == before.views, "\(name): the same rows, none made again")
+          let mismatch = zip(moved.frames, expected.frames).enumerated().first { !near($0.element.0, $0.element.1) }
+          ctx.expect(moved.texts == expected.texts && moved.frames.count == expected.frames.count && mismatch == nil,
+                     "\(name): placed as a sheet built there",
+                     mismatch.map { "item \($0.offset): \($0.element.0) against \($0.element.1)" } ?? "\(moved.frames.count) against \(expected.frames.count) frames")
+          sheet.removeFromSuperview()
+          built.removeFromSuperview()
+        }
+      }
+    }
   }
 }
