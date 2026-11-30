@@ -225,4 +225,35 @@ the same CEF and Chromium as above, built `--official` with every patch here app
   activation) and `dew_storage_access_refused_v1` (the refusals, to the app). No feature default changes. Without the
   exports the app changes nothing and shows none of its UI. Release engines have it from `4C4C443E` on.
 
+0051, 0053, 0055 and 0056 joined the 158 release engine together (2026-11-30): engine
+`4C4C44AC-5555-3144-A1FB-C1341F52E081` (`cef_binary_158.0.3+g8c29be2+chromium-158.0.8127.18_macosarm64_codecs_patched_official`),
+the same CEF and Chromium as above, built `--official` with every patch here applied in name order. None of them
+changes a feature default or touches os_crypt, the cookie store's code or profile storage.
+
+- `0051-form-signal-v4-o1-narrow.patch` (engine speed). Replaces `AutofillAgent`'s `QuerySelectorAll("input,select,textarea")` and single-field `<form>` false-latching with a fast per-turn coalesced Blink classifier (`chrome_client_impl.cc` + `autofill_agent.cc`, inspecting only the deduplicated dirty forms / form-less controls touched during the turn after post-insertion attributes settle, with bounded stack-buffer `<label>` scanning) and adds a C++ wake callback (`dew_set_form_wake_callback_v1`) so zero-JS subframes arm lazily without `ExecuteScript`. Exports `dew_native_form_signal_v4`, `dew_set_form_wake_callback_v1`, and `dew_blink_focused_control_is_candidate_v1`. Falls back cleanly to 0040 v3 / 0026 v2 when absent.
+
+- `0053-screen-share-picker-in-embedder.patch` (screen sharing picks a page, a window or a screen).
+  One CEF file, `cef/libcef/browser/media_access_query.cc`, after
+  0033's exports there. Six exports, no CEF API change: `dew_display_capture_set_handler_v1`, `_current_v1`,
+  `_hints_v1`, `_choose_v1`, `_stop_v1`, `_switch_v1`. With the handler set, a getDisplayMedia request (preferCurrentTab
+  too) is answered with the source the app picked: a page (tab capture) or a window or a screen picked in macOS's picker
+  (Chromium's native picker; the app turns on `UseSCContentSharingPicker` with the exports). Devices from Chrome's
+  `GetDevicesForDesktopCapture` without its notification UI; a window's sound is always its app's (never the Mac's
+  loopback a `windowAudio: "system"` page gets in Chrome), or none; the stream UI wraps CEF's own (the client's capture state)
+  and Chrome's capture indicator, and reports each share. Without the handler nothing changes. No feature default
+  changes in the engine itself.
+
+- `0055-fedcm-in-embedder.patch`. FedCM in Dew's windows,
+  with Chromium's bubble. Three files of `chrome/browser/ui/views/webid/`, no other patch touches them:
+  `fedcm_account_selection_view_desktop.{h,cc}` (no modal without a views top-level widget, so every FedCM dialog is the
+  bubble: button mode's modal dereferenced a null widget and crashed the browser; the bubble paints as active there, as
+  its buttons drew disabled under a parent that's never active; the ambient bubble's modal-only step ends the request;
+  the privacy and terms links open through the page's own `OpenURL`) and `fedcm_modal_dialog_view.cc`
+  (a counter around the IdP pop-up's `OpenURLFromTab`). Exports, `dew_*_v1`: `dew_fedcm_in_embedder_v1` (1) and
+  `dew_fedcm_popup_opening_v1` (non-zero inside that call, where CEF asks the embedder's `OnOpenURLFromTab`). No feature
+  default changes in the patch. Without the exports the app keeps FedCM off, both sides, as before. Release engines
+  have it from `4C4C44AC` on.
+
+- `0056-zero-js-subframe-bootstrap.patch` (depends on `0051` for `blink::DewFormElementIsCandidate`). Moves capture-time broken-link repair (`html_anchor_element.cc`, `hit_test_result.cc`, `event_dispatcher.cc`), trusted-input edit detection + recent input + form-submit / autofocused-input safety net (`event_dispatcher.cc`), print hold (`local_dom_window.cc`, `document.cc`), per-frame native hooks opt-in (`local_dom_window.cc`), and media/EME wake (`html_media_element.cc`, `audio_node.cc`, `media_keys.cc`, `navigator_request_media_key_system_access.cc`, `media_session.cc`) into Blink C++ hooks so clean HTTP subframes run with 0 bytes of Dew JS bootstrap (`window.dew`, `kFrameBootstrap`, Proxies, and capture listeners skipped until lazily armed). Exports `dew_native_broken_link_repair_v1`, `dew_set_trusted_input_callback_v1`, `dew_set_form_submit_callback_v1`, `dew_frame_had_recent_trusted_input_v1`, `dew_native_print_hold_v1`, `dew_set_frame_shown_v1`, `dew_set_frame_native_hooks_v1`, `dew_register_media_wake_v1`, and `dew_capture_media_hooks_v2`. Falls back to the JS bootstrap when absent or disabled via `DEW_ENGINE_NO_NATIVE_BOOTSTRAP=1`.
+
 Each patch is a unified diff relative to `chromium/src` (CEF's own files under `cef/`), applied with `git apply -p1`.
