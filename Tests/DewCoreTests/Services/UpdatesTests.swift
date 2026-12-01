@@ -428,14 +428,14 @@ final class UpdatesTests: XCTestCase {
 
   private func freshDefaults() -> UserDefaults { UserDefaults(suiteName: "UpdatesTests.nightly.\(UUID().uuidString)")! }
 
-  func testNightlyIsOnForAFreshInstallAndKeepsAnInstallsStoredValue() {
+  func testNightlyIsOffForAFreshInstallAndKeepsAnInstallsStoredValue() {
     let defaults = freshDefaults()
-    XCTAssertTrue(NightlyUpdates.isOn(defaults: defaults), "a fresh install: nightly")
-    XCTAssertEqual(defaults.object(forKey: NightlyUpdates.key) as? Bool, true, "stored")
-    // An install from before keeps what it had (a fresh install then was off).
+    XCTAssertFalse(NightlyUpdates.isOn(defaults: defaults), "a fresh install: stable")
+    XCTAssertEqual(defaults.object(forKey: NightlyUpdates.key) as? Bool, false, "stored")
+    // An install that stored a value keeps it (earlier builds started fresh installs on nightly).
     let earlier = freshDefaults()
-    earlier.set(false, forKey: NightlyUpdates.key)
-    XCTAssertFalse(NightlyUpdates.isOn(defaults: earlier))
+    earlier.set(true, forKey: NightlyUpdates.key)
+    XCTAssertTrue(NightlyUpdates.isOn(defaults: earlier))
     XCTAssertFalse(NightlyUpdates.isChosen(defaults: earlier), "installs from before count as not chosen")
   }
 
@@ -446,22 +446,22 @@ final class UpdatesTests: XCTestCase {
     var told = 0
     let observer = NotificationCenter.default.addObserver(forName: NightlyUpdates.didChange, object: nil, queue: nil) { _ in told += 1 }
     defer { NotificationCenter.default.removeObserver(observer) }
-    XCTAssertTrue(NightlyUpdates.applyServerChannel("stable", defaults: defaults))
-    XCTAssertFalse(NightlyUpdates.isOn(defaults: defaults))
-    XCTAssertFalse(NightlyUpdates.applyServerChannel("stable", defaults: defaults), "already there")
-    XCTAssertFalse(NightlyUpdates.applyServerChannel(nil, defaults: defaults))
-    XCTAssertFalse(NightlyUpdates.applyServerChannel("weekly", defaults: defaults))
-    XCTAssertFalse(NightlyUpdates.isOn(defaults: defaults))
     XCTAssertTrue(NightlyUpdates.applyServerChannel("nightly", defaults: defaults))
     XCTAssertTrue(NightlyUpdates.isOn(defaults: defaults))
-    XCTAssertEqual(told, 2)
-    NightlyUpdates.set(true, defaults: defaults)
-    XCTAssertTrue(NightlyUpdates.isChosen(defaults: defaults), "a flip that keeps the value is still a choice")
-    XCTAssertFalse(NightlyUpdates.applyServerChannel("stable", defaults: defaults))
+    XCTAssertFalse(NightlyUpdates.applyServerChannel("nightly", defaults: defaults), "already there")
+    XCTAssertFalse(NightlyUpdates.applyServerChannel(nil, defaults: defaults))
+    XCTAssertFalse(NightlyUpdates.applyServerChannel("weekly", defaults: defaults))
     XCTAssertTrue(NightlyUpdates.isOn(defaults: defaults))
+    XCTAssertTrue(NightlyUpdates.applyServerChannel("stable", defaults: defaults))
+    XCTAssertFalse(NightlyUpdates.isOn(defaults: defaults))
+    XCTAssertEqual(told, 2)
     NightlyUpdates.set(false, defaults: defaults)
+    XCTAssertTrue(NightlyUpdates.isChosen(defaults: defaults), "a flip that keeps the value is still a choice")
     XCTAssertFalse(NightlyUpdates.applyServerChannel("nightly", defaults: defaults))
     XCTAssertFalse(NightlyUpdates.isOn(defaults: defaults))
+    NightlyUpdates.set(true, defaults: defaults)
+    XCTAssertFalse(NightlyUpdates.applyServerChannel("stable", defaults: defaults))
+    XCTAssertTrue(NightlyUpdates.isOn(defaults: defaults))
     XCTAssertEqual(told, 3)
   }
 

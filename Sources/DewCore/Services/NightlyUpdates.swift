@@ -5,7 +5,8 @@ import Foundation
 /// without one the app reads `SUFeedURL` as before and shows no switch. App-wide, in the standard defaults (where
 /// Sparkle keeps its own), not per profile.
 ///
-/// On unless set otherwise: new installs get nightly. The server can move a Mac to either feed
+/// Off unless set otherwise; an install that stored a value keeps it (earlier builds started new installs on
+/// nightly). The server can move a Mac to either feed
 /// (`updateChannel` in the account's answer), but only while nobody on this Mac has flipped
 /// the switch themselves (`chosenKey`). Installs from before the marker count as not chosen. Turning it off while a
 /// newer nightly is installed waits for stable to pass it (Sparkle never downgrades).
@@ -26,12 +27,12 @@ public enum NightlyUpdates {
     betaFeedURL(info: info) != nil
   }
 
-  /// The switch: on when nothing is stored (stored then, so it reads the same for the rest of the launch).
+  /// The switch: off when nothing is stored (stored then, so it reads the same for the rest of the launch).
   @discardableResult
   public static func isOn(defaults: UserDefaults = .standard) -> Bool {
     if let stored = defaults.object(forKey: key) as? Bool { return stored }
-    defaults.set(true, forKey: key)
-    return true
+    defaults.set(false, forKey: key)
+    return false
   }
 
   /// Someone's own flip (Settings): stored, and the server's channel stops moving this Mac.

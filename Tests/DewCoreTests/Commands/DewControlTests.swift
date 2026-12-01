@@ -125,13 +125,13 @@ final class DewControlTests: XCTestCase {
     let defaults = UserDefaults(suiteName: "nightly-\(UUID())")!
     context.nightlyUpdatesDefaults = defaults
     XCTAssertFalse(DewSettings.isHidden("nightly-updates", env: env))
-    XCTAssertEqual(DewSettings.setting("nightly-updates")?.get(env), "true", "on unless set otherwise")
+    XCTAssertEqual(DewSettings.setting("nightly-updates")?.get(env), "false", "off unless set otherwise")
     let changed = expectation(forNotification: NightlyUpdates.didChange, object: nil)
-    XCTAssertEqual(try DewSettings.set("nightly-updates", to: "off", env: env), "false")
+    XCTAssertEqual(try DewSettings.set("nightly-updates", to: "on", env: env), "true")
     wait(for: [changed], timeout: 0)
     XCTAssertTrue(NightlyUpdates.isChosen(defaults: defaults), "the person's own choice")
-    XCTAssertFalse(NightlyUpdates.applyServerChannel("nightly", defaults: defaults), "the server's channel no longer moves it")
-    XCTAssertEqual(DewSettings.setting("nightly-updates")?.get(env), "false")
+    XCTAssertFalse(NightlyUpdates.applyServerChannel("stable", defaults: defaults), "the server's channel no longer moves it")
+    XCTAssertEqual(DewSettings.setting("nightly-updates")?.get(env), "true")
     XCTAssertFalse(DewSettings.syncs("nightly-updates"), "this Mac's own")
   }
 
