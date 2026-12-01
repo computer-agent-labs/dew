@@ -1074,7 +1074,8 @@ final class Toasts: NSView {
       case .accentAlt: palette.accentAlt
       }
       if let symbol = SymbolImages.image(toast.icon, pointSize: 16, weight: .semibold, color: iconColor, appearance: appearance, scale: scale) {
-        if symbol.isLayered {
+        // A shape, or Dew Agent's full-colour mark (never cut out of the ink: it came out an orange square).
+        if symbol.isLayered || symbol.isPicture {
           icon.mask = nil
           icon.backgroundColor = nil
           symbol.apply(to: icon)

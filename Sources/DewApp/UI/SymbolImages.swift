@@ -26,6 +26,8 @@ enum SymbolImages {
     let inkAlpha: CGFloat
     /// A single-layer picture's box in `size` (macOS 27, `SymbolOutlines.Placed.box`); nil otherwise.
     var pictureBox: CGRect? = nil
+    /// A full-colour picture, not a glyph to tint: Dew Agent's mark (`DewMark.drawsMark`). Shown as it is, never as a mask.
+    var isPicture = false
 
     /// Where the symbol's frame goes when SwiftUI centres the symbol in `container` (points, y down): a picture by its
     /// box, not its frame, the box's offset rounded to a pixel at `scale` in the container (on macOS 27 at 2x, 16 of
@@ -314,7 +316,7 @@ enum SymbolImages {
     if DewMark.drawsMark(name) {
       let side = DewMark.side(forPointSize: pointSize)
       guard let mark = DewMarkImage.image(points: side, appearance: appearance, scale: scale) else { return nil }
-      return Rendered(image: mark, size: CGSize(width: side, height: side), scale: scale, outline: nil, ink: nil, opaqueImage: nil, inkAlpha: 1)
+      return Rendered(image: mark, size: CGSize(width: side, height: side), scale: scale, outline: nil, ink: nil, opaqueImage: nil, inkAlpha: 1, isPicture: true)
     }
     var resolved = color
     appearance.performAsCurrentDrawingAppearance { resolved = color.usingColorSpace(.extendedSRGB) ?? color }
