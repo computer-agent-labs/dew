@@ -1144,6 +1144,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: A click on a modal's card keeps it; only a click beside it is a click out (UIModalClickInsideTests.swift)
       addModalClickInsideTests(s)
+      // A click on Peek or between its buttons never reaches the layer that closes it (UIClickThroughTests.swift)
+      addClickThroughTests(s)
 
       // MARK: Mini-window: "Open in" for links from other apps; every way out returns the page (UIMiniWindowReturnTests.swift)
       addMiniWindowReturnTests(s)
