@@ -9,7 +9,7 @@ import Foundation
 /// The floating bar (Space, ⇧⌘T, ⌘K, ⌘L, ⌥⌘N), onboarding, the tour and an incognito New Page keep today's modal.
 public enum NewPageSearchLook {
   /// Where the field and rows sit: the field card 58 pt tall (a 46 pt well, 6 round it) and 696 wide at 28 % of the pane;
-  /// the rows' card 5 % of the column past it each side (748 pt of rows at full width).
+  /// the rows' card 2.5 % of the column past it each side (714 pt of rows at full width).
   public static let spec = Spec()
 
   public struct Spec: Equatable, Sendable {
@@ -26,10 +26,10 @@ public enum NewPageSearchLook {
     /// well takes the rest.
     public var fieldPad: CGFloat = 6
     /// How far the rows' card reaches past the field card on each side, as a share of the column.
-    public var resultsOverhang: Double = 0.05
+    public var resultsOverhang: Double = 0.025
 
     public init(width: CGFloat = 680, fieldHeight: CGFloat = 46, top: Double = 0.28, maxRows: Int = 6, fontSize: CGFloat = 18,
-                fieldPad: CGFloat = 6, resultsOverhang: Double = 0.05) {
+                fieldPad: CGFloat = 6, resultsOverhang: Double = 0.025) {
       self.width = width
       self.fieldHeight = fieldHeight
       self.top = top
@@ -114,6 +114,8 @@ public enum NewPageSearchLook {
     /// still scroll on whole rows above it, and the band shows the last visible row's shadow (the next row's top, there,
     /// is its empty margin).
     public func list(rowsBottom: CGFloat, contentHeight: CGFloat, everyRowShown: Bool) -> (height: CGFloat, foot: CGFloat, inset: CGFloat) {
+      // No row shown (nothing typed, however many rows wait): no list, so no rows' card under the field.
+      guard rowsBottom > 0 else { return (0, Self.pad, 0) }
       let room = everyRowShown ? min(Self.pad, max(0, contentHeight - rowsBottom)) : min(Self.pad, Self.rowShadowReach)
       return (rowsBottom + room, Self.pad - room, everyRowShown ? 0 : room)
     }

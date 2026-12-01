@@ -15,11 +15,11 @@ import DewCore
 ///
 /// The glass (never solid): the picture stays sharp, and the field, rows and answer lie on `EmbossedCard`s in their
 /// page-glass mode (`EmbossedCard.PageGlass`): the New Page's own blurred picture inside their shape, a tint of the
-/// palette's background over it at the lowest level that passes design rule C10 (`NewPageSearchContrast.tint`), and the emboss. The
-/// field is carved into its card as a well (`CardSlice`), the rows on a card of their own under it, 5 % of the column
-/// wider each side (`NewPageSearchLook.Spec.cards`). The highlighted row is that glass one level up
-/// (`LazySearchRaisedRow`). While the blur is still being worked out the tint is the one that passes over the
-/// sharp picture (`NewPageSearchContrast.tint(pending:)`).
+/// palette's background over it at the lowest level that passes design rule C10 (`NewPageSearchContrast.tint`), and the
+/// emboss. The field is carved into its card as a well (`CardSlice`), the rows on a card of their own under it, 2.5 %
+/// of the column wider each side (`NewPageSearchLook.Spec.cards`). The highlighted row is that glass one level up
+/// (`LazySearchRaisedRow`). While the blur is still being worked out, the tint is the one that passes over the sharp
+/// picture (`NewPageSearchContrast.tint(pending:)`).
 ///
 /// The typing frost (`TypingFrost`): while this page's search has something in its field
 /// (`LazySearchModel.frostsItsNewPage`: text, or a mode or site-search chip; the field's focus, the window going inactive

@@ -175,9 +175,9 @@ final class NewPageSearchContrastTests: XCTestCase {
     if low.well < Contrast.text { failures.append("\(tag): placeholder in the well \(low.well)") }
   }
 
-  /// The cards' sizes: the field card 58 pt tall round a 46 pt well; the rows' card centred under it, 5 % of the column
-  /// past it on each side (680 → 748 pt of rows), the same both sides; a narrow pane shrinks the overhang first, never
-  /// below the field card's width; the last row's drop shadow never cut.
+  /// The cards' sizes: the field card 58 pt tall round a 46 pt well; the rows' card centred under it, 2.5 % of the
+  /// column past it on each side (680 → 714 pt of rows), the same both sides; a narrow pane shrinks the overhang first,
+  /// never below the field card's width; the last row's drop shadow never cut.
   func testTheCardsAndTheirSizes() {
     let spec = NewPageSearchLook.spec
     // Rows only once something is typed.
@@ -188,7 +188,7 @@ final class NewPageSearchContrastTests: XCTestCase {
     XCTAssertEqual(spec.columnWidth(in: 1400), 680)
     // The well 6 pt into its card; the rows' card 10 pt under it, 8 pt round the bar; the first row 8 pt into it.
     let field = CGRect(x: 258, y: 252, width: 684, height: 46)
-    let bar = CGRect(x: 226, y: 252, width: 748, height: 46 + spec.listGap + 270 + 8)
+    let bar = CGRect(x: 243, y: 252, width: 714, height: 46 + spec.listGap + 270 + 8)
     let cards = spec.cards(field: field, bar: bar, rowsShown: true)
     let rows = try? XCTUnwrap(cards.rows)
     XCTAssertEqual(cards.field, CGRect(x: 252, y: 246, width: 696, height: 58))
@@ -209,11 +209,15 @@ final class NewPageSearchContrastTests: XCTestCase {
     XCTAssertEqual(cut.height - 270, NewPageSearchLook.Spec.rowShadowReach, "room for the last visible row's shadow")
     XCTAssertEqual(cut.inset, cut.height - 270, "under the scrolling: the visible rows end on a whole row")
     XCTAssertEqual(cut.height + cut.foot, 270 + NewPageSearchLook.Spec.pad, "the card as tall as before")
+    // Nothing typed, with rows waiting (history, open pages): no list at all, so no thin rows' card under the field.
+    let rest = spec.list(rowsBottom: 0, contentHeight: 413, everyRowShown: false)
+    XCTAssertEqual(rest.height, 0, "no list at rest, so no rows' card")
+    XCTAssertEqual(rest.inset, 0)
 
     // As `NewPageSearchHost` lays them out, in the main pane, the captures' pane, panes just past the field and a narrow
     // Side pane: the rows' card centred under the field card, past it by exactly the same on both sides, never narrower,
     // inside the narrow-pane margins.
-    let overhangs: [String: CGFloat] = ["main 1200x760": 34, "captures 876x742": 34, "780": 18, "760": 8, "Side 420x742": 0, "Side 200": 0]
+    let overhangs: [String: CGFloat] = ["main 1200x760": 17, "captures 876x742": 17, "780": 17, "760": 8, "Side 420x742": 0, "Side 200": 0]
     for pane in Self.panes + [Pane(name: "780", size: CGSize(width: 780, height: 742), band: 40),
                               Pane(name: "760", size: CGSize(width: 760, height: 742), band: 40),
                               Pane(name: "Side 200", size: CGSize(width: 200, height: 600), band: 40)] {
@@ -234,11 +238,11 @@ final class NewPageSearchContrastTests: XCTestCase {
       XCTAssertGreaterThanOrEqual(rows.minX + NewPageSearchLook.Spec.pad, margin, tag)
       XCTAssertLessThanOrEqual(rows.maxX - NewPageSearchLook.Spec.pad, pane.size.width - margin, tag)
     }
-    // At full width: the field card 696 × 58; the rows 1.1 × the 680 pt column (748 pt), their card 764.
+    // At full width: the field card 696 × 58; the rows 1.05 × the 680 pt column (714 pt), their card 730.
     let main = Self.cards(Self.panes[0], rows: true)
     XCTAssertEqual(main.field.size, CGSize(width: 696, height: 58))
-    XCTAssertEqual(main.rows?.width, 696 + 2 * 34)
-    XCTAssertEqual((main.rows?.width ?? 0) - 2 * NewPageSearchLook.Spec.pad, 680 * 1.1, accuracy: 0.001)
+    XCTAssertEqual(main.rows?.width, 696 + 2 * 17)
+    XCTAssertEqual((main.rows?.width ?? 0) - 2 * NewPageSearchLook.Spec.pad, 680 * 1.05, accuracy: 0.001)
     // A narrower pane: the overhang goes first (the column keeps its 680), then the narrow-pane margins and the field.
     XCTAssertEqual(spec.columnWidth(in: 760), 680)
     XCTAssertEqual(spec.columnWidth(in: 420), 380)

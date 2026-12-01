@@ -154,6 +154,29 @@ final class NewPageSearchLooksProbe: E2ESuiteProvider {
           ("light", "D10-aurora", "D10", "light"), ("dark", "D10-aurora", "D10", "dark"),
         ]
         var missing: [String] = []
+        /// Nothing typed: the field alone, no rows' card under it, however many rows wait (history, open pages).
+        @MainActor func expectNoRowsCard(_ name: String) {
+          let found = pageSearch()
+          let rows = found?.host.cardFrames.rows
+          ctx.expect(found != nil && rows == nil, "\(name) at rest: no rows' card under the field",
+                     found == nil ? "no New Page search found" : rows.map { "rows card \($0)" } ?? "")
+        }
+        // Modern's ⌘T at rest, with history waiting (no empty rows card under the field). The sets after it run in the
+        // mode the run had.
+        let savedMode = system.env.settings.settings.shortcutMappingMode
+        system.env.setMappingMode(.modern)
+        await ctx.sleep(0.3)
+        await theme("light", "D1-clouds")
+        if await openNewPage("modern") {
+          await ctx.sleep(1.2)
+          expectNoRowsCard("modern light-D1")
+          ctx.capture(w, "final-rest-modern-light-D1")
+        } else {
+          missing.append("modern: no bar")
+        }
+        await closeAll()
+        system.env.setMappingMode(savedMode)
+        await ctx.sleep(0.3)
         for set in sets {
           await closeAll()
           await theme(set.appearance, set.scene)
@@ -163,6 +186,7 @@ final class NewPageSearchLooksProbe: E2ESuiteProvider {
           await ctx.sleep(1.2)
           await expectFrost(false, "\(name) focused, nothing typed")
           ctx.capture(w, "final-rest-\(name)")
+          expectNoRowsCard(name)
           for (state, text) in [("typed", "github"), ("answer", "12*7")] {
             await type(text)
             await expectFrost(true, "\(name) \(state)")
