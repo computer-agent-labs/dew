@@ -87,18 +87,6 @@ const root = path.resolve(args.root || path.join(scriptDir, '..', 'Tests', 'Fixt
 // The private side's fixtures (docs/public-repo.md), under the same paths: only without --root, and only when there.
 const privateRoot = args.root ? null : path.resolve(scriptDir, '..', 'Private', 'Tests', 'Fixtures');
 const roots = [root, ...(privateRoot && fs.existsSync(privateRoot) ? [privateRoot] : [])];
-/// Where `rel` is: under the public root, else under the private one when it has it there.
-function fixtureLocation(rel) {
-  const file = path.normalize(path.join(root, rel));
-  if (!file.startsWith(root)) return null;
-  if (fs.existsSync(file)) return file;
-  for (const extra of roots.slice(1)) {
-    const alt = path.normalize(path.join(extra, rel));
-    if (!alt.startsWith(extra)) continue;
-    if (fs.existsSync(alt)) return alt;
-  }
-  return file;
-}
 const host = args.host || '127.0.0.1';
 const quiet = !!args.quiet;
 const logStream = args.log ? fs.createWriteStream(args.log, {flags: 'a'}) : null;
@@ -223,11 +211,55 @@ function deterministicBytes(size, seed = 7) {
 }
 
 // ---------- static files ----------
+// Every fixture file is read into memory once, at start (2 MB), and served from there: a busy Mac's disk queue (a
+// host swapping) held fixture reads 10–37 s while the server itself answered at once, and the pages waiting on them
+// timed out. Nothing writes into the fixture folder during a run; a file that wasn't there at start is read from disk
+// as before.
+const preloaded = new Map();   // absolute path → Buffer
+const preloadedDirs = new Set();
+function preload(dir) {
+  let entries;
+  try { entries = fs.readdirSync(dir, {withFileTypes: true}); } catch { return; }
+  preloadedDirs.add(dir);
+  for (const e of entries) {
+    const full = path.join(dir, e.name);
+    let st;
+    try { st = fs.statSync(full); } catch { continue; }
+    if (st.isDirectory()) preload(full);
+    else if (st.isFile()) { try { preloaded.set(full, fs.readFileSync(full)); } catch {} }
+  }
+}
+for (const r of roots) preload(r);
+
+/// Where `rel` is: under the public root, else under the private one when it has it there.
+function fixtureLocation(rel) {
+  const file = path.normalize(path.join(root, rel));
+  if (!file.startsWith(root)) return null;
+  if (preloaded.has(file) || preloadedDirs.has(file) || preloadedDirs.has(file.replace(/\/$/, '')) || fs.existsSync(file)) return file;
+  for (const extra of roots.slice(1)) {
+    const alt = path.normalize(path.join(extra, rel));
+    if (!alt.startsWith(extra)) continue;
+    if (preloaded.has(alt) || preloadedDirs.has(alt) || preloadedDirs.has(alt.replace(/\/$/, '')) || fs.existsSync(alt)) return alt;
+  }
+  return file;
+}
+
+/// The fixture file at `file` (absolute, inside the root): read from disk only when it wasn't there at start.
+function fixtureFile(file) {
+  return preloaded.get(file) ?? fs.readFileSync(file);
+}
+
 function serveStatic(req, res, pathname, cacheControl = 'no-store') {
   let rel = decodeURIComponent(pathname);
   if (rel.includes('\0')) return send(res, 400, 'bad path');
   let file = fixtureLocation(rel);
   if (!file) return send(res, 403, 'forbidden');
+  if (preloadedDirs.has(file) || preloadedDirs.has(file.replace(/\/$/, ''))) {
+    if (!pathname.endsWith('/')) return send(res, 301, '', {Location: pathname + '/'});
+    file = path.join(file, 'index.html');
+  }
+  const kept = preloaded.get(file);
+  if (kept) return serveBuffer(req, res, file, kept, cacheControl);
   let st;
   try { st = fs.statSync(file); } catch { return notFound(res, pathname); }
   if (st.isDirectory()) {
@@ -253,6 +285,26 @@ function serveStatic(req, res, pathname, cacheControl = 'no-store') {
   res.writeHead(200, {...headers, 'Content-Length': st.size});
   if (req.method === 'HEAD') return res.end();
   fs.createReadStream(file).pipe(res);
+}
+
+/// A preloaded file, with the headers and byte ranges `serveStatic` gives one read from disk.
+function serveBuffer(req, res, file, data, cacheControl) {
+  const type = MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
+  const headers = {'Content-Type': type, 'Cache-Control': cacheControl, 'Accept-Ranges': 'bytes'};
+  const range = req.headers.range && /^bytes=(\d*)-(\d*)$/.exec(req.headers.range);
+  if (range) {
+    let start = range[1] === '' ? data.length - Number(range[2]) : Number(range[1]);
+    let end = range[1] !== '' && range[2] !== '' ? Number(range[2]) : data.length - 1;
+    if (start < 0) start = 0;
+    end = Math.min(end, data.length - 1);
+    if (start > end || start >= data.length) {
+      res.writeHead(416, {'Content-Range': `bytes */${data.length}`}); return res.end();
+    }
+    res.writeHead(206, {...headers, 'Content-Range': `bytes ${start}-${end}/${data.length}`, 'Content-Length': end - start + 1});
+    return res.end(req.method === 'HEAD' ? undefined : data.subarray(start, end + 1));
+  }
+  res.writeHead(200, {...headers, 'Content-Length': data.length});
+  res.end(req.method === 'HEAD' ? undefined : data);
 }
 
 function notFound(res, pathname) {
@@ -538,7 +590,7 @@ async function route(req, res, url, isAlt) {
   if (p === '/favicon.svg') {
     // A drawn mark like a real site's, at the root as sites keep theirs (Dew Agent's site card draws only root icons).
     if (q.get('shape') === 'comment') {
-      return send(res, 200, fs.readFileSync(fixtureLocation('dew-agent/agent-comment-icon.svg')), {'Content-Type': 'image/svg+xml'});
+      return send(res, 200, fixtureFile(fixtureLocation('dew-agent/agent-comment-icon.svg')), {'Content-Type': 'image/svg+xml'});
     }
     const c = hex(q.get('color'), '#6b4eff');
     return send(res, 200, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="${c}"/></svg>`, {'Content-Type': 'image/svg+xml'});
