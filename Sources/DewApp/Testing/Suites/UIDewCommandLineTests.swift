@@ -1448,17 +1448,17 @@ extension UISuites {
       if folder.isCollapsed { app.actions.toggleCollapse(folder) }
       let wasClassic = app.preferences.classicSidebar
       ctx.onCleanup { app.setBoolPreference(.classicSidebar, wasClassic) }
-      for safe in [true, false] {
-        let mode = safe ? "Classic sidebar on" : "Classic sidebar off"
-        app.setBoolPreference(.classicSidebar, safe)
+      for classic in [true, false] {
+        let mode = classic ? "Classic sidebar on" : "Classic sidebar off"
+        app.setBoolPreference(.classicSidebar, classic)
         try await ctx.waitUntil("\(mode): its sidebar", timeout: 3) {
-          app.workspaceRow.isOn == !safe && app.preferences.lockedSectionEnabled == !safe && app.layout.sidebarVisible
+          app.workspaceRow.isOn == !classic && app.preferences.lockedSectionEnabled == !classic && app.layout.sidebarVisible
         }
         for page in t.order {
           try await ctx.waitUntil("\(mode): a page row's element", timeout: 5) { Self.axElement(identifier: "tabRow.\(page)") != nil }
         }
         try await ctx.waitUntil("\(mode): the extension's button", timeout: 5) { Self.axElement(identifier: extensionID)?.value == "active" }
-        if safe {
+        if classic {
           try await ctx.waitUntil("\(mode): the workspace's tile in the column", timeout: 5) {
             Self.axElement(identifier: "workspaceTile.\(t.ws)") != nil
           }

@@ -234,6 +234,9 @@ final class PreferencesParityTests: XCTestCase {
       ("flagged, the workspace row on from before", nil, true, [flag], true, true, false),
       ("unflagged, past setup", nil, nil, [], true, false, false),
       ("unflagged, stored on", true, nil, ["developer"], true, false, false),
+      // Flags an older build cached, from before the flag had this name: known, so not flagged. The rollout must
+      // reach that cache with the new name before this build launches, or the switch hides at launch.
+      ("flags cached by an older build, without the new name", nil, nil, ["an_older_flag_name"], true, false, false),
       ("a new account, flags not known yet", nil, nil, nil, false, true, false),
       ("past setup, flags not known yet", nil, nil, nil, true, true, true),
     ]

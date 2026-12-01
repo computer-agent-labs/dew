@@ -115,7 +115,7 @@ public final class Preferences {
   /// over, else the default.
   public static func lockedSectionEnabled(in defaults: UserDefaults) -> Bool {
     guard classicSidebarShownDefault else { return true }
-    if let safe = defaults.object(forKey: Keys.classicSidebar) as? Bool { return !safe }
+    if let classic = defaults.object(forKey: Keys.classicSidebar) as? Bool { return !classic }
     if let row = defaults.object(forKey: Keys.legacyWorkspaceRow) as? Bool { return row }
     return !classicSidebarDefault
   }

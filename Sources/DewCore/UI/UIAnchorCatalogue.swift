@@ -119,7 +119,7 @@ extension UIAnchors {
     "peek-locked-page-links": SettingPlace("Peek links from pinned pages", .pagesAndLinks),
     "local-projects": SettingPlace("Show the project behind local pages", .pagesAndLinks),
     "local-projects-keep-servers": SettingPlace("Keep dev servers running when Dew quits", .pagesAndLinks),
-    "locked-pages-first": SettingPlace("Keep pinned pages on top", .pagesAndLinks, shownWhen: "with Classic sidebar on"),
+    "locked-pages-first": SettingPlace("Keep pinned pages on top", .pagesAndLinks, shownWhen: "with \(Preferences.classicSidebarTitle()) on"),
     // The row's own title (also in Waypoints' footer), so it can't drift from it.
     "link-preview": SettingPlace(LinkPreviewMode.settingTitle, .pagesAndLinks),
     "notifications": SettingPlace("Notifications from workspaces", .websiteSettings(.settings)),

@@ -622,7 +622,7 @@ final class WorkspaceColumnPreview: NSView {
       applets = app.library.applets(for: ws).map(\.id)
       editsApplets = app.actions.editsApplets(in: ws)
       // Classic sidebar: the fixed line, or the list's own line and `titleToList` (what that reads).
-      // Never the line over the Agents hub's list (`WorkspaceColumnPreview`'s `classicSidebar`).
+      // The Agents hub's list always has the list's own line, never the fixed one.
       lockedSection = app.preferences.lockedSectionEnabled || ws.isAgents
       if lockedSection { titleToList = Sidebar.titleToList(of: ws) }
     }
