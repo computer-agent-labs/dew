@@ -4,11 +4,12 @@ import Observation
 /// Where the dragged page would land: next to `tab`, above or below it (the projection anchor), in `membership`'s folder
 /// section (`FolderLayout`): next to a page, its section; above a folder's first page, in the folder or right above it.
 /// In Main it's on one side of the hairline (`locked`, `LockedSection`): the page dropped there takes that side's lock.
+/// The Side section has no line: a slot there is never locked.
 public struct DropSlot: Equatable {
   public var tab: BrowserTab
   public var above: Bool
   public var membership: FolderMembership?
-  /// Above its list's line: in the Locked section, or among the split screen's locked pages.
+  /// Above Main's hairline: in the Locked section.
   public var locked: Bool
   /// In `tab`'s section.
   @MainActor
@@ -51,8 +52,6 @@ public enum SidebarDropTarget: Hashable {
   /// Main's "Drop here to lock" area and the hairline's row under it: the end of the Locked section
   /// (`TabDragSession.enterLockedSection`).
   case lockedSection
-  /// The Side section's line: the end of its locked pages (`TabDragSession.enterSideLockedSection`).
-  case sideLockedSection
 }
 
 /// State of an in-progress tab drag (a projection model).
@@ -401,8 +400,7 @@ public final class TabDragSession {
         .first { !LockedSection.holds($0) && !$0.families.isEmpty }?.families.first?.root
       draggedPosition = first.map { DropSlot(tab: $0, above: true, membership: nil, locked: false) }
     case .side:
-      // The first place under the split screen's line.
-      draggedPosition = workspace.secondaryTabs.first(where: { !isSelected($0) && !LockedSection.contains($0) })
+      draggedPosition = workspace.secondaryTabs.first(where: { !isSelected($0) })
         .map { DropSlot(tab: $0, above: true, membership: nil, locked: false) }
     }
     if draggedIsSubTab != false { draggedIsSubTab = false }
@@ -438,15 +436,6 @@ public final class TabDragSession {
     hoveredTarget = .lockedSection
   }
 
-  /// Entering the Side section's line: the end of its locked pages, the page locked there. No slot when no other page
-  /// is above the line: the line is the target then (`TabDropResolver.dropOnSideLockedSection`).
-  public func enterSideLockedSection(in workspace: Workspace) {
-    let last = workspace.secondaryTabs.last { !isSelected($0) && LockedSection.contains($0) }
-    draggedPosition = last.map { DropSlot(tab: $0, above: false, membership: nil, locked: true) }
-    if draggedIsSubTab != false { draggedIsSubTab = false }
-    hoveredTarget = .sideLockedSection
-  }
-
   /// Pointer on a drop target that isn't a slot in the list (workspace tile, "+", split screen, applets, a section's
   /// empty area). One target at a time, and a release drops the page on the target shown: the list shows no slot
   /// meanwhile, the page in its place. Returns true when a haptic
@@ -461,7 +450,7 @@ public final class TabDragSession {
     if draggedPosition != nil { draggedPosition = nil }
     switch target {
     case .workspace, .newWorkspaceButton, .applets, .emptyArea, .folder: return true
-    case .splitScreen, .pairWithMain, .createPage, .lockedSection, .sideLockedSection: return false
+    case .splitScreen, .pairWithMain, .createPage, .lockedSection: return false
     }
   }
 

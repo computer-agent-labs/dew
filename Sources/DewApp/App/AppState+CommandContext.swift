@@ -1359,6 +1359,7 @@ extension AppState: CommandContext {
                       historyEntryID: entry,
                       isPrivate: isPrivate, privateWorkspaceID: tab.privateWorkspaceID)
     snapshot.pageName = tab.pageName
+    snapshot.canPin = LockedSection.canPin(tab)
     if let state = browser?.state {
       snapshot.isCapturingCamera = state.isCapturingCamera
       snapshot.isCapturingMicrophone = state.isCapturingMicrophone

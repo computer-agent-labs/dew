@@ -1850,15 +1850,18 @@ final class FolderLayoutTests: XCTestCase {
   }
 
   /// A locked page in a folder under the hairline (data from before the Locked section, or a Mac on an earlier build),
-  /// back from the split screen: it shows on its lock's side, above the hairline, out of that folder (`LockedSection`).
+  /// back from the split screen with its pin (⇧→ then ⇧←: the trip gives back the pin the split screen took): it shows
+  /// on its lock's side, above the hairline, out of that folder (`LockedSection`).
   func testALockedPageBackFromTheSplitScreenLeavesAFolderUnderTheHairline() {
     let mail = tab("mail"); let docs = tab("docs"); let notes = tab("notes")
     docs.locked = true
     let home = folder("Home"); let work = folder("Work")
     put(mail, in: home); put(docs, in: work); put(notes, in: work)
     FolderLayout.normalize(ws)
-    actions.toggleTabInSideView(docs)
-    actions.toggleTabInSideView(docs)
+    actions.toggleTabInSideView(docs, roundTrip: true)
+    XCTAssertFalse(docs.locked, "nothing is pinned in the split screen")
+    actions.toggleTabInSideView(docs, roundTrip: true)
+    XCTAssertTrue(docs.locked)
     XCTAssertNil(docs.membership)
     XCTAssertEqual(shown, ["docs", "[Home]", "mail", "[Work]", "notes"])
   }

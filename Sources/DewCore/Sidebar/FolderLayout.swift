@@ -495,24 +495,6 @@ public enum FolderLayout {
       }
       changed = true
     }
-    // The split screen's list: its locked pages first, above its line (`LockedSection.contains`), each list in its order
-    // and in the places side pages have in the array.
-    var hasUnlockedSide = false
-    var sideOutOfOrder = false
-    for tab in array where tab.displayInSideView {
-      if LockedSection.contains(tab) {
-        if hasUnlockedSide { sideOutOfOrder = true; break }
-      } else {
-        hasUnlockedSide = true
-      }
-    }
-    if sideOutOfOrder {
-      let sidePlaces = array.indices.filter { array[$0].displayInSideView }
-      let side = sidePlaces.map { array[$0] }
-      let ordered = side.filter(LockedSection.contains) + side.filter { !LockedSection.contains($0) }
-      for (place, tab) in zip(sidePlaces, ordered) { array[place] = tab }
-      changed = true
-    }
     if changed { workspace.reorderTabs(array) }
     guard !workspace.folders.isEmpty else { return }
     // Anchors: the pages around each folder, where it shows, on its own side of the hairline (a locked folder without

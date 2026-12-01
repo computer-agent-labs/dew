@@ -1805,7 +1805,6 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     switch row.kind {
     case .header: return TabListRowMetrics.dividerHeight(atTop: isListTop(index, in: table))
     case .actions: return TabListRowMetrics.actionsRowHeight(atTop: index == 0)
-    case .sideLockLine: return TabListRowMetrics.sideLockLineHeight
     case .lockDropArea(let taken):
       let height = TabListRowMetrics.lockDropAreaHeight(width: table.bounds.width, explains: explainsSections)
       return taken ? height - Metrics.tabRowPitch : height
@@ -3195,8 +3194,6 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
           let metrics = stuckLockDropMetrics(in: table, anchor: anchors(in: table).first { $0.section == .main })
           label = .init(section: .main, top: pin.top, height: height + metrics.extra,
                         baseHeight: height, titleHeight: 0, dropHeight: metrics.dropHeight)
-        case .sideLockLine?:
-          label = .init(section: .side, top: pin.top, height: height)
         default: break
         }
       }
@@ -3438,7 +3435,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   func isBlankSpace(row index: Int, in table: NSTableView) -> Bool {
     guard let listRow = row(index, in: table) else { return true }
     switch listRow.kind {
-    case .lockDropArea, .sideLockLine, .emptyDropArea: return true
+    case .lockDropArea, .emptyDropArea: return true
     default: return false
     }
   }
@@ -3447,7 +3444,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   func isEmptySpace(row index: Int, in table: NSTableView) -> Bool {
     guard let listRow = row(index, in: table) else { return true }
     switch listRow.kind {
-    case .header, .actions, .lockDropArea, .sideLockLine, .createPage, .emptyDropArea, .newChat, .liveWall, .hubHeader: return true
+    case .header, .actions, .lockDropArea, .createPage, .emptyDropArea, .newChat, .liveWall, .hubHeader: return true
     case .tab, .folder, .divider, .folderDropArea: return false
     }
   }

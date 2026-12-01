@@ -651,11 +651,11 @@ final class TabRow: NSView {
   /// The row draws a pair's two halves: a side page attached, the main page not being renamed or dragged.
   private var pairHalves: Bool { shown.pair != nil && !shown.renaming && !shown.dragged }
 
-  /// The lock shows on a row hovered a moment (to lock it), and on a locked one: always where nothing else says it's
-  /// locked (a page not yet in its place), but above a line (the Locked section, the Side section's
-  /// locked pages) only with the pointer, at once: the place says they're locked (`TabRow.showsLock`).
+  /// The lock shows on a row hovered a moment (to lock it; not a side page's, which can't be, `LockedSection.canPin`),
+  /// and on a locked one: always where nothing else says it's locked (a page not yet in its place), but above the
+  /// hairline only with the pointer, at once: the place says they're locked (`TabRow.showsLock`).
   private var showsLock: Bool {
-    if isLongHovered && hovered { return true }
+    if isLongHovered && hovered, shown.locked || shown.pinnable { return true }
     guard shown.locked else { return false }
     return hovered || shown.lockAtRest
   }
@@ -1229,6 +1229,8 @@ final class TabRow: NSView {
     /// A page that closes by itself or a new page, unlocked.
     var italic = false
     var locked = false
+    /// It can be pinned (`LockedSection.canPin`): not a side page.
+    var pinnable = true
     /// Locked, and its lock shows without the pointer: Classic sidebar (no line), a page not above its list's line.
     var lockAtRest = false
     var audible = false
@@ -1381,6 +1383,7 @@ final class TabRow: NSView {
         : (report?.title).map { "\($0)" } ?? titleFed?.title ?? tab.drawnRowTitle
       loaded = titleFed.map { $0.isNativePage || !$0.notLoaded } ?? (tab.isNativePage || !tab.liveState.isNotLoaded)
       locked = tab.locked
+      pinnable = LockedSection.canPin(tab)
       italic = !tab.locked && (titleFed?.isNewPage ?? tab.isNewPage)
       // The switch is read from the preferences too, which the row observes (`TabRow.showsLock`): Classic sidebar's
       // flip keeps the rows' cells (`RowUpdate.keep`, no new page handed to the row), so the row draws again for it by

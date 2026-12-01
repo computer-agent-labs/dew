@@ -274,7 +274,7 @@ final class TabRemovalUseCaseTests: XCTestCase {
     _ = z
 
     // No neighbour left, or it was first: the top of its section, where a new page goes: first under
-    // the hairline, right under the split screen's line. With Classic sidebar on: the bottom, or the top when it was first.
+    // the hairline, the split screen's first (it has no line). With Classic sidebar on: the bottom, or the top when it was first.
     func close(_ pages: BrowserTab...) { for page in pages { page.liveState.pendingDeletion = true; workspace.removeFromTabs(page) } }
     func putBack(_ page: BrowserTab, _ spot: PageSpot) { page.liveState.pendingDeletion = false; workspace.put(page, at: spot) }
     let neighboursClosed = {
@@ -293,15 +293,14 @@ final class TabRemovalUseCaseTests: XCTestCase {
     }
     let rows: [(label: String, classic: Bool, run: () -> Void, expected: [String])] = [
       ("Main, its neighbours closed too: first under the hairline", false, neighboursClosed, ["L", "b", "d"]),
-      ("Side, its neighbours closed too: right under the split screen's line", false, {
-        let m = self.tab("m"); let l = self.tab("SL"); let s1 = self.tab("s1"); let s2 = self.tab("s2"); let s3 = self.tab("s3")
+      ("Side, its neighbours closed too: the split screen's first", false, {
+        let m = self.tab("m"); self.tab("s0"); let s1 = self.tab("s1"); let s2 = self.tab("s2"); let s3 = self.tab("s3")
         self.tab("s4")
         for page in self.workspace.tabs where page !== m { page.displayInSideView = true }
-        l.locked = true
         let spot = PageSpot(of: s2, in: self.workspace)
         close(s1, s2, s3)
         putBack(s2, spot)
-      }, ["m", "SL", "s2", "s4"]),
+      }, ["m", "s2", "s0", "s4"]),
       ("Main, it was first, a locked page above the hairline since: first under it", false, wasFirst, ["L", "a", "c"]),
       ("Classic sidebar, its neighbours closed too: the bottom", true, neighboursClosed, ["L", "d", "b"]),
       ("Classic sidebar, it was first: the top", true, wasFirst, ["a", "L", "c"]),

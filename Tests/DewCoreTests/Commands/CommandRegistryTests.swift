@@ -102,6 +102,11 @@ final class CommandRegistryTests: XCTestCase {
     context.setTabLocked([context.tabs[1].id], locked: true)
     XCTAssertEqual(disabled(.unlockSidePage), false)
     XCTAssertEqual(disabled(.lockSidePage), true)
+    // A page in the Side section (not paired with the main page): Pin side page is off, and says why.
+    context.setTabLocked([context.tabs[1].id], locked: false)
+    context.tabs[1].canPin = false
+    XCTAssertEqual(disabled(.lockSidePage), true)
+    XCTAssertEqual(env.row(.lockSidePage)?.subtitle, BrowserActions.sidePagesCantBePinned)
   }
 
   func testPersistedIDsKeepOldTypos() {

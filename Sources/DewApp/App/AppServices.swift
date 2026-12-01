@@ -347,7 +347,8 @@ final class AppServices {
   }
 
   func settleLockedSection(alreadyNormalized: Bool = false) {
-    guard LockedSection.isEnabled else { return }
+    // Classic sidebar: only side pages let go of a pin they can't have (`LockedSection.repair`).
+    guard LockedSection.isEnabled else { return actions.repairLockedSections() }
     let migrated = readLaunchAppState(AppStateKey.didMigrateLockedSection) != nil
     actions.repairLockedSections(migrating: !migrated)
     if !alreadyNormalized {

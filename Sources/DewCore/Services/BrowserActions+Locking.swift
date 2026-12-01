@@ -2,7 +2,7 @@ import Foundation
 
 /// Locking pages and folders, and their place in the Locked section (`LockedSection`): a Main page
 /// that's locked goes above the workspace's hairline, one unlocked comes down under the New Page button, and a folder
-/// is locked or unlocked with its pages. Each is one Undo.
+/// is locked or unlocked with its pages. Each is one Undo. A page in the Side section isn't locked (`LockedSection.canPin`).
 extension BrowserActions {
   // MARK: The lock itself
 
@@ -14,8 +14,8 @@ extension BrowserActions {
   /// under it is locked (`LockedSection`; the caller's `FolderLayout.normalize` puts them there).
   /// With Classic sidebar on, nothing: a drop, a folder or a section doesn't change a page's lock there.
   public func applyLock(_ locked: Bool, to tab: BrowserTab) {
-    // Nothing is locked in Quick, whatever `LockedSection.isEnabled` is.
-    if locked, tab.workspace?.isQuick == true { return }
+    // Nothing is locked in Quick, whatever `LockedSection.isEnabled` is, nor in the Side section.
+    if locked, tab.workspace?.isQuick == true || !LockedSection.canPin(tab) { return }
     guard LockedSection.isEnabled, tab.locked != locked else { return }
     tab.locked = locked
     tab.lockedURL = locked && !tab.isNewPage ? tab.url : nil
@@ -23,11 +23,34 @@ extension BrowserActions {
       for child in tab.childTabs where child.locked && FolderLayout.isMain(child) && !child.liveState.pendingDeletion {
         LockedSection.promote(child)
       }
-    } else if !locked, tab.displayInSideView, LockedSection.sideRoot(of: tab) === tab {
-      // The split screen's line, as Main's: its locked subpages stay above it, pages of their own.
-      for child in tab.childTabs where child.locked && child.displayInSideView && !child.liveState.pendingDeletion {
-        LockedSection.promote(child)
-      }
+    }
+  }
+
+  /// A page going to the Side section, and its subpages going with it (`withSubpages`), let go of their pins: nothing
+  /// is pinned there (`LockedSection.canPin`), a page paired with a main page included. Returns the pins it took, with their pinned addresses, for the way back (`SideTrip.pins`, `repin`). The move's own
+  /// Undo gives them back.
+  @discardableResult
+  func unpinGoingToSide(_ tab: BrowserTab, withSubpages: Bool) -> [SideTrip.Pin] {
+    // (Agents keeps its pages' pins beside a thread: they stay in its rows.)
+    guard tab.workspace?.isAgents != true else { return [] }
+    let pages = [tab] + (withSubpages ? tab.childTabs : [])
+    var pins: [SideTrip.Pin] = []
+    for page in pages where page.locked {
+      pins.append(.init(tab: page, url: page.lockedURL))
+      page.locked = false
+      page.lockedURL = nil
+    }
+    return pins
+  }
+
+  /// The pins a page and its subpages let go of on their way to the split screen (`unpinGoingToSide`), back with them
+  /// in Main: each page still in `workspace`, where it can be pinned. The caller puts them on their side of the
+  /// hairline.
+  func repin(_ pins: [SideTrip.Pin], in workspace: Workspace) {
+    for pin in pins {
+      guard let page = pin.tab, page.workspace === workspace, !page.locked, LockedSection.canPin(page) else { continue }
+      page.locked = true
+      page.lockedURL = pin.url
     }
   }
 
@@ -71,6 +94,7 @@ extension BrowserActions {
 
   public func toggleLock(_ tab: BrowserTab, notify: Bool = true) {
     if !tab.locked, tab.workspace?.isQuick == true { return refuseLockInQuick() }
+    if !tab.locked, !LockedSection.canPin(tab) { return refuseLockInSide(paired: tab.workspace?.attachedMain(of: tab) != nil) }
     let undoable = setLocked(!tab.locked, [tab])
     guard notify else { return }
     let title = tab.titleForTabRow
@@ -82,7 +106,10 @@ extension BrowserActions {
 
   public func lockTabs(_ tabs: [BrowserTab], locked: Bool) {
     if locked, tabs.contains(where: { $0.workspace?.isQuick == true }) { return refuseLockInQuick() }
-    let targets = TabLockingUseCase.selectionToLock(from: tabs)
+    // Side pages in the selection stay as they are: pinned are the others.
+    let pinnable = locked ? tabs.filter(LockedSection.canPin) : tabs
+    if pinnable.isEmpty, !tabs.isEmpty { return refuseLockInSide(paired: false) }
+    let targets = TabLockingUseCase.selectionToLock(from: pinnable)
     let undoable = setLocked(locked, targets)
     fx.present(toast: .init(title: " \(targets.count) \(targets.count == 1 ? "page" : "pages") \(locked ? "pinned" : "unpinned")",
                             icon: locked ? "dew.pin.fill" : "dew.pin.slash.fill", showsUndo: undoable))
@@ -93,8 +120,8 @@ extension BrowserActions {
   /// (not when no lock changed, nor for pages in no workspace: the toast offers Undo only then).
   @discardableResult
   private func setLocked(_ locked: Bool, _ tabs: [BrowserTab]) -> Bool {
-    // (Not in Quick, Classic sidebar or not.)
-    let changing = tabs.filter { $0.locked != locked && !(locked && $0.workspace?.isQuick == true) }
+    // (Not in Quick or the Side section, Classic sidebar or not.)
+    let changing = tabs.filter { $0.locked != locked && !(locked && ($0.workspace?.isQuick == true || !LockedSection.canPin($0))) }
     guard !changing.isEmpty else { return false }
     // Lock, Lock all and the lock commands all come here (docs/analytics.md).
     if changing.contains(where: { $0.workspace?.isPrivate != true }) { Analytics.capture(.pageLockChanged(locked: locked, pages: changing.count)) }
@@ -155,20 +182,11 @@ extension BrowserActions {
   /// - a subpage locked under a page that isn't above the hairline: a page of its own, at the Locked section's end
   ///   (as Done on its page already leaves a locked subpage on its own); under a page above it, it stays;
   /// - a subpage unlocked: it stays where it is;
-  /// - a page in the split screen: the end of its locked pages, above the Side section's line, or the first place under
-  ///   its New Side Page button; a subpage locked there under an unlocked page is a page of its own
-  ///   first, as in Main; it forgets a folder on the other side of Main's hairline.
+  /// - a page in the split screen (one unpinned there, or in Agents, `LockedSection.canPin`): it stays, and forgets a
+  ///   folder on the other side of Main's hairline.
   private func relocate(_ tab: BrowserTab) {
     guard let workspace = tab.workspace else { return }
-    guard FolderLayout.isMain(tab) else {
-      leaveFolderAcrossHairline(tab)
-      // A subpage locked under a side page that isn't above the split screen's line: a page of its own, as in Main.
-      if tab.locked, tab.displayInSideView, tab.parent != nil, !LockedSection.sideRoot(of: tab).locked {
-        LockedSection.promote(tab)
-      }
-      relocateInSide(tab)
-      return
-    }
+    guard FolderLayout.isMain(tab) else { return leaveFolderAcrossHairline(tab) }
     if let parent = tab.parent {
       guard tab.locked, !(FolderLayout.isMain(parent) && LockedSection.contains(parent)) else { return }
       LockedSection.promote(tab)
@@ -179,19 +197,6 @@ extension BrowserActions {
     let own: (BrowserTab) -> Bool = { $0 === tab || $0.parent === tab }
     moveBlock(workspace.tabs.filter(own), to: LockedSection.boundaryIndex(in: workspace, excluding: own), in: workspace)
     if tab.locked { putLastAboveHairline(tab) } else { putFirstUnderHairline(tab) }
-  }
-
-  /// A side page whose lock just changed goes to the place both ends share: right before the first side page under
-  /// the split screen's line (the end of the locked ones, or the first place under the New Side Page button), with its
-  /// subpages there. After the last side page when none is under the line.
-  private func relocateInSide(_ tab: BrowserTab) {
-    guard let workspace = tab.workspace, tab.displayInSideView, LockedSection.sideRoot(of: tab) === tab else { return }
-    let own: (BrowserTab) -> Bool = { $0.displayInSideView && LockedSection.sideRoot(of: $0) === tab }
-    let others = workspace.secondaryTabs.filter { !own($0) }
-    let tabs = workspace.tabs
-    guard let index = others.first(where: { !LockedSection.contains($0) }).flatMap({ tabs.firstIndex(of: $0) })
-            ?? others.last.flatMap({ tabs.firstIndex(of: $0) }).map({ $0 + 1 }) else { return }
-    moveBlock(tabs.filter(own), to: index, in: workspace)
   }
 
   /// A page that joins the Locked section's end (locked by Lock, dropped on the hairline) shows last there: the locked
@@ -274,6 +279,15 @@ extension BrowserActions {
     fx.present(toast: .init(title: "Pinning is off in \(Workspace.quickTitle)", subtitle: Self.moveOutOfQuickFirst, icon: "hand.raised.fill", sentiment: .negative))
   }
 
+  /// Lock of a page in the Side section: refused (`LockedSection.canPin`). A pair is pinned through its main page.
+  private func refuseLockInSide(paired: Bool) {
+    fx.present(toast: .init(title: Self.sidePagesCantBePinned, subtitle: paired ? "Pin its main page to pin the pair." : "Move it to Main to pin it.",
+                            icon: "hand.raised.fill", sentiment: .negative))
+  }
+
+  /// What Pin says on a page in the Side section (the toast, the command bar's Pin side page).
+  public static let sidePagesCantBePinned = "Side pages can't be pinned"
+
   // MARK: Existing data
 
   /// Makes every workspace follow the Locked section's rule (`LockedSection.repair`): at launch and after a sync
@@ -322,6 +336,11 @@ struct LockSnapshot {
       if page.tab.locked != page.locked { page.tab.locked = page.locked }
       if page.tab.lockedURL != page.lockedURL { page.tab.lockedURL = page.lockedURL }
       if page.tab.parent !== page.parent, page.parent == nil || page.parent?.workspace === workspace { page.tab.parent = page.parent }
+    }
+    // A page in Side now (another Mac moved it since) doesn't get a pin back there (`LockedSection.canPin`).
+    for page in pages where page.tab.workspace === workspace && page.tab.locked && !LockedSection.canPin(page.tab) {
+      page.tab.locked = false
+      page.tab.lockedURL = nil
     }
     folders.restore(keepingAdditions: keepingAdditions)
   }

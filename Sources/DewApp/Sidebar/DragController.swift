@@ -316,8 +316,6 @@ final class DragController {
       switch hit.row.kind {
       case .emptyDropArea where groupDrag:
         session.leaveTargets()
-      case .sideLockLine where groupDrag:
-        session.leaveTargets()
       case .createPage(nil) where groupDrag:
         session.leaveTargets()
       case .createPage(let section?) where groupDrag && section != .main:
@@ -380,12 +378,6 @@ final class DragController {
         // The top of its list, right under the button.
         if session.hoveredTarget != .createPage(section), let ws = app.currentWorkspace {
           session.enterCreatePage(section: section, in: ws)
-          haptic = true
-        }
-      case .sideLockLine:
-        // The Side section's line: the end of its locked pages.
-        if session.hoveredTarget != .sideLockedSection, let ws = app.currentWorkspace {
-          session.enterSideLockedSection(in: ws)
           haptic = true
         }
       case .actions, .lockDropArea:
@@ -943,8 +935,6 @@ final class DragController {
           TabDropResolver.dropOnCreatePage(section, session: session, actions: actions)
         case .lockedSection:
           TabDropResolver.dropOnLockedSection(session: session, actions: actions)
-        case .sideLockedSection:
-          TabDropResolver.dropOnSideLockedSection(session: session, actions: actions)
         case .folder(let id):
           if let folder = session.workspace?.folder(withID: id) {
             TabDropResolver.dropIntoFolder(folder, session: session, actions: actions)

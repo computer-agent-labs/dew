@@ -67,17 +67,17 @@ final class StickyCreatePageRowTests: XCTestCase {
     XCTAssertEqual(kinds(rows), ["header.main", "actions", "create.main", "tab", "tab", "header.side", "create.side", "tab", "tab"])
     XCTAssertEqual(SidebarRowsBuilder.sideSectionStart(in: rows), 5)
     XCTAssertEqual(StickyCreatePageRow.anchors(in: Array(rows[..<5])), [.init(section: .main, row: 1, count: 2)])
-    XCTAssertEqual(StickyCreatePageRow.anchors(in: Array(rows[5...])), [.init(section: .side, row: 1)], "no line without locked side pages")
+    XCTAssertEqual(StickyCreatePageRow.anchors(in: Array(rows[5...])), [.init(section: .side, row: 1)], "the Side section has no line")
   }
 
-  /// The Side section's locked pages show first, above its own line, which is anchored with its
-  /// button as Main's.
-  func testTheSideSectionsLockedPagesAreAboveItsLine() {
+  /// The Side section has no line (nothing is pinned there, `LockedSection.canPin`): a side page still pinned from a Mac
+  /// on an earlier build shows in its place among the others, under the button, which is anchored alone.
+  func testTheSideSectionHasNoLineEvenWithAPinnedSidePage() {
     tab("a"); tab("s1", side: true); let l = tab("s2", side: true, locked: true)
     let rows = rows()
-    XCTAssertEqual(kinds(rows), ["header.main", "actions", "create.main", "tab", "header.side", "tab", "sideLine", "create.side", "tab"])
-    XCTAssertEqual(rows[5].tab, l, "the locked side page first, wherever it is in the list")
-    XCTAssertEqual(StickyCreatePageRow.anchors(in: Array(rows[4...])), [.init(section: .side, row: 2, count: 2)])
+    XCTAssertEqual(kinds(rows), ["header.main", "actions", "create.main", "tab", "header.side", "create.side", "tab", "tab"])
+    XCTAssertEqual(rows[7].tab, l, "in its place")
+    XCTAssertEqual(StickyCreatePageRow.anchors(in: Array(rows[4...])), [.init(section: .side, row: 1)])
   }
 
   func testWhileDraggingTheLabelsShowAndAnEmptySideSectionIsItsDropArea() {

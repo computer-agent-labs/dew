@@ -370,4 +370,13 @@ struct SideTrip {
   /// Its subpages were collapsed (the move opens them). Its parent's aren't kept: the move back shows the page, and a
   /// page shown under a collapsed parent opens it.
   var collapsed: Bool
+  /// The pins it and its subpages let go of on the way to the split screen (`BrowserActions.unpinGoingToSide`), back on
+  /// the way to Main.
+  var pins: [Pin] = []
+
+  /// A page's pin, with its pinned address.
+  struct Pin {
+    weak var tab: BrowserTab?
+    var url: URL?
+  }
 }

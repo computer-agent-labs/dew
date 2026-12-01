@@ -47,8 +47,9 @@ public struct LegacyImportService {
       tab.overriddenTitle = lt.overriddenTitle
       tab.faviconURL = lt.faviconURL.flatMap(URL.init(string:))
       tab.displayInSideView = lt.displayInSideView
-      tab.locked = lt.locked
-      tab.lockedURL = lt.lockedURL.flatMap(URL.init(string:))
+      // A side page comes unpinned (`LockedSection.canPin`).
+      tab.locked = lt.locked && !lt.displayInSideView
+      tab.lockedURL = tab.locked ? lt.lockedURL.flatMap(URL.init(string:)) : nil
       tab.collapseChildren = lt.collapseChildren
       tab.parent = lt.parentID.flatMap { byID[$0] }
       byID[lt.id] = tab

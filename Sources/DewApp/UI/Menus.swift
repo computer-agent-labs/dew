@@ -160,12 +160,14 @@ enum TabRowMenu {
       for t in selectionOrTab { app.effects.unload(t) }
     })
     items.append(.divider)
-    // Nothing is locked in Quick.
+    // Nothing is locked in Quick, nor in the Side section (`LockedSection.canPin`): no Pin there.
     if workspace?.isQuick != true {
       if isSelectMode {
-        items.append(.button("Pin all", systemImage: "dew.pin") { app.actions.lockTabs(selectionOrTab, locked: true) })
+        if selectionOrTab.contains(where: LockedSection.canPin) {
+          items.append(.button("Pin all", systemImage: "dew.pin") { app.actions.lockTabs(selectionOrTab, locked: true) })
+        }
         items.append(.button("Unpin all", systemImage: "dew.pin.slash") { app.actions.lockTabs(selectionOrTab, locked: false) })
-      } else {
+      } else if tab.locked || LockedSection.canPin(tab) {
         items.append(.button(tab.locked ? "Unpin" : "Pin", systemImage: tab.locked ? "dew.pin.slash" : "dew.pin") { app.actions.toggleLock(tab) })
       }
     }

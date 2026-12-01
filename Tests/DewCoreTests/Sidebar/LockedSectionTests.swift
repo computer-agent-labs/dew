@@ -40,7 +40,7 @@ final class LockedSectionTests: XCTestCase {
 
   /// The list as it shows: "[F]" a folder, "🔒[F]" a locked one, "-D(b c)" a divider with its pages, "a" a page,
   /// "🔒a" a locked one, "──" the hairline, "+" a New Page button, "+side" the Side section's.
-  /// "──side" the Side section's line, "#main" / "#side" the sections' labels.
+  /// "#main" / "#side" the sections' labels.
   /// (In a drag, without what every drag brings: the labels, "Drop here to lock", the empty Side section's drop area.
   /// Without one, "Drop here to lock" only with `lockArea`: it shows while nothing is locked.)
   private func shown(drag: TabDragSession? = nil, lockArea: Bool = false) -> [String] {
@@ -54,7 +54,6 @@ final class LockedSectionTests: XCTestCase {
       switch row.kind {
       case .actions: return "──"
       case .lockDropArea: return "drop.lock"
-      case .sideLockLine: return "──side"
       case .createPage(let s): return s == .side ? "+side" : "+"
       case .tab(let t, _): return (t.locked ? "🔒" : "") + (t.title ?? "")
       case .folder(let f): return (f.isLocked ? "🔒" : "") + "[\(f.name)]"
@@ -96,106 +95,90 @@ final class LockedSectionTests: XCTestCase {
     XCTAssertFalse(shown(lockArea: true).contains("drop.lock"), "a page locked: the section shows it instead")
   }
 
-  /// The Side section has its own line: its locked pages above it, the others under its button.
-  func testALockedSidePageShowsAboveTheSideSectionsLine() {
-    tab("a"); tab("s1", side: true); tab("s2", locked: true, side: true)
-    XCTAssertEqual(shown(), ["#main", "──", "+", "a", "#side", "🔒s2", "──side", "+side", "s1"])
-    XCTAssertFalse(LockedSection.isShown(in: ws), "Main has no Locked section for it")
-    FolderLayout.normalize(ws)
-    XCTAssertEqual(order, ["a", "s2", "s1"], "the list keeps the order shown")
-  }
-
-  func testLockingASidePagePutsItAtTheEndOfTheLockedOnesAndUnlockingRightUnderTheButton() {
-    tab("a"); let s1 = tab("s1", side: true); let s2 = tab("s2", side: true); let s3 = tab("s3", side: true)
-    actions.toggleLock(s2)
-    XCTAssertEqual(shown().suffix(6), ["#side", "🔒s2", "──side", "+side", "s1", "s3"])
-    actions.toggleLock(s3)
-    XCTAssertEqual(shown().suffix(6), ["#side", "🔒s2", "🔒s3", "──side", "+side", "s1"])
-    actions.toggleLock(s2)
-    XCTAssertEqual(shown().suffix(6), ["#side", "🔒s3", "──side", "+side", "s2", "s1"], "first under the New Side Page button")
-    effects.performUndo()
-    XCTAssertEqual(shown().suffix(6), ["#side", "🔒s2", "🔒s3", "──side", "+side", "s1"])
-    _ = s1
-  }
-
-  /// The split screen's line as Main's: a subpage locked under an unlocked side page is a page of
-  /// its own above the line, and unlocking a side page leaves its locked subpage above it.
-  func testASideSubpageFollowsMainsRuleAcrossTheSideSectionsLine() {
-    tab("a"); let s1 = tab("s1", side: true); let c = tab("c", parent: s1, side: true); tab("s2", side: true)
-    actions.toggleLock(c)
-    XCTAssertNil(c.parent)
-    XCTAssertEqual(shown().suffix(6), ["#side", "🔒c", "──side", "+side", "s1", "s2"])
-    effects.performUndo()
-    XCTAssertTrue(c.parent === s1)
-    XCTAssertFalse(c.locked)
+  /// The Side section has no line and nothing pinned (`LockedSection.canPin`, 2026-12-01): Pin on a side page is
+  /// refused, a selection pins its Main pages only, and a side page pinned on a Mac on an earlier build lets go of its
+  /// pin at launch and after a sync batch (`repair`).
+  func testSidePagesCantBePinnedAndTheSideSectionHasNoLine() {
+    let a = tab("a"); let s1 = tab("s1", side: true); let s2 = tab("s2", locked: true, side: true)
+    XCTAssertFalse(LockedSection.canPin(s1))
+    XCTAssertFalse(LockedSection.contains(s2), "no line in the split screen to be above")
+    XCTAssertEqual(shown(), ["#main", "──", "+", "a", "#side", "+side", "s1", "🔒s2"])
     actions.toggleLock(s1)
-    actions.toggleLock(c)
-    XCTAssertTrue(c.parent === s1, "under a locked side page it stays")
-    actions.toggleLock(s1)
-    XCTAssertNil(c.parent)
-    XCTAssertEqual(shown().suffix(6), ["#side", "🔒c", "──side", "+side", "s1", "s2"])
-    effects.performUndo()
-    XCTAssertTrue(c.parent === s1, "Undo puts it back under its page")
-    XCTAssertTrue(s1.locked)
-  }
-
-  /// With only locked pages in the split screen, its New Page button has no page to place a slot by: a page dropped on
-  /// it still comes under the line, unlocked, and Undo locks it again.
-  func testAPageDroppedOnNewSidePageWithOnlyLockedSidePagesIsUnlocked() {
-    let a = tab("a", locked: true); let s1 = tab("s1", locked: true, side: true); let s2 = tab("s2", locked: true, side: true)
-    var drag = TabDragSession(draggingTab: s2)
-    drag.enterCreatePage(section: .side, in: ws)
-    XCTAssertNil(drag.draggedPosition, "no unlocked side page to place a slot by")
-    TabDropResolver.dropOnCreatePage(.side, session: drag, actions: actions)
-    XCTAssertFalse(s2.locked)
-    XCTAssertEqual(shown().suffix(5), ["#side", "🔒s1", "──side", "+side", "s2"])
-    effects.performUndo()
-    XCTAssertTrue(s2.locked)
-    XCTAssertEqual(shown().suffix(5), ["#side", "🔒s1", "🔒s2", "──side", "+side"])
-    // A locked Main page onto it: to the split screen, unlocked.
-    drag = TabDragSession(draggingTab: a)
-    drag.enterCreatePage(section: .side, in: ws)
-    TabDropResolver.dropOnCreatePage(.side, session: drag, actions: actions)
-    XCTAssertTrue(a.displayInSideView)
-    XCTAssertFalse(a.locked)
-    XCTAssertEqual(shown().suffix(6), ["#side", "🔒s1", "🔒s2", "──side", "+side", "a"])
-    // A subpage of a locked side page onto it: a page of its own under the line.
-    actions.toggleLock(a)
-    let c = tab("c", parent: s1, side: true)
-    XCTAssertTrue(LockedSection.contains(c), "above the line with its page")
-    drag = TabDragSession(draggingTab: c)
-    drag.enterCreatePage(section: .side, in: ws)
-    XCTAssertNil(drag.draggedPosition)
-    TabDropResolver.dropOnCreatePage(.side, session: drag, actions: actions)
-    XCTAssertNil(c.parent)
-    XCTAssertFalse(LockedSection.contains(c))
-    XCTAssertEqual(shown().last, "c")
-  }
-
-  /// The Side section's line takes a page: the end of its locked pages, locked there. A side page dropped under the
-  /// line is unlocked, as in Main.
-  func testAPageDroppedOnTheSideSectionsLineIsLockedAndOneDroppedUnderItUnlocked() {
-    let a = tab("a"); let s1 = tab("s1", locked: true, side: true); let s2 = tab("s2", side: true); let s3 = tab("s3", side: true)
-    var drag = TabDragSession(draggingTab: s3)
-    drag.enterSideLockedSection(in: ws)
-    XCTAssertEqual(drag.hoveredTarget, .sideLockedSection)
-    XCTAssertEqual(drag.draggedPosition, DropSlot(tab: s1, above: false, membership: nil, locked: true))
-    TabDropResolver.dropOnSideLockedSection(session: drag, actions: actions)
-    XCTAssertTrue(s3.locked)
-    XCTAssertEqual(shown().suffix(5), ["🔒s1", "🔒s3", "──side", "+side", "s2"])
-    // A Main page onto the line: it comes to the split screen, locked.
-    drag = TabDragSession(draggingTab: a)
-    drag.enterSideLockedSection(in: ws)
-    TabDropResolver.dropOnSideLockedSection(session: drag, actions: actions)
-    XCTAssertTrue(a.displayInSideView)
-    XCTAssertTrue(a.locked)
-    // A locked side page dropped under the line: unlocked.
-    drag = TabDragSession(draggingTab: s1)
-    drag.updateVertical(over: s2, fractionY: 0.8)
-    XCTAssertEqual(drag.draggedPosition?.locked, false)
-    TabDropResolver.dropOnList(drag, actions: actions)
     XCTAssertFalse(s1.locked)
-    XCTAssertEqual(ws.secondaryTabs.map(\.title), ["s3", "a", "s2", "s1"])
+    XCTAssertEqual(effects.toasts.last?.title, BrowserActions.sidePagesCantBePinned)
+    actions.applyLock(true, to: s1)
+    XCTAssertFalse(s1.locked)
+    actions.lockTabs([s1, a], locked: true)
+    XCTAssertFalse(s1.locked, "a selection pins its Main pages only")
+    XCTAssertTrue(a.locked)
+    XCTAssertTrue(LockedSection.repair(ws))
+    XCTAssertFalse(s2.locked)
+    XCTAssertNil(s2.lockedURL)
+    XCTAssertFalse(LockedSection.repair(ws), "nothing left to change")
+    XCTAssertEqual(shown(), ["#main", "🔒a", "──", "+", "#side", "+side", "s1", "s2"])
+  }
+
+  /// A page sent to Side lets go of its pin, and its subpages of theirs: the trip back (⇧←) and ⌘Z give them back, with
+  /// their pinned addresses. A drop there too, and the drop's Undo.
+  func testAPageGoingToSideLetsGoOfItsPinAndGetsItBack() {
+    tab("a"); let l = tab("l", locked: true); let c = tab("c", parent: l, locked: true); tab("s", side: true)
+    FolderLayout.normalize(ws)
+    actions.toggleTabInSideView(l, roundTrip: true)
+    XCTAssertTrue(l.displayInSideView && c.displayInSideView)
+    XCTAssertFalse(l.locked || c.locked)
+    XCTAssertNil(l.lockedURL)
+    XCTAssertFalse(shown().contains { $0.hasPrefix("🔒") })
+    actions.toggleTabInSideView(l, roundTrip: true)
+    XCTAssertFalse(l.displayInSideView)
+    XCTAssertTrue(l.locked && c.locked, "the trip back pins them again")
+    XCTAssertEqual(l.lockedURL, URL(string: "https://l.com"))
+    XCTAssertEqual(shown().prefix(4), ["#main", "🔒l", "🔒c", "──"], "above the hairline again")
+    actions.toggleTabInSideView(l, roundTrip: true)
+    XCTAssertFalse(l.locked)
+    effects.performUndo()
+    XCTAssertFalse(l.displayInSideView)
+    XCTAssertTrue(l.locked && c.locked, "⌘Z pins them again")
+    // A drop among the side pages: unpinned, and the drop's Undo pins them again.
+    let drag = TabDragSession(draggingTab: l)
+    drag.enterCreatePage(section: .side, in: ws)
+    TabDropResolver.dropOnCreatePage(.side, session: drag, actions: actions)
+    XCTAssertTrue(l.displayInSideView)
+    XCTAssertFalse(l.locked || c.locked)
+    effects.performUndo()
+    XCTAssertFalse(l.displayInSideView)
+    XCTAssertTrue(l.locked && c.locked)
+    // A subpage that went back to Main on its own isn't pinned again by its page's trip back.
+    actions.toggleTabInSideView(l, roundTrip: true)
+    actions.toggleTabInSideView(c)
+    XCTAssertFalse(c.displayInSideView)
+    actions.toggleTabInSideView(l, roundTrip: true)
+    XCTAssertTrue(l.locked)
+    XCTAssertFalse(c.locked)
+  }
+
+  /// A pair is pinned through its main page: its row goes above the hairline with both pages. Its side page isn't pinned
+  /// itself: pairing a pinned page takes its pin (the pair's Undo gives it back), and Pin on it is refused.
+  func testAPairPinsThroughItsMainPage() {
+    let m = tab("m"); let p = tab("p", locked: true); tab("a")
+    FolderLayout.normalize(ws)
+    actions.setPrimary(p, in: ws)
+    XCTAssertTrue(actions.attach(p, to: m))
+    XCTAssertTrue(ws.attachedMain(of: p) === m)
+    XCTAssertFalse(p.locked, "a side page, paired or not, isn't pinned")
+    XCTAssertNil(p.lockedURL)
+    effects.performUndo()
+    XCTAssertNil(ws.attachedMain(of: p))
+    XCTAssertFalse(p.displayInSideView)
+    XCTAssertTrue(p.locked, "the pair's Undo gives the pin back")
+    XCTAssertTrue(actions.attach(p, to: m))
+    XCTAssertFalse(p.locked)
+    actions.toggleLock(p)
+    XCTAssertFalse(p.locked)
+    XCTAssertEqual(effects.toasts.last?.title, BrowserActions.sidePagesCantBePinned)
+    actions.toggleLock(m)
+    XCTAssertTrue(m.locked)
+    XCTAssertEqual(shown().prefix(2), ["🔒m", "──"], "the pair's row above the hairline")
+    XCTAssertFalse(LockedSection.isClearTarget(p), "Clear leaves the pinned pair's side page with its row")
   }
 
   func testNormalizeWithoutFoldersPutsTheLockedSectionFirst() {
@@ -356,17 +339,6 @@ final class LockedSectionTests: XCTestCase {
     XCTAssertFalse(b.locked || d.locked)
     effects.performUndo()
     XCTAssertTrue(b.locked && d.locked)
-  }
-
-  func testLockingASidePageLeavesItInTheSideListAndItForgetsAFolderAcrossTheHairline() {
-    tab("a"); let s = tab("s", side: true)
-    let f = folder("F"); put(s, in: f)
-    actions.toggleLock(s)
-    XCTAssertTrue(s.locked)
-    XCTAssertTrue(s.displayInSideView)
-    XCTAssertNil(s.membership)
-    actions.toggleTabInSideView(s)
-    XCTAssertEqual(shown(), ["🔒s", "──", "+", "a", "[F]", "drop[F]"], "back in Main: above the hairline")
   }
 
   func testANewPageLockedTakesItsFirstAddress() {
@@ -805,11 +777,12 @@ final class LockedSectionTests: XCTestCase {
     XCTAssertFalse(s.displayInSideView)
     XCTAssertFalse(s.locked)
     XCTAssertEqual(order, ["a", "s"])
-    // Undo: locked again, and back in the split screen (not left in Main, where its lock would put it above the hairline).
+    // Undo: back in the split screen (not left in Main), where nothing is pinned: the pin it had there (data from a Mac on
+    // an earlier build) doesn't come back (`LockSnapshot.restore`, `LockedSection.canPin`).
     effects.performUndo()
-    XCTAssertTrue(s.locked)
     XCTAssertTrue(s.displayInSideView)
-    XCTAssertEqual(shown(), ["#main", "──", "+", "a", "#side", "🔒s", "──side", "+side"])
+    XCTAssertFalse(s.locked)
+    XCTAssertEqual(shown(), ["#main", "──", "+", "a", "#side", "+side", "s"])
   }
 
   /// Dew Agent names a page locked by Lock itself or by a drop (on the Locked section, or a slot above the hairline), not the

@@ -141,6 +141,7 @@ enum Commands {
 
   /// Why Lock is off in Quick.
   static let quickRefusal = BrowserActions.moveOutOfQuickFirst
+  static let sideRefusal = BrowserActions.sidePagesCantBePinned
 
   static func pageSubtitle(_ env: CommandEnvironment, secondary: Bool, selectionAware: Bool = true) -> String? {
     let ctx = env.context

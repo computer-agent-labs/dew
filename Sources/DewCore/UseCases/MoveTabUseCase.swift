@@ -21,7 +21,7 @@ public enum MoveTabUseCase {
     let tabList = primary ? workspace.primaryTabs : workspace.secondaryTabs
     guard let index = tabList.firstIndex(of: tab),
           let other = tabList[..<index].last(where: { $0.parent === tab.parent }) else { return nil }
-    // ⌥↑ stops at its list's line (`LockedSection`; the split screen's too): the first page under it doesn't go up
+    // ⌥↑ stops at its list's line (`LockedSection`; the split screen has none): the first page under it doesn't go up
     // among the locked ones. Only Lock puts a page there, never a key held a moment too long.
     guard LockedSection.contains(other) == LockedSection.contains(tab) else { return nil }
     return Plan(tab: tab, anchor: other, above: true)

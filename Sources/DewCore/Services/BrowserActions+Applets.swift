@@ -156,6 +156,8 @@ extension BrowserActions {
     tab.appletOrigin = nil
     if let parent {
       tab.displayInSideView = parent.displayInSideView
+      // Back under a side page: nothing is pinned in Side (`LockedSection.canPin`).
+      if tab.displayInSideView, !destination.isAgents { unpinGoingToSide(tab, withSubpages: false) }
       tab.parent = parent
     }
     if parent != nil || below != nil {

@@ -32,6 +32,8 @@ public struct TabSummary: Identifiable, Hashable, Sendable {
   public var parentID: UUID?
   public var childIDs: [UUID]
   public var isLocked: Bool
+  /// It may be pinned (`LockedSection.canPin`): not a page in the Side section (Agents aside).
+  public var canPin = true
   public var lockedURL: URL?
   /// Current URL differs from the locked URL (fragment-only differences don't count).
   public var canGoBackToLockedURL: Bool

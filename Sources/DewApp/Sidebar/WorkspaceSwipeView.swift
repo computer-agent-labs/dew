@@ -687,7 +687,6 @@ final class WorkspaceColumnPreview: NSView {
   static func content(for row: SidebarRow, atTop: Bool, app: AppState) -> RowContent? {
     switch row.kind {
     case .actions, .lockDropArea, .emptyDropArea, .folderDropArea: return nil
-    case .sideLockLine: return RowContent(app: app, kind: .sideLockLine)
     case .tab(let tab, let section):
       // The window's inputs as the list's page rows read them (`RowInputs`: the palette, the preferences, the drag),
       // not the palette and the preferences on each row: a palette write (Magic's New Page, ⌘T) woke every row of
@@ -723,7 +722,6 @@ final class WorkspaceColumnPreview: NSView {
     switch row.kind {
     case .header: return TabListRowMetrics.dividerHeight(atTop: atTop)
     case .actions: return TabListRowMetrics.actionsRowHeight(atTop: atTop)
-    case .sideLockLine: return TabListRowMetrics.sideLockLineHeight
     case .lockDropArea(taken: false): return TabListRowMetrics.lockDropAreaHeight(width: 0)
     case .lockDropArea: return Metrics.tabRowPitch
     case .tab, .folder: return Metrics.tabRowPitch + card

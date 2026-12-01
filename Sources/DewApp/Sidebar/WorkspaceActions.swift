@@ -42,7 +42,7 @@ final class WorkspaceActions: NSView {
 
   init(app: AppState) {
     self.app = app
-    lockMark = LockLineMark(app: app, coverable: true)
+    lockMark = LockLineMark(app: app)
     super.init(frame: .zero)
     ToolTipLane.mark(self)  // `WorkspaceActionsRow`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
     wantsLayer = true

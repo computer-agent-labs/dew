@@ -43,6 +43,8 @@ extension BrowserActions {
           // A main page that isn't shown goes to Side without showing there (no pane, no use stamped, no split screen
           // of its own): Side and the split screen stay as they are, an unused New Page there too.
           page.liveState.sideTrip = nil
+          // A side page isn't pinned, paired or not (`LockedSection.canPin`): the pair's Undo gives the pin back.
+          unpinGoingToSide(page, withSubpages: false)
           page.displayInSideView = true
           page.collapseChildren = false
           reorderForLockedList(page)

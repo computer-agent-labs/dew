@@ -1245,6 +1245,8 @@ public final class BrowserActions {
       if tab.displayInSideView != other.displayInSideView {
         // A subpage going on its own leaves its page in the section it was in, as ⇧→ / ⇧←.
         if tab.parent?.displayInSideView == tab.displayInSideView { tab.parent = nil }
+        // Into the Side section: no pins there (the move's Undo gives them back, `PageMoveSnapshot`).
+        if toSide { unpinGoingToSide(tab, withSubpages: true) }
         tab.displayInSideView = other.displayInSideView
         // Its subpages go with it: a trip of their own has nothing left to put back either.
         for child in tab.childTabs { child.displayInSideView = other.displayInSideView; child.liveState.sideTrip = nil }
@@ -1307,6 +1309,12 @@ public final class BrowserActions {
     }
     let back = tab.liveState.sideTrip.flatMap { roundTrip && $0.toSide == tab.displayInSideView ? $0 : nil }
     tab.liveState.sideTrip = roundTrip ? sideTrip(of: tab, in: workspace) : nil
+    // The Side section has nothing pinned: the page and the subpages going with it let go of their pins, which a
+    // round trip back gives back (`SideTrip.pins`).
+    if !tab.displayInSideView {
+      let pins = unpinGoingToSide(tab, withSubpages: !ignoreChildren)
+      tab.liveState.sideTrip?.pins = pins
+    }
     if tab.displayInSideView {
       sideLetsGo(of: tab, withSubpages: !ignoreChildren, in: workspace, preferring: back?.shown)
       tab.displayInSideView = false
@@ -1328,13 +1336,16 @@ public final class BrowserActions {
       for child in tab.childTabs { child.displayInSideView = tab.displayInSideView; child.liveState.sideTrip = nil }
     }
     tab.collapseChildren = false
+    // (Only the pages coming back in this move: a subpage that went back to Main on its own since keeps its own state.)
+    if !tab.displayInSideView, let back {
+      repin(back.pins.filter { $0.tab === tab || (!ignoreChildren && $0.tab?.parent === tab) }, in: workspace)
+    }
     reorderForLockedList(tab)
     // Back in Main: in its folder, where the trip found it or at its section's end; outside folders, on its lock's side
     // of the hairline.
     if !tab.displayInSideView { leaveFolderAcrossHairline(tab) }
     let placed = back.map { retrace(tab, from: $0, in: workspace) } ?? false
     if !tab.displayInSideView && !placed { placeBackInFolder(tab) }
-    // (In the split screen too: a locked page shows above its line there, `LockedSection`.)
     FolderLayout.normalize(workspace)
     if tab.displayInSideView {
       fx.setSplitScreen(open: true)
@@ -1542,8 +1553,10 @@ public final class BrowserActions {
     // In place: the pages of the family the workspace's panes show (its page, or a subpage going with it).
     let shownMain = inPlace ? moved.first { $0 === source.primaryTab } : nil
     let shownSide = inPlace && tab === source.secondaryTab ? tab : nil
-    // Into Quick the pages let go of their locks (`Workspace.settleIntoQuick`); Undo gives them back.
-    let held = target.isQuick ? moved.map { ($0, $0.locked, $0.lockedURL) } : []
+    // Into Quick the pages let go of their locks (`Workspace.settleIntoQuick`), and a side page pinned in Agents out of it
+    // (nothing is pinned in a Side section, `LockedSection.canPin`); Undo gives them back.
+    let unpinsSide = !target.isAgents && moved.contains { $0.displayInSideView && $0.locked }
+    let held = target.isQuick || unpinsSide ? moved.map { ($0, $0.locked, $0.lockedURL) } : []
     // Its folder is its old workspace's: it leaves it (kept, it came back into it when moved back before a relaunch, and
     // loose after one). Undo puts it back in.
     let membership = tab.membership
@@ -1557,6 +1570,7 @@ public final class BrowserActions {
       target.addToTabs(child)
     }
     if membership != nil { tab.setMembership(nil) }
+    if unpinsSide { for page in moved where page.displayInSideView { unpinGoingToSide(page, withSubpages: false) } }
     let mainTaken = shownMain != nil ? showNeighbour(in: source, at: index, primary: true) : nil
     let sideTaken = shownSide != nil ? showNeighbour(in: source, at: index, primary: false) : nil
     if primary && target.primaryTab == nil { target.primaryTab = tab } else if !primary && target.secondaryTab == nil { target.secondaryTab = tab }

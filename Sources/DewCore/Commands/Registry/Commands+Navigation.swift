@@ -88,8 +88,10 @@ extension Commands {
       CommandDefinition(.lockSidePage, row: { env in
         let tab = env.context.secondaryTab
         let inQuick = env.context.currentWorkspace?.isQuick == true
-        return CommandRow(title: "Pin side page", subtitle: inQuick ? quickRefusal : tab?.commandSubtitle, icon: .symbol("dew.pin.fill"),
-                          disabled: tab == nil || tab?.isLocked == true || inQuick,
+        // Side pages can't be pinned (`LockedSection.canPin`): a pair is pinned through its main page.
+        let inSide = tab?.canPin == false
+        return CommandRow(title: "Pin side page", subtitle: inQuick ? quickRefusal : inSide ? sideRefusal : tab?.commandSubtitle,
+                          icon: .symbol("dew.pin.fill"), disabled: tab == nil || tab?.isLocked == true || inQuick || inSide,
                           shiftOption: true, category: .customization, keywords: "pin pinned unpin tab lock unlock locked", priority: .medium)
       }) { inv in
         inv.withSelectionTarget(.secondaryTab) { target in

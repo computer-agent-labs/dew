@@ -235,15 +235,11 @@ final class PixelSidebarColumnSuites: E2ESuiteProvider {
         } else {
           ctx.log("pixel: no hairline frame (sidebar.workspaceActions)")
         }
-        // A Side section: "Main" and "Side" labels, "New Main Page", the Side lock line.
+        // A Side section: "Main" and "Side" labels, "New Main Page" (it has no line: nothing is pinned there).
         for name in ["s1", "s2"] { px.app.actions.toggleTabInSideView(try px.tab(t[name])) }
         await px.rest()
         await px.snap("section-headers", "main-side")
         await px.snap("new-page", "new-main-page")
-        let s1 = try px.tab(t["s1"])
-        await px.with({ s1.locked = true }, undo: { s1.locked = false }) {
-          await px.snap("locked-section", "side-line")
-        }
         // Side focused: its page shown.
         try await px.select(t["s1"])
         await px.snap("section-headers", "side-focused")

@@ -19,7 +19,6 @@ struct RowContent {
     case anchored(TabListSection, titleAtTop: Bool?, unit: Bool, line: Bool, lineAtTop: Bool, workspace: Workspace?)
     /// The Locked section's end: its Tidy and Clear line (`WorkspaceActionsRow` in the list).
     case actions(Workspace, atTop: Bool)
-    case sideLockLine
     /// "Drop here to lock"; `taken`: only its room past a page's row, drawn empty (the page's row took its place).
     /// `workspace`: the list's (`LockDropAreaCell(workspace:)`).
     case lockDropArea(taken: Bool, workspace: Workspace?)
@@ -128,8 +127,6 @@ struct RowContent {
         return row
       }
       return ActionsListRow(app: app, workspace: workspace, atTop: atTop)
-    case .sideLockLine:
-      return (current as? SideLockLine) ?? SideLockLine(app: app)
     case let .lockDropArea(taken, workspace):
       // Taken: the room left by the page's row, which took its place (`if !taken { LockDropAreaCell(workspace:) }`).
       if taken { return current.flatMap { type(of: $0) == NSView.self ? $0 : nil } ?? NSView() }
@@ -145,8 +142,7 @@ struct RowContent {
       Stub.notBuilt(what)
       return current.flatMap { $0 is TabRow || $0 is CardedTabRow || $0 is FolderRow || $0 is SectionLabel || $0 is CreatePageRow
         || $0 is DividerRow || $0 is CardedFolderRow || $0 is EmptyDropArea || $0 is FolderDropArea
-        || $0 is ActionsListRow || $0 is SideLockLine || $0 is LockDropArea
-        || AppExtras.sidebar?.isHubRow($0) == true ? nil : $0 } ?? NSView()
+        || $0 is ActionsListRow || $0 is LockDropArea || AppExtras.sidebar?.isHubRow($0) == true ? nil : $0 } ?? NSView()
     }
   }
 }
@@ -335,7 +331,6 @@ extension TabListController {
       // (Nothing without the list's workspace.)
       guard let workspace else { return RowContent(app: app, kind: .notBuilt("the Tidy and Clear line without a workspace")) }
       return RowContent(app: app, kind: .actions(workspace, atTop: atTop))
-    case .sideLockLine: return RowContent(app: app, kind: .sideLockLine)
     case .lockDropArea(let taken): return RowContent(app: app, kind: .lockDropArea(taken: taken, workspace: workspace))
     case .createPage(let section): return RowContent(app: app, kind: .createPage(section))
     case .emptyDropArea(let section): return RowContent(app: app, kind: .emptyDropArea(section))
@@ -404,13 +399,6 @@ final class AnchoredCopy: NSView {
         addSubview(row)
         lineView = row
       }
-    } else if unit, line, section == .side {
-      if !(lineView is SideLockLine) {
-        lineView?.removeFromSuperview()
-        let row = SideLockLine(app: app)
-        addSubview(row)
-        lineView = row
-      }
     } else {
       lineView?.removeFromSuperview()
       lineView = nil
@@ -439,7 +427,7 @@ final class AnchoredCopy: NSView {
       y += h
     }
     if let lineView {
-      let h = section == .side ? TabListRowMetrics.sideLockLineHeight : TabListRowMetrics.actionsRowHeight(atTop: lineAtTop)
+      let h = TabListRowMetrics.actionsRowHeight(atTop: lineAtTop)
       lineView.frame = CGRect(x: 0, y: y, width: bounds.width, height: h)
       y += h
     }

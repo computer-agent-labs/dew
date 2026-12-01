@@ -8,8 +8,9 @@ import Foundation
 /// The rule: a Main page that isn't a subpage is above the hairline exactly when it's locked, and a subpage is where
 /// its page is. So a page locked goes up, one unlocked comes down, a page dropped on one side takes that side's lock,
 /// and every page of a locked folder is locked (`BrowserActions.setLocked`). `Workspace.tabs` keeps that order
-/// (`FolderLayout.normalize`), so the next page, sync and the `dew` CLI follow what shows. The Side section has its own
-/// line: its locked pages show first, above it, and the others under its New Side Page button.
+/// (`FolderLayout.normalize`), so the next page, sync and the `dew` CLI follow what shows. The Side section has no
+/// line and nothing pinned: a side page can't be pinned (`canPin`), and one that goes to Side lets go of its pin. A
+/// pair is pinned through its main page: its row goes to the Locked section with both halves.
 @MainActor
 public enum LockedSection {
   /// Whether the entry shows above the hairline: a locked folder, or a locked page outside folders.
@@ -33,21 +34,26 @@ public enum LockedSection {
   }
 
   /// Whether page `tab` shows above its list's line: in Main, its page (itself, or its parent) is locked outside
-  /// folders, or in a locked folder; in the split screen, its page there is locked (side pages have their own line).
+  /// folders, or in a locked folder. A side page paired with a main page where that page is (it shows in its row, which
+  /// Clear leaves alone above the line); another side page never (the Side section has no line), but in Agents, whose
+  /// pages beside a thread stay in its rows.
   public static func contains(_ tab: BrowserTab) -> Bool {
     guard isEnabled else { return false }
-    if tab.displayInSideView { return sideRoot(of: tab).locked }
+    if tab.displayInSideView {
+      if let main = tab.workspace?.attachedMain(of: tab) { return contains(main) }
+      return tab.locked && canPin(tab)
+    }
     let root = tab.parent.flatMap { FolderLayout.isMain($0) ? $0 : nil } ?? tab
     if let folder = FolderLayout.folder(of: root) { return folder.isLocked }
     return root.locked
   }
 
-  /// A side page's page in the split screen: itself, or the page it's a subpage of there (a page's subpages are the
-  /// rows right after it). Its lock is the side of the Side section's line they all show on.
-  public static func sideRoot(of tab: BrowserTab) -> BrowserTab {
-    var root = tab
-    while let parent = root.parent, parent.displayInSideView, parent.workspace === tab.workspace { root = parent }
-    return root
+  /// Whether `tab` can be pinned: a Main page. A side page can't (2026-12-01), paired with a main page or not:
+  /// the Side section has no pinned part, a page that goes to Side lets go of its pin
+  /// (`BrowserActions.unpinGoingToSide`), and a pair is pinned through its main page. With Classic sidebar on too. Not
+  /// in Agents, whose pages shown beside a thread stay in its rows (`BrowserActions.setBesideInHub`).
+  public static func canPin(_ tab: BrowserTab) -> Bool {
+    !tab.displayInSideView || tab.workspace?.isAgents == true
   }
 
   /// Whether the workspace shows a Locked section: its list starts with a locked page outside folders, or a locked
@@ -141,10 +147,18 @@ public enum LockedSection {
   ///   (`twinID`, the one already there when another Mac made it): a divider holding only locked pages goes over as it
   ///   is, one holding both gets a twin too.
   /// - An unlocked page in a locked folder leaves it.
+  ///
+  /// Every time, with Classic sidebar on too: a side page lets go of its pin (`canPin`; pinned on a Mac on an earlier
+  /// build, or before side pages lost theirs).
   @discardableResult
   public static func repair(_ workspace: Workspace, migrating: Bool = false) -> Bool {
-    guard isEnabled else { return false }
     var changed = false
+    for tab in workspace.tabs where tab.locked && !canPin(tab) {
+      tab.locked = false
+      tab.lockedURL = nil
+      changed = true
+    }
+    guard isEnabled else { return changed }
     for tab in workspace.tabs where tab.locked && FolderLayout.isMain(tab) {
       // (Under a page above the hairline, an unlocked one in a locked folder too, it stays: `BrowserActions.relocate`.)
       guard let parent = tab.parent, !(FolderLayout.isMain(parent) && contains(parent)) else { continue }

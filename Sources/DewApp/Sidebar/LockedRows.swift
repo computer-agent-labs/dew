@@ -2,8 +2,8 @@ import AppKit
 import DewCore
 
 // The Locked section's rows in the list (shown with Classic sidebar off): its Tidy and Clear line
-// (Rows/WorkspaceActionsRow.swift's `WorkspaceActionsRow`, `LockLineMark`, `LockDropHint`), the Side section's line
-// (`SideLockLine`) and "Drop here to lock" (Rows/TabListRowsViews.swift's `LockDropAreaView`), in AppKit.
+// (Rows/WorkspaceActionsRow.swift's `WorkspaceActionsRow`, `LockLineMark`, `LockDropHint`) and "Drop here to lock"
+// (Rows/TabListRowsViews.swift's `LockDropAreaView`), in AppKit. The Side section has no line: nothing is pinned there.
 
 /// The colour changes of a line's drag states: an ease-in-out over 0.12 s as `targeted` changes.
 @MainActor
@@ -22,32 +22,28 @@ private func lockFade(_ layers: [CALayer?]) {
   }
 }
 
-/// The lock a line starts with while pages are above it (`LockLineMark`): lock.fill, 11 pt medium, primary at 65 %, centred
-/// in a favicon's box the line's 22 pt high; pointed at, "Pages above this line are pinned. Done and Clear leave them." at its
-/// trailing side (not while Main's line is under the workspace row's panel).
+/// The lock Main's line starts with while pages are above it (`LockLineMark`): lock.fill, 11 pt medium, primary at 65 %,
+/// centred in a favicon's box the line's 22 pt high; pointed at, "Pages above this line are pinned. Done and Clear leave
+/// them." at its trailing side (not while the line is under the workspace row's panel).
 @MainActor
 final class LockLineMark: NSView {
   static let tip = "Pages above this line are pinned. Done and Clear leave them."
   private let glyph = StillLayer()
-  private let coverable: Bool
   private var lockTip: ToolTip?
-  /// The lock's colour (the Side line's turns its section's colour while it's the drag's target).
-  var ink: NSColor = NSColor.labelColor.opacity(0.65) { didSet { if ink != oldValue { needsLayout = true } } }
+  private let ink = NSColor.labelColor.opacity(0.65)
 
-  /// `coverable`: Main's line, which the workspace row's panel can cover (the Side section's never is).
-  init(app: AppState, coverable: Bool) {
+  init(app: AppState) {
     let launchTally = LaunchTally.begin()
     defer { LaunchTally.end("lockLineMark.init", launchTally) }
-    self.coverable = coverable
     super.init(frame: .zero)
     wantsLayer = true
     glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(glyph)
     setAccessibilityElement(false)
-    ViewAnchors.tag(self, coverable ? "sidebar.lockLineMark" : "sidebar.sideLockLineMark")
+    ViewAnchors.tag(self, "sidebar.lockLineMark")
     lockTip = ToolTip(on: self, app: app, side: .trailing) { [weak app] in
       guard let app else { return [] }
-      return coverable && app.workspaceRow.coversActionsRow ? [] : [DewToolTip(Self.tip)]
+      return app.workspaceRow.coversActionsRow ? [] : [DewToolTip(Self.tip)]
     }
   }
 
@@ -211,140 +207,6 @@ final class ActionsListRow: NSView {
     super.layout()
     let top = atTop ? 0 : TabListRowMetrics.actionsRoomBelow
     actions.frame = CGRect(x: 0, y: top, width: bounds.width, height: TabListRowMetrics.actionsHeight)
-  }
-}
-
-/// The Side section's line under its locked pages (`SideLockLine`): the lock (as Main's, never under the panel), the line
-/// 6 pt on, and "Drop to lock" (12 pt medium, primary at 50 %) 6 pt after it while a page is dragged; tabContentInset in,
-/// tabContentInset − 3 from the end, 22 pt with `actionsRoomBelow` above and below. While the drag's target
-/// (`.sideLockedSection`) it's in the Side section's colour on a 12 % plate, 7 pt corners.
-@MainActor
-final class SideLockLine: NSView {
-  private let app: AppState
-  private let plate = StillLayer()
-  private let mark: LockLineMark
-  private let line = LockLine()
-  private let label = Label(labelWithString: "Drop to pin")
-  /// The line's own 22 pt, where its e2e frame is.
-  private let frameHost = PassThroughView()
-  private var observation: StateObservation?
-  private var shownTargeted: Bool?
-
-  init(app: AppState) {
-    let launchTally = LaunchTally.begin()
-    defer { LaunchTally.end("sideLockLine.init", launchTally) }
-    self.app = app
-    mark = LockLineMark(app: app, coverable: false)
-    super.init(frame: .zero)
-    ToolTipLane.mark(self)  // `SideLockLine`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
-    wantsLayer = true
-    plate.cornerRadius = 7
-    plate.cornerCurve = .continuous
-    layer?.addSublayer(plate)
-    layer?.addSublayer(line.layer)
-    addSubview(mark)
-    label.font = .systemFont(ofSize: 12, weight: .medium)
-    label.lineBreakMode = .byClipping
-    addSubview(label)
-    addSubview(frameHost)
-    ViewAnchors.tag(frameHost, "sidebar.sideLockLine")
-    setAccessibilityElement(true)
-    setAccessibilityRole(.group)
-    setAccessibilityLabel("Pinned side pages are above this line")
-    shown = Shown(app)
-    observation = StateObservation(value: { [weak self] in self.map { Shown($0.app) } ?? Shown() }, changed: { [weak self] _ in
-      guard let self else { return }
-      self.shown = Shown(self.app)
-      self.needsLayout = true
-    })
-  }
-
-  /// Whether a page is dragged, whether it's on the line, and the Side section's colour, kept from their observation:
-  /// `layout()` reads only these.
-  private struct Shown: Equatable {
-    var dragging = false
-    var targeted = false
-    var color = NSColor.clear
-    init() {}
-    @MainActor init(_ app: AppState) {
-      let drag = app.sidebar.tabDrag
-      dragging = drag != nil
-      targeted = drag?.hoveredTarget == .sideLockedSection
-      color = app.palette.accentAlt
-    }
-  }
-  private var shown = Shown()
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override var isFlipped: Bool { true }
-
-  /// (`.accessibilityElement(children: .ignore)`: one element, its label only.)
-  override func accessibilityChildren() -> [Any]? { [] }
-
-  /// The line's own 22 pt (the plate and its e2e frame), without the room above and below.
-  private var lineRect: CGRect {
-    CGRect(x: 0, y: TabListRowMetrics.actionsRoomBelow, width: bounds.width, height: TabListRowMetrics.actionsHeight)
-  }
-
-  override func layout() {
-    let launchTally = LaunchTally.begin()
-    defer { LaunchTally.end("sideLockLine.layout", launchTally) }
-    super.layout()
-    let appearance = effectiveAppearance
-    let dragging = shown.dragging
-    let targeted = shown.targeted
-    let color = shown.color
-    if let shownTargeted, shownTargeted != targeted { lockFade([label.layer, mark.layer]) }
-    let motion = shownTargeted == nil || shownTargeted == targeted ? nil : lockMotion()
-    shownTargeted = targeted
-    let rect = lineRect
-    frameHost.frame = rect
-    plate.frame = rect
-    LayerMotion.replace(plate, "backgroundColor", to: color.opacity(targeted ? 0.12 : 0).cgColor(in: appearance), animation: motion)
-    let start = Metrics.tabContentInset
-    let end = rect.width - (Metrics.tabContentInset - 3)
-    mark.ink = targeted ? color : NSColor.labelColor.opacity(0.65)
-    mark.frame = CGRect(x: start, y: rect.minY, width: Metrics.faviconSize, height: rect.height)
-    var lineEnd = end
-    let showsLabel = dragging
-    if showsLabel {
-      if let labelLayer = label.layer { LayerMotion.set(labelLayer, "opacity", to: 1, animation: nil) }
-      label.isHidden = false
-    } else if !label.isHidden {
-      if motion != nil, let labelLayer = label.layer {
-        // A drop on it ends the drag as it stops being the target: "Drop to lock" fades out on the same 0.12 s ease while
-        // the line grows back, then goes.
-        CATransaction.begin()
-        CATransaction.setCompletionBlock { [weak self] in
-          guard let self, !self.shown.dragging, let layer = self.label.layer, layer.opacity == 0 else { return }
-          self.label.isHidden = true
-          LayerMotion.set(layer, "opacity", to: 1, animation: nil)
-        }
-        LayerMotion.set(labelLayer, "opacity", to: 0, animation: motion)
-        CATransaction.commit()
-      } else if label.layer?.opacity != 0 {
-        // (Fading out: it goes when the fade ends.)
-        label.isHidden = true
-      }
-    }
-    if dragging {
-      let size = label.intrinsicContentSize
-      let textWidth = ceil(size.width) - 4
-      label.textColor = targeted ? color : NSColor.labelColor.opacity(0.5)
-      label.frame = CGRect(x: end - textWidth - 2, y: rect.minY + ((rect.height - size.height) / 2).rounded(), width: ceil(size.width),
-                           height: size.height)
-      lineEnd = end - textWidth - 6
-    }
-    let lineStart = mark.frame.maxX + 6
-    line.place(from: lineStart, to: lineEnd, row: (rect.minY, rect.height), targeted: targeted, color: color, appearance: appearance,
-               in: self)
-  }
-
-  override func viewDidChangeEffectiveAppearance() {
-    super.viewDidChangeEffectiveAppearance()
-    needsLayout = true
   }
 }
 
