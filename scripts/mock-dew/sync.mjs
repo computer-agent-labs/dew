@@ -14,6 +14,8 @@
 //   GET  /__mock/versions?email=E      the versions: {versions: [{id, at, kind, workspaces, pages, hash}]}
 //   POST /__mock/sync-format           {email, format}: the account's sync format; a push or pull
 //                                      below it is refused with 426 `update_required` (→ {format})
+//   POST /__mock/encrypted-sync        {email, on}: the per-account switch: answers say `seal: true`
+//   POST /__mock/keyjoin/expire        {email, id}: a join request runs out now, as the server's expiry after 15 minutes
 //
 // Version history: `GET /v1/sync/versions` and `POST /v1/sync/versions/restore {id}`, with
 // the server's answers and the same restore (an exact rewind of the sidebar and Shelves but profiles made since and
@@ -25,8 +27,8 @@
 // whose `base` is older than the mock's, or a push emptying 5 or more sites that have cookies, a wipe (`stale`). Visits in a
 // cleared range sent later are kept, as on the server. Once a `synckey/account` is set the account is sealed, Reset account
 // included: a readable value in a sealed collection is refused, and its `migrated` takes the readable ones off, as on the
-// server. No WebSocket
-// doorbell: the app polls the mock.
+// server. Join requests (`keyjoin`) follow the server's rules (`mergeJoin`): who writes which field, the first answer
+// wins, 15 minutes, 5 an hour. No WebSocket doorbell: the app polls the mock.
 
 import crypto from 'node:crypto';
 
@@ -83,6 +85,11 @@ const TWEAK_FIELDS = new Set(['recipe', 'on', 'version', 'versions', 'source', '
 // End-to-end encrypted history's key records, as the server allows them.
 const SYNCKEY_FIELDS = new Set(['keyId', 'wrapped', 'made', 'migrated']);
 const SYNCKEY_IDS = new Set(['account', 'recovery']);
+// Join requests (the server's `mergeJoin`).
+const JOIN_ASKER_CREATE = new Set(['name', 'commit', 'made']);
+const JOIN_ASKER_REVEAL = new Set(['pub', 'nonce']);
+const JOIN_ANSWERER = new Set(['answer', 'by', 'byName', 'sealed', 'refused']);
+const JOIN_TTL = 15 * 60 * 1000;
 const VISIT_FIELDS = new Set(['url', 'title', 'time']);
 const COOKIE_FIELDS = new Set(['cookies', 'empty']);
 // As the server's `SEALED`: the fields sealed once an epoch is, and the
@@ -167,15 +174,64 @@ export function createSyncRoutes(ctx) {
     if (changed) write(fields, times);
   }
 
+  // A join request's change, as the server's `mergeJoin`: 'stale', 'invalid', or undefined (taken or no change).
+  function joinMerge(user, device, change) {
+    const l = live(user);
+    const key = `keyjoin/${change.id}`;
+    const row = l.rows.get(key);
+    const open = row && row.deletedAt === undefined ? row : null;
+    const asker = device === change.id;
+    const now = Date.now();
+    const write = (fields, times, deletedAt) => {
+      l.seq += 1;
+      const next = {collection: 'keyjoin', id: change.id, seq: l.seq, device, fields, times};
+      if (deletedAt !== undefined) next.deletedAt = deletedAt;
+      l.rows.set(key, next);
+    };
+    if (change.delete !== undefined) {
+      if (!open) return;
+      if (!asker && open.fields.by !== device) return 'invalid';
+      return void write({}, {}, now);
+    }
+    const set = change.set || {}, named = Object.keys(set), value = (f) => set[f]?.[0];
+    if (change.create) {
+      if (!asker || named.some((f) => !JOIN_ASKER_CREATE.has(f)) || typeof value('commit') !== 'string') return 'invalid';
+      if ((l.joinTimes = (l.joinTimes || []).filter((t) => t > now - 3_600_000)).length >= 5) return 'limited';
+      l.joinTimes.push(now);
+      const fields = {opened: now}, times = {opened: now};
+      for (const f of named) { fields[f] = value(f); times[f] = set[f][1]; }
+      return void write(fields, times);
+    }
+    if (!open || now > open.fields.opened + JOIN_TTL) return 'stale';
+    if (asker) {
+      if (named.some((f) => !JOIN_ASKER_REVEAL.has(f)) || typeof open.fields.answer !== 'string') return 'invalid';
+      if (typeof open.fields.pub === 'string' && named.some((f) => open.fields[f] !== value(f))) return 'invalid';
+    } else {
+      if (named.some((f) => !JOIN_ANSWERER.has(f))) return 'invalid';
+      if (typeof open.fields.answer !== 'string') {
+        if (typeof value('answer') !== 'string' || value('by') !== device || named.includes('sealed') || named.includes('refused')) return 'invalid';
+      } else {
+        if (open.fields.by !== device) return 'stale';
+        if (named.some((f) => (f === 'answer' || f === 'by') && open.fields[f] !== value(f))) return 'invalid';
+      }
+      if (named.includes('sealed') && typeof open.fields.pub !== 'string') return 'invalid';
+    }
+    const fields = {...open.fields}, times = {...open.times};
+    let changed = false;
+    for (const f of named) { if (JSON.stringify(fields[f]) !== JSON.stringify(value(f))) { fields[f] = value(f); times[f] = set[f][1]; changed = true; } }
+    if (changed) write(fields, times);
+  }
+
   function livePage(user, after, limit = 500) {
     const l = live(user);
     const rows = [...l.rows.values()].filter((r) => r.seq > after).sort((a, b) => a.seq - b.seq);
     const kept = rows.slice(0, limit);
     const more = rows.length > limit;
     // A whole page ends at the last sequence number, as the server's does.
-    // `sealed`: the account is sealed, its epoch's key there or not yet (after Reset account), as the server says.
+    // `sealed`: the account is sealed, its epoch's key there or not yet (after Reset account), as the server says;
+    // `seal`: the account is switched on for encrypted sync (a Mac makes the key if there's none).
     return {epoch: l.epoch, seq: l.seq, records: kept.map(rowView), more, cursor: more ? kept.at(-1).seq : Math.max(l.seq, after), doorbell: null,
-            ...(l.sealed ? {sealed: true} : {})};
+            ...(l.sealed ? {sealed: true} : {}), ...(user.encryptedSync ? {seal: true} : {})};
   }
 
   // Why a change is left out ('invalid', 'too_large'), or null. Only the shape and the size, not every server check.
@@ -193,6 +249,8 @@ export function createSyncRoutes(ctx) {
     if (c.collection === 'synckey' && c.id === 'account' && typeof c.set.keyId?.[0] !== 'string') return 'invalid';
     if (c.collection === 'visit' && Object.keys(c.set).some((f) => !VISIT_FIELDS.has(f))) return 'invalid';
     if (c.collection === 'cookies' && Object.keys(c.set).some((f) => !COOKIE_FIELDS.has(f))) return 'invalid';
+    if (c.collection === 'keyjoin' && Object.entries(c.set).some(([f, [v]]) => !JOIN_ASKER_CREATE.has(f) && !JOIN_ASKER_REVEAL.has(f) && !JOIN_ANSWERER.has(f)
+      || (v !== null && typeof v !== 'number' && !(typeof v === 'string' && v.length <= (f === 'name' || f === 'byName' ? 64 : 256))))) return 'invalid';
     const kb = c.collection === 'cookies' || c.collection === 'tweak' ? 88 : SEALED[c.collection] ? 24 : 16;
     return JSON.stringify(c.set).length > kb * 1024 ? 'too_large' : null;
   }
@@ -304,6 +362,11 @@ export function createSyncRoutes(ctx) {
     for (const change of ordered) {
       const bad = refusal(change);
       if (bad) { rejected.push({...given(change), reason: bad}); continue; }
+      if (change.collection === 'keyjoin') {
+        const joined = joinMerge(user, String(b.deviceId || ''), change);
+        if (joined) rejected.push({collection: change.collection, id: change.id, reason: joined});
+        continue;
+      }
       if (sealed && !sealable(change, l.rows.get('synckey/account')?.fields.keyId ?? null)) {
         rejected.push({collection: change.collection, id: change.id, reason: 'invalid'}); continue;
       }
@@ -430,6 +493,16 @@ export function createSyncRoutes(ctx) {
         const version = takeVersion(user, b.kind || 'copy', typeof b.at === 'number' ? b.at : Date.now());
         return version ? sendJSON(res, 200, {id: version.id}) : sendJSON(res, 400, {error: 'nothing to copy'});
       }
+    }
+    if (path === '/__mock/presets' && m === 'GET') return sendJSON(res, 200, {presets: PRESETS});
+    if (m === 'POST' && (path === '/__mock/encrypted-sync' || path === '/__mock/keyjoin/expire')) {
+      const b = body();
+      const user = state.users.get(String(b.email || '').toLowerCase());
+      if (!user) return sendJSON(res, 404, {error: 'no such user'});
+      if (path === '/__mock/encrypted-sync') { user.encryptedSync = b.on === true; return sendJSON(res, 200, {ok: true}); }
+      const l = live(user), row = l.rows.get(`keyjoin/${b.id}`);
+      if (row && row.deletedAt === undefined) { l.seq += 1; l.rows.set(`keyjoin/${b.id}`, {collection: 'keyjoin', id: b.id, seq: l.seq, device: 'server', fields: {}, times: {}, deletedAt: Date.now()}); }
+      return sendJSON(res, 200, {ok: true, seq: l.seq});
     }
     if (path === '/__mock/planted' && m === 'GET') {
       const user = state.users.get(String(r.q.get('email') || '').toLowerCase());
