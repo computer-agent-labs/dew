@@ -60,6 +60,7 @@ public enum ScopedCDPPolicy {
     "Page.captureScreenshot", "Page.getFrameTree", "Page.getLayoutMetrics", "Page.getNavigationHistory", "Page.getResourceTree",
     "Page.getResourceContent", "Page.createIsolatedWorld", "Page.setLifecycleEventsEnabled", "Page.removeScriptToEvaluateOnNewDocument", "Runtime.getProperties", "Runtime.runIfWaitingForDebugger", "Runtime.addBinding",
     "Runtime.releaseObject", "Runtime.releaseObjectGroup", "Storage.getStorageKeyForFrame", "Emulation.setFocusEmulationEnabled",
+    "Browser.getVersion",
   ]
 
   /// The refusal's words: "not available through Dew's workspace endpoint: <why>".
@@ -166,7 +167,8 @@ public enum ScopedCDPPolicy {
     case "Page.navigate":
       let url = params["url"] as? String ?? ""
       return isWebURL(url, opened: opened) ? .forward : .refuse(refusal("only web pages can be opened (http, https, data:, about:blank), not \(shortURL(url))"))
-    case "Page.close", "Page.bringToFront":
+    // Browser.getVersion: Lighthouse asks it on the page's session. Dew answers it, as on the browser session.
+    case "Page.close", "Page.bringToFront", "Browser.getVersion":
       return .handle
     // An object found in the heap can be one of Dew's world's (`dew point`'s watcher): the client reaches the page's own
     // through Runtime.
