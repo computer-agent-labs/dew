@@ -10,7 +10,12 @@ final class TabRuntimeTests: XCTestCase {
     var dialogs: [any JSDialogRequest] = []
     func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab) { popups.append((popup, source)) }
     func popupDidClose(_ popup: any BrowserHandle) { closedPopups.append(popup) }
-    func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?) -> Bool { dialogs.append(jsDialog); return true }
+    var dialogAskers: [(tab: BrowserTab?, browser: (any BrowserHandle)?)] = []
+    func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) -> Bool {
+      dialogs.append(jsDialog)
+      dialogAskers.append((tab, browser))
+      return true
+    }
     var subpageAsks: [(source: BrowserTab, decide: @MainActor (Bool) -> Void)] = []
     func confirmSubpage(from source: BrowserTab, decide: @escaping @MainActor (Bool) -> Void) -> Bool {
       subpageAsks.append((source, decide))
@@ -1824,6 +1829,47 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(runtime.isOverPeek(ext))
   }
 
+  /// A Peek's page's pop-up (a sized `window.open`: Apple Pay's code window) is the Peek's: over it, not on the page
+  /// under it, and so is one that pop-up opens; the page keeps its link to the Peek through the pop-up closing itself.
+  /// The pop-ups close with the Peek, and Undo brings back the Peek alone.
+  func testAPeeksPagesPopUpsShowOverItKeepThePagesLinkAndCloseWithIt() async throws {
+    let source = lockedTab("https://shop.test")
+    mock(source).simulateWindowOpen(url: URL(string: "https://checkout.test/cart")!, disposition: .newForegroundTab)
+    await nextTurn()
+    let peek = try XCTUnwrap(runtime.popupHandle(for: source)) as! MockBrowserHandle
+    XCTAssertTrue(runtime.isPeek(peek))
+    let sized = PopupFeatures(width: 640, height: 617, isPopup: true)
+
+    peek.simulateWindowOpen(url: URL(string: "https://applepay.test/code")!, disposition: .newPopup, features: sized)
+    await nextTurn()
+    let pay = try XCTUnwrap(host.popups.last?.0) as! MockBrowserHandle
+    XCTAssertTrue(host.popups.last?.1 === source, "its page's pop-up")
+    XCTAssertTrue(runtime.isOverPeek(pay), "over the Peek, not on the page under it")
+    XCTAssertTrue(runtime.popupSource(of: pay) === source)
+    XCTAssertTrue(runtime.popupHandle(for: source) === peek, "the page still links to its Peek")
+    pay.simulateWindowOpen(url: URL(string: "https://bank.test/3ds")!, disposition: .newPopup, features: sized)
+    await nextTurn()
+    let bank = try XCTUnwrap(host.popups.last?.0) as! MockBrowserHandle
+    XCTAssertTrue(runtime.isOverPeek(bank), "a pop-up's own pop-up is over the Peek too")
+    bank.simulateJSDialog(.alert, message: "Approve?")
+    XCTAssertTrue(host.dialogAskers.last?.tab === source, "its alert is asked for the Peek's page")
+    XCTAssertTrue(host.dialogAskers.last?.browser === bank, "by the pop-up over the Peek: it shows over that pop-up")
+
+    pay.simulateWindowClose()
+    XCTAssertTrue(pay.isClosed)
+    XCTAssertTrue(runtime.popupHandle(for: source) === peek, "still linked to its Peek once the pop-up closed")
+    XCTAssertTrue(runtime.isOverPeek(bank))
+
+    runtime.closePeek(peek)
+    XCTAssertTrue(bank.isClosed, "closed with the Peek")
+    XCTAssertTrue(host.closedPopups.contains { $0 === bank }, "its card goes")
+    XCTAssertNil(runtime.popupSource(of: bank))
+    let shown = host.popups.count
+    effects.performUndo()
+    XCTAssertEqual(host.popups.count, shown + 1, "Undo shows the Peek alone")
+    XCTAssertTrue(runtime.popupHandle(for: source).map(runtime.isPeek) ?? false)
+  }
+
   /// A kept profile's window is never a private page's pop-up (`unparented`'s rule): brought forward with a private page
   /// in front, it stays where it is. An engine-made pop-up for a page (FedCM's sign-in) stays with that page.
   func testAWindowBroughtForwardStaysPutOverAPrivatePageAndAPagesOwnSignInStaysWithIt() throws {
@@ -1860,9 +1906,27 @@ final class TabRuntimeTests: XCTestCase {
     host.focusedWindowPage = source
     let ext = engine.simulateUnparentedBrowser(url: URL(string: "chrome-extension://bw/popout.html")!, disposition: .newPopup)
     XCTAssertTrue(runtime.isOverPeek(ext))
+    // The Peek's page's pop-ups, the last one a pop-up's own.
+    var pagePopups: [MockBrowserHandle] = []
+    for n in 0..<4 {
+      let opener = n == 3 ? pagePopups[2] : peek as! MockBrowserHandle
+      opener.simulateWindowOpen(url: URL(string: "https://pay.test/\(n)")!, disposition: .newPopup, features: PopupFeatures(width: 500, isPopup: true))
+      await nextTurn()
+      pagePopups.append(try XCTUnwrap(host.popups.last?.0) as! MockBrowserHandle)
+    }
+    XCTAssertTrue(pagePopups.allSatisfy { runtime.isOverPeek($0) })
     // As the app answers then: the extension's window is the card in front, its page the Peek's.
     host.frontPopup = ext
+    let movedBefore = host.moved.count
     let kept = try XCTUnwrap(runtime.keepPeek(peek))
+    // The page's pop-ups go with it at once, in the order they opened (the last on top), the kept page linked to the last.
+    XCTAssertEqual(host.moved.dropFirst(movedBefore).map { ObjectIdentifier($0.0) }, pagePopups.map { ObjectIdentifier($0) })
+    XCTAssertTrue(host.moved.dropFirst(movedBefore).allSatisfy { $0.1 === kept })
+    XCTAssertTrue(pagePopups.allSatisfy { runtime.popupSource(of: $0) === kept && !runtime.isOverPeek($0) && !$0.isClosed })
+    XCTAssertTrue(runtime.popupHandle(for: kept) === pagePopups.last)
+    XCTAssertTrue(runtime.popupHandle(for: source) == nil, "the page the Peek was over links to nothing")
+    XCTAssertEqual(source.liveState.popupRequestedWidths[pagePopups[0].id], nil)
+    XCTAssertEqual(kept.liveState.popupRequestedWidths[pagePopups[0].id], 500, "its asked-for width goes with it")
     host.focusedWindowPage = ws.primaryTab
     XCTAssertTrue(ws.primaryTab === kept)
     await nextTurn()
@@ -1880,8 +1944,15 @@ final class TabRuntimeTests: XCTestCase {
     host.focusedWindowPage = source
     let ext = engine.simulateUnparentedBrowser(url: URL(string: "chrome-extension://bw/popout.html")!, disposition: .newPopup)
     XCTAssertTrue(runtime.isOverPeek(ext))
+    (peek as! MockBrowserHandle).simulateWindowOpen(url: URL(string: "https://pay.test/code")!, disposition: .newPopup,
+                                                    features: PopupFeatures(width: 640, height: 617, isPopup: true))
+    await nextTurn()
+    let pay = try XCTUnwrap(host.popups.last?.0) as! MockBrowserHandle
+    XCTAssertTrue(runtime.isOverPeek(pay))
     host.frontPopup = ext
     peek.close(force: true)
+    XCTAssertTrue(pay.isClosed, "its page's pop-up closes with it")
+    XCTAssertTrue(host.closedPopups.contains { $0 === pay })
     XCTAssertFalse(runtime.isOverPeek(ext))
     await nextTurn()
     XCTAssertTrue(host.moved.last?.0 === ext && host.moved.last?.1 === source, "on the page it was over, out of the Peek's place")

@@ -5,7 +5,9 @@ import DewCore
 /// `app.modals.current` is set, taking clicks only then. A Peek: a clear backdrop (a click there closes it) and the page
 /// cards blurred and dimmed behind it (`peekBlurred`: the main card; the side card's blur is its host's, so it slides with it), then the Peek's card. Anything else: grey at 30 % in luminosity
 /// (a page's question is its page's own now, `PageCards`), a click there answers no / closes / asks to close a
-/// pop-up (`backdropTapped`), then the modal's card.
+/// pop-up (`backdropTapped`), then the modal's card. A question over a Peek, directly or over a pop-up over it ("Close
+/// pop-up?", the Peek's or the pop-up's own alert or passkey): the Peek and that pop-up as they are, dimmed, a click there
+/// answering it as beside it, then its card (`ModalCards.underQuestion`).
 ///
 /// Built so far: Peek (and its find bar, `FindBar`), pop-ups (`PopupStack`), the page questions on the prompt card
 /// (`PromptCards`). Not built yet: the rest of the page questions (a placeholder says so; `Stub`).
@@ -20,6 +22,10 @@ class ShellModalLayer: NSView {
   private var blurs: [PeekBlur] = []
   private var peek: Peek?
   private var stub: NSView?
+  /// The pop-ups' cards kept under a question over a pop-up over a Peek (`Shown.popupUnder`); the stub is the question's.
+  private var popupsUnder: PopupStack?
+  /// Over the Peek and its pop-up, under a question over them: their dim, and a click on it is a click beside the question.
+  private let questionBackdrop = Backdrop()
   private var shownModalID: String?
   private var observation: StateObservation?
   private var geometry: ShellGeometry?
@@ -28,9 +34,14 @@ class ShellModalLayer: NSView {
   private struct Shown {
     var modal: ModalPresenter.Modal?
     var isPeek = false
-    /// The Peek under the modal when that's an extension's window over it (`TabRuntime.isOverPeek`): drawn as it is,
-    /// the window's card over it.
+    /// The Peek under the modal when that's an extension's window or a pop-up over it (`TabRuntime.isOverPeek`), or a
+    /// question over it or such a pop-up (`ModalCards.underQuestion`): drawn as it is, the card over it.
     var peekBehind: (handle: any BrowserHandle, sourceID: UUID)?
+    /// A question over the Peek (`ModalCards.underQuestion`): the Peek drawn under it, dimmed, the question's card over it.
+    var questionOverPeek = false
+    /// The pop-up over the Peek under such a question, when it's over one: drawn as it is (the same cards, so nothing
+    /// reloads its page's view after), dimmed with the Peek.
+    var popupUnder: (handle: any BrowserHandle, sourceID: UUID)?
     var peekFromSide = false
     var cardRadius: CGFloat = 0
   }
@@ -53,6 +64,8 @@ class ShellModalLayer: NSView {
       guard let self, let modal = self.app.modals.current else { return }
       Self.backdropTapped(modal, in: self.app.modals, app: self.app)
     }
+    questionBackdrop.isHidden = true
+    questionBackdrop.tap = backdrop.tap
     // Value-compared: the modal (by its view key and, for a pop-up, its page's id), the stack, and what the layout needs of
     // the app for it.
     observation = StateObservation(value: { [weak self] () -> Reads in
@@ -67,6 +80,10 @@ class ShellModalLayer: NSView {
         r.add(self.app.runtime.isPeek(handle))
         r.add(self.app.runtime.isOverPeek(handle))
         r.add(self.app.library.tab(withID: sourceID)?.displayInSideView == true)
+      } else if let under = ModalCards.underQuestion(in: self.app.modals, app: self.app) {
+        r.add(under.peek.handle.id)
+        r.add(under.popup?.handle.id)
+        r.add(self.app.library.tab(withID: under.peek.sourceID)?.displayInSideView == true)
       }
       r.add(self.app.layout.windowCornerRadius)
       return r
@@ -85,6 +102,11 @@ class ShellModalLayer: NSView {
       next.isPeek = Self.isPeek(modal, app: app)
       if case .popup(_, let sourceID) = modal { next.peekFromSide = app.library.tab(withID: sourceID)?.displayInSideView == true }
       if !next.isPeek { next.peekBehind = app.cards.windowPeek }
+      if !modal.isPopup, let under = ModalCards.underQuestion(in: app.modals, app: app) {
+        next.questionOverPeek = true
+        next.popupUnder = under.popup
+        next.peekFromSide = app.library.tab(withID: under.peek.sourceID)?.displayInSideView == true
+      }
     }
     next.cardRadius = ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius)
     let fade = motion.flatMap { AnimationPolicy.app.enabled ? $0 : nil }
@@ -139,6 +161,8 @@ class ShellModalLayer: NSView {
     guard let modal = shown.modal else {
       peek?.removeFromSuperview(); peek = nil
       stub?.removeFromSuperview(); stub = nil
+      popupsUnder?.removeFromSuperview(); popupsUnder = nil
+      questionBackdrop.isHidden = true
       shownModalID = nil
       return
     }
@@ -149,18 +173,36 @@ class ShellModalLayer: NSView {
       guard peek?.handle !== handle else { return }
       peek?.removeFromSuperview()
       let view = Peek(app: app, handle: handle, sourceTabID: sourceID, presenter: app.modals)
-      if let stub { addSubview(view, positioned: .below, relativeTo: stub) } else { addSubview(view) }
+      if let above = popupsUnder ?? stub { addSubview(view, positioned: .below, relativeTo: above) } else { addSubview(view) }
       peek = view
     }
     if case .popup(let handle, let sourceID) = modal, shown.isPeek {
       stub?.removeFromSuperview(); stub = nil
+      popupsUnder?.removeFromSuperview(); popupsUnder = nil
+      questionBackdrop.isHidden = true
       showPeek(handle, sourceID)
     } else {
-      // An extension's window over a Peek: the Peek stays, under the window's card.
+      // An extension's window or a pop-up over a Peek, or a question over that pop-up: the Peek stays, under their cards.
       if let behind = shown.peekBehind { showPeek(behind.handle, behind.sourceID) } else { peek?.removeFromSuperview(); peek = nil }
+      // The pop-ups' cards, kept from the pop-up on top to a question over it over a Peek and back: made again, their
+      // pages' views showed blank for a moment after the question went.
+      let popups = (stub as? PopupStack) ?? popupsUnder
+      if modal.isPopup {
+        if let popups, stub !== popups { stub?.removeFromSuperview(); stub = popups }
+        popupsUnder = nil
+      } else if shown.popupUnder != nil {
+        if let popups, stub === popups { stub = nil; shownModalID = nil }
+        popupsUnder = popups ?? {
+          let view = PopupStack(app: app, presenter: app.modals)
+          if let stub { addSubview(view, positioned: .below, relativeTo: stub) } else { addSubview(view) }
+          return view
+        }()
+      } else {
+        popupsUnder?.removeFromSuperview(); popupsUnder = nil
+      }
       let keepsPopups: Bool = { if case .popup = modal { return stub is PopupStack } else { return false } }()
       if !keepsPopups, shownModalID != modalID || stub == nil {
-        stub?.removeFromSuperview()
+        if stub !== popupsUnder { stub?.removeFromSuperview() }
         let view: NSView
         if case .popup = modal {
           view = PopupStack(app: app, presenter: app.modals)
@@ -170,6 +212,9 @@ class ShellModalLayer: NSView {
         addSubview(view)
         stub = view
       }
+      // Over the Peek and its pop-up, under the question's card.
+      questionBackdrop.isHidden = !shown.questionOverPeek
+      if shown.questionOverPeek, let stub { addSubview(questionBackdrop, positioned: .below, relativeTo: stub) }
     }
     shownModalID = modalID
   }
@@ -242,7 +287,7 @@ class ShellModalLayer: NSView {
     backdrop.frame = bounds
     let motion = nextMotion
     nextMotion = nil
-    if case .popup = modal, shown.isPeek || shown.peekBehind != nil {
+    if shown.isPeek || shown.peekBehind != nil {
       backdrop.showTone(nil, hole: .zero)
       // The page cards, blurred and dimmed, shrinking onto the cut-back cards.
       let rects = geometry.peekBlurred
@@ -260,6 +305,16 @@ class ShellModalLayer: NSView {
         popups.frame = bounds
         popups.show(front: handle, sourceTabID: sourceID)
       }
+      // A question over the Peek (or a pop-up over it, as it was): dimmed, the question's card centred over them.
+      if shown.questionOverPeek {
+        if let under = shown.popupUnder, let popups = popupsUnder {
+          popups.frame = bounds
+          popups.show(front: under.handle, sourceTabID: under.sourceID)
+        }
+        questionBackdrop.frame = bounds
+        questionBackdrop.showTone(effectiveAppearance, hole: .zero)
+        placeCentred(stub, popup: false)
+      }
     } else {
       blurs.forEach { $0.removeFromSuperview() }; blurs = []
       // No hole: a page's question is the page's own now (`PageCards`), never in this window list.
@@ -269,11 +324,16 @@ class ShellModalLayer: NSView {
         popups.show(front: handle, sourceTabID: sourceID)
         return
       }
-      let size = stub?.fittingSize ?? .zero
-      stub?.frame = CGRect(x: ((bounds.width - size.width) / 2).rounded(),
-                           y: ((bounds.height - size.height) / 2 + (modal.isPopup ? Metrics.topBarHeight / 2 : 0)).rounded(),
-                           width: size.width, height: size.height)
+      placeCentred(stub, popup: modal.isPopup)
     }
+  }
+
+  /// A card centred in the layer (a pop-up's half the top bar lower).
+  private func placeCentred(_ card: NSView?, popup: Bool) {
+    let size = card?.fittingSize ?? .zero
+    card?.frame = CGRect(x: ((bounds.width - size.width) / 2).rounded(),
+                         y: ((bounds.height - size.height) / 2 + (popup ? Metrics.topBarHeight / 2 : 0)).rounded(),
+                         width: size.width, height: size.height)
   }
 
   /// The backdrop: clear for a Peek, else grey at 30 % in luminosity with its hole; a click on it (outside the hole) taps.
@@ -1166,10 +1226,12 @@ final class PopupStack: NSView {
   private func takeShown() {
     var next = Shown()
     next.radius = ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius)
-    if case .popup(let front, let sourceTabID)? = presenter.current {
+    // The pop-up on top, or under a question over it (`ShellModalLayer`'s `popupUnder`: its asked-for size kept).
+    let stack = presenter.stack
+    if let index = stack.lastIndex(where: \.isPopup), case .popup(let front, let sourceTabID) = stack[index] {
       next.frontID = front.id
       next.sourceTabID = sourceTabID
-      next.waiting = presenter.stack.dropLast().reversed().lazy.compactMap { modal -> (any BrowserHandle)? in
+      next.waiting = stack[..<index].reversed().lazy.compactMap { modal -> (any BrowserHandle)? in
         guard case .popup(let handle, let source) = modal, source == sourceTabID, !self.app.runtime.isPeek(handle) else { return nil }
         return handle
       }.first

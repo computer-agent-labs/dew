@@ -436,5 +436,283 @@ extension UISuites {
         ctx.attach(png, name: "tooltip-peek-keep.png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
       }
     }
+
+    // A pop-up the Peek's page opens (a sized window.open, as Apple Pay's code window, a checkout's or a sign-in's) shows
+    // over the Peek, in its list; its page keeps its link to the Peek. "Close pop-up?" and the pop-up's own questions (an
+    // alert, a passkey) show over the pop-up and the Peek, both still drawn under them. It closes with the Peek; kept as a
+    // page, the Peek hands it to that page. Before, it went on the page under the Peek: hidden until the Peek closed; then
+    // its questions did, and "Close pop-up?" hid the Peek and the pop-up, which showed blank for a moment after Cancel.
+    s.test("peek: a pop-up its page opens shows over it and closes with it; the page stays linked to its Peek; Close pop-up? and its own and the Peek's questions show over the Peek; keeping the Peek as a page takes the pop-up along",
+           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Peek pop-ups", tree: [("page", [])])
+      let page = t["page"]
+      let tab = try ctx.unwrap(UUID(uuidString: page).flatMap { app.library.tab(withID: $0) }, "page")
+      try await ctx.clickRow(d, w, page)
+      let b = try await ctx.readyBrowser(d, w, page, fixtureReady: false)
+      try await ctx.loadFixture(b, "/popup/links.html")
+      tab.locked = true
+      tab.lockedURL = tab.url
+      let lockedOn = app.preferences.peekLockedPageLinks
+      app.preferences.peekLockedPageLinks = true
+      var kept: BrowserTab?
+      var p0: (any BrowserHandle)?
+      ctx.onCleanup {
+        app.preferences.peekLockedPageLinks = lockedOn
+        tab.locked = false
+        for modal in app.modals.all.reversed() where !modal.isPopup { app.modals.remove(id: modal.id); ModalPresenter.answerDefault(modal) }
+        for list in [PageCards.existingPresenter(for: tab.id), kept.flatMap { PageCards.existingPresenter(for: $0.id) }, app.modals].compactMap({ $0 }) {
+          for case .popup(let h, _) in list.stack.reversed() { app.runtime.closePopup(h); list.dismissPopup(browserID: h.id) }
+        }
+        await d.e2eDeleteWorkspace(id: t.ws)
+      }
+      @MainActor func peek() -> (any BrowserHandle)? {
+        for case .popup(let h, _) in app.modals.stack.reversed() where app.runtime.isPeek(h) { return h }
+        return nil
+      }
+      @MainActor func popup(besides p: any BrowserHandle) -> (any BrowserHandle)? {
+        for list in [app.modals, PageCards.existingPresenter(for: tab.id)].compactMap({ $0 }) {
+          for case .popup(let h, _) in list.stack where h.id != p.id && !app.runtime.isPeek(h) { return h }
+        }
+        return nil
+      }
+      /// A click at the middle of `h`'s page lands on it: nothing covers it.
+      @MainActor func onTop(_ h: any BrowserHandle) -> Bool {
+        guard h.view.window === w, let content = w.contentView else { return false }
+        let r = h.view.convert(h.view.bounds, to: nil)
+        return content.hitTest(content.convert(NSPoint(x: r.midX, y: r.midY), from: nil))?.isDescendant(of: h.view) == true
+      }
+      @MainActor func topIs(_ h: any BrowserHandle) -> Bool {
+        if case .popup(let top, _)? = app.modals.current { return top === h } else { return false }
+      }
+      @MainActor func frame(_ step: String, _ id: String) async throws -> NSRect {
+        try await ctx.waitUntil(step, timeout: 6) { E2EViewFrames.frame(id, in: w) != nil }
+        return try ctx.unwrap(E2EViewFrames.frame(id, in: w), step)
+      }
+      /// The Peek and `popup` are still drawn under the question on top of the window's list.
+      @MainActor func drawnUnderQuestion(_ popup: any BrowserHandle, _ step: String) {
+        ctx.expect(app.cards.windowPeek?.handle === p0, "\(step): the Peek is still drawn, under the question")
+        ctx.expect(ModalCards.underQuestion(in: app.modals, app: app)?.popup?.handle === popup, "\(step): the pop-up is still drawn, under the question")
+        ctx.expect(p0?.view.window === w && popup.view.window === w, "\(step): both pages still in the window")
+        ctx.expect(!onTop(popup), "\(step): a click on the pop-up goes to the question's dim")
+        ctx.expect(PageCards.existingPresenter(for: tab.id)?.current == nil, "\(step): nothing on the page under the Peek")
+      }
+      @MainActor func pageHasPopupCard(_ id: UUID) -> Bool {
+        PageCards.existingPresenter(for: id)?.stack.contains { $0.isPopup } == true
+      }
+      @MainActor func openPeek(_ step: String) async throws -> any BrowserHandle {
+        try await ctx.waitUntil("\(step): the page is whole", timeout: 3) { b.view.superview?.layer?.mask == nil }
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#blank", handle: b), in: w)
+        try await ctx.waitUntil("\(step): Peek shows", timeout: 6) { peek() != nil }
+        let p = try ctx.unwrap(peek(), "\(step): the Peek")
+        try await ctx.waitUntil("\(step): its page loads", timeout: 10) { p.state.url?.path == "/popup/child.html" && !p.state.isLoading }
+        // Opened all the way (its mask gone, its buttons in), so a click lands where the page shows it.
+        try await ctx.waitUntil("\(step): it opened", timeout: 3) {
+          p.view.superview?.layer?.mask == nil && E2EViewFrames.frame("peek.close", in: w) != nil
+        }
+        await ctx.sleep(0.4)
+        // A button opening a pop-up the size Apple Pay's code window asks for, as its SDK does in its "window" mode.
+        _ = try await ctx.js(p, """
+          (() => { const a = document.createElement('button'); a.id = 'pay'; a.textContent = 'Pay'; a.style.cssText = 'font-size:28px;padding:16px';
+            a.onclick = () => (window.__payClicks = (window.__payClicks || 0) + 1, window.open(new URL('/popup/child.html?via=peek-popup', location.href).href, 'apple-pay-code',
+              'width=640,height=617,toolbar=no,menubar=no'));
+            document.body.prepend(a); return true; })()
+          """)
+        return p
+      }
+      @MainActor func openPopup(from p: any BrowserHandle, _ step: String) async throws -> any BrowserHandle {
+        // A first click into a page just shown can be lost (as `E2EContext.click` retries): once more, said in the log.
+        let clicksBefore = (try? await ctx.js(p, "window.__payClicks || 0"))?.double ?? 0
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#pay", handle: p), in: w)
+        let saw = await ctx.poll(timeout: 1) { ((try? await ctx.js(p, "window.__payClicks || 0"))?.double ?? 0) > clicksBefore }
+        if !saw {
+          ctx.log("\(step): the click on Pay was lost; clicked again")
+          await E2EInput.click(at: try await ctx.windowPoint(for: "#pay", handle: p), in: w)
+        }
+        do {
+          try await ctx.waitUntil("\(step): the pop-up opens", timeout: 8) { popup(besides: p) != nil }
+        } catch {
+          ctx.log("\(step): the Peek's page saw \((try? await ctx.js(p, "window.__payClicks || 0"))?.brief() ?? "?") click(s)")
+          ctx.capture(w, "failure-\(step)-no-popup")
+          throw error
+        }
+        let h = try ctx.unwrap(popup(besides: p), "\(step): the pop-up")
+        try await ctx.waitUntil("\(step): its page loads", timeout: 10) { h.state.url?.query()?.contains("peek-popup") == true && !h.state.isLoading }
+        return h
+      }
+
+      // 1. Opened from the Peek's page: over the Peek, in its list, the Peek still drawn under it; the page still
+      //    links to its Peek (a click on its row brings that back), not to the pop-up.
+      let p = try await openPeek("1")
+      p0 = p
+
+      // 1a. The Peek's own page's alert: over the Peek, the Peek drawn under it, answered there (it was on the page under
+      //     the Peek, out of sight, the Peek's page stopped meanwhile).
+      // Drawn first: an alert stops its page before it paints.
+      try await ctx.waitForJS(p, "document.visibilityState === 'visible'", timeout: 3)
+      await ctx.sleep(1.0)
+      _ = try await ctx.js(p, "(setTimeout(() => { alert('Leave the checkout?'); window.__peekAlerted = 1 }, 0), true)")
+      let peekGotIt = try await frame("1a: the Peek's alert shows", "promptModal.button.Got it!")
+      if case .jsDialog? = app.modals.current {} else { ctx.expect(false, "1a: the alert tops the window's list") }
+      ctx.expect(app.cards.windowPeek?.handle === p, "1a: the Peek is still drawn, under its alert")
+      ctx.expect(ModalCards.underQuestion(in: app.modals, app: app).map { $0.peek.handle === p && $0.popup == nil } == true,
+                 "1a: directly over the Peek")
+      ctx.expect(!onTop(p), "1a: a click on the Peek goes to the alert's dim")
+      ctx.expect(PageCards.existingPresenter(for: tab.id)?.current == nil, "1a: nothing on the page under the Peek")
+      await ctx.sleep(0.6)
+      ctx.capture(w, "peek-own-alert")
+      await E2EInput.click(at: NSPoint(x: peekGotIt.midX, y: peekGotIt.midY), in: w)
+      try await ctx.waitForJS(p, "window.__peekAlerted === 1", timeout: 5)
+      try await ctx.waitUntil("1a: answered, the Peek on top again", timeout: 3) { topIs(p) }
+      let first = try await openPopup(from: p, "1")
+      ctx.expect(app.runtime.isOverPeek(first), "1: the pop-up is over the Peek")
+      if case .popup(let top, _)? = app.modals.current { ctx.expect(top === first, "1: the pop-up tops the window's list") } else { ctx.expect(false, "1: the pop-up tops the window's list") }
+      ctx.expect(ModalCards.peek(in: app.modals, app: app)?.handle === p, "1: the Peek is still drawn, under it")
+      ctx.expect(!pageHasPopupCard(tab.id), "1: nothing on the page under the Peek")
+      try await ctx.waitUntil("1: a click on the pop-up lands on it, not the Peek", timeout: 3) { onTop(first) }
+      ctx.expect(app.runtime.popupHandle(for: tab) === p, "1: the page still links to its Peek")
+      try await ctx.waitForJS(first, "document.visibilityState === 'visible'", timeout: 3)
+      await ctx.sleep(1.0)
+      ctx.capture(w, "peek-popup-over-peek")
+      // The page's row clicked meanwhile: its Peek isn't brought back over the pop-up.
+      app.clickTabRow(tab, appletOpen: false)
+      if case .popup(let top, _)? = app.modals.current { ctx.expect(top === first, "1: after a click on the page's row, the pop-up still tops the Peek") } else { ctx.expect(false, "1: after a click on the page's row, the pop-up still tops the Peek") }
+
+      // 1b. A click beside the Peek asks "Close pop-up?": over the Peek and the pop-up, both still drawn under it. Cancel
+      //     leaves the same pop-up card (its page's view never taken down, so it doesn't show blank after).
+      let card = first.view.superview
+      let peekRect = p.view.convert(p.view.bounds, to: nil)
+      await E2EInput.click(at: NSPoint(x: peekRect.minX - 14, y: peekRect.midY), in: w)
+      let cancel = try await frame("1b: Close pop-up? shows", "promptModal.button.Cancel")
+      if case .confirmation(let c)? = app.modals.current { ctx.expectEqual(c.title, "Close pop-up?", "1b: the question") } else { ctx.expect(false, "1b: Close pop-up? tops the window's list") }
+      drawnUnderQuestion(first, "1b")
+      await ctx.sleep(0.6)
+      ctx.capture(w, "peek-popup-close-question")
+      await E2EInput.click(at: NSPoint(x: cancel.midX, y: cancel.midY), in: w)
+      try await ctx.waitUntil("1b: Cancel takes the question down, the pop-up on top", timeout: 3) { topIs(first) }
+      await ctx.sleep(0.5)
+      ctx.capture(w, "peek-popup-after-cancel")
+      ctx.expect(first.view.superview === card, "1b: the same pop-up card, its page's view kept")
+      try await ctx.waitUntil("1b: a click on the pop-up lands on it again", timeout: 3) { onTop(first) }
+      ctx.expect(app.runtime.popupSource(of: first) != nil, "1b: Cancel left the pop-up open")
+
+      // 1c. The pop-up's own alert, then a passkey it asks for (a stand-in request, as the passkey spec's, through the same
+      //     entry point): over the pop-up and the Peek, answered there, the pop-up on top again after.
+      _ = try await ctx.js(first, "(setTimeout(() => { alert('Approve the payment?'); window.__alerted = 1 }, 0), true)")
+      let gotIt = try await frame("1c: the pop-up's alert shows", "promptModal.button.Got it!")
+      if case .jsDialog? = app.modals.current {} else { ctx.expect(false, "1c: the alert tops the window's list") }
+      drawnUnderQuestion(first, "1c")
+      await ctx.sleep(0.6)
+      ctx.capture(w, "peek-popup-alert-over-peek")
+      await E2EInput.click(at: NSPoint(x: gotIt.midX, y: gotIt.midY), in: w)
+      try await ctx.waitForJS(first, "window.__alerted === 1", timeout: 5)
+      try await ctx.waitUntil("1c: answered, the pop-up on top again", timeout: 3) { topIs(first) }
+      let passkey = StandInPasskey()
+      app.effects.present(passkey: passkey, for: tab, asking: first)
+      let passkeyCancel = try await frame("1c: the passkey card shows", "modal.passkey.button.Cancel")
+      drawnUnderQuestion(first, "1c passkey")
+      await ctx.sleep(0.6)
+      ctx.capture(w, "peek-popup-passkey-over-peek")
+      await E2EInput.click(at: NSPoint(x: passkeyCancel.midX, y: passkeyCancel.midY), in: w)
+      try await ctx.waitUntil("1c: Cancel ends the passkey request, the pop-up on top again", timeout: 3) { passkey.isClosed && topIs(first) }
+
+      // 1d. A sign-in box the pop-up's page asks (a page behind HTTP sign-in): typed into over the Peek, the keys going to
+      //     its fields, not the pages still in the window under it, and sent with Return.
+      let fixtures = try ctx.unwrap(ctx.fixtures, "fixture server")
+      let signIn = try ctx.unwrap(fixtures.altOrigin.map { _ in fixtures.url("/auth/basic?user=peek&pass=popup", alt: true) }, "the other origin")
+      first.load(signIn)
+      try await ctx.waitUntil("1d: the pop-up's sign-in box shows over the Peek", timeout: 10) {
+        if case .httpAuth? = app.modals.current { return true } else { return false }
+      }
+      drawnUnderQuestion(first, "1d")
+      await ctx.sleep(0.6)
+      @MainActor func inPassword() -> Bool { (w.firstResponder as? NSTextView)?.delegate is NSSecureTextField }
+      await E2EInput.type("peek", in: w)
+      await E2EInput.press(.tab, in: w)
+      try await ctx.waitUntil("1d: Tab: the password field", timeout: 2) { inPassword() }
+      await E2EInput.type("popup", in: w)
+      await E2EInput.press(.returnKey, in: w)
+      try await ctx.waitUntil("1d: signed in with what was typed", timeout: 10) { first.state.title == "Authorized" }
+      try await ctx.waitUntil("1d: the pop-up on top again", timeout: 3) { topIs(first) }
+
+      // 2. The pop-up closes itself (a payment done) with a sign-in box it asked still up (a stand-in request: no engine
+      //    ends one when its pop-up goes): the box goes with it, the Peek is back on top, and the page still links to it.
+      app.effects.present(httpAuth: StandInAuth(), for: tab, asking: first)
+      try await ctx.waitUntil("2: the pop-up's sign-in box shows", timeout: 3) {
+        if case .httpAuth? = app.modals.current { return true } else { return false }
+      }
+      _ = try await ctx.js(first, "(setTimeout(() => window.close(), 0), true)")
+      try await ctx.waitUntil("2: the pop-up is gone", timeout: 6) { app.runtime.popupSource(of: first) == nil && popup(besides: p) == nil }
+      try await ctx.waitUntil("2: its sign-in box went with it", timeout: 3) {
+        !app.modals.all.contains { if case .httpAuth = $0 { return true } else { return false } }
+      }
+      ctx.expect(topIs(p), "2: the Peek is back on top")
+      ctx.expect(peek() === p, "2: the Peek is still up")
+      ctx.expect(app.runtime.popupHandle(for: tab) === p, "2: the page still links to its Peek")
+
+      // 3. The Peek closes (its ✓) while a pop-up of its page's is up: the pop-up closes with it, nothing left on the page.
+      //    So does a sign-in box the Peek's page asked (a stand-in request), unanswered.
+      //    Before it, one the Peek asked and was answered leaves nothing behind: the same request (so its card's id) asked
+      //    by the page under the Peek is that page's and stays there, unanswered, as the Peek closes.
+      let reused = AnsweredAuth()
+      @MainActor func isReused(_ m: ModalPresenter.Modal) -> Bool { if case .httpAuth(let r) = m { return r === reused } else { return false } }
+      app.effects.present(httpAuth: reused, for: tab, asking: p)
+      try await ctx.waitUntil("3: the Peek's sign-in box shows", timeout: 3) { app.modals.current.map(isReused) == true }
+      if let box = app.modals.all.first(where: isReused) { app.modals.remove(id: box.id) }
+      await ctx.sleep(0.2)
+      app.effects.present(httpAuth: reused, for: tab)
+      ctx.expect(PageCards.existingPresenter(for: tab.id)?.all.contains(where: isReused) == true, "3: the same request asked by the page: on its list")
+      let second = try await openPopup(from: p, "3")
+      app.effects.present(httpAuth: StandInAuth(), for: tab, asking: p)
+      app.modals.dismissPopup(browserID: p.id)
+      app.runtime.closePeek(p)
+      try await ctx.waitUntil("3: the pop-up and the Peek's sign-in box closed with the Peek", timeout: 4) {
+        app.runtime.popupSource(of: second) == nil && app.modals.all.isEmpty
+      }
+      ctx.expect(!pageHasPopupCard(tab.id), "3: no pop-up left on the page")
+      await ctx.sleep(0.3)
+      ctx.expect(PageCards.existingPresenter(for: tab.id)?.all.contains(where: isReused) == true && reused.answers == 0,
+                 "3: the page's own sign-in box is still there, unanswered, after the Peek closed", "answers \(reused.answers)")
+      if let list = PageCards.existingPresenter(for: tab.id), let box = list.all.first(where: isReused) { list.remove(id: box.id) }
+      ctx.expect(app.runtime.popupHandle(for: tab) == nil, "3: the page links to nothing")
+      await ctx.sleep(0.4)
+      ctx.capture(w, "peek-closed-with-popup")
+
+      // 4. Kept as a page (⌥→) with a pop-up up: the pop-up is the kept page's, over it. A sign-in box the Peek's page
+      //    asked, unanswered, goes on the kept page's own list (its page still waits on it), not left over the window.
+      let again = try await openPeek("4")
+      let third = try await openPopup(from: again, "4")
+      let auth = StandInAuth()
+      app.effects.present(httpAuth: auth, for: tab, asking: again)
+      app.modals.dismissPopup(browserID: again.id)
+      kept = app.runtime.keepPeek(again)
+      app.refreshDisplayedTabs(immediately: true)
+      let keptTab = try ctx.unwrap(kept, "4: the kept page")
+      @MainActor func isAuth(_ m: ModalPresenter.Modal) -> Bool { if case .httpAuth(let r) = m { return r === auth } else { return false } }
+      try await ctx.waitUntil("4: the Peek's sign-in box is the kept page's", timeout: 3) {
+        PageCards.existingPresenter(for: keptTab.id)?.all.contains(where: isAuth) == true
+      }
+      ctx.expect(!app.modals.all.contains(where: isAuth), "4: not left over the window")
+      if let list = PageCards.existingPresenter(for: keptTab.id), let box = list.all.first(where: isAuth) {
+        list.remove(id: box.id)
+      }
+      ctx.expect(app.runtime.popupSource(of: third) === keptTab, "4: the pop-up is the kept page's")
+      ctx.expect(app.runtime.popupHandle(for: keptTab) === third, "4: the kept page links to it")
+      try await ctx.waitUntil("4: it shows over the kept page", timeout: 4) { pageHasPopupCard(keptTab.id) && onTop(third) }
+      ctx.expect(!pageHasPopupCard(tab.id), "4: nothing on the page the Peek was over")
+      try await ctx.waitForJS(third, "document.visibilityState === 'visible'", timeout: 3)
+      await ctx.sleep(1.0)
+      ctx.capture(w, "peek-kept-popup-on-page")
+    }
   }
+}
+
+/// A sign-in request that counts its answers (`ui/peek: a pop-up its page opens*`, step 3).
+@MainActor private final class AnsweredAuth: HTTPAuthRequest {
+  let origin = URL(string: "https://example.com")
+  let realm = "Example"
+  let isProxy = false
+  private(set) var answers = 0
+  func respond(username: String?, password: String?) { answers += 1 }
 }

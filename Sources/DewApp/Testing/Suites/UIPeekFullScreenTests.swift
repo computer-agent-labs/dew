@@ -161,5 +161,80 @@ extension UISuites {
       await ctx.sleep(0.8)
       ctx.capture(w, "mini after Esc: the subpage in the main window")
     }
+
+    // A pop-up the mini-window Peek's page opened goes with the Peek kept by its full screen: over the kept page, in the
+    // main window, not closed with the mini-window's cards. The app's own step for a Peek's full screen
+    // (`AppEffects.peekWentFullScreen`, which the engine's report reaches): a real one needs a click on the Peek's page,
+    // which its pop-up covers. Its name says no "full screen": background runs skip those (`E2EBackground.skipReason`).
+    s.test("peek: a pop-up a mini-window Peek's page opened goes over the page the Peek becomes when the mini-window folds back for it",
+           requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let ids = try await ctx.workspace(d, "Mini Peek pop-up", tree: [("t", []), ("other", [])],
+                                        urls: [try ctx.fixture("/popup/links.html"), try ctx.fixture("/")])
+      let tabID = try ctx.unwrap(ids["t"], "tab")
+      try await ctx.clickRow(d, w, tabID)
+      let b = try await ctx.readyBrowser(d, w, tabID, fixtureReady: false)
+      let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
+      let peekLinks = app.preferences.peekLockedPageLinks
+      tab.locked = true
+      tab.lockedURL = tab.url
+      app.preferences.peekLockedPageLinks = true
+      let pagesBefore = Set(app.library.allTabs.map(\.id))
+      ctx.onCleanup {
+        app.effects.miniWindows.close(tabID: tab.id)
+        for page in app.library.allTabs where !pagesBefore.contains(page.id) {
+          if let list = PageCards.existingPresenter(for: page.id) {
+            for case .popup(let h, _) in list.stack.reversed() { app.runtime.closePopup(h); list.dismissPopup(browserID: h.id) }
+          }
+        }
+        tab.locked = false
+        app.preferences.peekLockedPageLinks = peekLinks
+        await d.e2eDeleteWorkspace(id: ids.ws)
+      }
+      try await ctx.clickRow(d, w, try ctx.unwrap(ids["other"], "other"))
+      await d.e2eOpenMiniWindow(tabID: tabID)
+      try await ctx.waitUntil("in a mini-window", timeout: 5) { d.e2eMiniWindow(tabID: tabID) != nil }
+      let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: tabID), "the mini-window")
+      try await ctx.waitUntil("its page is in it", timeout: 3) { b.view.window === mini }
+      @MainActor func list() -> ModalPresenter? { app.effects.miniWindows.modals(for: tab.id) }
+      @MainActor func peek() -> (any BrowserHandle)? {
+        for case .popup(let h, _) in list()?.stack ?? [] where app.runtime.isPeek(h) { return h }
+        return nil
+      }
+      // A first click into a window just shown can be lost (as `E2EContext.click` retries): once more, said in the log.
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#blank", handle: b), in: mini)
+      if !(await ctx.poll(timeout: 1.5) { peek() != nil }) {
+        ctx.log("the click on the link was lost; clicked again")
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#blank", handle: b), in: mini)
+      }
+      try await ctx.waitUntil("a Peek shows in the mini-window", timeout: 8) { peek() != nil }
+      let shown = try ctx.unwrap(peek(), "the Peek")
+      try await ctx.waitUntil("its page loads", timeout: 10) { shown.state.url?.path == "/popup/child.html" && !shown.state.isLoading }
+      _ = try await ctx.js(shown, """
+        (window.open(new URL('/popup/child.html?via=peek-popup', location.href).href, 'apple-pay-code', 'width=640,height=617'), true)
+        """, userGesture: true)
+      @MainActor func popup() -> (any BrowserHandle)? {
+        for case .popup(let h, _) in list()?.stack ?? [] where !app.runtime.isPeek(h) { return h }
+        return nil
+      }
+      try await ctx.waitUntil("its pop-up shows over the Peek, in the mini-window", timeout: 8) { popup().map(app.runtime.isOverPeek) == true }
+      let pay = try ctx.unwrap(popup(), "the pop-up")
+      try await ctx.waitUntil("the pop-up's page loads", timeout: 10) { pay.state.url?.query()?.contains("peek-popup") == true && !pay.state.isLoading }
+
+      app.effects.peekWentFullScreen(shown, from: tab)
+      try await ctx.waitUntil("the mini-window folds back", timeout: 6) { d.e2eMiniWindow(tabID: tabID) == nil && tab.liveState.miniWindowID == nil }
+      let kept = try ctx.unwrap(app.library.allTabs.first { !pagesBefore.contains($0.id) }, "the kept page")
+      ctx.expect(app.runtime.browser(for: kept)?.id == shown.id, "the Peek's own browser")
+      ctx.expect(app.runtime.popupSource(of: pay) === kept, "the pop-up is the kept page's")
+      ctx.expect(app.runtime.popupHandle(for: kept) === pay, "the kept page links to it")
+      try await ctx.waitUntil("it shows over the kept page in the main window", timeout: 5) {
+        guard case .popup(let top, _)? = PageCards.existingPresenter(for: kept.id)?.current else { return false }
+        return top === pay && pay.view.window === w
+      }
+      try await ctx.waitForJS(pay, "document.visibilityState === 'visible'", timeout: 3)
+      await ctx.sleep(1.0)
+      ctx.capture(w, "mini peek kept: its pop-up over the kept page")
+    }
   }
 }

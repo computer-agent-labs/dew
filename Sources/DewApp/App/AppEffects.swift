@@ -86,7 +86,7 @@ final class ModalPresenter {
       // A question no list holds any more (answered, ended): its placement goes. One that moved to another list keeps
       // it, whichever side of the move came first.
       let gone = oldValue.map(\.id).filter { id in !Self.anyHolds(id) }
-      if !gone.isEmpty { PageCards.forgetPlaced(gone) }
+      if !gone.isEmpty { PageCards.forgetPlaced(gone); Self.forgetAskers(gone) }
       notePlacedOnTop()
       onStackChange?()
     }
@@ -296,19 +296,46 @@ final class ModalPresenter {
     gone.forEach(Self.answerDefault)
   }
 
+  /// The Peek, or the pop-up over one, that asked each question it showed over it (`AppEffects.ask`), by question,
+  /// whichever list holds the question now (a mini-window hands its cards to a browser window). By the handle itself: its
+  /// `id` changes once its browser is gone, as its close comes (`TabRuntime.registeredID(of:)`).
+  static var askedOverPeek: [String: ObjectIdentifier] = [:]
+
+  /// Questions no list holds any more (answered, ended): who asked them over a Peek goes too (`askedOverPeek`), on the
+  /// next turn, once a card taken off one list to show on another (a mini-window's hand-off, `withdrawPopup`) is there.
+  /// A question's id is its request's address, which the next request can be given: a stale entry would take that one.
+  private static func forgetAskers(_ ids: [String]) {
+    let asked = ids.filter { askedOverPeek[$0] != nil }
+    guard !asked.isEmpty else { return }
+    Task { @MainActor in
+      for id in asked where !anyHolds(id) { askedOverPeek[id] = nil }
+    }
+  }
+
+  /// The questions with these ids off this list, unanswered: the caller settles each (`ModalCards.askerGone`).
+  func take(ids: Set<String>) -> [Modal] {
+    let taken = all.filter { ids.contains($0.id) }
+    guard !taken.isEmpty else { return [] }
+    all.removeAll { ids.contains($0.id) }
+    prune()
+    return taken
+  }
+
   /// `popup` is among these questions.
   func holds(_ popup: any BrowserHandle) -> Bool {
     all.contains { if case .popup(let b, _) = $0 { return b === popup } else { return false } }
   }
 
   /// `popup` leaves this list to show in another (an extension's window moving to the page in front), unanswered, with
-  /// the questions over it its own document asked (`isAsked(_:by:)`; a pop-up's questions are filed as its opener's):
-  /// returned, in order, to show over it in its new list. Its page's own questions stay with the page.
+  /// the questions over it its own document asked (`isAsked(_:by:)`, or any it asked over a Peek: `askedOverPeek`; a
+  /// pop-up's questions are filed as its opener's): returned, in order, to show over it in its new list. Its page's own
+  /// questions stay with the page.
   func withdrawPopup(_ popup: any BrowserHandle) -> [Modal] {
     guard let index = all.firstIndex(where: { if case .popup(let b, _) = $0 { return b === popup } else { return false } }),
           case .popup(_, let sourceID) = all[index] else { return [] }
     let questions = all[(index + 1)...].filter {
-      !cornerIDs.contains($0.id) && askers[$0.id] == sourceID && Self.isAsked($0, by: popup)
+      !cornerIDs.contains($0.id) && askers[$0.id] == sourceID
+        && (Self.isAsked($0, by: popup) || Self.askedOverPeek[$0.id] == ObjectIdentifier(popup))
     }
     let gone = Set(questions.map(\.id) + [all[index].id])
     all.removeAll { gone.contains($0.id) }
@@ -885,6 +912,20 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     miniWindows.modals(for: source.id) ?? app.modals
   }
 
+  /// A question `browser` asked for `tab`: in its page's list (`modals(for:)`), or, asked by a Peek or a pop-up over one
+  /// (`TabRuntime.isOverPeek`: a pop-up its page opened, an extension's window), in the Peek's, over it (in its page's it
+  /// was under the Peek, out of sight and out of reach), going with what asked it (`ModalCards.askerGone`).
+  func ask(_ modal: ModalPresenter.Modal, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) {
+    guard let tab, let browser, app.runtime.isPeek(browser) || app.runtime.isOverPeek(browser) else {
+      // Its id may be one a question asked over a Peek had (`ModalPresenter.forgetAskers`): this one is its page's.
+      ModalPresenter.askedOverPeek[modal.id] = nil
+      modals(for: tab).present(modal, for: tab?.id)
+      return
+    }
+    ModalPresenter.askedOverPeek[modal.id] = ObjectIdentifier(browser)
+    peekModals(for: tab).present(modal, for: tab.id)
+  }
+
   func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab) {
     // A page of its own for saved logins and addresses (`PasswordsSystem+Popups`), before its card draws its list.
     app.passwords?.popupPageID(for: popup, openerTabID: source.id)
@@ -894,10 +935,18 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     popupList(for: popup, source: source).present(.popup(popup, sourceTabID: source.id), for: source.id)
   }
 
-  /// The list `popup` shows in for `source`: a Peek's, and an extension's window over a Peek (its page's, above it), go
-  /// in the Peek's; any other pop-up in its page's.
+  /// The list `popup` shows in for `source`: a Peek's, and what shows over a Peek (an extension's window, a pop-up its
+  /// page opened: `TabRuntime.isOverPeek`), go in the Peek's; any other pop-up in its page's.
   private func popupList(for popup: any BrowserHandle, source: BrowserTab) -> ModalPresenter {
     app.runtime.isPeek(popup) || app.runtime.isOverPeek(popup) ? peekModals(for: source) : modals(for: source)
+  }
+
+  /// `popup` is the Peek its list for `source` draws now, on top or under a card over it (`ModalCards.peek(in:app:)`):
+  /// shown again, it would go over that card.
+  func peekIsDrawn(_ popup: any BrowserHandle, for source: BrowserTab) -> Bool {
+    let list = peekModals(for: source)
+    let drawn = list === app.modals ? app.cards.windowPeek : ModalCards.peek(in: list, app: app)
+    return app.runtime.isPeek(popup) && drawn?.handle === popup
   }
 
   /// `popup` is the card on top of the list it shows in for `source`: nothing to move.
@@ -1047,16 +1096,16 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     return true
   }
 
-  func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?) -> Bool {
+  func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)? = nil) -> Bool {
     guard jsDialog.kind != .beforeUnload else { return false }
     // A job's worker's page, behind: nothing of it pops up over the person's page.
     if let tab, turnedDownForJob(tab, "dialog") { jsDialog.respond(accept: false, text: nil); return true }
-    modals(for: tab).present(.jsDialog(jsDialog, tabTitle: tab?.overriddenTitle ?? jsDialog.origin?.host()), for: tab?.id)
+    ask(.jsDialog(jsDialog, tabTitle: tab?.overriddenTitle ?? jsDialog.origin?.host()), for: tab, asking: browser)
     return true
   }
 
   /// Watched for their answer (`WatchedPrompt`): `dew dialog ask` waits for the person's.
-  func present(permission: any PermissionRequest, for tab: BrowserTab?) {
+  func present(permission: any PermissionRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)? = nil) {
     let modal = ModalPresenter.Modal.permission(WatchedPermissionRequest(permission), tabTitle: tab?.titleForTabRow)
     // A job's worker's page, behind: held for the person, a card at the top right says the job needs them
     // (`NeedsYou`); nothing pops up over the person's page.
@@ -1066,17 +1115,17 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       permission.dismissUnseen()
       return
     }
-    modals(for: tab).present(modal, for: tab?.id)
+    ask(modal, for: tab, asking: browser)
   }
 
-  func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?) {
+  func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)? = nil) {
     let watched = WatchedMediaCaptureRequest(mediaCapture)
     watched.picker = screenSharePicker(for: mediaCapture, askedBy: tab)
     let modal = ModalPresenter.Modal.mediaCapture(watched, tabTitle: tab?.titleForTabRow,
                                                   isPrivate: tab.map { app.runtime.isPrivate($0) } ?? false)
     if let tab, needsYou.hold(modal, for: tab) { return }
     if let tab, turnedDownForJob(tab, "ask for the camera or microphone") { mediaCapture.respond(allowed: [], remember: false); return }
-    modals(for: tab).present(modal, for: tab?.id)
+    ask(modal, for: tab, asking: browser)
   }
 
   /// A screen share's picker (`MediaCaptureRequest.screenShare`): the open Chromium pages that can be shown, the asking
@@ -1099,13 +1148,13 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     return ScreenSharePicker(options: options, candidates: pages)
   }
 
-  func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?) {
+  func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)? = nil) {
     // The worker hands a site's sign-in to the person, who answers it with the page in front.
     if let tab, turnedDownForJob(tab, "sign-in box", personSignsIn: true) {
       httpAuth.respond(username: nil, password: nil)
       return
     }
-    modals(for: tab).present(.httpAuth(httpAuth), for: tab?.id)
+    ask(.httpAuth(httpAuth), for: tab, asking: browser)
   }
 
   /// The page's site permission and camera questions go with the document that asked (a reload, a link, its browser
@@ -1116,9 +1165,9 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     needsYou.pageEnded(tab.id)
     PageCards.existingPresenter(for: tab.id)?.endPageQuestions()
   }
-  func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?) {
+  func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)? = nil) {
     if let tab, turnedDownForJob(tab, "link to open another app") { externalProtocol.respond(open: false, remember: false); return }
-    modals(for: tab).present(.externalProtocol(externalProtocol), for: tab?.id)
+    ask(.externalProtocol(externalProtocol), for: tab, asking: browser)
   }
 
   /// The app's needs-you list (`NeedsYou`).
@@ -1133,25 +1182,25 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 
   /// A device chooser stays up while its page asks: Chromium closing it (the page went away) takes it down, from
   /// whichever window's questions it is in then (`ModalPresenter.present`).
-  func present(deviceChooser: any DeviceChooserRequest, for tab: BrowserTab?) {
+  func present(deviceChooser: any DeviceChooserRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)? = nil) {
     if let tab, turnedDownForJob(tab, "ask for a device") { deviceChooser.cancel(); return }
-    modals(for: tab).present(.deviceChooser(deviceChooser), for: tab?.id)
+    ask(.deviceChooser(deviceChooser), for: tab, asking: browser)
   }
 
-  func present(fileAccess: any FileAccessQuestion, for tab: BrowserTab?) {
+  func present(fileAccess: any FileAccessQuestion, for tab: BrowserTab?, asking browser: (any BrowserHandle)? = nil) {
     if let tab, turnedDownForJob(tab, "ask for the person's files") { fileAccess.respond(.dismiss); return }
-    modals(for: tab).present(.fileAccess(fileAccess), for: tab?.id)
+    ask(.fileAccess(fileAccess), for: tab, asking: browser)
   }
 
   /// A passkey card stays up while its page's request runs: Chromium closing it takes it down, from whichever window's
   /// questions it is in then (`ModalPresenter.present`).
-  func present(passkey: any PasskeyRequest, for tab: BrowserTab?) {
+  func present(passkey: any PasskeyRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)? = nil) {
     // Like a site's sign-in box: the worker hands it to the person, whose phone or key it needs.
     if let tab, turnedDownForJob(tab, "ask for a passkey", personSignsIn: true) {
       passkey.perform(.cancel)
       return
     }
-    modals(for: tab).present(.passkey(passkey), for: tab?.id)
+    ask(.passkey(passkey), for: tab, asking: browser)
   }
 
   func present(fileChooser: any FileChooserRequest, for tab: BrowserTab?) {

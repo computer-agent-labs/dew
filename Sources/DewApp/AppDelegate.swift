@@ -1602,7 +1602,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       guard let app else { return }
       for presenter in ModalCards.allPresenters(app) { presenter.popupNavigated(popup) }
     }
-    app.runtime.onPopupGone = { [weak passwords] popup in passwords?.popupGone(popup) }
+    app.runtime.onPopupGone = { [weak passwords, weak app] popup in
+      passwords?.popupGone(popup)
+      if let app { ModalCards.askerGone(popup, app: app) }
+    }
     passwords.pageOfBrowser = { [weak app] browser in app?.runtime.tab(for: browser)?.id }
     let engine = app.engine
     passwords.onUserScriptsChanged = { [weak passwords] in engine.setUserScripts(PageScripts.all + (passwords?.userScripts ?? [])) }

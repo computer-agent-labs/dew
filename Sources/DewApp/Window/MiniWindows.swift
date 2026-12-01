@@ -757,6 +757,12 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
     for modal in modals.take() {
       if case .confirmation = modal, promptsHandOff != nil { continue }
       if case .popup(let handle, _) = modal {
+        // Over a Peek (its page's pop-up, an extension's window), with the page going back unseen: folded back for the
+        // Peek to be kept as a page (its full screen), the kept page takes it next (`TabRuntime.adoptPopup`); closed
+        // with the close light while the main window wouldn't show the page (`AppEffects.closeMiniWindow`), or
+        // otherwise with its Peek here, it goes with that Peek (`peekWent`: a pop-up closes, an extension's window
+        // moves to the page in front).
+        if promptsHandOff != nil, !handOffShowsPage, app.runtime.isOverPeek(handle) { continue }
         // Closed quietly, as Done closes a pop-up (no "Peek closed" toast or Undo: its page isn't shown).
         if let promptsHandOff, handOffShowsPage { promptsHandOff.present(modal, for: tab?.id) } else { app.runtime.closePopup(handle) }
       } else if let promptsHandOff {

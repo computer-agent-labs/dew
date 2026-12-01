@@ -15,10 +15,48 @@ struct ModalCards {
   /// card is never "the" modal).
   var windowTop: ModalPresenter.Modal? { app.modals.current }
 
-  /// The Peek this browser window's modal layer shows (`peek(in:app:)`), with the page it was opened from.
-  var windowPeek: (handle: any BrowserHandle, sourceID: UUID)? { Self.peek(in: app.modals, app: app) }
+  /// The Peek this browser window's modal layer shows (`peek(in:app:)`, or under a question over its pop-up:
+  /// `underQuestion(in:app:)`), with the page it was opened from.
+  var windowPeek: (handle: any BrowserHandle, sourceID: UUID)? {
+    Self.peek(in: app.modals, app: app) ?? Self.underQuestion(in: app.modals, app: app)?.peek
+  }
 
-  /// The Peek `list` shows: the card on top when it's one, or the Peek under an extension's window over it
+  /// A question on top of `list` over a Peek ("Close pop-up?", the Peek's or its pop-up's own alert or passkey), directly
+  /// or over a pop-up over it (`popup`): the Peek and that pop-up stay drawn under it. Only a browser window's modal
+  /// layer draws them so; a mini-window's shows the question alone.
+  static func underQuestion(in list: ModalPresenter, app: AppState)
+    -> (peek: (handle: any BrowserHandle, sourceID: UUID), popup: (handle: any BrowserHandle, sourceID: UUID)?)? {
+    guard let top = list.current, !top.isPopup else { return nil }
+    let stack = list.stack
+    guard let index = stack.lastIndex(where: \.isPopup), case .popup(let popup, let popupSource) = stack[index] else { return nil }
+    if app.runtime.isPeek(popup) { return ((popup, popupSource), nil) }
+    guard app.runtime.isOverPeek(popup) else { return nil }
+    for case .popup(let below, let sourceID) in stack[..<index].reversed() where app.runtime.isPeek(below) {
+      return ((below, sourceID), (popup, popupSource))
+    }
+    return nil
+  }
+
+  /// A Peek or pop-up is no longer one (`TabRuntime.onPopupGone`): the questions it asked over a Peek (`AppEffects.ask`)
+  /// go with it, answered as a click beside them (a sign-in box or a camera question has no end of its own, and over the
+  /// Peek it covered the whole window). Its browser made a page's (kept as a page, full screen, popped out, sent to the
+  /// side), they go on that page's own list instead, asked as its: its page still waits on them. On the next turn, once
+  /// the browser is a page's.
+  static func askerGone(_ asker: any BrowserHandle, app: AppState) {
+    let key = ObjectIdentifier(asker)
+    guard ModalPresenter.askedOverPeek.values.contains(key) else { return }
+    Task { @MainActor in
+      let ids = Set(ModalPresenter.askedOverPeek.filter { $0.value == key }.keys)
+      ModalPresenter.askedOverPeek = ModalPresenter.askedOverPeek.filter { $0.value != key }
+      let taken = allPresenters(app).flatMap { $0.take(ids: ids) }
+      guard !taken.isEmpty else { return }
+      guard let page = app.runtime.tab(for: asker) else { taken.forEach(ModalPresenter.answerDefault); return }
+      let list = PageCards.presenter(for: page.id)
+      for modal in taken { list.present(modal, for: page.id) }
+    }
+  }
+
+  /// The Peek `list` shows: the card on top when it's one, or the Peek under an extension's window or a pop-up over it
   /// (`TabRuntime.isOverPeek`), which stays drawn, laid out as a Peek, under the window's card.
   static func peek(in list: ModalPresenter, app: AppState) -> (handle: any BrowserHandle, sourceID: UUID)? {
     guard case .popup(let top, let topSource)? = list.current else { return nil }

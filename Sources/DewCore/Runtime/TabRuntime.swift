@@ -41,18 +41,19 @@ public protocol TabRuntimeHost: AnyObject {
   /// The page in focus in the active main window (its focused pane's), if any: an extension's popup window shows over
   /// it when no mini-window or popup comes first (`TabRuntime.unparented`).
   func pageInFocusedWindow() -> BrowserTab?
-  /// A page's questions; `tab` is the asking page's (`TabRuntime.askingTab(for:)`: a popup's are its opener's).
-  func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?) -> Bool
-  func present(permission: any PermissionRequest, for tab: BrowserTab?)
-  func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?)
-  func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?)
+  /// A page's questions; `tab` is the asking page's (`TabRuntime.askingTab(for:)`: a popup's are its opener's), `browser`
+  /// the one that asked (a pop-up over a Peek's show over it: `isOverPeek`).
+  func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) -> Bool
+  func present(permission: any PermissionRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?)
+  func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?)
+  func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?)
   func present(fileChooser: any FileChooserRequest, for tab: BrowserTab?)
-  func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?)
+  func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?)
   /// A site's device chooser (WebUSB, WebHID, Web Serial, Web Bluetooth) and its questions about files on the Mac.
-  func present(deviceChooser: any DeviceChooserRequest, for tab: BrowserTab?)
-  func present(fileAccess: any FileAccessQuestion, for tab: BrowserTab?)
+  func present(deviceChooser: any DeviceChooserRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?)
+  func present(fileAccess: any FileAccessQuestion, for tab: BrowserTab?, asking browser: (any BrowserHandle)?)
   /// A site's passkey request that needs the person (a phone or a security key).
-  func present(passkey: any PasskeyRequest, for tab: BrowserTab?)
+  func present(passkey: any PasskeyRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?)
   /// Keyboard pipeline. Return true if the app handled the key.
   func handleKeyEvent(_ event: NSEvent, from tab: BrowserTab?, isPreDispatch: Bool) -> Bool
   /// "Ask me first" downloads: ask for a folder (nil cancels the download).
@@ -84,15 +85,15 @@ public extension TabRuntimeHost {
   func bringMiniWindowForward(of tab: BrowserTab) {}
   func pageInFocusedMiniWindow() -> BrowserTab? { nil }
   func pageInFocusedWindow() -> BrowserTab? { nil }
-  func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?) -> Bool { false }
-  func present(permission: any PermissionRequest, for tab: BrowserTab?) { permission.dismissUnseen() }
-  func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?) { mediaCapture.respond(allowed: [], remember: false) }
-  func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?) { httpAuth.respond(username: nil, password: nil) }
+  func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) -> Bool { false }
+  func present(permission: any PermissionRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) { permission.dismissUnseen() }
+  func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) { mediaCapture.respond(allowed: [], remember: false) }
+  func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) { httpAuth.respond(username: nil, password: nil) }
   func present(fileChooser: any FileChooserRequest, for tab: BrowserTab?) { fileChooser.respond(urls: nil) }
-  func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?) { externalProtocol.respond(open: false, remember: false) }
-  func present(deviceChooser: any DeviceChooserRequest, for tab: BrowserTab?) { deviceChooser.dismiss() }
-  func present(fileAccess: any FileAccessQuestion, for tab: BrowserTab?) { fileAccess.respond(.dismiss) }
-  func present(passkey: any PasskeyRequest, for tab: BrowserTab?) { passkey.perform(.cancel) }
+  func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) { externalProtocol.respond(open: false, remember: false) }
+  func present(deviceChooser: any DeviceChooserRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) { deviceChooser.dismiss() }
+  func present(fileAccess: any FileAccessQuestion, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) { fileAccess.respond(.dismiss) }
+  func present(passkey: any PasskeyRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) { passkey.perform(.cancel) }
   func handleKeyEvent(_ event: NSEvent, from tab: BrowserTab?, isPreDispatch: Bool) -> Bool { false }
   func chooseDownloadFolder(for suggestedFilename: String, completion: @escaping @MainActor (URL?) -> Void) { completion(nil) }
   func downloadStarted(_ item: any DownloadItem) {}
@@ -261,6 +262,12 @@ public final class TabRuntime {
   /// Extensions' popup windows shown over a Peek, its page's, and that Peek: when it goes, the
   /// window moves down to the page the Peek was over (`forgetPeek`).
   private var extensionWindowPeeks: [BrowserID: BrowserID] = [:]
+  /// Pop-ups a Peek's page opened (a sized `window.open`: Apple Pay's code window, a checkout's, a sign-in's), and
+  /// that Peek: shown above it, in its list (`isOverPeek`), never on the page under it; they close with it, and go to
+  /// the page it's kept as (`peekWent`, `adoptPopup`). Still the page's pop-ups otherwise (`popups`).
+  private var peekPopups: [BrowserID: (peek: BrowserID, order: Int)] = [:]
+  /// The next `peekPopups` order: the order they opened in, the order their cards stack in the Peek's list.
+  private var nextPeekPopupOrder = 0
   /// Pages that were an extension's popup window (sent to a mini-window or the split screen): the extension bringing
   /// it forward shows it where it is (`activationRequested`).
   private var extensionWindowPages: Set<UUID> = []
@@ -1611,6 +1618,7 @@ public final class TabRuntime {
     lastActivatedHandle = nil
     let id = registeredID(of: popup)
     forgetPeek(id, browser: popup)
+    peekPopups[id] = nil
     unparentedPopups.remove(id)
     typedPopups.remove(id)
     postedPopups.remove(id)
@@ -1635,8 +1643,34 @@ public final class TabRuntime {
   /// in the same section and folder). A kept Peek the same way.
   @discardableResult
   public func adoptPopup(_ popup: any BrowserHandle, inSide: Bool, asChildOf parent: BrowserTab?) -> BrowserTab? {
+    // A Peek's page's pop-ups go to the page it becomes, in the order they opened (the last on top, the page linked to
+    // it), not closed with the Peek (`peekWent`); closed if none is made.
+    let id = registeredID(of: popup)
+    let peekPopupIDs = peekPopups.filter { $0.value.peek == id }.sorted { $0.value.order < $1.value.order }.map(\.key)
+    for child in peekPopupIDs { peekPopups[child] = nil }
+    let tab = adoptAsPage(popup, inSide: inSide, asChildOf: parent)
+    for child in peekPopupIDs {
+      guard let handle = popupHandles[child] else { continue }
+      if let tab { handPopup(child, handle, to: tab) } else { closePopup(handle); host?.popupDidClose(handle) }
+    }
+    return tab
+  }
+
+  /// A Peek's page's pop-up `id` becomes `tab`'s, the page the Peek was kept as: its card moves to that page's list.
+  private func handPopup(_ id: BrowserID, _ handle: any BrowserHandle, to tab: BrowserTab) {
+    guard let from = popups[id].flatMap(findTab) else { return }
+    if let width = from.liveState.popupRequestedWidths[id] { tab.liveState.popupRequestedWidths[id] = width }
+    from.liveState.forgetPopup(id)
+    popups[id] = tab.id
+    if cookieNudgePopups[id] != nil { cookieNudgePopups[id] = tab.id }
+    tab.liveState.popupBrowserID = id
+    host?.movePopup(handle, to: tab)
+  }
+
+  private func adoptAsPage(_ popup: any BrowserHandle, inSide: Bool, asChildOf parent: BrowserTab?) -> BrowserTab? {
     let id = registeredID(of: popup)
     forgetPeek(id, browser: popup)
+    peekPopups[id] = nil
     let wasExtensionWindow = unparentedPopups.remove(id) != nil
     let typed = typedPopups.remove(id) != nil, posted = postedPopups.remove(id) != nil
     let pendingPost = pendingPosts.removeValue(forKey: id)
@@ -1686,6 +1720,14 @@ public final class TabRuntime {
   /// The Peek `id` went (closed, kept as a page, sent on, its browser gone): an extension's window over it stays open,
   /// over the page in front once the Peek has gone (the one it was over, or the page it was kept as), on the next turn.
   private func peekWent(_ id: BrowserID) {
+    // Its page's pop-ups close with it; kept as a page, they went to that page first (`adoptPopup`). Undo brings back
+    // the Peek alone.
+    for popup in peekPopups.filter({ $0.value.peek == id }).keys {
+      peekPopups[popup] = nil
+      guard let handle = popupHandles[popup] else { continue }
+      closePopup(handle)
+      host?.popupDidClose(handle)
+    }
     let over = extensionWindowPeeks.filter { $0.value == id }.map(\.key)
     guard !over.isEmpty else { return }
     for window in over { extensionWindowPeeks[window] = nil }
@@ -3605,7 +3647,13 @@ public final class TabRuntime {
       popupHandles[child.id] = child
       if let width = features.width, width > 0 { source.liveState.popupRequestedWidths[child.id] = CGFloat(width) }
       child.delegate = delegateProxy
-      source.liveState.popupBrowserID = child.id
+      // A Peek's page's pop-up (or one of its pop-ups' own) shows above that Peek; the page keeps its link to the Peek.
+      if let peek = peek(openedFrom: browser) {
+        peekPopups[child.id] = (peek, nextPeekPopupOrder)
+        nextPeekPopupOrder += 1
+      } else {
+        source.liveState.popupBrowserID = child.id
+      }
       followSignIn(child, openedBy: source, isPopup: true)
       host?.presentPopup(child, for: source)
     case .newPictureInPicture:
@@ -3802,6 +3850,7 @@ public final class TabRuntime {
     launcherPages.remove(registered)
     leavingPages.remove(registered)
     if peeks.remove(registered) != nil { peekWent(registered) }
+    peekPopups[registered] = nil
     unparentedPopups.remove(registered)
     typedPopups.remove(registered)
     postedPopups.remove(registered)
@@ -4274,18 +4323,28 @@ public final class TabRuntime {
     if !frontIsMoving, let popup = front, let source = popupSource(of: popup) {
       if isPeek(popup) { return (source, registeredID(of: popup)) }
       // Another extension window over a Peek: over that Peek too.
-      if isOverPeek(popup) { return (source, extensionWindowPeeks[registeredID(of: popup)]) }
+      if let peek = peekUnder(popup) { return (source, peek) }
     }
     let withPopup = frontIsMoving ? nil : host?.pageWithPopupShown()
     guard let source = withPopup ?? host?.pageInFocusedMiniWindow() ?? host?.pageInFocusedWindow() else { return nil }
     return (source, nil)
   }
 
-  /// `popup` is an extension's popup window shown over a Peek (its page's): it shows in the Peek's list, above it.
-  public func isOverPeek(_ popup: any BrowserHandle) -> Bool {
+  /// `popup` shows over a Peek, in the Peek's list above it: an extension's popup window shown over a Peek (its page's),
+  /// or a pop-up the Peek's page opened.
+  public func isOverPeek(_ popup: any BrowserHandle) -> Bool { peekUnder(popup) != nil }
+
+  /// The Peek `popup` shows over (`isOverPeek`), while it's still one.
+  private func peekUnder(_ popup: any BrowserHandle) -> BrowserID? {
     let id = registeredID(of: popup)
-    guard unparentedPopups.contains(id), let peek = extensionWindowPeeks[id] else { return false }
-    return peeks.contains(peek)
+    guard let peek = unparentedPopups.contains(id) ? extensionWindowPeeks[id] : peekPopups[id]?.peek, peeks.contains(peek) else { return nil }
+    return peek
+  }
+
+  /// The Peek whose page `browser` is, or whose page opened it (a pop-up over a Peek opening one of its own).
+  private func peek(openedFrom browser: any BrowserHandle) -> BrowserID? {
+    let id = registeredID(of: browser)
+    return peeks.contains(id) ? id : peekPopups[id].flatMap { peeks.contains($0.peek) ? $0.peek : nil }
   }
 
   fileprivate func findResult(_ browser: any BrowserHandle, _ result: FindResult) {
@@ -4442,7 +4501,7 @@ public final class TabRuntime {
       }
       self.openOtherApp(url, from: browser)
     }
-    host.present(externalProtocol: asked, for: askingTab(for: browser))
+    host.present(externalProtocol: asked, for: askingTab(for: browser), asking: browser)
   }
 
   /// The bundle id of the app that opens `url`.
@@ -4783,10 +4842,10 @@ public final class TabRuntime {
       runtime.onScriptMessage?(name, body, origin, isMainFrame, tab.id)
     }
     func browser(_ browser: any BrowserHandle, requestsPermission request: any PermissionRequest) {
-      if runtime?.asksWhileLoadedAhead(browser) == false, let host = runtime?.host { host.present(permission: request, for: runtime?.askingTab(for: browser)) } else { request.dismissUnseen() }
+      if runtime?.asksWhileLoadedAhead(browser) == false, let host = runtime?.host { host.present(permission: request, for: runtime?.askingTab(for: browser), asking: browser) } else { request.dismissUnseen() }
     }
     func browser(_ browser: any BrowserHandle, requestsMediaCapture request: any MediaCaptureRequest) {
-      if runtime?.asksWhileLoadedAhead(browser) == false, let host = runtime?.host { host.present(mediaCapture: request, for: runtime?.askingTab(for: browser)) } else { request.respond(allowed: [], remember: false) }
+      if runtime?.asksWhileLoadedAhead(browser) == false, let host = runtime?.host { host.present(mediaCapture: request, for: runtime?.askingTab(for: browser), asking: browser) } else { request.respond(allowed: [], remember: false) }
     }
     func browserSuppressesPreapprovedMedia(_ browser: any BrowserHandle) -> Bool {
       runtime?.suppressPreapprovedMediaIfSpare(browser) ?? false
@@ -4795,7 +4854,7 @@ public final class TabRuntime {
       runtime?.answerFromSiteRow(request, browser: browser) ?? false
     }
     func browser(_ browser: any BrowserHandle, requestsHTTPAuth request: any HTTPAuthRequest) {
-      if runtime?.asksWhileLoadedAhead(browser) == false, let host = runtime?.host { host.present(httpAuth: request, for: runtime?.askingTab(for: browser)) } else { request.respond(username: nil, password: nil) }
+      if runtime?.asksWhileLoadedAhead(browser) == false, let host = runtime?.host { host.present(httpAuth: request, for: runtime?.askingTab(for: browser), asking: browser) } else { request.respond(username: nil, password: nil) }
     }
     func browser(_ browser: any BrowserHandle, requestsCertificateDecision request: any CertificateErrorRequest) {
       // A page loaded ahead asks again when it's shown (`asksWhileLoadedAhead`): its warning is that one's.
@@ -4813,13 +4872,13 @@ public final class TabRuntime {
       if let runtime { runtime.externalProtocol(browser, request) } else { request.respond(open: false, remember: false) }
     }
     func browser(_ browser: any BrowserHandle, requestsDeviceChooser request: any DeviceChooserRequest) {
-      if runtime?.asksWhileLoadedAhead(browser) == false, let host = runtime?.host { host.present(deviceChooser: request, for: runtime?.askingTab(for: browser)) } else { request.dismiss() }
+      if runtime?.asksWhileLoadedAhead(browser) == false, let host = runtime?.host { host.present(deviceChooser: request, for: runtime?.askingTab(for: browser), asking: browser) } else { request.dismiss() }
     }
     func browser(_ browser: any BrowserHandle, asksFileAccess question: any FileAccessQuestion) {
-      if runtime?.asksWhileLoadedAhead(browser) == false, let host = runtime?.host { host.present(fileAccess: question, for: runtime?.askingTab(for: browser)) } else { question.respond(.dismiss) }
+      if runtime?.asksWhileLoadedAhead(browser) == false, let host = runtime?.host { host.present(fileAccess: question, for: runtime?.askingTab(for: browser), asking: browser) } else { question.respond(.dismiss) }
     }
     func browser(_ browser: any BrowserHandle, requestsPasskey request: any PasskeyRequest) {
-      if runtime?.asksWhileLoadedAhead(browser) == false, let host = runtime?.host { host.present(passkey: request, for: runtime?.askingTab(for: browser)) } else { request.perform(.cancel) }
+      if runtime?.asksWhileLoadedAhead(browser) == false, let host = runtime?.host { host.present(passkey: request, for: runtime?.askingTab(for: browser), asking: browser) } else { request.perform(.cancel) }
     }
     func browser(_ browser: any BrowserHandle, requestsActivation reason: ActivationReason) { runtime?.activationRequested(browser, reason) }
     func browser(_ browser: any BrowserHandle, didHoverLink url: URL?) {
@@ -4835,7 +4894,7 @@ public final class TabRuntime {
     func browserBecameResponsive(_ browser: any BrowserHandle) { runtime?.becameResponsive(browser) }
     func browser(_ browser: any BrowserHandle, requestsJSDialog request: any JSDialogRequest) -> Bool {
       if runtime?.asksWhileLoadedAhead(browser) == true { request.respond(accept: false, text: nil); return true }
-      return runtime?.host?.present(jsDialog: request, for: runtime?.askingTab(for: browser)) ?? false
+      return runtime?.host?.present(jsDialog: request, for: runtime?.askingTab(for: browser), asking: browser) ?? false
     }
     func browser(_ browser: any BrowserHandle, findResult: FindResult) { runtime?.findResult(browser, findResult) }
     func browser(_ browser: any BrowserHandle, handleKeyEvent event: NSEvent, isPreDispatch: Bool) -> Bool {

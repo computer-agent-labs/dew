@@ -750,20 +750,30 @@ extension BrowserWindows: TabRuntimeHost {
   func pageInFocusedMiniWindow() -> BrowserTab? { activeEffects.pageInFocusedMiniWindow() }
   func pageInFocusedWindow() -> BrowserTab? { activeEffects.pageInFocusedWindow() }
 
-  func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?) -> Bool { effects(for: tab).present(jsDialog: jsDialog, for: tab) }
-  func present(permission: any PermissionRequest, for tab: BrowserTab?) { effects(for: tab).present(permission: permission, for: tab) }
-  func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?) {
-    effects(for: tab).present(mediaCapture: mediaCapture, for: tab)
+  func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) -> Bool {
+    effects(for: tab).present(jsDialog: jsDialog, for: tab, asking: browser)
   }
-  func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?) { effects(for: tab).present(httpAuth: httpAuth, for: tab) }
+  func present(permission: any PermissionRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) {
+    effects(for: tab).present(permission: permission, for: tab, asking: browser)
+  }
+  func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) {
+    effects(for: tab).present(mediaCapture: mediaCapture, for: tab, asking: browser)
+  }
+  func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) {
+    effects(for: tab).present(httpAuth: httpAuth, for: tab, asking: browser)
+  }
   func present(fileChooser: any FileChooserRequest, for tab: BrowserTab?) { effects(for: tab).present(fileChooser: fileChooser, for: tab) }
-  func present(deviceChooser: any DeviceChooserRequest, for tab: BrowserTab?) {
-    effects(for: tab).present(deviceChooser: deviceChooser, for: tab)
+  func present(deviceChooser: any DeviceChooserRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) {
+    effects(for: tab).present(deviceChooser: deviceChooser, for: tab, asking: browser)
   }
-  func present(fileAccess: any FileAccessQuestion, for tab: BrowserTab?) { effects(for: tab).present(fileAccess: fileAccess, for: tab) }
-  func present(passkey: any PasskeyRequest, for tab: BrowserTab?) { effects(for: tab).present(passkey: passkey, for: tab) }
-  func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?) {
-    effects(for: tab).present(externalProtocol: externalProtocol, for: tab)
+  func present(fileAccess: any FileAccessQuestion, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) {
+    effects(for: tab).present(fileAccess: fileAccess, for: tab, asking: browser)
+  }
+  func present(passkey: any PasskeyRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) {
+    effects(for: tab).present(passkey: passkey, for: tab, asking: browser)
+  }
+  func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) {
+    effects(for: tab).present(externalProtocol: externalProtocol, for: tab, asking: browser)
   }
 
   func handleKeyEvent(_ event: NSEvent, from tab: BrowserTab?, isPreDispatch: Bool) -> Bool {

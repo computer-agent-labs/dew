@@ -11,7 +11,7 @@ final class LeftoverPagesTests: XCTestCase {
     var appQuestions: [any ExternalProtocolRequest] = []
     func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab) { popups.append((popup, source)) }
     func popupDidClose(_ popup: any BrowserHandle) { closedPopups.append(popup) }
-    func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?) { appQuestions.append(externalProtocol) }
+    func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) { appQuestions.append(externalProtocol) }
   }
 
   private var engine: MockBrowserEngine!

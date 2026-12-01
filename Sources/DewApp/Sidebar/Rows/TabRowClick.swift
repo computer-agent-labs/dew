@@ -23,7 +23,8 @@ extension AppState {
     guard let workspace = tab.workspace else { return }
     if let popup = runtime.popupHandle(for: tab) {
       actions.goToTab(tab)
-      effects.presentPopup(popup, for: tab)
+      // A Peek already drawn, under a pop-up of its page's (or an extension's window) over it, stays under it.
+      if !effects.peekIsDrawn(popup, for: tab) { effects.presentPopup(popup, for: tab) }
       return
     }
     // Agents: a thread's chat opens in the middle, one of its pages beside it.
