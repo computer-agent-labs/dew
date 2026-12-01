@@ -147,6 +147,11 @@ extension UISuites {
         row()?.testState.struck == true && row()?.testState.nudge == false
       }
       ctx.capture(w, "done-hover-no-nudge")
+      // Back onto the row: the line goes and the nudge comes back.
+      await E2EInput.hover(to: NSPoint(x: r.midX, y: r.midY), in: w)
+      try await ctx.waitUntil("a's nudge back, its title not struck", timeout: 2) {
+        row()?.testState.struck == false && row()?.testState.nudge == true
+      }
     }
 
     // Found: a page's title stayed struck through, or its ✓ showed, with the pointer elsewhere. Rows kept their own

@@ -2627,6 +2627,9 @@ final class TabRow: NSView {
     let motion = AnimationPolicy.app(.spring(response: 0.2, dampingFraction: 1))
     if shows != nudgeShown {
       LayerMotion.set(title, frame: CGRect(x: title.frame.minX, y: titleY, width: title.frame.width, height: th), animation: motion)
+      // The strikethrough rides with the title (its line, as `Strikethrough` places it): off ✓ back onto the row, it
+      // shrinks away across the words as they move up, not above them.
+      LayerMotion.set(strike.bar, "position.y", to: titleY + th / 2 + 1, animation: motion)
       if shows {
         nudge.isHidden = false
         nudge.layer?.opacity = 0
