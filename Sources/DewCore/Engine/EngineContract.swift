@@ -1033,6 +1033,51 @@ public struct PageCapabilities: Sendable, Equatable {
   func close(force: Bool)
 }
 
+/// Passkey autofill (Chromium patch 0067): the person's pick from Dew's list under the sign-in field.
+public extension BrowserHandle {
+  /// The page's passkey autofill request goes on with this passkey (`PasskeySuggestion.credentialID`); Dew's store then
+  /// asks for Touch ID. False when the page has none waiting, or the engine has no Dew passkey store.
+  @discardableResult func selectPasskey(credentialID: Data) -> Bool { (self as? any PasskeyAutofillHandle)?.selectPasskeyNow(credentialID) ?? false }
+  /// "Use a phone or security key": the request becomes Dew's passkey card.
+  @discardableResult func usePasskeyFromAnotherDevice() -> Bool { (self as? any PasskeyAutofillHandle)?.usePasskeyFromAnotherDeviceNow() ?? false }
+}
+
+/// An engine browser that can answer passkey autofill (the CEF one with patch 0067).
+@MainActor public protocol PasskeyAutofillHandle: AnyObject {
+  func selectPasskeyNow(_ credentialID: Data) -> Bool
+  func usePasskeyFromAnotherDeviceNow() -> Bool
+}
+
+/// A passkey a page's autofill request can use, for Dew's list under its sign-in field (no key: names and ids only).
+public struct PasskeySuggestion: Equatable, Sendable {
+  public enum Source: String, Sendable { case dew, icloud, phone, other }
+  public var credentialID: Data
+  public var rpID: String
+  public var userName: String
+  public var displayName: String
+  public var source: Source
+  public init(credentialID: Data, rpID: String, userName: String, displayName: String = "", source: Source = .dew) {
+    self.credentialID = credentialID; self.rpID = rpID; self.userName = userName; self.displayName = displayName
+    self.source = source
+  }
+
+  /// One of patch 0067's `passkeys` entries.
+  public init?(engine d: [String: Any]) {
+    guard let id = (d["id"] as? String).flatMap({ Data(base64URLEncoded: $0) }) else { return nil }
+    self.init(credentialID: id, rpID: d["rpId"] as? String ?? "", userName: d["name"] as? String ?? "",
+              displayName: d["displayName"] as? String ?? "", source: Source(rawValue: d["source"] as? String ?? "") ?? .other)
+  }
+
+  public var accountName: String { userName.isEmpty ? displayName : userName }
+}
+
+/// Dew's own passkey store as the engine sees it (`PasskeyService`): one engine call in, its answer out.
+@MainActor public protocol PasskeyStoreHost: AnyObject {
+  func handle(kind: String, json: Data) async -> Data
+  /// The Mac can verify the person: `isUserVerifyingPlatformAuthenticatorAvailable`.
+  var canVerifyPerson: Bool { get }
+}
+
 public extension BrowserHandle {
   func sampleLanguageText() async -> String? {
     guard let json = try? await evaluateJavaScript(PageTextScript.pageText),
@@ -1182,6 +1227,15 @@ public struct ExtensionOpener: Equatable, Sendable {
 
 public extension BrowserHandleDelegate {
   var wantsSubframeNavigationPolicy: Bool { true }
+}
+
+/// Passkey autofill (Chromium patch 0067): a delegate that shows Dew's list under the sign-in field conforms.
+@MainActor public protocol PasskeyAutofillDelegate: AnyObject {
+  /// The page's passkey autofill request can use these (replacing an earlier list); `otherDevice`: a phone or security
+  /// key can answer too.
+  func browser(_ browser: any BrowserHandle, offersPasskeys passkeys: [PasskeySuggestion], otherDevice: Bool)
+  /// The page's request ended (aborted).
+  func browserPasskeysEnded(_ browser: any BrowserHandle)
 }
 
 public enum OpenDecision: Sendable { case allow, handled, block }
@@ -1534,6 +1588,12 @@ public enum WebsiteDataClearResult: Equatable, Sendable {
   public var cookiesCleared: Bool { self != .failed }
 }
 
+/// An engine with Dew's own passkey store (the CEF one with patch 0067).
+@MainActor public protocol PasskeyStoreEngine: AnyObject {
+  var passkeyStoreAvailable: Bool { get }
+  func installPasskeyStore(_ store: (any PasskeyStoreHost)?)
+}
+
 @MainActor public protocol BrowserEngine: AnyObject {
   var delegate: (any BrowserEngineDelegate)? { get set }
   var extensions: any ExtensionsController { get }
@@ -1663,6 +1723,11 @@ public enum WebsiteDataClearResult: Equatable, Sendable {
 }
 
 public extension BrowserEngine {
+  /// Dew keeps its own passkeys (Chromium patch 0067 with 0029): `setPasskeyStore` answers sites' WebAuthn.
+  /// Chromium's engine answers it, under an account's scope and beside WebKit (`underlying`).
+  var supportsPasskeyStore: Bool { (underlying as? any PasskeyStoreEngine)?.passkeyStoreAvailable ?? false }
+  /// The store that answers (nil: every call fails at once).
+  func setPasskeyStore(_ store: (any PasskeyStoreHost)?) { (underlying as? any PasskeyStoreEngine)?.installPasskeyStore(store) }
   func startMessagePump() {}
   func pumpLaunchWork() {}
   func pumpLaunchWork(budgetMs: Double) { pumpLaunchWork() }
