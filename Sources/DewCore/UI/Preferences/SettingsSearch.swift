@@ -60,6 +60,7 @@ public enum SettingsSearch {
     "search-engine": Extra(group: "Search", subtitle: "Where Lazy Search sends a search.", keywords: "google duckduckgo bing kagi default"),
     "blur-behind-search": Extra(group: "Search", subtitle: "Softens the page behind it, so you can focus on the search."),
     "theme": Extra(group: "Look", keywords: "appearance colours colors light dark mode night personal"),
+    "app-icon": Extra(group: "Look", subtitle: "Dew's icon in the Dock while it's open, light or dark with your Mac.", keywords: "dock"),
     "animations": Extra(group: "Look", subtitle: "Turn them off to make Dew feel snappier.", keywords: "motion reduce speed"),
     "always-show-top-bar": Extra(group: "Look", subtitle: "When off, move the pointer to the top of the window to bring it back.", keywords: "toolbar hide"),
     "url-in-title-bar": Extra(group: "Look", subtitle: "Hover it to see the full address.", keywords: "url address domain"),
@@ -110,8 +111,6 @@ public enum SettingsSearch {
     SettingsSearchEntry(anchor: "preferences.find.site-search", label: "Site Search", tab: .general, group: "Search",
                         subtitle: "Type a keyword, then Tab, to search one site: “yt” for YouTube.", keywords: "keywords shortcuts",
                         opens: .siteSearch),
-    SettingsSearchEntry(anchor: "preferences.find.app-icon", label: "App icon", tab: .general, group: "Look",
-                        subtitle: "Dew's icon in the Dock while it's open, light or dark with your Mac.", keywords: "dock"),
     SettingsSearchEntry(anchor: "preferences.find.buttons", label: "Buttons", tab: .general, group: "Look",
                         subtitle: "Add your own, hide some, or move them.", keywords: "toolbar customize"),
     SettingsSearchEntry(anchor: "preferences.find.auto-mode", label: "Auto mode", tab: .dewAgent, group: AIFeature.Group.dewAgent.rawValue,
@@ -343,7 +342,7 @@ public enum SettingsSearch {
   /// functions (`DewSettings.set`), as the page's row is: a switch for an on/off setting, a menu with the page's names for
   /// two choices. Only settings Help may put on a card (`DewSettings.helpAccess`); the person's own (AI, Allow agents,
   /// cookies…) keep their page row's checks, and Hindsight's rows ask or delete, so those lead to their row instead.
-  static let notPlainSwitches: Set<String> = ["high-refresh-rate", "hardware-video-on-youtube", "locked-pages-first"]
+  static let notPlainSwitches: Set<String> = ["hardware-video-on-youtube", "locked-pages-first"]
 
   public enum LiveControl {
     case toggle(DewSetting)
@@ -356,9 +355,8 @@ public enum SettingsSearch {
           let setting = DewSettings.setting(key) else { return nil }
     switch setting.kind {
     case .bool:
-      // Only where the page's row is a plain switch on that value: not High refresh rate (a menu of three that may ask
-      // to restart), Hardware video on YouTube (off on a Mac that plays AV1 in hardware) or Keep locked pages on top
-      // (asks first).
+      // Only where the page's row is a plain switch on that value: not Hardware video on YouTube (off on a Mac that plays
+      // AV1 in hardware) or Keep locked pages on top (asks first).
       return notPlainSwitches.contains(key) ? nil : .toggle(setting)
     case .choice:
       // The names the page shows, from the same types its menu reads.
@@ -366,6 +364,7 @@ public enum SettingsSearch {
       case "shortcut-mapping": return .menu(setting, choices: ShortcutMappingMode.allCases.map { ($0.name, $0.title) })
       case "shortcut-conflicts":
         return .menu(setting, choices: DewSettings.conflictNames.map { ($0.0, $0.1.text) })
+      // High refresh rate's menu may ask to restart, and the app icon's row is pictures: their rows.
       default: return nil
       }
     case .text: return nil

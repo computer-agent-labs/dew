@@ -43,6 +43,7 @@ public final class PreviewCommandContext: CommandContext {
   }
   public var notificationSetting: WebNotificationSetting = .all
   public var sidebarPlacement: SidebarPlacement = .left
+  public var appIcon: AppIconChoice = .dew
   public var highRefreshRate: HighRefreshRate = .pluggedIn
   /// What `setHighRefreshRate` answers (tests: an engine without patch 0027 answers false).
   public var highRefreshRateIsLive = true

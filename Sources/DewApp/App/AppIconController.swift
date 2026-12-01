@@ -13,32 +13,8 @@ import Observation
 final class AppIconController {
   static let shared = AppIconController()
 
-  enum Choice: String, CaseIterable {
-    case dew, luna, nebula, neptune, mars
-
-    var title: String {
-      switch self {
-      case .dew: return "Dew"
-      case .luna: return "Luna"
-      case .nebula: return "Nebula"
-      case .neptune: return "Neptune"
-      case .mars: return "Mars"
-      }
-    }
-
-    var detail: String {
-      switch self {
-      case .dew: return "Default"
-      case .luna: return "Paper moon"
-      case .nebula: return "Hexflame sun"
-      case .neptune: return "Deep Sky sun"
-      case .mars: return "Persimmon sun"
-      }
-    }
-
-    /// Its Dock picture: the icon's 1024 grid (art, margin and shadow) at 512 px, in `App icons` in the asset catalog.
-    func image(dark: Bool) -> NSImage? { NSImage(named: "appicon-\(rawValue)-\(dark ? "dark" : "light")") }
-  }
+  /// The icons (DewCore's, so `dew settings app-icon` and Dew Agent's cards know them); their pictures are the app's.
+  typealias Choice = AppIconChoice
 
   /// In the Mac's settings (`MachineSettings.isMachineKey`).
   static let defaultsKey = MachineSettings.appIconKey
@@ -99,3 +75,7 @@ final class AppIconController {
   }
 }
 
+extension AppIconChoice {
+  /// Its Dock picture: the icon's 1024 grid (art, margin and shadow) at 512 px, in `App icons` in the asset catalog.
+  func image(dark: Bool) -> NSImage? { NSImage(named: "appicon-\(rawValue)-\(dark ? "dark" : "light")") }
+}

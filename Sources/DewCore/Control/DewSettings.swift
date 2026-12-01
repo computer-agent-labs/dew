@@ -96,19 +96,7 @@ public enum DewSettings {
                  try refuseInIncognito("theme", env)
                  env.context.colorScheme = ColorSchemeSetting(rawValue: value) ?? .magic
                }),
-    // The Custom theme's colours as JSON (`CustomTheme`): {"dots":[{"hue":40,"chroma":0.8}],"intensity":0.5,"grain":0,
-    // "appearance":"auto"}; setting it switches the theme to Custom.
-    DewSetting("theme-colors", section: "General", title: "Personal theme colours (JSON)", kind: .text,
-               get: { $0.context.customTheme.json },
-               set: { env, value in
-                 guard let theme = try? JSONDecoder().decode(CustomTheme.self, from: Data(value.utf8)) else {
-                   throw DewSettingError.invalidValue(key: "theme-colors", value: value,
-                                                      expected: "the theme as JSON, as `dew settings get theme-colors` prints it")
-                 }
-                 try refuseInIncognito("theme-colors", env)
-                 env.context.customTheme = theme
-                 env.context.colorScheme = .custom
-               }),
+    themeColors,
     .bool("animations", section: "General", title: "Allow animations", .enableAnimations),
     .bool("always-show-top-bar", section: "General", title: "Always show top bar", .enableAutoHideTopbar, inverted: true),
     // App-wide and this Mac's only: not synced (`syncs`), each window keeping its own width and shown or hidden.
@@ -117,6 +105,7 @@ public enum DewSettings {
                keywords: "sidebar side bar left right move page list tabs vertical position layout",
                get: { $0.context.sidebarPlacement.rawValue },
                set: { env, value in env.context.sidebarPlacement = SidebarPlacement(rawValue: value) ?? .left }),
+    appIcon,
     .bool("url-in-title-bar", section: "General", title: "Show the URL in the title bar", .showUrlInTitleBar),
     .bool("reduce-hints", section: "General", title: "Reduce informational hints", .reduceHints),
     .bool("tips", section: "General", title: "Tips", .enableNudges),
@@ -189,15 +178,17 @@ public enum DewSettings {
                get: { $0.settings.settings.overrideModifier.rawValue },
                set: { env, value in env.settings.settings.overrideModifier = OverrideModifier(rawValue: value) ?? .function }),
     .command("search-from-any-app", section: "Shortcuts", title: "Search from anywhere", \.searchFromAnyApp),
-    .command("same-key-for-focus-mode", section: "Shortcuts", title: "Enter and leave Focus mode with the same shortcut",
+    // Titles and sections as Settings names them: a card shows them.
+    .command("same-key-for-focus-mode", section: "Shortcuts", title: "One shortcut enters and leaves Focus mode",
              \.mergeEnterAndExitFocusMode),
-    .command("quit-protection", section: "Shortcuts", title: "Hold or double tap ⌘Q to quit", \.blockAccidentalQuitProtection, inverted: true),
-    .command("expert-mode", section: "Shortcuts", title: "Cheat sheet expert mode", \.expertMode),
-    .command("blur-behind-search", section: "Shortcuts", title: "Blur the background behind Lazy Search", \.allowBlurBehindModals),
+    .command("quit-protection", section: "General", title: "Ask before quitting", \.blockAccidentalQuitProtection, inverted: true),
+    // Its switch is in the shortcuts cheat sheet, not Settings: "Shortcuts ›" read as Settings' tab.
+    .command("expert-mode", section: "Cheat sheet", title: "Expert Mode", \.expertMode),
+    .command("blur-behind-search", section: "General", title: "Blur behind Lazy Search", \.allowBlurBehindModals),
     // Advanced
     .bool("unload-unused-pages", section: "Advanced", title: "Unload unused pages", .enableAutomaticPageSuspension),
     .bool("fade-unloaded-icons", section: "Advanced", title: "Fade icons of unloaded pages", .onlyColorLoadedTabIcons),
-    .bool("high-refresh-rate", section: "Advanced", title: "High refresh rate always (off: 60 FPS; Settings › Advanced also has When plugged in)", .prefer60FPS, inverted: true),
+    highRefreshRate,
     .bool("hardware-video-on-youtube", section: "Advanced", title: "Hardware video on YouTube", .preferHardwareVideoOnYouTube),
     .bool("preload-top-sites", section: "Advanced", title: "Preload top sites while typing", .preloadTopSites),
     .bool("classic-sidebar", section: "Advanced", title: "Classic sidebar (off: the workspace row and the pinned section)", .classicSidebar),
@@ -223,6 +214,72 @@ public enum DewSettings {
                  }
                  NightlyUpdates.set(value == "true", defaults: defaults)
                })
+  }
+
+  /// The Custom theme's colours as JSON (`CustomTheme`): {"dots":[{"hue":40,"chroma":0.8}],"intensity":0.5,"grain":0,
+  /// "appearance":"auto"}. Only the colours: Theme is its own setting (`theme`, custom to show them). Deliberately never
+  /// switches Theme to Personal, so a card or Undo that sets Theme back doesn't end on Personal again; a Help card adds
+  /// Theme itself (`helpCardChanges`). Checked and kept as the theme writes itself (sorted keys, clamped), so a
+  /// card is never offered for JSON that can't be set, and compares as the setting does. A card shows it in words
+  /// (`HelpSettingChange.word(_:key:)`); Dew Agent gets the JSON.
+  static var themeColors: DewSetting {
+    var setting = DewSetting("theme-colors", section: "General", title: "Personal theme colours", kind: .text,
+                             keywords: "custom personal colour color hue accent gradient tint",
+                             get: { $0.context.customTheme.json },
+                             set: { env, value in
+                               guard let theme = try? JSONDecoder().decode(CustomTheme.self, from: Data(value.utf8)) else {
+                                 throw DewSettingError.invalidValue(key: "theme-colors", value: value, expected: themeColorsExpected)
+                               }
+                               try refuseInIncognito("theme-colors", env)
+                               env.context.customTheme = theme
+                             })
+    setting.clean = { value in
+      guard let theme = try? JSONDecoder().decode(CustomTheme.self, from: Data(value.utf8)) else {
+        throw DewSettingError.invalidValue(key: "theme-colors", value: value, expected: themeColorsExpected)
+      }
+      return theme.json
+    }
+    return setting
+  }
+
+  nonisolated static let themeColorsExpected = "the theme as JSON, as `dew settings get theme-colors` prints it"
+
+  /// Settings › General › Look › "App icon" (`AppIconChoice`): Dew's icon in the Dock, this Mac's own (not synced), put
+  /// on the Dock at once as its card's click does (`CommandContext.appIcon`, the app's `AppIconController`). Its id or its
+  /// name ("Luna").
+  static var appIcon: DewSetting {
+    DewSetting("app-icon", section: "General", title: "App icon", kind: .choice(AppIconChoice.allCases.map(\.rawValue)),
+               keywords: "dock icon logo luna nebula neptune mars moon sun",
+               get: { $0.context.appIcon.rawValue },
+               set: { env, value in env.context.appIcon = AppIconChoice(rawValue: value) ?? .dew })
+  }
+
+  /// Settings › Advanced › "High refresh rate (120 FPS)" (`HighRefreshRate`): off, always, or plugged-in, set through
+  /// `CommandContext.setHighRefreshRate` as the row's menu sets it. A switch's words set it too (on: Always, off: Off;
+  /// `highRefreshRateAliases`). On an engine that can't follow it live (without Chromium patch 0027) Dew asks to
+  /// restart, as the row does when Settings isn't open.
+  nonisolated static let highRefreshRateNames: [(String, HighRefreshRate)] = [("off", .off), ("always", .on), ("plugged-in", .pluggedIn)]
+
+  /// The switch's words (`parseBool`'s) and the menu's ("When plugged in"), lowercased, for the choice each means.
+  nonisolated static let highRefreshRateAliases: [String: String] = {
+    var aliases: [String: String] = ["when plugged in": "plugged-in", "when-plugged-in": "plugged-in", "pluggedin": "plugged-in",
+                                     "plugged in": "plugged-in"]
+    for word in ["true", "on", "yes", "1", "enable", "enabled"] { aliases[word] = "always" }
+    for word in ["false", "no", "0", "disable", "disabled"] { aliases[word] = "off" }
+    return aliases
+  }()
+
+  static var highRefreshRate: DewSetting {
+    var setting = DewSetting("high-refresh-rate", section: "Advanced", title: "High refresh rate (120 FPS)",
+                             kind: .choice(highRefreshRateNames.map(\.0)), keywords: "fps promotion 120hz smooth battery plugged power",
+                             get: { env in highRefreshRateNames.first { $0.1 == env.context.highRefreshRate }?.0 ?? "plugged-in" },
+                             set: { env, value in
+                               let mode = highRefreshRateNames.first { $0.0 == value }?.1 ?? .pluggedIn
+                               guard mode != env.context.highRefreshRate, !env.context.setHighRefreshRate(mode) else { return }
+                               env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: nil), large: false))
+                             })
+    setting.choiceAliases = highRefreshRateAliases
+    return setting
   }
 
   /// Why Nightly updates can't change in a copy without a beta feed (a local or test build).
@@ -287,20 +344,23 @@ public enum DewSettings {
     case showOnly = "show-only"
   }
 
-  /// The settings Dew Agent may change with a card: General's look and behaviour, Nightly updates (both feeds are Dew's
-  /// own signed builds), Websites' previews, peeks and fitting wide pages, whether links from other apps preview in
-  /// the mini-window first (not a security switch), the search engine, the translation language, Shortcuts' mapping,
-  /// conflicts and modifiers, and
-  /// Advanced's performance switches. Never cookies, notifications from pages, AI's switches, agents' access (`command-line`),
-  /// sync or anything else a page's injected text would want changed.
+  /// The settings Dew Agent may change with a card: General's look and behaviour (the app icon and the personal theme's
+  /// colours included), Nightly updates (asking to change the channel to nightly works; both feeds are Dew's own signed
+  /// builds), Websites' previews, peeks and fitting wide pages, whether links from other apps preview in the
+  /// mini-window first (not a security switch), the search engine, the translation language, Shortcuts' mapping,
+  /// conflicts and modifiers, Advanced's performance switches, and the plain switches Dew Agent could otherwise only
+  /// explain (Page previews, Suggestions, Ask before quitting, Blur behind Lazy Search, One shortcut enters and leaves
+  /// Focus mode, the cheat sheet's Expert Mode). Never cookies, notifications from pages, AI's switches, agents' access
+  /// (`command-line`), sync or anything else a page's injected text would want changed.
   /// The one AI setting a card may change is Tidy's instructions: it sends nothing new anywhere and
   /// only shapes how Tidy sorts, within Tidy's own rules.
   public static let helpCardKeys: Set<String> = [
-    "theme", "animations", "always-show-top-bar", "sidebar-position", "url-in-title-bar", "reduce-hints", "tips",
-    "locked-pages-first", "downloads-folder", "nightly-updates",
+    "theme", "theme-colors", "app-icon", "animations", "always-show-top-bar", "sidebar-position", "url-in-title-bar",
+    "reduce-hints", "tips", "page-previews", "suggestions", "locked-pages-first", "downloads-folder", "nightly-updates",
     "preview-links", "peek-applet-links", "peek-locked-page-links", "link-preview", "fit-wide-pages",
     "search-engine", "translation-language",
-    "shortcut-mapping", "single-key-shortcuts", "shortcut-conflicts", "override-modifier",
+    "shortcut-mapping", "single-key-shortcuts", "shortcut-conflicts", "override-modifier", "same-key-for-focus-mode",
+    "quit-protection", "expert-mode", "blur-behind-search",
     "unload-unused-pages", "fade-unloaded-icons", "high-refresh-rate", "hardware-video-on-youtube",
     "tidy-instructions",
   ]
@@ -318,7 +378,6 @@ public enum DewSettings {
     "preferences.find.site-search": "a list of the person's keywords, on its own page",
     "preferences.waypoints": "a list of rules, on its own page",
     "preferences.find.never-translate": "a list the translator's Don't show for… adds to",
-    "preferences.find.app-icon": "not yet: a choice of pictures kept by the app, waiting for a decision",
     // Privacy and security: which apps skip the mini-window, what blocks trackers, what websites keep.
     "preferences.find.apps-without-asking": "which apps' links skip the mini-window is the person's, from the link's own prompt",
     "preferences.find.ad-blocker": "blocking ads and trackers is the person's: a page's text would want it off",
@@ -386,7 +445,8 @@ public enum DewSettings {
   /// translation language, the mini-window preview (the library's record, `LiveSyncRecords.libraryRecord`) and the preference switches that aren't the Mac's own (`LiveSyncRecords.preferencesRecord`),
   /// and the keyboard and search settings but for the override key (`CommandSettings.accountSettings`).
   public static func syncs(_ key: String) -> Bool {
-    if ["theme", "notifications", "translation-language", "tidy-instructions", "link-preview"].contains(key) { return true }
+    // The personal theme's colours go with the theme (`LiveSyncRecords.preferencesRecord`'s customTheme).
+    if ["theme", "theme-colors", "notifications", "translation-language", "tidy-instructions", "link-preview"].contains(key) { return true }
     if key == "override-modifier" { return false }
     if ["search-engine", "shortcut-mapping", "shortcut-conflicts"].contains(key) { return true }
     guard let setting = setting(key) else { return false }

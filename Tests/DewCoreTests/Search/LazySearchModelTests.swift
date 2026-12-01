@@ -1358,6 +1358,15 @@ final class LazySearchModelTests: XCTestCase {
     model = makeModel()
     model.searchText = "turn on animations"
     XCTAssertEqual(rows(model, "Settings").first?.action, .setting(key: "animations", value: nil, verb: "Open"), "already on: Settings")
+    // High refresh rate was a switch; as three choices "turn off" still says Off, and the row says the menu's words.
+    model = makeModel()
+    model.searchText = "turn off high refresh rate"
+    let refresh = rows(model, "Settings").first
+    XCTAssertEqual(refresh?.subtitle, "– When plugged in")
+    XCTAssertEqual(refresh?.action, .setting(key: "high-refresh-rate", value: "off", verb: "Switch to Off"))
+    model = makeModel()
+    model.searchText = "high refresh rate always"
+    XCTAssertEqual(rows(model, "Settings").first?.action, .setting(key: "high-refresh-rate", value: "always", verb: "Switch to Always"))
   }
 
   func testASettingOnlyThePersonChangesOpensSettings() {

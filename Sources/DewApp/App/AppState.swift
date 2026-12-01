@@ -1140,7 +1140,8 @@ final class AppState {
       // WebKit routing reads its switch at each navigation (`WebKitRouting.isOn`); off, its pages go back to Chromium.
       runtime.webKitRouting.settingChanged()
     case .prefer60FPS:
-      // The switch (`dew settings high-refresh-rate`) moved "High refresh rate" to Always or Off.
+      // The old switch's key moves "High refresh rate" to Always or Off (`dew settings` sets the choice itself
+      // through `setHighRefreshRate`).
       HighRefreshRateWatch.shared?.setMode(preferences.highRefreshRate)
     case .shareUsageStats:
       // Turned off here: what waited goes, with one last event that says so (docs/analytics.md).

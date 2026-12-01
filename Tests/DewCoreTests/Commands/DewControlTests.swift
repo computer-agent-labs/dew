@@ -159,7 +159,38 @@ final class DewControlTests: XCTestCase {
     XCTAssertEqual(try DewSettings.set("sidebar-position", to: "Right", env: env), "right")
     XCTAssertEqual(context.sidebarPlacement, .right)
     XCTAssertThrowsError(try DewSettings.set("sidebar-position", to: "middle", env: env))
+    // The Dock's icon, by its id or its card's name, through the app's controller (`CommandContext.appIcon`).
+    XCTAssertEqual(try DewSettings.set("app-icon", to: "Luna", env: env), "luna")
+    XCTAssertEqual(context.appIcon, .luna)
+    XCTAssertThrowsError(try DewSettings.set("app-icon", to: "saturn", env: env))
+    XCTAssertFalse(DewSettings.syncs("app-icon"), "this Mac's own")
     XCTAssertEqual(try DewSettings.set("search_engine", to: "duckDuckGo", env: env), "duckDuckGo")
+  }
+
+  /// High refresh rate is Settings' three choices, set through `setHighRefreshRate` as the row's menu is; a switch's
+  /// words still set it (on: Always, off: Off), so scripts that wrote true and false keep working.
+  func testHighRefreshRateIsTheRowsThreeChoicesAndTakesASwitchsWords() throws {
+    let (env, context) = environment()
+    XCTAssertEqual(DewSettings.setting("high-refresh-rate")?.kind, .choice(["off", "always", "plugged-in"]))
+    XCTAssertEqual(DewSettings.setting("high-refresh-rate")?.get(env), "plugged-in", "the default for anyone who never chose")
+    let table: [(said: String, set: String, mode: HighRefreshRate)] = [
+      ("Always", "always", .on), ("off", "off", .off), ("When plugged in", "plugged-in", .pluggedIn), ("true", "always", .on),
+      ("false", "off", .off), ("on", "always", .on), ("plugged-in", "plugged-in", .pluggedIn), ("no", "off", .off),
+    ]
+    for row in table {
+      XCTAssertEqual(try DewSettings.set("high-refresh-rate", to: row.said, env: env), row.set, row.said)
+      XCTAssertEqual(context.highRefreshRate, row.mode, row.said)
+    }
+    XCTAssertTrue(context.log.contains("setHighRefreshRate(pluggedIn)"), "the row's path, not the switch's preference")
+    XCTAssertNil(context.boolPreferences[.prefer60FPS], "never the old switch")
+    XCTAssertThrowsError(try DewSettings.set("high-refresh-rate", to: "sometimes", env: env))
+    XCTAssertNil(env.modals.modal, "followed at once: no restart")
+    // An engine that can't follow it live asks to restart, as the row does.
+    context.highRefreshRateIsLive = false
+    XCTAssertEqual(try DewSettings.set("high-refresh-rate", to: "always", env: env), "always")
+    guard case .modalAlert(let alert, _) = env.modals.modal else { return XCTFail("asks to restart: \(String(describing: env.modals.modal))") }
+    XCTAssertEqual(alert.title, "Preferences changed")
+    XCTAssertFalse(DewSettings.syncs("high-refresh-rate"), "this Mac's own")
   }
 
   func testSearchEngineMustBeAnEngineOrATemplate() throws {
@@ -257,7 +288,7 @@ final class DewControlTests: XCTestCase {
     XCTAssertEqual(context.colorScheme, .magic, "a refused value changes nothing")
     XCTAssertEqual(context.customTheme, .default)
     _ = try DewSettings.set("theme-colors", to: #"{"dots":[{"hue":200,"chroma":0.6}]}"#, env: env)
-    XCTAssertEqual(context.colorScheme, .custom)
+    XCTAssertEqual(context.colorScheme, .magic, "only the colours: Theme is its own setting (`dew settings set theme custom`)")
     XCTAssertEqual(context.customTheme.dots.first?.hue ?? 0, 200, accuracy: 0.001)
   }
 

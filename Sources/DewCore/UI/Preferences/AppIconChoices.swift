@@ -1,5 +1,32 @@
 import AppKit
 
+/// Dew's Dock icons: Dew's own and the icon set's alternates, by the id Settings' cards,
+/// `dew settings app-icon` and the Mac's settings (`MachineSettings.appIconKey`) use. The app puts the pick on the Dock
+/// (`AppIconController`); `CommandContext.appIcon` reads and changes it from here.
+public enum AppIconChoice: String, CaseIterable, Sendable {
+  case dew, luna, nebula, neptune, mars
+
+  public var title: String {
+    switch self {
+    case .dew: return "Dew"
+    case .luna: return "Luna"
+    case .nebula: return "Nebula"
+    case .neptune: return "Neptune"
+    case .mars: return "Mars"
+    }
+  }
+
+  public var detail: String {
+    switch self {
+    case .dew: return "Default"
+    case .luna: return "Paper moon"
+    case .nebula: return "Hexflame sun"
+    case .neptune: return "Deep Sky sun"
+    case .mars: return "Persimmon sun"
+    }
+  }
+}
+
 /// Settings › General › Look's App icon choices, from the app (`AppIconController`): the Dew icon set's default and its
 /// alternates, each a picture for Light mode and one for Dark mode.
 public struct AppIconChoices {

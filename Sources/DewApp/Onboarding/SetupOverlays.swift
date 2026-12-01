@@ -32,13 +32,16 @@ final class SetupLookThumbnail: SetupDecor {
   /// The Custom theme as `observation` last read it (layout draws this, never the palette).
   private var customTheme: CustomTheme
 
-  init(app: AppState, look: ColorSchemeSetting, spec: SetupPreviewSpec, magicTint: NSColor, width: CGFloat = 130) {
+  /// `customTheme`: Custom's colours to show instead of the person's own (Dew Agent's card shows a change's before and
+  /// after); the picture then doesn't follow the palette.
+  init(app: AppState, look: ColorSchemeSetting, spec: SetupPreviewSpec, magicTint: NSColor, width: CGFloat = 130,
+       customTheme fixed: CustomTheme? = nil) {
     self.app = app
     self.look = look
     self.spec = spec
     self.magicTint = magicTint
     self.width = width
-    customTheme = app.palette.customTheme
+    customTheme = fixed ?? app.palette.customTheme
     super.init(frame: .zero)
     for _ in 0..<(look == .system ? 2 : 1) {
       let window = SetupThumbWindow(app: app, width: width)
@@ -47,7 +50,7 @@ final class SetupLookThumbnail: SetupDecor {
     }
     splitMask.backgroundColor = NSColor.black.cgColor
     if look == .system { windows[1].layer?.mask = splitMask }
-    if look == .custom {
+    if look == .custom, fixed == nil {
       observation = StateObservation(value: { [weak app] in app?.palette.customTheme }, changed: { [weak self, weak app] _ in
         guard let self, let app else { return }
         self.customTheme = app.palette.customTheme

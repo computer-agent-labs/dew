@@ -109,6 +109,7 @@ extension UIAnchors {
     "search-engine": SettingPlace("Search engine", .general),
     "blur-behind-search": SettingPlace("Blur behind Lazy Search", .general),
     "theme": SettingPlace("Theme", .general),
+    "app-icon": SettingPlace("App icon", .general),
     "animations": SettingPlace("Animations", .general),
     "always-show-top-bar": SettingPlace("Always show the top bar", .general),
     "sidebar-position": SettingPlace("Sidebar position", .general),
@@ -151,6 +152,13 @@ extension UIAnchors {
     if let place = settingPlaces[setting.key] { return place }
     guard let feature = AIFeature.synced.first(where: { $0.settingKey == setting.key }) else { return nil }
     return SettingPlace(feature.title, .dewAgent, shownWhen: "with AI on")
+  }
+
+  /// Whether the setting `key` is changed in the Settings window, so Help's Show me where can open it there: not Expert
+  /// Mode, whose switch is in the shortcuts cheat sheet.
+  public static func isInSettings(_ key: String) -> Bool {
+    guard let setting = DewSettings.setting(key), let place = place(for: setting) else { return true }
+    return place.category != nil
   }
 
   /// Where the person changes `setting`, as Dew Agent tells them: "Settings › Pages & Links › Preview in the mini-window

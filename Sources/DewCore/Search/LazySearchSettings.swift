@@ -44,7 +44,8 @@ public enum LazySearchSettings {
     "override-modifier": "override modifier hold",
     "unload-unused-pages": "unload sleep memory unused pages tabs",
     "fade-unloaded-icons": "fade unloaded icons",
-    "high-refresh-rate": "refresh rate 120hz promotion smooth",
+    "high-refresh-rate": "refresh rate 120hz promotion smooth plugged battery",
+    "app-icon": "dock icon logo",
     "hardware-video-on-youtube": "hardware video youtube",
   ]
 
@@ -109,9 +110,15 @@ public enum LazySearchSettings {
         let want = wantsOff ? false : wantsOn ? true : !on
         if want != on, wantsOn || wantsOff || raw.contains("toggle") { target = String(want); verb = want ? "Turn on" : "Turn off" }
       case .choice(let choices):
-        if let named = choices.first(where: { choice in words.contains { $0.count >= 3 && choice.lowercased().hasPrefix($0) } }), named != now {
+        var named = choices.first(where: { choice in words.contains { $0.count >= 3 && choice.lowercased().hasPrefix($0) } })
+        // A choice with an off (High refresh rate): "turn off" and "turn on" say which, as for a switch.
+        if named == nil, let said = says(["off", "disable"]) ? "off" : says(["on", "enable"]) ? "on" : nil {
+          named = try? DewSettings.check(setting.key, said).1
+        }
+        if let named, named != now {
+          let word = HelpSettingChange.word(named, key: setting.key)
           target = named
-          verb = "Switch to \(named.prefix(1).uppercased() + named.dropFirst())"
+          verb = "Switch to \(word.prefix(1).uppercased() + word.dropFirst())"
         }
       case .text:
         break
@@ -124,7 +131,7 @@ public enum LazySearchSettings {
       var isText = false
       if case .text = setting.kind { isText = true }
       let shownValue = isText ? HelpSettingChange.short(now, text: true)
-        : HelpSettingChange.word(now.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+        : HelpSettingChange.word(now.replacingOccurrences(of: NSHomeDirectory(), with: "~"), key: setting.key)
       let shown = isText && !now.isEmpty ? shownValue : shownValue.prefix(1).uppercased() + shownValue.dropFirst()
       let score = words.filter { has(titleWords, $0) }.count
       found.append((Row(key: setting.key, title: setting.title, section: setting.section, shown: shown, target: target, verb: verb), score, entry.order))

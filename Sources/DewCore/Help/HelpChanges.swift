@@ -18,8 +18,11 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
 
   /// Choice values renamed since a change was saved, by setting key: a change saved before reads as the current choice,
   /// so its line says what Settings says and its Undo finds the setting as the card left it (the shortcut style's old
-  /// name).
-  static let renamedValues: [String: [String: String]] = ["shortcut-mapping": ShortcutMappingMode.oldNames]
+  /// name; High refresh rate's on and off from when it was a switch).
+  static let renamedValues: [String: [String: String]] = [
+    "shortcut-mapping": ShortcutMappingMode.oldNames,
+    "high-refresh-rate": ["true": "always", "false": "off"],
+  ]
 
   public init(from decoder: any Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -33,9 +36,12 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
     to = renamed[to] ?? to
   }
 
-  /// "Websites › Preview URL on hover: Off → On"; the person's text cut short ("Keep GitHub and Linear together. Gro…").
+  /// "Websites › Preview URL on hover: Off → On"; the person's text cut short ("Keep GitHub and Linear together. Gro…"),
+  /// and a value that could be long (a folder), but not the theme's colours in words, which the card shows whole.
   public var line: String {
-    "\(section) › \(title): \(Self.short(from, text: isPersonsText)) → \(Self.short(to, text: isPersonsText))"
+    if isPersonsText { return "\(section) › \(title): \(Self.short(from, text: true)) → \(Self.short(to, text: true))" }
+    let shown: (String) -> String = key == "theme-colors" ? { Self.word($0, key: "theme-colors") } : { Self.short(Self.word($0, key: self.key)) }
+    return "\(section) › \(title): \(shown(from)) → \(shown(to))"
   }
   /// The line for Dew Agent (the changes it lists, and a setting change's result), which proposes the old value to undo it: the
   /// person's text whole, quoted and labelled (`quoted`).
@@ -66,6 +72,47 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
     return one.count > 40 ? one.prefix(39).trimmingCharacters(in: .whitespaces) + "…" : one
   }
 
+  /// A card's line in the chat's Undo list: the personal theme by its colours ("General › Personal theme: Orange → Blue
+  /// and pink") when that's all it changed (the colours, and Theme to Personal with them); else how many and which
+  /// ("4 settings: Theme, High refresh rate (120 FPS), App icon, Personal theme colours"). Each value is on the card.
+  public static func cardLine(_ changes: [HelpSettingChange]) -> String {
+    if Set(changes.map(\.key)) == ["theme", "theme-colors"], let colours = changes.first(where: { $0.key == "theme-colors" }) {
+      func names(_ json: String) -> String {
+        (try? JSONDecoder().decode(CustomTheme.self, from: Data(json.utf8))).map(\.colourNames) ?? word(json)
+      }
+      return "\(colours.section) › Personal theme: \(names(colours.from)) → \(names(colours.to))"
+    }
+    return "\(changes.count) settings: " + changes.map(\.title).joined(separator: ", ")
+  }
+
+  /// Puts the setting back as it was before the card, while it's still what the card set (a value changed since is the
+  /// person's to keep); true when it's back. Already back counts as done.
+  @MainActor public func restore(env: CommandEnvironment) -> Bool {
+    let now = DewSettings.setting(key).map { HelpCatalogue.current($0, env) }
+    if now == from { return true }
+    return now == to && (try? DewSettings.set(key, to: from, env: env)) != nil
+  }
+
+  /// A value as the person reads it on a card, in the chat's Undo list and in Lazy Search: `word(_:)`, but a choice by the
+  /// name Settings gives it (High refresh rate's "When plugged in", the app icon's "Luna", the theme's "Personal") and the
+  /// personal theme's colours in words ("Blue and pink, 55% strong, follows the Mac") rather than its JSON, which only
+  /// Dew Agent gets (`fullLine`).
+  public static func word(_ value: String, key: String) -> String {
+    switch key {
+    case "high-refresh-rate":
+      return DewSettings.highRefreshRateNames.first { $0.0 == value }?.1.title ?? word(value)
+    case "app-icon":
+      return AppIconChoice(rawValue: value)?.title ?? word(value)
+    case "theme":
+      return ColorSchemeSetting(rawValue: value)?.title ?? word(value)
+    case "theme-colors":
+      guard let theme = try? JSONDecoder().decode(CustomTheme.self, from: Data(value.utf8)) else { return word(value) }
+      return theme.summary
+    default:
+      return word(value)
+    }
+  }
+
   /// A value as the card shows it: On and Off for switches, the value otherwise.
   public static func word(_ value: String) -> String {
     switch value {
@@ -81,6 +128,9 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
 public struct HelpChange: Codable, Equatable, Sendable, Identifiable {
   public enum What: Codable, Equatable, Sendable {
     case setting(HelpSettingChange)
+    /// A card's settings, in the order they were set: one entry and one Undo for the card. A card with one change is
+    /// still `setting`, as entries saved before.
+    case settings([HelpSettingChange])
     /// A command's shortcuts before and after (`ShortcutStore`'s strings), and those of the command its keys were taken
     /// from.
     case shortcut(command: String, title: String, before: [String], after: [String], other: String?, otherBefore: [String]?)
@@ -104,6 +154,7 @@ public struct HelpChange: Codable, Equatable, Sendable, Identifiable {
   public func line(keys: (String) -> String) -> String {
     switch what {
     case .setting(let change): return change.line
+    case .settings(let changes): return HelpSettingChange.cardLine(changes)
     case .shortcut(_, let title, let before, let after, _, _):
       func written(_ list: [String]) -> String { list.isEmpty ? "no shortcut" : list.map(keys).joined(separator: ", ") }
       return "\(title): \(written(before)) → \(written(after))"
@@ -122,7 +173,14 @@ public struct HelpChange: Codable, Equatable, Sendable, Identifiable {
   /// undo.
   @MainActor var settingIsGone: Bool {
     if case .setting(let setting) = what { return DewSettings.setting(setting.key) == nil }
+    if case .settings(let all) = what { return all.allSatisfy { DewSettings.setting($0.key) == nil } }
     return false
+  }
+
+  /// What a settings card made, as the Undo list keeps it: one entry for the card (`settings`), or `setting` for one change.
+  public static func forCard(_ made: [HelpSettingChange], chat: String) -> HelpChange? {
+    guard let first = made.first else { return nil }
+    return HelpChange(what: made.count == 1 ? .setting(first) : .settings(made), chat: chat)
   }
 
   /// Its Undo can do something: a Dew step with no way back (Actual size, Tidy's own Undo) has none.
@@ -134,6 +192,7 @@ public struct HelpChange: Codable, Equatable, Sendable, Identifiable {
   /// `line` with a long text's whole values (`HelpSettingChange.fullLine`).
   public var fullLine: String {
     if case .setting(let change) = what { return change.fullLine }
+    if case .settings(let changes) = what { return changes.map(\.fullLine).joined(separator: "; ") }
     return line
   }
 }

@@ -78,6 +78,13 @@ extension UISuites {
           E2EViewFrames.frame("preferences.search.result.settings.fit-wide-pages", in: w) != nil
         }
         await still("2b-typing-fit/\(look)")
+        // "previews": Page previews with its switch.
+        for _ in 0..<3 { await E2EInput.press(.delete, in: w) }
+        await E2EInput.type("previews", in: w)
+        try await ctx.waitUntil("Page previews is listed", timeout: 3) {
+          E2EViewFrames.frame("preferences.search.result.settings.page-previews", in: w) != nil
+        }
+        await still("2c-typing-previews/\(look)")
 
         // Esc with text clears it; Settings stays.
         await E2EInput.press(.escape, in: w)

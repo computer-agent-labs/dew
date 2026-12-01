@@ -407,3 +407,38 @@ extension CustomTheme {
     return (try? encoder.encode(self)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
   }
 }
+
+extension CustomTheme {
+  /// The theme in words, for a card that changes it (`HelpSettingChange.word(_:key:)`): its colours by name, main
+  /// first ("Blue and pink"), how strong, and its look ("Blue and pink, 55% strong, follows the Mac").
+  public var summary: String {
+    let colours = colourNames
+    let look: String
+    switch appearance {
+    case .auto: look = "follows the Mac"
+    case .light: look = "always light"
+    case .dark: look = "always dark"
+    }
+    return "\(colours), \(Int((intensity * 100).rounded()))% strong, \(look)"
+  }
+
+  /// Its colours by name, main first: "Blue and pink".
+  public var colourNames: String {
+    var names: [String] = []
+    for dot in dots {
+      let name = Self.colourName(dot)
+      if !names.contains(name) { names.append(name) }
+    }
+    let words = names.enumerated().map { $0.offset == 0 ? $0.element : $0.element.lowercased() }
+    return words.count > 1 ? words.dropLast().joined(separator: ", ") + " and " + words[words.count - 1] : words.first ?? "Grey"
+  }
+
+  /// A dot's colour by name: its HSLuv hue's (red near 12°, orange 40°, yellow 85°, green 128°, blue 255°…), or grey when
+  /// it has almost no colour.
+  static func colourName(_ dot: Dot) -> String {
+    guard dot.chroma >= 0.12 else { return "Grey" }
+    let bands: [(below: Double, name: String)] = [(25, "Red"), (60, "Orange"), (100, "Yellow"), (150, "Green"), (210, "Teal"),
+                                                  (265, "Blue"), (300, "Purple"), (345, "Pink"), (361, "Red")]
+    return bands.first { dot.hue < $0.below }?.name ?? "Red"
+  }
+}

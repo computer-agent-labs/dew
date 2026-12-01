@@ -842,6 +842,12 @@ extension AppState: CommandContext {
     return HighRefreshRateWatch.shared?.setMode(mode) ?? false
   }
 
+  /// The Dock's icon, as Settings' App icon cards pick it (`AppIconController`, kept in the Mac's settings).
+  var appIcon: AppIconChoice {
+    get { AppIconController.shared.choice }
+    set { AppIconController.shared.select(newValue) }
+  }
+
   /// Every window's sidebar moves (the setting is app-wide), at once: animated, a sidebar would sweep across the page
   /// to the other side, a hidden one too, from past one edge to past the other.
   var sidebarPlacement: SidebarPlacement {

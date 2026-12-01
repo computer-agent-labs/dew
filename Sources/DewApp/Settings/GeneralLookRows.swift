@@ -164,7 +164,8 @@ final class ThemePickerRow: NSView, ListRow {
 /// light or dark with your Mac.", then a card per icon: the icon's Light look (56 pt) over a light half and its Dark
 /// look over a dark half, as the Dock shows it with the Mac in Light or Dark mode, its name with the check when it's
 /// the one, and its line. A click picks it (`choices.select`). The cards are `preferences.appIcon.<id>`, selected when
-/// picked. The pick is read once, when the row first shows (`choices.selected()`), then follows the clicks.
+/// picked. The pick is read when the row first shows (`choices.selected()`), then follows the clicks, and a pick made
+/// elsewhere while it shows (Dew Agent's card, `dew settings app-icon`).
 @MainActor
 final class AppIconPickerRow: NSView, ListRow {
   /// 5 across Theme's 716 pt, 10 pt apart.
@@ -185,6 +186,8 @@ final class AppIconPickerRow: NSView, ListRow {
   private lazy var selection: String = choices.selected()
   /// The palette the cards are drawn in (`CommandTheme(palette)`), while in a window.
   private var observation: StateObservation?
+  /// The pick made elsewhere (`AppIconController` is observable), while in a window.
+  private var pickObservation: StateObservation?
 
   init(app: AppState, choices: AppIconChoices) {
     self.app = app
@@ -238,6 +241,8 @@ final class AppIconPickerRow: NSView, ListRow {
     if window == nil {
       observation?.cancel()
       observation = nil
+      pickObservation?.cancel()
+      pickObservation = nil
       return
     }
     guard observation == nil else { return }
@@ -247,6 +252,12 @@ final class AppIconPickerRow: NSView, ListRow {
       for entry in self?.tiles ?? [] { entry.tile.colors = now }
     })
     for entry in tiles { entry.tile.colors = colors() }
+    let picked: @MainActor @Sendable () -> String = { [weak self] in self?.choices.selected() ?? "" }
+    pickObservation = StateObservation(value: picked, changed: { [weak self] _ in
+      guard let self, picked() != selection else { return }
+      selection = picked()
+      needsLayout = true
+    })
   }
 }
 

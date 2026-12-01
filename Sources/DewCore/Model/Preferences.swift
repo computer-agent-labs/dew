@@ -381,7 +381,8 @@ public final class Preferences {
     case .pagePreviews: pagePreviews = value
     case .orderedLockedTabList: orderedLockedTabList = value
     case .showUrlInTitleBar: showURLInTitleBar = value
-    // The switch (`dew settings high-refresh-rate`) says Always (false) or Off (true), whatever the choice was.
+    // The old switch's key: Always (false) or Off (true), whatever the choice was. `dew settings high-refresh-rate` and
+    // Dew Agent set the choice itself (`CommandContext.setHighRefreshRate`).
     case .prefer60FPS: highRefreshRate = value ? .off : .on
     case .enableNudges: enableNudges = value
     case .onlyColorLoadedTabIcons: onlyColorLoadedTabIcons = value
