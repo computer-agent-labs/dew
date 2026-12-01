@@ -136,7 +136,6 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
   /// `onDisappear`: the provider's window or session goes, and a failure or a link's question with it.
   private func disappeared() {
     providers.cancel()
-    env.backend?.signInAsk = nil
     if case .failed = account?.signInStep { account?.resetSignIn() }
     if case .confirmLink = account?.signInStep { account?.resetSignIn() }
   }
@@ -144,8 +143,15 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
   // MARK: The step
 
   private var working: Bool { account?.signInStep == .working || providers.isWorking }
-  /// What asked for the account (`DewBackend.askToSignIn(for:)`), while the card is up.
-  private var ask: SignInAsk? { env.backend?.signInAsk }
+  /// What asked for the account (`DewBackend.askToSignIn(for:)`): taken as the card shows or while it's up, so a card
+  /// going never clears the next one's.
+  private var ask: SignInAsk?
+
+  private func takeAsk() {
+    guard let backend = env.backend, let asked = backend.signInAsk else { return }
+    ask = asked
+    backend.signInAsk = nil
+  }
   private var codeComplete: Bool { code.value.filter(\.isNumber).count == 6 }
 
   /// What the column shows (everything `modalColumn(_:)` reads); the column is built again when it changes.
@@ -161,11 +167,12 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
     default:
       if account.isSignedIn, let profile = account.profile { return "in|\(profile.email)" }
       return "welcome|\(String(describing: account.signInStep))|\(providers.isWorking)|\(providers.isWaitingForSafari)|"
-        + "\(providers.isSigningInWithApple)|\(account.signedOutReason ?? "")|\(ask?.line ?? "")"
+        + "\(providers.isSigningInWithApple)|\(account.signedOutReason ?? "")|\(ask?.line ?? "")|\(env.backend?.signInAsk?.line ?? "")"
     }
   }
 
   private func rebuild() {
+    takeAsk()
     let key = stateKey()
     guard key != shownKey else { return }
     shownKey = key

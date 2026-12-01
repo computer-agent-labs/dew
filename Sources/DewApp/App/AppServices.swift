@@ -102,11 +102,12 @@ final class AppServices {
   /// code, before "What should we call you?").
   /// Skipped ("Skip for now" on the sign-in card) stays out of it, until setup's Sync asks for an account
   /// (`setupAsksSignIn`).
+  /// A skip covers no account's data only: an account's folder left open by a session that ended keeps its card.
   var requiresSignIn: Bool {
     let skipped = signInSkipped && !setupAsksSignIn
     guard enforcesAccountGate, let account = backend?.account else { return enforcesAccountGate && !skipped }
     if account.signInStep == .askForName { return true }
-    return !account.isSignedIn && !skipped
+    return !account.isSignedIn && !(skipped && account.accountData?.ownerID == nil)
   }
   /// "Skip for now" on the sign-in card: setup and the browser open signed out, on this Mac's own data; AI and Sync are
   /// what need an account, asked for after setup's Sync when either is on (Settings › Account signs

@@ -214,6 +214,8 @@ final class OnboardingSystem {
     resumeWhereItWas()
     onFinished = { [weak app] in
       guard let app else { return }
+      // Done another way (a returning account) while Sync's ask was up: it ends with setup.
+      app.services.setupAsksSignIn = false
       app.backend?.account.finishedSetup()
       app.onboarding = nil
       app.refreshDisplayedTabs(immediately: true)
@@ -234,6 +236,8 @@ final class OnboardingSystem {
       // AI or Sync on with no account here: the sign-in card asks for one first; signed in, the choice applies and setup
       // goes on (`followSignIn`); Not now turns both off (`declineAccount`).
       if asksForAccount {
+        // The switch as shown, kept: signing in changes its default (no account: off), never what was chosen.
+        if syncChoice == nil { syncChoice = syncOn }
         app?.services.setupAsksSignIn = true
         return false
       }
@@ -591,12 +595,15 @@ final class OnboardingSystem {
     withObservationTracking {
       _ = app.requiresSignIn
       _ = app.backend?.account.isSignedIn
+      _ = app.backend?.account.signInStep
     } onChange: { [weak self, weak app] in
       Task { @MainActor [weak self, weak app] in
         guard let self, let app else { return }
         if app.requiresSignIn { self.stopWaitingForSwitch() }
         // Only the setup on screen: the app keeps one attached that isn't shown (`AppDelegate`), which mustn't take it.
-        if app.onboarding === self, app.services.setupAsksSignIn, app.backend?.account.isSignedIn == true {
+        // A new account's name first: on once it's given (the card asks it while the flag stays).
+        if app.onboarding === self, app.services.setupAsksSignIn, let account = app.backend?.account, account.isSignedIn,
+           account.signInStep != .askForName {
           app.services.setupAsksSignIn = false
           if self.model.page == .sync {
             self.applySyncChoice()

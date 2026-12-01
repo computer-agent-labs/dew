@@ -578,7 +578,7 @@ final class DewAccountSuites: E2ESuiteProvider {
         await capture("signin-skip") { app.colorScheme = $0 }
 
         // Skip for now: setup, signed out (a setup waiting behind the card, as at a first launch).
-        let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
+        var setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
         setup.allowsDockChange = false
         app.onboarding = setup
         await E2EInput.click(at: NSPoint(x: skip.midX, y: skip.midY), in: w)
@@ -619,8 +619,19 @@ final class DewAccountSuites: E2ESuiteProvider {
         ctx.expectEqual(setup.model.page, .sync, "setup waits on Sync")
         await capture("setup-signin-ask") { app.colorScheme = $0 }
 
+        // A failed sign-in keeps Not now, at the error's end.
+        let askEmail = try await ctx.visibleControl("signin.email", in: w, "the card's email")
+        await E2EInput.click(at: NSPoint(x: askEmail.midX, y: askEmail.midY), in: w)
+        await E2EInput.type("not-an-email", in: w)
+        await E2EInput.press(.returnKey, in: w)
+        _ = try await ctx.visibleControl("signin.error", in: w, "the error", timeout: 5)
+        let notNowBesideError = try await ctx.visibleControl("signin.notNow", in: w, "Not now beside the error")
+        ctx.expect(notNowBesideError.minY != notNow.minY || notNowBesideError.minX != notNow.minX, "Not now moved to the error's line")
+        await ctx.sleep(0.6)
+        ctx.capture(w, "setup-signin-ask-error")
+
         // Not now: AI and Sync off, on past Sync.
-        await E2EInput.click(at: NSPoint(x: notNow.midX, y: notNow.midY), in: w)
+        await E2EInput.click(at: NSPoint(x: notNowBesideError.midX, y: notNowBesideError.midY), in: w)
         _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "on past Sync", timeout: 5)
         ctx.expect(!app.requiresSignIn && !app.services.setupAsksSignIn, "the card went")
         ctx.expect(!setup.aiOn && !setup.syncOn && sync.autoSync.isEmpty && !backend.account.isSignedIn, "AI and Sync off, still no account")
@@ -635,7 +646,13 @@ final class DewAccountSuites: E2ESuiteProvider {
 
         // A build without AI (the public repository's) has no AI switch to ask an account for.
         if DewExtras.hasPrivateFeatures {
-          // AI on, then signing in on the card: on past Sync, AI kept on.
+          // AI on, Sync left as it starts (off, no account), then signing in on the card: on past Sync, AI kept on, Sync
+          // still off (signing in changes the switch's default, never what was shown). A setup of its own, so no choice
+          // from above carries over.
+          backend.account.resetSignIn()
+          setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
+          setup.allowsDockChange = false
+          app.onboarding = setup
           setup.setAI(true)
           setup.model.go(to: .sync)
           _ = try await ctx.visibleControl("setup.page.sync", in: w, "Sync, AI on")
@@ -643,6 +660,7 @@ final class DewAccountSuites: E2ESuiteProvider {
           let email = try await ctx.visibleControl("signin.email", in: w, "the card's email", timeout: 5)
           await capture("setup-signin-ask-ai-only") { app.colorScheme = $0 }
           await E2EInput.click(at: NSPoint(x: email.midX, y: email.midY), in: w)
+          await E2EInput.press("a", modifiers: .command, in: w)  // what the failed try left, replaced
           await E2EInput.type("setup-ask@example.com", in: w)
           await E2EInput.press(.returnKey, in: w)
           try await ctx.waitUntil("the code was mailed", timeout: 5) {
@@ -655,6 +673,9 @@ final class DewAccountSuites: E2ESuiteProvider {
           // A new address: a new account, so its name first, still on the card.
           let name = try await ctx.visibleControl("signin.name", in: w, "Name", timeout: 5)
           ctx.expect(backend.account.isSignedIn && app.requiresSignIn, "signed in, the name before setup goes on")
+          await ctx.sleep(0.5)
+          ctx.expectEqual(setup.model.page, .sync, "setup waits on Sync until the name is given")
+          ctx.expect(sync.autoSync.isEmpty, "nothing applied before the name")
           await E2EInput.click(at: NSPoint(x: name.midX, y: name.midY), in: w)
           await E2EInput.type("Setup Ask", in: w)
           let submit = try await ctx.visibleControl("signin.nameSubmit", in: w, "name arrow")

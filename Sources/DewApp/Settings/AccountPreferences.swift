@@ -171,9 +171,10 @@ enum AccountPreferences {
     } else {
       grid = AutoSyncGrid(app: app, selection: selection, idPrefix: "preferences.sync.tile",
                               minimumTileWidth: narrow ? narrowTileWidth : AutoSyncGrid.defaultMinimumTileWidth) {
+        let added = !$0.subtracting(sync.autoSync).isEmpty
         sync.setAutoSync($0, showNotification: false)
-        // Turned on signed out: the sign-in, saying Sync needs the account (2026-12-01); the choice stays.
-        if !$0.isEmpty, !signedIn { signIn(for: .sync, env: env) }
+        // Something turned on signed out: the sign-in, saying Sync needs the account; the choice stays.
+        if added, app.enforcesAccountGate, env.backend?.account.isSignedIn != true { signIn(for: .sync, env: env) }
       }
       kept.grid = (selection, narrow, grid)
     }

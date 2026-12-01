@@ -289,8 +289,10 @@ final class SignInCard: NSView, NSTextFieldDelegate {
       }
     }
     // "Skip for now" 16 pt under the email, over the space below like the status (nothing above moves, so the intro's
-    // glide lands where it always did); not while something's under way or a status shows there.
-    if let status {
+    // glide lands where it always did). Not while something's under way; beside an error or a signed-out reason, at the
+    // line's end, so a failed sign-in never takes the way past the card away.
+    let underWay = providers.isWorking || account.signInStep == .working
+    if underWay, let status {
       rows.append(.init(status, 14, overlay: true))
     } else {
       // Skip: straight into setup, signed out (the account is only for AI and Sync). Not now: AI and Sync off, and
@@ -303,9 +305,12 @@ final class SignInCard: NSView, NSTextFieldDelegate {
         if asked { self.app.onboarding?.declineAccount() } else { self.app.services.signInSkipped = true }
       }
       link.tagE2E(asked ? "signin.notNow" : "signin.skip")
-      let row: NSView = link
-      skipRow = row
-      rows.append(.init(row, 16, overlay: true))
+      skipRow = link
+      if let status {
+        rows.append(.init(SignInStatusLinkRow(status: status, link: link), 14, overlay: true))
+      } else {
+        rows.append(.init(link, 16, overlay: true))
+      }
     }
     return SignInColumn(rows: rows)
   }
@@ -1463,6 +1468,46 @@ final class SignInLink: NSView, ListRow {
   override func mouseUp(with event: NSEvent) {
     guard isEnabled else { return }
     if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
+  }
+}
+
+/// A status under the email (an error, why the account was signed out) with the card's way on ("Skip for now",
+/// "Not now") at the line's end.
+@MainActor
+final class SignInStatusLinkRow: NSView, ListRow {
+  private let status: NSView
+  private let link: SignInLink
+  private static let gap: CGFloat = 14
+
+  init(status: NSView, link: SignInLink) {
+    self.status = status
+    self.link = link
+    super.init(frame: .zero)
+    addSubview(status)
+    addSubview(link)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private var statusWidth: CGFloat { max(0, bounds.width - link.fittingSize.width - Self.gap) }
+
+  private func statusHeight(_ width: CGFloat) -> CGFloat {
+    (status as? ListRow)?.height(width: width) ?? status.fittingSize.height
+  }
+
+  func height(width: CGFloat) -> CGFloat {
+    max(statusHeight(max(0, width - link.fittingSize.width - Self.gap)), link.height(width: width))
+  }
+
+  override func layout() {
+    super.layout()
+    let w = statusWidth
+    status.frame = CGRect(x: 0, y: 0, width: w, height: statusHeight(w))
+    let l = link.fittingSize
+    link.frame = CGRect(x: bounds.width - l.width, y: 0, width: l.width, height: link.height(width: l.width))
   }
 }
 
