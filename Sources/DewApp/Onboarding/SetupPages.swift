@@ -55,6 +55,7 @@ extension OnboardingSystem {
       // The made-up article with its spam ad, which the ad blocker pops.
       spec = spec.showingArticle(title: PreviewAdPage.pageTitle, icon: .asset("crumb"))
       spec.adBlocked = adBlockerOn
+      spec.adBlockedAlready = adBlockerStartsOn
       // New Page's key in the shortcut mode picked.
       spec.newPageKeys = SetupShortcutExample.keys(settings.shortcutMappingMode)
     case .appIcon:

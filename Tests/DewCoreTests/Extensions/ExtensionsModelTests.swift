@@ -10,6 +10,8 @@ final class ExtensionsModelTests: XCTestCase {
   private let onePassword = "aeblfdkhhhdcdjpifhhbdiojplfjncoa"
   private let ubol = "ddkjiahejlhfcafbddmgiahcphecmpfh"
   private let grammar = "mock.unpacked.example"
+  /// Another ad blocker (AdGuard's Web Store id), not one Dew's choosers list.
+  private let adGuard = "bgnkhhnnamicmpeenaelnjfhikgbkllg"
 
   override func setUp() async throws {
     controller = MockExtensionsController()
@@ -283,6 +285,23 @@ final class ExtensionsModelTests: XCTestCase {
       XCTAssertEqual(result.set, row.set, row.name)
       XCTAssertEqual(result.keep, row.keep, "\(row.name): kept")
     }
+
+    // Browse in peace starts off, except after an import that brought uBlock Origin Lite turned on and made it the
+    // blocker: the person has it already.
+    let on = [ImportedExtension(id: ublock, name: "uBlock Origin Lite")]
+    let starts: [(name: String, imported: [ImportedExtension], current: String, on: Bool)] = [
+      ("brought on, still downloading: Dew's own", on, ExtensionDefaults.builtIn, true),
+      ("brought on, landed: the copy", on, ublock, true),
+      ("off in the other browser", [ImportedExtension(id: ublock, name: "uBlock Origin Lite", isEnabled: false)],
+       ExtensionDefaults.builtIn, false),
+      ("not imported", [ImportedExtension(id: onePassword, name: "1Password")], ExtensionDefaults.builtIn, false),
+      ("brought on, another blocker picked", on, adGuard, false),
+      ("brought on, None picked since", on, ExtensionDefaults.off, false),
+    ]
+    for row in starts {
+      let brought = ExtensionDefaults.bringsAdBlockerOn(row.imported)
+      XCTAssertEqual(ExtensionDefaults.setupAdBlockerStartsOn(importBroughtIt: brought, current: row.current), row.on, row.name)
+    }
   }
 
   func testUninstallingTheDefaultsHandsBackToDewsOwn() async throws {
@@ -428,19 +447,71 @@ final class ExtensionsModelTests: XCTestCase {
 
     // An import's copy landing after None (switched off in Setup while the import downloaded): None holds, it lands off
     // and goes (before, it came on everywhere with the setting at None). The person's own Add (announced) stays.
-    let landings: [(name: String, announce: Bool, stays: Bool)] = [
-      ("the import's", false, false),
-      ("the person's own Add", true, true),
+    // An import that starts at None and brings it turned on turns Dew's ad blocker on again: its copy stays (not
+    // withdrawn), and Dew's own waits for it. Off there, resumed after a quit, or None picked while it downloads: None.
+    let imported = { (on: Bool) in [ImportedExtension(id: self.ubol, name: "uBlock Origin Lite", isEnabled: on)] }
+    let landings: [(name: String, announce: Bool, brings: Bool?, fresh: Bool, noneMeanwhile: Bool, stays: Bool,
+                    setting: String)] = [
+      ("the import's", false, nil, true, false, false, ExtensionDefaults.off),
+      ("the person's own Add", true, nil, true, false, true, ExtensionDefaults.off),
+      ("an import bringing it on", false, true, true, false, true, ExtensionDefaults.builtIn),
+      ("an import bringing it off", false, false, true, false, false, ExtensionDefaults.off),
+      ("an import bringing it on, resumed after a quit", false, true, false, false, false, ExtensionDefaults.off),
+      ("an import bringing it on, None picked while it downloads", false, true, true, true, false, ExtensionDefaults.off),
     ]
     for landing in landings {
-      model.expectInstall(ubol, scope: .global, announce: landing.announce)
+      if model.info(ubol) != nil {
+        model.setDefaultAdBlocker(ubol)
+        model.pickDefault(ExtensionDefaults.off, kind: .adBlocker)
+        await model.adBlockerRemoval?.value
+      }
+      XCTAssertEqual(model.settings.defaultAdBlocker, ExtensionDefaults.off, "\(landing.name): None to start")
+      if let on = landing.brings {
+        model.importBrings(imported(on), fresh: landing.fresh)
+        XCTAssertEqual(model.adBlockerComesWithImport, on, "\(landing.name): Dew's own waits for it")
+      }
+      if landing.noneMeanwhile { model.pickDefault(ExtensionDefaults.off, kind: .adBlocker) }
+      model.expectInstall(ubol, scope: landing.brings == false ? .disabled : .global, announce: landing.announce)
       controller.installed.append(ubolInfo)
       model.reloadInstalled()
       await model.withdrawnUninstall?.value
       XCTAssertEqual(controller.installed.contains { $0.id == ubol }, landing.stays, landing.name)
       XCTAssertEqual(model.scope(of: ubol, in: work), landing.stays ? .global : .disabled, landing.name)
-      XCTAssertEqual(model.settings.defaultAdBlocker, ExtensionDefaults.off, "\(landing.name): still None")
+      XCTAssertEqual(model.settings.defaultAdBlocker, landing.setting, "\(landing.name): the setting")
+      XCTAssertFalse(model.adBlockerComesWithImport, "\(landing.name): in, nothing waits")
     }
+
+    // Another blocker picked: an import bringing it on changes nothing. One that doesn't come in stops the wait.
+    model.setDefaultAdBlocker(adGuard)
+    model.importBrings(imported(true), fresh: true)
+    XCTAssertEqual(model.settings.defaultAdBlocker, adGuard, "another blocker stays")
+    model.importedAdBlockerDidNotLand()
+    XCTAssertFalse(model.adBlockerComesWithImport)
+    XCTAssertEqual(model.settings.defaultAdBlocker, adGuard, "and stays when it doesn't come")
+
+    // Turned on from None for the import's copy, which doesn't come: None again (Dew's own isn't installed in its place).
+    // A pick since then stays; a setting that wasn't None stays Dew's own.
+    let fails: [(name: String, before: String, pickedMeanwhile: Bool, setting: String)] = [
+      ("from None", ExtensionDefaults.off, false, ExtensionDefaults.off),
+      ("from None, Dew's own picked meanwhile", ExtensionDefaults.off, true, ExtensionDefaults.builtIn),
+      ("Dew's own already (Setup)", ExtensionDefaults.builtIn, false, ExtensionDefaults.builtIn),
+    ]
+    for row in fails {
+      model.setDefaultAdBlocker(row.before)
+      model.importBrings(imported(true), fresh: true)
+      if row.pickedMeanwhile { model.pickDefault(ExtensionDefaults.builtIn, kind: .adBlocker) }
+      model.importedAdBlockerDidNotLand()
+      XCTAssertEqual(model.settings.defaultAdBlocker, row.setting, row.name)
+      XCTAssertFalse(model.adBlockerComesWithImport, row.name)
+    }
+
+    // Already in (it landed just before a quit that kept the import's record): nothing waits, the setting stays.
+    controller.installed.append(ubolInfo)
+    model.reloadInstalled()
+    model.setDefaultAdBlocker(ExtensionDefaults.off)
+    model.importBrings(imported(true), fresh: true)
+    XCTAssertFalse(model.adBlockerComesWithImport, "already in")
+    XCTAssertEqual(model.settings.defaultAdBlocker, ExtensionDefaults.off, "already in: the setting stays")
   }
 
   func testReinstalledAfterAnUninstallItIsANewInstallAgain() async throws {

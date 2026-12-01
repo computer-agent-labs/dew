@@ -16,11 +16,12 @@ enum SetupSnapshots {
 
   /// A setup on a throwaway state folder, the app's importer reading `SetupFixtureHome` (Arc and Chrome, with a scripted
   /// Keychain), nothing of the Mac touched.
-  static func makeSystem(app: AppState, ardia: Bool = false, dia: Bool = false) -> OnboardingSystem? {
+  static func makeSystem(app: AppState, ardia: Bool = false, dia: Bool = false, uBlockOriginLite: Bool = false) -> OnboardingSystem? {
     guard let commands = app.commandSystem, let importer = (NSApp.delegate as? AppDelegate)?.importer else { return nil }
     if restore == nil, let home = try? SetupFixtureHome.make() {
       if ardia { try? SetupFixtureHome.addArdia(to: home) }
       if dia { try? SetupFixtureHome.addDia(to: home) }
+      if uBlockOriginLite { try? SetupFixtureHome.addUBlockOriginLite(to: home, enabled: true) }
       let locator = importer.locator, keys = importer.keyProvider
       importer.locator = BrowserImportLocator(homeDirectory: home)
       importer.keyProvider = E2EScriptedKeychain(answers: Array(repeating: FixtureChromeHome.safeStoragePassword, count: 8))
@@ -135,6 +136,24 @@ enum SetupSnapshots {
       system.bringItOver()
       await until(seconds: 30) { system.model.importStage == .done && system.importFlow?.stage != .importing }
       await shot("S2b-import-came-dia", window)
+    }
+  }
+
+  /// Browse in peace after an Arc import that brought uBlock Origin Lite turned on (`setupblocker`): the ad blocker
+  /// starts on, the ad already gone.
+  static func runImportedBlocker(app: AppState, window: NSWindow) async {
+    await withMagic(app) {
+      guard let system = makeSystem(app: app, uBlockOriginLite: true) else { return }
+      app.onboarding = system
+      await pick(.arc, in: system)
+      await system.showWhatComesOver()
+      system.bringItOver()
+      await until(seconds: 30) { system.model.importStage == .done && system.importFlow?.stage != .importing }
+      system.leaveImport()
+      system.model.go(to: .browsing)
+      // Past the rest before a pop, so a blocker that starts on would have popped the ad by now.
+      try? await Task.sleep(for: .seconds(2.5))
+      await shot("S5b-browsing-imported-blocker", window)
     }
   }
 

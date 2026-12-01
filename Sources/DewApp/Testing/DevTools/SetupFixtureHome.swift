@@ -94,6 +94,24 @@ enum SetupFixtureHome {
     return home
   }
 
+  /// uBlock Origin Lite from the Web Store in Arc's profile, on or off there (Browse in peace after it's imported).
+  static func addUBlockOriginLite(to home: URL, enabled: Bool) throws {
+    let id = ExtensionDefaults.recommendedAdBlockerID
+    let arc = home.appendingPathComponent("Library/Application Support/Arc/User Data/Default")
+    let version = arc.appendingPathComponent("Extensions/\(id)/2025.1_0")
+    try FileManager.default.createDirectory(at: version, withIntermediateDirectories: true)
+    try JSONSerialization.data(withJSONObject: ["manifest_version": 3, "name": "uBlock Origin Lite", "version": "2025.1"])
+      .write(to: version.appendingPathComponent("manifest.json"))
+    let preferences = arc.appendingPathComponent("Preferences")
+    var json = (try? JSONSerialization.jsonObject(with: Data(contentsOf: preferences))) as? [String: Any] ?? [:]
+    var extensions = json["extensions"] as? [String: Any] ?? [:]
+    var settings = extensions["settings"] as? [String: Any] ?? [:]
+    settings[id] = ["location": 1, "from_webstore": true, "disable_reasons": enabled ? [] : [1]] as [String: Any]
+    extensions["settings"] = settings
+    json["extensions"] = extensions
+    try JSONSerialization.data(withJSONObject: json).write(to: preferences)
+  }
+
   /// `count` visits more in a Chromium `History`: a page for every four, spread over the last 90 days.
   private static func addVisits(_ count: Int, to history: URL) throws {
     let queue = try DatabaseQueue(path: history.path)

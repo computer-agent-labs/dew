@@ -210,6 +210,8 @@ public struct SetupPreviewSpec: Equatable, Sendable {
 
   /// The ad blocker is on: the article's spam ad is gone (`Page.adDemo`).
   public var adBlocked = false
+  /// The blocker was the person's before the page (an import brought it): the ad shows already gone, with no pop.
+  public var adBlockedAlready = false
   /// The New Page row's key, as keycaps (Browse in peace: the shortcut mode picked); nil: none shown.
   public var newPageKeys: [String]?
 

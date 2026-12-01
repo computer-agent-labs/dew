@@ -105,6 +105,11 @@ public final class ExtensionsModel {
   public private(set) var withdrawnUninstall: Task<Void, Never>?
   /// None's uninstall of uBlock Origin Lite while it runs (`pickDefault`).
   public private(set) var adBlockerRemoval: Task<Void, Never>?
+  /// An import is installing uBlock Origin Lite turned on (`importBrings`) and it isn't in yet: Dew's own ad blocker waits
+  /// for that copy, which comes with the person's settings, rather than installing one beside it.
+  @ObservationIgnored public private(set) var adBlockerComesWithImport = false
+  /// `importBrings` turned the ad blocker from None to Dew's own for that copy: None again if it doesn't come.
+  @ObservationIgnored private var adBlockerOnForImport = false
   /// Whether this run checked the saved defaults against Chrome's list (`reloadInstalled`).
   @ObservationIgnored private var checkedSavedDefaults = false
   /// Expected installs that don't become `newlyInstalledID` (an import's: no "New extension!" popover for each).
@@ -188,9 +193,13 @@ public final class ExtensionsModel {
     for info in installed where !settings.knownIDs.contains(info.id) {
       settings.knownIDs.append(info.id)
       changed = true
+      if info.id == ExtensionDefaults.recommendedAdBlockerID {
+        adBlockerComesWithImport = false
+        adBlockerOnForImport = false
+      }
       // An import's uBlock Origin Lite landing while the ad blocker is None (switched off in Setup while the import
       // downloaded, say): None holds, as for a copy that was there first (`removeDewAdBlocker`). The person's own Add
-      // (announced) stays.
+      // (announced) stays. (None from before an import that brings it turned on isn't None by now: `importBrings`.)
       let importedAfterNone = info.id == ExtensionDefaults.recommendedAdBlockerID && settings.defaultAdBlocker == ExtensionDefaults.off
         && pendingScopes[info.id] != nil && quietInstalls.contains(info.id)
       if withdrawnInstalls.remove(info.id) != nil || importedAfterNone {
@@ -762,6 +771,30 @@ public final class ExtensionsModel {
     setExpected(id, scope: scope, announce: announce)
   }
 
+  /// An import starts installing `extensions` (`fresh`: not one resumed after a quit). One bringing uBlock Origin Lite
+  /// turned on keeps the ad blocker on: at None it's Dew's own again (not when it waits for another blocker's install), so
+  /// that copy becomes the blocker when it lands rather than going (`reloadInstalled`); None picked while it downloads
+  /// still withdraws it. A resumed run leaves the setting as it is: None may have been picked since. Another blocker stays.
+  public func importBrings(_ extensions: [ImportedExtension], fresh: Bool) {
+    // Already in (it landed just before a quit that kept its record): nothing to wait for.
+    guard ExtensionDefaults.bringsAdBlockerOn(extensions), info(ExtensionDefaults.recommendedAdBlockerID) == nil else { return }
+    adBlockerComesWithImport = true
+    guard fresh, settings.defaultAdBlocker == ExtensionDefaults.off, pendingDefaults[.adBlocker] == nil else { return }
+    pickDefault(ExtensionDefaults.builtIn, kind: .adBlocker)
+    adBlockerOnForImport = true
+  }
+
+  /// The import's uBlock Origin Lite didn't come in (declined, failed, or its store page opened instead). Turned on from
+  /// None only for that copy: None again (Dew's own isn't installed in its place). A pick since then stays.
+  public func importedAdBlockerDidNotLand() {
+    adBlockerComesWithImport = false
+    guard adBlockerOnForImport else { return }
+    adBlockerOnForImport = false
+    if settings.defaultAdBlocker == ExtensionDefaults.builtIn, pendingDefaults[.adBlocker] == nil {
+      setDefaultAdBlocker(ExtensionDefaults.off)
+    }
+  }
+
   private func setExpected(_ id: String, scope: ExtensionScope, announce: Bool) {
     pendingScopes[id] = scope
     if announce { quietInstalls.remove(id) } else { quietInstalls.insert(id) }
@@ -802,6 +835,7 @@ public final class ExtensionsModel {
   /// default now.
   @discardableResult
   public func pickDefault(_ id: String, kind: ExtensionDefaultKind) -> Bool {
+    if kind == .adBlocker { adBlockerOnForImport = false }
     if let waiting = pendingDefaults.removeValue(forKey: kind), waiting != id { cancelExpectedInstall(waiting) }
     // A silent install for another pick of this kind is withdrawn (it lands off and goes); one for this pick, picked
     // again before it landed, lands on everywhere again.

@@ -1684,6 +1684,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     extensions.isSetupShowing = { [weak app] in app?.onboarding != nil }
     extensions.syncsWithOtherMacs = { [weak app] in app?.liveSync?.isActive == true }
     extensions.awaitsAccountExtensions = { [weak app] in app?.liveSync?.awaitsAccountExtensions ?? false }
+    extensions.importExtensionsToResume = { [weak self] in self?.importer?.extensionsToResume ?? [] }
     app.connectExtensionsToLiveSync()
     // The popups hang from, dock in and act on the active window's pages and panels.
     extensions.activeBrowser = { [weak self] in

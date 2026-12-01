@@ -452,7 +452,7 @@ final class PreviewWindow: NSView {
   private var adBursts: Bool { Motion.animationsAllowed && !Motion.reduceMotion }
 
   private func enterAdDemo() {
-    adDemo = SetupAdDemo(played: PreviewAdPage.popped)
+    adDemo = SetupAdDemo(played: PreviewAdPage.popped || spec.adBlockedAlready)
     adDemo.enter(blocked: spec.adBlocked)
     adNoteShown = false
     if adDemo.phase == .resting { adRest() }

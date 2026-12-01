@@ -103,6 +103,7 @@ final class OnboardingSystem {
   /// Persisted import eligibility and spaces flag across a mid-setup relaunch.
   @ObservationIgnored private var keptImportEligible: Bool?
   @ObservationIgnored private var keptImportBroughtSpaces: Bool?
+  @ObservationIgnored private var keptImportBroughtAdBlocker: Bool?
 
   /// The welcome card offers Set Up with Dew (ticked on by default) and starts it automatically on landing:
   /// an import brought pages or readable bookmarks (including before a mid-setup relaunch) and AI is enabled.
@@ -262,6 +263,7 @@ final class OnboardingSystem {
     keptShowsApps = state.showsApps
     keptImportEligible = state.importEligibleForDewAgent
     keptImportBroughtSpaces = state.importBroughtSpaces
+    keptImportBroughtAdBlocker = state.importBroughtAdBlocker
     updatePath()
     model.go(to: page)
     setUpWithDew = state.setUpWithDew ?? true
@@ -281,6 +283,12 @@ final class OnboardingSystem {
     return keptImportBroughtSpaces
   }
 
+  /// The import brought uBlock Origin Lite turned on (kept across a relaunch mid-setup).
+  private var currentImportBroughtAdBlocker: Bool? {
+    if let summary = importSummary { return ExtensionDefaults.bringsAdBlockerOn(summary.extensions) }
+    return keptImportBroughtAdBlocker
+  }
+
   private func saveProgressIfActive() {
     guard !model.completed else { return }
     store.saveProgress(
@@ -290,6 +298,7 @@ final class OnboardingSystem {
       showsApps: model.showsApps,
       importEligibleForDewAgent: currentImportEligibleForDewAgent,
       importBroughtSpaces: currentImportBroughtSpaces,
+      importBroughtAdBlocker: currentImportBroughtAdBlocker,
       setUpWithDew: setUpWithDew,
       syncOn: syncChoice
     )
@@ -891,12 +900,21 @@ final class OnboardingSystem {
   /// Browse in peace starts with the ad blocker off, once a setup, so the person has time to turn it on and see the ad
   /// go away: the ad stays on the page until they turn the
   /// blocker on and it pops. Left off, it stays off: that's their choice on the page. Not again once the ad has popped.
+  /// An import that brought uBlock Origin Lite turned on starts it on instead (`adBlockerStartsOn`).
   @ObservationIgnored private var adBlockerStartedOff = false
 
   func adBlockerStartsOff() {
     guard !adBlockerStartedOff, !PreviewAdPage.popped else { return }
     adBlockerStartedOff = true
-    if adBlockerOn { setAdBlocker(on: false) }
+    if adBlockerOn, !adBlockerStartsOn { setAdBlocker(on: false) }
+  }
+
+  /// The import brought uBlock Origin Lite turned on, and it's the blocker: the person has it already, so Browse in peace
+  /// starts with it on (that copy, never uninstalled and installed again) and the ad shown already blocked.
+  var adBlockerStartsOn: Bool {
+    guard let provider = extensionDefaults else { return false }
+    return ExtensionDefaults.setupAdBlockerStartsOn(importBroughtIt: currentImportBroughtAdBlocker ?? false,
+                                                    current: provider.currentAdBlocker)
   }
 
   /// Browse in peace's switch: off, or back to what blocked ads before (Dew's own the first time). Dew's own installs

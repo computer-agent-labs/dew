@@ -77,6 +77,11 @@ final class ExtensionsSystem {
   var defaultInstallers: [String: DefaultExtensionInstaller] = [:]
   /// Dew installs picked defaults' extensions by itself (off under automation: an E2E run turns it on for its spec).
   @ObservationIgnored var installsDefaultExtensions = true
+  /// Dew's own ad blocker was asked for while an import's uBlock Origin Lite was on its way in: it installs if that copy
+  /// doesn't come (`importedAdBlockerDidNotLand`).
+  @ObservationIgnored var dewAdBlockerWaitsForImport = false
+  /// An import's extensions still to install from before a quit (`ImportSystem.extensionsToResume`).
+  @ObservationIgnored var importExtensionsToResume: () -> [ImportedExtension] = { [] }
   /// The launch's look waits for the engine's first list of extensions (`installDefaultsAtLaunch`).
   @ObservationIgnored var defaultsLaunchCheckWaits = false
   /// The engine's description ("Chromium 158…"): the store hands out the package for its version.

@@ -86,11 +86,13 @@ extension DewAccountSuites {
   /// answering the Keychain; the importer is put back on cleanup.
   @MainActor
   static func makeSetup(_ app: AppState, dock: RecordingDock, keychain: E2EScriptedKeychain, _ ctx: E2EContext,
-                        directory existing: URL? = nil, extraPages: Int = 0, extraVisits: Int = 0) throws -> OnboardingSystem {
+                        directory existing: URL? = nil, extraPages: Int = 0, extraVisits: Int = 0,
+                        uBlockOriginLite enabled: Bool? = nil) throws -> OnboardingSystem {
     guard let commands = app.commandSystem, let importer = (NSApp.delegate as? AppDelegate)?.importer else {
       throw E2ESkip(description: "no command system or importer")
     }
     let home = try SetupFixtureHome.make(extraPages: extraPages, extraVisits: extraVisits)
+    if let enabled { try SetupFixtureHome.addUBlockOriginLite(to: home, enabled: enabled) }
     let locator = importer.locator, keys = importer.keyProvider
     importer.locator = BrowserImportLocator(homeDirectory: home)
     importer.keyProvider = keychain
@@ -102,6 +104,8 @@ extension DewAccountSuites {
       importer.keyProvider = keys
       importer.webStore = nil
       for ext in importer.inlineFlow?.extensions ?? [] { commands.extensions?.model.cancelExpectedInstall(ext.id) }
+      // Nothing lands from the pretend store: Dew's own ad blocker doesn't wait on it in later tests.
+      commands.extensions?.model.importedAdBlockerDidNotLand()
       importer.inlineFlow = nil
       try? FileManager.default.removeItem(at: home)
       try? FileManager.default.removeItem(at: directory)

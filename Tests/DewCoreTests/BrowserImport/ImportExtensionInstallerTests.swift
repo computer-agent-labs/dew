@@ -12,12 +12,14 @@ final class ImportExtensionInstallerTests: XCTestCase {
     var calls: [String] = []
     /// The engine's account closes as this one installs.
     var accountClosesAt: String?
+    /// What the engine answers there.
+    var stopsWith = "account closed"
     /// The engine stopped waiting for these, then they landed.
     var landsLate: Set<String> = []
 
     func install(_ id: String, manifest: String, name: String) async -> (installed: Bool, result: String) {
       calls.append("install \(id) \(manifest)")
-      if id == accountClosesAt { return (false, "account closed") }
+      if id == accountClosesAt { return (false, stopsWith) }
       if landsLate.contains(id) { return (false, "error:timed out") }
       guard let current = current[id], !unreachable else { return (false, "error:Download interrupted") }
       let needed = lines(current), offered = lines(manifest)
@@ -151,6 +153,7 @@ final class ImportExtensionInstallerTests: XCTestCase {
     await installer.run()
     XCTAssertEqual(installer.items.map(\.state), [.stopped, .added, .stopped, .stopped])
     XCTAssertEqual(installer.stopReason, "account closed")
+    XCTAssertFalse(installer.resumesLater, "the account's record goes: nothing resumes")
     XCTAssertEqual(installer.unfinished.map(\.id), ["more", "c", "b"], "what a later launch would pick up")
     XCTAssertEqual(notInstalled, ["more", "c", "b"])
     XCTAssertTrue(installer.notAdded.isEmpty, "nothing for a toast: a stopped run never shows one")
@@ -160,6 +163,19 @@ final class ImportExtensionInstallerTests: XCTestCase {
     XCTAssertTrue(installer.isFinished)
     XCTAssertFalse(installer.isRunning)
     XCTAssertFalse(store.calls.contains("install b x"))
+
+    // Dew quitting (or the engine going away) stops it the same way, but what's left is installed at the next launch.
+    for reason in ["quitting", "engine gone"] {
+      let quitting = FakeStore()
+      quitting.current = ["a": "x", "b": "x"]
+      quitting.accountClosesAt = "a"
+      quitting.stopsWith = reason
+      let cut = ImportExtensionInstaller(extensions: [ext("a", "x"), ext("b", "x")], store: quitting)
+      await cut.run()
+      XCTAssertEqual(cut.stopReason, reason)
+      XCTAssertTrue(cut.resumesLater, reason)
+      XCTAssertEqual(cut.unfinished.map(\.id), ["a", "b"], "\(reason): left for the next launch")
+    }
   }
 
   /// The engine stopped waiting, then it landed: it's in, with no store page.

@@ -105,6 +105,18 @@ public enum ExtensionDefaults {
     return (off, current == off ? before : current)
   }
 
+  /// An import's list has uBlock Origin Lite turned on in the browser it comes from.
+  public static func bringsAdBlockerOn(_ extensions: [ImportedExtension]) -> Bool {
+    extensions.contains { $0.id == recommendedAdBlockerID && $0.isEnabled }
+  }
+
+  /// Browse in peace starts with the ad blocker on when the setup's import brought uBlock Origin Lite turned on and it's
+  /// the blocker (Dew's own while that copy downloads, then the copy): the person has it already. Otherwise it starts
+  /// off, so they can turn it on and watch the ad go.
+  public static func setupAdBlockerStartsOn(importBroughtIt: Bool, current: String) -> Bool {
+    importBroughtIt && (current == builtIn || current == recommendedAdBlockerID)
+  }
+
   public static let builtIn = "dew"
 
   /// Shaped like a Chrome Web Store id: 32 letters a to p. (An unpacked extension's id is shaped like one too: it comes

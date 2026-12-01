@@ -860,6 +860,105 @@ extension DewAccountSuites {
       try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
     }
 
+    s.test("setup: an import that brings uBlock Origin Lite turned on starts Browse in peace with the ad blocker on, the ad already gone; off still turns it off, and Dew's own waits for the import's copy",
+           requires: [.fixtures, .shellDriver]) { ctx in
+      try await E2EDew.resetMock(ctx)
+      let backend = try E2EDew.backend(ctx)
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      let extensions = try ctx.unwrap(app.commandSystem?.extensions, "extensions system")
+      try await E2EDew.signIn(ctx, email: "setup-blocker@example.com", name: "Blocker Tester", newAccount: true)
+      let restore = SetupRestore(app: app)
+      let blockerBefore = extensions.currentAdBlocker
+      ctx.onCleanup {
+        app.onboarding = nil
+        await restore.restore()
+        extensions.installsDefaultExtensions = false
+        extensions.defaultsStore = nil
+        extensions.dewAdBlockerWaitsForImport = false
+        extensions.defaultInstallers[UBlockOriginLite.id] = nil
+        extensions.model.cancelExpectedInstall(UBlockOriginLite.id)
+        extensions.model.setDefaultAdBlocker(blockerBefore)
+        backend.account.logOut()
+        await Self.waitForWindowToSettle(w, ctx)
+      }
+      // A new profile's setting: Dew's own, not installed yet.
+      extensions.model.setDefaultAdBlocker(ExtensionDefaults.builtIn)
+      let keychain = E2EScriptedKeychain(answers: [FixtureChromeHome.safeStoragePassword])
+      let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: keychain, ctx, uBlockOriginLite: true)
+      setup.allowsDockChange = false
+      app.onboarding = setup
+      _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "the browsers page", timeout: 5)
+      try await Self.waitForSetupCard(w, app, ctx)
+      try await Self.pick(.arc, setup, in: w, ctx)
+      await setup.showWhatComesOver()
+      setup.bringItOver()
+      try await ctx.waitUntil("all moved in", timeout: 30) { setup.model.importStage == .done && setup.importFlow?.stage != .importing }
+      let flow = try ctx.unwrap(setup.importFlow, "the import's flow")
+      ctx.expect(flow.extensions.contains { $0.id == UBlockOriginLite.id && $0.isEnabled }, "uBlock Origin Lite comes over, on")
+      // The pretend store lands nothing: the import's copy stays on its way in, as when it's still downloading.
+      ctx.expect(extensions.model.adBlockerComesWithImport, "Dew's own waits for the import's copy")
+      setup.leaveImport()
+      setup.model.go(to: .browsing)
+      _ = try await ctx.visibleControl("setup.page.browsing", in: w, "Browse in peace")
+      // Past the rest before a pop: a blocker that starts on but isn't theirs would have popped the ad by now.
+      await ctx.sleep(2)
+      ctx.expect(setup.adBlockerOn && extensions.currentAdBlocker == ExtensionDefaults.builtIn, "starts on, the import's copy coming",
+                 extensions.currentAdBlocker)
+      ctx.expect(setup.previewSpec.page == .adDemo && setup.previewSpec.adBlocked, "the ad page, with the blocker on")
+      ctx.expect(E2EViewFrames.frame("setup.adDemo.ad", in: w) == nil && !PreviewAdPage.popped, "the ad already gone, no pop")
+      ctx.capture(w, "setup-browsing-imported-blocker")
+      // Off and on again as today: the ad comes back with None, and pops with Dew's own.
+      try await Self.click("setup.basics.adBlocker", "the ad blocker's switch", in: w, ctx)
+      try await ctx.waitUntil("off: the ad comes back", timeout: 2) { E2EViewFrames.frame("setup.adDemo.ad", in: w) != nil }
+      ctx.expect(!setup.adBlockerOn && extensions.currentAdBlocker == ExtensionDefaults.off, "off is saved")
+      try await Self.click("setup.basics.adBlocker", "the ad blocker's switch", in: w, ctx)
+      try await ctx.waitUntil("on: the ad pops", timeout: 4) { E2EViewFrames.frame("setup.adDemo.ad", in: w) == nil }
+      ctx.expectEqual(extensions.currentAdBlocker, ExtensionDefaults.builtIn, "on: Dew's own again")
+      // Leaving with it on: no copy of Dew's own installs beside the import's (it would come without their settings).
+      extensions.installsDefaultExtensions = true
+      extensions.defaultsStore = E2EScriptedWebStore()
+      let awaitsAccount = extensions.awaitsAccountExtensions
+      extensions.awaitsAccountExtensions = { false }
+      ctx.onCleanup { extensions.awaitsAccountExtensions = awaitsAccount }
+      try await Self.click("setup.primary", "Continue", in: w, ctx)
+      try await ctx.waitUntil("past Browse in peace", timeout: 3) { setup.model.page != .browsing }
+      ctx.expect(extensions.defaultInstallers[UBlockOriginLite.id] == nil && extensions.dewAdBlockerWaitsForImport,
+                 "Dew's own waits for the import's copy instead of installing")
+      // The import's copy didn't come: Dew's own installs then.
+      extensions.importedAdBlockerDidNotLand(ImportedExtension(id: UBlockOriginLite.id, name: "uBlock Origin Lite"))
+      ctx.expect(extensions.defaultInstallers[UBlockOriginLite.id] != nil, "not in: Dew's own installs")
+      setup.model.complete()
+      try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
+      // Import from Browser later, at None: on for the import's copy, Dew's own waiting for it; the copy doesn't come,
+      // so None again, with nothing installing in its place.
+      extensions.defaultInstallers[UBlockOriginLite.id] = nil
+      extensions.model.cancelExpectedInstall(UBlockOriginLite.id)
+      extensions.model.setDefaultAdBlocker(ExtensionDefaults.off)
+      let ubol = ImportedExtension(id: UBlockOriginLite.id, name: "uBlock Origin Lite")
+      extensions.model.importBrings([ubol], fresh: true)
+      ctx.expectEqual(extensions.currentAdBlocker, ExtensionDefaults.builtIn, "at None: on for the import's copy")
+      extensions.installDewAdBlocker(announce: false)
+      ctx.expect(extensions.dewAdBlockerWaitsForImport && extensions.defaultInstallers[UBlockOriginLite.id] == nil,
+                 "Dew's own waits for it")
+      extensions.importedAdBlockerDidNotLand(ubol)
+      ctx.expect(extensions.currentAdBlocker == ExtensionDefaults.off && extensions.defaultInstallers[UBlockOriginLite.id] == nil,
+                 "it didn't come: None again, nothing installs", extensions.currentAdBlocker)
+      // The launch after a quit mid-import: Dew's own waits for the copy the resumed import brings, even before the
+      // resume (a later launch step) has started.
+      let toResume = extensions.importExtensionsToResume
+      extensions.importExtensionsToResume = { [ubol] }
+      ctx.onCleanup { extensions.importExtensionsToResume = toResume }
+      extensions.model.setDefaultAdBlocker(ExtensionDefaults.builtIn)
+      extensions.installDefaultsAtLaunch()
+      try await ctx.waitUntil("the launch's look ran", timeout: 5) { !extensions.defaultsLaunchCheckWaits }
+      ctx.expect(extensions.model.adBlockerComesWithImport && extensions.defaultInstallers[UBlockOriginLite.id] == nil,
+                 "the launch waits for the resumed import's copy")
+      extensions.model.importedAdBlockerDidNotLand()
+      extensions.dewAdBlockerWaitsForImport = false
+      extensions.installsDefaultExtensions = false
+    }
+
     s.test("setup: a new account gets its card's look from its user id, on the Welcome card and in Settings › Account",
            requires: ui) { ctx in
       try await E2EDew.resetMock(ctx)

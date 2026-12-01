@@ -49,6 +49,12 @@ extension ExtensionsSystem {
   /// brought it, say), else it installs. `announce`: someone turned it on in the app.
   func installDewAdBlocker(announce: Bool) {
     guard currentAdBlocker == ExtensionDefaults.builtIn, model.pendingDefaults[.adBlocker] == nil else { return }
+    // An import's uBO Lite on its way in: that copy becomes it (`adoptImportedDefault`), with the person's settings;
+    // Dew's own installs only if it doesn't come (`importedAdBlockerDidNotLand`).
+    if model.adBlockerComesWithImport {
+      dewAdBlockerWaitsForImport = true
+      return
+    }
     // Live sync is on and the account's choice hasn't come yet (a new Mac's first sync): it may be another blocker, or
     // none. It installs once they met (`accountExtensionsJoined`), if the choice is still Dew's own.
     if awaitsAccountExtensions() { return }
@@ -61,6 +67,15 @@ extension ExtensionsSystem {
       return
     }
     installDefaultExtension(UBlockOriginLite.id, kind: .adBlocker, forPick: ExtensionDefaults.builtIn, announce: announce)
+  }
+
+  /// The import's uBO Lite didn't come in: Dew's own, asked for meanwhile, installs now.
+  func importedAdBlockerDidNotLand(_ ext: ImportedExtension) {
+    guard ext.id == UBlockOriginLite.id, model.adBlockerComesWithImport else { return }
+    model.importedAdBlockerDidNotLand()
+    guard dewAdBlockerWaitsForImport else { return }
+    dewAdBlockerWaitsForImport = false
+    installDewAdBlocker(announce: false)
   }
 
   /// Installs `id` for the `kind` pick (`forPick`: Dew's own ad blocker's "dew", else `id`), behind whatever is on
@@ -91,6 +106,9 @@ extension ExtensionsSystem {
   func runDefaultsLaunchCheckIfReady() {
     guard defaultsLaunchCheckWaits, controller.isInstalledListCurrent else { return }
     defaultsLaunchCheckWaits = false
+    // An import resumed after a quit that brings uBO Lite turned on: Dew's own waits for that copy, whether the resume
+    // (a later launch step) has started yet or not.
+    model.importBrings(importExtensionsToResume(), fresh: false)
     installDewAdBlocker(announce: false)
     for (kind, id) in model.pendingDefaults { installDefaultExtension(id, kind: kind, announce: false) }
     installSyncedExtensions(retrying: true)

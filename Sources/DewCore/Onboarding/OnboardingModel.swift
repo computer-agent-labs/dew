@@ -157,13 +157,16 @@ public struct OnboardingStateStore: Sendable {
     public var importEligibleForDewAgent: Bool?
     /// Whether the import brought spaces (the `.imported` walkthrough cohort).
     public var importBroughtSpaces: Bool?
+    /// Whether the import brought uBlock Origin Lite turned on (Browse in peace starts with the ad blocker on).
+    public var importBroughtAdBlocker: Bool?
     /// Whether the Welcome card's "Set Up with Dew" checkbox stayed checked.
     public var setUpWithDew: Bool?
     /// The Sync step's switch, as they left it.
     public var syncOn: Bool?
     public init(completed: Bool = false, completedAt: Date? = nil, page: String? = nil, startedFresh: Bool? = nil,
                 importLanded: Bool? = nil, showsApps: Bool? = nil, importEligibleForDewAgent: Bool? = nil,
-                importBroughtSpaces: Bool? = nil, setUpWithDew: Bool? = nil, syncOn: Bool? = nil) {
+                importBroughtSpaces: Bool? = nil, importBroughtAdBlocker: Bool? = nil, setUpWithDew: Bool? = nil,
+                syncOn: Bool? = nil) {
       self.completed = completed
       self.completedAt = completedAt
       self.page = page
@@ -172,6 +175,7 @@ public struct OnboardingStateStore: Sendable {
       self.showsApps = showsApps
       self.importEligibleForDewAgent = importEligibleForDewAgent
       self.importBroughtSpaces = importBroughtSpaces
+      self.importBroughtAdBlocker = importBroughtAdBlocker
       self.setUpWithDew = setUpWithDew
       self.syncOn = syncOn
     }
@@ -197,12 +201,12 @@ public struct OnboardingStateStore: Sendable {
   /// Setup is on `page` (not done yet): kept for a relaunch.
   public func saveProgress(page: OnboardingPage, startedFresh: Bool, importLanded: Bool, showsApps: Bool? = nil,
                            importEligibleForDewAgent: Bool? = nil, importBroughtSpaces: Bool? = nil,
-                           setUpWithDew: Bool? = nil, syncOn: Bool? = nil) {
+                           importBroughtAdBlocker: Bool? = nil, setUpWithDew: Bool? = nil, syncOn: Bool? = nil) {
     guard !load().completed else { return }
     try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     let state = State(page: page.rawValue, startedFresh: startedFresh, importLanded: importLanded, showsApps: showsApps,
                       importEligibleForDewAgent: importEligibleForDewAgent, importBroughtSpaces: importBroughtSpaces,
-                      setUpWithDew: setUpWithDew, syncOn: syncOn)
+                      importBroughtAdBlocker: importBroughtAdBlocker, setUpWithDew: setUpWithDew, syncOn: syncOn)
     try? JSONEncoder().encode(state).write(to: url, options: .atomic)
   }
 

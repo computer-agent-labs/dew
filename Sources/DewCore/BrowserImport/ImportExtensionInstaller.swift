@@ -76,6 +76,9 @@ public final class ImportExtensionInstaller {
   public private(set) var isFinished = false
   /// Why it stopped short (`stoppingResults`): "account closed", "quitting".
   public private(set) var stopReason: String?
+  /// Stopped by Dew quitting (or the engine going away): what's left stays written down and the next launch installs it
+  /// (`PendingExtensionInstalls`). An account closing drops it instead.
+  public var resumesLater: Bool { stopReason == "quitting" || stopReason == "engine gone" }
   /// The store couldn't be reached once: the rest go to their store pages without trying.
   public private(set) var storeUnreachable = false
   /// The engine's answers that end the run: the account's profile closed under it (or its data, before the call reached

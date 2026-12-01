@@ -83,7 +83,7 @@ extension ImportSystem {
   /// account's services starting drops the record.
   func resumeExtensionInstalls() {
     let record = PendingExtensionInstalls.load(from: defaults)
-    let current = record.map { $0.account == accountKey && !$0.items.isEmpty && Date().timeIntervalSince($0.date) < 7 * 86_400 } ?? false
+    let current = record.map { isCurrent($0) } ?? false
     sweepExtensionData(keep: current ? Set(record!.items.flatMap { $0.data ?? [] }.map(\.folder)) : [])
     guard let record else { return }
     guard current else { return PendingExtensionInstalls.clear(in: defaults) }  // another account's, or a week old
@@ -117,10 +117,22 @@ extension ImportSystem {
     }
   }
 
+  /// The extensions `resumeExtensionInstalls` will install (Dew's own ad blocker waits for an imported uBO Lite among them).
+  var extensionsToResume: [ImportedExtension] {
+    guard let record = PendingExtensionInstalls.load(from: defaults), isCurrent(record) else { return [] }
+    return record.items.map(\.ext)
+  }
+
+  private func isCurrent(_ record: PendingExtensionInstalls) -> Bool {
+    record.account == accountKey && !record.items.isEmpty && Date().timeIntervalSince(record.date) < 7 * 86_400
+  }
+
   private func startInstalls(_ list: [ImportedExtension], extensions: ExtensionsSystem, flow: ImportFlow?) -> ImportExtensionInstaller {
     let store = webStore ?? EngineWebStoreInstaller(controller: extensions.controller, engineDescription: engine?.versionDescription)
     let installer = ImportExtensionInstaller(extensions: list, store: store)
     let seeder = extensionDataSeeder(extensions)
+    // uBlock Origin Lite turned on in the other browser keeps the ad blocker on (`ExtensionsModel.importBrings`).
+    extensions.model.importBrings(list, fresh: flow != nil)
     // What's left is written down as it goes, for a quit mid-way (`resumeExtensionInstalls`).
     let note = { [weak self, weak installer, weak extensions] in
       guard let self, let installer else { return }
@@ -157,6 +169,8 @@ extension ImportSystem {
       } else {
         extensions?.model.cancelExpectedInstall(ext.id)
       }
+      // Cut off by a quit: the next launch installs it, so the ad blocker keeps waiting for that copy.
+      if installer?.resumesLater != true { extensions?.importedAdBlockerDidNotLand(ext) }
       note()
     }
     installer.openStorePage = { [weak self] id in self?.context.openWebStorePage(id, switchToTab: false) }
