@@ -12,14 +12,15 @@ public enum DewAgentPolicy {
   /// The rest by name: signing in and out, saved passwords and cards, settings without the prefix, sharing outside Dew,
   /// the microphone, the clipboard (pasting into a page, and Paste link as new page, which opens what's copied where
   /// `tabs` reads it), the debug state, turning tweaks on and off (only the person keeps a tweak, and only they turn them
-  /// back on), and Set Up with Dew and its Put Back (a setup sends their pages and most visited sites to
-  /// Dew Agent, and putting one back can't itself be undone: theirs to choose).
+  /// back on), Set Up with Dew and its Put Back (a setup sends their pages and most visited sites to
+  /// Dew Agent, and putting one back can't itself be undone: theirs to choose), and the recovery code page (it shows the
+  /// account's recovery code, kept from agents like the page itself).
   public static let personOnlyCommands: Set<CommandID> = [
     .logOut, .signIn, .openPasswordManager, .viewDewPasswords, .addNewCreditCard, .viewCardCredentials, .viewSavedAddresses,
     .changePasswordManager,
     .setDefaultBrowser, .changeAdBlocker, .autoHideTopbar, .editAutoSyncPreferences, .toggleNudges,
     .toggleRecordingForAssistant, .pasteAndMatchStyle, .pasteLinkAsNewPage, .importUnpackedExtension,
-    .turnOffAllTweaks, .hideOnPage, .setUpWithDew, .putBackSetup,
+    .turnOffAllTweaks, .hideOnPage, .setUpWithDew, .putBackSetup, .recoveryCode,
   ]
 
   /// One of Dew's commands an agent can't run (`run`, `press`).
