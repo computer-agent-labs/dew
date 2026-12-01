@@ -282,6 +282,35 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         await Self.captureBoth(ctx, app, w, "canvas-switch-back")
       }
 
+      // A WebKit page follows the Mac's Light / Dark when the theme does (Magic, System), as a Chromium page does, not
+      // the window's: Magic's window takes the page's colour, so a WebKit page that inherited it was asked for dark
+      // after a dark page on a light Mac, and a page that half supports dark (Dashlane's loader: its background under
+      // prefers-color-scheme, its text the default black) drew black text on a dark background.
+      s.test("canvas: in Magic on a light Mac, a WebKit page after a dark page isn't asked for dark (the Mac's light, not the window's dark), and follows the Mac to dark and back",
+             timeout: 90, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+        let (scheme, appearance) = (app.colorScheme, NSApp.appearance)
+        ctx.onCleanup { app.colorScheme = scheme; NSApp.appearance = appearance }
+        NSApp.appearance = NSAppearance(named: .aqua)
+        app.colorScheme = .magic
+        let (tab, b) = try await Self.open(ctx, app, d, w, "/canvas/dark.html")
+        ctx.expectEqual(b.pageEngine, .webkit, "listed: WebKit")
+        try await ctx.waitUntil("Magic takes the dark page's colour: a dark window", timeout: 10) { app.palette.resolvedColorScheme == .dark }
+        let page = try await Self.navigate(ctx, app, tab, to: f.url("/canvas/prefers-dark.html"), in: .webkit)
+        let asksDark = "matchMedia('(prefers-color-scheme: dark)').matches"
+        let light = await ctx.poll(timeout: 5, interval: 0.1) { (try? await page.evaluateJavaScript(asksDark)) == "false" }
+        ctx.expect(light, "a light Mac: the page isn't asked for dark, whatever Magic's window is")
+        await Self.expectEdges(ctx, page.view, .white, "WebKit prefers-dark page in Magic on a light Mac")
+        ctx.capture(w, "canvas-magic-light-mac-webkit")
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        let dark = await ctx.poll(timeout: 5, interval: 0.1) { (try? await page.evaluateJavaScript(asksDark)) == "true" }
+        ctx.expect(dark, "the Mac turns dark: the page is asked for dark")
+        NSApp.appearance = NSAppearance(named: .aqua)
+        let back = await ctx.poll(timeout: 5, interval: 0.1) { (try? await page.evaluateJavaScript(asksDark)) == "false" }
+        ctx.expect(back, "the Mac turns light again: the page is asked for light")
+      }
+
       s.test("canvas in a WebKit page: blue, theme-only, dark-scheme and unstyled pages report and show their own canvas, and its backing follows",
              timeout: 120, requires: web) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)

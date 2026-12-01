@@ -168,9 +168,13 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     return RGBA(r: Double(c.redComponent), g: Double(c.greenComponent), b: Double(c.blueComponent), a: Double(c.alphaComponent))
   }
 
+  /// What the page is asked for (`prefers-color-scheme`, its form controls and dark canvas). `.system` is the Mac's
+  /// own Light / Dark (the app's appearance, followed by `WebKitBrowserEngine`), never the window's: in Magic the window
+  /// takes the page's colour, so an inherited appearance asked the next pages for dark after a dark one on a light Mac,
+  /// and a page that half supports dark drew its dark background under light-mode text. Chromium follows the Mac too.
   func applyColorScheme(_ scheme: BrowserColorScheme) {
     switch scheme {
-    case .system: webView.appearance = nil
+    case .system: webView.appearance = NSAppearance(named: NSApp.effectiveAppearance.name)
     case .light: webView.appearance = NSAppearance(named: .aqua)
     case .dark: webView.appearance = NSAppearance(named: .darkAqua)
     }

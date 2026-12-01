@@ -23,6 +23,8 @@ final class WebKitBrowserEngine: BrowserEngine {
   /// folder keys its stores apart from the person's.
   private let dataRoot: String
   private var colorScheme: BrowserColorScheme = .system
+  /// The Mac's Light / Dark (the app's appearance, which Dew never sets): pages following it are updated when it changes.
+  private var macAppearanceObservation: NSKeyValueObservation?
   private var pages: [WeakPage] = []
   private var privateStores: [String: WKWebsiteDataStore] = [:]
   /// The persistent profiles' stores of the open account, made once each: pages and the cookie port share one.
@@ -69,6 +71,12 @@ final class WebKitBrowserEngine: BrowserEngine {
       self?.siteDecisions.set(.notifications, origin: origin, value: value, profile: profile)
     }
     notifications.poster.mayAskMacOS = mayAskMacOSForNotifications
+    macAppearanceObservation = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
+      Task { @MainActor [weak self] in
+        guard let self, self.colorScheme == .system else { return }
+        for page in self.livePages { page.applyColorScheme(.system) }
+      }
+    }
   }
 
   /// Automation: WebKit's own fake camera and microphone (a test Mac has none), as Chromium's fake devices.
