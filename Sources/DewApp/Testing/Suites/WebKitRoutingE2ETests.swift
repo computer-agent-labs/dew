@@ -263,14 +263,13 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         _ = try await c.evaluateJavaScript("document.getElementById('pop').click(); 1", userGesture: true)
         try await ctx.waitUntil("the popup shows", timeout: 10) { Self.shownPopup(app) != nil }
         let popup = try ctx.unwrap(Self.shownPopup(app), "the popup")
-        ctx.onCleanup { app.runtime.closePopup(popup); app.modals.dismissPopup(browserID: popup.id) }
+        ctx.onCleanup { Self.closePopup(app, popup) }
         try await ctx.waitUntil("the popup's page loads", timeout: 15) {
           popup.state.url?.path == "/canvas/unstyled.html" && !popup.state.isLoading && popup.view.window != nil
         }
         ctx.expectEqual(popup.pageEngine, .chromium, "the popup: a Chromium page")
         await Self.expectEdges(ctx, popup.view, .white, "the popup")
-        app.runtime.closePopup(popup)
-        app.modals.dismissPopup(browserID: popup.id)
+        Self.closePopup(app, popup)
         try await ctx.waitUntil("the popup closed", timeout: 5) { Self.shownPopup(app) == nil }
         // The same page, on through pages that paint nothing, blue (body, root), only a blue theme colour, and dark-scheme.
         let f = try ctx.unwrap(ctx.fixtures, "fixtures")
@@ -2320,10 +2319,17 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
     return try ctx.unwrap(app.runtime.browser(for: tab), "the page")
   }
 
-  /// The popup or Peek shown over the page, if any.
+  /// The popup or Peek shown over the page, if any: a Peek is the window's card, a page's popup its page's
+  /// (`ModalCards`).
   @MainActor static func shownPopup(_ app: AppState) -> (any BrowserHandle)? {
-    if case .popup(let handle, _)? = app.modals.current { return handle }
+    if case .popup(let handle, _)? = app.cards.top { return handle }
     return nil
+  }
+
+  /// `popup` closed and off whichever list shows it (the window's, or its page's).
+  @MainActor static func closePopup(_ app: AppState, _ popup: any BrowserHandle) {
+    app.runtime.closePopup(popup)
+    for list in ModalCards.allPresenters(app) { list.dismissPopup(popup) }
   }
 
   /// From before the step that shows a hidden switch: the moment the page it left goes off screen, and whether the new
