@@ -304,8 +304,11 @@ extension UISuites {
                  "and starts with the totals: freezes by length, and how late key presses reached the main thread",
                  file?.text.map { String($0.prefix(600)) })
       let label = bundle.healthLabel ?? ""
+      // With health samples (a launch records them after a few minutes, or an earlier test does) the label names its
+      // window, "last 2 hours": only what it lists, after the colon, must carry no count.
+      let listed = label.split(separator: ":", maxSplits: 1).last.map(String.init) ?? label
       ctx.expect((label.hasSuffix(", and freezes") || label == "Dew's health: freezes and how late keys reached Dew")
-                 && label.rangeOfCharacter(from: .decimalDigits) == nil,
+                 && listed.rangeOfCharacter(from: .decimalDigits) == nil,
                  "the health row names it (with or without health samples yet), with no count", label)
       bundle.includeHealth = false
       ctx.expect(!bundle.attachments(crash: nil, includeCrash: false).contains { $0.name == "freezes.txt" },
