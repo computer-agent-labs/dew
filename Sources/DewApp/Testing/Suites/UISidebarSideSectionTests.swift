@@ -119,6 +119,7 @@ extension UISuites {
       g = try await pickUp(sideEmpty["m1"], over: dropAreaMiddle)
       let emptyDrop = try ctx.unwrap(dropArea(), "the empty Side section's drop area while dragging")
       ctx.log("empty side: drop area \(emptyDrop.minY)–\(emptyDrop.maxY) pt in a \(container.side.frame.height) pt Side section")
+      _ = ctx.capture(w, "side-section-empty-side-drop-area")
       ctx.expectEqual((d as? E2EShellAdapter)?.dragHoveredTarget(), "emptyArea", "its drop area is the target")
       ctx.expect(container.sideTop.map { abs($0 - mainHeight()) < 0.5 } == true, "right under Main")
       ctx.expect(emptyDrop.height < 120, "as tall as its text needs", "\(emptyDrop.height) pt")
@@ -138,6 +139,7 @@ extension UISuites {
       g = try await pickUp(first) { lowerPart(last) }
       let mainDrop = try ctx.unwrap(mainDropArea(), "Main's drop area while dragging")
       ctx.log("empty main: Main's drop area \(mainDrop.height) pt, the empty Side section's \(emptyDrop.height) pt")
+      _ = ctx.capture(w, "side-section-empty-main-drop-area")
       ctx.expectEqual(mainDrop.height, emptyDrop.height, "Main's drop area and the empty Side section's are the same size")
       ctx.expect(dropArea() == nil, "no drop area in the Side section with a page besides it")
       ctx.expectEqual(d.e2eDragProjection()?.anchorTabID, last, "the placeholder at the other side page")
@@ -224,7 +226,9 @@ extension UISuites {
       ctx.expectEqual(sideHeight(), TabListDividerView.height(atTop: false) + 3 * Metrics.tabRowPitch, "its label, New Side Page and the two pages")
       ctx.expectEqual(list.row(0, in: sideTable)?.debugID, "header.side", "its label first")
       ctx.expectEqual(list.row(1, in: sideTable)?.debugID, "create.side", "then New Side Page")
-      ctx.expect((sideTopInWindow() ?? 0) > mark + 100, "well under the mark")
+      // On the list's bottom edge, not stopped at the mark: a row or more under it (the sidebar people have keeps its bottom
+      // bar under the list, so the edge is higher than the workspace column's).
+      ctx.expect((sideTopInWindow() ?? 0) > mark + Metrics.tabRowPitch, "well under the mark")
       ctx.expect(container.side.pin == nil && container.side.label == nil, "every row in its place: New Side Page isn't pinned")
       ctx.expect(mainHeight() > container.main.frame.height, "Main runs past it")
       // Main's New Page button is the first row under its hairline, in view at the list's top: no copy
@@ -294,7 +298,9 @@ extension UISuites {
       let longDrop = try ctx.unwrap(dropArea(), "drop area while dragging")
       ctx.log("long, no side pages: drop area \(longDrop.minY)–\(longDrop.maxY) pt in a \(container.side.frame.height) pt Side section")
       ctx.expect(sideFitsItsPages(), "the Side section on the bottom edge while dragging")
-      ctx.expect((sideTopInWindow() ?? 0) > mark + 100, "well under the mark")
+      // On the list's bottom edge, not stopped at the mark: a row or more under it (the sidebar people have keeps its bottom
+      // bar under the list, so the edge is higher than the workspace column's).
+      ctx.expect((sideTopInWindow() ?? 0) > mark + Metrics.tabRowPitch, "well under the mark")
       ctx.expectEqual(longDrop.height, emptyDrop.height + SideSectionPlacement.dropAreaIconRoom, "its text and the icon")
       ctx.expect(abs(longDrop.maxY - container.side.frame.height) < 1, "the drop area reaches the bottom of the list")
       ctx.expectEqual((d as? E2EShellAdapter)?.dragHoveredTarget(), "emptyArea", "its drop area is the target")

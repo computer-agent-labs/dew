@@ -246,10 +246,12 @@ extension UISuites {
           try await ctx.waitUntil("\(title) is the main page", timeout: 15) { mainTitle() == title }
           ids.append(try ctx.unwrap(app.primaryTabID, "its id"))
         }
-        ctx.expectEqual(UUID(uuidString: ws).map(app.pages(inWorkspace:))?.map(\.id) ?? [], ids, "the window shows the two pages")
+        // In the window's order: the sidebar people have puts a new page at Main's top, so B above A.
+        ctx.expectEqual(UUID(uuidString: ws).map(app.pages(inWorkspace:))?.map(\.id) ?? [], Array(ids.reversed()),
+                        "the window shows the two pages, the newer first")
         let run = await Self.appleScript(script)
         if script.hasPrefix("execute") {
-          ctx.expect(run.out == "{\"/nav/a.html\", \"/nav/b.html\"}", "one answer per page, in order", run.err + run.out)
+          ctx.expect(run.out == "{\"/nav/b.html\", \"/nav/a.html\"}", "one answer per page, in the window's order", run.err + run.out)
           let none = await Self.appleScript("execute (tabs of front window whose URL contains \"no-such-page\") javascript \"1\"")
           ctx.expect(none.ok && none.out == "{}", "no page matched: an empty list", none.err + none.out)
           // Arc's form, told to a page: one answer.
@@ -260,7 +262,7 @@ extension UISuites {
           let gaveUp = await Self.appleScript("with timeout of 1 second\nexecute every tab of front window javascript \"\(slow)\"\nend timeout")
           ctx.expect(!gaveUp.ok && gaveUp.err.contains("(-1712)"), "the script timed out", gaveUp.err)
           try await Task.sleep(for: .seconds(3))
-          ctx.expectEqual(app.tab(ids[1])?.title, "Nav B", "the second page's script never ran")
+          ctx.expectEqual(app.tab(ids[0])?.title, "Nav A", "the second page's (A's) script never ran")
           // A New Page has no site and nothing to run in: missing value, alone or among pages, without asking.
           try ctx.require(await Self.appleScript("tell front window to make new tab").ok, "a New Page")
           try await ctx.waitUntil("the New Page is the main page", timeout: 10) { app.primaryTabID.flatMap(app.tab)?.isFreshNewPage == true }

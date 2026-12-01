@@ -583,8 +583,8 @@ extension UISuites {
         env.modals.dismiss()
         app.colorScheme = scheme
       }
-      // A page that doesn't match over two subpages that do, and a page that matches on its own (listed in the sidebar
-      // the other way up: the parent first).
+      // A page that matches on its own, then a page that doesn't over two subpages that do: in this order in the sidebar
+      // people have (with Classic sidebar on, the other way up: the parent first).
       let trip = try await ctx.workspace(d, "Weekend", tree: [("ctxpack", []), ("ctxparent", ["ctxa", "ctxb"])])
       for (name, title) in [("ctxparent", "Weekend plans"), ("ctxa", "Trip notes: Lisbon"), ("ctxb", "Trip notes: Porto"),
                             ("ctxpack", "Trip notes: packing list")] {
@@ -600,9 +600,12 @@ extension UISuites {
       let found = try ctx.unwrap(WorkspaceOverviewState.shown?.searchCards?.first { $0.id.uuidString == trip.ws }, "the card")
       ctx.expect(found.rows.allSatisfy { !$0.isSubpage }, "its subpages are top-level rows",
                  found.rows.map { "\($0.page.map { WorkspaceOverview.title(of: $0) } ?? $0.id) \($0.isSubpage ? "subpage" : "top")" }.joined(separator: ", "))
-      let porto = try ctx.unwrap(UUID(uuidString: trip["ctxb"]), "Porto")
+      // In the sidebar's order, as people have it: the packing list, then Lisbon and Porto (on their own).
+      let lisbon = try ctx.unwrap(UUID(uuidString: trip["ctxa"]), "Lisbon")
+      ctx.expectEqual(found.rows.compactMap { $0.page?.id.uuidString }, [trip["ctxpack"], trip["ctxa"], trip["ctxb"]],
+                      "the matches in the sidebar's order")
       await E2EInput.press(.downArrow, in: w)
-      ctx.expectEqual(WorkspaceOverviewState.shown?.highlightedPage, porto, "↓ goes from the first match to the next")
+      ctx.expectEqual(WorkspaceOverviewState.shown?.highlightedPage, lisbon, "↓ goes from the first match to the next")
       if let card = E2EViewFrames.frame(card(trip.ws), in: w) { ctx.log("card \(card)") }
       _ = ctx.capture(w, "workspace-overview-search-subpages-light")
       app.colorScheme = .dark

@@ -35,9 +35,11 @@ extension UISuites {
       try ctx.require(order.count == 50, "50 pages in Main", "\(order.count)")
       try await ctx.clickRow(d, w, order[1])
       await ctx.sleep(0.35)
-      // The first page down to the 11th: while a page is dragged "Drop here to lock" and the Side drop area show too, and
-      // a lower target is out of view in an 892 pt window (the 13th page's row was).
-      let picked = order[0], target = order[10]
+      // The first page down to the 11th, or the lowest page above it whose row is wholly in view once the drag's rows are
+      // in: while a page is dragged "Drop here to lock" and the Side drop area show too, and in an 892 pt window a lower
+      // target is out of view (the 13th page's row was with the workspace column; the sidebar people have, with its
+      // Locked section and New Page rows over Main's pages, has the 11th's out too).
+      let picked = order[0]
 
       // Picked up, and held while the drag's rows come in and settle.
       try await ctx.env.ensureForeground(w)
@@ -52,7 +54,13 @@ extension UISuites {
       timer.phase = "hold"
       await g.hover(0.4)
 
-      // 10 slots down in a few frames, the pointer posting far faster than the display draws.
+      // Wholly in view: the row under it shows too.
+      let target = try ctx.unwrap(order[6...10].last { id in
+        guard let i = order.firstIndex(of: id) else { return false }
+        return d.e2eSidebarRowFrame(tabID: id) != nil && d.e2eSidebarRowFrame(tabID: order[i + 1]) != nil
+      }, "a target page 6 to 10 slots down in view")
+      ctx.log("target: \((order.firstIndex(of: target) ?? 0)) slots down")
+      // Up to 10 slots down in a few frames, the pointer posting far faster than the display draws.
       let dst = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: target), "the target page's row in view")
       list.recordTimings = true
       list.resetTimings()
