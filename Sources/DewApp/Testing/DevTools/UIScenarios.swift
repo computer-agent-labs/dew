@@ -852,9 +852,9 @@ enum UIScenarios {
         NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         app.readyUpdateVersion = "0.0.4"
         switch self {
-        case .updaterestarting: app.services.updateCardState = .restarting
-        case .updatedownloading, .updatedownloadingdark: app.services.updateCardState = .downloading(version: "0.0.5")
-        default: app.services.updateCardState = .failed(version: "0.0.5", restarts: true)
+        case .updaterestarting: app.updateCardState = .restarting
+        case .updatedownloading, .updatedownloadingdark: app.updateCardState = .downloading(version: "0.0.5")
+        default: app.updateCardState = .failed(version: "0.0.5", restarts: true)
         }
         try? await Task.sleep(for: .milliseconds(2300))
       case .updatechecking, .updatecheckingdark, .updateuptodate, .updateuptodatedark, .updatecouldntcheck, .updatecouldntcheckdark:
@@ -862,9 +862,9 @@ enum UIScenarios {
         let dark = [.updatecheckingdark, .updateuptodatedark, .updatecouldntcheckdark].contains(self)
         NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         switch self {
-        case .updatechecking, .updatecheckingdark: app.services.updateCardState = .checking
-        case .updateuptodate, .updateuptodatedark: app.services.updateCardState = .upToDate(version: "0.0.4")
-        default: app.services.updateCardState = .checkFailed
+        case .updatechecking, .updatecheckingdark: app.updateCardState = .checking
+        case .updateuptodate, .updateuptodatedark: app.updateCardState = .upToDate(version: "0.0.4")
+        default: app.updateCardState = .checkFailed
         }
         try? await Task.sleep(for: .milliseconds(2300))
       case .commandbar:
@@ -2364,7 +2364,7 @@ enum UIScenarios {
       case .updaterestarting, .updatedownloading, .updatedownloadingdark, .updatecouldntdownload, .updatecouldntdownloaddark,
            .updatechecking, .updatecheckingdark, .updateuptodate, .updateuptodatedark, .updatecouldntcheck, .updatecouldntcheckdark:
         app.readyUpdateVersion = nil
-        app.services.updateCardState = .ready
+        app.updateCardState = .ready
         NSApp.appearance = nil
       case .updatereadywide, .updatereadynarrow:
         app.readyUpdateVersion = nil
@@ -3282,6 +3282,28 @@ enum InAppWindowCapture {
       try? await Task.sleep(for: .milliseconds(8))
     }
     return frames
+  }
+}
+
+extension UIScenarios {
+  /// A made-up photo for the pictures scenarios (`dewagentpictures`): a sky, a sun and a hill, each `index` its own colours,
+  /// 1200 × 900, as PNG.
+  static func samplePicture(_ index: Int) -> Data {
+    let w = 1200, h = 900
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return Data() }
+    let hues: [(CGFloat, CGFloat, CGFloat)] = [(0.55, 0.75, 0.95), (0.98, 0.78, 0.55), (0.62, 0.85, 0.72), (0.80, 0.70, 0.95),
+                                               (0.95, 0.65, 0.70), (0.70, 0.80, 0.85), (0.90, 0.88, 0.60)]
+    let (r, g, b) = hues[index % hues.count]
+    c.setFillColor(CGColor(red: r, green: g, blue: b, alpha: 1))
+    c.fill(CGRect(x: 0, y: 0, width: w, height: h))
+    c.setFillColor(CGColor(red: 1, green: 0.85, blue: 0.3, alpha: 1))
+    c.fillEllipse(in: CGRect(x: 760 - index * 60, y: 560, width: 220, height: 220))
+    c.setFillColor(CGColor(red: r * 0.45, green: g * 0.6, blue: b * 0.4, alpha: 1))
+    c.fillEllipse(in: CGRect(x: -300 + index * 40, y: -700, width: 1900, height: 1150))
+    guard let image = c.makeImage() else { return Data() }
+    return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) ?? Data()
   }
 }
 
