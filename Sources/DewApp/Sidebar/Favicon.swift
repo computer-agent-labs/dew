@@ -189,7 +189,7 @@ final class Favicon: NSView {
     var plateColor: CGColor?
     if let thread = shown.thread {
       // Drawn again only when something it's drawn from changed: a layout with nothing new sends no picture.
-      let key = "\(thread.outside) \(thread.agentName) \(DewImage.logoChoice) \(thread.working) \(thread.lit) \(size) \(scale) \(effectiveAppearance.name.rawValue) \(shown.accent?.description ?? "")"
+      let key = "\(thread.outside) \(thread.agentName) \(thread.mark) \(thread.working) \(thread.lit) \(size) \(scale) \(effectiveAppearance.name.rawValue) \(shown.accent?.description ?? "")"
       if threadPicture?.key != key {
         threadPicture = (key, AppExtras.sidebar?.threadIcon(thread, size: size, accent: shown.accent ?? .controlAccentColor,
                                                              appearance: effectiveAppearance, scale: scale))
