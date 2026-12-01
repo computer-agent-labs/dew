@@ -19,6 +19,8 @@ extension DewAPIClient {
     public var reset: Bool?
     /// A push's changes the server didn't take: "stale" (a cookie set older than the server's), "too_large", "invalid".
     public var rejected: [Rejected]?
+    /// The account is sealed (encrypted sync), its epoch's key there or not yet (after Reset account).
+    public var sealed: Bool?
 
     public struct Rejected: Decodable, Sendable, Equatable {
       public var collection: String?
@@ -33,7 +35,8 @@ extension DewAPIClient {
     }
 
     public init(epoch: Int, seq: Int, records: [LiveRow], more: Bool, cursor: Int, doorbell: Doorbell? = nil, reset: Bool? = nil,
-                rejected: [Rejected]? = nil) {
+                rejected: [Rejected]? = nil, sealed: Bool? = nil) {
+      self.sealed = sealed
       self.epoch = epoch
       self.seq = seq
       self.records = records
@@ -45,13 +48,21 @@ extension DewAPIClient {
     }
   }
 
-  /// `POST /v1/sync/records {deviceId, epoch, after, changes, format, build}` → the rows since `after`, after the merge.
-  /// A reset account (`409 epoch_changed`) throws `LiveEpochChanged`; an account on a newer sync format
-  /// (`426 update_required`) throws `LiveUpdateRequired`.
-  public func pushRecords(_ changes: [LiveChange], deviceID: String, epoch: Int?, after: Int, token: String) async throws -> LivePage {
-    struct Body: Encodable { let deviceId: String; let epoch: Int?; let after: Int; let changes: [LiveChange]; let format: Int; let build: Int? }
+  /// `POST /v1/sync/records {deviceId, epoch, after, changes, format, build, keyId}` → the rows since `after`, after the
+  /// merge. A reset account (`409 epoch_changed`) throws `LiveEpochChanged`; an account on a newer sync format, or a
+  /// sealed account to a caller that doesn't seal (`426 update_required`), throws `LiveUpdateRequired`.
+  /// `keyID`: the account key the push's sealed records are sealed with; in a
+  /// sealed epoch the server takes them only under the account's. `sealing`: the caller seals and opens records (the
+  /// Mac's `LiveSyncService`, the iOS app's records source), so it sends `sealingHeader`.
+  public func pushRecords(_ changes: [LiveChange], deviceID: String, epoch: Int?, after: Int, keyID: String? = nil,
+                          sealing: Bool = false, token: String) async throws -> LivePage {
+    struct Body: Encodable {
+      let deviceId: String; let epoch: Int?; let after: Int; let changes: [LiveChange]; let format: Int; let build: Int?; let keyId: String?
+    }
     var r = try json("POST", "/v1/sync/records", token: token, body: Body(deviceId: deviceID, epoch: epoch, after: after, changes: changes,
-                                                                             format: LiveSyncFormat.current, build: LiveSyncFormat.build))
+                                                                             format: LiveSyncFormat.current, build: LiveSyncFormat.build,
+                                                                             keyId: keyID))
+    if sealing { r.setValue("1", forHTTPHeaderField: Self.sealingHeader) }
     r.timeoutInterval = 60
     do {
       return try Self.decode(LivePage.self, try await send(r))
@@ -63,19 +74,25 @@ extension DewAPIClient {
   }
 
   /// `GET /v1/sync/records?after=&limit=&format=`. An account on a newer sync format throws `LiveUpdateRequired`.
-  public func pullRecords(after: Int, limit: Int = 500, token: String) async throws -> LivePage {
+  /// `sealing` as for `pushRecords`.
+  public func pullRecords(after: Int, limit: Int = 500, sealing: Bool = false, token: String) async throws -> LivePage {
     var components = URLComponents(url: config.api("/v1/sync/records"), resolvingAgainstBaseURL: false)!
     components.queryItems = [URLQueryItem(name: "after", value: String(after)), URLQueryItem(name: "limit", value: String(limit)),
                              URLQueryItem(name: "format", value: String(LiveSyncFormat.current))]
     var r = request("GET", "/v1/sync/records", token: token)
     r.url = components.url
     r.cachePolicy = .reloadIgnoringLocalCacheData
+    if sealing { r.setValue("1", forHTTPHeaderField: Self.sealingHeader) }
     do {
       return try Self.decode(LivePage.self, try await send(r))
     } catch DewAPIError.http(status: 426, _) {
       throw LiveUpdateRequired()
     }
   }
+
+  /// The caller seals: the server answers a sealed account's records to a caller without it (an older Dew, the iOS app
+  /// until it seals too) with `426 update_required` ("Update Dew to keep syncing.").
+  nonisolated static let sealingHeader = "X-Dew-Sealing"
 }
 
 /// The format of the records this Dew reads and writes, sent with every

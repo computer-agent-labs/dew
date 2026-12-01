@@ -134,7 +134,7 @@ extension AppState {
     liveSync?.resettingAccount()
     Task { @MainActor [weak self] in
       do {
-        try await backend.api.clearSync(token: token)
+        try await backend.api.clearSync(sealing: true, token: token)
         _ = try? await backend.account.refreshUser()
         self?.showToast(ToastRequest(title: "Synced data deleted", subtitle: "Your pages on this Mac are unchanged.",
                                      icon: "icloud.slash", sentiment: .positive))

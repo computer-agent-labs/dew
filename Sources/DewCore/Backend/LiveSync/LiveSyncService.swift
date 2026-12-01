@@ -168,6 +168,33 @@ public final class LiveSyncService: LiveSyncTap {
   /// database).
   @ObservationIgnored private var shelvesBackupFailed: Double?
 
+  // MARK: Encrypted history
+
+  /// This Mac seals the account's history (`sync.encryptedHistory`): the first Mac to sync with it on makes the
+  /// account's key. Off for everyone until another Mac can approve a new one. An account another Mac sealed is
+  /// read and written sealed either way.
+  @ObservationIgnored public var sealsHistory = false
+  /// Where this Mac keeps the account's key (nil: never sealed here, in tests that don't seal).
+  @ObservationIgnored public var keyStore: (any SyncKeyStore)?
+  /// This Mac's copy of the account's key.
+  @ObservationIgnored private var historyKey: SyncKey? { didSet { hasHistoryKey = historyKey != nil; noteConfirmed() } }
+  public private(set) var hasHistoryKey = false
+  /// The key the account's history is sealed with (`synckey/account`'s `keyId`, kept in the state); nil: readable.
+  public private(set) var accountKeyID: String?
+  /// When the account's current recovery code was made, once the server has it under the account's key; nil: none
+  /// for its key, or not saved yet (offline, or on its way).
+  public private(set) var recoveryMade: Date?
+  /// The account live sync runs for (its settings, as the recovery code nudge's, are kept per account).
+  public var syncedAccountID: UUID? { accountID }
+  /// A recovery code can be made: this Mac has the account's key and the server has confirmed it's the account's
+  /// (`sealsRecords`, kept observable for the page and the nudge).
+  public private(set) var canMakeRecoveryCode = false
+  /// The key just came: the account's sealed visits are downloaded again, now readable.
+  @ObservationIgnored private var repullForKey = false
+
+  /// The account's history is sealed and this Mac can't read it yet: its own visits wait, the other Macs' aren't shown.
+  public var needsHistoryKey: Bool { accountKeyID != nil && !hasHistoryKey }
+
   public init(backend: DewBackend, sources: LiveSyncSources, session: SessionStore?, history: HistoryStore?) {
     account = backend.account
     api = backend.api
@@ -226,6 +253,14 @@ public final class LiveSyncService: LiveSyncTap {
     isActive = true
     lastError = nil
     keepPauseReason()
+    do {
+      historyKey = try keyStore?.load(account: id.uuidString)
+    } catch {
+      historyKey = nil
+      FlightJournal.shared.note(.syncError, note: "keychain load")
+    }
+    accountKeyID = nil
+    recoveryMade = nil
     Task { [weak self] in
       guard let self else { return }
       var loaded = (state: LiveSyncState(), fresh: true)
@@ -242,6 +277,7 @@ public final class LiveSyncService: LiveSyncTap {
         LiveSyncRecords.takeButtonsAnOlderBuildKept(loaded.state, into: p)
         LiveSyncRecords.takeUsageStatsAnOlderBuildKept(loaded.state, into: p)
       }
+      self.mirrorKeys()
       self.session?.liveTap = self
       self.observeSettings()
       // Agents' threads checked and stamped with this Mac before anything is compared.
@@ -889,8 +925,30 @@ public final class LiveSyncService: LiveSyncTap {
         // Another Mac's reset: this Mac's session doesn't go up into the emptied account; it waits for that Mac's and
         // then asks. Its own reset: it goes up again at once.
         if !ledger.state.resetHere { fresh.afterReset = nowMS }
+        // This Mac's Reset account of a sealed account: the new epoch gets a key.
+        if ledger.state.resetHere { fresh.historyKeys.wantsKey = ledger.state.historyKeys.wantsKey }
+        // The key across the reset (a plain Reset account keeps it). On the Mac that reset without
+        // asking for a new one, it goes into the new epoch again with its recovery wrap (`sealHistoryIfDue`); on the
+        // others it's kept until the new epoch's key record names the key (`noteKeys`, `mirrorKeys`). A new key: it goes.
+        let old = ledger.state.historyKeys
+        let kept = ledger.state.resetHere ? old.kept : historyKey?.id
+        if let kept, historyKey?.id == kept {
+          fresh.historyKeys.kept = kept
+          if ledger.state.resetHere, old.recoveryKeyID == kept, let wrapped = old.recoveryWrapped {
+            fresh.historyKeys.recoveryWrapped = wrapped
+            fresh.historyKeys.recoveryKeyID = kept
+            fresh.historyKeys.recoveryMade = old.recoveryMade
+          }
+        }
         ledger.replace(with: fresh)
         resetShelvesWait()
+        if fresh.historyKeys.kept == nil {
+          // The old epoch's key sealed records that are gone, and the account gets a new one (the resetting Mac makes
+          // it; the others wait for its session, `afterReset`).
+          keyStore?.delete(account: accountID.uuidString)
+          historyKey = nil
+        }
+        mirrorKeys()
         try? await history?.markAllUnsynced()
         guard same() else { return }
         try await exchange(token: token, same: same)
@@ -938,6 +996,10 @@ public final class LiveSyncService: LiveSyncTap {
   /// half-way through its upload and never comes back doesn't keep this Mac's Shelves from syncing for good.
   private func meetShelves(same: () -> Bool) async {
     guard let ledger, !ledger.state.shelvesJoined, !ledger.state.joining, ledger.state.afterReset == nil else { return }
+    // Not without the account's key: its sealed rows aren't here, so the account
+    // would look empty, this Mac's own would meet nothing, and the account's would come in beside them once the key does
+    // (a Mac that imported Chrome's bookmarks, then signed in to a sealed account, with two of each). They meet then.
+    guard !needsHistoryKey else { return }
     let prefix = LiveSyncRecords.bookmark + "/"
     func own() -> Set<String> { Set(library.shelfItems.keys.filter { ledger.state.base[prefix + $0] == nil }) }
     // A Mac with no Shelves of its own has nothing to meet twice: it takes what's there now.
@@ -1032,16 +1094,38 @@ public final class LiveSyncService: LiveSyncTap {
 
   private func exchange(token: String, same: () -> Bool) async throws {
     guard let ledger else { return }
+    if joinRestartDue {
+      joinRestartDue = false
+      if ledger.state.joining {
+        ledger.mutate { state -> Set<String> in
+          state.epoch = nil
+          return []
+        }
+        writeState()
+      }
+    }
     if ledger.state.epoch == nil {
       // The first sync for this account here (or after a reset): the server's records first, page by page.
-      let fresh = ledger.state.base.isEmpty
+      // A join started again for the key (`restartJoinForKey`) is still the same join: fresh if the first one was.
+      let fresh = ledger.state.joining ? ledger.state.joinedFresh : ledger.state.base.isEmpty
       var state = LiveSyncState()
-      state.epoch = (try await api.pullRecords(after: 0, limit: 1, token: token)).epoch
+      let first = try await api.pullRecords(after: 0, limit: 1, sealing: true, token: token)
+      state.epoch = first.epoch
       serverAnswers += 1
+      // A sealed account (its key there or not yet): nothing of the sealed collections goes up from here without it.
+      state.historyKeys.serverSealed = first.sealed == true
       state.joining = true
       state.joinedFresh = fresh
       state.detached = ledger.state.detached
       state.afterReset = ledger.state.afterReset
+      state.historyKeys.wantsKey = ledger.state.historyKeys.wantsKey
+      // The key kept across a Reset account, with the recovery wrap the Mac that reset sends again (`sealHistoryIfDue`).
+      state.historyKeys.kept = ledger.state.historyKeys.kept
+      if let kept = state.historyKeys.kept, ledger.state.historyKeys.recoveryKeyID == kept {
+        state.historyKeys.recoveryWrapped = ledger.state.historyKeys.recoveryWrapped
+        state.historyKeys.recoveryKeyID = kept
+        state.historyKeys.recoveryMade = ledger.state.historyKeys.recoveryMade
+      }
       // Rejoining after a reset: the keyboard met this account's before (a new account's state starts without it).
       state.commandsJoined = ledger.state.commandsJoined
       state.webextJoined = ledger.state.webextJoined
@@ -1057,17 +1141,28 @@ public final class LiveSyncService: LiveSyncTap {
       try await finishJoin(token: token, same: same)
       guard same(), !ledger.state.joining else { return }
     }
+    // The account's key first, when this Mac is to make it: no visit goes up readable just before.
+    _ = await sealHistoryIfDue()
     // This sync pushes whatever is pending now: a push scheduled for it isn't needed any more.
     pushTask?.cancel()
     pushTask = nil
     pushDue = nil
     var pushed = false
     var pushes = 0
+    // A key record refused goes again at the next sync, not at every pass of this one.
+    var refusedThisSync = Set<String>()
     for _ in 0..<40 {
       // At most 500 changes and about 3 MB a push (the server takes 4).
       let includeCookies = syncsCookies
       var budget = Self.pushBytes
-      let chosen = Self.within(&budget, LiveSyncEngine.changes(ledger.state, includeCookies: includeCookies,
+      // The key records first, and counted: a push carries at most `pushChanges` changes in all (the server refuses one
+      // with more whole, and nothing would ever go).
+      let unsentKeys = keyChanges().filter { !refusedThisSync.contains($0.name) }
+      let keys = Self.within(&budget, unsentKeys.map(\.change))
+      // A sealed account's records go up only sealed: without the key here (or before it's made) they wait, and the
+      // rest are picked from what can go (thousands held mustn't fill the push and keep the others back).
+      let chosen = Self.within(&budget, LiveSyncEngine.changes(holdsSealed ? Self.withoutSealed(ledger.state) : ledger.state,
+                                                               limit: Self.pushChanges - keys.count, includeCookies: includeCookies,
                                                                skipping: blockedAgentWrites(ledger.state)))
       // Its deletes are on their way: one undone since goes up again as a record made after it (`LiveSyncEngine.diff`).
       // (The agent checks after the wait below keep every delete, so these are the deletes that go.)
@@ -1076,7 +1171,9 @@ public final class LiveSyncService: LiveSyncTap {
       }
       // What the changes were made from (a cookie check may note more while the visits are read).
       let sent = ledger.state.pending
-      let fetched = try await pendingVisits(limit: 500 - chosen.count)
+      // A sealed account's visits go up only sealed: without the key here they wait (`needsHistoryKey`), as they do on
+      // a Mac that seals while the account's key isn't made yet (another Mac's Reset account, whose Mac makes it).
+      let fetched = holdsSealed ? [] : try await pendingVisits(limit: Self.pushChanges - chosen.count - keys.count)
       guard same() else { return }
       // Agents' threads' privacy and retirements as they are now, after the wait: checked again, as a source may have
       // gone during it.
@@ -1088,18 +1185,35 @@ public final class LiveSyncService: LiveSyncTap {
       }
       let visits = Self.within(&budget, fetched.map(Self.change))
       if visits.count < fetched.count { visitsPending = true }
-      guard !changes.isEmpty || !visits.isEmpty else { break }
+      guard !changes.isEmpty || !keys.isEmpty || !visits.isEmpty else { break }
       // Caught up again only once this push's answer, and any pull after it, reach the end (a later pull cut off must
       // not leave an earlier one's word standing).
       caughtUp = false
-      let page = try await api.pushRecords(changes + visits, deviceID: config.deviceID, epoch: ledger.state.epoch,
-                                           after: ledger.state.cursor, token: token)
+      let page = try await api.pushRecords(keys + changes.map(sealOut) + visits.map(sealOut), deviceID: config.deviceID, epoch: ledger.state.epoch,
+                                           after: ledger.state.cursor, keyID: sealsRecords ? historyKey?.id : nil, sealing: true, token: token)
       serverAnswers += 1
       guard same() else { return }
+      noteSealed(page)
       if page.epoch != ledger.state.epoch { throw LiveEpochChanged() }
       if page.reset == true { try await redownload(token: token, same: same); return }
-      try await history?.markSynced(visits.map(\.id))
-      let refused = refuse(page.rejected ?? [], sent: sent)
+      let rejected = (page.rejected ?? []).map(plainRejected)
+      // A readable visit refused because another Mac sealed the account meanwhile stays unsynced: it goes up again,
+      // sealed, once this Mac has the key. Any other refusal (too large, say) is final, as
+      // before: kept unsynced it would be sent again at every sync, and enough of them would stall history.
+      let sealedMeanwhile = !sealsRecords && (accountKeyID != nil || ledger.state.historyKeys.serverSealed)
+      let refusedVisits = sealedMeanwhile
+        ? Set(rejected.filter { $0.collection == LiveSyncRecords.visit && $0.reason == "invalid" }.compactMap(\.id)) : []
+      try await history?.markSynced(visits.map(\.id).filter { !refusedVisits.contains($0) })
+      // A key record refused (a recovery wrap judged against a key that changed meanwhile) is sent again; a lost key
+      // race clears them all (`lostKeyRace`).
+      let refusedKeys = Set(rejected.filter { $0.collection == LiveSyncRecords.syncKey }.compactMap(\.id))
+      let names = Set(unsentKeys.prefix(keys.count).map(\.name))
+      let sentKeys = names.filter { !refusedKeys.contains($0 == "migrated" ? "account" : $0) }
+      refusedThisSync.formUnion(names.subtracting(sentKeys))
+      if !sentKeys.isEmpty { ledger.mutate { state -> Set<String> in state.historyKeys.unsent.subtract(sentKeys); return [] } }
+      // Another Mac's key got in first: this Mac's goes, and the account's comes with a download of everything.
+      if rejected.contains(where: { $0.collection == LiveSyncRecords.syncKey && $0.id == "account" && $0.reason == "stale" }) { lostKeyRace() }
+      let refused = refuse(rejected, sent: sent)
       var answered = try await take(page.records, cursor: page.more ? nil : page.cursor)
       if page.more { answered.formUnion(try await pullPages(after: page.cursor, token: token, same: same).keys) }
       guard same() else { return }
@@ -1116,6 +1230,15 @@ public final class LiveSyncService: LiveSyncTap {
     // Years of history go up over several syncs, one after the other; so does a first upload of 20,000 bookmarks, or a
     // 20,000-page delete, without leaving what's behind it (the workspaces' changes) for the next poll.
     if visitsPending || (pushes == 40 && hasSendableChanges) { schedulePush(urgent: true) }
+    if repullForKey {
+      repullForKey = false
+      try await redownload(token: token, same: same)
+      guard same() else { return }
+      // What this Mac has and the server doesn't (a field the scrub emptied, its own changes held without the key)
+      // goes up, sealed.
+      noteEverything()
+    }
+    if await sealHistoryIfDue() { schedulePush(urgent: true) }
     if !pushed {
       let pulled = try await pullPages(after: ledger.state.cursor, token: token, same: same)
       ringable(pulled.doorbell, token: token)
@@ -1124,6 +1247,15 @@ public final class LiveSyncService: LiveSyncTap {
   }
 
   nonisolated static let pushBytes = 3_000_000
+  /// The most changes a push carries, every kind together (the server's `MAX_CHANGES`).
+  nonisolated static let pushChanges = 500
+
+  /// `state` with its sealed collections' pending changes left out (they wait for the account's key).
+  nonisolated static func withoutSealed(_ state: LiveSyncState) -> LiveSyncState {
+    var out = state
+    out.pending = state.pending.filter { !isSealedCollection($0.key) }
+    return out
+  }
 
   /// The first of `changes` that fit in `budget` bytes (JSON), taken from it.
   static func within(_ budget: inout Int, _ changes: [LiveChange]) -> [LiveChange] {
@@ -1158,8 +1290,16 @@ public final class LiveSyncService: LiveSyncTap {
       guard let collection = r.collection, let id = r.id else { return nil }
       return LiveRecordKey(collection, Self.canonicalID(id)).string
     })
+    // Readable changes refused because another Mac sealed the account while they were on their way: kept, held
+    // (`holdsSealed`) until this Mac has the key, then sent sealed. Not ones this Mac sealed.
+    let sealedMeanwhile = !sealsRecords && (accountKeyID != nil || ledger.state.historyKeys.serverSealed)
+    let heldForKey = sealedMeanwhile ? Set(rejected.filter { $0.reason == "invalid" }.compactMap { r -> String? in
+      guard let collection = r.collection, let id = r.id, LiveSyncRecords.sealedFields[collection] != nil else { return nil }
+      return LiveRecordKey(collection, Self.canonicalID(id)).string
+    }) : []
     ledger.mutate { state -> Set<String> in
       for k in keys {
+        if heldForKey.contains(k) { continue }
         if stale.contains(k), state.pending[k]?.cleared == true, sent[k]?.cleared != true { continue }
         if stale.contains(k), state.base[k]?.isDeleted == false, state.unapplied.insert(k).inserted {
           state.shown[k] = LiveSyncEngine.expectedFields(k, state)
@@ -1184,10 +1324,11 @@ public final class LiveSyncService: LiveSyncTap {
     while same() {
       // Caught up again only once this pull reaches the end.
       caughtUp = false
-      let page = try await api.pullRecords(after: cursor, token: token)
+      let page = try await api.pullRecords(after: cursor, sealing: true, token: token)
       serverAnswers += 1
       guard same() else { return (nil, keys) }
       if page.epoch != ledger.state.epoch { throw LiveEpochChanged() }
+      noteSealed(page)
       if page.reset == true {
         if ledger.state.joining { ledger.mutate { $0.cursor = 0; return [] }; cursor = 0; continue }
         try await redownload(token: token, same: same)
@@ -1209,6 +1350,12 @@ public final class LiveSyncService: LiveSyncTap {
     guard let ledger else { return }
     let doorbell = try await pullPages(after: ledger.state.cursor, token: token, same: same).doorbell
     guard same() else { return }
+    // A sealed account this Mac can't open yet: its sidebar isn't here, so the question would
+    // count nothing and the join would combine without asking. The join waits for the key (nothing of this Mac's goes
+    // up), and starts again once it has it (`restartJoinForKey`).
+    // The key came during this very download (`restartJoinForKey`): rows it couldn't open earlier aren't here yet, so
+    // the join waits for its restart rather than finishing on part of the account.
+    guard !needsHistoryKey, !joinRestartDue else { return }
     var choice = LiveJoinChoice.combine
     var asking: LiveJoinQuestion?
     if asksJoin != nil, let found = self.question(for: ledger.state, evenIfEmpty: true) {
@@ -1300,6 +1447,20 @@ public final class LiveSyncService: LiveSyncTap {
     }
   }
 
+  /// The key came while a join waited for it (`finishJoin`): the join starts over, so every record comes in readable and
+  /// the question counts the account's session. False when no join waited.
+  /// The restart waits for the next exchange (`joinRestartDue`): clearing the epoch in the middle of one would read as
+  /// another Mac's Reset account there, which lets the key go.
+  private func restartJoinForKey() -> Bool {
+    guard let ledger, ledger.state.joining else { return false }
+    joinRestartDue = true
+    runAgain = true
+    return true
+  }
+
+  /// A join that waited for the key starts over at the next exchange (`restartJoinForKey`).
+  @ObservationIgnored private var joinRestartDue = false
+
   // MARK: Joining with a session of this Mac's own
 
   /// What "Use your account's session" replaces: the sidebar. Profiles, sites, rules and settings merge as in
@@ -1356,11 +1517,20 @@ public final class LiveSyncService: LiveSyncTap {
   /// "Reset account" here, about to clear the account (`done: false`: it failed). The epoch change that follows is this
   /// Mac's own: it joins the new epoch at once, without waiting. Saved, so a quit in between doesn't make it wait. With
   /// live sync off, it's written to this data's saved state for when it next runs.
-  public func resettingAccount(done: Bool = true) {
+  /// A sealed account stays sealed and keeps its key: this Mac sends the same
+  /// key and recovery wrap into the new epoch, and the other Macs carry on with no approval. `newKey`, or a Mac without
+  /// the account's key: a new key, which every other device is let in to again (Allow or the new recovery code).
+  public func resettingAccount(done: Bool = true, newKey: Bool = false) {
     resetMarks += 1
     if let ledger {
+      let sealed = resetKeepsKey != nil
+      let keeps = done && resetKeepsKey == true && !newKey ? historyKey?.id : nil
       ledger.mutate { state -> Set<String> in
         state.resetHere = done
+        // An account that was sealed stays so after a Reset account from any Mac: the new epoch gets a key.
+        if done, sealed { state.historyKeys.wantsKey = true }
+        if !done { state.historyKeys.wantsKey = false }
+        state.historyKeys.kept = keeps
         return []
       }
       writeState()
@@ -1436,15 +1606,18 @@ public final class LiveSyncService: LiveSyncTap {
     var cursor = 0
     while true {
       guard same() else { return }
-      let page = try await api.pullRecords(after: cursor, token: token)
+      let page = try await api.pullRecords(after: cursor, sealing: true, token: token)
       serverAnswers += 1
       guard same(), page.reset != true else { return }
       if page.epoch != ledger.state.epoch { throw LiveEpochChanged() }
+      noteSealed(page)
       present.formUnion(try await take(page.records, cursor: nil))
       cursor = page.cursor
       if !page.more { break }
     }
+    // Without the account's key the sealed cookie sets can't be read: their absence here isn't a delete.
     let gone = ledger.state.base.keys.filter { !present.contains($0) && ledger.state.pending[$0]?.create != true }
+      .filter { key in !(needsHistoryKey && LiveSyncRecords.sealedFields.keys.contains { key.hasPrefix($0 + "/") }) }
       .compactMap(LiveRecordKey.init(string:))
     let missing = gone.map { LiveRow(collection: $0.collection, id: $0.id, seq: 0, device: "", deleted: true, deletedAt: 0) }
     try await take(missing, cursor: cursor)
@@ -1455,13 +1628,30 @@ public final class LiveSyncService: LiveSyncTap {
   @discardableResult
   private func take(_ rows: [LiveRow], cursor: Int?) async throws -> Set<String> {
     guard let ledger else { return [] }
-    let rows = rows.map(Self.canonical)
+    // The key rows first: the answer that confirms this Mac's key can carry readable rows too, which must be noted to
+    // go up sealed (`openIn`).
+    noteKeys(rows.filter { $0.collection == LiveSyncRecords.syncKey }.map(Self.canonical))
+    let rows = rows.compactMap(openIn).map(Self.canonical).map(keepingScrubbed)
+    if !cameReadable.isEmpty {
+      let came = cameReadable
+      cameReadable = []
+      ledger.mutate { state -> Set<String> in
+        state.historyKeys.cameReadable.formUnion(came)
+        return []
+      }
+    }
     if rows.contains(where: { !$0.device.isEmpty && $0.device != config.deviceID }) { onAnotherMac?() }
     let visits = rows.filter { $0.collection == LiveSyncRecords.visit && !$0.deleted && $0.device != config.deviceID }
     let clears = rows.filter { $0.collection == LiveSyncRecords.historyClear && !$0.deleted && $0.device != config.deviceID }
-    let kept = rows.filter { $0.collection != LiveSyncRecords.visit }
+    let kept = rows.filter { $0.collection != LiveSyncRecords.visit && $0.collection != LiveSyncRecords.syncKey }
     if let history {
       let inserted = try await history.insertSyncedVisits(visits.compactMap(Self.visit))
+      // Another Mac's visits that came readable while this Mac seals: sent again, sealed.
+      let readableVisits = visits.filter { !SyncKey.isOpaqueID($0.id) }.map(\.id)
+      if holdsAccountKey, !readableVisits.isEmpty {
+        try await history.markUnsynced(readableVisits)
+        visitsPending = true
+      }
       // What was synced then goes; this Mac's history the other Mac never had stays.
       for row in clears {
         guard let until = row.fields["until"]?.number else { continue }
@@ -1652,9 +1842,466 @@ public final class LiveSyncService: LiveSyncTap {
     return LiveChange(collection: LiveSyncRecords.visit, id: v.uuid, set: fields, create: true)
   }
 
+  /// A server's visit row (opened, `openIn`) as history.
   static func visit(_ row: LiveRow) -> HistoryStore.SyncedVisit? {
     guard let url = row.fields["url"]?.string, let time = row.fields["time"]?.number else { return nil }
     return HistoryStore.SyncedVisit(uuid: row.id, url: url, title: row.fields["title"]?.string, time: Date(timeIntervalSince1970: time))
+  }
+
+  // MARK: Sealing at the API's edge
+
+  /// The account's records are sealed, this Mac has the key, and the server has confirmed it's the account's.
+  private var sealsRecords: Bool {
+    guard let historyKey else { return false }
+    return accountKeyID == historyKey.id && ledger?.state.historyKeys.serverKeyID == historyKey.id
+  }
+  /// Sealed collections wait: the account is (or is about to be) sealed and this Mac can't seal for it yet (no key, or
+  /// its key not confirmed by the server), or this Mac seals and the key isn't made yet. With `sync.encryptedHistory`
+  /// on, nothing readable goes into a sealed field.
+  /// Changes to sealed collections wait: the account is sealed and this Mac can't seal for it yet (no key here, or not
+  /// confirmed), or it's to make the key, or the server says the account is sealed with no key in this epoch yet (after
+  /// Reset account: the server takes nothing of them until a Mac sends the new key).
+  private var holdsSealed: Bool {
+    (accountKeyID != nil && !sealsRecords) || (accountKeyID == nil && (makesKey || ledger?.state.historyKeys.serverSealed == true))
+  }
+
+  /// Keeps what the server says of the account's sealing (`historyKeys.serverSealed`).
+  private func noteSealed(_ page: DewAPIClient.LivePage) {
+    guard let ledger, ledger.state.historyKeys.serverSealed != (page.sealed == true) else { return }
+    ledger.mutate { state -> Set<String> in
+      state.historyKeys.serverSealed = page.sealed == true
+      return []
+    }
+  }
+  /// This Mac makes the account's key when it has none: `sync.encryptedHistory` on, or Reset account here on a sealed
+  /// account.
+  private var makesKey: Bool { sealsHistory || ledger?.state.historyKeys.wantsKey == true }
+  /// This Mac holds the key the account is sealed with (or is about to be: made here, not confirmed yet).
+  private var holdsAccountKey: Bool { historyKey != nil && accountKeyID == historyKey?.id }
+  /// Opaque ids back to the model's, learnt when sealing and opening.
+  @ObservationIgnored private var plainIDs: [String: String] = [:]
+  /// Records of sealed collections that came readable in the page being taken, collected by `openIn` and kept in
+  /// `historyKeys.cameReadable` (`take`).
+  @ObservationIgnored private var cameReadable = Set<String>()
+
+  /// A change as it goes up (`LiveSyncRecords.sealedFields`): each sealed field's value sealed for its record and field,
+  /// the id opaque where it would say something; times, compare-and-set and the rest as they are. Unsealed while the
+  /// account isn't (or the change's collection isn't sealed).
+  private func sealOut(_ change: LiveChange) -> LiveChange {
+    guard let sealed = LiveSyncRecords.sealedFields[change.collection], sealsRecords, let historyKey else { return change }
+    var out = change
+    let opaque = LiveSyncRecords.opaqueIDs.contains(change.collection)
+    if opaque {
+      out.id = historyKey.opaqueID(change.collection, change.id)
+      plainIDs[out.id] = change.id
+    }
+    if let set = change.set {
+      var fields = set
+      for (field, pair) in set where sealed.contains(field) && pair.count == 2 && pair[0] != .null {
+        let value = historyKey.seal(pair[0], collection: change.collection, id: out.id, field: field, plainID: opaque ? change.id : nil)
+        fields[field] = [.string(value), pair[1]]
+      }
+      // A sealed cookie set says beside it whether it's empty, so the server still finds a wipe (`cookieWipe`): no more than
+      // an empty readable set would say.
+      if change.collection == LiveSyncRecords.cookies, let pair = set[LiveCookies.field], pair.count == 2 {
+        var empty = false
+        if case .array(let list) = pair[0] { empty = list.isEmpty }
+        fields["empty"] = [.bool(empty), pair[1]]
+      }
+      out.set = fields
+    }
+    return out
+  }
+
+  /// A server row as the model knows it: sealed fields opened, an opaque id back to its own; nil when this Mac can't
+  /// (no key: the row waits, and is never taken as a delete). A row from before the account was sealed comes as it is.
+  private func openIn(_ row: LiveRow) -> LiveRow? {
+    // A sealed cookie set's `empty` is for the server only (`sealOut`).
+    var row = row
+    if row.collection == LiveSyncRecords.cookies { row.fields["empty"] = nil }
+    guard let sealed = LiveSyncRecords.sealedFields[row.collection] else { return row }
+    // An account that isn't sealed has only readable values, whatever they look like (a title "e1.…" is a title).
+    guard accountKeyID != nil || ledger?.state.historyKeys.serverSealed == true else { return row }
+    let opaque = SyncKey.isOpaqueID(row.id)
+    guard opaque || row.fields.contains(where: { sealed.contains($0.key) && SyncKey.isSealed($0.value) }) else {
+      // Readable, in an account this Mac holds the key to: sent again sealed (visits through their own list).
+      if holdsAccountKey, row.collection != LiveSyncRecords.visit, !row.deleted, row.fields.contains(where: { sealed.contains($0.key) && $0.value != .null }) {
+        // Under the key the state keeps it by (`canonical`: ids as the model writes them).
+        cameReadable.insert(Self.canonical(row).key.string)
+      }
+      return row
+    }
+    guard let historyKey else { return nil }
+    var out = row
+    var plain: String?
+    for (field, value) in row.fields where sealed.contains(field) && SyncKey.isSealed(value) {
+      guard let text = value.string, let opened = historyKey.open(text, collection: row.collection, id: row.id, field: field) else { return nil }
+      out.fields[field] = opened.value
+      plain = plain ?? opened.plainID
+    }
+    if opaque {
+      // The id sealed inside must be the one the row is under (a row moved to another id doesn't open).
+      guard let id = plain ?? plainID(row.collection, row.id, key: historyKey), historyKey.opaqueID(row.collection, id) == row.id else { return nil }
+      plainIDs[row.id] = id
+      out.id = id
+    }
+    return out
+  }
+
+  /// A version's record from a restore's answer (`LiveVersions.opened`, for `addBack`): sealed fields opened with the
+  /// account's key; nil when this Mac can't open it (no key, another key, a record moved), so no sealed text is ever
+  /// shown. Unlike `openIn`, nothing is noted to go up: the records are of a workspace private here.
+  func openedRestored(_ record: LiveRestoreResult.Record) -> LiveRestoreResult.Record? {
+    guard let sealed = LiveSyncRecords.sealedFields[record.collection] else { return record }
+    guard !SyncKey.isOpaqueID(record.id) else { return nil }
+    var out = record
+    for (field, value) in record.fields where sealed.contains(field) && SyncKey.isSealed(value) {
+      guard let historyKey, let text = value.string,
+            let opened = historyKey.open(text, collection: record.collection, id: record.id, field: field) else { return nil }
+      out.fields[field] = opened.value
+    }
+    return out
+  }
+
+  /// A sealed field the server's scrub emptied (null at time 0) that this Mac still has a value for keeps it: a Mac
+  /// with the account's key sends it again sealed (`cameReadable`), one without keeps it and sends it once it has the
+  /// key.
+  private func keepingScrubbed(_ row: LiveRow) -> LiveRow {
+    guard !row.deleted, let sealed = LiveSyncRecords.sealedFields[row.collection], let base = ledger?.state.base[row.key.string],
+          !base.isDeleted else { return row }
+    var out = row
+    for field in sealed where row.fields[field] == .null && (row.times[field] ?? 0) == 0 {
+      guard let kept = base.fields[field], kept != .null else { continue }
+      out.fields[field] = kept
+      // Resealed once this Mac seals (now, or when the key comes).
+      cameReadable.insert(row.key.string)
+    }
+    return out
+  }
+
+  /// An opaque id's own, from what was sealed or opened here, else from the records of that collection this Mac has
+  /// (a tombstone has no field to open).
+  private func plainID(_ collection: String, _ opaqueID: String, key: SyncKey) -> String? {
+    if let known = plainIDs[opaqueID] { return known }
+    for k in ledger.map({ Array($0.state.base.keys) }) ?? [] where k.hasPrefix(collection + "/") {
+      let plain = String(k.dropFirst(collection.count + 1))
+      plainIDs[key.opaqueID(collection, plain)] = plain
+    }
+    return plainIDs[opaqueID]
+  }
+
+  private func plainRejected(_ r: DewAPIClient.LivePage.Rejected) -> DewAPIClient.LivePage.Rejected {
+    guard let id = r.id, let plain = plainIDs[id] else { return r }
+    var out = r
+    out.id = plain
+    return out
+  }
+
+  /// This Mac's key lost to another Mac's in the same epoch (both turned sealing on at once): it goes, and everything
+  /// is downloaded again for the account's key (whose row this Mac may have taken before), and then the code.
+  private func lostKeyRace() {
+    guard let ledger, let accountID else { return }
+    keyStore?.delete(account: accountID.uuidString)
+    historyKey = nil
+    ledger.mutate { state -> Set<String> in
+      state.historyKeys = LiveSyncState.HistoryKeys()
+      return []
+    }
+    mirrorKeys()
+    repullForKey = true
+  }
+
+  // MARK: The account's key
+
+  /// A record of a sealed collection marked to go up whole, so each sealed field goes sealed: the server's fields this
+  /// Mac's pending change doesn't already carry are added to it (a change already pending keeps its own newer values).
+  nonisolated static func reseal(_ k: String, base: LiveSyncState.Base, at: Double, state: inout LiveSyncState) {
+    // One deleted here goes as its delete.
+    guard state.pending[k]?.delete == nil else { return }
+    var pending = state.pending[k] ?? LiveSyncState.Pending()
+    pending.create = true
+    if k.hasPrefix(LiveSyncRecords.cookies + "/"), pending.base == nil { pending.base = base.times[LiveCookies.field] ?? 0 }
+    // Just after the server's time when that's later (another Mac's clock ahead of this one's): this Mac's engine keeps a
+    // pending value only over an older one, and the server takes the sealed value whatever the times.
+    for (field, value) in base.fields where pending.fields[field] == nil {
+      pending.fields[field] = LiveSyncState.PendingField(value: value, time: max(at, (base.times[field] ?? 0) + 1))
+      pending.resealing = (pending.resealing ?? []).union([field])
+    }
+    state.pending[k] = pending
+  }
+
+  /// A record key (`collection/id`) of a sealed collection.
+  nonisolated static func isSealedCollection(_ key: String) -> Bool {
+    LiveSyncRecords.sealedFields.keys.contains { key.hasPrefix($0 + "/") }
+  }
+
+  /// The service's own mirrors of the state's key records (observed by Settings and the recovery page).
+  private func mirrorKeys() {
+    let keys = ledger?.state.historyKeys ?? LiveSyncState.HistoryKeys()
+    accountKeyID = keys.keyID
+    let saved = keys.keyID != nil && keys.recoveryKeyID == keys.keyID && keys.serverRecoveryWrapped == keys.recoveryWrapped
+      && !keys.unsent.contains("recovery")
+    recoveryMade = saved ? keys.recoveryMade.map { Date(timeIntervalSince1970: $0 / 1000) } : nil
+    defer { noteConfirmed() }
+    // A key kept here that isn't the account's (it started over on another Mac) is set aside, not deleted: if the
+    // server named another key by mistake, it isn't lost.
+    if let historyKey, let keyID = keys.keyID, historyKey.id != keyID, let accountID {
+      setAside(historyKey, account: accountID)
+      self.historyKey = nil
+    }
+  }
+
+  /// A key this Mac kept that the account no longer names, set aside (`SyncKeyStore.setAside`). If that fails it stays
+  /// where it is (unused: it isn't the account's), and setting it aside is tried again next launch.
+  private func setAside(_ key: SyncKey, account: UUID) {
+    do {
+      try keyStore?.setAside(key, account: account.uuidString)
+    } catch {
+      FlightJournal.shared.note(.syncError, note: "keychain set aside")
+    }
+  }
+
+  private func noteConfirmed() {
+    let confirmed = sealsRecords
+    if canMakeRecoveryCode != confirmed { canMakeRecoveryCode = confirmed }
+  }
+
+  /// The account's `synckey` rows into the state: which key seals its history, whether the first Mac finished, the
+  /// recovery wrap.
+  private func noteKeys(_ rows: [LiveRow]) {
+    guard let ledger, rows.contains(where: { !$0.deleted }) else { return }
+    ledger.mutate { state -> Set<String> in
+      for row in rows where !row.deleted {
+        switch row.id {
+        case "account":
+          if let id = row.fields["keyId"]?.string {
+            state.historyKeys.keyID = id
+            state.historyKeys.serverKeyID = id
+            // The new epoch's key: the one kept across the reset is the account's (carry on) or it isn't (set aside, and
+            // this Mac asks for the new one: `mirrorKeys`).
+            state.historyKeys.kept = nil
+          }
+          if let made = row.fields["made"]?.number { state.historyKeys.made = made }
+          if let migrated = row.fields["migrated"]?.number { state.historyKeys.migrated = migrated }
+        case "recovery":
+          guard let wrapped = row.fields["wrapped"]?.string, let id = row.fields["keyId"]?.string else { continue }
+          state.historyKeys.serverRecoveryWrapped = wrapped
+          // A code made here and still on its way stays this Mac's until the server answers it (taken or refused).
+          if state.historyKeys.unsent.contains("recovery") { continue }
+          state.historyKeys.recoveryWrapped = wrapped
+          state.historyKeys.recoveryKeyID = id
+          state.historyKeys.recoveryMade = row.fields["made"]?.number
+        default: break
+        }
+      }
+      return []
+    }
+    mirrorKeys()
+  }
+
+  /// The key records made here that haven't reached the server, as changes (from the state, so a quit in between
+  /// loses none).
+  private func keyChanges() -> [(name: String, change: LiveChange)] {
+    guard let keys = ledger?.state.historyKeys, !keys.unsent.isEmpty else { return [] }
+    var out: [(String, LiveChange)] = []
+    if keys.unsent.contains("account"), let id = keys.keyID {
+      let at = keys.made ?? nowMS
+      out.append(("account", LiveChange(collection: LiveSyncRecords.syncKey, id: "account",
+                                        set: ["keyId": [.string(id), .number(at)], "made": [.number(at), .number(at)]], create: true)))
+    }
+    if keys.unsent.contains("migrated"), let at = keys.migrated {
+      // Every change to the account's key record names the key.
+      out.append(("migrated", LiveChange(collection: LiveSyncRecords.syncKey, id: "account",
+                                         set: ["keyId": [.string(keys.keyID ?? ""), .number(keys.made ?? at)], "migrated": [.number(at), .number(at)]])))
+    }
+    if keys.unsent.contains("recovery"), let wrapped = keys.recoveryWrapped, let id = keys.recoveryKeyID, let at = keys.recoveryMade,
+       id == keys.keyID, keys.serverKeyID == id {
+      out.append(("recovery", LiveChange(collection: LiveSyncRecords.syncKey, id: "recovery",
+                                         set: ["wrapped": [.string(wrapped), .number(at)], "keyId": [.string(id), .number(at)],
+                                               "made": [.number(at), .number(at)]], create: true)))
+    }
+    return out
+  }
+
+  /// Seals the account's history when it's due: the first Mac with `sealsHistory` makes the key once the join is done
+  /// (not while it waits for another Mac's Reset account, whose Mac may be making one), and sends its visits again,
+  /// sealed; once they're all up, `migrated` lets the server drop the readable ones. True: something to push.
+  private func sealHistoryIfDue() async -> Bool {
+    guard let ledger, !ledger.state.joining, let accountID else { return false }
+    let keys = ledger.state.historyKeys
+    // A key kept here for this epoch but never published (quit between the Keychain and the state): published now.
+    let unpublished = keys.keyID == nil && historyKey != nil && keys.making == historyKey?.id
+    // The account's key kept across this Mac's own Reset account (`resettingAccount`): sent again, not a new one.
+    let republish = keys.keyID == nil && historyKey != nil && keys.kept == historyKey?.id && keys.wantsKey
+    // Any other key kept here while the account has none (a delete that failed at a reset or a lost race): set aside,
+    // so it doesn't stop this Mac making the account's. Not one kept across another Mac's Reset account: it waits for
+    // the new epoch's key record.
+    if makesKey, keys.keyID == nil, !unpublished, !republish, let leftover = historyKey, keys.kept != leftover.id,
+       ledger.state.afterReset == nil, !ledger.state.resetHere {
+      setAside(leftover, account: accountID)
+      historyKey = nil
+    }
+    // Not while this Mac's own Reset account is on its way (`resetHere`, until the new epoch is seen): a key made in the
+    // old epoch would go with it.
+    if makesKey || unpublished || republish, keys.keyID == nil, historyKey == nil || unpublished || republish,
+       ledger.state.afterReset == nil, !ledger.state.resetHere, let keyStore {
+      let key: SyncKey
+      if unpublished || republish, let historyKey {
+        key = historyKey
+      } else {
+        key = SyncKey.random(account: accountID.uuidString)
+        ledger.mutate { state -> Set<String> in
+          state.historyKeys.making = key.id
+          return []
+        }
+        writeState()
+        do {
+          try keyStore.save(key, account: accountID.uuidString)
+        } catch {
+          FlightJournal.shared.note(.syncError, note: "keychain save")
+          return false
+        }
+      }
+      historyKey = key
+      let at = nowMS
+      ledger.mutate { state -> Set<String> in
+        state.historyKeys.making = nil
+        state.historyKeys.wantsKey = false
+        state.historyKeys.kept = nil
+        state.historyKeys.keyID = key.id
+        state.historyKeys.made = at
+        state.historyKeys.unsent.insert("account")
+        // The same key: its recovery wrap goes again too (once the server takes the key), so the code still opens it.
+        if republish, state.historyKeys.recoveryKeyID == key.id, state.historyKeys.recoveryWrapped != nil {
+          state.historyKeys.unsent.insert("recovery")
+        }
+        // Every record of a sealed collection the server has goes up again, sealed, before `migrated` scrubs the
+        // readable ones: once the server confirms the key (`resealDue`), from the base as it is then. Visits through
+        // `markAllUnsynced`.
+        state.historyKeys.resealDue = true
+        return []
+      }
+      mirrorKeys()
+      writeState()
+      // Every visit goes up again, sealed, before `migrated` lets the server drop the readable ones.
+      try? await history?.markAllUnsynced()
+      visitsPending = true
+      return true
+    }
+    // The key confirmed: every record of a sealed collection the server has, as it is now, is marked to go up sealed.
+    if keys.resealDue, sealsRecords {
+      ledger.mutate { state -> Set<String> in
+        state.historyKeys.resealDue = false
+        for (k, base) in state.base where Self.isSealedCollection(k) && !base.isDeleted { state.historyKeys.cameReadable.insert(k) }
+        return []
+      }
+    }
+    // What came readable goes up sealed first.
+    if !ledger.state.historyKeys.cameReadable.isEmpty, sealsRecords {
+      let at = nowMS
+      // A record not in the model yet is resealed too: its pending copy holds the server's values, which the model still
+      // takes when it applies (`LiveSyncEngine.unappliedPlan`).
+      let resealed = ledger.mutate { state -> (keys: Set<String>, result: Set<String>) in
+        var resealed = Set<String>()
+        for k in state.historyKeys.cameReadable {
+          guard let base = state.base[k], !base.isDeleted else { continue }
+          Self.reseal(k, base: base, at: at, state: &state)
+          resealed.insert(k)
+        }
+        state.historyKeys.cameReadable = []
+        return (resealed, resealed)
+      }
+      if !resealed.isEmpty { return true }
+    }
+    let sealedPending = ledger.state.pending.keys.contains(where: Self.isSealedCollection)
+    if let historyKey, keys.keyID == historyKey.id, keys.migrated == nil, !visitsPending, !sealedPending, ledger.state.historyKeys.cameReadable.isEmpty,
+       !ledger.state.historyKeys.resealDue,
+       !keys.unsent.contains("account") {
+      let at = nowMS
+      ledger.mutate { state -> Set<String> in
+        state.historyKeys.migrated = at
+        state.historyKeys.unsent.insert("migrated")
+        return []
+      }
+      writeState()
+      return true
+    }
+    return false
+  }
+
+  /// Keeps `code` as the account's recovery code: the key wrapped with it goes up, and an earlier code stops working
+  /// (its wrap is replaced). False: no key here to wrap, or the server hasn't confirmed it yet. Saved once
+  /// `recoveryMade` is set (the server answered with this wrap).
+  @discardableResult
+  public func keepRecoveryCode(_ code: RecoveryCode) async -> Bool {
+    guard let ledger, let historyKey, let accountID, canMakeRecoveryCode else { return false }
+    let wrapped = code.wrap(historyKey, account: accountID.uuidString)
+    let at = nowMS
+    ledger.mutate { state -> Set<String> in
+      state.historyKeys.recoveryWrapped = wrapped
+      state.historyKeys.recoveryKeyID = historyKey.id
+      state.historyKeys.recoveryMade = at
+      state.historyKeys.unsent.insert("recovery")
+      return []
+    }
+    mirrorKeys()
+    writeState()
+    await syncNow()
+    return true
+  }
+
+  public enum RecoveryOutcome: Equatable, Sendable {
+    /// The key is here: the account's history comes down readable.
+    case done
+    /// Not this account's code (or mistyped).
+    case wrongCode
+    /// The account has no recovery code for its key (or it hasn't come down yet).
+    case noCode
+  }
+
+  /// A recovery code typed on a Mac without the key: the key unwrapped, kept, and the account's sealed history
+  /// downloaded again, now readable; this Mac's own visits go up sealed.
+  public func useRecoveryCode(_ typed: String) async -> RecoveryOutcome {
+    guard let ledger, let accountID, let keyID = ledger.state.historyKeys.keyID, let wrapped = ledger.state.historyKeys.recoveryWrapped,
+          ledger.state.historyKeys.recoveryKeyID == keyID else { return .noCode }
+    guard let code = RecoveryCode(typed), let key = code.unwrap(wrapped, keyID: keyID, account: accountID.uuidString) else {
+      return .wrongCode
+    }
+    do {
+      try keyStore?.save(key, account: accountID.uuidString)
+    } catch {
+      // Kept for this launch; the code is needed again after a relaunch.
+      FlightJournal.shared.note(.syncError, note: "keychain save")
+    }
+    historyKey = key
+    if !restartJoinForKey() { repullForKey = true }
+    visitsPending = true
+    try? await history?.markAllUnsynced()
+    await syncNow()
+    return .done
+  }
+
+  /// What Reset account does with the key, as its dialog shows it (one condition for both): nil, a readable
+  /// account (no key kept or made); true, it keeps this Mac's key, the account's and confirmed by the server; false, it
+  /// makes a new one. A sealed account's new epoch that no Mac has sent its key to yet is sealed too (`serverSealed`):
+  /// this Mac has no key of it to keep, so the reset makes one rather than leave the account keyless.
+  public var resetKeepsKey: Bool? {
+    guard accountKeyID != nil || ledger?.state.historyKeys.serverSealed == true else { return nil }
+    return sealsRecords
+  }
+
+  /// Reset account (Settings, the command bar, the recovery code page): the synced data is deleted (a new epoch) and
+  /// every Mac joins again. A sealed account keeps its key unless `newKey` or this Mac has none (`resettingAccount`).
+  /// Whatever a Mac still has goes up again.
+  public func resetAccount(newKey: Bool) async throws {
+    guard let token = account.token else { throw DewAPIError.notSignedIn }
+    resettingAccount(newKey: newKey)
+    do {
+      try await api.clearSync(sealing: true, token: token)
+    } catch {
+      resettingAccount(done: false)
+      throw error
+    }
   }
 
   // MARK: Cookies

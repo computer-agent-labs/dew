@@ -33,6 +33,15 @@ extension AppDelegate {
     return KeychainDewTokenStore(profileKey: profileKey)
   }
 
+  /// Where this Mac keeps the account's history key: the Keychain for the shipped
+  /// app, a file in the data root for dev copies, automated runs and other servers, as the session token.
+  static func syncKeyStore(options: LaunchOptions) -> any SyncKeyStore {
+    if isAutomatedRun || options.dewAPIBase != nil || !LaunchOptions.isProductionIdentity {
+      return FileSyncKeyStore(directory: options.resolvedUserDataDirectory)
+    }
+    return KeychainSyncKeyStore()
+  }
+
   /// Where the key that seals auto mode's "on" lives (`DewAgentAutoModeSeal`): beside the session token, in the Keychain,
   /// or a file in the data root for automated runs and other servers.
   static func autoModeSealStore(options: LaunchOptions) -> any DewTokenStore { sealStore(options: options, name: "dew-agent-auto-mode") }
@@ -197,9 +206,11 @@ extension AppDelegate {
     }
     app.reconcileAccountOnboarding()
     let dataDirectory = options.dataDirectory
+    let keyStore = Self.syncKeyStore(options: options)
     later.service("services.sync") { [weak app, weak backend, weak env] in
       guard let app, let backend, let env else { return }
-      app.installCloudSync(backend: backend, modals: env.modals, shortcuts: env.shortcuts, userDataDirectory: dataDirectory)
+      app.installCloudSync(backend: backend, modals: env.modals, shortcuts: env.shortcuts, userDataDirectory: dataDirectory,
+                           keyStore: keyStore)
     }
     later.service("services.backend") { [weak backend] in backend?.start() }
   }

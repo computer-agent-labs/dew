@@ -81,6 +81,40 @@ final class LiveSyncCookieWipeTests: XCTestCase {
     XCTAssertEqual(cookies(b), [:], "B's cookies go")
   }
 
+  /// A's 5 sites on a sealed account (encrypted sync): A seals with a key B shares, then the sets go up sealed, each with
+  /// its readable `empty` beside it, and reach B.
+  private func sealedSeed() async throws {
+    let keys = MemorySyncKeyStore()
+    a.configureLive = { live in live.keyStore = keys; live.sealsHistory = true }
+    b.configureLive = { live in live.keyStore = keys }
+    try await a.start()
+    for _ in 0..<4 { try await a.round() }
+    try await b.start()
+    a.cookieStore.set("sid", "t-sid", domain: ".alpha.example")
+    a.cookieStore.set("csrf", "t-csrf", domain: "www.alpha.example")
+    for site in ["beta", "gamma", "delta", "epsilon"] { a.cookieStore.set("p_\(site)", "t-\(site)", domain: ".\(site).example") }
+    await a.live.checkCookies()
+    for _ in 0..<3 { try await a.round(); try await b.round() }
+    let sets = server.rows(LiveSyncRecords.cookies).filter { $0.deletedAt == nil }
+    XCTAssertEqual(sets.count, 5)
+    XCTAssertTrue(sets.allSatisfy { ($0.fields["cookies"] as? String)?.hasPrefix("e1.") == true && $0.fields["empty"] as? Bool == false },
+                  "sealed, each with its flag")
+    XCTAssertEqual(cookies(b), seeded)
+  }
+
+  /// On a sealed account the server can't see inside the sets: the readable `empty` beside each still finds the wipe.
+  func testAWipeAtLaunchIsRefusedOnASealedAccountToo() async throws {
+    try await sealedSeed()
+    let before = rows(server)
+    try await wipeAndRelaunch(a)
+    XCTAssertEqual(pendingSets(a), 5)
+    try await a.round()
+    XCTAssertEqual(rows(server), before, "the server's sets are untouched")
+    XCTAssertEqual(cookies(a), seeded, "A's cookies come back")
+    try await b.round()
+    XCTAssertEqual(cookies(b), seeded, "B keeps its own")
+  }
+
   func testAWipeAtLaunchIsRefusedAndTheMacTakesTheServersSetsBack() async throws {
     try await seed()
     let before = rows(server)
@@ -157,6 +191,22 @@ final class LiveSyncCookieWipeTests: XCTestCase {
     }
     XCTAssertEqual(cookies(a), [:])
     XCTAssertFalse(a.live.state.hasPending)
+  }
+
+  /// Clear data (all websites) on a sealed account: the 5 empty sets go up sealed, marked `cleared` and `empty`, and the
+  /// server takes them as the person's clear, not a wipe; the other Mac's cookies go too.
+  func testClearingAllWebsitesOnPurposeGoesThroughOnASealedAccountToo() async throws {
+    try await sealedSeed()
+    a.clock += 20
+    await clearOnPurpose(nil, on: a)
+    try await a.round()
+    XCTAssertEqual(marked(server).count, 5, "each set marked cleared")
+    let sets = server.rows(LiveSyncRecords.cookies).filter { $0.deletedAt == nil }
+    XCTAssertTrue(sets.allSatisfy { ($0.fields["cookies"] as? String)?.hasPrefix("e1.") == true && $0.fields["empty"] as? Bool == true },
+                  "every set on the server is empty, still sealed")
+    XCTAssertEqual(cookies(a), [:], "nothing comes back here")
+    try await b.round()
+    XCTAssertEqual(cookies(b), [:], "the other Mac's go too")
   }
 
   /// Clear data (all websites), then a quit before the push: the marked sets are kept with live sync's state and go in

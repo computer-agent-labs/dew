@@ -95,6 +95,8 @@ extension DewAPIClient {
   /// `GET /v1/sync/versions`.
   public func liveVersions(token: String) async throws -> LiveVersionList {
     var r = request("GET", "/v1/sync/versions", token: token)
+    // This build opens sealed values: a sealed account's versions come (an older Dew gets 426).
+    r.setValue("1", forHTTPHeaderField: Self.sealingHeader)
     r.cachePolicy = .reloadIgnoringLocalCacheData
     r.timeoutInterval = 60
     return try Self.decode(LiveVersionList.self, try await send(r))
@@ -111,6 +113,7 @@ extension DewAPIClient {
       let error: Detail
     }
     var r = try json("POST", "/v1/sync/versions/restore", token: token, body: Body(id: id))
+    r.setValue("1", forHTTPHeaderField: Self.sealingHeader)
     r.timeoutInterval = 300
     let data = try await send(r)
     if let failure = try? JSONDecoder().decode(Failure.self, from: data) {
@@ -297,7 +300,7 @@ extension LiveSyncService {
     return added
   }
 
-  /// The one place a version's values are read as text (`url`, `title`, `name`, `icon` below). Today they're plain.
-  /// Once encrypted sync seals them, its opener goes here, as a pull's does, before `addBack` reads them.
-  func opened(_ records: [LiveRestoreResult.Record]) -> [LiveRestoreResult.Record] { records }
+  /// The one place a version's values are read as text (`url`, `title`, `name`, `icon` below). Under encrypted sync
+  /// they're sealed: opened here with the account's key, as a pull's are; one this Mac can't open is left out.
+  func opened(_ records: [LiveRestoreResult.Record]) -> [LiveRestoreResult.Record] { records.compactMap(openedRestored) }
 }

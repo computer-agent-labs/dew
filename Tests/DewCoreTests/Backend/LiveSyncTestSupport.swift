@@ -4,7 +4,9 @@ import XCTest
 
 /// An in-memory Dew server for live sync tests: email sign-in, `GET /v1/me`, and the records API with the server's merge
 /// rules (the later field time wins, equal times go to the larger device id, tombstones, a whole
-/// record made after its delete comes back, epochs). Several Macs (backends) can share one.
+/// record made after its delete comes back, epochs) and its sealing rules (one key per epoch, a sealed epoch's records
+/// only sealed and under the account's key with opaque ids where ids say something, the scrub after `migrated`, 426 to a
+/// caller that doesn't seal). Several Macs (backends) can share one.
 final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
   struct Row {
     var collection: String
@@ -25,6 +27,8 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
   private var _pushes = 0
   private var _offline = false
   private var floor = 0
+  /// The account is sealed on the server: kept across Reset account.
+  private var sealedAccount = false
 
   var epoch: Int { lock.withLock { _epoch } }
   /// Pushes received.
@@ -65,8 +69,19 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
 
   func row(_ collection: String, _ id: String) -> Row? { lock.withLock { rows["\(collection)/\(id)"] } }
 
-  /// "Reset account": a new epoch, no records.
+  /// "Reset account": a new epoch, no records. A sealed account stays sealed, its new epoch waiting for a key.
   func reset() { lock.withLock { _epoch += 1; rows = [:] } }
+
+  /// The most changes one push carried (the server takes at most 500).
+  var mostChangesPushed: Int { lock.withLock { _mostChangesPushed } }
+  private var _mostChangesPushed = 0
+
+  /// Awaited before a push is taken in, with its device and changes (a test acts at a given push).
+  var beforePushChanges: (@Sendable (_ device: String, _ changes: [[String: Any]]) async throws -> Void)? {
+    get { lock.withLock { _beforePushChanges } }
+    set { lock.withLock { _beforePushChanges = newValue } }
+  }
+  private var _beforePushChanges: (@Sendable (String, [[String: Any]]) async throws -> Void)?
 
   // Version history, its restore only: a version is the sidebar and Shelves records as
   // they are now; `POST /v1/sync/versions/restore` writes them back whole with times newer than every one the server
@@ -179,6 +194,16 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     let url = request.url!
     let method = request.httpMethod ?? "GET"
     if method == "POST", url.path == "/v1/sync/records", let beforePush { try await beforePush() }
+    if method == "POST", url.path == "/v1/sync/records", let beforePushChanges,
+       let pushed = request.httpBody.flatMap({ try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any] {
+      try await beforePushChanges(pushed["deviceId"] as? String ?? "", pushed["changes"] as? [[String: Any]] ?? [])
+    }
+    // A sealed account answers a caller that doesn't seal (an older Dew, the iOS app) with 426, as live.ts does.
+    if url.path.hasPrefix("/v1/sync"), url.path != "/v1/sync/head", lock.withLock({ sealedAccount }),
+       request.value(forHTTPHeaderField: "X-Dew-Sealing") != "1" {
+      return (try! JSONSerialization.data(withJSONObject: ["error": ["code": "update_required", "message": "Update Dew to keep syncing."]]),
+              HTTPURLResponse(url: url, statusCode: 426, httpVersion: nil, headerFields: nil)!)
+    }
     if url.path == "/v1/sync/records", refusesRecords {
       return (try! JSONSerialization.data(withJSONObject: ["error": ["code": "unauthorized", "message": "expired"]]),
               HTTPURLResponse(url: url, statusCode: 401, httpVersion: nil, headerFields: nil)!)
@@ -205,6 +230,9 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     case ("POST", "/v1/auth/email/verify"): return json(["token": "dew_tester", "user": user, "isNew": false])
     case ("GET", "/v1/me"): return json(["user": user, "sync": ["head": NSNull()]])
     case ("GET", "/v1/sync/head"): return json(["head": NSNull()])
+    case ("DELETE", "/v1/sync"):
+      reset()
+      return json([:], 204)
     case ("GET", "/v1/sync/records"):
       if lock.withLock({ () -> Bool in
         guard let left = _pullsBeforeFailing else { return false }
@@ -225,17 +253,39 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
         if let e = body["epoch"] as? Int, e != _epoch {
           return json(["error": ["code": "epoch_changed", "message": "reset", "epoch": _epoch]], 409)
         }
+        // As live.ts: more than 500 changes is refused whole (400), and nothing of it goes in.
+        let count = (body["changes"] as? [Any])?.count ?? 0
+        _mostChangesPushed = max(_mostChangesPushed, count)
+        if count > 500 { return json(["error": ["code": "bad_request", "message": "`changes` must be a list of at most 500."]], 400) }
         _pushes += 1
         let device = body["deviceId"] as? String ?? ""
+        let keyID = body["keyId"] as? String
         var rejected: [[String: Any]] = []
         let changes = body["changes"] as? [[String: Any]] ?? []
         for c in changes where c["collection"] as? String == "cookies" && c["set"] != nil {
           _cookieSetsPushed.append((c["id"] as? String ?? "", c["cleared"] as? Bool == true))
         }
         let wiped = _refusesCookieWipes ? wipe(changes, device: device) : []
-        for (i, change) in changes.enumerated() {
-          let reason = wiped.contains(i) ? "stale" : merge(change, device: device)
-          if let reason { rejected.append(["collection": change["collection"] ?? NSNull(), "id": change["id"] ?? NSNull(), "reason": reason]) }
+        func reject(_ change: [String: Any], _ reason: String) {
+          rejected.append(["collection": change["collection"] ?? NSNull(), "id": change["id"] ?? NSNull(), "reason": reason])
+        }
+        // As live.ts: the key records first (`account` ahead of `recovery`); the rest judged by the key as it stands then.
+        func rank(_ c: [String: Any]) -> Int { c["collection"] as? String != "synckey" ? 2 : c["id"] as? String == "account" ? 0 : 1 }
+        let ordered = changes.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }
+        var encrypted = sealedAccount || ordered.contains { Self.isAccountKey($0.element) }
+        for (index, change) in ordered {
+          let collection = change["collection"] as? String ?? ""
+          if encrypted, LiveSyncRecords.sealedFields[collection] != nil {
+            let accountKey = rows["synckey/account"]?.fields["keyId"] as? String
+            guard Self.isSealable(change, accountKey: accountKey), let keyID, keyID == accountKey else { reject(change, "invalid"); continue }
+          }
+          if wiped.contains(index) { reject(change, "stale"); continue }
+          if let reason = merge(change, device: device) { reject(change, reason); continue }
+          if Self.isAccountKey(change), rows["synckey/account"]?.fields["keyId"] as? String == (change["set"] as? [String: [Any]])?["keyId"]?.first as? String {
+            encrypted = true
+            sealedAccount = true
+            if (change["set"] as? [String: [Any]])?["migrated"] != nil { scrub() }
+          }
         }
         var answer = page(after: body["after"] as? Int ?? 0, limit: 500, pusher: device)
         answer["rejected"] = rejected
@@ -261,6 +311,13 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
 
   private func page(after: Int, limit: Int, pusher: String? = nil) -> [String: Any] {
     if after > 0 && after < floor { return ["epoch": _epoch, "seq": seq, "more": false, "cursor": after, "records": [], "reset": true] }
+    var out = unsealedPage(after: after, limit: limit, pusher: pusher)
+    // As live.ts: a sealed account says so, its epoch's key there or not yet.
+    if sealedAccount { out["sealed"] = true }
+    return out
+  }
+
+  private func unsealedPage(after: Int, limit: Int, pusher: String?) -> [String: Any] {
     // As live.ts: a window of 4 × limit sequence numbers after the cursor.
     let end = after + limit * 4
     let sorted = rows.values.filter { $0.seq > after && $0.seq <= end }.sorted { $0.seq < $1.seq }
@@ -280,27 +337,106 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
   /// cookies, with the push's other sets over such sites; or, while the device's last wipe is held, its empty sets over
   /// them. An empty set marked `cleared` never counts.
   private func wipe(_ changes: [[String: Any]], device: String) -> Set<Int> {
+    // An empty set, readable or sealed (a sealed one says so beside it, `empty`), as the server's `isEmptyCookieSet`.
+    func isEmpty(_ c: [String: Any]) -> Bool {
+      let set = c["set"] as? [String: [Any]]
+      return (set?["cookies"]?.first as? [Any])?.isEmpty == true || (Self.isSealedValue(set?["cookies"]?.first) && set?["empty"]?.first as? Bool == true)
+    }
     let over = changes.indices.filter { i in
       let c = changes[i]
-      let empty = ((c["set"] as? [String: [Any]])?["cookies"]?.first as? [Any])?.isEmpty == true
-      guard c["collection"] as? String == "cookies", !(c["cleared"] as? Bool == true && empty), c["delete"] == nil,
+      guard c["collection"] as? String == "cookies", !(c["cleared"] as? Bool == true && isEmpty(c)), c["delete"] == nil,
             let row = rows["cookies/\(c["id"] as? String ?? "")"], row.deletedAt == nil else { return false }
-      return (row.fields["cookies"] as? [Any])?.isEmpty == false
+      // A sealed set says whether it's empty beside it (`empty`), as on the server.
+      return (row.fields["cookies"] as? [Any])?.isEmpty == false || (Self.isSealedValue(row.fields["cookies"]) && row.fields["empty"] as? Bool == false)
     }
-    let emptied = over.filter { ((changes[$0]["set"] as? [String: [Any]])?["cookies"]?.first as? [Any])?.isEmpty == true }
+    let emptied = over.filter { isEmpty(changes[$0]) }
     let wiped = emptied.count >= 5
     guard !emptied.isEmpty, wiped || (cookieWipes[device] ?? .distantPast) > Date() else { return [] }
     cookieWipes[device] = Date().addingTimeInterval(15 * 60)
     return Set(wiped ? over : emptied)
   }
 
-  /// Merges one change as `live.ts` does; the reason when it's refused (too large; a stale cookie set).
+  /// The server's `OPAQUE_ID` and `SEALED_VALUE`.
+  static let opaqueID = try! NSRegularExpression(pattern: "^s/[A-Za-z0-9_-]{16,64}$")
+  static let sealedValue = try! NSRegularExpression(pattern: "^e1\\.([A-Za-z0-9_-]{16})\\.[A-Za-z0-9+/]+={0,2}$")
+
+  static func matches(_ regex: NSRegularExpression, _ text: String) -> NSTextCheckingResult? {
+    regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text))
+  }
+
+  /// A sealed value (of `keyID`, when given).
+  static func isSealedValue(_ value: Any?, keyID: String? = nil) -> Bool {
+    guard let text = value as? String, let m = matches(sealedValue, text), let r = Range(m.range(at: 1), in: text) else { return false }
+    return keyID == nil || String(text[r]) == keyID
+  }
+
+  static func isAccountKey(_ change: [String: Any]) -> Bool {
+    change["collection"] as? String == "synckey" && change["id"] as? String == "account"
+      && (change["set"] as? [String: [Any]])?["keyId"]?.first is String
+  }
+
+  /// As live.ts's `isSealable`: nothing readable in a sealed field (sealed with the account's key, or null), an opaque
+  /// id where ids would say something (deletes too).
+  static func isSealable(_ change: [String: Any], accountKey: String?) -> Bool {
+    let collection = change["collection"] as? String ?? ""
+    guard let sealed = LiveSyncRecords.sealedFields[collection] else { return true }
+    if LiveSyncRecords.opaqueIDs.contains(collection), matches(opaqueID, change["id"] as? String ?? "") == nil { return false }
+    guard let set = change["set"] as? [String: [Any]] else { return true }
+    return set.allSatisfy { field, pair in
+      !sealed.contains(field) || pair.first is NSNull || isSealedValue(pair.first, keyID: accountKey)
+    }
+  }
+
+  /// As live.ts's `scrubReadable` after `migrated`: records under readable ids where ids say something go whole
+  /// (tombstones too); readable values of sealed fields are emptied at time 0 under the next sequence number.
+  private func scrub() {
+    for (key, row) in rows {
+      guard let sealed = LiveSyncRecords.sealedFields[row.collection] else { continue }
+      if LiveSyncRecords.opaqueIDs.contains(row.collection), Self.matches(Self.opaqueID, row.id) == nil {
+        rows[key] = nil
+        continue
+      }
+      guard row.deletedAt == nil else { continue }
+      let readable = row.fields.keys.filter { sealed.contains($0) && !(row.fields[$0] is NSNull) && !Self.isSealedValue(row.fields[$0]) }
+      guard !readable.isEmpty else { continue }
+      var out = row
+      for field in readable {
+        out.fields[field] = NSNull()
+        out.times[field] = 0
+      }
+      seq += 1
+      out.seq = seq
+      rows[key] = out
+    }
+  }
+
+  /// The scrub, now (as after another Mac's `migrated`).
+  func scrubNow() { lock.withLock { scrub() } }
+
+  /// The rows the scrub emptied or deleted would show: readable values in a sealed collection's sealed fields, now.
+  func readableSealedValues() -> [String] {
+    lock.withLock {
+      rows.values.flatMap { row -> [String] in
+        guard row.deletedAt == nil, let sealed = LiveSyncRecords.sealedFields[row.collection] else { return [] }
+        return row.fields.keys.filter { sealed.contains($0) && !(row.fields[$0] is NSNull) && !Self.isSealedValue(row.fields[$0]) }
+          .map { "\(row.collection)/\(row.id).\($0)" }
+      }
+    }
+  }
+
+  /// Merges one change as `live.ts` does; the reason when it's refused (too large; a stale cookie set; a second key in
+  /// an epoch; a recovery wrap not of the account's key).
   private func merge(_ change: [String: Any], device: String) -> String? {
     let collection = change["collection"] as! String
     let id = change["id"] as! String
     let key = "\(collection)/\(id)"
     let row = rows[key]
-    if let set = change["set"], ((try? JSONSerialization.data(withJSONObject: set))?.count ?? 0) > (collection == "cookies" ? 64 : 16) * 1024 {
+    if collection == "synckey", let set = change["set"] as? [String: [Any]] {
+      let keyID = set["keyId"]?.first as? String
+      if id == "account", let row, row.deletedAt == nil, let known = row.fields["keyId"] as? String, let keyID, keyID != known { return "stale" }
+      if id == "recovery", rows["synckey/account"]?.fields["keyId"] as? String != keyID { return "invalid" }
+    }
+    if let set = change["set"], ((try? JSONSerialization.data(withJSONObject: set))?.count ?? 0) > (collection == "cookies" || collection == "tweak" ? 88 : 24) * 1024 {
       return "too_large"
     }
     if let base = (change["base"] as? NSNumber)?.doubleValue, let row, row.deletedAt == nil, (row.times["cookies"] ?? 0) > base {
@@ -332,7 +468,10 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     for (field, pair) in set {
       let known = times[field]
       let same = (try? JSONSerialization.data(withJSONObject: [fields[field] ?? NSNull()])) == (try? JSONSerialization.data(withJSONObject: [pair.value]))
-      if known == nil || pair.time > known! || (pair.time == known! && device > row.device && !same) {
+      // As `live.ts`: a sealed value replaces a readable one whatever the times.
+      let isSealed = { (v: Any?) in (v as? String)?.hasPrefix("e1.") == true }
+      let seals = isSealed(pair.value) && fields[field] != nil && !(fields[field] is NSNull) && !isSealed(fields[field])
+      if seals || known == nil || pair.time > known! || (pair.time == known! && device > row.device && !same) {
         fields[field] = pair.value
         times[field] = pair.time
         changed = true

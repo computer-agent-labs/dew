@@ -315,6 +315,17 @@ public actor HistoryStore {
     }
   }
 
+  /// These visits are sent again (another Mac's, which came readable after this Mac began sealing the account).
+  public func markUnsynced(_ uuids: [String]) throws {
+    guard !uuids.isEmpty else { return }
+    try database.writer.write { db in
+      for chunk in stride(from: 0, to: uuids.count, by: 500).map({ Array(uuids[$0..<min($0 + 500, uuids.count)]) }) {
+        try db.execute(sql: "UPDATE historyVisit SET synced = 0 WHERE uuid IN (\(chunk.map { _ in "?" }.joined(separator: ",")))",
+                       arguments: StatementArguments(chunk))
+      }
+    }
+  }
+
   /// Every visit is sent again (live sync joins another account, or the same one after a reset).
   public func markAllUnsynced() throws {
     try database.writer.write { db in try db.execute(sql: "UPDATE historyVisit SET synced = 0") }

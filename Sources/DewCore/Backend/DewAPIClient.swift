@@ -99,8 +99,11 @@ public struct DewAPIClient: Sendable {
   // MARK: Cloud sync
 
   /// `DELETE /v1/sync` (Reset account: every synced record goes).
-  public func clearSync(token: String) async throws {
-    _ = try await send(request("DELETE", "/v1/sync", token: token))
+  /// `sealing`: the caller seals (the Mac), so it may reset a sealed account; without it a sealed account answers 426.
+  public func clearSync(sealing: Bool = false, token: String) async throws {
+    var r = request("DELETE", "/v1/sync", token: token)
+    if sealing { r.setValue("1", forHTTPHeaderField: DewAPIClient.sealingHeader) }
+    _ = try await send(r)
   }
 
   // MARK: Billing (each answers 404 `billing_off` while billing is off for the account)

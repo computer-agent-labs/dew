@@ -64,6 +64,95 @@ public enum LiveSyncRecords {
   /// bookmark row on the server was last written by a device without one (its first upload isn't finished). Never
   /// deleted; not in `structure`, so nothing takes its absence for a delete. Its field: `at` (seconds).
   public nonisolated static let shelvesMet = "shelvesmet"
+  /// End-to-end encrypted history's key records: `account` (which key seals the
+  /// account's history, by `keyId`) and `recovery` (the key wrapped with the recovery code). Taken by `LiveSyncService`
+  /// itself, never applied to the model.
+  public nonisolated static let syncKey = "synckey"
+
+  // MARK: Sealing
+
+  /// Per collection, the fields sealed once the account is (as the server's `SEALED`): what names a site, a page, or the
+  /// person's words or content. Everything else is structure and stays readable.
+  public nonisolated static let sealedFields: [String: Set<String>] = [
+    profile: ["name"],
+    // Shelves: a page's address, every row's title (shelves' and folders' names too) and whether it's the person's own,
+    // its icon, and what it was imported from.
+    bookmark: ["title", "url", "icon", "keepsTitle", "source", "sourceId"],
+    workspace: ["title", "icon", "iconUrl", "pinnedExtensions"],
+    folder: ["name", "icon"],
+    divider: ["name", "icon"],
+    page: ["url", "title", "overriddenTitle", "favicon", "lockedUrl"],
+    applet: ["url", "title", "overriddenTitle", "favicon", "lockedUrl"],
+    site: ["camera", "microphone", "location", "notifications", "autoPlay", "adBlock", "popOuts", "zoom", "userAgent", "openIn"],
+    rule: ["match", "text"],
+    tweak: ["recipe", "versions", "source"],
+    // `buttons`: the person's button layout, whose `command:<id>` tokens can name their own commands and extensions.
+    // `tone`, `role` and `instructions`: Dew Agent's, no longer written, but older builds still write them.
+    // `savedPrompts`: Dew Agent's saved prompts, no longer written, but older builds still write them.
+    settings: ["pinnedExtensions", "customTheme", "translationLanguage", "notTranslated", "tone", "role", "savedPrompts", "instructions",
+               "tidyInstructions", "buttons"],
+    visit: ["url", "title"],
+    cookies: ["cookies"],
+    // The search engines (a custom one is an address template), an extension's name, the default
+    // password manager and ad blocker (an extension's id), a thread's title, what its run waits on and the Mac it runs on
+    // (Mac names often hold the person's), and an event's words.
+    commandSettings: ["searchEngine", "researchEngine"],
+    webext: ["name"],
+    extDefaults: ["passwordManager", "adBlocker"],
+    agentThread: ["title", "execution", "executionMacName"],
+    agentEvent: ["text", "deliveryNote"],
+  ]
+  /// Collections whose ids would say something (a site's host, a visit's url-derived uuid, a cookie set's site, an
+  /// extension's Web Store id): opaque on the server (`SyncKey.opaqueID`, keyed per account, so dedupe holds).
+  public nonisolated static let opaqueIDs: Set<String> = [site, visit, cookies, webext]
+  /// The fields known to stay readable, per collection (structure: ids, order, membership, switches, times); with
+  /// `sealedFields`, every field a record builder writes is classed (a test checks). `settings` and `commandsettings`
+  /// keep their switches and enums readable by name.
+  public nonisolated static let readableFields: [String: Set<String>] = [
+    profile: ["color", "order"],
+    // Where a row is on Shelves, what it is, when it was added.
+    bookmark: ["parent", "order", "kind", "added"],
+    workspace: ["incognito", "profile", "autoClosing", "archived", "order"],
+    folder: ["workspace", "collapsed", "before", "after", "locked"],
+    divider: ["folder", "order", "collapsed", "before", "after"],
+    page: ["workspace", "parent", "order", "side", "locked", "collapsed", "snooze", "attachedTo", "folder", "divider"],
+    applet: ["scope", "order", "locked", "originWorkspace", "originPreviousTab", "originParentTab", "originPreviousSibling"],
+    site: [],
+    rule: ["workspace", "order"],
+    tweak: ["on", "version", "created", "updated", "order"],
+    visit: ["time"],
+    // `empty`: on a sealed account, whether the sealed set is empty, for the server's wipe check (sent, never applied).
+    cookies: ["empty"],
+    commandSettings: ["style", "singleKeys", "focusToggle", "clash", "searchFromAnyApp", "blur", "quitProtection", "expertMode"],
+    // Where it's on: also a `w<workspace id>` field per workspace (`readable(_:field:)`).
+    webext: ["on", "pinned"],
+    extDefaults: [],
+    // The agent's name is the tool's ("Claude Code", "Codex"); `lastMessage` and `lastActivity` are times.
+    agentThread: ["kind", "agentName", "titleSource", "sourceWorkspace", "sourceProfile", "surface", "executionMac", "archived", "readAt",
+                  "usedAt", "created", "lastMessage", "lastActivity"],
+    agentEvent: ["thread", "kind", "author", "requestId", "created", "claimed", "delivery", "fromMac"],
+  ]
+  /// The collections that are structure whole (switches, enums, key combinations, times; `synckey`'s wrap is sealed by
+  /// itself): nothing in them is sealed. With `sealedFields`, every collection is classed (a test checks).
+  public nonisolated static let wholeReadable: Set<String> = [tweakSettings, remap, tips, historyClear, syncKey, shelvesMet, agentRetired]
+  /// `settings`' readable fields: the library's default profile and link previews, Preferences' scheme, notifications
+  /// and switches, Dew Agent's model, its effort for each model (levels by model id) and switches. Its words and choices of
+  /// content are in `sealedFields`.
+  public static var readableSettingsFields: Set<String> {
+    Set(["defaultProfile", "linkPreviewMode", "colorScheme", "notifications", "model", "efforts", AIControls.enabledKey])
+      .union(syncedSwitches.map(\.rawValue)).union(AIFeature.synced.map(\.key))
+  }
+  /// The fields known to stay readable in `collection` (`readableFields`, and `settings`' by name).
+  public static func readable(_ collection: String) -> Set<String>? {
+    collection == settings ? readableSettingsFields : readableFields[collection]
+  }
+
+  /// Whether `field` of `collection` is known to stay readable: the listed fields, and an extension's per-workspace
+  /// places (`w<workspace id>`, `LiveExtensions.workspaceField`).
+  public static func isReadable(_ collection: String, field: String) -> Bool {
+    if readable(collection)?.contains(field) == true { return true }
+    return collection == webext && workspaceID(field: field) != nil
+  }
 
   /// In the order they're pushed (and their pending changes sorted): what a record points at comes first. Shelves go
   /// before the workspaces: after "Reset account", the other Macs wait for the account's workspaces before they join, so

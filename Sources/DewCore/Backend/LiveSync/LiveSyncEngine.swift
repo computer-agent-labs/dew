@@ -37,8 +37,25 @@ public struct LiveSyncState: Codable, Sendable, Equatable {
     /// A cookie set emptied by the person on purpose (Clear data, `LiveSyncService.websiteDataCleared`): sent as the
     /// change's `cleared`, so the server never takes it for part of a wipe (`live.ts` `cookieWipe`). Only on an empty set.
     public var cleared: Bool?
+    /// Fields marked to go up again with the server's own value, sealed (encrypted sync's migration,
+    /// `LiveSyncService.reseal`): kept when the model shows that same value (`diff`), which would otherwise drop them.
+    public var resealing: Set<String>?
 
     public var isEmpty: Bool { fields.isEmpty && delete == nil }
+
+    /// A field no longer pending: not marked for a reseal either (settled, or given way).
+    public mutating func drop(_ field: String) {
+      fields[field] = nil
+      resealing?.remove(field)
+      if resealing?.isEmpty == true { resealing = nil }
+    }
+
+    /// Only the fields the record still has stay pending, or marked.
+    public mutating func keepOnly(_ record: LiveFields) {
+      fields = fields.filter { record[$0.key] != nil }
+      resealing = resealing?.filter { fields[$0] != nil }
+      if resealing?.isEmpty == true { resealing = nil }
+    }
   }
 
   /// The account's epoch this state belongs to; nil before the first join.
@@ -84,6 +101,77 @@ public struct LiveSyncState: Codable, Sendable, Equatable {
   public var unapplied: Set<String> = []
   /// Workspaces another Mac turned incognito: kept here as they were, and not synced any more (`LiveSyncRecords`).
   public var detached: Set<String> = []
+  /// End-to-end encrypted history: what the account's `synckey` rows say, and
+  /// what of them was made here and hasn't reached the server yet. Starts over with the epoch.
+  public var historyKeys = HistoryKeys()
+
+  public struct HistoryKeys: Codable, Sendable, Equatable {
+    /// The key the account's history is sealed with (`synckey/account`'s `keyId`); nil: readable.
+    public var keyID: String?
+    /// When it was made (ms).
+    public var made: Double?
+    /// The first Mac sent every visit it had sealed (`migrated`, ms).
+    public var migrated: Double?
+    /// The key wrapped with the recovery code (`synckey/recovery`), the key it wraps, and when (ms).
+    public var recoveryWrapped: String?
+    public var recoveryKeyID: String?
+    public var recoveryMade: Double?
+    /// Made here, not taken by the server yet: `account`, `migrated`, `recovery`.
+    public var unsent: Set<String> = []
+    /// The key the server's `synckey/account` row names, as it came back: this Mac seals nothing until it's this Mac's
+    /// (a losing key's records would be refused, and are never sent).
+    public var serverKeyID: String?
+    /// A key being made here: noted before it's kept in the Keychain, so a quit between the two leaves the key
+    /// recognisably this epoch's, and it's published next launch rather than wedging sync (`sealHistoryIfDue`).
+    public var making: String?
+    /// Reset account on this Mac of a sealed account: the new epoch gets a key (the same one kept, or a new one) even with
+    /// `sync.encryptedHistory` off.
+    public var wantsKey = false
+    /// Records of sealed collections that came readable after this Mac's key was made (another Mac's, sent before the
+    /// key): sent again sealed before `migrated` lets the scrub empty them. Kept across a relaunch.
+    public var cameReadable: Set<String> = []
+    /// The recovery wrap as the server's `synckey/recovery` row last came (its `wrapped`): the code made here is saved
+    /// once it's this one, under the account's key.
+    public var serverRecoveryWrapped: String?
+    /// The key was made here and every record of a sealed collection goes up again sealed once the server confirms it:
+    /// the base as it stands then (the confirming answer is the last readable state), so another Mac's edit sent just
+    /// before isn't undone.
+    public var resealDue = false
+    /// The server says the account is sealed (`sealed: true` in its answers), its epoch's key there or not yet: after
+    /// Reset account a sealed account stays sealed, and a Mac without the key holds its sealed
+    /// collections until a Mac sends the new one.
+    public var serverSealed = false
+    /// The key this Mac had when the account was reset (Reset account keeps a sealed account's key unless it asks for a
+    /// new one): on the Mac that reset, sent again into the new epoch with its recovery wrap; on the
+    /// others, kept until the new epoch's `synckey/account` says whether it's still the account's (`mirrorKeys`).
+    public var kept: String?
+
+    public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+      case keyID, made, migrated, recoveryWrapped, recoveryKeyID, recoveryMade, unsent, serverKeyID, making, wantsKey, cameReadable, serverRecoveryWrapped, resealDue,
+           serverSealed, kept
+    }
+
+    public init(from decoder: Decoder) throws {
+      let c = try decoder.container(keyedBy: CodingKeys.self)
+      keyID = try c.decodeIfPresent(String.self, forKey: .keyID)
+      made = try c.decodeIfPresent(Double.self, forKey: .made)
+      migrated = try c.decodeIfPresent(Double.self, forKey: .migrated)
+      recoveryWrapped = try c.decodeIfPresent(String.self, forKey: .recoveryWrapped)
+      recoveryKeyID = try c.decodeIfPresent(String.self, forKey: .recoveryKeyID)
+      recoveryMade = try c.decodeIfPresent(Double.self, forKey: .recoveryMade)
+      unsent = try c.decodeIfPresent(Set<String>.self, forKey: .unsent) ?? []
+      serverKeyID = try c.decodeIfPresent(String.self, forKey: .serverKeyID)
+      making = try c.decodeIfPresent(String.self, forKey: .making)
+      wantsKey = try c.decodeIfPresent(Bool.self, forKey: .wantsKey) ?? false
+      cameReadable = try c.decodeIfPresent(Set<String>.self, forKey: .cameReadable) ?? []
+      serverRecoveryWrapped = try c.decodeIfPresent(String.self, forKey: .serverRecoveryWrapped)
+      resealDue = try c.decodeIfPresent(Bool.self, forKey: .resealDue) ?? false
+      serverSealed = try c.decodeIfPresent(Bool.self, forKey: .serverSealed) ?? false
+      kept = try c.decodeIfPresent(String.self, forKey: .kept)
+    }
+  }
   /// What the model showed of an `unapplied` record before its row came (the server's earlier fields with this Mac's
   /// changes): a difference from it is this Mac's own edit, made while the row waited (in the session store's write
   /// delay, or during the sync), and is noted rather than overwritten.
@@ -214,21 +302,31 @@ public enum LiveSyncEngine {
         }
         let time = first ? max(LiveSyncRecords.firstTime(now: now), (pending.fields.values.map(\.time).max() ?? 0) + 1) : max(now, after)
         for (field, value) in fields { note(field, value, in: &pending, now: time) }
-        pending.fields = pending.fields.filter { fields[$0.key] != nil }
+        pending.keepOnly(fields)
       } else {
         pending.create = false
         var held = state.held[k]
         for (field, value) in fields {
           if let kept = held?[field] {
-            if kept == value { pending.fields[field] = nil; continue }
+            if kept == value { pending.drop(field); continue }
             held?[field] = nil
           }
           // Later than the value it replaces, whatever this Mac's clock says (a clock behind the other Mac's would lose).
-          if base!.fields[field] == value { pending.fields[field] = nil } else {
+          if base!.fields[field] == value {
+            if pending.resealing?.contains(field) == true {
+              // Marked to go up again sealed: still pending, with the server's value (an edit here and its undo leave
+              // the reseal, not the edit).
+              if let mine = pending.fields[field], mine.value != value {
+                pending.fields[field] = LiveSyncState.PendingField(value: value, time: max(now, (base!.times[field] ?? 0) + 1, mine.time + 1))
+              }
+            } else {
+              pending.drop(field)
+            }
+          } else {
             note(field, value, in: &pending, now: max(now, (base!.times[field] ?? 0) + 1))
           }
         }
-        pending.fields = pending.fields.filter { fields[$0.key] != nil }
+        pending.keepOnly(fields)
         state.held[k] = held?.isEmpty == false ? held : nil
       }
       if key.collection == LiveSyncRecords.cookies {
@@ -401,10 +499,10 @@ public enum LiveSyncEngine {
         let rowTime = row.times[field] ?? 0
         if let mine = pending?.fields[field] {
           if rowTime > mine.time || (rowTime == mine.time && mine.value != value) {
-            pending?.fields[field] = nil
+            pending?.drop(field)
             apply[field] = value
           } else if rowTime == mine.time {
-            pending?.fields[field] = nil
+            pending?.drop(field)
           }
         } else {
           apply[field] = value
@@ -442,7 +540,9 @@ public enum LiveSyncEngine {
       if base.isDeleted {
         if pending?.create != true { plan.deletes.insert(key) }
       } else if pending?.delete == nil {
-        plan.upserts[key] = base.fields.filter { pending?.fields[$0.key] == nil }
+        // A field pending here with the server's own value (a reseal of a record not in the model yet) is applied too:
+        // it's the same value, and skipping it would leave the model without it.
+        plan.upserts[key] = base.fields.filter { field in pending?.fields[field.key].map { $0.value == field.value } ?? true }
       }
     }
     return plan

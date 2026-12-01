@@ -74,6 +74,9 @@ public final class SyncService {
     /// The last account seen (an account switch resets the status).
     public static let lastAccount = "sync.lastAccount"
     public static let lastSync = "sync.lastSync"
+    /// This Mac seals the account's history end to end. Off for everyone until
+    /// approval on another Mac lands.
+    public static let encryptedHistory = "sync.encryptedHistory"
     /// What snapshot sync kept, removed at launch.
     static let snapshotKeys = ["sync.lastUploadTime"]
     static let snapshotPrefixes = ["sync.lastUploadHash", "sync.outcomes", "sync.knownFingerprints", "sync.carryOver."]

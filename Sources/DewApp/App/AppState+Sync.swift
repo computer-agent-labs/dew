@@ -6,10 +6,11 @@ import DewCore
 /// history index.
 extension AppState {
   /// Builds sync for this profile and follows the account (called by `installBackend` before the account starts).
-  func installCloudSync(backend: DewBackend, modals: ModalCenter, shortcuts: ShortcutStore, userDataDirectory: URL) {
+  func installCloudSync(backend: DewBackend, modals: ModalCenter, shortcuts: ShortcutStore, userDataDirectory: URL,
+                        keyStore: any SyncKeyStore) {
     let sync = SyncService(backend: backend, defaults: defaults, modals: modals)
     backend.sync = sync
-    installLiveSync(backend: backend, sync: sync, shortcuts: shortcuts)
+    installLiveSync(backend: backend, sync: sync, shortcuts: shortcuts, keyStore: keyStore)
     sync.start()
     // At launch the account's routing ran before sync existed (`installBackend`): a synced library on a new Mac turns
     // Workspaces & Pages on now, from the cached profile, not at the next check-in.
@@ -18,12 +19,16 @@ extension AppState {
 
   /// Live sync: the session store hands it each batch's changes, it unloads pages
   /// before the other Mac's changes take them away, and tidies up after.
-  private func installLiveSync(backend: DewBackend, sync: SyncService, shortcuts: ShortcutStore) {
+  private func installLiveSync(backend: DewBackend, sync: SyncService, shortcuts: ShortcutStore, keyStore: any SyncKeyStore) {
     let sources = LiveSyncSources(library: library, preferences: preferences, dewAgent: backend.dewAgentSettings, shortcuts: shortcuts,
                                   tips: tips)
     let live = LiveSyncService(backend: backend, sources: sources, session: session, history: history)
     live.sync = sync
     live.cookies = LiveCookies(store: EngineCookieStore(engine: engine))
+    // End-to-end encrypted history: sealed by this Mac only with
+    // `sync.encryptedHistory` on, off for everyone until another Mac can approve a new one.
+    live.keyStore = keyStore
+    live.sealsHistory = defaults.bool(forKey: SyncService.Keys.encryptedHistory)
     live.willRemoveTabs = { [weak self] tabs in
       guard let self else { return }
       // Closed on the other Mac: not marked done here, so their pop-ups are closed as a closed page's are.
