@@ -7,7 +7,8 @@ import ImageIO
 /// card up, resting on the next row moves it there. It's information, not a control: click-through, never the keyboard.
 ///
 /// The sidebar list drives it from its hover samples (`TabListController.reconcileHover`), which already follow the real
-/// pointer through scrolling, rows changing, the sidebar sliding and windows covering it. It goes when the pointer leaves
+/// pointer through scrolling, rows changing, the sidebar sliding and windows covering it. The pinned pages' tiles drive
+/// one of their own (`Applets`): a tile's card comes out level with the tile, as a row's does. It goes when the pointer leaves
 /// the page rows or goes onto a row's button (whose tooltip has that place), on a click, a key or a scroll (and that row
 /// gets no card again until the pointer has left it), when a modal, a folder's peek or a drag comes, when Dew isn't the
 /// app in front, when its window moves, and by itself after ten seconds.
@@ -45,9 +46,13 @@ final class PageHoverCardController {
   private weak var watchedParent: NSWindow?
   private var parentObservers: [NSObjectProtocol] = []
   private var observers: [NSObjectProtocol] = []
+  /// Its rows have buttons (the list's): a row's button hover (`SidebarState.pageButtonHoverID`) is this card's to keep
+  /// and clear. The pinned pages' tiles have none, and leave the list's alone.
+  private let rowButtons: Bool
 
-  init(app: AppState) {
+  init(app: AppState, rowButtons: Bool = true) {
     self.app = app
+    self.rowButtons = rowButtons
     // Dew went to the back, or the tooltips were all taken away (a modal, a folder's peek or a drag came, the sidebar
     // slid out from under the pointer).
     for (name, object) in [(NSApplication.didResignActiveNotification, nil as AnyObject?),
@@ -72,9 +77,9 @@ final class PageHoverCardController {
   /// The list sampled its hover: `target` is the page row under the pointer and its pill (window coordinates), if any.
   func hoverChanged(_ target: (tab: BrowserTab, pill: CGRect)?, in window: NSWindow?, sidebar: CGRect?) {
     // Fast path when no row is hovered and nothing is waiting/shown.
-    if target == nil, hoveredTab == nil, shownTab == nil, suppressedID == nil, app.sidebar.pageButtonHoverID == nil { return }
+    if target == nil, hoveredTab == nil, shownTab == nil, suppressedID == nil, !rowButtons || app.sidebar.pageButtonHoverID == nil { return }
     // A row's button hover is its row's: its "exited" can be missed as the buttons go with the row's hover.
-    if let id = app.sidebar.pageButtonHoverID, id != target?.tab.id { app.sidebar.pageButtonHoverID = nil }
+    if rowButtons, let id = app.sidebar.pageButtonHoverID, id != target?.tab.id { app.sidebar.pageButtonHoverID = nil }
     // Left the row whose card was taken away: the next visit has one again.
     if let suppressedID, target?.tab.id != suppressedID { self.suppressedID = nil }
     let eligible = target.flatMap { t -> BrowserTab? in
@@ -124,13 +129,31 @@ final class PageHoverCardController {
   /// Whether `tab`'s row may have a card now.
   private func mayShow(_ tab: BrowserTab, in window: NSWindow) -> Bool {
     let sidebar = app.sidebar
-    guard app.preferences.pagePreviews, PanelKeyboard.appIsActive, !tab.isNewPage, !tab.isApplet, !tab.liveState.pendingDeletion,
+    guard app.preferences.pagePreviews, PanelKeyboard.appIsActive, !tab.isNewPage, !tab.liveState.pendingDeletion,
           sidebar.renamingTabID != tab.id, !sidebar.isDragging, sidebar.peekItemID == nil, app.layout.sidebarVisible else { return false }
     // A page on screen has none: it's right there.
     // That's also the row that says "double-click to rename" (never two hints at once).
     if app.runtime.visibleTabIDs.contains(tab.id) { return false }
     // Not under a modal, nor with ⌥⌘N's bar up (the tooltips' gate).
     return DewToolTipCenter.shared.gate(window, .base)
+  }
+
+  /// The sidebar's column in window coordinates, out to the sidebar's own edge, from the rows' (or tiles') part of it:
+  /// where the page starts beside a docked sidebar, the panel's edge for a floating one (`ShellGeometry`).
+  static func sidebarColumn(rows: CGRect, in window: NSWindow, app: AppState) -> CGRect {
+    let layout = app.layout
+    let width = app.sidebar.liveResizeWidth ?? layout.savedLeftPanelWidth
+    let reach = layout.leftPanelFloatingEnabled ? ShellGeometry.floatingSidebarPanelMaxX(sidebarWidth: width) : width
+    var column = rows
+    if layout.sidebarOnRight, let windowWidth = window.contentView?.bounds.width {
+      // Mirrored: out to the column's left edge, where the page ends beside it.
+      let edge = windowWidth - reach
+      column.size.width = max(rows.width, rows.maxX - edge)
+      column.origin.x = min(rows.minX, edge)
+    } else {
+      column.size.width = max(rows.width, reach - rows.minX)
+    }
+    return column
   }
 
   // MARK: Showing

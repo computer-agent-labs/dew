@@ -528,11 +528,11 @@ public final class PageComebacks {
       || state.isCapturingMicrophone || state.isCapturingScreen
   }
 
-  /// The page's look now, if it can have a picture: shown in a pane (not a mini-window, an applet or its HTML fullscreen
-  /// window), not private, loaded (not freed, crashed, an error), not coming back, an http(s) or file page in a window.
+  /// The page's look now, if it can have a picture: shown in a pane (not a mini-window or its HTML fullscreen window), not
+  /// private, loaded (not freed, crashed, an error), not coming back, an http(s) or file page in a window. A pinned page
+  /// has one too: its tile's preview card shows it, as a normal page row's does.
   private func key(for tab: BrowserTab) -> Key? {
-    guard let runtime, let handle = runtime.browser(for: tab), handle is PagePictureCapturing, !runtime.isPrivate(tab),
-          !tab.isApplet else { return nil }
+    guard let runtime, let handle = runtime.browser(for: tab), handle is PagePictureCapturing, !runtime.isPrivate(tab) else { return nil }
     let live = tab.liveState
     guard live.miniWindowID == nil, !live.inFullscreenWindow, !live.isDiscarded, !live.isCrashed, !live.loadState.hasError,
           live.comeback == nil, let scheme = tab.url?.scheme?.lowercased(), ["http", "https", "file"].contains(scheme),

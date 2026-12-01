@@ -9,6 +9,9 @@ import DewCore
 ///
 /// ⌥ held, the current set's tiles show their number; a click bounces a tile (0.95, the add box 0.98).
 ///
+/// Rest the pointer on a tile and its page's preview card comes out beside the sidebar, level with the tile, as a page
+/// row's does (`PageHoverCardController`). The card replaces the tile's title tooltip then.
+///
 /// A tile dragged 10 pt is picked up (its place faded to 35 % as the set makes room, on fastSnap); a page dragged over
 /// the set is pinned there (one outline around it, lit while it's over it).
 @MainActor
@@ -30,6 +33,13 @@ final class Applets: NSView {
   private let dropZone = ClickThroughView()
   /// The drop frame last handed to the drag controller (`dropFrames.applets`), so it's written only when it moves.
   private var reportedDropFrame: CGRect?
+  /// The preview card of the page whose tile the pointer rests on (its own: the list's follows the list's rows). Made
+  /// on the first hover.
+  private var hoverCard: PageHoverCardController?
+  /// The tile under the pointer.
+  private weak var hoveredTile: Tile?
+  /// The card was last handed a tile: a layout under a still pointer checks it again (the tile moved or went).
+  private var reportedTile = false
 
   init(app: AppState) {
     self.app = app
@@ -73,6 +83,11 @@ final class Applets: NSView {
     // Their tiles made here, not in layout (a tile reads its page's title as it's made).
     for tab in applets where tiles[tab.id] == nil {
       let tile = Tile(app: app, tab: tab, workspace: workspace)
+      tile.hoverChanged = { [weak self, weak tile] inside in
+        guard let self, let tile else { return }
+        if inside { self.hoveredTile = tile } else if self.hoveredTile === tile { self.hoveredTile = nil }
+        self.reportHover()
+      }
       addSubview(tile, positioned: .below, relativeTo: dropZone)
       tiles[tab.id] = tile
     }
@@ -153,11 +168,35 @@ final class Applets: NSView {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     reportDropFrame()
+    if window == nil {
+      hoveredTile = nil
+      reportedTile = false
+      hoverCard?.close(animated: false)
+    }
+  }
+
+  /// Hands the card the hovered tile and where it is (window coordinates), or none: a tile hidden, gone, moved from
+  /// under the pointer, or another workspace's set shown has no card.
+  private func reportHover() {
+    guard let tile = hoveredTile, tile.superview === self, !tile.isHiddenOrHasHiddenAncestor, let window,
+          tile.bounds.contains(tile.convert(AgentHoverPointer.pointer(in: window), from: nil)) else {
+      hoveredTile = nil
+      if reportedTile { hoverCard?.hoverChanged(nil, in: window, sidebar: nil) }
+      reportedTile = false
+      return
+    }
+    let card = hoverCard ?? PageHoverCardController(app: app, rowButtons: false)
+    hoverCard = card
+    reportedTile = true
+    let column = PageHoverCardController.sidebarColumn(rows: convert(bounds, to: nil), in: window, app: app)
+    card.hoverChanged((tile.tab, tile.convert(tile.bounds, to: nil)), in: window, sidebar: column)
   }
 
   override func viewDidHide() {
     super.viewDidHide()
     reportDropFrame()
+    // A card waiting or shown for one of its tiles goes with it.
+    if reportedTile { reportHover() }
   }
 
   override func viewDidUnhide() {
@@ -173,6 +212,8 @@ final class Applets: NSView {
   func show(_ workspace: Workspace) {
     guard workspace !== self.workspace else { return }
     self.workspace = workspace
+    hoveredTile = nil
+    if reportedTile { reportHover() }
     // The box's tooltip and VoiceOver help name the workspace's applet set: set before it had one, it said "for this
     // workspace (it has its own profile…)" in every workspace (axdump with the grant; today: "above your
     // pages, in every workspace" for one on the shared profile).
@@ -228,6 +269,7 @@ final class Applets: NSView {
     if applets.isEmpty {
       for tile in tiles.values { tile.removeFromSuperview() }
       tiles = [:]
+      if reportedTile { reportHover() }
       slot.isHidden = true
       addBox.frame = CGRect(x: 0, y: 0, width: width, height: AppletGrid.tileHeight)
       addBox.dragging = dragging
@@ -258,6 +300,8 @@ final class Applets: NSView {
       tile.needsLayout = true
     }
     for (id, tile) in tiles where !seen.contains(id) { tile.removeFromSuperview(); tiles[id] = nil }
+    // A tile moved, went or was hidden under a still pointer: its card follows it, or goes.
+    if reportedTile { reportHover() }
     slot.isHidden = !(showPlus && AppletGrid.isShown(place: applets.count, places: places, shownColumns: shownColumns))
     if applets.count < frames.count { slot.frame = frames[applets.count] }
     slot.needsLayout = true
@@ -280,6 +324,8 @@ final class Applets: NSView {
     private let badge = NumberBadge()
     /// ⌥ held: the number ⌥ and it takes (1…6).
     var number: Int?
+    /// The pointer came onto the tile (true) or left it: its set shows the page's card.
+    var hoverChanged: ((Bool) -> Void)?
     /// What its set kept for it: the open applet's, a drag going on (no hover), the tint's colour.
     struct Look: Equatable {
       var active = false
@@ -323,7 +369,12 @@ final class Applets: NSView {
       setAccessibilityLabel(tab.titleForTabRow)
       // A page's place in the sidebar, by its id as its row's is (`tabRow.<id>`), for clients outside the app.
       setAccessibilityIdentifier("appletTile.\(tab.id.uuidString)")
-      toolTip2 = ToolTip(on: self, app: app, text: { [weak tab] in tab?.titleForTabRow ?? "" })
+      // Its page's title; none while page previews are on and the page isn't on screen (its card shows the whole title),
+      // as a page row's (`TabRow.titleTip`).
+      toolTip2 = ToolTip(on: self, app: app, text: { [weak app, weak tab] in
+        guard let app, let tab, !(app.preferences.pagePreviews && !app.runtime.visibleTabIDs.contains(tab.id)) else { return "" }
+        return tab.titleForTabRow
+      })
       Pointer.button(self)
     }
 
@@ -362,16 +413,19 @@ final class Applets: NSView {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
-      // Pointer action: none — the hover look
+      // The hover look and the page's card.
+      // Pointer action: page-hover-card
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
-    // Pointer action: none — the hover look
-    override func mouseEntered(with event: NSEvent) { hovered = true; needsLayout = true }
-    // Pointer action: none — the hover look
-    override func mouseExited(with event: NSEvent) { hovered = false; needsLayout = true }
+    // The hover look, and its set shows the page's card.
+    // Pointer action: page-hover-card
+    override func mouseEntered(with event: NSEvent) { hovered = true; needsLayout = true; hoverChanged?(true) }
+    // The hover look, and its set takes the page's card away.
+    // Pointer action: page-hover-card
+    override func mouseExited(with event: NSEvent) { hovered = false; needsLayout = true; hoverChanged?(false) }
     private let press = PressBounce(scale: 0.95)
     /// The click that makes the window key also presses the tile, as a system button does since macOS 15
     /// (`allowsWindowActivationEvents`). That press never starts a drag.

@@ -2695,21 +2695,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// sidebar, the panel's edge for a floating one (`ShellGeometry`), not the rows' (the list less the room it leaves on
   /// its sides for their shadows).
   private var sidebarColumnInWindow: CGRect? {
-    guard let container, container.window != nil else { return nil }
+    guard let container, let window = container.window else { return nil }
     let rows = container.convert(container.bounds, to: nil).insetBy(dx: TabListContainerView.bleed, dy: 0)
-    let layout = app.layout
-    let width = app.sidebar.liveResizeWidth ?? layout.savedLeftPanelWidth
-    let reach = layout.leftPanelFloatingEnabled ? ShellGeometry.floatingSidebarPanelMaxX(sidebarWidth: width) : width
-    var column = rows
-    if layout.sidebarOnRight, let windowWidth = container.window?.contentView?.bounds.width {
-      // Mirrored: out to the column's left edge, where the page ends beside it.
-      let edge = windowWidth - reach
-      column.size.width = max(rows.width, rows.maxX - edge)
-      column.origin.x = min(rows.minX, edge)
-    } else {
-      column.size.width = max(rows.width, reach - rows.minX)
-    }
-    return column
+    return PageHoverCardController.sidebarColumn(rows: rows, in: window, app: app)
   }
 
   /// The card of the page whose row the pointer rests on (`PageHoverCardController`).

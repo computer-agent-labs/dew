@@ -40,7 +40,8 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
           // Posted events: give the queue a moment before checking.
           await ctx.sleep(0.2)
           ctx.expect(!env.recentPages.isOpen, "Escape cancels before Control is released")
-          let order = RecentPagesSwitcher.ordered(tabs: env.context.tabs, workspaces: env.context.workspaces,
+          let order = RecentPagesSwitcher.ordered(tabs: env.context.tabs, applets: env.context.appletIDs.compactMap(env.context.tab),
+            workspaces: env.context.workspaces,
             currentWorkspaceID: env.context.currentWorkspaceID, activeTabID: env.context.activeTabID)
           let expected = order.count > 1 ? order[1].id : order.first?.id
           if let e = E2EInput.flagsChanged(.control, keyCode: 59, in: w) { E2EInput.dispatch(e) }

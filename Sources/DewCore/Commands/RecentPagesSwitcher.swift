@@ -15,14 +15,18 @@ public final class RecentPagesSwitcher {
 
   public init() {}
 
-  public static func ordered(tabs: [TabSummary], workspaces: [WorkspaceSummary], currentWorkspaceID: UUID?,
-                             activeTabID: UUID?, limit: Int = 12) -> [TabSummary] {
+  /// `applets`: the current workspace's pinned pages (the set its sidebar shows). They're in no workspace, so they come
+  /// in as they are, by when each was last open like the pages, so Ctrl+Tab can jump to a pinned page too.
+  public static func ordered(tabs: [TabSummary], applets: [TabSummary] = [], workspaces: [WorkspaceSummary],
+                             currentWorkspaceID: UUID?, activeTabID: UUID?, limit: Int = 12) -> [TabSummary] {
     let privateMode = workspaces.first { $0.id == currentWorkspaceID }?.isPrivate == true
     let allowed = Set(workspaces.filter { $0.archivedAt == nil && (!$0.isPrivate || privateMode) }.map(\.id))
-    return Array(tabs.enumerated().filter { _, tab in
+    let pages = tabs.filter { tab in
       tab.workspaceID.map { allowed.contains($0) } == true && !tab.isPendingDeletion
         && (!tab.isPrivate || privateMode)
-    }.sorted { lhs, rhs in
+    }
+    let pinned = applets.filter { !$0.isPendingDeletion }
+    return Array((pages + pinned).enumerated().sorted { lhs, rhs in
       if lhs.element.id == activeTabID { return rhs.element.id != activeTabID }
       if rhs.element.id == activeTabID { return false }
       let left = lhs.element.lastAccessed ?? .distantPast, right = rhs.element.lastAccessed ?? .distantPast
@@ -72,8 +76,9 @@ public extension CommandEnvironment {
       recentPages.move(backwards: backwards)
     } else {
       modals.dismiss()
-      recentPages.open(pages: RecentPagesSwitcher.ordered(tabs: context.tabs, workspaces: context.workspaces,
-        currentWorkspaceID: context.currentWorkspaceID, activeTabID: context.activeTabID), backwards: backwards,
+      recentPages.open(pages: RecentPagesSwitcher.ordered(tabs: context.tabs, applets: context.appletIDs.compactMap(context.tab),
+        workspaces: context.workspaces, currentWorkspaceID: context.currentWorkspaceID, activeTabID: context.activeTabID),
+        backwards: backwards,
         now: ProcessInfo.processInfo.systemUptime)
       if recentPages.isOpen { hints.signal(.recentPagesOpened) }
     }
@@ -82,8 +87,13 @@ public extension CommandEnvironment {
   }
 
   func commitRecentPage(index: Int? = nil) {
-    guard let id = recentPages.commit(index: index), let tab = context.tab(id), !tab.isPendingDeletion,
-          let workspace = context.workspaces.first(where: { $0.id == tab.workspaceID }),
+    guard let id = recentPages.commit(index: index), let tab = context.tab(id), !tab.isPendingDeletion else { return }
+    // A pinned page: still in this workspace's set (unpinned, or another workspace's set in front now: nothing).
+    if context.isApplet(id) {
+      if context.appletIDs.contains(id) { context.goToApplet(id) }
+      return
+    }
+    guard let workspace = context.workspaces.first(where: { $0.id == tab.workspaceID }),
           workspace.archivedAt == nil else { return }
     let privateMode = context.workspaces.first { $0.id == context.currentWorkspaceID }?.isPrivate == true
     guard privateMode || (!workspace.isPrivate && !tab.isPrivate) else { return }

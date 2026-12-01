@@ -203,5 +203,85 @@ extension UISuites {
       await ctx.sleep(1.2)
       ctx.expect(card() == nil, "no card with page previews off")
     }
+
+    // Pinned pages get the same preview card as page rows.
+    s.test("page previews: resting on a pinned page's tile brings its card past the sidebar, level with the tile, with the picture Dew kept of it and no title tooltip; leaving takes it away; none while it's on screen",
+           requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let wasOn = app.preferences.pagePreviews
+      app.preferences.pagePreviews = true
+      ctx.onCleanup { app.preferences.pagePreviews = wasOn }
+      UISuites.isolatePrivateAppletFixtures(ctx, app)
+      let before = Set(app.library.allApplets.map(\.id))
+      ctx.onCleanup { UISuites.removeApplets(app, except: before) }
+      let t = try await ctx.workspace(d, "Pinned previews", tree: [("a", []), ("p", [])],
+                                      urls: [try ctx.fixture("/theme", ["title": "A page"]), try ctx.fixture("/theme", ["title": "Pinned page"])])
+      try ctx.require(app.actions.appletPlacesLeft >= 1, "a free place in the shared set", "\(app.library.applets(in: .shared).count) applets")
+      let a = try ctx.unwrap(t["a"], "row a"), p = try ctx.unwrap(t["p"], "row p")
+      try await ctx.clickRow(d, w, p)
+      try await ctx.waitUntil("the page has its title", timeout: 10) { ctx.tab(d, p)?.title == "Pinned page" }
+      let page = try ctx.unwrap(UUID(uuidString: p).flatMap(app.library.tab(withID:)), "page p")
+      try ctx.unwrap(E2ECommandDriver.system?.env, "command system").run(.pinPageAsApplet)
+      try await ctx.waitUntil("p is pinned", timeout: 3) { page.isApplet }
+      // Shown as the open pinned page: Dew keeps a picture of it once it has settled for a second.
+      try await ctx.waitUntil("Dew has kept a picture of the pinned page", timeout: 10) {
+        app.runtime.comebacks.pictures.picture(for: page.id)?.isOf(page.url) == true
+      }
+      try await ctx.clickRow(d, w, a)
+      try await ctx.waitUntil("a page click shows the page", timeout: 5) { ctx.isDisplayed(d, w, a) }
+      try await ctx.env.ensureForeground(w)
+      let restored = w.frame
+      ctx.onCleanup { w.setFrame(restored, display: true) }
+      await UISuites.keepOffScreenEdges(w, ctx)
+
+      @MainActor func tile() -> NSRect? {
+        app.library.applets(in: .shared).firstIndex(of: page).flatMap { E2EViewFrames.frame("applets.tile.\($0)", in: w) }
+      }
+      @MainActor func card() -> PageHoverCardWindow? {
+        w.childWindows?.compactMap { $0 as? PageHoverCardWindow }.first { $0.isVisible && $0.alphaValue > 0.9 && $0.tabID != nil }
+      }
+      @MainActor func toolTip() -> ToolTipWindow? {
+        w.childWindows?.compactMap { $0 as? ToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
+      }
+      @MainActor func away() async throws {
+        await E2EInput.hover(to: NSPoint(x: w.frame.width * 0.6, y: w.frame.height * 0.5), in: w)
+        try await ctx.waitUntil("no card", timeout: 3) { card() == nil }
+        await ctx.sleep(0.3)
+      }
+
+      try await away()
+      var frame = try ctx.unwrap(tile(), "the pinned page's tile")
+      await E2EInput.hover(to: NSPoint(x: frame.midX, y: frame.midY), in: w)
+      try await ctx.waitUntil("the pinned page's card shows", timeout: 3) { card()?.tabID == page.id }
+      await ctx.sleep(0.25)
+      let shown = try ctx.unwrap(card(), "its card")
+      let layout = try ctx.unwrap(shown.layout, "its layout")
+      let onScreen = w.convertToScreen(frame)
+      ctx.expect(layout.trailing && layout.card.minX >= onScreen.maxX - 1, "out past the sidebar, off the tile", "\(layout.card) tile \(onScreen)")
+      let room = w.frame.intersection(w.screen?.visibleFrame ?? w.frame).insetBy(dx: 0, dy: PageHoverCardMetrics.screenMargin)
+      if layout.card.height < room.height / 2 {
+        ctx.expect(abs(layout.card.midY - onScreen.midY) <= 1 || abs(layout.card.maxY - onScreen.maxY) <= 1, "level with the tile",
+                   "card \(layout.card) tile \(onScreen)")
+      }
+      ctx.expect(shown.showsPicture, "it shows the picture Dew kept of the pinned page")
+      ctx.expect(toolTip() == nil, "the card replaces the tile's title tooltip")
+      if let image = E2ECapture.screenImage(in: onScreen.union(shown.frame).insetBy(dx: -24, dy: -24)), let png = E2ECapture.pngData(image) {
+        ctx.attach(png, name: "page-card-pinned.png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
+      }
+
+      // Leaving takes it away.
+      await E2EInput.hover(to: NSPoint(x: w.frame.width * 0.6, y: w.frame.height * 0.5), in: w)
+      try await ctx.waitUntil("leaving the tile takes it away", timeout: 1) { card() == nil }
+
+      // On screen (open): no card; its tooltip says its title instead.
+      await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w)
+      try await ctx.waitUntil("the tile shows the pinned page", timeout: 5) { ctx.isDisplayed(d, w, p) }
+      try await away()
+      frame = try ctx.unwrap(tile(), "the tile")
+      await E2EInput.hover(to: NSPoint(x: frame.midX, y: frame.midY), in: w)
+      try await ctx.waitUntil("the open pinned page's tile shows its title tooltip", timeout: 3) { toolTip() != nil }
+      ctx.expect(card() == nil, "and no card")
+    }
   }
 }

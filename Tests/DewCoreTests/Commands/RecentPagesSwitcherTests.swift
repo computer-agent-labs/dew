@@ -19,6 +19,37 @@ final class RecentPagesSwitcherTests: XCTestCase {
     XCTAssertTrue(RecentPagesSwitcher.ordered(tabs: [privatePage], workspaces: [secret], currentWorkspaceID: secret.id, activeTabID: nil).contains { $0.id == privatePage.id })
   }
 
+  /// Pinned pages are in no workspace: they join the pages by when each was last open, and committing one opens it as
+  /// the pinned page (an unpinned one, or another set's after a workspace switch, opens nothing).
+  func testPinnedPagesJoinTheOrderAndOpenAsPinned() {
+    let context = PreviewCommandContext.sample()
+    let workspace = context.currentWorkspaceID
+    let page = TabSummary(workspaceID: workspace, title: "Page", lastAccessed: Date(timeIntervalSince1970: 10))
+    let pinned = TabSummary(title: "Pinned", lastAccessed: Date(timeIntervalSince1970: 20))
+    let closing = TabSummary(title: "Closing", lastAccessed: Date(timeIntervalSince1970: 30), isPendingDeletion: true)
+    let ordered = RecentPagesSwitcher.ordered(tabs: [page], applets: [pinned, closing], workspaces: context.workspaces,
+                                              currentWorkspaceID: workspace, activeTabID: nil)
+    XCTAssertEqual(ordered.map(\.id), [pinned.id, page.id])
+
+    context.applets = [pinned]
+    context.appletIDs = [pinned.id]
+    let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
+    env.cycleRecentPages(backwards: false, keyboardShortcut: true)
+    let index = env.recentPages.pages.firstIndex { $0.id == pinned.id }
+    XCTAssertNotNil(index, "the pinned page is in the switcher")
+    env.commitRecentPage(index: index)
+    XCTAssertEqual(context.activeAppletID, pinned.id)
+    XCTAssertFalse(context.log.contains { $0.hasPrefix("goToTab") })
+
+    // Unpinned while the switcher was held: nothing opens.
+    let before = context.log.count
+    env.cycleRecentPages(backwards: false, keyboardShortcut: true)
+    let again = env.recentPages.pages.firstIndex { $0.id == pinned.id }
+    context.appletIDs = []
+    env.commitRecentPage(index: again)
+    XCTAssertFalse(context.log.dropFirst(before).contains { $0.hasPrefix("goToApplet") || $0.hasPrefix("goToTab") })
+  }
+
   func testQuickTapCommitsSecondWithoutShowingCard() {
     let pages = [TabSummary(), TabSummary(), TabSummary()]
     let state = RecentPagesSwitcher()
