@@ -71,7 +71,8 @@ final class AccountDataTests: XCTestCase {
   /// them). Anything else the root gets is still put aside.
   func testTheCommandLineControlsFilesStayInTheRoot() throws {
     try writeLegacyProfile()
-    let control = [AgentGrantStore.fileName, DewWire.catalogueFileName, DewWire.socketName]
+    let control = [AgentGrantStore.fileName, DewWire.catalogueFileName, DewWire.socketName,
+                   AnalyticsClient.queueFileName]
     for name in control { try write(name, "kept") }
     try write("\(DewAgentGuide.skillCopyFolder)/dew/SKILL.md", "kept")
     try write("\(DewAgentGuide.agentBackupsFolder)/claude_desktop_config.json-ab12cd34/1.json", "kept")

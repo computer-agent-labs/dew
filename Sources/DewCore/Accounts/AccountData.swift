@@ -55,10 +55,13 @@ public struct AccountDataFolders: Sendable {
   ///   at each relaunch. The agents' prompt keys Dew may have pressed (`outside-prompt-presses.json`) too.
   /// - Which Chromium last opened the Mac's data (`EngineDataMarker`, `Engine.json`): read before this sweep, by a build
   ///   whose engine may be too old for it. Swept aside, an older Dew would never see it and open upgraded stores.
+  /// - The analytics waiting to be sent (`AnalyticsClient.queueFileName`): read after this sweep, so swept aside, what a
+  ///   launch left unsent never went.
   public static let machineItems: Set<String> = Set<String>([directoryName, leftOverDirectoryName, ProfileLock.fileName, tokenFileName,
                                                  settingsFileName, ".DS_Store", AgentGrantStore.fileName,
                                                  DewAgentGuide.skillCopyFolder, DewAgentGuide.agentBackupsFolder,
-                                                 DewWire.catalogueFileName, DewWire.socketName, EngineDataMarker.fileName] + agentItemNames)
+                                                 DewWire.catalogueFileName, DewWire.socketName, EngineDataMarker.fileName,
+                                                 AnalyticsClient.queueFileName] + agentItemNames)
   /// Dew's own build's agent items in the root (`OutsidePromptPresses.fileName`), by name: a build without them still
   /// leaves them where they are, the Mac's, for Dew's own build to find again.
   public static let agentItemNames = ["outside-prompt-presses.json"]

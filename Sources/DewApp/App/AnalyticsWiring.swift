@@ -16,7 +16,7 @@ extension AppDelegate {
     let key = options.analytics ? ProcessInfo.processInfo.environment["DEW_POSTHOG_KEY"] ?? "" : AnalyticsClient.Config.bundledProjectKey()
     guard !key.isEmpty else { return }
     let client = AnalyticsClient(config: .current(projectKey: key), defaults: Self.profileDefaults(options),
-                                 queueFile: options.resolvedUserDataDirectory.appendingPathComponent("analytics-queue.json"))
+                                 queueFile: options.resolvedUserDataDirectory.appendingPathComponent(AnalyticsClient.queueFileName))
     client.isOn = { [weak self] in self?.appState?.preferences.shareUsageStats ?? false }
     client.accountID = { [weak self] in
       guard let account = self?.appState?.backend?.account, account.isSignedIn else { return nil }

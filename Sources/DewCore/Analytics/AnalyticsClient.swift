@@ -83,6 +83,9 @@ public final class AnalyticsClient {
     }
   }
 
+  /// What waits, kept in the data root (the Mac's, so the account data's sweep leaves it: `AccountDataFolders.machineItems`).
+  nonisolated public static let queueFileName = "analytics-queue.json"
+
   /// This Mac's settings (`MachineSettings`: every key starts with "analytics.").
   public enum Keys {
     public static let anonymousID = "analytics.anonymousID"
@@ -143,8 +146,8 @@ public final class AnalyticsClient {
     self.queueFile = queueFile
     if let queueFile, let data = try? Data(contentsOf: queueFile),
        let saved = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+      // The file stays until the queue's next save: a crash before then keeps it.
       queue = Array(saved.suffix(config.queueLimit))
-      try? FileManager.default.removeItem(at: queueFile)
     }
   }
 
@@ -319,14 +322,14 @@ public final class AnalyticsClient {
 
   /// When what waits should go: an hour after the oldest event waiting was made, by the clock rather than this launch's
   /// time, so a short session's events don't start their hour again at every launch (what an earlier launch left an
-  /// hour ago goes now). Never before the retry after a failed try, and never more than an hour off (a clock moved
-  /// back). Nil with nothing waiting.
+  /// hour ago goes now). At once with `flushAt` waiting. Never before the retry after a failed try, and never more than
+  /// an hour off (a clock moved back). Nil with nothing waiting.
   var sendDue: Date? {
     guard let oldest = queue.first else { return nil }
     let interval = Self.seconds(config.flushInterval)
     let made = (oldest["timestamp"] as? String).flatMap { try? Self.timestampStyle.parse($0) } ?? now()
-    var due = min(made + interval, now() + interval)
-    if let lastFailure { due = max(due, lastFailure + Self.seconds(config.retryInterval)) }
+    var due = queue.count >= config.flushAt ? now() : min(made + interval, now() + interval)
+    if let lastFailure { due = max(due, min(lastFailure, now()) + Self.seconds(config.retryInterval)) }
     return due
   }
 
@@ -400,6 +403,8 @@ public final class AnalyticsClient {
       // Sent, or refused for good: either way these don't go again. By id: the queue may have lost them meanwhile (its
       // cap, or the switch turned off), and what took their place wasn't sent.
       queue.removeAll { ($0["uuid"] as? String).map(ids.contains) ?? false }
+      // Off the disk now, so a crash during the next batch doesn't send this one again.
+      saveQueue()
     }
   }
 

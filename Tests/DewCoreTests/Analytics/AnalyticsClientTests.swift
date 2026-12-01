@@ -482,7 +482,7 @@ final class AnalyticsClientTests: XCTestCase {
     XCTAssertLessThanOrEqual(try XCTUnwrap(client.sendDue), date)
   }
 
-  func testAFailedTryWaitsForTheRetryNotTheNextEvent() async {
+  func testAFailedTryWaitsForTheRetryNotTheNextEvent() async throws {
     let client = makeClient()
     transport.offline = true
     client.capture(.pageClosed)
@@ -494,6 +494,11 @@ final class AnalyticsClientTests: XCTestCase {
     transport.offline = false
     await client.flush()
     XCTAssertNil(client.sendDue, "sent: nothing waits")
+
+    // A busy hour's early send that fails: the next try is five minutes on, not at the hour of what's just been made.
+    transport.offline = true
+    for _ in 0..<client.config.flushAt { client.capture(.pageClosed) }
+    try await waitUntil { client.sendDue == self.date + 300 }
   }
 
   func testWhatWaitsIsOnDiskWithoutAQuitSoACrashKeepsIt() async throws {
@@ -519,9 +524,10 @@ final class AnalyticsClientTests: XCTestCase {
     XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
     client = makeClient(queueFile: file)
     XCTAssertEqual(client.queue.count, 1)
-    XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "taken, so a crash doesn't send it twice")
+    XCTAssertEqual(makeClient(queueFile: file).queue.count, 1, "a crash before it's sent still keeps it")
     await client.flush()
     XCTAssertEqual(names(sent), ["page_closed"])
+    XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "sent: off the disk, so it isn't sent twice")
   }
 
   // MARK: The list
