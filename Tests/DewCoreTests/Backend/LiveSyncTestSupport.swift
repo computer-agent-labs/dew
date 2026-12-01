@@ -29,6 +29,50 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
   private var floor = 0
   /// The account is sealed on the server: kept across Reset account.
   private var sealedAccount = false
+  /// The account is switched on for encrypted sync: answers say `seal`.
+  var sealsAccount: Bool {
+    get { lock.withLock { _sealsAccount } }
+    set { lock.withLock { _sealsAccount = newValue } }
+  }
+  private var _sealsAccount = false
+  /// The server's clock for join requests (`opened`, their 15 minutes), ms.
+  var serverNow: Double {
+    get { lock.withLock { _serverNow ?? Date().timeIntervalSince1970 * 1000 } }
+    set { lock.withLock { _serverNow = newValue } }
+  }
+  private var _serverNow: Double?
+  /// Join requests made in the last hour (at most 5).
+  private var joinTimes: [Double] = []
+
+  /// A join request runs out, as the server's `expireJoin` after 15 minutes.
+  func expireJoin(_ id: String) {
+    lock.withLock {
+      guard let row = rows["keyjoin/\(id)"], row.deletedAt == nil else { return }
+      seq += 1
+      rows["keyjoin/\(id)"] = Row(collection: "keyjoin", id: id, seq: seq, device: "server", fields: [:], times: [:], deletedAt: _serverNow ?? Date().timeIntervalSince1970 * 1000)
+    }
+  }
+
+  /// A join request written straight in, as a server that makes them up would (no limits, any id).
+  func plantJoin(_ id: String, commit: String = SyncJoin.Asker().commit, name: String = "MacBook Air") {
+    lock.withLock {
+      let now = _serverNow ?? Date().timeIntervalSince1970 * 1000
+      seq += 1
+      rows["keyjoin/\(id)"] = Row(collection: "keyjoin", id: id, seq: seq, device: id, fields: ["name": name, "commit": commit, "made": now, "opened": now],
+                                  times: ["name": now, "commit": now, "made": now, "opened": now], deletedAt: nil)
+    }
+  }
+
+  /// Rewrites a row's field as a server in the middle would (a join request's keys).
+  func tamper(_ collection: String, _ id: String, _ field: String, _ value: Any) {
+    lock.withLock {
+      guard var row = rows["\(collection)/\(id)"] else { return }
+      seq += 1
+      row.fields[field] = value
+      row.seq = seq
+      rows["\(collection)/\(id)"] = row
+    }
+  }
 
   var epoch: Int { lock.withLock { _epoch } }
   /// Pushes received.
@@ -310,6 +354,12 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
   }
 
   private func page(after: Int, limit: Int, pusher: String? = nil) -> [String: Any] {
+    var out = rawPage(after: after, limit: limit, pusher: pusher)
+    if _sealsAccount { out["seal"] = true }
+    return out
+  }
+
+  private func rawPage(after: Int, limit: Int, pusher: String? = nil) -> [String: Any] {
     if after > 0 && after < floor { return ["epoch": _epoch, "seq": seq, "more": false, "cursor": after, "records": [], "reset": true] }
     var out = unsealedPage(after: after, limit: limit, pusher: pusher)
     // As live.ts: a sealed account says so, its epoch's key there or not yet.
@@ -429,6 +479,7 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
   private func merge(_ change: [String: Any], device: String) -> String? {
     let collection = change["collection"] as! String
     let id = change["id"] as! String
+    if collection == "keyjoin" { return mergeJoin(change, id: id, device: device) }
     let key = "\(collection)/\(id)"
     let row = rows[key]
     if collection == "synckey", let set = change["set"] as? [String: [Any]] {
@@ -476,6 +527,62 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
         times[field] = pair.time
         changed = true
       }
+    }
+    if changed { write(fields, times, nil) }
+    return nil
+  }
+
+  /// A join request's change, as live.ts's `mergeJoin`: who writes which field, the first answer wins, 15 minutes, 5 an
+  /// hour.
+  private func mergeJoin(_ change: [String: Any], id: String, device: String) -> String? {
+    let key = "keyjoin/\(id)"
+    let open = rows[key].flatMap { $0.deletedAt == nil ? $0 : nil }
+    let asker = device == id
+    let now = _serverNow ?? Date().timeIntervalSince1970 * 1000
+    func write(_ fields: [String: Any], _ times: [String: Double], _ deletedAt: Double?) {
+      seq += 1
+      rows[key] = Row(collection: "keyjoin", id: id, seq: seq, device: device, fields: fields, times: times, deletedAt: deletedAt)
+    }
+    if change["delete"] != nil {
+      guard let open else { return nil }
+      if !asker && open.fields["by"] as? String != device { return "invalid" }
+      write([:], [:], now)
+      return nil
+    }
+    let set = (change["set"] as? [String: [Any]]) ?? [:]
+    let named = Set(set.keys)
+    func value(_ f: String) -> Any? { set[f]?.first }
+    func time(_ f: String) -> Double { (set[f]?[1] as? NSNumber)?.doubleValue ?? 0 }
+    func same(_ a: Any?, _ b: Any?) -> Bool { (try? JSONSerialization.data(withJSONObject: [a ?? NSNull()])) == (try? JSONSerialization.data(withJSONObject: [b ?? NSNull()])) }
+    if change["create"] as? Bool == true {
+      guard asker, named.isSubset(of: ["name", "commit", "made"]), value("commit") is String else { return "invalid" }
+      joinTimes = joinTimes.filter { $0 > now - 3_600_000 }
+      guard joinTimes.count < 5 else { return "limited" }
+      joinTimes.append(now)
+      var fields: [String: Any] = ["opened": now], times: [String: Double] = ["opened": now]
+      for f in named { fields[f] = value(f); times[f] = time(f) }
+      write(fields, times, nil)
+      return nil
+    }
+    guard let open, let opened = open.fields["opened"] as? Double, now <= opened + 15 * 60 * 1000 else { return "stale" }
+    if asker {
+      guard named.isSubset(of: ["pub", "nonce"]), open.fields["answer"] is String else { return "invalid" }
+      if open.fields["pub"] is String, named.contains(where: { !same(open.fields[$0], value($0)) }) { return "invalid" }
+    } else {
+      guard named.isSubset(of: ["answer", "by", "byName", "sealed", "refused"]) else { return "invalid" }
+      if !(open.fields["answer"] is String) {
+        guard value("answer") is String, value("by") as? String == device, !named.contains("sealed"), !named.contains("refused") else { return "invalid" }
+      } else {
+        guard open.fields["by"] as? String == device else { return "stale" }
+        if named.contains(where: { ($0 == "answer" || $0 == "by") && !same(open.fields[$0], value($0)) }) { return "invalid" }
+      }
+      if named.contains("sealed"), !(open.fields["pub"] is String) { return "invalid" }
+    }
+    var fields = open.fields, times = open.times, changed = false
+    for f in named where !same(fields[f], value(f)) {
+      fields[f] = value(f)
+      times[f] = time(f)
+      changed = true
     }
     if changed { write(fields, times, nil) }
     return nil

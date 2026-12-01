@@ -17,6 +17,9 @@ extension DewAPIClient {
     public var cursor: Int
     public var doorbell: Doorbell?
     public var reset: Bool?
+    /// The account is switched on for encrypted sync (the server's `users.encryptedSync`): a Mac makes its key if it
+    /// has none.
+    public var seal: Bool?
     /// A push's changes the server didn't take: "stale" (a cookie set older than the server's), "too_large", "invalid".
     public var rejected: [Rejected]?
     /// The account is sealed (encrypted sync), its epoch's key there or not yet (after Reset account).

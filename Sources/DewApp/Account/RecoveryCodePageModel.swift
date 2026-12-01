@@ -50,6 +50,21 @@ final class RecoveryCodePageModel {
     return .make
   }
 
+  /// This Mac's request to the account's other Macs (`LiveKeyRequests`), shown above the code's entry.
+  var ask: LiveKeyRequests.Ask { live?.keyRequests.ask ?? .none }
+
+  /// The digits both screens show, once a Mac answered.
+  var joinDigits: String? { if case .waiting(let shown?) = ask { return SyncJoin.display(shown) } else { return nil } }
+  var joinWaiting: Bool { if case .waiting = ask { return true } else { return false } }
+  /// The digits' place shows while it waits (or before it asked).
+  var showsJoinDigits: Bool { joinWaiting || ask == .none }
+  var joinLine: String { KeyAskText.line(ask == .none ? .waiting(digits: nil) : ask) }
+
+  func askAgain() {
+    guard let live else { return }
+    Task { await live.askAgainForKey() }
+  }
+
   /// A code was made before (Make my code then says the old one stops working).
   var hadCode: Bool { live?.recoveryMade != nil }
   var canCheck: Bool { check.count >= 4 && !saving }
@@ -132,8 +147,8 @@ final class RecoveryCodePageModel {
     "Saved \(made.formatted(date: .abbreviated, time: .omitted)). Make a new one any time; the old one stops working."
   }
   static let makeNew = "Make a new one"
-  static let entryTitle = "Enter your recovery code"
-  static let entryLine = "Your synced data is encrypted. Type the code you made on another Mac to read it here."
+  static let entryTitle = "No other Mac? Enter your recovery code"
+  static let entryLine = "Type the code you made on another Mac to read your synced data here."
   static let entryPlaceholder = "XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
   static let useCode = "Use code"
   static let lostIt = "Lost it?"

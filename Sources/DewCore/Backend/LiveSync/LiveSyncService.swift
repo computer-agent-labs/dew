@@ -197,6 +197,11 @@ public final class LiveSyncService: LiveSyncTap {
 
   /// The account's history is sealed and this Mac can't read it yet: its own visits wait, the other Macs' aren't shown.
   public var needsHistoryKey: Bool { accountKeyID != nil && !hasHistoryKey }
+  /// The server switched encrypted sync on for this account (`seal` in its answers; account by
+  /// account): this Mac makes the account's key when it has none, as with `sealsHistory`.
+  @ObservationIgnored public private(set) var serverSeals = false
+  /// Asking the account's other Macs for its key, and answering their requests.
+  public let keyRequests: LiveKeyRequests
 
   public init(backend: DewBackend, sources: LiveSyncSources, session: SessionStore?, history: HistoryStore?) {
     account = backend.account
@@ -209,6 +214,8 @@ public final class LiveSyncService: LiveSyncTap {
     self.sources = sources
     self.session = session
     self.history = history
+    keyRequests = LiveKeyRequests(device: backend.config.deviceID)
+    keyRequests.now = { [weak self] in self?.now() ?? Date() }
     // The library reads the kept-unsynced workspaces from the state, so there's one list of them.
     sources.library.liveSyncDetachedWorkspaces = { [weak self] in self?.ledger?.state.detached ?? [] }
   }
@@ -264,6 +271,10 @@ public final class LiveSyncService: LiveSyncTap {
     }
     accountKeyID = nil
     recoveryMade = nil
+    serverSeals = false
+    keyRequests.reset()
+    // Its hour's answers and requests are counted in the profile's settings, across launches.
+    keyRequests.defaults = sync?.defaults
     Task { [weak self] in
       guard let self else { return }
       var loaded = (state: LiveSyncState(), fresh: true)
@@ -325,6 +336,7 @@ public final class LiveSyncService: LiveSyncTap {
     ledger = nil
     isActive = false
     accountID = nil
+    keyRequests.reset()
   }
 
   /// Another account's data opens in this process (`SyncService.stop`): the sync running now is cancelled with its
@@ -951,6 +963,7 @@ public final class LiveSyncService: LiveSyncTap {
           keyStore?.delete(account: accountID.uuidString)
           historyKey = nil
         }
+        keyRequests.reset()
         mirrorKeys()
         try? await history?.markAllUnsynced()
         guard same() else { return }
@@ -975,6 +988,9 @@ public final class LiveSyncService: LiveSyncTap {
       if lastError == nil { FlightJournal.shared.note(.syncError, note: String(describing: type(of: error))) }
       lastError = SyncService.message(error)
       sync?.noteFailure(lastError)
+      // Offline, join requests' cards still run out on time: their 15 minutes are by this
+      // Mac's clock, and nothing else is read.
+      keyRequests.tick(account: accountID.uuidString, key: sealsRecords ? historyKey : nil)
     }
     if same() { await applyUnapplied() }
     if same() {
@@ -1114,6 +1130,7 @@ public final class LiveSyncService: LiveSyncTap {
       var state = LiveSyncState()
       let first = try await api.pullRecords(after: 0, limit: 1, sealing: true, token: token)
       state.epoch = first.epoch
+      noteSeal(first)
       serverAnswers += 1
       // A sealed account (its key there or not yet): nothing of the sealed collections goes up from here without it.
       state.historyKeys.serverSealed = first.sealed == true
@@ -1142,7 +1159,14 @@ public final class LiveSyncService: LiveSyncTap {
     }
     if ledger.state.joining {
       try await finishJoin(token: token, same: same)
-      guard same(), !ledger.state.joining else { return }
+      guard same() else { return }
+      if ledger.state.joining {
+        // A sealed account's join waits for the key (`finishJoin`): meanwhile this Mac still asks the account's other
+        // Macs for it, and hears their answers. Once the key is here (a code, iCloud Keychain's copy) while the join
+        // waits on its question, the request's delete still goes up, so the other Macs' cards go.
+        if needsHistoryKey || !keyRequests.outbox.isEmpty { try await askWhileJoining(token: token, same: same) }
+        return
+      }
     }
     // The account's key first, when this Mac is to make it: no visit goes up readable just before.
     _ = await sealHistoryIfDue()
@@ -1158,14 +1182,16 @@ public final class LiveSyncService: LiveSyncTap {
       // At most 500 changes and about 3 MB a push (the server takes 4).
       let includeCookies = syncsCookies
       var budget = Self.pushBytes
-      // The key records first, and counted: a push carries at most `pushChanges` changes in all (the server refuses one
-      // with more whole, and nothing would ever go).
+      // The key records and join requests first, and counted: a push carries at most `pushChanges` changes in all (the
+      // server refuses one with more whole, and nothing would ever go).
       let unsentKeys = keyChanges().filter { !refusedThisSync.contains($0.name) }
       let keys = Self.within(&budget, unsentKeys.map(\.change))
+      // Join requests: this Mac's own, its answers, Allow and Don't allow (a hundred at most: they never fill a push).
+      let requests = Self.within(&budget, Array(keyRequests.outbox.prefix(100)))
       // A sealed account's records go up only sealed: without the key here (or before it's made) they wait, and the
       // rest are picked from what can go (thousands held mustn't fill the push and keep the others back).
       let chosen = Self.within(&budget, LiveSyncEngine.changes(holdsSealed ? Self.withoutSealed(ledger.state) : ledger.state,
-                                                               limit: Self.pushChanges - keys.count, includeCookies: includeCookies,
+                                                               limit: Self.pushChanges - keys.count - requests.count, includeCookies: includeCookies,
                                                                skipping: blockedAgentWrites(ledger.state)))
       // Its deletes are on their way: one undone since goes up again as a record made after it (`LiveSyncEngine.diff`).
       // (The agent checks after the wait below keep every delete, so these are the deletes that go.)
@@ -1176,7 +1202,7 @@ public final class LiveSyncService: LiveSyncTap {
       let sent = ledger.state.pending
       // A sealed account's visits go up only sealed: without the key here they wait (`needsHistoryKey`), as they do on
       // a Mac that seals while the account's key isn't made yet (another Mac's Reset account, whose Mac makes it).
-      let fetched = holdsSealed ? [] : try await pendingVisits(limit: Self.pushChanges - chosen.count - keys.count)
+      let fetched = holdsSealed ? [] : try await pendingVisits(limit: Self.pushChanges - chosen.count - keys.count - requests.count)
       guard same() else { return }
       // Agents' threads' privacy and retirements as they are now, after the wait: checked again, as a source may have
       // gone during it.
@@ -1188,17 +1214,18 @@ public final class LiveSyncService: LiveSyncTap {
       }
       let visits = Self.within(&budget, fetched.map(Self.change))
       if visits.count < fetched.count { visitsPending = true }
-      guard !changes.isEmpty || !keys.isEmpty || !visits.isEmpty else { break }
+      guard !changes.isEmpty || !keys.isEmpty || !visits.isEmpty || !requests.isEmpty else { break }
       // Caught up again only once this push's answer, and any pull after it, reach the end (a later pull cut off must
       // not leave an earlier one's word standing).
       caughtUp = false
-      let page = try await api.pushRecords(keys + changes.map(sealOut) + visits.map(sealOut), deviceID: config.deviceID, epoch: ledger.state.epoch,
+      let page = try await api.pushRecords(keys + requests + changes.map(sealOut) + visits.map(sealOut), deviceID: config.deviceID, epoch: ledger.state.epoch,
                                            after: ledger.state.cursor, keyID: sealsRecords ? historyKey?.id : nil, sealing: true, token: token)
       serverAnswers += 1
       guard same() else { return }
       noteSealed(page)
       if page.epoch != ledger.state.epoch { throw LiveEpochChanged() }
       if page.reset == true { try await redownload(token: token, same: same); return }
+      noteSeal(page)
       let rejected = (page.rejected ?? []).map(plainRejected)
       // A readable visit refused because another Mac sealed the account meanwhile stays unsynced: it goes up again,
       // sealed, once this Mac has the key. Any other refusal (too large, say) is final, as
@@ -1207,6 +1234,7 @@ public final class LiveSyncService: LiveSyncTap {
       let refusedVisits = sealedMeanwhile
         ? Set(rejected.filter { $0.collection == LiveSyncRecords.visit && $0.reason == "invalid" }.compactMap(\.id)) : []
       try await history?.markSynced(visits.map(\.id).filter { !refusedVisits.contains($0) })
+      keyRequests.sent(requests, rejected: rejected)
       // A key record refused (a recovery wrap judged against a key that changed meanwhile) is sent again; a lost key
       // race clears them all (`lostKeyRace`).
       let refusedKeys = Set(rejected.filter { $0.collection == LiveSyncRecords.syncKey }.compactMap(\.id))
@@ -1216,7 +1244,7 @@ public final class LiveSyncService: LiveSyncTap {
       if !sentKeys.isEmpty { ledger.mutate { state -> Set<String> in state.historyKeys.unsent.subtract(sentKeys); return [] } }
       // Another Mac's key got in first: this Mac's goes, and the account's comes with a download of everything.
       if rejected.contains(where: { $0.collection == LiveSyncRecords.syncKey && $0.id == "account" && $0.reason == "stale" }) { lostKeyRace() }
-      let refused = refuse(rejected, sent: sent)
+      let refused = refuse(rejected.filter { $0.collection != SyncJoin.collection }, sent: sent)
       var answered = try await take(page.records, cursor: page.more ? nil : page.cursor)
       if page.more { answered.formUnion(try await pullPages(after: page.cursor, token: token, same: same).keys) }
       guard same() else { return }
@@ -1246,7 +1274,43 @@ public final class LiveSyncService: LiveSyncTap {
       let pulled = try await pullPages(after: ledger.state.cursor, token: token, same: same)
       ringable(pulled.doorbell, token: token)
     }
+    // Without the account's key, this Mac asks the account's other Macs for it by itself, at most once an hour (then Ask).
+    if needsHistoryKey, !keyRequests.hasAsked, !ledger.state.joining { keyRequests.startAsking(byItself: true) }
+    keyRequests.tick(account: accountID?.uuidString ?? "", key: sealsRecords ? historyKey : nil)
+    // What it queued (an answer, a reveal, a delete) goes in another pass now: the other device is waiting on it.
+    if !keyRequests.outbox.isEmpty { runAgain = true }
     caughtUp = same()
+  }
+
+  /// While a join waits: this Mac's request for the key (made by itself, at most once an hour, only while the key is
+  /// missing), its reveal and its delete go up alone, and the answers come back, as the push loop sends them once joined.
+  /// Nothing else of this Mac's goes up.
+  private func askWhileJoining(token: String, same: () -> Bool) async throws {
+    guard let ledger else { return }
+    if needsHistoryKey, !keyRequests.hasAsked { keyRequests.startAsking(byItself: true) }
+    keyRequests.tick(account: accountID?.uuidString ?? "", key: nil)
+    for _ in 0..<4 {
+      let requests = Array(keyRequests.outbox.prefix(100))
+      guard !requests.isEmpty else { break }
+      let page = try await api.pushRecords(requests, deviceID: config.deviceID, epoch: ledger.state.epoch, after: ledger.state.cursor,
+                                           keyID: nil, sealing: true, token: token)
+      serverAnswers += 1
+      guard same() else { return }
+      if page.epoch != ledger.state.epoch { throw LiveEpochChanged() }
+      noteSealed(page)
+      noteSeal(page)
+      keyRequests.sent(requests, rejected: (page.rejected ?? []).map(plainRejected))
+      _ = try await take(page.records, cursor: page.more ? nil : page.cursor)
+      if page.more { _ = try await pullPages(after: page.cursor, token: token, same: same) }
+      guard same() else { return }
+      keyRequests.tick(account: accountID?.uuidString ?? "", key: nil)
+    }
+  }
+
+  /// Whether the server's answer says the account is switched on for encrypted sync.
+  private func noteSeal(_ page: DewAPIClient.LivePage) {
+    let seals = page.seal == true
+    if serverSeals != seals { serverSeals = seals }
   }
 
   nonisolated static let pushBytes = 3_000_000
@@ -1329,6 +1393,7 @@ public final class LiveSyncService: LiveSyncTap {
       caughtUp = false
       let page = try await api.pullRecords(after: cursor, sealing: true, token: token)
       serverAnswers += 1
+      noteSeal(page)
       guard same() else { return (nil, keys) }
       if page.epoch != ledger.state.epoch { throw LiveEpochChanged() }
       noteSealed(page)
@@ -1634,7 +1699,15 @@ public final class LiveSyncService: LiveSyncTap {
     // The key rows first: the answer that confirms this Mac's key can carry readable rows too, which must be noted to
     // go up sealed (`openIn`).
     noteKeys(rows.filter { $0.collection == LiveSyncRecords.syncKey }.map(Self.canonical))
-    let rows = rows.compactMap(openIn).map(Self.canonical).map(keepingScrubbed)
+    // Join requests to the key-request model, never the model's records.
+    let requests = rows.filter { $0.collection == SyncJoin.collection }
+    if !requests.isEmpty, let accountID,
+       let key = keyRequests.take(requests, account: accountID.uuidString, key: sealsRecords ? historyKey : nil, keyID: accountKeyID) {
+      await adoptKey(key)
+      // Another pass downloads what's sealed, now readable, and deletes the request.
+      runAgain = true
+    }
+    let rows = rows.filter { $0.collection != SyncJoin.collection }.compactMap(openIn).map(Self.canonical).map(keepingScrubbed)
     if !cameReadable.isEmpty {
       let came = cameReadable
       cameReadable = []
@@ -1876,9 +1949,9 @@ public final class LiveSyncService: LiveSyncTap {
       return []
     }
   }
-  /// This Mac makes the account's key when it has none: `sync.encryptedHistory` on, or Reset account here on a sealed
-  /// account.
-  private var makesKey: Bool { sealsHistory || ledger?.state.historyKeys.wantsKey == true }
+  /// This Mac makes the account's key when it has none: the server's switch for the account (`serverSeals`),
+  /// `sync.encryptedHistory` on (dev copies, tests), or Reset account here on a sealed account.
+  private var makesKey: Bool { sealsHistory || serverSeals || ledger?.state.historyKeys.wantsKey == true }
   /// This Mac holds the key the account is sealed with (or is about to be: made here, not confirmed yet).
   private var holdsAccountKey: Bool { historyKey != nil && accountKeyID == historyKey?.id }
   /// Opaque ids back to the model's, learnt when sealing and opening.
@@ -2272,18 +2345,56 @@ public final class LiveSyncService: LiveSyncTap {
     guard let code = RecoveryCode(typed), let key = code.unwrap(wrapped, keyID: keyID, account: accountID.uuidString) else {
       return .wrongCode
     }
+    keyRequests.stopAsking()
+    await adoptKey(key)
+    await syncNow()
+    return .done
+  }
+
+  /// The account's key, come to a Mac without it (a recovery code, or another Mac's Allow): kept, the account's sealed
+  /// records downloaded again, now readable, and this Mac's own visits sent up sealed.
+  private func adoptKey(_ key: SyncKey) async {
+    guard let accountID else { return }
     do {
       try keyStore?.save(key, account: accountID.uuidString)
     } catch {
-      // Kept for this launch; the code is needed again after a relaunch.
+      // Kept for this launch; the code (or another Allow) is needed again after a relaunch.
       FlightJournal.shared.note(.syncError, note: "keychain save")
     }
     historyKey = key
     if !restartJoinForKey() { repullForKey = true }
     visitsPending = true
     try? await history?.markAllUnsynced()
+  }
+
+  // MARK: Approving another device
+
+  /// Ask again: a new request for the account's key (after Don't allow, or nobody answered).
+  public func askAgainForKey() async {
+    guard needsHistoryKey else { return }
+    keyRequests.startAsking()
     await syncNow()
-    return .done
+  }
+
+  /// Show numbers, on the card: this Mac answers another device's request, so both can show the digits. The person's
+  /// (the app refuses agents before calling this); at most 5 an hour (`LiveKeyRequests.showNumbers`).
+  public func showKeyRequestNumbers(_ id: String) async {
+    guard sealsRecords, keyRequests.showNumbers(id) else { return }
+    await syncNow()
+  }
+
+  /// Allow, on the card: the account's key goes to the asking device, sealed to it. Only the person's (the app refuses
+  /// agents before calling this).
+  public func allowKeyRequest(_ id: String) async {
+    guard sealsRecords, let historyKey, let accountID else { return }
+    guard keyRequests.allow(id, key: historyKey, account: accountID.uuidString) else { return }
+    await syncNow()
+  }
+
+  /// Don't allow.
+  public func refuseKeyRequest(_ id: String) async {
+    keyRequests.refuse(id)
+    await syncNow()
   }
 
   /// What Reset account does with the key, as its dialog shows it (one condition for both): nil, a readable

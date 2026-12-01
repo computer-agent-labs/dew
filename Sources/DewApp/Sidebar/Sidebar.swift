@@ -269,9 +269,11 @@ final class Sidebar: NSView {
       _ = self?.app.services.updateCardAnswering
       _ = self?.app.crashNote
       _ = self?.app.showsRecoveryNudge
+      _ = self?.app.keyRequestShown
       _ = self?.app.hints?.footerCard
     }, changed: { [weak self] _ in
       self?.updateNowPlaying()
+      self?.noteKeyRequest()
       self?.updateUpdateCard()
     })
     // As the window opens: in place, no entrance.
@@ -835,8 +837,22 @@ final class Sidebar: NSView {
 
   /// `TabColumnView`'s card: the note after a crash (not built yet), else a downloaded update's card until the restart,
   /// else the recovery code's nudge, else the tip strip a compact hint docks here (`SidebarTipCardView`, this window's
-  /// only). One card at a time. It pushes the list up and takes the bottom place, sliding up from the bottom edge and fading in (fastSnap); the tip
-  /// strip fades in and out in place (`.transition(.opacity)`).
+  /// only). One card at a time. It pushes the list up and takes the bottom place, sliding up from the bottom edge and
+  /// fading in (fastSnap); the tip strip fades in and out in place (`.transition(.opacity)`).
+  /// The key request last noted (`noteKeyRequest`): with Dew in the background, a new request's notification brings it
+  /// forward to its Needs you card (`NeedsYou.Kind.keyRequest`); requests gone take theirs with them.
+  private var lastKeyRequest: LiveKeyRequests.Approval?
+
+  private func noteKeyRequest() {
+    let shown = app.keyRequestShown
+    guard shown != lastKeyRequest else { return }
+    lastKeyRequest = shown
+    if let shown, shown.stage == .asking {
+      KeyRequestNotification.post(shown) { [weak app] in app?.keyRequestShown.map { $0.id == shown.id && $0.stage == .asking } ?? false }
+    }
+    KeyRequestNotification.remove(except: app.liveSync?.keyRequests.approvals ?? [])
+  }
+
   private func updateUpdateCard(animated: Bool = true) {
     let note = app.crashNote
     let version = note == nil ? app.readyUpdateVersion : nil

@@ -26,6 +26,9 @@ final class DewRecoveryCodeSuites: E2ESuiteProvider {
         let email = "recovery-code@example.com"
         try await E2EDew.signIn(ctx, email: email)
         let savedAutoSync = sync.autoSync
+        // The hour's join requests and answers are counted across launches: each test starts from none.
+        LiveKeyRequests.forgetCounts(in: app.defaults)
+        ctx.onCleanup { LiveKeyRequests.forgetCounts(in: app.defaults) }
         let previousScheme = app.colorScheme
         ctx.onCleanup {
           live.sealsHistory = false

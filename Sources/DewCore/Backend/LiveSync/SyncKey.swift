@@ -28,6 +28,17 @@ public struct SyncKey: Sendable, Equatable {
   /// A fresh random key (the first Mac to seal an account, or Reset account making a new one).
   public static func random(account: String) -> SyncKey { SyncKey(key: SymmetricKey(size: .bits256), account: account) }
 
+  /// The `account` every key is salted with, from the Dew user id: live sync's account UUID (`SyncService.accountUUID`,
+  /// name-based for an id that isn't one) as `uuidString`. The iOS app, which doesn't build `SyncService`, works it out
+  /// here.
+  public static func account(userID: String) -> String {
+    if let uuid = UUID(uuidString: userID) { return uuid.uuidString }
+    var b = Array(SHA256.hash(data: Data("dew-account:\(userID)".utf8)).prefix(16))
+    b[6] = (b[6] & 0x0f) | 0x50
+    b[8] = (b[8] & 0x3f) | 0x80
+    return UUID(uuid: (b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15])).uuidString
+  }
+
   public static func == (a: SyncKey, b: SyncKey) -> Bool { a.id == b.id }
 
   var data: Data { key.withUnsafeBytes { Data($0) } }
@@ -49,7 +60,8 @@ public struct SyncKey: Sendable, Equatable {
   /// (its length first), so lengths say less. `plainID`: the record's own id when `id` is opaque.
   public func seal(_ value: LiveValue, collection: String, id record: String, field: String, plainID: String? = nil) -> String {
     let plain = (try? JSONEncoder().encode(Sealed(i: plainID, v: value))) ?? Data()
-    let block = collection == LiveSyncRecords.cookies ? 256 : 32
+    // Cookie sets (`LiveSyncRecords.cookies`; spelt out, as the iOS app compiles this file without the table).
+    let block = collection == "cookies" ? 256 : 32
     var padded = withUnsafeBytes(of: UInt32(plain.count).bigEndian) { Data($0) } + plain
     padded.append(Data(count: (block - padded.count % block) % block))
     // Sealing with a valid key and a random nonce doesn't fail.
@@ -233,6 +245,8 @@ public struct KeychainSyncKeyStore: SyncKeyStore {
   public static let service = "com.dewbrowser.macos.sync-key"
   static let label = "Dew sync key"
   let keychain: any KeychainItems
+  /// The Keychain access group the item lives in: Dew's Mac group by default; the iOS app names its own, so the
+  /// passwords extension's shared group never has it.
   let accessGroup: String?
 
   public init(keychain: any KeychainItems = SystemKeychain(), accessGroup: String? = nil) {

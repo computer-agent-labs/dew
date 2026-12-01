@@ -85,12 +85,19 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
     var canUse = false
     var entryError: String?
     var accent: NSColor = .accentMain
+    /// The join section (2b): its line, the digits (or their place), waiting, and Ask / Ask again.
+    var joinLine = ""
+    var joinDigits: String?
+    var showsJoinDigits = false
+    var joinWaiting = false
+    var askTitle: String?
   }
 
   private func reads() -> Reads {
     Reads(section: model.section, code: model.code?.display, hadCode: model.hadCode, checkFailed: model.checkFailed,
           canCheck: model.canCheck, canUse: model.canUse, entryError: model.entryError,
-          accent: app.palette.accent)
+          accent: app.palette.accent, joinLine: model.joinLine, joinDigits: model.joinDigits, showsJoinDigits: model.showsJoinDigits,
+          joinWaiting: model.joinWaiting, askTitle: KeyAskText.canAskAgain(model.ask) ? KeyAskText.askTitle(model.ask) : nil)
   }
 
   // MARK: Band and Peek (`DewPageView`)
@@ -183,6 +190,7 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
     for row in rows { row.view.removeFromSuperview() }
     rows = []
     lineLayouts = [:]
+    joinRows = nil
     let icon = SymbolGlyph(name: "key.fill", pointSize: 30, color: r.accent)
     add(icon, gap: 0, width: 36, height: { _ in 36 })
     add(text(RecoveryCodePageModel.title, size: 20, weight: .semibold), gap: 12)
@@ -283,8 +291,60 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
     }
   }
 
+  /// Another Mac's Allow: the join section.
+  private func addJoin(_ r: Reads) {
+    let title = UnpackedFlipped()
+    let lock = SymbolGlyph(name: "lock.fill", pointSize: 15, color: .labelColor)
+    let words = text(KeyAskText.title, size: 15, weight: .semibold)
+    title.addSubview(lock)
+    title.addSubview(words)
+    add(title, gap: 24, height: { w in Self.height(of: words, width: w - 24) })
+    lineLayouts[ObjectIdentifier(title)] = { width in
+      lock.frame = CGRect(x: 0, y: 1, width: 18, height: 18)
+      words.frame = CGRect(x: 24, y: 0, width: width - 24, height: Self.height(of: words, width: width - 24))
+    }
+    let line = text(r.joinLine, color: .secondaryLabelColor)
+    ViewAnchors.tag(line, "recovery.joinLine")
+    add(line, gap: 12)
+    if r.showsJoinDigits {
+      let digits = text(r.joinDigits ?? KeyAskText.noDigits, size: 20, weight: .medium,
+                        color: r.joinDigits == nil ? .secondaryLabelColor : .labelColor, mono: true)
+      digits.alignment = .center
+      digits.setAccessibilityLabel(r.joinDigits.map { "Numbers: \($0)" } ?? "No numbers yet")
+      let box = well(digits, height: 48)
+      ViewAnchors.tag(box, "recovery.joinDigits")
+      add(box, gap: 12, width: 200, height: { _ in 48 })
+    }
+    if r.joinWaiting {
+      let row = UnpackedFlipped()
+      let spinner = NSProgressIndicator()
+      spinner.style = .spinning
+      spinner.controlSize = .small
+      spinner.startAnimation(nil)
+      let words = text(KeyAskText.waitingForMac, color: .secondaryLabelColor)
+      row.addSubview(spinner)
+      row.addSubview(words)
+      add(row, gap: 12, height: { _ in 18 })
+      lineLayouts[ObjectIdentifier(row)] = { width in
+        spinner.frame = CGRect(x: 0, y: 1, width: 16, height: 16)
+        words.frame = CGRect(x: 24, y: 0, width: width - 24, height: 18)
+      }
+    }
+    if let askTitle = r.askTitle {
+      let again = button(askTitle, role: .mainAction, id: "recovery.askAgain") { [weak self] in self?.model.askAgain() }
+      add(buttonRow([again], paired: false), gap: 12)
+    }
+    // The join section's whole frame (`.e2eFrame("recovery.join")`): from its title to its last row.
+    joinRows = (title, rows.last?.view)
+  }
+
+  /// The join section's first and last rows, for its e2e frame (`recovery.join`).
+  private var joinRows: (first: NSView, last: NSView?)?
+  private let joinFrame = FrameMark()
+
   private func addEntry(_ r: Reads) {
-    add(text(RecoveryCodePageModel.entryTitle, size: 15, weight: .semibold), gap: 24)
+    addJoin(r)
+    add(text(RecoveryCodePageModel.entryTitle, size: 15, weight: .semibold), gap: 32)
     add(text(RecoveryCodePageModel.entryLine, color: .secondaryLabelColor), gap: 12)
     let line = UnpackedFlipped()
     let use = button(RecoveryCodePageModel.useCode, role: .mainAction, id: "recovery.use", enabled: r.canUse) { [weak self] in
@@ -336,6 +396,16 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
       y += h
     }
     document.frame = CGRect(x: 0, y: 0, width: scroll.contentSize.width, height: max(scroll.contentSize.height, y + 32))
+    // The join section's frame for the E2E (an empty view over it: nothing drawn, no clicks).
+    if let join = joinRows, let last = join.last {
+      if joinFrame.superview !== document {
+        document.addSubview(joinFrame, positioned: .below, relativeTo: nil)
+        ViewAnchors.tag(joinFrame, "recovery.join")
+      }
+      joinFrame.frame = join.first.frame.union(last.frame)
+    } else {
+      joinFrame.removeFromSuperview()
+    }
   }
 
   // MARK: Fields
@@ -443,4 +513,9 @@ final class SymbolGlyph: NSView {
     glyph.bounds = CGRect(origin: .zero, size: image.size)
     glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
   }
+}
+
+/// A frame for the E2E only: nothing drawn, no clicks.
+final class FrameMark: NSView {
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

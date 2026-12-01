@@ -1400,6 +1400,8 @@ extension DewCommands {
     guard let text = args.rest(from: 0), let shortcut = DewKeys.parse(text) else { throw Failure("usage: dew press <keys> (cmd+t, shift+cmd+n, D)", code: 2) }
     try requireBrowser()
     try requireNoAgentQuestion()
+    // Not while another device's key request is up: its answer is the person's.
+    try requireNoKeyRequest()
     // Dew's shortcuts often act on the page in front (⌘R, ⌘W, ⌘[), and keys Dew doesn't use go to it: not while the
     // person has it. What's in front and what the keys mean are read after.
     let waited = try await waitForPersonOnPageInFront()

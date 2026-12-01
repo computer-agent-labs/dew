@@ -564,12 +564,15 @@ enum CornerCards {
     // name, then "Waiting for you in T3 Code" in the quiet ink.
     let split = entry.keepsNeedWhole
     let t3 = entry.kind == .t3Box
+    // Encrypted sync's cards (another device's key request, this Mac's own ask): their line and digits are drawn with
+    // their answers (`NeedsYouKeyAnswers`), and there's nowhere else to go.
+    let key = entry.kind == .keyRequest || entry.kind == .keyAsk
     let here = needsYou.answersInCard(entry)
     let below = NeedsYouBelow(app: app, entry: entry, host: host, need: split || t3 ? entry.need : nil, quiet: t3, here: here)
     // A T3 Code thread's card has one button, Open T3: no Go to it.
-    let arrow = here && !t3 ? NeedsYouGoToArrow(app: app, id: "needsYou.goTo.\(entry.id)") { [weak needsYou] in needsYou?.goTo(entry) } : nil
-    let card = CornerCard(app: app, id: entry.id, icon: .symbol("hand.raised.fill"), title: entry.title,
-                              body: t3 ? entry.task ?? "" : split ? "\(entry.task ?? ""):" : entry.line, bodyLines: split ? 1 : here ? 3 : 2,
+    let arrow = here && !t3 && !key ? NeedsYouGoToArrow(app: app, id: "needsYou.goTo.\(entry.id)") { [weak needsYou] in needsYou?.goTo(entry) } : nil
+    let card = CornerCard(app: app, id: entry.id, icon: .symbol(key ? "lock.fill" : "hand.raised.fill"), title: entry.title, titleLines: key ? 2 : 1,
+                              body: key ? nil : t3 ? entry.task ?? "" : split ? "\(entry.task ?? ""):" : entry.line, bodyLines: split ? 1 : here ? 3 : 2,
                               closeID: "needsYou.dismiss.\(entry.id)", below: below, accessory: arrow) { [weak needsYou] in
       guard let needsYou, !AgentInput.refuse(NeedsYou.onlyYouAnswer) else { return }
       if let modal = needsYou.heldModal(entry) {
@@ -749,6 +752,9 @@ final class NeedsYouBelow: NSView, CornerPart {
     }
     if needsYou.pageAskAnswersInCard(entry) { return CornerPageAskAnswers(app: app, entry: entry, host: host) }
     if let part = AppExtras.needsYouAgents?.cardContent(app: app, entry: entry, host: host) { return part }
+    if entry.kind == .keyRequest || entry.kind == .keyAsk {
+      return NeedsYouKeyAnswers.make(app: app, entry: entry, host: host)
+    }
     return nil
   }
 }
@@ -1172,5 +1178,71 @@ final class CornerAgentList: NSView, CornerPart {
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     needsLayout = true
+  }
+}
+
+/// Encrypted sync's Needs you cards (out of the sidebar's footer): another device's key request (Don't allow and
+/// Show numbers, then the digits with Don't allow and Allow) and this Mac's own ask (the digits or how it ended,
+/// Other ways and Ask again). The line in the body's 12 pt with the digits in 13 pt semibold monospaced, then the
+/// answers in one row (design rule K3; `CornerButtonRow`: 128 each, trailing, the way out first, the one main last and
+/// filled). Every answer is the person's, out of the guard, for the request the card was made for.
+@MainActor
+enum NeedsYouKeyAnswers {
+  static func make(app: AppState, entry: NeedsYou.Entry, host: NeedsYou.Host) -> (any CornerPart)? {
+    var parts: [any CornerPart] = []
+    if !entry.need.isEmpty {
+      let ink = NeedsYouCornerLook.ink(PaletteColors(app.palette))
+      let words = CornerText(line(entry.need, ink: ink.body))
+      ViewAnchors.tag(words, "needsYou.keyLine.\(entry.id)")
+      parts.append(words)
+    }
+    let buttons = entry.kind == .keyRequest ? requestButtons(app: app, entry: entry, host: host) : askButtons(app: app, entry: entry, host: host)
+    if !buttons.isEmpty { parts.append(CornerButtonRow(app: app, buttons: buttons)) }
+    return parts.isEmpty ? nil : CornerStack(parts, spacing: 8, top: 3)
+  }
+
+  /// The line, its trailing digits ("482 913") in 13 pt semibold monospaced.
+  static func line(_ text: String, ink: NSColor) -> NSAttributedString {
+    let words = NSMutableAttributedString(attributedString: CornerCard.bodyWords(text, ink: ink))
+    if let range = text.range(of: #"\d{3} \d{3}$"#, options: .regularExpression) {
+      words.addAttribute(.font, value: NSFont.monospacedSystemFont(ofSize: 13, weight: .semibold), range: NSRange(range, in: text))
+    }
+    return words
+  }
+
+  private static func requestButtons(app: AppState, entry: NeedsYou.Entry, host: NeedsYou.Host) -> [PromptCard.Button] {
+    let needsYou = app.services.needsYou
+    guard let approval = needsYou.keyRequest(entry, app: app) else { return [] }
+    func button(_ title: String, _ role: ActionButtonRole, _ id: String, enabled: Bool = true,
+                _ answer: @escaping (AppState, String) -> Void) -> PromptCard.Button {
+      PromptCard.Button(title: title, role: role, testID: "needsYou.keyRequest.\(id)", shortcutEnabled: false, isEnabled: enabled) {
+        [weak needsYou, weak app] in
+        guard let needsYou, let app else { return }
+        needsYou.answerKeyRequest(entry, in: host, app: app, answer)
+      }
+    }
+    let refuse = button(KeyRequestCardText.dontAllow, .cancelAction, "refuse") { $0.refuseKeyRequest($1) }
+    switch approval.stage {
+    case .asking: return [refuse, button(KeyRequestCardText.showNumbers, .mainAction, "show") { $0.showKeyRequestNumbers($1) }]
+    case .checking: return [refuse, button(KeyRequestCardText.allow, .mainAction, "allow", enabled: false) { $0.allowKeyRequest($1) }]
+    case .digits: return [refuse, button(KeyRequestCardText.allow, .mainAction, "allow") { $0.allowKeyRequest($1) }]
+    case .elsewhere: return []
+    case .tooMany: return [button(KeyRequestCardText.dismiss, .cancelAction, "refuse") { $0.refuseKeyRequest($1) }]
+    }
+  }
+
+  private static func askButtons(app: AppState, entry: NeedsYou.Entry, host: NeedsYou.Host) -> [PromptCard.Button] {
+    guard let ask = app.keyAskShown else { return [] }
+    let needsYou = app.services.needsYou
+    func button(_ title: String, _ role: ActionButtonRole, _ id: String, _ act: @escaping (AppState) -> Void) -> PromptCard.Button {
+      PromptCard.Button(title: title, role: role, testID: "needsYou.keyAsk.\(id)", shortcutEnabled: false) { [weak needsYou, weak app] in
+        guard let needsYou, let app, needsYou.mayAnswer(entry, in: host) else { return }
+        act(app)
+        needsYou.keysBack(from: host, now: true)
+      }
+    }
+    let other = button(KeyAskText.otherWays, KeyAskText.canAskAgain(ask) ? .secondaryAction : .mainAction, "open") { $0.openRecoveryCodePage() }
+    guard KeyAskText.canAskAgain(ask) else { return [other] }
+    return [other, button(KeyAskText.askTitle(ask), .mainAction, "again") { $0.askAgainForKey() }]
   }
 }

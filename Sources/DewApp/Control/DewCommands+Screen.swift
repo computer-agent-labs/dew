@@ -314,6 +314,7 @@ extension DewCommands {
     if ["click", "press", "pick", "type", "key"].contains(verb ?? "") {
       try requireNoPause()
       try requireNoSetupPreview()
+      try requireNoKeyRequest()
     }
     switch verb {
     case nil, "state": return try uiState()
@@ -356,6 +357,24 @@ extension DewCommands {
     }
   }
 
+  /// Another device asking for the account's key is the person's to answer (Show numbers, Allow): while its card shows,
+  /// Dew's own UI takes no clicks, typing or keys from dew, and `dew press` is refused too.
+  /// Checked again right before the input goes. Clicks through macOS itself (computer use, accessibility) can't be told
+  /// apart from the person's.
+  func requireNoKeyRequest() throws {
+    // Only while the card asks something of the person: Show numbers, Checking…, the digits ("… is showing the numbers" and "Too many
+    // requests" need nothing, and a request can be kept up for its 15 minutes). Not once the person closed it (nothing
+    // on screen asks then; its answers stay the person's alone, and ✕ answered nothing): `keyRequestShown` skips
+    // closed requests.
+    guard let request = (try? app)?.keyRequestShown else { return }
+    switch request.stage {
+    case .asking, .checking, .digits: break
+    case .elsewhere, .tooMany: return
+    }
+    throw Failure("another device is asking to sync the person's encrypted data, and only the person answers it: Dew's own UI "
+                  + "takes no clicks, typing or keys from dew while that card shows", code: AgentExit.asking)
+  }
+
   nonisolated static let uiUsage = "ui [state | click <x,y> | pick <x,y> <item> | scroll <dy> [--at x,y] | type <text> | key <keys>]"
 
   /// A `dew ui` point (window points from the top-left) in `window`'s own coordinates, its pointer moved there and the
@@ -379,6 +398,7 @@ extension DewCommands {
     try requireNoPermissionQuestion(in: window)
     try requireNoNeedsYouCard(at: point, in: window)
     try requireNoPause()
+    try requireNoKeyRequest()
     return (point, x, y)
   }
 
@@ -542,6 +562,7 @@ extension DewCommands {
     try requireNoPermissionQuestion(in: window)
     try requireNoNeedsYouCard(at: nil, in: window)
     try requireNoPause()
+    try requireNoKeyRequest()
     guard let field = window.firstResponder as? NSTextView else {
       throw Failure("nothing in Dew's own UI is taking typing (dew ui click a field first; dew type types into pages)")
     }
@@ -557,6 +578,7 @@ extension DewCommands {
     try requireNoPermissionQuestion(in: window)
     try requireNoNeedsYouCard(at: nil, in: window)
     try requireNoPause()
+    try requireNoKeyRequest()
     let combos = text.split(separator: " ").map(String.init)
     let shortcuts = combos.compactMap(DewKeys.parse)
     guard shortcuts.count == combos.count, !shortcuts.isEmpty else { throw Failure("\"\(text)\" isn't a key combination", code: 2) }

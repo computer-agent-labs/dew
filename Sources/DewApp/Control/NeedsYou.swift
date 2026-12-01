@@ -36,6 +36,12 @@ final class NeedsYou {
     /// A site's question asked while its page showed nowhere (`PageCards.unseenQuestions`): the page named, what it asks,
     /// and Go to it only; its own card over the page answers it.
     case waitingPage
+    /// Another device asking for the account's key:
+    /// Show numbers, the digits and Allow, answered on its card only.
+    case keyRequest
+    /// This Mac asking the account's other devices for its key: the digits to compare, how the request ended, Ask again
+    /// and Other ways (the recovery code page, which says the same: the card goes while it shows).
+    case keyAsk
   }
 
   /// One card.
@@ -67,8 +73,10 @@ final class NeedsYou {
     var allowsReply = false
     /// A T3 Code thread's box (`t3Box`): its name is the task, "Waiting for you in T3 Code" the need.
     var t3Box: SourceValue?
+    /// Its own title in place of "<agent> needs you" (another device's key request says what it wants).
+    var heading: String?
 
-    var title: String { "\(agent) needs you" }
+    var title: String { heading ?? "\(agent) needs you" }
     var line: String {
       guard let task, !task.isEmpty else { return needLine }
       return need.isEmpty ? task : "\(task): \(need)"
@@ -332,7 +340,62 @@ final class NeedsYou {
                          need: "\(Self.asker(modal, tab: tab)) wants \(Self.wants(modal))", site: tab.url, tabID: tabID),
                    Reach(isOnScreen: { false }, goTo: { [weak self] in self?.showPage(tab) })))
     }
+    // Another device asking for the account's key, while this Mac has it: its card is the only place it's answered (the
+    // sidebar's card went). Its stage is in its words, so a new stage makes the card again.
+    if let approval = app.keyRequestShown {
+      let id = Self.keyRequestID(approval)
+      asks.append((Entry(id: id, kind: .keyRequest, created: seen(id), agent: "Dew", need: KeyRequestCardText.line(approval),
+                         heading: KeyRequestCardText.title(approval)),
+                   Reach(isOnScreen: { false }, goTo: {})))
+    }
+    if let ask = app.keyAskShown {
+      let id = Self.keyAskID(ask)
+      var need = KeyAskText.line(ask)
+      if case .waiting(let digits?) = ask { need += " \(SyncJoin.display(digits))" }
+      asks.append((Entry(id: id, kind: .keyAsk, created: seen(id), agent: "Dew", need: need, heading: KeyAskText.title),
+                   Reach(isOnScreen: { [weak app] in app.map(DewCommands.showsRecoveryCode) ?? true },
+                         goTo: { [weak app] in app?.openRecoveryCodePage() })))
+    }
     return asks
+  }
+
+  /// This Mac's ask's card, by where the ask stands: closed, it comes back with news (the digits, nobody answered, Don't
+  /// allow), as it would on a new request. The recovery code page and its Settings row say the same meanwhile.
+  static func keyAskID(_ ask: LiveKeyRequests.Ask) -> String {
+    switch ask {
+    case .none: "keyAsk"
+    case .notAsked: "keyAsk.notAsked"
+    case .waiting(nil): "keyAsk.waiting"
+    case .waiting(let digits?): "keyAsk.digits.\(digits)"
+    case .refused: "keyAsk.refused"
+    case .unanswered: "keyAsk.unanswered"
+    case .limited: "keyAsk.limited"
+    case .failed: "keyAsk.failed"
+    }
+  }
+
+  /// A key request's card: the asking device and the request's commitment, so a ✕ is for that request only.
+  static func keyRequestID(_ approval: LiveKeyRequests.Approval) -> String { "keyRequest.\(approval.id).\(approval.commit.prefix(16))" }
+
+  /// Every key request still open, its card closed or not: a closed one keeps its ✕ until it ends (`keyRequestShown`
+  /// skips it, so it isn't among the cards).
+  private func openKeyRequestIDs() -> [String] {
+    guard let app = services?.windows?.active ?? services?.windows?.open.first else { return [] }
+    return (app.liveSync?.keyRequests.approvals ?? []).map(Self.keyRequestID)
+  }
+
+  /// The key request `entry` is, while it's still the one this Mac shows (`AppState.keyRequestShown`).
+  func keyRequest(_ entry: Entry, app: AppState) -> LiveKeyRequests.Approval? {
+    guard entry.kind == .keyRequest, let approval = app.keyRequestShown, Self.keyRequestID(approval) == entry.id else { return nil }
+    return approval
+  }
+
+  /// Show numbers, Allow or Don't allow on a key request's card: the person's, out of the guard, that request still the
+  /// card's (each action refuses agents again, `AppState.showKeyRequestNumbers` and `allowKeyRequest`).
+  func answerKeyRequest(_ entry: Entry, in host: Host, app: AppState, _ answer: (AppState, String) -> Void) {
+    guard mayAnswer(entry, in: host), let approval = keyRequest(entry, app: app) else { return }
+    answer(app, approval.id)
+    keysBack(from: host, now: true)
   }
 
   static func waitingPageID(_ modalID: String) -> String { "waiting.\(modalID)" }
@@ -724,6 +787,12 @@ final class NeedsYou {
     // The agents' asks (`NeedsYouAgentExtras`).
     ids += AppExtras.needsYouAgents?.askIDs(self) ?? []
     ids += pageAskIDs()
+    // Encrypted sync's cards: another device's key request, and this Mac's own ask (gone while the recovery code page
+    // shows, which says the same).
+    if let app = services?.windows?.active ?? services?.windows?.open.first {
+      if let approval = app.keyRequestShown { ids.append(Self.keyRequestID(approval)) }
+      if let ask = app.keyAskShown { ids.append("\(Self.keyAskID(ask)).\(DewCommands.showsRecoveryCode(app))") }
+    }
     return ids
   }
 
@@ -756,7 +825,7 @@ final class NeedsYou {
     // another card up, where it waits its turn) has no card for a moment, but hasn't settled: it keeps both, by its
     // request.
     let betweenChats = services.flatMap { AppExtras.needsYouAgents?.openAskIDs(services: $0) } ?? []
-    let liveIDs = Set(liveAsks().map(\.entry.id)).union(betweenChats)
+    let liveIDs = Set(liveAsks().map(\.entry.id)).union(betweenChats).union(openKeyRequestIDs())
     firstSeen = firstSeen.filter { liveIDs.contains($0.key) }
     closedByPerson = closedByPerson.filter { liveIDs.contains($0) || $0.hasPrefix("held.") && heldInfo[String($0.dropFirst(5))] != nil }
     if !problems.isEmpty { problems = problems.filter { liveIDs.contains($0.key) } }
@@ -848,7 +917,7 @@ extension NeedsYou {
   /// notice go there. A T3 Code thread's card has only its Open T3 here, and no Go to it.
   func answersInCard(_ entry: Entry) -> Bool {
     if heldModal(entry) != nil || agentAsk(entry) != nil { return true }
-    if entry.kind == .t3Box { return true }
+    if entry.kind == .t3Box || entry.kind == .keyRequest || entry.kind == .keyAsk { return true }
     if entry.kind == .askHuman { return pageAskAnswersInCard(entry) }
     return AppExtras.needsYouAgents?.answersInCard(entry, needsYou: self) ?? false
   }
