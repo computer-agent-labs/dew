@@ -2626,12 +2626,13 @@ final class TabRow: NSView {
     let titleY = shows ? pillRect.midY - block / 2 : pillRect.midY - th / 2
     let motion = AnimationPolicy.app(.spring(response: 0.2, dampingFraction: 1))
     if shows != nudgeShown {
-      // The layout has just put the title in the pill's middle: only a move up for the nudge springs.
-      let titleSprings = title.frame.minY != titleY
+      // The layout has just put the title in the pill's middle: only the move up for the nudge springs. Going, the title
+      // lands there at once (a spring up still running ends), as the line does.
       LayerMotion.set(title, frame: CGRect(x: title.frame.minX, y: titleY, width: title.frame.width, height: th), animation: motion)
+      if !shows, let layer = title.layer { LayerMotion.stop(layer, "position") }
       // The strikethrough moves as the title does (its line, as `Strikethrough` places it): off ✓ back onto the row, it
       // shrinks away across the words as they move up, not above them; back on ✓, both are in the middle at once.
-      LayerMotion.set(strike.bar, "position.y", to: titleY + th / 2 + 1, animation: titleSprings ? motion : nil)
+      LayerMotion.set(strike.bar, "position.y", to: titleY + th / 2 + 1, animation: shows ? motion : nil)
       if shows {
         nudge.isHidden = false
         nudge.layer?.opacity = 0
