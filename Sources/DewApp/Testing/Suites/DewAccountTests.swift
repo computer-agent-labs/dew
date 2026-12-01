@@ -514,8 +514,9 @@ final class DewAccountSuites: E2ESuiteProvider {
       // setup, signed out. AI says it needs an account; Sync (after Connect agents) starts off and says so too. Leaving
       // Sync with either on brings the sign-in card back, with Not now (AI and Sync off, on past Sync); both off goes on
       // without it; signing in there goes on past Sync with AI kept on.
+      // Light, dark and Classic sidebar on of each page: about 70 s.
       s.test("welcome: Skip for now opens setup signed out; leaving Sync with AI or Sync on asks for an account, Not now turns them off",
-             requires: ui) { ctx in
+             timeout: 150, requires: ui) { ctx in
         try await E2EDew.resetMock(ctx)
         let backend = try E2EDew.backend(ctx)
         let (_, w) = try await ctx.shell()
