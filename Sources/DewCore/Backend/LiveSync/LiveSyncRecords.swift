@@ -282,10 +282,11 @@ public enum LiveSyncRecords {
     ]
   }
 
-  /// A page of a synced workspace, not in the undo window, not a fresh New Page or tour practice page, with an address another Mac can open.
+  /// A page of a synced workspace, not in the undo window, not a fresh New Page, tour practice page or Dew's own moment's
+  /// page (`TabLiveState.isDewsOwn`), with an address another Mac can open.
   static func pageRecord(_ tab: BrowserTab, in library: BrowserLibrary) -> LiveFields? {
     guard let ws = tab.workspace, isSynced(ws, in: library), ws.tabs.contains(tab), !tab.liveState.pendingDeletion,
-          !tab.isFreshNewPage, !tab.isPlaygroundPractice,
+          !tab.isFreshNewPage, !tab.isPlaygroundPractice, !tab.liveState.isDewsOwn,
           let url = urlString(tab) else { return nil }
     let parent = tab.parent.flatMap { $0.parent == nil && ws.tabs.contains($0) && pageRecordable($0) ? $0 : nil }
     return [
@@ -312,7 +313,7 @@ public enum LiveSyncRecords {
   }
 
   private static func pageRecordable(_ tab: BrowserTab) -> Bool {
-    !tab.liveState.pendingDeletion && !tab.isFreshNewPage && !tab.isPlaygroundPractice && urlString(tab) != nil
+    !tab.liveState.pendingDeletion && !tab.isFreshNewPage && !tab.isPlaygroundPractice && !tab.liveState.isDewsOwn && urlString(tab) != nil
   }
 
   static func folderRecord(_ f: PageFolder, in library: BrowserLibrary) -> LiveFields? {

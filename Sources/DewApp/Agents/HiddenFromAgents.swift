@@ -27,6 +27,17 @@ enum HiddenFromAgents {
   /// in the hub (`dew://agent-thread/<id>`).
   nonisolated static func hides(_ url: URL?) -> Bool { NativePages.isNative(url) || DewPage.agentThreadID(url) != nil }
 
+  /// A page hidden by its address (`hides(_:)`), or one Dew opened for itself for a moment (`TabLiveState.isDewsOwn`: T3
+  /// Code's approval page, which holds Dew's sign-in code).
+  static func hides(_ tab: BrowserTab) -> Bool { hides(tab.url) || tab.liveState.isDewsOwn }
+
+  /// Why a `dew` command can't do `what` on `tab`.
+  static func refusal(_ what: String, tab: BrowserTab) -> String {
+    tab.liveState.isDewsOwn && !hides(tab.url)
+      ? "\(what): it's T3 Code's approval page, open for Connect T3 Code, and hidden from agents. Only the person sees and uses it, in Dew"
+      : refusal(what)
+  }
+
   private final class Weak { weak var view: NSView?; init(_ view: NSView) { self.view = view } }
   private static var probes: [Weak] = []
 

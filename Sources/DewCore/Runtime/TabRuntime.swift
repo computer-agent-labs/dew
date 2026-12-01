@@ -3269,7 +3269,7 @@ public final class TabRuntime {
   private func recordHistory(for tab: BrowserTab, state: BrowserState, title: String? = nil, ignoredTitle: String? = nil) {
     // An Incognito workspace saves no history ("History won't be saved").
     // Nor does a page whose browser is off the record wherever it is (`isPrivate(_:)`).
-    guard !isPrivate(tab) else { return }
+    guard !isPrivate(tab), !tab.liveState.isDewsOwn else { return }
     guard let history, let url = state.url, HistoryStore.shouldRecord(url) else { return }
     let documentGeneration = tab.liveState.documentGeneration
     if let last = lastRecordedURL[tab.id],

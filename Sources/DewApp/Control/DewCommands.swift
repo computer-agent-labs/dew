@@ -523,9 +523,9 @@ final class DewCommands {
     return browser
   }
 
-  /// A page `dew` can't read or act in (`HiddenFromAgents`): Dew's agents pages.
+  /// A page `dew` can't read or act in (`HiddenFromAgents`): Dew's agents pages, and a page that's Dew's for a moment.
   func requireNotHidden(_ tab: BrowserTab, _ what: String = "dew can't read or act in that page") throws {
-    if HiddenFromAgents.hides(tab.url) { throw Failure(HiddenFromAgents.refusal(what), code: HiddenFromAgents.code) }
+    if HiddenFromAgents.hides(tab) { throw Failure(HiddenFromAgents.refusal(what, tab: tab), code: HiddenFromAgents.code) }
   }
 
   func noWebsite(_ summary: TabSummary) -> Failure {

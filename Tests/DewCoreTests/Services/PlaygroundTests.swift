@@ -325,6 +325,19 @@ final class PlaygroundTests: XCTestCase {
 
   // MARK: Real-workspace practice staging & zero-leak contracts
 
+  /// A page Dew opened for itself for a moment (T3 Code's approval page, `TabLiveState.isDewsOwn`) in a synced workspace
+  /// never reaches the person's other Macs; the same page, once it's a person's, would.
+  func testDewsOwnMomentsPageNeverSyncs() {
+    let rig = Rig()
+    let before = LiveSyncRecords.all(LiveSyncSources(library: rig.library))
+    let page = Fixture.tab("http://127.0.0.1:3773/oauth/mcp/authorize?client_id=c", title: "Connect Dew", in: rig.home)
+    page.liveState.isDewsOwn = true
+    XCTAssertNil(LiveSyncRecords.pageRecord(page, in: rig.library))
+    XCTAssertEqual(LiveSyncRecords.all(LiveSyncSources(library: rig.library)), before, "every record as it was")
+    page.liveState.isDewsOwn = false
+    XCTAssertNotNil(LiveSyncRecords.pageRecord(page, in: rig.library), "the same page as a person's syncs")
+  }
+
   func testStagedPracticePagesInRealWorkspaceNeverSyncOrMutateSortKeys() {
     let rig = Rig()
     let tabB = Fixture.tab("https://example.com/b", title: "B", in: rig.home)

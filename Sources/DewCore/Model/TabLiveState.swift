@@ -210,6 +210,9 @@ public final class TabLiveState {
   public var openingFromExternalLink = false
   /// It opened as a link from another app, and stays so (suggestions count where the person moves such pages, c2).
   public var cameFromOtherApp = false
+  /// A page Dew opened for itself for a moment (T3 Code's approval page, `T3ApprovalWindow`): never synced to the
+  /// person's other Macs and never in History; Dew removes it once it's done with it.
+  @ObservationIgnored public var isDewsOwn = false
   /// Original URL of a tab pre-created (or pre-warmed) before `MainWindowController` during a cold external-link
   /// launch so Chromium spawns the renderer and begins loading in parallel with window construction; matched by
   /// original URL (even across immediate redirects or workspace moves) and adopted in `openLinkFromOtherApp`.

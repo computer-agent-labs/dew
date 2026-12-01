@@ -288,7 +288,9 @@ public final class SessionStore {
       }
     }
     for tab in drained.tabs {
-      if let ws = tab.workspace, live.contains(ObjectIdentifier(ws)), !tab.liveState.pendingDeletion {
+      // A page that's Dew's for a moment (`TabLiveState.isDewsOwn`: T3 Code's approval page) is never saved: it goes
+      // when its moment ends, and doesn't come back after a quit.
+      if let ws = tab.workspace, live.contains(ObjectIdentifier(ws)), !tab.liveState.pendingDeletion, !tab.liveState.isDewsOwn {
         batch.upsertTabs.append(record(for: tab, in: ws))
       } else {
         batch.deleteTabIds.append(tab.id.uuidString)

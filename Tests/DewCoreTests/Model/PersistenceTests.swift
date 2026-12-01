@@ -411,6 +411,22 @@ final class SessionStoreTests: XCTestCase {
     XCTAssertEqual(restored.workspaces[0].tabs.map(\.id), [a.id, b.id])
   }
 
+  /// A page that's Dew's for a moment (T3 Code's approval page, `TabLiveState.isDewsOwn`) is never saved: after a quit
+  /// it doesn't come back, and the pages around it come back as they were.
+  func testDewsOwnMomentsPageIsNeverSavedSoItNeverComesBack() async throws {
+    let (store, library, db) = try makeStore()
+    let ws = Fixture.workspace("W", in: library)
+    let a = Fixture.tab("https://a.com", in: ws)
+    let page = Fixture.tab("http://127.0.0.1:3773/oauth/mcp/authorize?client_id=c", in: ws)
+    page.liveState.isDewsOwn = true
+    let b = Fixture.tab("https://b.com", in: ws)
+    await store.waitForWrites()
+    page.title = "Connect Dew"
+    await store.waitForWrites()
+    let restored = try SessionStore.loadLibrary(from: db)
+    XCTAssertEqual(restored.workspaces[0].tabs.map(\.id), [a.id, b.id])
+  }
+
   func testDeletingWorkspaceCascadesAndMovingTabOutSurvives() async throws {
     let (store, library, db) = try makeStore()
     let w1 = Fixture.workspace("W1", in: library)
