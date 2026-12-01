@@ -1393,6 +1393,67 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         try await ctx.waitUntil("closing the page ends its full screen", timeout: 10) { fullScreenWindows().isEmpty }
       }
 
+      // The browser window in its own full screen first: a video on a WebKit page goes full screen from there too (the
+      // shell's own video window couldn't: macOS took it straight back out), and comes back to the full-screen window.
+      s.test("fullscreen on a WebKit page with the browser window in full screen: it stays past 4 s; Esc, ⌘W and ⌃⌘F bring it back, the browser window still in full screen",
+             timeout: 180, requires: web.union([.foreground])) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let (tab, b) = try await Self.open(ctx, app, d, w, "/media/fullscreen.html", query: ["src": "mp4"])
+        ctx.expectEqual(b.pageEngine, .webkit, "listed: WebKit")
+        let page = try ctx.unwrap(b as? WebKitBrowserHandle, "the WebKit page")
+        var spaceChanges = 0
+        let spaceToken = NSWorkspace.shared.notificationCenter.addObserver(
+          forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+        ) { _ in MainActor.assumeIsolated { spaceChanges += 1 } }
+        ctx.onCleanup {
+          NSWorkspace.shared.notificationCenter.removeObserver(spaceToken)
+          if tab.liveState.isFullscreen { b.exitFullscreen(); await ctx.sleep(1.5) }
+          if w.styleMask.contains(.fullScreen) {
+            w.toggleFullScreen(nil)
+            _ = await ctx.poll(timeout: 6) { !w.styleMask.contains(.fullScreen) }
+            await ctx.sleep(1)
+          }
+        }
+        await E2EInput.press("f", modifiers: [.control, .command], in: w)
+        try await ctx.waitUntil("the browser window in full screen", timeout: 8) { w.styleMask.contains(.fullScreen) && app.isFullScreen }
+        await ctx.sleep(2)
+        try await ctx.env.ensureForeground(w)
+        @MainActor func enter(_ name: String) async throws -> NSWindow {
+          _ = try await Self.js(b, "document.getElementById('enter').click(), true")
+          try await ctx.waitUntil("\(name): the page in WebKit's own fullscreen window", timeout: 10) {
+            tab.liveState.isFullscreen && tab.liveState.inEngineFullscreenWindow && b.ownFullscreenWindow?.isVisible == true
+          }
+          let fs = try ctx.unwrap(b.ownFullscreenWindow, "WebKit's window")
+          await ctx.sleep(4)
+          ctx.log("\(name): WebKit's window fs=\(fs.styleMask.contains(.fullScreen)) activeSpace=\(fs.isOnActiveSpace) frame=\(fs.frame) browser=\(w.frame) parent=\(fs.parent.map { $0 === w ? "browser" : "other" } ?? "none") spaceChanges=\(spaceChanges)")
+          ctx.expect(tab.liveState.isFullscreen && tab.liveState.inEngineFullscreenWindow && fs.isVisible, "\(name): still in full screen after 4 s")
+          ctx.expectEqual(try await Self.js(b, "!!document.fullscreenElement") as? Bool, true, "\(name): the page is in fullscreen")
+          ctx.expect(fs.isOnActiveSpace, "\(name): the video is in the Space in front")
+          ctx.expect(w.styleMask.contains(.fullScreen) && app.isFullScreen, "\(name): the browser window stays in its own full screen")
+          return fs
+        }
+        @MainActor func back(_ name: String) async throws {
+          try await ctx.waitUntil("\(name): the page back in its pane", timeout: 10) {
+            !tab.liveState.isFullscreen && !tab.liveState.inFullscreenWindow && b.ownFullscreenWindow == nil && page.webView.superview === b.view
+              && b.view.window === w
+          }
+          await ctx.sleep(1.5)
+          ctx.expect(w.styleMask.contains(.fullScreen) && app.isFullScreen, "\(name): the browser window is still in full screen")
+          ctx.expect(w.isOnActiveSpace, "\(name): back in the browser window's Space")
+        }
+        var fs = try await enter("the page's button")
+        if let screen = fs.screen { _ = ctx.captureScreen(screen, "webkit-fullscreen-over-full-screen-window") }
+        await E2EInput.press(.escape, in: fs)
+        try await back("Esc")
+        fs = try await enter("again")
+        await E2EInput.press("w", modifiers: .command, in: fs)
+        try await back("⌘W")
+        ctx.expect(app.library.tab(withID: tab.id) != nil && !tab.liveState.pendingDeletion, "⌘W didn't close the page")
+        fs = try await enter("again")
+        await E2EInput.press("f", modifiers: [.control, .command], in: fs)
+        try await back("⌃⌘F")
+      }
+
       s.test("the matcher: p99 under 10 µs on 10,000 URLs, the shipped list and 500 more rules", timeout: 120, requires: [.realEngine]) { ctx in
         var rules = DRMRouteList.rules
         for i in 0..<500 {
