@@ -19,7 +19,8 @@ extension DewAccountSuites {
     let aiEnabled: Bool?
     let workspace: Workspace?
     let applets: Set<UUID>
-    let workspaces: Set<UUID>
+    let workspaces: [Workspace]
+    let historyURLs: Set<String>
 
     init(app: AppState) {
       self.app = app
@@ -31,10 +32,11 @@ extension DewAccountSuites {
       aiEnabled = app.backend?.ai.enabled
       workspace = app.currentWorkspace
       applets = Set(app.library.allApplets.map(\.id))
-      workspaces = Set(app.library.workspaces.map(\.id))
+      workspaces = app.library.workspaces
+      historyURLs = Set(app.historyIndex.entries.map(\.url.absoluteString))
     }
 
-    func restore() {
+    func restore() async {
       app.colorScheme = colorScheme
       if let env = app.commandSystem?.env {
         env.settings.settings.preferredSearchEngine = search
@@ -43,12 +45,21 @@ extension DewAccountSuites {
       }
       if let aiEnabled { app.backend?.ai.enabled = aiEnabled }
       for tab in app.library.allApplets where !applets.contains(tab.id) { app.library.removeApplet(tab) }
+      // An import into a library of one empty Home takes the Home away: it comes back where it was.
+      for (index, kept) in workspaces.enumerated() where !app.library.workspaces.contains(where: { $0 === kept }) {
+        app.library.insertIntoWorkspaces(kept, at: min(index, app.library.workspaces.count))
+      }
       if let workspace, app.library.workspaces.contains(where: { $0 === workspace }) {
         app.actions.goToWorkspace(workspace, userInitiated: false)
       }
-      // What the imports brought.
-      for added in app.library.workspaces where !workspaces.contains(added.id) {
+      // What the imports brought: their workspaces and their history.
+      for added in app.library.workspaces where !workspaces.contains(where: { $0 === added }) {
         app.actions.deleteWorkspace(added, undoable: false, userInitiated: false)
+      }
+      let history = app.historyIndex.entries.map(\.url).filter { !historyURLs.contains($0.absoluteString) }
+      if !history.isEmpty {
+        _ = try? await app.history.remove(urls: history)
+        await app.historyIndex.reload(from: app.history)
       }
     }
   }

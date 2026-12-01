@@ -77,7 +77,7 @@ extension DewAccountSuites {
       app.setBoolPreference(.classicSidebar, false)
       ctx.onCleanup {
         app.onboarding = nil
-        restore.restore()
+        await restore.restore()
         app.setBoolPreference(.classicSidebar, safeBefore)
         backend.account.logOut()
         await Self.waitForWindowToSettle(w, ctx)
@@ -496,7 +496,7 @@ extension DewAccountSuites {
       let restore = SetupRestore(app: app)
       ctx.onCleanup {
         app.onboarding = nil
-        restore.restore()
+        await restore.restore()
         backend.account.logOut()
         await Self.waitForWindowToSettle(w, ctx)
       }
@@ -513,7 +513,7 @@ extension DewAccountSuites {
       _ = try await ctx.visibleControl("setup.page.apps", in: w, "Pick your apps")
       ctx.expectEqual(setup.model.stepCount, 10, "no import: Pick your apps is on the path, ten steps")
       ctx.expectEqual(setup.model.step, 2, "Pick your apps is the second step")
-      ctx.expect(setup.importSummary == nil && app.library.workspaces.allSatisfy { restore.workspaces.contains($0.id) }, "nothing was imported")
+      ctx.expect(setup.importSummary == nil && app.library.workspaces.allSatisfy { workspace in restore.workspaces.contains { $0 === workspace } }, "nothing was imported")
       // The preview zooms in on the applets as the page comes.
       try await Task.sleep(for: .milliseconds(400))
       ctx.capture(w, "setup-apps")
@@ -572,7 +572,7 @@ extension DewAccountSuites {
       let restore = SetupRestore(app: app)
       ctx.onCleanup {
         app.onboarding = nil
-        restore.restore()
+        await restore.restore()
         backend.account.logOut()
         await Self.waitForWindowToSettle(w, ctx)
       }
@@ -783,7 +783,7 @@ extension DewAccountSuites {
       let restore = SetupRestore(app: app)
       ctx.onCleanup {
         app.onboarding = nil
-        restore.restore()
+        await restore.restore()
         backend.account.logOut()
         await Self.waitForWindowToSettle(w, ctx)
       }
@@ -825,7 +825,7 @@ extension DewAccountSuites {
       ctx.onCleanup {
         app.commandSystem?.env.modals.dismiss()
         app.onboarding = nil
-        restore.restore()
+        await restore.restore()
         backend.account.logOut()
         await Self.waitForWindowToSettle(w, ctx)
       }
@@ -908,7 +908,7 @@ extension DewAccountSuites {
       let restore = SetupRestore(app: app)
       ctx.onCleanup {
         app.onboarding = nil
-        restore.restore()
+        await restore.restore()
         backend.account.logOut()
         await Self.waitForWindowToSettle(w, ctx)
       }
@@ -974,7 +974,7 @@ extension DewAccountSuites {
       let restore = SetupRestore(app: app)
       ctx.onCleanup {
         app.onboarding = nil
-        restore.restore()
+        await restore.restore()
         backend.account.logOut()
         await Self.waitForWindowToSettle(w, ctx)
       }
@@ -1030,7 +1030,7 @@ extension DewAccountSuites {
       let restore = SetupRestore(app: app)
       ctx.onCleanup {
         app.onboarding = nil
-        restore.restore()
+        await restore.restore()
         backend.account.logOut()
         await Self.waitForWindowToSettle(w, ctx)
       }
@@ -1091,7 +1091,7 @@ extension DewAccountSuites {
       let restore = SetupRestore(app: app)
       ctx.onCleanup {
         app.onboarding = nil
-        restore.restore()
+        await restore.restore()
         backend.account.logOut()
         await Self.waitForWindowToSettle(w, ctx)
       }
@@ -1149,7 +1149,7 @@ extension DewAccountSuites {
       let restore = SetupRestore(app: app)
       ctx.onCleanup {
         app.onboarding = nil
-        restore.restore()
+        await restore.restore()
         backend.account.logOut()
         await Self.waitForWindowToSettle(w, ctx)
       }
@@ -1197,7 +1197,7 @@ extension DewAccountSuites {
       var asked: [URL] = []
       ctx.onCleanup {
         app.onboarding = nil
-        restore.restore()
+        await restore.restore()
         importer.openSystemSettings = opener
         importer.authorizeFolder = authorize
         importer.treatsFixtureHomeAsProtected = false
@@ -1279,7 +1279,7 @@ extension DewAccountSuites {
       ctx.onCleanup {
         app.enforcesAccountGate = gate
         app.onboarding = nil
-        restore.restore()
+        await restore.restore()
         importer.openSystemSettings = opener
         importer.authorizeFolder = authorize
         importer.treatsFixtureHomeAsProtected = false
@@ -1353,7 +1353,7 @@ extension DewAccountSuites {
       let restore = SetupRestore(app: app)
       ctx.onCleanup {
         app.onboarding = nil
-        restore.restore()
+        await restore.restore()
         await Self.waitForWindowToSettle(w, ctx)
       }
       let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
