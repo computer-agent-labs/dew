@@ -846,7 +846,8 @@ final class Peek: NSView {
 /// Peek's button column (ShellChrome.swift's `PeekButtonColumnView` and `PeekButtonStyle`): 36 pt pills 8 pt apart, the
 /// selected page row's tint on the frame colour, embossed, a 14 pt semibold symbol; lighter under the pointer, 95 % and
 /// sunk while pressed; sliding in from 12 pt left and from clear, 0.08 s after the card starts to open (spring 0.36,
-/// 0.86). Clicks only on the buttons; the gaps are the backdrop's.
+/// 0.86). Clicks on the buttons and in the room between them (the column's own, `hitTest`); round the column they're
+/// the backdrop's.
 ///
 /// Not built yet: the pressed-in glass (`Stub`).
 @MainActor
@@ -877,10 +878,20 @@ final class PeekButtons: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// Clicks go to the buttons, and the room between them is the column's own: a click there missed a button, it isn't a
+  /// click beside the Peek (it reached the backdrop or a mini-window's catcher and closed it). The springs' overflow round
+  /// the column takes none.
   override func hitTest(_ point: NSPoint) -> NSView? {
     let hit = super.hitTest(point)
-    return hit === self ? nil : hit
+    guard hit === self else { return hit }
+    let column = buttons.dropFirst().reduce(buttons.first?.frame ?? .null) { $0.union($1.frame) }
+    return column.contains(convert(point, from: superview)) ? self : nil
   }
+
+  // Pointer action: none — the room between Peek's buttons keeps the Peek
+  override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — the room between Peek's buttons keeps the Peek
+  override func mouseUp(with event: NSEvent) {}
 
   private var store: ShortcutStore? { app.commandSystem?.env.shortcuts }
 
