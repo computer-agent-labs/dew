@@ -1,10 +1,10 @@
 import AppKit
 import QuartzCore
 
-/// A soft top edge on an `NSScrollView`: from macOS 26, what scrolls under the list's top edge fades out. A plain
+/// A soft top edge on an `NSScrollView`: what scrolls under the list's top edge fades out, on every macOS. A plain
 /// gradient mask on the scroll view's layer, its top `height` from clear to opaque, eased in over the first `height` of
 /// scroll (none at rest, as Apple's soft edge) and set only while the list is scrolled, so a list at its top draws as
-/// it did. Before macOS 26, nothing.
+/// it did.
 ///
 /// The same as the cheat sheet's own (`CheatSheet.updateTopEdge`), for the lists that came after it: the workspace
 /// editor's icon picker.
@@ -20,7 +20,6 @@ final class SoftTopScrollEdge: NSObject {
   init(_ scroll: NSScrollView) {
     self.scroll = scroll
     super.init()
-    guard #available(macOS 26, *) else { return }
     // Top-down, as the cheat sheet's and the reports sheet's edges.
     mask.startPoint = CGPoint(x: 0.5, y: 0)
     mask.endPoint = CGPoint(x: 0.5, y: 1)
@@ -34,7 +33,7 @@ final class SoftTopScrollEdge: NSObject {
 
   /// The mask for the list's scroll now; call after a layout too (the scroll view's size).
   func update() {
-    guard #available(macOS 26, *), let scroll, let layer = scroll.layer else { return }
+    guard let scroll, let layer = scroll.layer else { return }
     let fade = min(max(scroll.contentView.bounds.minY, 0), Self.height)
     let scrolled = fade > 0.01 && scroll.bounds.height > 0
     CATransaction.begin()

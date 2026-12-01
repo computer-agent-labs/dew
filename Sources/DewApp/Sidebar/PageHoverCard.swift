@@ -187,7 +187,7 @@ final class PageHoverCardView: NSView {
 /// with a 0.5 pt primary 30 % hairline inside its edge; the page rows' emboss on both.
 @MainActor
 final class PageHoverCardBackground: NSView {
-  private var glass: NSView?
+  private var glass: GlassView?
   /// Apple's thin edge line over the glass's fill (`maxGlassRim`); our glass only.
   private var rim: MaxGlassRimView?
   private let fill = StillLayer()
@@ -228,8 +228,8 @@ final class PageHoverCardBackground: NSView {
     guard !empty else { return }
     let dark = ColorMath.isDark(appearance)
     let color = palette.background
-    if palette.glassFrame, #available(macOS 26, *) {
-      let glassView = (glass as? GlassView) ?? {
+    if palette.glassFrame {
+      let glassView = glass ?? {
         let view = GlassView()
         let fillView = GlassFillView()
         fillView.wantsLayer = true

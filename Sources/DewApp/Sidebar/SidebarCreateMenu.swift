@@ -312,14 +312,14 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
     // The theme's light or dark, and its fill, kept as the theme changes while it's open.
     popover.followTheme(app) { [weak popover, weak controller, app] in
       guard let content = controller?.view else { return }
-      DewPopoverFill.paint(.frostFrom26(opaqueBefore26: true), DewPopoverFill.Colors(app.palette), under: content,
+      DewPopoverFill.paint(.frost, DewPopoverFill.Colors(app.palette), under: content,
                            appearance: popover?.appearance)
     }
     self.popover = popover
     popover.show(relativeTo: bounds, of: self, preferredEdge: isFlipped ? .minY : .maxY)
     // `popoverFill(palette.background)`: the theme's background at the frame's glass fill, the popover's own colour over
     // its arrow too, read again as the theme changes while it's open (`followTheme` above).
-    DewPopoverFill.paint(.frostFrom26(opaqueBefore26: true), DewPopoverFill.Colors(app.palette), under: menu,
+    DewPopoverFill.paint(.frost, DewPopoverFill.Colors(app.palette), under: menu,
                          appearance: popover.appearance)
     // The keyboard: the popover's window takes it as it shows (on the next turn, as Folder Peek's does).
     DispatchQueue.main.async { [weak menu, weak popover] in

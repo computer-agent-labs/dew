@@ -144,7 +144,7 @@ enum LaunchPrefetch {
     }
     // Warm wallpaper store plist, Aerial manifest JSON, and ImageIO codecs off-main while CefInitialize runs so
     // `MaxGlassWallpaper.prewarm` hits warm caches instead of spending ~35 ms synchronously on the main thread.
-    if #available(macOS 26, *) {
+    if LiquidGlass.isAvailable {
       DispatchQueue.global(qos: .userInitiated).async {
         MaxGlassDesktop.prefetchForLaunch()
       }

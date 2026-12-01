@@ -280,8 +280,9 @@ final class SettingsSearchRow: NSView {
       } else {
         size = control.fittingSize
       }
-      control.frame = CGRect(x: end - size.width, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
-      end = control.frame.minX - 8
+      let placed = CGRect(x: end - size.width, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
+      LazyPopUp.place(control, alignment: placed)
+      end = placed.minX - 8
     } else if let image = SymbolImages.image("chevron.right", pointSize: 11, weight: .semibold, color: NSColor.labelColor.opacity(0.4),
                                             appearance: appearance, scale: scale) {
       image.apply(to: chevron)

@@ -570,8 +570,6 @@ final class SignInIntroGlass: NSView {
   private let darkRim = StillShapeLayer()
   private let lightRim = StillGradientLayer()
   private let lightRimMask = StillShapeLayer()
-  /// Before macOS 26, `SignInGlass`'s primary-at-8 % edge.
-  private let edge = StillShapeLayer()
   private let clip = StillLayer()
   private let clipMask = StillShapeLayer()
   private let band = StillGradientLayer()
@@ -592,22 +590,18 @@ final class SignInIntroGlass: NSView {
     addSubview(rest)
     neutral.isHidden = true
     addSubview(neutral)
-    if #available(macOS 26, *) {
-      let glass = GlassView()
-      glass.overDesktop = true   // the card is the window, right on the desktop (SignInCard)
-      let content = GlassFillView()
-      content.wantsLayer = true
-      glass.contentView = content
-      glass.isHidden = true
-      addSubview(glass)
-      frost = glass
-    }
+    let glass = GlassView()
+    glass.overDesktop = true   // the card is the window, right on the desktop (SignInCard)
+    let content = GlassFillView()
+    content.wantsLayer = true
+    glass.contentView = content
+    glass.isHidden = true
+    addSubview(glass)
+    frost = glass
     over.wantsLayer = true
     over.layerUsesCoreImageFilters = true
     addSubview(over)
     guard let root = over.layer else { return }
-    edge.fillColor = nil
-    edge.lineWidth = 1
     darkRim.fillColor = nil
     darkRim.lineWidth = 0.75
     darkRim.strokeColor = NSColor.black.withAlphaComponent(0.3).cgColor
@@ -631,7 +625,7 @@ final class SignInIntroGlass: NSView {
     clip.addSublayer(band)
     clip.addSublayer(glow)
     radialMask.type = .radial
-    for layer in [edge, tint, darkRim, lightRim, clip] as [CALayer] { root.addSublayer(layer) }
+    for layer in [tint, darkRim, lightRim, clip] as [CALayer] { root.addSublayer(layer) }
   }
 
   @available(*, unavailable)
@@ -663,7 +657,7 @@ final class SignInIntroGlass: NSView {
     rest.cornerRadius = cornerRadius
     neutral.frame = bounds
     neutral.cornerRadius = cornerRadius
-    if #available(macOS 26, *), let glass = frost as? GlassView {
+    if let glass = frost as? GlassView {
       glass.frame = bounds
       glass.cornerRadius = cornerRadius
       glass.contentView?.frame = glass.bounds
@@ -672,11 +666,9 @@ final class SignInIntroGlass: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     let shape = Shapes.continuous(bounds, radius: cornerRadius)
-    for layer in [edge, tint, darkRim, lightRim, lightRimMask, clip, clipMask] as [CALayer] { layer.frame = bounds }
+    for layer in [tint, darkRim, lightRim, lightRimMask, clip, clipMask] as [CALayer] { layer.frame = bounds }
     tint.path = shape
     clipMask.path = shape
-    edge.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: max(0, cornerRadius - 0.5))
-    edge.strokeColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
     darkRim.path = Shapes.continuous(bounds.insetBy(dx: 0.375, dy: 0.375), radius: max(0, cornerRadius - 0.375))
     lightRimMask.path = Shapes.continuous(bounds.insetBy(dx: 1.25, dy: 1.25), radius: max(0, cornerRadius - 1.25))
     glow.frame = bounds
@@ -702,12 +694,9 @@ final class SignInIntroGlass: NSView {
   /// The glass at this moment of the intro (every frame: opacities, gradients, a mask; no layout).
   private func update() {
     let dark = ColorMath.isDark(effectiveAppearance)
-    let liquid: Bool
-    if #available(macOS 26, *) { liquid = true } else { liquid = false }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
-    edge.isHidden = liquid
     guard !reveal.isComplete else {
       rest.alphaValue = 1
       if rest.layer?.mask != nil { rest.layer?.mask = nil }
@@ -732,7 +721,7 @@ final class SignInIntroGlass: NSView {
       rest.alphaValue = CGFloat(min(1, frame.glass * 2.5))
       disc(diameter: 40 + 2600 * CGFloat(frame.glass), blur: 70, center: CGPoint(x: Metrics.signInWindowSize.width / 2, y: 250), in: size)
       if rest.layer?.mask !== radialMask { rest.layer?.mask = radialMask }
-    } else if dark, timing.glassBlurLeadDark > 0, frame.glass < 1, liquid {
+    } else if dark, timing.glassBlurLeadDark > 0, frame.glass < 1 {
       // Both fading in together left the desktop showing through a grey card. The tint on its own ramp, passing through a
       // smoky violet (a neutral grey at half strength went olive over a violet desktop) to the ink.
       if rest.layer?.mask != nil { rest.layer?.mask = nil }

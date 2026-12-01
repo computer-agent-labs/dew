@@ -18,7 +18,6 @@ final class SuggestionsOverlay: NSView {
   private let tabID: UUID
   private let app: AppState
   private let cardShadow = CardShadow(style: .glassPanel)
-  private let elevation = ModalElevation(high: false)
   private var list: SuggestionList?
   private var observation: StateObservation?
   /// What the list shows, as `sync` read it (`layout()` reads only this).
@@ -31,7 +30,6 @@ final class SuggestionsOverlay: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     addSubview(cardShadow)
-    if let host = layer { elevation.install(in: host) }
     observation = StateObservation(value: { [weak self] in self?.model() }, changed: { [weak self] motion in self?.sync(motion: motion) })
     sync()
   }
@@ -96,7 +94,6 @@ final class SuggestionsOverlay: NSView {
       }
       list = nil
       cardShadow.isHidden = true
-      elevation.show(nil, in: bounds)
       return
     }
     if list == nil {
@@ -155,7 +152,7 @@ final class SuggestionsOverlay: NSView {
   override func layout() {
     super.layout()
     cardShadow.frame = bounds
-    guard let list, let model = shown else { cardShadow.isHidden = true; elevation.show(nil, in: bounds); return }
+    guard let list, let model = shown else { cardShadow.isHidden = true; return }
     let size = list.fittingSize
     // `.position(x: left + 150, y: bottom + min(height, 300) / 2 + 2)` for a 300 pt list.
     let left = min(max(model.field.minX, 0), max(bounds.width - 300, 0))
@@ -163,15 +160,9 @@ final class SuggestionsOverlay: NSView {
     let midY = bottom + min(size.height, 300) / 2 + 2
     let frame = CGRect(x: left + 150 - size.width / 2, y: midY - size.height / 2, width: size.width, height: size.height)
     list.frame = frame
-    if LiquidGlass.isAvailable {
-      cardShadow.isHidden = false
-      cardShadow.show([CardShadow.Card(rect: frame, cornerRadius: SuggestionList.cornerRadius, coverRadius: SuggestionList.cornerRadius)],
-                  animation: nil)
-    } else {
-      cardShadow.isHidden = true
-    }
-    // `glassPanelShadow(else: .low)`: before macOS 26 the list's low elevation.
-    elevation.show(LiquidGlass.isAvailable ? nil : Shapes.continuous(frame, radius: SuggestionList.cornerRadius), in: bounds)
+    cardShadow.isHidden = false
+    cardShadow.show([CardShadow.Card(rect: frame, cornerRadius: SuggestionList.cornerRadius, coverRadius: SuggestionList.cornerRadius)],
+                animation: nil)
   }
 }
 
@@ -179,7 +170,7 @@ final class SuggestionsOverlay: NSView {
 /// the rows scroll (at most 200 pt), then a divider and the last row 6 pt apart. A row: its icon (13 pt in a 16 pt box,
 /// primary at 80 %), 7 pt, its title (medium) over its subtitle (subheadline, secondary) 2 pt apart, ⏎ on the highlighted
 /// one, which sits on the ultra-dark surface (r6); 10 × 12 pt in. The ink is light on a dark accent and dark on a light
-/// one from macOS 26 (the glass is nearly opaque there), light before. Hovering highlights; a click chooses.
+/// one (the glass is nearly opaque). Hovering highlights; a click chooses.
 @MainActor
 final class SuggestionList: NSView {
   struct Row: Equatable {
@@ -197,7 +188,6 @@ final class SuggestionList: NSView {
   var hover: ((Int) -> Void)?
   var keepAlive: (() -> Void)?
   private let glass: PanelGlass
-  private var oldPanel: OnboardingGlassPanel?
   /// Flipped, as the list: its frames (the rows' scroll at the top, the divider and the last row under them) are laid out
   /// top-down. A plain view would put the import row at the top and the logins under it, so a click on the first row
   /// would choose Import.
@@ -223,18 +213,6 @@ final class SuggestionList: NSView {
     // `.environment(\.colorScheme, .dark)` around the glass.
     glass.appearance = NSAppearance(named: .darkAqua)
     addSubview(glass)
-    // Before macOS 26: a frosted panel in the accent, in the panel's corners (`.smoothCornerRadius`).
-    if !LiquidGlass.isAvailable {
-      let panel = OnboardingGlassPanel(app: app, background: app.palette.accent)
-      panel.appearance = NSAppearance(named: .darkAqua)
-      panel.wantsLayer = true
-      panel.layer?.cornerRadius = Self.cornerRadius
-      panel.layer?.cornerCurve = .continuous
-      panel.layer?.masksToBounds = true
-      addSubview(panel)
-      oldPanel = panel
-      glass.isHidden = true
-    }
     clip.wantsLayer = true
     clip.layer?.cornerRadius = Self.cornerRadius
     clip.layer?.cornerCurve = .continuous
@@ -261,7 +239,7 @@ final class SuggestionList: NSView {
 
   /// `inkScheme`.
   private var ink: NSAppearance {
-    guard LiquidGlass.isAvailable, let dark = NSAppearance(named: .darkAqua) else { return NSAppearance(named: .darkAqua)! }
+    guard let dark = NSAppearance(named: .darkAqua) else { return NSAppearance(named: .darkAqua)! }
     return accent.preferredColorScheme(for: dark) == .dark ? dark : NSAppearance(named: .aqua)!
   }
 
@@ -315,10 +293,8 @@ final class SuggestionList: NSView {
     super.layout()
     let appearance = ink
     glass.frame = bounds
-    // `PanelGlass(fill: theme.accent)`; before macOS 26 the old frosted panel in the accent.
+    // `PanelGlass(fill: theme.accent)`.
     glass.fillColor = accent
-    oldPanel?.frame = bounds
-    oldPanel?.background = accent
     clip.frame = bounds
     let shown = min(rowsHeight, 200)
     scroll.frame = CGRect(x: 8, y: 8, width: bounds.width - 16, height: shown)

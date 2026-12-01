@@ -5,9 +5,9 @@ import DewCore
 /// "Archived Workspaces" (Modals/Screens/ArchivedWorkspacesModalView.swift's `ArchivedWorkspacesModalView`, its cards and
 /// placeholders, in AppKit), 840 pt wide: the header (the tray in the accent and "Archived Workspaces", title bold, centred;
 /// "‹ All workspaces" at its left, back to the Workspaces sheet; "Delete all" at its right while there are any), "Nice place you got, …" in secondary, then a horizontal strip of
-/// 300 × 500 cards, 20 apart, 45 pt in, newest first, padded with placeholders to three; on the glass the cards fade out
-/// at the sides (a mask), on a solid card the card's colour over them. No archived ones: the strip blurred (2 pt) and
-/// "Looks like you have no archived workspaces!" over it. On the panel glass (r18, rim 1 pt in) with the panel outline.
+/// 300 × 500 cards, 20 apart, 45 pt in, newest first, padded with placeholders to three; the cards fade out at the sides
+/// (a mask). No archived ones: the strip blurred (2 pt) and "Looks like you have no archived workspaces!" over it. On the
+/// panel glass (r18, rim 1 pt in) with the panel outline.
 @MainActor
 final class ArchivedWorkspaces: NSView {
   static let cardWidth: CGFloat = 300
@@ -29,8 +29,6 @@ final class ArchivedWorkspaces: NSView {
   private let strip = Flipped()
   private let stripHost = Flipped()
   private let fadeMask = StillGradientLayer()
-  private let leftShade = StillGradientLayer()
-  private let rightShade = StillGradientLayer()
   private let empty = Label(labelWithString: "Looks like you have no archived workspaces!")
   private let emptyHint = Label(labelWithString: "Right-click > Archive")
   private var cards: [NSView] = []
@@ -85,10 +83,6 @@ final class ArchivedWorkspaces: NSView {
     stripHost.wantsLayer = true
     stripHost.addSubview(scroll)
     addSubview(stripHost)
-    for shade in [leftShade, rightShade] {
-      shade.actions = ["frame": NSNull(), "colors": NSNull(), "hidden": NSNull()]
-      stripHost.layer?.addSublayer(shade)
-    }
     empty.font = .boldSystemFont(ofSize: 13)
     emptyHint.font = .systemFont(ofSize: 13)
     emptyHint.textColor = .secondaryLabelColor
@@ -138,13 +132,7 @@ final class ArchivedWorkspaces: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    let glassy = LiquidGlass.isAvailable
     glass.frame = bounds
-    if !glassy {
-      layer?.backgroundColor = colors.background.cgColor(in: appearance)
-      layer?.cornerRadius = 18
-      layer?.cornerCurve = .continuous
-    }
     outline.frame = bounds
     outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 17.5)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
@@ -181,31 +169,16 @@ final class ArchivedWorkspaces: NSView {
       let h = (card as? ArchivedWorkspaceCard)?.totalHeight ?? ArchivedWorkspacePlaceholder.totalHeight
       card.frame = CGRect(x: 45 + CGFloat(index) * (Self.cardWidth + 20), y: (stripFrame.height - h) / 2, width: Self.cardWidth, height: h)
     }
-    // Faded at the sides: a mask on the glass; on a solid card, the card's colour over them.
+    // Faded at the sides: a mask on the glass.
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    if glassy {
-      fadeMask.frame = stripHost.bounds
-      fadeMask.startPoint = CGPoint(x: 0, y: 0.5)
-      fadeMask.endPoint = CGPoint(x: 1, y: 0.5)
-      let edge = Double(45 / max(1, stripFrame.width))
-      fadeMask.colors = [NSColor.clear.cgColor, NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
-      fadeMask.locations = [0, NSNumber(value: edge), NSNumber(value: 1 - edge), 1]
-      stripHost.layer?.mask = fadeMask
-      leftShade.isHidden = true
-      rightShade.isHidden = true
-    } else {
-      stripHost.layer?.mask = nil
-      let bg = colors.background.cgColor(in: appearance)
-      let clear = colors.background.opacity(0).cgColor(in: appearance)
-      for (shade, colors, x) in [(leftShade, [bg, clear], CGFloat(0)), (rightShade, [clear, bg], stripFrame.width - 45)] {
-        shade.isHidden = false
-        shade.frame = CGRect(x: x, y: 0, width: 45, height: stripFrame.height)
-        shade.startPoint = CGPoint(x: 0, y: 0.5)
-        shade.endPoint = CGPoint(x: 1, y: 0.5)
-        shade.colors = colors
-      }
-    }
+    fadeMask.frame = stripHost.bounds
+    fadeMask.startPoint = CGPoint(x: 0, y: 0.5)
+    fadeMask.endPoint = CGPoint(x: 1, y: 0.5)
+    let edge = Double(45 / max(1, stripFrame.width))
+    fadeMask.colors = [NSColor.clear.cgColor, NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
+    fadeMask.locations = [0, NSNumber(value: edge), NSNumber(value: 1 - edge), 1]
+    stripHost.layer?.mask = fadeMask
     CATransaction.commit()
     // None archived: the placeholders blurred (their own pictures, `ArchivedWorkspacePlaceholder`) and the note over them.
     let none = archived.isEmpty

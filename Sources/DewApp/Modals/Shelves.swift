@@ -68,9 +68,8 @@ enum ShelvesModals {
 /// built on the Archived Workspaces sheet (`ArchivedWorkspaces`), 840 pt wide: the header (books.vertical.fill in the
 /// accent and "Shelves", title bold, centred), "Pages you kept, on shelves." in secondary (`ShortcutSentences.shelvesEmpty`,
 /// "Press ⌘S on a page to keep it here.", while Unsorted and the shelves are all empty), then a horizontal strip of 300 × 500 cards, 20 apart, 45 pt in:
-/// Unsorted's, one per shelf, "New shelf", and one placeholder while there are no shelves; on the glass the cards fade out
-/// at the sides (a mask), on a solid card the card's colour over them. On the panel glass (r18, rim 1 pt in) with the
-/// panel outline.
+/// Unsorted's, one per shelf, "New shelf", and one placeholder while there are no shelves; the cards fade out at the
+/// sides (a mask). On the panel glass (r18, rim 1 pt in) with the panel outline.
 ///
 /// The cards stay as they are while Shelves changes (each updated in place, a new one for a new shelf), so a title being
 /// renamed or a new shelf being named keeps its typing, and a card keeps its hover.
@@ -112,8 +111,6 @@ final class Shelves: NSView {
   private let strip = Flipped()
   private let stripHost = Flipped()
   private let fadeMask = StillGradientLayer()
-  private let leftShade = StillGradientLayer()
-  private let rightShade = StillGradientLayer()
   private let unsortedCard: ShelfCard
   private var shelfCards: [String: ShelfCard] = [:]
   private let newShelf: NewShelfCard
@@ -158,12 +155,6 @@ final class Shelves: NSView {
     stripHost.wantsLayer = true
     stripHost.addSubview(scroll)
     addSubview(stripHost)
-    for shade in [leftShade, rightShade] {
-      shade.actions = ["frame": NSNull(), "colors": NSNull(), "hidden": NSNull()]
-      // Over the scroll view's cards.
-      shade.zPosition = 10
-      stripHost.layer?.addSublayer(shade)
-    }
     outline.fillColor = nil
     outline.lineWidth = 1
     outline.zPosition = 5
@@ -273,14 +264,7 @@ final class Shelves: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    let tints = colors
-    let glassy = LiquidGlass.isAvailable
     glass.frame = bounds
-    if !glassy {
-      layer?.backgroundColor = tints.background.cgColor(in: appearance)
-      layer?.cornerRadius = 18
-      layer?.cornerCurve = .continuous
-    }
     outline.frame = bounds
     outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 17.5)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
@@ -312,31 +296,16 @@ final class Shelves: NSView {
       card.frame = CGRect(x: 45 + CGFloat(index) * (Self.cardWidth + 20), y: (stripFrame.height - h) / 2, width: Self.cardWidth, height: h)
     }
     markNearCards()
-    // Faded at the sides: a mask on the glass; on a solid card, the card's colour over them.
+    // Faded at the sides: a mask on the glass.
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    if glassy {
-      fadeMask.frame = stripHost.bounds
-      fadeMask.startPoint = CGPoint(x: 0, y: 0.5)
-      fadeMask.endPoint = CGPoint(x: 1, y: 0.5)
-      let edge = Double(45 / max(1, stripFrame.width))
-      fadeMask.colors = [NSColor.clear.cgColor, NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
-      fadeMask.locations = [0, NSNumber(value: edge), NSNumber(value: 1 - edge), 1]
-      stripHost.layer?.mask = fadeMask
-      leftShade.isHidden = true
-      rightShade.isHidden = true
-    } else {
-      stripHost.layer?.mask = nil
-      let bg = tints.background.cgColor(in: appearance)
-      let clear = tints.background.opacity(0).cgColor(in: appearance)
-      for (shade, colors, x) in [(leftShade, [bg, clear], CGFloat(0)), (rightShade, [clear, bg], stripFrame.width - 45)] {
-        shade.isHidden = false
-        shade.frame = CGRect(x: x, y: 0, width: 45, height: stripFrame.height)
-        shade.startPoint = CGPoint(x: 0, y: 0.5)
-        shade.endPoint = CGPoint(x: 1, y: 0.5)
-        shade.colors = colors
-      }
-    }
+    fadeMask.frame = stripHost.bounds
+    fadeMask.startPoint = CGPoint(x: 0, y: 0.5)
+    fadeMask.endPoint = CGPoint(x: 1, y: 0.5)
+    let edge = Double(45 / max(1, stripFrame.width))
+    fadeMask.colors = [NSColor.clear.cgColor, NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
+    fadeMask.locations = [0, NSNumber(value: edge), NSNumber(value: 1 - edge), 1]
+    stripHost.layer?.mask = fadeMask
     CATransaction.commit()
   }
 

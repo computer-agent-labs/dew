@@ -320,7 +320,7 @@ final class FolderPeekBubble: NSView {
     wantsLayer = true
     addSubview(shadowView)
     fill.wantsLayer = true
-    if app.palette.glassFrame, #available(macOS 26, *) {
+    if app.palette.glassFrame {
       let view = GlassView()
       view.contentView = fill
       view.wantsLayer = true

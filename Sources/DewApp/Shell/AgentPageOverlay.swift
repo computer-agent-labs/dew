@@ -540,8 +540,8 @@ enum AgentPageColour {
 }
 
 /// The agent's tinted glass under every agent part on a page (`AgentPointGlass`, in AppKit): Liquid Glass in the page
-/// rows' corner, the frame colour over it at the glass fill, the agent's colour at 25 % over that, embossed; solid before
-/// macOS 26. In the palette's appearance (`onAgentGlass`).
+/// rows' corner, the frame colour over it at the glass fill, the agent's colour at 25 % over that, embossed. In the
+/// palette's appearance (`onAgentGlass`).
 @MainActor
 final class AgentGlass: NSView {
   private let palette: Palette
@@ -549,7 +549,7 @@ final class AgentGlass: NSView {
   private let still: Bool
   var colour: NSColor = .clear { didSet { if colour != oldValue { needsLayout = true } } }
   var cornerRadius: CGFloat = Metrics.tabRowCornerRadius { didSet { if cornerRadius != oldValue { needsLayout = true } } }
-  private var glass: NSView?
+  private var glass: GlassView?
   private let fill = GlassFillView()
   private let tint = StillLayer()
   private let emboss = Emboss()
@@ -572,7 +572,7 @@ final class AgentGlass: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     fill.wantsLayer = true
-    if #available(macOS 26, *), LiquidGlass.isAvailable, !still {
+    if !still {
       let view = GlassView()
       view.contentView = fill
       addSubview(view)
@@ -605,7 +605,7 @@ final class AgentGlass: NSView {
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
     let background = background.cgColor(in: appearance)
-    if #available(macOS 26, *), let glass = glass as? GlassView {
+    if let glass {
       glass.frame = bounds
       glass.cornerRadius = cornerRadius
       // The opacity in the colour, not on the view.

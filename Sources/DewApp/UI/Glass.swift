@@ -10,7 +10,7 @@ import DewCore
 // `--dew-glass-backdrop=apple|wallpaper|live|plain` (⌃⌥⌘G cycles), `--dew-glass-strict`, `--dew-glass-proof=`,
 // `--dew-glass-census=`, `--dew-glass-test=`; its Apple's glass is marked APPLE-ARM.
 
-@available(macOS 26, *) typealias GlassView = MaxGlassSurfaceView
+typealias GlassView = MaxGlassSurfaceView
 typealias MaterialView = MaxMaterialView
 
 /// Where the app's max glass reads which windows lie over the desktop picture.
@@ -47,7 +47,6 @@ enum MaxGlassWindows {
 /// background, so over the backdrop and under the content (the surface's fill); the edge a 1 pt border layer over the
 /// content, `edgeInset` in from the shape. Both follow `MaxGlassDisplay` live, through an observation, and the
 /// appearance; the content is never made again.
-@available(macOS 26, *)
 @MainActor
 final class MaxGlassSurfaceView: NSView {
   enum Kind: Equatable {
@@ -61,7 +60,7 @@ final class MaxGlassSurfaceView: NSView {
   var contentView: NSView? {
     didSet {
       guard contentView !== oldValue else { return }
-      if let apple { apple.contentView = contentView } else {
+      if let apple { if #available(macOS 26, *) { (apple as? NSGlassEffectView)?.contentView = contentView } } else {
         if oldValue?.superview === clip { oldValue?.removeFromSuperview() }
         if let contentView { clip.addSubview(contentView) }
       }
@@ -124,7 +123,8 @@ final class MaxGlassSurfaceView: NSView {
   var edgeInset: CGFloat = 0 { didSet { if edgeInset != oldValue { needsLayout = true } } }
 
   private(set) var kind: Kind?
-  private var apple: NSGlassEffectView?
+  /// The lab's Apple glass (an `NSGlassEffectView`, macOS 26 only).
+  private var apple: NSView?
   private var own: MaxGlassView?
   /// Our glass's content holder: the content cut to the glass's corners, as `NSGlassEffectView` cuts it.
   private let clip = NSView()
@@ -287,7 +287,7 @@ final class MaxGlassSurfaceView: NSView {
     kind = next
     let content = contentView
     if let apple {
-      apple.contentView = nil
+      if #available(macOS 26, *) { (apple as? NSGlassEffectView)?.contentView = nil }
       apple.removeFromSuperview()
       self.apple = nil
     }
@@ -298,11 +298,13 @@ final class MaxGlassSurfaceView: NSView {
     switch next {
     #if DEW_MAX_GLASS_LAB
     case .apple:   // APPLE-ARM
-      let glass = NSGlassEffectView(frame: bounds)
-      glass.cornerRadius = cornerRadius
-      glass.contentView = content
-      addSubview(glass)
-      apple = glass
+      if #available(macOS 26, *) {
+        let glass = NSGlassEffectView(frame: bounds)
+        glass.cornerRadius = cornerRadius
+        glass.contentView = content
+        addSubview(glass)
+        apple = glass
+      }
     #endif
     case .own:
       let glass = MaxGlassView(frame: bounds)
@@ -326,7 +328,7 @@ final class MaxGlassSurfaceView: NSView {
     super.layout()
     if let apple {
       apple.frame = bounds
-      apple.cornerRadius = cornerRadius
+      if #available(macOS 26, *) { (apple as? NSGlassEffectView)?.cornerRadius = cornerRadius }
     } else {
       if let own {
         own.frame = bounds

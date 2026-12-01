@@ -13,6 +13,18 @@ import DewCore
 /// selection is now (a setting can refuse or put off a pick: "Other…" whose folder panel is cancelled).
 @MainActor
 final class LazyPopUp: NSPopUpButton, NSMenuDelegate {
+  /// Puts `control` where `rect` says its alignment rect goes. Before macOS 26 a pop-up's bezel sits inside its alignment
+  /// rect's insets (3 pt left, 4 pt right on macOS 15): framed at its intrinsic size it drew 7 pt narrower than the slot
+  /// and 4 pt in from its edge, and cut "Downloads" to "Downloa…". From macOS 26 the frame is `rect` (the insets are none
+  /// there). Other controls: `rect`.
+  static func place(_ control: NSView, alignment rect: CGRect) {
+    if #unavailable(macOS 26), control is NSPopUpButton {
+      control.frame = control.frame(forAlignmentRect: rect)
+    } else {
+      control.frame = rect
+    }
+  }
+
   struct Choice: Equatable {
     var title: String
     /// An SF Symbol before the title (`DewChoice.systemImage`).

@@ -9,8 +9,6 @@ import DewCore
 /// Glass: on the glass frame the frame colour fades out under it; on a solid frame the glass comes in behind the colour
 /// as it fades. A Custom theme's gradient and grain are in the frame colour, in the glass or solid (`ThemeFrameFill`).
 ///
-/// Not built yet: focus glass before macOS 26 (`Stub`).
-///
 /// `DEW_BARE=1` in the environment: no glass, the frame's colour solid (the gap between bare and glass is AppKit
 /// glass's cost). A measuring switch only.
 @MainActor
@@ -110,7 +108,7 @@ final class FrameBackground: NSView {
   /// The glass frame or the solid one (`look.glassFrame`), and the Custom theme's gradient and grain in the frame colour
   /// (`ThemeFrameFill`, which reads the palette): on a change of the palette or the appearance, not in layout.
   private func arrange() {
-    if look.glassFrame, !Self.bare, #available(macOS 26, *) {
+    if look.glassFrame, !Self.bare {
       if !(glass is GlassView) {
         glass?.removeFromSuperview()
         fill.removeFromSuperview()
@@ -146,7 +144,7 @@ final class FrameBackground: NSView {
     laidSize = bounds.size
     let look = look
     let dark = ColorMath.isDark(effectiveAppearance)
-    if #available(macOS 26, *), let glassView = glass as? GlassView {
+    if let glassView = glass as? GlassView {
       glassView.frame = bounds
       glassView.cornerRadius = cornerRadius
       glassContent.frame = glassView.bounds
@@ -183,10 +181,7 @@ final class FrameBackground: NSView {
   /// faded out.
   private func layOutSolidFocusGlass(_ look: Look) {
     guard focusGlass || focusGlassView != nil else { return }
-    guard !Self.bare, #available(macOS 26, *) else {
-      if focusGlass { Stub.notBuilt("focus glass before macOS 26") }
-      return
-    }
+    guard !Self.bare else { return }
     let view: GlassView
     if let existing = focusGlassView as? GlassView {
       view = existing

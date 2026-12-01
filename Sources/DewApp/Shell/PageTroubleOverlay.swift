@@ -194,7 +194,7 @@ final class PageTroubleOverlay: NSView {
       let rect = CGRect(x: area.midX - 132, y: area.midY - h / 2 - 20, width: 264, height: h)
       c.frame = rect
       if let cardShadow {
-        cardShadow.isHidden = !LiquidGlass.isAvailable
+        cardShadow.isHidden = false
         cardShadow.frame = bounds
         cardShadow.show([CardShadow.Card(rect: rect, cornerRadius: 14, coverRadius: 14)], animation: nil)
       }

@@ -604,13 +604,13 @@ final class ErrorPageArea: NSView {
 }
 
 /// A new page (or an empty workspace) in incognito (Content/NewPage/NewPageBackgroundView.swift's `IncognitoNewPageView`,
-/// in AppKit): the incognito ink, as glass filled like the incognito frame from macOS 26; the hat and glasses at 194 pt,
+/// in AppKit): the incognito ink, as glass filled like the incognito frame; the hat and glasses at 194 pt,
 /// the text colour at 7 %, 24 pt above the middle; one line, 12.5 pt in the muted colour, centred at most 380 wide with
 /// 3 pt between lines, 70 pt off the bottom; below the band.
 @MainActor
 final class IncognitoNewPage: NSView {
   private let fill = GlassFillView()
-  private var glass: NSView?
+  private let glass = GlassView()
   private let hat = StillLayer()
   private let line = WrapLabel(wrappingLabelWithString: "")
   var topInset: CGFloat = 0 { didSet { if topInset != oldValue { needsLayout = true } } }
@@ -620,15 +620,9 @@ final class IncognitoNewPage: NSView {
     wantsLayer = true
     layer?.masksToBounds = true
     fill.wantsLayer = true
-    if #available(macOS 26, *), LiquidGlass.isAvailable {
-      let view = GlassView()
-      view.overDesktop = true   // the page card's glass shows the desktop (IncognitoNewPageView)
-      view.contentView = fill
-      addSubview(view)
-      glass = view
-    } else {
-      addSubview(fill)
-    }
+    glass.overDesktop = true   // the page card's glass shows the desktop (IncognitoNewPageView)
+    glass.contentView = fill
+    addSubview(glass)
     hat.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     // Over the glass's view: a raw sublayer of this view's layer would sit under its subviews' layers,
     // and the glass hid the hat.
@@ -659,15 +653,10 @@ final class IncognitoNewPage: NSView {
   override func layout() {
     super.layout()
     let area = CGRect(x: 0, y: topInset, width: bounds.width, height: max(0, bounds.height - topInset))
-    if let glass {
-      glass.frame = area
-      // The opacity in the colour, not on the view.
-      fill.layer?.backgroundColor = InkGlass.newPage.cgColor.copy(alpha: InkGlass.newPage.cgColor.alpha * InkGlass.glassFillOpacity)
-      fill.alphaValue = 1
-    } else {
-      fill.frame = area
-      fill.layer?.backgroundColor = InkGlass.newPage.cgColor
-    }
+    glass.frame = area
+    // The opacity in the colour, not on the view.
+    fill.layer?.backgroundColor = InkGlass.newPage.cgColor.copy(alpha: InkGlass.newPage.cgColor.alpha * InkGlass.glassFillOpacity)
+    fill.alphaValue = 1
     let scale = window?.backingScaleFactor ?? 2
     if let base = DewImage.nsImage(named: DewSymbol.incognito.rawValue),
        let image = base.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 194, weight: .regular)) ?? Optional(base) {

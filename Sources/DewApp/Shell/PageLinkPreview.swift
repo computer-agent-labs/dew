@@ -13,9 +13,6 @@ import DewCore
 ///
 /// The host frames it at the page's content frame. It's worked out again when the link, the modifiers, the icon or the
 /// frame changes, and only then reads where the pointer is (`refresh`, `layout`).
-///
-/// Deliberately not built, as the Magic Preview card's: the bubble's own colour and three shadows before macOS 26
-/// (`Stub`), not reachable on any Mac we run (all on macOS 27).
 @MainActor
 final class PageLinkPreview: NSView {
   private let app: AppState
@@ -93,9 +90,6 @@ final class PageLinkPreview: NSView {
     guard let now else {
       ViewAnchors.untag(slot)
       return
-    }
-    if !LiquidGlass.isAvailable {
-      Stub.notBuilt("link address pill's colour and shadows before macOS 26 (not reachable on any Mac we run: all on macOS 27)")
     }
     let segments = LinkPreview.segments(link: now.link, page: now.page, modifiers: now.modifiers)
     if segments != self.segments {

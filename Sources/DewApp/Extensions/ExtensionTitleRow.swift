@@ -849,7 +849,7 @@ final class ExtensionPillOverflowButton: NSView, NSPopoverDelegate {
 
 /// The puzzle's dropdown: the pinned ones that don't show in the pill as Workspace Settings' tiles (48 × 32 pt, 8 pt
 /// apart, `ExtensionSettingsTile`), 5 pt kept on the right and below for their pin badges, 12 pt in; on the popover's own
-/// glass filled with the theme's background (before macOS 26, the blur behind the window).
+/// glass filled with the theme's background.
 @MainActor
 final class ExtensionPillOverflowList: NSView {
   private let app: AppState
@@ -858,7 +858,6 @@ final class ExtensionPillOverflowList: NSView {
   private let close: () -> Void
   private var tiles: [String: ExtensionSettingsTile] = [:]
   private var ordered: [ExtensionSettingsTile] = []
-  private var oldSurface: GlassPanelSurface?
   /// The theme's colours (read by `paletteObservation`, not in `layout()`).
   private var colors: PaletteColors
   private var paletteObservation: StateObservation?
@@ -873,11 +872,6 @@ final class ExtensionPillOverflowList: NSView {
     colors = PaletteColors(app.palette)
     super.init(frame: .zero)
     wantsLayer = true
-    if !LiquidGlass.isAvailable {
-      let surface = GlassPanelSurface(app: app)
-      addSubview(surface)
-      oldSurface = surface
-    }
     ViewAnchors.tag(self, "extension.overflow.list")
     paletteObservation = PaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
       self?.colors = colors
@@ -951,11 +945,9 @@ final class ExtensionPillOverflowList: NSView {
 
   override func layout() {
     super.layout()
-    // `popoverFill(theme.background)`: the popover's own colour, over the arrow too; none before macOS 26.
-    DewPopoverFill.paint(.frostFrom26(opaqueBefore26: false), DewPopoverFill.Colors(colors), under: self,
+    // `popoverFill(theme.background)`: the popover's own colour, over the arrow too.
+    DewPopoverFill.paint(.frost, DewPopoverFill.Colors(colors), under: self,
                          appearance: effectiveAppearance)
-    oldSurface?.frame = bounds
-    oldSurface?.needsLayout = true
     let tile = PinnedExtensionsSection.tile
     for (index, view) in ordered.enumerated() {
       view.frame = CGRect(x: 12 + CGFloat(index) * (tile.width + 8), y: 12, width: tile.width + 5, height: tile.height + 5)
@@ -1118,7 +1110,6 @@ final class NewExtensionPopover: NSView {
   private let name = wrappingLabel("", font: .systemFont(ofSize: 10), color: .secondaryLabelColor, lines: 1)
   private let icon: ExtensionIcon
   private let pin: ExtensionNavButton
-  private var oldSurface: GlassPanelSurface?
   private var tip: ToolTip?
   /// The theme's colours (read by `paletteObservation`, not in `layout()`).
   private var colors: PaletteColors
@@ -1131,13 +1122,6 @@ final class NewExtensionPopover: NSView {
     pin = ExtensionNavButton(app: app, title: "Pin to top bar", icon: "pin.fill", style: .mainAlt)
     super.init(frame: CGRect(x: 0, y: 0, width: 220, height: 100))
     wantsLayer = true
-    // Before macOS 26: a blur behind the window under the popover's content
-    // (`GlassPanelSurface(.behindWindow)`).
-    if !LiquidGlass.isAvailable {
-      let surface = GlassPanelSurface(app: app)
-      addSubview(surface)
-      oldSurface = surface
-    }
     name.stringValue = info.name
     // `.dewToolTipReveal(name)`: the whole name when it's cut off.
     tip = ToolTip(on: name, app: app) { [weak name] in
@@ -1177,10 +1161,8 @@ final class NewExtensionPopover: NSView {
     // `popoverFill(theme.background)`: the theme's background at the frame's glass fill on the popover's frame view (the
     // bubble's clip), so it covers the arrow too, as Workspace Settings' does; on this view alone the arrow was left
     // empty (an outline only).
-    DewPopoverFill.paint(.frostFrom26(opaqueBefore26: false), DewPopoverFill.Colors(colors), under: self,
+    DewPopoverFill.paint(.frost, DewPopoverFill.Colors(colors), under: self,
                          appearance: effectiveAppearance)
-    oldSurface?.frame = bounds
-    oldSurface?.needsLayout = true
     let inner = bounds.insetBy(dx: 15, dy: 17)
     icon.frame = CGRect(x: inner.maxX - 28, y: inner.minY, width: 28, height: 28)
     let t = title.intrinsicContentSize

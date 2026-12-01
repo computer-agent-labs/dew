@@ -532,11 +532,9 @@ final class RootView: NSView {
   /// window; `clearbg` and `seethrough` drew).
   private var maxGlassWallpaperPending = false
   private func installMaxGlassWallpaperSoon() {
-    // macOS 26 on (`LiquidGlass.isAvailable`): before it the frame is solid, as it always was there, so no picture is
-    // laid and the window stays as it was. Not while the first-launch intro plays (`app.signInIntro`): the card lies on
-    // the intro's glass, not the desktop, and its own glass takes the ripple's light live; the picture comes back as
-    // the intro ends.
-    guard MaxGlass.mode == .own, LiquidGlass.isAvailable, maxGlassWallpaper == nil, !maxGlassWallpaperPending, window != nil,
+    // Not while the first-launch intro plays (`app.signInIntro`): the card lies on the intro's glass, not the desktop,
+    // and its own glass takes the ripple's light live; the picture comes back as the intro ends.
+    guard MaxGlass.mode == .own, maxGlassWallpaper == nil, !maxGlassWallpaperPending, window != nil,
           app.signInIntro == nil
     else { return }
     maxGlassWallpaperPending = true
@@ -1297,7 +1295,7 @@ final class RootView: NSView {
     }
   }
 
-  /// The desktop picture's view (none before macOS 26).
+  /// The desktop picture's view.
   private func isDesktopPicture(_ view: NSView) -> Bool {
     return view === maxGlassWallpaper
   }

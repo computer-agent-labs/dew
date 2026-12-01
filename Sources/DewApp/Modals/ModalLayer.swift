@@ -12,8 +12,8 @@ typealias ModalBackdropNSView = ModalLayer
 /// openings, hidden while closed, opened again with each opening's new model.
 ///
 /// Every command modal has its card, or a backend-stub card where this build lacks its system; the "not built" card
-/// only for a case no route knows (logged). Not built yet: the blurred backdrop before macOS 26, the shadow before
-/// macOS 26 (`Stub`).
+/// only for a case no route knows (logged). Our glass draws on every macOS, so macOS 15 has the same backdrop and
+/// shadow.
 @MainActor
 final class ModalLayer: NSView {
   private let app: AppState
@@ -624,9 +624,9 @@ final class ModalLayer: NSView {
     sideTipBarTop = top
     placeSideTip()
     // Lazy Search's card draws its shadow round its own frame (`lazySearchDrawsOwnShadow`; not with
-    // `DEW_LAZY_SEARCH_LAYOUT_EVERY_KEY=1`, nor before macOS 26): placed here, on the card's motion, and none of the layer's.
+    // `DEW_LAZY_SEARCH_LAYOUT_EVERY_KEY=1`): placed here, on the card's motion, and none of the layer's.
     let search = content as? LazySearch
-    search?.drawsOwnShadow = !LazySearchView.layoutEveryKey && LiquidGlass.isAvailable
+    search?.drawsOwnShadow = !LazySearchView.layoutEveryKey
     // The room Lazy Search's centred card leaves at the window's sides, where its shadow fades out instead of ending at the
     // window's edge (`CommandModalLayer.sideRoom`, `panelShadowRoom`): only Lazy Search fills its frame's width, and only
     // a set width counts. Nothing moves or resizes for it.
@@ -645,7 +645,7 @@ final class ModalLayer: NSView {
       // Nothing drawn (an empty prompt): no shadow round nothing.
       panelShadow.isHidden = true
       panelShadowFrame.isHidden = true
-    } else if LiquidGlass.isAvailable {
+    } else {
       panelShadow.isHidden = false
       panelShadow.frame = bounds
       // The import panel's corners are r18 (its glass's rim 1 pt in).
@@ -661,10 +661,6 @@ final class ModalLayer: NSView {
                        animation: placeMotion)
       panelShadowFrame.isHidden = false
       panelShadowFrame.frame = panel.insetBy(dx: 1, dy: 1)
-    } else {
-      panelShadow.isHidden = true
-      panelShadowFrame.isHidden = true
-      Stub.notBuilt("modal elevation before macOS 26")
     }
   }
 
@@ -680,8 +676,8 @@ final class ModalLayer: NSView {
     private let surface = SurfaceLayer()
     /// The blend layers of `-BackdropBlend2 direct` on this view's own layer (empty for the veil).
     private var directTone: [CALayer] = []
-    /// The blur behind the modal (macOS 26): the frame's glass over the whole window, the theme's frame colour at its
-    /// glass fill, no rim (it was the tone instead: the rename modal's backdrop came out 182, not 189).
+    /// The blur behind the modal: the frame's glass over the whole window, the theme's frame colour at its glass fill, no
+    /// rim (it was the tone instead: the rename modal's backdrop came out 182, not 189).
     private var frost: PanelGlass?
 
     override init(frame: NSRect) {
@@ -700,7 +696,7 @@ final class ModalLayer: NSView {
 
     func restart(blur: Bool) {
       pressedAt = nil  // a press cut off by the last modal closing never closes this one
-      if blur, LiquidGlass.isAvailable, let app {
+      if blur, let app {
         let view = frost ?? {
           let view = PanelGlass(app: app)
           view.cornerRadius = 0
@@ -727,7 +723,6 @@ final class ModalLayer: NSView {
         return
       }
       blurred = false
-      if blur { Stub.notBuilt("blurred backdrop before macOS 26") }
       frost?.isHidden = true
       showTone()
     }

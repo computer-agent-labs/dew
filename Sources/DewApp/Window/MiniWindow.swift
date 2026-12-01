@@ -671,17 +671,11 @@ final class MiniWindowRoot: NSView {
 extension MiniWindowRoot {
   /// The confirmation's panel shadow (`questionShadow`), round its card's glass: the r18 card's glass 1 pt in, r17, as
   /// the main window's modal layer puts it round a prompt card. Only for a confirmation (the other questions here carry
-  /// none of their own); before macOS 26 none (`Stub`), not reachable on a Mac we run.
+  /// none of their own).
   fileprivate func placeQuestionShadow() {
     guard prompt.request != nil, let card = question as? PromptCard, card.frame.width > 2, card.frame.height > 2 else {
       questionShadow.isHidden = true
       questionShadowFrame.isHidden = true
-      return
-    }
-    guard LiquidGlass.isAvailable else {
-      questionShadow.isHidden = true
-      questionShadowFrame.isHidden = true
-      Stub.notBuilt("the mini-window confirmation's elevation before macOS 26 (not reachable on any Mac we run: all on macOS 27)")
       return
     }
     let glass = card.frame.insetBy(dx: 1, dy: 1)
@@ -711,13 +705,13 @@ final class MiniWindowGround: NSView {
 }
 
 /// `MiniWindowBackground`: the stand-in desktop under it where the test runs want one, then the frame's glass with the
-/// static background's fill (before macOS 26, the full-screen UI blur under the static background at 60 %).
+/// static background's fill.
 @MainActor
 final class MiniWindowBackground: NSView {
   private let app: AppState
   private var standIn: StandInDesktop?
   private let fill = GlassFillView()
-  private var glass: NSView?
+  private let glass = GlassView()
   var cornerRadius: CGFloat = 16 { didSet { needsLayout = true } }
   var opaqueCutout: CGRect? { didSet { if opaqueCutout != oldValue { needsLayout = true } } }
   private var observation: StateObservation?
@@ -727,21 +721,8 @@ final class MiniWindowBackground: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     fill.wantsLayer = true
-    if #available(macOS 26, *), LiquidGlass.isAvailable {
-      let view = GlassView()
-      view.contentView = fill
-      addSubview(view)
-      glass = view
-    } else {
-      // `.fullScreenUI` behind the window: our material, never Apple's.
-      let blur = MaxMaterialView(frame: .zero)
-      blur.material = .fullScreenUI
-      blur.blendingMode = .behindWindow
-      blur.state = .followsWindowActiveState
-      addSubview(blur)
-      glass = blur
-      addSubview(fill)
-    }
+    glass.contentView = fill
+    addSubview(glass)
     observation = StateObservation(value: { [weak app] in app?.showsStandInDesktop ?? false }, changed: { [weak self] _ in
       self?.updateStandIn()
     })
@@ -773,19 +754,13 @@ final class MiniWindowBackground: NSView {
     super.layout()
     let appearance = effectiveAppearance
     standIn?.frame = bounds
-    glass?.frame = bounds
+    glass.frame = bounds
     // The fill's opacity in its colour: a view faded by `alphaValue` rounds its premultiplied channels the other way at
     // a half (blue 250 against the reference's 249 in light, 31 for 29 in dark).
-    let opacity: Double
-    if #available(macOS 26, *), let view = glass as? GlassView {
-      view.cornerRadius = cornerRadius
-      view.opaqueCutout = opaqueCutout
-      fill.frame = view.bounds
-      opacity = Palette.glassFillOpacity(dark: ColorMath.isDark(appearance))
-    } else {
-      fill.frame = bounds
-      opacity = 0.6
-    }
+    glass.cornerRadius = cornerRadius
+    glass.opaqueCutout = opaqueCutout
+    fill.frame = glass.bounds
+    let opacity = Palette.glassFillOpacity(dark: ColorMath.isDark(appearance))
     fill.alphaValue = 1
     fill.layer?.backgroundColor = NSColor.staticBackground.opacity(opacity).cgColor(in: appearance)
   }

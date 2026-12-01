@@ -190,7 +190,7 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
     let appearance = effectiveAppearance
     // `popoverFill`: the theme's background at the frame's glass fill, the popover's own colour over the arrow too.
     let listed = listed
-    DewPopoverFill.paint(.frostFrom26(opaqueBefore26: true),
+    DewPopoverFill.paint(.frost,
                          DewPopoverFill.Colors(background: listed.background, light: listed.fillOpacity.light,
                                                dark: listed.fillOpacity.dark),
                          under: self, appearance: appearance)
@@ -246,9 +246,6 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
     toggle.frame = CGRect(x: slot.midX - shown.width / 2, y: slot.midY - shown.height / 2, width: shown.width, height: shown.height)
     let rs = remember.intrinsicContentSize
     remember.frame = CGRect(x: slot.minX - 5 - rs.width + 2, y: y + (M.footerHeight - rs.height) / 2, width: rs.width, height: rs.height)
-    if #available(macOS 26, *) { } else {
-      Stub.notBuilt("workspace list switch tint before macOS 26: not reachable on any Mac we run (all on macOS 27)")
-    }
   }
 
   final class FlippedRows: NSView {

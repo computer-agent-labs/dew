@@ -296,7 +296,7 @@ final class ExtensionsManager: NSView {
   /// "Extensions in Dew": the bulb (title, rounded, bold, the information blue) and the title (title 2, rounded, bold, 15
   /// pt above the rows), centred; the three rows (emoji and title in title 3 rounded; the text in body, secondary), 20 pt
   /// apart; "Got it!" on the right (rounded semibold, 7 pt in, 120 pt at most, on the blue, r5). 25 × 20 pt in, the blue at
-  /// 10 % (over the theme's colour before macOS 26), r8.
+  /// 10 %, r8.
   final class InfoNudge: NSView {
     /// The first click into a window that isn't key (or with Dew behind) presses it.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -380,11 +380,7 @@ final class ExtensionsManager: NSView {
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
-      let tint = NSColor.information.opacity(0.1)
-      // Before Liquid Glass, the tint is drawn over the theme's background: one opaque colour, composited in sRGB
-      // (`NSColor.blended` mixes in calibrated RGB).
-      layer?.backgroundColor = LiquidGlass.isAvailable ? tint.cgColor(in: appearance)
-        : tint.flattened(over: background).cgColor(in: appearance)
+      layer?.backgroundColor = NSColor.information.opacity(0.1).cgColor(in: appearance)
       let m = measure(bounds.width)
       var y: CGFloat = 20
       if let g = SymbolImages.image("lightbulb.fill", pointSize: 22, weight: .bold, color: .information, appearance: appearance,

@@ -20,7 +20,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
   private let peek: (any BrowserHandle)?
   /// What it searches with: the page's live state, or the Peek's own find.
   private let find: any FindInPageState
-  private let glass: NSView
+  private let glass = GlassView()
   private let fill = GlassFillView()
   private let count = Label(labelWithString: "")
   private let field = NSTextField()
@@ -80,12 +80,11 @@ final class FindBar: NSView, NSTextFieldDelegate {
     lastFocusRequests = find.findFocusRequests
     shown = Shown(tint: PaneToolbarTint(color: .clear, colorScheme: nil), followsBand: false, incognito: false, query: "", result: nil,
                   focusRequests: 0)
-    if #available(macOS 26, *) { glass = GlassView() } else { glass = NSView() }
     done = ContentNavigationButton(app: app, title: "Done", style: .cancel, inModal: true)
     super.init(frame: .zero)
     wantsLayer = true
     fill.wantsLayer = true
-    if #available(macOS 26, *), let g = glass as? GlassView { g.contentView = fill } else { glass.addSubview(fill) }
+    glass.contentView = fill
     addSubview(glass)
     count.font = .systemFont(ofSize: 10, weight: .light)
     count.textColor = .secondaryLabelColor
@@ -218,10 +217,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
     glass.frame = bounds
     fill.frame = glass.bounds
     // On glass, the opacity in the colour, not on the view.
-    var fillOpacity: Double = 1
-    if #available(macOS 26, *), glass is GlassView {
-      fillOpacity = shown.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: ColorMath.isDark(appearance))
-    }
+    let fillOpacity = shown.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: ColorMath.isDark(appearance))
     fill.layer?.backgroundColor = tint.color.opacity(fillOpacity).cgColor(in: appearance)
     fill.alphaValue = 1
     var x = bounds.width - 10

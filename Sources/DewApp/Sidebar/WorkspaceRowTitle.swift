@@ -713,7 +713,7 @@ final class WorkspaceRowTitle: NSView {
     private let motion = NSView()
     private let circle = StillShapeLayer()
     private let emboss = Emboss()
-    private var glass: NSView?
+    private var glass: GlassView?
     private let glassFill = GlassFillView()
     private var raised: Bool?
     private var dark = false
@@ -762,8 +762,8 @@ final class WorkspaceRowTitle: NSView {
     func update(fill: NSColor, glassOpacity: Double?, dark: Bool, raised: Bool, animated: Bool, reduceMotion: Bool) {
       let appearance = effectiveAppearance
       if self.dark != dark { self.dark = dark; needsLayout = true }
-      if let glassOpacity, #available(macOS 26, *) {
-        let view = (glass as? GlassView) ?? {
+      if let glassOpacity {
+        let view = glass ?? {
           let view = GlassView()
           view.overDesktop = true   // on the frame: clear over wallpaper glass
           view.contentView = glassFill

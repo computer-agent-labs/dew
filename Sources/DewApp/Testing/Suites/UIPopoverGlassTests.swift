@@ -215,14 +215,6 @@ extension UISuites {
       }
     }
 
-    // Every popover's colour by its rule against its site's old code, on macOS 26 and before it: no Mac on the route runs
-    // macOS 15, so this is where its rules are proven.
-    s.test("popover glass: every popover's colour keeps its site's rule, on macOS 26 and before it") { ctx in
-      guard let mismatches = PopoverGlassProbe.fillRuleMismatches() else { try ctx.skip("no colour rules to check") }
-      for line in mismatches { ctx.log(line) }
-      ctx.expect(mismatches.isEmpty, "\(mismatches.count) site, theme, look and macOS rows differ from the old code")
-    }
-
     // The + menu reported in 0.0.156 (27 Nov): its glass cut upside down under its right-way-up outline and fill (two
     // outlines, a tip at the top). The glass worked out which way was up from its layers once, as the popover opened and
     // before its window had them, and kept it at that size; a check read only the content's cut, outside any window.
@@ -610,63 +602,6 @@ extension PopoverGlassProbe {
   /// The stand-in spot over the page: shows `state.kind`'s popover with its own content and the call its site makes.
   static func standInSpot(state: PopoverGlassStandIn, host: String, commands: CommandSystem, app: AppState) -> NSView {
     PopoverGlassStandInSpot(state: state, host: host, commands: commands, app: app)
-  }
-
-  /// Every popover's colour by its new rule (`DewPopoverFill`) against its site's old code, copied as it was, on
-  /// macOS 26 and before it (no Mac on the route runs macOS 15), light and dark, for the themes a palette can take:
-  /// the rows that differ, by site, theme, look and macOS. Empty: every site keeps its colour.
-  static func fillRuleMismatches() -> [String]? {
-    typealias C = DewPopoverFill.Colors
-    func glass(_ c: C, _ dark: Bool) -> NSColor { c.background.opacity(dark ? c.dark : c.light) }
-    // The old code of each site, as it painted before the popover took its colour over.
-    let opaqueBefore26: (C, Bool, Bool) -> NSColor? = { c, dark, m26 in m26 ? glass(c, dark) : c.background.opacity(1) }
-    let noneBefore26: (C, Bool, Bool) -> NSColor? = { c, dark, m26 in m26 ? glass(c, dark) : nil }
-    let everyMacOS: (C, Bool, Bool) -> NSColor? = { c, dark, _ in glass(c, dark) }
-    let solid: (C, Bool, Bool) -> NSColor? = { c, _, _ in c.background.withAlphaComponent(1) }
-    let sites: [(String, (C, Bool, Bool) -> NSColor?, DewPopoverFill.Rule)] = [
-      ("create menu", opaqueBefore26, .frostFrom26(opaqueBefore26: true)),
-      ("Workspace Settings", opaqueBefore26, .frostFrom26(opaqueBefore26: true)),
-      ("translator", opaqueBefore26, .frostFrom26(opaqueBefore26: true)),
-      ("mini-window list", opaqueBefore26, .frostFrom26(opaqueBefore26: true)),
-      ("extension title row, list", noneBefore26, .frostFrom26(opaqueBefore26: false)),
-      ("extension title row, new extension", noneBefore26, .frostFrom26(opaqueBefore26: false)),
-      ("Dew Agent Explain", noneBefore26, .frostFrom26(opaqueBefore26: false)),
-      ("shortcut recorder", noneBefore26, .frostFrom26(opaqueBefore26: false)),
-      ("overflow list", everyMacOS, .frost),
-      ("fallback frost (8 sites)", everyMacOS, .frost),
-      ("agents panel (no theme)", everyMacOS, .frost),
-      ("menu list", solid, .solid),
-    ]
-    let palettes: [(String, Palette)] = [
-      ("Light", Palette(setting: .light)), ("Dark", Palette(setting: .dark)),
-      ("System light", Palette(setting: .system)), ("System dark", Palette(setting: .system, systemIsDark: true)),
-      ("Magic", Palette(setting: .magic)), ("Magic dark", Palette(setting: .magic, systemIsDark: true)),
-      ("Personal", Palette(setting: .custom)), ("Incognito", Palette(setting: .magic, incognito: true)),
-    ]
-    var mismatches: [String] = []
-    for (site, old, rule) in sites {
-      let inputs: [(String, C)] = site == "agents panel (no theme)" ? [("no theme", C.plain)]
-        : palettes.map { ($0.0, site.hasPrefix("extension") || site == "translator" ? C(PaletteColors($0.1)) : C($0.1)) }
-      for (theme, colors) in inputs {
-        for dark in [false, true] {
-          let appearance = NSAppearance(named: dark ? .darkAqua : .aqua) ?? NSAppearance.currentDrawing()
-          for m26 in [true, false] {
-            let was = old(colors, dark, m26)?.cgColor(in: appearance)
-            let now = DewPopoverFill.color(rule, colors, dark: dark, macOS26: m26)?.cgColor(in: appearance)
-            let same: Bool = switch (was, now) {
-            case (nil, nil): true
-            case let (a?, b?): a.components?.count == b.components?.count
-              && zip(a.components ?? [], b.components ?? []).allSatisfy { abs($0 - $1) < 1e-6 }
-            default: false
-            }
-            if !same {
-              mismatches.append("\(site), \(theme), \(dark ? "dark" : "light"), macOS \(m26 ? "26+" : "15"): was \(was.map { "\($0)" } ?? "none"), now \(now.map { "\($0)" } ?? "none")")
-            }
-          }
-        }
-      }
-    }
-    return mismatches
   }
 
   /// The popover's bubble as placed, for the check beside its tip (`DewPopoverFrameView.tipCheck`); nil when the window

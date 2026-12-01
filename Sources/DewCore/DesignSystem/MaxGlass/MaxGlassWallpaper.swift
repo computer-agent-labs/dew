@@ -232,8 +232,6 @@ public enum MaxGlassWallpaper {
   }
 
   public static func prewarm(windowFrames: [NSRect], looks: [Bool]? = nil) {
-    // macOS 26 on only: before it there is no glass frame, so no window lays a picture (RootView).
-    guard #available(macOS 26, *) else { return }
     guard MaxGlass.mode == .own, MaxGlassBackdrop.shared.backdrop == .wallpaper, !MaxGlassRecipe.drawsFlat else { return }
     let looks = looks ?? [NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua]
     var screens: [NSScreen] = []

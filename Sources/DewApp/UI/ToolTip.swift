@@ -627,7 +627,7 @@ final class ToolTipWindow: NSPanel {
 /// The bubble (`DewToolTipBubble`, `DewToolTipBackground`, `DewToolTipBody`).
 @MainActor
 final class ToolTipBubble: NSView {
-  private var glass: NSView?
+  private var glass: GlassView?
   /// Apple's thin edge line over the glass's fill (`maxGlassRim`, the small glass's); our glass only.
   private var rim: MaxGlassRimView?
   private let fill = StillLayer()
@@ -735,8 +735,8 @@ final class ToolTipBubble: NSView {
     let background = palette?.background ?? .windowBackgroundColor
     // The background: the frame's glass, or the solid frame colour and its hairline.
     let glassy = palette?.glassFrame ?? true
-    if glassy, #available(macOS 26, *) {
-      let glassView = (glass as? GlassView) ?? GlassView()
+    if glassy {
+      let glassView = glass ?? GlassView()
       if glass == nil { addSubview(glassView, positioned: .below, relativeTo: nil); glass = glassView }
       glassView.frame = bubble
       glassView.cornerRadius = radius

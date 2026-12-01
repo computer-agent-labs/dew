@@ -1274,16 +1274,12 @@ final class DewPassthroughView: NSView {
 /// A popover's own colour (its content's, or the frost for content with none): painted by its frame view on the
 /// bubble's clip, under the content and in the bubble's exact cut, over the tip too. A content names its rule and
 /// colours at the moments it always painted (its layout, an observation, its opening), and nothing but the frame view
-/// paints the clip. Each site keeps its own rule, colours, appearance and moments (the colour-rule table in
-/// UIPopoverGlassTests.swift holds every site's rule, macOS 15's too).
+/// paints the clip. Each site keeps its own rule, colours, appearance and moments, the same on every macOS.
 @MainActor
 enum DewPopoverFill {
   enum Rule: Equatable, Sendable {
     /// The background at its glass fill, on every macOS (`dewPopover`'s frost: the fallback, the "…" list).
     case frost
-    /// The background at its glass fill from macOS 26 (Liquid Glass); before it the background as it is (opaque for an
-    /// opaque theme: `popoverFill`'s solid colour there) or no colour.
-    case frostFrom26(opaqueBefore26: Bool)
     /// The background with nothing see-through, on every macOS (a menu list, design rule K12).
     case solid
   }
@@ -1310,28 +1306,14 @@ enum DewPopoverFill {
       self.init(background: colors.background, light: colors.frameGlassFillOpacity(dark: false),
                 dark: colors.frameGlassFillOpacity(dark: true))
     }
-
-    /// No theme: the window's background at the plain glass fill.
-    @MainActor static var plain: Colors {
-      Colors(background: .windowBackgroundColor, light: Palette.glassFillOpacity(dark: false),
-             dark: Palette.glassFillOpacity(dark: true))
-    }
   }
 
-  /// `rule`'s colour in light or dark, from macOS 26 or before it; nil: no colour.
-  static func color(_ rule: Rule, _ colors: Colors, dark: Bool, macOS26: Bool) -> NSColor? {
-    let glass = colors.background.opacity(dark ? colors.dark : colors.light)
+  /// `rule`'s colour in light or dark.
+  static func color(_ rule: Rule, _ colors: Colors, dark: Bool) -> NSColor {
     switch rule {
-    case .frost: return glass
-    case let .frostFrom26(opaqueBefore26): return macOS26 ? glass : (opaqueBefore26 ? colors.background.opacity(1) : nil)
+    case .frost: return colors.background.opacity(dark ? colors.dark : colors.light)
     case .solid: return colors.background.withAlphaComponent(1)
     }
-  }
-
-  /// Whether this Mac runs macOS 26 or later (`LiquidGlass.isAvailable`'s test).
-  static var isMacOS26: Bool {
-    if #available(macOS 26, *) { return true }
-    return false
   }
 
   /// Paints `rule` on the popover holding `content` (its frame view), resolved in `appearance` (the frame view's when
@@ -1340,6 +1322,6 @@ enum DewPopoverFill {
   static func paint(_ rule: Rule, _ colors: Colors, under content: NSView, appearance: NSAppearance? = nil) {
     guard let frame = DewPopoverFrameView.holding(content) else { return }
     let appearance = appearance ?? frame.effectiveAppearance
-    frame.paint(color(rule, colors, dark: ColorMath.isDark(appearance), macOS26: isMacOS26)?.cgColor(in: appearance))
+    frame.paint(color(rule, colors, dark: ColorMath.isDark(appearance)).cgColor(in: appearance))
   }
 }

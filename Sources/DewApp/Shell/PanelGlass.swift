@@ -4,8 +4,8 @@ import DewCore
 /// A panel's glass: Apple's Liquid Glass in the panel's continuous corners, the theme's frame colour inside it at the
 /// appearance's glass fill (incognito's 94 %), and the rim: a 0.75 pt dark line on the edge (black 14 % light / 30 %
 /// dark) and a 1 pt light line just inside it, white fading down (90 / 45 / 20 / 35 % light, 32 % at the peak dark).
-/// Before macOS 26: the frame colour, solid. No noise texture, and its rims are layers: nothing of the glass is in
-/// VoiceOver's tree.
+/// The same on every macOS: our glass (`GlassView`) draws on macOS 15 too. No noise texture, and its rims are layers:
+/// nothing of the glass is in VoiceOver's tree.
 @MainActor
 final class PanelGlass: NSView {
   /// Fading out on its close (`RootView.fadeOutSidePanel`): still drawn, but the pointer goes through it and
@@ -26,12 +26,12 @@ final class PanelGlass: NSView {
   /// For max glass: this panel is the window, right on the desktop (the sign-in and setup cards), so over the desktop
   /// picture it's clear (`MaxGlassSurfaceView.overDesktop`).
   var maxGlassOverDesktop = false {
-    didSet { if #available(macOS 26, *) { (glass as? GlassView)?.overDesktop = maxGlassOverDesktop } }
+    didSet { glass.overDesktop = maxGlassOverDesktop }
   }
   private let fill = GlassFillView()
   /// The view the glass's fill is: what's drawn over it blends with the fill.
   var contentView: NSView { fill }
-  private var glass: NSView?
+  private let glass = GlassView()
   /// `panelOverlay`'s clip (`smoothCornerRadius(_, insetBy: 1)`) round the glass while `rimInset` is set: the glass and
   /// what's on it end on the rim's edge. Without it the glass painted the panel's outer point too, where only the
   /// outline over what's behind belongs (Shelves, the workspace overview: light 211 against the reference capture's 153
@@ -58,17 +58,11 @@ final class PanelGlass: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     fill.wantsLayer = true
-    if #available(macOS 26, *) {
-      let glassView = GlassView()
-      glassView.contentView = fill
-      glassClip.wantsLayer = true
-      glassClip.layer?.cornerCurve = .continuous
-      addSubview(glassClip)
-      glassClip.addSubview(glassView)
-      glass = glassView
-    } else {
-      addSubview(fill)
-    }
+    glass.contentView = fill
+    glassClip.wantsLayer = true
+    glassClip.layer?.cornerCurve = .continuous
+    addSubview(glassClip)
+    glassClip.addSubview(glass)
     for layer in [darkRim, lightRim, lightRimMask] as [CALayer] {
       layer.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "colors": NSNull(), "strokeColor": NSNull()]
     }
@@ -164,35 +158,26 @@ final class PanelGlass: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
-    if #available(macOS 26.0, *), let glass = glass as? GlassView {
-      // A panel narrower or shorter than its rim (laid out at zero before it's sized) insets to the null rect, whose
-      // infinite origin AppKit lays the clip at (2^44, 2^44): an empty clip at its corner instead.
-      let clip = bounds.insetBy(dx: rimInset, dy: rimInset)
-      glassClip.frame = clip.isNull ? CGRect(x: rimInset, y: rimInset, width: 0, height: 0) : clip
-      glassClip.layer?.cornerRadius = rimInset > 0 ? max(0, cornerRadius - rimInset) : 0
-      glassClip.layer?.masksToBounds = rimInset > 0
-      glass.frame = CGRect(x: -rimInset, y: -rimInset, width: bounds.width, height: bounds.height)
-      glass.cornerRadius = cornerRadius
-      // Our glass's Increase Contrast edge on the edge the clip leaves.
-      glass.edgeInset = rimInset
-      fill.frame = glass.bounds
-      fill.layer?.cornerRadius = cornerRadius
-      fill.layer?.cornerCurve = .continuous
-      let opacity = incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
-      // The opacity in the colour (`shape.fill(fill.opacity(a))`), not on the view: a view faded by `alphaValue`
-      // rounds its premultiplied channels the other way at a half (1 level off).
-      fill.layer?.backgroundColor = (fillColor ?? background).opacity(opacity).cgColor(in: appearance)
-      fill.alphaValue = 1
-      darkRim.isHidden = !showsRim
-      lightRim.isHidden = !showsRim
-    } else {
-      fill.frame = bounds
-      fill.layer?.backgroundColor = (fillColor ?? background).cgColor(in: appearance)
-      fill.alphaValue = 1
-      darkRim.isHidden = true
-      lightRim.isHidden = true
-      return
-    }
+    // A panel narrower or shorter than its rim (laid out at zero before it's sized) insets to the null rect, whose
+    // infinite origin AppKit lays the clip at (2^44, 2^44): an empty clip at its corner instead.
+    let clip = bounds.insetBy(dx: rimInset, dy: rimInset)
+    glassClip.frame = clip.isNull ? CGRect(x: rimInset, y: rimInset, width: 0, height: 0) : clip
+    glassClip.layer?.cornerRadius = rimInset > 0 ? max(0, cornerRadius - rimInset) : 0
+    glassClip.layer?.masksToBounds = rimInset > 0
+    glass.frame = CGRect(x: -rimInset, y: -rimInset, width: bounds.width, height: bounds.height)
+    glass.cornerRadius = cornerRadius
+    // Our glass's Increase Contrast edge on the edge the clip leaves.
+    glass.edgeInset = rimInset
+    fill.frame = glass.bounds
+    fill.layer?.cornerRadius = cornerRadius
+    fill.layer?.cornerCurve = .continuous
+    let opacity = incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+    // The opacity in the colour (`shape.fill(fill.opacity(a))`), not on the view: a view faded by `alphaValue`
+    // rounds its premultiplied channels the other way at a half (1 level off).
+    fill.layer?.backgroundColor = (fillColor ?? background).opacity(opacity).cgColor(in: appearance)
+    fill.alphaValue = 1
+    darkRim.isHidden = !showsRim
+    lightRim.isHidden = !showsRim
     // The lines inside the shape, each edge's where the reference lands on screen (`Self.rimBands`).
     let outer = bounds.insetBy(dx: rimInset, dy: rimInset)
     let radius = max(0, cornerRadius - rimInset)

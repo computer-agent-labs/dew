@@ -3,12 +3,11 @@ import DewCore
 
 /// Lazy Search's highlighted row (LazySearchRowViews.swift's `LazySearchHighlight` without a tint,
 /// `LazySearchRaisedRow`): a raised glass key, a step up from the panel it sits on. Our glass, live over the panel's
-/// (glass on glass, not clear over the desktop), from macOS 26 also in full screen (the panel's own rule,
-/// `PanelGlass`), filled with the theme's tint: in light at 0.92, in dark lifted 10 levels at the frame's fill,
-/// incognito its ink glass. Before macOS 26, white 8 % dark / 60 % light. Under it a key's bottom (`KeyEdge`), over it
-/// the page rows' emboss (`Emboss`), its light full white in light (a neutral face: the rows' 55 % read as nothing).
-/// Every highlighted row of the bar wears it (pages, History, Hindsight's passages, the answer) and the recent pages
-/// switcher's.
+/// (glass on glass, not clear over the desktop), also in full screen (the panel's own rule, `PanelGlass`), filled with
+/// the theme's tint: in light at 0.92, in dark lifted 10 levels at the frame's fill, incognito its ink glass. Under it a
+/// key's bottom (`KeyEdge`), over it the page rows' emboss (`Emboss`), its light full white in light (a neutral face:
+/// the rows' 55 % read as nothing). Every highlighted row of the bar wears it (pages, History, Hindsight's passages, the
+/// answer) and the recent pages switcher's.
 ///
 /// A background: its layer sits under the layers the row adds to itself (`zPosition` -1, as `EmbossedCard`), the
 /// pointer goes through it, and its shadow and the key's side reach past its bounds (nothing clips them).
@@ -18,8 +17,8 @@ final class LazySearchRaisedRow: NSView {
 
   private let app: AppState
   private let fill = GlassFillView()
-  private var glass: NSView?
-  /// Before macOS 26: the plain face.
+  private let glass = GlassView()
+  /// On a New Page's own search (`backgroundOverride`): the card's tint one step up, no glass of its own.
   private let plain = StillShapeLayer()
   private let emboss = Emboss()
   private let keyEdge = KeyEdge()
@@ -59,14 +58,10 @@ final class LazySearchRaisedRow: NSView {
     layer?.addSublayer(keyEdge.foot)
     layer?.addSublayer(emboss.light)
     fill.wantsLayer = true
-    if #available(macOS 26, *) {
-      let view = GlassView()
-      // Live over the panel's glass, never clear over the desktop (glass on glass).
-      view.overDesktop = false
-      view.contentView = fill
-      addSubview(view)
-      glass = view
-    }
+    // Live over the panel's glass, never clear over the desktop (glass on glass).
+    glass.overDesktop = false
+    glass.contentView = fill
+    addSubview(glass)
     observation = StateObservation(value: { [weak self] in self.map { Shown($0.app.palette) } ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
       self.shown = Shown(self.app.palette)
@@ -112,7 +107,7 @@ final class LazySearchRaisedRow: NSView {
     let dark = ColorMath.isDark(appearance)
     let scale = window?.backingScaleFactor ?? 2
     let radius = min(Self.cornerRadius, bounds.height / 2)
-    glass?.isHidden = backgroundOverride != nil
+    glass.isHidden = backgroundOverride != nil
     if let override = backgroundOverride {
       // On the New Page's glass: the card's tint one step up, see-through (no live glass of its own: the card's frost
       // under it is the glass).
@@ -121,20 +116,15 @@ final class LazySearchRaisedRow: NSView {
       plain.path = Shapes.continuous(bounds, radius: radius)
       let face = Self.face(background: override, incognito: false, dark: dark)
       plain.fillColor = face.color.opacity(NewPageSearchContrast.raisedStep).cgColor(in: appearance)
-    } else if #available(macOS 26, *), let view = glass as? GlassView {
-      view.frame = bounds
-      view.cornerRadius = radius
-      fill.frame = view.bounds
-      let face = Self.face(background: backgroundOverride ?? shown.background, incognito: shown.incognito, dark: dark)
+    } else {
+      glass.frame = bounds
+      glass.cornerRadius = radius
+      fill.frame = glass.bounds
+      let face = Self.face(background: shown.background, incognito: shown.incognito, dark: dark)
       // The opacity in the colour, not on the view.
       fill.layer?.backgroundColor = face.color.opacity(face.opacity).cgColor(in: appearance)
       fill.alphaValue = 1
       plain.isHidden = true
-    } else {
-      plain.isHidden = false
-      plain.frame = bounds
-      plain.path = Shapes.continuous(bounds, radius: radius)
-      plain.fillColor = NSColor.white.withAlphaComponent(dark ? 0.08 : 0.6).cgColor
     }
     keyEdge.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true, scale: scale)
     emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true, scale: scale, peak: dark ? nil : 1)

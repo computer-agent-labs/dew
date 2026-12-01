@@ -63,12 +63,11 @@ class SetupAppPreview: NSView {
   /// first-launch intro reveals, side by side (`glassPanelIntro`).
   private let shadowView: CardShadow
   private let glass: PanelGlass
-  /// Magic's tint over the glass, and before macOS 26 the solid glass's 8 % edge.
+  /// Magic's tint over the glass.
   private let overGlass = PreviewFlipped()
   private let tint = StillShapeLayer()
   /// Personal: the Custom theme's own frame (its gradient), as the window draws it.
   private let customFrame = StillGradientLayer()
-  private let edge = StillShapeLayer()
   private let windowView: PreviewWindow
   /// The window's frame, cut to its rounded corners: the window drawn larger inside it when the spec has a `focus`.
   private let zoomClip = PreviewFlipped()
@@ -89,16 +88,13 @@ class SetupAppPreview: NSView {
     glass.fillColor = .staticBackground
     holder.addSubview(glass)
     overGlass.wantsLayer = true
-    for layer in [tint, edge] {
-      layer.fillColor = nil
-      overGlass.layer?.addSublayer(layer)
-    }
+    tint.fillColor = nil
+    overGlass.layer?.addSublayer(tint)
     tint.opacity = spec.frameTint == nil ? 0 : 1
     customFrame.opacity = spec.customTheme == nil ? 0 : 1
     customFrame.masksToBounds = true
     customFrame.cornerCurve = .continuous
     overGlass.layer?.insertSublayer(customFrame, below: tint)
-    edge.lineWidth = 1
     holder.addSubview(overGlass)
     zoomClip.wantsLayer = true
     zoomClip.layer?.cornerCurve = .continuous
@@ -175,8 +171,6 @@ class SetupAppPreview: NSView {
     tint.path = path
     customFrame.frame = local
     customFrame.cornerRadius = radius
-    edge.frame = local
-    edge.path = Shapes.continuous(local.insetBy(dx: 0.5, dy: 0.5), radius: max(0, radius - 0.5))
     CATransaction.commit()
     updateTint(nil)
     applied = nil
@@ -244,13 +238,6 @@ class SetupAppPreview: NSView {
     }
     let custom: Float = spec.customTheme == nil ? 0 : 1
     if customFrame.opacity != custom { LayerMotion.set(customFrame, "opacity", to: CGFloat(custom), animation: animation) }
-    // `SignInGlass` before macOS 26: the solid background with a primary-at-8 % edge (from 26 the glass's rim).
-    if #available(macOS 26, *) {
-      edge.isHidden = true
-    } else {
-      edge.isHidden = false
-      edge.strokeColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
-    }
     CATransaction.commit()
   }
 
@@ -1746,8 +1733,7 @@ final class PreviewCanvas: NSView {
 }
 
 /// A glass shape inside the picture (`shape.fill(color).liquidGlass(in: shape).shadow(…)`): our glass, the fill over
-/// it, and what it shows above the fill (`draw`, in its own window points); before macOS 26 the fill alone. Sizes are
-/// the window's, scaled by `place`.
+/// it, and what it shows above the fill (`draw`, in its own window points). Sizes are the window's, scaled by `place`.
 ///
 /// The shadow reaches each layer under it on its own, not the shape as one group (a probe of the Lazy Search panel on
 /// macOS 27). The glass's platform view casts the colour as given (here `shadowLayer`, under the glass); the fill's
@@ -1770,7 +1756,7 @@ final class PreviewGlassPane: NSView {
 
   private let shadowView = PreviewFlipped()
   private let shadowLayer = StillLayer()
-  private var glass: NSView?
+  private var glass: GlassView?
   /// The fill over the glass, casting its own shadow: a `GlassFillView`, so a theme switch changes it at once.
   private let fill = Fill()
   let canvas = PreviewCanvas()
@@ -1787,7 +1773,7 @@ final class PreviewGlassPane: NSView {
     shadowView.layer?.addSublayer(shadowLayer)
     addSubview(shadowView)
     fill.wantsLayer = true
-    if glass, #available(macOS 26, *) {
+    if glass {
       let view = GlassView()
       addSubview(view)
       self.glass = view
@@ -1845,7 +1831,7 @@ final class PreviewGlassPane: NSView {
     } else {
       shadowLayer.shadowOpacity = 0
     }
-    if #available(macOS 26, *), let glass = glass as? GlassView {
+    if let glass {
       glass.frame = bounds
       glass.cornerRadius = radius
     }

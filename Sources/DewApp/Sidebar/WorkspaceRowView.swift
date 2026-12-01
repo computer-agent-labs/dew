@@ -929,7 +929,7 @@ final class WorkspaceRowView: NSView {
   final class RestBackground: NSView {
     private let fill = StillLayer()
     private let emboss = Emboss()
-    private var glass: NSView?
+    private var glass: GlassView?
     private let glassFill = GlassFillView()
     private var dark = false
 
@@ -960,8 +960,8 @@ final class WorkspaceRowView: NSView {
     func show(fill color: NSColor, glassOpacity: Double?, dark: Bool, overFramePicture: Bool = false) {
       self.dark = dark
       let appearance = effectiveAppearance
-      if let glassOpacity, #available(macOS 26, *) {
-        let view = (glass as? GlassView) ?? {
+      if let glassOpacity {
+        let view = glass ?? {
           let view = GlassView()
           view.contentView = glassFill
           addSubview(view)

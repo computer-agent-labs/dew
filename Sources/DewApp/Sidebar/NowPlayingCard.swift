@@ -23,7 +23,7 @@ final class NowPlayingCard: NSView {
   let tab: BrowserTab
   let cardID: UUID
   private let glassFill = GlassFillView()
-  private var glass: NSView?
+  private var glass: GlassView?
   private let chip = StillShapeLayer()
   private let emboss = Emboss()
   private let restIcon: IconButton
@@ -265,8 +265,8 @@ final class NowPlayingCard: NSView {
     let shown = self.shown
     let radius = Metrics.tabRowCornerRadius
     // `EmbossedCardBackground`: the frame's glass in the card's corners, else the applet tiles' light chip; embossed.
-    if shown.glassFrame, #available(macOS 26, *) {
-      let view = (glass as? GlassView) ?? {
+    if shown.glassFrame {
+      let view = glass ?? {
         let view = GlassView()
         view.overDesktop = true   // on the frame: clear over wallpaper glass (EmbossedCardBackground)
         view.contentView = glassFill

@@ -862,12 +862,12 @@ final class GuideCardView: NSView {
 }
 
 /// `GuideCardGlass`, the card's glass (`AgentGlass` in the card's notched shape): Liquid Glass cut to the shape through
-/// a mask over Apple's glass view (solid before macOS 26), the frame's background over it at the glass fill (all of it
-/// when solid), Dew Agent's colour at 25 %, a 0.75 pt hairline of Dew Agent's colour (50 % dark, 35 % light) so the notch reads
-/// as the card's, and a soft shadow (black, 45 % dark / 14 % light, blur 3, 1.5 pt down) outside the shape only,
-/// reaching 4 pt past its frame. No emboss. Its bounds are the card with `GuideCardShape.depth` of room round it; the
-/// path is `GuideCardShape`'s (`Self.path`), made again only when its size or notch changes. The palette's background
-/// is read in its observation (a value compared), never in `layout()`.
+/// a mask over Apple's glass view, the frame's background over it at the glass fill, Dew Agent's colour at 25 %, a 0.75 pt
+/// hairline of Dew Agent's colour (50 % dark, 35 % light) so the notch reads as the card's, and a soft shadow (black, 45 %
+/// dark / 14 % light, blur 3, 1.5 pt down) outside the shape only, reaching 4 pt past its frame. No emboss. Its bounds
+/// are the card with `GuideCardShape.depth` of room round it; the path is `GuideCardShape`'s (`Self.path`), made again
+/// only when its size or notch changes. The palette's background is read in its observation (a value compared), never
+/// in `layout()`.
 @MainActor
 final class GuideCardGlass: NSView {
   private let palette: Palette
@@ -885,7 +885,7 @@ final class GuideCardGlass: NSView {
   /// bottom-up, so the glass and fill had the notch on the far edge while the tint and edge had it on the near one.
   private let glassHost = FlippedView()
   private let glassMask = StillShapeLayer()
-  private var glass: NSView?
+  private let glass = GlassView()
   private let fill = StillShapeLayer()
   private let tint = StillShapeLayer()
   private let edge = StillShapeLayer()
@@ -915,11 +915,7 @@ final class GuideCardGlass: NSView {
     outerShadow.shadowOffset = Shadow.offset(down: 1.5, for: outerShadow)
     glassHost.wantsLayer = true
     glassHost.layer?.mask = glassMask
-    if #available(macOS 26, *), LiquidGlass.isAvailable {
-      let view = GlassView()
-      glassHost.addSubview(view)
-      glass = view
-    }
+    glassHost.addSubview(glass)
     glassHost.layer?.addSublayer(fill)
     fill.zPosition = 1
     addSubview(glassHost)
@@ -991,13 +987,9 @@ final class GuideCardGlass: NSView {
       shadowMask.path = cut
     }
     let background = background.cgColor(in: appearance)
-    if let glass {
-      glass.frame = bounds
-      if #available(macOS 26, *) { (glass as? GlassView)?.cornerRadius = Metrics.tabRowCornerRadius }
-      fill.fillColor = background.copy(alpha: background.alpha * Palette.glassFillOpacity(dark: dark))
-    } else {
-      fill.fillColor = background
-    }
+    glass.frame = bounds
+    glass.cornerRadius = Metrics.tabRowCornerRadius
+    fill.fillColor = background.copy(alpha: background.alpha * Palette.glassFillOpacity(dark: dark))
     // `AgentPointGlass.tint` (a selected page row's tint).
     tint.fillColor = colour.withAlphaComponent(0.25).cgColor(in: appearance)
     edge.strokeColor = colour.withAlphaComponent(dark ? 0.5 : 0.35).cgColor(in: appearance)

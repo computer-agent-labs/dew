@@ -905,10 +905,7 @@ final class HintCardView: NSView {
   override var isFlipped: Bool { true }
 
   private var usesGlass: Bool {
-    if #available(macOS 26, *) {
-      return palette.glassFrame && !reduceTransparency && !MaxGlass.drawsFlat
-    }
-    return false
+    palette.glassFrame && !reduceTransparency && !MaxGlass.drawsFlat
   }
 
   init(content: HintPresenter.Content, side: HintCardSide?, tip: HintCardTip?, palette: Palette, actions: HintCardActions) {

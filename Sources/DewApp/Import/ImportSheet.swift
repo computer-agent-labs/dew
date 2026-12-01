@@ -9,11 +9,11 @@ import QuartzCore
 // MARK: - The sheet
 
 /// `.syncBrowserView` (SyncBrowserViews.swift's `SyncBrowserModalView`): the import flow (`MigrateBrowserView`) 28 pt
-/// in at the sides, 20 from the top and 18 from the bottom, on the panel's glass from macOS 26 (r18, its rim 1 pt in) with
-/// the setup's neutral frost over it unless `-setupGlass tinted` (the theme's background before), the panel's 1 pt
-/// primary 5 % outline and its resting shadow. 432 pt wide (`ModalLayout`), 568 pt high on every step (the sheet
-/// never grows or shrinks; tall lists scroll inside), less in a short window, where it stops 24 pt above the window's
-/// bottom (at least 240). Closing it tells the importer (`importViewDidClose`).
+/// in at the sides, 20 from the top and 18 from the bottom, on the panel's glass (r18, its rim 1 pt in) with the setup's
+/// neutral frost over it unless `-setupGlass tinted`, the panel's 1 pt primary 5 % outline and its resting shadow. 432 pt
+/// wide (`ModalLayout`), 568 pt high on every step (the sheet never grows or shrinks; tall lists scroll inside), less in
+/// a short window, where it stops 24 pt above the window's bottom (at least 240). Closing it tells the importer
+/// (`importViewDidClose`).
 @MainActor
 final class SyncBrowserModalView: NSView {
   /// The 18 pt of the app's other sheets (Settings, the dialogs).
@@ -26,25 +26,21 @@ final class SyncBrowserModalView: NSView {
   private let app: AppState
   let importer: ImportSystem
   let flow: ImportFlow
-  private var glass: PanelGlass?
+  private let glass: PanelGlass
   private var frost: SetupNeutralFrost?
-  private let solid = SetupLayers.quiet(StillLayer())
   private let outline = SetupLayers.quiet(StillShapeLayer())
   private let content: MigrateBrowserView
   private var closed = false
   /// The height the modal layer offers the sheet (the window under its top), set by the modal layer before it asks
   /// for `fittingSize`; nil: the full height.
   var offeredHeight: CGFloat?
-  /// The theme's colours (read by `paletteObservation`, not in `layout()`).
-  private var colors: PaletteColors
-  private var paletteObservation: StateObservation?
 
   init(app: AppState, importer: ImportSystem, flow: ImportFlow) {
     self.app = app
     self.importer = importer
     self.flow = flow
     content = MigrateBrowserView(app: app, importer: importer, flow: flow)
-    colors = PaletteColors(app.palette)
+    glass = PanelGlass(app: app)
     super.init(frame: .zero)
     wantsLayer = true
     // `panelOverlay`'s resting shadow: grey 3 % (r3, 1 pt down).
@@ -52,22 +48,14 @@ final class SyncBrowserModalView: NSView {
     layer?.shadowOpacity = 0.03
     layer?.shadowRadius = 3
     layer?.shadowOffset = Shadow.offset(down: 1, for: layer)
-    if LiquidGlass.isAvailable {
-      let glass = PanelGlass(app: app)
-      glass.cornerRadius = Self.cornerRadius
-      glass.rimInset = 1
-      addSubview(glass)
-      self.glass = glass
-      if SetupGlassLook.neutral {
-        let frost = SetupNeutralFrost()
-        frost.cornerRadius = Self.cornerRadius
-        addSubview(frost)
-        self.frost = frost
-      }
-    } else {
-      solid.cornerRadius = Self.cornerRadius
-      solid.cornerCurve = .continuous
-      layer?.addSublayer(solid)
+    glass.cornerRadius = Self.cornerRadius
+    glass.rimInset = 1
+    addSubview(glass)
+    if SetupGlassLook.neutral {
+      let frost = SetupNeutralFrost()
+      frost.cornerRadius = Self.cornerRadius
+      addSubview(frost)
+      self.frost = frost
     }
     addSubview(content)
     outline.fillColor = nil
@@ -76,10 +64,6 @@ final class SyncBrowserModalView: NSView {
     layer?.addSublayer(outline)
     setAccessibilityIdentifier("import.modal")
     ViewAnchors.tag(self, "import.sheet")
-    paletteObservation = PaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
-      self?.colors = colors
-      self?.needsLayout = true
-    }
   }
 
   @available(*, unavailable)
@@ -92,7 +76,6 @@ final class SyncBrowserModalView: NSView {
     if !closed {
       closed = true
       content.dismantle()
-      paletteObservation?.cancel()
       importer.importViewDidClose(flow)
     }
     super.removeFromSuperview()
@@ -112,10 +95,8 @@ final class SyncBrowserModalView: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let panel = bounds
-    glass?.frame = panel
+    glass.frame = panel
     frost?.frame = panel
-    solid.frame = panel
-    solid.backgroundColor = colors.background.cgColor(in: appearance)
     // `.smoothCornerRadius(18, insetBy: 1)` with the outline `RoundedRectangle(18).inset(by: 0.5).stroke(primary 5 %)`.
     outline.frame = bounds
     outline.path = Shapes.continuous(panel.insetBy(dx: 0.5, dy: 0.5), radius: Self.cornerRadius - 0.5)

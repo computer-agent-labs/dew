@@ -1270,7 +1270,7 @@ final class RenameTabModal: NSView {
 }
 
 /// A long job's overlay (Modals/Views/SpinnerModalView.swift's `SpinnerModalView`, in AppKit): the whole window frosted
-/// (the frame's glass; before macOS 26 black at 20 %), fading in over 0.3 s, with the reason's emoji (50 pt bold), its
+/// (the frame's glass), fading in over 0.3 s, with the reason's emoji (50 pt bold), its
 /// words (28 pt bold) and a dot more each second, and, after 3 s, "This could take up to a few minutes." (title 3 light,
 /// secondary) springing up from nothing.
 @MainActor
@@ -1300,14 +1300,10 @@ final class Spinner: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     fill.wantsLayer = true
-    if #available(macOS 26, *), LiquidGlass.isAvailable {
-      let view = GlassView()
-      view.contentView = fill
-      addSubview(view)
-      glass = view
-    } else {
-      addSubview(fill)
-    }
+    let view = GlassView()
+    view.contentView = fill
+    addSubview(view)
+    glass = view
     layer?.addSublayer(emoji)
     emoji.zPosition = 10
     label.font = .boldSystemFont(ofSize: 28)

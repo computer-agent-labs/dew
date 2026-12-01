@@ -10,7 +10,7 @@ import DewCore
 final class EmbossedCard: NSView {
   private let app: AppState
   private let fill = GlassFillView()
-  private var glass: NSView?
+  private var glass: GlassView?
   private let chip = StillShapeLayer()
   private let emboss = Emboss()
   private let keyEdge = KeyEdge()
@@ -197,9 +197,9 @@ final class EmbossedCard: NSView {
   private func sync(_ new: Shown) {
     shown = new
     let frosted = frostedLook
-    if new.glassFrame, !(frosted && onCard), #available(macOS 26, *) {
+    if new.glassFrame, !(frosted && onCard) {
       let view: GlassView
-      if let made = glass as? GlassView {
+      if let made = glass {
         view = made
       } else {
         view = GlassView()
@@ -271,7 +271,7 @@ final class EmbossedCard: NSView {
       // The page's glass: the tint over the page's frost, the opacity in the colour; the rest and
       // typing tints on layers of their own inside the glass, so they crossfade (`setTyping`).
       var host: CALayer? = layer
-      if #available(macOS 26, *), let view = glass as? GlassView {
+      if let view = glass {
         view.frame = bounds
         view.cornerRadius = min(cornerRadius, bounds.height / 2)
         fill.frame = view.bounds
@@ -298,7 +298,7 @@ final class EmbossedCard: NSView {
     } else if frosted && onCard {
       // Its emboss alone: the card under it is its surface.
       chip.isHidden = true
-    } else if #available(macOS 26, *), let view = glass as? GlassView {
+    } else if let view = glass {
       view.frame = bounds
       view.cornerRadius = min(cornerRadius, bounds.height / 2)
       fill.frame = view.bounds

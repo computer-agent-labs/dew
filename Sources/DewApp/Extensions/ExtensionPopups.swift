@@ -725,7 +725,6 @@ final class ExtensionPopupCard: SizedModal {
     super.layout()
     let appearance = effectiveAppearance
     glass.frame = bounds
-    if !LiquidGlass.isAvailable { glass.fillColor = nil }
     outline.frame = bounds
     outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 17.5)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
@@ -746,8 +745,8 @@ final class ExtensionPopupCard: SizedModal {
 
 /// `ExtensionSidePopupView`: the popup docked in the right panel: "‹ Back" (to the manager), the name and its icon
 /// (title 2, bold, centred), "Back to its icon"; 10 pt above and below; then the page at min(panel, its size), at the
-/// top, r8. 15 × 20 pt in; the panel colour behind it before macOS 26. Gone back to its icon while the panel slides
-/// shut (`ExtensionsSystem.leavingSide`): as it was, the page left in the popover and its mirror under the box, no clicks.
+/// top, r8. 15 × 20 pt in. Gone back to its icon while the panel slides shut (`ExtensionsSystem.leavingSide`): as it
+/// was, the page left in the popover and its mirror under the box, no clicks.
 @MainActor
 final class ExtensionSidePopup: NSView {
   private let app: AppState
@@ -758,10 +757,8 @@ final class ExtensionSidePopup: NSView {
   private let toIcon = ModalGlyphButton(symbol: "rectangle.inset.topleft.filled", pointSize: 17)
   private let box = ExtensionBrowserBox()
   private var observation: StateObservation?
-  /// The docked session's page size (nil: none docked) and the panel colour, as `sync` read them (`layout()` reads
-  /// only these).
+  /// The docked session's page size (nil: none docked), as `sync` read it (the port rule).
   private var shownContentSize: CGSize?
-  private var background: NSColor = .staticBackground
 
   /// What it shows, value-compared: a write of the same size, page or colour lays nothing out.
   private struct Shown: Equatable {
@@ -771,7 +768,6 @@ final class ExtensionSidePopup: NSView {
     /// Docked (not sliding shut after going back to its icon).
     var live = true
     var name = ""
-    var background: NSColor = .staticBackground
     var accent: NSColor = .accentMain
   }
 
@@ -801,8 +797,7 @@ final class ExtensionSidePopup: NSView {
     let leaving = session.flatMap { $0.placement == .side ? nil : system.leavingSide }
     return Shown(extensionID: session?.extensionID, contentSize: leaving?.contentSize ?? session?.contentSize,
                  handleID: session?.handle?.id, live: leaving == nil,
-                 name: session.flatMap { system.model.info($0.extensionID)?.name } ?? "", background: app.palette.background,
-                 accent: app.palette.accent)
+                 name: session.flatMap { system.model.info($0.extensionID)?.name } ?? "", accent: app.palette.accent)
   }
 
   @available(*, unavailable)
@@ -830,7 +825,6 @@ final class ExtensionSidePopup: NSView {
 
   private func sync() {
     let now = readShown()
-    background = now.background
     icon.fallbackColor = now.accent
     needsLayout = true
     guard let session, let handle = session.handle else {
@@ -851,7 +845,6 @@ final class ExtensionSidePopup: NSView {
 
   override func layout() {
     super.layout()
-    layer?.backgroundColor = LiquidGlass.isAvailable ? nil : background.cgColor(in: effectiveAppearance)
     guard let contentSize = shownContentSize else { return }
     let inner = bounds.insetBy(dx: 20, dy: 15)
     let b = back.fittingSize
@@ -873,17 +866,15 @@ final class ExtensionSidePopup: NSView {
 }
 
 /// `ExtensionSidePanelView`: an extension's side panel (`chrome.sidePanel`) in the right panel, its page filling it 6 pt in
-/// (r8), not taking the keyboard; the panel colour behind it before macOS 26.
+/// (r8), not taking the keyboard.
 @MainActor
 final class ExtensionSidePanel: NSView {
-  private let app: AppState
   private let system: ExtensionsSystem
   private let extensionID: String
   private let box = ExtensionBrowserBox()
   private var observation: StateObservation?
 
   init(app: AppState, system: ExtensionsSystem, extensionID: String) {
-    self.app = app
     self.system = system
     self.extensionID = extensionID
     super.init(frame: .zero)
@@ -894,18 +885,8 @@ final class ExtensionSidePanel: NSView {
     setAccessibilityIdentifier("extension.sidePanel")
     observation = StateObservation(value: { [weak self] in self?.system.sidePanels.shownSession(extensionID)?.handle.id },
                                   changed: { [weak self] _ in self?.sync() })
-    background = app.palette.background
-    paletteObservation = StateObservation(value: { [weak app] in app?.palette.background }, changed: { [weak self] _ in
-      guard let self else { return }
-      self.background = self.app.palette.background
-      self.needsLayout = true
-    })
     sync()
   }
-
-  /// The panel colour (before macOS 26), read by `paletteObservation`, not in `layout()`.
-  private var background: NSColor = .staticBackground
-  private var paletteObservation: StateObservation?
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
@@ -931,7 +912,6 @@ final class ExtensionSidePanel: NSView {
 
   override func layout() {
     super.layout()
-    layer?.backgroundColor = LiquidGlass.isAvailable ? nil : background.cgColor(in: effectiveAppearance)
     box.frame = bounds.insetBy(dx: 6, dy: 6)
   }
 }
@@ -1271,18 +1251,14 @@ final class ExtensionAnchoredPopupLayer: NSView {
     let arrow = ExtensionPopoverLayout.arrowSize.height
     card?.frame = CGRect(x: layout.card.minX, y: layout.card.minY - arrow, width: layout.card.width, height: layout.card.height + arrow)
     card?.show(handle, layout: layout)
-    // `GlassPanelShadow(shape:)` around the card (from macOS 26; before it, the card's high elevation).
+    // `GlassPanelShadow(shape:)` around the card.
     cardShadow.frame = bounds
-    if LiquidGlass.isAvailable {
-      cardShadow.isHidden = false
-      // Near the window's sides and bottom (`margin` at the tallest) its shadow fades out within the room left there
-      // (`panelShadowRoom`).
-      let room = ShadowFade(leading: layout.card.minX, bottom: bounds.height - layout.card.maxY, trailing: bounds.width - layout.card.maxX)
-      cardShadow.show([CardShadow.Card(rect: layout.card, cornerRadius: ExtensionPopoverLayout.cornerRadius,
-                                       coverRadius: ExtensionPopoverLayout.cornerRadius)], fade: room, animation: nil)
-    } else {
-      cardShadow.isHidden = true
-    }
+    cardShadow.isHidden = false
+    // Near the window's sides and bottom (`margin` at the tallest) its shadow fades out within the room left there
+    // (`panelShadowRoom`).
+    let room = ShadowFade(leading: layout.card.minX, bottom: bounds.height - layout.card.maxY, trailing: bounds.width - layout.card.maxX)
+    cardShadow.show([CardShadow.Card(rect: layout.card, cornerRadius: ExtensionPopoverLayout.cornerRadius,
+                                     coverRadius: ExtensionPopoverLayout.cornerRadius)], fade: room, animation: nil)
     startMonitor()
   }
 
@@ -1342,8 +1318,7 @@ final class ExtensionPopoverCard: NSView {
   /// bottom-up, so the glass and fill covered the strip above the card as a second, taller card and the arrow hung
   /// from the bottom, under the page, leaving only the edge's small arrow above.
   private let glassHost = ExtensionSuggestionsFlipped()
-  private let elevation = ModalElevation(high: true)
-  private var glass: NSView?
+  private let glass = GlassView()
   private let fill = StillShapeLayer()
   private let glassMask = StillShapeLayer()
   private let edge = StillShapeLayer()
@@ -1364,14 +1339,9 @@ final class ExtensionPopoverCard: NSView {
     wantsLayer = true
     glassHost.wantsLayer = true
     glassHost.layer?.mask = glassMask
-    if #available(macOS 26, *) {
-      let view = GlassView()
-      glassHost.addSubview(view)
-      glass = view
-    }
+    glassHost.addSubview(glass)
     glassHost.layer?.addSublayer(fill)
     addSubview(glassHost)
-    if let host = layer { elevation.install(in: host) }
     for layer in [fill, glassMask, edge, line] as [CALayer] { layer.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "fillColor": NSNull()] }
     edge.fillColor = nil
     edge.lineWidth = 0.5
@@ -1453,18 +1423,12 @@ final class ExtensionPopoverCard: NSView {
     glassHost.frame = bounds
     glassMask.frame = bounds
     glassMask.path = path
-    // Before macOS 26 the card and its arrow carry the high elevation (`shape.fill(…).withElevation(.high)`).
-    elevation.show(LiquidGlass.isAvailable ? nil : path, in: bounds)
     fill.frame = bounds
     fill.path = path
-    if let glass {
-      glass.frame = bounds
-      if #available(macOS 26, *) { (glass as? GlassView)?.cornerRadius = ExtensionPopoverLayout.cornerRadius }
-      let opacity = look.colors.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
-      fill.fillColor = look.colors.background.opacity(opacity).cgColor(in: appearance)
-    } else {
-      fill.fillColor = look.colors.background.cgColor(in: appearance)
-    }
+    glass.frame = bounds
+    glass.cornerRadius = ExtensionPopoverLayout.cornerRadius
+    let opacity = look.colors.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+    fill.fillColor = look.colors.background.opacity(opacity).cgColor(in: appearance)
     edge.frame = bounds
     edge.path = path
     edge.strokeColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)

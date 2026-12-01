@@ -184,9 +184,9 @@ final class CheatSheet: NSView {
   }
   @objc private func scrolled() { updateTopEdge() }
 
-  /// The soft top edge while the list is scrolled (macOS 26); none at its top.
+  /// The soft top edge while the list is scrolled; none at its top.
   private func updateTopEdge() {
-    guard #available(macOS 26, *), let layer = scroll.layer else { return }
+    guard let layer = scroll.layer else { return }
     // The fade: 0 at rest, `softEdgeHeight` from `softEdgeHeight` of scroll on; the top's
     // alpha 1 − fade / height (none at rest, as Apple's soft edge).
     let fade = min(max(scroll.contentView.bounds.minY, 0), Self.softEdgeHeight)

@@ -1,12 +1,12 @@
 import AppKit
 import DewCore
 
-/// Where a dragged main page opens the split screen: over the side card's place in hover mode, the panel's glass (the
-/// window's material before macOS 26), accentAlt at 10 % over it (30 % while the page is over it) and the split
-/// screen's arrow at 30 pt medium (fig while targeted, secondary at 40 % otherwise), easing over 0.1 s. Each showing is
-/// a new content view (`PassiveHostingView`: the E2E finds it by that name) that fades in over 0.2 s when it comes and
-/// out over 0.2 s when hover mode ends, then leaves the window (`FadingDropTargetView.fade`). It takes no clicks (the
-/// drag engine hit-tests its frame, `dropFrames.splitScreen`).
+/// Where a dragged main page opens the split screen: over the side card's place in hover mode, the panel's glass,
+/// accentAlt at 10 % over it (30 % while the page is over it) and the split screen's arrow at 30 pt medium (fig while
+/// targeted, secondary at 40 % otherwise), easing over 0.1 s. Each showing is a new content view (`PassiveHostingView`:
+/// the E2E finds it by that name) that fades in over 0.2 s when it comes and out over 0.2 s when hover mode ends, then
+/// leaves the window (`FadingDropTargetView.fade`). It takes no clicks (the drag engine hit-tests its frame,
+/// `dropFrames.splitScreen`).
 ///
 /// With the split screen open it is also a pane's card as a drop target: over the main card while a
 /// side page is dragged (by its title in the top bar or its row) it sends it to Main, with the arrow to the left and

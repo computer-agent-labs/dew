@@ -12,9 +12,6 @@ import DewCore
 /// keeps it over the shell, under the modals, sized to the window. It comes and goes scaling from 0.94 with a fade,
 /// from the padded panel's corner (the window's bottom left), on fastSnap (taking over whatever the change ran under,
 /// unless it disabled animations). Hidden, it takes no clicks and no keys.
-///
-/// Deliberately not built: the panel's elevation before macOS 26 (the `.high` shadow fallback, `Stub`), not
-/// reachable on any Mac we run (all on macOS 27).
 @MainActor
 final class ThemePickerPanel: NSView {
   /// A tap area takes no click into a window that isn't key or with Dew behind (the window-activating click only brings
@@ -250,17 +247,12 @@ final class ThemePickerPanel: NSView {
     c.incognito.frame = c.panel.bounds
     e2eFrame.frame = CGRect(x: 0, y: bounds.height - size.height - 2 * Self.inset, width: size.width + 2 * Self.inset,
                             height: size.height + 2 * Self.inset)
-    if LiquidGlass.isAvailable {
-      c.cardShadow.isHidden = false
-      // In the window's corner: its shadow fades out within the inset on the left and below, where the window ends, round
-      // the window's corner (`panelShadowRoom`).
-      c.cardShadow.show([CardShadow.Card(rect: scaled, cornerRadius: Self.cornerRadius, coverRadius: Self.cornerRadius)],
-                        fade: ShadowFade(leading: Self.inset, bottom: Self.inset, cornerRadius: app.layout.windowCornerRadius),
-                        animation: nil)
-    } else {
-      c.cardShadow.isHidden = true
-      Stub.notBuilt("theme picker elevation before macOS 26 (not reachable on any Mac we run: all on macOS 27)")
-    }
+    c.cardShadow.isHidden = false
+    // In the window's corner: its shadow fades out within the inset on the left and below, where the window ends, round
+    // the window's corner (`panelShadowRoom`).
+    c.cardShadow.show([CardShadow.Card(rect: scaled, cornerRadius: Self.cornerRadius, coverRadius: Self.cornerRadius)],
+                      fade: ShadowFade(leading: Self.inset, bottom: Self.inset, cornerRadius: app.layout.windowCornerRadius),
+                      animation: nil)
   }
 
   /// SwiftUI's `.scale(scale:anchor:)` as a layer transform: `s` about `point` in the layer's own coordinates.

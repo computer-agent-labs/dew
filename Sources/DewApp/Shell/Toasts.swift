@@ -805,15 +805,15 @@ final class Toasts: NSView {
     }
 
     /// On the glass frame: Liquid Glass in the capsule, the frame's colour at its glass fill inside it.
-    private var glass: NSView?
+    private var glass: GlassView?
     private let glassFill = GlassFillView()
 
     func restyle(palette: PaletteColors, appearance: NSAppearance) {
       let radius = fittingSize.height / 2
       layer?.cornerRadius = radius
-      if palette.glassFrame, #available(macOS 26, *) {
+      if palette.glassFrame {
         // `Capsule().fill(background.opacity(frameGlassFillOpacity)).liquidGlass(in: Capsule())`, a 1 pt primary 5 % line.
-        let view = (glass as? GlassView) ?? {
+        let view = glass ?? {
           let view = GlassView()
           glassFill.wantsLayer = true
           view.contentView = glassFill
@@ -880,7 +880,7 @@ final class Toasts: NSView {
     private var toast: Toast?
     /// Over the Agents hub's composer: the hub chips' white glass (`show`).
     private var overFrostedPicture = false
-    private var glass: NSView?
+    private var glass: GlassView?
     private let fill = StillLayer()
     private let hairline = StillShapeLayer()
     private let emboss = Emboss()
@@ -1178,8 +1178,8 @@ final class Toasts: NSView {
       // The ground.
       let radius = Metrics.tabRowCornerRadius
       let dark = ColorMath.isDark(appearance)
-      if onGlass, #available(macOS 26, *) {
-        let view = (self.glass as? GlassView) ?? {
+      if onGlass {
+        let view = self.glass ?? {
           let view = GlassView()
           let fillView = GlassFillView()
           fillView.wantsLayer = true

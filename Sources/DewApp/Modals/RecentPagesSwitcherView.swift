@@ -184,14 +184,8 @@ final class RecentPagesSwitcherView: NSView {
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
     // `glassPanelShadow()`.
     cardShadow.frame = bounds
-    if LiquidGlass.isAvailable {
-      cardShadow.isHidden = false
-      cardShadow.show([CardShadow.Card(rect: frame.insetBy(dx: 1, dy: 1), cornerRadius: 13, coverRadius: 13)], animation: nil)
-    } else {
-      // Before macOS 26: `withElevation(.high)`.
-      Stub.notBuilt("the recent pages' elevation before macOS 26")
-      cardShadow.isHidden = true
-    }
+    cardShadow.isHidden = false
+    cardShadow.show([CardShadow.Card(rect: frame.insetBy(dx: 1, dy: 1), cornerRadius: 13, coverRadius: 13)], animation: nil)
     // In the clip's coordinates (1 pt in).
     let s = header.intrinsicContentSize
     header.frame = CGRect(x: 8 + 12 - 2 - 1, y: 8 + 8 - 1, width: min(s.width, width - 40), height: h)

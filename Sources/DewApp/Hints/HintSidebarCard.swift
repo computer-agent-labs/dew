@@ -115,10 +115,7 @@ final class LazySearchSideTip: NSView {
   override var isFlipped: Bool { true }
 
   private var usesGlass: Bool {
-    if #available(macOS 26, *) {
-      return palette.glassFrame && !reduceTransparency && !MaxGlass.drawsFlat
-    }
-    return false
+    palette.glassFrame && !reduceTransparency && !MaxGlass.drawsFlat
   }
 
   init(app: AppState, model: HintCardModel, side: HintCardSide?, tipY: CGFloat, gotIt: @escaping () -> Void,

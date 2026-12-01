@@ -169,8 +169,8 @@ final class LazySearchAnswerAboveBar: NSView {
     outline.frame = bounds
     outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 13.5)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
-    // `GlassPanelShadow(shape: r13).padding(1)`, only where Apple's glass is.
-    panelShadow.isHidden = plain || !LiquidGlass.isAvailable || size.width <= 0 || size.height <= 0
+    // `GlassPanelShadow(shape: r13).padding(1)`.
+    panelShadow.isHidden = plain || size.width <= 0 || size.height <= 0
     if !panelShadow.isHidden {
       panelShadow.frame = bounds.insetBy(dx: 1, dy: 1)
       panelShadow.show([CardShadow.Card(rect: panelShadow.bounds, cornerRadius: 13, coverRadius: 13)], animation: nil)

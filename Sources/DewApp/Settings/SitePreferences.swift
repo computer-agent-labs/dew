@@ -1002,7 +1002,7 @@ final class SitePreferencesView: NSView {
         let h = max(26, ch)
         // A picker in a fixed-width slot takes the slot's whole width.
         let slotX = 14 + inner - width
-        control.frame = CGRect(x: slotX, y: y + (h - ch) / 2, width: width, height: ch)
+        LazyPopUp.place(control, alignment: CGRect(x: slotX, y: y + (h - ch) / 2, width: width, height: ch))
         label.textColor = .labelColor
         let ls = label.intrinsicContentSize
         label.frame = CGRect(x: 14 - 2, y: y + (h - ls.height) / 2, width: min(ls.width, max(0, slotX - 10 - 14 + 4)), height: ls.height)

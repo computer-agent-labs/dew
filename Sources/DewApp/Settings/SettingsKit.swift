@@ -2,18 +2,17 @@ import AppKit
 import DewCore
 
 /// A raised glass card on Settings' panel (design rule G2): recipe 1 (the emboss) on our glass, one
-/// level up from the floating panel it lies on (design rule G13): live over the panel's glass, never clear over the desktop, filled
-/// with the theme's tint as Lazy Search's raised row is (`LazySearchRaisedRow.face`: in light at 0.92, in dark lifted 10
-/// levels). Nothing raised goes inside it (design rule G12): its parts are split by hairlines, its fields flat
-/// (`SettingsFieldFill`). Before macOS 26, white 8 % dark / 60 % light. A background: under its superview's layers
-/// (`zPosition` -1), the pointer goes through it, and its shadow reaches past its bounds.
+/// level up from the floating panel it lies on (design rule G13): live over the panel's glass, never clear over the
+/// desktop, filled with the theme's tint as Lazy Search's raised row is (`LazySearchRaisedRow.face`: in light at 0.92,
+/// in dark lifted 10 levels). Nothing raised goes inside it (design rule G12): its parts are split by hairlines, its
+/// fields flat (`SettingsFieldFill`). A background: under its superview's layers (`zPosition` -1), the pointer goes
+/// through it, and its shadow reaches past its bounds.
 @MainActor
 final class SettingsRaisedCard: NSView {
   var cornerRadius: CGFloat = Metrics.tabRowCornerRadius { didSet { if cornerRadius != oldValue { needsLayout = true } } }
   private let app: AppState
   private let fill = GlassFillView()
-  private var glass: NSView?
-  private let plain = StillShapeLayer()
+  private let glass = GlassView()
   private let emboss = Emboss()
   private var shown: (background: NSColor, incognito: Bool)
   private var observation: StateObservation?
@@ -24,20 +23,14 @@ final class SettingsRaisedCard: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     layer?.zPosition = -1
-    plain.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
     layer?.addSublayer(emboss.shadow)
-    layer?.addSublayer(plain)
     emboss.light.zPosition = 2
     layer?.addSublayer(emboss.light)
     fill.wantsLayer = true
-    if #available(macOS 26, *) {
-      let view = GlassView()
-      // Live over the panel's glass, never clear over the desktop (glass on glass, as `LazySearchRaisedRow`).
-      view.overDesktop = false
-      view.contentView = fill
-      addSubview(view)
-      glass = view
-    }
+    // Live over the panel's glass, never clear over the desktop (glass on glass, as `LazySearchRaisedRow`).
+    glass.overDesktop = false
+    glass.contentView = fill
+    addSubview(glass)
     observation = StateObservation(value: { [weak app] in [app?.palette.background ?? .clear, app?.palette.incognito == true ? NSColor.black : .white] },
                                    changed: { [weak self] _ in
       guard let self else { return }
@@ -65,15 +58,10 @@ final class SettingsRaisedCard: NSView {
     needsLayout = true
   }
 
-  /// The card's face in `appearance`: the theme's tint as Lazy Search's raised row (macOS 26 and later), else the plain
-  /// chip's white.
+  /// The card's face in `appearance`: the theme's tint as Lazy Search's raised row.
   static func face(background: NSColor, incognito: Bool, in appearance: NSAppearance) -> CGColor {
-    let dark = ColorMath.isDark(appearance)
-    if #available(macOS 26, *) {
-      let face = LazySearchRaisedRow.face(background: background, incognito: incognito, dark: dark)
-      return face.color.opacity(face.opacity).cgColor(in: appearance)
-    }
-    return NSColor.white.withAlphaComponent(dark ? 0.08 : 0.6).cgColor
+    let face = LazySearchRaisedRow.face(background: background, incognito: incognito, dark: ColorMath.isDark(appearance))
+    return face.color.opacity(face.opacity).cgColor(in: appearance)
   }
 
   override func layout() {
@@ -81,18 +69,10 @@ final class SettingsRaisedCard: NSView {
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
     let radius = min(cornerRadius, bounds.height / 2)
-    if #available(macOS 26, *), let view = glass as? GlassView {
-      view.frame = bounds
-      view.cornerRadius = radius
-      fill.frame = view.bounds
-      fill.layer?.backgroundColor = Self.face(background: shown.background, incognito: shown.incognito, in: appearance)
-      plain.isHidden = true
-    } else {
-      plain.isHidden = false
-      plain.frame = bounds
-      plain.path = Shapes.continuous(bounds, radius: radius)
-      plain.fillColor = Self.face(background: shown.background, incognito: shown.incognito, in: appearance)
-    }
+    glass.frame = bounds
+    glass.cornerRadius = radius
+    fill.frame = glass.bounds
+    fill.layer?.backgroundColor = Self.face(background: shown.background, incognito: shown.incognito, in: appearance)
     emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true, scale: window?.backingScaleFactor ?? 2)
   }
 }
@@ -1038,16 +1018,17 @@ final class SettingsRowView: NSView {
     }
     if let control {
       let s = controlSize
-      control.frame = CGRect(x: end - s.width, y: snapCentre((rowHeight - s.height) / 2), width: s.width, height: s.height)
+      let placed = CGRect(x: end - s.width, y: snapCentre((rowHeight - s.height) / 2), width: s.width, height: s.height)
+      LazyPopUp.place(control, alignment: placed)
       if let button = control as? StandardButton, let label = button.content.subviews.first as? NSTextField {
         let ls = label.intrinsicContentSize
         label.frame = CGRect(x: (s.width - ls.width) / 2, y: (s.height - ls.height) / 2, width: ls.width, height: ls.height)
       }
-      end = (control is NSPopUpButton ? control.frame.maxX - slotWidth : control.frame.minX) - 12
+      end = (control is NSPopUpButton ? placed.maxX - slotWidth : placed.minX) - 12
       if let infoButton {
         // 10 pt before the switch, centred on it.
         let side = SettingsInfoButton.side
-        infoButton.frame = CGRect(x: control.frame.minX - SettingsInfoButton.gap - side, y: snapCentre((rowHeight - side) / 2), width: side, height: side)
+        infoButton.frame = CGRect(x: placed.minX - SettingsInfoButton.gap - side, y: snapCentre((rowHeight - side) / 2), width: side, height: side)
         end = infoButton.frame.minX - 12
       }
       if case .button = row.control, value.superview === self {

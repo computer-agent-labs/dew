@@ -76,10 +76,7 @@ final class CornerSurface: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   override func isAccessibilityElement() -> Bool { false }
 
-  private var usesGlass: Bool {
-    if #available(macOS 26, *) { return colors.glassFrame && !reduceTransparency && !MaxGlass.drawsFlat }
-    return false
-  }
+  private var usesGlass: Bool { colors.glassFrame && !reduceTransparency && !MaxGlass.drawsFlat }
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()

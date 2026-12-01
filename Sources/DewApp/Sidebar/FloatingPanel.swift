@@ -37,7 +37,7 @@ final class FloatingPanel: NSView {
     let appearance = effectiveAppearance
     let palette = app.palette
     var onGlass = false
-    if palette.glassFrame, #available(macOS 26, *) {
+    if palette.glassFrame {
       onGlass = true
       if !(glass is GlassView) {
         let view = GlassView()
@@ -70,7 +70,7 @@ final class FloatingPanel: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    if #available(macOS 26, *), let view = glass as? GlassView {
+    if let view = glass as? GlassView {
       view.frame = bounds
       view.cornerRadius = cornerRadius
       fill.frame = view.bounds

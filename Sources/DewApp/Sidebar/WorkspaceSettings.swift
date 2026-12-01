@@ -752,7 +752,7 @@ final class WorkspaceSettingsPresenter: NSObject, NSPopoverDelegate {
       if controller.view.superview != nil {
         let paint = { [weak self, weak content = controller.view] in
           guard let self, let content else { return }
-          DewPopoverFill.paint(.frostFrom26(opaqueBefore26: true), DewPopoverFill.Colors(self.app.palette), under: content)
+          DewPopoverFill.paint(.frost, DewPopoverFill.Colors(self.app.palette), under: content)
         }
         paint()
         fillObservation = StateObservation(read: { [weak self] in

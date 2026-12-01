@@ -1368,7 +1368,7 @@ final class RecordingPopover: NSObject, NSPopoverDelegate {
     /// the frame's glass fill under it, over the tip too. Without it the bubble was bare glass, its window all but
     /// clear (alpha 11 in a capture of its window, against the reference's 141).
     private func frost() {
-      DewPopoverFill.paint(.frostFrom26(opaqueBefore26: false), DewPopoverFill.Colors(app.palette), under: self)
+      DewPopoverFill.paint(.frost, DewPopoverFill.Colors(app.palette), under: self)
     }
 
     override var fittingSize: NSSize {

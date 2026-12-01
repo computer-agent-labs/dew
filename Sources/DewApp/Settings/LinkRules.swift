@@ -232,7 +232,7 @@ final class LinkRulesView: NSView, NSTextFieldDelegate {
     var x: CGFloat = 14
     func place(_ view: NSView, width: CGFloat) {
       let vh = min(h, view.intrinsicContentSize.height > 0 ? view.intrinsicContentSize.height : h)
-      view.frame = CGRect(x: x, y: y + (h - vh) / 2, width: width, height: vh)
+      LazyPopUp.place(view, alignment: CGRect(x: x, y: y + (h - vh) / 2, width: width, height: vh))
       x += width + m.gap
     }
     place(addMatch, width: m.matchWidth)
@@ -401,7 +401,7 @@ final class LinkRulesView: NSView, NSTextFieldDelegate {
       let arrowWidth = arrowImage?.size.width ?? 0
       func center(_ view: NSView, x: CGFloat, width: CGFloat) {
         let vh = view.intrinsicContentSize.height
-        view.frame = CGRect(x: x, y: (h - vh) / 2, width: width, height: vh)
+        LazyPopUp.place(view, alignment: CGRect(x: x, y: (h - vh) / 2, width: width, height: vh))
       }
       var x: CGFloat = 0
       center(match, x: x, width: m.matchWidth)

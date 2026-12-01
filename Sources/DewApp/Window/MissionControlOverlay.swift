@@ -550,9 +550,9 @@ final class MissionControlOverlayView: NSView {
 }
 
 /// The light blur over a window's content while Mission Control shows its overlay (`MissionControlBlurLayer`): Liquid
-/// Glass at `MissionControlOverlayMetrics.blurStrength` over the pages, from macOS 26 (before 26 there's none, only the
-/// card and its wash), fading in and out over 0.15 s. Part of the window's own views, so the thumbnail shows it. Takes no
-/// clicks. The glass is made as it comes on and goes once it has faded out: nothing at rest.
+/// Glass at `MissionControlOverlayMetrics.blurStrength` over the pages, fading in and out over 0.15 s. Part of the
+/// window's own views, so the thumbnail shows it. Takes no clicks. The glass is made as it comes on and goes once it has
+/// faded out: nothing at rest.
 @MainActor
 final class MissionControlBlur: NSView {
   private let read: @MainActor () -> Bool
@@ -570,11 +570,11 @@ final class MissionControlBlur: NSView {
     wantsLayer = true
     autoresizingMask = [.width, .height]
     setAccessibilityElement(false)
-    observation = StateObservation(value: { [weak self] in self?.wanted() ?? false }, changed: { [weak self] _ in
+    observation = StateObservation(value: { [weak self] in self?.read() ?? false }, changed: { [weak self] _ in
       guard let self else { return }
-      self.set(self.wanted(), animated: true)
+      self.set(self.read(), animated: true)
     })
-    set(wanted(), animated: false)
+    set(read(), animated: false)
   }
 
   @available(*, unavailable)
@@ -582,8 +582,6 @@ final class MissionControlBlur: NSView {
 
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-  private func wanted() -> Bool { read() && LiquidGlass.isAvailable }
 
   override func layout() {
     super.layout()
@@ -596,7 +594,6 @@ final class MissionControlBlur: NSView {
     generation += 1
     let motion = animated ? AnimationPolicy.app(.easeInOut(duration: 0.15)) : nil
     if shown {
-      guard #available(macOS 26, *) else { return }
       if staysOnTop, let superview, superview.subviews.last !== self { superview.addSubview(self, positioned: .above, relativeTo: nil) }
       let view: NSView = glass ?? {
         let view = GlassView()

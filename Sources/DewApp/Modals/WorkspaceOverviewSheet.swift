@@ -514,11 +514,6 @@ final class WorkspaceOverviewSheet: NSView {
     let colors = theme.colors
     let dark = ColorMath.isDark(appearance)
     glass.frame = bounds
-    if !LiquidGlass.isAvailable {
-      layer?.backgroundColor = colors.background.cgColor(in: appearance)
-      layer?.cornerRadius = Self.cornerRadius
-      layer?.cornerCurve = .continuous
-    }
     outline.frame = bounds
     outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: Self.cornerRadius - 0.5)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
