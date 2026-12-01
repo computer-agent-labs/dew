@@ -27,7 +27,7 @@ extension DewAccountSuites {
 
   @MainActor
   /// Runs `body` with Classic sidebar off (the workspace row and the Locked section, as a new account's app has them),
-  /// then puts it back. Automated runs start with it on.
+  /// then puts it back. Automated runs start that way too; a test that turned it on before gets it off here.
   static func withWorkspaceRow(_ app: AppState, _ body: () async throws -> Void) async throws {
     let was = app.preferences.classicSidebar
     app.setBoolPreference(.classicSidebar, false)

@@ -167,7 +167,7 @@ final class AppServices {
     if Self.servicesMade == 1 { Self.launchDatabaseOpenedHere = early == nil }
     LaunchMarks.mark("db.opened")
     // Classic sidebar: off for a new account, its switch only the flagged accounts' (`Preferences.prepareLaunch`).
-    // Automated runs and unit tests keep what they were written for: the switch, on.
+    // Automated runs and unit tests start as an account without the flag does: off, no switch (`Preferences`' defaults).
     // Developer mode's switch (`DeveloperMode`): a Debug build or a dev id has it, on; otherwise only the accounts with
     // the server's `developer` flag, as the Mac last stored the account, until the check-in says (`BackendWiring`).
     // Automated runs and unit tests turn it on themselves.

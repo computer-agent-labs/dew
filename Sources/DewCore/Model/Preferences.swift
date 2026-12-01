@@ -86,16 +86,15 @@ public final class Preferences {
   public var classicSidebarShown: Bool {
     didSet { if classicSidebarShown != oldValue, classicSidebarChoice { onClassicSidebarChange?() } }
   }
-  /// `classicSidebarShown` when a `Preferences` is made. The app sets it from the cached account at launch; shown
-  /// otherwise: automated runs and tests flip the switch as before.
-  public static var classicSidebarShownDefault = true
+  /// `classicSidebarShown` when a `Preferences` is made. The app sets it from the cached account at launch; hidden
+  /// otherwise, as for an account without the flag: automated runs and tests that try the switch show it themselves.
+  public static var classicSidebarShownDefault = false
   /// Told of every flip, however it's made (Settings, `dew settings`, a test setting `enableWorkspaceRow`, the account
   /// gaining or losing the switch): the app switches the Locked section with it (`AppServices.lockedSectionSwitched`).
   @ObservationIgnored public var onClassicSidebarChange: (() -> Void)?
-  /// Classic sidebar when nothing is stored. The app sets it off for its own launches (`AppServices`, which also
-  /// keeps someone who already uses Dew on the sidebar they have). On otherwise: automated runs and tests, written for
-  /// the sidebar as it was.
-  public static var classicSidebarDefault = true
+  /// Classic sidebar when nothing is stored: off, as a new account has it (`AppServices` also keeps someone who already
+  /// used Dew before the switch on the sidebar they have). Automated runs and tests about the old sidebar turn it on.
+  public static var classicSidebarDefault = false
   /// The workspace row, with Classic sidebar off: the sidebar's workspace column gives way to a row of
   /// workspaces that drops under the workspace's title on hover or while ⌘ is held (`WorkspaceRowController`).
   public var enableWorkspaceRow: Bool {

@@ -71,8 +71,10 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertFalse(prefs.enableAutoHideTopBar, "Always show top bar: on")
     XCTAssertFalse(prefs.showLinksOnHover, "Preview URL: off")
     XCTAssertTrue(prefs.automaticPageWidthFit)
-    XCTAssertTrue(prefs.classicSidebar, "Classic sidebar is on by default")
-    XCTAssertFalse(prefs.enableWorkspaceRow, "the workspace row comes with Classic sidebar off")
+    XCTAssertFalse(prefs.classicSidebarShown, "Classic sidebar's switch is only the flagged accounts'")
+    XCTAssertFalse(prefs.classicSidebar, "Classic sidebar is off, as a new account has it")
+    XCTAssertTrue(prefs.enableWorkspaceRow, "the workspace row comes with Classic sidebar off")
+    XCTAssertTrue(prefs.lockedSectionEnabled, "and the Locked section")
     XCTAssertFalse(prefs.allowThirdPartyCookies, "third-party cookies are off by default")
     XCTAssertTrue(prefs.allowSignInPrompts, "sites' sign-in prompts (FedCM) are on by default, as in Chrome")
     XCTAssertTrue(prefs.prefer60FPS, "the switch (Always) off; the choice is When plugged in (HighRefreshRateTests)")
@@ -93,9 +95,10 @@ final class PreferencesParityTests: XCTestCase {
   }
 
   func testEveryBoolPreferenceIsStoredUnderItsKeyAndReadBack() {
-    // Developer mode's switch shown, as Classic sidebar's is in tests (a relaunch below reads it again).
+    // Developer mode's and Classic sidebar's switches shown (a relaunch below reads them again).
     Preferences.developerModeShownDefault = true
-    defer { Preferences.developerModeShownDefault = false }
+    Preferences.classicSidebarShownDefault = true
+    defer { Preferences.developerModeShownDefault = false; Preferences.classicSidebarShownDefault = false }
     let prefs = Preferences(defaults: defaults)
     typealias K = Preferences.Keys
     let keys: [AppPreference: String] = [
@@ -169,6 +172,8 @@ final class PreferencesParityTests: XCTestCase {
   /// The "Workspace row" switch became Classic sidebar: a Mac that had the row on comes in with the
   /// Classic sidebar off (the row still shows), one that had it off with Classic sidebar on; the old key goes.
   func testWorkspaceRowSwitchBecomesClassicSidebar() {
+    Preferences.classicSidebarShownDefault = true
+    defer { Preferences.classicSidebarShownDefault = false }
     defaults.set(true, forKey: "enableWorkspaceRow")
     let rowOn = Preferences(defaults: defaults)
     XCTAssertFalse(rowOn.classicSidebar)
@@ -190,9 +195,8 @@ final class PreferencesParityTests: XCTestCase {
   /// setting it does nothing, and the stored choice waits; gaining or losing the switch flips the sidebar when the
   /// choice was on. Before a `Preferences` is made, the Locked section is on without the switch.
   func testClassicSidebarOnlyWithTheSwitch() {
-    defer { Preferences.classicSidebarShownDefault = true }
+    defer { Preferences.classicSidebarShownDefault = false }
     defaults.set(true, forKey: Preferences.Keys.classicSidebar)
-    Preferences.classicSidebarShownDefault = false
     XCTAssertTrue(Preferences.lockedSectionEnabled(in: defaults))
     let prefs = Preferences(defaults: defaults)
     var flips = 0
@@ -225,7 +229,7 @@ final class PreferencesParityTests: XCTestCase {
   /// account, or one past setup, starts with it on and the switch shown; a new account starts with it off. A stored
   /// choice, or the workspace row's from before, wins. Without the flag the switch is hidden and the sidebar off.
   func testClassicSidebarAtLaunch() {
-    defer { Preferences.classicSidebarShownDefault = true; Preferences.classicSidebarDefault = true }
+    defer { Preferences.classicSidebarShownDefault = false; Preferences.classicSidebarDefault = false }
     let flag = DewFlag.classicSidebar.rawValue
     let rows: [(label: String, stored: Bool?, row: Bool?, flags: Set<String>?, setup: Bool, shown: Bool, on: Bool)] = [
       ("flagged, nothing stored, past setup", nil, nil, [flag], true, true, true),

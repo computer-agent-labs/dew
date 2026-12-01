@@ -528,7 +528,7 @@ final class DewAccountSuites: E2ESuiteProvider {
         let oldSkipped = app.services.signInSkipped
         let oldAutoSync = sync.autoSync
         let restore = SetupRestore(app: app)
-        // As a new account sees it: Classic sidebar off (automated runs start with it on), so the pictures show the
+        // As a new account sees it: Classic sidebar off (automated runs start that way too), so the pictures show the
         // workspace row and the Locked section; each picture is taken again with it on, "-classic".
         let oldClassic = app.preferences.classicSidebar
         app.setBoolPreference(.classicSidebar, false)

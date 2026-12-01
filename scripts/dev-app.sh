@@ -133,7 +133,7 @@ label() { print -r -- "${1:h:h:h:t}/${1:t}" }
 if (( try )); then
   (( real || first || setup || signed_out )) && { print -u2 -r -- "--try doesn't go with --real-profile, --first-launch, --setup or --signed-out"; exit 2 }
   [[ -z "$backend" || "$backend" == dev ]] || { print -u2 -r -- "--try runs on the dev server only (no --backend URL)"; exit 2 }
-  (( ${app_args[(I)--skip-onboarding]} )) && { print -u2 -r -- "--try is past setup without --skip-onboarding (a tool launch: no tips, Classic sidebar on)"; exit 2 }
+  (( ${app_args[(I)--skip-onboarding]} )) && { print -u2 -r -- "--try is past setup without --skip-onboarding (a tool launch: no tips)"; exit 2 }
   [[ -z "$name" ]] && name=try
   backend=dev foreground=1
 fi
