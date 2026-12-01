@@ -208,7 +208,8 @@ final class SplitHome: NSView {
     rows = [
       Row(app: app, icon: "ellipses.bubble.fill", title: "Ask Dew", keys: { app.keycaps(.toggleAssistant) }, id: "sideView.home.askDew") { [weak app] in
         guard let app else { return }
-        show(.assistant)()
+        // Dew Agent's chat opens itself (`ShellExtras.openAskDew`); without it, the panel with only its composer.
+        if AppExtras.shell?.openAskDew(app) != true { show(.assistant)() }
       },
       Row(app: app, icon: "puzzlepiece.extension.fill", title: "Extensions", keys: { app.keycaps(.toggleExtensionsManager) },
           id: "sideView.home.extensions", action: show(.extensions)),
