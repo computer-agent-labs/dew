@@ -8,7 +8,8 @@ private final class Loaded { var ids: [String] = [] }
 
 /// The Extensions panel (⌥E): "+" offers the Chrome Web Store and,
 /// under a divider, Load unpacked; an empty panel offers the Web Store alone; the tiles sit about
-/// three a row with their pin on the tile, Passwords and the ad blocker on the grid's first two columns.
+/// three a row with their pin on the tile, Passwords and the ad blocker on the grid's first two columns (a lone ad blocker
+/// on the first).
 extension UISuites {
   func addExtensionsManagerTests(_ s: E2ESuite) {
     s.test("extensions panel: + offers the Chrome Web Store and Load unpacked, an empty panel offers the Web Store, and tiles sit three a row with the pin on the tile",
@@ -112,7 +113,7 @@ extension UISuites {
         model.setPinned(first, in: system.currentWorkspaceID, pinned: wasPinned)
       }
 
-      try await ctx.step("Passwords and the ad blocker on the grid's first two columns at any width with two or more, each tile the grid's size; stacked in one column") {
+      try await ctx.step("Passwords and the ad blocker on the grid's first two columns at any width with two or more, each tile the grid's size, a lone ad blocker on the first; stacked in one column") {
         let (pm, blocker) = (box.ids[3], box.ids[4])  // the grid below keeps three or more
         let (pmBefore, blockerBefore) = (model.settings.defaultPasswordManager, model.settings.defaultAdBlocker)
         ctx.onCleanup {
@@ -133,6 +134,16 @@ extension UISuites {
           let top = all.map(\.minY).max() ?? 0  // window coordinates: y grows upward
           return all.filter { abs($0.minY - top) < 2 }.sorted { $0.minX < $1.minX }
         }
+        /// `name`'s title whole (its label as wide as its words need, not ellipsized) and inside the panel.
+        @MainActor func expectTitleWhole(_ name: String, at label: String) throws -> NSRect {
+          let zone = try ctx.unwrap(E2EViewFrames.frame("extension.section.global", in: w), "Active everywhere")
+          let text = try ctx.unwrap(E2EViewFrames.frame("extension.sectionTitle.\(name)", in: w), "\(name)'s text")
+          let whole = wrappingLabel(name, font: .systemFont(ofSize: 13, weight: .medium), lines: 1).intrinsicContentSize.width
+          ctx.expect(text.width >= whole - 0.5, "\(name) isn't cut off at \(label)", "\(text.width) for \(whole)")
+          // The label's cell keeps 2 pt each side of the words, which may run past the panel's content.
+          ctx.expect(text.minX >= zone.minX - 2.5 && text.maxX <= zone.maxX + 2.5, "\(name) inside the panel at \(label)", "\(text), zone \(zone)")
+          return text
+        }
         /// Passwords over the grid's first column and the ad blocker over its second, both a grid tile's size, and both titles
         /// whole, apart and in the panel.
         @MainActor func expectOnColumns(_ label: String) throws {
@@ -152,33 +163,35 @@ extension UISuites {
             ctx.expect(abs(t.width - first.width) < 0.5 && abs(t.height - first.height) < 0.5, "a default tile the grid's size at \(label)",
                        "default \(t.size), grid \(first.size)")
           }
-          var texts: [NSRect] = []
-          for name in ["Passwords", "Ad blocker"] {
-            let text = try ctx.unwrap(E2EViewFrames.frame("extension.sectionTitle.\(name)", in: w), "\(name)'s text")
-            let whole = (name as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .medium)]).width
-            ctx.expect(text.width >= whole - 1, "\(name) isn't cut off at \(label)", "\(text.width) for \(whole)")
-            ctx.expect(text.minX >= zone.minX - 0.5 && text.maxX <= zone.maxX + 0.5, "\(name) inside the panel at \(label)", "\(text), zone \(zone)")
-            texts.append(text)
-          }
+          let texts = try ["Passwords", "Ad blocker"].map { try expectTitleWhole($0, at: label) }
           ctx.expect(texts[0].maxX < texts[1].minX, "the titles apart at \(label)", "\(texts[0]) \(texts[1])")
+        }
+        /// Dew's own passwords (the usual default, no extension tile): the ad blocker alone on the grid's first column, its
+        /// title whole; then Passwords back.
+        @MainActor func expectAloneOnFirst(_ label: String) async throws {
+          model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+          try await ctx.waitUntil("the ad blocker alone at \(label), the old password manager in the grid", timeout: 3) {
+            guard let old = E2EViewFrames.frame("extension.tile.\(pm)", in: w), let zone = E2EViewFrames.frame("extension.section.global", in: w) else { return false }
+            return zone.contains(old)
+          }
+          await ctx.sleep(0.3)
+          let alone = try ctx.unwrap(E2EViewFrames.frame("extension.tile.\(blocker)", in: w), "the ad blocker's tile")
+          let first = try ctx.unwrap(try gridRow().first, "the grid's first column")
+          ctx.expect(abs(alone.minX - first.minX) < 0.5 && abs(alone.width - first.width) < 0.5,
+                     "a lone ad blocker on the first column at \(label)", "\(alone) vs \(first)")
+          let text = try expectTitleWhole("Ad blocker", at: label)
+          ctx.expect(text.minX >= alone.minX - 2.5, "its title starts over its tile at \(label)", "\(text) over \(alone)")
+          _ = ctx.capture(w, "extensions-defaults-alone-\(label.replacingOccurrences(of: " ", with: ""))")
+          model.setDefaultPasswordManager(pm)
+          try await ctx.waitUntil("Passwords back at \(label)", timeout: 3) { tiles().map { abs($0.0.minY - $0.1.minY) < 2 } ?? false }
+          await ctx.sleep(0.3)
         }
         try await ctx.waitUntil("their tiles", timeout: 5) { tiles() != nil }
         await ctx.sleep(0.3)
         let row400 = try gridRow()
         ctx.expectEqual(row400.count, 3, "three columns at 400 pt")
         try expectOnColumns("400 pt")
-        // Dew's own passwords (the usual default, no extension tile): the ad blocker alone, still on the second column.
-        model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
-        try await ctx.waitUntil("the ad blocker alone, the old password manager in the grid", timeout: 3) {
-          guard let old = E2EViewFrames.frame("extension.tile.\(pm)", in: w), let zone = E2EViewFrames.frame("extension.section.global", in: w) else { return false }
-          return zone.contains(old)
-        }
-        await ctx.sleep(0.3)
-        let alone = try ctx.unwrap(E2EViewFrames.frame("extension.tile.\(blocker)", in: w), "the ad blocker's tile")
-        let secondColumn = try ctx.unwrap(try gridRow().dropFirst().first, "the grid's second column")
-        ctx.expect(abs(alone.minX - secondColumn.minX) < 0.5, "a lone ad blocker on the second column", "\(alone.minX) vs \(secondColumn.minX)")
-        model.setDefaultPasswordManager(pm)
-        try await ctx.waitUntil("Passwords back", timeout: 3) { tiles().map { abs($0.0.minY - $0.1.minY) < 2 } ?? false }
+        try await expectAloneOnFirst("400 pt")
         _ = ctx.capture(w, "extensions-defaults")
 
         // Wide (586 pt, where they could stack): still one row, on the first two of five columns.
@@ -187,6 +200,7 @@ extension UISuites {
         await ctx.sleep(0.3)
         try expectOnColumns("580 pt")
         _ = ctx.capture(w, "extensions-defaults-580")
+        try await expectAloneOnFirst("580 pt")
 
         // Two columns: still on them, the titles running over beside their columns.
         panel.width = 240
@@ -194,6 +208,7 @@ extension UISuites {
         await ctx.sleep(0.3)
         try expectOnColumns("240 pt")
         _ = ctx.capture(w, "extensions-defaults-240")
+        try await expectAloneOnFirst("240 pt")
 
         // One column: one above the other, still a grid tile's size.
         panel.width = 220

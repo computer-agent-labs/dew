@@ -662,7 +662,7 @@ final class ExtensionsManager: NSView {
       let title = SectionTitle(app: app, title: isPasswords ? "Passwords" : "Ad blocker", icon: isPasswords ? "key.fill" : "shield.checkerboard",
                                scale: 0.9)
       let tile = ExtensionManagerTile(app: app, system: system, info: info, scope: .global, workspaceID: workspaceID, draggable: false)
-      let view = DefaultSection(title: title, tile: tile, isPasswords: isPasswords)
+      let view = DefaultSection(title: title, tile: tile)
       view.hover = { [weak self, weak title] on in
         guard let self else { return }
         self.hoveredDefault = on ? info.id : nil
@@ -744,18 +744,18 @@ final class ExtensionsManager: NSView {
     }
   }
 
-  /// Passwords and the ad blocker (`defaultsRow`) side by side on the grids' first two columns, 8 pt apart and 1 pt in
-  /// as the grids are, each tile a grid tile's size; one above the other, 10 pt apart,
-  /// only when the grid has one column. Each slot is always there, so a lone ad blocker still sits on column 2.
+  /// Passwords and the ad blocker (`defaultsRow`) side by side on the grids' first columns, 8 pt apart and 1 pt in as the
+  /// grids are, each tile a grid tile's size: Passwords on column 1 and the ad blocker on column 2, or whichever is set
+  /// alone on column 1 (a lone ad blocker on column 2 looks broken). One above the other, 10 pt apart, only when the
+  /// grid has one column.
   final class DefaultsRow: NSView {
-    private let passwords: DefaultSection?
-    private let blocker: DefaultSection?
+    /// Passwords then the ad blocker, each only when set: their columns, left to right.
+    private let sections: [DefaultSection]
 
     init(passwords: DefaultSection?, blocker: DefaultSection?) {
-      self.passwords = passwords
-      self.blocker = blocker
+      sections = [passwords, blocker].compactMap { $0 }
       super.init(frame: .zero)
-      for view in [passwords, blocker].compactMap({ $0 }) { addSubview(view) }
+      for view in sections { addSubview(view) }
     }
 
     @available(*, unavailable)
@@ -768,7 +768,7 @@ final class ExtensionsManager: NSView {
 
     func height(width: CGFloat) -> CGFloat {
       let c = columns(width)
-      let heights = [passwords, blocker].compactMap { $0?.height(tileWidth: c.width) }
+      let heights = sections.map { $0.height(tileWidth: c.width) }
       if c.count >= 2 { return heights.max() ?? 0 }
       return heights.reduce(0, +) + CGFloat(max(0, heights.count - 1)) * 10
     }
@@ -776,15 +776,15 @@ final class ExtensionsManager: NSView {
     override func layout() {
       super.layout()
       let c = columns(bounds.width)
-      if c.count >= 2 {
-        // `HStack(alignment: .firstTextBaseline)`: both titles are the same row, so their tops line up.
-        passwords?.frame = CGRect(x: 1, y: 0, width: c.width, height: passwords?.height(tileWidth: c.width) ?? 0)
-        blocker?.frame = CGRect(x: 1 + c.width + ExtensionsManager.tileSpacing, y: 0, width: c.width,
-                                height: blocker?.height(tileWidth: c.width) ?? 0)
-      } else {
-        var y: CGFloat = 0
-        for section in [passwords, blocker].compactMap({ $0 }) {
-          let h = section.height(tileWidth: c.width)
+      var y: CGFloat = 0
+      for (column, section) in sections.enumerated() {
+        let h = section.height(tileWidth: c.width)
+        // Column 2's title runs over to the left so it never meets column 1's, which runs right into the gap.
+        section.titleRunsLeft = c.count >= 2 && column > 0
+        if c.count >= 2 {
+          // `HStack(alignment: .firstTextBaseline)`: both titles are the same row, so their tops line up.
+          section.frame = CGRect(x: 1 + CGFloat(column) * (c.width + ExtensionsManager.tileSpacing), y: 0, width: c.width, height: h)
+        } else {
           section.frame = CGRect(x: 1, y: y, width: c.width, height: h)
           y += h + 10
         }
@@ -792,20 +792,20 @@ final class ExtensionsManager: NSView {
     }
   }
 
-  /// Passwords or the ad blocker (`defaultSection`): its title, whole over its tile's width (when wider, Passwords' runs
-  /// over to the right and the ad blocker's to the left), and 7 pt under it its tile, the grids' tiles' size; ⌘-hovering it
-  /// shows ⌘P's keycaps on Passwords.
+  /// Passwords or the ad blocker (`defaultSection`): its title, whole over its tile's width (when wider, it runs over to
+  /// the right, or to the left on the row's second column: `titleRunsLeft`), and 7 pt under it its tile, the grids'
+  /// tiles' size; ⌘-hovering it shows ⌘P's keycaps on Passwords.
   final class DefaultSection: NSView {
     let title: SectionTitle
     let tile: ExtensionManagerTile
-    let isPasswords: Bool
+    /// Set by `DefaultsRow` from the section's column.
+    var titleRunsLeft = false { didSet { if titleRunsLeft != oldValue { needsLayout = true } } }
     var hover: ((Bool) -> Void)?
     private var tracking: NSTrackingArea?
 
-    init(title: SectionTitle, tile: ExtensionManagerTile, isPasswords: Bool) {
+    init(title: SectionTitle, tile: ExtensionManagerTile) {
       self.title = title
       self.tile = tile
-      self.isPasswords = isPasswords
       super.init(frame: .zero)
       addSubview(title)
       addSubview(tile)
@@ -823,7 +823,7 @@ final class ExtensionsManager: NSView {
       let w = bounds.width
       let natural = title.naturalWidth
       let tw = max(w, natural)
-      title.frame = CGRect(x: isPasswords || natural <= w ? 0 : w - natural, y: 0, width: tw, height: title.height)
+      title.frame = CGRect(x: titleRunsLeft && natural > w ? w - natural : 0, y: 0, width: tw, height: title.height)
       tile.frame = CGRect(x: 0, y: title.height + 7, width: w, height: tile.height(width: w))
     }
 
@@ -1080,7 +1080,12 @@ final class ExtensionsManager: NSView {
         SymbolImages.clear(glyph); glyph.contents = nil
       }
       let l = label.intrinsicContentSize
-      label.frame = CGRect(x: x - 2, y: rowTop + (rowHeight - l.height) / 2, width: min(l.width, bounds.width - x), height: l.height)
+      // The cell keeps 2 pt each side of its words (`naturalWidth` ends at the words): the label starts 2 pt early and,
+      // when the words fit the row, ends 2 pt past it, or a title just its row's width is cut ("Ad bloc…"). Words that
+      // don't fit are cut 4 pt inside the row, as before.
+      let fits = x + l.width - 4 <= bounds.width
+      label.frame = CGRect(x: x - 2, y: rowTop + (rowHeight - l.height) / 2, width: fits ? l.width : min(l.width, bounds.width - x),
+                           height: l.height)
       x += l.width - 4 + 8
       for cap in caps { cap.removeFromSuperlayer() }
       caps = []
