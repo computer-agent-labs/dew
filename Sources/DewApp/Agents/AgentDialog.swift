@@ -85,10 +85,21 @@ enum AgentPermissionModalView {
   /// What a password manager's own pages let an agent see, said on their card.
   static let passwordManagerText = "This is your password manager: the agent could see your logins."
 
-  /// What must be read first, each on a line of its own: `signerText`, then, for a password manager's pages,
-  /// `passwordManagerText`.
+  /// What an extension's own pages let an agent use, when the extension reaches the person's other sites: a warning
+  /// line on their card.
+  static let reachesOtherSitesText = "It can use this extension's access to your other sites."
+
+  /// The line an extension's own pages add to a card: a password manager's what it holds, else, for one that reaches
+  /// other sites, `reachesOtherSitesText`; nil for any other site, or an extension with no such access.
+  static func extensionLine(_ site: String) -> String? {
+    if AgentSite.isPasswordManager(site) { return passwordManagerText }
+    return AgentSite.reachesOtherSites(site) ? reachesOtherSitesText : nil
+  }
+
+  /// What must be read first, each on a line of its own: `signerText`, then, for an extension's own pages,
+  /// `extensionLine`.
   static func noticeText(_ question: AgentQuestion) -> String? {
-    let manager = question.kind != .workspace && AgentSite.isPasswordManager(question.site) ? passwordManagerText : nil
+    let manager = question.kind != .workspace ? extensionLine(question.site) : nil
     let lines = [signerText(question.agent), manager].compactMap { $0 }
     return lines.isEmpty ? nil : lines.joined(separator: "\n")
   }

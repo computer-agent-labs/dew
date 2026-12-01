@@ -563,6 +563,8 @@ const ExtensionActionExports& ExtensionAction() {
   if ((self = [super init])) {
     _permissions = @[];
     _addedPermissions = @[];
+    _apiPermissions = @[];
+    _hostPermissions = @[];
   }
   return self;
 }

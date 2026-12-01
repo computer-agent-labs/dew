@@ -9,7 +9,32 @@ public enum AgentSite {
 
   /// An installed extension Dew knows by id: its name, and whether it's a password manager (`AgentDebugExtensions`).
   /// Set by the app (`ExtensionsSystem`); nil for an id it doesn't know.
-  @MainActor public static var installedExtension: (String) -> (name: String, passwordManager: Bool)? = { _ in nil }
+  @MainActor public static var installedExtension: (String) -> (name: String, passwordManager: Bool, reachesOtherSites: Bool)? = { _ in nil }
+
+  /// API permissions that reach nothing of the person's beyond the extension itself: its own storage, timers,
+  /// notifications, menus, side panel, offscreen documents, and the like. Any other counts as reaching their sites or
+  /// browsing (deny by default: `management`, `nativeMessaging`, `clipboardRead`, `downloads`, `identity`, `privacy`,
+  /// `cookies`, `tabs`, `scripting`, `debugger`…).
+  static let harmlessAPIs: Set<String> = ["storage", "unlimitedStorage", "alarms", "notifications", "contextMenus", "i18n", "sidePanel",
+                                          "offscreen", "idle", "power", "tts", "fontSettings", "system.cpu", "system.memory",
+                                          "system.display", "system.storage", "gcm", "background"]
+
+  /// Whether an extension can reach the person's other sites (its own pages' card says so): a host
+  /// permission or content script's match (its own `chrome-extension://` pages aside), any API permission but the
+  /// harmless ones, or permissions Dew couldn't read (`known` false).
+  public static func reachesOtherSites(apiPermissions: [String], hostPermissions: [String], known: Bool = true) -> Bool {
+    guard known else { return true }
+    return hostPermissions.contains { !$0.lowercased().hasPrefix("chrome-extension://") } || apiPermissions.contains { !harmlessAPIs.contains($0) }
+  }
+
+  /// Whether a site is an extension's own pages whose extension can reach the person's other sites (not a password
+  /// manager's: its card says what it holds instead).
+  @MainActor public static func reachesOtherSites(_ site: String) -> Bool {
+    guard let id = extensionID(ofSite: site) else { return false }
+    // One Dew doesn't know: what it reaches can't be told, so the card says it may.
+    guard let installed = installedExtension(id) else { return true }
+    return !installed.passwordManager && installed.reachesOtherSites
+  }
 
   /// The extension whose own pages a site is (`chrome-extension://<id>`, as `site(of:)` gives it): its id.
   public static func extensionID(ofSite site: String) -> String? { ExtensionFrames.extensionID(of: site) }

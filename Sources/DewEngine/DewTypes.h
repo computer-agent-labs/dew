@@ -465,6 +465,12 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, copy, nullable) NSURL* homepageURL;
 @property(nonatomic) BOOL unpacked;
 @property(nonatomic, copy) NSArray<NSString*>* permissions;
+/// Its API permissions by name ("cookies", "tabs") and its host permissions as patterns ("<all_urls>",
+/// "https://*.example.com/*"), as chrome.management gives them.
+@property(nonatomic, copy) NSArray<NSString*>* apiPermissions;
+@property(nonatomic, copy) NSArray<NSString*>* hostPermissions;
+/// chrome.management answered for it: its permissions above are what it has (else unknown, treated as reaching sites).
+@property(nonatomic) BOOL permissionsKnown;
 /// Chrome turned it off until the user accepts what its update asks for (Chrome's "permissions increase").
 @property(nonatomic) BOOL needsPermissionApproval;
 /// What the update asks for, in Chrome's words ("Read and change all your data on all websites"); empty unless

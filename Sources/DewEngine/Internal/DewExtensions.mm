@@ -502,15 +502,17 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
     // when that leaves none (e.g. a granted host permission phrased differently).
     static NSString* const kScript =
         @"(async () => { const items = await chrome.developerPrivate.getExtensionsInfo({includeDisabled: true, "
-         "includeTerminated: true}); const escalated = new Set(); try { for (const m of await chrome.management.getAll()) "
-         "if (m.disabledReason === 'permissions_increase') escalated.add(m.id); } catch (e) {} const out = []; "
+         "includeTerminated: true}); const escalated = new Set(); const access = {}; try { for (const m of await "
+         "chrome.management.getAll()) { if (m.disabledReason === 'permissions_increase') escalated.add(m.id); "
+         "access[m.id] = {apis: m.permissions || [], hosts: m.hostPermissions || []}; } } catch (e) {} const out = []; "
          "for (const i of items.filter(i => i.type === 'EXTENSION')) { const perms = ((i.permissions && "
          "i.permissions.simplePermissions) || []).map(p => p.message); let added = null; if (escalated.has(i.id) && "
          "i.state !== 'ENABLED') { let all = []; try { all = await chrome.management.getPermissionWarningsById(i.id); } "
          "catch (e) {} added = all.filter(m => !perms.includes(m)); if (!added.length) added = all; } "
          "out.push({id: i.id, name: i.name, version: i.version, description: i.description || '', state: i.state, "
          "location: i.location, path: i.prettifiedPath || '', options: i.optionsPage ? i.optionsPage.url : '', home: "
-         "(i.homePage && i.homePage.url) || '', perms, added, incognito: i.incognitoAccess ? (i.incognitoAccess.isEnabled "
+         "(i.homePage && i.homePage.url) || '', perms, added, known: !!access[i.id], apis: (access[i.id] || {}).apis || [], hosts: "
+         "(access[i.id] || {}).hosts || [], incognito: i.incognitoAccess ? (i.incognitoAccess.isEnabled "
          "? (i.incognitoAccess.isActive ? 1 : 0) : -1) : -1}); } return out; })()";
     [page evaluateJavaScript:kScript
                  userGesture:NO
@@ -611,6 +613,10 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
     g_incognito[identifier] = [i[@"incognito"] isKindOfClass:NSNumber.class] ? i[@"incognito"] : @(-1);
     g_locations[identifier] = [i[@"location"] isKindOfClass:NSString.class] ? i[@"location"] : @"";
     info.permissions = [i[@"perms"] isKindOfClass:NSArray.class] ? i[@"perms"] : @[];
+    info.apiPermissions = [i[@"apis"] isKindOfClass:NSArray.class] ? i[@"apis"] : @[];
+    info.hostPermissions = [i[@"hosts"] isKindOfClass:NSArray.class] ? i[@"hosts"] : @[];
+    // chrome.management didn't answer for it (it threw, or doesn't list it): what it reaches is unknown.
+    info.permissionsKnown = [i[@"known"] isKindOfClass:NSNumber.class] && [i[@"known"] boolValue];
     if ([i[@"added"] isKindOfClass:NSArray.class]) {
       info.needsPermissionApproval = YES;
       NSMutableArray<NSString*>* added = [NSMutableArray array];
@@ -634,6 +640,19 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
     }
     if ([manifest isKindOfClass:NSDictionary.class]) {
       g_manifests[identifier] = manifest;
+      // Its content scripts' pages reach it too (a page of its own can message them, `tabs.sendMessage`, with no
+      // permission): their matches count with its host permissions.
+      NSMutableArray<NSString*>* hosts = [info.hostPermissions mutableCopy];
+      id scripts = manifest[@"content_scripts"];
+      for (id script in [scripts isKindOfClass:NSArray.class] ? scripts : @[]) {
+        id matches = [script isKindOfClass:NSDictionary.class] ? script[@"matches"] : nil;
+        for (id match in [matches isKindOfClass:NSArray.class] ? matches : @[]) {
+          if ([match isKindOfClass:NSString.class] && ![hosts containsObject:match]) {
+            [hosts addObject:match];
+          }
+        }
+      }
+      info.hostPermissions = hosts;
       NSDictionary* action = ActionDict(manifest);
       NSString* popup = [action[@"default_popup"] isKindOfClass:NSString.class] ? action[@"default_popup"] : nil;
       info.hasPopup = popup.length > 0;
@@ -641,6 +660,8 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
       info.iconPNG = ReadPNG(dir, LargestIconPath(manifest[@"icons"])) ?: ReadPNG(dir, LargestIconPath(action[@"default_icon"]));
     } else {
       info.hasPopup = NO;
+      // Its content scripts can't be read: what it reaches is unknown.
+      info.permissionsKnown = NO;
     }
     [list addObject:info];
   }

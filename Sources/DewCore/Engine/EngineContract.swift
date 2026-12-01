@@ -1140,11 +1140,18 @@ public struct ExtensionInfo: Identifiable, Hashable, Sendable {
   /// doesn't need the user. Enabling it is refused; `ExtensionsController.acceptNewPermissions` grants and enables.
   public var newPermissions: [String]?
   public var needsPermissionApproval: Bool { newPermissions != nil }
+  /// Its API permissions by name ("cookies", "tabs") and host permissions as patterns ("<all_urls>"), as
+  /// `chrome.management` gives them: what it can reach beyond its own pages (`AgentSite.reachesOtherSites`).
+  public var apiPermissions: [String]
+  public var hostPermissions: [String]
+  /// Whether the engine could read them (`chrome.management` answered): false is treated as reaching other sites.
+  public var permissionsKnown: Bool
   public init(id: String, name: String, version: String, description: String, isEnabled: Bool, iconPNG: Data?, hasPopup: Bool, optionsURL: URL?, homepageURL: URL?, isUnpacked: Bool, permissions: [String],
-              newPermissions: [String]? = nil) {
+              newPermissions: [String]? = nil, apiPermissions: [String] = [], hostPermissions: [String] = [], permissionsKnown: Bool = true) {
     self.id = id; self.name = name; self.version = version; self.description = description; self.isEnabled = isEnabled
     self.iconPNG = iconPNG; self.hasPopup = hasPopup; self.optionsURL = optionsURL; self.homepageURL = homepageURL
     self.isUnpacked = isUnpacked; self.permissions = permissions; self.newPermissions = newPermissions
+    self.apiPermissions = apiPermissions; self.hostPermissions = hostPermissions; self.permissionsKnown = permissionsKnown
   }
 }
 

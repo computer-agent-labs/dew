@@ -875,8 +875,10 @@ final class AgentPermissionTests: XCTestCase {
     let bitwarden = "nngceckbapebfimnlniiiahkandclblb", mine = "kmjfkfpelhgmgoaljcljlfhpkdeikdph"
     let before = AgentSite.installedExtension
     defer { AgentSite.installedExtension = before }
+    let quiet = "ccccddddeeeeffffgggghhhhiiiijjjj"
     AgentSite.installedExtension = { id in
-      [bitwarden: ("Bitwarden", true), mine: ("Tab Tidy", false)][id].map { (name: $0.0, passwordManager: $0.1) }
+      [bitwarden: ("Bitwarden", true, true), mine: ("Tab Tidy", false, true), quiet: ("Notes", false, false)][id]
+        .map { (name: $0.0, passwordManager: $0.1, reachesOtherSites: $0.2) }
     }
     let site = AgentSite.site(of: URL(string: "chrome-extension://\(bitwarden)/popup/index.html"))
     XCTAssertEqual(site, "chrome-extension://\(bitwarden)", "asked about like any site")
@@ -890,6 +892,33 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertFalse(AgentSite.isPasswordManager("github.com"))
     XCTAssertEqual(AgentSite.shownAddress(URL(string: "chrome-extension://\(mine)/options.html")!), "Tab Tidy (browser extension)")
     XCTAssertEqual(AgentSite.shownAddress(URL(string: "https://github.com/x")!), "https://github.com/x")
+
+    // The card's warning line: an extension that reaches other sites; a
+    // password manager says what it holds instead; none for one without such access, or the web.
+    XCTAssertTrue(AgentSite.reachesOtherSites("chrome-extension://\(mine)"))
+    XCTAssertFalse(AgentSite.reachesOtherSites("chrome-extension://\(bitwarden)"), "a password manager's own line instead")
+    XCTAssertFalse(AgentSite.reachesOtherSites("chrome-extension://\(quiet)"), "none: the card stays short")
+    XCTAssertFalse(AgentSite.reachesOtherSites("github.com"))
+    let reach: [(String, [String], [String], Bool)] = [
+      ("every site", [], ["<all_urls>"], true),
+      ("one site", [], ["https://*.example.com/*"], true),
+      ("its own pages only", [], ["chrome-extension://\(mine)/*"], false),
+      ("cookies", ["cookies"], [], true), ("tabs", ["tabs", "storage"], [], true), ("scripting", ["scripting"], [], true),
+      ("history", ["history"], [], true), ("debugger", ["debugger"], [], true), ("user scripts", ["userScripts"], [], true),
+      ("storage and alarms only", ["storage", "alarms", "notifications"], [], false),
+      ("its own menus, side panel and words", ["contextMenus", "sidePanel", "i18n"], [], false),
+      // Deny by default: any API not known to stay inside the extension.
+      ("management", ["management"], [], true), ("native messaging", ["nativeMessaging"], [], true),
+      ("clipboard", ["clipboardRead"], [], true), ("downloads", ["downloads"], [], true), ("identity", ["identity"], [], true),
+      ("a permission Dew has never heard of", ["somethingNew"], [], true),
+      ("a content script's sites (counted with its hosts)", ["storage"], ["https://mail.example.com/*"], true),
+      ("nothing", [], [], false),
+    ]
+    for (label, apis, hosts, reaches) in reach {
+      XCTAssertEqual(AgentSite.reachesOtherSites(apiPermissions: apis, hostPermissions: hosts), reaches, label)
+    }
+    XCTAssertTrue(AgentSite.reachesOtherSites(apiPermissions: [], hostPermissions: [], known: false), "permissions Dew couldn't read: it may")
+    XCTAssertTrue(AgentSite.reachesOtherSites("chrome-extension://aaaabbbbccccddddeeeeffffgggghhhh"), "an extension Dew doesn't know: it may")
 
     // Settings › Agent access: named, with an extension's mark; two unknown extensions stay two rows.
     let rows = AgentAccessText.rows([grant(.always, site: "chrome-extension://\(bitwarden)"),
@@ -978,7 +1007,7 @@ final class AgentPermissionTests: XCTestCase {
     defer { AgentSite.installedExtension = before }
     AgentSite.installedExtension = { id in
       ["nngceckbapebfimnlniiiahkandclblb": ("Bitwarden", true), "kmjfkfpelhgmgoaljcljlfhpkdeikdph": ("Tab Tidy", false)][id]
-        .map { (name: $0.0, passwordManager: $0.1) }
+        .map { (name: $0.0, passwordManager: $0.1, reachesOtherSites: false) }
     }
     let store = makeStore()
     store.record(grant(.always, site: "github.com", everySite: true), session: claude.session)

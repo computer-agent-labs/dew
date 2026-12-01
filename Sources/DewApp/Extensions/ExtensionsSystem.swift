@@ -207,7 +207,8 @@ final class ExtensionsSystem {
     let model = self.model
     AgentSite.installedExtension = { [weak model] id in
       guard let model, let info = model.info(id) else { return nil }
-      return (info.name, AgentDebugExtensions.isPasswordManager(info, chosen: model.settings.defaultPasswordManager))
+      return (info.name, AgentDebugExtensions.isPasswordManager(info, chosen: model.settings.defaultPasswordManager),
+              AgentSite.reachesOtherSites(apiPermissions: info.apiPermissions, hostPermissions: info.hostPermissions, known: info.permissionsKnown))
     }
     commands.env.extensions = self
     controller.onChange = { [weak self] in self?.installedDidChange() }
@@ -801,8 +802,16 @@ final class ExtensionsSystem {
   /// Allow / Remove (`allow`) or Deny / Keep; Esc and a click outside answer no (`modalDidChange`). The prompt comes on
   /// its own, so a yes within a double-click interval of it appearing is ignored (a click or ⏎ meant for the page, as
   /// Chrome's own input protection does).
+  /// What an agent's click on an extension's request hears (`AgentInput.refused`): its Allow, or Remove on its asking
+  /// to remove itself.
+  static let promptPersonOnly = "Only you can allow what an extension asks for."
+  static let removalPersonOnly = "Only you can remove an extension."
+
   func answerExtensionPrompt(allow: Bool) {
     guard let request = pendingPrompt else { return }
+    // The person's alone: an agent's `dew ui click` on Allow (after its press on the extension's own page asked) is
+    // refused; turning it down is anyone's.
+    if allow, AgentInput.refuse(request.kind == .removal ? Self.removalPersonOnly : Self.promptPersonOnly) { return }
     if allow, Date().timeIntervalSince(promptShownAt) < max(0.5, NSEvent.doubleClickInterval) { return }
     // Removing: Dew's own uninstall when Dew lists it, so it leaves every profile's workspaces too (Chrome's would remove
     // only this profile's copy, which the profile sync installs again). Chrome hears no.
@@ -814,6 +823,8 @@ final class ExtensionsSystem {
     }
     request.respond(allow: allow)
     finishExtensionPrompt()
+    // A permission granted at run time: Dew's list (what the extension reaches, `AgentSite.reachesOtherSites`) catches up.
+    if allow, request.kind == .permissions { Task { [weak self] in await self?.controller.refresh() } }
   }
 
   private func finishExtensionPrompt() {

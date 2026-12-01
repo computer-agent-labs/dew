@@ -190,7 +190,8 @@ final class CEFExtensionsController: ExtensionsController {
     ExtensionInfo(id: e.identifier, name: e.name, version: e.version, description: e.extensionDescription, isEnabled: e.enabled,
                   iconPNG: e.iconPNG, hasPopup: e.hasPopup, optionsURL: e.optionsURL, homepageURL: e.homepageURL,
                   isUnpacked: e.unpacked, permissions: e.permissions,
-                  newPermissions: e.needsPermissionApproval ? e.addedPermissions : nil)
+                  newPermissions: e.needsPermissionApproval ? e.addedPermissions : nil,
+                  apiPermissions: e.apiPermissions, hostPermissions: e.hostPermissions, permissionsKnown: e.permissionsKnown)
   }
 
   func refresh() async {
