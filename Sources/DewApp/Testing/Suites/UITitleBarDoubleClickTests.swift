@@ -355,10 +355,6 @@ extension UISuites {
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let commands = try ctx.unwrap(E2EDrivers.commands, "command driver")
-      // After the double-click tests in the same launch, AppKit handed the next clicks to the view without asking
-      // `acceptsFirstMouse`, so the breadcrumb took a first click; deactivating first, in background mode, brings the
-      // check back.
-      if E2EBackground.enabled { NSApp.deactivate() }
       let ids = try await ctx.workspace(d, "Title bar first click", tree: [("t", [])], urls: [try ctx.fixture("/theme/red.html")])
       try await ctx.clickRow(d, w, ids["t"])
       _ = try await ctx.readyBrowser(d, w, ids["t"])

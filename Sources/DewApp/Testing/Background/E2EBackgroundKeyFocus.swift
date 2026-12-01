@@ -71,6 +71,7 @@ enum E2EBackgroundKeyFocus {
       let ours = MainActor.assumeIsolated { () -> Bool in
         guard held > 0 else { return false }
         held -= 1
+        if held == 0 { leaveAsReleased() }
         return true
       }
       if ours { return 0 }
@@ -79,6 +80,36 @@ enum E2EBackgroundKeyFocus {
     method_setImplementation(releaseMethod, imp_implementationWithBlock(releaseBlock))
     installed = true
     E2EBackground.log("key focus: -[NSApplication _stealKeyFocusWithOptions:] / -_releaseKeyFocus replaced")
+  }
+
+  /// Dew as a real release leaves it. While a stolen focus is held AppKit counts Dew active, so a window made key then
+  /// (a popover handing the key back to its window as it closes) stays recorded as Dew's key window after the release,
+  /// with `isKeyWindow` false; AppKit then takes the next click in that window as one in the app's key window and never
+  /// asks `acceptsFirstMouse`. Really behind another app, Dew keeps no such window: deactivated, once nothing holds the
+  /// focus again. On the next turn, outside AppKit's `resignKeyWindow`, which calls the release.
+  ///
+  /// A background run still counts Dew as in front (`PanelKeyboard.frontOverride`): the deactivation resigns the
+  /// browser window that was key to Dew (dimmed, its toasts faded), so on the next turn it's told it's key again, as
+  /// `ensureForeground` tells it. AppKit keeps no key window, so the next click still asks `acceptsFirstMouse`.
+  private static func leaveAsReleased() {
+    DispatchQueue.main.async {
+      MainActor.assumeIsolated {
+        guard held == 0, keyboard() == .withFrontApp else { return }
+        let looksKey = PanelKeyboard.frontOverride == true
+          ? NSApp.windows.filter { ($0.windowController as? MainWindowController)?.app.isKeyWindow == true }.map(\.windowNumber) : []
+        NSApp.deactivate()
+        guard !looksKey.isEmpty else { return }
+        DispatchQueue.main.async {
+          MainActor.assumeIsolated {
+            guard PanelKeyboard.frontOverride == true, NSApp.keyWindow == nil else { return }
+            for window in NSApp.windows where looksKey.contains(window.windowNumber) && window.isVisible {
+              guard let controller = window.windowController as? MainWindowController, !controller.app.isKeyWindow else { continue }
+              controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: window))
+            }
+          }
+        }
+      }
+    }
   }
 
   private static var watching = false
