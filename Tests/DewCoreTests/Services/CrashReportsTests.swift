@@ -71,7 +71,8 @@ final class CrashReportsTests: XCTestCase {
     XCTAssertEqual(summary.appCrashedAt, try report("Retired/Dew-2026-10-29-010506.ips")?.time)
     XCTAssertEqual(summary.pageCrashes, 0)
     let found = CrashReports.reports(in: folders, since: Self.run.launchedAt, appName: "Dew", appBundleID: Self.appID, limits: .init())
-    XCTAssertEqual(found.read, 5, "Dew's own reports only: the helper's and another app's (named after it) aren't opened")
+    XCTAssertEqual(found.read, 5,
+                   "Dew's own reports only: the helper's and another app's (named after it) aren't opened")
     XCTAssertEqual(found.crashes.count, 3, "the run's, a later process's, another boot's")
     XCTAssertNil(CrashReports.scan(folders, for: CrashReports.Run(pid: 9999, launchedAt: Self.run.launchedAt, bootSession: Self.boot),
                                    appName: "Dew", appBundleID: Self.appID))

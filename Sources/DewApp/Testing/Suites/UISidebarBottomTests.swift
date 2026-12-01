@@ -212,6 +212,7 @@ extension UISuites {
       // Restart's answers in the card (`ReadyUpdateFlow`): the same frame, the words and the button (or a spinner in its
       // place) swapped.
       ctx.onCleanup { app.services.updateCardState = .ready }
+      let cardView = { (E2EViewFrames.taggedView("sidebar.updateReady", in: w)?.superview as? UpdateReadyCard) }
       let states: [(UpdateCardState, String, String)] = [
         (.restarting, "Restarting…", "sidebar.updateReady.spinner"),
         (.downloading(version: "9.9.10"), "Downloading…", "sidebar.updateReady.spinner"),
@@ -224,16 +225,19 @@ extension UISuites {
       for (state, words, control) in states {
         app.services.updateCardState = state
         try await ctx.waitUntil("the card shows \(words)", timeout: 3) {
-          E2EViewFrames.frame(control, in: w) != nil
+          cardView()?.state == state && E2EViewFrames.frame(control, in: w) != nil
         }
         let shown = try ctx.unwrap(E2EViewFrames.frame("sidebar.updateReady", in: w), "update card showing \(words)")
         ctx.expect(shown == card, "\(words): the card keeps its frame", "\(shown) vs \(card)")
         let slot = try ctx.unwrap(E2EViewFrames.frame(control, in: w), "\(words)'s control")
-        ctx.expect(slot.maxX <= card.maxX, "\(words): the control sits in the button's place",
+        ctx.expect(slot.width == UpdateReadyCard.buttonSize && slot.maxX <= card.maxX, "\(words): the control sits in the button's place",
                    "\(slot)")
         let others = ["sidebar.updateReady.spinner", "sidebar.updateReady.tryAgain", "sidebar.updateReady.restart",
                       "sidebar.updateReady.upToDate"].filter { $0 != control }
         ctx.expect(others.allSatisfy { E2EViewFrames.frame($0, in: w) == nil }, "\(words): only its own control shows")
+        let label = cardView()?.subviews.compactMap { $0 as? NSTextField }.first?.stringValue
+        ctx.expect(label == words, "the card says \(words)", "\(label ?? "nil")")
+        ctx.expect(cardView()?.iconShowsBadge == state.showsUpdateBadge, "\(words): the update badge only beside an update")
       }
       // At the narrowest sidebar it still stays in the pages' column (the rows' pills, inside the list's bleed).
       let sidebarLayout = E2ESidebarLayout(app.layout)

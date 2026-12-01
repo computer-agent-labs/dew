@@ -3379,7 +3379,8 @@ final class TabRuntimeTests: XCTestCase {
     runtime.setVisibleTabs([tab])
     let separate = actions.createWorkspace(title: "S", icon: "s", ownProfile: true, goTo: false)
     actions.moveTab(tab, to: separate)
-    XCTAssertEqual(runtime.browser(for: tab)?.profile, .shared, "a moved page keeps its web view until reloaded")
+    XCTAssertEqual(runtime.browser(for: tab)?.profile, .shared,
+                   "a moved page keeps its web view until reloaded")
     runtime.reload(tab)
     XCTAssertEqual(runtime.browser(for: tab)?.profile, .isolated(id: separate.id.uuidString))
   }
