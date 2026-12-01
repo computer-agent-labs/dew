@@ -68,17 +68,40 @@ final class WorkspaceRowTitle: NSView {
 
   private var row: WorkspaceRowController { app.workspaceRow }
 
-  /// The circle the icon lifts on: 6 pt round an 18 pt glyph, 3 pt inside the 36 pt title.
+  /// The circle the icon lifts on: 6 pt round an 18 pt glyph, centred on the name's middle line in the 36 pt title.
   static let bubble: CGFloat = 30
   /// From the icon's column (a page row's favicon column) to the name: a page row's 5 pt, so the name starts where the
   /// pages' names do.
   static let nameGap: CGFloat = 5
-  /// The icon, its circle, chevron and dot 1.5 pt above the title's middle, level with the name.
-  static let iconLift: CGFloat = 1.5
   static let moreWidth: CGFloat = Metrics.leftIconWidth
   static let nameFont = NSFont.systemFont(ofSize: 15, weight: .semibold)
-  /// The name's middle line in the title (half its lowercase height above its baseline), from the last layout.
-  private(set) var nameMiddleY: CGFloat = 0
+  /// The incognito hat's picture's key, and how far down it its ink's middle sits (points).
+  private var drawnHat: (appearance: NSAppearance.Name, scale: CGFloat, inkMid: CGFloat)?
+
+  /// A name label's middle line in its superview (flipped): half the lowercase height above its baseline, where the eye
+  /// reads the middle of a name (design rule S6).
+  static func middleLine(of label: NSTextField) -> CGFloat {
+    label.frame.minY + label.firstBaselineOffsetFromTop - nameFont.xHeight / 2
+  }
+
+  /// The top of an icon's box (flipped) that puts the middle of `drawn`'s ink (`inkMid` down its frame) on `line`.
+  static func iconBoxTop(_ drawn: WorkspaceIconImage.Drawn, inkMid: CGFloat, on line: CGFloat) -> CGFloat {
+    line - drawn.frame.minY - inkMid
+  }
+
+  /// How far down a symbol's picture the middle of its ink sits (points): its outline's when it shows as a shape (the
+  /// outline is what the layer draws, `SymbolImages.Rendered.apply`), else its picture's.
+  static func inkMiddle(_ symbol: SymbolImages.Rendered) -> CGFloat {
+    if let outline = symbol.outline, !outline.boundingBoxOfPath.isNull { return outline.boundingBoxOfPath.midY }
+    return inkMiddle(symbol.image, height: symbol.size.height)
+  }
+
+  /// How far down a drawn icon's frame the middle of its ink sits (points): an SF Symbol's own (where `apply(to:)`
+  /// puts it, `symbolOrigin`), else its picture's.
+  static func inkMiddle(_ drawn: WorkspaceIconImage.Drawn) -> CGFloat {
+    if let symbol = drawn.symbol { return drawn.symbolOrigin.y + inkMiddle(symbol) }
+    return inkMiddle(drawn.image, height: drawn.frame.height)
+  }
 
   /// How far down `image` (`height` points tall) the middle of its ink sits, in points; the box's middle when it draws none.
   static func inkMiddle(_ image: CGImage, height: CGFloat) -> CGFloat {
@@ -309,7 +332,8 @@ final class WorkspaceRowTitle: NSView {
   }
 
   /// The icon as last drawn and what from (drawn again only when one of them changed).
-  private var drawnIcon: (key: IconKey, drawn: WorkspaceIconImage.Drawn)?
+  /// The drawn icon, and how far down its frame its ink's middle sits (points).
+  private var drawnIcon: (key: IconKey, drawn: WorkspaceIconImage.Drawn, inkMid: CGFloat)?
   private struct IconKey: Equatable {
     var icon: WorkspaceIcon
     var glyph: SpecialWorkspaceGlyph?
@@ -392,85 +416,20 @@ final class WorkspaceRowTitle: NSView {
       noteFocusRingMaskChanged()
     }
     switcherMark.frame = switcherFrame
-    // The icon in a page row's favicon column (14 pt, glyphs at their own size, wider than the box + 6 fitted, images r4).
-    let box = Metrics.workspaceTitleIconSize
-    if let workspaceIcon = shown.icon {
-      let key = IconKey(icon: workspaceIcon, glyph: shown.glyph, loaded: shown.loaded, appearance: appearance.name, scale: scale)
-      if drawnIcon?.key != key,
-         let drawn = WorkspaceIconImage.draw(workspaceIcon, glyph: shown.glyph, loaded: shown.loaded, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
-                                            maxGlyphWidth: box + 6, appearance: appearance, scale: scale) {
-        drawnIcon = (key, drawn)
-        drawn.apply(to: icon)
-        icon.contentsScale = scale
-      }
-    }
-    let drawn = drawnIcon?.drawn
     let column = CGRect(x: Metrics.tabPadding, y: 0, width: Metrics.leftIconWidth, height: bounds.height)
-    var glyph = CGRect(x: column.midX - box / 2, y: (bounds.height - box) / 2 - Self.iconLift, width: box, height: box)
-    if let drawn {
-      // The glyph's box, centred in the column (a wider glyph takes its own width).
-      let w = max(box, drawn.frame.width)
-      glyph = CGRect(x: column.midX - w / 2, y: (bounds.height - box) / 2 - Self.iconLift, width: w, height: box)
-      var place = drawn.frame.offsetBy(dx: glyph.minX + (w - box) / 2, dy: glyph.minY)
-      // A symbol: its own frame centred in the column (`SidebarIconView(ignoreSizeForIcons:)`).
-      if let x = drawn.ownWidthMinX(centredOn: column.midX) { place.origin.x = x }
-      iconUnsnapped = place
-      Self.place(icon, onWindowPixels(place))
-    }
-    icon.isHidden = drawn == nil
-    // Hovering the closed title (not during a drag or while editing) swaps the icon in place with a downward chevron
-    // (`showsChevron`): chevron.down, 12 pt semibold, primary at 75 %, centred in the icon's slot; the icon
-    // fades to 0 and shrinks to 80 %, the chevron fades in from 80 % (`.transition(.opacity.combined(with: .scale(0.8)))`),
-    // on the 0.12 s ease. The row open (`row.isVisible`), it's the icon again.
-    let showsChevron = (hovering || activeCue != nil) && !shown.rowVisible && !shown.dragging && editing == nil
-    let chevronChanged = shownChevron != nil && shownChevron != showsChevron
-    let chevronMotion = chevronChanged ? motion : nil
-    shownChevron = showsChevron
-    if drawnChevron?.appearance != appearance.name || drawnChevron?.scale != scale,
-       let image = SymbolImages.image("chevron.down", pointSize: 12, weight: .semibold, color: NSColor.labelColor.opacity(0.75),
-                                     appearance: appearance, scale: scale) {
-      image.apply(to: chevron)
-      chevron.bounds = CGRect(origin: .zero, size: image.size)
-      drawnChevron = (appearance.name, scale, Self.inkMiddle(image.image, height: image.size.height))
-    }
-    let shrunk = NSValue(caTransform3D: CATransform3DMakeScale(0.8, 0.8, 1))
-    let pressedChevron = NSValue(caTransform3D: CATransform3DMakeScale(0.88, 0.88, 1))
-    let whole = NSValue(caTransform3D: CATransform3DIdentity)
-    let chevronTransform = showsChevron ? (tourPressed ? pressedChevron : whole) : shrunk
-    let chevronTransformMotion = chevronChanged ? motion : (pressedChanged ? pressMotion : nil)
-    LayerMotion.set(chevron, "opacity", to: showsChevron ? 1 : 0, animation: chevronMotion)
-    LayerMotion.replace(chevron, "transform", to: chevronTransform, animation: chevronTransformMotion)
-    LayerMotion.set(icon, "opacity", to: showsChevron ? 0 : 1, animation: chevronMotion)
-    LayerMotion.replace(icon, "transform", to: showsChevron ? shrunk : whole, animation: chevronMotion)
-    chevronMark.isHidden = !showsChevron
-    // The icon's slot: the favicon column, the pill's height, centred on the title.
-    iconMark.frame = CGRect(x: column.minX, y: (bounds.height - Metrics.tabPillHeight) / 2, width: column.width, height: Metrics.tabPillHeight)
-    // The bubble: a 30 pt circle centred on the glyph itself.
-    bubble.frame = CGRect(x: glyph.midX - Self.bubble / 2, y: glyph.midY - Self.bubble / 2, width: Self.bubble, height: Self.bubble)
-    let raised = (shown.bubbleRaised || shown.pinned) && editing == nil && !shown.dragging
-    bubble.update(fill: shown.background, glassOpacity: dark ? shown.glassOpacityDark : shown.glassOpacityLight,
-                  dark: dark, raised: raised, animated: AnimationPolicy.app.enabled,
-                  reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
-    // The dot when another workspace has something new and the row is closed: 5 pt, the accent, 4 right and 3 up from the
-    // glyph's top-right corner.
-    dot.isHidden = !(shown.othersUnread && !shown.rowVisible)
-    dot.backgroundColor = shown.accent.cgColor(in: appearance)
-    // Its corner is the icon's frame's: an SF Symbol's is `WorkspaceIconGlyph`'s `.frame(maxWidth: box + 6)` (the whole
-    // 24 pt the 25 pt column offers it), not the glyph's own width (by that the dot sat 2 px left).
-    var dotRight = glyph.maxX
-    if case .symbolOrEmoji(let name)? = shown.icon, case .symbol = SidebarGlyph.resolve(name) {
-      dotRight = column.midX + (box + 6) / 2
-    }
-    dot.frame = onWindowPixels(CGRect(x: dotRight - 5 + 4, y: glyph.minY - 3, width: 5, height: 5))
     // Incognito with an icon of its own: the hat and glasses after the icon (14 pt, primary at 80 %), 3 pt closer to the name.
     var x = column.maxX + Self.nameGap
     hat.isHidden = !(shown.isPrivate && !shown.incognitoIcon)
     // `DewImage.symbol(.incognito).font(.system(size: 14))`: the custom symbol at its 14 pt symbol size, sized by its
     // font, not squeezed into 14 pt of height (squeezed, it drew too small and the name too far left).
+    var hatPlace: (rect: CGRect, inkMid: CGFloat)?
     if !hat.isHidden, let image = SymbolImages.image(DewSymbol.incognito.rawValue, pointSize: 14, color: NSColor.labelColor.opacity(0.8),
                                                     appearance: appearance, scale: scale) {
       image.apply(to: hat)
-      hat.frame = onWindowPixels(CGRect(x: x, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height))
+      if drawnHat?.appearance != appearance.name || drawnHat?.scale != scale {
+        drawnHat = (appearance.name, scale, Self.inkMiddle(image))
+      }
+      hatPlace = (CGRect(x: x, y: 0, width: image.size.width, height: image.size.height), drawnHat?.inkMid ?? image.size.height / 2)
       x += image.size.width - 3 + Self.nameGap
     }
     // The name: 15 pt semibold, kerned 0.1, primary at 90 %.
@@ -493,11 +452,83 @@ final class WorkspaceRowTitle: NSView {
     let size = name.intrinsicContentSize
     // The name's room, left-aligned (a label draws its words 2 pt in from its frame).
     name.frame = CGRect(x: x - 2, y: (bounds.height - ceil(size.height)) / 2, width: room + 4, height: ceil(size.height))
-    // The words' middle line: half the lowercase height above their baseline, where the eye reads the middle of a name.
-    nameMiddleY = name.frame.minY + name.firstBaselineOffsetFromTop - Self.nameFont.xHeight / 2
+    let nameMiddleY = Self.middleLine(of: name)
+    // The hat's ink on the name's middle line too (design rule S6).
+    if let hatPlace { hat.frame = onWindowPixels(hatPlace.rect.offsetBy(dx: 0, dy: nameMiddleY - hatPlace.inkMid)) }
     // The name's own frame (`.frame(height: Metrics.tabPillHeight)` on the `Text`): its words' width, the pill's height.
     nameMark.frame = CGRect(x: x, y: (bounds.height - Metrics.tabPillHeight) / 2, width: min(room, ceil(words.size().width)),
                             height: Metrics.tabPillHeight)
+    // The icon in a page row's favicon column (14 pt, glyphs at their own size, wider than the box + 6 fitted, images r4).
+    let box = Metrics.workspaceTitleIconSize
+    if let workspaceIcon = shown.icon {
+      let key = IconKey(icon: workspaceIcon, glyph: shown.glyph, loaded: shown.loaded, appearance: appearance.name, scale: scale)
+      if drawnIcon?.key != key,
+         let drawn = WorkspaceIconImage.draw(workspaceIcon, glyph: shown.glyph, loaded: shown.loaded, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
+                                            maxGlyphWidth: box + 6, appearance: appearance, scale: scale) {
+        drawnIcon = (key, drawn, Self.inkMiddle(drawn))
+        drawn.apply(to: icon)
+        icon.contentsScale = scale
+      }
+    }
+    let drawn = drawnIcon?.drawn
+    // The icon's ink centred on the name's middle line (design rule S6), its circle, chevron and dot with it. Placed by
+    // its box, 1.5 pt above the title's middle, its ink would sit 2.75 pt above the words' middle.
+    var glyph = CGRect(x: column.midX - box / 2, y: nameMiddleY - box / 2, width: box, height: box)
+    if let drawn, let inkMid = drawnIcon?.inkMid {
+      // The glyph's box, centred in the column (a wider glyph takes its own width).
+      let w = max(box, drawn.frame.width)
+      glyph = CGRect(x: column.midX - w / 2, y: Self.iconBoxTop(drawn, inkMid: inkMid, on: nameMiddleY), width: w, height: box)
+      var place = drawn.frame.offsetBy(dx: glyph.minX + (w - box) / 2, dy: glyph.minY)
+      // A symbol: its own frame centred in the column (`SidebarIconView(ignoreSizeForIcons:)`).
+      if let x = drawn.ownWidthMinX(centredOn: column.midX) { place.origin.x = x }
+      iconUnsnapped = place
+      Self.place(icon, onWindowPixels(place))
+    }
+    icon.isHidden = drawn == nil
+    // Hovering the closed title (not during a drag or while editing) swaps the icon in place with a downward chevron
+    // (`showsChevron`): chevron.down, 12 pt semibold, primary at 75 %, centred in the icon's slot; the icon
+    // fades to 0 and shrinks to 80 %, the chevron fades in from 80 % (`.transition(.opacity.combined(with: .scale(0.8)))`),
+    // on the 0.12 s ease. The row open (`row.isVisible`), it's the icon again.
+    let showsChevron = (hovering || activeCue != nil) && !shown.rowVisible && !shown.dragging && editing == nil
+    let chevronChanged = shownChevron != nil && shownChevron != showsChevron
+    let chevronMotion = chevronChanged ? motion : nil
+    shownChevron = showsChevron
+    if drawnChevron?.appearance != appearance.name || drawnChevron?.scale != scale,
+       let image = SymbolImages.image("chevron.down", pointSize: 12, weight: .semibold, color: NSColor.labelColor.opacity(0.75),
+                                     appearance: appearance, scale: scale) {
+      image.apply(to: chevron)
+      chevron.bounds = CGRect(origin: .zero, size: image.size)
+      drawnChevron = (appearance.name, scale, Self.inkMiddle(image))
+    }
+    let shrunk = NSValue(caTransform3D: CATransform3DMakeScale(0.8, 0.8, 1))
+    let pressedChevron = NSValue(caTransform3D: CATransform3DMakeScale(0.88, 0.88, 1))
+    let whole = NSValue(caTransform3D: CATransform3DIdentity)
+    let chevronTransform = showsChevron ? (tourPressed ? pressedChevron : whole) : shrunk
+    let chevronTransformMotion = chevronChanged ? motion : (pressedChanged ? pressMotion : nil)
+    LayerMotion.set(chevron, "opacity", to: showsChevron ? 1 : 0, animation: chevronMotion)
+    LayerMotion.replace(chevron, "transform", to: chevronTransform, animation: chevronTransformMotion)
+    LayerMotion.set(icon, "opacity", to: showsChevron ? 0 : 1, animation: chevronMotion)
+    LayerMotion.replace(icon, "transform", to: showsChevron ? shrunk : whole, animation: chevronMotion)
+    chevronMark.isHidden = !showsChevron
+    // The icon's slot: the favicon column, the pill's height, centred on the title.
+    iconMark.frame = CGRect(x: column.minX, y: (bounds.height - Metrics.tabPillHeight) / 2, width: column.width, height: Metrics.tabPillHeight)
+    // The bubble: a 30 pt circle centred on the glyph's ink: across on the glyph, down on the name's middle line.
+    bubble.frame = CGRect(x: glyph.midX - Self.bubble / 2, y: nameMiddleY - Self.bubble / 2, width: Self.bubble, height: Self.bubble)
+    let raised = (shown.bubbleRaised || shown.pinned) && editing == nil && !shown.dragging
+    bubble.update(fill: shown.background, glassOpacity: dark ? shown.glassOpacityDark : shown.glassOpacityLight,
+                  dark: dark, raised: raised, animated: AnimationPolicy.app.enabled,
+                  reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    // The dot when another workspace has something new and the row is closed: 5 pt, the accent, 4 right and 3 up from the
+    // glyph's top-right corner.
+    dot.isHidden = !(shown.othersUnread && !shown.rowVisible)
+    dot.backgroundColor = shown.accent.cgColor(in: appearance)
+    // Its corner is the icon's frame's: an SF Symbol's is `WorkspaceIconGlyph`'s `.frame(maxWidth: box + 6)` (the whole
+    // 24 pt the 25 pt column offers it), not the glyph's own width (by that the dot sat 2 px left).
+    var dotRight = glyph.maxX
+    if case .symbolOrEmoji(let name)? = shown.icon, case .symbol = SidebarGlyph.resolve(name) {
+      dotRight = column.midX + (box + 6) / 2
+    }
+    dot.frame = onWindowPixels(CGRect(x: dotRight - 5 + 4, y: glyph.minY - 3, width: 5, height: 5))
     // The chevron's ink centred on the name's middle line (design rule S6: one line through the middle of both). By its
     // picture's box, 1.5 pt up with the icon, it would sit 3 pt above the words' middle.
     let chevronSize = chevron.bounds.size

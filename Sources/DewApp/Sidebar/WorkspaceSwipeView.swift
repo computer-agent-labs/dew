@@ -990,36 +990,43 @@ final class WorkspaceColumnPreview: NSView {
       let scale = window?.backingScaleFactor ?? 2
       let box = Metrics.workspaceTitleIconSize
       let column = CGRect(x: Metrics.tabPadding, y: 0, width: Metrics.leftIconWidth, height: bounds.height)
-      if let drawn = WorkspaceIconImage.draw(workspaceIcon, glyph: ws.glyph, loaded: ws.loaded, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
-                                            maxGlyphWidth: box + 6, appearance: appearance, scale: scale) {
-        let w = max(box, drawn.frame.width)
-        drawn.apply(to: icon)
-        icon.contentsScale = scale
-        var place = drawn.frame.offsetBy(dx: column.midX - w / 2 + (w - box) / 2, dy: (bounds.height - box) / 2 - WorkspaceRowTitle.iconLift)
-        // A symbol: its own frame centred in the column (`SidebarIconView(ignoreSizeForIcons:)`).
-        if let x = drawn.ownWidthMinX(centredOn: column.midX) { place.origin.x = x }
-        icon.frame = place
-      }
       var x = column.maxX + WorkspaceRowTitle.nameGap
       hat.isHidden = !(ws.isPrivate && !ws.incognitoIcon)
+      var hatInkMid: CGFloat?
       // The custom symbol at its 14 pt symbol size, sized by its font (`WorkspaceRowTitle`'s hat).
       if !hat.isHidden, let image = SymbolImages.image(DewSymbol.incognito.rawValue, pointSize: 14, color: NSColor.labelColor.opacity(0.8),
                                                       appearance: appearance, scale: scale) {
         image.apply(to: hat)
-        hat.frame = CGRect(x: x, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
+        hat.frame = CGRect(x: x, y: 0, width: image.size.width, height: image.size.height)
+        hatInkMid = WorkspaceRowTitle.inkMiddle(image)
         x += image.size.width - 3 + WorkspaceRowTitle.nameGap
       }
       // The name's room less the HStack's 5 pt gap (`nameGap`) before its Spacer, cut as SwiftUI cuts
       // (`WorkspaceRowTitle`'s name).
       let room = max(0, bounds.width - Metrics.tabPadding - x - WorkspaceRowTitle.nameGap)
       name.attributedStringValue = TailCut.cut(ws.title, attributes: [
-        .font: NSFont.systemFont(ofSize: 15, weight: .semibold),
+        .font: WorkspaceRowTitle.nameFont,
         .kern: 0.1,
         .foregroundColor: NSColor.labelColor.opacity(0.9),
         .paragraphStyle: WorkspaceRowTitle.clipping,
       ], width: room)
       let s = name.intrinsicContentSize
       name.frame = CGRect(x: x - 2, y: (bounds.height - ceil(s.height)) / 2, width: room + 4, height: ceil(s.height))
+      // The hat's and the icon's ink on the name's middle line, as the title's (design rule S6).
+      let line = WorkspaceRowTitle.middleLine(of: name)
+      if let hatInkMid { hat.frame.origin.y = line - hatInkMid }
+      if let drawn = WorkspaceIconImage.draw(workspaceIcon, glyph: ws.glyph, loaded: ws.loaded, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
+                                            maxGlyphWidth: box + 6, appearance: appearance, scale: scale) {
+        let w = max(box, drawn.frame.width)
+        drawn.apply(to: icon)
+        icon.contentsScale = scale
+        let inkMid = WorkspaceRowTitle.inkMiddle(drawn)
+        let top = WorkspaceRowTitle.iconBoxTop(drawn, inkMid: inkMid, on: line)
+        var place = drawn.frame.offsetBy(dx: column.midX - w / 2 + (w - box) / 2, dy: top)
+        // A symbol: its own frame centred in the column (`SidebarIconView(ignoreSizeForIcons:)`).
+        if let x = drawn.ownWidthMinX(centredOn: column.midX) { place.origin.x = x }
+        icon.frame = place
+      }
     }
   }
 
