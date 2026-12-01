@@ -1280,18 +1280,15 @@ extension AppState: CommandContext {
   /// live tab (keyboard focus reads that browser's editable state).
   func browserHandle(containing responder: NSResponder) -> (any BrowserHandle)? {
     guard let view = responder as? NSView else { return nil }
-    var ancestors = Set<ObjectIdentifier>()
-    var current: NSView? = view
-    while let v = current { ancestors.insert(ObjectIdentifier(v)); current = v.superview }
     func owns(_ tab: BrowserTab?) -> (any BrowserHandle)? {
-      guard let tab, let browser = runtime.browser(for: tab), ancestors.contains(ObjectIdentifier(browser.view)) else { return nil }
+      guard let tab, let browser = runtime.browser(for: tab), view.isDescendant(of: browser.view) else { return nil }
       return browser
     }
     if let b = owns(displayedPrimaryTab) ?? owns(displayedSecondaryTab) { return b }
     if let window = view.window, let tabID = effects.miniWindows.tabID(for: window), let b = owns(findTab(tabID)) { return b }
     if let b = popupModalBrowser(containing: responder) { return b }
-    for tab in library.allTabs + library.allApplets { if let b = owns(tab) { return b } }
-    return nil
+    // Any other page of an open workspace, or an applet: among the pages with a browser now, not every page.
+    return runtime.pageBrowser(containing: view)
   }
 
   /// The popup modal behind a `popupModalID`, in the main window or a mini-window.

@@ -88,6 +88,33 @@ final class TabRuntimeTests: XCTestCase {
     return scheduler
   }
 
+  /// A key read while a view of Dew's own has the keyboard asks which page holds the responder
+  /// (`AppState.browserHandle(containing:)`), among the pages with a browser: a page of an open workspace or an applet,
+  /// never a page of an archived workspace.
+  func testPageBrowserContainingAViewFindsPagesOfOpenWorkspacesAndApplets() {
+    let page = openTab("https://a.example/")
+    let inside = NSView()
+    mock(page).view.addSubview(inside)
+    XCTAssertTrue(runtime.pageBrowser(containing: inside) as? MockBrowserHandle === mock(page), "a view in the page")
+    XCTAssertTrue(runtime.pageBrowser(containing: mock(page).view) as? MockBrowserHandle === mock(page), "the page's own view")
+    XCTAssertNil(runtime.pageBrowser(containing: NSView()), "a view in no page")
+
+    let applet = BrowserTab(url: URL(string: "https://mail.example/")!, title: "Mail")
+    library.insertApplet(applet, in: .shared)
+    runtime.ensureBrowser(for: applet)
+    XCTAssertTrue(runtime.pageBrowser(containing: mock(applet).view) as? MockBrowserHandle === mock(applet), "an applet")
+
+    let other = Workspace(title: "Later")
+    library.addToWorkspaces(other)
+    let archived = actions.createTab(in: other, url: URL(string: "https://b.example/")!, switchToTab: false)!
+    runtime.ensureBrowser(for: archived)
+    let archivedView = mock(archived).view
+    XCTAssertTrue(runtime.pageBrowser(containing: archivedView) as? MockBrowserHandle === mock(archived), "open: found")
+    WorkspaceArchivalUseCase.archive(other, in: library)
+    XCTAssertNotNil(runtime.browser(for: archived), "its browser is still there")
+    XCTAssertNil(runtime.pageBrowser(containing: archivedView), "a page of an archived workspace")
+  }
+
   func testDocumentLifecycleIgnoresGenericLoadingUpdatesButIncludesReload() {
     var documents: [UUID] = []
     var loaded: [UUID] = []

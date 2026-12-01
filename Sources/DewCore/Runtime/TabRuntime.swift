@@ -441,6 +441,23 @@ public final class TabRuntime {
   /// A tab's browser by its id.
   public func browser(forTabID id: UUID) -> (any BrowserHandle)? { browsers[id] }
 
+  /// The browser whose view is `view` or holds it, of a page of an open workspace or an applet
+  /// (`BrowserLibrary.tab(withID:)`); the innermost one, should page views ever hold each other. Only the pages that have a
+  /// browser now are looked at, not every page of every workspace: a key read while a view of Dew's own has the keyboard
+  /// (Lazy Search's field, a rename) asks this, twice a key, and with thousands of pages the walk took ~1 ms each time.
+  public func pageBrowser(containing view: NSView) -> (any BrowserHandle)? {
+    guard !browsers.isEmpty else { return nil }
+    var byView: [ObjectIdentifier: (tabID: UUID, browser: any BrowserHandle)] = [:]
+    byView.reserveCapacity(browsers.count)
+    for (id, browser) in browsers { byView[ObjectIdentifier(browser.view)] = (id, browser) }
+    var current: NSView? = view
+    while let v = current {
+      if let found = byView[ObjectIdentifier(v)], library.tab(withID: found.tabID) != nil { return found.browser }
+      current = v.superview
+    }
+    return nil
+  }
+
   public func tab(for browser: any BrowserHandle) -> BrowserTab? {
     guard let id = tabIDByBrowser[registeredID(of: browser)] else { return nil }
     return findTab(id)
