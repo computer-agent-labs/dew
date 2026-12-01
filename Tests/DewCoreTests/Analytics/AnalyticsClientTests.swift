@@ -30,10 +30,10 @@ final class AnalyticsClientTests: XCTestCase {
     Analytics.client = nil
   }
 
-  private func makeClient(queueFile: URL? = nil) -> AnalyticsClient {
+  func makeClient(queueFile: URL? = nil, saveDelay: Duration? = nil) -> AnalyticsClient {
     var config = AnalyticsClient.Config(projectKey: "phc_test", host: URL(string: "https://ph.test")!, appVersion: "0.1.2", appBuild: "34",
                                         osVersion: "26.1.0", macModel: "Mac16,1")
-    config.flushInterval = .seconds(3600)
+    if let saveDelay { config.saveDelay = saveDelay }
     let client = AnalyticsClient(config: config, transport: transport, defaults: defaults, queueFile: queueFile)
     client.isOn = { [unowned self] in self.on }
     client.accountID = { [unowned self] in self.account }
@@ -82,7 +82,7 @@ final class AnalyticsClientTests: XCTestCase {
   func testEventsGoWithoutWaitingOnceEnoughWait() async throws {
     let client = makeClient()
     for _ in 0..<client.config.flushAt { client.capture(.pageClosed) }
-    try await waitUntil { !self.sent.isEmpty }
+    try await waitUntil { self.sent.count == client.config.flushAt }
     XCTAssertEqual(sent.count, client.config.flushAt)
   }
 
@@ -430,6 +430,53 @@ final class AnalyticsClientTests: XCTestCase {
     for i in 0..<(client.config.queueLimit + 5) { client.capture(.commandUsed(CommandID("c\(i)"), source: .button)) }
     XCTAssertEqual(client.queue.count, client.config.queueLimit)
     XCTAssertEqual((client.queue.first?["properties"] as? [String: Any])?["command"] as? String, "c5")
+  }
+
+  func testEventsGoAnHourAfterTheOldestWaitingEvenAcrossShortLaunches() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("analytics-queue-\(UUID()).json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let made = date
+    var client = makeClient(queueFile: file)
+    client.capture(.pageClosed)
+    XCTAssertEqual(client.sendDue, made + 3600, "an hour, not half a minute")
+    date = made + 600
+    client.capture(.pageClosed)
+    XCTAssertEqual(client.sendDue, made + 3600, "a later event doesn't push the hour back")
+    client.suspend()
+
+    // Dew quit after ten minutes and opens two hours later: what the last launch left is overdue, so it goes now
+    // instead of starting another hour.
+    date = made + 7200
+    client = makeClient(queueFile: file)
+    XCTAssertLessThanOrEqual(try XCTUnwrap(client.sendDue), date)
+  }
+
+  func testAFailedTryWaitsForTheRetryNotTheNextEvent() async {
+    let client = makeClient()
+    transport.offline = true
+    client.capture(.pageClosed)
+    date += 7200
+    await client.flush()
+    XCTAssertEqual(client.sendDue, date + 300, "offline: one try every five minutes")
+    client.capture(.pageClosed)
+    XCTAssertEqual(client.sendDue, date + 300, "a new event doesn't try again at once")
+    transport.offline = false
+    await client.flush()
+    XCTAssertNil(client.sendDue, "sent: nothing waits")
+  }
+
+  func testWhatWaitsIsOnDiskWithoutAQuitSoACrashKeepsIt() async throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("analytics-queue-\(UUID()).json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let client = makeClient(queueFile: file, saveDelay: .zero)
+    client.capture(.pageClosed)
+    // A crash here: no suspend. The next launch still has it.
+    XCTAssertEqual(makeClient(queueFile: file).queue.count, 1)
+
+    client.capture(.pageClosed)
+    await client.flush()
+    XCTAssertEqual(names(sent), ["page_closed", "page_closed"])
+    XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "sent: off the disk, so a crash doesn't send it twice")
   }
 
   func testWhatWaitedAtQuitGoesAtTheNextLaunch() async throws {

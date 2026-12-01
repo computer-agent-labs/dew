@@ -21,10 +21,10 @@ public enum Analytics {
 }
 
 /// Sends `AnalyticsEvent`s to PostHog (docs/analytics.md): by the Dew account when signed in, else by a random id made
-/// on this Mac that joins the account at sign-in. Events wait in a small queue and go in batches; what couldn't be sent
-/// is kept for the next launch. Off (Settings › General › "Share usage stats"), nothing is queued: what already waited
-/// goes if the person turned it off here, else it's dropped. Every event says who did it (`by`: the person, an agent
-/// through the `dew` tool, or Dew Agent).
+/// on this Mac that joins the account at sign-in. Events wait in a small queue and go once an hour, in batches; what
+/// waits is kept on disk, so a quit or a crash keeps it for the next launch. Off (Settings › General › "Share usage
+/// stats"), nothing is queued: what already waited goes if the person turned it off here, else it's dropped. Every event
+/// says who did it (`by`: the person, an agent through the `dew` tool, or Dew Agent).
 @MainActor
 public final class AnalyticsClient {
   public struct Config: Sendable, Equatable {
@@ -39,11 +39,18 @@ public final class AnalyticsClient {
     public var macModel: String
     /// Events sent at once, at most.
     public var batchSize = 50
-    /// Events that go as soon as there are this many, without waiting for `flushInterval`.
-    public var flushAt = 20
-    public var flushInterval: Duration = .seconds(30)
+    /// Events that go as soon as there are this many, without waiting for `flushInterval`: only a very busy hour, so
+    /// nothing is dropped for the cap.
+    public var flushAt = 500
+    /// How long events wait, from the oldest one waiting: they go in a batch once an hour.
+    public var flushInterval: Duration = .seconds(3600)
+    /// After a try that didn't reach PostHog (offline), the next one: not at every new event.
+    public var retryInterval: Duration = .seconds(300)
+    /// How soon what waits is written to disk after it changes: a crash or a force quit loses at most this much.
+    /// Zero writes at once.
+    public var saveDelay: Duration = .seconds(10)
     /// The most events kept while PostHog can't be reached; the oldest go first.
-    public var queueLimit = 500
+    public var queueLimit = 2000
 
     public init(projectKey: String, host: URL = Config.usHost, appVersion: String, appBuild: String, osVersion: String, macModel: String) {
       self.projectKey = projectKey; self.host = host; self.appVersion = appVersion; self.appBuild = appBuild
@@ -109,7 +116,10 @@ public final class AnalyticsClient {
   /// What waits to be sent, as PostHog takes it (JSON objects).
   private(set) var queue: [[String: Any]] = []
   private var timer: Task<Void, Never>?
+  private var saveTimer: Task<Void, Never>?
   private var sending = false
+  /// When the last try failed to reach PostHog (offline, a 5xx, a 429); nil once one gets through.
+  private var lastFailure: Date?
   /// Whether "Share usage stats" was on when last looked at (`followSwitch`); nil before the first look, and before the
   /// first in another account's data (`dataOpened`).
   private var wasOn: Bool?
@@ -198,7 +208,7 @@ public final class AnalyticsClient {
     // The dropped queue's hour goes with it: what's captured once it's back on waits its own.
     timer?.cancel()
     timer = nil
-    saveQueue()
+    saveSoon()
     return on
   }
 
@@ -232,6 +242,8 @@ public final class AnalyticsClient {
   public func suspend() {
     timer?.cancel()
     timer = nil
+    saveTimer?.cancel()
+    saveTimer = nil
     saveQueue()
   }
 
@@ -271,18 +283,37 @@ public final class AnalyticsClient {
     schedule()
   }
 
-  /// Sends soon: at once with `flushAt` waiting, else after `flushInterval`.
+  /// Sends at `sendDue`: an hour after the oldest event waiting, or at once with `flushAt` waiting.
   private func schedule() {
-    if queue.count >= config.flushAt {
+    guard let due = sendDue else { return }
+    if queue.count >= config.flushAt, lastFailure.map({ now() >= $0 + Self.seconds(config.retryInterval) }) ?? true {
       Task { await flush() }
     } else if timer == nil {
-      timer = Task { [weak self, interval = config.flushInterval] in
-        try? await Task.sleep(for: interval)
+      let wait = max(0, due.timeIntervalSince(now()))
+      timer = Task { [weak self] in
+        try? await Task.sleep(for: .seconds(wait))
         guard !Task.isCancelled else { return }
         self?.timer = nil
         await self?.flush()
       }
     }
+  }
+
+  /// When what waits should go: an hour after the oldest event waiting was made, by the clock rather than this launch's
+  /// time, so a short session's events don't start their hour again at every launch (what an earlier launch left an
+  /// hour ago goes now). Never before the retry after a failed try, and never more than an hour off (a clock moved
+  /// back). Nil with nothing waiting.
+  var sendDue: Date? {
+    guard let oldest = queue.first else { return nil }
+    let interval = Self.seconds(config.flushInterval)
+    let made = (oldest["timestamp"] as? String).flatMap { try? Self.timestampStyle.parse($0) } ?? now()
+    var due = min(made + interval, now() + interval)
+    if let lastFailure { due = max(due, lastFailure + Self.seconds(config.retryInterval)) }
+    return due
+  }
+
+  private static func seconds(_ duration: Duration) -> TimeInterval {
+    TimeInterval(duration.components.seconds) + TimeInterval(duration.components.attoseconds) / 1e18
   }
 
   private func append(_ event: AnalyticsEvent, distinctID: String) {
@@ -314,6 +345,7 @@ public final class AnalyticsClient {
     queue.append(["uuid": UUID().uuidString, "event": name, "distinct_id": distinctID,
                   "timestamp": Self.timestamp(now()), "properties": properties])
     if queue.count > config.queueLimit { queue.removeFirst(queue.count - config.queueLimit) }
+    saveSoon()
   }
 
   /// Sends what waits, a batch at a time. A batch PostHog refuses (4xx) is dropped; one that couldn't be sent stays for
@@ -321,7 +353,17 @@ public final class AnalyticsClient {
   public func flush() async {
     guard !sending else { return }
     sending = true
-    defer { sending = false }
+    defer {
+      sending = false
+      // What went is off the disk at once, so a crash now doesn't send it again at the next launch.
+      saveTimer?.cancel()
+      saveTimer = nil
+      saveQueue()
+      // What's left (a failed try, or events made meanwhile) waits for its own time, from its own oldest event.
+      timer?.cancel()
+      timer = nil
+      schedule()
+    }
     while true {
       // Turned off since (another Mac's choice arriving by sync, before this batch or the next): what waits isn't sent,
       // unless the off was the person's here.
@@ -331,7 +373,11 @@ public final class AnalyticsClient {
       let ids = Set(batch.compactMap { $0["uuid"] as? String })
       guard let request = Self.request(batch, config: config) else { queue.removeFirst(batch.count); continue }
       let status = (try? await transport.send(request))?.1.statusCode
-      guard let status, status < 500, status != 429 else { return }
+      guard let status, status < 500, status != 429 else {
+        lastFailure = now()
+        return
+      }
+      lastFailure = nil
       // Sent, or refused for good: either way these don't go again. By id: the queue may have lost them meanwhile (its
       // cap, or the switch turned off), and what took their place wasn't sent.
       queue.removeAll { ($0["uuid"] as? String).map(ids.contains) ?? false }
@@ -347,6 +393,19 @@ public final class AnalyticsClient {
     request.httpBody = data
     request.timeoutInterval = 20
     return request
+  }
+
+  /// What waits, on disk shortly (`saveDelay`), so a crash keeps it: written once per change burst, not per event.
+  private func saveSoon() {
+    guard queueFile != nil else { return }
+    guard config.saveDelay > .zero else { return saveQueue() }
+    guard saveTimer == nil else { return }
+    saveTimer = Task { [weak self, delay = config.saveDelay] in
+      try? await Task.sleep(for: delay)
+      guard !Task.isCancelled else { return }
+      self?.saveTimer = nil
+      self?.saveQueue()
+    }
   }
 
   private func saveQueue() {

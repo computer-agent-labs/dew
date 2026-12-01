@@ -44,7 +44,7 @@ copy, to try events out.
 ## On every event
 
 The Dew version and build, the macOS version, whether you are signed in, and who did it (`by`: you, an agent through
-the `dew` tool, or Dew Agent). PostHog adds the time it arrived and a rough location from the connection (country, city).
+the `dew` tool, or Dew Agent). Each event carries the time it happened; PostHog adds a rough location from the connection (country, city).
 
 ## The events
 
@@ -100,8 +100,11 @@ they, and setup's ai and agents pages, come from Dew's own build only: a build w
 
 ## How it is sent
 
-Events wait in a small queue on the Mac and go in batches: after 30 seconds, or sooner once 20 wait. Offline, up to 500
-are kept (the oldest go first), and what waits at quit goes at the next launch.
+Events wait in a small queue on the Mac and go once an hour, in batches: an hour after the oldest one waiting, counted
+by the clock, so a short session's events go at the next launch once their hour has passed. A very busy hour sends
+sooner, once 500 wait. Offline, a try comes every 5 minutes and up to 2,000 are kept (the oldest go first). What waits
+is written to the Mac within seconds, so a quit or a crash keeps it for the next launch. Each event keeps the time it
+happened, not the time it was sent.
 
 ## What the team reads from it
 
