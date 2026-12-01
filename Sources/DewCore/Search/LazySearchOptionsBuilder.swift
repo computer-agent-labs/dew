@@ -707,7 +707,7 @@ struct LazySearchOptionsBuilder {
                                             subtitle: "– see every agent", icon: .symbol("cursorarrow.rays"))])]
     }
     let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    let logo: IconSpec = LazySearchAgent.logoAsset(forName: agent.name).map { .asset($0) } ?? .symbol("cursorarrow.rays")
+    let logo: IconSpec = agent.logo.map { .asset($0) } ?? .symbol("cursorarrow.rays")
     var rows: [LazySearchOption] = []
     if agent.isAsking {
       let question = agent.status.hasPrefix("asks: ") ? String(agent.status.dropFirst(6)) : agent.status
@@ -754,7 +754,7 @@ struct LazySearchOptionsBuilder {
     let action: LazySearchAction = agent.tabID.map { .tab(id: $0, pendingDeletion: false) } ?? .settings(.agentAccess)
     var option = LazySearchOption(
       id: "\(section)|agent:\(agent.id)", action: action, title: agent.name, subtitle: "– \(agent.status)",
-      icon: LazySearchAgent.logoAsset(forName: agent.name).map { .asset($0) } ?? .symbol(agent.isAsking ? "questionmark.bubble" : "cursorarrow.rays"))
+      icon: agent.logo.map { .asset($0) } ?? .symbol(agent.isAsking ? "questionmark.bubble" : "cursorarrow.rays"))
     option.verb = agent.isAsking ? "Answer" : agent.tabID != nil ? "Show" : "Access"
     return option
   }

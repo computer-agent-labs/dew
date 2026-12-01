@@ -262,6 +262,10 @@ final class AgentPermissionTests: XCTestCase {
                    "found by its app: the key before its signer")
     XCTAssertNil(KnownAgent.logoAsset(for: AgentIdentity(name: "Claude Helper", key: "app:/Users/me/Claude Helper.app", kind: .app, session: session)))
     XCTAssertNil(KnownAgent.logoAsset(for: AgentIdentity(name: "claude-x", key: "exe:claude-x", kind: .unknown, session: session)))
+    XCTAssertEqual(KnownAgent.logoAsset(for: AgentIdentity(name: "Cursor", key: "cursor@VDXQ22DGB9", kind: .agent, session: session)), logo("agent-cursor"))
+    XCTAssertEqual(KnownAgent.logoAsset(for: AgentIdentity(name: "OpenCode", key: "opencode", kind: .agent, session: session)), logo("agent-opencode"))
+    XCTAssertNil(KnownAgent.logoAsset(for: AgentIdentity(name: "Cursor", key: "app:/Users/me/Cursor.app", kind: .app, session: session)),
+                 "an unsigned app named Cursor borrows nothing")
     XCTAssertNil(KnownAgent.logoAsset(for: AgentIdentity(name: "Gemini CLI", key: "gemini-cli", kind: .agent, session: session)),
                  "a known agent with no mark: none")
   }

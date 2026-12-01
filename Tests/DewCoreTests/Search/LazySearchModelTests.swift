@@ -884,13 +884,18 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertTrue(context.log.contains { $0.hasPrefix("askDewFromSearch(is it any good,") }, "main's hand-off: \(context.log.suffix(3))")
   }
 
-  /// Agents mode lists every agent seen lately, idle and stopped too; ⌘⏎ stops one.
+  /// Agents mode lists every agent seen lately, idle and stopped too; ⌘⏎ stops one. A row's logo is the one its agent
+  /// has by who it is, never one its name suggests.
   func testAgentsMode() {
     final class Box { var calls: [(String, Bool)] = [] }
     let stopped = Box()
     env.lazySearchAgents = {
-      [LazySearchAgent(id: "a", name: "Claude Code", status: "working on GitHub", tabID: self.context.tabs[0].id, isAsking: false),
-       LazySearchAgent(id: "b", name: "Hermes Agent", status: "active 5 minutes ago", tabID: nil, isAsking: false, isWorking: false)]
+      [LazySearchAgent(id: "a", name: "Claude Code", status: "working on GitHub", tabID: self.context.tabs[0].id, isAsking: false,
+                       logo: "agent-claude"),
+       LazySearchAgent(id: "b", name: "Hermes Agent", status: "active 5 minutes ago", tabID: nil, isAsking: false, isWorking: false,
+                       logo: "agent-hermes"),
+       LazySearchAgent(id: "c", name: "fix cursor drift · Gemini CLI", status: "active 6 minutes ago", tabID: nil, isAsking: false,
+                       isWorking: false)]
     }
     env.lazySearchStopAgent = { id, stop in stopped.calls.append((id, stop)) }
     let empty = makeModel()
@@ -898,18 +903,14 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(rows(empty, "Agents").first?.icon, .asset("agent-claude"), "an agent shows its own logo")
     let model = makeModel()
     model.enterMode(.filter(.agents))
-    XCTAssertEqual(model.flatOptions.map(\.title), ["Claude Code", "Hermes Agent"])
+    XCTAssertEqual(model.flatOptions.map(\.title), ["Claude Code", "Hermes Agent", "fix cursor drift · Gemini CLI"])
     XCTAssertEqual(model.flatOptions[1].icon, .asset("agent-hermes"))
+    XCTAssertEqual(model.flatOptions[2].icon, .symbol("cursorarrow.rays"), "a name that says cursor borrows nothing")
     XCTAssertEqual(model.verb(for: model.flatOptions[1]), "Access")
     XCTAssertEqual(model.flatOptions[0].secondaryAction, .stopAgent)
     model.perform(model.flatOptions[0], secondaryAction: .stopAgent)
     XCTAssertEqual(stopped.calls.map(\.0), ["a"])
     XCTAssertEqual(stopped.calls.map(\.1), [true])
-    XCTAssertEqual(LazySearchAgent.logoAsset(forName: "Grok Bot"), "agent-grokbot")
-    XCTAssertEqual(LazySearchAgent.logoAsset(forName: "OpenClaw"), "agent-openclaw")
-    XCTAssertEqual(LazySearchAgent.logoAsset(forName: "Muse"), "agent-muse")
-    XCTAssertEqual(LazySearchAgent.logoAsset(forName: "Codex"), "agent-codex")
-    XCTAssertNil(LazySearchAgent.logoAsset(forName: "Terminal"))
   }
 
   /// Review fixes: "ask dew" (with its space) finds Ask Dew; an agent on a page this bar doesn't list keeps the page

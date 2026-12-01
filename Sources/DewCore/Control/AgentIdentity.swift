@@ -201,10 +201,7 @@ public struct KnownAgent: Sendable {
   public static func logoAsset(for agent: AgentIdentity) -> String? {
     guard agent.kind == .agent else { return nil }
     // "claude@TEAMID" for an agent found by its app: the known agent's key before the signer.
-    let key = agent.key.split(separator: "@").first.map(String.init) ?? agent.key
-    let marks = ["claude-code": "agent-claude", "claude": "agent-claude", "codex": "agent-codex", "openclaw": "agent-openclaw",
-                 "hermes-agent": "agent-hermes"]
-    return marks[key]
+    return DewExtras.core?.agentLogoTile(forCallerKey: agent.key)
   }
 
   public var key: String

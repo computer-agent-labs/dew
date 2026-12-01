@@ -113,10 +113,10 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
         try await ctx.step("agents") {
           frame = 0
           env.lazySearchAgents = {
-            [LazySearchAgent(id: "a1", name: "Claude Code", status: "asks: Which card should I pay with?", tabID: otherTab?.id, isAsking: true, allowsReply: true),
-             LazySearchAgent(id: "a2", name: "Codex", status: "working on \(otherTab?.title ?? "a page")", tabID: otherTab?.id, isAsking: false),
-             LazySearchAgent(id: "a3", name: "Hermes Agent", status: "active 4 minutes ago", tabID: nil, isAsking: false, isWorking: false),
-             LazySearchAgent(id: "a4", name: "OpenClaw", status: "active 20 minutes ago", tabID: nil, isAsking: false, isWorking: false),
+            [LazySearchAgent(id: "a1", name: "Claude Code", status: "asks: Which card should I pay with?", tabID: otherTab?.id, isAsking: true, allowsReply: true, logo: "agent-claude"),
+             LazySearchAgent(id: "a2", name: "Codex", status: "working on \(otherTab?.title ?? "a page")", tabID: otherTab?.id, isAsking: false, logo: "agent-codex"),
+             LazySearchAgent(id: "a3", name: "Hermes Agent", status: "active 4 minutes ago", tabID: nil, isAsking: false, isWorking: false, logo: "agent-hermes"),
+             LazySearchAgent(id: "a4", name: "OpenClaw", status: "active 20 minutes ago", tabID: nil, isAsking: false, isWorking: false, logo: "agent-openclaw"),
              LazySearchAgent(id: "a5", name: "Grok Bot", status: "stopped", tabID: nil, isAsking: false, isWorking: false, isStopped: true),
              LazySearchAgent(id: "a6", name: "Muse", status: "active 1 hour ago", tabID: nil, isAsking: false, isWorking: false)]
           }
@@ -296,10 +296,10 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
         bar.close()
         // Two agents as `AgentPresence` lists them: one asking on a page of another workspace, one at work here.
         let agents = [
-          LazySearchAgent(id: "a1", name: "Claude Code", status: "asks: Which card should I pay with?", tabID: otherTab?.id, isAsking: true, allowsReply: true),
-          LazySearchAgent(id: "a2", name: "Codex", status: "working on \(otherTab?.title ?? "a page")", tabID: otherTab?.id, isAsking: false),
-          LazySearchAgent(id: "a3", name: "Hermes Agent", status: "active 4 minutes ago", tabID: nil, isAsking: false, isWorking: false),
-          LazySearchAgent(id: "a4", name: "OpenClaw", status: "active 20 minutes ago", tabID: nil, isAsking: false, isWorking: false),
+          LazySearchAgent(id: "a1", name: "Claude Code", status: "asks: Which card should I pay with?", tabID: otherTab?.id, isAsking: true, allowsReply: true, logo: "agent-claude"),
+          LazySearchAgent(id: "a2", name: "Codex", status: "working on \(otherTab?.title ?? "a page")", tabID: otherTab?.id, isAsking: false, logo: "agent-codex"),
+          LazySearchAgent(id: "a3", name: "Hermes Agent", status: "active 4 minutes ago", tabID: nil, isAsking: false, isWorking: false, logo: "agent-hermes"),
+          LazySearchAgent(id: "a4", name: "OpenClaw", status: "active 20 minutes ago", tabID: nil, isAsking: false, isWorking: false, logo: "agent-openclaw"),
           LazySearchAgent(id: "a5", name: "Grok Bot", status: "stopped", tabID: nil, isAsking: false, isWorking: false, isStopped: true),
           LazySearchAgent(id: "a6", name: "Muse", status: "active 1 hour ago", tabID: nil, isAsking: false, isWorking: false),
         ]

@@ -211,20 +211,12 @@ public struct LazySearchAgent: Sendable, Equatable {
   public var isStopped: Bool
   /// Its question takes a written reply (else only Done / Can't).
   public var allowsReply = false
+  /// Its own logo (a tile in `AgentLogo`), by who it is (`AgentLogo.mark(forCallerKey:)`), never by `name`: that's a
+  /// session's title or a name an app or agent gives itself. Nil: a plain symbol.
+  public var logo: String?
   public init(id: String, name: String, status: String, tabID: UUID?, isAsking: Bool, isWorking: Bool = true, isStopped: Bool = false,
-              allowsReply: Bool = false) {
+              allowsReply: Bool = false, logo: String? = nil) {
     self.id = id; self.name = name; self.status = status; self.tabID = tabID; self.isAsking = isAsking; self.isWorking = isWorking
-    self.isStopped = isStopped; self.allowsReply = allowsReply
-  }
-
-  /// The agent's own logo (the app's asset catalogue, as T3 Code shows them), by its name: Claude Code and Claude,
-  /// Codex, Grok Bot, OpenClaw, Hermes Agent, Muse. Nil for others, which get a plain symbol.
-  public static func logoAsset(forName name: String) -> String? {
-    let n = name.lowercased().filter { $0.isLetter }
-    for (needle, asset) in [("claude", "agent-claude"), ("codex", "agent-codex"), ("grok", "agent-grokbot"),
-                            ("openclaw", "agent-openclaw"), ("hermes", "agent-hermes"), ("muse", "agent-muse")] where n.contains(needle) {
-      return asset
-    }
-    return nil
+    self.isStopped = isStopped; self.allowsReply = allowsReply; self.logo = logo
   }
 }

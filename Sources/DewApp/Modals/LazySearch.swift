@@ -878,10 +878,10 @@ final class LazySearch: NSView {
     if let filter = model.filter, filter != .ai {
       let remove: @MainActor (LazySearchModel) -> Void = { $0.filter = nil }
       switch filter {
-      case .agent(_, let name):
-        let asset = LazySearchAgent.logoAsset(forName: name)
+      case .agent(let id, let name):
+        let asset = model.snapshot.agents.first { $0.id == id }?.logo
         specs.append(ModeChipSpec(name: name, icon: asset.map { .asset($0) } ?? .symbol("cursorarrow.rays"),
-                                  tint: Self.agentBrandColor(name) ?? accent, remove: remove))
+                                  tint: Self.agentBrandColor(asset: asset) ?? accent, remove: remove))
       case .askDew:
         specs.append(ModeChipSpec(name: filter.chipName, icon: filter.icon, tint: .accentSide, remove: remove))
       case .app(let id, let name):
@@ -908,14 +908,14 @@ final class LazySearch: NSView {
     return model.isPrivate ? .symbol("magnifyingglass") : page.map { .favicon(page: $0, fallback: "magnifyingglass") }
   }
 
-  /// An agent's own colour, for its chip (from its logo; `agentBrandColor`).
-  static func agentBrandColor(_ name: String) -> NSColor? {
-    switch LazySearchAgent.logoAsset(forName: name) {
+  /// An agent's own colour, for its chip (from its logo, `LazySearchAgent.logo`).
+  static func agentBrandColor(asset: String?) -> NSColor? {
+    switch asset {
     case "agent-claude": return NSColor(srgbRed: 0.85, green: 0.47, blue: 0.34, alpha: 1)
     case "agent-codex": return NSColor(srgbRed: 0.06, green: 0.64, blue: 0.5, alpha: 1)
     case "agent-openclaw": return NSColor(srgbRed: 0.9, green: 0.28, blue: 0.3, alpha: 1)
     case "agent-muse": return NSColor(srgbRed: 0.18, green: 0.42, blue: 1, alpha: 1)
-    case "agent-hermes", "agent-grokbot": return .systemGray
+    case "agent-hermes", "agent-grokbot", "agent-cursor", "agent-opencode", "agent-t3code": return .systemGray
     default: return nil
     }
   }

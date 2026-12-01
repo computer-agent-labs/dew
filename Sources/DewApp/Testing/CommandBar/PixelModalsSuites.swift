@@ -344,15 +344,19 @@ final class PixelModals {
 
   // MARK: B. Lazy Search (Space over a page): chips, key caps, Ask, agents, an app's scope
 
-  /// Agents' own marks (`AgentLogo`) on Lazy Search's agent rows and an agent's scope chip: Cursor, OpenCode and T3 Code
-  /// beside Claude Code.
+  /// Agents' own marks (`AgentLogo`) on Lazy Search's agent rows and an agent's scope chip: Cursor, OpenCode and a T3 Code
+  /// thread's session beside Claude Code, and an unsigned app named Cursor that borrows nothing.
   func agentLogos() async throws {
     let tab = pages["roadmap"]
     let agents = [
-      LazySearchAgent(id: "l1", name: "Cursor", status: "working on a page", tabID: tab, isAsking: false),
-      LazySearchAgent(id: "l2", name: "OpenCode", status: "asks: Which branch should I use?", tabID: tab, isAsking: true, allowsReply: true),
-      LazySearchAgent(id: "l3", name: "T3 Code", status: "active 2 minutes ago", tabID: nil, isAsking: false, isWorking: false),
-      LazySearchAgent(id: "l4", name: "Claude Code", status: "working on a page", tabID: tab, isAsking: false),
+      LazySearchAgent(id: "l1", name: "Cursor", status: "working on a page", tabID: tab, isAsking: false, logo: "agent-cursor"),
+      LazySearchAgent(id: "l2", name: "OpenCode", status: "asks: Which branch should I use?", tabID: tab, isAsking: true, allowsReply: true, logo: "agent-opencode"),
+      // An app that calls itself Cursor, unsigned: no agent's mark (its key is the app's, `AgentLogo.mark(forCallerKey:)`).
+      LazySearchAgent(id: "l3", name: "Cursor", status: "active 2 minutes ago", tabID: nil, isAsking: false, isWorking: false),
+      LazySearchAgent(id: "l4", name: "Claude Code", status: "working on a page", tabID: tab, isAsking: false, logo: "agent-claude"),
+      // A thread started in T3 Code from the hub: its session's confirmed T3 thread (`AgentLogo.mark(forSession:)`).
+      LazySearchAgent(id: "l5", name: "Add dark mode to Settings · T3 Code", status: "active 2 minutes ago", tabID: nil, isAsking: false,
+                      isWorking: false, logo: "agent-t3code"),
     ]
     let before = env.lazySearchAgents
     env.lazySearchAgents = { agents }
@@ -387,9 +391,9 @@ final class PixelModals {
     // Agents as `AgentPresence` lists them (lsclimb's set): one asking on a page of another workspace, one at work.
     let tab = pages["roadmap"]
     let agents = [
-      LazySearchAgent(id: "a1", name: "Claude Code", status: "asks: Which card should I pay with?", tabID: tab, isAsking: true, allowsReply: true),
-      LazySearchAgent(id: "a2", name: "Codex", status: "working on a page", tabID: tab, isAsking: false),
-      LazySearchAgent(id: "a3", name: "Hermes Agent", status: "active 4 minutes ago", tabID: nil, isAsking: false, isWorking: false),
+      LazySearchAgent(id: "a1", name: "Claude Code", status: "asks: Which card should I pay with?", tabID: tab, isAsking: true, allowsReply: true, logo: "agent-claude"),
+      LazySearchAgent(id: "a2", name: "Codex", status: "working on a page", tabID: tab, isAsking: false, logo: "agent-codex"),
+      LazySearchAgent(id: "a3", name: "Hermes Agent", status: "active 4 minutes ago", tabID: nil, isAsking: false, isWorking: false, logo: "agent-hermes"),
       LazySearchAgent(id: "a5", name: "Grok Bot", status: "stopped", tabID: nil, isAsking: false, isWorking: false, isStopped: true),
     ]
     let before = env.lazySearchAgents
