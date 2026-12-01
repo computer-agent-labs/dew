@@ -26,6 +26,29 @@ final class MainWindow: StaysClosedWindow {
   /// one resize comes inside a step, where the window waits for it to draw (before one, it showed blank for a frame).
   var growthStartSize: CGSize?
 
+  /// While the window moves to its frame (`growthContentSize`), the size for this step of a page that fills its card
+  /// (`exact`, its size there now; `held`, the size it has): on a side that grows, the size it has once the window is
+  /// there (the card grows with the window, by what it has still to grow); on a side that shrinks (a window narrower or
+  /// shorter than the card), its size now, clipped, until the window is there. One resize either way, never one a step.
+  /// Before the window's first step (the growth set, the window still at its start), the page keeps its size where its
+  /// card shrank (a side panel opened with the hand-off), clipped, and follows it where it grew: its one resize, to the
+  /// size it ends at, comes inside a step, where the window waits for it to draw (before one, it showed blank for a
+  /// frame), and it's never laid out at the narrower size on the way. A page that draws in the same pass (`drawsAtOnce`:
+  /// Dew's own, in AppKit) has no blank frame to avoid, and takes the size it ends at from the start: one made at the
+  /// hand-off has no size of its own to keep. Nil when the window isn't growing.
+  /// A web page (`BrowserContainerView`) and Dew's own pages (`PageCard`) both take it.
+  func growthPageSize(_ exact: CGSize, held: CGSize, drawsAtOnce: Bool = false) -> CGSize? {
+    guard let end = growthContentSize, let now = contentView?.bounds.size else { return nil }
+    if !drawsAtOnce, now == growthStartSize {
+      return CGSize(width: max(exact.width, held.width), height: max(exact.height, held.height))
+    }
+    func side(_ exact: CGFloat, _ held: CGFloat, _ end: CGFloat, _ now: CGFloat) -> CGFloat {
+      end >= now ? exact + (end - now) : max(exact, held)
+    }
+    return CGSize(width: side(exact.width, held.width, end.width, now.width),
+                  height: side(exact.height, held.height, end.height, now.height))
+  }
+
   // MARK: Cursor rects through a shell motion
 
   /// What holds the window's cursor rects (AppKit's switch is one bit: one owner keeps it, so a motion's hold ending can't

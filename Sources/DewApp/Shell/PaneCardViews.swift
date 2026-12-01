@@ -742,7 +742,7 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
     let current = attachedFresh ? fit : page.frame.size
     attachedFresh = false
     var size = fit
-    if !settled, let grown = growthPageSize(exact, held: current) {
+    if !settled, let grown = (window as? MainWindow)?.growthPageSize(exact, held: current) {
       // The window moves to its frame (the card giving way; AppKit counts its animated frames as a live resize): the page
       // takes the size it ends at from the first step, and only the clip moves. Resized at each step, it held the window's
       // frames until it had drawn at every size.
@@ -838,20 +838,6 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
       }
       page.frame = frame
     }
-  }
-
-  /// While the window moves to its frame (`MainWindow.growthContentSize`), the page's size for this step: on a side that
-  /// grows, the size it has once the window is there (the container grows with the window, by what it has still to grow);
-  /// on a side that shrinks (a window narrower or shorter than the card), the size it has now (`held`), clipped, until the
-  /// window is there. One resize either way, never one a step.
-  private func growthPageSize(_ exact: CGSize, held: CGSize) -> CGSize? {
-    guard let main = window as? MainWindow, let end = main.growthContentSize, let now = main.contentView?.bounds.size,
-          now != main.growthStartSize else { return nil }
-    func side(_ exact: CGFloat, _ held: CGFloat, _ end: CGFloat, _ now: CGFloat) -> CGFloat {
-      end >= now ? exact + (end - now) : max(exact, held)
-    }
-    return CGSize(width: side(exact.width, held.width, end.width, now.width),
-                  height: side(exact.height, held.height, end.height, now.height))
   }
 
   /// The page's corner on a whole device pixel of the window while the container moves (its frames land between

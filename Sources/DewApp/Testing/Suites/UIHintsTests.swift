@@ -1511,6 +1511,9 @@ extension UISuites {
       let home = try ctx.unwrap(app.currentWorkspace, "the workspace the tour starts from")
       let homePages = home.tabs.count
       let workspacesBefore = app.library.workspaces.count
+      // The person had the sidebar hidden: the tour slides it out docked for its steps, and it stays out at the end.
+      app.layout.showLeftPanel = false
+      ctx.onCleanup { app.layout.showLeftPanel = true }
       // Ensure Quick starts empty for the Esc-return pill check.
       if let quick = app.library.workspaces.first(where: \.isQuick) {
         for tab in quick.tabs { _ = app.actions.hints.automated { app.actions.removeTab(tab, userInitiated: false, canUndo: false) } }
@@ -1549,6 +1552,9 @@ extension UISuites {
         let firstSidebar = try ctx.unwrap(hints.tourCard, "the first sidebar card")
         ctx.expectEqual([firstSidebar.stepIndex, firstSidebar.stepCount], [1, totalDots], "step 1 of \(totalDots)")
         ctx.expect(!HintText.spoken(firstSidebar.bodyParts).contains("Playground"), "no Playground mention in real workspace")
+        ctx.expect(app.layout.showLeftPanel && !app.layout.leftPanelFloatingEnabled, "the tour slides the hidden sidebar out, docked")
+        await ctx.sleep(0.5)
+        ctx.capture(w, "tour-sidebar-step")
         try await pastSidebar(ctx, hints, w)
         ctx.expect(!home.liveState.showsSections, "section drop zones cleared when leaving Sidebar")
       }
@@ -1818,6 +1824,9 @@ extension UISuites {
         ctx.expectEqual(home.tabs.count, homePages, "home has only its real pages")
         ctx.expect(app.currentWorkspace === home, "and the window is where the person was")
         ctx.expect(app.rightPanel.showing && app.rightPanel.sideViewType == .assistant, "Dew Agent is still open: it's theirs")
+        await ctx.sleep(0.5)
+        ctx.capture(w, "tour-end-sidebar")
+        ctx.expect(app.layout.showLeftPanel && !app.layout.leftPanelFloatingEnabled, "the sidebar the tour slid out stays as it was, docked")
         app.rightPanel.showing = false
         // Post-tour Quick still opens Lazy Search normally.
         env.run(.goToQuick, keyboardShortcut: true)
@@ -1833,7 +1842,8 @@ extension UISuites {
     }
 
     // "Show me" keeps ✓ + Next without granting mastery credit and detaches genuine subpages; "Skip tour" ends the tour
-    // at once, sweeps practice pages, restores the sidebar, and opens the Ask Dew skip receipt in the footer.
+    // at once, sweeps practice pages, leaves the sidebar out (docked), and opens the Ask Dew skip receipt in the footer.
+    // In a small window the tour opens the hidden sidebar over the page, and it closes again at the end.
     s.test("tips: Show me keeps Next and detaches subpages, Skip tour sweeps practice pages and queues the Ask Dew receipt",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
@@ -1842,13 +1852,13 @@ extension UISuites {
       _ = try await ctx.workspace(d, "Tips skip home", tree: [("mine", [])])
       let home = try ctx.unwrap(app.currentWorkspace, "home")
       let learnedBefore = hints.ledger.records
-      // The person had the sidebar hidden: the tour shows it for its steps and puts it back.
+      // The person had the sidebar hidden: the tour shows it docked for its steps, and it stays out after.
       app.layout.showLeftPanel = false
       ctx.onCleanup { app.layout.showLeftPanel = true }
 
       env.run(.restartWalkthrough)
       try await pastSidebar(ctx, hints, w)
-      ctx.expect(app.layout.showLeftPanel, "the sidebar is shown for the steps that point into it")
+      ctx.expect(app.layout.showLeftPanel && !app.layout.leftPanelFloatingEnabled, "the sidebar is shown docked for the steps that point into it")
 
       try await ctx.step("a sheet on the window is a modal: the card steps aside, and is said to VoiceOver once") {
         try await wait(ctx, hints, "the first card is on screen") { onCard(w, "tour.card.skip") != nil }
@@ -1910,15 +1920,34 @@ extension UISuites {
       ctx.expectEqual(hints.ledger.stats.toursSkippedAt[skippedAt.rawValue], 1, "at the step it was on")
       ctx.expect(app.actions.playground == nil && !app.actions.hasAnyPracticePages, "no practice pages left")
       ctx.expect(app.currentWorkspace === home, "still in home")
-      ctx.expect(!app.layout.showLeftPanel, "the sidebar is hidden again, as the person had it")
+      ctx.expect(app.layout.showLeftPanel && !app.layout.leftPanelFloatingEnabled, "the sidebar stays out, docked")
       ctx.expectEqual(hints.ledger.records, learnedBefore, "a skipped step isn't learned: its hints stay live")
       ctx.expect(hints.openChances.contains(.tourSkipped), "Skip tour queues the parting Ask Dew footer receipt")
-      // Re-open sidebar so the footer strip can present in the source window and dedupe Ask Dew once.
-      app.layout.showLeftPanel = true
       hints.send(.contextChanged)
       hints.advance(by: 2)
       try await wait(ctx, hints, "the skip receipt shows in the sidebar footer") { hints.footerCard?.hint == .tourSkipped }
       ctx.expectEqual(hints.ledger.records["ask-dew"]?.shows, 1, "skip receipt marks ask-dew shown once")
+
+      try await ctx.step("a small window: the tour opens the hidden sidebar over the page, and the end closes it again") {
+        let frame = w.frame
+        ctx.onCleanup { w.setFrame(frame, display: true) }
+        w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: LayoutState.smallWindowWidthThreshold - 120, height: frame.height),
+                   display: true)
+        try await ctx.waitUntil("the window is small", timeout: 3) { app.layout.isSmallWindow }
+        app.layout.showLeftPanel = false
+        env.run(.restartWalkthrough)
+        try await wait(ctx, hints, "the first card is up", timeout: 8) {
+          hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false
+        }
+        ctx.expect(app.layout.showLeftPanel && app.layout.leftPanelFloatingEnabled, "out, over the page")
+        await ctx.sleep(0.5)
+        ctx.capture(w, "tour-small-window-step")
+        hints.tourSkip()
+        try await wait(ctx, hints, "Skip tour ends it") { hints.tourCard == nil && !hints.isTourRunning }
+        await ctx.sleep(0.5)
+        ctx.capture(w, "tour-small-window-end")
+        ctx.expect(!app.layout.showLeftPanel, "the sidebar the tour opened over the page is closed again")
+      }
     }
 
     // "Show me" on every card to the end: each step is done for the person in their real workspace, keeping ✓ + Next

@@ -512,6 +512,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // a full-sized window until the next resize.
         if self.movingTo == nil, self.signInCard == nil, let window = self.window {
           self.app.layout.updateWindowWidth(window.frame.width)
+          // The side panel too, once, at the frame the growth ended at (`windowDidResize` leaves it alone on the way).
+          if self.app.rightPanel.showing { self.fitRightPanelToWindow() }
         }
       }
     }
@@ -539,6 +541,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
       self?.runAfterGrowth()
     }
   }
+
+  /// Setup's hand-off: the card gives way in this turn, not the next (`followSignInGate`), so the window's buttons go and
+  /// the growth starts in the same frame that first shows the browser.
+  func cardGivesWayNow() {
+    updateSignInCard()
+  }
+
+  /// The width the window is growing to (the card giving way), nil when it isn't moving.
+  var growthTargetWidth: CGFloat? { movingTo?.width }
 
   private func runAfterGrowth() {
     afterGrowthDeadline?.cancel()
@@ -713,8 +724,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     // Nor a frame on the way while the window grows to its own (`growthContentSize`): the growth's end decided it
     // (`hideSignInCard`), and the card's width passed under the threshold on its first steps, which hid the sidebar and
     // showed it again mid-growth.
-    if signInCard == nil, (window as? MainWindow)?.growthContentSize == nil { app.layout.updateWindowWidth(window.frame.width) }
-    if app.rightPanel.showing { fitRightPanelToWindow() }
+    let growing = (window as? MainWindow)?.growthContentSize != nil
+    if signInCard == nil, !growing { app.layout.updateWindowWidth(window.frame.width) }
+    // Nor the side panel, opened at the width the growth ends at (`RightPanelState.openAtOnce`): fitted to each frame on
+    // the way, it squeezed the page as the window grew.
+    if app.rightPanel.showing, !growing { fitRightPanelToWindow() }
     saveFrame(deferDuringLiveResize: true)
   }
 

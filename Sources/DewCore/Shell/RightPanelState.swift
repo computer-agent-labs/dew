@@ -571,6 +571,29 @@ public final class RightPanelState {
     }
   }
 
+  /// Opens the panel in one step, at its width now, with no width step a commit later (`showing = true`'s two steps size
+  /// a page on screen once; here no page is on screen yet). For a window about to be drawn as it ends up: setup's hand-off,
+  /// where the window grows into its frame. `windowWidth`: the width the window is going to, for its share (`maxWidth`)
+  /// before it's there; nil: as it is now.
+  public func openAtOnce(windowWidth: CGFloat? = nil) {
+    pendingOpen?.cancel()
+    pendingOpen = nil
+    opening = false
+    defer { notifyPanelStateIfChanged() }
+    guard !showing else { return }
+    let cap = windowWidth.map { max(Self.minWidth, $0 * sideViewType.maxFraction) } ?? maxWidth
+    let width = min(savedWidth, cap)
+    guard width >= Self.minWidth else { return }
+    if sideViewType == .assistant { noteAssistantEntry() }
+    contentCollapsePending = false
+    pendingWidthSave = (extensionSidePanelReturn?.showing ?? true, Double(savedWidth))
+    savePendingWidth()
+    storedWidth = width
+    contentWidth = width
+    openStepRanAt = ProcessInfo.processInfo.systemUptime
+    didOpenStep?()
+  }
+
   /// Completes a close: collapses `contentWidth` to 0 once the UI's close animation has finished.
   /// No-op if the panel was reopened in the meantime.
   public func closeAnimationDidComplete() {

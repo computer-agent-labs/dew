@@ -219,8 +219,15 @@ final class OnboardingSystem {
       // Done another way (a returning account) while Sync's ask was up: it ends with setup.
       app.services.setupAsksSignIn = false
       app.backend?.account.finishedSetup()
+      // With a tour to come, the window grows to the browser with the sidebar closed, and the tour's first step slides it
+      // out. Closed as it is, not slid shut: the browser behind the card lays out as it's shown, and a slide played there
+      // over the growth's first frames. With none, it grows as it is.
+      if self?.tourComesAfterSetup == true { AnimationTransaction.withoutAnimations { app.layout.showLeftPanel = false } }
       app.onboarding = nil
       app.refreshDisplayedTabs(immediately: true)
+      // The card goes in this turn: the browser's first frame, drawn now, is the growth's (no frame of it at the card's
+      // size with the card's window buttons fading over its own).
+      app.welcomeCardGoesNow()
       // The other browser's extensions from folders: their page, once ("Open the page once"), and the pages extensions
       // opened by themselves meanwhile (`ExtensionPagesAfterTour`). With no tour to come, at once, so the window grows
       // showing the page it lands on: opened after the growth, it took the growing page's place and the sidebar jumped
@@ -347,6 +354,11 @@ final class OnboardingSystem {
 
   /// Set Up is ending with a tour to come (`finish`), read by `onFinished`.
   private var tourComesAfterSetup = false
+  /// The pause between the growth's end and the tour's first step (`HintSystem.setupFinished(after:)`): the grown window
+  /// is seen standing still first, so the sidebar's slide reads as a step of its own and not as the growth running on.
+  /// The growth's end comes about 0.2 s after the window looks still (its ease-in-out tail), so from there this reads as
+  /// about a second of stillness.
+  static let tourPause: Duration = .milliseconds(800)
 
   private func finish() {
     cachedLaunchState = nil
@@ -361,21 +373,24 @@ final class OnboardingSystem {
     let cohort: TourCohort = broughtSpaces ? .imported : .fresh
     let walks = startsWalkthroughOnCompletion
     guard let app else { return }
-    guard setsUp, let setUpWithDew = AppExtras.onboarding?.setUpWithDew(app) else {
-      // The tour once the window has grown to the browser (its card and rings in the growth's frames took them).
+    guard setsUp, let extras = AppExtras.onboarding, let setUpWithDew = extras.setUpWithDew(app) else {
+      // The tour once the window has grown to the browser (its card and rings in the growth's frames took them), and has
+      // stood still for a moment (`tourPause`).
       app.afterWelcomeCardGoes { [weak app] in
-        app?.hints?.setupFinished(cohort: cohort, tour: walks, dewAgentSetup: false)
+        app?.hints?.setupFinished(cohort: cohort, tour: walks, dewAgentSetup: false, after: Self.tourPause)
         app?.services.extensionPagesAfterTour.tourStartAnswered()
       }
       return
     }
+    // No tour to come: the window grows with Dew Agent's panel open, where Set Up with Dew shows once it starts.
+    if !tourComesAfterSetup, !app.isClosed { extras.openSetUpPanel(app) }
     // The tour first, with Set Up with Dew running out of sight meanwhile, so its result is ready: its plan waits for
     // the tour's Sort with Dew step (`HintSystem`). With no tour to show it (Tips off), it opens in Dew Agent's panel at
-    // once, as the command's does. Both once the window has grown to the browser: the tour's card and Dew Agent's panel,
+    // once, as the command's does. Both once the window has grown to the browser: the tour's card and the setup's chat,
     // built in the growth, took its frames.
     app.afterWelcomeCardGoes { [weak app] in
       guard let app else { return }
-      let tours = app.hints?.setupFinished(cohort: cohort, tour: walks, dewAgentSetup: true) ?? false
+      let tours = app.hints?.setupFinished(cohort: cohort, tour: walks, dewAgentSetup: true, after: Self.tourPause) ?? false
       app.services.extensionPagesAfterTour.tourStartAnswered()
       setUpWithDew(app, tours)
     }
