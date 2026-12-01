@@ -18,6 +18,15 @@ public final class LiveSyncService: LiveSyncTap {
   /// Last time a push or a pull went through.
   public private(set) var lastSynced: Date?
   public private(set) var lastError: String?
+  /// The account syncs with a newer format than this Dew's (`LiveUpdateRequired`, or the doorbell's `format`): nothing
+  /// goes up or comes down until Dew is updated (a new launch tries again). This Mac's changes wait in its ledger. For
+  /// that account only: turning sync off and on, or signing in to it again, keeps it; another account's sync starts
+  /// fresh.
+  public var updateRequired: Bool { pausedAccount != nil && pausedAccount == accountID }
+  /// The account sync stopped for (`updateRequired`).
+  private var pausedAccount: UUID?
+  /// Called once, as sync stops for an update (the app shows a notice; Settings › Account says so with Update Dew).
+  @ObservationIgnored public var onUpdateRequired: (@MainActor () -> Void)?
   /// Told when another Mac's Clear history comes in (suggestions forget what they saw too, c1).
   @ObservationIgnored public var onHistoryCleared: (@MainActor () -> Void)?
   /// Told once a row another Mac wrote comes in: the account has another Mac (suggestions about other Macs, c2).
@@ -216,6 +225,7 @@ public final class LiveSyncService: LiveSyncTap {
     accountID = id
     isActive = true
     lastError = nil
+    keepPauseReason()
     Task { [weak self] in
       guard let self else { return }
       var loaded = (state: LiveSyncState(), fresh: true)
@@ -841,7 +851,7 @@ public final class LiveSyncService: LiveSyncTap {
 
   /// Pushes what's pending (joining first when this Mac hasn't yet), then takes in what the other Macs changed.
   public func syncNow() async {
-    guard isActive, !isStopped, ledger != nil else { return }
+    guard isActive, !isStopped, !updateRequired, ledger != nil else { return }
     if running { runAgain = true; return }
     running = true
     defer { running = false }
@@ -891,9 +901,14 @@ public final class LiveSyncService: LiveSyncTap {
         lastSynced = now()
         lastError = nil
         sync?.noteSynced()
+        // The doorbell stopped sync while this round's last request was on its way: the reason stays.
+        keepPauseReason()
       }
     } catch let error as DewAPIError where error.isUnauthorized {
       await account.checkIn()
+    } catch let error as LiveUpdateRequired {
+      guard same() else { return }
+      stopForUpdate(error)
     } catch {
       guard same() else { return }
       if lastError == nil { FlightJournal.shared.note(.syncError, note: String(describing: type(of: error))) }
@@ -1719,15 +1734,44 @@ public final class LiveSyncService: LiveSyncTap {
     }
   }
 
+  /// The doorbell rang: an account on a newer format stops sync without a pull; otherwise new rows or another epoch
+  /// bring a sync.
+  func heard(_ ring: ConvexDoorbell.Ring) {
+    guard isActive else { return }
+    if ring.format > LiveSyncFormat.current { return stopForUpdate(LiveUpdateRequired()) }
+    if ring.epoch != state.epoch || ring.seq > state.cursor { Task { await syncNow() } }
+  }
+
+  /// While sync is paused for an update, Settings › Account keeps saying why (a round's success or a new activation
+  /// clears errors).
+  private func keepPauseReason() {
+    guard updateRequired else { return }
+    lastError = LiveUpdateRequired().errorDescription
+    sync?.noteFailure(lastError)
+  }
+
+  /// E2E only: as after an update and a new launch, sync may run again (the account's format is checked anew).
+  public func forgetUpdateRequiredForTests() {
+    pausedAccount = nil
+    lastError = nil
+  }
+
+  /// Sync stops for an update, once per launch: what's pending stays in the ledger, and goes up after Dew is updated.
+  private func stopForUpdate(_ error: LiveUpdateRequired) {
+    guard !updateRequired, let accountID else { return }
+    pausedAccount = accountID
+    FlightJournal.shared.note(.syncError, note: "updateRequired")
+    lastError = error.errorDescription
+    sync?.noteFailure(lastError)
+    onUpdateRequired?()
+  }
+
   // MARK: Doorbell and polling
 
   private func ringable(_ info: DewAPIClient.LivePage.Doorbell?, token: String) {
     guard usesDoorbell, doorbell == nil, let info else { return }
     let bell = ConvexDoorbell(deployment: info.url, query: info.query, token: token)
-    bell.onRing = { [weak self] ring in
-      guard let self, self.isActive else { return }
-      if ring.epoch != self.state.epoch || ring.seq > self.state.cursor { Task { await self.syncNow() } }
-    }
+    bell.onRing = { [weak self] ring in self?.heard(ring) }
     bell.onRefused = { [weak self] in
       guard let self else { return }
       self.doorbell = nil

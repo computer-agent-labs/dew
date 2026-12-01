@@ -12,6 +12,8 @@
 //   POST /__mock/versions              {email, at?, kind?}: a full version copy of the account's sidebar and Shelves now,
 //                                      dated `at` (ms; default now) (→ {id}). The mock has no cron and no deltas.
 //   GET  /__mock/versions?email=E      the versions: {versions: [{id, at, kind, workspaces, pages, hash}]}
+//   POST /__mock/sync-format           {email, format}: the account's sync format; a push or pull
+//                                      below it is refused with 426 `update_required` (→ {format})
 //
 // Version history: `GET /v1/sync/versions` and `POST /v1/sync/versions/restore {id}`, with
 // the server's answers and the same restore (an exact rewind of the sidebar and Shelves but profiles made since and
@@ -215,8 +217,18 @@ export function createSyncRoutes(ctx) {
                                 removed: plan.deletes.filter((d) => d.c === 'workspace').map((d) => d.id)}};
   }
 
+  // live.ts "Sync format": a push or pull below the account's format is refused (426); a push above it raises it.
+  function formatRefusal(user, format) {
+    const l = live(user);
+    if ((Number(format) || 0) >= (l.format || 0)) return null;
+    return {status: 426, body: {error: {code: 'update_required', message: 'This account syncs with a newer Dew. Update Dew to keep syncing.', format: l.format}}};
+  }
+
   function livePush(user, b) {
     const l = live(user);
+    const refused = formatRefusal(user, b.format);
+    if (refused) return refused;
+    if ((Number(b.format) || 0) > (l.format || 0)) l.format = Number(b.format);
     if (b.epoch !== undefined && b.epoch !== null && b.epoch !== l.epoch) return {status: 409, body: {error: {code: 'epoch_changed', message: 'The synced data was reset. Sync starts over.', epoch: l.epoch}}};
     if (!Array.isArray(b.changes) || b.changes.length > 500) return {status: 400, body: {error: {code: 'bad_request', message: '`changes` must be a list of at most 500.'}}};
     l.pushes += 1;
@@ -245,6 +257,8 @@ export function createSyncRoutes(ctx) {
     }
     if (m === 'GET' && path === '/v1/sync/records') {
       const user = ctx.requireUser(req, res); if (!user) return;
+      const refused = formatRefusal(user, r.q.get('format'));
+      if (refused) return sendJSON(res, refused.status, refused.body);
       const page = livePage(user, Number(r.q.get('after')) || 0, Math.min(500, Number(r.q.get('limit')) || 500));
       if (page.records.length) live(user).downloads = (live(user).downloads || 0) + 1;
       return sendJSON(res, 200, page);
@@ -255,7 +269,7 @@ export function createSyncRoutes(ctx) {
       if (!user) return sendJSON(res, 404, {error: 'no such user'});
       if (m === 'GET') {
         const l = live(user);
-        return sendJSON(res, 200, {epoch: l.epoch, seq: l.seq, pushes: l.pushes, records: [...l.rows.values()].sort((a, b) => a.seq - b.seq).map(rowView)});
+        return sendJSON(res, 200, {epoch: l.epoch, seq: l.seq, format: l.format || 0, pushes: l.pushes, records: [...l.rows.values()].sort((a, b) => a.seq - b.seq).map(rowView)});
       }
       if (m === 'POST') {
         const b = body();
@@ -274,6 +288,13 @@ export function createSyncRoutes(ctx) {
         const out = livePush(user, {deviceId: b.deviceId || 'mock-other-mac', after: 0, changes: b.changes || []});
         return sendJSON(res, out.status, out.body);
       }
+    }
+    if (path === '/__mock/sync-format' && m === 'POST') {
+      const b = body();
+      const user = state.users.get(String(b.email || '').toLowerCase());
+      if (!user) return sendJSON(res, 404, {error: 'no such user'});
+      live(user).format = Math.max(0, Number(b.format) || 0);
+      return sendJSON(res, 200, {format: live(user).format});
     }
     if (path === '/__mock/hold-pushes' && m === 'POST') {
       const b = body();

@@ -178,9 +178,13 @@ enum AccountPreferences {
       } else {
         title = "Not synced yet"
       }
-      var row = Settings.Row(title: title, subtitle: sync.lastError,
-                                 control: .button(title: "Sync now", prominent: true, id: "sync.syncNow") { Task { await sync.syncNow() } })
-      row.controlDisabled = sync.status.isSyncing || sync.autoSync.isEmpty
+      // The account syncs with a newer Dew (`LiveSyncService.updateRequired`): Update Dew in Sync now's place.
+      let updateRequired = sync.live?.updateRequired == true
+      var row = Settings.Row(title: updateRequired ? "Sync paused" : title, subtitle: sync.lastError,
+                                 control: updateRequired
+                                   ? .button(title: "Update Dew", prominent: true, id: "sync.updateDew") { [weak app] in app?.checkForUpdates() }
+                                   : .button(title: "Sync now", prominent: true, id: "sync.syncNow") { Task { await sync.syncNow() } })
+      row.controlDisabled = !updateRequired && (sync.status.isSyncing || sync.autoSync.isEmpty)
       rows.append(row.tagged(app: app, accessibility: "preferences.sync.status", controlFrame: "preferences.sync.syncNow"))
       // Version history (`VersionHistoryRow`): the list over Settings.
       rows.append(VersionHistorySettings.row(sync: sync, env: env, app: app))

@@ -487,6 +487,74 @@ final class DewSyncSuites: E2ESuiteProvider {
       // Another Mac's delete drops only the Undo steps it breaks (DewSyncUndoDropTests.swift).
       Self.addUndoDropTests(s)
 
+      s.test("sync format: an account on a newer format pauses this Mac's sync with one notice, sends nothing, and what waited goes up once it may sync again") { ctx in
+        try await E2EDew.resetMock(ctx)
+        let (_, w) = try await ctx.shell()
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+        let backend = try E2EDew.backend(ctx)
+        let sync = try ctx.unwrap(backend.sync, "cloud sync")
+        let live = try ctx.unwrap(app.liveSync, "live sync")
+        let email = "sync-format@example.com"
+        try await E2EDew.signIn(ctx, email: email)
+        let savedAutoSync = sync.autoSync
+        ctx.onCleanup {
+          env.modals.dismiss()
+          _ = try? await E2EDew.mock(ctx, "POST", "/__mock/sync-format", body: ["email": email, "format": 0])
+          live.forgetUpdateRequiredForTests()
+          sync.setAutoSync(savedAutoSync, showNotification: false)
+        }
+        @MainActor func round() async throws {
+          try await ctx.waitUntil("live sync is ready", timeout: 15) { !live.isSyncing }
+          app.session.flushSynchronously()
+          await live.syncNow()
+          try await ctx.waitUntil("live sync finished", timeout: 15) { !live.isSyncing }
+        }
+        @MainActor func onServer(_ id: UUID) async throws -> Bool {
+          let records = try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)")["records"].array ?? []
+          return records.contains { $0["collection"].string == LiveSyncRecords.workspace && $0["id"].string == id.uuidString }
+        }
+        // Settings › Account's Sync row, as the person sees it (pictures for review).
+        @MainActor func captureSyncRow(_ name: String, button: String) async throws {
+          env.modals.present(.accountPreferences(.account))
+          _ = try await ctx.visibleControl(button, in: w, button, scrollingIn: "preferences.account.list")
+          await ctx.sleep(0.3)
+          ctx.capture(w, name)
+          env.modals.dismiss()
+          await ctx.sleep(0.2)
+        }
+        sync.setAutoSync([.session], showNotification: false)
+        try await round()
+        ctx.expect(live.lastError == nil, "today's format syncs", live.lastError ?? "")
+        try await captureSyncRow("sync-format-row-syncing", button: "preferences.button.sync.syncNow")
+
+        _ = try await E2EDew.mock(ctx, "POST", "/__mock/sync-format", body: ["email": email, "format": LiveSyncFormat.current + 1])
+        let pushes = try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)")["pushes"].int ?? -1
+        let made = Workspace(title: "Made while paused", icon: "🧪")
+        app.library.insertIntoWorkspaces(made, at: CreateWorkspaceUseCase.insertionIndex(in: app.library))
+        ctx.onCleanup { app.library.removeFromWorkspaces(made) }
+        try await round()
+        ctx.expect(live.updateRequired, "sync paused for an update")
+        ctx.expectEqual(live.lastError, LiveUpdateRequired().errorDescription, "Settings › Account says why")
+        try await ctx.waitUntil("one notice says so", timeout: 3) { app.toasts.visibleToasts.contains { $0.title == "Sync paused" } }
+        await ctx.sleep(1.2)  // its slide-in, for the picture
+        ctx.capture(w, "sync-format-notice")
+        // The notice runs its time and slides out; Settings' picture waits for that (a card mid-exit isn't the notice).
+        try await ctx.waitUntil("the notice has gone", timeout: 15) { !app.toasts.visibleToasts.contains { $0.title == "Sync paused" } }
+        await ctx.sleep(0.6)
+        try await captureSyncRow("sync-format-row-paused", button: "preferences.button.sync.updateDew")
+        try await round()
+        ctx.expectEqual(try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)")["pushes"].int, pushes, "nothing went up")
+        ctx.expect(try await !onServer(made.id), "the workspace waits on this Mac")
+
+        // Updated (here: the account back on this Dew's format, and the pause forgotten as a new launch would).
+        _ = try await E2EDew.mock(ctx, "POST", "/__mock/sync-format", body: ["email": email, "format": LiveSyncFormat.current])
+        live.forgetUpdateRequiredForTests()
+        try await round()
+        ctx.expect(live.lastError == nil, "syncs again", live.lastError ?? "")
+        ctx.expect(try await onServer(made.id), "what waited went up")
+      }
+
       s.test("cookies opt-out: queued sets stay local past 10 seconds and resume only when enabled",
              requires: [.fixtures, .realEngine]) { ctx in
         try Self.refusePrivateRun(ctx)

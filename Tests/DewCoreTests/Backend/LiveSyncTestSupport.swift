@@ -52,6 +52,17 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
   private var _cookieSetsPushed: [(id: String, cleared: Bool)] = []
   private var cookieWipes: [String: Date] = [:]
 
+  /// The account's sync format (`live.ts`, "Sync format"): a push or pull below it is refused with 426, and a push
+  /// above it raises it.
+  var accountFormat: Int {
+    get { lock.withLock { _accountFormat } }
+    set { lock.withLock { _accountFormat = newValue } }
+  }
+  private var _accountFormat = 0
+  /// The format each push and pull of the records API sent (nil: none), in order.
+  var formatsSent: [Int?] { lock.withLock { _formatsSent } }
+  private var _formatsSent: [Int?] = []
+
   func row(_ collection: String, _ id: String) -> Row? { lock.withLock { rows["\(collection)/\(id)"] } }
 
   /// "Reset account": a new epoch, no records.
@@ -175,6 +186,18 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     let body = (request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
     func json(_ object: Any, _ status: Int = 200) -> (Data, HTTPURLResponse) {
       (try! JSONSerialization.data(withJSONObject: object), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
+    }
+    if url.path == "/v1/sync/records" {
+      let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+      let sent = method == "POST" ? body["format"] as? Int : query.first { $0.name == "format" }?.value.flatMap { Int($0) }
+      let refused = lock.withLock { () -> Int? in
+        _formatsSent.append(sent)
+        let format = sent ?? 0
+        if format < _accountFormat { return _accountFormat }
+        if method == "POST", format > _accountFormat { _accountFormat = format }
+        return nil
+      }
+      if let refused { return json(["error": ["code": "update_required", "message": "Update Dew to keep syncing.", "format": refused]], 426) }
     }
     let user: [String: Any] = ["id": Self.accountID.uuidString, "name": "Tester", "email": "tester@example.com", "providers": ["email"]]
     switch (method, url.path) {

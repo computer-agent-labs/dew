@@ -7,7 +7,10 @@ final class ConvexDoorbellTests: XCTestCase {
   func testTheAnswerDecodesFromConvexNumbers() throws {
     let ring = try JSONDecoder().decode(ConvexDoorbell.Ring.self, from: Data(#"{"epoch":0.0,"head":3.0,"seq":12.0}"#.utf8))
     XCTAssertEqual(ring, ConvexDoorbell.Ring(epoch: 0, seq: 12))
-    XCTAssertEqual(try JSONDecoder().decode(ConvexDoorbell.Ring.self, from: Data(#"{"epoch":1,"seq":2}"#.utf8)), ConvexDoorbell.Ring(epoch: 1, seq: 2))
+    XCTAssertEqual(try JSONDecoder().decode(ConvexDoorbell.Ring.self, from: Data(#"{"epoch":1,"seq":2}"#.utf8)), ConvexDoorbell.Ring(epoch: 1, seq: 2, format: 0),
+                   "a server from before the sync format: 0")
+    XCTAssertEqual(try JSONDecoder().decode(ConvexDoorbell.Ring.self, from: Data(#"{"epoch":1,"seq":2,"format":2.0}"#.utf8)),
+                   ConvexDoorbell.Ring(epoch: 1, seq: 2, format: 2))
   }
 
   func testARefusedTokenIsTold() {

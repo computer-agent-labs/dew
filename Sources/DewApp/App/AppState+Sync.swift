@@ -50,6 +50,14 @@ extension AppState {
     live.onHistoryCleared = { [weak self] in self?.services.suggestions.clearLog() }
     // The account has another Mac: suggestions about other Macs may be offered (c2).
     live.onAnotherMac = { [weak self] in self?.services.suggestions.noteAnotherMac() }
+    // The account syncs with a newer Dew: sync stops, said once here (Settings › Account has Update Dew).
+    // A failure toast (design rule K27: something fails with no place on screen), its one step as the action
+    // (design rule W9).
+    live.onUpdateRequired = { [weak self] in
+      self?.toasts.post(Toast(id: "sync.updateRequired", title: "Sync paused", text: LiveUpdateRequired().errorDescription ?? "",
+                              icon: "exclamationmark.triangle.fill", iconColorRole: .failure,
+                              action: Toast.Action(title: "Update Dew") { [weak self] in self?.checkForUpdates() }))
+    }
     // A join where this Mac and the account both have a session asks how to join.
     live.asksJoin = { [weak sync] question in sync?.showJoinQuestion(question) }
     // Agents' threads on the account's other Macs: a chat row each in the hub, with no folder,

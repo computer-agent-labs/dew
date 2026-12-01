@@ -45,28 +45,56 @@ extension DewAPIClient {
     }
   }
 
-  /// `POST /v1/sync/records {deviceId, epoch, after, changes}` → the rows since `after`, after the merge. A reset
-  /// account (`409 epoch_changed`) throws `LiveEpochChanged`.
+  /// `POST /v1/sync/records {deviceId, epoch, after, changes, format, build}` → the rows since `after`, after the merge.
+  /// A reset account (`409 epoch_changed`) throws `LiveEpochChanged`; an account on a newer sync format
+  /// (`426 update_required`) throws `LiveUpdateRequired`.
   public func pushRecords(_ changes: [LiveChange], deviceID: String, epoch: Int?, after: Int, token: String) async throws -> LivePage {
-    struct Body: Encodable { let deviceId: String; let epoch: Int?; let after: Int; let changes: [LiveChange] }
-    var r = try json("POST", "/v1/sync/records", token: token, body: Body(deviceId: deviceID, epoch: epoch, after: after, changes: changes))
+    struct Body: Encodable { let deviceId: String; let epoch: Int?; let after: Int; let changes: [LiveChange]; let format: Int; let build: Int? }
+    var r = try json("POST", "/v1/sync/records", token: token, body: Body(deviceId: deviceID, epoch: epoch, after: after, changes: changes,
+                                                                             format: LiveSyncFormat.current, build: LiveSyncFormat.build))
     r.timeoutInterval = 60
     do {
       return try Self.decode(LivePage.self, try await send(r))
     } catch DewAPIError.http(status: 409, _) {
       throw LiveEpochChanged()
+    } catch DewAPIError.http(status: 426, _) {
+      throw LiveUpdateRequired()
     }
   }
 
-  /// `GET /v1/sync/records?after=&limit=`.
+  /// `GET /v1/sync/records?after=&limit=&format=`. An account on a newer sync format throws `LiveUpdateRequired`.
   public func pullRecords(after: Int, limit: Int = 500, token: String) async throws -> LivePage {
     var components = URLComponents(url: config.api("/v1/sync/records"), resolvingAgainstBaseURL: false)!
-    components.queryItems = [URLQueryItem(name: "after", value: String(after)), URLQueryItem(name: "limit", value: String(limit))]
+    components.queryItems = [URLQueryItem(name: "after", value: String(after)), URLQueryItem(name: "limit", value: String(limit)),
+                             URLQueryItem(name: "format", value: String(LiveSyncFormat.current))]
     var r = request("GET", "/v1/sync/records", token: token)
     r.url = components.url
     r.cachePolicy = .reloadIgnoringLocalCacheData
-    return try Self.decode(LivePage.self, try await send(r))
+    do {
+      return try Self.decode(LivePage.self, try await send(r))
+    } catch DewAPIError.http(status: 426, _) {
+      throw LiveUpdateRequired()
+    }
   }
+}
+
+/// The format of the records this Dew reads and writes, sent with every
+/// push and pull. The account keeps the highest format pushed to it, and refuses a Mac below it (`LiveUpdateRequired`),
+/// so a Mac on an older Dew stops syncing instead of writing names a newer one no longer reads. Raise it only with a
+/// change of stored names or meanings that an older Dew would get wrong, in the same PR, never for a build alone: Macs on
+/// one format sync whatever their builds, nightly and stable alike. A raise locks out every Mac on the account still on
+/// an older Dew until it updates.
+public enum LiveSyncFormat {
+  public static let current = 0
+
+  /// This Dew's build (`CFBundleVersion`), sent so the server knows which builds sync; nil for a build without one.
+  public static let build: Int? = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String).flatMap { Int($0) }
+}
+
+/// The account syncs with a newer format than this Dew's (`426 update_required`): live sync stops until Dew is updated.
+public struct LiveUpdateRequired: LocalizedError, Sendable, Equatable {
+  public init() {}
+  public var errorDescription: String? { "Your other Macs sync with a newer Dew. Update Dew to keep syncing." }
 }
 
 /// The account's live records were reset (`409 epoch_changed`): live sync joins again.

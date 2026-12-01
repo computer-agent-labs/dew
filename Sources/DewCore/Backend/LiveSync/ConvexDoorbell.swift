@@ -29,19 +29,23 @@ public final class ConvexDoorbell {
   public struct Ring: Sendable, Equatable, Decodable {
     public var epoch: Int
     public var seq: Int
+    /// The account's sync format (`LiveSyncFormat`); 0 from a server from before it.
+    public var format: Int
 
-    public init(epoch: Int, seq: Int) {
+    public init(epoch: Int, seq: Int, format: Int = 0) {
       self.epoch = epoch
       self.seq = seq
+      self.format = format
     }
 
-    private enum Keys: String, CodingKey { case epoch, seq }
+    private enum Keys: String, CodingKey { case epoch, seq, format }
 
     /// Convex numbers are doubles (`12` may come as `12.0`).
     public init(from decoder: any Decoder) throws {
       let c = try decoder.container(keyedBy: Keys.self)
       epoch = Int(try c.decode(Double.self, forKey: .epoch))
       seq = Int(try c.decode(Double.self, forKey: .seq))
+      format = Int(try c.decodeIfPresent(Double.self, forKey: .format) ?? 0)
     }
   }
 
