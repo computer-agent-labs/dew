@@ -123,7 +123,7 @@ final class TabDragPreview: NSView {
   /// What it shows of the drag and the palette: its observation stores it, `layout()` reads only this.
   private struct Shown: Equatable {
     var isOutside: Bool
-    /// Held on a page's row to make a folder with it (`TabDragSession.attachTarget`): the card steps aside.
+    /// Held on a page's or a folder's row (`TabDragSession.holdsRow`): the card steps aside.
     var holding: Bool
     var count: Int
     var background: NSColor
@@ -136,7 +136,7 @@ final class TabDragPreview: NSView {
     // (`TabDropResolver.dropOutsideWindow`): it isn't counted there, and chats alone stay a row.
     let outside = session.isOutsideWindow && session.roots.contains { DewPage.canPopOut($0.url) }
     let count = outside ? session.selectedTabs.filter { DewPage.canPopOut($0.url) }.count : session.selectedTabs.count
-    return Shown(isOutside: outside, holding: session.attachTarget != nil, count: count, background: app.palette.background, accent: app.palette.accent)
+    return Shown(isOutside: outside, holding: session.holdsRow, count: count, background: app.palette.background, accent: app.palette.accent)
   }
 
   /// A dragged folder's or divider's icon (`FolderItemIcon`) instead of a page's favicon, in the row and the mini-window.

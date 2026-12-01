@@ -52,9 +52,11 @@ final class RowInputs {
 
   /// A page dragged in the list (`app.sidebar.tabDrag`), as its dragged row reads it.
   struct Drag: Equatable {
-    /// Over a slot (`draggedPosition`), and not held on a page's row to pair with it (`attachTarget`: the slot it would
-    /// take goes faint then, so only the row it pairs with is lit; `TabRow.pairHoldKeepsSlotLit` keeps it lit).
+    /// Over a slot (`draggedPosition`), and no row held (`TabDragSession.showsSlot`).
     var lit = false
+    /// A row is held lit (a page's or a folder's, `TabDragSession.holdsRow`): the slot keeps its place, undrawn, so only
+    /// the held row shows where the pages go (2026-12-01).
+    var held = false
     var subTab: Bool?
   }
 
@@ -199,7 +201,7 @@ final class RowInputs {
     let pane = Pane(appletOpen: app.activeApplet != nil, splitShowsSide: app.splitScreenShowsSideTab)
     let session = app.sidebar.tabDrag
     let drag = session.map {
-      Drag(lit: $0.draggedPosition != nil && ($0.attachTarget == nil || TabRow.pairHoldKeepsSlotLit), subTab: $0.draggedIsSubTab)
+      Drag(lit: $0.showsSlot, held: $0.draggedPosition != nil && $0.holdsRow, subTab: $0.draggedIsSubTab)
     }
     return (common, palette, frameHighlight, pane, app.sidebar.isDragging, drag, app.sidebar.hoveringCleanUp, session?.attachTarget?.id)
   }

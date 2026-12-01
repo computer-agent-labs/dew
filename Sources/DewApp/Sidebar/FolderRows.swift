@@ -82,6 +82,10 @@ final class FolderRow: NSView {
   private let press = PressBounce.tab
   private var mouseDownPoint: CGPoint?
   private let dropOutline = DropOutline()
+  /// Held on by a dragged page (`TabDragSession.folderTarget`): the lit folder card a held page's row shows
+  /// (`TabRow.layoutAttachOutline`), made the first time, and its E2E frame.
+  private var holdOutline: StillShapeLayer?
+  private var holdProbe: ClickThroughView?
   /// The ✓ hovered: the name struck through.
   private var hoveringDone = false
   private let strike = Strikethrough()
@@ -270,6 +274,8 @@ final class FolderRow: NSView {
     /// The dragged folder's row: an outline in its place, lit where it lands.
     var dragged = false
     var dragLit = false
+    /// A dragged page held on its row's middle goes into it (`TabDragSession.folderTarget`).
+    var holdTarget = false
     var collapsed = false
     var name = ""
     /// Its own name (rename starts from it; Save is Cancel while it's unchanged).
@@ -293,6 +299,7 @@ final class FolderRow: NSView {
       hovered = app.sidebar.hoveredFolderItemID == folder.id && !app.sidebar.isDragging
       dragged = app.sidebar.tabDrag.map { $0.draggedFolder === folder } ?? false
       dragLit = dragged && app.sidebar.tabDrag?.draggedPosition != nil
+      holdTarget = app.sidebar.tabDrag?.folderTarget === folder
       collapsed = folder.isCollapsed
       name = folder.displayName
       rawName = folder.name
@@ -353,6 +360,7 @@ final class FolderRow: NSView {
     if dragged {
       dropOutline.update(pill, in: bounds, color: shown.accent, lit: shown.dragLit, appearance: appearance)
     }
+    layoutHoldOutline(pill: pill, appearance: appearance)
     // The caret: in the 25 pt column after 5 pt of padding, the inner box 5 pt in from the pill's top and bottom.
     let column = CGRect(x: Metrics.tabPadding, y: pill.minY + Metrics.tabPadding, width: Metrics.leftIconWidth,
                         height: pill.height - 2 * Metrics.tabPadding)
@@ -486,6 +494,40 @@ final class FolderRow: NSView {
   }
 
 
+
+  /// A dragged page held on this row's middle goes into the folder: the folder card a held page's row turns into
+  /// (`TabRow.layoutAttachOutline`), solid, the accent at 16 % with a 1.5 pt line of it, over the fill and under the
+  /// icon and name.
+  private func layoutHoldOutline(pill: CGRect, appearance: NSAppearance) {
+    let shows = shown.holdTarget
+    guard shows || holdOutline != nil else { return }
+    let outline = holdOutline ?? {
+      let outline = StillShapeLayer()
+      outline.lineWidth = 1.5
+      outline.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "hidden": NSNull()]
+      layer?.insertSublayer(outline, above: emboss.light)
+      holdOutline = outline
+      return outline
+    }()
+    outline.isHidden = !shows
+    let probe = holdProbe ?? {
+      let probe = ClickThroughView()
+      addSubview(probe)
+      holdProbe = probe
+      return probe
+    }()
+    probe.isHidden = !shows
+    if shows {
+      probe.frame = pill
+      ViewAnchors.tag(probe, "folderRow.holdTarget.\(folder.id.uuidString)")
+      outline.frame = bounds
+      outline.path = Shapes.continuous(pill.insetBy(dx: 0.75, dy: 0.75), radius: Metrics.tabRowCornerRadius - 0.75)
+      outline.fillColor = shown.accent.opacity(0.16).cgColor(in: appearance)
+      outline.strokeColor = shown.accent.cgColor(in: appearance)
+    } else {
+      ViewAnchors.untag(probe)
+    }
+  }
 
   /// FolderRowView's rename: the name's field (13 pt semibold, the accent's caret), then Save, or Cancel while it's the
   /// name it had; Return or a click away renames, Esc cancels. The field is made in `syncRename`; layout places it.

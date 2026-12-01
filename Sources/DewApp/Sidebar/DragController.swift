@@ -306,8 +306,11 @@ final class DragController {
         session.leaveTargets()
       }
     } else if listTakesIt, let hit = tabListHit(point) {
-      // Attaching only over a page's row (`attachHolds`).
-      if case .tab = hit.row.kind {} else { session.clearAttach() }
+      // Held only over a page's row (`attachHolds`) or a folder's (`folderHolds`).
+      switch hit.row.kind {
+      case .tab, .folder: break
+      default: session.clearAttach()
+      }
       switch hit.row.kind {
       case .emptyDropArea where groupDrag:
         session.leaveTargets()
@@ -319,7 +322,9 @@ final class DragController {
         session.leaveTargets()
       case .tab(_, let section) where groupDrag && section != .main:
         session.leaveTargets()
-      case .tab(let tab, _) where attachHolds(session, over: tab, fractionY: hit.fractionY, haptic: &haptic):
+      case .tab(let tab, _) where attachHolds(session, over: tab, fractionY: hit.fractionY, y: point.y, haptic: &haptic,
+                                               inIndent: Self.pastFolderIndent(hit.localX, inFolder: hit.row.isInFolder,
+                                                                               own: tab === session.draggingTab, session) == true):
         // A side page over the middle of a main page's row: that row lit, the list as it was.
         break
       case .tab(let tab, _):
@@ -342,12 +347,21 @@ final class DragController {
         // Held left past the indent over a folder's row too (a closed folder's page is under it, and the rows a drag brings
         // move the folder's row under the pointer): out of the folder.
         let left = Self.pastFolderIndent(hit.localX, inFolder: true, own: false, session)
-        if left != true || !session.keepsOutside(of: folder) {
-          // Right above the folder or at its top (never indented there), or into a closed one.
-          haptic = session.updateOverFolder(folder, fractionY: hit.fractionY)
-          if session.draggedIsSubTab != false { session.draggedIsSubTab = false }
+        // In its left indent no hold starts (`TabDragSession.inFolderIndent`): leaving the folder wins.
+        session.inFolderIndent = left == true
+        // Lit and still on its middle: only the folder's row shows (the slot stays where it was, `showsSlot`).
+        if !(session.folderTarget === folder && TabDragSession.isRowMiddle(hit.fractionY) && left != true) {
+          haptic = session.placeWhileHolding(folder) {
+            var moved = false
+            if left != true || !session.keepsOutside(of: folder) {
+              // Right above the folder or at its top (never indented there), or into a closed one.
+              moved = session.updateOverFolderRow(folder, fractionY: hit.fractionY)
+              if session.draggedIsSubTab != false { session.draggedIsSubTab = false }
+            }
+            return session.updateFolderExit(left: left) || moved
+          } || haptic
         }
-        haptic = session.updateFolderExit(left: left) || haptic
+        folderHolds(session, over: folder, fractionY: hit.fractionY, y: point.y, haptic: &haptic)
       case .divider(let divider, _):
         let left = Self.pastFolderIndent(hit.localX, inFolder: true, own: false, session)
         if left != true || !session.keepsOutside(of: divider.folder) {
@@ -407,17 +421,20 @@ final class DragController {
   /// A page held over the middle of a main page's row would attach to it (`TabDragSession.updateAttach`); anywhere else
   /// it's no longer attaching. True while it's over such a middle (the slot stays as it was). Held but not yet attaching,
   /// the pointer is tracked again once the hold is up, so a still pointer pairs too.
-  private func attachHolds(_ session: TabDragSession, over tab: BrowserTab, fractionY: Double, haptic: inout Bool) -> Bool {
+  private func attachHolds(_ session: TabDragSession, over tab: BrowserTab, fractionY: Double, y: CGFloat, haptic: inout Bool,
+                           inIndent: Bool) -> Bool {
+    // In a folder's left indent no hold starts (`TabDragSession.inFolderIndent`): leaving the folder wins.
+    session.inFolderIndent = inIndent
     // The list scrolling under the page (held on its edge): rows pass under it, none to pair with. Nor on the empty Side
     // section's label, which stands for Main's end (`keptEmpty`): no row is under the pointer there.
     if edgeScroll.isScrolling || session.keptEmpty != nil {
-      if session.attachTarget != nil { haptic = true }
+      if session.holdsRow { haptic = true }
       session.clearAttach()
       return false
     }
     let actions = app.actions
     // A folder with that page: a Main page of a workspace that has folders, and pages that can go in.
-    let held = session.updateAttach(over: tab, fractionY: fractionY) { _, target in
+    let held = session.updateAttach(over: tab, fractionY: fractionY, y: Double(y)) { _, target in
       guard target.workspace != nil, FolderLayout.isMain(target), target.parent == nil else { return false }
       return actions.canGroup(session.roots + [target])
     }
@@ -426,6 +443,19 @@ final class DragController {
     // No slot yet (it came from another target): the row's halves give it one first, then it's held there.
     if held.holding, !held.attaching, session.draggedPosition == nil { return false }
     return held.holding
+  }
+
+  /// A page held over the middle of a folder's row goes into it, at its end, once the row lights
+  /// (`TabDragSession.updateFolderHold`), as on a page's row (`attachHolds`). Until then the row places it as before.
+  private func folderHolds(_ session: TabDragSession, over folder: PageFolder, fractionY: Double, y: CGFloat, haptic: inout Bool) {
+    guard !edgeScroll.isScrolling, session.keptEmpty == nil else {
+      if session.holdsRow { haptic = true }
+      session.clearAttach()
+      return
+    }
+    let held = session.updateFolderHold(over: folder, fractionY: fractionY, y: Double(y))
+    if held.changed { haptic = true }
+    if held.holding, !held.attaching { retrack(session, after: held.waitLeft) }
   }
 
   /// Tracks the pointer again when the hold over a row's middle is up (`TabDragSession.attachDwell`): the last one asked
@@ -918,8 +948,8 @@ final class DragController {
             TabDropResolver.dropIntoFolder(folder, session: session, actions: actions)
           }
         case nil:
-          // (A lit page's row takes the pages even with no slot in the list: `TabDragSession.attachTarget`.)
-          if session.draggedPosition != nil || session.attachTarget != nil,
+          // (A lit page's or folder's row takes the pages even with no slot in the list: `TabDragSession.holdsRow`.)
+          if session.draggedPosition != nil || session.holdsRow,
              case .madeFolder(let id) = TabDropResolver.dropOnList(session, actions: actions) {
             // A folder made on a page's row: its name ready to type, as New Folder's.
             app.sidebar.renamingFolderItemID = id

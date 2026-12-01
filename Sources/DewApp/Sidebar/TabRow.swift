@@ -1204,6 +1204,8 @@ final class TabRow: NSView {
     /// Dragged in the list (never shown as a page, its place a dashed outline), and lit where it lands.
     var dragged = false
     var dragLit = false
+    /// Its slot while a row is held (`RowInputs.Drag.held`): the place kept, nothing drawn in it.
+    var dragHeld = false
     /// The dragged row in a slot: the slot's depth (`draggedIsSubTab`), nil otherwise (the list's).
     var slotSubTab: Bool?
     /// `TabRowIcon.showActive`.
@@ -1334,11 +1336,13 @@ final class TabRow: NSView {
       if let inputs {
         let drag = dragged ? inputs.drag : nil
         dragLit = drag?.lit == true
+        dragHeld = drag?.held == true
         slotSubTab = dragLit ? drag?.subTab : nil
       } else {
-        // The slot goes faint while the page is held on a row to pair with it, as `RowInputs.Drag.lit`.
+        // The slot isn't drawn while a row is held, as `RowInputs.Drag`.
         let session = dragged ? app.sidebar.tabDrag : nil
-        dragLit = session.map { $0.draggedPosition != nil && ($0.attachTarget == nil || TabRow.pairHoldKeepsSlotLit) } ?? false
+        dragLit = session?.showsSlot ?? false
+        dragHeld = session.map { $0.draggedPosition != nil && $0.holdsRow } ?? false
         slotSubTab = dragLit ? app.sidebar.tabDrag?.draggedIsSubTab : nil
       }
       // The page's title, address, favicon and load as the list's feed took them (`TabRow.feed`; observed there, not
@@ -1728,6 +1732,8 @@ final class TabRow: NSView {
   /// Tests (`UIRowWakeTests.swift`): the row observes its page now (not paused, its observation made and not
   /// cancelled: a page handed over cancels the old one until its own starts).
   var observesForTesting: Bool { observation?.liveForTesting == true && !observingPaused }
+  /// The dragged row's slot outline is drawn (E2E: none while a row is held, `RowInputs.Drag.held`).
+  var slotOutlineDrawnForTesting: Bool { shown.dragged && !dropOutline.isHidden }
   /// Tests: a change reached its observations and waits for the update flush.
   var updatePendingForTesting: Bool {
     observation?.pendingForTesting == true || progressObservation?.pendingForTesting == true
@@ -1818,12 +1824,13 @@ final class TabRow: NSView {
                    scale: edgeScale, darkFoot: true)
     emboss.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: embossed,
                   scale: edgeScale)
-    // Dragged: never shown as a page in the list, its place a dashed outline (`PageDropOutline`), lit in its slot.
+    // Dragged: never shown as a page in the list, its place a dashed outline (`PageDropOutline`), lit in its slot; none
+    // while a row is held (its place kept, so nothing moves under the pointer).
     let dragged = shown.dragged
     let lit = shown.dragLit
     for view in [favicon, title] as [NSView] { view.isHidden = dragged }
     if fill.isHidden != dragged { fill.isHidden = dragged }
-    dropOutline.isHidden = !dragged
+    dropOutline.isHidden = !dragged || shown.dragHeld
     if dragged {
       let color = section == .side ? shown.accentAlt : shown.accent
       dropOutline.frame = bounds

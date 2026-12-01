@@ -388,6 +388,100 @@ extension UISuites {
       }
     }
 
+    // 2026-12-01: held on a page's row, only the folder's drop preview shows; held on a folder's row, the
+    // same folder drop preview shows. The held row lights; the dragged page's slot keeps its place, undrawn;
+    // let go on a folder's row, the page goes in at its end.
+    s.test("folders: a page held on a page's row or a folder's row, open or closed, lights only that row; let go on a folder's, it goes in at its end",
+           requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Folder hold", tree: [("a", []), ("b", []), ("c", []), ("d", []), ("e", []), ("f", [])])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      @MainActor func page(_ name: String) throws -> BrowserTab { try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == t[name] }, name) }
+      let a = try page("a"), b = try page("b"), c = try page("c"), dd = try page("d"), e = try page("e"), f = try page("f")
+      guard case .folder(let open)? = app.actions.group([c, dd]) else { try ctx.fail("the open folder") }
+      open.name = "Open"
+      guard case .folder(let closed)? = app.actions.group([e, f]) else { try ctx.fail("the closed folder") }
+      closed.name = "Closed"
+      app.actions.goToTab(a, userInitiated: false)
+      closed.isCollapsed = true
+      @MainActor func folderRow(_ folder: PageFolder) -> NSRect? { E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w) }
+      try await ctx.waitUntil("the rows", timeout: 3) {
+        d.e2eSidebarRowFrame(tabID: t["a"]) != nil && d.e2eSidebarRowFrame(tabID: t["b"]) != nil && folderRow(open) != nil
+          && folderRow(closed) != nil && d.e2eSidebarRowFrame(tabID: t["e"]) == nil
+      }
+      /// The dragged page's own row in the list (its slot).
+      @MainActor func slotRow(_ tab: BrowserTab) -> TabRow? {
+        var found: TabRow?
+        @MainActor func walk(_ view: NSView) {
+          if found == nil, let row = view as? TabRow, !row.isPreview, row.window === w, row.tab === tab { found = row }
+          for sub in view.subviews where found == nil { walk(sub) }
+        }
+        if let content = w.contentView { walk(content) }
+        return found
+      }
+      /// Onto `target`'s middle in small steps (the rows the drag brings move it), then held there until `lit`.
+      @MainActor func hold(_ g: E2EDragGesture, onto target: @MainActor () -> NSRect?, until lit: @MainActor () -> Bool) async -> Bool {
+        @MainActor func mid() -> NSPoint? { target().map { NSPoint(x: $0.minX + $0.width * 0.4, y: $0.midY) } }
+        for _ in 1...4 {
+          if let p = mid() { await g.move(to: p, duration: 0.05) }
+          await g.hover(0.03)
+        }
+        for _ in 0..<20 where !lit() {
+          if let p = mid() { await g.move(to: NSPoint(x: p.x + 1, y: p.y), duration: 0.02) }
+          await g.hover(0.08)
+        }
+        return lit()
+      }
+      @MainActor func pickUp(_ id: String) async throws -> E2EDragGesture {
+        try await ctx.env.ensureForeground(w)
+        let row = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: id), "the row")
+        let g = await E2EDragGesture.begin(at: NSPoint(x: row.minX + row.width * 0.4, y: row.midY), in: w)
+        await g.move(to: NSPoint(x: row.minX + row.width * 0.4 + 12, y: row.midY + 2), duration: 0.1)
+        await ctx.sleep(0.35)
+        return g
+      }
+
+      // 1. b held on a's row: a's row lit as the folder they'd make, b's slot kept but undrawn.
+      var g = try await pickUp(t["b"])
+      var lit = await hold(g, onto: { d.e2eSidebarRowFrame(tabID: t["a"]) }) { app.sidebar.tabDrag?.attachTarget === a }
+      try ctx.require(lit, "a's row lights")
+      try await ctx.waitUntil("only a's row shows: b's slot undrawn", timeout: 2) {
+        E2EViewFrames.frame("tabRow.attachTarget.\(a.id.uuidString)", in: w) != nil && slotRow(b)?.slotOutlineDrawnForTesting == false
+      }
+      await ctx.sleep(0.2)
+      ctx.capture(w, "folders-hold-page-row")
+
+      // 2. On to the open folder's row, held: that row lit instead, b's slot still undrawn; let go, b at its end.
+      lit = await hold(g, onto: { folderRow(open) }) { app.sidebar.tabDrag?.folderTarget === open }
+      try ctx.require(lit, "the open folder's row lights")
+      try await ctx.waitUntil("only the open folder's row shows", timeout: 2) {
+        E2EViewFrames.frame("folderRow.holdTarget.\(open.id.uuidString)", in: w) != nil
+          && E2EViewFrames.frame("tabRow.attachTarget.\(a.id.uuidString)", in: w) == nil
+          && slotRow(b)?.slotOutlineDrawnForTesting == false
+      }
+      await ctx.sleep(0.2)
+      ctx.capture(w, "folders-hold-open-folder")
+      await g.release()
+      try await ctx.waitUntil("b at the open folder's end", timeout: 3) { FolderLayout.pages(in: open) == [c, dd, b] }
+      await E2EInput.settle(0.3)
+
+      // 3. a held on the closed folder's row: lit; let go, a at its end, the folder still closed.
+      g = try await pickUp(t["a"])
+      lit = await hold(g, onto: { folderRow(closed) }) { app.sidebar.tabDrag?.folderTarget === closed }
+      try ctx.require(lit, "the closed folder's row lights")
+      try await ctx.waitUntil("only the closed folder's row shows", timeout: 2) {
+        E2EViewFrames.frame("folderRow.holdTarget.\(closed.id.uuidString)", in: w) != nil && slotRow(a)?.slotOutlineDrawnForTesting == false
+      }
+      await ctx.sleep(0.2)
+      ctx.capture(w, "folders-hold-closed-folder")
+      await g.release()
+      try await ctx.waitUntil("a at the closed folder's end", timeout: 3) { FolderLayout.pages(in: closed) == [e, f, a] }
+      ctx.expect(closed.isCollapsed, "the closed folder stays closed")
+      await E2EInput.settle(0.3)
+    }
+
     // A folder without pages goes to the same places as one with pages, its row shown where it lands; across the
     // hairline it takes that side's lock.
     s.test("folders: a folder without pages dragged by its row lands where its row shows: above a page, across the hairline, back on New Page",

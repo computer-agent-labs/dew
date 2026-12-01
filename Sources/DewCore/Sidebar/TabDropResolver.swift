@@ -30,6 +30,8 @@ public enum TabDropResolver {
     // Held over the middle of a Main page's row until it lit (`TabDragSession.updateAttach`): a folder with it. Let go
     // before it lit, it lands in the slot shown (`attachDwell`).
     if let target = session.attachTarget { return dropOnPage(target, session: session, actions: actions) }
+    // Held on a folder's row until it lit (`TabDragSession.updateFolderHold`): into it, at its end, one Undo.
+    if let folder = session.folderTarget { return dropIntoFolder(folder, session: session, actions: actions) }
     // A page of another workspace released on this workspace's rows: they can't take it (it would get a parent in the
     // other workspace), so it stays where it was. The workspace's tile moves it.
     if let slotWorkspace = session.draggedPosition?.tab.workspace, slotWorkspace !== session.workspace {
@@ -207,8 +209,8 @@ public enum TabDropResolver {
     return .reordered
   }
 
-  /// Drop on a folder without pages (`SidebarDropTarget.folder`): the roots go in, with their subpages, in selection
-  /// order. Side pages come to Main. A dragged folder becomes a divider there, at the folder's end; a dragged
+  /// Drop on a folder without pages (`SidebarDropTarget.folder`), or on a folder's lit row (`TabDragSession.folderTarget`):
+  /// the roots go in at its end, with their subpages, in selection order. Side pages come to Main. A dragged folder becomes a divider there, at the folder's end; a dragged
   /// divider goes there.
   @discardableResult
   public static func dropIntoFolder(_ folder: PageFolder, session: TabDragSession, actions: BrowserActions) -> Outcome {

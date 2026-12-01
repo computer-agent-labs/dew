@@ -240,6 +240,226 @@ final class FolderLayoutTests: XCTestCase {
     _ = d
   }
 
+  /// Held on a row, a page's or a folder's, the dragged page's slot keeps its place but isn't drawn: only the held row
+  /// shows where the pages go.
+  func testAHeldRowHidesTheDraggedPagesSlotButKeepsItsPlace() {
+    let a = tab("a"); let b = tab("b"); let c = tab("c")
+    let f = folder("F")
+    put(c, in: f)
+    FolderLayout.normalize(ws)
+    let anyPage: (BrowserTab, BrowserTab) -> Bool = { _, _ in true }
+    let t0 = Date(), lit = t0 + TabDragSession.attachDwell + 0.01
+    let drag = TabDragSession(draggingTab: b)
+    _ = drag.updateVertical(over: a, fractionY: 0.2)
+    let slot = drag.draggedPosition
+    XCTAssertNotNil(slot)
+    XCTAssertTrue(drag.showsSlot, "a slot, drawn")
+    _ = drag.updateAttach(over: a, fractionY: 0.5, now: t0, allowed: anyPage)
+    XCTAssertTrue(drag.showsSlot, "not lit yet: the slot still shows")
+    _ = drag.updateAttach(over: a, fractionY: 0.5, now: lit, allowed: anyPage)
+    XCTAssertTrue(drag.holdsRow)
+    XCTAssertEqual(drag.draggedPosition, slot, "its place kept: nothing moves under the pointer")
+    XCTAssertFalse(drag.showsSlot, "a page's row lit: no slot drawn")
+    // Onto the folder's row, held there: the same.
+    XCTAssertFalse(drag.updateFolderHold(over: f, fractionY: 0.5, now: lit).attaching, "another row: its own hold")
+    XCTAssertFalse(drag.holdsRow, "off a's row")
+    XCTAssertTrue(drag.showsSlot)
+    XCTAssertTrue(drag.updateFolderHold(over: f, fractionY: 0.5, now: lit + TabDragSession.attachDwell).attaching)
+    XCTAssertEqual(drag.draggedPosition, slot)
+    XCTAssertFalse(drag.showsSlot, "a folder's row lit: no slot drawn")
+    drag.clearAttach()
+    XCTAssertTrue(drag.showsSlot, "off the row: the slot again")
+  }
+
+  /// A page held on a folder's row (its middle, as long as on a page's row), open or closed, with pages or without,
+  /// lights that row; let go, it goes in at the folder's end, one Undo. The row's top and bottom don't hold (a closed
+  /// one's place the page above and below it), nor does a folder dragged by its row, nor its own pages' folder; what
+  /// placing by the row clears meanwhile doesn't restart the hold.
+  func testAPageHeldOnAFoldersRowLightsItAndGoesInAtItsEnd() throws {
+    let a = tab("a"); let b = tab("b"); let c = tab("c"); let d = tab("d"); let e = tab("e")
+    let open = folder("O")
+    put(b, in: open); put(c, in: open)
+    let closed = folder("C")
+    put(d, in: closed)
+    FolderLayout.normalize(ws)
+    closed.isCollapsed = true
+    XCTAssertEqual(shown, ["a", "[O]", "b", "c", "[C]", "d", "e"])
+    let t0 = Date(), lit = t0 + TabDragSession.attachDwell + 0.01
+
+    // The open folder's row: lit once held, and a goes in after c, its last page.
+    let s = TabDragSession(draggingTab: a)
+    XCTAssertTrue(s.updateFolderHold(over: open, fractionY: 0.5, now: t0).holding)
+    XCTAssertNil(s.folderTarget, "passing over lights nothing yet")
+    XCTAssertTrue(s.updateFolderHold(over: open, fractionY: 0.5, now: lit).attaching)
+    XCTAssertTrue(s.folderTarget === open)
+    XCTAssertEqual(TabDropResolver.dropOnList(s, actions: actions), .reordered)
+    XCTAssertEqual(shown, ["[O]", "b", "c", "a", "[C]", "d", "e"], "at its end")
+    effects.performUndo()
+    XCTAssertEqual(shown, ["a", "[O]", "b", "c", "[C]", "d", "e"], "one Undo")
+
+    // The closed folder's row: its top and bottom never hold; its middle does, and e goes in after d, the folder closed.
+    let t = TabDragSession(draggingTab: e)
+    XCTAssertFalse(t.updateFolderHold(over: closed, fractionY: 0.2, now: t0).holding, "its top")
+    XCTAssertFalse(t.updateFolderHold(over: closed, fractionY: 0.8, now: lit).holding, "its bottom")
+    _ = t.updateFolderHold(over: closed, fractionY: 0.5, now: t0)
+    // Placing by the row meanwhile (a target it leaves) doesn't restart the hold.
+    _ = t.placeWhileHolding(closed) { t.leaveTargets(); return false }
+    XCTAssertTrue(t.updateFolderHold(over: closed, fractionY: 0.5, now: lit).attaching, "still held since t0")
+    TabDropResolver.dropOnList(t, actions: actions)
+    XCTAssertEqual(FolderLayout.pages(in: closed), [d, e], "in it, at its end")
+    XCTAssertTrue(closed.isCollapsed, "it stays closed")
+
+    // A closed folder without pages: lit the same, and it takes the page.
+    let bare = folder("E")
+    FolderLayout.normalize(ws)
+    bare.isCollapsed = true
+    let u = TabDragSession(draggingTab: a)
+    _ = u.updateFolderHold(over: bare, fractionY: 0.5, now: t0)
+    XCTAssertTrue(u.updateFolderHold(over: bare, fractionY: 0.5, now: lit).attaching)
+    TabDropResolver.dropOnList(u, actions: actions)
+    XCTAssertEqual(FolderLayout.pages(in: bare), [a])
+
+    // A folder dragged by its row never holds, nor does a folder hold its own pages (held left there, they come out).
+    let byRow = TabDragSession(draggingFolder: closed)
+    XCTAssertFalse(byRow.updateFolderHold(over: open, fractionY: 0.5, now: t0).holding)
+    let own = TabDragSession(draggingTab: d)
+    XCTAssertFalse(own.updateFolderHold(over: closed, fractionY: 0.5, now: t0).holding, "d's own folder")
+    _ = (b, c)
+  }
+
+  /// In a folder's left indent no hold starts, so a page held left out of its folder stays
+  /// out, over the folder's next page's middle or another folder's row; right of the indent rows hold again.
+  func testAPageHeldLeftInAFoldersIndentStartsNoHoldAndStaysOut() {
+    let a = tab("a"); let m = tab("m"); let b = tab("b"); let c = tab("c")
+    let f = folder("F")
+    put(a, in: f); put(m, in: f); put(b, in: f)
+    let g = folder("G")
+    put(c, in: g)
+    FolderLayout.normalize(ws)
+    g.isCollapsed = true
+    let anyPage: (BrowserTab, BrowserTab) -> Bool = { _, _ in true }
+    let t0 = Date(), lit = t0 + TabDragSession.attachDwell + 0.01
+    let s = TabDragSession(draggingTab: m)
+    _ = s.updateVertical(over: b, fractionY: 0.8)
+    _ = s.updateFolderExit(left: true)
+    let outside = s.draggedPosition
+    XCTAssertTrue(s.leavesFolder, "out of F, right after it")
+    _ = s.updateAttach(over: b, fractionY: 0.5, now: t0, allowed: anyPage)
+    _ = s.updateAttach(over: b, fractionY: 0.5, now: lit, allowed: anyPage)
+    XCTAssertNil(s.attachTarget, "held on b's middle in the indent: no hold")
+    XCTAssertEqual(s.draggedPosition, outside, "still out, right after the folder")
+    XCTAssertTrue(s.showsSlot)
+    _ = s.updateFolderHold(over: g, fractionY: 0.5, now: t0)
+    XCTAssertFalse(s.updateFolderHold(over: g, fractionY: 0.5, now: lit).holding, "nor on a folder's row")
+    XCTAssertNil(s.folderTarget)
+    TabDropResolver.dropOnList(s, actions: actions)
+    XCTAssertNil(FolderLayout.folder(of: m), "dropped out of F")
+
+    // Right of the indent: b's middle holds again.
+    let r = TabDragSession(draggingTab: a)
+    _ = r.updateVertical(over: b, fractionY: 0.8)
+    _ = r.updateFolderExit(left: true)
+    _ = r.updateFolderExit(left: false)
+    _ = r.updateAttach(over: b, fractionY: 0.5, now: t0, allowed: anyPage)
+    XCTAssertTrue(r.updateAttach(over: b, fractionY: 0.5, now: lit, allowed: anyPage).attaching)
+    XCTAssertTrue(r.attachTarget === b)
+    _ = c
+  }
+
+  /// Coming onto a folder's row, its middle keeps the slot the page had until the hold lights the folder: no slot
+  /// "into" it shows first. Its top and bottom place the page as before; with no slot yet, or over its own folder, the
+  /// row places it.
+  func testAFoldersRowMiddleKeepsTheSlotUntilTheHoldLights() {
+    let a = tab("a"); let c = tab("c"); let d = tab("d")
+    let f = folder("C")
+    put(c, in: f)
+    FolderLayout.normalize(ws)
+    f.isCollapsed = true
+    XCTAssertEqual(shown, ["a", "[C]", "c", "d"])
+    let t0 = Date(), lit = t0 + TabDragSession.attachDwell + 0.01
+    // d, coming up from under the closed folder: its bottom, right after it; its middle keeps that, outside, unindented.
+    let s = TabDragSession(draggingTab: d)
+    s.updateOverFolderRow(f, fractionY: 0.85)
+    let after = s.draggedPosition
+    XCTAssertNil(after?.membership, "its bottom: right after it")
+    XCTAssertFalse(s.updateOverFolderRow(f, fractionY: 0.5), "its middle: nothing moves")
+    XCTAssertEqual(s.draggedPosition, after, "not into it before it lights")
+    XCTAssertNotEqual(s.draggedIsSubTab, true)
+    _ = s.updateFolderHold(over: f, fractionY: 0.5, now: t0)
+    XCTAssertTrue(s.updateFolderHold(over: f, fractionY: 0.5, now: lit).attaching)
+    TabDropResolver.dropOnList(s, actions: actions)
+    XCTAssertEqual(FolderLayout.pages(in: f), [c, d], "lit: into it, at its end")
+
+    // No slot yet (it came from another target): the middle gives it one, into the folder.
+    let fresh = TabDragSession(draggingTab: a)
+    fresh.leaveTargets()
+    fresh.updateOverFolderRow(f, fractionY: 0.5)
+    XCTAssertEqual(fresh.draggedPosition?.membership, FolderMembership(folderID: f.id))
+    // Its own folder's page (it can't hold that): the middle places it as before, into it.
+    let own = TabDragSession(draggingTab: c)
+    own.updateOverFolderRow(f, fractionY: 0.2)
+    own.updateOverFolderRow(f, fractionY: 0.5)
+    XCTAssertEqual(own.draggedPosition?.membership, FolderMembership(folderID: f.id))
+  }
+
+  /// A pointer passing through a folder's row's middle doesn't light it: the hold waits for the pointer to settle, and
+  /// starts over when it moves more than `holdSettle` (moving down over a folder, "the drop preview
+  /// rapidly alternates to the folder preview then immediately the slot below").
+  func testAFoldersRowLightsOnlyOnceThePointerSettles() {
+    let a = tab("a"); let c = tab("c")
+    let f = folder("C")
+    put(c, in: f)
+    FolderLayout.normalize(ws)
+    f.isCollapsed = true
+    let t0 = Date()
+    let s = TabDragSession(draggingTab: a)
+    // Down through the middle, 2 pt every 50 ms (40 pt/s), for 0.4 s: never lit.
+    for i in 0...8 {
+      let y = 120 - Double(i) * 2
+      XCTAssertFalse(s.updateFolderHold(over: f, fractionY: 0.32 + Double(i) * 0.04, y: y, now: t0 + Double(i) * 0.05).attaching,
+                     "moving at \(i)")
+    }
+    XCTAssertNil(s.folderTarget)
+    // Then still (within a point): lit once it's been there the hold's time.
+    let still = t0 + 0.4
+    _ = s.updateFolderHold(over: f, fractionY: 0.64, y: 103, now: still)
+    XCTAssertFalse(s.updateFolderHold(over: f, fractionY: 0.64, y: 103, now: still + 0.1).attaching)
+    XCTAssertTrue(s.updateFolderHold(over: f, fractionY: 0.64, y: 102.5, now: still + TabDragSession.attachDwell + 0.01).attaching)
+    XCTAssertTrue(s.folderTarget === f)
+    // Lit, a hand's drift in its middle keeps it lit (re-review).
+    let drift = still + TabDragSession.attachDwell + 0.05
+    XCTAssertTrue(s.updateFolderHold(over: f, fractionY: 0.5, y: 97.5, now: drift).attaching, "lit, a 5 pt drift: still lit")
+    XCTAssertTrue(s.folderTarget === f)
+    _ = c
+  }
+
+  /// A page row's hold waits for the pointer to settle as a folder row's does: passing down across its middle at 40
+  /// pt/s never lights it; resting within `holdSettle` does.
+  func testAPageRowLightsOnlyOnceThePointerSettles() {
+    let a = tab("a"); let b = tab("b"); let c = tab("c")
+    let anyPage: (BrowserTab, BrowserTab) -> Bool = { _, _ in true }
+    let t0 = Date()
+    let s = TabDragSession(draggingTab: c)
+    for i in 0...8 {
+      let y = 120 - Double(i) * 2
+      XCTAssertFalse(s.updateAttach(over: b, fractionY: 0.32 + Double(i) * 0.04, y: y, now: t0 + Double(i) * 0.05,
+                                    allowed: anyPage).attaching, "moving at \(i)")
+    }
+    XCTAssertNil(s.attachTarget)
+    let still = t0 + 0.4
+    _ = s.updateAttach(over: b, fractionY: 0.64, y: 103, now: still, allowed: anyPage)
+    XCTAssertFalse(s.updateAttach(over: b, fractionY: 0.64, y: 103, now: still + 0.1, allowed: anyPage).attaching)
+    XCTAssertTrue(s.updateAttach(over: b, fractionY: 0.64, y: 102.5, now: still + TabDragSession.attachDwell + 0.01,
+                                 allowed: anyPage).attaching)
+    XCTAssertTrue(s.attachTarget === b)
+    // Lit, a hand's drift in its middle keeps it lit (re-review).
+    let drift = still + TabDragSession.attachDwell + 0.05
+    XCTAssertTrue(s.updateAttach(over: b, fractionY: 0.5, y: 97.5, now: drift, allowed: anyPage).attaching,
+                  "lit, a 5 pt drift: still lit")
+    XCTAssertTrue(s.attachTarget === b)
+    _ = a
+  }
+
   func testTurningPagesOfOneFolderIntoADividerPutsItWhereTheFirstIs() {
     let a = tab("a"); let b = tab("b"); let c = tab("c")
     let f = folder("F")

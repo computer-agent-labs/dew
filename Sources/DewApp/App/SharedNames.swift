@@ -104,8 +104,6 @@ extension TabRow {
   /// after that take it.
   @MainActor static var pillPressTracking = SidebarDragFixes.rowLayoutOld
 
-  /// `DEW_PAIR_HOLD_SLOT=lit`: the slot stays lit while the page is held on a row to pair (`TabListTable`), as before.
-  static let pairHoldKeepsSlotLit = ProcessInfo.processInfo.environment["DEW_PAIR_HOLD_SLOT"]?.lowercased() == "lit"
   /// A lit pair row keeps its section's tint under both tiles.
   /// `DEW_PAIR_ROW_LOOK=plain`: its glass is neutral instead, only the half in front tinted, for side-by-side captures.
   static let pairRowTinted: Bool = ProcessInfo.processInfo.environment["DEW_PAIR_ROW_LOOK"]?.lowercased() != "plain"
