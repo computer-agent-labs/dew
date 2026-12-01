@@ -66,9 +66,14 @@ final class MiniWindowRoot: NSView {
   /// The page's own cards (its pop-up, its questions, its alerts: `PageCards`) over the page, as in a pane: only while
   /// this is the page's mini-window (one closing as the page pops out again keeps its hands off), under this window's own.
   private let pageCards = PageCardsLayerView()
-  /// "Open subpage?" or one of this window's own cards (a Peek's), over a 10 % scrim on the page.
+  /// "Open subpage?" or one of this window's own cards (a Peek's), over a 10 % scrim on the page. Over the Peek and the
+  /// pop-ups over it (`peekPopups`): a question over them dims them, a click on it a click beside the question.
   private let questionLayer = QuestionLayer()
   private var question: NSView?
+  /// The cards of the pop-ups (and an extension's windows) over a Peek: over the Peek, out of the question layer, under
+  /// it. Kept from the pop-up on top to a question over it and back (`ModalCards.underQuestion`): made again, a pop-up's
+  /// page showed blank for a moment after the question went.
+  private var peekPopups: PopupStack?
   private var questionKey: String?
   private var questionFadeGeneration = 0
   /// "Open subpage?"'s `glassPanelShadow()`: a floating panel's one downward shadow round the card's glass
@@ -250,7 +255,12 @@ final class MiniWindowRoot: NSView {
     self.fullscreen = fullscreen
     pageReadyForCutout = tab.liveState.startedFirstLoad && !tab.liveState.isDiscarded && tab.liveState.trouble == nil
     windowRadius = app.layout.windowCornerRadius
-    if case .popup(let handle, let sourceID)? = modals.current { popupFront = (handle, sourceID) } else { popupFront = nil }
+    if case .popup(let handle, let sourceID)? = modals.current {
+      popupFront = (handle, sourceID)
+    } else {
+      // A question over a pop-up over a Peek: that pop-up stays drawn under it.
+      popupFront = questionOverPeek?.popup
+    }
     if wasFullscreen != nil, wasFullscreen != fullscreen, let window = controller?.window, window.styleMask.contains(.fullScreen) != fullscreen {
       window.toggleFullScreen(nil)
     }
@@ -423,13 +433,29 @@ final class MiniWindowRoot: NSView {
 
   /// What the page asks (open another app, JS dialogs, permissions, sign-in pop-ups…) shows here, where the page is; it
   /// covers the find bar too, not the header. A tap on the scrim answers no (or does what the main window's would).
+  /// A question over a Peek, directly or over a pop-up over it, shows over them, both still drawn under its scrim (as in
+  /// the main window's layer, `ShellModalLayer`).
   private func updateQuestion() {
     let request = prompt.request
     let modal = request == nil ? modals.current : nil
-    // An extension's window over the Peek: its card goes over the Peek, not in the question layer under it.
+    // A pop-up or an extension's window over the Peek, or a question over the Peek: its card goes over the Peek.
     let overPeek = modal != nil && !peekOnTop && peekHandle != nil
+    let overPeekPopup = overPeek && modal?.isPopup == true
+    let underQuestion = questionOverPeek
     let key: String? = request.map { "prompt:\($0.title)" } ?? modal.map { "modal:" + PromptCards.viewKey(for: $0) + (overPeek ? "+peek" : "") }
     let motion = AnimationPolicy.app(.easeInOut(duration: 0.2))
+    // The pop-ups' cards over the Peek: kept while a pop-up is on top of it or under a question over it.
+    if overPeekPopup || underQuestion?.popup != nil {
+      if peekPopups == nil {
+        let view = PopupStack(app: app, presenter: modals)
+        view.inMiniWindow = true
+        addSubview(view, positioned: .below, relativeTo: questionLayer)
+        peekPopups = view
+      }
+    } else if let view = peekPopups {
+      view.removeFromSuperview()
+      peekPopups = nil
+    }
     if key != questionKey {
       questionKey = key
       question?.removeFromSuperview()
@@ -441,15 +467,13 @@ final class MiniWindowRoot: NSView {
       } else if let modal {
         if case .popup(let handle, _) = modal, app.runtime.isPeek(handle) {
           // The Peek isn't in the question layer: its card, blur and buttons go over the card (`showPeek`).
+        } else if overPeekPopup {
+          // Over the Peek: the pop-ups' cards over it (`peekPopups`).
         } else if modal.isPopup {
           // A page's pop-up over the page, at the page card's size, with its action bar (`PresentedModalView`).
           let view = PopupStack(app: app, presenter: modals)
           view.inMiniWindow = true
-          if overPeek {
-            addSubview(view, positioned: .above, relativeTo: peekView ?? questionLayer)
-          } else {
-            questionLayer.addSubview(view)
-          }
+          questionLayer.addSubview(view)
           question = view
         } else {
           let view = PromptCards.view(for: modal, presenter: modals, app: app)
@@ -457,8 +481,8 @@ final class MiniWindowRoot: NSView {
           question = view
         }
       }
-      let peeking = peekHandle != nil
-      let showQuestion = key != nil && !peeking
+      // Over a Peek only a question shows its scrim, over the Peek (and a pop-up over it).
+      let showQuestion = key != nil && (peekHandle == nil || underQuestion != nil)
       questionFadeGeneration &+= 1
       let generation = questionFadeGeneration
       if showQuestion {
@@ -479,7 +503,7 @@ final class MiniWindowRoot: NSView {
         }
       }
     }
-    questionLayer.takesClicks = key != nil && peekHandle == nil
+    questionLayer.takesClicks = key != nil && (peekHandle == nil || underQuestion != nil)
     showPeek()
   }
 
@@ -489,11 +513,18 @@ final class MiniWindowRoot: NSView {
   private var peekBlur: PeekBlur?
   private let peekCatcher = PeekCatcher()
 
-  /// The Peek showing over this page (on top, or under an extension's window over it: `ModalCards.peek(in:app:)`),
-  /// unless a prompt is up or the page is full screen.
+  /// The Peek showing over this page (on top, under an extension's window or a pop-up over it, or under a question over
+  /// it or over such a pop-up: `ModalCards.drawnPeek(in:app:)`), unless a prompt is up or the page is full screen.
   private var peekHandle: (handle: any BrowserHandle, sourceID: UUID)? {
     guard !tab.liveState.isFullscreen || tab.liveState.inEngineFullscreenWindow, prompt.request == nil else { return nil }
-    return ModalCards.peek(in: modals, app: app)
+    return ModalCards.drawnPeek(in: modals, app: app)
+  }
+
+  /// A question on top over the Peek, directly or over a pop-up over it (`ModalCards.underQuestion`): the Peek and that
+  /// pop-up stay drawn under the question's scrim.
+  private var questionOverPeek: (peek: (handle: any BrowserHandle, sourceID: UUID), popup: (handle: any BrowserHandle, sourceID: UUID)?)? {
+    guard !tab.liveState.isFullscreen || tab.liveState.inEngineFullscreenWindow, prompt.request == nil else { return nil }
+    return ModalCards.underQuestion(in: modals, app: app)
   }
 
   /// The Peek is the card on top (no extension's window over it).
@@ -517,9 +548,10 @@ final class MiniWindowRoot: NSView {
       peekView?.removeFromSuperview()
       let view = Peek(app: app, handle: peek.handle, sourceTabID: peek.sourceID, presenter: modals)
       view.inMiniWindow = true
+      // All under the question layer: hidden while the Peek or a pop-up over it is on top, over them with a question.
       if peekBlur == nil {
         let blur = PeekBlur(cornerRadius: cardRadius)
-        addSubview(blur, positioned: .above, relativeTo: questionLayer)
+        addSubview(blur, positioned: .below, relativeTo: peekPopups ?? questionLayer)
         peekBlur = blur
       }
       if peekCatcher.superview == nil {
@@ -529,9 +561,9 @@ final class MiniWindowRoot: NSView {
           ShellModalLayer.backdropTapped(modal, in: self.modals, app: self.app)
         }
       }
-      // Under an extension window's card already over it (`updateQuestion`), else over its blur.
-      if let card = question, card.superview === self {
-        addSubview(view, positioned: .below, relativeTo: card)
+      // Under the pop-ups' cards already over it (`updateQuestion`), else over its blur.
+      if let popups = peekPopups {
+        addSubview(view, positioned: .below, relativeTo: popups)
       } else {
         addSubview(view, positioned: .above, relativeTo: peekBlur)
       }
@@ -643,9 +675,13 @@ final class MiniWindowRoot: NSView {
     corner.frame = bounds
     let column = NeedsYouPlacement.miniWindowColumn(page: page)
     corner.place(area: column, width: column.width, avoiding: [])
+    // Over a Peek, out of the question layer, over the page's place itself (under a question over them too).
+    if let popups = peekPopups, let front = popupFront {
+      popups.frame = page
+      popups.show(front: front.handle, sourceTabID: front.sourceID)
+    }
     if let popups = question as? PopupStack, let front = popupFront {
-      // Over a Peek it's out of the question layer, over the page's place itself.
-      popups.frame = popups.superview === questionLayer ? questionLayer.bounds : page
+      popups.frame = questionLayer.bounds
       popups.show(front: front.handle, sourceTabID: front.sourceID)
     } else if let question {
       // A card widens no further than the page less 20 pt each side (`ModalCardWidth.room`).

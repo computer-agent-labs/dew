@@ -941,12 +941,10 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     app.runtime.isPeek(popup) || app.runtime.isOverPeek(popup) ? peekModals(for: source) : modals(for: source)
   }
 
-  /// `popup` is the Peek its list for `source` draws now, on top or under a card over it (`ModalCards.peek(in:app:)`):
-  /// shown again, it would go over that card.
+  /// `popup` is the Peek its list for `source` draws now, on top or under a card over it (`ModalCards.drawnPeek(in:app:)`,
+  /// the main window's and a mini-window's alike): shown again, it would go over that card.
   func peekIsDrawn(_ popup: any BrowserHandle, for source: BrowserTab) -> Bool {
-    let list = peekModals(for: source)
-    let drawn = list === app.modals ? app.cards.windowPeek : ModalCards.peek(in: list, app: app)
-    return app.runtime.isPeek(popup) && drawn?.handle === popup
+    app.runtime.isPeek(popup) && ModalCards.drawnPeek(in: peekModals(for: source), app: app)?.handle === popup
   }
 
   /// `popup` is the card on top of the list it shows in for `source`: nothing to move.

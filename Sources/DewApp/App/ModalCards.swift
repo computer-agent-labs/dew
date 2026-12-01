@@ -15,15 +15,19 @@ struct ModalCards {
   /// card is never "the" modal).
   var windowTop: ModalPresenter.Modal? { app.modals.current }
 
-  /// The Peek this browser window's modal layer shows (`peek(in:app:)`, or under a question over its pop-up:
-  /// `underQuestion(in:app:)`), with the page it was opened from.
-  var windowPeek: (handle: any BrowserHandle, sourceID: UUID)? {
-    Self.peek(in: app.modals, app: app) ?? Self.underQuestion(in: app.modals, app: app)?.peek
+  /// The Peek this browser window's modal layer shows (`drawnPeek(in:app:)`), with the page it was opened from.
+  var windowPeek: (handle: any BrowserHandle, sourceID: UUID)? { Self.drawnPeek(in: app.modals, app: app) }
+
+  /// The Peek a window's layer draws for `list` (the browser window's or a mini-window's): on top or under an extension's
+  /// window or a pop-up over it (`peek(in:app:)`), or under a question over it or over such a pop-up
+  /// (`underQuestion(in:app:)`).
+  static func drawnPeek(in list: ModalPresenter, app: AppState) -> (handle: any BrowserHandle, sourceID: UUID)? {
+    peek(in: list, app: app) ?? underQuestion(in: list, app: app)?.peek
   }
 
   /// A question on top of `list` over a Peek ("Close pop-up?", the Peek's or its pop-up's own alert or passkey), directly
-  /// or over a pop-up over it (`popup`): the Peek and that pop-up stay drawn under it. Only a browser window's modal
-  /// layer draws them so; a mini-window's shows the question alone.
+  /// or over a pop-up over it (`popup`): the Peek and that pop-up stay drawn under it, dimmed, in a browser window
+  /// (`ShellModalLayer`) and a mini-window (`MiniWindowRoot`) alike.
   static func underQuestion(in list: ModalPresenter, app: AppState)
     -> (peek: (handle: any BrowserHandle, sourceID: UUID), popup: (handle: any BrowserHandle, sourceID: UUID)?)? {
     guard let top = list.current, !top.isPopup else { return nil }
