@@ -84,8 +84,21 @@ final class WorkspaceRowView: NSView {
 
     /// `WorkspaceRowPlacement`'s colours: the sidebar's (the frame colour).
     @MainActor static func current(_ app: AppState, dark: Bool) -> Colors {
-      Colors(surface: app.palette.background, highlight: .white, dark: dark,
+      Colors(surface: panelTint(app.palette.background, dark: dark), highlight: .white, dark: dark,
              glassOpacity: app.palette.glassFrame ? app.palette.frameGlassFillOpacity(dark: dark) : nil)
+    }
+
+    /// The row's tint: the sidebar's colour shifted, not made any more solid. The same hue, saturation and glass fill
+    /// opacity as the sidebar, its HSLuv lightness `panelShift` points deeper in light (never a white wash, which reads
+    /// solid) and lifted in dark, so the row reads apart from the sidebar it opens over.
+    static let panelShift: Double = 6
+
+    @MainActor static func panelTint(_ background: NSColor, dark: Bool) -> NSColor {
+      guard let appearance = NSAppearance(named: dark ? .darkAqua : .aqua) else { return background }
+      let c = background.rgba(for: appearance)
+      let hsl = c.hsluv
+      let lightness = max(0, min(100, hsl.lightness + (dark ? panelShift : -panelShift)))
+      return RGBA(hsluv: HSLuvColor(hue: hsl.hue, saturation: hsl.saturation, lightness: lightness), alpha: c.a).nsColor
     }
   }
 
