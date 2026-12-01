@@ -19,6 +19,7 @@ extension UISuites {
     s.test("drop frames: scrolling the workspace column 500 pt runs no frame closure, and a page dragged right after lights the tile it's over",
            timeout: 180, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.classicSidebarOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       if !E2EViewFrames.enabled { try ctx.skip("--e2e-frames=off: the tiles have no frames to find") }
       let layout = app.layout

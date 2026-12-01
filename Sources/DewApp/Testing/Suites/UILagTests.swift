@@ -24,6 +24,7 @@ extension UISuites {
 
     s.test("lag: every click on a workspace tile goes to its workspace (40 clicks, like a person)", timeout: 300, requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.classicSidebarOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let layout = app.layout
       if layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
@@ -88,6 +89,7 @@ extension UISuites {
     s.test("lag: a page's permission question doesn't take a click on a workspace tile; it stays with its page", timeout: 120,
            requires: shell.union([.foreground, .realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.classicSidebarOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       if app.layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
       let restore = LagLayout.dock(app)

@@ -307,6 +307,7 @@ extension UISuites {
     s.test("settings: Keep locked pages on top asks over Settings; outside clicks leave the question, Esc cancels, Organize turns it on",
            requires: shell) { ctx in
       let (_, w) = try await ctx.shell()
+      await ctx.classicSidebarSwitchShown()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
       let (classic, ordered) = (app.boolPreference(.classicSidebar), app.boolPreference(.orderedLockedTabList))

@@ -176,6 +176,7 @@ extension UISuites {
     s.test("workspace overview: the workspace column's last tile opens it; the first arrow steps off this workspace's card, the arrows go a card at a time, ↩ goes to the card's workspace",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.classicSidebarSwitchShown()
       let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       // The tile is the workspace column's (the workspace row has no column).

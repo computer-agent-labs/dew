@@ -13,6 +13,7 @@ extension UISuites {
     s.test("tooltips: own bubble with no tip, below, above and beside its control; on screen at the screen's edge; past the row for a row's button",
            requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.classicSidebarOn()
       let t = try await ctx.workspace(d, "Tips", tree: [("a", []), ("b", [])])
       try await ctx.clickRow(d, w, t["a"])
       try await ctx.env.ensureForeground(w)
@@ -336,6 +337,7 @@ extension UISuites {
     s.test("tooltips: the bubble follows the theme, on glass and on a solid frame; a long name wraps beside its keys",
            requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.classicSidebarOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let previousScheme = app.preferences.colorScheme, previousSolid = app.forcesSolidFrame
       ctx.onCleanup {

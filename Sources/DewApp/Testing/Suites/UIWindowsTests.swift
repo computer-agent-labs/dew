@@ -201,6 +201,7 @@ extension UISuites {
     s.test("windows: picking a workspace another window shows brings that window forward; this one keeps its own", timeout: 60,
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.classicSidebarOn()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let first = try ctx.unwrap(delegate.appState, "app state")
       let windows = try ctx.unwrap(first.services.windows, "windows")

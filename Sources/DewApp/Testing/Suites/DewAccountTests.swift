@@ -520,6 +520,7 @@ final class DewAccountSuites: E2ESuiteProvider {
         try await E2EDew.resetMock(ctx)
         let backend = try E2EDew.backend(ctx)
         let (_, w) = try await ctx.shell()
+        await ctx.classicSidebarSwitchShown()
         let app = try ctx.unwrap(E2EDew.app, "app")
         let controller = try ctx.unwrap(app.services.windows.controller(of: app), "window controller")
         let sync = try ctx.unwrap(backend.sync, "sync")

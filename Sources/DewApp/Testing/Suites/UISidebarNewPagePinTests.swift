@@ -308,6 +308,7 @@ extension UISuites {
     s.test("sidebar: with Classic sidebar on the list is as before the Locked section, and turning it off brings the section back",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.classicSidebarSwitchShown()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let wasClassic = app.preferences.classicSidebar, wasOrdered = app.preferences.orderedLockedTabList
       ctx.onCleanup {
@@ -324,7 +325,8 @@ extension UISuites {
       try await ctx.waitUntil("Classic sidebar: no line among the rows, New Page last", timeout: 3) {
         LockedSection.isEnabled == false && !list.rows.contains { $0.debugID == "actions" } && list.rows.last?.debugID == "create.main"
       }
-      ctx.expect(E2EViewFrames.frame("sidebar.workspaceActions", in: w) != nil, "the line above the list")
+      // Shown in the sidebar's next layout pass after the flip (`Sidebar.layout`: hidden with the Locked section).
+      try await ctx.waitUntil("the line above the list", timeout: 2) { E2EViewFrames.frame("sidebar.workspaceActions", in: w) != nil }
       app.actions.toggleLock(c, notify: false)
       await ctx.sleep(0.3)   // past the list's tidy-up after a change (`Workspace.scheduleFolderNormalize`)
       ctx.expectEqual(ctx.order(d, t.ws), t.order, "locking moves nothing")

@@ -120,6 +120,7 @@ final class PixelSettingsSuites: E2ESuiteProvider {
 
       s.test("settings: the sheets over Settings (Site Search, Website data, Agent access, Waypoints, locked pages, restart)",
              timeout: 300, requires: shell) { ctx in
+        await ctx.classicSidebarSwitchShown()
         let px = try await PixelSettings(ctx)
         defer { px.finish() }
         let cookies = px.app.preferences.allowThirdPartyCookies

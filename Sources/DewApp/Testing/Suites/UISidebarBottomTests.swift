@@ -167,6 +167,7 @@ extension UISuites {
     s.test("sidebar bottom: a pinned New Page row (Main's, then the split screen's) and the update card end level with the workspace column's last tile (All workspaces); the card keeps its frame through Restart's answers (Restarting… Downloading… Couldn’t download)",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.classicSidebarOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")
       let previousUpdate = app.readyUpdateVersion, previousNote = app.crashNote
@@ -331,6 +332,7 @@ extension UISuites {
     s.test("workspace title: above the first page at a page row's size, below the applets; 23 pt from the applets, then the 22 pt actions row 10 pt under it (its line 21 pt under the title) and 8 pt above the first page (pages are 4 pt apart); at the top in a private workspace, centred on the first workspace tile",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.classicSidebarOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       // A private workspace shows the shared set's applets: a real profile's copy has some.
       Self.isolatePrivateAppletFixtures(ctx, app)
@@ -382,6 +384,7 @@ extension UISuites {
     s.test("workspace title: opens Workspace Settings beside it; the name and icon are edited there (Return saves, Esc reverts, ⌥W focuses the name)",
            requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.classicSidebarOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let tree = try await ctx.workspace(d, "Title", tree: [("a", [])])
       let ws = try ctx.unwrap(UUID(uuidString: tree.ws).flatMap { app.library.workspace(withID: $0) }, "workspace")

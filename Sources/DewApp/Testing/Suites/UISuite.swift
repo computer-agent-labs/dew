@@ -133,6 +133,7 @@ final class UISuites: E2ESuiteProvider {
 
       s.test("drag: tab onto another workspace's tile moves it (children follow)", requires: shell) { ctx in
         let (d, w) = try await ctx.shell()
+        await ctx.classicSidebarOn()
         let target = try await ctx.workspace(d, "Target", tree: [("t1", [])]).ws
         let t = try await ctx.workspace(d, "Source", tree: [("A", ["a1"]), ("B", [])])
         let tile = try await ctx.visibleWorkspaceTile(d, w, target)   // many workspaces: scrolled into view first
@@ -145,6 +146,7 @@ final class UISuites: E2ESuiteProvider {
 
       s.test("drag: a page ticks the trackpad on each workspace tile and the \"+\" it moves onto", requires: shell) { ctx in
         let (d, w) = try await ctx.shell()
+        await ctx.classicSidebarOn()
         let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")
         let one = try await ctx.workspace(d, "Tick one", tree: [("x", [])]).ws
         let two = try await ctx.workspace(d, "Tick two", tree: [("y", [])]).ws
@@ -2617,10 +2619,10 @@ final class StressSuites: E2ESuiteProvider {
 }
 
 extension E2EContext {
-  /// The Locked section on for this test, as it was after. The sidebar suites test the Locked section's list; with Classic
-  /// sidebar on it's main's from before it.
-  /// Only the section: the switch would bring the workspace row in too (no workspace column), which these suites don't
-  /// test (`Preferences.lockedSectionForTests`). The rows are made again before the test goes on.
+  /// The Locked section on for this test, as it was after. The sidebar suites test the Locked section's list, which the
+  /// sidebar people have shows already (Classic sidebar off: the workspace row with it); with Classic sidebar on (a
+  /// test that turned it on) the section joins the workspace column, without the row (`Preferences.lockedSectionForTests`).
+  /// The rows are made again before the test goes on.
   @MainActor func lockedSectionOn() async {
     guard let app = (NSApp.delegate as? AppDelegate)?.appState, !app.preferences.lockedSectionEnabled else { return }
     app.preferences.lockedSectionForTests = true
@@ -2628,6 +2630,37 @@ extension E2EContext {
       app.preferences.lockedSectionForTests = nil
       await E2EInput.settle(0.3)
     }
+    await E2EInput.settle(0.3)
+  }
+
+  /// Classic sidebar's switch shown for this test, as the accounts with the server's flag have it: tests start as
+  /// everyone else does, without it (`Preferences.classicSidebarShownDefault`), where setting Classic sidebar does nothing.
+  /// A test that flips Classic sidebar itself (Settings, `dew settings`, `enableWorkspaceRow`) shows it first. After the
+  /// test the stored choice is as it was and the switch hidden again, the sidebar with it.
+  @MainActor func classicSidebarSwitchShown() async {
+    guard let app = (NSApp.delegate as? AppDelegate)?.appState, !app.preferences.classicSidebarShown else { return }
+    let choice = app.preferences.syncedBool(.classicSidebar)
+    app.preferences.classicSidebarShown = true
+    if app.preferences.classicSidebar { app.preferenceDidChange(.classicSidebar) }
+    onCleanup {
+      let on = app.preferences.classicSidebar
+      app.preferences.setSyncedBool(.classicSidebar, choice)
+      app.preferences.classicSidebarShown = false
+      if on { app.preferenceDidChange(.classicSidebar) }
+      await E2EInput.settle(0.3)
+    }
+    await E2EInput.settle(0.3)
+  }
+
+  /// The sidebar Classic sidebar keeps, for this test: the workspace column, no workspace row, no Locked section. For
+  /// tests of the column (its tiles, the column's title and bottom) and of Classic sidebar itself;
+  /// everything else runs on the sidebar people have. Its switch shown and on (`classicSidebarSwitchShown`), both as they
+  /// were after.
+  @MainActor func classicSidebarOn() async {
+    await classicSidebarSwitchShown()
+    guard let app = (NSApp.delegate as? AppDelegate)?.appState, !app.preferences.classicSidebar else { return }
+    app.setBoolPreference(.classicSidebar, true)
+    onCleanup { if app.preferences.classicSidebar { app.setBoolPreference(.classicSidebar, false) } }
     await E2EInput.settle(0.3)
   }
 }

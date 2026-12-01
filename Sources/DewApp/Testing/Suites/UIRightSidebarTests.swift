@@ -17,6 +17,7 @@ extension UISuites {
     s.test("sidebar on the right: docked beside the page, split screen between them, hidden past the right edge, floating from it",
            timeout: 90, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.classicSidebarSwitchShown()
       try await ctx.env.ensureForeground(w)
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let layout = app.layout

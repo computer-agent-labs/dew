@@ -437,6 +437,7 @@ extension UISuites {
     s.test("sidebar create menu: a new workspace is cancelled by Esc or a click outside, not once it's in use",
            timeout: 120, requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.classicSidebarSwitchShown()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
       let home = try await ctx.workspace(d, "Create cancel", tree: [("h1", [])])

@@ -19,6 +19,7 @@ extension UISuites {
     s.test("title bar double-click: a second click on a popover's button closes it, a third opens it, one while it opens leaves it whole (workspace title, its ⋯, the row ⋯, the corner +)",
            requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.classicSidebarSwitchShown()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let tree = try await ctx.workspace(d, "Toggle", tree: [("a", [])])
       let ws = try ctx.unwrap(UUID(uuidString: tree.ws).flatMap { app.library.workspace(withID: $0) }, "workspace")

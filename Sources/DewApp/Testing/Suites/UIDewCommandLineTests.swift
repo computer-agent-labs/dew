@@ -1338,6 +1338,7 @@ extension UISuites {
     s.test("dew cli: ui state's layout, a page's folder and the runner's accessibility ids",
            timeout: 120, requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { [self] ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.classicSidebarSwitchShown()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")

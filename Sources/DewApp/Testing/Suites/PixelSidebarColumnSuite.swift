@@ -423,16 +423,15 @@ final class PixelSidebar {
     // The symbols' route in this launch (the app's outline table and its size): an A/A pass found the app's glyphs
     // drawn one way in one launch and another in the next.
     ctx.log("symbols route: \(PixelSymbols.note); \(PixelSymbols.routeProbe(scale: w.backingScaleFactor))")
-    let frame = w.frame, classic = app.preferences.classicSidebar, shown = app.layout.showLeftPanel
+    let frame = w.frame, shown = app.layout.showLeftPanel
     let floating = app.layout.leftPanelFloatingEnabled
     ctx.onCleanup { [app, w] in
       app.colorScheme = self.scheme
-      app.setBoolPreference(.classicSidebar, classic)
       app.setLeftPanel(showing: shown, floating: floating)
       w.setFrame(frame, display: true)
     }
-    // Column mode, the sidebar docked and shown.
-    if !classic { app.setBoolPreference(.classicSidebar, true) }
+    // Column mode (Classic sidebar, its switch shown: tests start without it), the sidebar docked and shown.
+    await ctx.classicSidebarOn()
     app.setLeftPanel(showing: true, floating: false)
     try await PixelScreen.moveToTwoX(w, ctx)
     w.setContentSize(NSSize(width: 1200, height: 760))

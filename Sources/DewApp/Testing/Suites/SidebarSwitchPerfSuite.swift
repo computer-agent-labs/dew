@@ -41,6 +41,8 @@ final class SidebarSwitchPerfSuites: E2ESuiteProvider {
           app.deleteWorkspace(big.id, undoable: false)
           app.deleteWorkspace(small.id, undoable: false)
         }
+        // The column half is Classic sidebar's: its switch shown, or turning the row off does nothing.
+        await ctx.classicSidebarSwitchShown()
         let wasRow = app.preferences.enableWorkspaceRow
         ctx.onCleanup {
           app.preferences.enableWorkspaceRow = wasRow

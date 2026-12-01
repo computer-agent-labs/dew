@@ -1989,6 +1989,9 @@ extension UISuites {
       let (app, hints) = try tips(ctx, used: 0)
       let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
       let ai = try ctx.unwrap(app.backend?.ai, "AI controls")
+      // The variants without the row and the Locked section are Classic sidebar's: its switch shown, or the write below
+      // does nothing.
+      await ctx.classicSidebarSwitchShown()
       let wasOn = ai.enabled, chatWasOn = ai.isSwitchedOn(.chat), wasClassic = app.preferences.classicSidebar
       let frame = w.frame
       let film = TourFilm(name)

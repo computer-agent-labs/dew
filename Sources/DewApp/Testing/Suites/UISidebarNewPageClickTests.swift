@@ -89,6 +89,7 @@ extension UISuites {
   /// 2026-11-20), and the old arm's check is that not every one of its clicks did.
   @MainActor private static func newPageClick(_ ctx: E2EContext) async throws {
     let (d, w) = try await ctx.shell()
+    await ctx.classicSidebarSwitchShown()
     let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
     let env = try ctx.unwrap(app.commandSystem, "command system").env
     try ctx.require(E2ECapture.isAvailable, "window captures")
