@@ -1134,6 +1134,22 @@ final class SyncKeyKeychainTests: XCTestCase {
     XCTAssertEqual(try keys.load(account: "account-1")?.id, mine.id)
   }
 
+  /// The iOS app's store reads iCloud Keychain's copy from the group it's given and never writes or deletes
+  /// it: the phone's log out leaves the Macs' copy alone.
+  func testTheIOSAppsStoreOnlyReadsTheICloudCopy() throws {
+    let keychain = ItemKeychain()
+    let key = SyncKey(key: SymmetricKey(size: .bits256), account: "account-1")
+    XCTAssertTrue(try KeychainSyncKeyStore(keychain: keychain).saveSynced(key, account: "account-1"), "a Mac wrote it")
+    let phone = KeychainSyncKeyStore(keychain: keychain, accessGroup: "TEAM.com.dewbrowser.ios", readsSynced: "TEAM.\(DewKeychainGroup.sync)")
+    XCTAssertEqual(try phone.loadSynced(account: "account-1")?.id, key.id, "the phone reads it")
+    let written = keychain.added.count
+    XCTAssertFalse(try phone.saveSynced(SyncKey(key: SymmetricKey(size: .bits256), account: "account-1"), account: "account-1"))
+    phone.deleteSynced(account: "account-1")
+    phone.delete(account: "account-1")
+    XCTAssertEqual(keychain.added.count, written, "never writes it")
+    XCTAssertEqual(try phone.loadSynced(account: "account-1")?.id, key.id, "nor deletes it, nor does its log out")
+  }
+
   /// The iOS app's store (its own group, named) and a build without the data-protection Keychain keep no iCloud copy.
   func testOnlyTheMacAppsStoreKeepsAnICloudCopy() throws {
     let key = SyncKey(key: SymmetricKey(size: .bits256), account: "account-1")

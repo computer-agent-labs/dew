@@ -258,8 +258,9 @@ public enum SyncKeyFailure: Error, Equatable {
 ///
 /// iCloud Keychain's copy: the same service and account, synchronizable, in its own group
 /// (`DewKeychainGroup.sync`, which the AutoFill extension never lists), `AfterFirstUnlock` (a synchronizable item can't be
-/// this device only). Only the Mac app's store keeps one: the iOS app, naming its own group, doesn't; nor does a
-/// build without the data-protection Keychain.
+/// this device only). The Mac app's store writes and reads it; a build without the data-protection Keychain keeps none.
+/// The iOS app's store (its own group named) only reads it, from the group it's given (`readsSynced`): it
+/// never writes or deletes it, so the phone's log out leaves the Macs' copy alone.
 public struct KeychainSyncKeyStore: SyncKeyStore {
   public static let service = "com.dewbrowser.macos.sync-key"
   static let label = "Dew sync key"
@@ -270,11 +271,21 @@ public struct KeychainSyncKeyStore: SyncKeyStore {
 
   /// The group iCloud Keychain's copy is in; nil: none kept.
   let syncedGroup: String?
+  /// This store writes (and deletes) the copy: the Mac app's. The iOS app's only reads it.
+  let writesSynced: Bool
 
-  public init(keychain: any KeychainItems = SystemKeychain(), accessGroup: String? = nil) {
+  /// `accessGroup` nil: the Mac app's store, in Dew's Mac group, writing and reading iCloud Keychain's copy. Named (the
+  /// iOS app): that group, and iCloud Keychain's copy read only, from `readsSynced` when given.
+  public init(keychain: any KeychainItems = SystemKeychain(), accessGroup: String? = nil, readsSynced: String? = nil) {
     self.keychain = keychain
     self.accessGroup = accessGroup ?? keychain.accessGroup(DewKeychainGroup.mac)
-    syncedGroup = accessGroup == nil && keychain.hasDataProtectionKeychain ? keychain.accessGroup(DewKeychainGroup.sync) : nil
+    if accessGroup == nil {
+      syncedGroup = keychain.hasDataProtectionKeychain ? keychain.accessGroup(DewKeychainGroup.sync) : nil
+      writesSynced = true
+    } else {
+      syncedGroup = keychain.hasDataProtectionKeychain ? readsSynced : nil
+      writesSynced = false
+    }
   }
 
   func syncedQuery(_ account: String, group: String) -> [String: Any] {
@@ -298,7 +309,7 @@ public struct KeychainSyncKeyStore: SyncKeyStore {
   }
 
   @discardableResult public func saveSynced(_ key: SyncKey, account: String) throws -> Bool {
-    guard let syncedGroup else { return false }
+    guard writesSynced, let syncedGroup else { return false }
     let query = syncedQuery(account, group: syncedGroup)
     let updated = keychain.update(query, [kSecValueData as String: key.data])
     if updated == errSecSuccess { return true }
@@ -313,7 +324,7 @@ public struct KeychainSyncKeyStore: SyncKeyStore {
   }
 
   public func deleteSynced(account: String) {
-    guard let syncedGroup else { return }
+    guard writesSynced, let syncedGroup else { return }
     _ = keychain.delete(syncedQuery(account, group: syncedGroup))
   }
 
