@@ -524,12 +524,20 @@ extension CommandTrackSuites {
         return log.array?.compactMap(\.string) ?? []
       }
 
-      try await ctx.step("⌃Tab / ⌃⇧Tab while typing in the page's field: the next page and back; the page never gets them") {
+      // They step through Recent Pages as ⌘Tab does: ⌃Tab to the page used before this one, ⌃⇧Tab to the one used longest
+      // ago, which is another test's page when earlier tests in the launch left some. So each goes away from the field's
+      // page and a ⌃Tab comes back to it.
+      try await ctx.step("⌃⇧Tab / ⌃Tab while typing in the page's field: another page and back; the page never gets them") {
+        try await ctx.focusField("field", in: b, window: w)
+        await E2EInput.press(.tab, modifiers: [.control, .shift], in: w)
+        try await ctx.waitUntil("on another page", timeout: 3) { d.e2eActiveTabID() != tabID }
+        await E2EInput.press(.tab, modifiers: .control, in: w)
+        try await ctx.waitUntil("back on the page", timeout: 3) { d.e2eActiveTabID() == tabID }
         try await ctx.focusField("field", in: b, window: w)
         await E2EInput.press(.tab, modifiers: .control, in: w)
-        try await ctx.waitUntil("on the next page", timeout: 3) { d.e2eActiveTabID() != tabID }
-        await E2EInput.press(.tab, modifiers: [.control, .shift], in: w)
-        try await ctx.waitUntil("back on the page", timeout: 3) { d.e2eActiveTabID() == tabID }
+        try await ctx.waitUntil("on the page used before it", timeout: 3) { d.e2eActiveTabID() != tabID }
+        await E2EInput.press(.tab, modifiers: .control, in: w)
+        try await ctx.waitUntil("back on the page again", timeout: 3) { d.e2eActiveTabID() == tabID }
         let keys = try await pageKeys()
         ctx.expect(!keys.contains("control+tab") && !keys.contains("control+shift+tab"), "the page didn't get ⌃Tab or ⌃⇧Tab", keys.joined(separator: " "))
       }
