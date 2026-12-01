@@ -292,8 +292,10 @@ final class SignInCard: NSView, NSTextFieldDelegate {
     // glide lands where it always did). Not while something's under way; beside an error or a signed-out reason, at the
     // line's end, so a failed sign-in never takes the way past the card away.
     let underWay = providers.isWorking || account.signInStep == .working
-    if underWay, let status {
-      rows.append(.init(status, 14, overlay: true))
+    // Skip opens no account's data only (`AppServices.requiresSignIn`): an account's folder left open keeps the card.
+    let canGoOn = setupAsk != nil || account.accountData?.ownerID == nil
+    if underWay || !canGoOn {
+      if let status { rows.append(.init(status, 14, overlay: true)) }
     } else {
       // Skip: straight into setup, signed out (the account is only for AI and Sync). Not now: AI and Sync off, and
       // setup goes on past Sync.

@@ -85,7 +85,9 @@ final class ReportSheet: NSView {
     editor.changed = { [weak self] in self?.textChanged() }
     send = makeSend(title: "Send")
     signIn = PromptCard.ActionButton(app: app, raised: true, spec: PromptCard.Button(title: "Sign in to send", role: .mainAction, testID: "report.signIn",
-                                                                              shortcutEnabled: false) { [weak env] in env?.modals.present(.signIn) })
+                                                                              shortcutEnabled: false) { [weak env] in
+      if let backend = env?.backend { backend.askToSignIn(for: nil) } else { env?.modals.present(.signIn) }
+    })
     cancel = PromptCard.ActionButton(app: app, raised: true, spec: PromptCard.Button(title: "Cancel", role: .cancelAction, testID: "report.cancel") { [weak env] in
       env?.modals.dismiss()
     })

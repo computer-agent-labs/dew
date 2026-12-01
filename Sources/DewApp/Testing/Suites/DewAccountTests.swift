@@ -1025,9 +1025,12 @@ final class DewAccountSuites: E2ESuiteProvider {
           app.setBoolPreference(.classicSidebar, oldClassic)
         }
         ctx.expect(!app.requiresSignIn, "skipped: the browser, no card")
+        /// The card's line, as shown: which ask it says (`signin.askLine.ai` / `.sync`).
         @MainActor func askLine(_ what: String) async throws -> String {
-          _ = try await ctx.visibleControl("signin.askLine", in: w, "the sign-in's line (\(what))", timeout: 5)
-          return backend.signInAsk?.line ?? ""
+          try await ctx.waitUntil("the sign-in's line (\(what))", timeout: 5) {
+            E2EViewFrames.frame("signin.askLine.ai", in: w) != nil || E2EViewFrames.frame("signin.askLine.sync", in: w) != nil
+          }
+          return E2EViewFrames.frame("signin.askLine.ai", in: w) != nil ? SignInAsk.ai.line : SignInAsk.sync.line
         }
 
         // Settings › Account: a Sync tile, the sign-in saying Sync needs it; the choice stays.

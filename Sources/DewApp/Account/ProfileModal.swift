@@ -8,6 +8,7 @@ import DewCore
 enum ProfileModal {
   static func view(env: CommandEnvironment, app: AppState) -> NSView {
     guard let backend = env.backend, let profile = backend.account.profile, backend.account.isSignedIn else {
+      env.backend?.signInAsk = nil  // a plain sign-in
       return SignInModal(app: app, env: env)
     }
     let row = AccountInfoRow(app: app, title: "Email", text: profile.email,

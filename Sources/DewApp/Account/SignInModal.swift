@@ -136,6 +136,7 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
   /// `onDisappear`: the provider's window or session goes, and a failure or a link's question with it.
   private func disappeared() {
     providers.cancel()
+    if account?.isSignedIn == true { env.backend?.signInAsk = nil }
     if case .failed = account?.signInStep { account?.resetSignIn() }
     if case .confirmLink = account?.signInStep { account?.resetSignIn() }
   }
@@ -143,15 +144,9 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
   // MARK: The step
 
   private var working: Bool { account?.signInStep == .working || providers.isWorking }
-  /// What asked for the account (`DewBackend.askToSignIn(for:)`): taken as the card shows or while it's up, so a card
-  /// going never clears the next one's.
-  private var ask: SignInAsk?
-
-  private func takeAsk() {
-    guard let backend = env.backend, let asked = backend.signInAsk else { return }
-    ask = asked
-    backend.signInAsk = nil
-  }
+  /// What asked for the account (`DewBackend.askToSignIn(for:)`), read live: every way to the card sets it (nil for a
+  /// plain sign-in), so a card going never touches the next one's. Signing in answers it.
+  private var ask: SignInAsk? { env.backend?.signInAsk }
   private var codeComplete: Bool { code.value.filter(\.isNumber).count == 6 }
 
   /// What the column shows (everything `modalColumn(_:)` reads); the column is built again when it changes.
@@ -167,12 +162,11 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
     default:
       if account.isSignedIn, let profile = account.profile { return "in|\(profile.email)" }
       return "welcome|\(String(describing: account.signInStep))|\(providers.isWorking)|\(providers.isWaitingForSafari)|"
-        + "\(providers.isSigningInWithApple)|\(account.signedOutReason ?? "")|\(ask?.line ?? "")|\(env.backend?.signInAsk?.line ?? "")"
+        + "\(providers.isSigningInWithApple)|\(account.signedOutReason ?? "")|\(ask?.line ?? "")"
     }
   }
 
   private func rebuild() {
-    takeAsk()
     let key = stateKey()
     guard key != shownKey else { return }
     shownKey = key
@@ -294,7 +288,7 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
     let field = SignInFieldRow(field: email, buttonID: "signin.continueEmail", disabled: working) { [weak self] in self?.continueWithEmail() }
     // Asked by AI or Sync: what needs the account, in one line.
     var rows = step("Sign in to Dew", ask?.line ?? "Sync your workspaces and pages across your Macs, and use Dew Agent.")
-    if ask != nil, let line = rows.last?.view { ViewAnchors.tag(line, "signin.askLine") }
+    if let ask, let line = rows.last?.view { ViewAnchors.tag(line, "signin.askLine.\(ask == .ai ? "ai" : "sync")") }
     rows += [.init(google, 20), .init(apple, 9), .init(SignInOrDivider(), 9 + 2), .init(field, 9 + 2)]
     // What's under way, what went wrong, or why the account was signed out: 14 pt under the email (over the space below).
     let status: NSView?
