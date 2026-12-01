@@ -10,6 +10,7 @@ public enum SidebarGlyph: Equatable {
 
   public static func resolve(_ icon: String) -> SidebarGlyph {
     if icon.isSingleEmoji { return .emoji(icon) }
+    if Workspace.isIncognitoIcon(icon) { return .custom(.incognito) }
     if let custom = DewSymbol(rawValue: icon) { return .custom(custom) }
     if icon.count == 1, let c = icon.first, c.isLetter || c.isNumber { return .symbol("\(c.lowercased()).circle.fill") }
     if !icon.isEmpty, NSImage(systemSymbolName: icon, accessibilityDescription: nil) != nil { return .symbol(icon) }

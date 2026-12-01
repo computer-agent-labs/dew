@@ -55,13 +55,17 @@ public struct AccountDataFolders: Sendable {
   ///   at each relaunch. The agents' prompt keys Dew may have pressed (`outside-prompt-presses.json`) too.
   /// - Which Chromium last opened the Mac's data (`EngineDataMarker`, `Engine.json`): read before this sweep, by a build
   ///   whose engine may be too old for it. Swept aside, an older Dew would never see it and open upgraded stores.
-  public static let machineItems: Set<String> = Set<String>([directoryName, leftOverDirectoryName, ProfileLock.fileName, "dew-account.token",
+  public static let machineItems: Set<String> = Set<String>([directoryName, leftOverDirectoryName, ProfileLock.fileName, tokenFileName,
                                                  settingsFileName, ".DS_Store", AgentGrantStore.fileName,
                                                  DewAgentGuide.skillCopyFolder, DewAgentGuide.agentBackupsFolder,
                                                  DewWire.catalogueFileName, DewWire.socketName, EngineDataMarker.fileName] + agentItemNames)
   /// Dew's own build's agent items in the root (`OutsidePromptPresses.fileName`), by name: a build without them still
   /// leaves them where they are, the Mac's, for Dew's own build to find again.
   public static let agentItemNames = ["outside-prompt-presses.json"]
+  /// The session token's file (`FileDewTokenStore`), for automated runs, other servers and copies with another bundle id.
+  public static let tokenFileName = "dew-account.token"
+  /// The sites each profile let use the camera or microphone once (`DewEngineCore mediaOriginsFile`).
+  public static let mediaOriginsFileName = "dew-media-origins.plist"
   static let log = Logger(subsystem: "com.dewbrowser.macos", category: "accounts")
 
   public init(root: URL) {
@@ -378,7 +382,7 @@ public struct AccountDataFolders: Sendable {
 
   /// The engine's files about a profile's pages: in the engine's root before accounts, in the account's shared profile
   /// now (`DewEngineCore accountFilesPath`).
-  static let engineProfileFiles: Set<String> = ["dew-media-origins.plist", "Deleted Profiles.plist"]
+  static let engineProfileFiles: Set<String> = [mediaOriginsFileName, "Deleted Profiles.plist"]
   /// A profile from before accounts on its way to a place the engine filled meanwhile (`moveWebsiteDataFromRoot`).
   static let stagedPrefix = ".staged-"
   /// Chromium's process-singleton links in its root.
@@ -636,7 +640,7 @@ public enum MachineSettings {
   public static func isMachineKey(_ key: String) -> Bool {
     let exact: Set<String> = [deviceIDKey, FirstLaunchIntroStore.playedKey, WhatsNewSchedule.lastSeenBuildKey, permissionResumeKey, appIconKey,
                               NightlyUpdates.key, NightlyUpdates.chosenKey, RoutingEngine.storesUsedKey]
-    let prefixes = ["dewAccount.", "crashReports.", "crashNote.", "browserImport.", "analytics.", "SU", "NS", "Apple", "com.apple."]
+    let prefixes = [DewAccount.defaultsPrefix, "crashReports.", "crashNote.", "browserImport.", "analytics.", "SU", "NS", "Apple", "com.apple."]
     return exact.contains(key) || prefixes.contains { key.hasPrefix($0) }
   }
 

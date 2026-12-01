@@ -386,8 +386,6 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   public var isAgents: Bool { id == Workspace.agentsWorkspaceId }
   /// The External links workspace an earlier build saved (`legacyExternalLinksID`): its pages go to Junk drawer at load.
   public var isLegacyExternalLinks: Bool { id == Workspace.legacyExternalLinksID }
-  /// External links by its earlier name, for the UI tests that still look for it.
-  public var isSharedWithMe: Bool { isLegacyExternalLinks }
   /// One of Dew's own workspaces, not the person's to rename, archive or reorder: Junk drawer and Agent hub.
   public var isSpecial: Bool { isQuick || isAgents }
   /// Where it goes among the workspaces: the person's (0), then Dew's own left to right in the sidebar's bottom bar,
@@ -457,6 +455,11 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   /// emoji
   /// (`BrowserActions.createPrivateWorkspace`), have it; their tile and title then show it once, without the badge.
   public nonisolated static let incognitoIcon = DewSymbol.incognito.rawValue
+
+  /// `icon` is the hat: the symbol's name now, or the older name earlier workspaces store (synced ones too).
+  public nonisolated static func isIncognitoIcon(_ icon: String?) -> Bool {
+    icon == incognitoIcon || icon == LegacyNames.incognitoIcon
+  }
 
   /// Icon resolution order: image, YC rule, icon, "<first letter>.circle.fill".
   public var workspaceIcon: WorkspaceIcon {

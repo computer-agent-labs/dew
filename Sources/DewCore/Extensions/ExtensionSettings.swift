@@ -109,7 +109,7 @@ public enum ExtensionDefaults {
     id.utf8.count == 32 && id.utf8.allSatisfy { $0 >= UInt8(ascii: "a") && $0 <= UInt8(ascii: "p") }
   }
   /// What earlier builds stored for the built-in one.
-  static let legacyBuiltIn = "dew"
+  static let legacyBuiltIn = LegacyNames.builtInExtensionChoice
   public static let off = "off"
   /// uBlock Origin Lite (MV3) — the recommended ad-blocker extension (uBlock Origin is MV2, unsupported in Chromium 154).
   public static let recommendedAdBlockerID = "ddkjiahejlhfcafbddmgiahcphecmpfh"

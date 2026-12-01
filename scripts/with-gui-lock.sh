@@ -8,7 +8,8 @@
 # Waits up to DEW_GUI_LOCK_WAIT seconds (default 3600), then exits 75. The .gui-paused marker refuses a run, also
 # one still waiting. Each run keeps the Mac awake while it runs.
 zmodload zsh/system
-DIR="${DEW_GUI_LOCK_DIR:-$HOME/Developer/dew-gui}"
+source "${0:A:h}/gui-lock-dir.sh"
+DIR="$GUI_LOCK_DIR"
 LOCK="$DIR/.gui.lock"     # held by the exclusive run (run-perf.sh reads it; checkouts from before the queue only know this)
 QUEUE="$DIR/.gui-queue"   # every run waiting or running: <number>-<x|b>-<pid>, oldest first
 SLOTS="${DEW_GUI_SLOTS:-2}"

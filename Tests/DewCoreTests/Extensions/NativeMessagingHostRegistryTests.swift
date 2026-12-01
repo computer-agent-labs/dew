@@ -126,12 +126,12 @@ final class NativeMessagingHostRegistryTests: XCTestCase {
     try write(manifest("com.example.host"), to: chrome)
     try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
     var old = manifest("com.example.host")
-    old["dew_imported_from"] = chrome.appendingPathComponent("com.example.host.json").path
+    old[LegacyNames.nativeHostImportedFromKey] = chrome.appendingPathComponent("com.example.host.json").path
     try write(old, to: destination)
 
     XCTAssertEqual(registry().sync().written, ["com.example.host"], "managed, so rewritten with the new marker")
     XCTAssertNotNil(installed("com.example.host")?[NativeMessagingHostRegistry.managedKey])
-    XCTAssertNil(installed("com.example.host")?["dew_imported_from"])
+    XCTAssertNil(installed("com.example.host")?[LegacyNames.nativeHostImportedFromKey])
 
     try write(old, to: destination)
     try FileManager.default.removeItem(at: chrome.appendingPathComponent("com.example.host.json"))

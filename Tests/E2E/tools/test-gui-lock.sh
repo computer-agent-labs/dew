@@ -1,5 +1,6 @@
 #!/bin/zsh
-# scripts/with-gui-lock.sh on a throwaway state folder: slots, fair order, the exclusive lock, the pause marker. No app.
+# scripts/with-gui-lock.sh on a throwaway state folder: slots, fair order, the exclusive lock, the pause marker, and the
+# folder it picks (scripts/gui-lock-dir.sh). No app.
 # Usage: Tests/E2E/tools/test-gui-lock.sh
 set -u
 setopt no_nomatch
@@ -138,6 +139,12 @@ check "a waiter gives up after DEW_GUI_LOCK_WAIT (75)" test "$rc" = 75
 check "… and says so" grep -q "GUI lock timeout" "$WORK/err"
 check "… and leaves the queue" test "$(tickets)" = 2
 release a; release b
+
+print "the folder (scripts/gui-lock-dir.sh)"
+home="$WORK/home"; mkdir -p "$home/Developer"
+gui_dir() { env -u DEW_GUI_LOCK_DIR HOME="$home" "$@" zsh -c "source '$ROOT/scripts/gui-lock-dir.sh'; print -r -- \$GUI_LOCK_DIR" }
+check "by default it is ~/Developer/dew-gui" test "$(gui_dir)" = "$home/Developer/dew-gui"
+check "… DEW_GUI_LOCK_DIR wins" test "$(gui_dir DEW_GUI_LOCK_DIR=/tmp/elsewhere)" = /tmp/elsewhere
 
 rm -rf "$DEW_GUI_LOCK_DIR" "$WORK"
 (( failures )) && { print -r -- "$failures failed"; exit 1 }

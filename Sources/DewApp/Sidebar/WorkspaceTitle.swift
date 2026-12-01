@@ -155,7 +155,7 @@ final class WorkspaceTitle: NSView {
     shown.isPrivate = ws.isPrivate
     shown.icon = ws.workspaceIcon
     shown.glyph = SpecialWorkspaceGlyph.glyph(for: ws)
-    shown.incognitoIcon = ws.icon == Workspace.incognitoIcon
+    shown.incognitoIcon = Workspace.isIncognitoIcon(ws.icon)
     shown.loadedIcon = WorkspaceIconImage.loadedImage(ws.workspaceIcon)
     shown.editing = ws.liveState.editingAttribute != nil
     shown.editingAttribute = ws.liveState.editingAttribute

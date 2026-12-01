@@ -10,9 +10,9 @@ public struct CommandID: RawRepresentable, Hashable, Sendable, Codable, Expressi
   public var description: String { rawValue }
 
   /// Ids a command had before, read as its id now wherever one comes in (a saved or synced remap, a Mac on an earlier
-  /// build, `dew shortcuts`, a script): Q made a quick workspace of its own each time, and goes to the one Quick now
-  ///.
-  static let aliases: [String: String] = ["createEphemeralWorkspace": "goToQuick"]
+  /// build, `dew shortcuts`, a script): Q made a quick workspace of its own each time, and goes to the one Quick now;
+  /// and the older ids (`LegacyNames.commandIDs`).
+  static let aliases: [String: String] = ["createEphemeralWorkspace": "goToQuick"].merging(LegacyNames.commandIDs) { current, _ in current }
 }
 
 public extension CommandID {

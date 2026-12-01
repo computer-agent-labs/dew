@@ -382,7 +382,7 @@ run_app() {
       --data-before "$out/data-before.tsv"
     return $?
   fi
-  if (( HIDDEN_DISPLAY )) && [[ -e "${DEW_GUI_LOCK_DIR:-$HOME/Developer/dew-gui}/.gui-paused" ]]; then
+  if (( HIDDEN_DISPLAY )) && [[ -e "$GUI_LOCK_DIR/.gui-paused" ]]; then
     log "background test waits: GUI runs are paused"
     return 75
   fi
@@ -659,7 +659,7 @@ run_app() {
 
 # Internal phase: invoked as `with-gui-lock.sh run-e2e.sh --launch-phase SPEC OUT RESET` with env from the parent.
 if (( ${#PHASE_ARGS} )); then
-  LOCK_OWNER="${DEW_GUI_LOCK_DIR:-$HOME/Developer/dew-gui}/.gui.lock/owner"
+  LOCK_OWNER="$GUI_LOCK_DIR/.gui.lock/owner"
   PROFILE="$DEW_E2E_PROFILE"; FX_URL="$DEW_E2E_FX_URL"
   run_app "${PHASE_ARGS[1]}" "${PHASE_ARGS[2]}" "${PHASE_ARGS[3]}"
   exit $?

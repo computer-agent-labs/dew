@@ -178,6 +178,7 @@ public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
   public var iconSpec: IconSpec {
     if let glyph { return .workspaceGlyph(glyph) }
     if let iconURL { return .image(iconURL, fallback: "circle.dashed") }
+    if Workspace.isIncognitoIcon(icon) { return .custom(DewSymbol.incognito.rawValue) }
     return DewSymbol(rawValue: icon).map { .custom($0.rawValue) } ?? .symbol(icon)
   }
 }

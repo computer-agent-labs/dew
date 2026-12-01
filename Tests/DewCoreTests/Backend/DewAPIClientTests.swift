@@ -141,7 +141,7 @@ final class SigmaOSAppTests: XCTestCase {
 
 final class DewTokenStoreTests: XCTestCase {
   func testFileStoreRoundTripAndPermissions() throws {
-    let url = FileManager.default.temporaryDirectory.appendingPathComponent("tok-\(UUID().uuidString)/older-account.token")
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("tok-\(UUID().uuidString)/dew-account.token")
     let store = FileDewTokenStore(url: url)
     XCTAssertNil(store.load())
     try store.save("abc")

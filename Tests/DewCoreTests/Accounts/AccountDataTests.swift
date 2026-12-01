@@ -41,7 +41,7 @@ final class AccountDataTests: XCTestCase {
     try write("Favicons/a.png")
     try write("onboarding.json", "{}")
     try write("Dew.lock", "")
-    try write("dew-account.token", "dew_old")
+    try write(AccountDataFolders.tokenFileName, "dew_old")
   }
 
   private func session(_ token: String, cached: String? = nil) -> AccountDataFolders.StoredSession {
@@ -124,7 +124,7 @@ final class AccountDataTests: XCTestCase {
     XCTAssertEqual(read("Dew.sqlite", in: data.folder), "library")
     XCTAssertEqual(websiteCookies(data), "cookies")
     XCTAssertTrue(fm.fileExists(atPath: data.folder.appendingPathComponent("Favicons/a.png").path))
-    XCTAssertEqual(Set(try fm.contentsOfDirectory(atPath: root.path)), ["Accounts", "Dew.lock", "dew-account.token"])
+    XCTAssertEqual(Set(try fm.contentsOfDirectory(atPath: root.path)), ["Accounts", "Dew.lock", AccountDataFolders.tokenFileName])
     // The Mac's settings went with the data, for the account that takes it.
     let settings = UserDefaults(suiteName: data.settingsSuiteName)
     XCTAssertEqual(settings?.string(forKey: "preferredColorScheme"), "dark")
@@ -496,7 +496,7 @@ final class AccountDataTests: XCTestCase {
     let path = root.appendingPathComponent("settings.plist").path
     let mac = try XCTUnwrap(UserDefaults(suiteName: path))
     let values: [String: Any] = ["mainWindowFrame": "{{0, 0}, {800, 600}}", "highRefreshRate": true, "downloadsFolder": "/tmp/dl",
-                                 "dewAgentModel": "default", "deviceID": "dev", "dewAccount.profile": Data("p".utf8),
+                                 "dewAgentModel": "default", "deviceID": "dev", DewAccount.profileDefaultsKey: Data("p".utf8),
                                  "firstLaunchIntroPlayed": true, "SULastCheckTime": 1.0, "crashReports.lastRun": Data("r".utf8),
                                  "crashNote.pending": Data("n".utf8), "permissionGuide.resume": Data("g".utf8), "appIcon": "luna"]
     for (key, value) in values { mac.set(value, forKey: key) }
@@ -512,7 +512,7 @@ final class AccountDataTests: XCTestCase {
       XCTAssertNil(mac.object(forKey: key), key)
     }
     // The Mac's own stay.
-    for key in ["deviceID", "dewAccount.profile", "firstLaunchIntroPlayed", "SULastCheckTime", "crashReports.lastRun",
+    for key in ["deviceID", DewAccount.profileDefaultsKey, "firstLaunchIntroPlayed", "SULastCheckTime", "crashReports.lastRun",
                 "crashNote.pending", "permissionGuide.resume", "appIcon"] {
       XCTAssertNotNil(mac.object(forKey: key), key)
     }
@@ -554,7 +554,7 @@ final class AccountDataTests: XCTestCase {
       AnalyticsClient.Keys.lastBuild, AnalyticsClient.Keys.lastActiveDay,
     ]
     for key in read { XCTAssertTrue(MachineSettings.isMachineKey(key), key) }
-    for key in ["mainWindowFrame", "highRefreshRate", "dewAgentModel", SigmaOSOffer.shownDefaultsKey] {
+    for key in ["mainWindowFrame", "highRefreshRate", "dewAgentTone", SigmaOSOffer.shownDefaultsKey] {
       XCTAssertFalse(MachineSettings.isMachineKey(key), "\(key) is the account's")
     }
   }
@@ -568,7 +568,7 @@ final class AccountDataTests: XCTestCase {
     try write("Chromium/Default/Extensions/abc/1.0_0/manifest.json", "{}")
     try write("Chromium/Default/Preferences", "{\"extensions\":{}}")
     try write("Chromium/Isolated-0123/Cookies", "work logins")
-    try write("Chromium/dew-media-origins.plist", "media")
+    try write("Chromium/" + AccountDataFolders.mediaOriginsFileName, "media")
     try write("Chromium/Deleted Profiles.plist", "deleted")
     try write("Chromium/Local State", "{\"profile\":{}}")
     try write("Chromium/GrShaderCache/data_0", "shaders")
@@ -588,7 +588,7 @@ final class AccountDataTests: XCTestCase {
     XCTAssertEqual(read(shared + "Extensions/abc/1.0_0/manifest.json", in: web), "{}", "its extensions go with it", file: file, line: line)
     XCTAssertEqual(read("\(data.folderName).Isolated-0123/Cookies", in: web), "work logins", "a workspace's own profile, prefixed",
                    file: file, line: line)
-    XCTAssertEqual(read(shared + "dew-media-origins.plist", in: web), "media", "the engine's files about the profiles", file: file, line: line)
+    XCTAssertEqual(read(shared + AccountDataFolders.mediaOriginsFileName, in: web), "media", "the engine's files about the profiles", file: file, line: line)
     XCTAssertEqual(read(shared + "Deleted Profiles.plist", in: web), "deleted", file: file, line: line)
     // Chromium's Mac-wide files: in the new root as they were, where the engine starts with them.
     XCTAssertEqual(read("Local State", in: web), "{\"profile\":{}}", file: file, line: line)
@@ -654,7 +654,7 @@ final class AccountDataTests: XCTestCase {
     guard fm.fileExists(atPath: stuck.path) else { throw XCTSkip("this file system moved an unreadable folder") }
     let web = folders.websiteDataDirectory
     XCTAssertEqual(Set(folders.loadRegistry()?.folder(named: data.folderName)?.unmovedItems ?? []),
-                   ["Chromium/Default", "Chromium/Deleted Profiles.plist", "Chromium/dew-media-origins.plist"],
+                   ["Chromium/Default", "Chromium/Deleted Profiles.plist", "Chromium/" + AccountDataFolders.mediaOriginsFileName],
                    "the engine's files about it wait for it")
     XCTAssertEqual(read("\(data.folderName).Isolated-0123/Cookies", in: web), "work logins", "the rest moved")
     XCTAssertEqual(read("Local State", in: web), "{\"profile\":{}}")

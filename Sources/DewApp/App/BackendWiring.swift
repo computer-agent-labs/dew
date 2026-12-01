@@ -12,7 +12,9 @@ extension AppDelegate {
     let config: DewBackendConfig
     let deviceID = deviceID(defaults: defaults)
     if let api = options.dewAPIBase {
-      config = api.path.hasSuffix("/mock-api") ? .mock(api: api) : .custom(api: api, deviceID: deviceID)
+      config = DewBackendConfig.isMock(api) ? .mock(api: api) : .custom(api: api, deviceID: deviceID)
+    } else if let own = DewBackendConfig.bundled(deviceID: deviceID) {
+      config = own
     } else {
       return nil
     }
@@ -25,7 +27,7 @@ extension AppDelegate {
   /// the data root, never in the Keychain.
   static func tokenStore(options: LaunchOptions) -> any DewTokenStore {
     if isAutomatedRun || options.dewAPIBase != nil || !LaunchOptions.isProductionIdentity {
-      return FileDewTokenStore(url: options.resolvedUserDataDirectory.appendingPathComponent("dew-account.token"))
+      return FileDewTokenStore(url: options.resolvedUserDataDirectory.appendingPathComponent(AccountDataFolders.tokenFileName))
     }
     let profileKey = options.userDataDirectory.map(defaultsSuiteName(forProfile:)) ?? LaunchOptions.productionBundleIdentifier
     return KeychainDewTokenStore(profileKey: profileKey)

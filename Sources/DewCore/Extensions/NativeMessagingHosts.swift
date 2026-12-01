@@ -53,7 +53,7 @@ public struct NativeMessagingHostRegistry: Sendable {
   /// Key added to every manifest Dew writes (Chromium ignores unknown keys); its value names the source file.
   public static let managedKey = "dew_imported_from"
   /// The key earlier builds marked copies with: still Dew's, rewritten with `managedKey` at the next sync.
-  static let legacyManagedKeys = ["dew_imported_from"]
+  static let legacyManagedKeys = [LegacyNames.nativeHostImportedFromKey]
 
   /// `<user-data-dir>/NativeMessagingHosts` of Dew's Chromium.
   public var destination: URL

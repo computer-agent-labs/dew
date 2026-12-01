@@ -951,7 +951,7 @@ final class WorkspaceColumnPreview: NSView {
         loaded = WorkspaceIconImage.loadedImage(ws.workspaceIcon)
         title = ws.displayTitle
         isPrivate = ws.isPrivate
-        incognitoIcon = ws.icon == Workspace.incognitoIcon
+        incognitoIcon = Workspace.isIncognitoIcon(ws.icon)
       }
     }
     private var info = Info()

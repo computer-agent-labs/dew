@@ -1,0 +1,44 @@
+import Foundation
+
+/// Names Dew's earlier builds kept on people's Macs, and its tools used: the one place they are
+/// spelled (a rename leaves this file alone). Everything else uses the names now and asks here when it has to know an
+/// old one: a launch renames what it finds (`LegacyNames.migrate`), and readers take an old value as its new one.
+/// Foundation only: the iOS app builds it too.
+public enum LegacyNames {
+  // MARK: Files in the data folder
+
+  /// The session token's file in the data root (`FileDewTokenStore`; `AccountDataFolders.tokenFileName` now).
+  public static let tokenFile = "older-account.token"
+  /// The engine's log and the one it rotated out, in the engine's root (`dew-engine.log` now). A launch deletes them.
+  public static let engineLogs = ["older-engine.log", "older-engine.previous.log"]
+  /// The sites a profile let use the camera or microphone once (`AccountDataFolders.mediaOriginsFileName` now).
+  public static let mediaOriginsFile = "older-media-origins.plist"
+
+  // MARK: Settings
+
+  /// The prefix of the Mac's sign-in settings (`DewAccount.defaultsPrefix` now).
+  public static let accountDefaultsPrefix = "olderAccount."
+
+  // MARK: Ids in stored data
+
+  /// Command ids a saved or synced remap, button or step may still name, with their id now (`CommandID.aliases`).
+  public static let commandIDs = ["viewOlderPasswords": "viewDewPasswords"]
+  /// The incognito hat's older name, as earlier workspaces store their icon (`Workspace.isIncognitoIcon`).
+  public static let incognitoIcon = "older.incognito"
+  /// Extensions' built-in choice (password manager, ad blocker) as earlier builds saved it (`ExtensionSettings`).
+  public static let builtInExtensionChoice = "earlierBuiltIn"
+  /// The key an earlier build added to the native messaging hosts' manifests it copied (`NativeMessagingHosts`).
+  public static let nativeHostImportedFromKey = "earlier_imported_from"
+
+  // MARK: The mock server and the iOS app's launch options, accepted until a later cutover
+
+  /// The mock server's old API mount (`DewBackendConfig.mockAPIPath` now). The mock no longer serves it; the app still
+  /// reads a server there as the mock.
+  public static let mockAPIPath = "/older-api"
+  /// The iOS app's server option (`--dew-api=` now).
+  public static let iosAPIOption = "older-api"
+  /// The iOS app's launch key for the server (its key now), as a home-screen launch may still have it saved.
+  public static let iosAPIKey = "OlderServerAPI"
+  /// The prefix of the iOS app's environment variables (`DEW_` now).
+  public static let iosEnvironmentPrefix = "OLDER_"
+}

@@ -99,7 +99,7 @@ fi
 DERIVED="$ROOT/build/DerivedData"
 APP="$DERIVED/Build/Products/$CONFIG/Dew.app"
 [[ -n "${APP_OVERRIDE:-}" ]] && APP="$APP_OVERRIDE"
-LOCK="$HOME/Developer/dew-gui/.gui.lock"
+LOCK="$GUI_LOCK_DIR/.gui.lock"  # held by with-gui-lock.sh (scripts/gui-lock-dir.sh)
 
 # ---------------------------------------------------------------------------------------------------------------
 # Inner phase: runs while holding the GUI lock (all launches back to back, nothing else of ours on screen).

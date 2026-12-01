@@ -69,7 +69,7 @@ final class WorkspaceDragPreview: NSView {
       icon = shown
       loaded = WorkspaceIconImage.loadedImage(shown)
       isPrivate = workspace.isPrivate
-      incognitoIcon = workspace.icon == Workspace.incognitoIcon
+      incognitoIcon = Workspace.isIncognitoIcon(workspace.icon)
     }
   }
 

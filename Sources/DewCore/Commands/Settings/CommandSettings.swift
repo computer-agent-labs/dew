@@ -19,7 +19,8 @@ public struct CommandSettings: Codable, Equatable, Sendable {
   public var allowBlurBehindModals = false
   /// Cheat sheet "Expert Mode".
   public var expertMode = false
-  /// Remaps keyed by persisted command id.
+  /// Remaps keyed by persisted command id. A file or another Mac may still key one by
+  /// an id the command had before (`CommandID.aliases`): read under its id now (`currentIDs`).
   public var remappedCommands: [String: [Shortcut]] = [:]
   /// Day (yyyy-MM-dd) the "Shortcuts disabled" toast was last shown (at most once per day).
   public var shortcutsDisabledToastDay: String?
@@ -56,6 +57,14 @@ public struct CommandSettings: Codable, Equatable, Sendable {
     out.pageKeptShortcutToastKeys = d.pageKeptShortcutToastKeys
     out.untouched = d.untouched
     out.keysSavedSinceAnywhere = d.keysSavedSinceAnywhere
+    return out
+  }
+
+  /// `remaps` keyed by each command's id now (`CommandID.aliases`); a remap saved under the id now wins over one under an
+  /// id the command had before.
+  public static func currentIDs(_ remaps: [String: [Shortcut]]) -> [String: [Shortcut]] {
+    var out = remaps.filter { CommandID($0.key).rawValue == $0.key }
+    for (id, shortcuts) in remaps where out[CommandID(id).rawValue] == nil { out[CommandID(id).rawValue] = shortcuts }
     return out
   }
 
@@ -98,7 +107,7 @@ public struct CommandSettings: Codable, Equatable, Sendable {
     preferredSearchEngine = (try? c.decodeIfPresent(SearchEngine.self, forKey: .preferredSearchEngine)) ?? d.preferredSearchEngine
     allowBlurBehindModals = (try? c.decodeIfPresent(Bool.self, forKey: .allowBlurBehindModals)) ?? d.allowBlurBehindModals
     expertMode = (try? c.decodeIfPresent(Bool.self, forKey: .expertMode)) ?? d.expertMode
-    remappedCommands = (try? c.decodeIfPresent([String: [Shortcut]].self, forKey: .remappedCommands)) ?? d.remappedCommands
+    remappedCommands = Self.currentIDs((try? c.decodeIfPresent([String: [Shortcut]].self, forKey: .remappedCommands)) ?? d.remappedCommands)
     shortcutsDisabledToastDay = try? c.decodeIfPresent(String.self, forKey: .shortcutsDisabledToastDay)
     pageKeptShortcutToastDay = try? c.decodeIfPresent(String.self, forKey: .pageKeptShortcutToastDay)
     pageKeptShortcutToastKeys = (try? c.decodeIfPresent([String].self, forKey: .pageKeptShortcutToastKeys)) ?? []

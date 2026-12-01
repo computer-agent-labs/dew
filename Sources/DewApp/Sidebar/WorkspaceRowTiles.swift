@@ -444,7 +444,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
       glyph = SpecialWorkspaceGlyph.glyph(for: ws)
       glyphInk = glyph != nil ? SpecialWorkspaceGlyph.ink(for: ws, accent: app.palette.accent) : .clear
       isPrivate = ws.isPrivate
-      incognitoIcon = ws.icon == Workspace.incognitoIcon
+      incognitoIcon = Workspace.isIncognitoIcon(ws.icon)
       showBadge = ws.showBadge
       agentsNeedYou = ws.agentsNeedYou
       agentsWorking = ws.isAgents && !ws.isGrayedOut

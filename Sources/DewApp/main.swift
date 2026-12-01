@@ -204,6 +204,9 @@ MainActor.assumeIsolated {
       try? FileManager.default.removeItem(at: item)
     }
   }
+  // Names an earlier build kept the token's file, the engine's files and the sign-in settings under: renamed before
+  // anything below reads them (the account folder's choice, the engine).
+  LegacyNames.migrate(dataRoot: profile, machineDefaults: AppDelegate.profileDefaults(launchOptions))
   // Data a newer Dew's engine upgraded (`EngineDataMarker`): an older build says so and quits before it touches anything
   // in the folder (its run record, the accounts' folders, the engine).
   NewerEngineGuard.checkBeforeStart(launchOptions)

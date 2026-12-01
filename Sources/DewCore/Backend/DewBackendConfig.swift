@@ -95,7 +95,7 @@ public struct DewBackendConfig: Sendable, Equatable {
   /// through this build's own server's registration (`server`), which Apple knows.
   public static func custom(api: URL, deviceID: String, deviceName: String = Self.defaultDeviceName(),
                             server: Server? = Server.current) -> DewBackendConfig {
-    if api.path.hasSuffix("/mock-api") {
+    if isMock(api) {
       return DewBackendConfig(apiBase: api, deviceID: deviceID, deviceName: deviceName,
                               appleAuthorizeURL: api.appendingPathComponent("__apple/auth/authorize"),
                               appleRedirectURL: api.appendingPathComponent("apple-sign-in"),
@@ -105,6 +105,14 @@ public struct DewBackendConfig: Sendable, Equatable {
       ?? DewBackendConfig(apiBase: api, deviceID: deviceID, deviceName: deviceName)
     config.apiBase = api
     return config
+  }
+
+  /// Where the E2E mock serves its API (`scripts/mock-dew`; its "S3" is `/mock-files`).
+  public static let mockAPIPath = "/mock-api"
+
+  /// `api` is the E2E mock's: under `/mock-api`, or its older mount (no longer served; still read as the mock).
+  public static func isMock(_ api: URL) -> Bool {
+    api.path.hasSuffix(mockAPIPath) || api.path.hasSuffix(LegacyNames.mockAPIPath)
   }
 
   /// The E2E mock (`scripts/mock-dew`, mounted under `/mock-api`).

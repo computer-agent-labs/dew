@@ -1,12 +1,14 @@
 # Sourced by the E2E / self-test / perf scripts (zsh). Background mode — while someone uses the Mac — is on when
-# DEW_E2E_BACKGROUND=1 or the marker file ~/Developer/dew-gui/.e2e-background exists:
+# DEW_E2E_BACKGROUND=1 or the marker file .e2e-background exists in the Mac's GUI folder (`DEW_GUI_HOME`,
+# scripts/gui-lock-dir.sh: ~/Developer/dew-gui, or an older folder while the Mac has it):
 #   BG_OPEN=(-g)                                   `open -g`: launch without activating
 #   BG_ARGS=(--e2e-background --e2e-space=<id>)    the app never activates itself and moves every one of its windows to
 #                                                  that desktop before it appears; PiP / fullscreen tests report ENV
 # The desktop is DEW_E2E_DESKTOP, else the number written in the marker file (main display, 1-based; a number that
 # isn't a desktop there refuses the run), else the last desktop of the main display that isn't the one in use, or the
 # only one if there is just one (the app still opens behind the app in front).
-DEW_BG_MARKER="$HOME/Developer/dew-gui/.e2e-background"
+source "${${(%):-%x}:A:h}/gui-lock-dir.sh"
+DEW_BG_MARKER="$DEW_GUI_HOME/.e2e-background"
 if [[ -n ${DEW_E2E_HIDDEN_DISPLAY:-}${DEW_E2E_PRIMARY_DISPLAY:-} ]]; then
   # Do not fall back to a Space on the primary display.
   _hidden_display_uuid='^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'

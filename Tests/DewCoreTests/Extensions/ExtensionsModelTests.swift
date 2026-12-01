@@ -546,8 +546,9 @@ final class ExtensionsModelTests: XCTestCase {
     let decoded = try JSONDecoder().decode(ExtensionSettings.self, from: Data(#"{"globalActiveIDs":["x"]}"#.utf8))
     XCTAssertEqual(decoded.globalActiveIDs, ["x"])
     XCTAssertEqual(decoded.defaultAdBlocker, ExtensionDefaults.builtIn)
-    // Earlier builds stored the built-in choice as "dew": it reads as Dew's.
-    let legacy = try JSONDecoder().decode(ExtensionSettings.self, from: Data(#"{"defaultPasswordManager":"dew","defaultAdBlocker":"dew"}"#.utf8))
+    // Earlier builds stored the built-in choice under its name then: it reads as Dew's.
+    let old = LegacyNames.builtInExtensionChoice
+    let legacy = try JSONDecoder().decode(ExtensionSettings.self, from: Data(#"{"defaultPasswordManager":"\#(old)","defaultAdBlocker":"\#(old)"}"#.utf8))
     XCTAssertEqual(legacy.defaultPasswordManager, ExtensionDefaults.builtIn)
     XCTAssertEqual(legacy.defaultAdBlocker, ExtensionDefaults.builtIn)
     XCTAssertEqual(ExtensionDefaults.normalizedPasswordManager("bitwarden"), "nngceckbapebfimnlniiiahkandclblb")

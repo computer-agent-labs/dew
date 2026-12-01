@@ -235,7 +235,7 @@ final class WorkspaceRowTitle: NSView {
     shown.workspace = ws.id
     shown.title = ws.displayTitle
     shown.isPrivate = ws.isPrivate
-    shown.incognitoIcon = ws.icon == Workspace.incognitoIcon
+    shown.incognitoIcon = Workspace.isIncognitoIcon(ws.icon)
     shown.icon = ws.workspaceIcon
     shown.glyph = SpecialWorkspaceGlyph.glyph(for: ws)
     shown.loaded = WorkspaceIconImage.loadedImage(ws.workspaceIcon)

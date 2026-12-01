@@ -180,7 +180,12 @@ extension LiveSyncApplier {
         failed.insert(key)
         continue
       }
-      settings.remappedCommands[key.id] = list
+      // Under the command's id now (`CommandSettings.currentIDs`): a Mac on an earlier build may send one it had before,
+      // and the record under the id now wins. A delete stays by the id it names: a Mac that renamed its remap deletes
+      // the old id's record beside the new one's.
+      let id = CommandID(key.id).rawValue
+      if id != key.id, plan.upserts[LiveRecordKey(LiveSyncRecords.remap, id)] != nil { continue }
+      settings.remappedCommands[id] = list
       changed += 1
     }
     for key in plan.deletes where key.collection == LiveSyncRecords.remap {

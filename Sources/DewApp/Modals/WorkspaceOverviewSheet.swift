@@ -1851,7 +1851,7 @@ extension WorkspaceOverviewSheet {
       self.model = model
       isPrivate = workspace.isPrivate
       displayTitle = workspace.displayTitle
-      workspaceIcon = workspace.isPrivate && workspace.icon == Workspace.incognitoIcon ? nil : workspace.workspaceIcon
+      workspaceIcon = workspace.isPrivate && Workspace.isIncognitoIcon(workspace.icon) ? nil : workspace.workspaceIcon
       glyph = SpecialWorkspaceGlyph.glyph(for: workspace)
       count.stringValue = "\(model.pageCount) \("page".pluralize(count: model.pageCount))"
       var specs: [(title: String, symbol: String, tip: String?)] = []

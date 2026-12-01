@@ -394,7 +394,7 @@ final class PrivateBrowsingTests: XCTestCase {
     XCTAssertEqual(SidebarGlyph.resolve(ws.icon ?? ""), .custom(.incognito), "tiles, headers and breadcrumbs draw the symbol")
     XCTAssertEqual(IconTextKind.classify(ws.icon ?? ""), .custom(.incognito))
     let summary = WorkspaceSummary(title: ws.displayTitle, icon: ws.icon ?? "", isPrivate: true)
-    XCTAssertEqual(summary.iconSpec, .custom("dew.incognito"), "Lazy Search and the modals draw the symbol")
+    XCTAssertEqual(summary.iconSpec, .custom(DewSymbol.incognito.rawValue), "Lazy Search and the modals draw the symbol")
     XCTAssertEqual(IconText.titleWithIcon(summary), "Incognito", "the symbol's name is never shown as text")
     XCTAssertEqual(ws.titleWithIcon(), "Incognito")
   }

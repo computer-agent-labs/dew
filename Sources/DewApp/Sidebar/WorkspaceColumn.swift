@@ -530,7 +530,7 @@ final class WorkspaceColumn: NSView {
         showBadge = workspace.showBadge
         agentsNeedYou = workspace.agentsNeedYou
         isPrivate = workspace.isPrivate
-        incognitoIcon = workspace.icon == Workspace.incognitoIcon
+        incognitoIcon = Workspace.isIncognitoIcon(workspace.icon)
         // Agents waiting on the person is lit, not grayed.
         grayedOut = workspace.isGrayedOut && !workspace.agentsNeedYou
         glyph = SpecialWorkspaceGlyph.glyph(for: workspace)
