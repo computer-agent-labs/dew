@@ -85,6 +85,8 @@ final class CommandSystem {
     env.modalPresented = { [weak self] modal, modalID in
       // Hidden as the Workspaces sheet closed (`hideModalLayerUntilCommitted`): a modal presented since shows.
       if let view = self?.modalHostingView, view.alphaValue < 1 { view.alphaValue = 1 }
+      // Opened from a page's video over its browser window: in front of the video, not behind it.
+      if let self, let app = self.env.context as? AppState { app.endVideosOverBrowserWindow(for: modal, in: self.env.modals) }
       guard let self, case .lazySearch(let request) = modal else { return }
       self.lazySearchViewsWarm = true
       if let backend = self.env.backend, backend.currencyRates.rates == nil {

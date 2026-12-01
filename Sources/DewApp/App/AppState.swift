@@ -223,6 +223,16 @@ final class AppState {
 
   // Window state
   var isFullScreen = false
+  /// The window is going into or out of its own full screen (`windowWillEnterFullScreen` / `windowWillExitFullScreen`
+  /// until that transition ends or fails): a page's video waits for it to know which Space it shows in. One whose last
+  /// notice never came (stalled) counts as over after 4 s, so later videos don't wait on it.
+  var fullScreenTransitionUnderWay: Bool {
+    get { fullScreenTransitionStart.map { ContinuousClock.now - $0 < .seconds(4) } ?? false }
+    set { fullScreenTransitionStart = newValue ? .now : nil }
+  }
+  /// It started and never said it ended: which Space the window is in isn't known (a video waiting on it gives up).
+  var fullScreenTransitionStalled: Bool { fullScreenTransitionStart != nil && !fullScreenTransitionUnderWay }
+  @ObservationIgnored private var fullScreenTransitionStart: ContinuousClock.Instant?
   /// Windows presenting this window's pages in HTML fullscreen, one per page (see `HTMLFullscreen.swift`).
   var htmlFullscreenWindows: [HTMLFullscreenWindowController] = []
   /// This window's pages the engine's own fullscreen window took (WebKit's), kept while it shows them, shown here or

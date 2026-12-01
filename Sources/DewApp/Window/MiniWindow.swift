@@ -261,8 +261,9 @@ final class MiniWindowRoot: NSView {
       // A question over a pop-up over a Peek: that pop-up stays drawn under it.
       popupFront = questionOverPeek?.popup
     }
-    if wasFullscreen != nil, wasFullscreen != fullscreen, let window = controller?.window, window.styleMask.contains(.fullScreen) != fullscreen {
-      window.toggleFullScreen(nil)
+    // The window goes full screen for the page and leaves it with the page; never the person's own full screen.
+    if wasFullscreen != nil, wasFullscreen != fullscreen, let controller {
+      if fullscreen { controller.enterFullScreenForPage() } else { controller.leaveFullScreenForPage() }
     }
     wasFullscreen = fullscreen
     let question = pageQuestionShowing || commandModalShowing

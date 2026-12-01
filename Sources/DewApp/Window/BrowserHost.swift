@@ -204,6 +204,8 @@ final class HTMLFullscreenRoot: NSView {
   private weak var hostWindow: NSWindow?
   /// The page is on its way out (read outside layout).
   private var isEnding = false
+  /// The page's view is in this window now (its host attached it).
+  var onPageAttached: (() -> Void)?
 
   init(app: AppState, tab: BrowserTab, state: HTMLFullscreenWindowState, window: NSWindow) {
     self.app = app
@@ -219,6 +221,10 @@ final class HTMLFullscreenRoot: NSView {
     // Over the page and its trouble card (which goes in right above the page).
     addSubview(pageCards)
     setAccessibilityIdentifier("htmlFullscreen")
+    host.onAttachmentChanged = { [weak self] in
+      guard let self, self.host.hasAttachedPage else { return }
+      self.onPageAttached?()
+    }
     // Value-compared: a page rewriting the same title (or a load report its title is read through) updates nothing.
     observation = StateObservation(value: { [weak self] in self?.readShown() }, changed: { [weak self] _ in self?.update() })
     update()

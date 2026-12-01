@@ -526,6 +526,77 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   /// `promptsHandOff`'s window shows the page: a Peek goes there (else it closes).
   var handOffShowsPage = true
   let state: MiniWindowState
+  /// The window is in (or going into) full screen for its page's HTML fullscreen, not the person's own full screen: the
+  /// page's way out takes it back out (`leaveFullScreenForPage`), and Picture in Picture waits for that
+  /// (`pageIsInFullScreenWindow`). Until the window is out of full screen, or its entry was given up (by macOS, or
+  /// never started by the deadline).
+  private(set) var fullScreenIsPages = false
+  /// Between `windowWillExitFullScreen` and the exit's end (or macOS giving it up).
+  private var isLeavingFullScreen = false
+  /// The page went back into fullscreen while the window was still leaving its full screen: in again once out.
+  private var pageFullScreenAfterExit = false
+  /// The page's latest entry (`enterFullScreenForPage`), and whether macOS started it (`windowWillEnterFullScreen`).
+  private var pageEntry = 0
+  private var pageEntryStarted = false
+  /// Ways out of the page's full screen tried again after macOS gave one up (a couple at most).
+  private var exitRetries = 0
+  /// The page's latest way out (`leaveFullScreenForPage`); an exit macOS starts (or gives up) makes its re-ask stale.
+  private var pageExit = 0
+
+  /// The page went into fullscreen: the window goes full screen for it, unless it is in full screen already (the person's
+  /// own, which the page's way out then leaves as it was, or still the page's after a way out macOS gave up), or is
+  /// still leaving it (in again once out). macOS can ignore the toggle without a word (a Space change under way): an
+  /// entry not started by the deadline is given up as one macOS gives up, and the page leaves fullscreen.
+  func enterFullScreenForPage() {
+    guard let window else { return }
+    if isLeavingFullScreen { pageFullScreenAfterExit = true; return }
+    guard !window.styleMask.contains(.fullScreen) else { return }
+    fullScreenIsPages = true
+    pageEntryStarted = false
+    pageEntry &+= 1
+    let entry = pageEntry
+    window.toggleFullScreen(nil)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, entry == self.pageEntry, self.fullScreenIsPages, !self.pageEntryStarted,
+              self.window?.styleMask.contains(.fullScreen) == false else { return }
+        self.fullScreenIsPages = false
+        if self.pageWantsFullScreen, let tab = self.tab { self.app.runtime.browser(for: tab)?.exitFullscreen() }
+      }
+    }
+  }
+
+  /// The page left fullscreen: the window leaves the full screen it went into for the page, never the person's own. One
+  /// still on its way in leaves once in (`windowDidEnterFullScreen`).
+  func leaveFullScreenForPage() {
+    pageFullScreenAfterExit = false
+    // An entry macOS hasn't started (it may have dropped it) is the page's no more: a full screen the person enters
+    // meanwhile stays theirs.
+    if fullScreenIsPages, !pageEntryStarted, window?.styleMask.contains(.fullScreen) == false {
+      fullScreenIsPages = false
+      return
+    }
+    guard fullScreenIsPages, !isLeavingFullScreen, let window, window.styleMask.contains(.fullScreen) else { return }
+    pageExit &+= 1
+    let exit = pageExit
+    window.toggleFullScreen(nil)
+    // macOS can drop the toggle without a word (a Space change under way): no exit begun a second later, it's asked
+    // again (with the retries after a failed exit, a couple at most). One macOS started has its own way on.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, exit == self.pageExit, self.fullScreenIsPages, !self.isLeavingFullScreen, !self.pageWantsFullScreen,
+              self.exitRetries < 2 else { return }
+        self.exitRetries += 1
+        self.leaveFullScreenForPage()
+      }
+    }
+  }
+
+  /// The page is in HTML fullscreen shown in this window (not the engine's own window: WebKit's).
+  private var pageWantsFullScreen: Bool {
+    guard let tab else { return false }
+    return tab.liveState.isFullscreen && !tab.liveState.inEngineFullscreenWindow
+  }
   /// A link's "Keep in" ⌄ list, kept built for the window's life (nil for a page popped out from the sidebar).
   private(set) var workspaceList: MiniWindowWorkspaceList?
   private let onClose: (AppState) -> Void
@@ -822,12 +893,22 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
 
   func windowWillEnterFullScreen(_ notification: Notification) {
     installSwiftUIChromeIfNeeded()
+    pageEntryStarted = true
     state.isFullScreen = true
     setStandardButtonsHidden(false)
   }
 
+  /// In full screen for its page, which left fullscreen while the window was still on its way in (Esc during the
+  /// animation: macOS ignored the way out asked then): out again now.
+  func windowDidEnterFullScreen(_ notification: Notification) {
+    exitRetries = 0
+    if !pageWantsFullScreen { leaveFullScreenForPage() }
+  }
+
   /// Leaving window full screen also takes the page out of HTML fullscreen.
   func windowWillExitFullScreen(_ notification: Notification) {
+    isLeavingFullScreen = true
+    pageExit &+= 1
     if window?.isKeyWindow == true { keyKeeper.exitBegan() }
     state.isFullScreen = false
     setStandardButtonsHidden(true)
@@ -840,6 +921,7 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   /// over its header and its own hidden. As the browser window (`MainWindowController.windowDidFailToEnterFullScreen`).
   func windowDidFailToEnterFullScreen(_ window: NSWindow) {
     state.isFullScreen = false
+    fullScreenIsPages = false
     setStandardButtonsHidden(true)
     // An entry for the page's HTML fullscreen: the page leaves it too, as on the way out (`windowWillExitFullScreen`),
     // or it stays in fullscreen inside a plain window.
@@ -847,13 +929,37 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
     app.runtime.browser(for: tab)?.exitFullscreen()
   }
 
-  func windowDidExitFullScreen(_ notification: Notification) { keyKeeper.exitEnded() }
+  /// Out of full screen. The page went back into fullscreen meanwhile (its button again during the exit): in again.
+  func windowDidExitFullScreen(_ notification: Notification) {
+    fullScreenIsPages = false
+    isLeavingFullScreen = false
+    exitRetries = 0
+    keyKeeper.exitEnded()
+    if pageFullScreenAfterExit {
+      pageFullScreenAfterExit = false
+      if pageWantsFullScreen { enterFullScreenForPage() }
+    }
+  }
 
-  /// The way back that `windowWillExitFullScreen` announced didn't happen: still in full screen, its look again.
+  /// The way back that `windowWillExitFullScreen` announced didn't happen: still in full screen, its look again. Still
+  /// the page's full screen with the page out of it: tried again once the transition in the way is over.
   func windowDidFailToExitFullScreen(_ window: NSWindow) {
+    isLeavingFullScreen = false
+    pageExit &+= 1
+    pageFullScreenAfterExit = false
     keyKeeper.cancel()
     state.isFullScreen = true
     setStandardButtonsHidden(false)
+    guard fullScreenIsPages, exitRetries < 2 else { return }
+    let exit = pageExit
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+      MainActor.assumeIsolated {
+        // Not once a newer way out has been asked or begun (⌃⌘F meanwhile): that one has its own retry.
+        guard let self, exit == self.pageExit, self.fullScreenIsPages, !self.pageWantsFullScreen, self.exitRetries < 2 else { return }
+        self.exitRetries += 1
+        self.leaveFullScreenForPage()
+      }
+    }
   }
 
   private func setStandardButtonsHidden(_ hidden: Bool) {

@@ -732,6 +732,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     flushPendingFrameSave()
     (window as? MainWindow)?.setStandardButtonsHidden(false)
     app.isFullScreen = true
+    app.fullScreenTransitionUnderWay = true
     if app.isActiveWindow { app.defaults.set(true, forKey: Self.fullScreenKey) }
   }
 
@@ -741,6 +742,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   func windowDidFailToEnterFullScreen(_ window: NSWindow) {
     (window as? MainWindow)?.setStandardButtonsHidden(true)
     app.isFullScreen = false
+    app.fullScreenTransitionUnderWay = false
     app.layout.shiftTopBar = false
     if app.isActiveWindow { app.defaults.set(false, forKey: Self.fullScreenKey) }
   }
@@ -750,15 +752,29 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// button while a fig light's was in the window (`titleBarZoomButton`); this stays as a second chance.
   func windowDidEnterFullScreen(_ notification: Notification) {
     (window as? MainWindow)?.setStandardButtonsHidden(false)
+    app.fullScreenTransitionUnderWay = false
   }
 
   func windowWillExitFullScreen(_ notification: Notification) {
     app.layout.shiftTopBar = false
+    app.fullScreenTransitionUnderWay = true
+    // A page's video shown over this window in its full-screen Space has no Space to stay in: it ends now, before the
+    // window leaves (else it would be left on the desktop, covering the screen).
+    app.endHTMLFullscreenInWindowSpace()
+  }
+
+  /// macOS kept the window in full screen (a transition under way): it is still there, without the video its
+  /// `windowWillExitFullScreen` ended.
+  func windowDidFailToExitFullScreen(_ window: NSWindow) {
+    app.fullScreenTransitionUnderWay = false
   }
 
   func windowDidExitFullScreen(_ notification: Notification) {
     (window as? MainWindow)?.setStandardButtonsHidden(true)
     app.isFullScreen = false
+    app.fullScreenTransitionUnderWay = false
+    // Shown over it meanwhile all the same (nothing should): it would cover the desktop.
+    app.endHTMLFullscreenInWindowSpace()
     // Shifted during the exit's animation (the pointer still at the top): a docked layout would stay down.
     app.layout.shiftTopBar = false
     // Left for the sign-in card: the next launch still opens in full screen once signed in.
