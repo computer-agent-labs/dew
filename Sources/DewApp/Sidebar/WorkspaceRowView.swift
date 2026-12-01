@@ -404,9 +404,9 @@ final class WorkspaceRowView: NSView {
     let across = max(1, plan.columns)
     // A row's cell under an edge's fade (12 pt above, 16 pt below, `updateEdgeFades`) doesn't count.
     let above: CGFloat = clip.minY > 0.5 ? 12 : 0, below: CGFloat = clip.minY < maxScroll - 0.5 ? 16 : 0
-    let pitch = plan.pitch, edge = plan.top + (pitch - WorkspaceGridPlan.cell) / 2
+    let pitch = plan.pitch, edge = plan.top + (pitch - plan.cellHeight) / 2
     let first = max(0, Int(((clip.minY + above - edge) / pitch).rounded(.up)))
-    let last = Int(((clip.maxY - below - edge - WorkspaceGridPlan.cell) / pitch).rounded(.down))
+    let last = Int(((clip.maxY - below - edge - plan.cellHeight) / pitch).rounded(.down))
     let range = first * across..<max(first, last + 1) * across
     // Compared with what it last wrote, not read back from the controller (app state, in a layout pass).
     if shownVisibleSlots != range {
@@ -510,7 +510,10 @@ final class WorkspaceRowView: NSView {
 
   /// A slot's 28 pt cell (the list's: the slot's width).
   private func cell(_ slot: CGRect, list: Bool) -> CGRect {
-    if list { return CGRect(x: slot.minX, y: slot.minY + (slot.height - WorkspaceRowSlots.cell) / 2, width: slot.width, height: WorkspaceRowSlots.cell) }
+    if list {
+      let h = WorkspaceGridPlan.listCell
+      return CGRect(x: slot.minX, y: slot.minY + (slot.height - h) / 2, width: slot.width, height: h)
+    }
     return CGRect(x: slot.midX - WorkspaceRowSlots.cell / 2, y: slot.minY + WorkspaceRowSlots.insetY, width: WorkspaceRowSlots.cell, height: WorkspaceRowSlots.cell)
   }
 

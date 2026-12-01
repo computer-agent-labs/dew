@@ -49,16 +49,20 @@ public struct WorkspaceGridPlan: Equatable, Sendable {
   /// One line's height.
   public static let lineHeight: CGFloat = 2 * inset + rowPitch
 
-  // The list: lines 32 pt apart, their 28 pt chips 6 pt in from the panel's sides, top and bottom; six lines in view,
-  // then they scroll.
-  public static let listPitch: CGFloat = 32
+  // The list: lines 35 pt apart, their 30 pt chips 6 pt in from the panel's sides, top and bottom; six lines in view,
+  // then they scroll (the lines 10 % further apart than the first round's 32, the icons and names
+  // a little bigger, so the chips with them).
+  public static let listPitch: CGFloat = 35
+  public static let listCell: CGFloat = 30
   public static let listEdge: CGFloat = 6
   public static let listMaximumRows = 6
 
   /// From one row's top to the next's (this plan's look).
   public var pitch: CGFloat { isList ? Self.listPitch : Self.rowPitch }
   /// From the panel's top to the first row's slot.
-  public var top: CGFloat { isList ? Self.listEdge - (Self.listPitch - Self.cell) / 2 : Self.inset }
+  public var top: CGFloat { isList ? Self.listEdge - (Self.listPitch - Self.listCell) / 2 : Self.inset }
+  /// A cell's height (the list's chip, the grid's tile).
+  public var cellHeight: CGFloat { isList ? Self.listCell : Self.cell }
   /// From the panel's sides to the cells.
   public var side: CGFloat { isList ? Self.listEdge : Self.edge }
   /// How much of the next row shows when they scroll.

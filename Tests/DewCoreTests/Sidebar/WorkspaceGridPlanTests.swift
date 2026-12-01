@@ -87,18 +87,18 @@ final class WorkspaceGridPlanTests: XCTestCase {
     XCTAssertFalse(few.scrolls)
     let chips = few.cells.map { cell -> CGRect in
       let slot = few.slot(cell, width: width)
-      return CGRect(x: slot.minX, y: slot.midY - 14, width: slot.width, height: 28)
+      return CGRect(x: slot.minX, y: slot.midY - 15, width: slot.width, height: 30)
     }
     XCTAssertEqual(chips[0].minX, 6, accuracy: 0.001, "left")
     XCTAssertEqual(width - chips[0].maxX, 6, accuracy: 0.001, "right")
     XCTAssertEqual(chips[0].minY, 6, accuracy: 0.001, "top")
     XCTAssertEqual(few.height - chips[2].maxY, 6, accuracy: 0.001, "bottom")
-    XCTAssertEqual(chips[1].minY - chips[0].maxY, 4, accuracy: 0.001, "lines 4 pt apart")
+    XCTAssertEqual(chips[1].minY - chips[0].maxY, 5, accuracy: 0.001, "lines 5 pt apart, 35 from top to top")
     let many = WorkspaceGridPlan(ids(9), across: 5, list: true)
     XCTAssertTrue(many.scrolls)
     XCTAssertEqual(many.rows, 6)
-    XCTAssertEqual(many.height, 4 + 6 * 32 + 16)
-    XCTAssertEqual(many.contentHeight, 8 + 9 * 32)
+    XCTAssertEqual(many.height, 3.5 + 6 * 35 + 17.5)
+    XCTAssertEqual(many.contentHeight, 7 + 9 * 35)
   }
 
   func testAcross() {

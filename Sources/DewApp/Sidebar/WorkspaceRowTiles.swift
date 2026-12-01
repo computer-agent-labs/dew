@@ -230,7 +230,8 @@ class WorkspaceRowTileBase: NSView {
   /// The 28 pt cell, centred in the slot (the list's: as wide as the slot).
   var cell: CGRect {
     if isListLine {
-      return CGRect(x: 0, y: (bounds.height - WorkspaceRowSlots.cell) / 2, width: bounds.width, height: WorkspaceRowSlots.cell)
+      let h = WorkspaceGridPlan.listCell
+      return CGRect(x: 0, y: (bounds.height - h) / 2, width: bounds.width, height: h)
     }
     return CGRect(x: (bounds.width - WorkspaceRowSlots.cell) / 2, y: (bounds.height - WorkspaceRowSlots.cell) / 2,
                   width: WorkspaceRowSlots.cell, height: WorkspaceRowSlots.cell)
@@ -239,7 +240,8 @@ class WorkspaceRowTileBase: NSView {
   /// The icon's 28 pt box: the cell (the list's: at its left).
   var iconBox: CGRect {
     let cell = self.cell
-    return CGRect(x: cell.minX, y: cell.minY, width: WorkspaceRowSlots.cell, height: WorkspaceRowSlots.cell)
+    let side = isListLine ? WorkspaceGridPlan.listCell : WorkspaceRowSlots.cell
+    return CGRect(x: cell.minX, y: cell.minY, width: side, height: side)
   }
 
   /// The id `WorkspaceRowController` hovers and focuses this tile by (nil: none).
@@ -507,6 +509,8 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
     var color: NSColor?
     var appearance: NSAppearance.Name
     var scale: CGFloat
+    /// The icon's size (the list's is bigger).
+    var size: CGFloat
   }
   private var shownLabel: String?
 
@@ -558,9 +562,14 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
   /// The icon at 15 pt: the glyph, its corners and its frame with it (`WorkspaceRowIcon`'s `k`).
   static let iconScale: CGFloat = WorkspaceRowSlots.iconSize / 18
 
+  /// The icon's size here: the list's is bigger.
+  private var iconSize: CGFloat { shown.list ? WorkspaceRowSlots.listIconSize : WorkspaceRowSlots.iconSize }
+  /// The icon's `k` at that size.
+  private var iconK: CGFloat { iconSize / 18 }
+
   /// How far right of centre the row draws an emoji: as bare text in the icon's 20 pt frame (no fixed size), a 21 pt
   /// emoji is laid out 20 pt wide and drawn from that frame's left edge, half a point right of centre.
-  private static func emojiOverflow(_ icon: WorkspaceIcon, loaded: NSImage?) -> CGFloat {
+  private static func emojiOverflow(_ icon: WorkspaceIcon, loaded: NSImage?, k: CGFloat) -> CGFloat {
     let glyph: String
     switch icon {
     case .symbolOrEmoji(let s): glyph = s
@@ -569,7 +578,6 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
       glyph = fallback
     }
     guard case .emoji(let emoji) = SidebarGlyph.resolve(glyph) else { return 0 }
-    let k = Self.iconScale
     let width = NSAttributedString(string: emoji, attributes: [.font: NSFont.systemFont(ofSize: 15 * k, weight: .medium)]).size().width
     return max(0, width - 20 * k) / 2
   }
@@ -613,7 +621,8 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
     // 20 pt at that scale.
     let iconShown: WorkspaceIcon = shown.icon ?? .symbolOrEmoji("plus")
     let key = IconKey(icon: iconShown, loaded: shown.loaded, grayed: shown.grayedOut, color: shown.agentsWorking ? shown.accent : nil,
-                      appearance: appearance.name, scale: scale)
+                      appearance: appearance.name, scale: scale, size: iconSize)
+    let k = iconK
     if let glyph = shown.glyph {
       // Dew's own workspaces draw their glyph like the All workspaces box beside them (`SpringGlyph(size: 24 * k)` in the
       // icon's 20 * k frame): quiet at rest, its parts springing out on hover (not during a drag);
@@ -625,11 +634,11 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
     }
     // Always there and empty (Quick): grayed out (`.saturation(0)`, baked into the picture).
     if shown.glyph == nil, drawnIcon?.key != key,
-       let drawn = WorkspaceIconImage.draw(iconShown, loaded: key.loaded, color: key.color, fontSize: 15 * Self.iconScale, weight: .medium,
-                                          box: WorkspaceRowSlots.iconSize, imageCornerRadius: 4 * Self.iconScale,
-                                          maxGlyphWidth: 20 * Self.iconScale, appearance: appearance, scale: scale)
+       let drawn = WorkspaceIconImage.draw(iconShown, loaded: key.loaded, color: key.color, fontSize: 15 * k, weight: .medium,
+                                          box: key.size, imageCornerRadius: 4 * k,
+                                          maxGlyphWidth: 20 * k, appearance: appearance, scale: scale)
         .map({ key.grayed ? WorkspaceIconImage.grayed($0, light: !ColorMath.isDark(appearance)) : $0 }) {
-      drawnIcon = (key, drawn, Self.emojiOverflow(iconShown, loaded: shown.loaded))
+      drawnIcon = (key, drawn, Self.emojiOverflow(iconShown, loaded: shown.loaded, k: k))
       drawn.apply(to: icon)
       icon.contentsScale = scale
     }
@@ -638,7 +647,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
       // On the window's pixel grid: a glyph drawn between pixels sat about half a point off the reference. The tile
       // itself sits at a fraction of a point (a slot is the row's width over its columns), so the icon is rounded in
       // the window's pixels, not the tile's.
-      let half = WorkspaceRowSlots.iconSize / 2
+      let half = drawnIcon.key.size / 2
       iconFrame = drawn.frame.offsetBy(dx: box.midX - half + overflow, dy: box.midY - half)
       resnap()
     }
@@ -672,12 +681,12 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
     }
   }
 
-  /// The list look's name: 13 pt medium, from 4 pt after the icon's box to 8 pt before the cell's end, centred on it;
+  /// The list look's name: 14.5 pt medium, from 4 pt after the icon's box to 8 pt before the cell's end, centred on it;
   /// secondary while the workspace is grayed out.
   private func layoutName(after box: CGRect, in cell: CGRect, appearance: NSAppearance, scale: CGFloat) {
     name.isHidden = !shown.list
     guard shown.list else { return }
-    let font = NSFont.systemFont(ofSize: 13, weight: .medium)
+    let font = NSFont.systemFont(ofSize: WorkspaceRowSlots.listNameSize, weight: .medium)
     let ink = shown.grayedOut ? NSColor.secondaryLabelColor : NSColor.labelColor
     name.string = NSAttributedString(string: shown.title, attributes: [.font: font, .foregroundColor: ink.cgColor(in: appearance)])
     name.contentsScale = scale
@@ -702,7 +711,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
       springGlyph = spring
     }
     spring.layer.isHidden = false
-    let side = 24 * Self.iconScale
+    let side = 24 * iconK
     // On the window's pixels, as the picture is (`resnap` places it again after a move).
     iconFrame = CGRect(x: cell.midX - side / 2, y: cell.midY - side / 2, width: side, height: side)
     resnap()

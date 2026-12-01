@@ -17,6 +17,10 @@ enum WorkspaceRowSlots {
   static let cellRadius: CGFloat = 6
   /// The workspace's icon in its cell (15 pt).
   static let iconSize: CGFloat = 15
+  /// The list look's icon and name (10-15 % bigger than the grid's 15 pt icon and the page rows'
+  /// 13 pt titles).
+  static let listIconSize: CGFloat = 17
+  static let listNameSize: CGFloat = 14.5
 
   /// The regular workspaces in the row's order (a dragged tile at its projected place).
   @MainActor static func regular(_ app: AppState) -> [Workspace] {
