@@ -248,6 +248,11 @@ final class PreferencesParityTests: XCTestCase {
       XCTAssertEqual(prefs.classicSidebar, r.on, r.label)
       XCTAssertNotNil(defaults.object(forKey: Preferences.Keys.classicSidebar), "stored at once: \(r.label)")
     }
+    // Its title: the build's own when it has one (official builds), else "Classic sidebar".
+    XCTAssertEqual(Preferences.classicSidebarTitle(info: ["DewClassicSidebarTitle": "Old sidebar"]), "Old sidebar")
+    for unset in [nil, "", "$(DEW_CLASSIC_SIDEBAR_TITLE)"] as [String?] {
+      XCTAssertEqual(Preferences.classicSidebarTitle(info: unset.map { ["DewClassicSidebarTitle": $0] } ?? [:]), "Classic sidebar")
+    }
   }
 
   /// Developer mode reads off without its switch (no flag, not a dev build) whatever is stored, and setting it does

@@ -119,6 +119,12 @@ public final class Preferences {
     if let row = defaults.object(forKey: Keys.legacyWorkspaceRow) as? Bool { return row }
     return !classicSidebarDefault
   }
+  /// Classic sidebar's title in Settings, Settings search and Help's directions: "Classic sidebar", or the build's own
+  /// (Info.plist `DewClassicSidebarTitle`, from `DEW_CLASSIC_SIDEBAR_TITLE`), which official builds set so the flagged
+  /// accounts see the switch under the name they know it by.
+  public static func classicSidebarTitle(info: [String: Any]? = Bundle.main.infoDictionary) -> String {
+    AppVersion.value("DewClassicSidebarTitle", in: info) ?? "Classic sidebar"
+  }
   /// The app's own launches (`AppServices`), before a `Preferences` is made: Classic sidebar is off for a new account
   /// (the Locked section and the workspace row come with it), and its switch is only the accounts' with the flag
   /// (`DewFlag.classicSidebar`), from the account as the Mac last stored it (`flags`) until the check-in says

@@ -1009,7 +1009,7 @@ enum GeneralPreferences {
         ]),
         Settings.Group(title: "Experimental", footer: nil, rows: (ctx.showsClassicSidebar ? [
           // Only for the accounts with its flag (`DewFlag.classicSidebar`).
-          Settings.Row(title: "Classic sidebar",
+          Settings.Row(title: Preferences.classicSidebarTitle(),
                            subtitle: "Keeps the sidebar as it is. Turn it off to try what's new: workspaces in a row under the title, and pinned pages in their own section above Tidy and Clear.",
                            control: pref(.classicSidebar)),
         ] : []) + [

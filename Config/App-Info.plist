@@ -46,8 +46,10 @@
 	<!-- YES when the build has Private/: launch checks it found the private side (PrivateExpected). -->
 	<key>DewPrivateExpected</key><string>$(DEW_PRIVATE_EXPECTED)</string>
 	<key>DewBuildCommit</key><string>$(DEW_BUILD_COMMIT)</string>
-	<!-- The release process's label for this build ("0.0.158.3": the third build of 0.0.158), shown in About; empty in local builds. -->
+	<!-- A published build's label ("0.0.158.3": the third build of 0.0.158), shown in About; empty in local builds. -->
 	<key>DewReleaseLabel</key><string>$(DEW_RELEASE_LABEL)</string>
+	<!-- The Classic sidebar switch's title, when a build gives it another (published builds); empty: "Classic sidebar". -->
+	<key>DewClassicSidebarTitle</key><string>$(DEW_CLASSIC_SIDEBAR_TITLE)</string>
 	<!-- Sparkle (AppUpdater): empty feed and key in local builds, which never check. -->
 	<key>SUFeedURL</key><string>$(DEW_UPDATE_FEED_URL)</string>
 	<key>SUPublicEDKey</key><string>$(DEW_UPDATE_PUBLIC_KEY)</string>
