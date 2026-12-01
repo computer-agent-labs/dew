@@ -944,7 +944,7 @@ enum ListModals {
     case .editLockedUrl(let tabID):
       let tab = env.context.tab(tabID)
       let locked = tab?.lockedURL?.absoluteString ?? ""
-      return list(nil, "", "pin", true, tab.map { !$0.isInSideView } ?? true, 250, tab?.lockedURL?.absoluteString, .compact, [], { text in
+      return list(nil, "", "dew.pin", true, tab.map { !$0.isInSideView } ?? true, 250, tab?.lockedURL?.absoluteString, .compact, [], { text in
         guard text != locked else { return [] }
         return [ModalOption(title: "Save pinned URL", icon: .symbol("")) { env.context.editLockedURL(tabID, urlString: text) }]
       }, ModalSearchList.Hint(title: "Reset this pinned page to the link below", icon: "📌", showAfter: 0.5, fadeInDuration: 0.5))

@@ -44,7 +44,7 @@ enum Menus {
   }
 
   private static func image(_ item: DewMenuItem) -> NSImage? {
-    item.image ?? item.systemImage.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+    item.image ?? item.systemImage.flatMap { NSImage.symbol(named: $0) }
   }
 
   @MainActor
@@ -163,13 +163,13 @@ enum TabRowMenu {
     // Nothing is locked in Quick.
     if workspace?.isQuick != true {
       if isSelectMode {
-        items.append(.button("Pin all", systemImage: "pin") { app.actions.lockTabs(selectionOrTab, locked: true) })
-        items.append(.button("Unpin all", systemImage: "pin.slash") { app.actions.lockTabs(selectionOrTab, locked: false) })
+        items.append(.button("Pin all", systemImage: "dew.pin") { app.actions.lockTabs(selectionOrTab, locked: true) })
+        items.append(.button("Unpin all", systemImage: "dew.pin.slash") { app.actions.lockTabs(selectionOrTab, locked: false) })
       } else {
-        items.append(.button(tab.locked ? "Unpin" : "Pin", systemImage: tab.locked ? "pin.slash" : "pin") { app.actions.toggleLock(tab) })
+        items.append(.button(tab.locked ? "Unpin" : "Pin", systemImage: tab.locked ? "dew.pin.slash" : "dew.pin") { app.actions.toggleLock(tab) })
       }
     }
-    items.append(.menu("Pinned URL", systemImage: "pin", enabled: !isSelectMode && tab.locked, [
+    items.append(.menu("Pinned URL", systemImage: "dew.pin", enabled: !isSelectMode && tab.locked, [
       .button("Reset to Pinned URL", systemImage: "arrow.left", enabled: tab.canGoBackToLockedURL) {
         if let url = app.actions.resetToLockedURL(tab) { app.runtime.navigate(tab, to: url) }
       },
@@ -366,7 +366,7 @@ enum FolderMenu {
     // so a row a flip keeps (`RowUpdate.keep`) has its menu read afresh.
     // (Nor in Quick: nothing is locked there.)
     if app.preferences.lockedSectionEnabled, folder.workspace?.isQuick != true {
-      items.append(.button(folder.isLocked ? "Unpin Folder" : "Pin Folder", systemImage: folder.isLocked ? "pin.slash" : "pin") {
+      items.append(.button(folder.isLocked ? "Unpin Folder" : "Pin Folder", systemImage: folder.isLocked ? "dew.pin.slash" : "dew.pin") {
         app.actions.setLocked(!folder.isLocked, for: folder)
       })
     }

@@ -301,7 +301,7 @@ enum UIScenarios {
       wsicon, wssettings, wssettingsunlisted, wssettingsnoneon, wsrename, wsiconanim, rename, rowiconframes, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps, setupardia, setupdia, setupprofiles,
       solid, preferences, floatingopen, focusopen, floatingopendark, peekframes, slideframes, bigswitch, nowplaying, nowplayingdark, extghost,
-      extghostback, extghostfloat, extghostinstall, extghostswitch, commandlocked, commandlockedside,
+      extghostback, extghostfloat, extghostinstall, extghostswitch, commandlocked, commandlockedside, commandpin, toastpinned,
       appletsempty, appletsone, appletstwo, appletsthree, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
       appletnumbers, appletreorder, appletsfive, appletdropthree, appletdropone, appletdropempty, appletsfournarrow, sidebarresizing, appletsemptyresizing, appletcolumnframes,
       appletsprivate, appletsprivateopen, appletsprivateempty,
@@ -874,6 +874,16 @@ enum UIScenarios {
         app.openCommandBar?(CommandBarRequest(mode: .search))
         try? await Task.sleep(for: .milliseconds(400))
         for character in "wiki" { UIScenarios.postKey(String(character), window: window) }
+      case .commandpin:
+        // Lazy Search with "pin" typed: Pin page's row and its icon.
+        app.openCommandBar?(CommandBarRequest(mode: .search))
+        try? await Task.sleep(for: .milliseconds(400))
+        app.commandSystem?.currentLazySearchModel?.searchText = "pin"
+        try? await Task.sleep(for: .milliseconds(800))
+      case .toastpinned:
+        // The front page pinned: its "Pinned" toast with the pin.
+        if let t = ws?.primaryTab, !t.locked { app.actions.toggleLock(t) }
+        try? await Task.sleep(for: .milliseconds(900))
       case .commandlocked, .commandlockedside:
         // Lazy Search with "wiki" typed and a field chip locked (⌥ Replace, or ⇧ Side Page): its key down and tinted, as
         // a double tap of the modifier leaves it. The same in both builds.

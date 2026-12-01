@@ -1074,7 +1074,7 @@ final class MiniWindowActions: NSView {
     let box = CGRect(x: Metrics.tabPadding, y: Metrics.tabPadding, width: bounds.width - 2 * Metrics.tabPadding,
                      height: Metrics.tabPillHeight - 2 * Metrics.tabPadding)
     var x = box.minX
-    done.shownSymbol = locked ? "pin.fill" : "checkmark"
+    done.shownSymbol = locked ? "dew.pin.fill" : "checkmark"
     done.frame = CGRect(x: x, y: box.minY, width: w, height: box.height)
     x += w
     for d in dividers { d.backgroundColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance) }

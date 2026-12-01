@@ -506,7 +506,7 @@ extension Commands {
     entries.append(ShortcutSettingsEntry(id: .doneActivePage, title: "Mark active page as done", subtitle: "close the page in the active pane",
                                          icon: "checkmark.circle", category: .pages, keywords: "close tab done active page"))
     entries.append(ShortcutSettingsEntry(id: .toggleLockPage, title: "Pin or unpin page", subtitle: "toggle pin on the active page",
-                                         icon: "pin.fill", category: .customization, keywords: "pin pinned unpin tab lock unlock locked toggle"))
+                                         icon: "dew.pin.fill", category: .customization, keywords: "pin pinned unpin tab lock unlock locked toggle"))
     for index in 0..<9 {
       entries.append(ShortcutSettingsEntry(id: .goToPage(index), title: "Go to page \(index + 1)",
                                            subtitle: index == 8 ? "last page in the workspace" : nil,

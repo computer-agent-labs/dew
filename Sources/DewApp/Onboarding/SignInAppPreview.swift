@@ -928,7 +928,7 @@ final class PreviewWindow: NSView {
     if spec.locksAboveLine {
       x += 7
       // Design exception P4 (X12): the intro's picture pins pinned rows as the app does.
-      if let lock = d.symbol("pin.fill", size: 11, weight: .medium, color: ink) {
+      if let lock = d.symbol("dew.pin.fill", size: 11, weight: .medium, color: ink) {
         d.ink("line.lock", lock, in: g, center: CGPoint(x: x + Metrics.faviconSize / 2, y: mid))
       }
       x += Metrics.faviconSize
@@ -1364,7 +1364,7 @@ enum PreviewPageRow {
       d.ink("\(key).title", label, in: pill, origin: CGPoint(x: x, y: middle - label.size.height / 2))
     }
     // Design exception P4 (X12): the intro's picture pins pinned rows as the app does.
-    if locked, let lock = d.symbol("pin.fill", size: 11, weight: .medium, color: t.muted) {
+    if locked, let lock = d.symbol("dew.pin.fill", size: 11, weight: .medium, color: t.muted) {
       d.ink("\(key).lock", lock, in: pill, origin: CGPoint(x: width - 14 - lock.size.width, y: middle - lock.size.height / 2))
     }
   }

@@ -229,7 +229,7 @@ public extension CommandEnvironment {
       })
     }
     modals.present(.sensitiveOperation(SensitiveOperation(title: "It's pinned", message: "Unpin it to mark it done.",
-                                                          icon: .symbol("pin.fill"), buttons: buttons)))
+                                                          icon: .symbol("dew.pin.fill"), buttons: buttons)))
   }
 
   /// Close every non-locked, non-pending child page.

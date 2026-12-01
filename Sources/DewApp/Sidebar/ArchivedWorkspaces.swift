@@ -785,7 +785,7 @@ final class ArchivedWorkspaceCard: NSView {
       }
       var right = bounds.width
       lock.isHidden = !tab.isLocked
-      if tab.isLocked, let image = SymbolImages.image("pin.fill", pointSize: 11, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+      if tab.isLocked, let image = SymbolImages.image("dew.pin.fill", pointSize: 11, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
         image.apply(to: lock)
         lock.frame = CGRect(x: right - image.size.width, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
         right -= image.size.width + 10

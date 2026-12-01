@@ -2228,7 +2228,7 @@ extension WorkspaceOverviewSheet {
       var right = bounds.width - 8
       lock.isHidden = !looks.locked
       if looks.locked {
-        let w = WorkspaceOverviewSheet.place(lock, symbol: "pin.fill", pointSize: 10, weight: .regular, color: .secondaryLabelColor, x: 0, midY: midY,
+        let w = WorkspaceOverviewSheet.place(lock, symbol: "dew.pin.fill", pointSize: 10, weight: .regular, color: .secondaryLabelColor, x: 0, midY: midY,
                                             appearance: appearance, scale: scale)
         lock.frame.origin.x = right - w
         right -= w + 8

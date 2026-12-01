@@ -60,7 +60,7 @@ final class LockLineMark: NSView {
     let launchTally = LaunchTally.begin()
     defer { LaunchTally.end("lockLineMark.layout", launchTally) }
     super.layout()
-    guard let image = SymbolImages.image("pin.fill", pointSize: 11, weight: .medium, color: ink, appearance: effectiveAppearance,
+    guard let image = SymbolImages.image("dew.pin.fill", pointSize: 11, weight: .medium, color: ink, appearance: effectiveAppearance,
                                         scale: window?.backingScaleFactor ?? 2) else { return }
     image.apply(to: glyph)
     glyph.bounds = CGRect(origin: .zero, size: image.size)
@@ -158,7 +158,7 @@ final class LockDropHint: NSView {
     label.textColor = ink
     label.frame = CGRect(x: end - textWidth - 2, y: ((bounds.height - size.height) / 2).rounded(), width: ceil(size.width), height: size.height)
     var groupStart = end - textWidth
-    if let image = SymbolImages.image("pin.fill", pointSize: 11, weight: .medium, color: ink, appearance: appearance,
+    if let image = SymbolImages.image("dew.pin.fill", pointSize: 11, weight: .medium, color: ink, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       image.apply(to: glyph)
       glyph.bounds = CGRect(origin: .zero, size: image.size)
@@ -472,7 +472,7 @@ final class LockDropArea: NSView {
     label.textColor = ink
     let size = label.intrinsicContentSize
     var glyphWidth: CGFloat = 0
-    let image = SymbolImages.image("pin.fill", pointSize: 11, weight: .semibold, color: ink, appearance: appearance,
+    let image = SymbolImages.image("dew.pin.fill", pointSize: 11, weight: .semibold, color: ink, appearance: appearance,
                                   scale: window?.backingScaleFactor ?? 2)
     if let image { glyphWidth = image.size.width + 6 }
     // The text's own width (a label's natural width carries 2 pt either side), as wide as the area lets it be.

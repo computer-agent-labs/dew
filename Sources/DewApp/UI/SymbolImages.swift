@@ -260,6 +260,8 @@ enum SymbolImages {
   /// (an emoji, a letter), or one with no description: nil. Looked up once per name.
   static func spokenName(_ name: String) -> (isSymbol: Bool, name: String?) {
     if let known = spoken[name] { return known }
+    // Dew's own pin (`DewSymbol.pin`…) is the system's pin turned: VoiceOver says the system symbol's name ("Pin").
+    if name.hasPrefix("dew."), DewSymbol(rawValue: name) != nil { return spokenName(String(name.dropFirst(4))) }
     let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
     let found = (isSymbol: image != nil, name: image?.accessibilityDescription.map(titleCased))
     spoken[name] = found
@@ -549,5 +551,13 @@ enum ViewAnchors {
     deinit {
       if let sizeObserver { NotificationCenter.default.removeObserver(sizeObserver) }
     }
+  }
+}
+
+extension NSImage {
+  /// An SF Symbol by name, else one of Dew's own symbols (`DewSymbol`, DewCore's catalog: the diagonal pin), for code that
+  /// takes a symbol's name and draws it itself (menus, Settings' shortcut rows, `IconGlyph`).
+  static func symbol(named name: String) -> NSImage? {
+    NSImage(systemSymbolName: name, accessibilityDescription: nil) ?? DewImage.nsImage(named: name)
   }
 }

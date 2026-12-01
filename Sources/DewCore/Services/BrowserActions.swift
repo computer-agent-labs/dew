@@ -763,7 +763,7 @@ public final class BrowserActions {
         })
       }
       fx.present(confirmation: .init(title: "It's pinned", message: "Unpin it to mark it done.",
-                                     icon: "pin.fill", buttons: buttons))
+                                     icon: "dew.pin.fill", buttons: buttons))
       return false
     }
     // A thread's chat in Agents isn't closed: it's archived. No page went, so no Undo stacked.

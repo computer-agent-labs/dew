@@ -76,7 +76,7 @@ extension BrowserActions {
     let title = tab.titleForTabRow
     let suffix = title.isEmpty ? "" : ": \(title)"
     fx.present(toast: .init(title: tab.locked ? "Pinned\(suffix)" : "Unpinned\(suffix)", subtitle: tab.url?.host(),
-                            icon: tab.locked ? "pin.fill" : "pin.slash.fill", sentiment: tab.locked ? .positive : .neutral,
+                            icon: tab.locked ? "dew.pin.fill" : "dew.pin.slash.fill", sentiment: tab.locked ? .positive : .neutral,
                             primary: !tab.displayInSideView, showsUndo: undoable))
   }
 
@@ -85,7 +85,7 @@ extension BrowserActions {
     let targets = TabLockingUseCase.selectionToLock(from: tabs)
     let undoable = setLocked(locked, targets)
     fx.present(toast: .init(title: " \(targets.count) \(targets.count == 1 ? "page" : "pages") \(locked ? "pinned" : "unpinned")",
-                            icon: locked ? "pin.fill" : "pin.slash.fill", showsUndo: undoable))
+                            icon: locked ? "dew.pin.fill" : "dew.pin.slash.fill", showsUndo: undoable))
   }
 
   /// Locks or unlocks `tabs` and puts each in its place (`relocate`), in the order they show. One Undo for all of them:
@@ -247,7 +247,7 @@ extension BrowserActions {
                     scope: .orderOf([workspace]), undo: { snapshot.restore(keepingAdditions: true) }, cleanup: nil)
     fx.present(toast: .init(title: "\(locked ? "Pinned" : "Unpinned") “\(folder.displayName)”",
                             subtitle: count == 0 ? nil : "\(count) \(count == 1 ? "page" : "pages")",
-                            icon: locked ? "pin.fill" : "pin.slash.fill", sentiment: locked ? .positive : .neutral,
+                            icon: locked ? "dew.pin.fill" : "dew.pin.slash.fill", sentiment: locked ? .positive : .neutral,
                             primary: true, showsUndo: true))
   }
 

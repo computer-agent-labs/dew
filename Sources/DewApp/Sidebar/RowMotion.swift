@@ -52,34 +52,30 @@ enum PivotY {
 }
 
 /// The pin on a page's row (TabRow.swift's `LockToggle` in `tabActionStyle(.icon)`): the filled pin over its outline,
-/// cross-fading (the fill 100 % pinned, 60 % pinned and hovered, 40 % hovered unpinned, none at rest unpinned), upright
-/// while pinned or hovered and tipped over by `restTilt` at rest unpinned: a hovered unpinned pin stands up, and a click
-/// keeps it standing (pinned) or lets it tip back. A change of the pin eases in and out over 0.3 s, of the hover over
-/// 0.1 s on a pinned page, 0.3 s on an unpinned one. (locked pages became pinned pages, and the lock's
-/// flip a cross-fade with a small tilt.)
+/// cross-fading (the fill 100 % pinned, 60 % pinned and hovered, 40 % hovered unpinned, none at rest unpinned). The pin is
+/// Dew's diagonal one (`DewSymbol.pin`), so it doesn't turn: pinning only fills it, and the press is the button's own
+/// (design rule M2). A change of the pin eases in and out over 0.3 s, of the hover over 0.1 s on a pinned page, 0.3 s on an
+/// unpinned one. Pinned pages were once called locked, hence the names `LockToggle` and `locked`.
 @MainActor
 final class LockToggle: TabActionButton {
   /// The page is pinned.
   var isOn = false { didSet { if isOn != oldValue { needsLayout = true } } }
-  /// How far an unpinned pin leans at rest, clockwise (radians: 30°).
-  static let restTilt: CGFloat = -.pi / 6
-  private let tilt = StillLayer()
+  private let pinFaces = StillLayer()
   private let filled = StillLayer()
   private let outline = StillLayer()
   private var shown: (on: Bool, hovered: Bool)?
 
   init(drawOnly: Bool = false) {
-    super.init(symbol: "pin.fill", drawOnly: drawOnly)
+    super.init(symbol: "dew.pin.fill", drawOnly: drawOnly)
     glyphLayer.isHidden = true
-    for l in [filled, outline] { tilt.addSublayer(l) }
-    pressLayer.addSublayer(tilt)
+    for l in [filled, outline] { pinFaces.addSublayer(l) }
+    pressLayer.addSublayer(pinFaces)
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
   override func drawGlyph(lit hovered: Bool, appearance: NSAppearance, hoverMotion: Animation?) {
-    let upright = hovered || isOn
     let fill: CGFloat = isOn ? (hovered ? 0.6 : 1) : (hovered ? 0.4 : 0)
     var change: Animation?
     if let shown {
@@ -89,10 +85,10 @@ final class LockToggle: TabActionButton {
     let motion = AnimationPolicy.app(change)
     let scale = window?.backingScaleFactor ?? 2
     let ink = NSColor.labelColor.opacity(0.6)
-    let solid = SymbolImages.image("pin.fill", pointSize: pointSize, weight: .bold, color: ink, appearance: appearance, scale: scale)
-    let line = SymbolImages.image("pin", pointSize: pointSize, weight: .bold, color: ink, appearance: appearance, scale: scale)
-    tilt.bounds = CGRect(origin: .zero, size: bounds.size)
-    tilt.position = CGPoint(x: bounds.midX, y: bounds.midY)
+    let solid = SymbolImages.image("dew.pin.fill", pointSize: pointSize, weight: .bold, color: ink, appearance: appearance, scale: scale)
+    let line = SymbolImages.image("dew.pin", pointSize: pointSize, weight: .bold, color: ink, appearance: appearance, scale: scale)
+    pinFaces.bounds = CGRect(origin: .zero, size: bounds.size)
+    pinFaces.position = CGPoint(x: bounds.midX, y: bounds.midY)
     for (layer, image) in [(filled, solid), (outline, line)] {
       guard let image else { continue }
       layer.contents = image.image
@@ -102,8 +98,7 @@ final class LockToggle: TabActionButton {
     }
     LayerMotion.set(filled, "opacity", to: fill, animation: motion)
     LayerMotion.set(outline, "opacity", to: 1 - fill, animation: motion)
-    LayerMotion.set(tilt, "opacity", to: hovered ? 1 : 0.85, animation: hoverMotion)
-    LayerMotion.set(tilt, "transform.rotation.z", to: upright ? 0 : Self.restTilt, animation: motion)
+    LayerMotion.set(pinFaces, "opacity", to: hovered ? 1 : 0.85, animation: hoverMotion)
   }
 }
 

@@ -760,7 +760,7 @@ final class BasicButton: NSView {
   /// A title led by a symbol: the symbol as a template image in the text, so it takes the title's colour.
   func setTitle(symbol: String, title: String, font: NSFont) {
     let text = NSMutableAttributedString()
-    if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+    if let image = NSImage.symbol(named: symbol)?
       .withSymbolConfiguration(.init(pointSize: font.pointSize, weight: .regular)) {
       image.isTemplate = true
       let attachment = NSTextAttachment()

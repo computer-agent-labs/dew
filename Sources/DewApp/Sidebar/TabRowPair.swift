@@ -289,7 +289,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
     func width(_ kind: Kind) -> CGFloat {
       switch kind {
       case .more: return TabRow.pairButtonWidth("ellipsis")
-      case .lock: return TabRow.pairButtonWidth("pin.fill")
+      case .lock: return TabRow.pairButtonWidth("dew.pin.fill")
       case .done: return TabRow.pairButtonWidth("checkmark")
       case .audio: return TabRow.pairButtonWidth(shown.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
       case .share: return TabRow.pairButtonWidth(shown.sharing ? ScreenSharePicker.sharingIcon : ScreenSharePicker.shareInsteadIcon)

@@ -13,7 +13,7 @@ final class ClosureMenuAction: NSObject {
     let item = NSMenuItem(title: title, action: #selector(run), keyEquivalent: "")
     item.target = action
     item.representedObject = action
-    if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
+    if let symbol { item.image = NSImage.symbol(named: symbol) }
     return item
   }
 }

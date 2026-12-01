@@ -91,6 +91,14 @@ public enum DewSymbol: String, CaseIterable, Sendable {
   /// The All workspaces box standing still (`ClutterBoxGlyph` at rest, its gaps cut out), where it can't move: the
   /// command bar's "Show all workspaces" (one action, one icon).
   case clutterBox = "clutter.box"
+  /// Pinned pages' pin: SF Symbols' `pin`, `pin.fill` and their slashes turned 45°, head up-right and point down-left, as
+  /// a pushpin sits. Made from the system's own outlines, weights included.
+  // Design exception I6: not a glyph of Dew's own drawing (the All workspaces box's parts and springs) but SF Symbols' pin
+  // turned, so it keeps the system's weight and size beside the other symbols in menus and rows (design rule I4).
+  case pin = "dew.pin"
+  case pinFill = "dew.pin.fill"
+  case pinSlash = "dew.pin.slash"
+  case pinSlashFill = "dew.pin.slash.fill"
 }
 
 /// Images from the DewCore asset catalog.

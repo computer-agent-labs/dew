@@ -713,7 +713,7 @@ final class TabRow: NSView {
       guard pair else { return Metrics.leftIconWidth }
       switch kind {
       case .more: return Self.pairButtonWidth("ellipsis")
-      case .lock: return Self.pairButtonWidth("pin.fill")
+      case .lock: return Self.pairButtonWidth("dew.pin.fill")
       case .done: return Self.pairButtonWidth("checkmark")
       case .audio: return Self.pairButtonWidth(shown.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
       case .share: return Self.pairButtonWidth(shown.sharing ? ScreenSharePicker.sharingIcon : ScreenSharePicker.shareInsteadIcon)

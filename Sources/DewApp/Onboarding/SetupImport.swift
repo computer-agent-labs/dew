@@ -71,7 +71,7 @@ enum SetupImport {
                          count: landed(summary?.applets ?? 0, .session) ?? sidebar.map { format($0.applets.count) }, target: .applets),
           SetupImportRow(id: "spaces", types: [.session], symbol: "square.stack.3d.up.fill", title: spaces, landsAs: "Workspaces",
                          count: landed(summary?.workspaces ?? 0, .session) ?? sidebar.map { format($0.workspaces.count) }, target: .workspaces),
-          SetupImportRow(id: "pinned", types: [.session], symbol: "pin.fill", title: "Pinned tabs", landsAs: "Pinned pages",
+          SetupImportRow(id: "pinned", types: [.session], symbol: "dew.pin.fill", title: "Pinned tabs", landsAs: "Pinned pages",
                          count: landed(summary?.lockedPages ?? 0, .session) ?? sidebar.map { _ in format(tabs.filter(\.locked).count) },
                          target: .lockedPages),
           SetupImportRow(id: "folders", types: [.session], symbol: "folder.fill", title: browser == .dia ? "Tab groups" : "Folders",
@@ -136,7 +136,7 @@ enum SetupImport {
     var rows = [SetupImportRow(id: "tabs", types: [.session], symbol: "macwindow.on.rectangle", title: "Windows", landsAs: "Workspaces",
                                count: landed(summary?.workspaces ?? 0, .session) ?? windows.map { format($0.count) }, target: .workspaces)]
     if pinned != 0 {
-      rows.append(SetupImportRow(id: "pinned", types: [.session], symbol: "pin.fill", title: "Pinned tabs", landsAs: "Pinned pages",
+      rows.append(SetupImportRow(id: "pinned", types: [.session], symbol: "dew.pin.fill", title: "Pinned tabs", landsAs: "Pinned pages",
                                  count: pinned.map(format), target: .lockedPages))
     }
     if browser.family == .chromium, groups != 0 {

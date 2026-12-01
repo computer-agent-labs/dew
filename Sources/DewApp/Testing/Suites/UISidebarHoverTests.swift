@@ -231,6 +231,21 @@ extension UISuites {
       ctx.log("row hover: \(samples) pointer samples, \(SidebarCellCounters.hoverMs / Double(max(1, samples))) ms each")
     }
 
+    s.test("sidebar: Dew's diagonal pin speaks as the system's pin to VoiceOver (command bar rows, alerts, toasts)") { ctx in
+      // Dew's own symbols aren't the system's, so asking the system alone named them by their raw name ("dew.pin.fill").
+      for (name, system) in [("dew.pin", "pin"), ("dew.pin.fill", "pin.fill"), ("dew.pin.slash", "pin.slash"), ("dew.pin.slash.fill", "pin.slash.fill")] {
+        let spoken = SymbolImages.spokenName(name), expected = SymbolImages.spokenName(system)
+        ctx.expect(spoken.isSymbol, "\(name) is a symbol, not text")
+        ctx.expectEqual(spoken.name, expected.name, "\(name) speaks as \(system)")
+      }
+      // The element a command bar row (Pin page) or an alert gives its icon: an image named as the system's pin.
+      let parent = NSView(frame: CGRect(x: 0, y: 0, width: 40, height: 40))
+      let element = try ctx.unwrap(AccessibilityFixes.iconElement(.symbol("dew.pin.fill"), parent: parent, frame: parent.bounds, reuse: nil),
+                                   "Pin page's icon element")
+      ctx.expectEqual(element.accessibilityRole(), .image, "an image, not the symbol's name as text")
+      ctx.expectEqual(element.accessibilityLabel(), SymbolImages.spokenName("pin.fill").name, "named as the system's pin")
+    }
+
     s.test("sidebar: lock button toggles from every edge of its rectangle", requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       await ctx.lockedSectionOn()

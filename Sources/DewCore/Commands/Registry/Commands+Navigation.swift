@@ -7,7 +7,7 @@ extension Commands {
         let tab = env.context.primaryTab
         // Nothing is locked in Quick.
         let inQuick = env.context.currentWorkspace?.isQuick == true
-        return CommandRow(title: "Pin page", subtitle: inQuick ? quickRefusal : tab?.commandSubtitle, icon: .symbol("pin.fill"),
+        return CommandRow(title: "Pin page", subtitle: inQuick ? quickRefusal : tab?.commandSubtitle, icon: .symbol("dew.pin.fill"),
                           disabled: tab == nil || tab?.isLocked == true || inQuick,
                           category: .customization, keywords: "pin pinned unpin tab lock unlock locked", priority: .medium)
       }) { inv in
@@ -21,7 +21,7 @@ extension Commands {
 
       CommandDefinition(.unlockMainPage, row: { env in
         let tab = env.context.primaryTab
-        return CommandRow(title: "Unpin page", subtitle: tab?.commandSubtitle, icon: .symbol("pin.slash.fill"), disabled: tab == nil || tab?.isLocked == false,
+        return CommandRow(title: "Unpin page", subtitle: tab?.commandSubtitle, icon: .symbol("dew.pin.slash.fill"), disabled: tab == nil || tab?.isLocked == false,
                           category: .customization, keywords: "pin pinned unpin tab lock unlock locked", priority: .medium)
       }) { inv in
         inv.withSelectionTarget(.primaryTab) { target in
@@ -88,7 +88,7 @@ extension Commands {
       CommandDefinition(.lockSidePage, row: { env in
         let tab = env.context.secondaryTab
         let inQuick = env.context.currentWorkspace?.isQuick == true
-        return CommandRow(title: "Pin side page", subtitle: inQuick ? quickRefusal : tab?.commandSubtitle, icon: .symbol("pin.fill"),
+        return CommandRow(title: "Pin side page", subtitle: inQuick ? quickRefusal : tab?.commandSubtitle, icon: .symbol("dew.pin.fill"),
                           disabled: tab == nil || tab?.isLocked == true || inQuick,
                           shiftOption: true, category: .customization, keywords: "pin pinned unpin tab lock unlock locked", priority: .medium)
       }) { inv in
@@ -108,7 +108,7 @@ extension Commands {
       CommandDefinition(.unlockSidePage, row: { env in
         let tab = env.context.secondaryTab
         // As Unlock main page: unavailable with no side page, or one that isn't locked.
-        return CommandRow(title: "Unpin side page", subtitle: tab?.commandSubtitle, icon: .symbol("pin.slash.fill"), disabled: tab == nil || tab?.isLocked == false,
+        return CommandRow(title: "Unpin side page", subtitle: tab?.commandSubtitle, icon: .symbol("dew.pin.slash.fill"), disabled: tab == nil || tab?.isLocked == false,
                           shiftOption: true, category: .customization, keywords: "pin pinned unpin tab lock unlock locked", priority: .medium)
       }) { inv in
         inv.withSelectionTarget(.secondaryTab) { target in

@@ -145,7 +145,7 @@ enum IconGlyph {
       return custom(symbol.rawValue, style, appearance: appearance, scale: scale)
     case .symbol(let symbol):
       let config = NSImage.SymbolConfiguration(pointSize: style.fontSize, weight: style.weight)
-      guard let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config) else { return nil }
+      guard let image = NSImage.symbol(named: symbol)?.withSymbolConfiguration(config) else { return nil }
       let tint = style.color ?? .labelColor
       if style.templateRendering {
         return fitted(image, in: box, tint: tint, appearance: appearance, scale: scale, glyph: inkBounds(image, key: "\(symbol)|\(style.fontSize)|\(style.weight.rawValue)", appearance: appearance))
