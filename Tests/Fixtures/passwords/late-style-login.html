@@ -1,0 +1,36 @@
+<!doctype html>
+<html data-fixture="passwords.late-style-login">
+<head>
+<meta charset="utf-8">
+<title>Sign in, styled late — Passwords fixture</title>
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+</head>
+<body>
+<h1>Enter your email to sign in</h1>
+<p>Or choose another way to sign in.</p>
+<form id="login" action="javascript:void(0)">
+  <input id="u" name="email" type="email" autocomplete="username" placeholder="name@work-email.com">
+  <button id="go" type="submit">Sign in with email</button>
+</form>
+<script>
+// As slack.com/signin can: the email field is focused before the page's stylesheet applies, which then centres the
+// form. `window.__style()` applies it (and `?style=<ms>` by itself after that many ms).
+window.__style = function () {
+  var s = document.createElement('style');
+  s.textContent =
+    'body { margin: 0; font: 15px system-ui; text-align: center; }' +
+    'h1 { margin: 120px 0 8px; font-size: 40px; }' +
+    'p { margin: 0 0 32px; color: #555; }' +
+    '#login { display: flex; flex-direction: column; gap: 12px; width: 400px; margin: 0 auto; }' +
+    '#u { font: 17px system-ui; padding: 10px 12px; border: 1px solid #bbb; border-radius: 8px; }' +
+    '#go { font: 15px system-ui; padding: 10px; border-radius: 8px; }';
+  document.head.appendChild(s);
+  F.report('styled', true);
+};
+var later = +new URLSearchParams(location.search).get('style');
+if (later > 0) setTimeout(window.__style, later);
+F.ready();
+</script>
+</body>
+</html>

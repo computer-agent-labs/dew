@@ -69,7 +69,8 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
   /// `broken`: these scripts' own sources are replaced by a syntax error (`PageScriptInjection`). Each evaluation also
   /// notes its name in `window.__evaluated` first. `native`: the page runs patch 0026's native path, its engine
   /// played by `PageScriptInjection.nativeFormSignalStandIn`.
-  private func load(_ body: String, scripts: Scripts = .passwords, broken: Set<String> = [], native: Bool = false) async throws {
+  private func load(_ body: String, scripts: Scripts = .passwords, broken: Set<String> = [], native: Bool = false,
+                    doctype: Bool = true) async throws {
     let configuration = WKWebViewConfiguration()
     recorder = Recorder()
     configuration.userContentController.add(recorder, name: "dew")
@@ -96,7 +97,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
     waiter = LoadWaiter()
     webView.navigationDelegate = waiter
-    webView.loadHTMLString("<!doctype html><html><body>\(body)</body></html>", baseURL: URL(string: "https://login.example.com/")!)
+    webView.loadHTMLString("\(doctype ? "<!doctype html>" : "")<html><body>\(body)</body></html>", baseURL: URL(string: "https://login.example.com/")!)
     try await until { self.waiter.done }
     try await Task.sleep(for: .milliseconds(100))
   }
@@ -391,6 +392,81 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     try await js("document.getElementById('p').dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); 0")
     try await until { self.recorder.last("focus") != nil }
     XCTAssertEqual(recorder.last("focus")?["field"] as? String, "password")
+  }
+
+  /// The list hangs under the field where the script last saw it. A page that moves the field with nothing scrolled or
+  /// resized (Slack's sign-in focuses its email field before its stylesheet applies, then centres it) gets the field's
+  /// new place posted while the list shows, also when it moved before the app said the list shows; a list the app hid
+  /// isn't brought back, and a field no longer drawn hides it.
+  func testTheListFollowsAFieldThePageMoves() async throws {
+    try await load("<form id='f' action='javascript:void(0)'><input id='u' name='email' type='email' autocomplete='username'></form>")
+    try await js("document.getElementById('u').focus(); 0")
+    try await until { self.recorder.last("focus") != nil }
+    let token = try XCTUnwrap(recorder.last("focus")?["token"] as? String)
+    func x(_ message: [String: Any]?) -> Double { ((message?["rect"] as? [String: Any])?["x"] as? NSNumber)?.doubleValue ?? -1 }
+    func y(_ message: [String: Any]?) -> Double { ((message?["rect"] as? [String: Any])?["y"] as? NSNumber)?.doubleValue ?? -1 }
+    XCTAssertEqual(x(recorder.last("focus")), 8, accuracy: 1, "unstyled: at the body's margin")
+
+    // The page's stylesheet applies before the app answers: the list's first answer brings the new place.
+    try await js("var s = document.createElement('style'); s.textContent = '#f { margin: 200px 0 0 300px }'; document.head.appendChild(s); 0")
+    try await dispatch(.list(origin: "https://login.example.com", token: token, showing: true, highlighted: true))
+    try await until { abs(x(self.recorder.last("focus")) - 308) < 1 }
+    XCTAssertEqual(y(recorder.last("focus")), 200, accuracy: 30)
+    XCTAssertEqual(recorder.last("focus")?["token"] as? String, token)
+    XCTAssertEqual(recorder.last("focus")?["empty"] as? Bool, true)
+
+    // While it shows, a later move too.
+    try await js("document.querySelector('style').textContent = '#f { margin: 120px 0 0 40px }'; 0")
+    try await until { abs(x(self.recorder.last("focus")) - 48) < 1 }
+    // And a field the page makes taller, in the same place: the list hangs under its new bottom.
+    func height(_ message: [String: Any]?) -> Double { ((message?["rect"] as? [String: Any])?["height"] as? NSNumber)?.doubleValue ?? -1 }
+    try await js("document.getElementById('u').style.height = '60px'; 0")
+    try await until { height(self.recorder.last("focus")) >= 60 }
+    XCTAssertEqual(x(recorder.last("focus")), 48, accuracy: 1)
+
+    // Hidden by the app (⎋): a move posts nothing.
+    try await dispatch(.list(origin: "https://login.example.com", token: token, showing: false, highlighted: false))
+    let posted = recorder.all("focus").count
+    try await js("document.querySelector('style').textContent = '#f { margin: 10px 0 0 500px }'; 0")
+    try await Task.sleep(for: .milliseconds(300))
+    XCTAssertEqual(recorder.all("focus").count, posted, "a hidden list stays hidden")
+
+    // Shown again, then the field is drawn at no size, still focused (taken out with `display: none` it loses the
+    // focus, and the blur hides the list): the list hides.
+    try await dispatch(.list(origin: "https://login.example.com", token: token, showing: true, highlighted: true))
+    try await until { abs(x(self.recorder.last("focus")) - 508) < 1 }
+    let hides = recorder.all("hide").count, blurs = recorder.all("blur").count
+    try await js("document.getElementById('u').style.cssText = 'width: 0; height: 0; padding: 0; border: 0'; 0")
+    try await until { self.recorder.all("hide").count > hides }
+    XCTAssertEqual(recorder.all("blur").count, blurs, "still focused")
+  }
+
+  /// A page with no doctype (quirks mode): the root element's height is the whole page's, not the window's, and a watch
+  /// sized from it would see the still field as moved away and look again every second. A still field is not looked at;
+  /// a move is still followed.
+  func testTheListFollowsAFieldOnAPageWithNoDoctype() async throws {
+    try await load("<form id='f' action='javascript:void(0)'><input id='u' name='email' type='email' autocomplete='username'></form>" +
+                   "<div style='height: 3000px'></div>", doctype: false)
+    let mode = try await js("document.compatMode") as? String
+    XCTAssertEqual(mode, "BackCompat")
+    try await js("document.getElementById('u').focus(); 0")
+    try await until { self.recorder.last("focus") != nil }
+    let token = try XCTUnwrap(recorder.last("focus")?["token"] as? String)
+    try await dispatch(.list(origin: "https://login.example.com", token: token, showing: true, highlighted: true))
+    // The watch's first call (a look at the field) comes with the next frame: counted from after it.
+    try await Task.sleep(for: .milliseconds(200))
+    try await js("""
+      window.__looks = 0;
+      var u = document.getElementById('u'), own = u.getBoundingClientRect.bind(u);
+      u.getBoundingClientRect = function () { window.__looks++; return own(); }; 0
+      """)
+    try await Task.sleep(for: .milliseconds(1300))
+    let looks = try await js("window.__looks") as? Int
+    XCTAssertEqual(looks, 0, "a still field isn't looked at")
+
+    func x(_ message: [String: Any]?) -> Double { ((message?["rect"] as? [String: Any])?["x"] as? NSNumber)?.doubleValue ?? -1 }
+    try await js("document.getElementById('f').style.marginLeft = '200px'; 0")
+    try await until { x(self.recorder.last("focus")) > 200 }
   }
 
   func testKeyboardOnlyWhileTheListShows() async throws {

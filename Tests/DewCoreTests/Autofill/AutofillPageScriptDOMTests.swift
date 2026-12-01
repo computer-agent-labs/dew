@@ -196,6 +196,25 @@ final class AutofillPageScriptDOMTests: XCTestCase {
     XCTAssertEqual(changes, 1, "frameworks see a change event")
   }
 
+  /// As the login script's list (`PasswordsPageScriptDOMTests.testTheListFollowsAFieldThePageMoves`): while the list
+  /// shows, a field the page moves with nothing scrolled or resized gets its new place posted; a hidden list stays hidden.
+  func testTheListFollowsAFieldThePageMoves() async throws {
+    try await load(Self.declaredForm)
+    let focus = try await focusField("name")
+    let token = try XCTUnwrap(focus["token"] as? String)
+    func x(_ message: [String: Any]?) -> Double { ((message?["rect"] as? [String: Any])?["x"] as? NSNumber)?.doubleValue ?? -1 }
+    try await js("var s = document.createElement('style'); s.textContent = '#f { margin-left: 300px }'; document.head.appendChild(s); 0")
+    try await dispatch(.list(origin: origin, token: token, showing: true))
+    try await until { x(self.recorder.last("focus")) > 300 }
+    XCTAssertEqual(recorder.last("focus")?["field"] as? String, "name")
+
+    try await dispatch(.list(origin: origin, token: token, showing: false))
+    let posted = recorder.all("focus").count
+    try await js("document.querySelector('style').textContent = '#f { margin-left: 40px }'; 0")
+    try await Task.sleep(for: .milliseconds(300))
+    XCTAssertEqual(recorder.all("focus").count, posted, "a hidden list stays hidden")
+  }
+
   func testFillsNeedTheRightTokenAndOrigin() async throws {
     try await load(Self.declaredForm)
     let focused = try await focusField("name")

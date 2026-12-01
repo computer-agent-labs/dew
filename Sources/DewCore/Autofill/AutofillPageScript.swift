@@ -11,7 +11,7 @@ import Foundation
 ///
 /// | type | when | fields |
 /// |---|---|---|
-/// | `focus` | an address or contact field of an address form, or a card field of a card form, is focused / emptied / the page scrolled | `kind`, `field`, `types` (the field types of its form section), `rect` (CSS px, frame viewport), `dpr`, `empty` |
+/// | `focus` | an address or contact field of an address form, or a card field of a card form, is focused / emptied / the page scrolled / the field moved while the list shows | `kind`, `field`, `types` (the field types of its form section), `rect` (CSS px, frame viewport), `dpr`, `empty` |
 /// | `hide` / `blur` | the field got text / lost focus | |
 /// | `cardFrame` | the frame's card fields changed (it has some, or no longer has any): one card fill can reach several frames | `types` |
 /// | `submit` | a form with an address or a card was submitted (submit, or a click on its button) | `kind`, `address` or `card` (number, name, expiry: never the security code) |
@@ -188,10 +188,11 @@ public enum AutofillPageScript {
     var a = info || analyze(el), t = kind === 'card' ? a.sections.card : a.sections[a.sectionOf(el)];
     return Object.keys(t || {}).filter(function (k) { return k !== 'cc-csc'; }).slice(0, 40);
   }
-  var focusedOffset = false;
+  var focusedOffset = false, posted = null, placeWatch = null;
   function postFocus(c, info) {
     focusedOffset = true;
-    post({ type: 'focus', token: token, kind: c.kind, field: c.type, types: sectionTypes(c.el, c.kind, info), rect: rectOf(c.el),
+    posted = { el: c.el, rect: rectOf(c.el) };
+    post({ type: 'focus', token: token, kind: c.kind, field: c.type, types: sectionTypes(c.el, c.kind, info), rect: posted.rect,
            dpr: window.devicePixelRatio || 1, empty: isEmpty(c.el) });
     if (!isTop) { try { window.parent.postMessage({ __dewAfOffset: { token: token, x: 0, y: 0 } }, '*'); } catch (e) {} }
   }
@@ -202,7 +203,7 @@ public enum AutofillPageScript {
       if (document.activeElement !== el || !current || current.el !== el) return;
       if (el.value === '') postFocus(current); else post({ type: 'hide', token: token });
     });
-    el.addEventListener('focusout', function () { if (current && current.el === el) focusedOffset = false; post({ type: 'blur', token: token }); });
+    el.addEventListener('focusout', function () { if (current && current.el === el) { focusedOffset = false; unfollow(); } post({ type: 'blur', token: token }); });
   }
   function onFocus(el, later) {
     if (!el || el.nodeType !== 1 || !/^(INPUT|TEXTAREA)$/.test(el.tagName)) return;
@@ -408,7 +409,7 @@ public enum AutofillPageScript {
         if (el.tagName === 'SELECT') setSelect(el, candidates); else setText(el, pickText(el, type, candidates, values, info.formatOf(el)));
       });
     });
-    listShowing = false;
+    listShowing = false; unfollow();
     // The security code is the person's to type: it gets the focus (in the frame they were typing in).
     if (focusedHere && kind === 'card') {
       var csc = D.formFields(focused).filter(function (f) { return f.type === 'cc-csc' && usable(f.element) && f.element.value === ''; })[0];
@@ -417,7 +418,31 @@ public enum AutofillPageScript {
   }
   function handle(p) {
     if (p.action === 'fill') fill(p.kind, p.values);
-    else if (p.action === 'list') listShowing = !!p.showing;
+    else if (p.action === 'list') { listShowing = !!p.showing; follow(); }
+  }
+  // As the login script's: while the list shows, the field's place is looked at again at once and then whenever it moves
+  // or changes size (the detector's `follow`), and posted when the page moved it; a field no longer drawn hides the list.
+  function follow() {
+    unfollow();
+    if (!listShowing || !current || !posted || posted.el !== current.el || !followField() || typeof D.follow !== 'function') return;
+    placeWatch = D.follow(current.el, followField);
+  }
+  function unfollow() {
+    if (placeWatch) placeWatch.stop();
+    placeWatch = null;
+  }
+  function followField() {
+    var c = current;
+    if (!listShowing || !c || !posted || posted.el !== c.el || document.activeElement !== c.el) return false;
+    var r = rectOf(c.el), was = posted.rect;
+    if (!c.el.isConnected || (r.width === 0 && r.height === 0)) {
+      listShowing = false; unfollow();
+      post({ type: 'hide', token: token });
+      return false;
+    }
+    if ((Math.abs(r.x - was.x) >= 1 || Math.abs(r.y - was.y) >= 1 || Math.abs(r.width - was.width) >= 1 || Math.abs(r.height - was.height) >= 1) &&
+        isEmpty(c.el)) postFocus(c);
+    return true;
   }
 
   // Which card fields this frame has, when that changes (after load, and as the page adds fields).
@@ -476,6 +501,8 @@ public enum AutofillPageScript {
   var scrollTimer = null;
   function reposition() {
     if (!listShowing) return;
+    // Hidden while the page scrolls: not followed meanwhile (`follow`), shown again where the field ends up.
+    listShowing = false; unfollow();
     post({ type: 'hide', token: token });
     clearTimeout(scrollTimer);
     scrollTimer = setTimeout(function () {

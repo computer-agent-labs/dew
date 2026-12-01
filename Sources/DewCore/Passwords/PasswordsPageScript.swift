@@ -7,7 +7,7 @@ import Foundation
 /// | type | when | fields |
 /// |---|---|---|
 /// | `fields` | a login field was found (title-bar key button) | `hasPassword` |
-/// | `focus` | a username, current-password or one-time-code field is focused / emptied / the page scrolled | `field` (`username`, `password`, `code`), `rect` (CSS px, frame viewport), `dpr`, `empty`, `typed` |
+/// | `focus` | a username, current-password or one-time-code field is focused / emptied / the page scrolled / the field moved while the list shows | `field` (`username`, `password`, `code`), `rect` (CSS px, frame viewport), `dpr`, `empty`, `typed` |
 /// | `hide` / `blur` | the field got text / lost focus | |
 /// | `key` | ↑ ↓ ⏎ ⎋ in the field while the suggestions show | `key` |
 /// | `submit` | a form with a password was submitted / the page is left / the form disappeared (a sign-up or change-password form's new password) | `username`, `password` |
@@ -213,7 +213,7 @@ public enum PasswordsPageScript {
     // As the password's: a firm leave's hold doesn't keep Dew's own fill out of the box.
     if (window.__dewFieldHold) window.__dewFieldHold.endAll();
     boxes[boxes.length - 1].focus();
-    listShowing = false; highlighted = false;
+    listShowing = false; highlighted = false; unfollow();
     return boxes;
   }
   // What the code step asks for, as the page words it: an authenticator app's code (Dew fills one), or one sent to the
@@ -253,11 +253,12 @@ public enum PasswordsPageScript {
     announced = true;
     post({ type: 'fields', token: token, hasPassword: !!(watchedPass || watchedNew) });
   }
-  var focusedEl = null;
+  var focusedEl = null, postedRect = null, placeWatch = null;
   function postFocus(el) {
     focusedEl = el;
     var code = el === watchedCode;
-    post({ type: 'focus', token: token, field: code ? 'code' : isPass(el) ? 'password' : 'username', rect: rectOf(el), dpr: window.devicePixelRatio || 1,
+    postedRect = rectOf(el);
+    post({ type: 'focus', token: token, field: code ? 'code' : isPass(el) ? 'password' : 'username', rect: postedRect, dpr: window.devicePixelRatio || 1,
            empty: el.value === '', typed: !code && watchedUser && watchedUser !== el ? String(watchedUser.value || '').slice(0, 256) : '' });
     if (!isTop) { try { window.parent.postMessage({ __dewPwOffset: { token: token, x: 0, y: 0 } }, '*'); } catch (e) {} }
   }
@@ -270,7 +271,7 @@ public enum PasswordsPageScript {
         if (el === watchedNew) return;
         if (el.value === '') postFocus(el); else post({ type: 'hide', token: token });
       });
-      el.addEventListener('focusout', function () { if (focusedEl === el) focusedEl = null; post({ type: 'blur', token: token }); });
+      el.addEventListener('focusout', function () { if (focusedEl === el) { focusedEl = null; unfollow(); } post({ type: 'blur', token: token }); });
       el.addEventListener('keydown', function (e) {
         // The user's own keys only: page script must not drive the list (a synthetic Enter would ask for a fill).
         if (!e.isTrusted) return;
@@ -298,7 +299,7 @@ public enum PasswordsPageScript {
       if (document.activeElement !== el) return;
       if (el.value === '') postFocus(el); else post({ type: 'hide', token: token });
     });
-    el.addEventListener('focusout', function () { if (focusedEl === el) focusedEl = null; post({ type: 'blur', token: token }); });
+    el.addEventListener('focusout', function () { if (focusedEl === el) { focusedEl = null; unfollow(); } post({ type: 'blur', token: token }); });
     el.addEventListener('keydown', function (e) {
       if (!e.isTrusted) return;
       var key = { ArrowUp: 'up', ArrowDown: 'down', Enter: 'enter', Escape: 'escape' }[e.key];
@@ -386,7 +387,7 @@ public enum PasswordsPageScript {
     if ((filledPass || user) && window.__dewFieldHold) window.__dewFieldHold.endAll();
     if (filledPass) { setValue(pass, password); pass.focus(); } else if (user) { user.focus(); }
     if (useCode) fillCode(code, codeEl);
-    listShowing = false; highlighted = false;
+    listShowing = false; highlighted = false; unfollow();
     var sent = agent && (filledUser || filledPass) && (!codeEl || useCode) ? send(pass || user) : { sent: false, button: null };
     // A code box left because Dew wouldn't press the form's button: the answer names that button.
     if (agent && codeEl && !useCode) { var left = sendCheck(pass || user); if (!left.ok) sent.button = left.name; }
@@ -510,7 +511,32 @@ public enum PasswordsPageScript {
       if (typeof p.code === 'string') return personCode(p.code);
       return fill(p.username, p.password, false);
     }
-    else if (p.action === 'list') { listShowing = !!p.showing; highlighted = !!p.highlighted; }
+    else if (p.action === 'list') { listShowing = !!p.showing; highlighted = !!p.highlighted; follow(); }
+  }
+  // The list hangs under the field where it was when posted, but a page can move the field with nothing scrolled or
+  // resized: its stylesheet applies after it focused the field, a banner shows above it, its form animates in. While the
+  // list shows, the field's place is looked at again at once and then whenever it moves or changes size (the detector's
+  // `follow`: no timer, nothing while it stays put), and posted when it moved; a field no longer drawn hides the list.
+  function follow() {
+    unfollow();
+    if (!listShowing || !focusedEl || !followField() || typeof fields.follow !== 'function') return;
+    placeWatch = fields.follow(focusedEl, followField);
+  }
+  function unfollow() {
+    if (placeWatch) placeWatch.stop();
+    placeWatch = null;
+  }
+  function followField() {
+    var el = focusedEl;
+    if (!listShowing || !el) return false;
+    var r = rectOf(el), was = postedRect;
+    if (!el.isConnected || (r.width === 0 && r.height === 0)) {
+      listShowing = false; unfollow();
+      post({ type: 'hide', token: token });
+      return false;
+    }
+    if (!was || Math.abs(r.x - was.x) >= 1 || Math.abs(r.y - was.y) >= 1 || Math.abs(r.width - was.width) >= 1 || Math.abs(r.height - was.height) >= 1) postFocus(el);
+    return true;
   }
   function relay(p) {
     var count = 0;
@@ -570,6 +596,8 @@ public enum PasswordsPageScript {
   var scrollTimer = null;
   function reposition() {
     if (!listShowing) return;
+    // Hidden while the page scrolls: not followed meanwhile (`follow`), shown again where the field ends up.
+    listShowing = false; unfollow();
     post({ type: 'hide', token: token });
     clearTimeout(scrollTimer);
     scrollTimer = setTimeout(function () {

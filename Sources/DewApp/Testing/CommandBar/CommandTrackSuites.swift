@@ -722,6 +722,47 @@ final class CommandTrackSuites: E2ESuiteProvider {
         ctx.expect(filled.truthy, "the pick fills the mini-window's form")
       }
 
+      // A page that moves its login field after it's focused, with nothing scrolled or resized (slack.com/signin focuses
+      // its email field before its stylesheet applies): the list follows the field and hangs 2 pt under it, at its left.
+      s.test("passwords: the list hangs under a login field the page moves after it's focused", timeout: 60, requires: web) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let (_, passwords) = try await builtInPasswords(ctx)
+        let url = try ctx.fixture("/passwords/late-style-login.html")
+        let tabID = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+        let tab = try ctx.unwrap(UUID(uuidString: tabID), "tab id")
+        try await ctx.waitUntil("the page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+        let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser")
+        // An email field alone, no password box: the login script reports it once it's focused.
+        try await ctx.waitForJS(browser, "window.__ready === true && !!window.__dewFields", timeout: 15)
+        let host = try ctx.unwrap(url.host(), "fixture host")
+        try passwords.controller.store.save(host: host, username: "e2e-late-style", password: "e2e-late-style-pass", label: "")
+        passwords.controller.storeDidChange()
+        ctx.onCleanup {
+          try? passwords.controller.store.delete(host: host, username: "e2e-late-style")
+          passwords.controller.storeDidChange()
+        }
+        _ = try await ctx.js(browser, "(function(){ var u = document.getElementById('u'); u.focus(); u.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); return true; })()")
+        try await ctx.waitUntil("the list up under the unstyled field", timeout: 5) { passwords.controller.suggestions[tab]?.visible == true }
+        try await ctx.waitUntil("the list drawn", timeout: 3) { E2EViewFrames.frame(SuggestionsOverlay.passwordsProbeID, in: w) != nil }
+        _ = try await ctx.js(browser, "(window.__style(), true)")
+        try await ctx.waitForJS(browser, "window.__result.styled === true", timeout: 5)
+        // The field in the window (bottom-left origin, as the list's frame).
+        let r = try await ctx.js(browser, "(function(){ var b = document.getElementById('u').getBoundingClientRect(); return {x: b.left, y: b.top, w: b.width, h: b.height}; })()")
+        let zoom = pow(1.2, browser.state.zoomLevel), v = browser.view
+        let (fx, fy, fw, fh) = (try ctx.unwrap(r["x"].double, "x") * zoom, try ctx.unwrap(r["y"].double, "y") * zoom,
+                                try ctx.unwrap(r["w"].double, "w") * zoom, try ctx.unwrap(r["h"].double, "h") * zoom)
+        let field = v.convert(NSRect(x: fx, y: v.isFlipped ? fy : v.bounds.height - fy - fh, width: fw, height: fh), to: nil)
+        let hangs = await ctx.poll(timeout: 3) {
+          guard let list = E2EViewFrames.frame(SuggestionsOverlay.passwordsProbeID, in: w) else { return false }
+          return abs(list.minX - field.minX) < 1 && abs(list.maxY - (field.minY - 2)) < 1
+        }
+        let list = E2EViewFrames.frame(SuggestionsOverlay.passwordsProbeID, in: w)
+        ctx.log("field \(field), list \(String(describing: list))")
+        await ctx.sleep(0.4)
+        ctx.capture(w, "late-style-login-list")
+        ctx.expect(hangs, "the list hangs 2 pt under the field it moved with, at its left", "field \(field), list \(String(describing: list))")
+      }
+
       // A site's sign-in pop-up (`window.open` straight at the site's own login page): its page gets Dew's scripts (the
       // helper sets up the document Blink puts in the pop-up's first window), it's a page of its own for saved logins
       // (`PasswordsSystem+Popups`), and its login's "Save password?" asks over the page that opened it once it closes.

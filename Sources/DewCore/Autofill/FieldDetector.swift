@@ -31,6 +31,7 @@ import Foundation
 /// __dewFields.native                  // true when the engine's signal is on for this page (`dew.nativeFormSignal`)
 /// __dewFields.ENGINE                  // the tick argument of an engine wake
 /// __dewFields.stats()                 // {native, engineWakes, built, observing}, for tests and diagnostics
+/// __dewFields.follow(el, moved)       // calls moved() when el moves in the viewport or changes size; { stop() }
 /// ```
 ///
 /// `watch` is how the login and the address / card scripts learn that the page changed, so a frame running both
@@ -953,13 +954,71 @@ extension FieldDetector {
       }
     });
   }
+  // Calls `moved()` when `el` moves in the viewport or changes size, with no timer and no work while it stays put, as
+  // Floating UI's `observeMove`: an IntersectionObserver whose root is the viewport shrunk to the element's rect, with
+  // the threshold at how much of the element shows there, so a move changes that and calls back; it then looks again
+  // from the new rect. A ResizeObserver sees a size change. `moved()` returning false stops it, as `stop()` does.
+  // An element an ancestor clips away entirely shows 0, which no move changes: it is looked at once a second until it
+  // shows. In a sub-frame the root is the frame's own viewport: the frame moving in its page isn't seen.
+  function follow(el, moved) {
+    var io = null, ro = null, wait = null, stopped = false;
+    function stop() {
+      stopped = true; clearTimeout(wait); wait = null;
+      if (io) io.disconnect();
+      if (ro) ro.disconnect();
+      io = null; ro = null;
+    }
+    function tell() {
+      if (!stopped && moved() === false) stop();
+      return !stopped;
+    }
+    function same(a, b) {
+      return Math.abs(a.left - b.left) < 1 && Math.abs(a.top - b.top) < 1 && Math.abs(a.width - b.width) < 1 && Math.abs(a.height - b.height) < 1;
+    }
+    function arm(threshold) {
+      clearTimeout(wait); wait = null;
+      if (io) io.disconnect();
+      io = null;
+      if (stopped || typeof IntersectionObserver !== 'function') return;
+      // The viewport's size: in quirks mode (no doctype) the root element's is the whole page's, the body's is the window's.
+      var r = el.getBoundingClientRect(), view = document.compatMode === 'BackCompat' && document.body ? document.body : document.documentElement;
+      if (!r.width || !r.height) return;
+      var margin = [r.top, view.clientWidth - r.right, view.clientHeight - r.bottom, r.left]
+        .map(function (v) { return -Math.floor(v) + 'px'; }).join(' ');
+      var first = true;
+      function seen(entries) {
+        var ratio = entries[entries.length - 1].intersectionRatio, wasFirst = first;
+        first = false;
+        if (ratio !== threshold) {
+          if (!wasFirst) { if (tell()) arm(1); return; }
+          // Clipped away entirely: nothing would call back, so look again in a second.
+          if (!ratio) { if (io) io.disconnect(); io = null; wait = setTimeout(function () { if (tell()) arm(1e-7); }, 1000); return; }
+          if (tell()) arm(ratio);
+          return;
+        }
+        // An observer can report the whole element inside while it moved (seen under load): compare the rects.
+        if (ratio === 1 && !same(r, el.getBoundingClientRect()) && tell()) arm(1);
+      }
+      var options = { root: document, rootMargin: margin, threshold: Math.max(0, Math.min(1, threshold)) || 1 };
+      try { io = new IntersectionObserver(seen, options); } catch (e) { delete options.root; io = new IntersectionObserver(seen, options); }
+      io.observe(el);
+    }
+    if (typeof ResizeObserver === 'function') {
+      var sized = false;
+      // Its first call is the size at observe, not a change.
+      ro = new ResizeObserver(function () { if (!sized) { sized = true; return; } if (tell()) arm(1); });
+      ro.observe(el);
+    }
+    arm(1);
+    return { stop: stop };
+  }
   // For tests and diagnostics: whether the native path is on, the engine's wakes so far, whether the page-wide observer
   // was ever built and whether it is attached now.
   function stats() { return { native: NATIVE, engineWakes: engineWakes, built: !!observer, observing: attached }; }
 
   Object.defineProperty(window, '__dewFields', {
     value: Object.freeze({ version: 1, field: field, formFields: formFields, classify: classify, watch: watch,
-                           engineWake: engineWake, native: NATIVE, ENGINE: ENGINE, stats: stats }),
+                           engineWake: engineWake, native: NATIVE, ENGINE: ENGINE, stats: stats, follow: follow }),
     writable: false, enumerable: false, configurable: false
   });
 })();
