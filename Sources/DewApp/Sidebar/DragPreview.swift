@@ -197,6 +197,12 @@ final class TabDragPreview: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// The card's change of shape over a target (the row card, the half card), one curve for all: snappier than the
+  /// inside / outside switch's 0.5, as targets change often in a drag (drag-targets design, 2026-11-30).
+  static let shapeSpring = Animation.spring(response: 0.3, dampingFraction: 0.9)
+  /// Under Reduce Motion the shape changes in a crossfade instead (design rule M7).
+  static let reduceMotionFade = Animation.easeInOut(duration: 0.15)
+
   /// E2E: the row card's width as laid out (its motion's end).
   var rowCardWidthForTesting: CGFloat { row.frame.width }
 
@@ -216,13 +222,17 @@ final class TabDragPreview: NSView {
     let multi = count > 1
     let isOutside = shown.isOutside
     // The row card: half as wide about its middle, the pointer, while it would pair (its favicon and its title's start
-    // kept), on the drag preview's spring (its stack's); at once under Reduce Motion.
+    // kept), on the card's shape spring (`shapeSpring`); a crossfade under Reduce Motion (design rule M7).
     let fullCard = TabDragPreviewLayout.rowCardFrame(rowWidth: rowWidth)
     let halfCard = fullCard.insetBy(dx: fullCard.width / 4, dy: 0)
     let card = shown.pairing ? halfCard : fullCard
     if let was = laidOutPairing, was != shown.pairing {
-      let motion = Motion.reduceMotion ? nil : AnimationPolicy.app(.interactiveSpring())
-      LayerMotion.set(row, frame: card, animation: motion)
+      let motion = Motion.reduceMotion ? nil : AnimationPolicy.app(Self.shapeSpring)
+      if Motion.reduceMotion {
+        LayerMotion.crossfadeContents(rowGroup, animation: AnimationPolicy.app(Self.reduceMotionFade)) { row.frame = card }
+      } else {
+        LayerMotion.set(row, frame: card, animation: motion)
+      }
       titleHeld?.cancel()
       titleHeld = nil
       if !shown.pairing, let motion {

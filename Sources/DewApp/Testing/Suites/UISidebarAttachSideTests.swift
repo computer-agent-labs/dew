@@ -73,6 +73,8 @@ extension UISuites {
       // A loaded first: its row's fill is its load's progress, which would still be growing in the pictures below.
       try await ctx.clickRow(d, w, t["A"])
       try await ctx.waitUntil("A loaded", timeout: 10) { a.liveState.displayedLoadProgress >= 1 }
+      // A title long enough to run under A's right half, where S would show.
+      app.actions.renameTab(a, as: "A page with a title long enough to run under the right half of its row")
       try await ctx.clickRow(d, w, t["B"])
       await ctx.sleep(0.3)
 
@@ -106,6 +108,8 @@ extension UISuites {
       if let row = listRow(a), let lit = row.attachLitFrameForTesting {
         ctx.expect(lit.minX >= row.bounds.midX - 1 && lit.maxX <= row.bounds.maxX,
                    "only A's row's right half is lit (lit \(lit), row \(row.bounds))")
+        // …and A lays out as the pair's main half will: its long title ends before that half (2026-11-30).
+        ctx.expect(row.titleMaxXForTesting <= lit.minX, "A's title ends before its right half (\(row.titleMaxXForTesting) of \(lit.minX))")
       } else {
         ctx.expect(false, "A's row lit")
       }
@@ -116,6 +120,7 @@ extension UISuites {
       // The card's panel as it draws itself (a background run's window server has no image of it).
       if let panel = app.dragController.panel { ctx.capture(panel, "attach-hover-card", drawn: true) }
       await g.release()
+      app.actions.renameTab(a, as: "")
       try await ctx.waitUntil("S attached to A", timeout: 3) { a.workspace?.attachedSide(of: a) === side }
       ctx.expect(side.displayInSideView, "S is A's side page")
       try await ctx.waitUntil("S drawn in A's row, in neither list", timeout: 3) { d.e2eSidebarRowFrame(tabID: t["S"]) == nil }

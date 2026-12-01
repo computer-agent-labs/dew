@@ -1874,8 +1874,9 @@ final class TabRow: NSView {
     layoutSubTabDots(appearance: appearance, motion: depthMotion)
     lock.isHidden = true  // the lock is the hover's button now (`LockToggle`)
     trackLongHover()
-    // A pair's main page's half ends 4 pt before the pill's middle (its tile 2 pt before it).
-    let contentEnd = pairHalves ? pillRect.midX - PairTile.gap : pillRect.maxX - Metrics.tabPadding
+    // A pair's main page's half ends 4 pt before the pill's middle (its tile 2 pt before it). Lit to pair with, it lays
+    // out as that pair's main half will: the right tile is clear for the outline and the half card.
+    let contentEnd = pairHalves || shown.attachTarget ? pillRect.midX - PairTile.gap : pillRect.maxX - Metrics.tabPadding
     let lockWidth = dragged ? 0 : layoutActions(pillRect: pillRect, end: contentEnd)
     for button in madeActions where dragged { button.isHidden = true }
     // The title: 13 pt, 5 pt after the slot; dimmed to 70 % once loaded unless it's the shown page; italic for a page
@@ -2131,6 +2132,9 @@ final class TabRow: NSView {
   /// Where the row's right half starts (the side page's tile, `PairTile.frames`), in the row's coordinates: a page held
   /// past it over the row's middle pairs (`TabDragSession.updateAttach`).
   var pairSplitX: CGFloat { (lastPill ?? bounds).midX + PairTile.gap / 2 }
+
+  /// E2E: where the title ends, in the row's coordinates.
+  var titleMaxXForTesting: CGFloat { title.frame.maxX }
 
   /// E2E: the part of the row lit as the page a held page would pair with, in the row's coordinates; nil while unlit.
   var attachLitFrameForTesting: CGRect? { attachProbe.flatMap { $0.isHidden ? nil : $0.frame } }
