@@ -232,6 +232,76 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     }, function (e) { sendResponse({error: e.message}); });
     return true;
   }
+  if (msg.type === 'bw-unlock') {
+    // Bitwarden's inline menu "Unlock account", as bitwarden/clients main runs it (overlay.background.ts unlockVault ->
+    // auth-popout-window.ts openUnlockPopout -> browser-popup-utils.ts openPopout), each step's result recorded:
+    // 1. tabs.query({windowType: 'popup'}); windows.remove (not awaited) of those whose URL is exactly
+    //    popup/index.html#/lock or #/login (a popout's URL has a query, so this never matches one);
+    // 2. windows.get(sender's window, {populate}) in callback form: an error resolves undefined, then `.left` throws;
+    // 3. isSingleActionPopoutOpen: tabs.query({url: popup/index.html*}) with singleActionPopout=auth_unlockExtension:
+    //    windows.update(that window, {focused, width, height, top, left}) and stop, no new window;
+    // 4. windows.create({type: 'popup', focused: true, width: 380, height: 630, left, top, url}).
+    (async function () {
+      const key = 'auth_unlockExtension';
+      const page = chrome.runtime.getURL('unlock.html');
+      const exact = new Set([page + '#/lock', page + '#/login']);
+      const r = {senderTabId: sender.tab ? sender.tab.id : null, senderWindowId: sender.tab ? sender.tab.windowId : null,
+                 frameId: sender.frameId, steps: []};
+      function step(name, v) { r.steps.push(Object.assign({step: name}, v)); }
+      function done(result) { r.result = result; report('bwunlock', r); sendResponse(r); }
+      function cb(fn) { return new Promise(function (res) { fn(function (v) { res({v: v, err: chrome.runtime.lastError ? chrome.runtime.lastError.message : null}); }); }); }
+      try {
+        const popups = await chrome.tabs.query({windowType: 'popup'});
+        const old = popups.filter(function (t) { return exact.has(t.url); });
+        step('tabs.query(popup)', {tabs: popups.map(function (t) { return {id: t.id, windowId: t.windowId, unlockPopout: !!(t.url && t.url.indexOf('singleActionPopout=' + key) >= 0)}; }),
+                                   exactMatches: old.length});
+        old.forEach(function (t) { chrome.windows.remove(t.windowId); });
+      } catch (e) { step('tabs.query(popup)', {error: e.message}); }
+      let w = null;
+      if (!r.senderWindowId) {
+        const g = await cb(function (k) { chrome.windows.getCurrent({populate: true}, k); });
+        w = g.v; step('windows.getCurrent', {err: g.err, got: !!w});
+      } else {
+        const g = await withTimeout(cb(function (k) { chrome.windows.get(r.senderWindowId, {populate: true}, k); }), 3000, {v: undefined, err: 'timeout'});
+        w = g.v;
+        step('windows.get(sender)', w ? {id: w.id, type: w.type, state: w.state, focused: w.focused, left: w.left, top: w.top, width: w.width, height: w.height, tabs: (w.tabs || []).length, err: g.err}
+                                      : {value: String(w), err: g.err});
+      }
+      if (!w) { done('threw before windows.create (senderWindow undefined)'); return; }
+      const opts = {type: 'popup', focused: true, width: 380, height: 630,
+                    left: w.left + w.width - 380 - 15, top: w.top + 90,
+                    url: page + '?uilocation=popout&singleActionPopout=' + key + '#/lock'};
+      const open = (await chrome.tabs.query({url: page + '*'})).filter(function (t) { return t.url.indexOf('singleActionPopout=' + key) >= 0; });
+      step('isSingleActionPopoutOpen', {open: open.map(function (t) { return {tabId: t.id, windowId: t.windowId}; })});
+      if (open.length) {
+        const t = open.shift();
+        const u = await withTimeout(cb(function (k) { chrome.windows.update(t.windowId, {focused: true, width: opts.width, height: opts.height, top: opts.top, left: opts.left}, k); }), 3000, {v: null, err: 'timeout'});
+        step('windows.update(existing)', {windowId: t.windowId, err: u.err, focused: u.v ? u.v.focused : null, state: u.v ? u.v.state : null});
+        open.forEach(function (x) { chrome.windows.remove(x.windowId); });
+        r.existingWindowId = t.windowId;
+        done('focused existing ' + t.windowId + ', no new window');
+        return;
+      }
+      const c = await withTimeout(cb(function (k) { chrome.windows.create(opts, k); }), 5000, {v: null, err: 'timeout'});
+      if (!c.v) { step('windows.create', {err: c.err}); done('create failed'); return; }
+      step('windows.create', {id: c.v.id, type: c.v.type, focused: c.v.focused, left: c.v.left, top: c.v.top, width: c.v.width, height: c.v.height, err: c.err});
+      chrome.storage.local.set({openedWindowId: c.v.id});
+      r.windowId = c.v.id;
+      done('created ' + c.v.id);
+    })();
+    return true;
+  }
+  if (msg.type === 'bw-popouts') {
+    // What Bitwarden would find next time: its popout tabs Chrome still has, and their windows.
+    (async function () {
+      const page = chrome.runtime.getURL('unlock.html');
+      const tabs = (await chrome.tabs.query({url: page + '*'}));
+      const wins = await chrome.windows.getAll({populate: false});
+      sendResponse({popouts: tabs.map(function (t) { return {tabId: t.id, windowId: t.windowId}; }),
+                    windows: wins.map(function (x) { return {id: x.id, type: x.type, focused: x.focused, state: x.state}; })});
+    })();
+    return true;
+  }
   if (msg.type === 'resize-window') {
     // The extension resizes the window it opened (chrome.windows.update), as a password manager's window grows.
     chrome.storage.local.get('openedWindowId').then(function (s) {

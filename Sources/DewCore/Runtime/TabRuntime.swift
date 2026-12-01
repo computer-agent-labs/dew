@@ -25,6 +25,16 @@ public protocol TabRuntimeHost: AnyObject {
   /// The page whose popup (a sign-in window, a Peek) is on top in the key window, if any: a page an extension opens
   /// then shows over that popup (`TabRuntime.unparented`).
   func pageWithPopupShown() -> BrowserTab?
+  /// The pop-up on top in the key window (a Peek, a sign-in window), if any: an extension's popup window opened or
+  /// brought forward over a Peek shows above it (`TabRuntime.extensionWindowPlace`).
+  func popupInFront() -> (any BrowserHandle)?
+  /// An extension's popup window shown for `source` now (`TabRuntime.extensionWindowWantsFront`, a Peek going): its
+  /// card leaves the list it was in, unanswered, with the questions over it its own document asked (a pop-up's questions
+  /// are filed as its opener's; its page's own stay with the page), and they show on top of `source`'s (or its Peek's)
+  /// list, asked as `source`'s.
+  func movePopup(_ popup: any BrowserHandle, to source: BrowserTab)
+  /// The mini-window showing `tab` comes forward (an extension bringing forward its window sent there).
+  func bringMiniWindowForward(of tab: BrowserTab)
   /// The page in the mini-window in focus, if any (the key one; behind another app, the one that was key last): an
   /// extension's popup window then shows over it (`TabRuntime.unparented`).
   func pageInFocusedMiniWindow() -> BrowserTab?
@@ -69,6 +79,9 @@ public extension TabRuntimeHost {
   func presentPictureInPictureWindow(_ browser: any BrowserHandle, for source: BrowserTab?) {}
   func confirmSubpage(from source: BrowserTab, decide: @escaping @MainActor (Bool) -> Void) -> Bool { false }
   func pageWithPopupShown() -> BrowserTab? { nil }
+  func popupInFront() -> (any BrowserHandle)? { nil }
+  func movePopup(_ popup: any BrowserHandle, to source: BrowserTab) {}
+  func bringMiniWindowForward(of tab: BrowserTab) {}
   func pageInFocusedMiniWindow() -> BrowserTab? { nil }
   func pageInFocusedWindow() -> BrowserTab? { nil }
   func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?) -> Bool { false }
@@ -234,7 +247,23 @@ public final class TabRuntime {
     }
   }
   /// Extensions' popup windows shown as popups (`unparented`): their cards take the size they ask for.
-  private var unparentedPopups: Set<BrowserID> = []
+  private var unparentedPopups: Set<BrowserID> = [] {
+    didSet {
+      if extensionWindowPeeks.keys.contains(where: { !unparentedPopups.contains($0) }) {
+        extensionWindowPeeks = extensionWindowPeeks.filter { unparentedPopups.contains($0.key) }
+      }
+      if !askedForPopups.isSubset(of: unparentedPopups) { askedForPopups.formIntersection(unparentedPopups) }
+    }
+  }
+  /// Pop-ups the engine made for the page that asked (FedCM's sign-in): they stay with that page, never
+  /// brought to another (`extensionWindowWantsFront`).
+  private var askedForPopups: Set<BrowserID> = []
+  /// Extensions' popup windows shown over a Peek, its page's, and that Peek: when it goes, the
+  /// window moves down to the page the Peek was over (`forgetPeek`).
+  private var extensionWindowPeeks: [BrowserID: BrowserID] = [:]
+  /// Pages that were an extension's popup window (sent to a mini-window or the split screen): the extension bringing
+  /// it forward shows it where it is (`activationRequested`).
+  private var extensionWindowPages: Set<UUID> = []
   /// The popups that are Peeks (`opensInPeek`): a link shown over its page instead of in a page of its own.
   private var peeks: Set<BrowserID> = []
   /// Browsers whose last `willOpen` (a new page) was an identity provider's page (`LeftoverPages.isAuthorizationPage`):
@@ -1596,7 +1625,7 @@ public final class TabRuntime {
   public func adoptPopup(_ popup: any BrowserHandle, inSide: Bool, asChildOf parent: BrowserTab?) -> BrowserTab? {
     let id = registeredID(of: popup)
     forgetPeek(id, browser: popup)
-    unparentedPopups.remove(id)
+    let wasExtensionWindow = unparentedPopups.remove(id) != nil
     let typed = typedPopups.remove(id) != nil, posted = postedPopups.remove(id) != nil
     let pendingPost = pendingPosts.removeValue(forKey: id)
     let lock = popupLocks.removeValue(forKey: id) ?? EngineSwitchLock()
@@ -1619,6 +1648,7 @@ public final class TabRuntime {
     }
     // Opened by a page of a thread's folder in Agents: in that folder, with its sign-ins, before it's adopted.
     actions.inheritAgentThread(tab, from: source)
+    if wasExtensionWindow { extensionWindowPages.insert(tab.id) }
     adopt(popup, for: tab)
     // What its document holds comes with it (WebKit routing's funnel, and turning routing off, keep such a page).
     if webKitRouting.isOn || popup.pageEngine == .webkit { webKitRouting.pageAdopted(tab, edited: typed, replayable: !posted, pendingReplayable: !(pendingPost ?? posted), lock: lock) }
@@ -1636,8 +1666,26 @@ public final class TabRuntime {
 
   /// `id` is no longer a Peek: its find ends (a kept or sent-on page starts without the bar or its highlights).
   private func forgetPeek(_ id: BrowserID, browser: any BrowserHandle) {
-    peeks.remove(id)
+    guard peeks.remove(id) != nil else { return }
     if peekFinds.removeValue(forKey: id)?.isFinding == true { browser.stopFinding(clearSelection: true) }
+    peekWent(id)
+  }
+
+  /// The Peek `id` went (closed, kept as a page, sent on, its browser gone): an extension's window over it stays open,
+  /// over the page in front once the Peek has gone (the one it was over, or the page it was kept as), on the next turn.
+  private func peekWent(_ id: BrowserID) {
+    let over = extensionWindowPeeks.filter { $0.value == id }.map(\.key)
+    guard !over.isEmpty else { return }
+    for window in over { extensionWindowPeeks[window] = nil }
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      for window in over {
+        guard let handle = self.popupHandles[window], let from = self.popups[window].flatMap(self.findTab) else { continue }
+        // Where it may show (not a private page for a window of a kept profile); else on the page it was over.
+        let place = self.extensionWindowPlace(moving: window).flatMap { self.mayShow(handle, over: $0.source) ? $0 : nil } ?? (from, nil)
+        self.placeExtensionWindow(window, handle, from: from, at: place)
+      }
+    }
   }
 
   /// A link the page of `browser` opens in a new page shows in Peek instead: a ⌘⌥-click on any page (Chromium 154 opens
@@ -3741,7 +3789,7 @@ public final class TabRuntime {
     signInCloses.removeValue(forKey: registered)?.cancel()
     launcherPages.remove(registered)
     leavingPages.remove(registered)
-    peeks.remove(registered)
+    if peeks.remove(registered) != nil { peekWent(registered) }
     unparentedPopups.remove(registered)
     typedPopups.remove(registered)
     postedPopups.remove(registered)
@@ -3767,6 +3815,7 @@ public final class TabRuntime {
       cookieNudge.forget(page: id)
       editableTabs.remove(id)
       typedTabs.remove(id)
+      extensionWindowPages.remove(id)
       hiddenSince[id] = nil
       openedAt[id] = nil
       shownAt[id] = nil
@@ -4161,9 +4210,70 @@ public final class TabRuntime {
   }
 
   fileprivate func activationRequested(_ browser: any BrowserHandle, _ reason: ActivationReason) {
-    guard !quitting, let tab = tab(for: browser) else { return }
+    guard !quitting else { return }
+    guard let tab = tab(for: browser) else { extensionWindowWantsFront(browser); return }
+    // An extension's popup window sent to a mini-window comes forward there, not as the main window's placeholder.
+    if extensionWindowPages.contains(tab.id), tab.liveState.miniWindowID != nil {
+      host?.bringMiniWindowForward(of: tab)
+      return
+    }
     actions.goToTab(tab, userInitiated: false)
     host?.flushDisplayedTabsImmediately()
+  }
+
+  /// An extension asked to bring its popup window forward (`chrome.windows.update(id, {focused: true})`; Chromium
+  /// activates the window, which is Dew's card): its card moves to the page in front and shows there, over a Peek when
+  /// one is up. Bitwarden's "Unlock account" focuses the unlock window it has open instead of opening another: left on
+  /// a page out of sight (another page shown, another workspace, under a Peek), every later click would do nothing.
+  /// Nothing moves when nothing is in front to show it over.
+  private func extensionWindowWantsFront(_ browser: any BrowserHandle) {
+    let id = registeredID(of: browser)
+    guard unparentedPopups.contains(id), !askedForPopups.contains(id), let handle = popupHandles[id] else { return }
+    // Already the card in front: it stays where it is.
+    if let front = host?.popupInFront(), registeredID(of: front) == id { return }
+    // Never as a private page's pop-up for a window of a kept profile (as `unparented`): it stays where it is.
+    guard let place = extensionWindowPlace(moving: id), mayShow(handle, over: place.source) else { return }
+    placeExtensionWindow(id, handle, from: popups[id].flatMap(findTab), at: place)
+  }
+
+  /// A popup window of `browser`'s profile may show over `source`: a private page takes only one of its own context.
+  private func mayShow(_ browser: any BrowserHandle, over source: BrowserTab) -> Bool {
+    !source.isPrivatePage || browser.profile.isIncognito
+  }
+
+  /// Shows the extension's popup window `id` over `place` (its card's size goes with it to its new page).
+  private func placeExtensionWindow(_ id: BrowserID, _ handle: any BrowserHandle, from: BrowserTab?,
+                                    at place: (source: BrowserTab, peek: BrowserID?)) {
+    if let from, from !== place.source {
+      if let size = from.liveState.popupContentSizes[id] { place.source.liveState.popupContentSizes[id] = size }
+      from.liveState.forgetPopup(id)
+    }
+    popups[id] = place.source.id
+    extensionWindowPeeks[id] = place.peek
+    host?.movePopup(handle, to: place.source)
+  }
+
+  /// Where an extension's popup window shows: over the Peek in front of the focused window (its page's), else over the
+  /// page with a pop-up up there, the page in the mini-window in focus, or the page in the main window. The window being
+  /// moved (`moving`) is no pop-up to show it over: in front still, it's the focused page that counts.
+  private func extensionWindowPlace(moving: BrowserID? = nil) -> (source: BrowserTab, peek: BrowserID?)? {
+    let front = host?.popupInFront()
+    let frontIsMoving = front.map { registeredID(of: $0) == moving } ?? false
+    if !frontIsMoving, let popup = front, let source = popupSource(of: popup) {
+      if isPeek(popup) { return (source, registeredID(of: popup)) }
+      // Another extension window over a Peek: over that Peek too.
+      if isOverPeek(popup) { return (source, extensionWindowPeeks[registeredID(of: popup)]) }
+    }
+    let withPopup = frontIsMoving ? nil : host?.pageWithPopupShown()
+    guard let source = withPopup ?? host?.pageInFocusedMiniWindow() ?? host?.pageInFocusedWindow() else { return nil }
+    return (source, nil)
+  }
+
+  /// `popup` is an extension's popup window shown over a Peek (its page's): it shows in the Peek's list, above it.
+  public func isOverPeek(_ popup: any BrowserHandle) -> Bool {
+    let id = registeredID(of: popup)
+    guard unparentedPopups.contains(id), let peek = extensionWindowPeeks[id] else { return false }
+    return peeks.contains(peek)
   }
 
   fileprivate func findResult(_ browser: any BrowserHandle, _ result: FindResult) {
@@ -4215,13 +4325,16 @@ public final class TabRuntime {
     // sidebar is jarring); a page only when there's none to show it over. A pop-up the engine made for
     // a page (FedCM's sign-in) shows over that page, wherever the focus is (the other pane of a split,
     // another window): it's that page's sign-in.
+    // Over a Peek, it's the Peek's page's: it shows above the Peek, not on the page under it.
     let asker = browser.unparentedOpener.flatMap(askingTab(for:))
-    if disposition == .newPopup,
-       let source = asker ?? host?.pageWithPopupShown() ?? host?.pageInFocusedMiniWindow() ?? host?.pageInFocusedWindow(),
-       !source.isPrivatePage || browser.profile.isIncognito {
+    let place = asker.map { (source: $0, peek: BrowserID?.none) } ?? extensionWindowPlace()
+    if disposition == .newPopup, let place, mayShow(browser, over: place.source) {
+      let source = place.source
       popups[browser.id] = source.id
       popupHandles[browser.id] = browser
       unparentedPopups.insert(browser.id)
+      if asker != nil { askedForPopups.insert(browser.id) }
+      extensionWindowPeeks[browser.id] = place.peek
       browser.delegate = delegateProxy
       // Usually known by now (the engine reports it once Chrome's window is known, before handing the popup over).
       popupContentSizeChanged(browser)

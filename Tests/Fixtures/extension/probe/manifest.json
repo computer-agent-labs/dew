@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Dew E2E Probe",
   "version": "1.3",
-  "description": "Probe extension for Dew E2E: content script, service worker tab events, action popup active-tab semantics, context menu, native messaging, an inline menu like password managers', chrome.tabs.discard.",
+  "description": "Probe extension for Dew E2E: content script, service worker tab events, action popup active-tab semantics, context menu, native messaging, an inline menu like password managers', chrome.tabs.discard, Bitwarden's unlock window steps.",
   "permissions": ["tabs", "storage", "scripting", "activeTab", "contextMenus", "nativeMessaging", "webNavigation"],
   "host_permissions": ["<all_urls>"],
   "background": {"service_worker": "sw.js"},

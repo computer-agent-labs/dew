@@ -1273,10 +1273,8 @@ final class TopBar: NSView {
 /// Whether the modal layer shows a Peek.
 @MainActor
 enum ModalLayerPeek {
-  static func peekShown(_ app: AppState) -> Bool {
-    guard case .popup(let handle, _)? = app.cards.windowTop else { return false }
-    return app.runtime.isPeek(handle)
-  }
+  /// A Peek on top, or under an extension's window over it (`ModalCards.windowPeek`): the shell lays out for it either way.
+  static func peekShown(_ app: AppState) -> Bool { app.cards.windowPeek != nil }
 }
 
 /// One of the top bar's segments as a whole (TopBarView's left segment, or its page row with the right-hand buttons): it

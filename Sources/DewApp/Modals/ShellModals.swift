@@ -28,6 +28,9 @@ class ShellModalLayer: NSView {
   private struct Shown {
     var modal: ModalPresenter.Modal?
     var isPeek = false
+    /// The Peek under the modal when that's an extension's window over it (`TabRuntime.isOverPeek`): drawn as it is,
+    /// the window's card over it.
+    var peekBehind: (handle: any BrowserHandle, sourceID: UUID)?
     var peekFromSide = false
     var cardRadius: CGFloat = 0
   }
@@ -62,6 +65,7 @@ class ShellModalLayer: NSView {
         r.add(handle.id)
         r.add(sourceID)
         r.add(self.app.runtime.isPeek(handle))
+        r.add(self.app.runtime.isOverPeek(handle))
         r.add(self.app.library.tab(withID: sourceID)?.displayInSideView == true)
       }
       r.add(self.app.layout.windowCornerRadius)
@@ -80,6 +84,7 @@ class ShellModalLayer: NSView {
     if let modal = next.modal {
       next.isPeek = Self.isPeek(modal, app: app)
       if case .popup(_, let sourceID) = modal { next.peekFromSide = app.library.tab(withID: sourceID)?.displayInSideView == true }
+      if !next.isPeek { next.peekBehind = app.cards.windowPeek }
     }
     next.cardRadius = ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius)
     let fade = motion.flatMap { AnimationPolicy.app.enabled ? $0 : nil }
@@ -138,18 +143,21 @@ class ShellModalLayer: NSView {
       return
     }
     let modalID = PromptCards.viewKey(for: modal)
+    // The handle, not its id: a Peek made after its card shows changes id once Chromium makes its browser,
+    // which made the card again and slid its buttons in a second time.
+    func showPeek(_ handle: any BrowserHandle, _ sourceID: UUID) {
+      guard peek?.handle !== handle else { return }
+      peek?.removeFromSuperview()
+      let view = Peek(app: app, handle: handle, sourceTabID: sourceID, presenter: app.modals)
+      if let stub { addSubview(view, positioned: .below, relativeTo: stub) } else { addSubview(view) }
+      peek = view
+    }
     if case .popup(let handle, let sourceID) = modal, shown.isPeek {
       stub?.removeFromSuperview(); stub = nil
-      // The handle, not its id: a Peek made after its card shows changes id once Chromium makes its browser,
-      // which made the card again and slid its buttons in a second time.
-      if peek?.handle !== handle {
-        peek?.removeFromSuperview()
-        let view = Peek(app: app, handle: handle, sourceTabID: sourceID, presenter: app.modals)
-        addSubview(view)
-        peek = view
-      }
+      showPeek(handle, sourceID)
     } else {
-      peek?.removeFromSuperview(); peek = nil
+      // An extension's window over a Peek: the Peek stays, under the window's card.
+      if let behind = shown.peekBehind { showPeek(behind.handle, behind.sourceID) } else { peek?.removeFromSuperview(); peek = nil }
       let keepsPopups: Bool = { if case .popup = modal { return stub is PopupStack } else { return false } }()
       if !keepsPopups, shownModalID != modalID || stub == nil {
         stub?.removeFromSuperview()
@@ -234,7 +242,7 @@ class ShellModalLayer: NSView {
     backdrop.frame = bounds
     let motion = nextMotion
     nextMotion = nil
-    if case .popup = modal, shown.isPeek {
+    if case .popup = modal, shown.isPeek || shown.peekBehind != nil {
       backdrop.showTone(nil, hole: .zero)
       // The page cards, blurred and dimmed, shrinking onto the cut-back cards.
       let rects = geometry.peekBlurred
@@ -248,6 +256,10 @@ class ShellModalLayer: NSView {
       let frames = geometry.peek(over: fromSide ? geometry.sideCard ?? geometry.mainCard : geometry.mainCard)
       peek?.frame = bounds
       peek?.place(frames, cornerRadius: shown.cardRadius, motion: motion)
+      if shown.peekBehind != nil, let popups = stub as? PopupStack, case .popup(let handle, let sourceID) = modal {
+        popups.frame = bounds
+        popups.show(front: handle, sourceTabID: sourceID)
+      }
     } else {
       blurs.forEach { $0.removeFromSuperview() }; blurs = []
       // No hole: a page's question is the page's own now (`PageCards`), never in this window list.

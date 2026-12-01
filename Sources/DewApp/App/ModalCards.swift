@@ -15,6 +15,21 @@ struct ModalCards {
   /// card is never "the" modal).
   var windowTop: ModalPresenter.Modal? { app.modals.current }
 
+  /// The Peek this browser window's modal layer shows (`peek(in:app:)`), with the page it was opened from.
+  var windowPeek: (handle: any BrowserHandle, sourceID: UUID)? { Self.peek(in: app.modals, app: app) }
+
+  /// The Peek `list` shows: the card on top when it's one, or the Peek under an extension's window over it
+  /// (`TabRuntime.isOverPeek`), which stays drawn, laid out as a Peek, under the window's card.
+  static func peek(in list: ModalPresenter, app: AppState) -> (handle: any BrowserHandle, sourceID: UUID)? {
+    guard case .popup(let top, let topSource)? = list.current else { return nil }
+    if app.runtime.isPeek(top) { return (top, topSource) }
+    guard app.runtime.isOverPeek(top) else { return nil }
+    for case .popup(let below, let sourceID) in list.stack.dropLast().reversed() where app.runtime.isPeek(below) {
+      return (below, sourceID)
+    }
+    return nil
+  }
+
   /// One of the window's own centred cards is up: it covers the whole window (the sidebar's and top bar's hover,
   /// tooltips and the zoom button stand down). A page's card covers only its page; a corner card takes nothing.
   var coversWindow: Bool { windowTop != nil }

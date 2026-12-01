@@ -28,6 +28,12 @@ final class TabRuntimeTests: XCTestCase {
     func pageQuestionsEnded(of tab: BrowserTab) { questionsEnded.append(tab.id) }
     var fullScreenPeeks: [any BrowserHandle] = []
     func peekWentFullScreen(_ popup: any BrowserHandle) { fullScreenPeeks.append(popup) }
+    var frontPopup: (any BrowserHandle)?
+    func popupInFront() -> (any BrowserHandle)? { frontPopup }
+    var moved: [(any BrowserHandle, BrowserTab)] = []
+    func movePopup(_ popup: any BrowserHandle, to source: BrowserTab) { moved.append((popup, source)) }
+    var miniWindowsForward: [BrowserTab] = []
+    func bringMiniWindowForward(of tab: BrowserTab) { miniWindowsForward.append(tab) }
   }
 
   var engine: MockBrowserEngine!
@@ -1733,6 +1739,143 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(runtime.popupContentSize(of: ext), CGSize(width: 420, height: 500), "follows a resize")
     ext.close(force: true)
     XCTAssertTrue(page.liveState.popupContentSizes.isEmpty, "forgotten with the popup")
+  }
+
+  /// Bitwarden's "Unlock account" focuses the unlock window it has open (`chrome.windows.update(id, {focused: true})`)
+  /// instead of opening another: left on a page out of sight, every later click would do nothing.
+  func testAnExtensionBringingItsWindowForwardMovesItToThePageInFront() {
+    let a = openTab("https://a.com"), b = openTab("https://b.com")
+    host.focusedWindowPage = a
+    let asked = CGSize(width: 380, height: 602)
+    let ext = engine.simulateUnparentedBrowser(url: URL(string: "chrome-extension://bw/popout.html")!, disposition: .newPopup, size: asked)
+    XCTAssertTrue(host.popups[0].1 === a)
+
+    host.focusedWindowPage = b
+    ext.delegate?.browser(ext, requestsActivation: .pageFocus)
+    XCTAssertEqual(host.moved.count, 1)
+    XCTAssertTrue(host.moved[0].0 === ext && host.moved[0].1 === b, "over the page in front now")
+    XCTAssertTrue(runtime.popupSource(of: ext) === b, "its questions are that page's")
+    XCTAssertEqual(runtime.popupContentSize(of: ext), asked, "its size goes with it")
+    XCTAssertTrue(a.liveState.popupContentSizes.isEmpty)
+    XCTAssertEqual(ws.tabs.count, 2, "not a page")
+
+    // Already the card in front: it stays.
+    host.frontPopup = ext
+    ext.delegate?.browser(ext, requestsActivation: .pageFocus)
+    XCTAssertEqual(host.moved.count, 1)
+    ext.close(force: true)
+    XCTAssertTrue(b.liveState.popupContentSizes.isEmpty, "forgotten with the window")
+  }
+
+  func testAnExtensionWindowOpenedOverAPeekIsThePeeksAndGoesDownToItsPageWhenThePeekGoes() async throws {
+    let source = lockedTab("https://roadmap.test")
+    mock(source).simulateWindowOpen(url: URL(string: "https://bank.test/login")!, disposition: .newForegroundTab)
+    await nextTurn()
+    let peek = try XCTUnwrap(runtime.popupHandle(for: source))
+    XCTAssertTrue(runtime.isPeek(peek))
+    host.frontPopup = peek
+    host.shownPopupPage = source
+    host.focusedWindowPage = source
+
+    let ext = engine.simulateUnparentedBrowser(url: URL(string: "chrome-extension://bw/popout.html")!, disposition: .newPopup)
+    XCTAssertTrue(host.popups.last?.0 === ext && host.popups.last?.1 === source)
+    XCTAssertTrue(runtime.isOverPeek(ext), "over the Peek, not on the page under it")
+
+    // The Peek goes: the window stays open, over the page in front.
+    runtime.closePopup(peek)
+    host.frontPopup = nil
+    host.shownPopupPage = nil
+    XCTAssertFalse(runtime.isOverPeek(ext))
+    await nextTurn()
+    XCTAssertTrue(host.moved.last?.0 === ext && host.moved.last?.1 === source)
+    XCTAssertFalse(ext.isClosed)
+
+    // Brought forward while another Peek is up: over that one.
+    let other = lockedTab("https://wiki.test")
+    mock(other).simulateWindowOpen(url: URL(string: "https://docs.test/a")!, disposition: .newForegroundTab)
+    await nextTurn()
+    let second = try XCTUnwrap(runtime.popupHandle(for: other))
+    host.frontPopup = second
+    host.shownPopupPage = other
+    ext.delegate?.browser(ext, requestsActivation: .pageFocus)
+    XCTAssertTrue(host.moved.last?.0 === ext && host.moved.last?.1 === other)
+    XCTAssertTrue(runtime.isOverPeek(ext))
+  }
+
+  /// A kept profile's window is never a private page's pop-up (`unparented`'s rule): brought forward with a private page
+  /// in front, it stays where it is. An engine-made pop-up for a page (FedCM's sign-in) stays with that page.
+  func testAWindowBroughtForwardStaysPutOverAPrivatePageAndAPagesOwnSignInStaysWithIt() throws {
+    let a = openTab("https://a.com")
+    host.focusedWindowPage = a
+    let ext = engine.simulateUnparentedBrowser(url: URL(string: "chrome-extension://bw/popout.html")!, disposition: .newPopup)
+    let signIn = engine.simulateUnparentedBrowser(url: URL(string: "https://accounts.example.com/gsi/fedcm/signin")!,
+                                                  disposition: .newPopup, opener: mock(a))
+    let priv = actions.createWorkspace(title: "P", icon: "p", isPrivate: true, goTo: true)
+    let privatePage = try XCTUnwrap(actions.createTab(in: priv, url: URL(string: "https://p.test")!))
+    XCTAssertTrue(privatePage.isPrivatePage)
+    host.focusedWindowPage = privatePage
+    ext.delegate?.browser(ext, requestsActivation: .pageFocus)
+    XCTAssertTrue(host.moved.isEmpty, "not a private page's pop-up")
+    XCTAssertTrue(runtime.popupSource(of: ext) === a)
+
+    library.currentWorkspace = ws
+    let b = openTab("https://b.com")
+    host.focusedWindowPage = b
+    signIn.delegate?.browser(signIn, requestsActivation: .pageFocus)
+    XCTAssertTrue(host.moved.isEmpty, "the sign-in stays with the page that asked")
+    XCTAssertTrue(runtime.popupSource(of: signIn) === a)
+  }
+
+  /// Kept as a page while an extension's window is over it: the window goes over the kept page, which is in front then,
+  /// not the page the Peek was over (the window is still the card in front when it moves, and isn't what it shows over).
+  func testAnExtensionWindowOverAPeekKeptAsAPageGoesOverTheKeptPage() async throws {
+    let source = lockedTab("https://roadmap.test")
+    mock(source).simulateWindowOpen(url: URL(string: "https://bank.test/login")!, disposition: .newForegroundTab)
+    await nextTurn()
+    let peek = try XCTUnwrap(runtime.popupHandle(for: source))
+    host.frontPopup = peek
+    host.shownPopupPage = source
+    host.focusedWindowPage = source
+    let ext = engine.simulateUnparentedBrowser(url: URL(string: "chrome-extension://bw/popout.html")!, disposition: .newPopup)
+    XCTAssertTrue(runtime.isOverPeek(ext))
+    // As the app answers then: the extension's window is the card in front, its page the Peek's.
+    host.frontPopup = ext
+    let kept = try XCTUnwrap(runtime.keepPeek(peek))
+    host.focusedWindowPage = ws.primaryTab
+    XCTAssertTrue(ws.primaryTab === kept)
+    await nextTurn()
+    XCTAssertTrue(host.moved.last?.0 === ext && host.moved.last?.1 === kept, "over the kept page")
+    XCTAssertTrue(runtime.popupSource(of: ext) === kept)
+  }
+
+  /// A Peek whose browser goes without being closed (`didClose`): the window over it leaves the Peek's place too.
+  func testAnExtensionWindowOverAPeekWhoseBrowserWentGoesDownToItsPage() async throws {
+    let source = lockedTab("https://roadmap.test")
+    mock(source).simulateWindowOpen(url: URL(string: "https://bank.test/login")!, disposition: .newForegroundTab)
+    await nextTurn()
+    let peek = try XCTUnwrap(runtime.popupHandle(for: source))
+    host.frontPopup = peek
+    host.focusedWindowPage = source
+    let ext = engine.simulateUnparentedBrowser(url: URL(string: "chrome-extension://bw/popout.html")!, disposition: .newPopup)
+    XCTAssertTrue(runtime.isOverPeek(ext))
+    host.frontPopup = ext
+    peek.close(force: true)
+    XCTAssertFalse(runtime.isOverPeek(ext))
+    await nextTurn()
+    XCTAssertTrue(host.moved.last?.0 === ext && host.moved.last?.1 === source, "on the page it was over, out of the Peek's place")
+    XCTAssertFalse(ext.isClosed)
+  }
+
+  func testAnExtensionWindowSentToAMiniWindowComesForwardThere() throws {
+    let page = openTab("https://a.com")
+    host.focusedWindowPage = page
+    let ext = engine.simulateUnparentedBrowser(url: URL(string: "chrome-extension://bw/popout.html")!, disposition: .newPopup)
+    let tab = try XCTUnwrap(runtime.adoptPopup(ext, inSide: false, asChildOf: page))
+    tab.liveState.miniWindowID = UUID()
+    XCTAssertTrue(ws.primaryTab === page)
+    ext.delegate?.browser(ext, requestsActivation: .pageFocus)
+    XCTAssertEqual(host.miniWindowsForward.map(\.id), [tab.id], "its mini-window comes forward")
+    XCTAssertTrue(ws.primaryTab === page, "not the main window's placeholder for it")
   }
 
   func testAPagesOwnPopupHasNoRequestedSize() async {

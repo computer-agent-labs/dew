@@ -346,6 +346,12 @@ enum PageCards {
   static func popupDidClose(_ popup: any BrowserHandle) {
     for presenter in presenters.values where presenter.holds(popup) { presenter.dismissPopup(popup) }
   }
+
+  /// An extension's popup window moving to another page's list (`AppEffects.withdrawPopup`): off its page's, its
+  /// questions kept.
+  static func withdrawPopup(_ popup: any BrowserHandle) -> [ModalPresenter.Modal] {
+    presenters.values.filter { $0.holds(popup) }.flatMap { $0.withdrawPopup(popup) }
+  }
 }
 
 /// Holds the shown page's cards (`PageCards.host(for:)`), the size of the page's place; empty, it isn't hit.

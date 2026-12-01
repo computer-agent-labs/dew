@@ -436,6 +436,11 @@ final class MiniWindowRegistry {
     for controller in controllers.values { controller.modals.dismissPopup(popup) }
   }
 
+  /// `popup` off every mini-window's list, to show elsewhere (`AppEffects.withdrawPopup`).
+  func withdrawPopup(_ popup: any BrowserHandle) -> [ModalPresenter.Modal] {
+    controllers.values.flatMap { $0.modals.withdrawPopup(popup) }
+  }
+
   /// The browser window `old` closed: the mini-windows opened from it belong to `new` now (their page returns there).
   func rehome(from old: AppState, to new: AppState) {
     for controller in controllers.values where controller.app === old { controller.rehome(to: new) }

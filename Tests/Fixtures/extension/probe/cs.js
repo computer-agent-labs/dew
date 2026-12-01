@@ -102,6 +102,13 @@
       }
       return;
     }
+    if (e.data.what === 'bw-unlock' || e.data.what === 'bw-popouts') {
+      chrome.runtime.sendMessage({type: e.data.what}, function (resp) {
+        const err = chrome.runtime.lastError;
+        publish(e.data.what, resp || {error: err ? err.message : 'no response'});
+      });
+      return;
+    }
     if (e.data.what === 'open-window' || e.data.what === 'close-window' || e.data.what === 'resize-window' ||
         e.data.what === 'window-bounds') {
       chrome.runtime.sendMessage({type: e.data.what, url: e.data.url, width: e.data.width, height: e.data.height},

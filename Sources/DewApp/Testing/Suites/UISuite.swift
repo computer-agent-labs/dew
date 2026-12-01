@@ -1206,6 +1206,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: A Peek asked to go full screen (UIPeekFullScreenTests.swift)
       addPeekFullScreenTests(s)
+      // An extension bringing its popup window forward: Bitwarden's Unlock (UIExtensionWindowForwardTests.swift)
+      addExtensionWindowForwardTests(s)
 
       // MARK: Your buttons: the top bar's and the title bar's buttons, Edit buttons… (UIYourButtonsTests.swift)
       addYourButtonsTests(s)

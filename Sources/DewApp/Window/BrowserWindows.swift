@@ -710,6 +710,25 @@ extension BrowserWindows: TabRuntimeHost {
     effects(for: source).confirmSubpage(from: source, decide: decide)
   }
 
+  /// The key mini-window's pop-up on top (whichever window it came from), else the active window's.
+  func popupInFront() -> (any BrowserHandle)? {
+    let keyMini = entries.first { $0.app.miniWindowTabID != nil }?.app.effects
+    return (keyMini ?? activeEffects).popupInFront()
+  }
+
+  /// An extension's popup window shown for `source` now: off every window's lists, onto the one showing `source`.
+  func movePopup(_ popup: any BrowserHandle, to source: BrowserTab) {
+    let target = effects(for: source)
+    guard !target.popupIsOnTop(popup, for: source) else { return }
+    let questions = entries.isEmpty ? activeEffects.withdrawPopup(popup) : entries.flatMap { $0.app.effects.withdrawPopup(popup) }
+    target.movePopup(popup, to: source, carrying: questions)
+  }
+
+  func bringMiniWindowForward(of tab: BrowserTab) {
+    if entries.isEmpty { activeEffects.bringMiniWindowForward(of: tab) }
+    for entry in entries { entry.app.effects.bringMiniWindowForward(of: tab) }
+  }
+
   /// The key mini-window's popup (whichever window it came from), else the active window's.
   func pageWithPopupShown() -> BrowserTab? {
     let keyMini = entries.first { $0.app.miniWindowTabID != nil }?.app.effects

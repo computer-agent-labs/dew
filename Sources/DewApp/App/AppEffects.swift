@@ -301,6 +301,47 @@ final class ModalPresenter {
     all.contains { if case .popup(let b, _) = $0 { return b === popup } else { return false } }
   }
 
+  /// `popup` leaves this list to show in another (an extension's window moving to the page in front), unanswered, with
+  /// the questions over it its own document asked (`isAsked(_:by:)`; a pop-up's questions are filed as its opener's):
+  /// returned, in order, to show over it in its new list. Its page's own questions stay with the page.
+  func withdrawPopup(_ popup: any BrowserHandle) -> [Modal] {
+    guard let index = all.firstIndex(where: { if case .popup(let b, _) = $0 { return b === popup } else { return false } }),
+          case .popup(_, let sourceID) = all[index] else { return [] }
+    let questions = all[(index + 1)...].filter {
+      !cornerIDs.contains($0.id) && askers[$0.id] == sourceID && Self.isAsked($0, by: popup)
+    }
+    let gone = Set(questions.map(\.id) + [all[index].id])
+    all.removeAll { gone.contains($0.id) }
+    prune()
+    return questions
+  }
+
+  /// `modal` is a question `popup`'s document asked: one from its origin (an extension's window's is its
+  /// `chrome-extension://` one, which no page has), or the open-app question it asked. A question without an origin (a
+  /// device chooser, a passkey) can't be told apart from its page's: it stays with the page.
+  static func isAsked(_ modal: Modal, by popup: any BrowserHandle) -> Bool {
+    guard let own = popup.state.url.flatMap(originKey) else { return false }
+    let asked: URL?
+    switch modal {
+    case .jsDialog(let request, _): asked = request.origin
+    case .permission(let request, _): asked = request.origin
+    case .mediaCapture(let request, _, _): asked = request.origin
+    case .httpAuth(let request): asked = request.origin
+    case .fileAccess(let question): asked = question.origin
+    case .externalProtocol(let request):
+      if let asking = request.askingPopup { return asking === popup }
+      asked = request.origin
+    default: return false
+    }
+    return asked.flatMap(originKey) == own
+  }
+
+  /// A URL's origin as a key: scheme, host and port.
+  private static func originKey(_ url: URL) -> String? {
+    guard let scheme = url.scheme?.lowercased(), let host = url.host(percentEncoded: false)?.lowercased() else { return nil }
+    return "\(scheme)://\(host)" + (url.port.map { ":\($0)" } ?? "")
+  }
+
   /// By identity (a closing handle's `id` may already have changed).
   func dismissPopup(_ popup: any BrowserHandle) {
     all.removeAll { if case .popup(let b, _) = $0 { return b === popup } else { return false } }
@@ -843,8 +884,42 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     // A worker's page's popup becomes a page of its folder in Agents, behind (`inheritAgentThread`), not a card over the
     // person's page.
     if AppExtras.appChat?.adoptJobPopup(popup, from: source, in: app) == true { return }
-    let list = app.runtime.isPeek(popup) ? peekModals(for: source) : modals(for: source)
-    list.present(.popup(popup, sourceTabID: source.id), for: source.id)
+    popupList(for: popup, source: source).present(.popup(popup, sourceTabID: source.id), for: source.id)
+  }
+
+  /// The list `popup` shows in for `source`: a Peek's, and an extension's window over a Peek (its page's, above it), go
+  /// in the Peek's; any other pop-up in its page's.
+  private func popupList(for popup: any BrowserHandle, source: BrowserTab) -> ModalPresenter {
+    app.runtime.isPeek(popup) || app.runtime.isOverPeek(popup) ? peekModals(for: source) : modals(for: source)
+  }
+
+  /// `popup` is the card on top of the list it shows in for `source`: nothing to move.
+  func popupIsOnTop(_ popup: any BrowserHandle, for source: BrowserTab) -> Bool {
+    guard case .popup(let shown, let sourceID)? = popupList(for: popup, source: source).current else { return false }
+    return shown === popup && sourceID == source.id
+  }
+
+  /// `popup` off this window's lists (its own, its mini-windows', the pages'), with the questions over it, unanswered
+  /// (`ModalPresenter.withdrawPopup`).
+  func withdrawPopup(_ popup: any BrowserHandle) -> [ModalPresenter.Modal] {
+    app.modals.withdrawPopup(popup) + miniWindows.withdrawPopup(popup) + PageCards.withdrawPopup(popup)
+  }
+
+  /// An extension's popup window shown for `source` now (`TabRuntimeHost.movePopup`), its questions (`carrying`, and
+  /// those over it here) over it again, asked as `source`'s now.
+  func movePopup(_ popup: any BrowserHandle, to source: BrowserTab, carrying: [ModalPresenter.Modal] = []) {
+    guard !popupIsOnTop(popup, for: source) else { return }
+    let questions = carrying + withdrawPopup(popup)
+    presentPopup(popup, for: source)
+    let list = popupList(for: popup, source: source)
+    for question in questions { list.present(question, for: source.id) }
+    app.updateMouseShield()
+  }
+
+  /// The mini-window showing `tab` comes forward (`TabRuntimeHost.bringMiniWindowForward`).
+  func bringMiniWindowForward(of tab: BrowserTab) {
+    guard miniWindows.isOpen(tab) else { return }
+    miniWindows.bringForward(tabID: tab.id)
   }
 
   /// A Peek's page went full screen: it's kept as a proper subpage, as a ⌘-click makes one and as Keep as page does, a
@@ -881,6 +956,12 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// The mini-window in focus: the key one; behind another app (no key window), the one that was key last.
   var focusedMiniWindowTabID: UUID? {
     NSApp.keyWindow == nil ? miniWindows.lastKeyMiniWindowTabID : app.miniWindowTabID
+  }
+
+  /// The pop-up on top in the window in focus (this window, or one of its mini-windows).
+  func popupInFront() -> (any BrowserHandle)? {
+    guard case .popup(let handle, _)? = app.cards.presenter(focusedMiniWindow: focusedMiniWindowTabID).current else { return nil }
+    return handle
   }
 
   /// The page whose popup is on top in the window in focus (this window, or one of its mini-windows).
