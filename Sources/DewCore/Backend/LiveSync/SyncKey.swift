@@ -209,9 +209,23 @@ public struct RecoveryCode: Sendable, Equatable {
 /// Where this Mac keeps an account's key (one per account: accounts switch on a Mac).
 public protocol SyncKeyStore: Sendable {
   func load(account: String) throws -> SyncKey?
-  /// Keeps `key` for `account`, replacing one kept before (a code typed after Start over on another Mac).
+  /// Keeps `key` for `account`, replacing one kept before (a code typed after a reset with a new key on another Mac).
   func save(_ key: SyncKey, account: String) throws
   func delete(account: String)
+  /// iCloud Keychain's copy of `account`'s key: nil
+  /// where this store keeps none.
+  func loadSynced(account: String) throws -> SyncKey?
+  /// Writes iCloud Keychain's copy, or replaces it in place. False where this store keeps none.
+  @discardableResult func saveSynced(_ key: SyncKey, account: String) throws -> Bool
+  /// Deletes iCloud Keychain's copy: on every device signed in to the same iCloud account.
+  func deleteSynced(account: String)
+}
+
+extension SyncKeyStore {
+  /// No iCloud Keychain copy: a file, or a store that isn't the Mac app's own.
+  public func loadSynced(account: String) throws -> SyncKey? { nil }
+  @discardableResult public func saveSynced(_ key: SyncKey, account: String) throws -> Bool { false }
+  public func deleteSynced(account: String) {}
 }
 
 extension SyncKeyStore {
@@ -236,11 +250,16 @@ public enum SyncKeyFailure: Error, Equatable {
   case keychain(OSStatus)
 }
 
-/// In the Keychain: a generic-password item of Dew's (service `com.dewbrowser.macos.sync-key`, account the Dew account's
-/// id), never synchronizable, this device only. On the Mac it's in the data-protection Keychain under Dew's own access
-/// group (`DewKeychainGroup.mac`, beside the session and Hindsight's keys: never the group the iOS app shares); the
-/// login keychain only for a build without one. iCloud Keychain's copy is later. The iOS app names its own group
-/// (`accessGroup`). No build kept it under the old team's names, so there's nothing to hand over.
+/// In the Keychain: a generic-password item of Dew's (service `com.dewbrowser.macos.sync-key`, account the Dew
+/// account's id), never synchronizable, this device only. On the Mac it's in the data-protection Keychain under Dew's
+/// own access group (`DewKeychainGroup.mac`, beside the session and Hindsight's keys: never the group the iOS app
+/// shares); the login keychain only for a build without one. The iOS app names its own group (`accessGroup`). No
+/// earlier build kept it under other names, so there's nothing to hand over.
+///
+/// iCloud Keychain's copy: the same service and account, synchronizable, in its own group
+/// (`DewKeychainGroup.sync`, which the AutoFill extension never lists), `AfterFirstUnlock` (a synchronizable item can't be
+/// this device only). Only the Mac app's store keeps one: the iOS app, naming its own group, doesn't; nor does a
+/// build without the data-protection Keychain.
 public struct KeychainSyncKeyStore: SyncKeyStore {
   public static let service = "com.dewbrowser.macos.sync-key"
   static let label = "Dew sync key"
@@ -249,9 +268,53 @@ public struct KeychainSyncKeyStore: SyncKeyStore {
   /// passwords extension's shared group never has it.
   let accessGroup: String?
 
+  /// The group iCloud Keychain's copy is in; nil: none kept.
+  let syncedGroup: String?
+
   public init(keychain: any KeychainItems = SystemKeychain(), accessGroup: String? = nil) {
     self.keychain = keychain
     self.accessGroup = accessGroup ?? keychain.accessGroup(DewKeychainGroup.mac)
+    syncedGroup = accessGroup == nil && keychain.hasDataProtectionKeychain ? keychain.accessGroup(DewKeychainGroup.sync) : nil
+  }
+
+  func syncedQuery(_ account: String, group: String) -> [String: Any] {
+    [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service, kSecAttrAccount as String: account,
+     kSecUseDataProtectionKeychain as String: true, kSecAttrAccessGroup as String: group, kSecAttrSynchronizable as String: true]
+  }
+
+  public func loadSynced(account: String) throws -> SyncKey? {
+    guard let syncedGroup else { return nil }
+    var read = syncedQuery(account, group: syncedGroup)
+    read[kSecReturnData as String] = true
+    read[kSecMatchLimit as String] = kSecMatchLimitOne
+    let (status, value) = keychain.copyMatching(read)
+    switch status {
+    case errSecItemNotFound: return nil
+    case errSecSuccess:
+      guard let data = value as? Data, data.count == 32 else { throw SyncKeyFailure.notAKey }
+      return SyncKey(key: SymmetricKey(data: data), account: account)
+    default: throw SyncKeyFailure.keychain(status)
+    }
+  }
+
+  @discardableResult public func saveSynced(_ key: SyncKey, account: String) throws -> Bool {
+    guard let syncedGroup else { return false }
+    let query = syncedQuery(account, group: syncedGroup)
+    let updated = keychain.update(query, [kSecValueData as String: key.data])
+    if updated == errSecSuccess { return true }
+    guard updated == errSecItemNotFound else { throw SyncKeyFailure.keychain(updated) }
+    var add = query
+    add[kSecValueData as String] = key.data
+    add[kSecAttrLabel as String] = Self.label
+    add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+    let added = keychain.add(add)
+    guard added == errSecSuccess else { throw SyncKeyFailure.keychain(added) }
+    return true
+  }
+
+  public func deleteSynced(account: String) {
+    guard let syncedGroup else { return }
+    _ = keychain.delete(syncedQuery(account, group: syncedGroup))
   }
 
   func query(_ account: String) -> [String: Any] {
@@ -325,12 +388,36 @@ public struct FileSyncKeyStore: SyncKeyStore {
   public func delete(account: String) { try? FileManager.default.removeItem(at: url(account)) }
 }
 
-/// In memory (tests).
+/// In memory (tests). `iCloud`: one iCloud Keychain shared by the Macs a test signs in to it; nil keeps no copy.
 public final class MemorySyncKeyStore: SyncKeyStore, @unchecked Sendable {
   private let lock = NSLock()
   private var keys: [String: SyncKey] = [:]
-  public init() {}
+  public var iCloud: MemoryICloudKeychain?
+  public init(iCloud: MemoryICloudKeychain? = nil) { self.iCloud = iCloud }
   public func load(account: String) throws -> SyncKey? { lock.withLock { keys[account] } }
   public func save(_ key: SyncKey, account: String) throws { lock.withLock { keys[account] = key } }
   public func delete(account: String) { lock.withLock { keys[account] = nil } }
+  public func loadSynced(account: String) throws -> SyncKey? { iCloud?.load(account) }
+  @discardableResult public func saveSynced(_ key: SyncKey, account: String) throws -> Bool {
+    guard let iCloud else { return false }
+    iCloud.save(key, account)
+    return true
+  }
+  public func deleteSynced(account: String) { iCloud?.save(nil, account) }
+}
+
+/// iCloud Keychain in memory (tests): what one Mac writes, the others read.
+public final class MemoryICloudKeychain: @unchecked Sendable {
+  private let lock = NSLock()
+  private var keys: [String: SyncKey] = [:]
+  /// Every write and delete, in order (account, the key's id or nil).
+  public private(set) var writes: [(account: String, keyID: String?)] = []
+  public init() {}
+  public func load(_ account: String) -> SyncKey? { lock.withLock { keys[account] } }
+  public func save(_ key: SyncKey?, _ account: String) {
+    lock.withLock {
+      keys[account] = key
+      writes.append((account, key?.id))
+    }
+  }
 }

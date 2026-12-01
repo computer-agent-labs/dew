@@ -441,6 +441,9 @@ extension KeychainItems {
 public enum DewKeychainGroup {
   public static let mac = "com.dewbrowser.macos"
   public static let shared = "com.dewbrowser.shared"
+  /// iCloud Keychain's copy of encrypted sync's key:
+  /// listed by Dew's Mac app and read by the iOS app, never by the AutoFill extension.
+  public static let sync = "com.dewbrowser.sync"
 }
 
 public struct SystemKeychain: KeychainItems {

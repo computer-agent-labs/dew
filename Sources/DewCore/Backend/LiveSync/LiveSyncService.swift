@@ -176,6 +176,13 @@ public final class LiveSyncService: LiveSyncTap {
   @ObservationIgnored public var sealsHistory = false
   /// Where this Mac keeps the account's key (nil: never sealed here, in tests that don't seal).
   @ObservationIgnored public var keyStore: (any SyncKeyStore)?
+  /// The key iCloud Keychain's copy was last found or written as this launch (nothing to do again for it).
+  @ObservationIgnored private var iCloudCopy: String?
+  /// A key made or sent again here this launch (`sealHistoryIfDue`), or confirmed by this launch's server answers (a sync
+  /// caught up in the account's epoch, `keyConfirmedThisLaunch`): only such a key replaces a different iCloud copy. A Mac
+  /// that relaunches with an old epoch's key, before it learns of a reset, has neither, so never overwrites the new one.
+  @ObservationIgnored private var keyMadeHere: String?
+  @ObservationIgnored private var keyConfirmedThisLaunch: String?
   /// This Mac's copy of the account's key.
   @ObservationIgnored private var historyKey: SyncKey? { didSet { hasHistoryKey = historyKey != nil; noteConfirmed() } }
   public private(set) var hasHistoryKey = false
@@ -923,6 +930,7 @@ public final class LiveSyncService: LiveSyncTap {
     }
     caughtUp = false
     settleAgentThreads()
+    await takeICloudKeyIfThere()
     do {
       do {
         try await exchange(token: token, same: same)
@@ -975,6 +983,11 @@ public final class LiveSyncService: LiveSyncTap {
         lastSynced = now()
         lastError = nil
         sync?.noteSynced()
+        // Caught up in the account's epoch with this Mac's key the server's: iCloud Keychain's copy may be put right.
+        if caughtUp, sealsRecords, let key = historyKey, keyConfirmedThisLaunch != key.id {
+          keyConfirmedThisLaunch = key.id
+          copyKeyToICloudIfDue()
+        }
         // The doorbell stopped sync while this round's last request was on its way: the reason stays.
         keepPauseReason()
       }
@@ -2142,7 +2155,44 @@ public final class LiveSyncService: LiveSyncTap {
   private func noteConfirmed() {
     let confirmed = sealsRecords
     if canMakeRecoveryCode != confirmed { canMakeRecoveryCode = confirmed }
+    copyKeyToICloudIfDue()
   }
+
+  // MARK: iCloud Keychain's copy
+
+  /// The account's key into iCloud Keychain, written (where missing) or replacing another key's, only once this launch
+  /// made it (or sent it again) or this launch's server answers confirmed it: a copy that isn't the account's heals.
+  /// Never from saved state alone: a relaunched Mac whose account was deleted elsewhere (its copy deleted, the server
+  /// refusing it) doesn't write its key back. Done once per key a launch.
+  private func copyKeyToICloudIfDue() {
+    guard sealsRecords, let key = historyKey, iCloudCopy != key.id, let accountID, let keyStore,
+          keyMadeHere == key.id || keyConfirmedThisLaunch == key.id else { return }
+    do {
+      let there = try keyStore.loadSynced(account: accountID.uuidString)
+      if there?.id == key.id {
+        iCloudCopy = key.id
+      } else {
+        try keyStore.saveSynced(key, account: accountID.uuidString)
+        iCloudCopy = key.id
+      }
+    } catch {
+      // Tried again next launch.
+      iCloudCopy = key.id
+      FlightJournal.shared.note(.syncError, note: "keychain synced copy")
+    }
+  }
+
+  /// A Mac without the account's key takes iCloud Keychain's copy when it's the key the account names (`keyId`, the
+  /// check a recovery code and another Mac's Allow pass): kept as its own, and everything downloaded again, readable. No
+  /// card or question; the join's card goes on its own. Read at each sync while the key is missing (a silent read).
+  private func takeICloudKeyIfThere() async {
+    guard needsHistoryKey, let want = accountKeyID, let accountID, let keyStore,
+          let key = try? keyStore.loadSynced(account: accountID.uuidString), key.id == want else { return }
+    iCloudCopy = key.id
+    keyRequests.stopAsking()
+    await adoptKey(key)
+  }
+
 
   /// The account's `synckey` rows into the state: which key seals its history, whether the first Mac finished, the
   /// recovery wrap.
@@ -2240,6 +2290,7 @@ public final class LiveSyncService: LiveSyncTap {
           return false
         }
       }
+      keyMadeHere = key.id
       historyKey = key
       let at = nowMS
       ledger.mutate { state -> Set<String> in

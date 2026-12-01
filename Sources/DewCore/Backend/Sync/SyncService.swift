@@ -98,6 +98,9 @@ public final class SyncService {
   @ObservationIgnored public weak var modals: ModalCenter?
   /// Live sync, which follows the account and these switches.
   @ObservationIgnored public weak var live: LiveSyncService?
+  /// Where this Mac keeps encrypted sync's key, live sync running or not (Delete account deletes iCloud Keychain's copy
+  /// with it).
+  @ObservationIgnored public var keyStore: (any SyncKeyStore)?
   /// Opens the recovery code page (the app's; Settings › Account › Sync's row).
   @ObservationIgnored public var openRecoveryCodePage: (@MainActor () -> Void)?
   @ObservationIgnored public var now: () -> Date = Date.init

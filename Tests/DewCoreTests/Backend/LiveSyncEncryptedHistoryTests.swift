@@ -684,6 +684,7 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     try await rounds(b)
     XCTAssertFalse(b.live.needsHistoryKey, "B carries on: no approval")
     XCTAssertEqual(try keysB.load(account: account)?.id, old)
+    XCTAssertTrue(server.rows(SyncJoin.collection).isEmpty, "nobody asked")
     XCTAssertNotNil(b.workspace("A's"), "B reads the new epoch")
     XCTAssertEqual(server.readableSealedValues(), [])
   }
@@ -801,6 +802,106 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     try await rounds(a)
     let left = try await a.history.unsyncedVisits(since: .distantPast, limit: 10)
     XCTAssertTrue(left.isEmpty, "the refused visit isn't kept to be sent again: \(left.count)")
+  }
+
+  // MARK: iCloud Keychain's copy
+
+  private func withICloud(_ cloud: MemoryICloudKeychain) {
+    keysA.iCloud = cloud
+    keysB.iCloud = cloud
+    a.configureLive = { [keysA] live in live.keyStore = keysA; live.sealsHistory = true }
+    b.configureLive = { [keysB] live in live.keyStore = keysB }
+  }
+
+  /// The Mac that seals writes the key there once the server has it; a new Mac takes it with no Allow and no code.
+  func testTheKeyGoesToICloudKeychainAndANewMacTakesItSilently() async throws {
+    let cloud = MemoryICloudKeychain()
+    withICloud(cloud)
+    Fixture.workspace("A's", in: a.library)
+    try await a.start()
+    try await rounds(a)
+    let key = try XCTUnwrap(a.live.accountKeyID)
+    XCTAssertEqual(cloud.load(account)?.id, key, "written once confirmed")
+    try await b.start()
+    try await rounds(b)
+    XCTAssertFalse(b.live.needsHistoryKey, "B took it")
+    XCTAssertEqual(try keysB.load(account: account)?.id, key, "kept as B's own")
+    XCTAssertNotNil(b.workspace("A's"), "and reads the account")
+    XCTAssertEqual(cloud.writes.count, 1, "nothing written again")
+  }
+
+  /// A copy that isn't the account's key heals once a Mac's key is confirmed by this launch's sync.
+  func testACopyThatIsntTheAccountsKeyIsPutRightOnceConfirmed() async throws {
+    let cloud = MemoryICloudKeychain()
+    withICloud(cloud)
+    try await a.start()
+    try await rounds(a)
+    let key = try XCTUnwrap(a.live.accountKeyID)
+    cloud.save(SyncKey.random(account: account), account)
+    try await a.relaunch()
+    try await rounds(a)
+    XCTAssertEqual(cloud.load(account)?.id, key, "replaced by A's confirmed key")
+  }
+
+  /// The account deleted elsewhere (its copy deleted, the server refusing this Mac). Relaunched, this
+  /// Mac's saved state still says its key is the account's, but nothing this launch confirmed it: no copy written back.
+  func testARelaunchedMacDoesntWriteADeletedAccountsKeyBack() async throws {
+    let cloud = MemoryICloudKeychain()
+    withICloud(cloud)
+    try await a.start()
+    try await rounds(a)
+    XCTAssertNotNil(cloud.load(account), "written once confirmed")
+    cloud.save(nil, account)
+    server.refusesRecords = true
+    try await a.relaunch()
+    try await rounds(a)
+    XCTAssertNil(cloud.load(account), "not written back")
+  }
+
+  /// A copy whose key isn't the one the account names is never taken: the Mac still asks.
+  func testAnotherKeyInICloudKeychainIsIgnored() async throws {
+    let cloud = MemoryICloudKeychain()
+    keysA.iCloud = nil
+    keysB.iCloud = cloud
+    try await a.start()
+    try await rounds(a)
+    cloud.save(SyncKey.random(account: account), account)
+    try await b.start()
+    try await rounds(b)
+    XCTAssertTrue(b.live.needsHistoryKey)
+    XCTAssertNil(try keysB.load(account: account))
+  }
+
+  /// A plain Reset account leaves the copy (the same key); one with a new key replaces it in place. A Mac relaunched
+  /// with the old key before it learns of the reset doesn't put the old one back, then takes the new one silently.
+  func testANewKeyReplacesTheCopyAndAnOldMacDoesntPutItsKeyBack() async throws {
+    let cloud = MemoryICloudKeychain()
+    withICloud(cloud)
+    try await a.start()
+    try await rounds(a)
+    try await b.start()
+    try await rounds(b)
+    let old = try XCTUnwrap(a.live.accountKeyID)
+    XCTAssertFalse(b.live.needsHistoryKey)
+
+    try await a.live.resetAccount(newKey: false)
+    try await rounds(a)
+    XCTAssertEqual(cloud.load(account)?.id, old, "a plain reset keeps it")
+    XCTAssertEqual(cloud.writes.count, 1)
+    try await rounds(b)
+
+    try await b.live.resetAccount(newKey: true)
+    try await rounds(b)
+    let new = try XCTUnwrap(b.live.accountKeyID)
+    XCTAssertNotEqual(new, old)
+    XCTAssertEqual(cloud.load(account)?.id, new, "replaced by the Mac that made it")
+
+    try await a.relaunch()
+    try await rounds(a)
+    XCTAssertEqual(cloud.load(account)?.id, new, "A's old key didn't go back")
+    XCTAssertEqual(a.live.accountKeyID, new)
+    XCTAssertFalse(a.live.needsHistoryKey, "A took the new one, no Allow, no code")
+    XCTAssertEqual(try keysA.load(account: account)?.id, new)
   }
 
   func testTwoMacsMakingKeysAtOnceEndWithOneAndNothingReadable() async throws {
@@ -1011,20 +1112,73 @@ final class SyncKeyKeychainTests: XCTestCase {
     XCTAssertEqual(added[kSecAttrAccessible as String] as? String, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String)
     XCTAssertEqual(try keys.load(account: "account-1")?.id, key.id)
   }
+
+  /// iCloud Keychain's copy: synchronizable, in Dew's sync group (never the Mac's own or the shared one), readable after
+  /// first unlock, beside this device's own item, which it leaves alone.
+  func testTheICloudCopyIsSynchronizableInItsOwnGroup() throws {
+    let keychain = ItemKeychain()
+    let keys = KeychainSyncKeyStore(keychain: keychain)
+    let mine = SyncKey(key: SymmetricKey(size: .bits256), account: "account-1")
+    let synced = SyncKey(key: SymmetricKey(size: .bits256), account: "account-1")
+    try keys.save(mine, account: "account-1")
+    XCTAssertTrue(try keys.saveSynced(synced, account: "account-1"))
+    let added = try XCTUnwrap(keychain.added.last)
+    XCTAssertEqual(added[kSecAttrAccessGroup as String] as? String, "TEAM.\(DewKeychainGroup.sync)")
+    XCTAssertEqual(added[kSecAttrSynchronizable as String] as? Bool, true)
+    XCTAssertEqual(added[kSecAttrAccessible as String] as? String, kSecAttrAccessibleAfterFirstUnlock as String)
+    XCTAssertEqual(added[kSecAttrService as String] as? String, KeychainSyncKeyStore.service)
+    XCTAssertEqual(try keys.loadSynced(account: "account-1")?.id, synced.id)
+    XCTAssertEqual(try keys.load(account: "account-1")?.id, mine.id, "this device's own item is another")
+    keys.deleteSynced(account: "account-1")
+    XCTAssertNil(try keys.loadSynced(account: "account-1"))
+    XCTAssertEqual(try keys.load(account: "account-1")?.id, mine.id)
+  }
+
+  /// The iOS app's store (its own group, named) and a build without the data-protection Keychain keep no iCloud copy.
+  func testOnlyTheMacAppsStoreKeepsAnICloudCopy() throws {
+    let key = SyncKey(key: SymmetricKey(size: .bits256), account: "account-1")
+    let phone = ItemKeychain()
+    XCTAssertFalse(try KeychainSyncKeyStore(keychain: phone, accessGroup: "TEAM.com.dewbrowser.ios").saveSynced(key, account: "account-1"))
+    XCTAssertTrue(phone.added.isEmpty)
+    let unprovisioned = ItemKeychain(dataProtection: false)
+    XCTAssertFalse(try KeychainSyncKeyStore(keychain: unprovisioned).saveSynced(key, account: "account-1"))
+    XCTAssertTrue(unprovisioned.added.isEmpty)
+  }
 }
 
-/// A Keychain that keeps what's added, by service and account, in memory.
+/// A Keychain that keeps what's added in memory, an item found by service, account, access group and whether it's
+/// synchronizable (a query without `kSecAttrSynchronizable` finds only items that aren't, as the Keychain does).
 private final class ItemKeychain: KeychainItems, @unchecked Sendable {
   private(set) var added: [[String: Any]] = []
-  var hasDataProtectionKeychain: Bool { true }
+  private var items: [[String: Any]] = []
+  let dataProtection: Bool
+  init(dataProtection: Bool = true) { self.dataProtection = dataProtection }
+  var hasDataProtectionKeychain: Bool { dataProtection }
   func accessGroup(_ name: String) -> String? { "TEAM.\(name)" }
+  private func matches(_ item: [String: Any], _ query: [String: Any]) -> Bool {
+    func s(_ d: [String: Any], _ k: CFString) -> String? { d[k as String] as? String }
+    return s(item, kSecAttrService) == s(query, kSecAttrService) && s(item, kSecAttrAccount) == s(query, kSecAttrAccount)
+      && s(item, kSecAttrAccessGroup) == s(query, kSecAttrAccessGroup)
+      && (item[kSecAttrSynchronizable as String] as? Bool ?? false) == (query[kSecAttrSynchronizable as String] as? Bool ?? false)
+  }
   func copyMatching(_ query: [String: Any]) -> (OSStatus, CFTypeRef?) {
-    guard let item = added.last(where: { $0[kSecAttrService as String] as? String == query[kSecAttrService as String] as? String
-      && $0[kSecAttrAccount as String] as? String == query[kSecAttrAccount as String] as? String }),
-      let data = item[kSecValueData as String] as? Data else { return (errSecItemNotFound, nil) }
+    guard let item = items.last(where: { matches($0, query) }), let data = item[kSecValueData as String] as? Data else {
+      return (errSecItemNotFound, nil)
+    }
     return (errSecSuccess, data as CFData)
   }
-  func add(_ attributes: [String: Any]) -> OSStatus { added.append(attributes); return errSecSuccess }
-  func update(_ query: [String: Any], _ attributes: [String: Any]) -> OSStatus { errSecItemNotFound }
-  func delete(_ query: [String: Any]) -> OSStatus { errSecSuccess }
+  func add(_ attributes: [String: Any]) -> OSStatus {
+    added.append(attributes)
+    items.append(attributes)
+    return errSecSuccess
+  }
+  func update(_ query: [String: Any], _ attributes: [String: Any]) -> OSStatus {
+    guard let i = items.lastIndex(where: { matches($0, query) }) else { return errSecItemNotFound }
+    items[i].merge(attributes) { $1 }
+    return errSecSuccess
+  }
+  func delete(_ query: [String: Any]) -> OSStatus {
+    items.removeAll { matches($0, query) }
+    return errSecSuccess
+  }
 }

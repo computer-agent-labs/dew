@@ -157,9 +157,14 @@ enum AccountPreferences {
 
   private static func deleteAccount(_ account: DewAccount, env: CommandEnvironment) {
     let context = env.context
+    // The account's sync key opens nothing once it's gone: iCloud Keychain's copy goes too, on every device.
+    let sync = env.backend?.sync
+    let syncAccount = sync?.currentAccountID
     Task { @MainActor in
       do {
         try await account.deleteAccount()
+        // From the key store itself: with live sync off too.
+        if let syncAccount { sync?.keyStore?.deleteSynced(account: syncAccount.uuidString) }
         context.showToast(ToastRequest(title: "Your Dew account was deleted", subtitle: "Your workspaces and pages stay on this Mac.",
                                        icon: "person.crop.circle.badge.xmark", sentiment: .positive))
       } catch {

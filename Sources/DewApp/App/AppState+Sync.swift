@@ -10,6 +10,7 @@ extension AppState {
                         keyStore: any SyncKeyStore) {
     let sync = SyncService(backend: backend, defaults: defaults, modals: modals)
     backend.sync = sync
+    sync.keyStore = keyStore
     installLiveSync(backend: backend, sync: sync, shortcuts: shortcuts, keyStore: keyStore)
     sync.start()
     // At launch the account's routing ran before sync existed (`installBackend`): a synced library on a new Mac turns
