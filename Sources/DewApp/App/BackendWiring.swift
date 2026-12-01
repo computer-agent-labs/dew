@@ -190,6 +190,8 @@ extension AppDelegate {
       if afterSignIn, let backend { backend.reports.clear(); Task { await backend.reports.refresh() } }
       // Signed in, however: what asked for the account has its answer.
       if afterSignIn { backend?.signInAsk = nil }
+      // A plan's link from the landing page that asked for the account goes on.
+      if afterSignIn, let app { AppExtras.backendWiring?.signedIn(app) }
       app?.reconcileAccountOnboarding()
       app?.offerSigmaOSDataIfNeeded()
       // Classic sidebar's switch: the account's flag, as the server says now.
