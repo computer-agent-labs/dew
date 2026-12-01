@@ -65,6 +65,57 @@ final class LegacyImportServiceTests: XCTestCase {
     XCTAssertEqual(library.allTabs.count, 3)
   }
 
+  func testSharedWithMePagesGoToTheTopOfJunkDrawerAndRestoreTheCurrentWorkspace() throws {
+    let library = BrowserLibrary()
+    let quick = library.ensureQuick()
+    var source = snapshot()
+    var shared = source.workspaces[0]
+    shared.id = LegacyWorkspace.sharedWithMeID
+    shared.title = "Shared with me"
+    shared.isSharedWithMe = true
+    source.workspaces = [shared]
+    source.currentWorkspaceID = shared.id
+
+    let existing = Fixture.tab("https://existing.example", in: quick)
+    quick.primaryTab = existing
+    let duplicate = BrowserTab(id: shared.tabs[2].id, url: URL(string: "https://existing.example/side"))
+    duplicate.displayInSideView = true
+    quick.addToTabs(duplicate)
+    quick.secondaryTab = duplicate
+
+    let summary = try LegacyImportService(library: library, database: try AppDatabase.inMemory()).apply(source)
+    XCTAssertEqual(summary.tabs, 2)
+    XCTAssertEqual(quick.tabs.map(\.id), shared.tabs.prefix(2).map(\.id) + [existing.id, duplicate.id])
+    XCTAssertEqual(quick.tabs.first { $0.id == shared.tabs[1].id }?.parent?.id, shared.tabs[0].id)
+    XCTAssertTrue(quick.primaryTab === existing)
+    XCTAssertTrue(quick.secondaryTab === duplicate)
+    XCTAssertTrue(library.currentWorkspace === quick)
+    XCTAssertNil(library.workspace(withID: shared.id))
+  }
+
+  func testPrivateSharedWithMeImportsAndBecomesCurrentUnderANewID() throws {
+    let library = BrowserLibrary()
+    var source = snapshot()
+    var shared = source.workspaces[0]
+    shared.id = LegacyWorkspace.sharedWithMeID
+    shared.title = "Shared with me"
+    shared.isSharedWithMe = true
+    shared.isPrivate = true
+    source.workspaces = [shared]
+    source.currentWorkspaceID = shared.id
+
+    try LegacyImportService(library: library, database: try AppDatabase.inMemory()).apply(source)
+    let imported = try XCTUnwrap(library.currentWorkspace)
+    XCTAssertNotEqual(imported.id, shared.id)
+    XCTAssertFalse(imported.isSpecial)
+    XCTAssertTrue(imported.isPrivate)
+    XCTAssertEqual(imported.tabs.map(\.id), shared.tabs.map(\.id))
+    XCTAssertTrue(imported.tabs.allSatisfy(\.isPrivatePage))
+    XCTAssertEqual(imported.primaryTab?.id, shared.primaryTabID)
+    XCTAssertEqual(imported.secondaryTab?.id, shared.secondaryTabID)
+    XCTAssertNil(library.workspace(withID: shared.id))
+  }
+
   /// The same history brought again under another marker (the cloud session after the local store, a store without its
   /// metadata) adds no visits and no counts; a newer copy with one more visit adds that one and its share of the counts.
   func testHistoryBroughtAgainUnderAnotherMarkerIsNotDoubled() throws {
