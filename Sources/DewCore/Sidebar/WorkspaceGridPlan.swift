@@ -24,7 +24,11 @@ public struct WorkspaceGridPlan: Equatable, Sendable {
   public var rows = 1
   public var allRows = 1
 
-  public var isLine: Bool { allRows == 1 }
+  /// The list look (a debug variant, `WorkspaceRowLayout`): one workspace a line, its icon and then its name, the
+  /// chip as wide as the row.
+  public var isList = false
+
+  public var isLine: Bool { allRows == 1 && !isList }
   public var scrolls: Bool { allRows > rows }
 
   /// A tile's cell (its chip).
@@ -45,12 +49,27 @@ public struct WorkspaceGridPlan: Equatable, Sendable {
   /// One line's height.
   public static let lineHeight: CGFloat = 2 * inset + rowPitch
 
+  // The list: lines 32 pt apart, their 28 pt chips 6 pt in from the panel's sides, top and bottom; six lines in view,
+  // then they scroll.
+  public static let listPitch: CGFloat = 32
+  public static let listEdge: CGFloat = 6
+  public static let listMaximumRows = 6
+
+  /// From one row's top to the next's (this plan's look).
+  public var pitch: CGFloat { isList ? Self.listPitch : Self.rowPitch }
+  /// From the panel's top to the first row's slot.
+  public var top: CGFloat { isList ? Self.listEdge - (Self.listPitch - Self.cell) / 2 : Self.inset }
+  /// From the panel's sides to the cells.
+  public var side: CGFloat { isList ? Self.listEdge : Self.edge }
+  /// How much of the next row shows when they scroll.
+  public var peekHeight: CGFloat { isList ? Self.listPitch / 2 : Self.peek }
+
   /// The panel's height: its rows in view, and a peek of the next when they scroll.
   public var height: CGFloat {
-    scrolls ? Self.inset + CGFloat(rows) * Self.rowPitch + Self.peek : 2 * Self.inset + CGFloat(rows) * Self.rowPitch
+    scrolls ? top + CGFloat(rows) * pitch + peekHeight : 2 * top + CGFloat(rows) * pitch
   }
   /// All the rows' height (what scrolls).
-  public var contentHeight: CGFloat { 2 * Self.inset + CGFloat(allRows) * Self.rowPitch }
+  public var contentHeight: CGFloat { 2 * top + CGFloat(allRows) * pitch }
 
   /// How many tiles fit across `width`, `gap` apart at least.
   public static func across(width: CGFloat) -> Int { max(3, Int((width - 2 * edge + gap) / (cell + gap))) }
@@ -58,7 +77,15 @@ public struct WorkspaceGridPlan: Equatable, Sendable {
   /// - Parameters:
   ///   - workspaces: the regular workspaces, in the row's order.
   ///   - across: tiles that fit side by side (`across(width:)`).
-  public init(_ workspaces: [UUID], across: Int) {
+  ///   - list: one workspace a line (the list look).
+  public init(_ workspaces: [UUID], across: Int, list: Bool = false) {
+    if list {
+      isList = true
+      allRows = max(1, workspaces.count)
+      rows = min(Self.listMaximumRows, allRows)
+      cells = workspaces.enumerated().map { Cell(id: $1, column: 0, row: $0) }
+      return
+    }
     let across = max(3, across)
     func rowsNeeded(_ count: Int, per: Int) -> Int { max(1, Int((Double(count) / Double(per)).rounded(.up))) }
     if workspaces.count <= across {
@@ -81,6 +108,9 @@ public struct WorkspaceGridPlan: Equatable, Sendable {
   /// A tile's slot in the panel (before scrolling): its cell in the middle, half the gap around it, never wider than
   /// it's tall (so the first and last slots stay inside the panel).
   public func slot(_ cell: Cell, width: CGFloat) -> CGRect {
+    if isList {
+      return CGRect(x: Self.listEdge, y: top + CGFloat(cell.row) * pitch, width: max(Self.cell, width - 2 * Self.listEdge), height: pitch)
+    }
     let step = step(width: width)
     let midX = columns > 1 ? Self.edge + Self.cell / 2 + CGFloat(cell.column) * step : width / 2
     let slotWidth = min(step, Self.slotHeight)

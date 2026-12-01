@@ -31,7 +31,7 @@ enum WorkspaceRowSlots {
 
   /// Where the tiles go across `width` (`WorkspaceGridPlan`).
   @MainActor static func plan(_ app: AppState, width: CGFloat) -> WorkspaceGridPlan {
-    WorkspaceGridPlan(regular(app).map(\.id), across: WorkspaceGridPlan.across(width: width))
+    WorkspaceGridPlan(regular(app).map(\.id), across: WorkspaceGridPlan.across(width: width), list: WorkspaceRowLayout.shared.isList)
   }
 
   @MainActor static func byID(_ app: AppState) -> [UUID: Workspace] {
@@ -43,5 +43,19 @@ enum WorkspaceRowSlots {
     var out: [UUID: Int] = [:]
     for (i, ws) in app.drawnWorkspaces.prefix(9).enumerated() { out[ws.id] = i + 1 }
     return out
+  }
+}
+
+/// The workspace row's look, a debug variant: the grid (the default), or one workspace a line, its icon and then its
+/// name. Switched with the default `DewWorkspaceRowLayout`
+/// (`defaults write com.dewbrowser.macos DewWorkspaceRowLayout list`, or the launch argument
+/// `-DewWorkspaceRowLayout list`); the E2E captures switch it in place, and the row, reading it in its observation,
+/// lays out again.
+@MainActor @Observable final class WorkspaceRowLayout {
+  static let shared = WorkspaceRowLayout()
+  var isList: Bool
+
+  init(defaults: UserDefaults = .standard) {
+    isList = defaults.string(forKey: "DewWorkspaceRowLayout") == "list"
   }
 }

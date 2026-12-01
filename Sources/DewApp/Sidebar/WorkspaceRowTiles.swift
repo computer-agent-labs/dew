@@ -224,10 +224,22 @@ class WorkspaceRowTileBase: NSView {
     needsLayout = true
   }
 
-  /// The 28 pt cell, centred in the slot.
+  /// Drawn as a line of the list look (`WorkspaceRowLayout`): the chip the slot's width, the icon at its left.
+  var isListLine: Bool { false }
+
+  /// The 28 pt cell, centred in the slot (the list's: as wide as the slot).
   var cell: CGRect {
-    CGRect(x: (bounds.width - WorkspaceRowSlots.cell) / 2, y: (bounds.height - WorkspaceRowSlots.cell) / 2,
-           width: WorkspaceRowSlots.cell, height: WorkspaceRowSlots.cell)
+    if isListLine {
+      return CGRect(x: 0, y: (bounds.height - WorkspaceRowSlots.cell) / 2, width: bounds.width, height: WorkspaceRowSlots.cell)
+    }
+    return CGRect(x: (bounds.width - WorkspaceRowSlots.cell) / 2, y: (bounds.height - WorkspaceRowSlots.cell) / 2,
+                  width: WorkspaceRowSlots.cell, height: WorkspaceRowSlots.cell)
+  }
+
+  /// The icon's 28 pt box: the cell (the list's: at its left).
+  var iconBox: CGRect {
+    let cell = self.cell
+    return CGRect(x: cell.minX, y: cell.minY, width: WorkspaceRowSlots.cell, height: WorkspaceRowSlots.cell)
   }
 
   /// The id `WorkspaceRowController` hovers and focuses this tile by (nil: none).
@@ -325,6 +337,8 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
   /// fade-out uses the exact `frameHighlight` colour without subscribing idle tiles to Magic palette flips.
   private var fadeOutHighlight: NSColor?
   private let icon = StillLayer()
+  /// The list look's name, after the icon.
+  private let name = CATextLayer()
   /// Dew's own workspaces' glyph (`SpecialWorkspaceGlyph`), in place of the icon's picture (made on first use).
   private var springGlyph: SpringGlyph?
   private let corner = StillLayer()
@@ -349,6 +363,12 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
       content.addSublayer(l)
     }
     icon.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+    name.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "hidden": NSNull(),
+                    "foregroundColor": NSNull(), "string": NSNull()]
+    name.truncationMode = .end
+    name.isWrapped = false
+    name.isHidden = true
+    content.addSublayer(name)
     dot.cornerRadius = 3
     addSubview(badge)
     setAccessibilityRole(.button)
@@ -360,7 +380,8 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
       HintAnchors.tag(self, .homeWorkspaceTile, of: workspace.id)
     }
     let tip = ToolTip(on: self, app: app, side: .below) { [weak self] in
-      guard let self, !self.inBottomBar, self.controller.isSettledIdle else { return [] }
+      // The list shows the name already.
+      guard let self, !self.inBottomBar, !self.shown.list, self.controller.isSettledIdle else { return [] }
       return [self.tip]
     }
     tip.showWhen = { [weak self] in self.map { $0.isHovered } ?? false }
@@ -382,6 +403,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
   }
 
   override var tileID: UUID? { workspace.id }
+  override var isListLine: Bool { shown.list }
 
   // In the bottom bar, its button takes every click.
   override func hitTest(_ point: NSPoint) -> NSView? { inBottomBar ? nil : super.hitTest(point) }
@@ -424,6 +446,8 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
     var dropTileColor = NSColor.clear
     var frameHighlight = NSColor.clear
     var accent = NSColor.clear
+    /// A line of the list look (`WorkspaceRowLayout`; never the bottom bar's).
+    var list = false
 
     init() {}
 
@@ -449,6 +473,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
       agentsNeedYou = ws.agentsNeedYou
       agentsWorking = ws.isAgents && !ws.isGrayedOut
       title = ws.displayTitle
+      list = WorkspaceRowLayout.shared.isList && !tile.inBottomBar
       settledIdle = controller.isSettledIdle
       showNumbers = app.sidebar.showWorkspaceNumbers
       fullyVisible = controller.fullyVisibleSlots
@@ -564,7 +589,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     let shown = self.shown
-    let cell = self.cell
+    let cell = self.cell, box = iconBox
     content.frame = bounds
     // The chip: the workspace tiles' selected colour when lit (current, a page's drop target, the dragged tile's place),
     // the frame's hover chip while hovered (not during a drag).
@@ -593,7 +618,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
       // Dew's own workspaces draw their glyph like the All workspaces box beside them (`SpringGlyph(size: 24 * k)` in the
       // icon's 20 * k frame): quiet at rest, its parts springing out on hover (not during a drag);
       // Agents' in the accent while a chat works (`specialWorkspaceGlyphLook`).
-      layoutGlyph(glyph, cell: cell, appearance: appearance, scale: scale)
+      layoutGlyph(glyph, cell: box, appearance: appearance, scale: scale)
     } else if let springGlyph {
       springGlyph.stop()
       springGlyph.layer.isHidden = true
@@ -614,7 +639,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
       // itself sits at a fraction of a point (a slot is the row's width over its columns), so the icon is rounded in
       // the window's pixels, not the tile's.
       let half = WorkspaceRowSlots.iconSize / 2
-      iconFrame = drawn.frame.offsetBy(dx: cell.midX - half + overflow, dy: cell.midY - half)
+      iconFrame = drawn.frame.offsetBy(dx: box.midX - half + overflow, dy: box.midY - half)
       resnap()
     }
     // Grayed out (Quick, empty): 45 %, a little less (70 %) while it's the one shown or under the pointer (60 / 80 % light).
@@ -624,7 +649,8 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
     let s: CGFloat = shownElsewhere ? 0.92 : 1
     icon.setAffineTransform(CGAffineTransform(scaleX: s, y: s))
     // Its corner: a dot when it has something new, else the hat and glasses (incognito with an icon of its own).
-    layoutCorner(cell: cell, appearance: appearance, scale: scale)
+    layoutCorner(cell: box, appearance: appearance, scale: scale)
+    layoutName(after: box, in: cell, appearance: appearance, scale: scale)
     content.opacity = isDragPlaceholder ? 0.4 : 1
     layoutRing(appearance: appearance)
     // Its number, not the tile's own: only once the row is open and still, only on a tile wholly in view; at 80 %, 6 pt
@@ -632,7 +658,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
     let showsNumber = shown.settledIdle && shown.showNumbers && (place.map { shown.fullyVisible.contains($0) } ?? true)
     badge.isHidden = !(showsNumber && number != nil)
     if showsNumber, let number {
-      badge.show(number, inCornerOf: cell)
+      badge.show(number, inCornerOf: box)
       let size = badge.frame.size
       var t = CATransform3DMakeTranslation(size.width / 2, size.height / 2, 0)
       t = CATransform3DScale(t, 0.8, 0.8, 1)
@@ -644,6 +670,20 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
       // pixel left and up of the reference).
       if let layer { badge.frame = onWindowPixels(badge.frame, in: layer) }
     }
+  }
+
+  /// The list look's name: 13 pt medium, from 4 pt after the icon's box to 8 pt before the cell's end, centred on it;
+  /// secondary while the workspace is grayed out.
+  private func layoutName(after box: CGRect, in cell: CGRect, appearance: NSAppearance, scale: CGFloat) {
+    name.isHidden = !shown.list
+    guard shown.list else { return }
+    let font = NSFont.systemFont(ofSize: 13, weight: .medium)
+    let ink = shown.grayedOut ? NSColor.secondaryLabelColor : NSColor.labelColor
+    name.string = NSAttributedString(string: shown.title, attributes: [.font: font, .foregroundColor: ink.cgColor(in: appearance)])
+    name.contentsScale = scale
+    let lineHeight = ceil(font.ascender - font.descender + font.leading)
+    let x = box.maxX + 4
+    name.frame = onWindowPixels(CGRect(x: x, y: cell.midY - lineHeight / 2, width: max(0, cell.maxX - 8 - x), height: lineHeight), in: content)
   }
 
   /// The glyph, 24 * k square, centred on the cell: in the icon's layer (its picture cleared), so the icon's sink and gray

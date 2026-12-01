@@ -60,9 +60,12 @@ final class WorkspaceRowView: NSView {
   /// observation: the plan is worked out from these and the row's width, so `layout()` reads no app state.
   private struct PlanIDs: Equatable {
     var regular: [UUID] = []
+    /// The list look (`WorkspaceRowLayout`).
+    var list = false
     init() {}
     @MainActor init(_ app: AppState) {
       regular = WorkspaceRowSlots.regular(app).map(\.id)
+      list = WorkspaceRowLayout.shared.isList
     }
   }
   private var planIDs = PlanIDs()
@@ -280,7 +283,7 @@ final class WorkspaceRowView: NSView {
   /// Where the tiles go for the panel's width now (`WorkspaceGridPlan`).
   private var plan: WorkspaceGridPlan {
     // `WorkspaceRowSlots.plan(app, width:)`, from the ids its observation kept.
-    WorkspaceGridPlan(planIDs.regular, across: WorkspaceGridPlan.across(width: bounds.width))
+    WorkspaceGridPlan(planIDs.regular, across: WorkspaceGridPlan.across(width: bounds.width), list: planIDs.list)
   }
 
   // The row moved (its applets above grew, the swipe docked): its tiles keep their frames, so their glyphs snap again.
@@ -401,7 +404,7 @@ final class WorkspaceRowView: NSView {
     let across = max(1, plan.columns)
     // A row's cell under an edge's fade (12 pt above, 16 pt below, `updateEdgeFades`) doesn't count.
     let above: CGFloat = clip.minY > 0.5 ? 12 : 0, below: CGFloat = clip.minY < maxScroll - 0.5 ? 16 : 0
-    let pitch = WorkspaceGridPlan.rowPitch, edge = WorkspaceGridPlan.edge
+    let pitch = plan.pitch, edge = plan.top + (pitch - WorkspaceGridPlan.cell) / 2
     let first = max(0, Int(((clip.minY + above - edge) / pitch).rounded(.up)))
     let last = Int(((clip.maxY - below - edge - WorkspaceGridPlan.cell) / pitch).rounded(.down))
     let range = first * across..<max(first, last + 1) * across
@@ -426,8 +429,8 @@ final class WorkspaceRowView: NSView {
     guard let cell = plan.cells.first(where: { $0.id == workspace.id }) else { return }
     let clip = scroll.contentView.bounds
     let slot = plan.slot(cell, width: bounds.width)
-    let top = cell.row > 0 ? slot.minY - WorkspaceGridPlan.peek : 0
-    let bottom = cell.row < plan.allRows - 1 ? slot.maxY + WorkspaceGridPlan.peek : plan.contentHeight
+    let top = cell.row > 0 ? slot.minY - plan.peekHeight : 0
+    let bottom = cell.row < plan.allRows - 1 ? slot.maxY + plan.peekHeight : plan.contentHeight
     if top < clip.minY {
       scroll(to: top)
     } else if bottom > clip.maxY {
@@ -490,7 +493,7 @@ final class WorkspaceRowView: NSView {
     // The "+" and Dew's own aren't the row's (the sidebar's bottom bar's, `SidebarCreateButton` and
     // `SidebarBottomWorkspaceButton`): their frames are left alone.
     for placed in plan.cells {
-      frames.workspaces[placed.id] = toWindow(cell(plan.slot(placed, width: bounds.width)), from: regularHost)
+      frames.workspaces[placed.id] = toWindow(cell(plan.slot(placed, width: bounds.width), list: plan.isList), from: regularHost)
       frames.scrollingWorkspaceIDs.insert(placed.id)
     }
     frames.workspaceListViewport = toWindow(scroll.contentView.bounds, from: scroll.contentView)
@@ -505,9 +508,10 @@ final class WorkspaceRowView: NSView {
 
   private var lastFramesSnapshot = ""
 
-  /// A slot's 28 pt cell.
-  private func cell(_ slot: CGRect) -> CGRect {
-    CGRect(x: slot.midX - WorkspaceRowSlots.cell / 2, y: slot.minY + WorkspaceRowSlots.insetY, width: WorkspaceRowSlots.cell, height: WorkspaceRowSlots.cell)
+  /// A slot's 28 pt cell (the list's: the slot's width).
+  private func cell(_ slot: CGRect, list: Bool) -> CGRect {
+    if list { return CGRect(x: slot.minX, y: slot.minY + (slot.height - WorkspaceRowSlots.cell) / 2, width: slot.width, height: WorkspaceRowSlots.cell) }
+    return CGRect(x: slot.midX - WorkspaceRowSlots.cell / 2, y: slot.minY + WorkspaceRowSlots.insetY, width: WorkspaceRowSlots.cell, height: WorkspaceRowSlots.cell)
   }
 
   /// The tile whose cell is at `point` (the row's coordinates) as the row is on screen now: a scrolling one only where
@@ -517,7 +521,7 @@ final class WorkspaceRowView: NSView {
     let plan = plan
     guard scroll.frame.contains(point) else { return nil }
     let local = CGPoint(x: point.x - scroll.frame.minX, y: point.y - scroll.frame.minY + scroll.contentView.bounds.minY)
-    return plan.cells.first { cell(plan.slot($0, width: bounds.width)).contains(local) }?.id
+    return plan.cells.first { cell(plan.slot($0, width: bounds.width), list: plan.isList).contains(local) }?.id
   }
 
   // MARK: Hit testing

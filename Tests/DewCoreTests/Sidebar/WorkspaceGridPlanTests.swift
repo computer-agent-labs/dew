@@ -78,6 +78,29 @@ final class WorkspaceGridPlanTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(cells[1].minX - cells[0].maxX, 18, "columns at least as far apart")
   }
 
+  /// The list look: a line each, the chips 6 pt in from every side, six lines in view and then half of the next.
+  func testTheListIsALineEachAndScrollsPastSix() {
+    let width: CGFloat = 250
+    let few = WorkspaceGridPlan(ids(3), across: 5, list: true)
+    XCTAssertEqual(few.cells.map(\.row), [0, 1, 2])
+    XCTAssertFalse(few.isLine)
+    XCTAssertFalse(few.scrolls)
+    let chips = few.cells.map { cell -> CGRect in
+      let slot = few.slot(cell, width: width)
+      return CGRect(x: slot.minX, y: slot.midY - 14, width: slot.width, height: 28)
+    }
+    XCTAssertEqual(chips[0].minX, 6, accuracy: 0.001, "left")
+    XCTAssertEqual(width - chips[0].maxX, 6, accuracy: 0.001, "right")
+    XCTAssertEqual(chips[0].minY, 6, accuracy: 0.001, "top")
+    XCTAssertEqual(few.height - chips[2].maxY, 6, accuracy: 0.001, "bottom")
+    XCTAssertEqual(chips[1].minY - chips[0].maxY, 4, accuracy: 0.001, "lines 4 pt apart")
+    let many = WorkspaceGridPlan(ids(9), across: 5, list: true)
+    XCTAssertTrue(many.scrolls)
+    XCTAssertEqual(many.rows, 6)
+    XCTAssertEqual(many.height, 4 + 6 * 32 + 16)
+    XCTAssertEqual(many.contentHeight, 8 + 9 * 32)
+  }
+
   func testAcross() {
     XCTAssertEqual(WorkspaceGridPlan.across(width: 250), 5)
     XCTAssertEqual(WorkspaceGridPlan.across(width: 288), 6)

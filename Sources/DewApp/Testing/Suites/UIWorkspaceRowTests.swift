@@ -1036,6 +1036,61 @@ extension UISuites {
       }
     }
 
+    // The list look (`WorkspaceRowLayout`, a debug variant): a workspace a line, its icon and then its name, the chips
+    // the row's width 6 pt in from every side; six lines in view, then they scroll. Captured light and dark.
+    s.test("workspace row list: a line each, icon then name, the chips the row's width 6 pt in from the sides; six in view, then they scroll",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
+      let layout = WorkspaceRowLayout.shared
+      let wasList = layout.isList
+      layout.isList = true
+      ctx.onCleanup { layout.isList = wasList }
+      let (scheme, appearance) = (app.preferences.colorScheme, NSApp.appearance)
+      ctx.onCleanup { app.preferences.colorScheme = scheme; NSApp.appearance = appearance }
+      let row = try ctx.unwrap(app.workspaceRow, "row controller")
+      let start = try ctx.unwrap(app.currentWorkspace, "a current workspace")
+      ctx.onCleanup { app.actions.goToWorkspace(start) }
+      let named: [(String, String)] = [("Playful Picasso", "🎨"), ("Side projects", "🔥"), ("YC", "🟧"), ("Work", "🧑‍💻"),
+                                       ("Reading", "📖"), ("New stuff", "🆕"), ("Mischief", "😈"), ("Robots", "🤖"),
+                                       ("Rabbit holes", "😵‍💫"), ("Garden", "🌿"), ("Tools", "🛠️")]
+      for (i, (title, icon)) in named.enumerated() {
+        let made = try await ctx.workspace(d, "List \(i)", tree: [("l\(i)", [])])
+        ctx.onCleanup { await d.e2eDeleteWorkspace(id: made.ws) }
+        let ws = try ctx.unwrap(WorkspaceRowSlots.regular(app).first { $0.id.uuidString == made.ws }, "workspace \(title)")
+        app.actions.editWorkspace(ws, title: title, icon: icon)
+      }
+      let picasso = try ctx.unwrap(WorkspaceRowSlots.regular(app).first { $0.title == "Playful Picasso" }, "Playful Picasso")
+      await d.e2eSelectWorkspace(id: picasso.id.uuidString)
+      try await ctx.waitUntil("on Playful Picasso", timeout: 3) { app.currentWorkspace === picasso }
+      await ctx.sleep(0.4)
+      let plan = WorkspaceRowSlots.plan(app, width: row.rowFrame.width)
+      ctx.log("list plan: \(plan.rows) lines of \(plan.allRows), width \(row.rowFrame.width)")
+      ctx.expect(plan.isList && plan.rows == WorkspaceGridPlan.listMaximumRows && plan.scrolls, "six lines in view, more below")
+      ctx.expectEqual(row.rowFrame.height, plan.height, "the row is as tall as its lines")
+      for look in ["light", "dark"] {
+        app.preferences.colorScheme = look == "dark" ? .dark : .light
+        NSApp.appearance = NSAppearance(named: look == "dark" ? .darkAqua : .aqua)
+        await ctx.sleep(0.4)
+        row.iconClicked()
+        try await ctx.waitUntil("the row opens (\(look))", timeout: 4) { row.isInteractive }
+        await ctx.sleep(0.6)
+        _ = ctx.capture(w, "workspace-row-list-\(look)")
+        if look == "light" {
+          let frames = app.sidebar.dropFrames
+          let flow = plan.cells.compactMap { frames.visibleWorkspaceFrame($0.id) }.filter { $0.height > WorkspaceRowSlots.cell - 1 }
+          let rowFrame = try ctx.unwrap(row.rowFrameInWindow, "the row's frame")
+          ctx.expect(flow.count >= 5, "at least five whole lines in view", "\(flow.count)")
+          ctx.expect(flow.allSatisfy { abs($0.minX - rowFrame.minX - WorkspaceGridPlan.listEdge) < 0.5
+            && abs(rowFrame.maxX - $0.maxX - WorkspaceGridPlan.listEdge) < 0.5 }, "every chip the row's width, 6 pt in", "\(flow) in \(rowFrame)")
+          ctx.expect(abs((flow.map(\.minY).min() ?? 0) - rowFrame.minY - WorkspaceGridPlan.listEdge) < 0.5, "the first line 6 pt down")
+        }
+        row.iconClicked()
+        try await ctx.waitUntil("the row closes (\(look))", timeout: 4) { !row.isVisible }
+      }
+    }
+
     // The adaptive grid. Opened by the icon's own action, not a hover, so it runs with another app
     // in front.
     s.test("workspace row grid: many workspaces fill balanced rows 12 pt in from every side (no Junk drawer or Agent hub, no +: they're in the bottom bar), the current one's row scrolls into view",
