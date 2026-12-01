@@ -796,7 +796,7 @@ public enum TourScript {
         return TourCopy(subtitle: "", title: "Your setup is ready", body: body, bodyWithoutKey: body)
       case .editingElsewhere:
         let body = "Tell Dew Agent what to change in your setup. Show the chat to go on."
-        return TourCopy(subtitle: "", title: "Dew Agent is waiting for you", body: body, bodyWithoutKey: body)
+        return TourCopy(subtitle: "", title: "Dew Agent needs you", body: body, bodyWithoutKey: body)
       case .couldNot(let why):
         let body = "\(why) Find Set Up with Dew in Lazy Search."
         return TourCopy(subtitle: "", title: "Couldn't sort your pages", body: body, bodyWithoutKey: body)
