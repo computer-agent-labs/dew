@@ -40,7 +40,7 @@ extension UIAnchors {
     // Sidebar
     Entry("sidebar", "The sidebar: the workspace's pages, folders and favorites."),
     Entry("sidebar.workspaceTitle", "The workspace's name at the top of the sidebar."),
-    Entry("sidebar.newWorkspace", "New workspace, under the workspaces on the sidebar's edge."),
+    Entry("sidebar.newWorkspace", "New workspace: the sidebar's bottom-corner +, then New Workspace (\(Preferences.classicSidebarTitle()) on: the + under the workspaces)."),
     Entry("sidebar.allWorkspaces", "All workspaces: every workspace on one screen, to switch, search or arrange them."),
     Entry("sidebar.workspaceActions", "The row with Tidy and Clear, under the pinned pages."),
     Entry("sidebar.tidy", "Tidy: puts the workspace's related pages together, and a big group in a folder. It can be undone."),

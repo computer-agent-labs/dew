@@ -100,6 +100,9 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
     })
     updateAccessibility()
     ViewAnchors.tag(self, "sidebar.create")
+    // New workspace for the guides, in the sidebar with the workspace row (this button is only there): its menu's first
+    // item. With the workspace column it's the column's "+" (`WorkspaceColumn`).
+    ViewAnchors.anchor(self, "sidebar.newWorkspace")
     // The Create menu's tip points at the "+" (`.hintAnchor(.sidebarCreateButton)`).
     HintAnchors.tag(self, .sidebarCreateButton)
   }

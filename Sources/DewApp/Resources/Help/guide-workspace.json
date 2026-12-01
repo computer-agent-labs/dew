@@ -5,7 +5,7 @@
   "steps": [
     {
       "point": "sidebar.newWorkspace",
-      "note": "Click + for a new workspace: one project's pages, kept together.",
+      "note": "Click + for a new workspace (New Workspace, if it shows a menu): one project's pages, kept together.",
       "until": "workspace.added"
     },
     {
@@ -14,6 +14,6 @@
       "until": "workspace.named"
     }
   ],
-  "done": "Switch workspaces with their icons on the sidebar's edge.",
+  "done": "Switch workspaces from the workspace's name above its pages, or their icons on the sidebar's edge.",
   "doItForMe": "Make a workspace"
 }
