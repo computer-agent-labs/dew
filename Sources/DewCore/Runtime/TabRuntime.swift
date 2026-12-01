@@ -4267,6 +4267,11 @@ public final class TabRuntime {
     if workspace?.isPrivate == true, !browser.profile.isIncognito, engine.extensionsSeePrivatePages {
       workspace = library.workspaceToOpen(onEngineProfile: browser.profile) ?? (browser.profile == .shared ? actions.ensureQuick() : workspace)
     }
+    // Nor in the Agents hub, which holds agents' chats and their pages: the workspace on its profile used last, else
+    // Quick, as a shared applet's links go.
+    if let current = workspace, current.isAgents {
+      workspace = library.workspaceToOpen(onEngineProfile: browser.profile) ?? actions.ensureQuick()
+    }
     let foreground = disposition != .newBackgroundTab
     // Another workspace is switched to only once the page has Chrome's browser (`openChildTab`).
     let here = workspace == nil || workspace === library.currentWorkspace

@@ -1619,6 +1619,37 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(ws.tabs[0].liveState.hasBrowser)
   }
 
+  /// An extension's tab (`chrome.tabs.create`) while the Agents hub is current never lands in the hub, which holds
+  /// agents' chats and their pages: it goes to the ordinary workspace used last, switched to unless opened in the
+  /// background, else Quick, where pages without a home go.
+  func testUnparentedBrowserNeverLandsInTheAgentsHub() throws {
+    let other = actions.createWorkspace(title: "B", icon: "b", goTo: false)
+    ws.liveState.lastAccessed = Date(timeIntervalSince1970: 1)
+    other.liveState.lastAccessed = Date(timeIntervalSince1970: 2)
+    let hub = library.ensureAgents()
+    actions.goToWorkspace(hub)
+
+    let ext = engine.simulateUnparentedBrowser(url: URL(string: "https://ext.example")!)
+    XCTAssertFalse(hub.tabs.contains { $0.url?.host() == "ext.example" }, "never in the hub")
+    let page = try XCTUnwrap(other.tabs.first { $0.url?.host() == "ext.example" }, "the workspace used last")
+    XCTAssertTrue(runtime.browser(for: page) === ext)
+    XCTAssertTrue(library.currentWorkspace === other, "switched to")
+
+    actions.goToWorkspace(hub)
+    let behind = engine.simulateUnparentedBrowser(url: URL(string: "https://ext2.example")!, disposition: .newBackgroundTab)
+    let back = try XCTUnwrap(other.tabs.first { $0.url?.host() == "ext2.example" })
+    XCTAssertTrue(runtime.browser(for: back) === behind)
+    XCTAssertTrue(library.currentWorkspace === hub, "in the background: the hub stays current")
+
+    // No ordinary workspace on the shared profile: Quick.
+    ws.profileID = UUID()
+    other.profileID = UUID()
+    engine.simulateUnparentedBrowser(url: URL(string: "https://ext3.example")!)
+    let quick = try XCTUnwrap(library.workspaces.first(where: \.isQuick))
+    XCTAssertTrue(quick.tabs.contains { $0.url?.host() == "ext3.example" })
+    XCTAssertFalse(hub.tabs.contains { $0.url?.host() == "ext3.example" })
+  }
+
   func testUnparentedBrowserShowsOverTheSignInPopup() async {
     let source = openTab("https://a.com")
     mock(source).simulateWindowOpen(url: URL(string: "https://accounts.example.com")!, disposition: .newPopup,
