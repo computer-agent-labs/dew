@@ -82,12 +82,23 @@ enum AgentPermissionModalView {
     return agent.isUnsignedApp ? "This app isn't signed." : nil
   }
 
-  /// The card's text: what `signerText` says first, on a line of its own, then what the answer allows, then how long
+  /// What a password manager's own pages let an agent see, said on their card.
+  static let passwordManagerText = "This is your password manager: the agent could see your logins."
+
+  /// What must be read first, each on a line of its own: `signerText`, then, for a password manager's pages,
+  /// `passwordManagerText`.
+  static func noticeText(_ question: AgentQuestion) -> String? {
+    let manager = question.kind != .workspace && AgentSite.isPasswordManager(question.site) ? passwordManagerText : nil
+    let lines = [signerText(question.agent), manager].compactMap { $0 }
+    return lines.isEmpty ? nil : lines.joined(separator: "\n")
+  }
+
+  /// The card's text: what `noticeText` says first, on a line of its own, then what the answer allows, then how long
   /// where that's said (`dew`'s refusals and the tests read it whole; the card shows the three apart).
   static func text(_ question: AgentQuestion, everySite: Bool = false) -> String {
     let allows = [allowsText(question, everySite: everySite), durationText(question)].compactMap { $0 }.joined(separator: " ")
-    guard let signer = signerText(question.agent) else { return allows }
-    return escaped(signer) + "\n\n" + allows
+    guard let notice = noticeText(question) else { return allows }
+    return escaped(notice) + "\n\n" + allows
   }
 
   /// The card's markdown shows a path's `_` or `*` as typed.
@@ -218,7 +229,7 @@ enum AgentDialogs {
       }
       // Every site chosen: the title says what would be granted.
       card.show(icon: AgentAskIcon.icon(for: question.agent), iconColor: AgentAskIcon.colour(for: question.agent),
-                title: AgentPermissionModalView.title(question, everySite: wide), notice: AgentPermissionModalView.signerText(question.agent),
+                title: AgentPermissionModalView.title(question, everySite: wide), notice: AgentPermissionModalView.noticeText(question),
                 text: AgentPermissionModalView.allowsText(question, everySite: wide), list: nil, buttons: buttons,
                 footnote: AgentPermissionModalView.durationText(question), extra: extra)
     }

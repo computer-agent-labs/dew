@@ -871,6 +871,36 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertNil(AgentSite.site(of: nil))
   }
 
+  func testAnExtensionsOwnPagesAreNamedByTheExtension() {
+    let bitwarden = "nngceckbapebfimnlniiiahkandclblb", mine = "kmjfkfpelhgmgoaljcljlfhpkdeikdph"
+    let before = AgentSite.installedExtension
+    defer { AgentSite.installedExtension = before }
+    AgentSite.installedExtension = { id in
+      [bitwarden: ("Bitwarden", true), mine: ("Tab Tidy", false)][id].map { (name: $0.0, passwordManager: $0.1) }
+    }
+    let site = AgentSite.site(of: URL(string: "chrome-extension://\(bitwarden)/popup/index.html"))
+    XCTAssertEqual(site, "chrome-extension://\(bitwarden)", "asked about like any site")
+    XCTAssertEqual(AgentSite.shown(site ?? ""), "Bitwarden (browser extension)")
+    XCTAssertTrue(AgentSite.isPasswordManager(site ?? ""))
+    XCTAssertEqual(AgentSite.shown("chrome-extension://\(mine)"), "Tab Tidy (browser extension)")
+    XCTAssertFalse(AgentSite.isPasswordManager("chrome-extension://\(mine)"))
+    XCTAssertEqual(AgentSite.shown("chrome-extension://aaaabbbbccccddddeeeeffffgggghhhh"), "a browser extension", "one Dew doesn't know")
+    XCTAssertEqual(AgentSite.shown("github.com"), "github.com")
+    XCTAssertEqual(AgentSite.shown("chrome://password-manager"), "chrome://password-manager", "the engine's own pages as they are")
+    XCTAssertFalse(AgentSite.isPasswordManager("github.com"))
+    XCTAssertEqual(AgentSite.shownAddress(URL(string: "chrome-extension://\(mine)/options.html")!), "Tab Tidy (browser extension)")
+    XCTAssertEqual(AgentSite.shownAddress(URL(string: "https://github.com/x")!), "https://github.com/x")
+
+    // Settings › Agent access: named, with an extension's mark; two unknown extensions stay two rows.
+    let rows = AgentAccessText.rows([grant(.always, site: "chrome-extension://\(bitwarden)"),
+                                     grant(.always, site: "chrome-extension://aaaabbbbccccddddeeeeffffgggghhhh"),
+                                     grant(.always, site: "chrome-extension://bbbbccccddddeeeeffffgggghhhhiiii")])
+    XCTAssertEqual(rows.map(\.title), ["Bitwarden (browser extension)", "a browser extension", "a browser extension"])
+    XCTAssertEqual(Set(rows.map(\.id)).count, 3)
+    XCTAssertEqual(rows[0].elementID, "agentGrant.claude-code.chrome-extension://\(bitwarden)", "its id is the site, as stored")
+    XCTAssertEqual(AgentAccessText.icon(rows[0].grants[0]), .symbol("puzzlepiece.extension.fill"))
+  }
+
   // MARK: Grants
 
   final class Clock: @unchecked Sendable { var now = Date(timeIntervalSince1970: 1_000_000) }
@@ -940,6 +970,23 @@ final class AgentPermissionTests: XCTestCase {
     store.record(grant(.once(claude.session, until: clock.now.addingTimeInterval(600))), session: claude.session)
     clock.now = clock.now.addingTimeInterval(601)
     XCTAssertEqual(store.access(for: claude, site: "github.com"), .ask, "ran out")
+  }
+
+  func testEverySiteNeverCoversAPasswordManagersOwnPages() {
+    let bitwarden = "chrome-extension://nngceckbapebfimnlniiiahkandclblb", mine = "chrome-extension://kmjfkfpelhgmgoaljcljlfhpkdeikdph"
+    let before = AgentSite.installedExtension
+    defer { AgentSite.installedExtension = before }
+    AgentSite.installedExtension = { id in
+      ["nngceckbapebfimnlniiiahkandclblb": ("Bitwarden", true), "kmjfkfpelhgmgoaljcljlfhpkdeikdph": ("Tab Tidy", false)][id]
+        .map { (name: $0.0, passwordManager: $0.1) }
+    }
+    let store = makeStore()
+    store.record(grant(.always, site: "github.com", everySite: true), session: claude.session)
+    XCTAssertEqual(store.access(for: claude, site: "mail.google.com"), .allowed)
+    XCTAssertEqual(store.access(for: claude, site: mine), .allowed, "another extension's pages: a site like any other")
+    XCTAssertEqual(store.access(for: claude, site: bitwarden), .ask, "a password manager's own pages ask on their own")
+    store.record(grant(.session(claude.session), site: bitwarden), session: claude.session)
+    XCTAssertEqual(store.access(for: claude, site: bitwarden), .allowed, "its own answer covers it")
   }
 
   func testEverySiteAlwaysCoversEverySiteForThatAgentOnly() {

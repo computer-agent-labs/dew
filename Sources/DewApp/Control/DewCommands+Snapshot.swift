@@ -30,6 +30,8 @@ extension DewCommands {
 
   func evaluate(_ browser: any BrowserHandle, _ script: String, inContext context: Int) async throws -> Any? {
     try refuseUnderErrorCard(browser)
+    // The page still the one allowed (no await between this and the call).
+    try refuseMovedPage(browser)
     let answer = Self.object(try await browser.devToolsMethod("Runtime.evaluate", params: [
       "expression": script, "contextId": context, "returnByValue": true, "awaitPromise": true,
     ]))

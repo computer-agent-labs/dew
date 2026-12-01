@@ -62,9 +62,9 @@ final class AgentQuestion: AgentAsk {
   var wants: String { Self.wants(kind, site, title: title) }
   static func wants(_ kind: AgentGrant.Kind, _ site: String, title: String? = nil) -> String {
     switch kind {
-    case .tools: return "use tools from \(site)"
+    case .tools: return "use tools from \(AgentSite.shown(site))"
     case .workspace: return "fully control “\(title ?? "a workspace")”"
-    case .control: return "control \(site)"
+    case .control: return "control \(AgentSite.shown(site))"
     }
   }
 
@@ -75,7 +75,8 @@ final class AgentQuestion: AgentAsk {
 
   /// Whether the person may allow the agent on every site from this question: where an answer may last, and only for
   /// "For this session" and "Always" (`AgentPermissionModalView`). Never for a site's tools.
-  var allowsEverySite: Bool { allowsLastingAnswers && kind == .control }
+  /// Not a password manager's pages: every site never covers them (`AgentGrantStore.access`).
+  var allowsEverySite: Bool { allowsLastingAnswers && kind == .control && !AgentSite.isPasswordManager(site) }
 }
 
 /// "Let Claude Code use Dew?": asked while Settings › AI "Allow agents" is off
@@ -102,10 +103,10 @@ final class AgentFileQuestion: AgentAsk {
 
   /// "a file to example.com", "3 files to this page": the card's and the refusals' words.
   static func what(_ count: Int, to site: String?) -> String {
-    "\(count == 1 ? "a file" : "\(count) files") to \(site ?? "this page")"
+    "\(count == 1 ? "a file" : "\(count) files") to \(site.map(AgentSite.shown) ?? "this page")"
   }
 
-  var title: String { "\(AgentPermissionModalView.asker(agent)) wants to send \(site ?? "this page") \(files.count == 1 ? "a file" : "these files")" }
+  var title: String { "\(AgentPermissionModalView.asker(agent)) wants to send \(site.map(AgentSite.shown) ?? "this page") \(files.count == 1 ? "a file" : "these files")" }
 
   /// "Send 1 file", "Send 3 files": the main button, and the person's answer in its thread's history.
   static func sendTitle(_ count: Int) -> String { count == 1 ? "Send 1 file" : "Send \(count) files" }
@@ -215,7 +216,8 @@ final class AgentPermissions {
   /// closed with no question (Dew Agent's own read after a step, `DewAgentAutomaticRead`).
   func access(for agent: AgentIdentity, site: String, kind: AgentGrant.Kind = .control, title: String? = nil,
               thread: UUID? = nil, asksPerson: Bool = true, notice: (String) -> Void) async -> Outcome {
-    guard asks else { return .allowed }
+    // Off (dev copies, test runs): a password manager's pages still ask.
+    guard asks || AgentSite.isPasswordManager(site) else { return .allowed }
     switch store.access(for: agent, site: site, kind: kind) {
     case .allowed: return .allowed
     case .allowedOnce(let id):

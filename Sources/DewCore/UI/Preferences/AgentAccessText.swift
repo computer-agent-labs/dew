@@ -10,10 +10,12 @@ public enum AgentAccessText {
     public var title: String
     public var everySite: Bool
     public var grants: [AgentGrant]
+    /// What it's about, as stored: the site, or the workspace's id (its `title` is how it's shown).
+    public var key: String
     /// Stable for a site whatever it covers ("|" is in no agent key or site).
-    public var id: String { "\(agentKey)|\(everySite ? "everySite" : title)" }
+    public var id: String { "\(agentKey)|\(everySite ? "everySite" : key)" }
     /// The row's id for E2E: `agentGrant.<agent>.<site>`, or `.everySite`.
-    public var elementID: String { "agentGrant.\(agentKey).\(everySite ? "everySite" : title)" }
+    public var elementID: String { "agentGrant.\(agentKey).\(everySite ? "everySite" : key)" }
   }
 
   /// Answers, in `AgentGrantStore.byAgent`'s order, as rows: an agent's access and tools answers about a site together.
@@ -22,7 +24,7 @@ public enum AgentAccessText {
     var rows: [Row] = []
     for grant in grants {
       let row = Row(agentKey: grant.agentKey, agentName: names[grant.agentKey] ?? grant.agentName, title: title(grant),
-                    everySite: grant.everySite, grants: [grant])
+                    everySite: grant.everySite, grants: [grant], key: grant.kind == .workspace ? title(grant) : grant.site)
       if let index = rows.firstIndex(where: { $0.id == row.id }) { rows[index].grants.append(grant) } else { rows.append(row) }
     }
     return rows
@@ -30,7 +32,7 @@ public enum AgentAccessText {
 
   public static func title(_ grant: AgentGrant) -> String {
     if grant.kind == .workspace { return "Workspace “\(grant.title ?? "untitled")”" }
-    return grant.everySite ? "Every site" : grant.site
+    return grant.everySite ? "Every site" : AgentSite.shown(grant.site)
   }
 
   /// How long an answer holds, when it's not for good: an answer that lasts is always an allow (Don't allow and Allow
@@ -86,6 +88,7 @@ public enum AgentAccessText {
   public static func icon(_ grant: AgentGrant) -> IconSpec {
     // Files, the engine's own pages and addresses (`AgentSite.site`) have no favicon to fetch.
     if grant.kind == .workspace { return .symbol("macwindow") }
+    if !grant.everySite, AgentSite.extensionID(ofSite: grant.site) != nil { return .symbol("puzzlepiece.extension.fill") }
     guard !grant.everySite, grant.site.contains("."), !grant.site.contains(":"), let page = URL(string: "https://\(grant.site)") else {
       return .symbol("globe")
     }

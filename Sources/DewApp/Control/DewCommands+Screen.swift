@@ -31,13 +31,16 @@ extension DewCommands {
       if args.has("cursor") { throw Failure("--cursor goes with --page or --tab: a window's screenshot leaves the agent's pointer out", code: 2) }
       let window = try screenshotWindow(args)
       try refuseOverPersonsReading(window)
+      // The extension popup drawn in it that was asked about (nil: none): the picture holds no other.
+      var popup: String??
       if let state = windowState(of: window) {
-        try await requireAgentAccess(toPagesIn: state)
+        popup = .some(try await requireAgentAccess(toPagesIn: state))
       } else if isAsking {
         throw Failure("Dew can't tell which pages that window shows, so it didn't take its picture")
       }
       // Without the agent marker (the page, not the glow and label of this very command).
-      image = try await presence.withMarkersHidden { try await windowImage(window) }
+      let asked = popup
+      image = try await presence.withMarkersHidden { try await windowImage(window, popup: asked) }
       scale = window.backingScaleFactor
       what = "window"
     }
@@ -154,7 +157,13 @@ extension DewCommands {
         throw Failure("the page isn't answering (a script still running?), so it can't draw")
       }
     }
-    let result = try await withTimeout(seconds: 6) { try await browser.devToolsMethod("Page.captureScreenshot", params: params) }
+    let result = try await withTimeout(seconds: 6) { [self] in
+      // The page still the one allowed, right before the capture (the waits above can be long).
+      try refuseMovedPage(browser)
+      return try await browser.devToolsMethod("Page.captureScreenshot", params: params)
+    }
+    // A capture is what the page drew meanwhile, not one document's: one that moved during it is dropped.
+    try refuseMovedPage(browser)
     guard let result, let json = try? JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any],
           let base64 = json["data"] as? String, let data = Data(base64Encoded: base64),
           let source = CGImageSourceCreateWithData(data as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
@@ -193,26 +202,46 @@ extension DewCommands {
   /// windows and has the pages in it, with whatever is open over them. Where a page's area comes back blank (Chromium's
   /// GPU process hadn't given the window server a frame: a window that just opened, or a setup where it never does),
   /// the page's own picture goes there instead (`Page.captureScreenshot`).
-  func windowImage(_ window: NSWindow) async throws -> CGImage {
+  /// `popup`: the extension popup drawn in the window its question was about (`requireAgentAccess(toPagesIn:)`; nil
+  /// none, not given: not checked).
+  func windowImage(_ window: NSWindow, popup: String?? = nil) async throws -> CGImage {
     // Dew's agents pages and panel are the person's: a placeholder where they are (`HiddenFromAgents`), wherever they
     // were as the capture began or are as it ends (the window may change while the pages draw).
     let before = HiddenFromAgents.frames(in: window)
-    let image = try await pagesWindowImage(window)
+    let image = try await pagesWindowImage(window, popup: popup)
     return HiddenFromAgents.blanking(image, in: window, also: before)
   }
 
-  private func pagesWindowImage(_ window: NSWindow) async throws -> CGImage {
-    let app = try app
+  #if DEBUG || DEW_E2E
+  /// Run right before a window's capture, for tests that open something in that moment.
+  @MainActor static var e2eBeforeWindowCapture: (@MainActor () async -> Void)?
+  #endif
+
+  private func pagesWindowImage(_ window: NSWindow, popup asked: String??) async throws -> CGImage {
+    // That window's own pages (`--window N` needn't be the one in front).
+    let app = try windowState(of: window) ?? app
     // Through dew mcp, the window draws what it shows now before its picture is taken: after a stall of the main thread
     // the window server may still have a frame from before it (a passage folded, a panel closed), longer than
     // `personsReading`'s holds.
     if Self.forAgentTool { await Self.drawNow(window) }
+    #if DEBUG || DEW_E2E
+    if let hook = Self.e2eBeforeWindowCapture { await hook() }
+    #endif
+    // Its pages still the ones allowed (`refuseMovedPage`), before and, in the same turn, after the picture.
+    try refuseMovedPages(in: window)
     guard let chrome = WindowServerCapture.windowImage(window) else {
       throw Failure("couldn't capture the window (it may be minimized or on a display that's asleep)")
     }
     // Again, in the same main-actor turn as the picture: the bar or Settings may have opened while this waited (an
-    // agent-access card, the markers going), and the picture is dropped then.
+    // agent-access card, the markers going), and the picture is dropped then; so is one of a page that moved to another
+    // extension's own page meanwhile.
     try refuseOverPersonsReading(window)
+    try refuseMovedPages(in: window)
+    // An extension popup that opened in the window since its question (an agent's click on a toolbar icon, the person's
+    // own): not in this picture.
+    if let asked, let state = windowState(of: window), let now = extensionPopupSite(in: state), now != asked {
+      throw Failure("an extension's popup opened in the window as its picture was taken, so it wasn't taken: try again")
+    }
     let scale = CGFloat(chrome.width) / max(window.frame.width, 1)
     var pages: [(CGImage, CGRect)] = []
     for tab in app.windowVisibleTabs {
@@ -379,9 +408,19 @@ extension DewCommands {
       return Output("clicked the field at \(Int(x)),\(Int(y)): dew ui type types into it", data: ["x": x, "y": y, "field": true])
     }
     let overPage = inBackground && isOverPage(point, in: window)
-    // Over a page: never into an extension's frame there (a password manager's menu, `ExtensionFrames`).
-    if let (browser, inPage) = try pagePoint(point, in: window) { try await refuseExtensionFrame(atX: inPage.x, y: inPage.y, in: browser) }
+    // Over a page: never into an extension's frame there (a password manager's menu, `ExtensionFrames`), nor into an
+    // extension's own page it went to while that was checked (held to its site as the check began).
+    // Held to its site as the check began (besides the site its question recorded; where Dew doesn't ask, nothing is
+    // recorded, and this alone holds it).
+    var under: (browser: any BrowserHandle, site: String?)?
+    if let (browser, inPage) = try pagePoint(point, in: window) {
+      under = (browser, AgentSite.site(of: browser.addresses.url ?? browser.state.url))
+      try await refuseExtensionFrame(atX: inPage.x, y: inPage.y, in: browser)
+    }
+    let checked = under
     let closed = try await BackgroundMenuGuard.shared.watching {
+      // Right before the click, with no await between: the page under it still the one checked.
+      if let under = checked { try refuseMovedPage(under.browser, from: under.site) }
       guard let down = WindowInput.mouseEvent(.leftMouseDown, at: point, in: window),
             let up = WindowInput.mouseEvent(.leftMouseUp, at: point, in: window, pressure: 0) else { return }
       // The mouse-up waits in the queue before the mouse-down is sent: a control that follows the mouse inside its

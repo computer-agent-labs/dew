@@ -1559,6 +1559,16 @@ final class ExtensionManagerTile: NSView, NSDraggingSource {
         Task { await model.syncChromeEnabledState(for: workspaceID) }
       })
     }
+    // An extension the person loaded from a folder, not a password manager: agents may debug it while this is on
+    // (`AgentDebugExtensions`). The person's alone: a click from `dew` is refused.
+    if model.canLetAgentsDebug(info.id) {
+      let on = model.letsAgentsDebug(info.id)
+      items.append(.divider)
+      items.append(.button("Let agents debug", checked: on) {
+        if AgentInput.refuse(AgentDebugExtensions.personOnly) { return }
+        model.setLetsAgentsDebug(info.id, !on)
+      })
+    }
     items.append(.divider)
     if enabled { items.append(.button("Disable") { system.disable(info.id) }) }
     items.append(.button("Uninstall") { system.uninstall(info.id) })

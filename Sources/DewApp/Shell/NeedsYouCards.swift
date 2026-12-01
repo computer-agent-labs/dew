@@ -999,7 +999,7 @@ final class CornerAgentBox: NSView, CornerPart {
                               toolTip: hint, hint: hint) { answer(AgentPermissionModalView.answer(mainLength), wide) },
         PromptCard.Button(title: "Don't allow", role: .cancelAction, shortcutEnabled: false) { answer(.deny, false) },
       ]
-      notice = AgentPermissionModalView.signerText(question.agent)
+      notice = AgentPermissionModalView.noticeText(question)
       text = AgentPermissionModalView.allowsText(question, everySite: wide)
       footnote = AgentPermissionModalView.durationText(question)
     case .agentFiles(let question):

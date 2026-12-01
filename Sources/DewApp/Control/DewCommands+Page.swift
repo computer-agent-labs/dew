@@ -11,6 +11,8 @@ extension DewCommands {
     let caller = DewCaller.current
     caller?.beginEvaluating(browser)
     defer { caller?.endEvaluating() }
+    // The page still the one allowed (no await between this and the call).
+    try refuseMovedPage(browser)
     guard let json = try await browser.evaluateJavaScript(script) else { return nil }
     return DewPageJSON.parse(json)
   }
@@ -305,6 +307,8 @@ extension DewCommands {
     try await refuseExtensionInput(method, params, in: browser)
     try await startSettleWatch(progress)
     progress.started = true
+    // The page still the one allowed, right before the input (`startSettleWatch` and the checks above can wait).
+    try refuseMovedPage(browser)
     _ = try await browser.devToolsMethod(method, params: params)
   }
 
@@ -589,6 +593,8 @@ extension DewCommands {
         try Task.checkCancellation()
         progress.presses += 1
         report?.pressed += 1
+        // The page still the one allowed, right before the press (the frame check above can wait on DevTools).
+        try refuseMovedPage(browser)
         _ = try await browser.devToolsMethod("Input.dispatchMouseEvent", params: base.merging(["type": "mousePressed", "clickCount": click]) { $1 })
         if click == count { progress.output = output }
         try await send(browser, "Input.dispatchMouseEvent", base.merging(["type": "mouseReleased", "clickCount": click]) { $1 }, progress: progress)

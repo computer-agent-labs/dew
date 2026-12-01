@@ -16,16 +16,28 @@ extension DewCommands {
   /// when nothing was asked).
   @discardableResult
   func requireAgentAccess(to summary: TabSummary, for kind: AgentGrant.Kind = .control) async throws -> String? {
-    guard isAsking else { return nil }
+    // Not asking (dev copies, test runs): only a password manager's own pages ask, by the page's address alone. The
+    // page's site now is what its input and scripts are held to (`notePageSite`).
+    guard isAsking || showsPasswordManager(summary) else {
+      notePageSite(summary, pageSiteNow(summary))
+      return nil
+    }
     var site = await currentSite(of: summary)
     for _ in 0..<5 {
       // The person may have moved the page to another thread in Agents meanwhile.
       try refuseOtherThreadsPage(summary.id)
-      guard let checked = site else { return nil }
+      guard let checked = site else {
+        // Nothing to ask about (a blank page): it's held to that, so it never becomes an extension's page unasked.
+        notePageSite(summary, nil)
+        return nil
+      }
       try await requireAgentAccess(toSite: checked, for: kind)
       site = await currentSite(of: summary)
       try refuseOtherThreadsPage(summary.id)
-      if site == checked { return checked }
+      if site == checked {
+        notePageSite(summary, checked)
+        return checked
+      }
     }
     throw Failure("the page kept going to other sites while Dew asked the person; try again")
   }
@@ -62,8 +74,19 @@ extension DewCommands {
   /// checks (or their probes of blank pages) run.
   var isAsking: Bool { delegate?.agentPermissions?.asks == true }
 
+  /// Whether a page shows a password manager's own pages (`AgentSite.isPasswordManager`): they always ask.
+  func showsPasswordManager(_ summary: TabSummary) -> Bool {
+    pageSiteNow(summary).map(AgentSite.isPasswordManager) ?? false
+  }
+
+  /// A page's site by its address now (no probe of a blank page's origin).
+  func pageSiteNow(_ summary: TabSummary) -> String? {
+    let browser = (try? browserTab(summary)).flatMap { tab in (try? app)?.runtime.browser(for: tab) }
+    return AgentSite.site(of: browser?.state.url ?? summary.url)
+  }
+
   func requireAgentAccess(toSite site: String?, for kind: AgentGrant.Kind = .control) async throws {
-    guard let site, let permissions = delegate?.agentPermissions, permissions.asks else { return }
+    guard let site, let permissions = delegate?.agentPermissions, permissions.asks || AgentSite.isPasswordManager(site) else { return }
     let wants = AgentQuestion.wants(kind, site)
     // Every command from the socket has a caller (`DewControlServer`). One without (run in-process, or from a task that
     // lost its task-locals) isn't let through on that account.
@@ -72,6 +95,12 @@ extension DewCommands {
     // A hub session's ask goes to its chat in Agents; one whose chat was archived or deleted meanwhile is
     // over, never a dialog in the front window instead.
     let thread = try askThread()
+    // A password manager's popup centred in the front window hides the card there: no question queued behind it (to
+    // come up later, about something the person no longer remembers). A hub session's goes to its chat, never hidden.
+    // Not named: the agent may be asking about another site, and which manager the person uses is theirs.
+    if thread == nil, passwordManagerPopupHidesCards(), permissions.store.access(for: caller, site: site, kind: kind) == .ask {
+      throw Failure("Your password manager is open in this window. Try again after it's closed.", code: Self.unansweredCode)
+    }
     // Waiting for the person's answer: their clicks meanwhile are theirs (`AgentInput.outside`).
     // Dew Agent's own read after a step (`DewAgentAutomaticRead`) never asks: what the person said before, or nothing.
     let automatic = AgentPermissions.isDewAgent(caller) && AppExtras.commandLine?.automaticRead == true
@@ -149,8 +178,20 @@ extension DewCommands {
   /// What a window's screenshot shows: its pages (main, and the split screen's side) and the popups and Peeks over them.
   /// The person may answer slowly while the window goes on (another page in front, a page elsewhere, a popup): asked
   /// again until what it shows held still through the questions.
-  func requireAgentAccess(toPagesIn window: AppState) async throws {
-    guard isAsking else { return }
+  /// The site of the extension popup drawn in the window that was asked about, nil for none: its capture holds no other
+  /// (`windowImage`'s `popup`).
+  @discardableResult
+  func requireAgentAccess(toPagesIn window: AppState) async throws -> String? {
+    guard isAsking else {
+      // Not asking (dev copies, test runs): each page's site noted for its checks, and a password manager's own pages
+      // (a page, or its popup drawn in the window) still ask.
+      for id in [window.primaryTabID, window.secondaryTabID].compactMap({ $0 }) {
+        if let summary = window.tab(id) { try await requireAgentAccess(to: summary) }
+      }
+      let popup = extensionPopupSite(in: window)
+      if let popup { try await requireAgentAccess(toSite: popup) }
+      return popup
+    }
     for _ in 0..<5 {
       let before = showing(window)
       for id in [window.primaryTabID, window.secondaryTabID].compactMap({ $0 }) {
@@ -159,7 +200,10 @@ extension DewCommands {
       for case .popup(let handle, _) in window.cards.shownInWindow {
         try await requireAgentAccess(toSite: await popupSite(handle))
       }
-      if showing(window) == before { return }
+      // An extension's popup drawn in the window (docked in its side panel, or the centred card), its own page.
+      let popup = extensionPopupSite(in: window)
+      if let popup { try await requireAgentAccess(toSite: popup) }
+      if showing(window) == before { return popup }
     }
     throw Failure("the window kept changing while Dew asked the person; try again")
   }
@@ -172,7 +216,24 @@ extension DewCommands {
     }
     var popups: [String] = []
     for case .popup(let handle, _) in window.cards.shownInWindow { popups.append("popup \(handle.state.url?.absoluteString ?? "")") }
+    if let site = extensionPopupSite(in: window) { popups.append("extension popup \(site)") }
     return pages + popups
+  }
+
+  /// Whether a password manager's popup is centred in the front window (a modal there: the agent question's card
+  /// can't show over it).
+  func passwordManagerPopupHidesCards() -> Bool {
+    guard let front = try? app, let popup = front.extensions?.popup, popup.placement == .center, let handle = popup.handle,
+          let shown = delegate?.services?.windows.controller(of: front)?.window, handle.view.window === shown else { return false }
+    return AgentSite.isPasswordManager("chrome-extension://\(popup.extensionID)")
+  }
+
+  /// The site of an extension's popup drawn in this window, which its screenshot shows: docked in the side panel or the
+  /// centred card. One hanging from the toolbar is a panel of its own, outside the window's picture.
+  func extensionPopupSite(in window: AppState) -> String? {
+    guard let popup = window.extensions?.popup, let handle = popup.handle,
+          let shown = delegate?.services?.windows.controller(of: window)?.window, handle.view.window === shown else { return nil }
+    return AgentSite.site(of: handle.state.url) ?? "chrome-extension://\(popup.extensionID)"
   }
 
   /// `dew ui` input at a window point: the page under it, when it lands on one.

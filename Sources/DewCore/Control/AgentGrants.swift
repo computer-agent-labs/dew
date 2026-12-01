@@ -7,6 +7,31 @@ public enum AgentSite {
   /// and only ever allowed once (an "Always" would cover every such page later, one a bank opened included).
   public static let unloadedPage = "a page that hasn't loaded"
 
+  /// An installed extension Dew knows by id: its name, and whether it's a password manager (`AgentDebugExtensions`).
+  /// Set by the app (`ExtensionsSystem`); nil for an id it doesn't know.
+  @MainActor public static var installedExtension: (String) -> (name: String, passwordManager: Bool)? = { _ in nil }
+
+  /// The extension whose own pages a site is (`chrome-extension://<id>`, as `site(of:)` gives it): its id.
+  public static func extensionID(ofSite site: String) -> String? { ExtensionFrames.extensionID(of: site) }
+
+  /// What the person knows a site as, wherever Dew shows it (an agent's card, its steps, Settings › Agent access): an
+  /// extension's own pages by the extension's name ("Bitwarden (browser extension)"), not its `chrome-extension://`
+  /// address, "a browser extension" for one Dew doesn't know; any other site as it is.
+  @MainActor public static func shown(_ site: String) -> String {
+    guard let id = extensionID(ofSite: site) else { return site }
+    return installedExtension(id).map { "\($0.name) (browser extension)" } ?? "a browser extension"
+  }
+
+  /// A page's address as an agent's step shows it: an extension's page by the extension (`shown`), any other as it is.
+  @MainActor public static func shownAddress(_ url: URL) -> String {
+    ExtensionFrames.extensionID(of: url.absoluteString) != nil ? shown(url.absoluteString) : url.absoluteString
+  }
+
+  /// Whether a site is a password manager's own pages: its card says what that lets the agent see.
+  @MainActor public static func isPasswordManager(_ site: String) -> Bool {
+    extensionID(ofSite: site).flatMap { installedExtension($0)?.passwordManager } ?? false
+  }
+
   /// The site of a page an agent wants to read or act on: the registrable domain for the web (`SiteMatching.site`:
   /// "github.com" for gist.github.com, http or https, any port), the host for an IP address or localhost, "files" for
   /// files on the Mac, "chrome://<page>" and the like for the engine's own pages (some show history or passwords), the
@@ -202,9 +227,14 @@ public final class AgentGrantStore {
 
   /// A "Don't allow" for this session wins; then any allow in force for this agent and site (and kind), or for this
   /// agent on every site.
+  /// A password manager's own pages (`AgentSite.isPasswordManager`) are never covered by an allow on every site: each
+  /// asks on its own, with its card's line about logins.
   public func access(for agent: AgentIdentity, site: String, kind: AgentGrant.Kind = .control) -> AgentAccess {
     let now = now()
-    let current = grants.filter { $0.applies(to: agent, site: site, kind: kind) && $0.isCurrent(now: now, isAlive: isAlive) }
+    let manager = AgentSite.isPasswordManager(site)
+    let current = grants.filter {
+      $0.applies(to: agent, site: site, kind: kind) && $0.isCurrent(now: now, isAlive: isAlive) && !(manager && $0.everySite && $0.allowed)
+    }
     if current.contains(where: { !$0.allowed }) { return .denied }
     if current.contains(where: { $0.allowed && !Self.isOnce($0) }) { return .allowed }
     if let once = current.first(where: { $0.allowed && Self.isOnce($0) }) { return .allowedOnce(id: once.id) }

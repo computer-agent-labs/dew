@@ -141,10 +141,11 @@ public enum ScopedCDPPolicy {
   /// Dew's worlds.
   /// `dews`: Dew's own world. `extension`: an extension's content-script world in the page (its origin is
   /// `chrome-extension://…`): it has the extension's `chrome.runtime`, so a client never sees or names it.
-  public static func createdContext(_ params: [String: Any]) -> (id: Int, unique: String?, dews: Bool, extension: Bool)? {
+  /// An extension the person lets agents debug (`opened`, `AgentDebugExtensions`) isn't one of these.
+  public static func createdContext(_ params: [String: Any], opened: Set<String> = []) -> (id: Int, unique: String?, dews: Bool, extension: Bool)? {
     guard let context = params["context"] as? [String: Any], let id = (context["id"] as? NSNumber)?.intValue else { return nil }
     let origin = context["origin"] as? String ?? ""
-    return (id, context["uniqueId"] as? String, isDewsWorld(context["name"] as? String), ExtensionFrames.isExtensionAddress(origin))
+    return (id, context["uniqueId"] as? String, isDewsWorld(context["name"] as? String), ExtensionFrames.isExtensionAddress(origin, opened: opened))
   }
 
   /// A context of Dew's world the page announced (`Runtime.executionContextCreated`'s params): its id and unique id.
@@ -154,8 +155,9 @@ public enum ScopedCDPPolicy {
     return (id, context["uniqueId"] as? String)
   }
 
-  /// A command on a page's session (or a frame's or worker's it attached). `pageURL`: what the page shows now.
-  public static func pageCommand(_ method: String, params: [String: Any], pageURL: URL?) -> Verdict {
+  /// A command on a page's session (or a frame's or worker's it attached). `pageURL`: what the page shows now. `opened`:
+  /// the extensions the person lets agents debug, whose own pages a client may open too.
+  public static func pageCommand(_ method: String, params: [String: Any], pageURL: URL?, opened: Set<String> = []) -> Verdict {
     let parts = method.split(separator: ".", maxSplits: 1)
     guard parts.count == 2 else { return .refuse(refusal("\(method) isn't a method")) }
     let domain = String(parts[0])
@@ -163,7 +165,7 @@ public enum ScopedCDPPolicy {
     switch method {
     case "Page.navigate":
       let url = params["url"] as? String ?? ""
-      return isWebURL(url) ? .forward : .refuse(refusal("only web pages can be opened (http, https, data:, about:blank), not \(shortURL(url))"))
+      return isWebURL(url, opened: opened) ? .forward : .refuse(refusal("only web pages can be opened (http, https, data:, about:blank), not \(shortURL(url))"))
     case "Page.close", "Page.bringToFront":
       return .handle
     // An object found in the heap can be one of Dew's world's (`dew point`'s watcher): the client reaches the page's own
@@ -240,9 +242,11 @@ public enum ScopedCDPPolicy {
     }
   }
 
-  /// A URL a client may open: the web, `data:`, `about:blank`. Never the Mac's files, the engine's own pages
-  /// (`chrome:`, some of which show history or passwords), extensions or DevTools.
-  public static func isWebURL(_ string: String) -> Bool {
+  /// A URL a client may open: the web, `data:`, `about:blank`, and the pages of an extension the person lets agents debug
+  /// (`opened`, `AgentDebugExtensions`). Never the Mac's files, the engine's own pages (`chrome:`, some of which show
+  /// history or passwords), other extensions or DevTools.
+  public static func isWebURL(_ string: String, opened: Set<String> = []) -> Bool {
+    if let id = ExtensionFrames.extensionID(of: string), opened.contains(id) { return true }
     guard let url = URL(string: string), let scheme = url.scheme?.lowercased() else { return false }
     switch scheme {
     case "http", "https": return url.host?.isEmpty == false
@@ -253,9 +257,11 @@ public enum ScopedCDPPolicy {
   }
 
   /// Whether a page is the client's to see: one on the web (or not loaded yet, or blank). A page the person took to a
-  /// file or an engine page leaves the client's view until it's back on the web.
-  public static func showsWebPage(_ url: URL?) -> Bool {
+  /// file or an engine page leaves the client's view until it's back on the web. A page of an extension the person lets
+  /// agents debug (`opened`) is the client's too.
+  public static func showsWebPage(_ url: URL?, opened: Set<String> = []) -> Bool {
     guard let url, let scheme = url.scheme?.lowercased() else { return true }
+    if let id = ExtensionFrames.extensionID(of: url.absoluteString), opened.contains(id) { return true }
     switch scheme {
     case "http", "https", "data", "about": return true
     case "blob": return URL(string: String(url.absoluteString.dropFirst(5))).map { showsWebPage($0) && $0.scheme != nil } ?? false
@@ -326,9 +332,9 @@ public enum ScopedCDPPolicy {
 
   /// `Page.navigateToHistoryEntry` to an entry at `url` (nil: the page has no entry with that id): the same rule as
   /// `Page.navigate`'s, so a client can't go back to a file or an engine page the person opened in that tab.
-  public static func historyEntry(url: String?) -> Verdict {
+  public static func historyEntry(url: String?, opened: Set<String> = []) -> Verdict {
     guard let url else { return .refuse(refusal("the page has no history entry with that id")) }
-    return isWebURL(url) ? .forward : .refuse(refusal("only web pages can be opened (http, https, data:, about:blank), not \(shortURL(url))"))
+    return isWebURL(url, opened: opened) ? .forward : .refuse(refusal("only web pages can be opened (http, https, data:, about:blank), not \(shortURL(url))"))
   }
 
   /// Whether a page is the client's to see this moment: what it shows (`url`), the document it has committed, and where a
@@ -336,10 +342,10 @@ public enum ScopedCDPPolicy {
   /// What keeps the client's own scripts (`Page.addScriptToEvaluateOnNewDocument`) out of a file or an engine page is
   /// the detach as such a navigation starts (`ScopedCDPRouter.pageLeaving`), not this. A `javascript:` address never
   /// commits nor ends as a navigation does, so it doesn't count as one.
-  public static func showsWebPage(url: URL?, document: URL?, pending: URL?) -> Bool {
-    guard showsWebPage(url), showsWebPage(document) else { return false }
+  public static func showsWebPage(url: URL?, document: URL?, pending: URL?, opened: Set<String> = []) -> Bool {
+    guard showsWebPage(url, opened: opened), showsWebPage(document, opened: opened) else { return false }
     guard let pending, pending.scheme?.lowercased() != "javascript" else { return true }
-    return showsWebPage(pending)
+    return showsWebPage(pending, opened: opened)
   }
 
   /// Every URL is on the page's site (none at all is the page's own: `Network.getCookies` without `urls`).

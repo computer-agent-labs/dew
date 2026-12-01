@@ -36,12 +36,15 @@ public struct ExtensionSettings: Codable, Equatable, Sendable {
   /// bar keeps pins in the order they were made, a new one last. Pins from before it was kept have none and come first, in
   /// their lists' order. This Mac's own: not synced.
   public var pinStamps: [String: Int] = [:]
+  /// Extensions the person lets agents debug (`AgentDebugExtensions`): their own menu's Let agents debug. This Mac's own,
+  /// not synced (unpacked extensions aren't).
+  public var agentDebugIDs: [String] = []
 
   public init() {}
 
   enum CodingKeys: String, CodingKey {
     case globalActiveIDs, globalPinnedIDs, workspaceActiveIDs, workspacePinnedIDs, defaultPasswordManager, defaultAdBlocker
-    case knownIDs, pendingDefaults, account, removedHere, pendingUninstalls, pinStamps
+    case knownIDs, pendingDefaults, account, removedHere, pendingUninstalls, pinStamps, agentDebugIDs
   }
 
   public init(from decoder: any Decoder) throws {
@@ -58,6 +61,7 @@ public struct ExtensionSettings: Codable, Equatable, Sendable {
     removedHere = (try? c.decodeIfPresent([String].self, forKey: .removedHere)) ?? []
     pendingUninstalls = (try? c.decodeIfPresent([String].self, forKey: .pendingUninstalls)) ?? []
     pinStamps = (try? c.decodeIfPresent([String: Int].self, forKey: .pinStamps)) ?? [:]
+    agentDebugIDs = (try? c.decodeIfPresent([String].self, forKey: .agentDebugIDs)) ?? []
   }
 }
 

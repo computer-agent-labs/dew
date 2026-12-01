@@ -134,6 +134,7 @@ final class DewCommands {
               notice: @escaping @Sendable (String) -> Void) async -> DewResponse {
     let caller = AppExtras.commandLine?.identity(for: caller) ?? caller
     return await Self.$caller.withValue(caller) {
+      await Self.$pageSites.withValue(PageSites()) {
       await Self.$stream.withValue(stream) {
         await Self.$notice.withValue(notice) {
           if let refused = await admitWhileOff(request, caller: caller, notice: notice) { return refused }
@@ -141,6 +142,7 @@ final class DewCommands {
           if caller.key != AgentIdentity.dewAgentKey { Analytics.capture(.agentActiveDay(agent: caller.analyticsName)) }
           return await handle(request)
         }
+      }
       }
     }
   }
@@ -1135,7 +1137,7 @@ extension DewCommands {
       summary = app.tab(id) ?? summary
     }
     if inSession, !args.has("background"), !args.has("side") || hubSession { showInSession(id) }
-    if hubSession { noteSessionStep("Opened \(Self.clip(url.absoluteString, 80))") }
+    if hubSession { noteSessionStep("Opened \(Self.clip(AgentSite.shownAddress(url), 80))") }
     try touchPage(summary)
     if args.has("wait") || args.has("settled") { summary = try await waitForLoad(summary, timeout: timeout(args), since: NavigationMark(url: nil, at: asked)) }
     return try await settleAfter(args, summary, began: asked, Output("opened \(Self.shortID(id)) \(url.absoluteString)",
@@ -1181,7 +1183,7 @@ extension DewCommands {
         throw Failure("couldn't open the page")
       }
       placement?.place(id)
-      if placement != nil { noteSessionStep("Opened \(Self.clip(url.absoluteString, 80))") }
+      if placement != nil { noteSessionStep("Opened \(Self.clip(AgentSite.shownAddress(url), 80))") }
       if session != nil { showInSession(id) }
       try touchPage(created)
       summary = created

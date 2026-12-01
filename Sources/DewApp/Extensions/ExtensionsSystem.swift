@@ -201,6 +201,14 @@ final class ExtensionsSystem {
       : JSONFileExtensionSettingsPersistence(url: extURL)
     self.model = ExtensionsModel(controller: controller, persistence: persistence)
     commands.extensions = self
+    // Fewer extensions open to agents (however it went): what a DevTools client may hold of them goes.
+    self.model.onAgentDebugNarrowed = { AppExtras.commandLineStart?.agentDebugTurnedOff() }
+    // Agents' cards, steps and Settings name an extension's own pages by the extension (`AgentSite.shown`).
+    let model = self.model
+    AgentSite.installedExtension = { [weak model] id in
+      guard let model, let info = model.info(id) else { return nil }
+      return (info.name, AgentDebugExtensions.isPasswordManager(info, chosen: model.settings.defaultPasswordManager))
+    }
     commands.env.extensions = self
     controller.onChange = { [weak self] in self?.installedDidChange() }
     controller.onInstallRequest = { [weak self] request in self?.presentInstallPrompt(request) }

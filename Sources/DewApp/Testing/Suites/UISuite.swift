@@ -1123,10 +1123,10 @@ final class UISuites: E2ESuiteProvider {
       // Developer mode's switch, menu, command-bar section and tools (UIDeveloperModeTests.swift)
       addDeveloperModeTests(s)
 
-      // With AI agents off, Dew asks to turn them on (UIDewAgentSwitchTests.swift)
+      // MARK: With agents off, Dew asks to turn them on (UIDewAgentSwitchTests.swift)
       addDewAgentSwitchTests(s)
 
-      // MARK: Agents: sessions, the marker and Stop, dew ask-human (UIAgentTests.swift)
+      // MARK: Agents' sessions, runs, threads and composer; dew cdp, extension frames and debugging extensions (Private/)
       s.addTests(at: "agents")
 
       // Drop-down lists in the page, a page's own tools (UIDewAgentPageTests.swift)

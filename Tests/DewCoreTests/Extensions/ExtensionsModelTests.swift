@@ -653,6 +653,74 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertFalse(allows(somethingAsked: true), "a modal or a page's question is up")
     XCTAssertFalse(allows(grammar), "not active in the workspace")
   }
+
+  // MARK: Let agents debug (`AgentDebugExtensions`)
+
+  private func unpacked(_ id: String, name: String, description: String = "A tool I'm building.", unpacked: Bool = true) -> ExtensionInfo {
+    ExtensionInfo(id: id, name: name, version: "1.0", description: description, isEnabled: true, iconPNG: nil, hasPopup: false,
+                  optionsURL: nil, homepageURL: nil, isUnpacked: unpacked, permissions: [])
+  }
+
+  func testOnlyAnUnpackedExtensionThatIsntAPasswordManagerCanBeOpenedToAgents() {
+    let bitwarden = "nngceckbapebfimnlniiiahkandclblb"
+    controller.installed += [
+      unpacked("mine", name: "Tab Tidy"),
+      unpacked("store", name: "Tab Tidy (store)", unpacked: false),
+      unpacked(bitwarden, name: "My build"),
+      unpacked("bw-dev", name: "Bitwarden (dev)"),
+      unpacked("vault", name: "Vaulty", description: "Fills your Password into sign-in forms."),
+      unpacked("pass-dev", name: "Proton Pass"),
+      unpacked("chosen", name: "Family Keys"),
+    ]
+    model.reloadInstalled()
+    model.setDefaultPasswordManager("chosen")
+    XCTAssertEqual(model.agentDebugEligible, ["mine", grammar], "unpacked, not a manager by id, name, description or choice")
+    for id in ["mine", "store", bitwarden, "bw-dev", "vault", "pass-dev", "chosen", onePassword] { model.setLetsAgentsDebug(id, true) }
+    XCTAssertEqual(model.settings.agentDebugIDs, ["mine"], "only an eligible one goes on")
+    XCTAssertEqual(model.agentDebugOpened, ["mine"])
+    model.setLetsAgentsDebug("mine", false)
+    XCTAssertEqual(model.agentDebugOpened, [])
+  }
+
+  func testLetAgentsDebugTurnsItselfOff() async throws {
+    controller.installed.append(unpacked("mine", name: "Tab Tidy"))
+    model.reloadInstalled()
+    model.setLetsAgentsDebug("mine", true)
+    XCTAssertTrue(model.letsAgentsDebug("mine"))
+
+    // A list that isn't current yet (launch) changes nothing.
+    controller.isInstalledListCurrent = false
+    let all = controller.installed
+    controller.installed = []
+    model.reloadInstalled()
+    XCTAssertEqual(model.settings.agentDebugIDs, ["mine"], "kept until the engine has listed")
+    controller.installed = all
+    controller.isInstalledListCurrent = true
+
+    // Seen again as a store (packed) install under the same id: closed at once, and forgotten at the next listing.
+    let i = try XCTUnwrap(controller.installed.firstIndex { $0.id == "mine" })
+    controller.installed[i].isUnpacked = false
+    model.reloadInstalled()
+    XCTAssertFalse(model.letsAgentsDebug("mine"))
+    XCTAssertEqual(model.settings.agentDebugIDs, [], "forgotten")
+    controller.installed[i].isUnpacked = true
+    model.reloadInstalled()
+    XCTAssertFalse(model.letsAgentsDebug("mine"), "back as unpacked: off until the person turns it on")
+
+    // Uninstalled: forgotten, so loading it again starts off.
+    model.setLetsAgentsDebug("mine", true)
+    try await model.uninstall("mine")
+    model.reloadInstalled()
+    XCTAssertEqual(model.settings.agentDebugIDs, [])
+  }
+
+  func testLetAgentsDebugIsKeptOnThisMac() throws {
+    var settings = ExtensionSettings()
+    settings.agentDebugIDs = ["mine"]
+    let decoded = try JSONDecoder().decode(ExtensionSettings.self, from: JSONEncoder().encode(settings))
+    XCTAssertEqual(decoded.agentDebugIDs, ["mine"])
+    XCTAssertEqual(try JSONDecoder().decode(ExtensionSettings.self, from: Data("{}".utf8)).agentDebugIDs, [], "older files: none")
+  }
 }
 
 /// The mock controller with a `setEnabled` that takes a while, as Chrome's does (management page round trips).

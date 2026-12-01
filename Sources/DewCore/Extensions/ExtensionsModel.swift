@@ -165,6 +165,18 @@ public final class ExtensionsModel {
     refreshAccount()
     persistence.save(settings)
     onSettingsChange?()
+    noteAgentDebugOpened()
+  }
+
+  /// The extensions agents could debug went down (turned off, chosen as the password manager, no longer unpacked,
+  /// gone): the app ends what an agent may still hold of them (every `dew cdp` connection). One place for every way.
+  @ObservationIgnored public var onAgentDebugNarrowed: (@MainActor () -> Void)?
+  @ObservationIgnored private var lastAgentDebugOpened: Set<String> = []
+
+  private func noteAgentDebugOpened() {
+    let now = agentDebugOpened
+    defer { lastAgentDebugOpened = now }
+    if !lastAgentDebugOpened.subtracting(now).isEmpty { onAgentDebugNarrowed?() }
   }
 
   /// Re-reads `controller.installed` (call from `controller.onChange`).
@@ -218,6 +230,7 @@ public final class ExtensionsModel {
     // so restarts lost them.
     guard controller.isInstalledListCurrent else {
       if changed { save() }
+      noteAgentDebugOpened()
       return
     }
     let ids = Set(installed.map(\.id))
@@ -252,7 +265,11 @@ public final class ExtensionsModel {
     settings.globalPinnedIDs.removeAll { !ids.contains($0) }
     for key in settings.workspaceActiveIDs.keys { settings.workspaceActiveIDs[key]?.removeAll { !ids.contains($0) } }
     for key in settings.workspacePinnedIDs.keys { settings.workspacePinnedIDs[key]?.removeAll { !ids.contains($0) } }
+    // Let agents debug goes off for one that went, or stopped being one the person may open (no longer unpacked).
+    let debuggable = AgentDebugExtensions.eligible(installed: installed, chosenPasswordManager: settings.defaultPasswordManager)
+    settings.agentDebugIDs.removeAll { !debuggable.contains($0) }
     if changed || before != settings { save() }
+    noteAgentDebugOpened()
     if lostProfile {
       onDefaultsWaiting?()
       onSyncedInstallsWanted?()
@@ -260,6 +277,34 @@ public final class ExtensionsModel {
   }
 
   public func info(_ id: String) -> ExtensionInfo? { installed.first { $0.id == id } }
+
+  // MARK: Let agents debug (`AgentDebugExtensions`)
+
+  /// The extensions agents may debug now (`ExtensionFrames`' `opened`): turned on, installed, and still eligible.
+  public var agentDebugOpened: Set<String> {
+    AgentDebugExtensions.opened(settings.agentDebugIDs, installed: installed, chosenPasswordManager: settings.defaultPasswordManager)
+  }
+
+  /// The ones the person could turn on, on or not (a refusal at one says where).
+  public var agentDebugEligible: Set<String> {
+    AgentDebugExtensions.eligible(installed: installed, chosenPasswordManager: settings.defaultPasswordManager)
+  }
+
+  public func canLetAgentsDebug(_ id: String) -> Bool { agentDebugEligible.contains(id) }
+
+  public func letsAgentsDebug(_ id: String) -> Bool { agentDebugOpened.contains(id) }
+
+  /// The person's menu item (the caller refuses an agent's click first). Only an eligible extension goes on.
+  public func setLetsAgentsDebug(_ id: String, _ on: Bool) {
+    if on {
+      guard canLetAgentsDebug(id), !settings.agentDebugIDs.contains(id) else { return }
+      settings.agentDebugIDs.append(id)
+    } else {
+      guard settings.agentDebugIDs.contains(id) else { return }
+      settings.agentDebugIDs.removeAll { $0 == id }
+    }
+    save()
+  }
 
   // MARK: The account's extensions (live sync)
 
