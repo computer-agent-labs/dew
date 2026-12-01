@@ -1546,8 +1546,9 @@ extension UISuites {
 
     // A command's icon (`CommandIcons`, 2026-11-30): set through `dew buttons icon`, its button and its Lazy Search
     // row show it, a built-in's own button draws it at rest, Reset keeps it and reset-icons puts Dew's back.
+    // In front: its Lazy Search step types into the bar's field, which a window in the background lane never gives the keys.
     s.test("your buttons: a command's icon shows on its button, a built-in's and its Lazy Search row; reset-icons puts Dew's back",
-           requires: [.shellDriver, .fixtures]) { ctx in
+           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")
