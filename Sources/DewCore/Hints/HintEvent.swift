@@ -182,7 +182,7 @@ public enum HintFlag: String, Codable, Sendable {
   case dewAgentOn
   /// Ask Dew is on (Settings › AI): the chat can be opened.
   case askDewOn
-  /// The current workspace is a regular user workspace (not Quick, Shared with me, Private, Agents, or Playground).
+  /// The current workspace is a regular user workspace (not Junk drawer, Private, Agent hub, or Playground).
   case regularWorkspace
   /// Global Lazy Search from anywhere is enabled and has a bound shortcut.
   case globalSearchReady
@@ -230,6 +230,9 @@ public enum HintAnchorID: String, Codable, Sendable, CaseIterable {
   case agentsHubButton
   /// The "+ New chat" row inside the Agents hub sidebar.
   case agentsNewChatButton
+  /// The bottom bar's first workspace button, back to the workspace this window showed before
+  /// (`SidebarBottomWorkspaceButton.isRecent`): the tour's Workspaces step points at it for the way back.
+  case recentWorkspaceButton
   /// The sidebar's parts, top to bottom (applets, the workspace's name, the page list): the tour's sidebar step rings
   /// them all.
   case sidebarParts

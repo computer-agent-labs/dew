@@ -628,7 +628,7 @@ final class HintPresenter {
     // Top-bar and bottom-bar buttons take a card under (or over) them, its tip dead on the button; sidebar rows and
     // actions (Tidy and Clear too) a card to their right, past the sidebar's edge, so it never covers the sidebar's rows.
     let verticalAnchor = id == .dewAgentButton || id == .lazySearchButton || id == .allWorkspacesButton || id == .quickButton
-      || id == .focusModeButton || id == .sidebarCreateButton || id == .agentsHubButton
+      || id == .focusModeButton || id == .sidebarCreateButton || id == .agentsHubButton || id == .recentWorkspaceButton
     let preferredSide: HintCardLayout.Preference = verticalAnchor ? .vertical : .trailing
     // Every card beside the sidebar stands the same clean gap past its edge.
     let minTrailingX: CGFloat? = inSidebar && !verticalAnchor ? page.minX + m.rowTipGap : nil
@@ -706,7 +706,7 @@ final class HintPresenter {
     // (`WorkspaceActionsRow.height`.)
     case .tidyBroom, .clearButton: TabListRowMetrics.actionsHeight
     // (In the sidebar's bottom bar a corner button; in the workspace column, a tile.)
-    case .allWorkspacesButton, .quickButton, .sidebarCreateButton, .agentsHubButton: 24
+    case .allWorkspacesButton, .quickButton, .sidebarCreateButton, .agentsHubButton, .recentWorkspaceButton: 24
     case .nowPlayingCard: 34
     case .sidebarParts: 120
     case .sidebarLocked: 30
@@ -734,7 +734,7 @@ final class HintPresenter {
     case .sidebarParts, .nowPlayingCard: 12
     case .sidebarLocked, .sidebarPages, .sidebarSide: 10
     case .practiceDoneButton: Metrics.tabActionCornerRadius
-    case .allWorkspacesButton, .quickButton, .sidebarCreateButton, .agentsHubButton: 10
+    case .allWorkspacesButton, .quickButton, .sidebarCreateButton, .agentsHubButton, .recentWorkspaceButton: 10
     case .dewAgentSetupPrompt: 13.5
     case .dewAgentNewChat: 8
     case .dewAgentSetupPlan: 10

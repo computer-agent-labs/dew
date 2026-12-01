@@ -412,7 +412,7 @@ public enum HintCatalogue {
       mastery: [.quickOpened, .agentsHubOpened], byUse: 60 * 60,
       netNeeds: .flag(.regularWorkspace), repeatsStep: .workspaces,
       copy: HintCopy(icon: "rectangle.3.group", title: "Your workspaces vs Dew’s",
-                     body: "\(Workspace.quickTitle) and \(Workspace.agentsTitle) live below. Click your workspace name up top to see yours.")),
+                     body: "\(Workspace.quickTitle), \(Workspace.agentsTitle) and your last workspace live below. Click your workspace name up top to see yours.")),
     // The first link from another app (or a page Dew opens for the account) that lands in Junk drawer. Learned once
     // three have landed there, not by a visit to Junk drawer (one before doesn't teach that links land there); else it
     // goes once it's seen or closed.
@@ -507,10 +507,15 @@ public enum HintCatalogue {
     }
   }
 
-  /// Column-mode adaptation for `.workspace` tip copy (leads with Quick/Agents/Shared with me since the card points below).
-  public static func workspaceTipBody(row: Bool) -> String {
-    row
-      ? "\(Workspace.quickTitle) and \(Workspace.agentsTitle) live below. Click your workspace name up top to see yours."
+  /// Column-mode adaptation for `.workspace` tip copy (leads with Junk drawer and Agent hub since the card points below;
+  /// with the row on, the bottom bar's first button goes back to the last workspace too).
+  public static func workspaceTipBody(row: Bool, recent: Bool = true) -> String {
+    if row && !recent {
+      // (No workspace left in this window yet: no button back to one.)
+      return "\(Workspace.quickTitle) and \(Workspace.agentsTitle) live below. Click your workspace name up top to see yours."
+    }
+    return row
+      ? "\(Workspace.quickTitle), \(Workspace.agentsTitle) and your last workspace live below. Click your workspace name up top to see yours."
       : "\(Workspace.quickTitle) and \(Workspace.agentsTitle) here come with Dew. Your own workspaces live in the sidebar."
   }
 }
@@ -620,9 +625,9 @@ public enum TourScript {
   /// What the practice page the first step asks for is called (its title, and what the card says to type).
   public static let practicePage = "Page two"
   /// Pill shown over Lazy Search while `.workspaces` hops into an empty Junk drawer that will return on Esc.
-  public static let quickEmptyPill = "This is \(Workspace.quickTitle), for loose pages. Esc takes you back."
+  public static let quickEmptyPill = "This is \(Workspace.quickTitle), for loose pages and links. Esc takes you back."
   /// Pill shown over Lazy Search while `.workspaces` hops into Junk drawer when Esc will stay there (pages already there).
-  public static let quickOccupiedPill = "This is \(Workspace.quickTitle), for loose pages. Esc closes search."
+  public static let quickOccupiedPill = "This is \(Workspace.quickTitle), for loose pages and links. Esc closes search."
   /// A step's words at their longest: more than a hint's (`HintCatalogue.bodyLimit`), since a step says what the thing
   /// is for before what to do.
   public static let bodyLimit = 150
@@ -676,7 +681,7 @@ public enum TourScript {
   /// setup later: the last card says where it is.
   public static func copy(_ step: TourStep, cohort: TourCohort, dewAgent: Bool = true, row: Bool = false,
                           rowOpen: Bool = true, setup: SetupCounts? = nil, dewAgentAvailability: AskDewAvailability? = nil,
-                          hasPracticePages: Bool = true, awayInQuick: Bool = false,
+                          hasPracticePages: Bool = true, awayInQuick: Bool = false, backButton: Bool = false,
                           quickInOtherWindow: Bool = false, otherLocalWorkspace: Bool = false,
                           newChat: Bool = false, setupRun: TourSetupCard? = nil, setupWaits: Bool = false) -> TourCopy {
     let availability = dewAgentAvailability ?? (dewAgent ? .ready(panelOpen: false) : .unavailable)
@@ -710,15 +715,27 @@ public enum TourScript {
       let awayTitle = awayInQuick ? Workspace.quickTitle : "Workspaces"
       let away: String
       let awayWithoutKey: String
-      if awayInQuick {
-        away = "This is \(Workspace.quickTitle), for loose pages (\(Workspace.agentsTitle) lives down here too). Click your workspace up top or press {keys2} to go back."
-        awayWithoutKey = "This is \(Workspace.quickTitle), for loose pages (\(Workspace.agentsTitle) lives down here too). Click your workspace up top to go back."
+      // `backButton`: the bottom bar's first button, left of Junk drawer, goes back to the starting workspace. In Junk
+      // drawer the card rings Junk drawer and names the button on its left; in another workspace it rings that button.
+      let junk = "This is \(Workspace.quickTitle), for loose pages and links from other apps."
+      if awayInQuick && backButton {
+        away = "\(junk) The button on its left goes back to your last workspace, or press {keys2}."
+        awayWithoutKey = "\(junk) The button on its left goes back to your last workspace."
+      } else if awayInQuick {
+        away = "\(junk) Click your workspace up top or press {keys2} to go back."
+        awayWithoutKey = "\(junk) Click your workspace up top to go back."
+      } else if backButton {
+        away = "That's another workspace. Your last one waits down here, beside \(Workspace.quickTitle). Click it or press {keys2} to go back."
+        awayWithoutKey = "That's another workspace. Your last one waits down here, beside \(Workspace.quickTitle). Click it to go back."
       } else {
         let whereOwn = row ? "up here" : "in the sidebar"
         away = "That's another workspace \(whereOwn), while \(Workspace.quickTitle) and \(Workspace.agentsTitle) live below. Click your starting workspace or press {keys2} to go back."
         awayWithoutKey = "That's another workspace \(whereOwn), while \(Workspace.quickTitle) and \(Workspace.agentsTitle) live below. Click your starting workspace to go back."
       }
-      let demo = "This is \(Workspace.quickTitle), for loose pages (\(Workspace.agentsTitle) lives down here too)."
+      // The card's Next took them there (no Lazy Search): it rings Junk drawer and says what it is.
+      let demo = backButton
+        ? "\(junk) The button on its left goes back to your last workspace."
+        : "\(junk) \(Workspace.agentsTitle) lives down here too."
       if row && !rowOpen {
         let openBody = cohort == .imported
           ? "Your spaces came over as workspaces. Click your workspace name to see them all, or {more} to edit it."
@@ -739,11 +756,11 @@ public enum TourScript {
                         bodyAway: away, bodyAwayWithoutKey: awayWithoutKey, bodyDemo: demo,
                         command: nil, command2: .previousWorkspace, anchor: .workspaceRow)
       }
-      return TourCopy(subtitle: "", title: awayTitle,
-                      body: "\(own) Press {keys} or click \(Workspace.quickTitle) below for loose pages.",
-                      bodyWithoutKey: "\(own) Click \(Workspace.quickTitle) below for loose pages.",
+      // No ask for Junk drawer's key: Q opens Lazy Search over it. The card's Next takes them there instead.
+      let next = "\(own) Next shows you \(Workspace.quickTitle) below."
+      return TourCopy(subtitle: "", title: awayTitle, body: next, bodyWithoutKey: next,
                       bodyAway: away, bodyAwayWithoutKey: awayWithoutKey, bodyDemo: demo,
-                      command: .goToQuick, command2: .previousWorkspace, anchor: .workspaceRow)
+                      command: nil, command2: .previousWorkspace, anchor: .workspaceRow)
     case .split:
       return TourCopy(subtitle: "", title: "Two things at once",
                       body: "See two pages side by side. Press {keys}, or drag this page to the right side.",

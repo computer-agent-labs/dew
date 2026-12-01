@@ -2593,8 +2593,9 @@ extension UISuites {
     }
 
     // Occupied Quick during the Workspaces step: Quick already holds a real page, so the Lazy Search pill says "Esc closes
-    // search." (not "Esc takes you back."), Esc stays in Quick showing the away card naming Agent hub, and returning
-    // home completes the step directly to Ask Dew.
+    // search." (not "Esc takes you back."), Esc stays in Quick showing the away card (what Junk drawer holds, and with the
+    // workspace row on, pointing at the bottom bar's button back to the starting workspace), and returning home completes
+    // the step directly to Ask Dew.
     s.test("tips: occupied Quick shows the Esc-closes-search pill and away card before returning home",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
@@ -2625,12 +2626,109 @@ extension UISuites {
       ctx.expectEqual(hints.tourCard?.title, Workspace.quickTitle, "in-Junk drawer card is titled Junk drawer")
       ctx.expectEqual(hints.tourCard?.anchor, .quickButton, "in-Junk drawer card points down at Junk drawer")
       let awayText = hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? ""
-      ctx.expect(awayText.contains(Workspace.quickTitle) && awayText.contains(Workspace.agentsTitle), "away card explains Junk drawer and Agent hub down here", awayText)
+      if app.workspaceRow?.isOn == true && app.recentWorkspace === home {
+        ctx.expect(!awayText.contains("up top"), "the way back is the button left of Junk drawer, not the row up top", awayText)
+      }
+      ctx.expect(awayText.contains(Workspace.quickTitle) && awayText.contains("links from other apps"),
+                 "away card says Junk drawer holds links from other apps", awayText)
       app.actions.goToWorkspace(home, userInitiated: true)
       try await wait(ctx, hints, "returning home advances straight to Ask Dew", timeout: 6) {
         app.currentWorkspace === home && hints.tourStep == .askDew && hints.tourCard?.step == .askDew && hints.tourCard?.hidden == false
       }
       ctx.expect(hints.ledger.tour.practiced.contains(.workspaces), "Workspaces credited as practiced")
+    }
+
+    // The workspace row on: the bottom bar's first button goes back to the workspace this window showed before, left of
+    // Junk drawer. In Junk drawer, the Workspaces step's card rings Junk drawer and names that button as the way back,
+    // never the row up top, and pressing it finishes the step.
+    s.test("tips: with the workspace row on, the Workspaces step in Junk drawer rings Junk drawer and names the button on its left as the way back",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let (app, hints) = try tips(ctx, used: 0)
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      try workspaceRowOn(ctx, app)
+      let otherTree = try await ctx.workspace(d, "Tips way back other", tree: [("theirs", [])])
+      let other = try ctx.unwrap(UUID(uuidString: otherTree.ws).flatMap { app.library.workspace(withID: $0) }, "another workspace")
+      _ = try await ctx.workspace(d, "Tips way back home", tree: [("mine", [])])
+      let home = try ctx.unwrap(app.currentWorkspace, "home")
+      let quick = app.actions.ensureQuick()
+      ctx.onCleanup { if hints.isTourRunning { hints.send(.tourSkip) } }
+      // On video when asked for (`DEW_E2E_RECORD_VIDEO=1`), at a person's pace, its keys and click drawn in.
+      let film = E2EVideoRecorder.isRequested
+        ? E2EWindowFilm(window: w, directory: ctx.artifactDirectory.appendingPathComponent("way-back-video")) : nil
+      ctx.onCleanup { if let film { ctx.log("FILM way-back: \((try? await film.finish()) ?? 0) frames") } }
+      @MainActor func hold(_ seconds: TimeInterval) async { if film != nil { await ctx.sleep(seconds) } }
+      env.run(.restartWalkthrough)
+      try await wait(ctx, hints, "the first card is up", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
+      await jumpTo(ctx, hints, .workspaces)
+      try await wait(ctx, hints, "the Workspaces card is up") { hints.tourCard?.step == .workspaces && hints.tourCard?.hidden == false }
+      // The row closed: the card's first beat asks for it, and its button opens it.
+      if hints.tourCard?.rowOpen != true {
+        await hold(3)
+        film?.mark("open the workspace row")
+        try await clickOnCard(ctx, hints, w, "tour.card.showMe", film: film)
+        try await wait(ctx, hints, "the row open: the card's next beat", timeout: 6) {
+          hints.tourCard?.step == .workspaces && hints.tourCard?.rowOpen == true && hints.tourCard?.hidden == false
+        }
+      }
+      // No key for Junk drawer (Q opens Lazy Search over it): the card's Next takes them there.
+      ctx.expect(hints.tourCard?.keys.isEmpty == true, "it names no key", hints.tourCard?.keys.joined(separator: " ") ?? "")
+      ctx.expect(hints.tourCard?.usesNextButton == true, "its button says Next, not Show me")
+      await hold(3)
+      film?.mark("Next: to Junk drawer")
+      try await clickOnCard(ctx, hints, w, "tour.card.showMe", film: film)
+      // At rest (holding and gliding done), its ring around the button.
+      @MainActor func ringsJunkDrawer() -> Bool {
+        guard let ring = HintPresenter.lastShown?.placement?.target, let control = HintAnchors.visibleFrame(.quickButton, in: w),
+              let height = w.contentView?.bounds.height else { return false }
+        return ring.contains(CGPoint(x: control.midX, y: height - control.midY))
+      }
+      ctx.expect(env.modals.modal == nil, "no Lazy Search: only Junk drawer")
+      try await wait(ctx, hints, "the card rings Junk drawer", timeout: 6) {
+        env.modals.modal == nil && app.currentWorkspace === quick && hints.tourCard?.hidden == false
+          && hints.tourCard?.anchor == .quickButton && HintPresenter.lastShown?.holding == false
+          && HintPresenter.lastShown?.gliding == false && ringsJunkDrawer()
+      }
+      // The way back is the bottom bar's first button, just left of Junk drawer.
+      let junkFrame = try ctx.unwrap(HintAnchors.visibleFrame(.quickButton, in: w), "Junk drawer's button")
+      let backFrame = try ctx.unwrap(HintAnchors.visibleFrame(.recentWorkspaceButton, in: w), "the Back to button")
+      ctx.expect(backFrame.maxX <= junkFrame.minX + 1 && abs(backFrame.midY - junkFrame.midY) < 4, "Back to sits just left of Junk drawer",
+                 "\(backFrame) \(junkFrame)")
+      ctx.expect(app.recentWorkspace === home, "the bottom bar's first button goes back to the starting workspace")
+      let said = hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? ""
+      ctx.expect(said.contains("links from other apps") && said.contains("on its left") && !said.contains("up top"),
+                 "it says what Junk drawer holds and that the way back is on its left", said)
+      await ctx.sleep(0.4)
+      keepWithCard(ctx, w, "tour-workspaces-way-back-in-junk-drawer")
+      // On from Junk drawer to another of their workspaces: the card no longer says Junk drawer, and rings the way back.
+      await hold(3)
+      film?.mark("on to another workspace")
+      app.actions.goToWorkspace(other, userInitiated: true)
+      try await wait(ctx, hints, "in another workspace: the card rings Back to the starting workspace", timeout: 6) {
+        app.currentWorkspace === other && hints.tourCard?.hidden == false && hints.tourCard?.anchor == .recentWorkspaceButton
+          && HintPresenter.lastShown?.holding == false && HintPresenter.lastShown?.gliding == false
+      }
+      ctx.expect(app.recentWorkspace === home, "Back to still goes to the starting workspace (Junk drawer isn't one to go back to)")
+      let saidThere = hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? ""
+      ctx.expect(!saidThere.contains("This is \(Workspace.quickTitle)") && hints.tourCard?.title != Workspace.quickTitle,
+                 "it doesn't say they're in Junk drawer", saidThere)
+      ctx.expect(hints.tourCard?.demo == true, "its button is still Hop back (Next took them away)")
+      let back = try ctx.unwrap(E2EViewFrames.tagged("sidebar.bottomWorkspace.recent", in: w)?.view.superview as? SidebarBottomWorkspaceButton,
+                                "the Back to button")
+      ctx.expect(back.workspace === home, "the button there is Back to the starting workspace")
+      await hold(3.5)
+      let spot = back.convert(back.bounds, to: nil)
+      film?.mark("click Back to \(home.displayTitle)")
+      film?.click(at: NSPoint(x: spot.midX, y: spot.midY))
+      _ = back.accessibilityPerformPress()
+      try await wait(ctx, hints, "pressing it goes home and finishes the step", timeout: 6) {
+        app.currentWorkspace === home && hints.tourStep != .workspaces
+      }
+      // Done with the workspaces: the row the step opened closes with it.
+      try await ctx.waitUntil("the row closes once the tour moves on", timeout: 4) {
+        !app.workspaceRow.isPinned && !app.workspaceRow.isVisible
+      }
+      await hold(3.5)
     }
 
     // A tip told someone on Classic shortcuts to press ⇧→. Classic's "Always the website" keeps a key with

@@ -50,8 +50,12 @@ final class SidebarBottomWorkspaceButton: NSView {
     ViewAnchors.tag(tileBox, "sidebar.bottomWorkspace.tile.\(tag)")
     if recent { setAccessibilityIdentifier("sidebar.bottomWorkspace.recent") }
     // Junk drawer's and the Agents hub's tips point at their buttons (`.hintAnchor(.quickButton, when: workspace.isQuick)`,
-    // `.agentsHubButton` alike); the tile inside keeps its own tag (the tour's). The recent one has none.
-    if !recent, let id = HintAnchorID.specialButton(of: workspace) { HintAnchors.tag(self, id) }
+    // `.agentsHubButton` alike); the tile inside keeps its own tag (the tour's). The recent one is the tour's way back.
+    if recent {
+      HintAnchors.tag(self, .recentWorkspaceButton)
+    } else if let id = HintAnchorID.specialButton(of: workspace) {
+      HintAnchors.tag(self, id)
+    }
     refreshAccessibility()
   }
 

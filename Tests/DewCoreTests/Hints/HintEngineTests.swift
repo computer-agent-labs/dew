@@ -1333,6 +1333,7 @@ final class HintEngineTests: XCTestCase {
       }
     }
     for row in [true, false] {
+      XCTAssertFalse(HintCatalogue.workspaceTipBody(row: row, recent: false).contains("last workspace"), "no button back: not named")
       let body = HintCatalogue.workspaceTipBody(row: row)
       XCTAssertLessThanOrEqual(body.count, HintCatalogue.bodyLimit)
       XCTAssertLessThanOrEqual(sentenceCount(body), 2)
@@ -1453,7 +1454,7 @@ final class HintEngineTests: XCTestCase {
     }
     for row in [true, false] {
       let hop = TourScript.copy(.workspaces, cohort: .fresh, row: row, rowOpen: true)
-      XCTAssertEqual(hop.command, .goToQuick)
+      XCTAssertNil(hop.command, "no Junk drawer key to press: Q opens Lazy Search; Next takes them there")
       XCTAssertEqual(hop.anchor, .workspaceRow)
       XCTAssertTrue(hop.body.contains(Workspace.quickTitle), hop.body)
       XCTAssertEqual(hop.body.contains("{more}"), !row, "only column mode names {more} on Beat 2")
@@ -1463,7 +1464,15 @@ final class HintEngineTests: XCTestCase {
       let inQuick = TourScript.copy(.workspaces, cohort: .fresh, row: row, awayInQuick: true)
       XCTAssertEqual(inQuick.title, Workspace.quickTitle)
       XCTAssertTrue(inQuick.text(hasKey: true, away: true).contains(Workspace.quickTitle))
-      XCTAssertTrue(inQuick.text(hasKey: true, away: true).contains(Workspace.agentsTitle))
+      XCTAssertTrue(inQuick.text(hasKey: true, away: true).contains("links from other apps"), "links land in Junk drawer")
+      // The bottom bar's first button goes back (row on): the card points at it and never sends them up top.
+      for inJunk in [true, false] {
+        let back = TourScript.copy(.workspaces, cohort: .fresh, row: true, awayInQuick: inJunk, backButton: true)
+        for text in [back.text(hasKey: true, away: true), back.text(hasKey: false, away: true)] {
+          XCTAssertFalse(text.contains("up top") || text.contains("up here"), text)
+          XCTAssertLessThanOrEqual(text.count, TourScript.bodyLimit, text)
+        }
+      }
       let tipBody = HintCatalogue.workspaceTipBody(row: row)
       XCTAssertTrue(tipBody.contains(row ? "workspace name" : "sidebar"), tipBody)
       XCTAssertLessThanOrEqual(HintCatalogue.plainText(tipBody).count, HintCatalogue.bodyLimit, tipBody)

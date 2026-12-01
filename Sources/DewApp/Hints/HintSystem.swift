@@ -730,7 +730,7 @@ final class HintSystem {
     if askDewOn { context.flags.insert(.askDewOn) }
     if services.backend?.ai.isOn(.previews) == true { context.flags.insert(.previewsOn) }
     if app.nowPlaying.card != nil { context.flags.insert(.mediaCardVisible) }
-    if !(NSApp.keyWindow is MiniWindow), app.layout.showLeftPanel, app.crashNote == nil, app.readyUpdateVersion == nil {
+    if !(NSApp.keyWindow is MiniWindow), app.layout.showLeftPanel, app.crashNote == nil, app.readyUpdateVersion == nil, app.services.updateCardState == .ready {
       context.flags.insert(.sidebarFooterFree)
     }
     if AppExtras.hints?.agentQuestionWaiting == true { context.flags.insert(.agentQuestionWaiting) }
@@ -842,6 +842,7 @@ final class HintSystem {
         _ = keyApp?.layout.sidebarVisible
         _ = keyApp?.layout.showLeftPanel
         _ = keyApp?.readyUpdateVersion
+        _ = keyApp?.services.updateCardState
         _ = keyApp?.crashNote
         _ = services?.windows.active
       }
@@ -849,6 +850,7 @@ final class HintSystem {
         _ = compact.app?.isClosed
         _ = compact.app?.layout.showLeftPanel
         _ = compact.app?.readyUpdateVersion
+        _ = compact.app?.services.updateCardState
         _ = compact.app?.crashNote
       }
       // The Folder card points at a specific row: another page or workspace coming to the front is heard too.
@@ -878,7 +880,7 @@ final class HintSystem {
     if let compact {
       let owner = compact.app
       if owner == nil || owner?.isClosed == true || owner !== keyApp || owner?.layout.showLeftPanel != true
-          || owner?.readyUpdateVersion != nil || owner?.crashNote != nil {
+          || owner.map({ $0.readyUpdateVersion != nil || $0.services.updateCardState != .ready }) == true || owner?.crashNote != nil {
         endCompact(.withdrawn)
       }
     }
@@ -983,7 +985,7 @@ final class HintSystem {
     }
     if hint == .workspace {
       let row = targetApp.map(rowIsOn) ?? true
-      return (copy.title, HintCatalogue.workspaceTipBody(row: row), [])
+      return (copy.title, HintCatalogue.workspaceTipBody(row: row, recent: targetApp?.recentWorkspace != nil), [])
     }
     let keys = !copy.staticKeys.isEmpty ? copy.staticKeys : (command.flatMap { env?.shortcuts.keycaps(for: shownCommand($0)) } ?? [])
     var title = copy.title
@@ -1267,7 +1269,7 @@ final class HintSystem {
   private func presentCompact(token: Int, hint: HintID, icon: String, title: String, text: String, keys: [String], in app: AppState) {
     // Only in a main window whose sidebar is open and free of higher-priority footer cards (crash note or update card).
     guard !(NSApp.keyWindow is MiniWindow), let window = app.window, app.layout.showLeftPanel,
-          app.crashNote == nil, app.readyUpdateVersion == nil else {
+          app.crashNote == nil, app.readyUpdateVersion == nil, app.services.updateCardState == .ready else {
       return send(.notPresented(token: token))
     }
     compact = Compact(token: token, hint: hint, app: app, shownAt: now)
@@ -2019,6 +2021,7 @@ final class HintSystem {
 
   private func beginStep(_ step: TourStep, cohort: TourCohort, resumed: Bool) {
     cancelSearchDemo()
+    if step != tour?.step { closeTourRow() }
     if step != .sidebar { clearTourSections() }
     tourQuickLooks = 0
     var run = TourRun(step: step, cohort: cohort, resumed: resumed)
@@ -2036,6 +2039,14 @@ final class HintSystem {
     // after one of the inputs it read changed: rebuilt now, so it reads this step's, as `presentCompact` does for its tip.
     if isEnabled, !stopped { watchQuiet() }
     lookForTour()
+  }
+
+  /// The workspace steps opened the row and keep it open (`pinOpen`) while they teach it: once the tour leaves them (on
+  /// to Ask Dew, skipped, ended), it closes, as a click elsewhere would.
+  private func closeTourRow() {
+    guard let run = tour, run.step == .workspaces || run.step == .workspaceRow, let app = run.app,
+          let row = app.workspaceRow, row.isPinned else { return }
+    row.dismiss()
   }
 
   /// Tips are off and the person didn't ask for this tour themselves: it shows nothing and nothing moves it on. It
@@ -2372,6 +2383,7 @@ final class HintSystem {
       let rowOpen = workspaceRowShowsOpen(app)
       copy = TourScript.copy(step, cohort: cohort, dewAgent: askDewOn, row: rowOn, rowOpen: rowOpen, setup: setup,
                              dewAgentAvailability: avail, hasPracticePages: hasPractice, awayInQuick: awayInQuick,
+                             backButton: step == .workspaces && tourBackButton(app),
                              quickInOtherWindow: quickElsewhere, otherLocalWorkspace: otherLocal, newChat: newChat,
                              setupRun: step == .dewAgentSetup ? tourSetupCard : nil, setupWaits: step == .finale && setupShownLater)
     }
@@ -2533,6 +2545,13 @@ final class HintSystem {
   /// The workspaces are a row that opens from the workspace's name in this window (Classic sidebar off).
   private func rowIsOn(_ app: AppState) -> Bool { app.workspaceRow?.isOn == true }
 
+  /// The bottom bar's recent-workspace button goes back to the tour's starting workspace in `app` (the row on, hopped
+  /// away from it): the Workspaces step's way back names it ("Back to <workspace>", left of Junk drawer).
+  private func tourBackButton(_ app: AppState?) -> Bool {
+    guard let app, rowIsOn(app), let stage = currentStageWorkspace(for: app), app.currentWorkspace !== stage else { return false }
+    return app.recentWorkspace === stage
+  }
+
   /// The steps this tour runs, for its dots: dormant steps (`.workspaceRow`, `.split`) stay out unless
   /// explicitly being shown (e.g. a UI scenario).
   private func tourSteps(including step: TourStep) -> [TourStep] {
@@ -2673,7 +2692,10 @@ final class HintSystem {
     let away = step == .workspaces && copy.bodyAway != nil && (tour?.hopped == true
       || (tour == nil && shownApp?.currentWorkspace?.isQuick == true))
     let awayInQuick = away && shownApp?.currentWorkspace?.isQuick == true
-    let rawAnchor: HintAnchorID? = away ? (awayInQuick ? .quickButton : .homeWorkspaceTile) : copy.anchor
+    // In Junk drawer the card rings Junk drawer (its words name the button on its left as the way back); in another
+    // workspace, the way back itself.
+    let rawAnchor: HintAnchorID? = !away ? copy.anchor
+      : awayInQuick ? .quickButton : tourBackButton(shownApp) ? .recentWorkspaceButton : .homeWorkspaceTile
     let anchor = pointsAtControl ? shown.flatMap { tourAnchor(rawAnchor, in: $0) } ?? rawAnchor : nil
     // The keys are the person's own: Modern or Classic, their layout, their remaps (`ShortcutStore.keycaps`). None a
     // page keeps under "Always the website" (`ShortcutStore.isOffOverPages`): then the step names its click or drag.
@@ -2692,8 +2714,10 @@ final class HintSystem {
        let stage = currentStageWorkspace(for: shownApp) ?? shownApp.currentWorkspace {
       if !canSafelyAdvertiseDoneKey(in: shownApp, stage: stage) { hasKey = false }
     }
+    // Show me took them there: its button is Hop back wherever they are; its words say where it took them, Junk
+    // drawer, only while they're still there.
     let demo = away && hopDemo && copy.bodyDemo != nil
-    let text = copy.text(hasKey: hasKey, hasControl: pointsAtControl, away: away, demo: demo)
+    let text = copy.text(hasKey: hasKey, hasControl: pointsAtControl, away: away, demo: demo && awayInQuick)
     if text.contains("{keys}/{keys2}"), keys.count > 1, keys2.count == keys.count, keys.dropLast() == keys2.dropLast() {
       keys2 = Array(keys2.suffix(1))
     }
@@ -2708,7 +2732,8 @@ final class HintSystem {
     // (Asking for the sidebar back, it's no beat: the row's own closing isn't another card for VoiceOver.)
     let needsSidebar = shownApp.map { asksForSidebar(step, in: $0) } ?? false
     let rowOpen = step == .workspaces && !away && !needsSidebar && workspaceRowShowsOpen(shownApp)
-    let usesNext = step == .workspaces && !away && rowOpen && (tour?.quickInOtherWindow == true)
+    // Its button says Next before the hop too: it takes them to Junk drawer (no Lazy Search), not a demo of a key.
+    let usesNext = step == .workspaces && !away && !needsSidebar && (rowOpen || shownApp.map(rowIsOn) != true)
     return TourCardModel(step: step, subtitle: copy.subtitle, title: copy.title,
                          bodyParts: HintText.parts(text, keys: shownKeys, keys2: shownKeys2),
                          keys: shownKeys + shownKeys2, anchor: step == .lazySearch && result != nil ? nil : anchor,
@@ -2723,6 +2748,7 @@ final class HintSystem {
   /// sweep practice pages cleanly.
   private func endTour() {
     cancelSearchDemo()
+    closeTourRow()
     watchFinaleKeys(false)
     watchResultKeys(false)
     tourPoll?.cancel()
