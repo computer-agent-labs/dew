@@ -1394,6 +1394,8 @@ final class UISuites: E2ESuiteProvider {
       addSettingsLookPictureTests(s)
       // MARK: Settings › Shortcuts: recording keys keeps the app answering (UIShortcutsRecordingTests.swift)
       addShortcutsRecordingTests(s)
+      // MARK: The quick search's and Reopen closed page's keys in Classic, as stills (UIQuickSearchKeyLookTests.swift)
+      addQuickSearchKeyLookTests(s)
 
       // MARK: Tweak records: Settings › Tweaks, the switches, versions (UITweaksTests.swift)
       addTweaksTests(s)
