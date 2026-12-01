@@ -62,8 +62,8 @@ public enum SidebarDropTarget: Hashable {
 @Observable
 public final class TabDragSession {
   /// The page dragged, or the page a dragged folder or divider is carried by (its first one). Nil only for a folder
-  /// without pages: nothing to carry it, so its slot is shown by its anchor (`SidebarRowsBuilder`, `FolderLayout`) and
-  /// its drop sets that (`TabDropResolver.dropFolder`).
+  /// without pages, which is dragged and reordered as one with pages: nothing carries it, so its slot is shown by its
+  /// anchor (`SidebarRowsBuilder`, `FolderLayout`) and its drop sets that (`TabDropResolver.dropFolder`).
   public let draggingTab: BrowserTab?
   /// The workspace of what's dragged.
   public var workspace: Workspace? { draggingTab?.workspace ?? draggedFolder?.workspace ?? draggedDivider?.folder?.workspace }
@@ -91,23 +91,24 @@ public final class TabDragSession {
   /// The main page the dragged page, held over the middle of its row, would be attached to (`BrowserActions.attach`): the
   /// row is lit and the list keeps its slot as it was, so nothing moves under the pointer (`updateAttach`).
   public private(set) var attachTarget: BrowserTab?
-  /// The folder whose row the page, held over its middle the same way, would go into, at its end (`updateFolderHold`).
+  /// The folder whose row the page, held over its middle the same way, would go into, at its end (`updateFolderHold`),
+  /// lit as a held page's row is.
   public private(set) var folderTarget: PageFolder?
   /// A row is held lit, a page's or a folder's: only that row shows where the pages go. The slot keeps its place in the
   /// list, so nothing moves under the pointer, but isn't drawn (`showsSlot`).
   public var holdsRow: Bool { attachTarget != nil || folderTarget != nil }
-  /// The slot is drawn, lit: the list has one and no row is held (held on a row, "it should only be
-  /// the folder's drop preview").
+  /// The slot is drawn, lit: the list has one and no row is held (a held row is the only place shown).
   public var showsSlot: Bool { draggedPosition != nil && !holdsRow }
-  /// The pointer is in a folder's left indent (`DragController.pastFolderIndent`), told by the caller before a hold and
-  /// by `updateFolderExit`: no hold starts there, so a page held left stays out of the folder, even over a page's or a
-  /// folder's middle; right of the indent rows hold again.
+  /// The pointer is in a folder's left indent (`DragController.pastFolderIndent`), told by the caller before a hold and by
+  /// `updateFolderExit`: no hold starts there, so a page held left stays out of the folder, even
+  /// over a page's or a folder's middle; right of the indent rows hold again.
   @ObservationIgnored public var inFolderIndent = false
   /// The row (a page's or a folder's) whose middle the page is over and since when, until it's been there `attachDwell`.
   /// (`y`: the pointer's height when the hold started over that row, `holdSettle`.)
   @ObservationIgnored private var holdCandidate: (row: ObjectIdentifier, since: Date, y: Double?)?
-  /// How far the pointer may move on a held row (a page's or a folder's) while the hold waits, in points: further, and
-  /// it starts over, so a pointer passing through the row's middle doesn't light it.
+  /// How far the pointer may move on a held row (a page's or a folder's) while the hold waits, in points: further, and it
+  /// starts over, so a pointer passing through the row's middle doesn't light it (moving down over a folder, the row
+  /// would light and the slot below it show right after).
   public static let holdSettle: Double = 4
   /// A side page dragged out of its pair (its row's right half, `PairedSideHalf`): it lands on its own, never as a
   /// subpage (`updateHorizontal`), and lets go of the pair at the drop (`TabDropResolver`).
@@ -254,8 +255,9 @@ public final class TabDragSession {
   public func updateAttach(over tab: BrowserTab, fractionY: Double, y: Double? = nil, now: Date = Date(),
                            allowed: (BrowserTab, BrowserTab) -> Bool)
     -> (holding: Bool, attaching: Bool, changed: Bool, waitLeft: TimeInterval) {
-    // A page in a folder: no folder with it (folders don't nest), so its row places the page as any other. In one as
-    // the list shows it: a folder id that no longer resolves (its folder removed on another Mac) is a loose page.
+    // A page in a folder: no folder with it (folders don't nest), so its row places the page as any other and shows no
+    // folder. In one as the list shows it: a folder id that no longer resolves (its folder removed on another Mac) is a
+    // loose page.
     guard Self.isRowMiddle(fractionY), !movesGroup, !inFolderIndent, !tab.displayInSideView,
           FolderLayout.membership(of: tab) == nil,
           !isSelected(tab), let draggingTab, allowed(draggingTab, tab) else {
@@ -271,7 +273,7 @@ public final class TabDragSession {
 
   /// Over folder `folder`'s row: held over its middle (30–70 % of its height) for `attachDwell`, as a page's row
   /// (`updateAttach`), the page (or the selection) would go into it, at its end (`TabDropResolver.dropIntoFolder`), and
-  /// its row lights as a held page's does (2026-12-01). Open or closed, with pages or without. Never a folder or
+  /// its row lights as a held page's does. Open or closed, with pages or without. Never a folder or
   /// divider dragged by its row, nor in Agents (its folders are threads). Until it lights, the row places the page as it
   /// did (`updateOverFolder`: a closed folder's top and bottom above and below it, its middle into it): the caller asks
   /// that whenever this isn't `attaching`, so a quick drop lands where the list shows it. Lit, the slot stays where it was,
@@ -292,9 +294,9 @@ public final class TabDragSession {
     return (true, ready, true, waitLeft)
   }
 
-  /// Folder `folder`'s row can hold this drag (`updateFolderHold`): pages, not a folder or divider dragged by its row;
-  /// not in its left indent (`inFolderIndent`: held left there they come out of it, `updateFolderExit`); not in Agents.
-  /// Pages already in it too, as any folder: held, they go to its end.
+  /// Folder `folder`'s row can hold this drag (`updateFolderHold`): pages, not a folder or divider dragged by its row; not
+  /// in its left indent (`inFolderIndent`: held left there they come out of it, `updateFolderExit`); not in Agents. Pages
+  /// already in it too, as any folder: held, they go to its end (a drag doesn't make people remember where it started).
   private func canHold(_ folder: PageFolder) -> Bool {
     guard !movesGroup, !inFolderIndent, draggingTab != nil, let ws = folder.workspace, ws === workspace else { return false }
     return !ws.isAgents
@@ -323,8 +325,8 @@ public final class TabDragSession {
   /// Over `row`'s middle since when: whether it's been there `attachDwell`, and if not, how long is left. Over the list's
   /// row it's no longer a target elsewhere (`clearsTarget`: the empty Side section's drop area it came from took the page).
   /// With `y`, a pointer that moved more than `holdSettle` since starts it over there, while the row waits to light. Lit,
-  /// it stays lit until the pointer leaves the row's middle (re-review: a hand's drift or the slip as the button comes up
-  /// unlit it, and the drop went to the slot).
+  /// it stays lit until the pointer leaves the row's middle, so a hand's drift or the slip as the button comes up doesn't
+  /// unlight it and send the drop to the slot.
   private func dwell(on row: ObjectIdentifier, now: Date, y: Double? = nil, clearsTarget: Bool = true) -> (ready: Bool, waitLeft: TimeInterval) {
     let lit = attachTarget.map { ObjectIdentifier($0) == row } == true || folderTarget.map { ObjectIdentifier($0) == row } == true
     if holdCandidate?.row != row {
@@ -465,21 +467,21 @@ public final class TabDragSession {
 
   /// Over a folder's row as the drag goes (`DragController`): `updateOverFolder`, but its middle, where a hold lights it
   /// (`updateFolderHold`), keeps the slot the page had until it lights, as a page row's does (`updateAttach`): nothing
-  /// moves under the pointer, and no slot shows "into" before the folder does (coming up onto a folder,
-  /// "before it turns to a folder preview, it turns to a subpage preview first"). With no slot yet, the row gives it one.
+  /// moves under the pointer, and no slot shows "into" before the folder does (coming up onto a folder, a subpage slot
+  /// would show first). With no slot yet, the row gives it one.
   /// A row that can't hold this drag (a dragged folder, its left indent) places it as before, and so does the folder the
-  /// pages are all in already: its middle keeps them in it (2026-11-30) until it lights.
+  /// pages are all in already: its middle keeps them in it until it lights.
   @discardableResult
   public func updateOverFolderRow(_ folder: PageFolder, fractionY: Double) -> Bool {
     if Self.isRowMiddle(fractionY), draggedPosition != nil, folder !== draggedFolder, canHold(folder), !allIn(folder) { return false }
     return updateOverFolder(folder, fractionY: fractionY)
   }
 
-  /// Over a folder's row (`rowOf` the folder's rows). A closed folder's row is placed by as a page's is (
-  /// as dragging pages above or below works): its top is right above the folder and its
-  /// bottom right after it, both outside it, and its middle, a page row's pairing band (`isRowMiddle`), takes the pages
-  /// at its end (`intoEnd`); one without pages takes them in by its whole row. An open one's upper half is right above it, outside it; its lower half its top, or its end
-  /// when its only pages are the dragged ones. One without pages is one target, its drop area lit.
+  /// Over a folder's row (`rowOf` the folder's rows). A closed folder's row is placed by as a page's is: its top is right
+  /// above the folder and its bottom right after it, both outside it, and its middle, a page row's pairing band
+  /// (`isRowMiddle`), takes the pages at its end (`intoEnd`); one without pages takes them in by its whole row. An open
+  /// one's upper half is right above it, outside it; its lower half its top, or its end when its only pages are the
+  /// dragged ones. One without pages is one target, its drop area lit.
   /// Returns true when a haptic should fire.
   @discardableResult
   public func updateOverFolder(_ folder: PageFolder, fractionY: Double) -> Bool {
@@ -511,8 +513,8 @@ public final class TabDragSession {
     let excluded: (BrowserTab) -> Bool = { self.isSelected($0) }
     let locked = LockedSection.isLocked(folder)
     let pages = FolderLayout.pages(in: folder)
-    // With pages of its own left, or none at all (where it shows: re-review, held left over a closed empty folder the page
-    // went back to its own place): the gap right above it, or right after it.
+    // With pages of its own left, or none at all (where it shows, so a page held left over a closed empty folder doesn't
+    // go back to its own place): the gap right above it, or right after it.
     if pages.isEmpty || pages.contains(where: { !isSelected($0) }) {
       var gap = below ? FolderLayout.gap(in: folder, divider: nil, atEnd: true, excluding: excluded) : FolderLayout.gap(above: folder, excluding: excluded)
       gap?.membership = nil

@@ -234,8 +234,8 @@ extension UISuites {
       ctx.checkTree(d, "after a folder became a divider and back")
     }
 
-    // A folder dragged into the locked section in an empty workspace: its folders have no pages, and a folder's drag
-    // was carried by its first page: it never started (`TabDragSession.draggingTab`).
+    // A workspace without pages: its folders have no pages, and a folder's drag carried by its first page would never
+    // start (`TabDragSession.draggingTab`).
     s.test("folders: in a workspace without pages, a folder dragged by its row onto Drop here to lock is locked; one Undo",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
@@ -262,8 +262,8 @@ extension UISuites {
       try await ctx.waitUntil("Undo unlocks it", timeout: 3) { !folder.isLocked }
     }
 
-    // 2026-11-30: the only page of a closed folder, shown under it, couldn't be dragged out of it above or below
-    // (as dragging pages above or below works): the row's top and bottom are outside it.
+    // The only page of a closed folder, shown under it, is dragged out of it above or below as pages are: the row's top
+    // and bottom are outside it.
     s.test("folders: a closed folder's only page dragged onto the top or the bottom of its row comes out above or below it; its middle keeps it in",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
@@ -308,9 +308,8 @@ extension UISuites {
       ctx.expect(FolderLayout.folder(of: g) === folder, "still in the folder")
     }
 
-    // A folder's page dragged left comes out as a subpage leaves its parent page: by position, as a subpage's depth. A
-    // page held left past its folder card's indent comes out of it, right after the folder, over the folder's own row
-    // too.
+    // As a subpage held left comes out from under its page, by position: a page held left past its folder card's indent
+    // comes out of it, right after the folder, over the folder's own row too.
     s.test("folders: a page held left past its folder's indent comes out of it, right after the folder, closed or open",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
@@ -388,9 +387,8 @@ extension UISuites {
       }
     }
 
-    // 2026-12-01: held on a page's row, only the folder's drop preview shows; held on a folder's row, the
-    // same folder drop preview shows. The held row lights; the dragged page's slot keeps its place, undrawn;
-    // let go on a folder's row, the page goes in at its end.
+    // Held on a page's row or a folder's row, only that row shows where the page goes: the held row lights; the dragged
+    // page's slot keeps its place, undrawn; let go on a folder's row, the page goes in at its end.
     s.test("folders: a page held on a page's row or a folder's row, open or closed, lights only that row; let go on a folder's, it goes in at its end",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
@@ -482,8 +480,7 @@ extension UISuites {
       ctx.expect(closed.isCollapsed, "the closed folder stays closed")
       await E2EInput.settle(0.3)
 
-      // 4. A subpage held on the open folder's row: its slot's dots go with the slot (before the fix the held slot kept
-      //    them).
+      // 4. A subpage held on the open folder's row: its slot's dots go with the slot, not left drawn where it was.
       let g1 = try page("g1")
       g = try await pickUp(t["g1"])
       lit = await hold(g, onto: { folderRow(open) }) { app.sidebar.tabDrag?.folderTarget === open }

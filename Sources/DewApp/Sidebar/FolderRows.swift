@@ -495,9 +495,9 @@ final class FolderRow: NSView {
 
 
 
-  /// A dragged page held on this row's middle goes into the folder: the folder card a held page's row turns into
-  /// (`TabRow.layoutAttachOutline`), solid, the accent at 16 % with a 1.5 pt line of it, over the fill and under the
-  /// icon and name.
+  /// A dragged page held on this row's middle goes into the folder, shown as a held page's row is: the folder card a
+  /// held page's row turns into (`TabRow.layoutAttachOutline`), solid, the accent at 16 % with a 1.5 pt line of it,
+  /// over the fill and under the icon and name.
   private func layoutHoldOutline(pill: CGRect, appearance: NSAppearance) {
     let shows = shown.holdTarget
     guard shows || holdOutline != nil else { return }

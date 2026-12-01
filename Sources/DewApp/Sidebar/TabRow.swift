@@ -2268,8 +2268,8 @@ final class TabRow: NSView {
     LayerMotion.set(subTabDots, "opacity", to: opacity, animation: appearing ? motion : nil)
   }
 
-  /// A held row hides the slot (`dragHeld`), its depth's dots with it; they come back with the slot (
-  /// the drop preview hides, the subpage indicator doesn't).
+  /// A held row hides the slot (`dragHeld`), its depth's dots with it, so no subpage mark is left where the slot was;
+  /// they come back with the slot.
   private var drawsSubTabDots: Bool { shownIsSubTab && !(shown.dragged && shown.dragHeld) }
 
   /// Hides the dots once their fade out has run (a depth change in place).

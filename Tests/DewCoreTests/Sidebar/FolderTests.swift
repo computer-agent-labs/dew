@@ -227,8 +227,8 @@ final class FolderLayoutTests: XCTestCase {
     effects.performUndo()
     XCTAssertTrue(ws.folders.isEmpty && s.displayInSideView, "one Undo: no folder, s back in Side")
 
-    // Onto a page in a folder: no hold (folders don't nest): its row places the page as between any two pages, and the
-    // drop goes where the slot shows.
+    // Onto a page in a folder: no hold and no folder shown (folders don't nest): its row places the page as between any
+    // two pages, and the drop goes where the slot shows.
     let h = folder("H")
     put(b, in: h)
     put(c, in: h)
@@ -242,7 +242,7 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertEqual(inFolder.draggedPosition, slot)
 
     // A page whose folder id no longer resolves (its folder removed on another Mac) shows loose and holds as one: the
-    // drop makes a folder of it and the dragged page (re-review).
+    // drop makes a folder of it and the dragged page.
     e.setMembership(FolderMembership(folderID: UUID()))
     let dangling = TabDragSession(draggingTab: a)
     _ = dangling.updateAttach(over: e, fractionY: 0.5, now: t0, allowed: anyPage)
@@ -284,10 +284,10 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertTrue(drag.showsSlot, "off the row: the slot again")
   }
 
-  /// A page held on a folder's row (its middle, as long as on a page's row), open or closed, with pages or without,
-  /// lights that row; let go, it goes in at the folder's end, one Undo. The row's top and bottom don't hold (a closed
-  /// one's place the page above and below it), nor does a folder dragged by its row, nor its own pages' folder; what
-  /// placing by the row clears meanwhile doesn't restart the hold.
+  /// A page held on a folder's row (its middle, as long as on a page's row, lit the same way), open or closed, with
+  /// pages or without, lights that row; let go, it goes in at the folder's end, one Undo. The row's top and bottom don't
+  /// hold (a closed one's place the page above and below it), nor does a folder dragged by its row; its own pages'
+  /// folder does; what placing by the row clears meanwhile doesn't restart the hold.
   func testAPageHeldOnAFoldersRowLightsItAndGoesInAtItsEnd() throws {
     let a = tab("a"); let b = tab("b"); let c = tab("c"); let d = tab("d"); let e = tab("e")
     let open = folder("O")
@@ -336,7 +336,8 @@ final class FolderLayoutTests: XCTestCase {
     let byRow = TabDragSession(draggingFolder: closed)
     XCTAssertFalse(byRow.updateFolderHold(over: open, fractionY: 0.5, now: t0).holding)
 
-    // Its own folder's row holds as any folder's: d to the closed folder's end, the folder still closed.
+    // Its own folder's row holds as any folder's (a drag doesn't make people remember where it started): d to the closed
+    // folder's end, the folder still closed.
     XCTAssertEqual(FolderLayout.pages(in: closed), [d, e])
     let own = TabDragSession(draggingTab: d)
     _ = own.updateFolderHold(over: closed, fractionY: 0.5, now: t0)
@@ -395,9 +396,9 @@ final class FolderLayoutTests: XCTestCase {
     _ = c
   }
 
-  /// Coming onto a folder's row, its middle keeps the slot the page had until the hold lights the folder: no slot
-  /// "into" it shows first. Its top and bottom place the page as before; with no slot yet, or over its own folder, the
-  /// row places it.
+  /// Coming onto a folder's row, its middle keeps the slot the page had until the hold lights the folder: no slot "into"
+  /// it (a subpage slot) shows first. Its top and bottom place the page as before; with no slot yet, or over its own
+  /// folder, the row places it.
   func testAFoldersRowMiddleKeepsTheSlotUntilTheHoldLights() {
     let a = tab("a"); let c = tab("c"); let d = tab("d")
     let f = folder("C")
@@ -432,8 +433,8 @@ final class FolderLayoutTests: XCTestCase {
   }
 
   /// A pointer passing through a folder's row's middle doesn't light it: the hold waits for the pointer to settle, and
-  /// starts over when it moves more than `holdSettle` (moving down over a folder, "the drop preview
-  /// rapidly alternates to the folder preview then immediately the slot below").
+  /// starts over when it moves more than `holdSettle` (moving down over a folder, the row would light and the slot below
+  /// it show right after).
   func testAFoldersRowLightsOnlyOnceThePointerSettles() {
     let a = tab("a"); let c = tab("c")
     let f = folder("C")
@@ -455,15 +456,15 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertFalse(s.updateFolderHold(over: f, fractionY: 0.64, y: 103, now: still + 0.1).attaching)
     XCTAssertTrue(s.updateFolderHold(over: f, fractionY: 0.64, y: 102.5, now: still + TabDragSession.attachDwell + 0.01).attaching)
     XCTAssertTrue(s.folderTarget === f)
-    // Lit, a hand's drift in its middle keeps it lit (re-review).
+    // Lit, a hand's drift in its middle keeps it lit.
     let drift = still + TabDragSession.attachDwell + 0.05
     XCTAssertTrue(s.updateFolderHold(over: f, fractionY: 0.5, y: 97.5, now: drift).attaching, "lit, a 5 pt drift: still lit")
     XCTAssertTrue(s.folderTarget === f)
     _ = c
   }
 
-  /// A page row's hold waits for the pointer to settle as a folder row's does: passing down across its middle at 40
-  /// pt/s never lights it; resting within `holdSettle` does.
+  /// A page row's hold waits for the pointer to settle as a folder row's does:
+  /// passing down across its middle at 40 pt/s never lights it; resting within `holdSettle` does.
   func testAPageRowLightsOnlyOnceThePointerSettles() {
     let a = tab("a"); let b = tab("b"); let c = tab("c")
     let anyPage: (BrowserTab, BrowserTab) -> Bool = { _, _ in true }
@@ -481,7 +482,7 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertTrue(s.updateAttach(over: b, fractionY: 0.64, y: 102.5, now: still + TabDragSession.attachDwell + 0.01,
                                  allowed: anyPage).attaching)
     XCTAssertTrue(s.attachTarget === b)
-    // Lit, a hand's drift in its middle keeps it lit (re-review).
+    // Lit, a hand's drift in its middle keeps it lit.
     let drift = still + TabDragSession.attachDwell + 0.05
     XCTAssertTrue(s.updateAttach(over: b, fractionY: 0.5, y: 97.5, now: drift, allowed: anyPage).attaching,
                   "lit, a 5 pt drift: still lit")
@@ -1007,8 +1008,8 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertEqual(shown, ["a", "[F]", "c", "b"])
   }
 
-  /// 2026-11-30: a page alone in a closed folder couldn't be dragged out of it, above it or below it (as dragging
-  /// pages above or below works): a closed folder's row is placed by as a page's is.
+  /// A page alone in a closed folder is dragged out of it, above it or below it, as pages are: a closed folder's row is
+  /// placed by as a page's is.
   func testAClosedFoldersRowTopAndBottomAreOutsideItAndItsMiddleIsIntoIt() {
     let a = tab("a"); let b = tab("b"); let c = tab("c")
     let f = folder("F")
@@ -1027,8 +1028,8 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertEqual(order, ["b", "a", "c"])
     XCTAssertNil(FolderLayout.folder(of: a))
 
-    // A closed folder without pages: its whole row takes the page in (re-review: its top and bottom put the page back
-    // in its own place, and the drop did nothing).
+    // A closed folder without pages: its whole row takes the page in (its top and bottom don't put the page back in its
+    // own place, where the drop would do nothing).
     let e = folder("E")
     FolderLayout.normalize(ws)
     e.isCollapsed = true
@@ -1257,8 +1258,7 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertEqual(shown, ["[G]", "x", "-GD(y)", "[F]", "b", "-FD(c)"])
   }
 
-  /// 2026-11-30: a folder without pages is dragged by its row as one with pages, to the same
-  /// places, its row shown where it lands.
+  /// A folder without pages is dragged by its row as one with pages, to the same places, its row shown where it lands.
   func testAnEmptyFolderDraggedByItsRowGoesAboveAnotherFolderAndIntoOneBecomesADivider() throws {
     let a = tab("a"); let x = tab("x"); let y = tab("y")
     let g = folder("G")

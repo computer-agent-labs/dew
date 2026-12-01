@@ -210,8 +210,8 @@ public enum TabDropResolver {
   }
 
   /// Drop on a folder without pages (`SidebarDropTarget.folder`), or on a folder's lit row (`TabDragSession.folderTarget`):
-  /// the roots go in at its end, with their subpages, in selection order. Side pages come to Main. A dragged folder becomes a divider there, at the folder's end; a dragged
-  /// divider goes there.
+  /// the roots go in at its end, with their subpages, in selection order. Side pages come to Main. A dragged folder
+  /// becomes a divider there, at the folder's end; a dragged divider goes there.
   @discardableResult
   public static func dropIntoFolder(_ folder: PageFolder, session: TabDragSession, actions: BrowserActions) -> Outcome {
     guard folder.workspace === session.workspace else { return .cancelled }

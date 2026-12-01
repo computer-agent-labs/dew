@@ -55,7 +55,7 @@ final class RowInputs {
     /// Over a slot (`draggedPosition`), and no row held (`TabDragSession.showsSlot`).
     var lit = false
     /// A row is held lit (a page's or a folder's, `TabDragSession.holdsRow`): the slot keeps its place, undrawn, so only
-    /// the held row shows where the pages go (2026-12-01).
+    /// the held row shows where the pages go.
     var held = false
     var subTab: Bool?
   }

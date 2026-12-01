@@ -714,8 +714,8 @@ final class LockedSectionTests: XCTestCase {
     XCTAssertEqual(shown(), ["🔒l", "🔒[F]", "🔒a", "🔒b", "──", "+", "c"])
   }
 
-  /// A folder dragged into the locked section of an empty workspace: its folders have no pages to carry them, so the
-  /// drag carries the folder itself (`TabDragSession.draggingTab` nil).
+  /// A workspace without pages: its folders have no pages to carry them, so the drag carries the folder itself
+  /// (`TabDragSession.draggingTab` nil).
   func testAnEmptyFolderInAWorkspaceWithoutPagesIsDraggedIntoTheLockedSectionAndBack() throws {
     let f = try XCTUnwrap(actions.createFolder(in: ws, name: "F"))
     let s = TabDragSession(draggingFolder: f)
