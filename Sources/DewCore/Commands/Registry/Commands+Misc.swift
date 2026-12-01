@@ -420,7 +420,10 @@ extension Commands {
         guard let backend = env.backend, !backend.account.isSignedIn else { return nil }
         return CommandRow(title: "Sign in to Dew", subtitle: "sync your session, use Dew Agent", icon: .symbol("person.crop.circle.badge.plus"),
                           category: .settingsPrivacy, keywords: "log in login account sync dewAgent cloud", priority: .low)
-      }) { inv in inv.modals.present(.signIn, keyboardShortcut: inv.keyboardShortcut) },
+      }) { inv in
+        inv.env.backend?.signInAsk = nil  // a plain sign-in: no feature's reason from before
+        inv.modals.present(.signIn, keyboardShortcut: inv.keyboardShortcut)
+      },
 
       CommandDefinition(.toggleNudges, row: { env in
         CommandRow(title: "\(env.context.boolPreference(.enableNudges) ? "Disable" : "Enable") tips", icon: .symbol("note.text"), category: .settingsPrivacy,

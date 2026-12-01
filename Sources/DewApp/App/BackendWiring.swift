@@ -176,6 +176,8 @@ extension AppDelegate {
       if NightlyUpdates.isAvailable() { NightlyUpdates.applyServerChannel(user.updateChannel) }
       // Just signed in: that account's reports (and nothing from the one before).
       if afterSignIn, let backend { backend.reports.clear(); Task { await backend.reports.refresh() } }
+      // Signed in, however: what asked for the account has its answer.
+      if afterSignIn { backend?.signInAsk = nil }
       app?.reconcileAccountOnboarding()
       app?.offerSigmaOSDataIfNeeded()
       // Classic sidebar's switch: the account's flag, as the server says now.
