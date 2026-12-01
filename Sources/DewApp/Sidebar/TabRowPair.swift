@@ -354,8 +354,9 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
     }
     let th = ceil(title.intrinsicContentSize.height)
     let tw = min(title.intrinsicContentSize.width, max(0, roomEnd - textX + 4))
-    // The nudge: hovered a moment on a side page in front, unlocked, not renaming, without its own name.
-    let nudgeShows = hovering && longHover && shown.inFront && !shown.locked && !renaming && !shown.named
+    // The nudge: hovered a moment on a side page in front, unlocked, not renaming, without its own name, its title not
+    // struck through (its ✓ hovered: the title stays in the middle).
+    let nudgeShows = hovering && longHover && shown.inFront && !shown.locked && !renaming && !shown.named && !struck
     var titleY = h / 2 - th / 2
     if nudgeShows || nudge != nil {
       let nudge = self.nudge ?? makeNudge()

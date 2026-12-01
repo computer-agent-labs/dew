@@ -2162,12 +2162,14 @@ final class TabRow: NSView {
     SidebarCellCounters.distinct?.insert(ObjectIdentifier(view))
   }
 
+  /// The title strikes through: its ✓ hovered, its parent's ✓ hovered, or Clean up hovered.
+  private var titleStruck: Bool { (hoveringDone && showsDone) || shown.parentDonePreview || shown.cleanUpStrikes }
+
   /// `animatedStrikethrough(previewsDone || parent's preview || Clean up hovered)` across the title's own text, as dim as
   /// the title (70 % once loaded unless it's the shown page).
   private func updateStrike(appearance: NSAppearance) {
-    let struck = (hoveringDone && showsDone) || shown.parentDonePreview || shown.cleanUpStrikes
     let dim: CGFloat = shown.loaded && !shown.highlighted ? 0.7 : 1
-    let drawn = struck && !shown.dragged && !shown.renaming
+    let drawn = titleStruck && !shown.dragged && !shown.renaming
     SidebarCellCounters.noteTitle(tab.id, struck: drawn)
     strike.update(drawn, over: title, color: .secondaryLabelColor, baseOpacity: dim, appearance: appearance)
   }
@@ -2595,13 +2597,14 @@ final class TabRow: NSView {
     leavingFace = nil
   }
 
-  /// `showRenameNudge`: hovered past 0.3 s on the active row, unlocked, not renaming, a page without its own name. The
-  /// title moves up for it (spring, 0.2 s); it fades in.
+  /// `showRenameNudge`: hovered past 0.3 s on the active row, unlocked, not renaming, a page without its own name, its
+  /// title not struck through (its ✓ hovered: the title stays in the pill's middle, under the line). The title moves up
+  /// for it (spring, 0.2 s); it fades in.
   private func layoutNudge(textX: CGFloat, pillRect: CGRect, end: CGFloat, appearance: NSAppearance) {
     let shown = self.shown
     // A pair's row: the pointer on the main page's half.
     let shows = hovered && isLongHovered && shown.activeInList && !shown.locked && !shown.renaming
-      && shown.overriddenTitle == nil && !shown.dragged && !(shown.pair?.hoveringSide ?? false)
+      && shown.overriddenTitle == nil && !shown.dragged && !(shown.pair?.hoveringSide ?? false) && !titleStruck
     // Made the first time it shows. Never shown: the title sits in the pill's middle, as beside a hidden one.
     guard shows || self.nudge != nil else {
       title.frame.origin.y = pillRect.midY - title.frame.height / 2
