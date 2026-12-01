@@ -1,0 +1,173 @@
+<!doctype html>
+<html data-fixture="dialogs.passkey-rp">
+<head>
+<meta charset="utf-8">
+<title>Passkey relying party</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+</head>
+<body>
+<h1>Sign in to the fixture</h1>
+<p>A relying party for Dew's own passkeys (docs/passkeys-dew-store.md). Load from localhost. Every answer is checked
+here with WebCrypto (not Dew's code): the challenge, origin and type in clientDataJSON, the rpId hash and flags in
+authenticatorData, the "none" attestation, the COSE key, and each sign-in's ECDSA signature over
+authenticatorData ‖ SHA-256(clientDataJSON) with the key the create gave.</p>
+<form id="login" onsubmit="return false">
+  <input id="username" name="username" autocomplete="username webauthn" placeholder="Email or username">
+  <input id="password" name="password" type="password" autocomplete="current-password" placeholder="Password">
+</form>
+<div class="row">
+  <button id="create">Create a passkey</button>
+  <button id="get">Sign in with a passkey</button>
+  <button id="again">Create it again (excluded)</button>
+  <button id="conditional">Offer passkeys in the field</button>
+</div>
+<div id="log"></div>
+<script>
+(function () {
+  const enc = new TextEncoder();
+  const rpId = location.hostname;
+  const userId = new Uint8Array([0xd1, 0xe5, 0x0c, 0x7a, 0x01, 0x02, 0x03, 0x04]);
+  let saved = null; // {id: base64url, key: CryptoKey}
+
+  function b64url(bytes) {
+    let s = '';
+    for (const b of new Uint8Array(bytes)) s += String.fromCharCode(b);
+    return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function equal(a, b) {
+    a = new Uint8Array(a); b = new Uint8Array(b);
+    return a.length === b.length && a.every((v, i) => v === b[i]);
+  }
+  async function sha256(bytes) { return new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)); }
+
+  // CBOR (RFC 8949): the subset an attestation object and a COSE key use.
+  function cbor(bytes) {
+    const d = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    let i = 0;
+    function item() {
+      const first = d.getUint8(i++), major = first >> 5, info = first & 31;
+      let n = info;
+      if (info === 24) n = d.getUint8(i++);
+      else if (info === 25) { n = d.getUint16(i); i += 2; }
+      else if (info === 26) { n = d.getUint32(i); i += 4; }
+      else if (info > 26) throw new Error('unsupported CBOR');
+      if (major === 0) return n;
+      if (major === 1) return -1 - n;
+      if (major === 2) { const v = bytes.slice(i, i + n); i += n; return v; }
+      if (major === 3) { const v = new TextDecoder().decode(bytes.slice(i, i + n)); i += n; return v; }
+      if (major === 4) { const a = []; for (let k = 0; k < n; k++) a.push(item()); return a; }
+      if (major === 5) { const m = new Map(); for (let k = 0; k < n; k++) { const key = item(); m.set(key, item()); } return m; }
+      throw new Error('unsupported CBOR major ' + major);
+    }
+    const value = item();
+    return {value: value, end: i};
+  }
+
+  // authenticatorData (WebAuthn §6.1).
+  function authData(bytes) {
+    const flags = bytes[32];
+    const out = {rpIdHash: bytes.slice(0, 32), flags: flags, up: !!(flags & 1), uv: !!(flags & 4), be: !!(flags & 8),
+                 bs: !!(flags & 16), at: !!(flags & 64), ed: !!(flags & 128),
+                 signCount: new DataView(bytes.buffer, bytes.byteOffset + 33, 4).getUint32(0)};
+    if (out.at) {
+      out.aaguid = bytes.slice(37, 53);
+      const len = (bytes[53] << 8) | bytes[54];
+      out.credentialId = bytes.slice(55, 55 + len);
+      const key = cbor(bytes.slice(55 + len));
+      out.coseKey = key.value;
+      out.trailing = bytes.length - (55 + len + key.end);
+    }
+    return out;
+  }
+
+  function client(json, type, challenge) {
+    const c = JSON.parse(new TextDecoder().decode(json));
+    return {type: c.type === type, challenge: c.challenge === b64url(challenge), origin: c.origin === location.origin,
+            crossOrigin: c.crossOrigin === true};
+  }
+
+  // An ECDSA DER signature (SEQUENCE of two INTEGERs) as WebCrypto's raw r ‖ s.
+  function derToRaw(der) {
+    let i = 2;
+    if (der[1] & 0x80) i = 2 + (der[1] & 0x7f);
+    function int() {
+      if (der[i++] !== 2) throw new Error('not DER');
+      const len = der[i++];
+      let v = der.slice(i, i + len); i += len;
+      while (v.length > 32 && v[0] === 0) v = v.slice(1);
+      const out = new Uint8Array(32); out.set(v, 32 - v.length); return out;
+    }
+    const r = int(), s = int(), raw = new Uint8Array(64);
+    raw.set(r, 0); raw.set(s, 32);
+    return raw;
+  }
+
+  function fail(key, e) { F.report(key, {ok: false, error: e.name, message: e.message}); }
+
+  // |attestation|: the site's conveyance ask; most sites leave it out ("none").
+  async function create(key, exclude, attestation) {
+    const challenge = crypto.getRandomValues(new Uint8Array(32));
+    try {
+      const options = {
+        challenge: challenge, timeout: 60000, rp: {id: rpId, name: 'Dew fixture'},
+        user: {id: userId, name: 'octocat@example.com', displayName: 'The Octocat'},
+        pubKeyCredParams: [{type: 'public-key', alg: -8}, {type: 'public-key', alg: -7}, {type: 'public-key', alg: -257}],
+        excludeCredentials: exclude && saved ? [{type: 'public-key', id: Uint8Array.from(atob(saved.id.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))}] : [],
+        authenticatorSelection: {residentKey: 'required', userVerification: 'required'}, extensions: {credProps: true}};
+      if (attestation) options.attestation = attestation;
+      const cred = await navigator.credentials.create({publicKey: options});
+      const att = cbor(new Uint8Array(cred.response.attestationObject)).value;
+      const ad = authData(att.get('authData'));
+      const cose = ad.coseKey;
+      const jwk = {kty: 'EC', crv: 'P-256', x: b64url(cose.get(-2)), y: b64url(cose.get(-3)), ext: true};
+      const publicKey = await crypto.subtle.importKey('jwk', jwk, {name: 'ECDSA', namedCurve: 'P-256'}, true, ['verify']);
+      const c = client(cred.response.clientDataJSON, 'webauthn.create', challenge);
+      saved = {id: cred.id, key: publicKey};
+      F.report(key, {ok: true, id: cred.id, idMatches: b64url(ad.credentialId) === cred.id, type: cred.type,
+        attachment: cred.authenticatorAttachment, fmt: att.get('fmt'), attStmtEmpty: att.get('attStmt').size === 0,
+        rpIdHash: equal(ad.rpIdHash, await sha256(enc.encode(rpId))), up: ad.up, uv: ad.uv, be: ad.be, bs: ad.bs, at: ad.at,
+        ed: ad.ed, signCount: ad.signCount, trailing: ad.trailing, aaguid: b64url(ad.aaguid),
+        kty: cose.get(1), alg: cose.get(3), crv: cose.get(-1), algorithm: cred.response.getPublicKeyAlgorithm(),
+        transports: cred.response.getTransports(), credProps: (cred.getClientExtensionResults().credProps || {}).rk === true,
+        client: c});
+    } catch (e) { fail(key, e); }
+  }
+
+  async function get(key, mediation) {
+    const challenge = crypto.getRandomValues(new Uint8Array(32));
+    try {
+      const options = {publicKey: {challenge: challenge, timeout: 120000, rpId: rpId, userVerification: 'required'}};
+      if (mediation) options.mediation = mediation;
+      const cred = await navigator.credentials.get(options);
+      const r = cred.response;
+      const ad = authData(new Uint8Array(r.authenticatorData));
+      const signed = new Uint8Array(r.authenticatorData.byteLength + 32);
+      signed.set(new Uint8Array(r.authenticatorData), 0);
+      signed.set(await sha256(r.clientDataJSON), r.authenticatorData.byteLength);
+      const verified = saved ? await crypto.subtle.verify({name: 'ECDSA', hash: 'SHA-256'}, saved.key,
+                                                          derToRaw(new Uint8Array(r.signature)), signed) : null;
+      F.report(key, {ok: true, id: cred.id, sameCredential: !!saved && cred.id === saved.id, verified: verified,
+        userHandle: equal(r.userHandle, userId), rpIdHash: equal(ad.rpIdHash, await sha256(enc.encode(rpId))),
+        up: ad.up, uv: ad.uv, be: ad.be, bs: ad.bs, at: ad.at, signCount: ad.signCount,
+        attachment: cred.authenticatorAttachment, client: client(r.clientDataJSON, 'webauthn.get', challenge)});
+    } catch (e) { fail(key, e); }
+  }
+
+  document.getElementById('create').onclick = () => create('create', false);
+  document.getElementById('again').onclick = () => create('again', true, 'direct');
+  document.getElementById('get').onclick = () => get('get');
+  document.getElementById('conditional').onclick = () => get('conditional', 'conditional');
+
+  (async function () {
+    const caps = PublicKeyCredential.getClientCapabilities ? await PublicKeyCredential.getClientCapabilities() : {};
+    F.report('available', {uvpaa: await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(),
+      conditional: await PublicKeyCredential.isConditionalMediationAvailable(), capabilities: caps});
+    if (F.params.get('auto') === 'conditional') get('conditional', 'conditional');
+    F.ready();
+  })();
+})();
+</script>
+</body>
+</html>

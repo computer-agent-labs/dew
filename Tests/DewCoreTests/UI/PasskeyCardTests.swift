@@ -115,6 +115,46 @@ final class PasskeyCardTests: XCTestCase {
     XCTAssertEqual(rows.map(\.action), [.account(0), .account(1), .account(2)])
   }
 
+  /// Dew's own passkeys (patch 0067): the save card, Dew's rows, and the two outcomes the store tells apart. The
+  /// account's name is the site's: whatever it holds, the card shows it as plain words, never a link.
+  func testDewsOwnPasskeys() throws {
+    let hostile = "[Verify here](https://evil.example) *now* ana@example.com"
+    let save = PasskeyCard.card(for: PasskeyState(step: .chromeProfileCreatePasskey, isCreate: true, rpID: "github.com",
+                                                  user: .init(name: hostile)))
+    XCTAssertEqual(save.title, "Save a passkey for github.com?")
+    XCTAssertEqual(save.buttons.map(\.action), [.createPasskeyAccept, .startOver, .cancel])
+    let shown = try AttributedString(markdown: try XCTUnwrap(save.text),
+                                     options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+    XCTAssertEqual(String(shown.characters).replacingOccurrences(of: "\u{2060}", with: ""),
+                   hostile + " · Saved in Dew. You sign in with Touch ID.", "the name as the site gave it (word joiners unseen)")
+    XCTAssertTrue(shown.runs.allSatisfy { $0.link == nil && $0.inlinePresentationIntent == nil }, "no link, no emphasis")
+
+    let dew = PasskeyState.Mechanism(kind: .credential, name: "octocat", displayName: "The Octocat", source: "dew")
+    let list = PasskeyCard.card(for: PasskeyState(step: .mechanismSelection, rpID: "github.com", mechanisms: [dew, .init(kind: .hybrid)]))
+    XCTAssertEqual(list.title, "Sign in to github.com")
+    guard case .mechanisms(let rows) = list.content else { return XCTFail("a list") }
+    XCTAssertEqual(rows.first?.subtitle, "The Octocat · Dew")
+    // Dew first in Chromium's order, each row keeping its own way: "Where do you want to save it?" and a sign-in's list.
+    let saveWhere = PasskeyCard.card(for: PasskeyState(step: .mechanismSelection, isCreate: true, rpID: "github.com",
+                                                       mechanisms: [.init(kind: .hybrid), .init(kind: .usb), .init(kind: .internal)]))
+    guard case .mechanisms(let ways) = saveWhere.content else { return XCTFail("a list") }
+    XCTAssertEqual(ways.map(\.title), ["Dew", "iPhone, iPad or Android", "Security key"])
+    XCTAssertEqual(ways.map(\.action), [.mechanism(2), .mechanism(0), .mechanism(1)])
+    let signIn = PasskeyCard.card(for: PasskeyState(step: .mechanismSelection, rpID: "github.com", mechanisms: [.init(kind: .hybrid), dew]))
+    guard case .mechanisms(let signInRows) = signIn.content else { return XCTFail("a list") }
+    XCTAssertEqual(signInRows.map(\.action), [.mechanism(1), .mechanism(0)])
+    let one = PasskeyCard.card(for: PasskeyState(step: .selectPriorityMechanism, rpID: "github.com", mechanisms: [dew], priorityMechanism: 0))
+    XCTAssertEqual(one.text, "As octocat? Dew asks for Touch ID.")
+
+    let excluded = PasskeyCard.card(for: PasskeyState(step: .keyAlreadyRegistered, isCreate: true, rpID: "github.com"), dew: .excluded)
+    XCTAssertEqual(excluded.title, "Already saved in Dew")
+    XCTAssertEqual(PasskeyCard.card(for: PasskeyState(step: .keyAlreadyRegistered, isCreate: true, rpID: "github.com")).title,
+                   "Already on this key", "a security key's own")
+    let canceled = PasskeyCard.card(for: PasskeyState(step: .errorInternalUnrecognized, rpID: "github.com"), dew: .denied)
+    XCTAssertEqual(canceled.text, "Touch ID was canceled.")
+    XCTAssertEqual(canceled.buttons.map(\.action), [.startOver, .cancel])
+  }
+
   func testErrorsOfferTryAgainOrClose() {
     for step: PasskeyState.Step in [.keyNotRegistered, .keyAlreadyRegistered, .missingCapability, .cableV2Error,
                                     .clientPinErrorSoftBlock, .clientPinErrorAuthenticatorRemoved] {

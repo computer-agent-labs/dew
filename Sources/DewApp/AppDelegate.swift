@@ -1656,6 +1656,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     accountData?.ownerDidChange = { [weak passwords] in
       passwords?.controller.storeDidChange()
       passwords?.autofill?.controller.storeDidChange()
+      passwords?.passkeysDidChange()
     }
     self.passwords = passwords
     app.passwords = passwords
@@ -1682,6 +1683,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     passwords.pageOfBrowser = { [weak app] browser in app?.runtime.tab(for: browser)?.id }
     passwords.onPageFilled = { [weak app] id in app?.runtime.notePageFilled(tabID: id) }
     let engine = app.engine
+    // Dew's own passkeys answer sites' WebAuthn (Chromium patch 0067); a page's autofill passkeys go to Dew's list.
+    passwords.installPasskeyStore(engine: engine)
+    app.runtime.onPasskeyAutofill = { [weak passwords] tabID, passkeys, otherDevice in
+      passwords?.passkeyAutofill(tabID: tabID, passkeys: passkeys, otherDevice: otherDevice)
+    }
     passwords.onUserScriptsChanged = { [weak passwords] in engine.setUserScripts(PageScripts.all + (passwords?.userScripts ?? [])) }
     engine.setUserScripts(PageScripts.all + passwords.userScripts)
     app.runtime.onScriptMessage = { [weak passwords, weak app] name, body, origin, isMainFrame, tabID in

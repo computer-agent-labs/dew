@@ -153,8 +153,8 @@ enum EngineWiring {
     // UNUserNotificationCenter and shares the centre's delegate with Dew's own (`AgentNotifications`).
     engineOptions.systemNotifications = !options.isDevOrTestLaunch || options.passthroughSwitches["system-notifications"] != nil
     DewEngineBootstrap.notificationCenterDelegate = AgentNotifications.shared
-    // Dew's own passkeys (patch 0058): the password manager installs the store (`PasswordsSystem.installPasskeyStore`);
-    // the engine harness (self-tests) has none, so Chromium's own answers stay (as checked).
+    // Dew's own passkeys (patch 0067): the password manager installs the store (`PasswordsSystem.installPasskeyStore`);
+    // the engine harness (self-tests) has none, so Chromium's own answers stay (its passkey checks).
     engineOptions.passkeyStore = !options.engineHarness
     // Keep the external CEF message pump running right after `CefInitialize()` so account profile init (`accountContext`),
     // GPU/NetworkService bootstrap, and first-tab renderer creation overlap with AppDelegate and MainWindowController setup.

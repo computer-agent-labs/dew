@@ -225,6 +225,19 @@ final class PasswordManager: NSView {
   private var creating = false
   private var detail: CredentialDetail?
   private var observation: StateObservation?
+  /// Dew's own passkeys: their header, rows and card.
+  private let passkeyHeader = Label(labelWithString: "Passkeys")
+  private let passkeyHeaderLine = StillLayer()
+  private var passkeyRows: [PasskeyRow] = []
+  /// The passkey whose card shows, kept in `PasswordsSystem.selectedPasskeyID`.
+  private var selectedPasskey: Passkey? {
+    didSet { if system.selectedPasskeyID != selectedPasskey?.id { system.selectedPasskeyID = selectedPasskey?.id } }
+  }
+  private var selectionObservation: StateObservation?
+  private var passkeyDetail: PasskeyDetail?
+  private var passkeyObservation: StateObservation?
+  /// The card on the right: a login's or a passkey's.
+  private var openCard: NSView? { detail ?? passkeyDetail }
   /// The theme's colours, read by `paletteObservation`, not in `layout()`; its rows and card get them from here.
   private var colors: PaletteColors
   private var paletteObservation: StateObservation?
@@ -290,6 +303,31 @@ final class PasswordManager: NSView {
     headerBack.wantsLayer = true
     headerBack.layer?.addSublayer(headerLine)
     card.addSubview(headerBack, positioned: .below, relativeTo: header)
+    passkeyHeader.font = .systemFont(ofSize: 15, weight: .semibold)
+    listColumn.layer?.addSublayer(passkeyHeaderLine)
+    listColumn.addSubview(passkeyHeader)
+    // A passkey picked from outside the list (the shared selection): its card opens.
+    selectionObservation = StateObservation(value: { [weak self] in self?.system.selectedPasskeyID }, changed: { [weak self] _ in
+      guard let self else { return }
+      let id = self.system.selectedPasskeyID
+      guard id != self.selectedPasskey?.id else { return }
+      if let id, let passkey = self.system.allPasskeys().first(where: { $0.id == id }) {
+        self.pick(passkey)
+      } else if id == nil, self.selectedPasskey != nil {
+        self.selectedPasskey = nil
+        self.close(animated: true)
+        self.rebuildList()
+      }
+    })
+    passkeyObservation = StateObservation(value: { [weak self] in self?.system.passkeysRevision }, changed: { [weak self] _ in
+      guard let self else { return }
+      // A passkey that's gone closes its card.
+      if let p = self.selectedPasskey, !self.system.allPasskeys().contains(where: { $0.id == p.id }) {
+        self.selectedPasskey = nil
+        self.close(animated: true)
+      }
+      self.rebuildList()
+    })
     observation = StateObservation(value: { [weak self] in self?.system.controller.revision }, changed: { [weak self] _ in
       guard let self else { return }
       // A login that's gone closes its card.
@@ -303,7 +341,9 @@ final class PasswordManager: NSView {
       guard let self else { return }
       self.colors = colors
       for row in self.rows { row.accent = colors.accent }
+      for row in self.passkeyRows { row.accent = colors.accent }
       self.detail?.colors = colors
+      self.passkeyDetail?.colors = colors
       self.needsLayout = true
     }
     activityWatch.activity = { [weak system] in system?.managerUnlock.touch() }
@@ -338,6 +378,17 @@ final class PasswordManager: NSView {
     }
   }
 
+  /// Dew's own passkeys, matched by the same search (site, user name, display name).
+  private var visiblePasskeys: [Passkey] {
+    let all = system.allPasskeys().sorted { ($0.rpID, $0.accountName) < ($1.rpID, $1.accountName) }
+    let terms = search.text.lowercased().replacingOccurrences(of: ".", with: " ").split(separator: " ").map(String.init)
+    guard !terms.isEmpty else { return all }
+    return all.filter { passkey in
+      let keywords = "\(passkey.rpID) \(passkey.userName) \(passkey.displayName)".lowercased()
+      return terms.allSatisfy(keywords.contains)
+    }
+  }
+
   private func unlock() {
     guard locked, !authenticating else { return }
     authenticating = true
@@ -350,6 +401,7 @@ final class PasswordManager: NSView {
       if ok {
         // Read the logins afresh: an earlier refused read (a locked keychain) is retried now, not after its delay.
         self.system.controller.storeDidChange()
+        self.system.passkeysDidChange()
         self.locked = false
         self.showLocked()
       }
@@ -377,11 +429,50 @@ final class PasswordManager: NSView {
       listColumn.addSubview(r)
       ViewAnchors.tag(r, "passwords.row")
     }
+    for r in passkeyRows { r.removeFromSuperview() }
+    passkeyRows = visiblePasskeys.map { passkey in
+      PasskeyRow(passkey: passkey, isSelected: selectedPasskey?.id == passkey.id, accent: colors.accent,
+                 imageCache: imageCache) { [weak self] in self?.pick(passkey) }
+    }
+    for r in passkeyRows { listColumn.addSubview(r) }
+    passkeyHeader.isHidden = passkeyRows.isEmpty
+    passkeyHeaderLine.isHidden = passkeyRows.isEmpty
     needsLayout = true
+  }
+
+  private func pick(_ passkey: Passkey) {
+    creating = false
+    selection = nil
+    if selectedPasskey?.id == passkey.id {
+      selectedPasskey = nil
+      close(animated: true)
+    } else {
+      selectedPasskey = passkey
+      openPasskey(passkey)
+    }
+    rebuildList()
+  }
+
+  private func openPasskey(_ passkey: Passkey) {
+    let wasOpen = openCard != nil
+    detail?.removeFromSuperview()
+    detail = nil
+    passkeyDetail?.removeFromSuperview()
+    let view = PasskeyDetail(system: system, passkey: passkey, colors: colors, imageCache: imageCache) { [weak self] in
+      guard let self else { return }
+      self.selectedPasskey = nil
+      self.close(animated: true)
+      self.rebuildList()
+    }
+    card.addSubview(view)
+    passkeyDetail = view
+    layoutCard()
+    if !wasOpen { slideIn(view) }
   }
 
   private func pick(_ credential: SavedCredential) {
     creating = false
+    selectedPasskey = nil
     if selection == credential {
       selection = nil
       close(animated: true)
@@ -395,12 +486,15 @@ final class PasswordManager: NSView {
   private func startNew() {
     creating = true
     selection = nil
+    selectedPasskey = nil
     open(original: nil)
     rebuildList()
   }
 
   private func open(original: SavedCredential?) {
-    let wasOpen = detail != nil
+    let wasOpen = openCard != nil
+    passkeyDetail?.removeFromSuperview()
+    passkeyDetail = nil
     detail?.removeFromSuperview()
     let view = CredentialDetail(app: app, system: system, original: original, colors: colors, imageCache: imageCache) { [weak self] saved in
       guard let self else { return }
@@ -412,9 +506,13 @@ final class PasswordManager: NSView {
     card.addSubview(view)
     detail = view
     layoutCard()
-    // Comes in from the right edge, fading in (`.move(edge: .trailing).combined(with: .opacity)`, slow smooth), the
-    // list narrowing beside it.
-    if !wasOpen, let layer = view.layer {
+    if !wasOpen { slideIn(view) }
+  }
+
+  /// Comes in from the right edge, fading in (`.move(edge: .trailing).combined(with: .opacity)`, slow smooth), the list
+  /// narrowing beside it.
+  private func slideIn(_ view: NSView) {
+    if let layer = view.layer {
       let animation = AnimationPolicy.app(.slowSmooth)
       let end = view.frame
       view.frame = end.offsetBy(dx: card.bounds.width - end.minX, dy: 0)
@@ -425,8 +523,9 @@ final class PasswordManager: NSView {
   }
 
   private func close(animated: Bool) {
-    guard let view = detail else { return }
+    guard let view = openCard else { return }
     detail = nil
+    passkeyDetail = nil
     let animation = animated ? AnimationPolicy.app(.slowSmooth) : nil
     guard let animation, let layer = view.layer else {
       view.removeFromSuperview()
@@ -472,15 +571,15 @@ final class PasswordManager: NSView {
   private func layoutCard(animation: Animation? = nil) {
     let appearance = effectiveAppearance
     let inner = card.bounds.insetBy(dx: 10, dy: 0)
-    let detailWidth: CGFloat = detail == nil ? 0 : 460 + 10
+    let detailWidth: CGFloat = openCard == nil ? 0 : 460 + 10
     // The list starts under the pinned header: its rows scroll out of sight at the header's bottom edge, never under its
     // glass, which is see-through to them.
     let hs = header.intrinsicContentSize
     let listTop = 10 + hs.height + 20 + 3
     let listRect = CGRect(x: inner.minX, y: listTop, width: max(0, inner.width - detailWidth), height: max(0, card.bounds.height - listTop))
     LayerMotion.set(listScroll, frame: listRect, animation: animation)
-    if let detail {
-      detail.frame = CGRect(x: listRect.maxX + 10, y: 10, width: 460, height: max(0, card.bounds.height - 20))
+    if let openCard {
+      openCard.frame = CGRect(x: listRect.maxX + 10, y: 10, width: 460, height: max(0, card.bounds.height - 20))
     }
     // The header: 10 pt from the top, 10 pt in, title 3 semibold, a hairline under it (design rule G7).
     header.textColor = .labelColor
@@ -503,6 +602,22 @@ final class PasswordManager: NSView {
       let h = r.height
       r.frame = CGRect(x: 0, y: y, width: w, height: h)
       y += h + 3
+    }
+    // "Passkeys" (a header of the same look, with its hairline (design rule G7), not pinned) and their rows, once there
+    // are any.
+    if !passkeyRows.isEmpty {
+      passkeyHeader.textColor = .labelColor
+      let ps = passkeyHeader.intrinsicContentSize
+      let rect = CGRect(x: 0, y: y + 10, width: w, height: ps.height + 20)
+      passkeyHeaderLine.frame = CGRect(x: rect.minX + 10, y: rect.maxY, width: max(0, rect.width - 20), height: 1)
+      passkeyHeaderLine.backgroundColor = SettingsHairline.color(in: appearance)
+      passkeyHeader.frame = CGRect(x: rect.minX + 10 - 2, y: rect.minY + 10, width: ps.width, height: ps.height)
+      y = rect.maxY + 3
+      for r in passkeyRows {
+        let h = r.height
+        r.frame = CGRect(x: 0, y: y, width: w, height: h)
+        y += h + 3
+      }
     }
     listColumn.frame = CGRect(x: 0, y: 0, width: w, height: max(listRect.height, y))
   }

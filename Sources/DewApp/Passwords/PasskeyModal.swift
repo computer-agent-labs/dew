@@ -40,8 +40,10 @@ final class PasskeyModal: SizedModal {
     host = ModalCardHost(app: app, identifier: "modal.passkey", content: content) { [weak self] in
       guard let self else { return ModalCardHost.Spec(buttons: []) }
       let card = self.card
+      // A step with nothing under its text (Save, Touch ID canceled) keeps the card's 20 pt from the text to the
+      // buttons (design rule K8), without the empty content's own gap on top.
       return ModalCardHost.Spec(title: card.title, icon: .symbol(card.icon), text: card.text, buttons: self.buttons(card),
-                                 contentSpacing: card.content == .none && self.error == nil ? nil : 12)
+                                 contentSpacing: card.content == .none && self.error == nil ? 0 : 12)
     }
     addSubview(host)
     syncContent(stepChanged: true)
@@ -50,7 +52,7 @@ final class PasskeyModal: SizedModal {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  private var card: PasskeyCard { PasskeyCard.card(for: state, succeeded: succeeded) }
+  private var card: PasskeyCard { PasskeyCard.card(for: state, succeeded: succeeded, dew: PasskeyService.recentStatus(for: state.rpID, browser: request.browser)) }
   private var error: String? { localError ?? card.error }
 
   private var rows: [PasskeyCard.Row] {
@@ -90,13 +92,12 @@ final class PasskeyModal: SizedModal {
 
   private func buttons(_ card: PasskeyCard) -> [PromptCard.Button] {
     card.buttons.map { button in
-      let role: ActionButtonRole = switch button.role {
-      case .main: .mainAction
-      case .secondary: .secondaryAction
-      case .cancel: .cancelAction
-      }
+      // One filled button at most (design rule K3): a way besides the main one (Other Ways, Use a phone instead) is the
+      // quiet cancel style beside Cancel, without Esc, which stays Cancel's (design rule C2: secondary buttons stay
+      // neutral).
+      let role: ActionButtonRole = button.role == .main ? .mainAction : .cancelAction
       return PromptCard.Button(title: button.title, role: role, keys: button.closes ? ["esc"] : [],
-                                   testID: "modal.passkey.button.\(button.title)") { [weak self] in
+                               testID: "modal.passkey.button.\(button.title)", shortcutEnabled: button.role != .secondary) { [weak self] in
         if let action = button.action { self?.perform(action) } else { self?.submitPIN() }
       }
     }
@@ -399,7 +400,7 @@ final class PasskeyModal: SizedModal {
     }
 
     /// An account or a way: its symbol (16 pt in the accent, 22 wide), 10 pt, its title (medium, middle-truncated) over
-    /// its subtitle (caption, secondary), and while picked the Return cap (15 pt, the accent's); 6 × 8 pt in, r8, the
+    /// its subtitle (caption, secondary), and while picked the Return key (15 pt, the neutral text key); 6 × 8 pt in, r8, the
     /// accent at 14 % while picked, else primary at 4 %.
     final class Row: NSView {
       /// The first click into a window that isn't key (or with Dew behind) presses it.
@@ -412,6 +413,8 @@ final class PasskeyModal: SizedModal {
       private var symbol = ""
       private var picked = false
       private var disabled = false
+      /// The press: down and springing back (design rule M2), as a list row's.
+      private let press = PressBounce.tab
       private var colors = PaletteColors()
       private var paletteObservation: StateObservation?
       var tap: (() -> Void)?
@@ -476,7 +479,9 @@ final class PasskeyModal: SizedModal {
         for layer in keyLayers { layer.removeFromSuperlayer() }
         keyLayers = []
         var right = bounds.width - 8
-        if picked, let cap = Keycap.image("return", size: 15, style: .primary, colors: colors, appearance: appearance, scale: scale),
+        // The neutral key hint, never the accent (design rule K16), as the field's suggestions draw theirs.
+        if picked, let cap = Keycap.image("return", highlighted: true, size: 15, style: .text, colors: colors, appearance: appearance,
+                                          scale: scale),
            let parent = layer {
           right -= cap.layout.width
           Keycap.place([cap], in: &keyLayers, parent: parent, x: right, midY: bounds.height / 2, scale: scale)
@@ -493,9 +498,12 @@ final class PasskeyModal: SizedModal {
       }
 
       // Pointer action: none — a button
-      override func mouseDown(with event: NSEvent) {}
+      override func mouseDown(with event: NSEvent) { if !disabled { press.down(self) } }
+      // Pointer action: none — a button
+      override func mouseDragged(with event: NSEvent) { if !disabled { press.dragged(event, in: self) } }
       // Pointer action: none — a button
       override func mouseUp(with event: NSEvent) {
+        press.up(self)
         if !disabled, bounds.contains(convert(event.locationInWindow, from: nil)) { tap?() }
       }
       override func accessibilityPerformPress() -> Bool {

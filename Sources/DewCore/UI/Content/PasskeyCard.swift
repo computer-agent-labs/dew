@@ -60,11 +60,23 @@ public struct PasskeyCard: Equatable, Sendable {
   static let tryAgain = Button("Try Again", .main, .startOver)
 
   /// The card for `state`; `succeeded`: the request is done with a passkey (shown for a moment before the card goes).
-  public static func card(for state: PasskeyState, succeeded: Bool = false) -> PasskeyCard {
+  /// `dew`: what Dew's own store last answered in this request (patch 0067), for the steps Chromium shares with
+  /// security keys: "Already saved in Dew", or Touch ID canceled.
+  public static func card(for state: PasskeyState, succeeded: Bool = false, dew: PasskeyService.Status? = nil) -> PasskeyCard {
     let site = state.rpID.isEmpty ? "this site" : state.rpID
     let create = state.isCreate
     if succeeded {
       return PasskeyCard(icon: "checkmark.circle.fill", title: create ? "Passkey saved" : "Signed in", buttons: [])
+    }
+    switch (state.step, dew) {
+    case (.keyAlreadyRegistered, .excluded?):
+      return PasskeyCard(icon: "checkmark.seal.fill", title: "Already saved in Dew",
+                         text: "You have a passkey for \(site) in Dew. Sign in with it instead.", buttons: [close])
+    case (.errorInternalUnrecognized, .denied?), (.keyNotRegistered, .denied?):
+      return PasskeyCard(icon: "touchid", title: create ? "Passkey not saved" : "Not signed in",
+                         text: "Touch ID was canceled.", buttons: [tryAgain, cancel])
+    default:
+      break
     }
     let tryAgainOrCancel = state.canTryAgain ? [tryAgain, cancel] : [close]
     let phone = state.mechanism(.hybrid).map { Button("Use a phone instead", .secondary, .mechanism($0)) }
@@ -81,16 +93,25 @@ public struct PasskeyCard: Equatable, Sendable {
                          content: state.qr.map { .qr($0, securityKey: state.securityKeyOnQR) } ?? .spinner,
                          buttons: (others ? [Button("Other Ways", .secondary, .startOver)] : []) + [cancel])
     case .mechanismSelection:
-      card = PasskeyCard(icon: "person.badge.key.fill", title: startTitle,
-                         text: create ? "Where do you want to save it?" : "Where is your passkey?",
-                         content: .mechanisms(state.mechanisms.enumerated().map { mechanismRow($1, index: $0) }),
+      let dewPasskeys = state.mechanisms.contains { $0.isDewPasskey }
+      card = PasskeyCard(icon: "person.badge.key.fill", title: dewPasskeys ? "Sign in to \(site)" : startTitle,
+                         text: create ? "Where do you want to save it?" : dewPasskeys ? "Choose a passkey, or another way." : "Where is your passkey?",
+                         content: .mechanisms(dewFirst(state.mechanisms).map { mechanismRow($1, index: $0) }),
                          buttons: [cancel])
     case .selectPriorityMechanism:
-      let name = state.priorityMechanism.flatMap { state.mechanisms.indices.contains($0) ? state.mechanisms[$0] : nil }
-        .map { mechanismRow($0, index: 0).title } ?? "your passkey"
+      let priority = state.priorityMechanism.flatMap { state.mechanisms.indices.contains($0) ? state.mechanisms[$0] : nil }
+      let name = priority.map { mechanismRow($0, index: 0).title } ?? "your passkey"
+      // One of Dew's own passkeys: the account it signs in as.
+      let text = priority?.isDewPasskey == true ? "As \(literal(name))? Dew asks for Touch ID." : "With \(literal(name))?"
       card = PasskeyCard(icon: "person.badge.key.fill", title: create ? "Create a passkey for \(site)" : "Sign in to \(site)",
-                         text: "With \(name)?",
+                         text: text,
                          buttons: [Button("Continue", .main, .priorityConfirm), Button("Other Ways", .secondary, .startOver), cancel])
+    case .chromeProfileCreatePasskey:
+      let account = state.user.map { $0.name.isEmpty ? $0.displayName : $0.name } ?? ""
+      card = PasskeyCard(icon: "person.badge.key.fill", title: "Save a passkey for \(site)?",
+                         text: (account.isEmpty ? "" : "\(literal(account)) · ") + "Saved in Dew. You sign in with Touch ID."
+                           + (state.offTheRecord ? " It stays in Dew after you close this workspace." : ""),
+                         buttons: [Button("Save", .main, .createPasskeyAccept), Button("Other Ways", .secondary, .startOver), cancel])
     case .usbInsertAndActivate:
       card = PasskeyCard(icon: "key.horizontal.fill",
                          title: create ? "Create a passkey on your security key" : "Sign in to \(site)",
@@ -197,6 +218,13 @@ public struct PasskeyCard: Equatable, Sendable {
   }
 
   /// A way to finish the request, as a row of the list.
+  /// The ways in Chromium's order, Dew's own first (its store, or its passkeys), each keeping its index for its action.
+  static func dewFirst(_ mechanisms: [PasskeyState.Mechanism]) -> [(Int, PasskeyState.Mechanism)] {
+    let all = Array(mechanisms.enumerated())
+    let dew = { (m: PasskeyState.Mechanism) in m.isDewPasskey || m.kind == .internal }
+    return all.filter { dew($0.element) }.map { ($0.offset, $0.element) } + all.filter { !dew($0.element) }.map { ($0.offset, $0.element) }
+  }
+
   static func mechanismRow(_ mechanism: PasskeyState.Mechanism, index: Int) -> Row {
     let action = PasskeyAction.mechanism(index)
     switch mechanism.kind {
@@ -204,10 +232,29 @@ public struct PasskeyCard: Equatable, Sendable {
     case .usb: return Row(icon: "key.horizontal.fill", title: "Security key", action: action)
     case .icloud: return Row(icon: "key.fill", title: "Passwords", subtitle: "On this Mac", action: action)
     case .credential:
-      return Row(icon: "person.crop.circle.fill", title: mechanism.name,
-                 subtitle: mechanism.displayName.flatMap { $0.isEmpty || $0 == mechanism.name ? nil : $0 }, action: action)
+      let shown = mechanism.displayName.flatMap { $0.isEmpty || $0 == mechanism.name ? nil : $0 }
+      let keeper = mechanism.source == "dew" ? "Dew" : mechanism.source == "icloud" ? "Passwords" : nil
+      let subtitle = [shown, keeper].compactMap { $0 }.joined(separator: " · ")
+      return Row(icon: "person.crop.circle.fill", title: mechanism.name.isEmpty ? (shown ?? "Passkey") : mechanism.name,
+                 subtitle: subtitle.isEmpty ? nil : subtitle, action: action)
+    case .internal:
+      // The Mac's platform authenticator is Dew's own store while patch 0067 is in.
+      return Row(icon: "person.badge.key.fill", title: "Dew", subtitle: "Saved with your passwords", action: action)
     default: return Row(icon: "person.badge.key.fill", title: mechanism.name.isEmpty ? "Another way" : mechanism.name, action: action)
     }
+  }
+
+  /// A site's own words (an account's name) in the card's text, which the card draws as Markdown: every ASCII
+  /// punctuation mark escaped (no emphasis, no [link](…)), and a word joiner (U+2060, unseen) after each "@", ":" and
+  /// "." so Markdown's autolinks find no email or address in it.
+  public static func literal(_ text: String) -> String {
+    var out = ""
+    for scalar in text.unicodeScalars {
+      if scalar.isASCII, CharacterSet.punctuationCharacters.union(.symbols).contains(scalar) { out.append("\\") }
+      out.unicodeScalars.append(scalar)
+      if scalar == "@" || scalar == ":" || scalar == "." { out.append("\u{2060}") }
+    }
+    return out
   }
 
   static func tries(_ count: Int) -> String { count == 1 ? "1 try" : "\(count) tries" }

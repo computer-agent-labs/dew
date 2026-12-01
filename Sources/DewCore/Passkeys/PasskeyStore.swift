@@ -69,7 +69,7 @@ public extension PasskeyStore {
   }
 }
 
-/// E2E runs and tests (`PasswordsSystem.usesTestStore`): the user's Keychain is never touched.
+/// E2E runs and tests (`PasswordsSystem.usesTestStore`): this Mac's Keychain is never touched.
 public final class InMemoryPasskeyStore: PasskeyStore, @unchecked Sendable {
   private let lock = NSLock()
   private var items: [(passkey: Passkey, key: Data)] = []

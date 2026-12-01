@@ -149,6 +149,9 @@ public final class TabRuntime {
   public var onHistoryTitleUpdated: (@MainActor (Int64, URL, String) -> Void)?
   /// The engine delivered a page's favicon: the image of the URL (the app keeps it for the next launch).
   public var onFavicon: (@MainActor (BrowserTab, URL, NSImage) -> Void)?
+  /// A page's passkey autofill request (Chromium patch 0067): its passkeys for Dew's list under the sign-in field, or nil
+  /// when it ended.
+  public var onPasskeyAutofill: (@MainActor (_ tabID: UUID, _ passkeys: [PasskeySuggestion]?, _ otherDevice: Bool) -> Void)?
   /// `window.dew.postMessage(name, body)` from an injected page script (body is untrusted page input).
   public var onScriptMessage: (@MainActor (_ name: String, _ body: String, _ origin: URL?, _ isMainFrame: Bool, _ tabID: UUID) -> Void)?
   /// The same from a pop-up's page (no tab of its own: a site's "Sign in" window): the pop-up, and the page that opened it.
@@ -5396,5 +5399,17 @@ private final class HeldChromeMadeTabDelegate: BrowserHandleDelegate {
   /// Its address (kept for a quit) is known once it loads, and changes as it goes.
   func browserDidUpdateState(_ browser: any BrowserHandle, changed: BrowserState.Fields) {
     if changed.contains(.url) { runtime?.heldChromeMadeTabsChanged?() }
+  }
+}
+
+extension TabRuntime.DelegateProxy: PasskeyAutofillDelegate {
+  func browser(_ browser: any BrowserHandle, offersPasskeys passkeys: [PasskeySuggestion], otherDevice: Bool) {
+    guard let runtime, let tab = runtime.tab(for: browser) else { return }
+    runtime.onPasskeyAutofill?(tab.id, passkeys, otherDevice)
+  }
+
+  func browserPasskeysEnded(_ browser: any BrowserHandle) {
+    guard let runtime, let tab = runtime.tab(for: browser) else { return }
+    runtime.onPasskeyAutofill?(tab.id, nil, false)
   }
 }

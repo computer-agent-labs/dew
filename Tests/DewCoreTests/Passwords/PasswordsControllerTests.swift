@@ -73,6 +73,56 @@ final class PasswordsControllerTests: XCTestCase {
     XCTAssertEqual(actions.last, .moreCredentials(host: "github.com", typedUsername: ""))
   }
 
+  /// A page's passkey autofill request (patch 0067): its passkeys first, then "Use a phone or security key", then the
+  /// logins; rows keep their actions; picking one ends the request; the next page has none.
+  func testPasskeyRowsComeFirst() throws {
+    let controller = makeController()
+    let octo = PasswordsController.PasskeyOffer(credentialID: Data([1]), rpID: "github.com", userName: "octocat")
+    // The request arrives with a list already up: the passkeys show in it.
+    focus(controller)
+    controller.setPasskeyRequest(tabID: tab, passkeys: [octo], otherDevice: true)
+    var suggestion = try XCTUnwrap(controller.suggestions[tab])
+    XCTAssertEqual(suggestion.passkeys, [octo])
+    XCTAssertEqual(suggestion.firstCredentialRow, 2)
+    XCTAssertEqual(suggestion.rowCount, 4, "passkey + another device + login + More Passwords…")
+    controller.selectRow(tabID: tab, index: 2)
+    XCTAssertEqual(actions.last, .fill(SavedCredential(host: "github.com", username: "octo")))
+    controller.setPasskeyRequest(tabID: tab, passkeys: [octo], otherDevice: true)
+    focus(controller)
+    controller.selectRow(tabID: tab, index: 3)
+    XCTAssertEqual(actions.last, .moreCredentials(host: "github.com", typedUsername: ""))
+    focus(controller)
+    controller.selectRow(tabID: tab, index: 1)
+    XCTAssertEqual(actions.last, .passkeyFromAnotherDevice)
+    XCTAssertNil(controller.passkeyRequests[tab], "the request went to the passkey card")
+
+    // A site with no login saved: the list shows for its passkeys alone, and a pick is the passkey.
+    let empty = makeController([])
+    empty.setPasskeyRequest(tabID: tab, passkeys: [octo], otherDevice: false)
+    focus(empty)
+    suggestion = try XCTUnwrap(empty.suggestions[tab])
+    XCTAssertEqual(suggestion.rowCount, 2, "passkey + More Passwords…")
+    empty.selectRow(tabID: tab, index: 0)
+    XCTAssertEqual(actions.last, .usePasskey(octo))
+    XCTAssertNil(empty.passkeyRequests[tab])
+    focus(empty)
+    XCTAssertEqual(empty.suggestions[tab]?.visible, false, "used: nothing left to suggest")
+
+    // Aborted by the page: the rows go, and the list with them, passwords imported or not (it never stays with only More
+    // Passwords and the import row); a new page starts with none.
+    for imported in [false, true] {
+      let aborted = makeController([], imported: imported)
+      aborted.setPasskeyRequest(tabID: tab, passkeys: [octo], otherDevice: false)
+      focus(aborted)
+      XCTAssertEqual(aborted.suggestions[tab]?.visible, true, "imported \(imported): open for the passkey")
+      aborted.endPasskeyRequest(tabID: tab)
+      XCTAssertEqual(aborted.suggestions[tab]?.visible, false, "imported \(imported)")
+      aborted.setPasskeyRequest(tabID: tab, passkeys: [octo], otherDevice: false)
+      aborted.tabDidNavigate(tab)
+      XCTAssertNil(aborted.passkeyRequests[tab])
+    }
+  }
+
   /// The list opens only with the site's logins in it: a site with none opens nothing, imported
   /// or not (it used to open with "More Passwords" and the import row alone). With logins, the import row until the first
   /// import.

@@ -32,17 +32,25 @@ public final class PasswordsController {
     public var frameOffset: CGPoint?
     public var credentials: [SavedCredential]
     public var showsImportRow: Bool
-    /// Highlighted row (credentials, then "More Passwords", then the import row); old default 0.
+    /// Highlighted row (passkeys, "Use a phone or security key", credentials, then "More Passwords", then the import
+    /// row); old default 0.
     public var selectedIndex: Int
     public var visible: Bool
     /// Last page-script list request sequence accepted for this suggestion (echoed in `list` replies).
     public var seq: Int? = nil
+    /// The page's passkey autofill request's passkeys (Dew's own, Chromium patch 0067): the first rows.
+    public var passkeys: [PasskeyOffer] = []
+    /// "Use a phone or security key" after them (the request can take a passkey from another device).
+    public var offersOtherDevice = false
 
     /// A one-time-code field: its rows are the logins with a code, and nothing else.
     public var isCode: Bool { field == .code }
 
-    /// Rows: credentials + "More Passwords" (+ "From Safari, Chrome…"); a code field's, its credentials alone.
-    public var rowCount: Int { isCode ? credentials.count : credentials.count + 1 + (showsImportRow ? 1 : 0) }
+    /// Rows before the logins: passkeys, then "Use a phone or security key" (never on a code field).
+    public var firstCredentialRow: Int { passkeys.count + (offersOtherDevice ? 1 : 0) }
+    /// Rows: passkeys (+ another device) + credentials + "More Passwords" (+ "From Safari, Chrome…"); a code field's,
+    /// its credentials alone.
+    public var rowCount: Int { isCode ? credentials.count : firstCredentialRow + credentials.count + 1 + (showsImportRow ? 1 : 0) }
 
     /// Field rect in the page's CSS px (frame offset applied); nil while a sub-frame's offset is unknown.
     public var pageRect: CGRect? {
@@ -96,6 +104,23 @@ public final class PasswordsController {
     case fillCode(SavedCredential)
     case moreCredentials(host: String, typedUsername: String)
     case importPasswords
+    /// A passkey from the page's autofill request: the engine signs in with it (Touch ID first).
+    case usePasskey(PasskeyOffer)
+    /// "Use a phone or security key": the request becomes Dew's passkey card.
+    case passkeyFromAnotherDevice
+  }
+
+  /// A passkey a page's autofill request offers (names and ids only, never a key).
+  public struct PasskeyOffer: Equatable, Sendable, Identifiable {
+    public var credentialID: Data
+    public var rpID: String
+    public var userName: String
+    public var displayName: String
+    public var id: Data { credentialID }
+    public init(credentialID: Data, rpID: String, userName: String, displayName: String = "") {
+      self.credentialID = credentialID; self.rpID = rpID; self.userName = userName; self.displayName = displayName
+    }
+    public var accountName: String { userName.isEmpty ? displayName : userName }
   }
 
   // MARK: State
@@ -160,6 +185,9 @@ public final class PasswordsController {
   @ObservationIgnored private var failedReadAt: Date?
   /// Logins the user declined to save in a tab ("Not now"): not offered again until the tab closes.
   @ObservationIgnored private var declined: [UUID: Set<String>] = [:]
+  /// Each tab's live passkey autofill request (Chromium patch 0067): its passkeys, and whether another device can
+  /// answer. Gone when it ends, is used, or the page goes.
+  public private(set) var passkeyRequests: [UUID: (passkeys: [PasskeyOffer], otherDevice: Bool)] = [:]
 
   // MARK: Hooks (app)
 
@@ -328,20 +356,24 @@ public final class PasswordsController {
         dismissPriorPicker()
         return true
       }
-      // The list opens only with something to offer: the site's logins (a code field: those with a one-time code). With
-      // none, nothing, as in Chrome and Safari; the title-bar key button still opens every login and Import.
+      // The list opens only with something to offer: the site's logins (a code field: those with a one-time code), or
+      // the page's passkeys (never on a code field). With none, nothing; the title-bar key
+      // button still opens every login and Import.
       let credentials = isCode ? credentials(forPageHost: frameHost).filter(hasOneTimeCode) : credentials(forPageHost: frameHost, typedUsername: typed)
-      guard !credentials.isEmpty else {
+      let passkeyRequest = isCode ? nil : passkeyRequests[tabID]
+      guard !credentials.isEmpty || passkeyRequest?.passkeys.isEmpty == false else {
         dismissPriorPicker()
         return true
       }
       cancelHide(tabID)
       let previous = suggestions[tabID]
-      let suggestion = Suggestion(
+      var suggestion = Suggestion(
         token: token, frameOrigin: frameOrigin, isMainFrame: isMainFrame, pageHost: pageHost, field: field, rect: rect,
         devicePixelRatio: dpr, frameOffset: isMainFrame ? .zero : offsets[tabID]?[token], credentials: credentials,
         showsImportRow: !importedPasswords && !isCode, selectedIndex: previous?.token == token && previous?.visible == true ? previous!.selectedIndex : 0,
         visible: true, seq: seq)
+      suggestion.passkeys = passkeyRequest?.passkeys ?? []
+      suggestion.offersOtherDevice = passkeyRequest.map { $0.otherDevice && !$0.passkeys.isEmpty } ?? false
       suggestions[tabID] = suggestion
       tabsWithLoginFields.insert(tabID)
       sendListState(tabID)
@@ -535,20 +567,54 @@ public final class PasswordsController {
   public func selectRow(tabID: UUID, index: Int) {
     guard let suggestion = suggestions[tabID], suggestion.visible else { return }
     let action: RowAction
-    if let credential = suggestion.credentials[safe: index] {
+    let login = index - suggestion.firstCredentialRow
+    if let passkey = suggestion.passkeys[safe: index] {
+      action = .usePasskey(passkey)
+      passkeyRequests[tabID] = nil
+    } else if suggestion.offersOtherDevice, index == suggestion.passkeys.count {
+      action = .passkeyFromAnotherDevice
+      passkeyRequests[tabID] = nil
+    } else if login >= 0, let credential = suggestion.credentials[safe: login] {
       // Which fill a pick is travels with it: a list hidden since doesn't turn a later fill into a code fill.
       action = suggestion.isCode ? .fillCode(credential) : .fill(credential)
     } else if suggestion.isCode {
       return
-    } else if index == suggestion.credentials.count {
+    } else if login == suggestion.credentials.count {
       action = .moreCredentials(host: suggestion.pageHost, typedUsername: "")
-    } else if suggestion.showsImportRow, index == suggestion.credentials.count + 1 {
+    } else if suggestion.showsImportRow, login == suggestion.credentials.count + 1 {
       action = .importPasswords
     } else {
       return
     }
     hide(tabID: tabID, token: suggestion.token)
     onRowAction(tabID, action)
+  }
+
+  // MARK: Passkey autofill
+
+  /// A tab's passkey autofill request has these passkeys (replacing earlier ones); a list already up shows them.
+  public func setPasskeyRequest(tabID: UUID, passkeys: [PasskeyOffer], otherDevice: Bool) {
+    passkeyRequests[tabID] = (passkeys, otherDevice)
+    guard var suggestion = suggestions[tabID], suggestion.visible, !suggestion.isCode else { return }
+    suggestion.passkeys = passkeys
+    suggestion.offersOtherDevice = otherDevice && !passkeys.isEmpty
+    suggestion.selectedIndex = min(suggestion.selectedIndex, suggestion.rowCount - 1)
+    suggestions[tabID] = suggestion
+  }
+
+  /// The tab's passkey autofill request ended (aborted, or its page went).
+  public func endPasskeyRequest(tabID: UUID) {
+    guard passkeyRequests.removeValue(forKey: tabID) != nil, var suggestion = suggestions[tabID] else { return }
+    suggestion.passkeys = []
+    suggestion.offersOtherDevice = false
+    // Opened for the passkeys alone (no logins for the site): it closes, imported or not, as a list never opens with
+    // only More Passwords and the import row.
+    if suggestion.visible, suggestion.credentials.isEmpty {
+      suggestion.visible = false
+    }
+    suggestion.selectedIndex = min(suggestion.selectedIndex, suggestion.rowCount - 1)
+    suggestions[tabID] = suggestion
+    sendListState(tabID)
   }
 
   public func highlight(tabID: UUID, index: Int) {
@@ -1116,6 +1182,7 @@ public final class PasswordsController {
     suggestions[tabID] = nil
     lastFocusedField[tabID] = nil
     focusGeneration[tabID] = nil
+    passkeyRequests[tabID] = nil
     reportedForms[tabID] = nil
     reportedFrameTokens[tabID] = nil
     overflowFrameOrigins[tabID] = nil

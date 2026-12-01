@@ -52,8 +52,16 @@ final class SuggestionsOverlay: NSView {
     case .passwords(let system):
       guard let s = system.controller.suggestions[tabID], s.visible, system.controller.isActive, let rect = s.pageRect else { return nil }
       let scale = CGFloat(s.devicePixelRatio) / max(system.backingScale(), 1)
+      // Passkeys first (the page's passkey autofill request, patch 0067), then a phone or security key, then logins.
       // On a one-time-code field, only the site's logins that have a code, and nothing else; a pick fills the code.
-      var rows = s.credentials.map { c in
+      var rows = s.passkeys.map { p in
+        SuggestionList.Row(icon: "person.badge.key.fill", title: p.accountName.isEmpty ? "Passkey" : p.accountName,
+                               subtitle: "Passkey for \(p.rpID)")
+      }
+      if s.offersOtherDevice {
+        rows.append(SuggestionList.Row(icon: "iphone", title: "Use a phone or security key", subtitle: "Passkey on another device"))
+      }
+      rows += s.credentials.map { c in
         SuggestionList.Row(icon: s.isCode ? "lock.rotation" : "key.fill", title: c.username.isEmpty ? "(no username)" : c.username,
                                subtitle: s.isCode ? "One-time code from \(c.prettyHostWithLabel)" : "from \(c.prettyHostWithLabel)")
       }

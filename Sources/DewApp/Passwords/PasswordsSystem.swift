@@ -40,6 +40,15 @@ final class PasswordsSystem {
   /// `dew-agent-sign-ins.json`: Dew Agent's latest sign-ins with each login ("Used by Dew Agent").
   private(set) var dewAgentLog: DewAgentSignInLog
   @ObservationIgnored private let dewAgentLogURL: URL
+  /// Dew's own passkeys (`PasswordsSystem+Passkeys.swift`), in the same Keychain, group and sync as the logins.
+  @ObservationIgnored let passkeyStore: any PasskeyStore
+  @ObservationIgnored private(set) var passkeyService: PasskeyService!
+  /// Bumped when passkeys are saved or deleted, the account changes or Settings › Passwords unlocks (it reloads).
+  var passkeysRevision = 0
+  /// `allPasskeys()`'s last Keychain read, for `passkeysRevision` (views read it on every update).
+  @ObservationIgnored var passkeysRead: (revision: Int, passkeys: [Passkey])?
+  /// The passkey whose card Settings › Passwords shows (the list and its card read it), by credential id.
+  var selectedPasskeyID: Data?
 
   // MARK: App hooks
 
@@ -77,7 +86,7 @@ final class PasswordsSystem {
   }
 
   /// `account`: whose saved passwords these are (each account's own; nil where the Mac's data isn't divided by account).
-  init(commands: CommandSystem, store: any PasswordStore? = nil,
+  init(commands: CommandSystem, store: any PasswordStore? = nil, passkeyStore: (any PasskeyStore)? = nil,
        authenticator: any PasswordsAuthenticating = PasswordsSystem.usesTestStore ? AllowingAuthenticator() : LocalAuthenticator(),
        userDataDirectory: URL, account: PasswordAccountScope? = nil) {
     self.commands = commands
@@ -88,9 +97,11 @@ final class PasswordsSystem {
     self.dewAgentLogURL = userDataDirectory.appendingPathComponent("dew-agent-sign-ins.json")
     self.dewAgentLog = DewAgentSignInLog.load(dewAgentLogURL)
     // Always iCloud-synchronizable; only the data-protection Keychain syncs (the login keychain keeps them on this Mac).
-    let store = store ?? (Self.usesTestStore ? InMemoryPasswordStore()
-                                             : KeychainPasswordStore(configuration: .init(accessGroup: SystemKeychain().accessGroup(DewKeychainGroup.shared),
-                                                                                                synchronizable: { true }, account: account)))
+    // Dew's own passkeys use the same configuration.
+    let keychain = KeychainPasswordStore.Configuration(accessGroup: SystemKeychain().accessGroup(DewKeychainGroup.shared),
+                                                       synchronizable: { true }, account: account)
+    let store = store ?? (Self.usesTestStore ? InMemoryPasswordStore() : KeychainPasswordStore(configuration: keychain))
+    self.passkeyStore = passkeyStore ?? (Self.usesTestStore ? InMemoryPasskeyStore() : KeychainPasskeyStore(configuration: keychain))
     self.controller = PasswordsController(store: store, importedPasswords: settings.importedPasswords)
     commands.passwords = self
     controller.isActive = isBuiltInDefault
@@ -124,6 +135,7 @@ final class PasswordsSystem {
     }
     controller.onRowAction = { [weak self] tabID, action in self?.perform(action, tabID: tabID) }
     controller.onPendingSave = { [weak self] tabID, pending in self?.pendingSaveDidChange(tabID, pending) }
+    passkeyService = makePasskeyService()
     observeDefaultPasswordManager()
     managerUnlock.onChange = { [weak self] unlocked in self?.managerUnlocked = unlocked }
     managerUnlock.observeSystemLocks(workspace: NSWorkspace.shared.notificationCenter,
@@ -244,6 +256,10 @@ final class PasswordsSystem {
         guard let self else { return }
         await SigmaOSPasswordImportFlow.presentImportSheet(env: self.env)
       }
+    case .usePasskey(let passkey):
+      usePasskey(passkey, tabID: tabID)
+    case .passkeyFromAnotherDevice:
+      _ = browserForTab(tabID)?.usePasskeyFromAnotherDevice()
     }
   }
 

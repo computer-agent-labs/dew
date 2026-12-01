@@ -17,6 +17,12 @@ import Foundation
   /// The PIN typed at `clientPinEntry` (the key's) or `clientPinSetup` / `clientPinChange` (the new one, already
   /// confirmed). Never logged.
   @discardableResult func enterPIN(_ pin: String) -> Bool
+  /// The page's browser (nil: unknown): whose answers from Dew's store the card shows.
+  var browser: BrowserID? { get }
+}
+
+extension PasskeyRequest {
+  public var browser: BrowserID? { nil }
 }
 
 /// What the person can do on a passkey card (the engine checks it against the step).
@@ -39,6 +45,8 @@ public enum PasskeyAction: Equatable, Sendable {
   case offTheRecordContinue
   case priorityConfirm
   case bioDone
+  /// "Save" on Dew's save card (`chromeProfileCreatePasskey`): Dew's own store makes the passkey (patch 0067).
+  case createPasskeyAccept
 
   /// The engine's number for it and its index (patch 0029's `DewWebAuthnAction`).
   public var engineCode: (action: Int, index: Int) {
@@ -54,6 +62,7 @@ public enum PasskeyAction: Equatable, Sendable {
     case .priorityConfirm: return (8, 0)
     case .bioDone: return (9, 0)
     case .preselectAccount(let i): return (10, i)
+    case .createPasskeyAccept: return (11, 0)
     }
   }
 }
@@ -71,6 +80,8 @@ public struct PasskeyState: Sendable, Equatable {
     case clientPinErrorSoftBlock, clientPinErrorHardBlock, clientPinErrorAuthenticatorRemoved
     case inlineBioEnrollment, retryInternalUserVerification, residentCredentialConfirmation
     case selectAccount, preSelectAccount
+    /// Dew's own store's "Save a passkey?" (Chromium's platform create step, patch 0067).
+    case chromeProfileCreatePasskey
     case other
   }
 
@@ -85,12 +96,18 @@ public struct PasskeyState: Sendable, Equatable {
       case `internal`, credential, password, enclave, transport, other
     }
     public var kind: Kind
-    /// Chromium's label (English); Dew labels the kinds it knows itself.
+    /// Chromium's label (English); Dew labels the kinds it knows itself. A passkey's: its user name.
     public var name: String
     public var displayName: String?
-    public init(kind: Kind, name: String = "", displayName: String? = nil) {
-      self.kind = kind; self.name = name; self.displayName = displayName
+    /// A passkey row's keeper: "dew" (Dew's own store), "icloud", "phone", "other" (patch 0067).
+    public var source: String?
+    /// A passkey row's account (its user handle; one passkey per account and site in Dew's store; patch 0067).
+    public var userHandle: Data?
+    public init(kind: Kind, name: String = "", displayName: String? = nil, source: String? = nil, userHandle: Data? = nil) {
+      self.kind = kind; self.name = name; self.displayName = displayName; self.source = source; self.userHandle = userHandle
     }
+    /// One of Dew's own passkeys.
+    public var isDewPasskey: Bool { kind == .credential && source == "dew" }
   }
 
   /// A passkey on a security key that holds several for the site.
@@ -123,6 +140,8 @@ public struct PasskeyState: Sendable, Equatable {
   public var mechanisms: [Mechanism]
   public var priorityMechanism: Int?
   public var accounts: [Account]
+  /// The account a create is for (patch 0067): what Dew's save card names.
+  public var user: Account?
   public var pinMinLength: Int
   public var pinAttempts: Int?
   public var pinError: PINError
@@ -133,12 +152,12 @@ public struct PasskeyState: Sendable, Equatable {
   public init(step: Step, stepNumber: Int = 0, isCreate: Bool = false, rpID: String = "", qr: String? = nil,
               securityKeyOnQR: Bool = false, bluetoothOn: Bool = true, offTheRecord: Bool = false, uiDisabled: Bool = false,
               canTryAgain: Bool = true, mechanisms: [Mechanism] = [], priorityMechanism: Int? = nil, accounts: [Account] = [],
-              pinMinLength: Int = 4, pinAttempts: Int? = nil, pinError: PINError = .none, uvAttempts: Int? = nil,
+              user: Account? = nil, pinMinLength: Int = 4, pinAttempts: Int? = nil, pinError: PINError = .none, uvAttempts: Int? = nil,
               bioSamplesRemaining: Int? = nil, bioSamples: Int? = nil) {
     self.step = step; self.stepNumber = stepNumber; self.isCreate = isCreate; self.rpID = rpID; self.qr = qr
     self.securityKeyOnQR = securityKeyOnQR; self.bluetoothOn = bluetoothOn; self.offTheRecord = offTheRecord
     self.uiDisabled = uiDisabled; self.canTryAgain = canTryAgain; self.mechanisms = mechanisms
-    self.priorityMechanism = priorityMechanism; self.accounts = accounts; self.pinMinLength = pinMinLength
+    self.priorityMechanism = priorityMechanism; self.accounts = accounts; self.user = user; self.pinMinLength = pinMinLength
     self.pinAttempts = pinAttempts; self.pinError = pinError; self.uvAttempts = uvAttempts
     self.bioSamplesRemaining = bioSamplesRemaining; self.bioSamples = bioSamples
   }
@@ -149,7 +168,11 @@ public struct PasskeyState: Sendable, Equatable {
     let pin = d["pin"] as? [String: Any] ?? [:]
     let mechanisms = (d["mechanisms"] as? [[String: Any]] ?? []).map {
       Mechanism(kind: Mechanism.Kind(rawValue: $0["type"] as? String ?? "") ?? .other, name: $0["name"] as? String ?? "",
-                displayName: $0["displayName"] as? String)
+                displayName: $0["displayName"] as? String, source: $0["source"] as? String,
+                userHandle: ($0["userId"] as? String).flatMap { Data(base64URLEncoded: $0) })
+    }
+    let user = (d["user"] as? [String: Any]).map {
+      Account(name: $0["name"] as? String ?? "", displayName: $0["displayName"] as? String ?? "")
     }
     let accounts = (d["accounts"] as? [[String: Any]] ?? []).map {
       Account(name: $0["name"] as? String ?? "", displayName: $0["displayName"] as? String ?? "")
@@ -160,7 +183,7 @@ public struct PasskeyState: Sendable, Equatable {
       securityKeyOnQR: d["securityKeyOnQR"] as? Bool ?? false, bluetoothOn: d["bluetoothOn"] as? Bool ?? false,
       offTheRecord: d["offTheRecord"] as? Bool ?? false, uiDisabled: d["uiDisabled"] as? Bool ?? false,
       canTryAgain: d["canTryAgain"] as? Bool ?? true, mechanisms: mechanisms, priorityMechanism: int(d["priorityMechanism"]),
-      accounts: accounts, pinMinLength: int(pin["minLength"]) ?? 4, pinAttempts: int(pin["attempts"]),
+      accounts: accounts, user: user, pinMinLength: int(pin["minLength"]) ?? 4, pinAttempts: int(pin["attempts"]),
       pinError: PINError(rawValue: pin["error"] as? String ?? "none") ?? .other, uvAttempts: int(d["uvAttempts"]),
       bioSamplesRemaining: int(d["bioSamplesRemaining"]), bioSamples: int(d["bioSamples"]))
   }
