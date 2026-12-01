@@ -746,6 +746,14 @@ extension UISuites {
            requires: shell.union([.foreground, .realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
       let page = try await LagPage.red(ctx, d, w, "Resize")
+      /// A live resize shrinks the page at most every `BrowserContainerView.liveResizeInterval` (0.1 s; 10 ms for when the
+      /// pane reads the clock and when the frame is set).
+      @MainActor func shrinksThrottled(_ probe: PageFrameProbe, _ label: String) {
+        guard let gap = probe.shortestShrinkGap else { return }
+        ctx.log("\(label): shortest time from a page resize to its next shrink \(String(format: "%.3f", gap)) s")
+        ctx.expect(gap >= BrowserContainerView.liveResizeInterval - 0.01, "\(label): the page shrinks at most every 0.1 s",
+                   String(format: "%.3f s", gap))
+      }
       let frame = w.frame
       defer { w.setFrame(frame, display: true) }
       for (label, dx, dy) in [("narrower", -300.0, 120.0), ("wider", 300.0, -120.0)] {
@@ -757,11 +765,13 @@ extension UISuites {
         ctx.log("\(label): live resize \(live ? "ran" : "didn't start"), \(probe.samples) passes, card resized in \(probe.cardSteps), page resized \(probe.resizes)×, largest uncovered strip \(String(format: "%.1f", probe.worstGap)) pt")
         ctx.expect(live, "\(label): the corner drag resized the window live")
         // How many steps the window takes depends on the machine's load (logged; a busy Mac can manage 3 in the drag, each
-        // past the pause after which the page fits): judged against them, the page's resizes.
+        // past the pause after which the page fits). Growing, the page is made `liveResizeSlack` larger than its card, so
+        // it's resized less often than the window steps; shrinking, it's resized at most every 0.1 s.
         ctx.expect(probe.cardSteps >= 1, "\(label): the window resized", "\(probe.cardSteps) steps")
         if probe.cardSteps >= 6 {
           ctx.expect(probe.resizes < probe.cardSteps, "\(label): the page is resized less often than the window steps", "\(probe.resizes)× in \(probe.cardSteps) steps")
         }
+        shrinksThrottled(probe, label)
         ctx.expect(probe.worstGap <= 0.5, "\(label): the page covers its card throughout", String(format: "%.1f pt", probe.worstGap))
         ctx.expect(LagPage.fits(page), "\(label): settled, the page is its card's size", LagPage.describe(page))
       }
@@ -777,9 +787,7 @@ extension UISuites {
       probe.stop()
       ctx.log("back and forth: live resize \(live ? "ran" : "didn't start"), card resized in \(probe.cardSteps), page resized \(probe.resizes)×, largest uncovered strip \(String(format: "%.1f", probe.worstGap)) pt")
       ctx.expect(live, "back and forth: the corner drag resized the window live")
-      if probe.cardSteps >= 6 {
-        ctx.expect(probe.resizes * 3 <= probe.cardSteps, "back and forth: the page is resized at most every third step", "\(probe.resizes)× in \(probe.cardSteps) steps")
-      }
+      shrinksThrottled(probe, "back and forth")
       ctx.expect(probe.worstGap <= 0.5, "back and forth: the page covers its card throughout", String(format: "%.1f pt", probe.worstGap))
       ctx.expect(LagPage.fits(page), "back and forth: settled, the page is its card's size", LagPage.describe(page))
     }
@@ -796,6 +804,15 @@ extension UISuites {
   private(set) var resizes = 0
   private(set) var worstGap: CGFloat = 0
   private(set) var lastChange: TimeInterval = 0
+  /// The shortest time from one resize of the page to a resize that made it smaller during a live resize (nil: none
+  /// came after another), timed as its frame is set (`frameDidChangeNotification`), not when a pass samples it, so a
+  /// busy pass can't shorten it. A live resize shrinks the page at most every `BrowserContainerView.liveResizeInterval`;
+  /// growing, it follows at once.
+  private(set) var shortestShrinkGap: TimeInterval?
+  private var frameObserver: NSObjectProtocol?
+  private var postedFrames = false
+  private var setSize: CGSize?
+  private var setAt: TimeInterval?
   /// Passes in which the page's card (its container) had moved or changed size: the animation's visible steps.
   private(set) var cardSteps = 0
   /// Passes in which the page stuck out past its card's right or bottom edge (clipped: hidden, not blank).
@@ -808,6 +825,12 @@ extension UISuites {
 
   func start() {
     lastSize = page.frame.size
+    setSize = page.frame.size
+    postedFrames = page.postsFrameChangedNotifications
+    page.postsFrameChangedNotifications = true
+    frameObserver = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: page, queue: nil) { [weak self] _ in
+      MainActor.assumeIsolated { self?.frameSet() }
+    }
     lastCard = page.superview.map { $0.convert($0.bounds, to: nil) }
     let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { [weak self] _, _ in
       MainActor.assumeIsolated { self?.sample() }
@@ -819,9 +842,23 @@ extension UISuites {
   func stop() {
     if let observer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
     observer = nil
+    if let frameObserver { NotificationCenter.default.removeObserver(frameObserver) }
+    frameObserver = nil
+    page.postsFrameChangedNotifications = postedFrames
   }
 
-  func reset() { samples = 0; resizes = 0; worstGap = 0; lastChange = 0; cardSteps = 0; overhangs = 0 }
+  private func frameSet() {
+    let size = page.frame.size, now = ProcessInfo.processInfo.systemUptime
+    guard let before = setSize, before != size else { return }
+    // During the live resize only: when it ends the page fits its card at once, as it should.
+    if let setAt, page.window?.inLiveResize == true, size.width < before.width || size.height < before.height {
+      shortestShrinkGap = min(shortestShrinkGap ?? .infinity, now - setAt)
+    }
+    setSize = size
+    setAt = now
+  }
+
+  func reset() { samples = 0; resizes = 0; worstGap = 0; lastChange = 0; shortestShrinkGap = nil; setAt = nil; setSize = page.frame.size; cardSteps = 0; overhangs = 0 }
 
   private func sample() {
     guard let container = page.superview else { return }
