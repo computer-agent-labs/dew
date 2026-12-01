@@ -667,6 +667,13 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     delegate.browser(self, requestsDeviceChooser: CEFDeviceChooserRequest(core: request))
   }
 
+  @objc(browser:fedcmChooserWantsWidth:)
+  func browser(_ browser: DewBrowser, fedcmChooserWantsWidth width: CGFloat) -> Bool {
+    delegate?.browser(self, fedcmChooserWantsWidth: width) ?? false
+  }
+
+  func withdrawFedCmRoom(forGood: Bool) { core.fedcmRoomWithdrawn(forGood: forGood) }
+
   @objc(browser:requestsPasskey:)
   func browser(_ browser: DewBrowser, requestsPasskey request: DewPasskeyRequest) {
     guard let delegate else { request.performAction(0, index: 0); return }

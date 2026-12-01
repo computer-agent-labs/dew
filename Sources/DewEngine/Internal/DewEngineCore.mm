@@ -1618,6 +1618,7 @@ void DewActivateApp(void) {
   dew::InstallSiteQuestionHandlers();
   dew::InstallPasskeyDialogHandler();
   dew::InstallDisplayCaptureHandler();
+  dew::InstallFedCmRoomHandler();
   // DevTools docks in its page's own window (patch 0057), before anything can open it.
   dew::EnableDevToolsDock();
   // Before any page or extension can ask: with patch 0032 Chrome's extension confirmations come to Dew from the start
@@ -2301,6 +2302,10 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
 
 - (BOOL)fedcmEnabled {
   return dew::FedCmEnabled();
+}
+
++ (BOOL)fedcmShowsInNarrowPages {
+  return dew::FedCmNarrowPagesSupported();
 }
 
 - (void)setThirdPartyCookiesAllowed:(BOOL)allowed {

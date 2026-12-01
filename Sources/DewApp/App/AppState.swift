@@ -274,6 +274,9 @@ final class AppState {
   /// The hub's agent page the person resized the panel over (the divider dragged while it was at its widest for it): it
   /// isn't widened again until the panel closes or shows another page (`fitSideCard`).
   @ObservationIgnored var agentPageFitDeclined: UUID?
+  /// The side page whose FedCM account chooser this window gave room to, and the page width it asked for
+  /// (`fedcmChooserWantsRoom`, pending Chromium patch 0059).
+  @ObservationIgnored var fedcmChooserRoom: (tabID: UUID, width: CGFloat)?
   /// How much narrower the side page was than the panel when last read (`AppState.sidePageInset`).
   @ObservationIgnored var sidePageInsetSeen: CGFloat?
   /// A pass that found the window not key (a `dew` or agent switch while Dew is behind another app): the page gets the

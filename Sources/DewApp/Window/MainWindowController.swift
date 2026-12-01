@@ -663,7 +663,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// Re-fits an open side panel to the window without the shell's split-screen animation (`RootView`): during a live
   /// resize it follows the window's edge instead of trailing it on a spring.
   private func fitRightPanelToWindow() {
-    withoutShellAnimation { app.rightPanel.fitToWindow() }
+    withoutShellAnimation {
+      app.rightPanel.fitToWindow()
+      // A FedCM chooser waiting for the side pane to grow: the narrower window may no longer have the room it was given.
+      if app.fedcmChooserRoom != nil { app.fitSideCard() }
+    }
   }
 
   private var frameSavePending = false

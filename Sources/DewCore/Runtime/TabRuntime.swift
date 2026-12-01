@@ -166,6 +166,9 @@ public final class TabRuntime {
   public var onBrowserGone: (@MainActor (UUID) -> Void)?
   /// A tab's browser actually closed/unloaded: drops caches keyed by `BrowserID` (e.g. extension action cache).
   public var onBrowserIDGone: (@MainActor (BrowserID) -> Void)?
+  /// A page's FedCM chooser asks for `width` points of page (0: the one given room is gone); returns whether the app
+  /// widens it (pending Chromium patch 0059).
+  public var onFedCmChooserRoom: (@MainActor (UUID, CGFloat) -> Bool)?
   /// A tab's page finished loading its document (main frame, no error).
   public var onDocumentLoaded: (@MainActor (UUID) -> Void)?
   /// Active pane viewport size (points) used to seed new browsers before their view is attached, avoiding a post-attach
@@ -4893,6 +4896,10 @@ public final class TabRuntime {
     }
     func browser(_ browser: any BrowserHandle, asksFileAccess question: any FileAccessQuestion) {
       if runtime?.asksWhileLoadedAhead(browser) == false, let host = runtime?.host { host.present(fileAccess: question, for: runtime?.askingTab(for: browser), asking: browser) } else { question.respond(.dismiss) }
+    }
+    func browser(_ browser: any BrowserHandle, fedcmChooserWantsWidth width: CGFloat) -> Bool {
+      guard let runtime, let tab = runtime.tab(for: browser) else { return false }
+      return runtime.onFedCmChooserRoom?(tab.id, width) ?? false
     }
     func browser(_ browser: any BrowserHandle, requestsPasskey request: any PasskeyRequest) {
       if runtime?.asksWhileLoadedAhead(browser) == false, let host = runtime?.host { host.present(passkey: request, for: runtime?.askingTab(for: browser), asking: browser) } else { request.perform(.cancel) }

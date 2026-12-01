@@ -241,6 +241,13 @@ bool ReleaseGlobalRequestContext();
 bool FedCmInEmbedderSupported();
 bool FedCmEnabled();
 bool FedCmPopupOpening();
+// Chromium patch 0059 (docs/engine-cef-patches/pending/0059-fedcm-bubble-in-narrow-pages.patch, after 0055): FedCM's
+// bubble shows whole in a page narrower than it instead of hiding.
+bool FedCmNarrowPagesSupported();
+// Patch 0059's room handler: Chromium asks the page's delegate to widen the page for FedCM's chooser
+// (`browser:fedcmChooserWantsWidth:`) and hears when the app withdraws that (`FedCmRoomWithdrawn`).
+void InstallFedCmRoomHandler();
+void FedCmRoomWithdrawn(int cefIdentifier, bool forGood);
 // Chromium patch 0049 (docs/engine-cef-patches/0049-native-blink-passkey-gate.patch): enforces Dew's passkey gate
 // natively in Blink instead of evaluating JS Proxy/getter traps in every frame's main world.
 bool NativePasskeyGateExported();

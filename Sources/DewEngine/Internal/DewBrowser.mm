@@ -1610,6 +1610,11 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
 - (NSInteger)cefIdentifier {
   return _cefBrowser ? _cefBrowser->GetIdentifier() : 0;
 }
+- (void)fedcmRoomWithdrawnForGood:(BOOL)forGood {
+  if (_cefBrowser) {
+    dew::FedCmRoomWithdrawn(_cefBrowser->GetIdentifier(), forGood);
+  }
+}
 - (BOOL)isInternal {
   return _internal;
 }

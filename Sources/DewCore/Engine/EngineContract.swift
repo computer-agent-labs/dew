@@ -829,6 +829,10 @@ public struct PageCapabilities: Sendable, Equatable {
 // MARK: Browser handle
 
 @MainActor public protocol BrowserHandle: AnyObject {
+  /// The width this page's FedCM chooser was promised can't be kept (`fedcmChooserWantsWidth`): it shows at once in the
+  /// page as it is (pending Chromium patch 0059). `forGood` (the person resized the pane): it isn't asked about again;
+  /// otherwise it is, when next laid out (the page back in a pane that can grow).
+  func withdrawFedCmRoom(forGood: Bool)
   var id: BrowserID { get }
   var profile: ProfileKind { get }
   /// The engine the page runs in (a default: Chromium).
@@ -1077,6 +1081,11 @@ public extension BrowserHandle {
   func browser(_ browser: any BrowserHandle, asksFileAccess question: any FileAccessQuestion)
   /// A passkey request that needs the person: a phone or a security key (Chromium patch 0029). Default: cancelled.
   func browser(_ browser: any BrowserHandle, requestsPasskey request: any PasskeyRequest)
+  /// FedCM's account chooser doesn't fit whole in this page and asks for it to be `width` points wide (pending
+  /// Chromium patch 0059). True: the app widens the page (the side pane grows) and the chooser waits until it fits;
+  /// false: not now, it shows at once, over the page's edge, and asks again when it's next laid out. `width` 0: the
+  /// chooser that was given room is gone. Default: false.
+  func browser(_ browser: any BrowserHandle, fedcmChooserWantsWidth width: CGFloat) -> Bool
   /// A frame of this page asked for its cookies (`requestStorageAccess()`) and the engine refused without asking: `site`
   /// is the frame's schemeful site ("https://google.com"), `topLevelSite` the page's (pending patch 0054). Default:
   /// nothing.

@@ -25,6 +25,7 @@ public extension BrowserHandleDelegate {
   func browser(_ browser: any BrowserHandle, requestsDeviceChooser request: any DeviceChooserRequest) { request.dismiss() }
   func browser(_ browser: any BrowserHandle, asksFileAccess question: any FileAccessQuestion) { question.respond(.dismiss) }
   func browser(_ browser: any BrowserHandle, requestsPasskey request: any PasskeyRequest) { request.perform(.cancel) }
+  func browser(_ browser: any BrowserHandle, fedcmChooserWantsWidth width: CGFloat) -> Bool { false }
   func browser(_ browser: any BrowserHandle, storageAccessRefusedFor site: String, on topLevelSite: String,
                reason: StorageAccessRefusal) {}
   func browser(_ browser: any BrowserHandle, storageAccessGrantedTo site: String, on topLevelSite: String) {}
@@ -157,6 +158,8 @@ public struct DevToolsUnavailable: Error, CustomStringConvertible {
 
 public extension BrowserHandle {
   func exitPictureInPicture() {}
+  /// An engine whose FedCM chooser never asks for room has nothing to withdraw.
+  func withdrawFedCmRoom(forGood: Bool) {}
   /// An engine with no Console panel of its own opens its inspector as it is.
   func showDevToolsConsole() { showDevTools() }
   /// An engine without Chrome's toggle opens its inspector, or brings it forward.

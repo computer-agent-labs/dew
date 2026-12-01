@@ -1638,8 +1638,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       app?.notificationMuting.documentChanged(id)
       app?.updateNotificationMuting()
     }
+    app.runtime.onFedCmChooserRoom = { [weak app] tabID, width in
+      guard let app else { return false }
+      if width <= 0 {
+        app.allWindows.forEach { $0.fedcmChooserGone(tabID) }
+        return false
+      }
+      return app.allWindows.contains { $0.fedcmChooserWantsRoom(tabID, width) }
+    }
     app.runtime.onBrowserGone = { [weak passwords, weak app] id in
       PageCards.browserGone(id)
+      app?.allWindows.forEach { $0.fedcmChooserGone(id) }
       AgentPresence.shared.changePointings { $0.pageChanged(id) }
       DewWorldContexts.shared.forget(id)
       passwords?.tabDidClose(id)

@@ -77,6 +77,11 @@ NS_SWIFT_UI_ACTOR
 - (void)browser:(DewBrowser*)browser asksSiteQuestion:(DewSiteQuestion*)question;
 /// A passkey request that needs the person (Chromium patch 0029); unimplemented → cancelled.
 - (void)browser:(DewBrowser*)browser requestsPasskey:(DewPasskeyRequest*)request;
+/// FedCM's account chooser for this page doesn't fit whole in it and asks for the page to be `width` points wide
+/// (pending Chromium patch 0059). YES: the app widens it, and the chooser waits hidden until it fits; NO (or
+/// unimplemented): not now, the chooser shows at once, over the page's edge (asked again when it's next laid out).
+/// `width` 0: the chooser that was given room is gone.
+- (BOOL)browser:(DewBrowser*)browser fedcmChooserWantsWidth:(CGFloat)width;
 /// A frame of this page asked for its cookies (`requestStorageAccess()`) and Chromium refused without asking (pending
 /// patch 0054): `site` is the frame's schemeful site, `topLevelSite` the page's. `reason` 1: cookies blocked for that
 /// site, 2: no click in the frame, 3: the site was never visited as a page.
@@ -97,6 +102,10 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly) NSInteger handleIdentifier;
 /// CEF browser identifier (== extension API tabId). 0 until Chromium created the browser.
 @property(nonatomic, readonly) NSInteger cefIdentifier;
+/// The app can't keep the width it promised this page's FedCM chooser (`browser:fedcmChooserWantsWidth:`): the chooser
+/// shows at once in the page as it is. `forGood` (the person resized the pane): it isn't asked about again; otherwise
+/// it is, when next laid out. Nothing without patch 0059 or a promise.
+- (void)fedcmRoomWithdrawnForGood:(BOOL)forGood;
 @property(nonatomic, readonly) DewProfileKind profileKind;
 @property(nonatomic, readonly, copy, nullable) NSString* profileIdentifier;
 /// The view to embed. Stable for the browser's lifetime.

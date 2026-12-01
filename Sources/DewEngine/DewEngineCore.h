@@ -333,6 +333,9 @@ NS_SWIFT_UI_ACTOR
 - (void)setThirdPartyCookiesAllowed:(BOOL)allowed;
 /// FedCM is on: the framework has Chromium patch 0055 and DEW_ENGINE_NO_FEDCM isn't set.
 @property(nonatomic, readonly) BOOL fedcmEnabled;
+/// FedCM's bubble shows whole in a page narrower than it, overhanging the page's edge if need be, instead of hiding
+/// (Chromium patch 0059, after 0055). NO without it: a side page at its usual width never shows the chooser.
+@property(class, nonatomic, readonly) BOOL fedcmShowsInNarrowPages;
 /// WebKit routing's protected playback watch: the renderer's media observer installs its EME hooks only with it (new
 /// pages get it in their `extra_info` "drmWatch", live ones and their documents by "dew.drmwatch"); turned off, the
 /// hooks report nothing. Off by default.

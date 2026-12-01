@@ -16,6 +16,15 @@ import DewCore
 /// - The divider dragged while it's grown: the person's new width stands and is saved; the page's cards don't grow it
 ///   again until its last one goes.
 ///
+/// FedCM's account chooser (Sign in with Google and the like) in a side page narrower than it (pending Chromium patch
+/// 0059) grows it too, while the chooser waits: to the page width Chromium asks for (the chooser and its right margin),
+/// with the same spring, and back when the chooser goes (signed in, dismissed, the page navigated or closed). Only
+/// for the window's displayed side page, when the window's share for the side view can give that width. Otherwise the
+/// chooser shows at once in the page as it is (whole, over the page's edge only in a page narrower than it), and asks
+/// again when it's next laid out: the page leaving the side pane, or the window narrowing too far, withdraws the room
+/// that way, and the page back in the side pane grows it again. A divider drag meanwhile withdraws it for good (the
+/// person's width stands). A side page at the usual width already holds the chooser whole and isn't asked about.
+///
 /// An agent's page beside its chat in the Agents hub grows it too, to the window's whole share for side pages
 /// (`RightPanelState.maxWidth`, 45%) while it shows there, so websites stay usable for the agent (`agentPageNeed`). The
 /// open goes straight to that width.
@@ -31,7 +40,8 @@ extension AppState {
        !rightPanel.isShowingOrOpening || currentWorkspace?.secondaryTab?.id != declined {
       agentPageFitDeclined = nil
     }
-    let needs = [sideCardNeed(), agentPageNeed()].compactMap { $0 }
+    if let room = fedcmChooserRoom, !canGiveFedCmRoom(room.tabID, room.width) { withdrawFedCmRoom(forGood: false) }
+    let needs = [sideCardNeed(), agentPageNeed(), fedcmChooserNeed()].compactMap { $0 }
     rightPanel.setTemporaryWidth(needs.max())
   }
 
@@ -63,10 +73,53 @@ extension AppState {
 
   /// The person dragged the divider while the panel was grown for the side page's cards.
   func sideCardFitDropped() {
+    // A chooser waiting for room shows at once at the person's width, and isn't grown for again.
+    withdrawFedCmRoom(forGood: true)
     sideCardFitDeclined = displayedSecondaryTab?.id
     if currentWorkspace?.isAgents == true { agentPageFitDeclined = currentWorkspace?.secondaryTab?.id }
     // Its page lays out at the person's width again, no longer held for the grow.
     if let side = displayedSecondaryTab { PageCards.holdPage(side.id, app: self) }
+  }
+
+  /// FedCM's chooser on page `tabID` asks for the page to be `width` points wide (patch 0059): true when this window
+  /// widens it (its displayed side page, room in the window's share). Only records it: the panel moves on the next turn,
+  /// never inside Chromium's layout of the chooser.
+  func fedcmChooserWantsRoom(_ tabID: UUID, _ width: CGFloat) -> Bool {
+    guard canGiveFedCmRoom(tabID, width) else { return false }
+    fedcmChooserRoom = (tabID, width)
+    DispatchQueue.main.async { [weak self] in self?.fitSideCard() }
+    return true
+  }
+
+  /// The chooser given room on `tabID` is gone: the panel goes back to the person's width.
+  func fedcmChooserGone(_ tabID: UUID) {
+    guard fedcmChooserRoom?.tabID == tabID else { return }
+    fedcmChooserRoom = nil
+    DispatchQueue.main.async { [weak self] in self?.fitSideCard() }
+  }
+
+  /// The room given can't be kept: the chooser shows at once in the page as it is. `forGood` after the person dragged the
+  /// divider (their width stands); otherwise (the page no longer this window's side page, the window too narrow) it asks
+  /// again when it's next laid out, so a page back in the side pane grows it again.
+  private func withdrawFedCmRoom(forGood: Bool) {
+    guard let room = fedcmChooserRoom else { return }
+    fedcmChooserRoom = nil
+    if let tab = library.tab(withID: room.tabID), let browser = runtime.browser(for: tab) {
+      browser.withdrawFedCmRoom(forGood: forGood)
+    }
+  }
+
+  private func canGiveFedCmRoom(_ tabID: UUID, _ width: CGFloat) -> Bool {
+    guard !isClosed, rightPanel.showing, splitScreenShowsSideTab, let side = displayedSecondaryTab, side.id == tabID,
+          side.liveState.miniWindowID == nil, !side.liveState.inFullscreenWindow, sideCardFitDeclined != side.id
+    else { return false }
+    return width + sidePageInset(side) <= rightPanel.maxWidth
+  }
+
+  /// The panel width the side page's FedCM chooser needs while it waits (nil: none).
+  private func fedcmChooserNeed() -> CGFloat? {
+    guard let room = fedcmChooserRoom, let side = displayedSecondaryTab, side.id == room.tabID else { return nil }
+    return room.width + sidePageInset(side)
   }
 
   /// The panel width the side page's widest card needs (nil: none to grow for).

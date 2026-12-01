@@ -204,6 +204,65 @@ bool FedCmPopupOpening() {
   return fn && fn() != 0;
 }
 
+// Chromium patch 0059 (after 0055): FedCM's bubble shows whole in a page narrower than it (a side pane, a small
+// window), overhanging the page's edge if need be, instead of hiding and leaving the sign-in waiting.
+bool FedCmNarrowPagesSupported() {
+  static const bool supported = [] {
+    void* handle = FrameworkHandle();
+    auto fn = handle ? (int (*)())dew::EngineExport(handle, "fedcm_narrow_pages_v1") : nullptr;
+    return fn && fn() == 1;
+  }();
+  return supported;
+}
+
+namespace {
+
+struct FedCmRoomExports {
+  void (*setHandler)(int (*)(int browserID, int width)) = nullptr;
+  void (*withdrawn)(int browserID, int forGood) = nullptr;
+};
+
+const FedCmRoomExports& FedCmRoom() {
+  static const FedCmRoomExports exports = [] {
+    FedCmRoomExports e;
+    void* handle = FrameworkHandle();
+    if (handle) {
+      e.setHandler = (void (*)(int (*)(int, int)))dew::EngineExport(handle, "fedcm_set_room_handler_v1");
+      e.withdrawn = (void (*)(int, int))dew::EngineExport(handle, "fedcm_room_withdrawn_v1");
+    }
+    if (!e.setHandler || !e.withdrawn) {
+      e = FedCmRoomExports();
+    }
+    return e;
+  }();
+  return exports;
+}
+
+// Chromium's UI thread (the main thread). The app answers at once and only records the need: it must not call back into
+// the engine while Chromium is laying the chooser out.
+int OnFedCmRoom(int browserID, int width) {
+  DewBrowser* browser = [[DewEngineCore current] browserForCefIdentifier:browserID];
+  id<DewBrowserDelegate> delegate = browser.delegate;
+  if (!browser || ![delegate respondsToSelector:@selector(browser:fedcmChooserWantsWidth:)]) {
+    return 0;
+  }
+  return [delegate browser:browser fedcmChooserWantsWidth:(CGFloat)width] ? 1 : 0;
+}
+
+}  // namespace
+
+void InstallFedCmRoomHandler() {
+  if (FedCmRoom().setHandler) {
+    FedCmRoom().setHandler(&OnFedCmRoom);
+  }
+}
+
+void FedCmRoomWithdrawn(int cefIdentifier, bool forGood) {
+  if (FedCmRoom().withdrawn && cefIdentifier) {
+    FedCmRoom().withdrawn(cefIdentifier, forGood ? 1 : 0);
+  }
+}
+
 bool ReleaseGlobalRequestContextSupported() {
   return ReleaseGlobalRequestContextSymbol() != nullptr;
 }
