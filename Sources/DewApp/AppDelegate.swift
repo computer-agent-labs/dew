@@ -2196,7 +2196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // Connect's and the agents' skill: which Dew this is, its skill file saved, and its plain copies kept current.
     DewCommands.profile = (options.resolvedUserDataDirectory, isOwn: options.userDataDirectory == nil)
     DewConnectModel.thisDew = { DewCommands.thisDew() }
-    DewCommands.saveSkill()
+    DewCommands.saveSkill(devOrTest: options.isDevOrTestLaunch)
   }
 
   func applicationWillTerminate(_ notification: Notification) {

@@ -162,8 +162,8 @@ public enum DewAgentGuide {
       screen. Their sign-ins are there, so act as carefully as you would at their keyboard: don't buy, send, post or \
       delete anything they didn't ask for.
 
-      Written by Dew \(catalogue.version). Linked here by `dew connect`, it's kept up to date as Dew updates; a copy from \
-      `dew skill install` isn't, so run that again after an update (changes made here are replaced).
+      Written by Dew \(catalogue.version). Dew keeps the copies it installed up to date; if `dew --version` is newer, run \
+      `dew skill install` again (with `--project` for a repository's copy).
 
       ## The loop
 

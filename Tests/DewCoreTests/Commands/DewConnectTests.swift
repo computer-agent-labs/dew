@@ -138,14 +138,19 @@ final class DewConnectTests: XCTestCase {
 
   // MARK: The plan, on a made-up home
 
-  func makeDew(production: Bool = true, profile: URL? = nil) throws -> DewConnect.Dew {
+  /// A skill as Dew writes it, from Dew `version`.
+  func skillText(_ version: String) -> String {
+    "---\nname: dew\nmetadata:\n  \(DewAgentGuide.marker)\n  dew-version: \"\(version)\"\n---\n# Dew \(version)\n"
+  }
+
+  func makeDew(production: Bool = true, profile: URL? = nil, version: String? = nil) throws -> DewConnect.Dew {
     let app = root.appendingPathComponent("Dew.app", isDirectory: true)
     let tool = DewInstaller.tool(inApp: app)
     try FileManager.default.createDirectory(at: tool.deletingLastPathComponent(), withIntermediateDirectories: true)
     FileManager.default.createFile(atPath: tool.path, contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755])
     let skill = DewAgentGuide.skillCopy(in: root.appendingPathComponent("profile"))
     return DewConnect.Dew(tool: tool, app: app, profile: profile, isProduction: production, skill: skill,
-                          skillText: "---\nname: dew\nmetadata:\n  \(DewAgentGuide.marker)\n---\n# Dew\n", toolCount: 30)
+                          skillText: version.map(skillText) ?? "---\nname: dew\nmetadata:\n  \(DewAgentGuide.marker)\n---\n# Dew\n", toolCount: 30)
   }
 
   func machine(_ environment: [String: String] = [:]) -> DewConnect.Machine {
@@ -660,6 +665,194 @@ final class DewConnectTests: XCTestCase {
     let missing = DewConnect.plan(.init(agents: [.codex]), dew: dew, on: machine(["PATH": "/usr/bin"]))
     XCTAssertEqual(missing.notes, ["~/.local/bin isn't on your PATH, so agents can't run dew yet. Add this to your shell profile: export PATH=\"$HOME/.local/bin:$PATH\""])
     XCTAssertTrue(DewConnect.plan(.init(agents: [.codex]), dew: dew, on: machine(["PATH": "\(local):/usr/bin"])).notes.isEmpty)
+  }
+
+  // MARK: Plain copies kept current (DewSkillCopies)
+
+  var everywhere: DewSkillCopies.Scope { DewSkillCopies.Scope(machine: machine(), projects: .all) }
+
+  func states(_ copies: [DewSkillCopies.Copy]) -> [String] {
+    copies.map { "\(machine().shown($0.folder)) \($0.state.rawValue)" }
+  }
+
+  func recorded(_ dew: DewConnect.Dew) -> [String] {
+    DewSkillCopies.load(DewSkillCopies.listURL(for: dew)).copies.map { machine().shown(URL(fileURLWithPath: $0.path)) }
+  }
+
+  func testAnOlderCopyInAKnownPlaceIsUpdatedAndKept() throws {
+    // From `dew skill install` before the list: no hash, Dew's marker, an older version.
+    try write(skillText("1.0"), to: ".claude/skills/dew/SKILL.md")
+    try write(skillText("1.0"), to: ".agents/skills/dew/SKILL.md")
+    let dew = try makeDew(version: "2.0")
+    XCTAssertEqual(states(DewSkillCopies.refresh(dew: dew, scope: everywhere)),
+                   ["~/.claude/skills/dew updated", "~/.agents/skills/dew updated"])
+    XCTAssertEqual(try read(".claude/skills/dew/SKILL.md"), dew.skillText)
+    XCTAssertEqual(try read(".agents/skills/dew/SKILL.md"), dew.skillText)
+    XCTAssertEqual(recorded(dew), ["~/.agents/skills/dew", "~/.claude/skills/dew"], "recorded with a hash from now on")
+    // What a hashless copy had is kept first: Dew can't tell it from an edit.
+    let kept = try FileManager.default.contentsOfDirectory(at: dew.backups, includingPropertiesForKeys: nil)
+    XCTAssertEqual(kept.filter { $0.lastPathComponent.hasPrefix("SKILL.md-") }.count, 2)
+    // The next update, with the hash.
+    let next = try makeDew(version: "3.0")
+    XCTAssertEqual(states(DewSkillCopies.refresh(dew: next, scope: everywhere)),
+                   ["~/.claude/skills/dew updated", "~/.agents/skills/dew updated"])
+    XCTAssertEqual(states(DewSkillCopies.refresh(dew: next, scope: everywhere)),
+                   ["~/.claude/skills/dew current", "~/.agents/skills/dew current"])
+    // CLAUDE_CONFIG_DIR is Claude Code's known place when it's set.
+    let custom = root.appendingPathComponent("claude-config")
+    try FileManager.default.createDirectory(at: custom.appendingPathComponent("skills/dew"), withIntermediateDirectories: true)
+    try Data(skillText("1.0").utf8).write(to: custom.appendingPathComponent("skills/dew/SKILL.md"))
+    let moved = DewSkillCopies.Scope(machine: machine(["CLAUDE_CONFIG_DIR": custom.path]), projects: .all)
+    XCTAssertEqual(DewSkillCopies.refresh(dew: next, scope: moved).first?.state, .updated)
+    XCTAssertEqual(try String(contentsOf: custom.appendingPathComponent("skills/dew/SKILL.md"), encoding: .utf8), next.skillText)
+    // `~/.claude/skills/dew` is still recorded, so a launch whose known place moved (or an app from the Dock, without the
+    // variable, for the other) still updates it.
+    let later = try makeDew(version: "4.0")
+    XCTAssertEqual(Set(states(DewSkillCopies.refresh(dew: later, scope: moved))),
+                   [machine().shown(custom.appendingPathComponent("skills/dew")) + " updated", "~/.agents/skills/dew updated", "~/.claude/skills/dew updated"])
+  }
+
+  func testAnEditedCopyIsLeftAloneUntilReplaced() throws {
+    let old = try makeDew(version: "1.0")
+    let claude = home.appendingPathComponent(".claude/skills/dew")
+    _ = try DewAgentGuide.install(old.skillText, in: claude, force: false)
+    DewSkillCopies.record(claude, text: old.skillText, project: false, dew: old)
+    let edited = old.skillText + "\nAlways use --background.\n"
+    try write(edited, to: ".claude/skills/dew/SKILL.md")
+    // Same version, no hash, different text: not Dew's to rewrite either.
+    try write(skillText("2.0") + "mine\n", to: ".agents/skills/dew/SKILL.md")
+    let dew = try makeDew(version: "2.0")
+    XCTAssertEqual(states(DewSkillCopies.refresh(dew: dew, scope: everywhere)),
+                   ["~/.claude/skills/dew edited", "~/.agents/skills/dew edited"])
+    XCTAssertEqual(try read(".claude/skills/dew/SKILL.md"), edited)
+    XCTAssertEqual(try read(".agents/skills/dew/SKILL.md"), skillText("2.0") + "mine\n")
+    // Replace (Settings): this Dew's text, what was there in the backups, and updated from then on.
+    let copy = try XCTUnwrap(DewSkillCopies.refresh(dew: dew, scope: everywhere, write: false).first)
+    try DewSkillCopies.replace(copy, dew: dew)
+    XCTAssertEqual(try read(".claude/skills/dew/SKILL.md"), dew.skillText)
+    let kept = try FileManager.default.contentsOfDirectory(at: dew.backups, includingPropertiesForKeys: nil).first { $0.lastPathComponent.hasPrefix("SKILL.md-") }
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(at: try XCTUnwrap(kept), includingPropertiesForKeys: nil)
+      .map { try String(contentsOf: $0, encoding: .utf8) }, [edited])
+    let next = try makeDew(version: "3.0")
+    XCTAssertEqual(states(DewSkillCopies.refresh(dew: next, scope: everywhere)),
+                   ["~/.claude/skills/dew updated", "~/.agents/skills/dew edited"])
+  }
+
+  func testReplacingOrTakingOutAnEditedCopyKeepsIt() throws {
+    try make(".claude", ".codex")
+    let dew = try makeDew(version: "2.0")
+    let edited = skillText("1.0") + "Always use --background.\n"
+    func kept(_ step: DewConnect.Step?) throws -> String {
+      let folder = URL(fileURLWithPath: try XCTUnwrap(step?.backup, "a backup"), isDirectory: true)
+      return try String(contentsOf: folder.appendingPathComponent("SKILL.md"), encoding: .utf8)
+    }
+    // dew connect links over it.
+    try write(edited, to: ".claude/skills/dew/SKILL.md")
+    let linked = DewConnect.apply(DewConnect.plan(.init(agents: [.claudeCode], mcp: false), dew: dew, on: machine()), dew: dew, on: machine())
+    XCTAssertEqual(link(".claude/skills/dew"), dew.skill.path)
+    XCTAssertEqual(try kept(linked.steps.first { $0.kind == .skill }), edited)
+    // dew disconnect (a Settings switch) takes it out.
+    try write(edited, to: ".agents/skills/dew/SKILL.md")
+    let removed = DewConnect.apply(DewConnect.plan(.init(agents: [.codex], remove: true, parts: [.skill]), dew: dew, on: machine()), dew: dew, on: machine())
+    XCTAssertFalse(FileManager.default.fileExists(atPath: home.appendingPathComponent(".agents/skills/dew").path))
+    XCTAssertEqual(try kept(removed.steps.first { $0.kind == .skill }), edited)
+    // dew connect --project rewrites it.
+    let repo = root.appendingPathComponent("repo")
+    try FileManager.default.createDirectory(at: repo.appendingPathComponent(".claude/skills/dew"), withIntermediateDirectories: true)
+    try Data(edited.utf8).write(to: repo.appendingPathComponent(".claude/skills/dew/SKILL.md"))
+    let copied = DewConnect.apply(DewConnect.plan(.init(agents: [.claudeCode], mcp: false, project: repo), dew: dew, on: machine()), dew: dew, on: machine())
+    XCTAssertEqual(try String(contentsOf: repo.appendingPathComponent(".claude/skills/dew/SKILL.md"), encoding: .utf8), dew.skillText)
+    XCTAssertEqual(try kept(copied.steps.first { $0.kind == .skill }), edited)
+    // A copy that's this Dew's text goes as it is: nothing to keep.
+    try FileManager.default.removeItem(at: home.appendingPathComponent(".claude/skills/dew"))
+    try write(dew.skillText, to: ".claude/skills/dew/SKILL.md")
+    let plain = DewConnect.apply(DewConnect.plan(.init(agents: [.claudeCode], mcp: false), dew: dew, on: machine()), dew: dew, on: machine())
+    XCTAssertEqual(link(".claude/skills/dew"), dew.skill.path)
+    XCTAssertNil(plain.steps.first { $0.kind == .skill }?.backup)
+  }
+
+  func testRecordedProjectCopiesAreUpdatedAndGoneOnesDropped() throws {
+    let old = try makeDew(version: "1.0")
+    // "volume" sits in a folder that goes away as a whole (an external disk that isn't mounted).
+    let repos = ["kept", "branch", "taken", "moved", "disk/volume"].map { root.appendingPathComponent("code/\($0)") }
+    for repo in repos {
+      try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+      _ = DewConnect.apply(DewConnect.plan(.init(agents: [.claudeCode], mcp: false, project: repo), dew: old, on: machine()), dew: old, on: machine())
+    }
+    XCTAssertEqual(recorded(old).count, 5, "dew connect --project records each copy")
+    try FileManager.default.removeItem(at: repos[1].appendingPathComponent(".claude"))
+    try Data("my own skill\n".utf8).write(to: repos[2].appendingPathComponent(".claude/skills/dew/SKILL.md"))
+    try FileManager.default.removeItem(at: repos[3])
+    try FileManager.default.removeItem(at: root.appendingPathComponent("code/disk"))
+    let dew = try makeDew(version: "2.0")
+    XCTAssertEqual(Set(DewSkillCopies.refresh(dew: dew, scope: everywhere).map { "\($0.folder.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().lastPathComponent) \($0.state.rawValue)" }),
+                   ["kept updated", "taken dropped", "moved dropped"], "a copy only missing for now isn't dropped")
+    XCTAssertEqual(try String(contentsOf: repos[0].appendingPathComponent(".claude/skills/dew/SKILL.md"), encoding: .utf8), dew.skillText)
+    XCTAssertEqual(try String(contentsOf: repos[2].appendingPathComponent(".claude/skills/dew/SKILL.md"), encoding: .utf8), "my own skill\n")
+    XCTAssertEqual(recorded(dew).count, 3, "kept, the branch without it, the disk that isn't mounted")
+    // git puts the update back (a discarded diff, a stash): the older Dew's text is still Dew's, so it's updated again.
+    try Data(old.skillText.utf8).write(to: repos[0].appendingPathComponent(".claude/skills/dew/SKILL.md"))
+    XCTAssertEqual(DewSkillCopies.refresh(dew: dew, scope: everywhere).map(\.state), [.updated], "not edited")
+    XCTAssertEqual(try String(contentsOf: repos[0].appendingPathComponent(".claude/skills/dew/SKILL.md"), encoding: .utf8), dew.skillText)
+    // Back on a branch that has it: updated.
+    _ = try DewAgentGuide.install(old.skillText, in: repos[1].appendingPathComponent(".claude/skills/dew"), force: false)
+    XCTAssertEqual(DewSkillCopies.refresh(dew: dew, scope: everywhere).map(\.state), [.updated, .current], "the branch, then kept")
+    // A copy an older Dew wrote, already current, is recorded by a connect that has nothing to change.
+    let older = root.appendingPathComponent("code/older")
+    _ = try DewAgentGuide.install(dew.skillText, in: older.appendingPathComponent(".agents/skills/dew"), force: false)
+    let plan = DewConnect.plan(.init(agents: [.codex], mcp: false, project: older), dew: dew, on: machine())
+    XCTAssertFalse(plan.changes)
+    DewConnect.recordCopies(plan, dew: dew)
+    XCTAssertEqual(recorded(dew).count, 4)
+  }
+
+  func testALinkedInstallIsLeftToFollowTheApp() throws {
+    try make(".claude", ".codex")
+    let old = try makeDew(version: "1.0")
+    _ = DewConnect.apply(DewConnect.plan(.init(agents: [.claudeCode, .codex]), dew: old, on: machine()), dew: old, on: machine())
+    let dew = try makeDew(version: "2.0")
+    XCTAssertEqual(DewSkillCopies.refresh(dew: dew, scope: everywhere), [])
+    XCTAssertEqual(link(".claude/skills/dew"), dew.skill.path)
+    XCTAssertEqual(link(".agents/skills/dew"), dew.skill.path)
+    XCTAssertEqual(try String(contentsOf: dew.skill.appendingPathComponent("SKILL.md"), encoding: .utf8), old.skillText,
+                   "the profile's copy is the launch's own to rewrite, not this look's")
+    XCTAssertEqual(recorded(dew), [])
+  }
+
+  func testDevAndTestLaunchesTouchOnlyTheirSandbox() throws {
+    try write(skillText("1.0"), to: ".claude/skills/dew/SKILL.md")
+    let repo = root.appendingPathComponent("code/repo")
+    let sandbox = root.appendingPathComponent("sandbox")
+    let sandboxRepo = sandbox.appendingPathComponent("repo")
+    let old = try makeDew(version: "1.0")
+    for project in [repo, sandboxRepo] {
+      try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+      _ = DewConnect.apply(DewConnect.plan(.init(agents: [.claudeCode], mcp: false, project: project), dew: old, on: machine()), dew: old, on: machine())
+    }
+    DewSkillCopies.record(home.appendingPathComponent(".claude/skills/dew"), text: skillText("1.0"), project: false, dew: old)
+    try FileManager.default.createDirectory(at: sandbox.appendingPathComponent(".agents/skills/dew"), withIntermediateDirectories: true)
+    try Data(skillText("1.0").utf8).write(to: sandbox.appendingPathComponent(".agents/skills/dew/SKILL.md"))
+    func untouched() throws {
+      XCTAssertEqual(try read(".claude/skills/dew/SKILL.md"), skillText("1.0"), "the real home's copy")
+      XCTAssertEqual(try String(contentsOf: repo.appendingPathComponent(".claude/skills/dew/SKILL.md"), encoding: .utf8), skillText("1.0"), "a real project's")
+    }
+    // A dev build, a test run of the real app, the real app on another profile: no sandbox, nothing at all.
+    for (dew, devOrTest) in [(try makeDew(production: false, profile: root.appendingPathComponent("dev"), version: "2.0"), true),
+                             (try makeDew(version: "2.0"), true), (try makeDew(profile: root.appendingPathComponent("clone"), version: "2.0"), false)] {
+      let scope = DewSkillCopies.scope(dew: dew, devOrTest: devOrTest, machine: machine(), sandbox: nil)
+      XCTAssertNil(scope.machine)
+      XCTAssertEqual(DewSkillCopies.refresh(dew: dew, scope: scope), [])
+      try untouched()
+    }
+    // With DEW_OUTSIDE_AGENTS_ROOT: that folder as the home, and the projects inside it.
+    let dew = try makeDew(production: false, profile: root.appendingPathComponent("dev"), version: "2.0")
+    let sandboxed = DewSkillCopies.scope(dew: dew, devOrTest: true, machine: machine(), sandbox: sandbox)
+    XCTAssertEqual(Set(DewSkillCopies.refresh(dew: dew, scope: sandboxed).map { $0.folder.path }),
+                   [sandbox.appendingPathComponent(".agents/skills/dew").path, sandboxRepo.appendingPathComponent(".claude/skills/dew").path])
+    try untouched()
+    // The person's own app, on its own profile: everything.
+    let own = try makeDew(version: "2.0")
+    XCTAssertEqual(DewSkillCopies.scope(dew: own, devOrTest: false, machine: machine(), sandbox: sandbox).projects, .all)
   }
 
   func testAgentNames() {

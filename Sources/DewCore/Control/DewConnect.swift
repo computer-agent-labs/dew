@@ -255,6 +255,9 @@ public enum DewConnect {
     /// The PATH: not on it, or another `dew` first.
     public var notes: [String]
     public var removing: Bool
+    /// The repository a `--project` plan is for: its skill copies are recorded, so launches keep them current
+    /// (`DewSkillCopies`).
+    public var project: URL?
     /// The same plan has the same one: what `dew connect --yes --expect` checks, so what's done is what was shown.
     /// Made from the steps and each MCP entry before and after, not whole files.
     public var fingerprint: String
@@ -345,7 +348,7 @@ public enum DewConnect {
     encoder.outputFormatting = [.sortedKeys]
     let digest = SHA256.hash(data: Data((try? encoder.encode(steps)) ?? Data()) + signature)
     let fingerprint = digest.prefix(8).map { String(format: "%02x", $0) }.joined()
-    return Plan(agents: agents, steps: steps, work: work, notes: notes, removing: request.remove, fingerprint: fingerprint)
+    return Plan(agents: agents, steps: steps, work: work, notes: notes, removing: request.remove, project: request.project, fingerprint: fingerprint)
   }
 
   /// Whether agents that run `dew` get this one: the link's folder is on the PATH, and no other `dew` comes first.
@@ -381,6 +384,15 @@ public enum DewConnect {
     guard let contents = try? files.contentsOfDirectory(atPath: folder.path), contents.contains("SKILL.md"),
           Set(contents).isSubset(of: ["SKILL.md", ".DS_Store"]) else { return false }
     return (try? String(contentsOf: folder.appendingPathComponent("SKILL.md"), encoding: .utf8))?.contains(DewAgentGuide.marker) ?? false
+  }
+
+  /// Whether replacing or taking out the skill folder there keeps it in the backups first: anything that isn't Dew's,
+  /// and a plain copy of Dew's whose text isn't this Dew's (the person may have edited it). A link, or a copy that's this
+  /// Dew's text, goes as it is.
+  static func keepsCopy(of folder: URL, dew: Dew) -> Bool {
+    guard isDews(skill: folder) else { return true }
+    guard (try? FileManager.default.destinationOfSymbolicLink(atPath: folder.path)) == nil else { return false }
+    return (try? String(contentsOf: folder.appendingPathComponent("SKILL.md"), encoding: .utf8)) != dew.skillText
   }
 
   static func exists(_ url: URL) -> Bool { (try? FileManager.default.attributesOfItem(atPath: url.path)) != nil }
@@ -564,12 +576,12 @@ public enum DewConnect {
           guard link.path == plan.steps[index].path else { throw Failure(message: "dew went to \(link.path) instead") }
         case .link(let folder):
           try files.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
-          let kept = try replace(folder, keepingIn: isDews(skill: folder) ? nil : backupFolder(for: folder, dew: dew, stamp: stamp)) {
+          let kept = try replace(folder, keepingIn: keepsCopy(of: folder, dew: dew) ? backupFolder(for: folder, dew: dew, stamp: stamp) : nil) {
             try files.createSymbolicLink(at: $0, withDestinationURL: dew.skill)
           }
           result.steps[index].backup = kept?.path
         case .copy(let folder):
-          if exists(folder), !isDews(skill: folder) {
+          if exists(folder), keepsCopy(of: folder, dew: dew) {
             let kept = backupFolder(for: folder, dew: dew, stamp: stamp)
             try files.createDirectory(at: kept.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             try files.moveItem(at: folder, to: kept)
@@ -577,7 +589,14 @@ public enum DewConnect {
           }
           _ = try DewAgentGuide.install(dew.skillText, in: folder, force: true)
         case .delete(let folder):
-          try files.removeItem(at: folder)
+          if keepsCopy(of: folder, dew: dew) {
+            let kept = backupFolder(for: folder, dew: dew, stamp: stamp)
+            try files.createDirectory(at: kept.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try files.moveItem(at: folder, to: kept)
+            result.steps[index].backup = kept.path
+          } else {
+            try files.removeItem(at: folder)
+          }
         case .edit(let file, let entry, let redo):
           result.steps[index].backup = try edit(file, entry: entry, redo: redo, dew: dew, stamp: stamp)?.path
         }
@@ -586,7 +605,19 @@ public enum DewConnect {
         result.steps[index].reason = (error as? DewInstaller.Failure)?.description ?? (error as? Failure)?.message ?? error.localizedDescription
       }
     }
+    recordCopies(result, dew: dew)
     return result
+  }
+
+  /// A project's skill copies that are this Dew's text, recorded so each launch keeps them current (`DewSkillCopies`):
+  /// after `apply`, and for a plan with nothing to change (copies an older Dew wrote, already current).
+  public static func recordCopies(_ plan: Plan, dew: Dew) {
+    guard plan.project != nil, !plan.removing else { return }
+    for step in plan.steps where step.kind == .skill && [.add, .update, .unchanged].contains(step.action) {
+      let folder = URL(fileURLWithPath: step.path, isDirectory: true)
+      guard (try? String(contentsOf: folder.appendingPathComponent("SKILL.md"), encoding: .utf8)) == dew.skillText else { continue }
+      DewSkillCopies.record(folder, text: dew.skillText, project: true, dew: dew)
+    }
   }
 
   /// One MCP entry's change, made on the file as it is now. Another program writing the file meanwhile (Claude Code

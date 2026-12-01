@@ -129,22 +129,8 @@ extension UISuites {
       }
       // Claude Desktop's row and the MCP server's are the private repository's (`DewConnectModel.mcpAvailable`).
       let mcp = DewConnectModel.mcpAvailable
-      /// The Settings window, scrolled to the end of the group (nothing under the page's bottom fade).
       @MainActor func shot(_ name: String, last: String? = nil) async {
-        let last = last ?? (mcp ? "preferences.toggle.connect.mcp" : "preferences.toggle.connect.skill.agents")
-        _ = try? await ctx.visibleControl(last, in: w, "the group's last row", scrollingIn: "preferences.dewAgent.list")
-        if let list = E2EViewFrames.frame("preferences.dewAgent.list", in: w) {
-          E2EInput.scroll(dy: -2000, at: NSPoint(x: list.midX, y: list.midY), in: w)
-        }
-        try? await Task.sleep(nanoseconds: 600_000_000)
-        guard let image = E2ECapture.windowImage(w), let content = w.contentView,
-              let tabs = E2EViewFrames.frame("preferences.category.General", in: w),
-              let list = E2EViewFrames.frame("preferences.dewAgent.list", in: w) else { return }
-        let sheet = tabs.union(list).insetBy(dx: -40, dy: -24)
-        let crop = NSRect(x: sheet.minX, y: sheet.minY, width: sheet.width, height: sheet.height + 46)
-        let scale = CGFloat(image.width) / content.bounds.width
-        let r = CGRect(x: crop.minX * scale, y: (content.bounds.height - crop.maxY) * scale, width: crop.width * scale, height: crop.height * scale)
-        if let png = E2ECapture.pngData(image.cropping(to: r.integral) ?? image) { _ = ctx.attach(png, name: "\(name).png", allowedWhenPrivate: true) }
+        await agentsGroupShot(ctx, w, name, last: last)
       }
 
       app.setBoolPreference(.allowCommandLineControl, true)
@@ -194,6 +180,71 @@ extension UISuites {
       ctx.expect(link(".claude/skills/dew") != nil, "Claude Code is still connected")
       await shot("connect-5-switch-off", last: "preferences.toggle.commandLine")
     }
+    s.test("dew cli: a skill copy the person edited isn't updated at launch, and Settings lists it with Replace",
+           requires: [.shellDriver, .captures]) { [self] ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("dew-e2e-\(UUID().uuidString)", isDirectory: true)
+      try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+      let home = try fakeHome(ctx, in: scratch, agents: [".claude", ".codex"])
+      let on = app.preferences.allowCommandLineControl
+      let appearance = NSApp.appearance
+      ctx.onCleanup {
+        NSApp.appearance = appearance
+        app.setBoolPreference(.allowCommandLineControl, on)
+        env.modals.dismiss()
+        try? FileManager.default.removeItem(at: scratch)
+      }
+      // A copy from `dew skill install` with a line the person added: this Dew's version, so not Dew's to rewrite.
+      let dew = DewCommands.thisDew()
+      let file = home.appendingPathComponent(".claude/skills/dew/SKILL.md")
+      let edited = dew.skillText + "\nOpen pages with --background.\n"
+      try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try edited.write(to: file, atomically: true, encoding: .utf8)
+      let scope = DewSkillCopies.Scope(machine: DewConnectModel.machine(environment: [:]), projects: .under(home))
+      ctx.expectEqual(DewSkillCopies.refresh(dew: dew, scope: scope).map(\.state), [.edited], "a launch's look leaves it")
+      ctx.expectEqual(try? String(contentsOf: file, encoding: .utf8), edited, "as the person left it")
+
+      app.setBoolPreference(.allowCommandLineControl, true)
+      env.modals.present(.accountPreferences(.dewAgent))
+      let replace = "preferences.button.dewSkillReplace.~/.claude/skills/dew"
+      _ = try await ctx.visibleControl(replace, in: w, "the edited copy's Replace button", scrollingIn: "preferences.dewAgent.list")
+      for dark in [false, true] {
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        await agentsGroupShot(ctx, w, "skill-copy-1-edited-\(dark ? "dark" : "light")")
+      }
+      NSApp.appearance = appearance
+      let button = try await ctx.visibleControl(replace, in: w, "the edited copy's Replace button", scrollingIn: "preferences.dewAgent.list")
+      await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
+      try await ctx.waitUntil("the copy is this Dew's skill", timeout: 5) { (try? String(contentsOf: file, encoding: .utf8)) == dew.skillText }
+      try await ctx.waitUntil("its row went", timeout: 3) { E2EViewFrames.frame(replace, in: w) == nil }
+      for dark in [false, true] {
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        await agentsGroupShot(ctx, w, "skill-copy-2-replaced-\(dark ? "dark" : "light")")
+      }
+      ctx.expectEqual(DewSkillCopies.refresh(dew: dew, scope: scope).map(\.state), [.current], "recorded: the next update rewrites it")
+    }
+  }
+
+  /// Settings' Agents group, scrolled to its end (nothing under the page's bottom fade), cropped to the sheet. `last`
+  /// defaults to the group's last row.
+  @MainActor
+  func agentsGroupShot(_ ctx: E2EContext, _ w: NSWindow, _ name: String, last: String? = nil) async {
+    let last = last ?? (DewConnectModel.mcpAvailable ? "preferences.toggle.connect.mcp" : "preferences.toggle.connect.skill.agents")
+    _ = try? await ctx.visibleControl(last, in: w, "the group's last row", scrollingIn: "preferences.dewAgent.list")
+    if let list = E2EViewFrames.frame("preferences.dewAgent.list", in: w) {
+      E2EInput.scroll(dy: -2000, at: NSPoint(x: list.midX, y: list.midY), in: w)
+    }
+    try? await Task.sleep(nanoseconds: 600_000_000)
+    guard let image = E2ECapture.windowImage(w), let content = w.contentView,
+          let tabs = E2EViewFrames.frame("preferences.category.General", in: w),
+          let list = E2EViewFrames.frame("preferences.dewAgent.list", in: w) else { return }
+    let sheet = tabs.union(list).insetBy(dx: -40, dy: -24)
+    let crop = NSRect(x: sheet.minX, y: sheet.minY, width: sheet.width, height: sheet.height + 46)
+    let scale = CGFloat(image.width) / content.bounds.width
+    let r = CGRect(x: crop.minX * scale, y: (content.bounds.height - crop.maxY) * scale, width: crop.width * scale, height: crop.height * scale)
+    if let png = E2ECapture.pngData(image.cropping(to: r.integral) ?? image) { _ = ctx.attach(png, name: "\(name).png", allowedWhenPrivate: true) }
   }
 
   /// `dew` with a terminal (`script` gives it one), `answer` typed at its question.

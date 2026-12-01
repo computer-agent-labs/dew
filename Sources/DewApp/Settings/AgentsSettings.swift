@@ -83,6 +83,13 @@ enum AgentsSettings {
                                    control: .toggle(id: "connect.\(row.id)", disabled: row.problem != nil, disabledValue: row.connected,
                                                     get: { row.connected }, set: { connect.set(row, connected: $0) })))
         }
+        // Plain copies of the skill the person changed: launches leave them, so Replace is here (`DewSkillCopies`).
+        for copy in connect.editedCopies {
+          rows.append(Settings.Row(title: connect.title(for: copy), subtitle: connect.subtitle(for: copy),
+                                   control: .button(title: "Replace", prominent: false, id: "dewSkillReplace.\(connect.title(for: copy))") {
+                                     connect.replace(copy)
+                                   }))
+        }
         // `dew mcp` is the private repository's (`DewConnectModel.mcpAvailable`).
         if DewConnectModel.mcpAvailable, connect.rows.contains(where: { $0.kind == .skill }) {
           rows.append(Settings.Row(title: "MCP server for all agents", subtitle: connect.mcpNote,

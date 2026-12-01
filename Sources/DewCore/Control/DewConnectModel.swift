@@ -17,6 +17,9 @@ public final class DewConnectModel {
   public static var homeOverride: URL?
   /// The shell's variables with `homeOverride` (an E2E run's PATH), instead of none.
   public static var environmentOverride: [String: String] = [:]
+  /// Which plain skill copies this launch keeps current (`DewSkillCopies.scope`), set at launch; with `homeOverride`,
+  /// that home and the projects in it.
+  public static var copiesScope: DewSkillCopies.Scope?
 
   /// The Mac as `dew connect` sees it, `environment` being the shell's (`DewRequest.connectVariables`).
   public static func machine(environment: [String: String]) -> DewConnect.Machine {
@@ -59,6 +62,9 @@ public final class DewConnectModel {
   public private(set) var somethingConnected = false
   /// What the last change did to a row, beside its state: a restart it needs, or why it couldn't.
   private var notes: [String: String] = [:]
+  /// Plain skill copies (`dew skill install`, `--project`) the person changed, which launches leave as they are: a row
+  /// each, with Replace.
+  public private(set) var editedCopies: [DewSkillCopies.Copy] = []
 
   public init() {}
 
@@ -130,6 +136,8 @@ public final class DewConnectModel {
       }
     }
     self.rows = rows
+    let scope = Self.homeOverride.map { DewSkillCopies.Scope(machine: machine, projects: .under($0)) } ?? Self.copiesScope
+    editedCopies = scope.map { DewSkillCopies.refresh(dew: dew, scope: $0, write: false).filter { $0.state == .edited } } ?? []
     somethingConnected = rows.contains(where: \.connected)
     commandStatus(dew: dew, machine: machine)
   }
@@ -165,6 +173,27 @@ public final class DewConnectModel {
       for row in skillRows { notes[row.id] = mcpNote(done, row: row, machine: machine) }
     }
     refresh()
+  }
+
+  /// Replaces an edited copy with this Dew's skill (what was there goes to the backups).
+  public func replace(_ copy: DewSkillCopies.Copy) {
+    guard let dew else { return }
+    do {
+      try DewSkillCopies.replace(copy, dew: dew)
+      notes["copy:\(copy.folder.path)"] = nil
+    } catch {
+      notes["copy:\(copy.folder.path)"] = "Couldn't replace it: \(Self.short(error.localizedDescription))"
+    }
+    refresh()
+  }
+
+  /// An edited copy's row: where it is, and that it's no longer updated.
+  public func title(for copy: DewSkillCopies.Copy) -> String {
+    machine?.shown(copy.folder) ?? copy.folder.path
+  }
+
+  public func subtitle(for copy: DewSkillCopies.Copy) -> String {
+    notes["copy:\(copy.folder.path)"] ?? "Edited, not updated"
   }
 
   public func installCommand() {

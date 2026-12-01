@@ -130,17 +130,4 @@ extension DewCommands {
     let file = profile.appendingPathComponent(DewWire.catalogueFileName)
     Task.detached(priority: .utility) { try? data.write(to: file, options: .atomic) }
   }
-
-  /// `dew catalogue`: always JSON, for `dew mcp`.
-  func catalogueOutput() throws -> Output {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-    let data = try encoder.encode(Self.catalogue())
-    let text = String(decoding: data, as: UTF8.self)
-    return Output(text, data: (try? JSONSerialization.jsonObject(with: data)) ?? text)
-  }
-
-  /// Where `dew skill install` writes for tests, instead of the home folder.
-  static var skillHomeOverride: URL?
-
 }

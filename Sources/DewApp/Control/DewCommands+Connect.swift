@@ -1,5 +1,9 @@
 import DewCore
 import Foundation
+import os
+
+/// What the launch's look at the skill's plain copies did (`DewSkillCopies`): no paths in the clear.
+private let skillLog = Logger(subsystem: "com.dewbrowser.macos", category: "skill-copies")
 
 /// `dew connect` and `dew disconnect` (`DewConnect`). In a terminal the tool asks first: it sends
 /// `--dry-run`, shows the plan, and on a yes sends `--yes --expect <fingerprint>`, so what's done is what was shown.
@@ -17,13 +21,23 @@ extension DewCommands {
                           toolCount: catalogue.commands.filter(\.isTool).count)
   }
 
-  /// The skill's one copy, which `dew connect` links agents to: rewritten at each launch, so it's this Dew's.
-  static func saveSkill() {
+  /// The skill's one copy, which `dew connect` links agents to: rewritten at each launch, so it's this Dew's. Then the
+  /// plain copies (`dew skill install`, `--project`) that are Dew's and out of date are updated (`DewSkillCopies`): in the
+  /// person's own app, the known places and recorded projects; in a dev copy or test run, only its
+  /// `DEW_OUTSIDE_AGENTS_ROOT`.
+  static func saveSkill(devOrTest: Bool) {
     let dew = thisDew()
-    let machine = DewConnectModel.machine(environment: ProcessInfo.processInfo.environment.filter { DewRequest.connectVariables.contains($0.key) })
+    let environment = ProcessInfo.processInfo.environment
+    let machine = DewConnectModel.machine(environment: environment.filter { DewRequest.connectVariables.contains($0.key) })
+    let sandbox = environment["DEW_OUTSIDE_AGENTS_ROOT"].flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0, isDirectory: true) : nil }
+    let scope = DewSkillCopies.scope(dew: dew, devOrTest: devOrTest, machine: machine, sandbox: sandbox)
+    DewConnectModel.copiesScope = scope
     Task.detached(priority: .utility) {
       _ = try? DewAgentGuide.install(dew.skillText, in: dew.skill, force: true)
       DewConnect.repointMovedSkills(dew: dew, on: machine)
+      for copy in DewSkillCopies.refresh(dew: dew, scope: scope) where copy.state != .current {
+        skillLog.notice("skill copy \(copy.state.rawValue, privacy: .public): \(copy.folder.path, privacy: .private(mask: .hash))")
+      }
     }
   }
 
@@ -34,7 +48,13 @@ extension DewCommands {
       if !agents.contains(agent) { agents.append(agent) }
     }
     if args.has("mcp") && args.has("no-mcp") { throw Failure("--mcp or --no-mcp, not both", code: 2) }
-    let request = DewConnect.Request(agents: agents, mcp: args.has("mcp") ? true : args.has("no-mcp") ? false : nil,
+    // Without `dew mcp` (the private repository's): skills only, and an agent without a shell can't be connected.
+    if !DewConnectModel.mcpAvailable, args.has("mcp") { throw Failure("this Dew has no MCP server: dew connect links Dew's skill", code: 2) }
+    if !DewConnectModel.mcpAvailable, let agent = agents.first(where: { !$0.hasShell }) {
+      throw Failure("\(agent.displayName) needs Dew's MCP server, which this Dew doesn't have", code: 2)
+    }
+    let mcp: Bool? = DewConnectModel.mcpAvailable ? (args.has("mcp") ? true : args.has("no-mcp") ? false : nil) : false
+    let request = DewConnect.Request(agents: agents, mcp: mcp,
                                      project: args.has("project") ? DewAgentGuide.projectRoot(from: cwd) : nil,
                                      replace: args.has("replace"), remove: remove)
     let dew = Self.thisDew()
@@ -44,7 +64,11 @@ extension DewCommands {
     var data = DewConnect.data(plan, done: false)
     data["text"] = shown
     if plan.blocked { throw Failure(shown) }
-    guard plan.changes else { return Output(shown, data: data) }
+    guard plan.changes else {
+      // Copies an older Dew wrote that are already this one's: recorded, so launches keep them current.
+      if !args.has("dry-run") { DewConnect.recordCopies(plan, dew: dew) }
+      return Output(shown, data: data)
+    }
     if args.has("dry-run") { return Output(shown, data: data) }
     guard args.has("yes") else {
       throw Failure("\(shown)\n\nNothing changed yet: run it again with --yes, or in a terminal to be asked.", code: 2)
