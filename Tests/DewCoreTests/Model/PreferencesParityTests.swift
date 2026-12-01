@@ -203,9 +203,11 @@ final class PreferencesParityTests: XCTestCase {
     prefs.onClassicSidebarChange = { flips += 1 }
     XCTAssertFalse(prefs.classicSidebar)
     XCTAssertTrue(prefs.lockedSectionEnabled)
+    let dropped = Preferences.droppedClassicSidebarOns
     prefs.setBool(.classicSidebar, false)
     prefs.enableWorkspaceRow = false
     XCTAssertEqual(defaults.object(forKey: Preferences.Keys.classicSidebar) as? Bool, true, "hidden: the stored choice stays")
+    XCTAssertEqual(Preferences.droppedClassicSidebarOns, dropped + 1, "the on that did nothing is counted, the off isn't")
     XCTAssertEqual(flips, 0)
     // Settings sync carries the stored choice, not the hidden off.
     XCTAssertTrue(prefs.syncedBool(.classicSidebar))

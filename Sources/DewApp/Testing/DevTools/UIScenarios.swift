@@ -2438,7 +2438,8 @@ enum UIScenarios {
            .wsrowtwo, .wsrowmany, .wsrowclip, .wsrowclipdark, .swipechain:
         app.sidebar.showWorkspaceNumbers = false
         app.workspaceRow.commandHoldEnded()
-        app.preferences.enableWorkspaceRow = false
+        // Back to the column only for Classic sidebar (its switch shown); without it the row is everyone's sidebar.
+        if app.preferences.classicSidebarShown { app.preferences.enableWorkspaceRow = false }
         app.workspaceRowSettingChanged()
         app.layout.showLeftPanel = true
         if let width = UIScenarios.sidebarWidthBefore {
@@ -2788,7 +2789,8 @@ enum UIScenarios {
            .shelvesemptyunbound, .bookmarksempty,
            .bookmarksemptyunbound:
         app.commandSystem?.env.modals.dismiss()
-        if [.quickempty, .quickemptyrebound, .quickemptyunbound, .quickemptylive, .quickemptynarrowed, .quickemptywidened].contains(self) {
+        if [.quickempty, .quickemptyrebound, .quickemptyunbound, .quickemptylive, .quickemptynarrowed, .quickemptywidened].contains(self),
+           app.preferences.classicSidebarShown {
           app.preferences.enableWorkspaceRow = false
         }
         app.sidebar.liveResizeWidth = nil

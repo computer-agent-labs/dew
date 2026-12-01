@@ -62,10 +62,16 @@ public final class Preferences {
   public var classicSidebar: Bool {
     get { classicSidebarShown && classicSidebarChoice }
     set {
-      guard classicSidebarShown else { return }
+      guard classicSidebarShown else {
+        if newValue { Self.droppedClassicSidebarOns += 1 }
+        return
+      }
       classicSidebarChoice = newValue
     }
   }
+  /// How many times Classic sidebar was turned on while its switch was hidden, which does nothing. E2E fails the test
+  /// that did it (`E2ERunner`): a test of the old sidebar shows the switch first, or it tests the new one. Not stored.
+  public private(set) static var droppedClassicSidebarOns = 0
   /// A switch as settings sync carries it: Classic sidebar's stored choice, kept while hidden (a Mac without the switch
   /// neither sends its off nor drops another Mac's choice); every other switch as it reads.
   public func syncedBool(_ key: AppPreference) -> Bool { key == .classicSidebar ? classicSidebarChoice : bool(key) }

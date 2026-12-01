@@ -203,6 +203,7 @@ final class E2ERunner {
     let focusBefore = environment.focusIntervals.count
     let inactiveBefore = environment.ranInactive
     let keyFocusAsksBefore = E2EBackgroundKeyFocus.intercepted
+    let droppedClassicBefore = Preferences.droppedClassicSidebarOns
     environment.noteBackgroundActive()   // active already as it starts (background mode)
     let coveredBefore = WindowInput.coveredSpots.count
     let windowsBefore = E2ELeftoverWindows.openAtStart()
@@ -227,6 +228,13 @@ final class E2ERunner {
     for line in await E2EHeldModifiers.releaseLeftovers(after: "\(suite.name)/\(test.name)", outputDirectory: outputDirectory) { ctx.log("⚠︎ \(line)") }
     let cleanupOutcome = await withTimeout(30, { await ctx.runCleanups() })
     if lostClicks > lostBefore { ctx.metric("input.lost_clicks", Double(lostClicks - lostBefore), unit: "count") }
+    // Classic sidebar turned on with its switch hidden (tests start as an account without the flag): it stayed off, so
+    // the test ran on the sidebar people have, whatever it meant to test.
+    let droppedClassic = Preferences.droppedClassicSidebarOns - droppedClassicBefore
+    if droppedClassic > 0 {
+      ctx.expect(false, "Classic sidebar is turned on only with its switch shown (`classicSidebarOn`, `classicSidebarSwitchShown`)",
+                 "\(droppedClassic) turned on while hidden, which did nothing")
+    }
     // Background mode: one of Dew's panels took the Mac's keyboard from the app in front (E2EBackgroundKeyFocus): the
     // user's typing went to this run. A failure of the test it happened in, whatever the test checked.
     if E2EBackground.enabled {
