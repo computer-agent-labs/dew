@@ -9,7 +9,7 @@
 # The app opens behind whatever the user is working in and never makes itself the active app (`open -g`,
 # `--no-activate`), so a scripted run doesn't take the user's focus; --foreground brings it in front instead.
 #
-# Usage: scripts/dev-app.sh [start] [--name N] [--signed-out] [--setup] [--reset] [--foreground] [--release] [--sigmaos-offer] [--search-from-any-app]
+# Usage: scripts/dev-app.sh [start] [--name N] [--try] [--signed-out] [--setup] [--reset] [--foreground] [--release] [--sigmaos-offer] [--search-from-any-app]
 #                          [--first-launch] [--real-profile [--title T]] [--backend dev|URL] [-- app args...]
 #        scripts/dev-app.sh stop [--name N|--all] [--purge]   quit the instance and its mock (--all: every instance of
 #                                                          this checkout; --purge: delete their data too)
@@ -44,6 +44,17 @@
 #                  account), so signing in makes a real account on that server: "Continue with Google" through it, for
 #                  one. Never production: api.dewbrowser.com is refused, and so are the hosts in
 #                  Private/scripts/dev-app-production-hosts when the checkout has it.
+#   --try          (Dew's own build only, as `--backend dev`) the copy to hand someone trying a change: the app as
+#                  people get it, on the dev server (real Dew Agent), in front (`--foreground`), signed in to a
+#                  throwaway account of its own there and past the welcome, sign-in and setup, with tips and hints on
+#                  and Classic sidebar off as a new account has them. Not a tool launch (no --skip-onboarding): setup is
+#                  skipped by the account's onboarding.json, as for the demo account. The account
+#                  (dew-try+<time>@example.com, named "Dew Tester", setup finished) is made at the first start (signed
+#                  in by email on the dev server) and kept in build/dev-app/<name>/try-account.json; `stop --purge`
+#                  deletes it on the server. A Log out in the copy ends its session: the next start signs in to the same
+#                  account again. Instance `try` unless --name. With --app, another worktree's build (`--try --app
+#                  <worktree>/build/DerivedData/Build/Products/Debug/Dew.app`); a second build open at the same time
+#                  needs its own --name (each instance has its own account).
 #   --release      the Release build (build/DerivedData/Build/Products/Release; CONFIG=Release make build)
 #   --app PATH     another copy of the build (scripts/permission-trial.sh's, with its own bundle id)
 #   --glass-lab    the developer-only glass lab (`make build GLASS=lab`, in build/DerivedData-maxglass; every build
@@ -71,14 +82,14 @@
 setopt no_unset pipe_fail
 ROOT="${0:A:h:h}"
 INSTANCES="$ROOT/build/dev-app"
-# Dew's own build: its dev server, for --backend dev (the helper has `dev_app_dev_backend`).
+# Dew's own build: its dev server, for --backend dev and --try (the helper has `dev_app_dev_backend`, `make_try_account`).
 [[ -f "$ROOT/Private/scripts/dev-app-server.zsh" ]] && source "$ROOT/Private/scripts/dev-app-server.zsh"
 DEMO_EMAIL=demo@example.com
 DEMO_ID=DE000000-0000-4000-8000-000000000001
 
 cmd=start
 [[ $# -gt 0 && "$1" != -* ]] && { cmd="$1"; shift }
-name="" signed_out=0 setup=0 reset=0 purge=0 all=0 foreground=0 this_desktop=0 config=Debug app_override="" sigmaos_offer=0 search_any_app=0 real=0 title="" first=0 maxglass=0 backend=""
+name="" signed_out=0 setup=0 reset=0 purge=0 all=0 foreground=0 this_desktop=0 config=Debug app_override="" sigmaos_offer=0 search_any_app=0 real=0 title="" first=0 maxglass=0 backend="" try=0
 typeset -a app_args
 while (( $# )); do
   case "$1" in
@@ -103,6 +114,7 @@ while (( $# )); do
     --title=*) title="${1#*=}" ;;
     --backend) backend="${2:?--backend needs dev or a URL}"; shift ;;
     --backend=*) backend="${1#*=}" ;;
+    --try) try=1 ;;
     --) shift; app_args=("$@"); break ;;
     *) print -u2 "unknown option: $1"; exit 2 ;;
   esac
@@ -118,8 +130,15 @@ label() { print -r -- "${1:h:h:h:t}/${1:t}" }
 (( real && first )) && { print -u2 "--first-launch and --real-profile don't go together"; exit 2 }
 (( first )) && [[ -z "$name" ]] && name=first-launch
 (( first )) && { signed_out=1 reset=1 foreground=1 }
+if (( try )); then
+  (( real || first || setup || signed_out )) && { print -u2 -r -- "--try doesn't go with --real-profile, --first-launch, --setup or --signed-out"; exit 2 }
+  [[ -z "$backend" || "$backend" == dev ]] || { print -u2 -r -- "--try runs on the dev server only (no --backend URL)"; exit 2 }
+  (( ${app_args[(I)--skip-onboarding]} )) && { print -u2 -r -- "--try is past setup without --skip-onboarding (a tool launch: no tips, Classic sidebar on)"; exit 2 }
+  [[ -z "$name" ]] && name=try
+  backend=dev foreground=1
+fi
 if [[ "$backend" == dev ]]; then
-  (( $+functions[dev_app_dev_backend] )) || { print -u2 -r -- "--backend dev needs Dew's own build, which this checkout isn't: give --backend URL"; exit 2 }
+  (( $+functions[dev_app_dev_backend] )) || { print -u2 -r -- "--try and --backend dev need Dew's own build, which this checkout isn't: give --backend URL"; exit 2 }
   backend="$(dev_app_dev_backend)" || exit 2
 fi
 if [[ -n "$backend" ]]; then
@@ -131,7 +150,7 @@ if [[ -n "$backend" ]]; then
     production_hosts+=(${(f)"$(grep -v -e '^#' -e '^[[:space:]]*$' "$ROOT/Private/scripts/dev-app-production-hosts")"})
   (( ${production_hosts[(Ie)${${${backend#*://}%%[/:]*}:l}]} )) && { print -u2 -r -- "--backend: never production ($backend)"; exit 2 }
   (( real )) && { print -u2 -r -- "--backend and --real-profile don't go together"; exit 2 }
-  signed_out=1
+  (( try )) || signed_out=1
 fi
 INSTANCE="$INSTANCES/${name:-default}"
 PROFILE="$INSTANCE/profile"
@@ -167,6 +186,39 @@ stop_instance() {
   rm -f "$dir/app.pid" "$dir/mock.pid" "$dir/mock.json" "$dir/backend"
 }
 
+# --try's throwaway account on the dev server (try-account.json: server, email, id, session token; 0600) is made by
+# `make_try_account FILE SERVER [EMAIL]`, from Private/scripts/dev-app-server.zsh: kept across starts, so the copy stays
+# signed in to it; deleted on the server by `stop --purge`. With an email: a new session for that account (its session
+# ended: Log out in the copy ends it on the server).
+try_field() { node -p 'JSON.parse(require("fs").readFileSync(process.argv[1]))[process.argv[2]]' "$1" "$2" 2>/dev/null }
+# A session that ended is renewed first (sign in to the account again), so its token can delete it. `drop`: the caller
+# removes the file whatever happens, so a failure doesn't say it stays.
+delete_try_account() {
+  local file="$1/try-account.json" kept=""
+  [[ "${2:-}" == drop ]] || kept=" (its details stay in $1/try-account.json)"
+  [[ -s "$file" ]] || return 0
+  if try_session_ended "$file"; then
+    make_try_account "$file" "$(try_field "$file" backend)" "$(try_field "$file" email)" \
+      || { print -u2 -r -- "could not sign in to $(try_field "$file" email) again to delete it$kept"; return 1 }
+  fi
+  node - "$file" <<'JS' || { print -u2 -r -- "could not delete the try account on its server$kept"; return 1 }
+const a = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8'))
+fetch(`${a.backend}/v1/me`, { method: 'DELETE', headers: { Authorization: `Bearer ${a.token}` } })
+  .then((r) => { if (r.status >= 300) throw new Error(`HTTP ${r.status}`); console.log(`deleted ${a.email} on the dev server`) })
+  .catch((e) => { console.error(String(e.message ?? e)); process.exit(1) })
+JS
+  rm -f "$file"
+}
+# True when the stored session ended (HTTP 401). False while it works, or when the server couldn't say (a start goes on
+# with it).
+try_session_ended() {
+  node - "$1" <<'JS'
+const a = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8'))
+fetch(`${a.backend}/v1/me`, { headers: { Authorization: `Bearer ${a.token}` } })
+  .then((r) => process.exit(r.status === 401 ? 0 : 1), () => process.exit(1))
+JS
+}
+
 case "$cmd" in
   start) ;;
   stop)
@@ -176,6 +228,7 @@ case "$cmd" in
     for dir in $dirs; do
       stop_instance "$dir"
       if (( purge )); then
+        delete_try_account "$dir" || continue
         delete_profile "$dir/profile"
         rm -rf "$dir"
         print "stopped and deleted $(label "$dir")"
@@ -253,40 +306,83 @@ fi
 
 # The app reads a file token store for copies with another bundle id or a mock backend (BackendWiring): a token written
 # there is a signed-in session. The id and the token stay the same across starts, so the profile's account folder is the
-# demo account's every time.
+# demo account's (--try: its throwaway account's) every time.
 TOKEN_FILE="$PROFILE/dew-account.token"
-DEMO_TOKEN=dew_dev_demo
+account_token=dew_dev_demo account_id=$DEMO_ID account_email=$DEMO_EMAIL
 rm -f "$TOKEN_FILE"
-if (( ! signed_out )); then
+if (( try )); then
+  ACCOUNT_FILE="$INSTANCE/try-account.json"
+  # Another server's account (the dev server changed): deleted there if it can be, and never sent to this one.
+  if [[ -s "$ACCOUNT_FILE" ]] && [[ "$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).backend' "$ACCOUNT_FILE" 2>/dev/null)" != "$backend" ]]; then
+    delete_try_account "$INSTANCE" drop || print -u2 -r -- "note: it stays on its server; this start makes one on $backend"
+    rm -f "$ACCOUNT_FILE"
+  fi
+  # A session that ended (Log out in the copy ends it on the server) would open the copy on the sign-in: the same
+  # account is signed in to again, so its folder and data stay. A new account if that fails.
+  if [[ -s "$ACCOUNT_FILE" ]] && try_session_ended "$ACCOUNT_FILE"; then
+    again="$(try_field "$ACCOUNT_FILE" email)"
+    print "$again's session ended (Log out?): signing in to it again…"
+    make_try_account "$ACCOUNT_FILE" "$backend" "$again" \
+      || { print -u2 "could not: $again stays on the dev server; making a new account"; rm -f "$ACCOUNT_FILE" }
+  fi
+  if [[ ! -s "$ACCOUNT_FILE" ]]; then
+    print "making a throwaway account on the dev server…"
+    make_try_account "$ACCOUNT_FILE" "$backend" || { print -u2 "could not make the try account on $backend"; exit 1 }
+  fi
+  IFS=$'\t' read -r account_id account_email account_token < <(node -e \
+    'const a = JSON.parse(require("fs").readFileSync(process.argv[1])); console.log([a.id, a.email, a.token].join("\t"))' "$ACCOUNT_FILE")
+  [[ -n "$account_token" ]] || { print -u2 "unreadable $ACCOUNT_FILE: \`stop --name $name --purge\` and start again"; exit 1 }
+elif (( ! signed_out )); then
   curl -sf -o /dev/null -X POST "$URL/mock-api/__mock/user" -H 'Content-Type: application/json' \
-    -d "{\"email\":\"$DEMO_EMAIL\",\"id\":\"$DEMO_ID\",\"name\":\"Demo User\",\"plan\":\"Pro\",\"tokens\":[\"$DEMO_TOKEN\"]}" \
+    -d "{\"email\":\"$DEMO_EMAIL\",\"id\":\"$DEMO_ID\",\"name\":\"Demo User\",\"plan\":\"Pro\",\"tokens\":[\"$account_token\"]}" \
     || { print -u2 "could not create the demo account"; stop_instance "$INSTANCE"; exit 1 }
-  print -rn -- "$DEMO_TOKEN" > "$TOKEN_FILE"
+fi
+if (( ! signed_out )); then
+  print -rn -- "$account_token" > "$TOKEN_FILE"
   chmod 600 "$TOKEN_FILE"
-  # Past setup (--setup: on it): the demo account's folder's onboarding.json, as OnboardingStateStore.markCompleted
+  # Past setup (--setup: on it): the account's folder's onboarding.json, as OnboardingStateStore.markCompleted
   # writes it (a plain JSONEncoder: the date in seconds from 2001; the registry's are ISO 8601). A fresh profile gets
   # the folder first, registered as the app registers one (AccountDataFolders: the registry, the folder's account.json,
-  # the Mac signed in under the token's digest), so its first start opens it.
-  node - "$PROFILE/Accounts" "$DEMO_ID" "$DEMO_EMAIL" "$(print -rn -- "$DEMO_TOKEN" | shasum -a 256 | cut -c1-32)" $fresh $setup <<'JS' \
-    || print -u2 "note: could not mark setup finished; the copy may open on setup"
-const fs = require('fs'), path = require('path'), [dir, id, email, digest, fresh, setup] = process.argv.slice(2)
+  # the Mac signed in under the token's digest), so its first start opens it. --try does the same in a profile that
+  # already has data (a new account after a Log out, or a mock instance's profile): its folder joins the registry, as
+  # a new account's does when it signs in on a Mac, and the Mac is signed in to it. Prints the folder's name.
+  if folder="$(node - "$PROFILE/Accounts" "$account_id" "$account_email" "$(print -rn -- "$account_token" | shasum -a 256 | cut -c1-32)" $fresh $setup $try <<'JS'
+const fs = require('fs'), path = require('path'), [dir, id, email, digest, fresh, setup, tryMode] = process.argv.slice(2)
 const registryFile = path.join(dir, 'accounts.json'), write = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null, 2))
 const registry = fs.existsSync(registryFile) ? JSON.parse(fs.readFileSync(registryFile, 'utf8')) : null
 let folder = registry?.folders?.find(f => f.accountID === id && (f.state ?? 'ready') === 'ready')?.name
-if (!folder && fresh === '1') {
+const signedIn = { accountID: id, email, tokenDigest: digest }
+if (!folder && (fresh === '1' || (tryMode === '1' && registry))) {
   folder = require('crypto').randomUUID().toUpperCase()
   fs.mkdirSync(path.join(dir, folder), { recursive: true })
   write(path.join(dir, folder, 'account.json'), { accountID: id, email })
   const now = new Date().toISOString().replace(/\.\d+Z$/, 'Z')
-  write(registryFile, { version: 1, folders: [{ name: folder, accountID: id, email, state: 'ready', created: now, claimed: now }],
-                        signedIn: { accountID: id, email, tokenDigest: digest } })
+  const entry = { name: folder, accountID: id, email, state: 'ready', created: now, claimed: now }
+  write(registryFile, registry ? { ...registry, folders: [...registry.folders, entry], signedIn } : { version: 1, folders: [entry], signedIn })
+} else if (folder && tryMode === '1') {
+  write(registryFile, { ...registry, signedIn })
 }
 if (!folder) process.exit(0)
 const file = path.join(dir, folder, 'onboarding.json')
 const completed = fs.existsSync(file) && JSON.parse(fs.readFileSync(file, 'utf8')).completed === true
 if (setup === '1') { if (completed) fs.rmSync(file) }
 else if (!completed) write(file, { completed: true, completedAt: Date.now() / 1000 - 978307200 }) // Foundation's Date: from 2001
+console.log(folder)
 JS
+)"; then
+    (( try )) && [[ -z "$folder" ]] \
+      && print -u2 -r -- "note: the profile has no account registry to add the try account to, so the copy may open on setup: add --reset"
+  else
+    folder="" && print -u2 "note: could not mark setup finished; the copy may open on setup"
+  fi
+  # --try: Classic sidebar as a new account's (off: AppServices stores it as setup finishes). With nothing stored, the
+  # app's launch reads an account that finished setup as one from before the switch and keeps it on.
+  if (( try )) && [[ -n "$folder" ]]; then
+    settings="$PROFILE/Accounts/$folder/settings.plist"
+    /usr/libexec/PlistBuddy -c 'Print :classicSidebar' "$settings" >/dev/null 2>&1 \
+      || /usr/libexec/PlistBuddy -c 'Add :classicSidebar bool false' "$settings" >/dev/null \
+      || print -u2 "note: could not set Classic sidebar off; it may start on"
+  fi
 fi
 
 # Through LaunchServices (a direct exec makes Chromium treat the window as occluded). The Keychain is never used, even
@@ -387,6 +483,8 @@ fi
 account="$DEMO_EMAIL (Pro)"
 (( signed_out )) && account="signed out"
 (( real )) && account="signed out, on a snapshot of this Mac's real Dew profile"
-print "account:  $account"
+(( try )) && account="$account_email (throwaway, on the dev server; Settings › Account)"
+print -r -- "account:  $account"
 print "app:      ${APP:t:r} (${bundle_id:-unknown})"
 print "stop:     scripts/dev-app.sh stop${name:+ --name $name}"
+(( try )) && print "          scripts/dev-app.sh stop --name $name --purge   also deletes the account on the dev server"
