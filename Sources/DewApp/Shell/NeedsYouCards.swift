@@ -379,7 +379,7 @@ final class CornerCard: NSView {
     iconLayer.contentsGravity = .resizeAspect
     iconView.layer?.addSublayer(iconLayer)
     addSubview(iconView)
-    self.title.font = SignInFonts.display(13.5, bold: true)
+    self.title.font = DewFont.display(13.5, weight: .bold)
     self.title.stringValue = title
     self.title.maximumNumberOfLines = titleLines
     if titleLines == 1 {

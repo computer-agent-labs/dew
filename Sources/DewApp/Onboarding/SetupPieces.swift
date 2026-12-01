@@ -925,7 +925,7 @@ private final class SetupBackButton: SetupButton {
 /// apart. An empty line isn't drawn and keeps no room: no explainer line under a step's title unless it's needed.
 @MainActor
 final class SetupTitle: SetupBox {
-  private let titleLabel = SetupText.line("", font: SignInFonts.display(32, bold: true))
+  private let titleLabel = SetupText.line("", font: DewFont.display(32, weight: .bold))
   private let subtitleLabel = SetupText.wrapping("", font: .systemFont(ofSize: 13.5), color: .secondaryLabelColor)
   private(set) var title: String
   private(set) var subtitle: String

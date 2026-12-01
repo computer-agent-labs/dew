@@ -536,10 +536,9 @@ extension MemberCard {
   static let nameSize: CGFloat = 42
   static let nameTracking: CGFloat = -0.8
 
-  /// The brand font Heavy at `size`.
+  /// The name's face at `size`: display type, heavy.
   private static func nameFont(_ size: CGFloat) -> NSFont {
-    _ = DewFont.registerBundledFonts()
-    return NSFont(name: "BrandDisplay-Heavy", size: size) ?? .systemFont(ofSize: size, weight: .heavy)
+    DewFont.display(size, weight: .heavy)
   }
 
   /// A line of the brand font Heavy at `size`: ascender to descender and its leading.
@@ -821,8 +820,7 @@ extension MemberCard {
     let ink = BrandColor.mandarin.nsColor(dark: dark)  // the brand's mandarin in both appearances (`MemberCard`)
     let labelInk = dark ? ink : NSColor(srgbRed: 0xB5 / 255, green: 0x56 / 255, blue: 0x0C / 255, alpha: 1)
     let caption = NSAttributedString(string: "MEMBER SINCE", attributes: [.font: NSFont.systemFont(ofSize: 8.5, weight: .bold), .kern: 1.4, .foregroundColor: labelInk])
-    _ = DewFont.registerBundledFonts()
-    let dateFont = NSFont(name: "BrandDisplay-Bold", size: 17) ?? .systemFont(ofSize: 17, weight: .bold)
+    let dateFont = DewFont.display(17, weight: .bold)
     let value = NSAttributedString(string: sinceText(date), attributes: [.font: dateFont, .kern: 0.6, .foregroundColor: ink])
     let cs = caption.size(), vs = value.size()
     let box = CGSize(width: ceil(max(cs.width, vs.width)) + 20, height: ceil(cs.height + 2 + vs.height) + 13)
@@ -850,8 +848,7 @@ extension MemberCard {
   /// The app icon (24 pt; in light, a black 14 % shadow, r1, 0.5 down) and "Dew" (the brand font Bold 15), 6 pt apart, 20 pt in
   /// from the right and 30 up from the bottom.
   private static func dewMark(_ cg: CGContext, logo: CGImage?, dark: Bool, scale: CGFloat) {
-    _ = DewFont.registerBundledFonts()
-    let font = NSFont(name: "BrandDisplay-Bold", size: 15) ?? .systemFont(ofSize: 15, weight: .bold)
+    let font = DewFont.display(15, weight: .bold)
     let word = NSAttributedString(string: "Dew", attributes: [.font: font, .foregroundColor: ink(dark: dark)])
     let ws = word.size()
     let height = max(24, ws.height)

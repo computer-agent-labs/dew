@@ -73,7 +73,7 @@ enum HintType {
     if HintLook.titleFace == .rounded {
       return system.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? system
     }
-    return SignInFonts.display(size, bold: true)
+    return DewFont.display(size, weight: .bold)
   }
 }
 
@@ -1726,7 +1726,7 @@ final class HintStripView: NSView {
       clutter = glyph
     }
     title.stringValue = model.title
-    title.font = SignInFonts.display(13.5, bold: true)
+    title.font = DewFont.display(13.5, weight: .bold)
     title.maximumNumberOfLines = 1
     title.lineBreakMode = .byTruncatingTail
     title.cell?.truncatesLastVisibleLine = true

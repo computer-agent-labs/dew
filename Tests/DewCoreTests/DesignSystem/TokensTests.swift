@@ -3,12 +3,25 @@ import XCTest
 @testable import DewCore
 
 final class TokensTests: XCTestCase {
-  func testBrandFontRegistersFromFrameworkBundle() {
+  func testBundledFontsRegisterFromFrameworkBundle() {
     XCTAssertTrue(DewFont.registerBundledFonts())
     XCTAssertTrue(DewFont.registerBundledFonts(), "idempotent")
-    // The brand font's named instances, which the AppKit app asks for by name (`SignInFonts.display`).
-    for name in ["BrandDisplay-Light", "BrandDisplay-Regular", "BrandDisplay-Medium", "BrandDisplay-Semibold", "BrandDisplay-Bold", "BrandDisplay-Heavy"] {
-      XCTAssertEqual(NSFont(name: name, size: 12)?.fontName, name)
+    let weights: [(NSFont.Weight, String)] = [(.light, "BrandDisplay-Light"), (.regular, "BrandDisplay-Regular"),
+                                              (.medium, "BrandDisplay-Medium"), (.semibold, "BrandDisplay-Semibold"),
+                                              (.bold, "BrandDisplay-Bold"), (.heavy, "BrandDisplay-Heavy")]
+    XCTAssertEqual(DewFont.hasBrandFont, DewFont.fontURL(DewFont.brandFontResource) != nil,
+                   "the brand font registers whenever the build has its file")
+    for (weight, name) in weights {
+      let display = DewFont.display(12, weight: weight)
+      if DewFont.hasBrandFont {
+        // The brand font's named instances, one per display weight.
+        XCTAssertEqual(display.fontName, name)
+      } else {
+        // A public build: the system font at the same weight and size.
+        let system = NSFont.systemFont(ofSize: 12, weight: weight)
+        XCTAssertEqual(display.fontName, system.fontName, name)
+        XCTAssertEqual(display.pointSize, 12)
+      }
     }
     // The member card's pixel font (the mascot's pet name).
     XCTAssertEqual(NSFont(name: DewFont.pixelPostScriptName, size: 9)?.fontName, DewFont.pixelPostScriptName)

@@ -10,7 +10,8 @@ enum AppleReturnPage {
   static var stopped: String { html(title: "Sign-in didn't finish", heading: "sign-in<br>stopped", spark: false, text: "Go back to Dew to try again,<br>or continue with email.") }
 
   private static let brandFontFace: String = {
-    guard let url = Bundle.dewCore.url(forResource: "BrandDisplay", withExtension: "ttf"),
+    // The brand font when the build has it; without it the page's own stack falls back to the system font.
+    guard let url = DewFont.fontURL(DewFont.brandFontResource),
           let data = try? Data(contentsOf: url) else { return "" }
     return "@font-face{font-family:BrandDisplay;font-weight:100 900;src:url(data:font/ttf;base64,\(data.base64EncodedString()))}"
   }()

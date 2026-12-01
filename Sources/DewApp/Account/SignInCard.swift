@@ -332,7 +332,7 @@ final class SignInCard: NSView, NSTextFieldDelegate {
       body.append(NSAttributedString(string: part, attributes: [.font: NSFont.systemFont(ofSize: 14, weight: k % 2 == 1 ? .bold : .regular),
                                                                 .foregroundColor: NSColor.secondaryLabelColor]))
     }
-    return [.init(TextRow(attributed: NSAttributedString(string: title, attributes: [.font: SignInFonts.display(30, bold: true),
+    return [.init(TextRow(attributed: NSAttributedString(string: title, attributes: [.font: DewFont.display(30, weight: .bold),
                                                                                        .foregroundColor: NSColor.labelColor])), 0),
             .init(TextRow(attributed: body), 10)]
   }
@@ -609,16 +609,6 @@ final class SignInCard: NSView, NSTextFieldDelegate {
   }
 }
 
-/// The brand font, the card's display face (`DewFont.display`).
-@MainActor
-enum SignInFonts {
-  static func display(_ size: CGFloat, bold: Bool = false, semibold: Bool = false) -> NSFont {
-    _ = DewFont.registerBundledFonts()
-    let name = bold ? "BrandDisplay-Bold" : semibold ? "BrandDisplay-Semibold" : "BrandDisplay-Regular"
-    return NSFont(name: name, size: size) ?? .systemFont(ofSize: size, weight: bold ? .bold : semibold ? .semibold : .regular)
-  }
-}
-
 /// The column's rows, each `spacing` under the one before; an overlay row sits under the last row without taking room
 /// (the status under the email: nothing above moves).
 @MainActor
@@ -804,7 +794,7 @@ final class SignInLogo: NSView {
     edge.lineWidth = 0.5
     mark.addSublayer(edge)
     layer?.addSublayer(mark)
-    label.font = SignInFonts.display(25, semibold: true)
+    label.font = DewFont.display(25, weight: .semibold)
     label.isHidden = true
     addSubview(label)
     layer?.addSublayer(name.layer)
@@ -857,7 +847,7 @@ final class SignInLogo: NSView {
     edge.frame = mark.bounds
     edge.path = Shapes.continuous(CGRect(x: 0.25, y: 0.25, width: 41.5, height: 41.5), radius: 42 * 0.225)
     edge.strokeColor = (dark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.07)).cgColor
-    let font = label.font ?? SignInFonts.display(25, semibold: true)
+    let font = label.font ?? DewFont.display(25, weight: .semibold)
     // The baseline where the capitals' middle meets the tile's.
     let baseline = 21 + font.capHeight / 2
     name.set("Dew", font: font, baseline: 0)
@@ -941,7 +931,7 @@ final class SignInWelcomeTitle: NSView, ListRow {
   override init(frame: NSRect) {
     super.init(frame: frame)
     wantsLayer = true
-    let font = SignInFonts.display(size, bold: true)
+    let font = DewFont.display(size, weight: .bold)
     // The lines keep the font's own height, with no extra spacing.
     label.attributedStringValue = NSAttributedString(string: "welcome\nhome", attributes: [.font: font, .foregroundColor: NSColor.labelColor])
     label.maximumNumberOfLines = 2
@@ -986,7 +976,7 @@ final class SignInWelcomeTitle: NSView, ListRow {
 
   override func layout() {
     super.layout()
-    let font = SignInFonts.display(size, bold: true)
+    let font = DewFont.display(size, weight: .bold)
     lineHeight = NSLayoutManager().defaultLineHeight(for: font)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -1023,7 +1013,7 @@ final class SignInWelcomeTitle: NSView, ListRow {
     let t = reveal.frame.writeTime
     // 1 on the glass (one row), 0 in place (two lines).
     let row = complete ? 0 : 1 - timing.glide(at: reveal.frame.signTime)
-    let space = (" " as NSString).size(withAttributes: [.font: SignInFonts.display(size, bold: true)]).width
+    let space = (" " as NSString).size(withAttributes: [.font: DewFont.display(size, weight: .bold)]).width
     let slide = SignInReveal.homeSlide(row)
     // The row stays centred as it closes up, on the glide's own clock, so "welcome" only ever moves one way.
     let shift = -(space + lines[1].width) / 2 * CGFloat(row)

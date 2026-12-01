@@ -2189,7 +2189,7 @@ private final class SetupWelcomeTitle: SetupDecor {
   private func apply(width: CGFloat) {
     guard width != fittedWidth else { return }
     fittedWidth = width
-    let font = SetupText.fitting(lines, font: SignInFonts.display(size, bold: true), width: width, minimumScale: 0.6)
+    let font = SetupText.fitting(lines, font: DewFont.display(size, weight: .bold), width: width, minimumScale: 0.6)
     let paragraph = NSMutableParagraphStyle()
     paragraph.lineBreakMode = .byTruncatingTail
     label.attributedStringValue = NSAttributedString(string: lines.joined(separator: "\n"),

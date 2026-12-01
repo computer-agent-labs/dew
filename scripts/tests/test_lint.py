@@ -582,6 +582,21 @@ class LintTests(unittest.TestCase):
         self.write("scripts/lint-known.txt", "DewApp/A.swift: .contextMenu {\nDewApp/A.swift: .contextMenu {\n")
         self.assertEqual(lint.lint(self.root, min_files=0, min_marks=-1)[0], [])
 
+    def test_a_tracked_brand_font_fails_in_any_form(self):
+        import subprocess
+        subprocess.run(["git", "init", "-q", self.root], check=True)
+        for rel in ("Sources/Fonts/PressStart2P-Regular.ttf", "assets/brand-display.woff2", "Fonts/BRANDDISPLAY-Bold.OTF",
+                    "docs/brand-display-notes.md", "Sources/Fonts/BrandDisplay.ttf", "site/assets/brand-display.woff2"):
+            self.write(rel, "bytes")
+        subprocess.run(["git", "-C", self.root, "add", "Sources/Fonts/PressStart2P-Regular.ttf", "assets", "Fonts", "docs",
+                        "site"], check=True)
+        problems = lint.brand_font_tracked(self.root)
+        # Font files only, any case and form; the ignored build input (untracked here), a doc about it and the website's
+        # web font (site/, which isn't published with the app) pass.
+        self.assertEqual([p.split(" ", 1)[0] for p in problems], ["Fonts/BRANDDISPLAY-Bold.OTF", "assets/brand-display.woff2"])
+        with tempfile.TemporaryDirectory() as elsewhere:
+            self.assertEqual(lint.brand_font_tracked(elsewhere), [], "not a checkout: nothing to read")
+
     def test_this_checkout_is_over_the_floors(self):
         _, _, _, problems, files, marks = lint.lint(lint.REPO)
         self.assertEqual(problems, [], (files, marks))

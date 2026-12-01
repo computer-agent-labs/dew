@@ -266,7 +266,7 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
       body.append(NSAttributedString(string: part, attributes: [.font: NSFont.systemFont(ofSize: 14, weight: k % 2 == 1 ? .bold : .regular),
                                                                 .foregroundColor: NSColor.secondaryLabelColor]))
     }
-    return [.init(TextRow(attributed: NSAttributedString(string: title, attributes: [.font: SignInFonts.display(30, bold: true),
+    return [.init(TextRow(attributed: NSAttributedString(string: title, attributes: [.font: DewFont.display(30, weight: .bold),
                                                                                        .foregroundColor: NSColor.labelColor])), 0),
             .init(TextRow(attributed: body), 10)]
   }

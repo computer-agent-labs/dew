@@ -77,6 +77,13 @@
 16. Every animation length goes through `Motion` (`AnimationPolicy`, a `Motion` helper) or says why it plays as designed
    (`// motion: <why>` on its line or the one above), and the first-launch intro's files take nothing from `Motion`. Was
    the two source scans of MotionCoverageTests (its intro-timing test stays there).
+17. No brand font in the repository. The brand font is licensed and stays out of it: `git ls-files` lists no
+   font file (.ttf, .otf, .ttc, .woff, .woff2) whose name has "branddisplay" (hyphens aside) in it, in any case, outside site/. Official
+   builds add it at build time.
+18. Files outside Private/ name nothing that only Private/ declares (docs/public-repo.md): no Swift file under
+   Sources/ or Tests/ names a type or top-level function declared only in Private/ (scripts/check-public-private.py). A
+   checkout without the optional Private/ folder passes. Members of private extensions are left to
+   `make build PUBLIC=1`.
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -93,6 +100,7 @@ import argparse
 import collections
 import os
 import re
+import subprocess
 import sys
 import unicodedata
 
@@ -899,6 +907,27 @@ def drm_routes(root):
     return [] if gen.main(["--check", "--quiet"]) == 0 else ["the DRM routing table is stale (scripts/generate-drm-routes.py)"]
 
 
+def brand_font_tracked(root):
+    """Rule 17: no tracked file is the brand font (in any form: .ttf, .woff2 and so on)."""
+    proc = subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True)
+    if proc.returncode != 0:
+        return []
+    tracked = [name.decode("utf-8", "replace") for name in proc.stdout.split(b"\0") if name]
+    fonts = (".ttf", ".otf", ".ttc", ".woff", ".woff2")
+    # site/ (dewbrowser.com's source) isn't published with the app, so its web font is allowed there.
+    return [f"{name} is the licensed brand font: never commit it (rule 17; official builds add it at build time)"
+            for name in tracked if not name.startswith("site/")
+            and "branddisplay" in os.path.basename(name).lower().replace("-", "") and name.lower().endswith(fonts)]
+def private_names(root):
+    """Rule 18: public files name nothing only Private/ declares."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("dew_public_private", os.path.join(REPO, "scripts/check-public-private.py"))
+    check = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(check)
+    return [f"{rel}:{line}: names {name}, which only {where} declares (docs/public-repo.md, rule 18)"
+            for rel, line, name, where in check.findings(root)]
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Dew's source-text rules (no system tooltips, pointer-action marks, "
                                                  "no `.dewPlain` on button-style menus, keyboard-taking panels take the keyboard where "
@@ -906,7 +935,7 @@ def main(argv=None):
                                                  "Release leaves out, no SwiftUI, "
                                                  "no type declared in a harness function body, harness files import the app guarded, the shortcut style "
                                                  "never called Traditional, no label ending in an ellipsis, every clear-glass site listed, "
-                                                 "every animation length through Motion).")
+                                                 "every animation length through Motion, no brand font in the repository).")
     parser.add_argument("--root", default=REPO, help="the checkout (default: this script's)")
     args = parser.parse_args(argv)
     new, old, unused, problems, nfiles, nmarks = lint(args.root)
@@ -921,6 +950,8 @@ def main(argv=None):
         else:
             print(f"note: {KNOWN} lists Sources/{rel}: {code[:80]}, which is gone or fixed now: take it off the list")
     problems += drm_routes(args.root)
+    problems += brand_font_tracked(args.root)
+    problems += private_names(args.root)
     for problem in problems:
         print(f"lint: {problem}")
     ok = not new and not problems
