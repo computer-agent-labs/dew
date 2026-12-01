@@ -1574,27 +1574,27 @@ extension UISuites {
       @MainActor func lockRow() -> LazySearchOption? {
         system.currentLazySearchModel?.flatOptions.first { if case .command(let id) = $0.action { return id == lock } else { return false } }
       }
-      /// Lazy Search open on "Lock page", its row drawn with `icon`, captured as `name` in light and dark, then closed.
+      /// Lazy Search open on "Pin page", its row drawn with `icon`, captured as `name` in light and dark, then closed.
       @MainActor func lazySearchRow(_ icon: IconSpec?, _ name: String) async throws {
         let key = try ctx.unwrap(system.env.shortcuts.shortcuts(for: .lazySearch).first, "Lazy Search's key")
         w.makeFirstResponder(nil)
         await LagInput.press(key, in: w)
         try await ctx.waitUntil("Lazy Search open", timeout: 3) { system.currentLazySearchModel != nil }
         try await ctx.waitUntil("its field has the keys", timeout: 3) { NSApp.keyWindow?.firstResponder is NSTextView }
-        await E2EInput.type("Lock page", in: w)
-        try await ctx.waitUntil("Lock page's row with its icon", timeout: 3) { lockRow() != nil && (icon == nil || lockRow()?.icon == icon) }
+        await E2EInput.type("Pin page", in: w)
+        try await ctx.waitUntil("Pin page's row with its icon", timeout: 3) { lockRow() != nil && (icon == nil || lockRow()?.icon == icon) }
         try await E2EWindowHelpers.captureBothAppearances(ctx, w, name)
         await LagInput.press(Shortcut(.escape), in: w)
         try await ctx.waitUntil("Lazy Search closed", timeout: 3) { system.currentLazySearchModel == nil }
       }
 
-      try ctx.require(await dew("buttons", "add", "Lock", "page").status == 0, "Lock page's button")
+      try ctx.require(await dew("buttons", "add", "Pin", "page").status == 0, "Pin page's button")
       try await ctx.waitUntil("its button drawn", timeout: 3) { button(ownID) != nil }
       // Before: Dew's own icons (as main draws them).
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "command-icons-top-bar-before")
       try await lazySearchRow(nil, "command-icons-lazy-search-before")
-      let set = await dew("buttons", "icon", "Lock", "page", "flame.fill")
-      ctx.expect(set.status == 0 && set.stdout == "Lock page now shows flame.fill", "dew buttons icon", set.stdout + set.stderr)
+      let set = await dew("buttons", "icon", "Pin", "page", "flame.fill")
+      ctx.expect(set.status == 0 && set.stdout == "Pin page now shows flame.fill", "dew buttons icon", set.stdout + set.stderr)
       ctx.expectEqual(app.preferences.buttonLayout.icons[lock], .symbol("flame.fill"), "kept in the layout")
       try await ctx.waitUntil("its button shows it", timeout: 3) { button(ownID)?.icon == .symbol("flame.fill") }
       // A built-in's own button (Side page, at home in the top bar), an emoji.
@@ -1603,7 +1603,7 @@ extension UISuites {
       try await ctx.waitUntil("Side page's own button shows it", timeout: 3) { button("topbar.splitScreen")?.chosen.icon == .emoji("🚀") }
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "command-icons-top-bar")
       let listed = await dew("buttons", "list")
-      ctx.expect(listed.stdout.contains("Lock page (icon: flame.fill)") && listed.stdout.contains("Side page (icon: 🚀)"), "listed with their icons", listed.stdout)
+      ctx.expect(listed.stdout.contains("Pin page (icon: flame.fill)") && listed.stdout.contains("Side page (icon: 🚀)"), "listed with their icons", listed.stdout)
 
       // Lazy Search's row for the command shows it too.
       try await lazySearchRow(.symbol("flame.fill"), "command-icons-lazy-search")
@@ -1615,12 +1615,12 @@ extension UISuites {
       ctx.expect(dewAgent.spec(for: "dew.sparkle.filled") == nil, "lit: its own glyph")
 
       // What it says when it can't; an agent through dew mcp can't change it.
-      let typo = await dew("buttons", "icon", "Lock", "page", "flame.filll")
+      let typo = await dew("buttons", "icon", "Pin", "page", "flame.filll")
       ctx.expect(typo.status == 1 && typo.stderr.contains("There's no icon called flame.filll on this Mac. Close ones:") && typo.stderr.contains("flame.fill"),
                  "a name this Mac doesn't have, with close ones", typo.stderr)
       let arrows = await dew("buttons", "icon", "back", "and", "forward", "arrow.left")
       ctx.expect(arrows.status == 1 && arrows.stderr.contains("Back and forward keep their arrows."), "back and forward keep theirs", arrows.stderr)
-      let agent = await dew("buttons", "icon", "Lock", "page", "lock.fill", mcp: true)
+      let agent = await dew("buttons", "icon", "Pin", "page", "lock.fill", mcp: true)
       ctx.expect(agent.status != 0 && agent.stderr.contains("only the person"), "an agent's icon change is refused", agent.stderr)
 
       // Reset puts the places back and keeps the icons; reset-icons puts Dew's back.
@@ -1630,7 +1630,7 @@ extension UISuites {
       ctx.expect(back.status == 0 && back.stdout == "Put back Dew's icons", "reset-icons", back.stdout + back.stderr)
       ctx.expectEqual(app.preferences.buttonLayout, .standard, "Dew's own buttons and icons")
       try await ctx.waitUntil("Side page's glyph back", timeout: 3) { button("topbar.splitScreen")?.chosen.icon == nil }
-      ctx.expectEqual(app.commandSystem?.env.row(lock)?.icon, lockIcon, "Lock page's row has its own icon again")
+      ctx.expectEqual(app.commandSystem?.env.row(lock)?.icon, lockIcon, "Pin page's row has its own icon again")
     }
 
     // A built-in keeps its guide anchor wherever it's moved (`ButtonLayout.BuiltIn.anchorID`): a guide pointing at Ask

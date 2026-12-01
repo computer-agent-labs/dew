@@ -9,7 +9,7 @@ final class ButtonEditTests: XCTestCase {
   private func title(_ item: ButtonLayout.Item) -> String {
     switch item {
     case .builtIn(let b): return b.title
-    case .command(.lockMainPage): return "Lock page"
+    case .command(.lockMainPage): return "Pin page"
     case .command(.renameMainPage): return "Rename page"
     case .command(let id): return id.rawValue
     case .space: return "space"
@@ -64,15 +64,15 @@ final class ButtonEditTests: XCTestCase {
   func testAddPutsACommandAtTheTopBarsEnd() throws {
     let done = try apply(.add(.command(lock), in: nil, after: nil))
     XCTAssertEqual(done.layout.topBar.last, .command(lock))
-    XCTAssertEqual(done.summary, "Added Lock page to the top bar")
-    XCTAssertEqual(done.ask, "Add Lock page to the top bar?", "the card's question")
+    XCTAssertEqual(done.summary, "Added Pin page to the top bar")
+    XCTAssertEqual(done.ask, "Add Pin page to the top bar?", "the card's question")
     XCTAssertEqual(done.button, "Add")
   }
 
   func testAddInAPlaceAfterAButton() throws {
     let done = try apply(.add(.command(lock), in: .titleBar, after: .builtIn(.reload)))
     XCTAssertEqual(done.layout.titleBar, [.builtIn(.backForward), .builtIn(.reload), .command(lock), .builtIn(.copyLink)])
-    XCTAssertEqual(done.summary, "Added Lock page to the title bar")
+    XCTAssertEqual(done.summary, "Added Pin page to the title bar")
   }
 
   func testAddAfterAButtonThatIsntThereSaysSo() {
@@ -82,16 +82,16 @@ final class ButtonEditTests: XCTestCase {
   func testAddOneButtonPerCommand() throws {
     let added = try apply(.add(.command(lock), in: .titleBar, after: nil)).layout
     let there = problem(.add(.command(lock), in: .titleBar, after: nil), on: added)
-    XCTAssertEqual(there, ButtonEditProblem("Lock page is already in the title bar.", refused: false))
+    XCTAssertEqual(there, ButtonEditProblem("Pin page is already in the title bar.", refused: false))
     // Asked for another place, it moves there.
     let moved = try apply(.add(.command(lock), in: .topBar, after: nil), to: added)
-    XCTAssertEqual(moved.summary, "Moved Lock page to the top bar")
+    XCTAssertEqual(moved.summary, "Moved Pin page to the top bar")
     XCTAssertEqual(moved.button, "Move")
     XCTAssertEqual(moved.layout.topBar.last, .command(lock))
     XCTAssertFalse(moved.layout.titleBar.contains(.command(lock)))
     // No place named: it stays where it is, not moved to the top bar.
     for edit in [ButtonEdit.add(.command(lock), in: nil, after: nil), .show(.command(lock), in: nil, after: nil)] {
-      XCTAssertEqual(problem(edit, on: added), ButtonEditProblem("Lock page is already in the title bar.", refused: false), edit.verb)
+      XCTAssertEqual(problem(edit, on: added), ButtonEditProblem("Pin page is already in the title bar.", refused: false), edit.verb)
     }
   }
 
@@ -153,7 +153,7 @@ final class ButtonEditTests: XCTestCase {
     let added = try apply(.add(.command(lock), in: nil, after: nil)).layout
     let done = try apply(.hide(.command(lock)), to: added)
     XCTAssertEqual(done.layout, .standard)
-    XCTAssertEqual(done.summary, "Removed Lock page from the top bar")
+    XCTAssertEqual(done.summary, "Removed Pin page from the top bar")
     XCTAssertEqual(problem(.hide(.command(rename)))?.refused, false)
   }
 
@@ -195,7 +195,7 @@ final class ButtonEditTests: XCTestCase {
   func testMoveRefusesTheFixedButtonsAndWhatIsntOnABar() throws {
     XCTAssertEqual(problem(.move(.builtIn(.backForward), in: .topBar, after: nil))?.message, "Back and forward stay at the title bar's left.")
     XCTAssertEqual(problem(.move(.builtIn(.sidebarToggle), in: .topBar, after: nil))?.message, "The sidebar button stays at the sidebar's left.")
-    XCTAssertEqual(problem(.move(.command(lock), in: .topBar, after: nil))?.message, "Lock page isn't on a bar: add it instead.")
+    XCTAssertEqual(problem(.move(.command(lock), in: .topBar, after: nil))?.message, "Pin page isn't on a bar: add it instead.")
     let hidden = try apply(.hide(.builtIn(.dewAgent))).layout
     XCTAssertEqual(problem(.move(.builtIn(.dewAgent), in: .titleBar, after: nil), on: hidden)?.message, "Ask Dew is hidden: show it first.")
   }
@@ -225,7 +225,7 @@ final class ButtonEditTests: XCTestCase {
     XCTAssertEqual([set.summary, set.ask, set.button], ["Downloads now shows arrow.down.to.line", "Use arrow.down.to.line for Downloads?", "Use"])
     XCTAssertEqual(problem(.icon(.builtIn(.downloads), .symbol("arrow.down.to.line")), on: set.layout)?.refused, false)
     let emoji = try apply(.icon(.command(lock), .emoji("🚀")), to: set.layout)
-    XCTAssertEqual(emoji.ask, "Use 🚀 for Lock page?")
+    XCTAssertEqual(emoji.ask, "Use 🚀 for Pin page?")
     let back = try apply(.icon(.builtIn(.downloads), nil), to: emoji.layout)
     XCTAssertEqual([back.summary, back.ask, back.button], ["Put back the icon for Downloads", "Put back the icon for Downloads?", "Put back"])
     XCTAssertNil(back.layout.icons[.toggleDownloadsManager])
@@ -255,7 +255,7 @@ final class ButtonEditTests: XCTestCase {
     layout.remove(.builtIn(.splitScreen), from: .topBar)
     let entries = layout.entries(title: title, showsNow: { $0 != .builtIn(.downloads) })
     XCTAssertEqual(entries.first { $0.item == .builtIn(.downloads) }?.state, .whenNeeded)
-    XCTAssertEqual(entries.first { $0.item == .command(lock) }, .init(item: .command(lock), title: "Lock page", place: .titleBar, state: .shown))
+    XCTAssertEqual(entries.first { $0.item == .command(lock) }, .init(item: .command(lock), title: "Pin page", place: .titleBar, state: .shown))
     XCTAssertEqual(entries.last, .init(item: .builtIn(.splitScreen), title: "Side page", place: nil, state: .hidden))
     XCTAssertEqual(entries.filter { $0.place == .sidebar }.map(\.title), ["Sidebar", "Ask Dew", "Lazy Search"])
     layout.setIcon(.symbol("lock.fill"), for: lock)
