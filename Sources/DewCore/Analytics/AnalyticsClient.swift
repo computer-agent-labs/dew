@@ -221,7 +221,10 @@ public final class AnalyticsClient {
     // The dropped queue's hour goes with it: what's captured once it's back on waits its own.
     timer?.cancel()
     timer = nil
-    saveSoon()
+    // Off the disk at once: a crash after it's back on never sends what was dropped.
+    saveTimer?.cancel()
+    saveTimer = nil
+    saveQueue()
     return on
   }
 

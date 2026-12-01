@@ -235,10 +235,15 @@ final class AnalyticsClientTests: XCTestCase {
 
   func testAnOffThatCameFromAnotherMacStopsWhatWaitsHereToo() async {
     // Sync writes the switch without telling the client: the next look (a send, an event) follows it.
-    let client = makeClient()
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("analytics-queue-\(UUID()).json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let client = makeClient(queueFile: file)
     client.capture(.pageClosed)
     client.capture(.pageClosed)
+    client.suspend()
     on = false
+    client.capture(.pageClosed)
+    XCTAssertTrue(makeClient(queueFile: file).queue.isEmpty, "off the disk at once: turned back on, a crash never sends it")
     await client.flush()
     XCTAssertTrue(sent.isEmpty, "what waited isn't sent, and nothing is said here: the Mac it was turned off on said it")
     XCTAssertTrue(client.queue.isEmpty)
