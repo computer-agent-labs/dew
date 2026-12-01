@@ -403,6 +403,10 @@ extension UISuites {
       let commands = try ctx.unwrap(E2EDrivers.commands, "command driver")
       let (dewArgs, _) = try await dewTool(ctx, delegate)
       @MainActor func dew(_ args: String...) async -> DewResult { await dewArgs(args) }
+      // Back where the window was, before its workspace goes (a late cleanup): else the window falls back to the one used
+      // last, Quick, and the tests after run there.
+      let previous = app.currentWorkspace
+      ctx.onCleanup { if let previous { app.actions.goToWorkspace(previous) } }
       let home = try await ctx.workspace(d, "Temporary from dew", tree: [("home", [])])
       await d.e2eSelectTab(id: home["home"])
       try await ctx.waitUntil("home in front", timeout: 3) { d.e2eCurrentWorkspaceID() == home.ws }

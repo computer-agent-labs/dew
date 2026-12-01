@@ -120,9 +120,11 @@ extension UISuites {
         if let previous { app.actions.goToWorkspace(previous) }
       }
       app.layout.leftPanelWidth = LayoutState.maxLeftPanelWidth
+      // Emptied before it's shown: Quick's last page closed while it's shown takes the window back where it came from
+      // (`leaveEmptiedQuick`).
       let quick = app.actions.ensureQuick()
-      app.actions.goToWorkspace(quick)
       for tab in quick.tabs { app.actions.removeTab(tab, userInitiated: false, canUndo: false) }
+      app.actions.goToWorkspace(quick)
       app.refreshDisplayedTabs(immediately: true)
       /// Empty Quick's line: its row's height in its table, and the height its text needs at the table's width now.
       @MainActor func line() -> (table: CGFloat, row: CGFloat, text: CGFloat)? {
