@@ -528,9 +528,22 @@ final class DewAccountSuites: E2ESuiteProvider {
         let oldAutoSync = sync.autoSync
         let restore = SetupRestore(app: app)
         // As a new account sees it: Classic sidebar off (automated runs start with it on), so the pictures show the
-        // workspace row and the Locked section.
+        // workspace row and the Locked section; each picture is taken again with it on, "-classic".
         let oldClassic = app.preferences.classicSidebar
         app.setBoolPreference(.classicSidebar, false)
+        @MainActor func capture(_ name: String, scheme: (ColorSchemeSetting) -> Void) async {
+          for classic in [false, true] {
+            app.setBoolPreference(.classicSidebar, classic)
+            for mode in [ColorSchemeSetting.light, .dark] {
+              scheme(mode)
+              await ctx.sleep(1.2)
+              ctx.capture(w, "\(name)-\(mode.rawValue)\(classic ? "-classic" : "")")
+            }
+          }
+          app.setBoolPreference(.classicSidebar, false)
+          scheme(.light)
+          await ctx.sleep(0.6)
+        }
         await Self.waitForWindowToSettle(w, ctx)
         let frame = w.frame
         backend.account.logOut()
@@ -562,12 +575,7 @@ final class DewAccountSuites: E2ESuiteProvider {
                    "email \(field), skip \(skip)")
         let footer = try await ctx.visibleControl("signin.privacyPolicy", in: w, "footer")
         ctx.expect(skip.minY > footer.maxY, "Skip for now stays clear of the footer", "skip \(skip), footer \(footer)")
-        for scheme in [ColorSchemeSetting.light, .dark] {
-          app.colorScheme = scheme
-          await ctx.sleep(1.2)
-          ctx.capture(w, "signin-skip-\(scheme.rawValue)")
-        }
-        app.colorScheme = .light
+        await capture("signin-skip") { app.colorScheme = $0 }
 
         // Skip for now: setup, signed out (a setup waiting behind the card, as at a first launch).
         let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
@@ -578,14 +586,7 @@ final class DewAccountSuites: E2ESuiteProvider {
         try await Self.waitForSetupCard(w, app, ctx)
         ctx.expect(!app.requiresSignIn && !backend.account.isSignedIn, "setup without an account")
         ctx.expect(app.services.machineDefaults.bool(forKey: AppServices.signInSkippedKey), "the choice is kept for the next launch")
-        @MainActor func shots(_ name: String) async {
-          for scheme in [ColorSchemeSetting.light, .dark] {
-            setup.colorScheme = scheme
-            await ctx.sleep(0.6)
-            ctx.capture(w, "\(name)-\(scheme.rawValue)")
-          }
-          setup.colorScheme = .light
-        }
+        @MainActor func shots(_ name: String) async { await capture(name) { setup.colorScheme = $0 } }
         await shots("setup-skipped-import")
 
         // AI: on, as for everyone, in a build with the AI page (`OnboardingModel.leftOut`).
@@ -616,20 +617,14 @@ final class DewAccountSuites: E2ESuiteProvider {
         ctx.expect(app.requiresSignIn && app.services.setupAsksSignIn, "the card asks for an account")
         ctx.expect(E2EViewFrames.frame("signin.skip", in: w) == nil, "Not now, not Skip for now")
         ctx.expectEqual(setup.model.page, .sync, "setup waits on Sync")
-        for scheme in [ColorSchemeSetting.light, .dark] {
-          app.colorScheme = scheme
-          await ctx.sleep(1.2)
-          ctx.capture(w, "setup-signin-ask-\(scheme.rawValue)")
-        }
-        app.colorScheme = .light
+        await capture("setup-signin-ask") { app.colorScheme = $0 }
 
         // Not now: AI and Sync off, on past Sync.
         await E2EInput.click(at: NSPoint(x: notNow.midX, y: notNow.midY), in: w)
         _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "on past Sync", timeout: 5)
         ctx.expect(!app.requiresSignIn && !app.services.setupAsksSignIn, "the card went")
         ctx.expect(!setup.aiOn && !setup.syncOn && sync.autoSync.isEmpty && !backend.account.isSignedIn, "AI and Sync off, still no account")
-        await ctx.sleep(0.6)
-        ctx.capture(w, "setup-after-not-now")
+        await shots("setup-after-not-now")
 
         // Both off: Sync's Continue goes on without asking.
         setup.model.go(to: .sync)
@@ -638,17 +633,38 @@ final class DewAccountSuites: E2ESuiteProvider {
         _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "both off: on without an account", timeout: 5)
         ctx.expect(!app.requiresSignIn, "no sign-in card")
 
-        // AI on, then signing in on the card: on past Sync, AI kept on.
-        setup.setAI(true)
-        setup.model.go(to: .sync)
-        _ = try await ctx.visibleControl("setup.page.sync", in: w, "Sync, AI on")
-        try await Self.click("setup.primary", "Continue", in: w, ctx)
-        let email = try await ctx.visibleControl("signin.email", in: w, "the card's email", timeout: 5)
-        await E2EInput.click(at: NSPoint(x: email.midX, y: email.midY), in: w)
-        await E2EInput.type("setup-ask@example.com", in: w)
-        await E2EInput.press(.returnKey, in: w)
-        try await ctx.waitUntil("the code was mailed", timeout: 5) {
-          backend.account.signInStep == .waitingForCode(email: "setup-ask@example.com")
+        // A build without AI (the public repository's) has no AI switch to ask an account for.
+        if DewExtras.hasPrivateFeatures {
+          // AI on, then signing in on the card: on past Sync, AI kept on.
+          setup.setAI(true)
+          setup.model.go(to: .sync)
+          _ = try await ctx.visibleControl("setup.page.sync", in: w, "Sync, AI on")
+          try await Self.click("setup.primary", "Continue", in: w, ctx)
+          let email = try await ctx.visibleControl("signin.email", in: w, "the card's email", timeout: 5)
+          await capture("setup-signin-ask-ai-only") { app.colorScheme = $0 }
+          await E2EInput.click(at: NSPoint(x: email.midX, y: email.midY), in: w)
+          await E2EInput.type("setup-ask@example.com", in: w)
+          await E2EInput.press(.returnKey, in: w)
+          try await ctx.waitUntil("the code was mailed", timeout: 5) {
+            backend.account.signInStep == .waitingForCode(email: "setup-ask@example.com")
+          }
+          let codeField = try await ctx.visibleControl("signin.code", in: w, "6-digit code")
+          let code = try await E2EDew.mailedCode(ctx, email: "setup-ask@example.com")
+          await E2EInput.click(at: NSPoint(x: codeField.midX, y: codeField.midY), in: w)
+          await E2EInput.type(code, in: w)
+          // A new address: a new account, so its name first, still on the card.
+          let name = try await ctx.visibleControl("signin.name", in: w, "Name", timeout: 5)
+          ctx.expect(backend.account.isSignedIn && app.requiresSignIn, "signed in, the name before setup goes on")
+          await E2EInput.click(at: NSPoint(x: name.midX, y: name.midY), in: w)
+          await E2EInput.type("Setup Ask", in: w)
+          let submit = try await ctx.visibleControl("signin.nameSubmit", in: w, "name arrow")
+          await E2EInput.click(at: NSPoint(x: submit.midX, y: submit.midY), in: w)
+          _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "signed in: on past Sync", timeout: 10)
+          ctx.expect(!app.requiresSignIn && !app.services.setupAsksSignIn && setup.aiOn, "signed in, AI kept on")
+          ctx.expect(!sync.autoSync.contains(.session), "Sync was off: still off after signing in")
+          await shots("setup-after-sign-in")
+          setup.model.complete()
+          try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
         }
       }
 

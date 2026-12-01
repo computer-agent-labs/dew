@@ -296,7 +296,8 @@ final class SignInCard: NSView, NSTextFieldDelegate {
       // Skip: straight into setup, signed out (the account is only for AI and Sync). Not now: AI and Sync off, and
       // setup goes on past Sync.
       let asked = setupAsk != nil
-      let link = SignInLink(title: asked ? "Not now" : "Skip for now") { [weak self] in
+      // The email's own size (14 pt), so it reads.
+      let link = SignInLink(title: asked ? "Not now" : "Skip for now", size: SignInField.fontSize) { [weak self] in
         guard let self else { return }
         self.providers.cancel()
         if asked { self.app.onboarding?.declineAccount() } else { self.app.services.signInSkipped = true }
@@ -1203,7 +1204,10 @@ final class SignInField: NSView {
 
   /// `contentType`: what macOS's AutoFill may offer (the email's addresses, the code from Mail or Messages); none gets
   /// nothing (`NativeFieldAutoFill`).
-  init(placeholder: String, font: NSFont = .systemFont(ofSize: 14), contentType: NSTextContentType? = nil) {
+  /// The email and name fields' size; "Skip for now" / "Not now" match it.
+  static let fontSize: CGFloat = 14
+
+  init(placeholder: String, font: NSFont = .systemFont(ofSize: SignInField.fontSize), contentType: NSTextContentType? = nil) {
     super.init(frame: .zero)
     wantsLayer = true
     layer?.cornerRadius = 9
@@ -1407,7 +1411,7 @@ final class SignInLoadingRow: NSView, ListRow {
   }
 }
 
-/// An underlined grey link (12.5 pt): "Send a new code", "Use a different email", "Skip", "Cancel".
+/// An underlined grey link (12.5 pt, or `size`): "Send a new code", "Use a different email", "Skip", "Cancel".
 @MainActor
 final class SignInLink: NSView, ListRow {
   /// Takes the first click into a window that isn't key (`StandardButton`'s note).
@@ -1417,10 +1421,10 @@ final class SignInLink: NSView, ListRow {
   /// Off (`.disabled`): the arrow instead of the pointing hand, and clicks do nothing; how it looks then is its owner's.
   var isEnabled = true { didSet { if isEnabled != oldValue { Pointer.refresh(self) } } }
 
-  init(title: String, action: @escaping () -> Void) {
+  init(title: String, size: CGFloat = 12.5, action: @escaping () -> Void) {
     self.action = action
     super.init(frame: .zero)
-    label.attributedStringValue = NSAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: 12.5),
+    label.attributedStringValue = NSAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: size),
                                                                                  .underlineStyle: NSUnderlineStyle.single.rawValue,
                                                                                  .foregroundColor: NSColor.secondaryLabelColor])
     addSubview(label)
