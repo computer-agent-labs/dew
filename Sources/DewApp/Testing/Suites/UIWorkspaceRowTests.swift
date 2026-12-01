@@ -1045,13 +1045,28 @@ extension UISuites {
       try workspaceRowOn(ctx, app)
       let layout = WorkspaceRowLayout.shared
       let wasList = layout.isList
-      layout.isList = true
-      ctx.onCleanup { layout.isList = wasList }
       let (scheme, appearance) = (app.preferences.colorScheme, NSApp.appearance)
       ctx.onCleanup { app.preferences.colorScheme = scheme; NSApp.appearance = appearance }
       let row = try ctx.unwrap(app.workspaceRow, "row controller")
+      // The switch is read at launch; flipped here, the row's height follows once its plan is asked again.
+      layout.isList = true
+      row.planChanged()
+      ctx.onCleanup { layout.isList = wasList; row.planChanged() }
       let start = try ctx.unwrap(app.currentWorkspace, "a current workspace")
       ctx.onCleanup { app.actions.goToWorkspace(start) }
+      // A single line (a fresh profile's one workspace) is shorter than the grid's line, and still opens.
+      ctx.log("regular workspaces at the start: \(WorkspaceRowSlots.regular(app).count)")
+      if WorkspaceRowSlots.regular(app).count == 1 {
+        ctx.expectEqual(row.rowFrame.height, WorkspaceRowSlots.plan(app, width: row.rowFrame.width).height, "one line's height")
+        // The sidebar places the row's view at that height (as at a launch with the switch on) before it's opened.
+        try await ctx.waitUntil("the row's view takes the line's height", timeout: 3) {
+          abs((row.view?.frame.height ?? 0) - row.rowFrame.height) < 0.5
+        }
+        row.iconClicked()
+        try await ctx.waitUntil("a one-line list opens", timeout: 4) { row.isInteractive }
+        row.iconClicked()
+        try await ctx.waitUntil("the one-line list closes", timeout: 4) { !row.isVisible }
+      }
       let named: [(String, String)] = [("Playful Picasso", "🎨"), ("Side projects", "🔥"), ("YC", "🟧"), ("Work", "🧑‍💻"),
                                        ("Reading", "📖"), ("New stuff", "🆕"), ("Mischief", "😈"), ("Robots", "🤖"),
                                        ("Rabbit holes", "😵‍💫"), ("Garden", "🌿"), ("Tools", "🛠️")]

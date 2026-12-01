@@ -750,7 +750,8 @@ public enum TourScript {
         ? (list ? "Here are your workspaces by name. Click one to switch." : "Switch between your workspaces here.")
         : "Your workspaces live here ({more} edits)."
       if quickInOtherWindow {
-        let fallback = otherLocalWorkspace
+        // (The list's words already say to click one to switch.)
+        let fallback = otherLocalWorkspace && !list
           ? "\(Workspace.quickTitle) and \(Workspace.agentsTitle) below come with Dew. Switch workspaces or click Next."
           : "\(Workspace.quickTitle) and \(Workspace.agentsTitle) below come with Dew. Click Next."
         let text = "\(own) \(fallback)"

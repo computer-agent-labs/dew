@@ -88,9 +88,6 @@ final class WorkspaceRowController {
   @ObservationIgnored weak var sidebarAnchor: NSView?
   @ObservationIgnored private var deferredTitle: (CGRect, CGRect, CGRect, CGRect)?
 
-  /// One line of tiles, 12 pt above and below them as at their sides. More rows make it taller
-  /// (`rowFrame`).
-  static let rowHeight: CGFloat = WorkspaceGridPlan.lineHeight
   /// E2E posts its own events (the hardware's modifier state knows nothing of them).
   static let postedInput = TestLaunch.isE2E()
   static let gap: CGFloat = 4
@@ -1255,7 +1252,8 @@ final class WorkspaceRowController {
     guard let generation = pendingOpen, generation == state.generation, state.phase == .opening else { return }
     refreshRowFrame()
     let expectedWidth = max(1, rowFrame.width)
-    let expectedHeight = max(Self.rowHeight, rowFrame.height)
+    // As tall as its plan (`rowFrame`): the list's single line (42 pt) is shorter than the grid's (52).
+    let expectedHeight = rowFrame.height
     guard let view, view.window != nil, !view.bounds.isEmpty,
           abs(view.bounds.width - expectedWidth) < 1, abs(view.bounds.height - expectedHeight) < 1,
           app.layout.sidebarVisible, !app.edgeReveal.isSettling,

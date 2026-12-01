@@ -2652,10 +2652,12 @@ extension UISuites {
       let layout = WorkspaceRowLayout.shared
       let wasList = layout.isList
       layout.isList = true
+      app.workspaceRow?.planChanged()
       let (scheme, appearance) = (app.preferences.colorScheme, NSApp.appearance)
       ctx.onCleanup {
         if hints.isTourRunning { hints.send(.tourSkip) }
         layout.isList = wasList
+        app.workspaceRow?.planChanged()
         app.preferences.colorScheme = scheme
         NSApp.appearance = appearance
       }
