@@ -23,14 +23,18 @@ final class LoopbackSignIn<Answer: Sendable> {
   private var completion: Completion?
   private var returned: (@MainActor () -> Void)?
   private var timeout: Task<Void, Never>?
+  /// Waits out the timeout (tests hold it).
+  private let sleep: @Sendable (TimeInterval) async -> Void
   /// The listener's port, once it listens.
   private(set) var port: UInt16?
 
-  init(parse: @escaping Parse, couldNotStart: String, timedOut: String, pages: (finishing: String, stopped: String)? = nil) {
+  init(parse: @escaping Parse, couldNotStart: String, timedOut: String, pages: (finishing: String, stopped: String)? = nil,
+       sleep: @escaping @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }) {
     self.parse = parse
     self.couldNotStart = couldNotStart
     self.timedOut = timedOut
     self.pages = pages
+    self.sleep = sleep
   }
 
   /// Listens, then hands `open` the page `page` makes for this sign-in's `state` (nil: it can't start). An answer,
@@ -72,8 +76,9 @@ final class LoopbackSignIn<Answer: Sendable> {
       }
     }
     listener.start(queue: .global(qos: .userInitiated))
+    let sleep = sleep
     self.timeout = Task { [weak self] in
-      try? await Task.sleep(for: .seconds(seconds))
+      await sleep(seconds)
       guard !Task.isCancelled, let self else { return }
       self.fail(self.timedOut)
     }
