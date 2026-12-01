@@ -142,12 +142,12 @@ final class AgentsWorkspaceTests: XCTestCase {
     var renamed = thread(.idle)
     renamed.title = "Groceries"
     let renamedTab = try XCTUnwrap(actions.openAgentThread(renamed))
-    askedTab.title = "Dew Agent · Fix login"
+    askedTab.title = "Dew Agent · Fix the login page"
     unaskedTab.title = "Dew Agent"
     renamedTab.title = "My list"
 
     actions.ensureAgents()
-    XCTAssertEqual(askedTab.title, "Dew Agent · Fix login")
+    XCTAssertEqual(askedTab.title, "Dew Agent · Fix the login page", "its words as they were (an older Mac's rename, synced)")
     XCTAssertEqual(unaskedTab.title, "Dew Agent")
     XCTAssertEqual(renamedTab.title, "My list", "the person's own name stays")
 
