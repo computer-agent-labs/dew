@@ -701,8 +701,16 @@ final class WorkspaceColumnPreview: NSView {
       return content
     case .header(let section): return RowContent(app: app, kind: .sectionLabel(section, atTop: atTop))
     case .createPage(let section): return RowContent(app: app, kind: .createPage(section))
-    case .folder(let folder): return RowContent(app: app, kind: .folder(folder, card: row.card))
-    case .divider(let divider, let folder): return RowContent(app: app, kind: .divider(divider, folder, card: row.card))
+    // Drawn only, whatever `DEW_PREVIEW_ROWS_FULL` says: a full copy is a second row for the folder, which made its own
+    // rename field, peek and icon picker from the list's state and took the keyboard or the key window from the real one's.
+    case .folder(let folder):
+      var content = RowContent(app: app, kind: .folder(folder, card: row.card))
+      content.drawOnly = true
+      return content
+    case .divider(let divider, let folder):
+      var content = RowContent(app: app, kind: .divider(divider, folder, card: row.card))
+      content.drawOnly = true
+      return content
     case .newChat: return RowContent(app: app, kind: .newChat)
     case .liveWall: return RowContent(app: app, kind: .liveWall)
     case let .hubHeader(section, count): return RowContent(app: app, kind: .hubHeader(section, count: count))

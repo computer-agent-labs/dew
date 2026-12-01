@@ -35,8 +35,8 @@ final class DividerRow: NSView {
   private let title = Label(labelWithString: "")
   private var nameTip: ToolTip?
   private let count = Label(labelWithString: "")
-  private let more = TabActionButton(symbol: "ellipsis", rotation: -.pi / 2)
-  private let caret = TabActionButton(symbol: "arrowtriangle.right.fill", managesTransform: false)
+  private let more: TabActionButton
+  private let caret: TabActionButton
   private var renameField: SidebarNSTextField?
   /// Its field going while the rename goes on (the row hidden): that end of editing renames nothing.
   private var droppingField = false
@@ -60,22 +60,31 @@ final class DividerRow: NSView {
   private var moreShown: Bool?
   private var moreHide: DispatchWorkItem?
   private var mouseDownPoint: CGPoint?
+  /// A swipe preview's copy, drawn only (as `FolderRow.drawOnly`): no rename field, peek, icon picker, hover, pointer,
+  /// tooltips, menu or UI anchors.
+  let drawOnly: Bool
 
-  init(app: AppState, divider: PageDivider, folder: PageFolder, card: SidebarRow.CardEdges?) {
+  init(app: AppState, divider: PageDivider, folder: PageFolder, card: SidebarRow.CardEdges?, drawOnly: Bool = false) {
     let launchTally = LaunchTally.begin()
     defer { LaunchTally.end("divider.init", launchTally) }
     self.app = app
     self.divider = divider
     self.folder = folder
     self.card = card
+    self.drawOnly = drawOnly
+    // A draw-only row's buttons take no pointer and have no hover area (`TabActionButton.drawOnly`).
+    more = TabActionButton(symbol: "ellipsis", rotation: -.pi / 2, drawOnly: drawOnly)
+    caret = TabActionButton(symbol: "arrowtriangle.right.fill", managesTransform: false, drawOnly: drawOnly)
     super.init(frame: .zero)
-    ToolTipLane.mark(self)  // `DividerRowView`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
-    pointer = Pointer(on: self)
+    if !drawOnly {
+      ToolTipLane.mark(self)  // `DividerRowView`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
+      pointer = Pointer(on: self)
+    }
     wantsLayer = true
-    nameTip = ToolTip(on: title, app: app, side: .trailing, kind: .reveal) { [weak self] in
+    if !drawOnly { nameTip = ToolTip(on: title, app: app, side: .trailing, kind: .reveal) { [weak self] in
       guard let self, !self.divider.name.isEmpty, !self.title.isHidden else { return [] }
       return self.title.intrinsicContentSize.width > self.title.frame.width + 0.5 ? [DewToolTip(self.divider.name)] : []
-    }
+    } }
     // `dewToolTipRowHovered(hovered)`: only while the list has the row under the pointer.
     nameTip?.rowHovered = { [weak self] in self?.hovered }
     // `.dewToolTipsHidden(divider.isCollapsed && !FolderLayout.pages(under: divider).isEmpty)`.
@@ -231,6 +240,8 @@ final class DividerRow: NSView {
       pages = FolderDropIn.shownCount(FolderLayout.pages(under: divider).count, of: divider.id, app)
       peekShown = FolderPeek.isShown(divider.id, app: app)
       pickerShown = app.sidebar.iconPickerItemID == divider.id
+      // A preview's copy: the divider at rest (`drawOnly`).
+      if row.drawOnly { (hovered, renaming, dragged, dragLit, peekShown, pickerShown) = (false, false, false, false, false, false) }
     }
   }
 
@@ -245,6 +256,7 @@ final class DividerRow: NSView {
       if toldCollapsed != nil { NSAccessibility.post(element: self, notification: .valueChanged) }
       toldCollapsed = shown.collapsed
     }
+    guard !drawOnly else { return }
     peek.update(anchor: self, id: divider.id, isPresented: shown.peekShown, app: app)
     let item = divider
     iconPicker.update(anchor: self, id: item.id, app: app, selected: { [weak item] in item?.icon }, pick: { [weak self, weak item] icon in
@@ -256,9 +268,11 @@ final class DividerRow: NSView {
 
   private func observe() {
     setAccessibilityIdentifier("dividerRow.\(divider.id.uuidString)")
-    ViewAnchors.tag(self, "dividerRow.\(divider.id.uuidString)")
-    ViewAnchors.tag(more, "dividerRow.options.\(divider.id.uuidString)")
-    ViewAnchors.tag(caret, "dividerRow.caret.\(divider.id.uuidString)")
+    if !drawOnly {
+      ViewAnchors.tag(self, "dividerRow.\(divider.id.uuidString)")
+      ViewAnchors.tag(more, "dividerRow.options.\(divider.id.uuidString)")
+      ViewAnchors.tag(caret, "dividerRow.caret.\(divider.id.uuidString)")
+    }
     dropIn.show(divider.id)
     observation?.cancel()
     observation = nil
@@ -547,6 +561,7 @@ final class DividerRow: NSView {
 
   // Pointer action: folder-menu
   override func menu(for event: NSEvent) -> NSMenu? {
+    guard !drawOnly else { return nil }
     return Menus.menu(DividerMenu.items(for: divider, folder: folder, app: app))
   }
 }

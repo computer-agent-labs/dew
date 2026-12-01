@@ -46,7 +46,8 @@ struct RowContent {
   /// in another workspace's list: a different key, no view reused.
   var switchKey = 0
   /// A swipe preview's page row (`TabRow.drawOnly`): drawn only, observing only while its preview is on screen;
-  /// false for the list's rows and with `DEW_PREVIEW_ROWS_FULL=1`.
+  /// false for the list's rows and with `DEW_PREVIEW_ROWS_FULL=1`. A preview's folder and divider rows are always drawn
+  /// only (`FolderRow.drawOnly`): a full copy acted on the list's rename, peek and icon picker beside the real row.
   var drawOnly = false
   /// A copy VoiceOver doesn't read (`.accessibilityHidden(true)`): its host shows no children.
   var accessibilityHidden = false
@@ -75,18 +76,18 @@ struct RowContent {
                         inputs: inputs, drawOnly: drawOnly)
     case let .folder(folder, card):
       if let card {
-        if let carded = current as? CardedFolderRow {
+        if let carded = current as? CardedFolderRow, carded.row.drawOnly == drawOnly {
           carded.row.show(folder)
           carded.show(card)
           return carded
         }
-        return CardedFolderRow(app: app, row: FolderRow(app: app, folder: folder), edges: card)
+        return CardedFolderRow(app: app, row: FolderRow(app: app, folder: folder, drawOnly: drawOnly), edges: card)
       }
-      if let row = current as? FolderRow {
+      if let row = current as? FolderRow, row.drawOnly == drawOnly {
         row.show(folder)
         return row
       }
-      return FolderRow(app: app, folder: folder)
+      return FolderRow(app: app, folder: folder, drawOnly: drawOnly)
     case let .sectionLabel(section, atTop):
       if let label = current as? SectionLabel {
         label.show(section, atTop: atTop)
@@ -100,11 +101,11 @@ struct RowContent {
       }
       return CreatePageRow(app: app, section: section)
     case let .divider(divider, folder, card):
-      if let row = current as? DividerRow {
+      if let row = current as? DividerRow, row.drawOnly == drawOnly {
         row.show(divider, folder: folder, card: card)
         return row
       }
-      return DividerRow(app: app, divider: divider, folder: folder, card: card)
+      return DividerRow(app: app, divider: divider, folder: folder, card: card, drawOnly: drawOnly)
     case .emptyDropArea(let section):
       if let area = current as? EmptyDropArea {
         area.show(section)

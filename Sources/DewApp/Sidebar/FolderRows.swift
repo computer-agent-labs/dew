@@ -49,7 +49,7 @@ final class FolderRow: NSView {
   private(set) var folder: PageFolder
   private let fill = StillLayer()
   private let emboss = Emboss()
-  private let caret = TabActionButton(symbol: "arrowtriangle.right.fill", managesTransform: false)
+  private let caret: TabActionButton
   private let icon = FolderIcon()
   /// The closed folder's drop-in: its icon's anchor, bounce and the row's glow; and its count's roll.
   private let dropIn = DropIn()
@@ -63,8 +63,8 @@ final class FolderRow: NSView {
   private let iconPicker = IconPickerPresenter()
   private var wasCollapsed: Bool?
   /// On hover: ⋯ (the folder's menu) and ✓ (mark its pages done); renaming: the field and Save / Cancel.
-  private let more = TabActionButton(symbol: "ellipsis", rotation: -.pi / 2)
-  private let doneButton = TabActionButton(symbol: "checkmark")
+  private let more: TabActionButton
+  private let doneButton: TabActionButton
   private var renameField: SidebarNSTextField?
   /// Its field going while the rename goes on (the row hidden): that end of editing renames nothing.
   private var droppingField = false
@@ -90,15 +90,26 @@ final class FolderRow: NSView {
   private var hoveringDone = false
   private let strike = Strikethrough()
   private var shownName: String?
+  /// A swipe preview's copy (`WorkspaceColumnPreview`, as `TabRow.drawOnly`): drawn only. It shows the folder as the list
+  /// does at rest and takes no part in what the list's own row does for it: no rename field, peek or icon picker (each
+  /// would take the keyboard or the key window from the real row's), no hover, pointer, tooltips, menu or UI anchors.
+  let drawOnly: Bool
 
-  init(app: AppState, folder: PageFolder) {
+  init(app: AppState, folder: PageFolder, drawOnly: Bool = false) {
     let launchTally = LaunchTally.begin()
     defer { LaunchTally.end("folderRow.init", launchTally) }
     self.app = app
     self.folder = folder
+    self.drawOnly = drawOnly
+    // A draw-only row's buttons take no pointer and have no hover area (`TabActionButton.drawOnly`).
+    caret = TabActionButton(symbol: "arrowtriangle.right.fill", managesTransform: false, drawOnly: drawOnly)
+    more = TabActionButton(symbol: "ellipsis", rotation: -.pi / 2, drawOnly: drawOnly)
+    doneButton = TabActionButton(symbol: "checkmark", drawOnly: drawOnly)
     super.init(frame: .zero)
-    ToolTipLane.mark(self)  // `FolderRowView`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
-    pointer = Pointer(on: self)
+    if !drawOnly {
+      ToolTipLane.mark(self)  // `FolderRowView`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
+      pointer = Pointer(on: self)
+    }
     wantsLayer = true
     fill.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(emboss.shadow)
@@ -133,6 +144,9 @@ final class FolderRow: NSView {
       // `hoveringDone` back to false after the click.
       self.setHoveringDone(false)
     }
+    save.action = { [weak self] in self?.commitRename() }
+    defer { observe() }
+    guard !drawOnly else { return }
     doneButton.onHover = { [weak self] on in self?.setHoveringDone(on) }
     doneTip = ToolTip(on: doneButton, app: app, text: { "Mark the folder's pages as done" }, side: .trailing)
     // `dewToolTipRowHovered(hovered)`: only while the list has the row under the pointer.
@@ -143,8 +157,6 @@ final class FolderRow: NSView {
                                  font: { .systemFont(ofSize: 13, weight: .semibold) }, side: .trailing)
     nameTip?.rowHovered = { [weak self] in self?.hovered }
     nameTip?.hiddenWhen = { [weak self] in self.map { $0.folder.isCollapsed && !FolderLayout.pages(in: $0.folder).isEmpty } ?? false }
-    save.action = { [weak self] in self?.commitRename() }
-    observe()
   }
 
   @available(*, unavailable)
@@ -185,8 +197,8 @@ final class FolderRow: NSView {
     if window == nil {
       peek.close(animated: false)
       peek.forget()
-      // `onDisappear`.
-      if app.sidebar.folderButtonHoverID == folder.id { app.sidebar.folderButtonHoverID = nil }
+      // `onDisappear`. (A preview's copy never had the ✓ hovered: the list's row may have it.)
+      if !drawOnly, app.sidebar.folderButtonHoverID == folder.id { app.sidebar.folderButtonHoverID = nil }
     } else {
       sync()
       needsLayout = true
@@ -225,7 +237,7 @@ final class FolderRow: NSView {
   func show(_ folder: PageFolder) {
     guard folder !== self.folder else { return }
     // A reused cell handed another folder with the pointer on the ✓ (`onChange(of: folder.id)`).
-    if app.sidebar.folderButtonHoverID == self.folder.id { app.sidebar.folderButtonHoverID = nil }
+    if !drawOnly, app.sidebar.folderButtonHoverID == self.folder.id { app.sidebar.folderButtonHoverID = nil }
     hoveringDone = false
     self.folder = folder
     wasCollapsed = nil
@@ -234,10 +246,12 @@ final class FolderRow: NSView {
 
   private func observe() {
     setAccessibilityIdentifier("folderRow.\(folder.id.uuidString)")
-    ViewAnchors.tag(self, "folderRow.\(folder.id.uuidString)")
-    for (view, name) in [(caret, "caret"), (icon, "icon")] as [(NSView, String)] {
-      ViewAnchors.untag(view)
-      ViewAnchors.tag(view, "folderRow.\(name).\(folder.id.uuidString)")
+    if !drawOnly {
+      ViewAnchors.tag(self, "folderRow.\(folder.id.uuidString)")
+      for (view, name) in [(caret, "caret"), (icon, "icon")] as [(NSView, String)] {
+        ViewAnchors.untag(view)
+        ViewAnchors.tag(view, "folderRow.\(name).\(folder.id.uuidString)")
+      }
     }
     dropIn.show(folder.id)
     observation?.cancel()
@@ -312,6 +326,10 @@ final class FolderRow: NSView {
       renaming = app.sidebar.renamingFolderItemID == folder.id
       peekShown = FolderPeek.isShown(folder.id, app: app)
       pickerShown = app.sidebar.iconPickerItemID == folder.id
+      // A preview's copy: the folder at rest (`drawOnly`).
+      if row.drawOnly {
+        (hovered, dragged, dragLit, holdTarget, renaming, peekShown, pickerShown) = (false, false, false, false, false, false, false)
+      }
     }
   }
 
@@ -327,6 +345,7 @@ final class FolderRow: NSView {
       if toldCollapsed != nil { NSAccessibility.post(element: self, notification: .valueChanged) }
       toldCollapsed = shown.collapsed
     }
+    guard !drawOnly else { return }
     peek.update(anchor: self, id: folder.id, isPresented: shown.peekShown, app: app)
     let item = folder
     iconPicker.update(anchor: self, id: item.id, app: app, selected: { [weak item] in item?.icon }, pick: { [weak self, weak item] icon in
@@ -602,6 +621,7 @@ final class FolderRow: NSView {
 
   // Pointer action: folder-menu
   override func menu(for event: NSEvent) -> NSMenu? {
+    guard !drawOnly else { return nil }
     return Menus.menu(FolderMenu.items(for: folder, app: app))
   }
 }

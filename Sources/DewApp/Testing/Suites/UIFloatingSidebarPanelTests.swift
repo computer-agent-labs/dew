@@ -258,6 +258,8 @@ extension UISuites {
            requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      // In the people's sidebar: a swipe preview's copy of the folder's row opened a second picker (`FolderRow.drawOnly`).
+      try workspaceRowOn(ctx, app)
       let layout = app.layout
       if layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
       let t = try await ctx.workspace(d, "Floating icon", tree: [("f1", [])])

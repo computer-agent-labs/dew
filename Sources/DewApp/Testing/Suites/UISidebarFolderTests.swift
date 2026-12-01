@@ -17,8 +17,10 @@ extension UISuites {
     s.test("folders: New Folder from the empty space's menu; pages dragged in sit on its card in line with its icon; closed, the shown page peeks out; ✓ asks, then one Undo",
            requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      // The people's sidebar: its workspace row's swipe previews once made a second row for the folder, whose own name
+      // field took the keys ("Reading" ended as "R"), and whose own peek or icon picker closed the real row's.
+      try workspaceRowOn(ctx, app)
       let t = try await ctx.workspace(d, "Folders", tree: [("a", []), ("b", ["b1"]), ("c", [])])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
       @MainActor func page(_ name: String) throws -> BrowserTab { try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == t[name] }, name) }
@@ -40,6 +42,7 @@ extension UISuites {
       ctx.expect(env.modals.modal == nil, "no shortcut ran while the name was typed", "\(env.modals.modal.map(\.screenName) ?? "")")
       await E2EInput.press(.returnKey, in: w)
       try await ctx.waitUntil("renamed", timeout: 2) { folder.name == "Reading" }
+      ctx.capture(w, "folders-new-folder-named")
       ctx.expect(FolderLayout.pages(in: folder).isEmpty, "empty at first")
 
       // 2. A page dragged onto the empty folder's drop area goes in.
@@ -1011,8 +1014,8 @@ extension UISuites {
     s.test("folders: resting on a closed folder peeks into it; typing picks the first match, Return shows it under the still-closed folder; Esc and leaving close it",
            requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
       let t = try await ctx.workspace(d, "Folder peek", tree: [("a", []), ("b", []), ("c", []), ("d", [])])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
       let pages = try t.order.map { id in try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == id }, "page") }
@@ -1138,8 +1141,8 @@ extension UISuites {
     s.test("folders: a locked folder closed by a click, the pointer still on its row, peeks into it; opened again, the peek goes; closed again, it peeks again",
            requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
       let t = try await ctx.workspace(d, "Locked peek", tree: [("a", ["a1", "a2", "a3", "a4"]), ("r", [])])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
       let locked = try ctx.unwrap(UUID(uuidString: t["a"]).flatMap(app.findTab), "page a")
