@@ -77,6 +77,8 @@ final class MiniWindowRegistry {
   func open(tab: BrowserTab, app: AppState, index: Int, external: Bool = false, alreadyOpen: Bool = false,
             screen: NSScreen? = nil, ordersFront: Bool = true, deferSwiftUIChrome: Bool = false) {
     guard !app.requiresSignIn else { return }
+    // An agent thread's chat stays in the hub, whatever asked (`DewPage.canPopOut`): a mini-window would be empty.
+    guard controllers[tab.id] != nil || DewPage.canPopOut(tab.url) else { return }
     if let existing = controllers[tab.id] {
       // The same link again while its page shows here: still the link's own page (or still the one found open). Asked
       // for on another display (⌥⌘N's bar there, or a link with the display in use there), it moves there — not out of

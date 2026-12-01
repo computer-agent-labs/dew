@@ -797,6 +797,12 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 
   /// An open page picked in ⌥⌘N's bar: shown in a mini-window on `screen` (the bar's), Dew brought forward with it.
   func openInMiniWindow(_ tab: BrowserTab, screen: NSScreen? = nil) {
+    // An agent thread's chat stays in the hub (`DewPage.canPopOut`): picked there, it shows in the main window.
+    guard DewPage.canPopOut(tab.url) || miniWindows.isOpen(tab) else {
+      app.actions.goToTab(tab)
+      app.services.windows?.showActiveWindow()
+      return
+    }
     miniWindows.open(tab: tab, app: app, index: 0, screen: screen, ordersFront: false)
     app.refreshDisplayedTabs(immediately: true)
     miniWindows.bringForward(tabID: tab.id)

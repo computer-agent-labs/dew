@@ -568,20 +568,23 @@ extension Commands {
       },
 
       CommandDefinition(.toggleMainPagePopOut, row: { env in
-        CommandRow(title: "Toggle main page in mini-window", icon: .symbol("pip"), disabled: env.context.primaryTabID == nil, category: .miniWindow,
-                   keywords: "open close mini window mini-window", priority: .low)
+        // An agent thread's chat stays in the hub (`DewPage.canPopOut`): the row is off, the key does nothing.
+        let target = env.context.miniWindowOrPrimaryTabID.flatMap(env.context.tab)
+        return CommandRow(title: "Toggle main page in mini-window", icon: .symbol("pip"), disabled: target?.canToggleMiniWindow != true,
+                          category: .miniWindow, keywords: "open close mini window mini-window", priority: .low)
       }) { inv in
-        guard let tabID = inv.tabID(.miniWindowAndPrimaryTab), let tab = inv.context.tab(tabID) else { return }
+        guard let tabID = inv.tabID(.miniWindowAndPrimaryTab), let tab = inv.context.tab(tabID), tab.canToggleMiniWindow else { return }
         inv.context.setPoppedOut(tabID, !tab.isPoppedOut)
       },
 
       CommandDefinition(.toggleSidePagePopOut, row: { env in
-        CommandRow(title: "Toggle side page in mini-window", icon: .symbol("pip"),
-                   disabled: env.context.miniWindowTabID == nil && env.context.secondaryTabID == nil, shiftOption: true,
-                   category: .miniWindow, keywords: "open close mini window mini-window", priority: .low)
+        let target = (env.context.miniWindowTabID ?? env.context.secondaryTabID).flatMap(env.context.tab)
+        return CommandRow(title: "Toggle side page in mini-window", icon: .symbol("pip"), disabled: target?.canToggleMiniWindow != true,
+                          shiftOption: true, category: .miniWindow, keywords: "open close mini window mini-window", priority: .low)
       }) { inv in
-        // In a mini-window, its page goes back (as ⌥O): the same keys twice put a side page back where it was.
-        guard let tabID = inv.tabID(.miniWindowAndSecondaryTab), let tab = inv.context.tab(tabID) else { return }
+        // In a mini-window, its page goes back (as ⌥O): the same keys twice put a side page back where it was. An agent
+        // thread's chat beside the page stays there.
+        guard let tabID = inv.tabID(.miniWindowAndSecondaryTab), let tab = inv.context.tab(tabID), tab.canToggleMiniWindow else { return }
         inv.context.setPoppedOut(tabID, !tab.isPoppedOut)
       },
 

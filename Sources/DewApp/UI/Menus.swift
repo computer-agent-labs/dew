@@ -215,7 +215,8 @@ enum TabRowMenu {
     if tab.liveState.miniWindowID != nil {
       items.append(.button("Return to main window", systemImage: "pip.exit") { app.effects.returnFromMiniWindow(tab) })
     } else {
-      items.append(.button("Open in mini-window", systemImage: "pip") { app.effects.openMiniWindows(for: [tab]) })
+      // Not an agent thread's chat: it stays in the hub (`DewPage.canPopOut`).
+      items.append(.button("Open in mini-window", systemImage: "pip", enabled: DewPage.canPopOut(tab.url)) { app.effects.openMiniWindows(for: [tab]) })
     }
     if !isSelectMode, app.actions.editsApplets(in: workspace) {
       items.append(.button("Add to Favorites", systemImage: "star", enabled: app.actions.canPinAsApplet(tab)) { app.actions.pinAsApplet(tab) })

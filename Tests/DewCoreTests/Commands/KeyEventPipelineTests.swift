@@ -295,6 +295,32 @@ final class KeyEventPipelineTests: XCTestCase {
                    ["setPoppedOut(\(side),true)", "setPoppedOut(\(side),false)", "setPoppedOut(\(main),false)"])
   }
 
+  /// An agent thread's chat stays in the hub: ⌥O and ⇧⌥O on it do nothing, their rows are off; a page beside it still
+  /// pops out, and one in a mini-window anyway still comes back.
+  func testPopOutKeysLeaveAnAgentThreadInTheHub() {
+    let thread = context.tabs[0].id, side = context.tabs[1].id
+    context.tabs[0].url = DewPage.agentThreadURL(UUID())
+    context.primaryTabID = thread
+    context.secondaryTabID = side
+    XCTAssertEqual(press("o", .option, page).down, .consume, "the key is Dew's, and does nothing")
+    XCTAssertEqual(env.row(.toggleMainPagePopOut)?.disabled, true)
+    XCTAssertEqual(env.row(.toggleSidePagePopOut)?.disabled, false, "the page beside it pops out")
+    XCTAssertEqual(press("o", [.option, .shift], page).down, .consume)
+    // The thread beside a page: ⇧⌥O leaves it.
+    context.tabs[1].isPoppedOut = false
+    context.tabs[1].url = DewPage.agentThreadURL(UUID())
+    context.tabs[0].url = URL(string: "https://example.com")
+    XCTAssertEqual(env.row(.toggleSidePagePopOut)?.disabled, true)
+    XCTAssertEqual(press("o", [.option, .shift], page).down, .consume)
+    // A thread in a mini-window anyway (the defensive check): ⌥O there brings it back.
+    context.tabs[1].isPoppedOut = true
+    context.miniWindowTabID = side
+    let mini = KeyboardFocusSnapshot(window: .miniWindow(tabID: side), responder: .window)
+    XCTAssertEqual(env.row(.toggleMainPagePopOut)?.disabled, false)
+    XCTAssertEqual(press("o", .option, mini).down, .consume)
+    XCTAssertEqual(context.log.filter { $0.hasPrefix("setPoppedOut") }, ["setPoppedOut(\(side),true)", "setPoppedOut(\(side),false)"])
+  }
+
   func testOverrideKeyGivesDewTheKeyWhileTyping() {
     flags(.function)
     XCTAssertTrue(env.keyboard.overrideMode)

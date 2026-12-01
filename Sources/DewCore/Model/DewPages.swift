@@ -44,4 +44,11 @@ public enum DewPage: String, CaseIterable, Sendable {
     guard let url, BrowserTab.isInternal(url), let host = url.host()?.lowercased() else { return nil }
     return DewPage(rawValue: host)
   }
+
+  /// Whether the page at `url` may go into a mini-window. Not an agent thread's chat: a mini-window holds a web page, and
+  /// the chat stays in the Agents hub. ⌥O, ⇧⌥O, the row's Open in mini-window, a drag out of the window and Dew Agent's
+  /// / `dew run`'s pop-out leave it where it is. Only the way out is shut: should one be in a mini-window anyway, ⌥O
+  /// still brings it back (`TabSummary.canToggleMiniWindow`, a defensive check; `miniWindowID` isn't saved, so none
+  /// comes back from before).
+  public static func canPopOut(_ url: URL?) -> Bool { page(url) != .agentThread }
 }

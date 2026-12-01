@@ -72,6 +72,9 @@ public struct TabSummary: Identifiable, Hashable, Sendable {
     self.isPrivate = isPrivate || privateWorkspaceID != nil; self.privateWorkspaceID = privateWorkspaceID
   }
 
+  /// It may go into a mini-window (`DewPage.canPopOut`), or it's in one and may come back.
+  public var canToggleMiniWindow: Bool { isPoppedOut || DewPage.canPopOut(url) }
+
   /// `dew://newpage…` (or SigmaOS's `sigma://newpage…`).
   public var isNewPage: Bool { url.map { BrowserTab.isNewPageAddress($0.absoluteString) } ?? false }
 

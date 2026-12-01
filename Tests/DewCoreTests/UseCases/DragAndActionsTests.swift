@@ -808,6 +808,16 @@ final class TabDragRulesTests: XCTestCase {
     XCTAssertEqual(TabDropResolver.dropOutsideWindow(session: s2, actions: actions, effects: effects), .miniWindowConfirmationRequested)
     effects.confirmations.last?.buttons.first?.action()
     XCTAssertEqual(effects.miniWindowRequests.last?.count, 5, "“Open N pages” works after the drag ended (fixed bug)")
+    // An agent thread's chat stays in the hub: alone, nothing opens; with pages, only they go.
+    let thread = Fixture.tab(DewPage.agentThreadURL(UUID()).absoluteString, title: "chat", in: ws)
+    ws.liveState.selection = []
+    let requests = effects.miniWindowRequests.count
+    XCTAssertEqual(TabDropResolver.dropOutsideWindow(session: TabDragSession(draggingTab: thread), actions: actions, effects: effects), .cancelled)
+    XCTAssertEqual(effects.miniWindowRequests.count, requests, "no mini-window for the chat")
+    let b = tab("b")
+    actions.toggleSelection(thread); actions.toggleSelection(b)
+    TabDropResolver.dropOutsideWindow(session: TabDragSession(draggingTab: thread), actions: actions, effects: effects)
+    XCTAssertEqual(effects.miniWindowRequests.last?.map(\.title), ["b"], "the page beside it goes, the chat stays")
   }
 
   func testWorkspaceDragReorders() {

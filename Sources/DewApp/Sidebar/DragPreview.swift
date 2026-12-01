@@ -132,7 +132,11 @@ final class TabDragPreview: NSView {
   private var shown: Shown
 
   private static func read(app: AppState, session: TabDragSession) -> Shown {
-    Shown(isOutside: session.isOutsideWindow, holding: session.attachTarget != nil, count: session.selectedTabs.count, background: app.palette.background, accent: app.palette.accent)
+    // Out of the window it shows as the mini-windows it becomes. An agent thread's chat stays in the hub
+    // (`TabDropResolver.dropOutsideWindow`): it isn't counted there, and chats alone stay a row.
+    let outside = session.isOutsideWindow && session.roots.contains { DewPage.canPopOut($0.url) }
+    let count = outside ? session.selectedTabs.filter { DewPage.canPopOut($0.url) }.count : session.selectedTabs.count
+    return Shown(isOutside: outside, holding: session.attachTarget != nil, count: count, background: app.palette.background, accent: app.palette.accent)
   }
 
   /// A dragged folder's or divider's icon (`FolderItemIcon`) instead of a page's favicon, in the row and the mini-window.

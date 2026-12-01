@@ -502,17 +502,19 @@ public enum TabDropResolver {
     }
   }
 
-  /// Released outside the main window → mini-windows (alert when more than 3 roots).
+  /// Released outside the main window → mini-windows (alert when more than 3 roots). An agent thread's chat stays in the
+  /// hub (`DewPage.canPopOut`): only the other pages go; with none, nothing happens.
   @discardableResult
   public static func dropOutsideWindow(session: TabDragSession, actions: BrowserActions, effects: (any ActionEffects)?) -> Outcome {
-    let roots = session.roots
+    let roots = session.roots.filter { DewPage.canPopOut($0.url) }
+    guard !roots.isEmpty else { return .cancelled }
     let workspace = session.draggingTab.workspace
     guard roots.count > 3 else {
       effects?.openMiniWindows(for: roots)
       workspace?.liveState.selection = []
       return .miniWindows(count: roots.count)
     }
-    let dragged = session.draggingTab
+    let dragged = roots.first { $0 === session.draggingTab } ?? roots[0]
     effects?.present(confirmation: .init(
       title: "Open mini-windows",
       message: "\(roots.count) pages will open in their own mini-window",
