@@ -88,16 +88,18 @@ final class WorkspaceRowView: NSView {
              glassOpacity: app.palette.glassFrame ? app.palette.frameGlassFillOpacity(dark: dark) : nil)
     }
 
-    /// The row's tint: the sidebar's colour shifted, not made any more solid. The same hue, saturation and glass fill
-    /// opacity as the sidebar, its HSLuv lightness `panelShift` points deeper in light (never a white wash, which reads
-    /// solid) and lifted in dark, so the row reads apart from the sidebar it opens over.
-    static let panelShift: Double = 6
+    /// The row's tint: the sidebar's colour shifted, not made any more solid, so the row and the sidebar don't blend.
+    /// The same hue, saturation and glass fill opacity as the sidebar, its HSLuv lightness `panelShift` points deeper
+    /// in light (never a white wash, which reads solid) and lifted in dark, so the row reads apart from the sidebar it
+    /// opens over. Light is a quarter softer than dark: 6 deeper there went a little grey.
+    static func panelShift(dark: Bool) -> Double { dark ? 6 : 4.5 }
 
     @MainActor static func panelTint(_ background: NSColor, dark: Bool) -> NSColor {
       guard let appearance = NSAppearance(named: dark ? .darkAqua : .aqua) else { return background }
       let c = background.rgba(for: appearance)
       let hsl = c.hsluv
-      let lightness = max(0, min(100, hsl.lightness + (dark ? panelShift : -panelShift)))
+      let shift = panelShift(dark: dark)
+      let lightness = max(0, min(100, hsl.lightness + (dark ? shift : -shift)))
       return RGBA(hsluv: HSLuvColor(hue: hsl.hue, saturation: hsl.saturation, lightness: lightness), alpha: c.a).nsColor
     }
   }
