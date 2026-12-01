@@ -39,12 +39,22 @@ public enum AgentSite {
   /// The extension whose own pages a site is (`chrome-extension://<id>`, as `site(of:)` gives it): its id.
   public static func extensionID(ofSite site: String) -> String? { ExtensionFrames.extensionID(of: site) }
 
+  /// An extension's own pages as a site (`site(of:)` of any of them).
+  public static func extensionSite(_ id: String) -> String { "chrome-extension://\(id.lowercased())" }
+
   /// What the person knows a site as, wherever Dew shows it (an agent's card, its steps, Settings › Agent access): an
   /// extension's own pages by the extension's name ("Bitwarden (browser extension)"), not its `chrome-extension://`
   /// address, "a browser extension" for one Dew doesn't know; any other site as it is.
   @MainActor public static func shown(_ site: String) -> String {
     guard let id = extensionID(ofSite: site) else { return site }
     return installedExtension(id).map { "\($0.name) (browser extension)" } ?? "a browser extension"
+  }
+
+  /// A site as an agent is told of it (a waiting notice, the questions `dew ui state` and `dew dialog` list): as `shown`,
+  /// but a password manager is "a browser extension". Which manager the person uses is theirs, and the agent may never
+  /// have reached its pages (a frame of it in a page asked); its card names it to the person.
+  @MainActor public static func shownToAgents(_ site: String) -> String {
+    isPasswordManager(site) ? "a browser extension" : shown(site)
   }
 
   /// A page's address as an agent's step shows it: an extension's page by the extension (`shown`), any other as it is.
@@ -266,6 +276,13 @@ public final class AgentGrantStore {
     if current.contains(where: { $0.allowed && !Self.isOnce($0) }) { return .allowed }
     if let once = current.first(where: { $0.allowed && Self.isOnce($0) }) { return .allowedOnce(id: once.id) }
     return .ask
+  }
+
+  /// The extensions among `ids` whose frames in a page (`ExtensionFrames`) this agent may use, where it may use the page:
+  /// those whose own pages it's allowed on (`AgentSite.extensionSite`). Never by an "Allow once" (that was for one
+  /// command on one of its pages), nor a password manager's by an allow on every site (`access`).
+  public func extensionsAllowed(for agent: AgentIdentity, among ids: some Sequence<String>) -> Set<String> {
+    Set(ids.filter { access(for: agent, site: AgentSite.extensionSite($0)) == .allowed })
   }
 
   /// Records the person's latest answer for this agent, site and session: it replaces what they said before (an earlier

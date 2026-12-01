@@ -35,6 +35,13 @@
     if (u) { u.value = e.data.pmFill; u.dispatchEvent(new Event('input', {bubbles: true})); }
     report('pmFilled', e.data.pmFill);
   });
+  // The page can close it ({pmClose: true}), as a manager's menu closes when its field loses the focus.
+  window.addEventListener('message', (e) => {
+    if (!e.data || !e.data.pmClose || !frame) return;
+    frame.getRootNode().host.remove();
+    frame = null;
+    report('pmMenu', 'closed');
+  });
   // A click on a field that already has the focus opens it too, as managers' menus do.
   document.addEventListener('click', (e) => {
     const t = e.target;

@@ -59,12 +59,14 @@ final class AgentQuestion: AgentAsk {
   }
 
   /// "control github.com", "use tools from shop.example", "fully control “fix login”": the question's and the refusals' words.
+  /// `toAgent`: as an agent is told of it, a password manager unnamed (`AgentSite.shownToAgents`).
   var wants: String { Self.wants(kind, site, title: title) }
-  static func wants(_ kind: AgentGrant.Kind, _ site: String, title: String? = nil) -> String {
+  static func wants(_ kind: AgentGrant.Kind, _ site: String, title: String? = nil, toAgent: Bool = false) -> String {
+    let named = toAgent ? AgentSite.shownToAgents(site) : AgentSite.shown(site)
     switch kind {
-    case .tools: return "use tools from \(AgentSite.shown(site))"
+    case .tools: return "use tools from \(named)"
     case .workspace: return "fully control “\(title ?? "a workspace")”"
-    case .control: return "control \(AgentSite.shown(site))"
+    case .control: return "control \(named)"
     }
   }
 
@@ -146,6 +148,13 @@ final class AgentPermissions {
   @ObservationIgnored var drawsAttention = true
 
   private(set) var questions: [AgentQuestion] = []
+  /// When a password manager's question last went: its card stays on screen a moment longer, sliding out.
+  @ObservationIgnored private(set) var managerQuestionWent: Date?
+
+  /// Whether a password manager's question card may be on screen: one is open, or one went within `lingering`.
+  func showsManagerQuestion(lingering: TimeInterval, now: Date = Date()) -> Bool {
+    questions.contains { AgentSite.isPasswordManager($0.site) } || managerQuestionWent.map { now.timeIntervalSince($0) < lingering } ?? false
+  }
   /// "Let Claude Code use Dew?", while it's open.
   private(set) var switchQuestion: AgentSwitchQuestion?
   /// "Codex wants to send example.com a file", one per command waiting.
@@ -237,7 +246,7 @@ final class AgentPermissions {
         && ($0.agent.session == agent.session || $0.agent.sessionKind == .none && agent.sessionKind == .none)
     } ?? open(agent, site, kind, title, thread)
     let limit = Self.isDewAgent(agent) ? "" : " (up to \(Int(Self.waitLimit)) s)"
-    notice("waiting for the person to let \(agent.name) \(AgentQuestion.wants(kind, site, title: title)): Dew is asking them\(limit)")
+    notice("waiting for the person to let \(agent.name) \(AgentQuestion.wants(kind, site, title: title, toAgent: true)): Dew is asking them\(limit)")
     return await wait(on: question, run: agent.run)
   }
 
@@ -418,6 +427,7 @@ final class AgentPermissions {
     // Gone with no answer and nothing that closed it: its while ran out (`scheduleWithdrawal`).
     if ask.ending == nil { ask.ending = AgentAsk.Ending(words: "No answer", byPerson: false) }
     ask.withdrawal?.cancel()
+    if let question = ask as? AgentQuestion, AgentSite.isPasswordManager(question.site) { managerQuestionWent = Date() }
     questions.removeAll { $0 === ask }
     fileQuestions.removeAll { $0 === ask }
     if switchQuestion === ask { switchQuestion = nil }

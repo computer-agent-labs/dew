@@ -1,10 +1,12 @@
 import Foundation
 
-/// Extensions the person lets agents debug: agents never reach an extension's frames, pages or content-script world
-/// (`ExtensionFrames`), except an extension the person loaded themselves (unpacked) and turned on in its menu in
-/// Extensions (⌥E) › Let agents debug. Never a store install, never a password manager, never turned on by an agent or
-/// by Dew. Kept in `ExtensionSettings.agentDebugIDs` (this Mac's, not synced) and checked against the engine's list
-/// every time: one that stops being unpacked, or goes, is off.
+/// Extensions the person lets agents debug. Agents use an extension's frames in a page and its pages
+/// (`ExtensionFrames`) only as the person allows that extension (its own pages' site, per agent;
+/// `AgentGrantStore.extensionsAllowed`); its content-script world, and its frames and pages as a `dew cdp` client's,
+/// only for an extension the person loaded themselves (unpacked) and turned on in its menu in Extensions (⌥E) › Let
+/// agents debug. Never a store install, never a password manager, never turned on by an agent or by Dew. Kept in
+/// `ExtensionSettings.agentDebugIDs` (this Mac's, not synced) and checked against the engine's list every time: one
+/// that stops being unpacked, or goes, is off.
 public enum AgentDebugExtensions {
   /// What an agent's click on the menu item hears (`AgentInput.refused`).
   public static let personOnly = "Only you can let agents debug an extension."

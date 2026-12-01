@@ -9,8 +9,10 @@ import Foundation
 /// closed shadow roots) and the frame's real address; keys from the frame that has the keyboard (the engine's focused
 /// frame). Chrome's own PDF viewer is an extension frame too, and isn't one of these: it's the page's content.
 ///
-/// `opened`: the extensions the person let agents debug (`AgentDebugExtensions`, the extension's menu › Let agents debug),
-/// by id. Their own addresses (`chrome-extension://<id>/…`) aren't refused; every other extension's and the browser's are.
+/// `opened`: the extensions open to the agent, by id: those the person let agents debug (`AgentDebugExtensions`, the
+/// extension's menu › Let agents debug), and those the person allowed the agent as a site (their own pages,
+/// `AgentGrantStore.extensionsAllowed`) where it may use the page. Their own addresses (`chrome-extension://<id>/…`)
+/// aren't refused; every other extension's and the browser's are.
 public enum ExtensionFrames {
   /// What an agent gets back when its input would reach one.
   public static let refusal = "Nothing was sent: that's a browser extension's own part of the page (a password manager's menu, say), "
@@ -68,11 +70,20 @@ public enum ExtensionFrames {
     return nil
   }
 
-  /// What an agent gets back at `address` (the refused frame's, when known): the refusal, and, for an extension the
-  /// person could let agents debug but hasn't (`debuggable`: unpacked, not a password manager), where they'd do it.
-  public static func refusal(at address: String?, debuggable: Set<String>) -> String {
-    guard let id = address.flatMap(extensionID(of:)), debuggable.contains(id) else { return refusal }
-    return refusal + " If it's an extension they're building, they can let agents debug it: right-click it in Extensions (⌥E) › Let agents debug."
+  /// What an agent gets back at `address` (the refused frame's, when known). For an extension the person could allow the
+  /// agent (`allowable`: its name, for one Dew knows that isn't a password manager, whose name stays the person's, where
+  /// Dew asks agents), which one and how: a `dew` command on it asks them (a `dew cdp` client's input never does). For
+  /// one they could let agents debug but haven't (`debuggable`: unpacked, not a password manager), where they'd do that.
+  public static func refusal(at address: String?, debuggable: Set<String>, allowable: (String) -> String? = { _ in nil }) -> String {
+    guard let id = address.flatMap(extensionID(of:)) else { return refusal }
+    var text = refusal
+    if let name = allowable(id) {
+      text = "Nothing was sent: that's a browser extension's own part of the page (\(name)'s), which agents use only where the "
+        + "person allowed both the site and \(name). A `dew` command on it (`dew click`, `dew key`…) asks them. Or press Escape "
+        + "to close it."
+    }
+    guard debuggable.contains(id) else { return text }
+    return text + " If it's an extension they're building, they can let agents debug it: right-click it in Extensions (⌥E) › Let agents debug."
   }
 
   /// Whether keys go into an extension's frame: the frame that has the keyboard (`BrowserHandle.focusedFrameURL`) is one.

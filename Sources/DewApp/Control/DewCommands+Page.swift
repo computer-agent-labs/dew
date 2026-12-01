@@ -322,7 +322,7 @@ extension DewCommands {
       try await refuseExtensionFrame(atX: x, y: y, in: browser)
     case ("Input.dispatchKeyEvent", "keyDown"), ("Input.dispatchKeyEvent", "rawKeyDown"), ("Input.dispatchKeyEvent", "char"), ("Input.insertText", _):
       guard ScopedCDPPolicy.checksInput(method, params: params as [String: Any]) != nil else { return }
-      try refuseExtensionFocus(in: browser)
+      try await refuseExtensionFocus(in: browser)
     default:
       return
     }
@@ -586,10 +586,14 @@ extension DewCommands {
           throw Failure(click == 1 ? "\(point.label) changed as the pointer reached it (\(why)). Nothing was pressed."
                                    : "Completed \(click - 1) of \(count) clicks on \(point.label). The second was not pressed (\(why)).")
         }
-        // Counted as it goes, with nothing awaited between the last check and the event: a page that opens an alert on
-        // mousedown holds this call until it's answered, and the press has reached it by then.
-        // A password manager's menu can open under the pointer as it arrives (a field's hover): checked at the press.
-        try await refuseExtensionFrame(atX: point.x, y: point.y, in: browser)
+        // A password manager's menu can open under the pointer as it arrives (a field's hover): checked at the press. An
+        // extension's frame that asked the person: the target is checked again after (they may have done anything).
+        if try await refuseExtensionFrame(atX: point.x, y: point.y, in: browser), let ready, let why = try await pressCheck(ready, in: browser) {
+          throw Failure(click == 1 ? "\(point.label) changed while Dew asked the person (\(why)). Nothing was pressed."
+                                   : "Completed \(click - 1) of \(count) clicks on \(point.label). The next was not pressed (\(why)).")
+        }
+        // Counted as it goes, with nothing awaited between here and the event: a page that opens an alert on mousedown
+        // holds this call until it's answered, and the press has reached it by then.
         try Task.checkCancellation()
         progress.presses += 1
         report?.pressed += 1

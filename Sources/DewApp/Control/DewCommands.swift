@@ -924,7 +924,9 @@ extension DewCommands {
     case .popup(let b, _): return "popup \(b.state.url?.host ?? "")"
     case .whatsNew: return "What's new"
     case .setupPreview: return "Set Up with Dew's preview (only the person can answer this)"
-    case .agentPermission(let q): return "\(AgentPermissionModalView.title(q)) (only the person can answer this)"
+    // As the agent is told of it: a password manager unnamed (its card names it to the person).
+    case .agentPermission(let q):
+      return "\(AgentPermissionModalView.asker(q.agent)) wants to \(AgentQuestion.wants(q.kind, q.site, title: q.title, toAgent: true)) (only the person can answer this)"
     case .agentSwitch(let q): return "\(AgentSwitchQuestion.title(q.agent)) (only the person can answer this)"
     case .agentFiles(let q): return "\(q.title) (only the person can answer this)"
     }

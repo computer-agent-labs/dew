@@ -892,6 +892,10 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertFalse(AgentSite.isPasswordManager("github.com"))
     XCTAssertEqual(AgentSite.shownAddress(URL(string: "chrome-extension://\(mine)/options.html")!), "Tab Tidy (browser extension)")
     XCTAssertEqual(AgentSite.shownAddress(URL(string: "https://github.com/x")!), "https://github.com/x")
+    // Told to an agent: a password manager unnamed, anything else as shown.
+    XCTAssertEqual(AgentSite.shownToAgents("chrome-extension://\(bitwarden)"), "a browser extension")
+    XCTAssertEqual(AgentSite.shownToAgents("chrome-extension://\(mine)"), "Tab Tidy (browser extension)")
+    XCTAssertEqual(AgentSite.shownToAgents("github.com"), "github.com")
 
     // The card's warning line: an extension that reaches other sites; a
     // password manager says what it holds instead; none for one without such access, or the web.
@@ -1014,8 +1018,18 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertEqual(store.access(for: claude, site: "mail.google.com"), .allowed)
     XCTAssertEqual(store.access(for: claude, site: mine), .allowed, "another extension's pages: a site like any other")
     XCTAssertEqual(store.access(for: claude, site: bitwarden), .ask, "a password manager's own pages ask on their own")
+    // Their frames in a page go by the same answers (`extensionsAllowed`).
+    let ids = ["nngceckbapebfimnlniiiahkandclblb", "kmjfkfpelhgmgoaljcljlfhpkdeikdph"]
+    XCTAssertEqual(store.extensionsAllowed(for: claude, among: ids), ["kmjfkfpelhgmgoaljcljlfhpkdeikdph"], "every site: not the manager's frames")
+    store.record(grant(.once(claude.session, until: Date.distantFuture), site: bitwarden), session: claude.session)
+    XCTAssertEqual(store.extensionsAllowed(for: claude, among: ids), ["kmjfkfpelhgmgoaljcljlfhpkdeikdph"], "an Allow once was for one command")
     store.record(grant(.session(claude.session), site: bitwarden), session: claude.session)
     XCTAssertEqual(store.access(for: claude, site: bitwarden), .allowed, "its own answer covers it")
+    XCTAssertEqual(store.extensionsAllowed(for: claude, among: ids), Set(ids), "and its frames")
+    store.record(grant(.session(claude.session), site: bitwarden, allowed: false), session: claude.session)
+    XCTAssertEqual(store.extensionsAllowed(for: claude, among: ids), ["kmjfkfpelhgmgoaljcljlfhpkdeikdph"], "Don't allow takes it back")
+    store.removeAll(agentKey: claude.key)
+    XCTAssertEqual(store.extensionsAllowed(for: claude, among: ids), [], "every site's, taken back")
   }
 
   func testEverySiteAlwaysCoversEverySiteForThatAgentOnly() {

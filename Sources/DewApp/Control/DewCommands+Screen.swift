@@ -31,6 +31,7 @@ extension DewCommands {
       if args.has("cursor") { throw Failure("--cursor goes with --page or --tab: a window's screenshot leaves the agent's pointer out", code: 2) }
       let window = try screenshotWindow(args)
       try refuseOverPersonsReading(window)
+      try refuseManagerQuestionShown()
       // The extension popup drawn in it that was asked about (nil: none): the picture holds no other.
       var popup: String??
       if let state = windowState(of: window) {
@@ -222,6 +223,15 @@ extension DewCommands {
     return HiddenFromAgents.blanking(image, in: window, also: before)
   }
 
+  /// A password manager's question card names it to the person: no window picture while one may be on screen (open, or
+  /// sliding out, `questionCardCloses`). Checked as a window's capture begins and again in the same turn as the picture,
+  /// which is dropped then (a page's own picture holds no card of Dew's).
+  func refuseManagerQuestionShown() throws {
+    guard delegate?.agentPermissions?.showsManagerQuestion(lingering: Self.questionCardCloses) == true else { return }
+    throw Failure("Dew is asking the person a question its window shows: take the window's picture after they answer it "
+                  + "(a page's own picture, --page, goes now)", code: Self.unansweredCode)
+  }
+
   #if DEBUG || DEW_E2E
   /// Run right before a window's capture, for tests that open something in that moment.
   @MainActor static var e2eBeforeWindowCapture: (@MainActor () async -> Void)?
@@ -247,6 +257,7 @@ extension DewCommands {
     // extension's own page meanwhile.
     try refuseOverPersonsReading(window)
     try refuseMovedPages(in: window)
+    try refuseManagerQuestionShown()
     // An extension popup that opened in the window since its question (an agent's click on a toolbar icon, the person's
     // own): not in this picture.
     if let asked, let state = windowState(of: window), let now = extensionPopupSite(in: state), now != asked {
@@ -375,6 +386,17 @@ extension DewCommands {
                   + "takes no clicks, typing or keys from dew while that card shows", code: AgentExit.asking)
   }
 
+  /// `uiPoint`'s checks of the window again (at `point`, or the keyboard's for nil), after something waited on the person
+  /// (an extension's frame that asked): another question, a card or the person's page may have come up meanwhile.
+  func uiRecheck(at point: NSPoint?, _ verb: String, in window: NSWindow) throws {
+    if let point { try requireNotHidden(at: point, verb, in: window) }
+    try requireNoAgentQuestion()
+    try requireNoPermissionQuestion(in: window)
+    try requireNoNeedsYouCard(at: point, in: window)
+    try requireNoPause()
+    try requireNoKeyRequest()
+  }
+
   nonisolated static let uiUsage = "ui [state | click <x,y> | pick <x,y> <item> | scroll <dy> [--at x,y] | type <text> | key <keys>]"
 
   /// A `dew ui` point (window points from the top-left) in `window`'s own coordinates, its pointer moved there and the
@@ -445,7 +467,15 @@ extension DewCommands {
     var under: (browser: any BrowserHandle, site: String?)?
     if let (browser, inPage) = try pagePoint(point, in: window) {
       under = (browser, AgentSite.site(of: browser.addresses.url ?? browser.state.url))
-      try await refuseExtensionFrame(atX: inPage.x, y: inPage.y, in: browser)
+      // An extension's frame there may ask the person: the window's checks again after, as before any input, and the
+      // same page still under the point, at the same place in it (they may have switched pages, or zoomed, meanwhile).
+      if try await refuseExtensionFrame(atX: inPage.x, y: inPage.y, in: browser) {
+        try uiRecheck(at: point, "click", in: window)
+        guard let (now, at) = try pagePoint(point, in: window), now === browser, abs(at.x - inPage.x) < 1, abs(at.y - inPage.y) < 1 else {
+          throw Failure("Nothing was clicked: the page under that point changed while Dew asked the person. Look again (dew ui state, "
+                        + "dew screenshot), then retry.")
+        }
+      }
     }
     let checked = under
     let closed = try await BackgroundMenuGuard.shared.watching {
@@ -707,8 +737,14 @@ extension DewCommands {
         try? await Task.sleep(for: .milliseconds(50))
       }
       try requireKeysNotInHidden(window, "press keys", key: shortcut)
-      // A page with the keyboard: never into an extension's frame there (Escape goes, to close it).
-      if shortcut.key != .escape || !shortcut.modifiers.isEmpty, let page = try pageWithKeyboard(in: window) { try refuseExtensionFocus(in: page) }
+      // A page with the keyboard: never into an extension's frame there (Escape goes, to close it). One that asked the
+      // person: the window's checks again, and the keyboard still that page's.
+      if shortcut.key != .escape || !shortcut.modifiers.isEmpty, let page = try pageWithKeyboard(in: window),
+         try await refuseExtensionFocus(in: page) {
+        try requireKeysNotInHidden(window, "press keys", key: shortcut)
+        try uiRecheck(at: nil, "press keys", in: window)
+        guard try pageWithKeyboard(in: window) === page else { throw Self.closedWhileAsked }
+      }
       // A corner card may have taken the keyboard since the last key (a Tab onto its button, a click that came up under
       // it): each key is checked, not only the first.
       if index > 0 { try requireNoNeedsYouCard(at: nil, in: window) }
