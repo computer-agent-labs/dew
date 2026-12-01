@@ -23,6 +23,8 @@ public enum LegacyNames {
 
   /// Command ids a saved or synced remap, button or step may still name, with their id now (`CommandID.aliases`).
   public static let commandIDs = ["viewOlderPasswords": "viewDewPasswords"]
+  /// The Keychain service of the T3 Code grant (`KeychainT3GrantStore.service` now). A launch deletes its item.
+  public static let t3GrantService = "com.dewbrowser.macos.t3code-mcp"
   /// The incognito hat's older name, as earlier workspaces store their icon (`Workspace.isIncognitoIcon`).
   public static let incognitoIcon = "older.incognito"
   /// Extensions' built-in choice (password manager, ad blocker) as earlier builds saved it (`ExtensionSettings`).

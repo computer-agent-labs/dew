@@ -204,14 +204,14 @@ MainActor.assumeIsolated {
       try? FileManager.default.removeItem(at: item)
     }
   }
-  // Names an earlier build kept the token's file, the engine's files and the sign-in settings under: renamed before
-  // anything below reads them (the account folder's choice, the engine).
-  LegacyNames.migrate(dataRoot: profile, machineDefaults: AppDelegate.profileDefaults(launchOptions))
   // Data a newer Dew's engine upgraded (`EngineDataMarker`): an older build says so and quits before it touches anything
   // in the folder (its run record, the accounts' folders, the engine).
   NewerEngineGuard.checkBeforeStart(launchOptions)
   // In someone's own Dew the check loads the CEF framework (to read its version), so its time shows apart from the lock's.
   LaunchMarks.mark("main.engineGuardChecked")
+  // Names an earlier build kept the token's file, the engine's files and the sign-in settings under: renamed before
+  // anything below reads them (the account folder's choice, the engine), once NewerEngineGuard let this build run.
+  LegacyNames.migrate(dataRoot: profile, machineDefaults: AppDelegate.profileDefaults(launchOptions))
   // Recorded right before the engine starts inside `makeEngine` so a crash while it starts is this run's too,
   // without blocking the early splash window before AppKit connects to WindowServer.
   LaunchMarks.mark("main.lockTaken")

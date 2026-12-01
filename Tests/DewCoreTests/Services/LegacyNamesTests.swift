@@ -1,3 +1,4 @@
+import Security
 import XCTest
 @testable import DewCore
 
@@ -32,7 +33,9 @@ final class LegacyNamesTests: XCTestCase {
     (try? Data(contentsOf: root.appendingPathComponent(path))).flatMap { String(data: $0, encoding: .utf8) }
   }
 
-  private func migrate() { LegacyNames.migrate(dataRoot: root, machineDefaults: defaults) }
+  func migrate(keychain: FakeKeychain = FakeKeychain()) {
+    LegacyNames.migrate(dataRoot: root, machineDefaults: defaults, keychain: keychain)
+  }
 
   func testTheSessionTokensFileTakesItsNameNow() throws {
     try write(LegacyNames.tokenFile, "dew_ann")
@@ -75,10 +78,11 @@ final class LegacyNamesTests: XCTestCase {
     let profile = Data("profile".utf8)
     defaults.set(profile, forKey: LegacyNames.accountDefaultsPrefix + "profile")
     defaults.set(["ann@x.com"], forKey: LegacyNames.accountDefaultsPrefix + "newAccounts")
-    defaults.set(["kept@x.com"], forKey: DewAccount.newAccountsDefaultsKey)
+    defaults.set(["stale@x.com"], forKey: DewAccount.newAccountsDefaultsKey)
     migrate()
     XCTAssertEqual(defaults.data(forKey: DewAccount.profileDefaultsKey), profile, "still signed in")
-    XCTAssertEqual(defaults.stringArray(forKey: DewAccount.newAccountsDefaultsKey), ["kept@x.com"], "a value under the key now stays")
+    XCTAssertEqual(defaults.stringArray(forKey: DewAccount.newAccountsDefaultsKey), ["ann@x.com"],
+                   "an old key beside a new one was written after the move (an older build since): the newer value")
     for key in ["profile", "newAccounts"] {
       XCTAssertNil(defaults.object(forKey: LegacyNames.accountDefaultsPrefix + key), key)
     }
