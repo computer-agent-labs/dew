@@ -96,6 +96,7 @@ public extension ExtensionsController {
   func installFromWebStore(_ id: String, manifest: String, name: String) async -> (installed: Bool, result: String) {
     (false, "unsupported")
   }
+  func profileFolder(for profile: ProfileKind) async -> URL? { nil }
   var onExtensionPrompt: (@MainActor (any ExtensionPromptRequest) -> Void)? {
     get { nil }
     set {}

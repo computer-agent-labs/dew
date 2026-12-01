@@ -52,6 +52,7 @@ final class ImportExtensionInstallerTests: XCTestCase {
     ], store: store)
     var events: [String] = []
     installer.willInstall = { events.append("will \($0.id)"); return true }
+    installer.prepare = { events.append("prepare \($0.id) calls=\(store.calls.count)") }
     installer.didInstall = { events.append("did \($0.id)") }
     installer.didNotInstall = { events.append("not \($0.id) storePage=\($1)") }
     installer.askApproval = { ext, lines in
@@ -67,11 +68,12 @@ final class ImportExtensionInstallerTests: XCTestCase {
     XCTAssertTrue(finished)
     XCTAssertEqual(store.installed, ["same", "older", "more"], "the one asking for more goes last, after its OK")
     XCTAssertTrue(installer.unfinished.isEmpty)
+    // Each one's own data goes in before its first install call (and only before the first).
     XCTAssertEqual(events, [
-      "will same", "did same",
-      "will more",
-      "will gone", "not gone storePage=false",
-      "will older", "did older",
+      "will same", "prepare same calls=0", "did same",
+      "will more", "prepare more calls=1",
+      "will gone", "prepare gone calls=3", "not gone storePage=false",
+      "will older", "prepare older calls=5", "did older",
       "ask more [\"Change all websites\"]", "did more",
     ])
     XCTAssertEqual(installer.items.map(\.state), [.added, .added, .notOnStore, .added])

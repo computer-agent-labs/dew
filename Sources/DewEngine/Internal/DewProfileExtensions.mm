@@ -327,6 +327,25 @@ bool IsolatedExtensionAllowedInIncognito(NSString* profileID, NSString* identifi
                      }];
 }
 
+- (void)profileFolderForKind:(DewProfileKind)kind
+                   profileID:(NSString*)profileID
+                  completion:(void (^)(NSString* _Nullable path))completion {
+  __block BOOL answered = NO;
+  void (^once)(NSString*) = [^(NSString* path) {
+    if (answered) {
+      return;
+    }
+    answered = YES;
+    completion(path);
+  } copy];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    once(nil);
+  });
+  [self whenProfilePath:kind profileID:profileID run:^(NSString* path) {
+    once(path);
+  }];
+}
+
 /// Installs the Web Store extension `identifier` into the profile, with no page and no question (patch 0035): the store's
 /// signed CRX, checked against `manifest` (a copy's: the same type, and no permission it doesn't ask for). `completion`
 /// gets the patch's status (0: it didn't start), on the main thread, once: Failed "timed out after 180 s" when the

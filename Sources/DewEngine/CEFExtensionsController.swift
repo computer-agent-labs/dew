@@ -249,6 +249,13 @@ final class CEFExtensionsController: ExtensionsController {
     return answer
   }
 
+  func profileFolder(for profile: ProfileKind) async -> URL? {
+    guard let core = engine?.core else { return nil }
+    let (kind, id) = CEFBrowserEngine.coreProfile(profile)
+    let path: String? = await withCheckedContinuation { c in core.profileFolder(kind: kind, profileID: id) { c.resume(returning: $0) } }
+    return path.map { URL(fileURLWithPath: $0, isDirectory: true) }
+  }
+
   func loadUnpacked(at url: URL) async throws -> String {
     guard let core = engine?.core else { throw EngineError.failed("engine gone") }
     let (id, error): (String?, String?) = await withCheckedContinuation { c in

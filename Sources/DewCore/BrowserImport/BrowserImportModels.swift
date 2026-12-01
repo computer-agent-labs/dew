@@ -431,6 +431,9 @@ public struct ImportedExtension: Sendable, Equatable, Identifiable {
   /// Loaded from a folder on the Mac in the other browser ("Load unpacked", developer mode), not from a store: Dew loads
   /// the same folder only when the person adds it (`dew://unpacked-extensions`). Nil for a Web Store extension.
   public var folder: URL?
+  /// Its own data from the other browser (settings, sign-in), staged at import: one per source profile it came from,
+  /// each going to that profile's Dew profile before it's installed (`ImportedExtensionData`). Empty: it starts fresh.
+  public var data: [ImportedExtensionData] = []
   public init(id: String, name: String, iconFile: URL? = nil, manifest: String? = nil, isEnabled: Bool = true, folder: URL? = nil) {
     self.id = id
     self.name = name
@@ -573,7 +576,7 @@ public struct BrowserImportSummary: Sendable, Equatable {
       result.applets += part.applets
       result.cookies += part.cookies
       result.passwords += part.passwords
-      result.extensions += part.extensions.filter { new in !result.extensions.contains { $0.id == new.id } }
+      result.extensions = ImportedExtension.merging(result.extensions, part.extensions)
       // Every profile's "Group N" folders, so Dew Agent names another profile's too.
       result.unnamedFolders += part.unnamedFolders
       result.succeeded.formUnion(part.succeeded)

@@ -1505,6 +1505,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // The profile's own preferences (a `--user-data-dir` profile has its own suite, never the installed app's).
     importer.defaults = Self.profileDefaults(options)
     importer.accountKey = options.accountDirectory?.lastPathComponent ?? ""
+    importer.dataDirectory = options.dataDirectory
     importer.setupIsShowing = { [weak app] in app?.onboarding != nil }
     let importSources = ImportSourcesStore(userDataDirectory: options.dataDirectory)
     importer.onImportApplied = { [weak app] summary in

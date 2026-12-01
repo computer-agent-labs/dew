@@ -56,6 +56,8 @@ final class ImportSystem {
   /// The open account's data folder ("" where the Mac's data isn't divided): an import's unfinished extension installs
   /// resume only for it (`resumeExtensionInstalls`).
   @ObservationIgnored var accountKey = ""
+  /// The data folder (the account's, or a `--user-data-dir` profile's): imported extensions' data is staged in it.
+  @ObservationIgnored var dataDirectory: URL?
   /// The setup is on screen (`AppState.onboarding`): a resumed install run's prompt and toast wait for it to be done.
   @ObservationIgnored var setupIsShowing: () -> Bool = { false }
   /// The installs a launch picked up (`resumeExtensionInstalls`), kept until they're done.
@@ -900,7 +902,19 @@ final class ImportSystem {
     flow.cancelFlag = ImportCancelFlag()
     flow.progress = ImportProgress(total: types.count)
     let cancel = flow.cancelFlag!
-    let importer = BrowserImporter(locator: locator, keyProvider: keys)
+    var reader = BrowserImporter(locator: locator, keyProvider: keys)
+    // The extensions' own data, for the ones the import installs (not ones already in Dew), with Passwords and logins
+    // ticked: staged as it's read.
+    if BrowserImporter.ExtensionDataStaging.wanted(reading: Set(types), ticked: flow.selectedTypes, browser: browser),
+       let root = dataDirectory, let extensions = commands.extensions {
+      let engineMajor = (engine?.versionDescription).flatMap(WebStoreManifest.chromeVersion(fromEngineDescription:))
+        .flatMap { Int($0.split(separator: ".").first ?? "") }
+      reader.extensionData = BrowserImporter.ExtensionDataStaging(
+        folder: ImportExtensionDataSeeder.stagingRoot(in: root).appendingPathComponent(UUID().uuidString, isDirectory: true),
+        skip: Set(extensions.model.installed.map(\.id)), engineMajor: engineMajor,
+        report: { report in importExtensionDataLog.info("extension data staged: \(report.line, privacy: .public)") })
+    }
+    let importer = reader
     let modalID: UUID? = if case .syncBrowserView = env.modals.modal { env.modals.modalID } else { nil }
     // The profiles' count hasn't landed (the import goes on the moment macOS lets Dew in, or a click came first): it
     // waits for that count (or starts one), which lists every profile and ticks them all, so the import doesn't read
@@ -1624,7 +1638,7 @@ extension BrowserImportSummary {
     result.applets += other.applets
     result.cookies += other.cookies
     result.passwords += other.passwords
-    result.extensions += other.extensions.filter { new in !result.extensions.contains { $0.id == new.id } }
+    result.extensions = ImportedExtension.merging(result.extensions, other.extensions)
     result.unnamedFolders += other.unnamedFolders
     result.succeeded.formUnion(other.succeeded)
     for type in other.succeeded { result.failures[type] = nil }

@@ -61,7 +61,13 @@ public struct BrowserImportApplier {
     var summary = BrowserImportSummary(browser: payload.browser)
     summary.succeeded = payload.succeeded
     summary.failures = payload.failures
-    summary.extensions = payload.extensions
+    // Each extension's own data goes to the profile its cookies go to (below).
+    let dataProfile = (profile?.engineProfile).flatMap { if case .isolated(let id) = $0 { id } else { nil } }
+    summary.extensions = payload.extensions.map { ext in
+      var ext = ext
+      for i in ext.data.indices { ext.data[i].isolatedProfileID = dataProfile }
+      return ext
+    }
 
     let history = payload.history
     let bookmarks = payload.bookmarks

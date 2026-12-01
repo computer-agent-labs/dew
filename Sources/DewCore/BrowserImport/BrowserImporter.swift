@@ -10,6 +10,34 @@ public struct BrowserImporter: Sendable {
 
   public let locator: BrowserImportLocator
   public let keyProvider: any SafeStorageKeyProvider
+  /// Where the extensions' own data is staged (`ImportExtensionDataSnapshot`); nil: extensions come without it.
+  public var extensionData: ExtensionDataStaging?
+
+  /// The extensions' own data, copied at import for the ones being installed.
+  public struct ExtensionDataStaging: Sendable {
+    /// This import's staging folder: each profile's in a folder of its own inside.
+    public var folder: URL
+    /// Already in Dew: not installed from the import, so nothing of theirs is copied.
+    public var skip: Set<String>
+    /// Dew's engine's Chromium major version (IndexedDB from a newer one isn't copied).
+    public var engineMajor: Int?
+    /// The log's line for each profile's copy (counts and sizes).
+    public var report: @Sendable (ImportExtensionDataSnapshot.Report) -> Void
+    /// An import copies the extensions' data when it reads Extensions from a Chromium browser with Passwords and logins
+    /// ticked too (their sign-ins go with the sites'); otherwise they install from the store as new. `reading`: the kinds
+    /// read; `ticked`: the kinds ticked (one ticked with nothing counted isn't read).
+    public static func wanted(reading: Set<ImportDataType>, ticked: Set<ImportDataType>, browser: ImportBrowser) -> Bool {
+      let logins = Set(browser.supportedTypes).intersection([.passwords, .cookies])
+      return browser.family == .chromium && reading.contains(.extensions) && !logins.isEmpty && logins.isSubset(of: ticked)
+    }
+
+    public init(folder: URL, skip: Set<String>, engineMajor: Int?, report: @escaping @Sendable (ImportExtensionDataSnapshot.Report) -> Void = { _ in }) {
+      self.folder = folder
+      self.skip = skip
+      self.engineMajor = engineMajor
+      self.report = report
+    }
+  }
 
   public init(locator: BrowserImportLocator = BrowserImportLocator(), keyProvider: any SafeStorageKeyProvider) {
     self.locator = locator
@@ -71,6 +99,17 @@ public struct BrowserImporter: Sendable {
       payload.pageIcons = PageIconReader.read(source, profile: profile.directory, pages: PageIconReader.pages(of: payload))
     }
     return payload
+  }
+
+  /// Copies the own data of the Web Store extensions about to be installed (not ones from folders, not ones already in
+  /// Dew) into the import's staging folder, one folder per source profile.
+  func stageExtensionData(_ extensions: inout [ImportedExtension], profile: URL, staging: ExtensionDataStaging) {
+    let ids = extensions.filter { !$0.isFromFolder && !staging.skip.contains($0.id) }.map(\.id)
+    guard !ids.isEmpty else { return }
+    let folder = staging.folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let (data, report) = ImportExtensionDataSnapshot.stage(ids: ids, profile: profile, into: folder, engineMajor: staging.engineMajor)
+    staging.report(report)
+    for i in extensions.indices { if let one = data[extensions[i].id] { extensions[i].data = [one] } }
   }
 
   // MARK: Safari profiles
@@ -146,7 +185,9 @@ public struct BrowserImporter: Sendable {
       switch type {
       case .history: payload.history = try ChromiumImportReader.history(profile: profile.directory)
       case .bookmarks: payload.bookmarks = try ChromiumImportReader.bookmarks(profile: profile.directory)
-      case .extensions: payload.extensions = try ChromiumImportReader.extensions(profile: profile.directory)
+      case .extensions:
+        payload.extensions = try ChromiumImportReader.extensions(profile: profile.directory)
+        if let staging = extensionData { stageExtensionData(&payload.extensions, profile: profile.directory, staging: staging) }
       case .cookies:
         let cookieDatabase = BrowserImportLocator.chromiumCookieDatabase(in: profile.directory)
         guard FileManager.default.fileExists(atPath: cookieDatabase.path) else { throw ImportFileAccess.missingFileError(cookieDatabase) }

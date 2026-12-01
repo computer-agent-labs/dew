@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "Dew Data Probe",
+  "version": "1.0",
+  "description": "Engine self-test (extdata): an extension's own data (chrome.storage local and sync, IndexedDB, localStorage) put in its profile before it is installed, as an import would. Its service worker records each onInstalled and writes defaults only when it has no settings.",
+  "permissions": ["storage"],
+  "background": {"service_worker": "background.js"}
+}

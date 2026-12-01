@@ -115,13 +115,18 @@ final class BrowserImportApplierTests: XCTestCase {
   /// again: the same Dew profile, nothing twice.
   func testAnotherProfileLandsInADewProfileOfItsName() async throws {
     try fixture.makeChrome()
-    let payload = read(.chrome, [.bookmarks, .session, .cookies])
+    var payload = read(.chrome, [.bookmarks, .session, .cookies])
+    // An extension's own data goes where the profile's cookies go.
+    var ext = ImportedExtension(id: BrowserImportFixtureHome.extensionID, name: "Helper")
+    ext.data = [ImportedExtensionData(folder: URL(fileURLWithPath: "/staged/1"), stores: ["Local Extension Settings/x"])]
+    payload.extensions = [ext]
     let library = BrowserLibrary()
     let database = try AppDatabase.inMemory()
     let applier = BrowserImportApplier(library: library, database: database)
     var sinks: [ProfileKind] = []
     let sink: ([HTTPCookie], ProfileKind) async -> Int = { cookies, profile in sinks.append(profile); return cookies.count }
-    _ = try await applier.apply(payload, into: .personal, cookieSink: sink)
+    let personal = try await applier.apply(payload, into: .personal, cookieSink: sink)
+    payload.extensions[0].data[0].folder = URL(fileURLWithPath: "/staged/2")
     let work = try await applier.apply(payload, into: BrowserImportTarget(profileName: "Work"), cookieSink: sink)
     XCTAssertEqual(work.workspaces, 3, "the same pages on another profile are that profile's own")
     let workProfile = try XCTUnwrap(library.profiles.first { $0.name == "Work" })
@@ -130,6 +135,12 @@ final class BrowserImportApplierTests: XCTestCase {
     XCTAssertEqual(onWork.map { $0.title ?? "" }, ["Bookmarks bar (Work)", "Chrome window 1 (Work)", "Chrome window 2 (Work)"])
     XCTAssertEqual(library.workspaces.filter { $0.profileID == nil }.map { $0.title ?? "" }, ["Bookmarks bar", "Chrome window 1", "Chrome window 2"])
     XCTAssertEqual(sinks, [.shared, .isolated(id: workProfile.id.uuidString)])
+    XCTAssertEqual(personal.extensions.first?.data.map(\.profile), [.shared])
+    XCTAssertEqual(work.extensions.first?.data.map(\.profile), [.isolated(id: workProfile.id.uuidString)])
+    // Both profiles' data stay with the one extension, each for its own profile.
+    let both = try XCTUnwrap(BrowserImportSummary.combined([personal, work]))
+    XCTAssertEqual(both.extensions.count, 1)
+    XCTAssertEqual(both.extensions[0].data.map(\.folder.path), ["/staged/1", "/staged/2"])
     XCTAssertEqual(work.bookmarks, 0, "the same bookmarks are on Shelves already")
     XCTAssertEqual(library.shelves.map(\.title), ["Bar", "Work", "Other"])
 

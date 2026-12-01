@@ -1,5 +1,9 @@
 import AppKit
 import DewCore
+import os
+
+/// The import's extension data (counts, sizes and stores, never what's in them).
+let importExtensionDataLog = Logger(subsystem: "com.dewbrowser.macos", category: "import")
 
 /// The engine and the Chrome Web Store behind an import's installs (`ImportExtensionInstaller`).
 @MainActor
@@ -78,17 +82,45 @@ extension ImportSystem {
   /// behind the window as they would have, with the same toast at the end. Only for the account they were for: another
   /// account's services starting drops the record.
   func resumeExtensionInstalls() {
-    guard let record = PendingExtensionInstalls.load(from: defaults) else { return }
-    let current = record.account == accountKey && !record.items.isEmpty && Date().timeIntervalSince(record.date) < 7 * 86_400
+    let record = PendingExtensionInstalls.load(from: defaults)
+    let current = record.map { $0.account == accountKey && !$0.items.isEmpty && Date().timeIntervalSince($0.date) < 7 * 86_400 } ?? false
+    sweepExtensionData(keep: current ? Set(record!.items.flatMap { $0.data ?? [] }.map(\.folder)) : [])
+    guard let record else { return }
     guard current else { return PendingExtensionInstalls.clear(in: defaults) }  // another account's, or a week old
     guard let extensions = commands.extensions, resumedInstaller == nil else { return }
     for item in record.items where item.defaultPick { extensions.pendingDefaultIDs.insert(item.id) }
     resumedInstaller = startInstalls(record.items.map(\.ext), extensions: extensions, flow: nil)
   }
 
+  /// What puts the extensions' own data in their profiles, and takes it out (`ImportExtensionDataSeeder`).
+  func extensionDataSeeder(_ extensions: ExtensionsSystem) -> ImportExtensionDataSeeder {
+    ImportExtensionDataSeeder(account: accountKey, defaults: defaults,
+                              profileFolder: { [weak extensions] profile in await extensions?.controller.profileFolder(for: profile) },
+                              installedInShared: { [weak extensions] id in extensions?.controller.installed.contains { $0.id == id } ?? false })
+  }
+
+  /// At launch: seeded data of extensions that never came, and staging no pending install needs
+  /// (`ImportExtensionDataSeeder.sweep`), once Chrome's extension list is known (an installed one's data never goes).
+  private func sweepExtensionData(keep: Set<URL>) {
+    guard let extensions = commands.extensions else { return }
+    let seeder = extensionDataSeeder(extensions)
+    let root = dataDirectory.map(ImportExtensionDataSeeder.stagingRoot(in:))
+    guard !seeder.records.isEmpty || root.map({ FileManager.default.fileExists(atPath: $0.path) }) == true else { return }
+    Task { @MainActor [weak extensions] in
+      for _ in 0..<120 {
+        guard let extensions else { return }
+        if extensions.controller.isInstalledListCurrent { break }
+        try? await Task.sleep(for: .milliseconds(500))
+      }
+      guard let extensions, extensions.controller.isInstalledListCurrent, self.accountIsOpen else { return }
+      seeder.sweep(stagingRoot: root, keep: keep)
+    }
+  }
+
   private func startInstalls(_ list: [ImportedExtension], extensions: ExtensionsSystem, flow: ImportFlow?) -> ImportExtensionInstaller {
     let store = webStore ?? EngineWebStoreInstaller(controller: extensions.controller, engineDescription: engine?.versionDescription)
     let installer = ImportExtensionInstaller(extensions: list, store: store)
+    let seeder = extensionDataSeeder(extensions)
     // What's left is written down as it goes, for a quit mid-way (`resumeExtensionInstalls`).
     let note = { [weak self, weak installer, weak extensions] in
       guard let self, let installer else { return }
@@ -103,13 +135,23 @@ extension ImportSystem {
       defer { note() }
       return extensions?.expectImportedInstall(ext) ?? ext.isEnabled
     }
+    // Its own data from the other browser goes in first, so its first run finds it.
+    installer.prepare = { ext in
+      guard !ext.data.isEmpty else { return }
+      let results = await seeder.seed(ext)
+      let line = results.map { "seeded=\($0.seeded.count) skipped=\($0.skipped.count) failed=\($0.failed.count)" }.joined(separator: "; ")
+      importExtensionDataLog.info("extension data \(ext.id, privacy: .public): \(line, privacy: .public)")
+    }
     installer.didInstall = { [weak extensions] ext in
+      seeder.added(ext)
       extensions?.adoptImportedDefault(ext)
       note()
     }
     // Its store page opened: it lands as the import said (on, or off) whether it's late or the person adds it there,
     // announced, since that's the person's own Add. Otherwise a later install of it is an ordinary one.
-    installer.didNotInstall = { [weak extensions] ext, storePage in
+    installer.didNotInstall = { [weak extensions, weak installer] ext, storePage in
+      // Its data by why it didn't come (cut off by a quit or the account closing: kept for the resumed run).
+      seeder.notAdded(ext, state: installer?.items.first { $0.id == ext.id }?.state ?? .declined)
       if storePage {
         extensions?.expectImportedInstall(ext, announce: true)
       } else {
@@ -244,9 +286,13 @@ struct PendingExtensionInstalls: Codable, Equatable {
     var manifest: String?
     var isEnabled: Bool
     var defaultPick: Bool
+    /// Its own data, staged (`ImportedExtension.data`); nil in records from before.
+    var data: [ImportedExtensionData]?
 
     var ext: ImportedExtension {
-      ImportedExtension(id: id, name: name, iconFile: iconPath.map { URL(fileURLWithPath: $0) }, manifest: manifest, isEnabled: isEnabled)
+      var ext = ImportedExtension(id: id, name: name, iconFile: iconPath.map { URL(fileURLWithPath: $0) }, manifest: manifest, isEnabled: isEnabled)
+      ext.data = data ?? []
+      return ext
     }
   }
 
@@ -261,7 +307,7 @@ struct PendingExtensionInstalls: Codable, Equatable {
     guard !unfinished.isEmpty else { return clear(in: defaults, account: account) }
     let items = unfinished.map {
       Item(id: $0.ext.id, name: $0.ext.name, iconPath: $0.ext.iconFile?.path, manifest: $0.ext.manifest,
-           isEnabled: $0.ext.isEnabled, defaultPick: defaultPicks.contains($0.ext.id))
+           isEnabled: $0.ext.isEnabled, defaultPick: defaultPicks.contains($0.ext.id), data: $0.ext.data.isEmpty ? nil : $0.ext.data)
     }
     let record = PendingExtensionInstalls(account: account, items: items, date: Date())
     if let data = try? JSONEncoder().encode(record) { defaults.set(data, forKey: key) }

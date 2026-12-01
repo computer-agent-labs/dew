@@ -1329,6 +1329,10 @@ public enum ExtensionSidePanelLookup: Sendable, Equatable {
   /// install that updates from the store. `manifest`: its manifest.json (another browser's copy will do: an older
   /// version matches as long as the current one asks for no permission it lacks). `result` says why when it didn't.
   func installFromWebStore(_ id: String, manifest: String, name: String) async -> (installed: Bool, result: String)
+  /// The Chromium profile's folder on disk once it's ready (an isolated one not open yet is opened, as a workspace on it
+  /// would); nil when it has none (no account's profiles open, quitting). An import puts an extension's own data there
+  /// before installing it (`ImportExtensionDataSeeding`).
+  func profileFolder(for profile: ProfileKind) async -> URL?
   /// Extensions a workspace with separate cookies should have active, by its isolated profile id
   /// (`ProfileKind.isolated(id:)`). The engine installs them into that profile from the shared profile's copies
   /// (a Web Store install for store extensions, the same directory for unpacked ones), enables them, disables the

@@ -102,6 +102,9 @@ public final class ImportExtensionInstaller {
   @ObservationIgnored let store: any WebStoreInstalling
   /// Before its install: the app sets where it lands and whether it becomes a default; true when it lands on.
   @ObservationIgnored public var willInstall: @MainActor (ImportedExtension) -> Bool = { $0.isEnabled }
+  /// Before its first install (the store's, or its store page when the store can't be reached): the app puts its own
+  /// data from the other browser in place (`ImportExtensionDataSeeder.seed`), so its first run finds it.
+  @ObservationIgnored public var prepare: @MainActor (ImportedExtension) async -> Void = { _ in }
   /// It's in.
   @ObservationIgnored public var didInstall: @MainActor (ImportedExtension) -> Void = { _ in }
   /// It won't come in from here (`storePage`: its page was opened, where the person adds it).
@@ -160,6 +163,7 @@ public final class ImportExtensionInstaller {
     let ext = items[index].ext
     items[index].state = .adding
     items[index].landsOn = willInstall(ext)
+    await prepare(ext)
     if storeUnreachable {
       fallBackToStorePage(index)
       return nil

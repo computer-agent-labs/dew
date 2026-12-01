@@ -461,6 +461,13 @@ NS_SWIFT_UI_ACTOR
 - (void)syncExtensionsOfIsolatedProfile:(NSString*)profileID
                               activeIDs:(NSSet<NSString*>*)activeIDs
                              completion:(void (^)(NSArray<NSString*>* report))completion;
+/// The profile's folder on disk once its Chromium profile is ready (an isolated one not open yet is opened, as a
+/// workspace on it would); nil when it has none (no account's profiles open, quitting) or isn't ready within 30 s. An
+/// import puts an extension's own data there before installing it. Once, on the main thread.
+- (void)profileFolderForKind:(DewProfileKind)kind
+                   profileID:(nullable NSString*)profileID
+                  completion:(void (^)(NSString* _Nullable path))completion
+    NS_SWIFT_NAME(profileFolder(kind:profileID:completion:));
 /// Extensions installed in an isolated profile (diagnostics / tests); nil + error if its management page failed.
 - (void)extensionsOfIsolatedProfile:(NSString*)profileID
                          completion:(void (^)(NSArray<DewExtensionInfo*>* _Nullable list, NSString* _Nullable error))completion;

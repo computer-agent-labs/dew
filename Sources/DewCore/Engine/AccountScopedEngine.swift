@@ -295,6 +295,11 @@ final class AccountScopedExtensions: ExtensionsController {
     return await wrapped.installFromWebStore(id, manifest: manifest, name: name)
   }
 
+  func profileFolder(for profile: ProfileKind) async -> URL? {
+    guard isOpen else { return nil }
+    return await wrapped.profileFolder(for: profile)
+  }
+
   func loadUnpacked(at url: URL) async throws -> String {
     try open()
     return try await wrapped.loadUnpacked(at: url)

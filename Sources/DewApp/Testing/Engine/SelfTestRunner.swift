@@ -209,6 +209,7 @@ final class SelfTestRunner {
     case "chrometabs-multi": await suiteChromeTabsMulti()
     case "webstore": await suiteWebStore()
     case "importext": await suiteImportExtensions()
+    case "extdata": await suiteExtensionData()
     case "drm": await suiteDRM()
     case "quit": await suiteQuit()
     case "cookies": await suiteCookies()
