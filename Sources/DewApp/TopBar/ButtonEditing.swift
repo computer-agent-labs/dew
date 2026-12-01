@@ -437,7 +437,6 @@ struct WhenNeededButton: Identifiable, Hashable {
         guard !BarButtons.applies(b, app: app) else { return nil }
         switch b {
         case .downloads: return "while there are downloads"
-        case .dewAgent: return "while Ask Dew is on"
         // The other built-ins always apply.
         default: return nil
         }

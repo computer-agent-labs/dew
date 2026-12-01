@@ -10,10 +10,10 @@ import Foundation
 ///
 /// Removing a button never removes its command or its shortcut. The buttons that only show when they apply (Picture in
 /// Picture, passwords, translate) aren't in the layout: they keep coming and going as before, next to Copy link
-/// (`TitlePill`). A button in the layout can still be hidden by a rule: downloads with no downloads, Dew Agent while Ask
-/// Dew Agent is off (Settings › AI), a command whose row the command bar doesn't offer now. Hidden by a rule isn't removed:
-/// the button comes back when the rule allows it. A command that can't run here (one of the person's own that's off, for
-/// another workspace, or an AI one with Ask Dew off) doesn't count toward `maxOwnButtons` either.
+/// (`TitlePill`). A button in the layout can still be hidden by a rule: downloads with no downloads, a command whose row
+/// the command bar doesn't offer now (Ask Dew stays with AI off: it opens Settings › AI). Hidden by a rule isn't
+/// removed: the button comes back when the rule allows it. A command that can't run here (one of the person's own
+/// that's off, for another workspace, or an AI one with Ask Dew off) doesn't count toward `maxOwnButtons` either.
 ///
 /// Stored as a list of tokens per place plus the built-ins the person removed (`removed`), so a built-in a later build
 /// adds shows up in its default place instead of reading as removed, and tokens and lists this build doesn't know (a

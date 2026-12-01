@@ -6,14 +6,11 @@ import DewCore
 /// drifts from what the bar always did; anywhere else, and from a "…" list, it runs its command (`BuiltIn.command`).
 @MainActor
 enum BarButtons {
-  /// Whether a built-in's rule lets it show now, in either bar: downloads while there are some, Dew Agent unless Ask Dew is
-  /// off in Settings › AI (it shows while its chat is open or a reword runs, to say so; `A` still says it's off).
+  /// Whether a built-in's rule lets it show now, in either bar: downloads while there are some. Ask Dew always shows,
+  /// AI off too: pressed then, it opens Settings › AI to turn it on.
   static func applies(_ b: ButtonLayout.BuiltIn, app: AppState) -> Bool {
     switch b {
     case .downloads: return app.downloads.hasDownloads
-    case .dewAgent:
-      return (app.rightPanel.showing && app.rightPanel.sideViewType == .assistant) || app.mainPaneTab?.liveState.isDewAgentRewording == true
-        || app.backend?.ai.isOn(.chat) != false
     default: return true
     }
   }

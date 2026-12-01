@@ -576,7 +576,6 @@ final class TopBar: NSView {
     var peek = false
     var dewAgentActive = false
     var rewording = false
-    var showsDewAgent = false
     /// Ask Dew is in the sidebar's row (its default place), not the top bar's buttons.
     var dewAgentInSidebar = true
     var hasWorkspace = false
@@ -659,7 +658,6 @@ final class TopBar: NSView {
     s.peek = ModalLayerPeek.peekShown(app)
     s.dewAgentActive = app.rightPanel.showing && app.rightPanel.sideViewType == .assistant
     s.rewording = app.mainPaneTab?.liveState.isDewAgentRewording == true
-    s.showsDewAgent = s.dewAgentActive || s.rewording || app.backend?.ai.isOn(.chat) != false
     s.dewAgentInSidebar = app.preferences.buttonLayout.place(of: .dewAgent) == .sidebar
     s.hasWorkspace = app.currentWorkspace != nil
     s.splitShowsSide = app.splitScreenShowsSideTab
@@ -1557,7 +1555,8 @@ extension ShellGeometry.Input {
 
 /// Ask Dew (TopBarView.swift's `TopBarDewAgentButton`), in the sidebar's row by default ("Ask Dew" on a raised key,
 /// `make(raised:)`) or in the top bar's buttons: Dew's sparkle, filled in Dew Agent's colour while the chat shows or the page is being reworded (then it pulses); its tooltips;
-/// "Ask Dew" to VoiceOver. Hidden with Ask Dew off in Settings › AI (`BarButtons.applies`, the row's rule).
+/// "Ask Dew" to VoiceOver. It stays with Ask Dew off in Settings › AI: pressed, it opens Settings there
+/// (`AppState.dewAgentChatAction`).
 @MainActor
 enum DewAgentButton {
   /// `raised`: in the sidebar's row, "Ask Dew" on its raised key (`TopBarDewAgentButton(raised: true)`).
