@@ -254,6 +254,25 @@ changes a feature default or touches os_crypt, the cookie store's code or profil
   default changes in the patch. Without the exports the app keeps FedCM off, both sides, as before. Release engines
   have it from `4C4C44AC` on.
 
-- `0056-zero-js-subframe-bootstrap.patch` (depends on `0051` for `blink::DewFormElementIsCandidate`). Moves capture-time broken-link repair (`html_anchor_element.cc`, `hit_test_result.cc`, `event_dispatcher.cc`), trusted-input edit detection + recent input + form-submit / autofocused-input safety net (`event_dispatcher.cc`), print hold (`local_dom_window.cc`, `document.cc`), per-frame native hooks opt-in (`local_dom_window.cc`), and media/EME wake (`html_media_element.cc`, `audio_node.cc`, `media_keys.cc`, `navigator_request_media_key_system_access.cc`, `media_session.cc`) into Blink C++ hooks so clean HTTP subframes run with 0 bytes of Dew JS bootstrap (`window.dew`, `kFrameBootstrap`, Proxies, and capture listeners skipped until lazily armed). Exports `dew_native_broken_link_repair_v1`, `dew_set_trusted_input_callback_v1`, `dew_set_form_submit_callback_v1`, `dew_frame_had_recent_trusted_input_v1`, `dew_native_print_hold_v1`, `dew_set_frame_shown_v1`, `dew_set_frame_native_hooks_v1`, `dew_register_media_wake_v1`, and `dew_capture_media_hooks_v2`. Falls back to the JS bootstrap when absent or disabled via `DEW_ENGINE_NO_NATIVE_BOOTSTRAP=1`.
+- `0056-zero-js-subframe-bootstrap.patch` (engine speed; depends on `0051` for `blink::DewFormElementIsCandidate`). Moves capture-time broken-link repair (`html_anchor_element.cc`, `hit_test_result.cc`, `event_dispatcher.cc`), trusted-input edit detection + recent input + form-submit / autofocused-input safety net (`event_dispatcher.cc`), print hold (`local_dom_window.cc`, `document.cc`), per-frame native hooks opt-in (`local_dom_window.cc`), and media/EME wake (`html_media_element.cc`, `audio_node.cc`, `media_keys.cc`, `navigator_request_media_key_system_access.cc`, `media_session.cc`) into Blink C++ hooks so clean HTTP subframes run with 0 bytes of Dew JS bootstrap (`window.dew`, `kFrameBootstrap`, Proxies, and capture listeners skipped until lazily armed). Exports `dew_native_broken_link_repair_v1`, `dew_set_trusted_input_callback_v1`, `dew_set_form_submit_callback_v1`, `dew_frame_had_recent_trusted_input_v1`, `dew_native_print_hold_v1`, `dew_set_frame_shown_v1`, `dew_set_frame_native_hooks_v1`, `dew_register_media_wake_v1`, and `dew_capture_media_hooks_v2`. Falls back to the JS bootstrap when absent or disabled via `DEW_ENGINE_NO_NATIVE_BOOTSTRAP=1`.
+
+0057 joined the 158 release engine (2026-12-01): engine
+`4C4C44CD-5555-3144-A188-F1E2AAD00904` (`cef_binary_158.0.3+g8c29be2+chromium-158.0.8127.18_macosarm64_codecs_patched_official`),
+the same CEF and Chromium as above, built `--official` with every patch here applied in name order. It changes no
+feature default and touches neither os_crypt, the cookie store's code nor profile storage.
+
+- `0057-devtools-dock-in-page.patch` (DevTools docked in the page's own window, as in Chrome;
+  2026-11-30). CEF's own patch never lets DevTools dock in a CEF browser's window, and CEF makes
+  every Views-hosted page window a popup-type Browser, where Chromium's `DevtoolsUIController` docks nothing. With the
+  export `dew_devtools_dock_v1(1)` (the app calls it after CefInitialize) a Views-hosted CEF window (Dew's own pages and
+  the pop-ups it adopts; not a window Chrome made itself) of normal or popup type that has the DevTools UI controller
+  docks DevTools as Chrome's own windows do: the front end gets `can_dock=true` (its ⋮ Dock side row), docked DevTools
+  goes into the page's window's contents container, and the side and size are Chrome's `devtools.preferences`.
+  `HasDevTools` and `CloseDevTools` see a docked DevTools too (it has no CEF browser host of its own), and while docking
+  is on a DevTools front end's frame with no CEF browser is answered at once as excluded (as Chrome UI's is), not after
+  CEF's 2 s new-browser-info timeout. Four files: `chrome/browser/devtools/devtools_window.cc` (the switch and the
+  export) and CEF's `browser_host_base.cc` (also patched by 0009, 0030 and 0050, in other functions),
+  `browser_info_manager.cc` and `devtools/devtools_window_runner.cc`. No CEF API change. Without the export the app
+  turns nothing on and DevTools keeps its own window. Release engines have it from `4C4C44CD` on.
 
 Each patch is a unified diff relative to `chromium/src` (CEF's own files under `cef/`), applied with `git apply -p1`.

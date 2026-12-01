@@ -4,19 +4,12 @@ A patch here is on main but not yet in the release engine: every update is built
 exactly the commit's top-level `docs/engine-cef-patches/*.patch`, so releases go out without it until the engine train
 builds one with it and its PR moves it up. The app must fall back when the patch's exports are missing.
 
-Waiting now:
+Waiting now: nothing.
 
-- `0057-devtools-dock-in-page.patch` (DevTools docked in the page's own window, as in Chrome). CEF's
-  own patch never lets DevTools dock in a CEF browser's window, and CEF makes every Views-hosted page window a popup-type
-  Browser, where Chromium's `DevtoolsUIController` docks nothing. With the export `dew_devtools_dock_v1(1)` (the app calls
-  it after CefInitialize) a Views-hosted CEF window (Dew's own pages and the pop-ups it adopts; not a window Chrome made
-  itself) of normal or popup type that has the DevTools UI controller docks DevTools as
-  Chrome's own windows do: the front end gets `can_dock=true` (its ⋮ Dock side row), docked DevTools goes into the
-  page's window's contents container, and the side and size are Chrome's `devtools.preferences`. `HasDevTools` and
-  `CloseDevTools` see a docked DevTools too (it has no CEF browser host of its own). Without the export the app turns
-  nothing on and DevTools keeps its own window. No CEF API change; three files.
+On 2026-12-01: 0057 (DevTools docked in the page's own window) moved to the top level (the engine train's move), with
+the official 158 engine that holds it (`4C4C44CD-5555-3144-A188-F1E2AAD00904`); its story is in `../README.md`.
 
-On 2026-11-30: 0051 (form signal v4), 0053 (screen sharing picks a page, a window or a screen), 0055 (FedCM in
+Before that, on 2026-11-30: 0051 (form signal v4), 0053 (screen sharing picks a page, a window or a screen), 0055 (FedCM in
 Dew's windows) and 0056 (zero-JS subframe bootstrap) moved to the top level together, with
 the official 158 engine that holds them (`4C4C44AC-5555-3144-A1FB-C1341F52E081`); their stories are in `../README.md`.
 
