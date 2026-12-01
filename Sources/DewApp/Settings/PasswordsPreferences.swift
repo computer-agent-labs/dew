@@ -205,11 +205,16 @@ final class PasswordManager: NSView {
   /// Flipped, as every frame in it is laid out top-down (a plain view put the header 10 pt above the card's bottom,
   /// under the list).
   private let card = PasswordsFlipped()
+  /// The card's raised glass (one up from Settings' panel), and the toolbar squares' emboss (behind each button, so its
+  /// hover fill shows on it).
+  private lazy var cardGlass = SettingsRaisedCard(app: app)
+  /// The hairline under the pinned header (design rule G12: no raised part inside the card).
+  private let headerLine = StillLayer()
+  private var toolbarGlass: [SettingsEmbossFace] = []
   private let listScroll = NSScrollView()
   private let listColumn = SettingsPage.Flipped()
   private let header = Label(labelWithString: "Saved credentials")
-  private let headerFill = StillLayer()
-  /// The view holding `headerFill`, stacked under the header (a raw sublayer of the card's own layer can be restacked over
+  /// The view holding `headerLine`, stacked under the header (a raw sublayer of the card's own layer can be restacked over
   /// it by AppKit).
   private let headerBack = PasswordsHeaderBack()
   private let empty = WrapLabel(wrappingLabelWithString: "")
@@ -222,7 +227,6 @@ final class PasswordManager: NSView {
   private var observation: StateObservation?
   /// The theme's colours, read by `paletteObservation`, not in `layout()`; its rows and card get them from here.
   private var colors: PaletteColors
-  private var background: NSColor { colors.background }
   private var paletteObservation: StateObservation?
   /// The commands' favicon cache (read once: the rows draw from it).
   private let imageCache: CommandImageCache?
@@ -243,14 +247,19 @@ final class PasswordManager: NSView {
     for (icon, label) in [("plus", "New credential"), ("square.and.arrow.down", "Import passwords from a CSV file"),
                           ("square.and.arrow.up", "Export passwords to a CSV file")] {
       let button = StandardButton()
-      button.scaleAmount = 0.97
+      // No shrink on the press: its emboss (`SettingsEmbossFace`) lies beside it and can't shrink with it.
+      button.scaleAmount = nil
       button.content.wantsLayer = true
       let glyph = StillLayer()
       glyph.name = icon
       button.content.layer?.addSublayer(glyph)
       button.setAccessibilityLabel(label)
       toolbarTips.append(ToolTip(on: button, app: app, text: { label }))  // `.dewToolTip(help)`
+      button.hoveredColor = NSColor.labelColor.opacity(0.06)
       toolbar.append(button)
+      let glass = SettingsEmbossFace()
+      toolbarGlass.append(glass)
+      addSubview(glass)
       addSubview(button)
     }
     toolbar[0].action = { [weak self] in self?.startNew() }
@@ -261,6 +270,8 @@ final class PasswordManager: NSView {
     card.layer?.cornerCurve = .continuous
     card.layer?.masksToBounds = true
     addSubview(card)
+    // Beside the card, under it, not in it: the card clips its list, which cut the glass's emboss shadow.
+    addSubview(cardGlass, positioned: .below, relativeTo: card)
     listScroll.drawsBackground = false
     listScroll.hasVerticalScroller = false
     listScroll.documentView = listColumn
@@ -269,12 +280,10 @@ final class PasswordManager: NSView {
     empty.font = .systemFont(ofSize: 13)
     listColumn.addSubview(empty)
     // The pinned header sits over the scrolling list.
-    headerFill.cornerRadius = 8
-    headerFill.cornerCurve = .continuous
     header.font = .systemFont(ofSize: 15, weight: .semibold)
     card.addSubview(header)
     headerBack.wantsLayer = true
-    headerBack.layer?.addSublayer(headerFill)
+    headerBack.layer?.addSublayer(headerLine)
     card.addSubview(headerBack, positioned: .below, relativeTo: header)
     observation = StateObservation(value: { [weak self] in self?.system.controller.revision }, changed: { [weak self] _ in
       guard let self else { return }
@@ -344,7 +353,7 @@ final class PasswordManager: NSView {
 
   private func showLocked() {
     lockView.isHidden = !locked
-    for v in [search as NSView, card] + toolbar { v.isHidden = locked }
+    for v in [search as NSView, card, cardGlass] + toolbar + toolbarGlass { v.isHidden = locked }
     needsLayout = true
   }
 
@@ -437,10 +446,10 @@ final class PasswordManager: NSView {
     let fs = search.fittingSize
     let bar = max(32, fs.height)
     var x = bounds.width
-    for button in toolbar.reversed() {
+    for (button, glass) in zip(toolbar, toolbarGlass).reversed() {
       x -= 32
       button.frame = CGRect(x: x, y: (bar - 32) / 2, width: 32, height: 32)
-      button.color = background.highlighted(.low)
+      glass.frame = button.frame
       button.radius = 5
       x -= 6
       if let glyph = button.content.layer?.sublayers?.first, let name = glyph.name,
@@ -451,7 +460,7 @@ final class PasswordManager: NSView {
     }
     search.frame = CGRect(x: 0, y: (bar - fs.height) / 2, width: max(0, x), height: fs.height)
     card.frame = CGRect(x: 0, y: bar + 6, width: bounds.width, height: max(0, bounds.height - bar - 6))
-    card.layer?.backgroundColor = background.highlighted(.low).opacity(0.5).cgColor(in: appearance)
+    cardGlass.frame = card.frame
     layoutCard()
   }
 
@@ -459,21 +468,25 @@ final class PasswordManager: NSView {
     let appearance = effectiveAppearance
     let inner = card.bounds.insetBy(dx: 10, dy: 0)
     let detailWidth: CGFloat = detail == nil ? 0 : 460 + 10
-    let listRect = CGRect(x: inner.minX, y: 0, width: max(0, inner.width - detailWidth), height: card.bounds.height)
+    // The list starts under the pinned header: its rows scroll out of sight at the header's bottom edge, never under its
+    // glass, which is see-through to them.
+    let hs = header.intrinsicContentSize
+    let listTop = 10 + hs.height + 20 + 3
+    let listRect = CGRect(x: inner.minX, y: listTop, width: max(0, inner.width - detailWidth), height: max(0, card.bounds.height - listTop))
     LayerMotion.set(listScroll, frame: listRect, animation: animation)
     if let detail {
       detail.frame = CGRect(x: listRect.maxX + 10, y: 10, width: 460, height: max(0, card.bounds.height - 20))
     }
-    // The header: 10 pt from the top, 10 pt in, title 3 semibold on the background a step lighter (r8).
+    // The header: 10 pt from the top, 10 pt in, title 3 semibold, a hairline under it (design rule G7).
     header.textColor = .labelColor
-    let hs = header.intrinsicContentSize
     let headerRect = CGRect(x: listRect.minX, y: 10, width: listRect.width, height: hs.height + 20)
     headerBack.frame = card.bounds
-    LayerMotion.set(headerFill, frame: headerRect, animation: animation)
-    headerFill.backgroundColor = background.highlighted(.low).cgColor(in: appearance)
+    LayerMotion.set(headerLine, frame: CGRect(x: headerRect.minX + 10, y: headerRect.maxY, width: max(0, headerRect.width - 20), height: 1),
+                    animation: animation)
+    headerLine.backgroundColor = SettingsHairline.color(in: appearance)
     header.frame = CGRect(x: headerRect.minX + 10 - 2, y: headerRect.minY + 10, width: hs.width, height: hs.height)
     // The rows under it, 3 pt apart.
-    var y = headerRect.maxY + 3
+    var y: CGFloat = 0
     let w = listRect.width
     if !empty.isHidden {
       empty.textColor = .secondaryLabelColor
@@ -496,6 +509,8 @@ final class PasswordManager: NSView {
 final class PasswordsLock: NSView {
   private let app: AppState
   private let key = StillLayer()
+  /// The lock's raised glass (one up from Settings' panel).
+  private lazy var glass = SettingsRaisedCard(app: app)
   private let title: NSTextField
   private let text: NSTextField
   private let symbol: String
@@ -518,8 +533,7 @@ final class PasswordsLock: NSView {
     colors = PaletteColors(app.palette)
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.cornerRadius = 10
-    layer?.cornerCurve = .continuous
+    addSubview(glass)
     key.cornerRadius = 8
     key.cornerCurve = .continuous
     key.contentsGravity = .center
@@ -550,7 +564,7 @@ final class PasswordsLock: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    layer?.backgroundColor = colors.background.cgColor(in: appearance)
+    glass.frame = bounds
     key.backgroundColor = colors.accent.cgColor(in: appearance)
     if let g = SymbolImages.image(symbol, pointSize: symbolSize, color: colors.background, appearance: appearance, scale: scale) {
       g.apply(to: key)
@@ -700,7 +714,7 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   /// The code row's seconds left (`.caption`, secondary), and the minus button that takes a saved code away while editing.
   private let codeSeconds = Label(labelWithString: "")
   private let removeCode = BasicButton(symbol: "minus.circle")
-  private let removeCodeFill = StillLayer()
+  private let removeCodeFill = SettingsFieldFill()
   private var removeCodeTip: ToolTip?
   /// Ticks the code while it shows (`TimelineView(.periodic(by: 1))`).
   private var codeTicker: Timer?
@@ -714,7 +728,9 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   /// `.dewToolTip(title, side: .leading)` on a field's icon, "Copy …" on its copy button.
   private var iconHosts: [String: NSView] = [:]
   private var fieldTips: [ToolTip] = []
-  private let generatorFill = StillLayer()
+  private let generatorFill = SettingsFieldFill()
+  /// The hairline between the list and this part of the card (design rule G12: no raised card inside a card).
+  private let divider = StillLayer()
   private var buttons: [StandardButton] = []
   private var popover: DewPopover?
   /// Dew Agent's sign-ins with a saved login, while it isn't being edited (`CredentialDetailView`'s row under the fields),
@@ -725,6 +741,7 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     didSet {
       guard colors != oldValue else { return }
       if let save = buttons.last { save.color = colors.accent.opacity(0.3); save.hoveredColor = colors.accent.opacity(0.2) }
+      dewAgentRow?.accent = colors.accent
       needsLayout = true
     }
   }
@@ -733,7 +750,8 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   private struct Field {
     let key: String
     let icon: CALayer
-    let chrome: CALayer
+    /// The field's flat fill (`SettingsFieldFill`).
+    let chrome: SettingsFieldFill
     let text: NSTextField
     let copy: BasicButton
   }
@@ -754,12 +772,7 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     seed = original.flatMap { try? system.controller.store.oneTimeCode(host: $0.host, username: $0.username) }
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.cornerRadius = 10
-    layer?.cornerCurve = .continuous
-    layer?.borderWidth = 1
-    layer?.shadowOpacity = 1
-    layer?.shadowRadius = 10
-    layer?.shadowOffset = Shadow.offset(down: 3, for: layer)
+    layer?.addSublayer(divider)
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(icon)
     heading.font = .systemFont(ofSize: 13, weight: .semibold)
@@ -769,18 +782,14 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     addSubview(statusLabel)
     warning.font = .systemFont(ofSize: 10)
     addSubview(warning)
-    generatorFill.cornerRadius = 7
-    generatorFill.cornerCurve = .continuous
-    layer?.addSublayer(generatorFill)
+    addSubview(generatorFill)
     generator.action = { [weak self] in self?.toggleGenerator() }
     generator.setAccessibilityLabel("Generate secure password")
     generatorTip = ToolTip(on: generator, app: app, text: { "Generate secure password" })
     addSubview(generator)
     codeSeconds.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
     addSubview(codeSeconds)
-    removeCodeFill.cornerRadius = 7
-    removeCodeFill.cornerCurve = .continuous
-    layer?.addSublayer(removeCodeFill)
+    addSubview(removeCodeFill)
     removeCode.action = { [weak self] in
       guard let self else { return }
       self.removingCode = true
@@ -828,7 +837,7 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   private func rebuild() {
     for f in fields {
       f.icon.removeFromSuperlayer()
-      f.chrome.removeFromSuperlayer()
+      f.chrome.removeFromSuperview()
       f.text.removeFromSuperview()
       f.copy.removeFromSuperview()
     }
@@ -852,10 +861,8 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       let iconLayer = StillLayer()
       iconLayer.name = symbol
       layer?.addSublayer(iconLayer)
-      let chrome = StillLayer()
-      chrome.cornerRadius = 7
-      chrome.cornerCurve = .continuous
-      layer?.addSublayer(chrome)
+      let chrome = SettingsFieldFill()
+      addSubview(chrome)
       let text: NSTextField
       if title == Self.codeKey && !editing {
         // Not selectable: ⌘C would put the code on the pasteboard as plain text, not as the copy button's secret.
@@ -968,7 +975,7 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
 
   /// A change of mode or of the status line crossfades on the fast snap: what comes in fades in, what goes fades out.
   private func changeMode(_ change: () -> Void) {
-    LayerMotion.crossfadeContents(self, animation: AnimationPolicy.app(.fastSnap), change)
+    SettingsCrossfade.contents(self, colors: colors, animation: AnimationPolicy.app(.fastSnap), change)
   }
 
   private func save() {
@@ -1083,9 +1090,8 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    layer?.backgroundColor = colors.background.cgColor(in: appearance)
-    layer?.borderColor = NSColor.labelColor.opacity(0.1).cgColor(in: appearance)
-    layer?.shadowColor = NSColor.black.opacity(0.15).cgColor
+    divider.frame = CGRect(x: -5.5, y: 0, width: 1, height: bounds.height)
+    divider.backgroundColor = SettingsHairline.color(in: appearance)
     let inner = bounds.insetBy(dx: 20, dy: 20)
     var y = inner.minY
     // The header: 32 pt high, 7 pt under it.
@@ -1117,7 +1123,6 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
         let box = CGSize(width: gs.width + 16, height: gs.height + 12)
         let rect = CGRect(x: end - box.width, y: y + (h - box.height) / 2, width: box.width, height: box.height)
         generatorFill.frame = rect
-        generatorFill.backgroundColor = colors.background.highlighted(.low).opacity(0.7).cgColor(in: appearance)
         generator.frame = rect
         end = rect.minX - 6
       }
@@ -1127,13 +1132,11 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
         let box = CGSize(width: ms.width + 16, height: ms.height + 12)
         let rect = CGRect(x: end - box.width, y: y + (h - box.height) / 2, width: box.width, height: box.height)
         removeCodeFill.frame = rect
-        removeCodeFill.backgroundColor = colors.background.highlighted(.low).opacity(0.7).cgColor(in: appearance)
         removeCode.frame = rect
         end = rect.minX - 6
       }
       let chrome = CGRect(x: inner.minX + 20 + 8, y: y, width: max(0, end - inner.minX - 28), height: h)
       f.chrome.frame = chrome
-      f.chrome.backgroundColor = colors.background.highlighted(.low).opacity(0.7).cgColor(in: appearance)
       // The code field while editing has no copy button (what's typed there isn't saved yet).
       let hasValue = !value(f.key).isEmpty && !(f.key == Self.codeKey && editing)
       f.copy.isHidden = !hasValue

@@ -20,8 +20,13 @@ final class AddressManager: NSView {
   private let listScroll = NSScrollView()
   private let listColumn = SettingsPage.Flipped()
   private let header = Label(labelWithString: "Saved addresses")
-  private let headerFill = StillLayer()
-  /// The view holding `headerFill`, stacked under the header.
+  /// The card's raised glass (one up from Settings' panel), and the + square's emboss (behind the button, so its hover
+  /// shows).
+  private lazy var cardGlass = SettingsRaisedCard(app: app)
+  /// The hairline under the pinned header (design rule G12: no raised part inside the card).
+  private let headerLine = StillLayer()
+  private let newGlass = SettingsEmbossFace()
+  /// The view holding `headerLine`, stacked under the header.
   private let headerBack = PasswordsHeaderBack()
   private let empty = WrapLabel(wrappingLabelWithString: "")
   private var rows: [AddressRow] = []
@@ -43,6 +48,7 @@ final class AddressManager: NSView {
     newTip = ToolTip(on: newButton, app: app, text: { "New address" })
     search.changed = { [weak self] in self?.rebuildList() }
     addSubview(search)
+    newButton.hoveredColor = NSColor.labelColor.opacity(0.06)
     newButton.content.wantsLayer = true
     newButton.content.layer?.addSublayer(newGlyph)
     newButton.action = { [weak self] in self?.startNew() }
@@ -54,18 +60,21 @@ final class AddressManager: NSView {
     card.layer?.cornerCurve = .continuous
     card.layer?.masksToBounds = true
     addSubview(card)
+    // Beside the card, under it, not in it: the card clips its list, which cut the glass's emboss shadow.
+    addSubview(cardGlass, positioned: .below, relativeTo: card)
+    // No shrink on the press: its emboss lies beside it and can't shrink with it.
+    newButton.scaleAmount = nil
+    addSubview(newGlass, positioned: .below, relativeTo: newButton)
     listScroll.drawsBackground = false
     listScroll.hasVerticalScroller = false
     listScroll.documentView = listColumn
     card.addSubview(listScroll)
     empty.font = .systemFont(ofSize: 13)
     listColumn.addSubview(empty)
-    headerFill.cornerRadius = 8
-    headerFill.cornerCurve = .continuous
     header.font = .systemFont(ofSize: 15, weight: .semibold)
     card.addSubview(header)
     headerBack.wantsLayer = true
-    headerBack.layer?.addSublayer(headerFill)
+    headerBack.layer?.addSublayer(headerLine)
     card.addSubview(headerBack, positioned: .below, relativeTo: header)
     observation = StateObservation(value: { [weak self] in self?.system.controller.revision }, changed: { [weak self] _ in
       guard let self else { return }
@@ -180,7 +189,7 @@ final class AddressManager: NSView {
     let fs = search.fittingSize
     let bar = max(32, fs.height)
     newButton.frame = CGRect(x: bounds.width - 32, y: (bar - 32) / 2, width: 32, height: 32)
-    newButton.color = colors.background.highlighted(.low)
+    newGlass.frame = newButton.frame
     newButton.radius = 5
     if let g = SymbolImages.image("plus", pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
       g.apply(to: newGlyph)
@@ -188,7 +197,7 @@ final class AddressManager: NSView {
     }
     search.frame = CGRect(x: 0, y: (bar - fs.height) / 2, width: max(0, newButton.frame.minX - 6), height: fs.height)
     card.frame = CGRect(x: 0, y: bar + 6, width: bounds.width, height: max(0, bounds.height - bar - 6))
-    card.layer?.backgroundColor = colors.background.highlighted(.low).opacity(0.5).cgColor(in: appearance)
+    cardGlass.frame = card.frame
     layoutCard()
   }
 
@@ -196,17 +205,21 @@ final class AddressManager: NSView {
     let appearance = effectiveAppearance
     let inner = card.bounds.insetBy(dx: 10, dy: 0)
     let detailWidth: CGFloat = detail == nil ? 0 : 460 + 10
-    let listRect = CGRect(x: inner.minX, y: 0, width: max(0, inner.width - detailWidth), height: card.bounds.height)
+    // The list starts under the pinned header: its rows scroll out of sight at the header's bottom edge, never under its
+    // glass, which is see-through to them.
+    let hs = header.intrinsicContentSize
+    let listTop = 10 + hs.height + 20 + 3
+    let listRect = CGRect(x: inner.minX, y: listTop, width: max(0, inner.width - detailWidth), height: max(0, card.bounds.height - listTop))
     LayerMotion.set(listScroll, frame: listRect, animation: animation)
     detail?.frame = CGRect(x: listRect.maxX + 10, y: 10, width: 460, height: max(0, card.bounds.height - 20))
     header.textColor = .labelColor
-    let hs = header.intrinsicContentSize
     let headerRect = CGRect(x: listRect.minX, y: 10, width: listRect.width, height: hs.height + 20)
     headerBack.frame = card.bounds
-    LayerMotion.set(headerFill, frame: headerRect, animation: animation)
-    headerFill.backgroundColor = colors.background.highlighted(.low).cgColor(in: appearance)
+    LayerMotion.set(headerLine, frame: CGRect(x: headerRect.minX + 10, y: headerRect.maxY, width: max(0, headerRect.width - 20), height: 1),
+                    animation: animation)
+    headerLine.backgroundColor = SettingsHairline.color(in: appearance)
     header.frame = CGRect(x: headerRect.minX + 10 - 2, y: headerRect.minY + 10, width: hs.width, height: hs.height)
-    var y = headerRect.maxY + 3
+    var y: CGFloat = 0
     let w = listRect.width
     if !empty.isHidden {
       empty.textColor = .secondaryLabelColor
@@ -344,7 +357,9 @@ final class AddressDetail: NSView, NSTextFieldDelegate {
   private let scroll = NSScrollView()
   private let column = SettingsPage.Flipped()
   /// Each line: one field or two side by side.
-  private var lines: [[(spec: Spec, chrome: CALayer, iconLayer: CALayer, text: NSTextField)]] = []
+  private var lines: [[(spec: Spec, chrome: SettingsFieldFill, iconLayer: CALayer, text: NSTextField)]] = []
+  /// The hairline between the list and this part of the card (design rule G12: no raised card inside a card).
+  private let divider = StillLayer()
   /// `.dewToolTip(title, side: .leading)` on a field's icon, or on its words when it has none.
   private var iconHosts: [String: NSView] = [:]
   private var fieldTips: [ToolTip] = []
@@ -370,12 +385,7 @@ final class AddressDetail: NSView, NSTextFieldDelegate {
     draft = original ?? SavedAddress()
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.cornerRadius = 10
-    layer?.cornerCurve = .continuous
-    layer?.borderWidth = 1
-    layer?.shadowOpacity = 1
-    layer?.shadowRadius = 10
-    layer?.shadowOffset = Shadow.offset(down: 3, for: layer)
+    layer?.addSublayer(divider)
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(icon)
     heading.font = .systemFont(ofSize: 13, weight: .semibold)
@@ -412,18 +422,16 @@ final class AddressDetail: NSView, NSTextFieldDelegate {
   }
 
   private func rebuild() {
-    for line in lines { for f in line { f.chrome.removeFromSuperlayer(); f.iconLayer.removeFromSuperlayer(); f.text.removeFromSuperview() } }
+    for line in lines { for f in line { f.chrome.removeFromSuperview(); f.iconLayer.removeFromSuperlayer(); f.text.removeFromSuperview() } }
     lines = []
     iconHosts.values.forEach { $0.removeFromSuperview() }
     iconHosts = [:]
     fieldTips = []
     for specs in specLines {
-      var line: [(spec: Spec, chrome: CALayer, iconLayer: CALayer, text: NSTextField)] = []
+      var line: [(spec: Spec, chrome: SettingsFieldFill, iconLayer: CALayer, text: NSTextField)] = []
       for spec in specs where editing || !draft[keyPath: spec.key].isEmpty {
-        let chrome = StillLayer()
-        chrome.cornerRadius = 7
-        chrome.cornerCurve = .continuous
-        column.layer?.addSublayer(chrome)
+        let chrome = SettingsFieldFill()
+        column.addSubview(chrome)
         let iconLayer = StillLayer()
         column.layer?.addSublayer(iconLayer)
         let value = draft[keyPath: spec.key]
@@ -496,7 +504,7 @@ final class AddressDetail: NSView, NSTextFieldDelegate {
 
   /// A change of mode or of the status line crossfades on the fast snap: what comes in fades in, what goes fades out.
   private func changeMode(_ change: () -> Void) {
-    LayerMotion.crossfadeContents(self, animation: AnimationPolicy.app(.fastSnap), change)
+    SettingsCrossfade.contents(self, colors: colors, animation: AnimationPolicy.app(.fastSnap), change)
   }
 
   private func save() {
@@ -554,9 +562,8 @@ final class AddressDetail: NSView, NSTextFieldDelegate {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    layer?.backgroundColor = colors.background.cgColor(in: appearance)
-    layer?.borderColor = NSColor.labelColor.opacity(0.1).cgColor(in: appearance)
-    layer?.shadowColor = NSColor.black.opacity(0.15).cgColor
+    divider.frame = CGRect(x: -5.5, y: 0, width: 1, height: bounds.height)
+    divider.backgroundColor = SettingsHairline.color(in: appearance)
     let inner = bounds.insetBy(dx: 20, dy: 20)
     if let g = SymbolImages.image("house.fill", pointSize: 20, color: colors.accent, appearance: appearance, scale: scale) {
       g.apply(to: icon)
@@ -616,7 +623,6 @@ final class AddressDetail: NSView, NSTextFieldDelegate {
         let th = max(16, ceil(f.text.sizeThatFits(NSSize(width: cw - 16 + 4, height: .greatestFiniteMagnitude)).height))
         let h = th + 12
         f.chrome.frame = CGRect(x: fx, y: y, width: cw, height: h)
-        f.chrome.backgroundColor = colors.background.highlighted(.low).opacity(0.7).cgColor(in: appearance)
         f.text.frame = CGRect(x: fx + 8 - 2, y: y + 6, width: cw - 16 + 4, height: th)
         lineHeight = max(lineHeight, h)
         x += fieldWidth + 6

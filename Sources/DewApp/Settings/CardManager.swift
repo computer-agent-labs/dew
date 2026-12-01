@@ -27,8 +27,13 @@ final class CardManager: NSView {
   private let listScroll = NSScrollView()
   private let listColumn = SettingsPage.Flipped()
   private let header = Label(labelWithString: "Saved cards")
-  private let headerFill = StillLayer()
-  /// The view holding `headerFill`, stacked under the header.
+  /// The card's raised glass (one up from Settings' panel), and the + square's emboss (behind the button, so its hover
+  /// shows).
+  private lazy var cardGlass = SettingsRaisedCard(app: app)
+  /// The hairline under the pinned header (design rule G12: no raised part inside the card).
+  private let headerLine = StillLayer()
+  private let newGlass = SettingsEmbossFace()
+  /// The view holding `headerLine`, stacked under the header.
   private let headerBack = PasswordsHeaderBack()
   private let empty = WrapLabel(wrappingLabelWithString: "No saved cards yet. Dew offers to save one when you pay with a card, or add one with +.")
   private var rows: [AddressRow] = []
@@ -55,6 +60,7 @@ final class CardManager: NSView {
     addSubview(lockView)
     caption.font = .systemFont(ofSize: 10)
     addSubview(caption)
+    newButton.hoveredColor = NSColor.labelColor.opacity(0.06)
     newButton.content.wantsLayer = true
     newButton.content.layer?.addSublayer(newGlyph)
     newButton.action = { [weak self] in self?.startNew() }
@@ -65,18 +71,21 @@ final class CardManager: NSView {
     card.layer?.cornerCurve = .continuous
     card.layer?.masksToBounds = true
     addSubview(card)
+    // Beside the card, under it, not in it: the card clips its list, which cut the glass's emboss shadow.
+    addSubview(cardGlass, positioned: .below, relativeTo: card)
+    // No shrink on the press: its emboss lies beside it and can't shrink with it.
+    newButton.scaleAmount = nil
+    addSubview(newGlass, positioned: .below, relativeTo: newButton)
     listScroll.drawsBackground = false
     listScroll.hasVerticalScroller = false
     listScroll.documentView = listColumn
     card.addSubview(listScroll)
     empty.font = .systemFont(ofSize: 13)
     listColumn.addSubview(empty)
-    headerFill.cornerRadius = 8
-    headerFill.cornerCurve = .continuous
     header.font = .systemFont(ofSize: 15, weight: .semibold)
     card.addSubview(header)
     headerBack.wantsLayer = true
-    headerBack.layer?.addSublayer(headerFill)
+    headerBack.layer?.addSublayer(headerLine)
     card.addSubview(headerBack, positioned: .below, relativeTo: header)
     observation = StateObservation(value: { [weak self] in self?.system.controller.revision }, changed: { [weak self] _ in
       guard let self else { return }
@@ -137,7 +146,7 @@ final class CardManager: NSView {
 
   private func showLocked() {
     lockView.isHidden = !locked
-    for v in [caption as NSView, newButton, card] { v.isHidden = locked }
+    for v in [caption as NSView, newButton, newGlass, card, cardGlass] { v.isHidden = locked }
     needsLayout = true
   }
 
@@ -217,7 +226,7 @@ final class CardManager: NSView {
     let appearance = effectiveAppearance
     lockView.frame = bounds
     newButton.frame = CGRect(x: bounds.width - 32, y: 0, width: 32, height: 32)
-    newButton.color = colors.background.highlighted(.low)
+    newGlass.frame = newButton.frame
     newButton.radius = 5
     if let g = SymbolImages.image("plus", pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
       g.apply(to: newGlyph)
@@ -228,7 +237,7 @@ final class CardManager: NSView {
     let ch = ceil(caption.sizeThatFits(NSSize(width: cw + 4, height: .greatestFiniteMagnitude)).height)
     caption.frame = CGRect(x: 4 - 2, y: (32 - ch) / 2, width: cw + 4, height: ch)
     card.frame = CGRect(x: 0, y: 32 + 6, width: bounds.width, height: max(0, bounds.height - 32 - 6))
-    card.layer?.backgroundColor = colors.background.highlighted(.low).opacity(0.5).cgColor(in: appearance)
+    cardGlass.frame = card.frame
     layoutCard()
   }
 
@@ -236,17 +245,21 @@ final class CardManager: NSView {
     let appearance = effectiveAppearance
     let inner = card.bounds.insetBy(dx: 10, dy: 0)
     let detailWidth: CGFloat = detail == nil ? 0 : 400 + 10
-    let listRect = CGRect(x: inner.minX, y: 0, width: max(0, inner.width - detailWidth), height: card.bounds.height)
+    // The list starts under the pinned header: its rows scroll out of sight at the header's bottom edge, never under its
+    // glass, which is see-through to them.
+    let hs = header.intrinsicContentSize
+    let listTop = 10 + hs.height + 20 + 3
+    let listRect = CGRect(x: inner.minX, y: listTop, width: max(0, inner.width - detailWidth), height: max(0, card.bounds.height - listTop))
     LayerMotion.set(listScroll, frame: listRect, animation: animation)
     detail?.frame = CGRect(x: listRect.maxX + 10, y: 10, width: 400, height: max(0, card.bounds.height - 20))
     header.textColor = .labelColor
-    let hs = header.intrinsicContentSize
     let headerRect = CGRect(x: listRect.minX, y: 10, width: listRect.width, height: hs.height + 20)
     headerBack.frame = card.bounds
-    LayerMotion.set(headerFill, frame: headerRect, animation: animation)
-    headerFill.backgroundColor = colors.background.highlighted(.low).cgColor(in: appearance)
+    LayerMotion.set(headerLine, frame: CGRect(x: headerRect.minX + 10, y: headerRect.maxY, width: max(0, headerRect.width - 20), height: 1),
+                    animation: animation)
+    headerLine.backgroundColor = SettingsHairline.color(in: appearance)
     header.frame = CGRect(x: headerRect.minX + 10 - 2, y: headerRect.minY + 10, width: hs.width, height: hs.height)
-    var y = headerRect.maxY + 3
+    var y: CGFloat = 0
     let w = listRect.width
     if !empty.isHidden {
       empty.textColor = .secondaryLabelColor
@@ -285,7 +298,9 @@ final class CardDetail: NSView, NSTextFieldDelegate {
   private var deleteIntention = false
   private let icon = StillLayer()
   private let heading = Label(labelWithString: "")
-  private var views: [[(field: Field, chrome: CALayer, iconLayer: CALayer, text: NSTextField, copy: BasicButton)]] = []
+  private var views: [[(field: Field, chrome: SettingsFieldFill, iconLayer: CALayer, text: NSTextField, copy: BasicButton)]] = []
+  /// The hairline between the list and this part of the card (design rule G12: no raised card inside a card).
+  private let divider = StillLayer()
   /// `.dewToolTip(title, side: .leading)` on a field's icon (or on its text when it has none), "Copy …" on its copy button.
   private var iconHosts: [NSView] = []
   private var fieldTips: [ToolTip] = []
@@ -319,12 +334,7 @@ final class CardDetail: NSView, NSTextFieldDelegate {
               "Nickname": original?.nickname ?? ""]
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.cornerRadius = 10
-    layer?.cornerCurve = .continuous
-    layer?.borderWidth = 1
-    layer?.shadowOpacity = 1
-    layer?.shadowRadius = 10
-    layer?.shadowOffset = Shadow.offset(down: 3, for: layer)
+    layer?.addSublayer(divider)
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(icon)
     heading.font = .systemFont(ofSize: 13, weight: .semibold)
@@ -347,18 +357,16 @@ final class CardDetail: NSView, NSTextFieldDelegate {
   private var preview: SavedCard { SavedCard(id: original?.id ?? UUID(), number: value("Number"), nickname: value("Nickname")) }
 
   private func rebuild() {
-    for line in views { for v in line { v.chrome.removeFromSuperlayer(); v.iconLayer.removeFromSuperlayer(); v.text.removeFromSuperview(); v.copy.removeFromSuperview() } }
+    for line in views { for v in line { v.chrome.removeFromSuperview(); v.iconLayer.removeFromSuperlayer(); v.text.removeFromSuperview(); v.copy.removeFromSuperview() } }
     views = []
     iconHosts.forEach { $0.removeFromSuperview() }
     iconHosts = []
     fieldTips = []
     for fields in Self.layout {
-      var line: [(field: Field, chrome: CALayer, iconLayer: CALayer, text: NSTextField, copy: BasicButton)] = []
+      var line: [(field: Field, chrome: SettingsFieldFill, iconLayer: CALayer, text: NSTextField, copy: BasicButton)] = []
       for field in fields where editing || !value(field.title).isEmpty {
-        let chrome = StillLayer()
-        chrome.cornerRadius = 7
-        chrome.cornerCurve = .continuous
-        layer?.addSublayer(chrome)
+        let chrome = SettingsFieldFill()
+        addSubview(chrome)
         let iconLayer = StillLayer()
         layer?.addSublayer(iconLayer)
         let v = value(field.title)
@@ -441,7 +449,7 @@ final class CardDetail: NSView, NSTextFieldDelegate {
 
   /// A change of mode or of the status line crossfades on the fast snap: what comes in fades in, what goes fades out.
   private func changeMode(_ change: () -> Void) {
-    LayerMotion.crossfadeContents(self, animation: AnimationPolicy.app(.fastSnap), change)
+    SettingsCrossfade.contents(self, colors: colors, animation: AnimationPolicy.app(.fastSnap), change)
   }
 
   private func save() {
@@ -494,9 +502,8 @@ final class CardDetail: NSView, NSTextFieldDelegate {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    layer?.backgroundColor = colors.background.cgColor(in: appearance)
-    layer?.borderColor = NSColor.labelColor.opacity(0.1).cgColor(in: appearance)
-    layer?.shadowColor = NSColor.black.opacity(0.15).cgColor
+    divider.frame = CGRect(x: -5.5, y: 0, width: 1, height: bounds.height)
+    divider.backgroundColor = SettingsHairline.color(in: appearance)
     let inner = bounds.insetBy(dx: 20, dy: 20)
     if let g = SymbolImages.image("creditcard.fill", pointSize: 20, color: colors.accent, appearance: appearance, scale: scale) {
       g.apply(to: icon)
@@ -524,7 +531,6 @@ final class CardDetail: NSView, NSTextFieldDelegate {
         let th = max(16, ceil(v.text.intrinsicContentSize.height))
         let h = th + 12
         v.chrome.frame = CGRect(x: fx, y: y, width: cw, height: h)
-        v.chrome.backgroundColor = colors.background.highlighted(.low).opacity(0.7).cgColor(in: appearance)
         var textEnd = fx + cw - 8
         if !v.copy.isHidden {
           let cs = v.copy.fittingSize

@@ -61,7 +61,7 @@ extension UISuites {
     }
 
     // Settings under a coloured Personal theme: the password, address and card lists sit on raised
-    // glass at the panel's level, split by hairlines, their fields carved in (design rules G12, G13), never on the theme's
+    // glass at the panel's level, split by hairlines, their fields flat (design rules G12, G13), never on the theme's
     // frame colour as a peach fill; what is chosen, on or acted on keeps the accent. Stills of each page, a picked login
     // with its card, a confirmation over Settings and the picked login in dark, in front (in background mode the pixel
     // kit's Settings captures came out clear).
@@ -109,7 +109,7 @@ extension UISuites {
       let cancel = try await E2EWindowHelpers.frameInAnyWindow(ctx, "passwords.detail.cancel", timeout: 5)
       await E2EInput.click(at: NSPoint(x: cancel.frame.midX, y: cancel.frame.midY), in: cancel.window)
       await ctx.sleep(0.6)
-      // Addresses with one open (its fields carved into its card).
+      // Addresses with one open (its fields flat on its card).
       if let autofill = passwords.autofill {
         let home = SavedAddress(label: "Home", fullName: "Jane Appleseed", street: "12 Main St", city: "Springfield", region: "IL",
                                 postcode: "62704", country: "US", phone: "+1 217 555 0100", email: "jane@example.com")

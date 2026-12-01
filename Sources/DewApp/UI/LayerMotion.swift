@@ -201,8 +201,10 @@ enum LayerMotion {
   /// goes: the new contents show at once, under a still of the old ones (the view's layer tree as drawn, its own fill
   /// included) that fades out over them. What is the same in both shows no change; what comes in shows through as the
   /// still fades; what leaves fades with it. With no animation (or animations off while `gated`, or off screen) only
-  /// `change` runs, laid out at once.
-  static func crossfadeContents(_ view: NSView, animation: Animation?, gated: Bool = true, _ change: () -> Void) {
+  /// `change` runs, laid out at once. `backing` fills the still behind the old contents, for a view with no fill of its
+  /// own (it lies on a card): what the card shows, so the still hides the new contents as an opaque view's does.
+  static func crossfadeContents(_ view: NSView, animation: Animation?, gated: Bool = true, backing: CGColor? = nil,
+                                _ change: () -> Void) {
     guard let animation = runs(animation, gated: gated), let layer = view.layer, let still = still(of: view) else {
       change()
       return
@@ -211,6 +213,7 @@ enum LayerMotion {
     view.layoutSubtreeIfNeeded()
     let ghost = ghostLayer(still, of: view)
     ghost.frame = layer.bounds
+    ghost.backgroundColor = backing
     // Over every subview's layer, whatever order AppKit keeps them in.
     ghost.zPosition = 10_000
     CATransaction.begin()

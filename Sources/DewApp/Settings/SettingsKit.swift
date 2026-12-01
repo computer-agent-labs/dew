@@ -1,6 +1,192 @@
 import AppKit
 import DewCore
 
+/// A raised glass card on Settings' panel (design rule G2): recipe 1 (the emboss) on our glass, one
+/// level up from the floating panel it lies on (design rule G13): live over the panel's glass, never clear over the desktop, filled
+/// with the theme's tint as Lazy Search's raised row is (`LazySearchRaisedRow.face`: in light at 0.92, in dark lifted 10
+/// levels). Nothing raised goes inside it (design rule G12): its parts are split by hairlines, its fields flat
+/// (`SettingsFieldFill`). Before macOS 26, white 8 % dark / 60 % light. A background: under its superview's layers
+/// (`zPosition` -1), the pointer goes through it, and its shadow reaches past its bounds.
+@MainActor
+final class SettingsRaisedCard: NSView {
+  var cornerRadius: CGFloat = Metrics.tabRowCornerRadius { didSet { if cornerRadius != oldValue { needsLayout = true } } }
+  private let app: AppState
+  private let fill = GlassFillView()
+  private var glass: NSView?
+  private let plain = StillShapeLayer()
+  private let emboss = Emboss()
+  private var shown: (background: NSColor, incognito: Bool)
+  private var observation: StateObservation?
+
+  init(app: AppState) {
+    self.app = app
+    shown = (app.palette.background, app.palette.incognito)
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.zPosition = -1
+    plain.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+    layer?.addSublayer(emboss.shadow)
+    layer?.addSublayer(plain)
+    emboss.light.zPosition = 2
+    layer?.addSublayer(emboss.light)
+    fill.wantsLayer = true
+    if #available(macOS 26, *) {
+      let view = GlassView()
+      // Live over the panel's glass, never clear over the desktop (glass on glass, as `LazySearchRaisedRow`).
+      view.overDesktop = false
+      view.contentView = fill
+      addSubview(view)
+      glass = view
+    }
+    observation = StateObservation(value: { [weak app] in [app?.palette.background ?? .clear, app?.palette.incognito == true ? NSColor.black : .white] },
+                                   changed: { [weak self] _ in
+      guard let self else { return }
+      self.shown = (self.app.palette.background, self.app.palette.incognito)
+      self.needsLayout = true
+    })
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func accessibilityChildren() -> [Any]? { [] }
+  override func isAccessibilityElement() -> Bool { false }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
+  // The emboss is baked at the window's scale: again on a move to a screen of another scale.
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    needsLayout = true
+  }
+
+  /// The card's face in `appearance`: the theme's tint as Lazy Search's raised row (macOS 26 and later), else the plain
+  /// chip's white.
+  static func face(background: NSColor, incognito: Bool, in appearance: NSAppearance) -> CGColor {
+    let dark = ColorMath.isDark(appearance)
+    if #available(macOS 26, *) {
+      let face = LazySearchRaisedRow.face(background: background, incognito: incognito, dark: dark)
+      return face.color.opacity(face.opacity).cgColor(in: appearance)
+    }
+    return NSColor.white.withAlphaComponent(dark ? 0.08 : 0.6).cgColor
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let dark = ColorMath.isDark(appearance)
+    let radius = min(cornerRadius, bounds.height / 2)
+    if #available(macOS 26, *), let view = glass as? GlassView {
+      view.frame = bounds
+      view.cornerRadius = radius
+      fill.frame = view.bounds
+      fill.layer?.backgroundColor = Self.face(background: shown.background, incognito: shown.incognito, in: appearance)
+      plain.isHidden = true
+    } else {
+      plain.isHidden = false
+      plain.frame = bounds
+      plain.path = Shapes.continuous(bounds, radius: radius)
+      plain.fillColor = Self.face(background: shown.background, incognito: shown.incognito, in: appearance)
+    }
+    emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true, scale: window?.backingScaleFactor ?? 2)
+  }
+}
+
+/// A small button's emboss on Settings' panel (recipe 1, "stays on what it lies on", design rules G2 and G13): the
+/// light and the shadow only, its face the panel's own glass. Behind its button (a sibling), so the button's hover fill
+/// shows.
+@MainActor
+final class SettingsEmbossFace: NSView {
+  var cornerRadius: CGFloat = 5 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
+  private let emboss = Emboss()
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    layer?.zPosition = -1
+    layer?.addSublayer(emboss.shadow)
+    layer?.addSublayer(emboss.light)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func accessibilityChildren() -> [Any]? { [] }
+  override func isAccessibilityElement() -> Bool { false }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
+  // The emboss is baked at the window's scale: again on a move to a screen of another scale.
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    emboss.update(rect: bounds, cornerRadius: min(cornerRadius, bounds.height / 2), dark: ColorMath.isDark(effectiveAppearance),
+                  isOn: true, scale: window?.backingScaleFactor ?? 2)
+  }
+}
+
+/// A field's fill on a Settings card: flat, the primary at 7 % as the Settings search field (`PrefSearchField`), r7. Not
+/// carved in and not raised. A background: under its superview's layers (`zPosition` -1), the pointer goes through it.
+@MainActor
+final class SettingsFieldFill: NSView {
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    layer?.zPosition = -1
+    layer?.cornerRadius = 7
+    layer?.cornerCurve = .continuous
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func accessibilityChildren() -> [Any]? { [] }
+  override func isAccessibilityElement() -> Bool { false }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsDisplay = true
+  }
+
+  override var wantsUpdateLayer: Bool { true }
+
+  override func updateLayer() {
+    layer?.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: effectiveAppearance)
+  }
+}
+
+/// A detail's contents rebuilt by `change` on `animation` (`LayerMotion.crossfadeContents`): a still of the old ones
+/// fades out over the new. The detail has no fill of its own (it lies on the raised card), so the still carries the
+/// card's face behind it, or the new contents would show in full under the old ones.
+@MainActor
+enum SettingsCrossfade {
+  static func contents(_ view: NSView, colors: PaletteColors, animation: Animation?, _ change: () -> Void) {
+    let backing = SettingsRaisedCard.face(background: colors.background, incognito: colors.incognito, in: view.effectiveAppearance)
+    LayerMotion.crossfadeContents(view, animation: animation, backing: backing, change)
+  }
+}
+
+/// A hairline between a card's parts (design rules G7, G12: primary 7 %, 1 pt), resolved in its view's appearance.
+@MainActor
+enum SettingsHairline {
+  static func color(in appearance: NSAppearance) -> CGColor { NSColor.labelColor.opacity(0.07).cgColor(in: appearance) }
+}
+
 /// The Settings window's visual system (UI/Preferences/SettingsComponents.swift, in AppKit): a page is a scrolling
 /// column of named groups (24 pt apart) that fades over its last 24 pt; a group is a small grey label (12 pt semibold,
 /// primary 62 %, on the rows' text edge) 8 pt over a rounded card (primary 4.5 % with a primary 8 % edge, r10); a card's
@@ -1060,6 +1246,7 @@ final class SettingsInstallStrip: NSView {
     super.viewDidChangeEffectiveAppearance()
     needsLayout = true
   }
+
 }
 
 /// A setting's ⓘ: "info.circle" at 14 pt in grey, a plain button with
@@ -1103,6 +1290,7 @@ final class SettingsInfoButton: NSView {
     super.viewDidChangeEffectiveAppearance()
     needsLayout = true
   }
+
 
   // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {}
