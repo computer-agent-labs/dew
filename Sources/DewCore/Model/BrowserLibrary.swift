@@ -270,8 +270,20 @@ public final class BrowserLibrary {
     if ws.archivedTimestamp != nil { ws.archivedTimestamp = nil }
     removeFromArchivedWorkspaces(ws)
     if !workspaces.contains(ws) { addToWorkspaces(ws) }
+    renameFormerOwnAgentTitles(in: ws)
     syncWorkspaceOrder()
     return ws
+  }
+
+  /// Dew Agent's older threads: their chat's title and their folder's name still
+  /// say "Dew Agent · <words>" (or "Dew Agent" for a chat not asked anything yet); each takes the thread's name now, unless the
+  /// person renamed it to something else.
+  private func renameFormerOwnAgentTitles(in hub: Workspace) {
+    for thread in agentThreads where thread.kind == .dewAgent {
+      let old = AgentThread.displayTitle(agentName: AgentThread.formerOwnAgentName, title: thread.title)
+      if let tab = thread.tabID.flatMap(tab(withID:)), tab.title == old { tab.title = thread.displayTitle }
+      if let folder = thread.folderID.flatMap(hub.folder(withID:)), folder.name == old { folder.name = thread.displayTitle }
+    }
   }
 
   /// Sends these workspaces' records again as this Mac has them, with the next changes (live sync, after another Mac's

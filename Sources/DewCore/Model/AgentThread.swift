@@ -107,6 +107,11 @@ public struct AgentThread: Identifiable, Equatable, Sendable {
   /// Dew's own agent's name, and the name its threads were stored under (`init`).
   public static let ownAgentName = "Dew Agent"
   static let formerOwnAgentName = "Dew Agent"
+  /// `name` as Dew's own thread reads it: the name it was stored under (`formerOwnAgentName`) is Dew Agent's; any
+  /// other as it is.
+  public static func agentName(_ name: String, kind: Kind) -> String {
+    kind == .dewAgent && name == formerOwnAgentName ? ownAgentName : name
+  }
 
   public init(id: UUID = UUID(), kind: Kind = .dewAgent, agentName: String = ownAgentName, title: String? = nil, sourceWorkspaceID: UUID?,
               sourceProfileID: UUID?, surface: Surface, createdAt: Date = Date(), executionMacID: String? = nil,
@@ -115,7 +120,7 @@ public struct AgentThread: Identifiable, Equatable, Sendable {
     self.kind = kind
     // Dew's own threads saved (or synced from a Mac) under an earlier name read as Dew
     // Agent's.
-    self.agentName = kind == .dewAgent && agentName == Self.formerOwnAgentName ? Self.ownAgentName : agentName
+    self.agentName = Self.agentName(agentName, kind: kind)
     self.title = title
     self.sourceWorkspaceID = sourceWorkspaceID
     self.sourceProfileID = sourceProfileID

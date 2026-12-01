@@ -844,7 +844,9 @@ public struct LiveSyncApplier {
       func date(_ field: String) -> Date?? { f[field].map { $0.number.map(Date.init(timeIntervalSince1970:)) } }
       // A title cut for its record (`maxTitleBytes`) isn't this Mac's longer one changed.
       if let v = f["title"], v.string != thread.title.map({ LiveSyncRecords.clipped($0, to: LiveSyncRecords.maxTitleBytes) }) { thread.title = v.string }
-      if let v = f["agentName"]?.string, v != LiveSyncRecords.clipped(thread.agentName, to: LiveSyncRecords.maxNameBytes) { thread.agentName = v }
+      // An earlier build sends Dew Agent's older name: kept as Dew Agent's (`AgentThread.agentName`).
+      if let v = f["agentName"]?.string.map({ AgentThread.agentName($0, kind: thread.kind) }),
+         v != LiveSyncRecords.clipped(thread.agentName, to: LiveSyncRecords.maxNameBytes) { thread.agentName = v }
       if let v = f["titleSource"] { thread.titleSource = v.string.flatMap(AgentThread.TitleSource.init(rawValue:)) }
       if let v = date("archived") { thread.archivedAt = v }
       if let v = date("readAt") { thread.readAt = v }

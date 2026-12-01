@@ -131,6 +131,32 @@ final class AgentsWorkspaceTests: XCTestCase {
     XCTAssertTrue(library.currentWorkspace === home, "the window stays where it was")
   }
 
+  /// Dew Agent is Dew Agent: its threads saved before keep no "Dew Agent" in their chat's title once the hub
+  /// is put back, unless the person named it otherwise; an outside agent that happens to be called Dew Agent keeps its name.
+  func testThreadsSavedAsDewAgentReadAsDewAgent() throws {
+    var asked = thread(.idle)
+    asked.title = "Fix login"
+    let askedTab = try XCTUnwrap(actions.openAgentThread(asked))
+    let unasked = thread(.idle)
+    let unaskedTab = try XCTUnwrap(actions.openAgentThread(unasked))
+    var renamed = thread(.idle)
+    renamed.title = "Groceries"
+    let renamedTab = try XCTUnwrap(actions.openAgentThread(renamed))
+    askedTab.title = "Dew Agent · Fix login"
+    unaskedTab.title = "Dew Agent"
+    renamedTab.title = "My list"
+
+    actions.ensureAgents()
+    XCTAssertEqual(askedTab.title, "Dew Agent · Fix login")
+    XCTAssertEqual(unaskedTab.title, "Dew Agent")
+    XCTAssertEqual(renamedTab.title, "My list", "the person's own name stays")
+
+    let old = AgentThread(kind: .dewAgent, agentName: "Dew Agent", sourceWorkspaceID: home.id, sourceProfileID: nil, surface: .panel)
+    XCTAssertEqual(old.agentName, "Dew Agent", "a thread saved, or synced from an older Mac, with the old name")
+    let outside = AgentThread(kind: .outside, agentName: "Dew Agent", sourceWorkspaceID: home.id, sourceProfileID: nil, surface: .panel)
+    XCTAssertEqual(outside.agentName, "Dew Agent")
+  }
+
   // MARK: On this Mac only
 
   /// The hub, its pages and its folders make no live-sync record.
