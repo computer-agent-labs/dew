@@ -399,10 +399,13 @@ public final class ShortcutStore {
     }
   }
 
+  /// Commands whose keys, once this Dew saves them, read as saved (`CommandSettings.keysSavedSinceAnywhere`, `rebuild`).
+  public static let keysSavedSinceAnywhereIDs: Set<CommandID> = [.newWindow, .createWorkspace, .lazySearch, .undoLastAction, .reopenClosedPage]
+
   private func persistRemap(_ shortcuts: [Shortcut], for id: CommandID) {
     var next = settings.settings
     next.remappedCommands[id.rawValue] = shortcuts
-    if [.newWindow, .createWorkspace, .lazySearch, .undoLastAction, .reopenClosedPage].contains(id) {
+    if Self.keysSavedSinceAnywhereIDs.contains(id) {
       next.keysSavedSinceAnywhere.insert(id.rawValue)
     }
     settings.settings = next

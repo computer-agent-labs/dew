@@ -134,6 +134,8 @@ public struct HelpChange: Codable, Equatable, Sendable, Identifiable {
     /// A command's shortcuts before and after (`ShortcutStore`'s strings), and those of the command its keys were taken
     /// from.
     case shortcut(command: String, title: String, before: [String], after: [String], other: String?, otherBefore: [String]?)
+    /// Another browser's shortcuts, set up on one card (`ShortcutPreset`): one entry and one Undo for all of it.
+    case shortcutPreset(ShortcutPresetChange)
     /// A step Dew Agent took in Dew (`DewAgentAppTiers`): a page locked, a workspace made, pages closed.
     case dew(DewAgentAppStep)
   }
@@ -158,6 +160,7 @@ public struct HelpChange: Codable, Equatable, Sendable, Identifiable {
     case .shortcut(_, let title, let before, let after, _, _):
       func written(_ list: [String]) -> String { list.isEmpty ? "no shortcut" : list.map(keys).joined(separator: ", ") }
       return "\(title): \(written(before)) → \(written(after))"
+    case .shortcutPreset(let preset): return preset.line
     case .dew(let step): return step.line
     }
   }
@@ -193,6 +196,7 @@ public struct HelpChange: Codable, Equatable, Sendable, Identifiable {
   public var fullLine: String {
     if case .setting(let change) = what { return change.fullLine }
     if case .settings(let changes) = what { return changes.map(\.fullLine).joined(separator: "; ") }
+    if case .shortcutPreset(let preset) = what { return preset.fullLine }
     return line
   }
 }

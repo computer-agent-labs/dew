@@ -645,16 +645,7 @@ public final class CommandEnvironment {
   /// clash" to the new style's default, unless it was picked by hand.
   public func setMappingMode(_ mode: ShortcutMappingMode) {
     var updated = settings.settings
-    let switched = updated.shortcutMappingMode != mode
-    updated.shortcutMappingMode = mode
-    if mode == .modern {
-      updated.enableSingleKeyShortcuts = true
-    } else if switched {
-      updated.enableSingleKeyShortcuts = false
-    }
-    if switched, !updated.shortcutPreferenceSetByHand {
-      updated.shortcutPreference = CommandSettings.defaultShortcutPreference(for: mode)
-    }
+    updated.switchMappingMode(to: mode)
     settings.settings = updated
     shortcuts.rebuild()
   }

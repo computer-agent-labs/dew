@@ -84,6 +84,22 @@ public struct CommandSettings: Codable, Equatable, Sendable {
     mode == .modern ? .preferWebsiteInFocusMode : .preferWebsite
   }
 
+  /// The style switched to `mode` with what goes with it (`CommandEnvironment.setMappingMode`): Modern forces single-key
+  /// shortcuts on; switching to Classic turns them off; switching moves "When shortcuts clash" to the style's default
+  /// unless it was picked by hand.
+  public mutating func switchMappingMode(to mode: ShortcutMappingMode) {
+    let switched = shortcutMappingMode != mode
+    shortcutMappingMode = mode
+    if mode == .modern {
+      enableSingleKeyShortcuts = true
+    } else if switched {
+      enableSingleKeyShortcuts = false
+    }
+    if switched, !shortcutPreferenceSetByHand {
+      shortcutPreference = Self.defaultShortcutPreference(for: mode)
+    }
+  }
+
   enum CodingKeys: String, CodingKey {
     case shortcutMappingMode, enableSingleKeyShortcuts, mergeEnterAndExitFocusMode, shortcutPreference, shortcutPreferenceSetByHand
     case overrideModifier

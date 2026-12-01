@@ -1,0 +1,233 @@
+import XCTest
+@testable import DewCore
+
+/// "Set up my shortcuts like Arc": the browsers' tables, the change one card makes (the style, each key and what it takes
+/// it from), applying it as one write, and its one Undo.
+@MainActor
+final class ShortcutPresetTests: XCTestCase {
+  private func makeEnv(_ settings: CommandSettings = CommandSettings()) -> CommandEnvironment {
+    CommandEnvironment(context: PreviewCommandContext.sample(), settingsPersistence: InMemorySettingsPersistence(settings))
+  }
+
+  // MARK: Tables
+
+  /// Every row's keys parse, every command is one Settings › Shortcuts can change, a key does one job in a table, and
+  /// each row names one of its table's sources. Names find their table; one Dew doesn't know finds none.
+  func testEveryTableReadsAndNamesRealCommands() throws {
+    let env = makeEnv()
+    var names: Set<String> = []
+    for table in BrowserShortcutTable.all {
+      XCTAssertFalse(table.sources.isEmpty, table.id)
+      var jobs: [Shortcut: CommandID] = [:]
+      for row in table.rows {
+        XCTAssertTrue(table.sources.indices.contains(row.source), "\(table.id): \(row.action)'s source")
+        for keys in row.keys {
+          let shortcut = try XCTUnwrap(DewKeys.parse(keys), "\(table.id): \(row.action): \(keys)")
+          guard case .command(let id) = row.match else { continue }
+          XCTAssertTrue(env.registry.remappableOrder.contains(id), "\(table.id): \(row.action) → \(id.rawValue) can take keys")
+          XCTAssertNil(env.row(id)?.fixedShortcut, "\(table.id): \(id.rawValue) isn't fixed")
+          if let other = jobs[shortcut] { XCTAssertEqual(other, id, "\(table.id): \(keys) does one job") }
+          jobs[shortcut] = id
+        }
+      }
+      for name in Set([table.id, table.name.lowercased()] + table.aliases) {
+        XCTAssertTrue(names.insert(name).inserted, "\(name) names one browser")
+      }
+    }
+    XCTAssertEqual(BrowserShortcutTable.named("Google Chrome")?.id, "chrome")
+    XCTAssertEqual(BrowserShortcutTable.named("the Arc browser")?.id, "arc")
+    XCTAssertEqual(BrowserShortcutTable.named("Brave")?.id, "chrome")
+    XCTAssertEqual(BrowserShortcutTable.named("Helium")?.id, "chrome")
+    XCTAssertNil(BrowserShortcutTable.named("Netscape"))
+    XCTAssertEqual(BrowserShortcutTable.knownNames.joined(separator: ", "), "Arc, Ardia, Aside, Brave, Chrome, Dia, Edge, Firefox, Helium, Safari")
+    XCTAssertNil(BrowserShortcutTable.named("SigmaOS"), "no table for it yet")
+  }
+
+  /// Each browser from Dew's own keys makes a card a person can read: no key Dew refuses, no clash left behind, and
+  /// applying it twice changes nothing more.
+  func testEachBrowserAppliesCleanlyFromDewsOwnKeys() {
+    for table in BrowserShortcutTable.all {
+      let env = makeEnv()
+      let plan = ShortcutPreset.plan(table, env: env)
+      XCTAssertEqual(plan.styleAfter.mode, table.style, table.id)
+      XCTAssertTrue(plan.refused.isEmpty, "\(table.id): \(plan.refused)")
+      XCTAssertLessThanOrEqual(plan.keys.count, 25, "\(table.id): a card a person can read")
+      XCTAssertEqual(env.settings.settings, CommandSettings(), "\(table.id): working it out changes nothing")
+      ShortcutPreset.apply(plan, env: env)
+      for key in plan.keys {
+        let shortcut = DewKeys.parse(key.keys)!
+        XCTAssertTrue(env.shortcuts.shortcuts(for: CommandID(key.command)).contains(shortcut), "\(table.id): \(key.keys) is \(key.command)'s")
+        XCTAssertFalse(env.shortcuts.conflictingShortcuts.contains(shortcut), "\(table.id): \(key.keys) left on one command")
+      }
+      XCTAssertTrue(ShortcutPreset.plan(table, env: env).isEmpty, "\(table.id): applied, nothing left to change")
+    }
+  }
+
+  // MARK: Arc
+
+  /// From Modern: Classic, then Arc's keys where Classic's differ, each taken from the command that had it; the key only
+  /// the person sets is said rather than changed, and what Dew has nothing for isn't said.
+  func testArcFromModernTakesItsKeys() throws {
+    let env = makeEnv()
+    let plan = ShortcutPreset.plan(.arc, env: env)
+    XCTAssertEqual(plan.styleBefore.mode, .modern)
+    XCTAssertTrue(plan.changesStyle)
+    let pin = try XCTUnwrap(plan.keys.first { $0.keys == "cmd+d" })
+    XCTAssertEqual(pin.command, CommandID.toggleLockPage.rawValue)
+    XCTAssertEqual(pin.glyphs, "⌘D")
+    XCTAssertEqual(pin.from, CommandID.savePage.rawValue, "Classic's ⌘D saves the page")
+    let spaces = try XCTUnwrap(plan.keys.first { $0.keys == DewKeys.parse("opt+cmd+left")!.dewDescription })
+    XCTAssertEqual(spaces.command, CommandID.previousWorkspace.rawValue)
+    XCTAssertEqual(spaces.from, CommandID.previousPageInActive.rawValue, "Chrome's previous tab in Classic")
+    XCTAssertFalse(plan.keys.contains { $0.keys == "cmd+s" }, "Classic's ⌘S already shows the sidebar")
+    XCTAssertEqual(plan.yours, ["Clear unpinned tabs (⇧⌘K)"], "Clean up workspace is a command only the person gives keys")
+    let reopen = try XCTUnwrap(plan.keys.first { $0.keys == DewKeys.parse("cmd+shift+t")!.dewDescription })
+    XCTAssertEqual(reopen.from, CommandID.lazySearch.rawValue, "Arc's ⇧⌘T reopens; Dew's quick search had it")
+    let text = plan.text(applied: false)
+    XCTAssertTrue(text.contains("Shortcut style: Modern → Classic"), text)
+    XCTAssertTrue(text.contains("⌘D (cmd+d) → "), text)
+    XCTAssertFalse(text.contains("Copy current tab URL as Markdown"), "what Dew has nothing for isn't said: \(text)")
+  }
+
+  /// Applied and undone: every key, the style, single keys and "When shortcuts clash" as they were.
+  func testOneUndoPutsTheStyleAndEveryKeyBack() {
+    let env = makeEnv()
+    let before = env.settings.settings
+    let plan = ShortcutPreset.plan(.arc, env: env)
+    ShortcutPreset.apply(plan, env: env)
+    XCTAssertEqual(env.shortcuts.mappingMode, .classic)
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .toggleLockPage).first, DewKeys.parse("cmd+d"), "Arc's key first: what hints show")
+    XCTAssertFalse(env.shortcuts.shortcuts(for: .savePage).contains(DewKeys.parse("cmd+d")!))
+    XCTAssertTrue(ShortcutPreset.undo(ShortcutPresetChange(plan: plan), env: env).isEmpty)
+    let after = env.settings.settings
+    XCTAssertEqual(after.remappedCommands, before.remappedCommands)
+    XCTAssertEqual(after.keysSavedSinceAnywhere, before.keysSavedSinceAnywhere)
+    XCTAssertEqual(ShortcutPresetPlan.Style(after), ShortcutPresetPlan.Style(before), "style, single keys, when shortcuts clash")
+    XCTAssertEqual(env.shortcuts.standardMapping, DefaultShortcuts.defaults(for: .modern))
+  }
+
+  /// The person's own shortcuts stay, except a key the browser needs: theirs on another command moves; theirs on the
+  /// browser's own command stays after the browser's. Undo gives every one of them back.
+  func testThePersonsOwnShortcutsStayExceptKeysTheBrowserNeeds() throws {
+    var settings = CommandSettings()
+    let mine = Shortcut("8", [.control, .option, .shift])
+    settings.remappedCommands[CommandID.reloadPage.rawValue] = [mine]
+    settings.remappedCommands[CommandID.duplicateMainPage.rawValue] = [DewKeys.parse("cmd+d")!]
+    let env = makeEnv(settings)
+    let before = env.settings.settings
+    let plan = ShortcutPreset.plan(.arc, env: env)
+    let pin = try XCTUnwrap(plan.keys.first { $0.keys == "cmd+d" })
+    XCTAssertEqual(pin.from, CommandID.duplicateMainPage.rawValue, "their ⌘D moves to Arc's Pin")
+    ShortcutPreset.apply(plan, env: env)
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .reloadPage), [DewKeys.parse("cmd+r")!, mine], "Arc's ⌘R first, theirs kept")
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .duplicateMainPage), [])
+    XCTAssertTrue(ShortcutPreset.undo(ShortcutPresetChange(plan: plan), env: env).isEmpty)
+    XCTAssertEqual(env.settings.settings.remappedCommands, before.remappedCommands)
+    XCTAssertEqual(env.shortcuts.mappingMode, .modern)
+  }
+
+  /// A key changed after the card stays the person's; the rest comes back, and Undo again finds it back already.
+  func testUndoKeepsAKeyChangedSince() {
+    let env = makeEnv()
+    let plan = ShortcutPreset.plan(.arc, env: env)
+    ShortcutPreset.apply(plan, env: env)
+    let later = Shortcut("9", [.control, .option, .shift])
+    env.shortcuts.setShortcuts([later], for: .toggleLockPage)
+    let change = ShortcutPresetChange(plan: plan)
+    XCTAssertEqual(ShortcutPreset.undo(change, env: env), [env.commandTitle(for: .toggleLockPage)!])
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .toggleLockPage), [later])
+    XCTAssertEqual(env.shortcuts.mappingMode, .modern)
+    XCTAssertTrue(env.shortcuts.shortcuts(for: .savePage).contains(Shortcut("b")), "the rest is back")
+    XCTAssertEqual(ShortcutPreset.undo(change, env: env), [env.commandTitle(for: .toggleLockPage)!], "still theirs, nothing else to do")
+  }
+
+  // MARK: Keys an older Dew saved
+
+  /// New Window's keys saved by an older Dew list ⌥⌘N, which reads as ⌘N while Search from anywhere keeps ⌥⌘N. Chrome's
+  /// split view takes ⌥⌘N: New Window keeps ⌘N (and the person's own key), and no key is left on two commands.
+  func testChromeKeepsNewWindowsKeysSavedByAnOlderDew() {
+    var settings = CommandSettings()
+    let mine = Shortcut("x", [.command, .control])
+    settings.remappedCommands[CommandID.newWindow.rawValue] = [Shortcut("n", [.command, .option]), mine]
+    let env = makeEnv(settings)
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .newWindow), [Shortcut("n", .command), mine], "read as ⌘N today")
+    let before = env.settings.settings
+    let plan = ShortcutPreset.plan(.chrome, env: env)
+    ShortcutPreset.apply(plan, env: env)
+    XCTAssertTrue(env.shortcuts.shortcuts(for: .newWindow).contains(Shortcut("n", .command)), "⌘N stays New Window's")
+    XCTAssertTrue(env.shortcuts.shortcuts(for: .newWindow).contains(mine))
+    XCTAssertTrue(env.shortcuts.conflictingShortcuts.isEmpty, "\(env.shortcuts.conflictingShortcuts.map(\.dewDescription))")
+    XCTAssertTrue(ShortcutPreset.undo(ShortcutPresetChange(plan: plan), env: env).isEmpty)
+    XCTAssertEqual(env.settings.settings.remappedCommands, before.remappedCommands)
+    XCTAssertEqual(env.settings.settings.keysSavedSinceAnywhere, before.keysSavedSinceAnywhere, "read as an older Dew's again")
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .newWindow), [Shortcut("n", .command), mine])
+  }
+
+  /// Lazy Search's keys saved by an older Dew don't list ⇧⌘T, which reads as added today. Firefox's ⌘K saves its keys
+  /// anew; Undo puts the older list back as an older Dew's, so ⇧⌘T is the quick search's again.
+  func testUndoGivesTheQuickSearchItsKeyBack() {
+    var settings = CommandSettings()
+    settings.remappedCommands[CommandID.lazySearch.rawValue] = [Shortcut(.space), Shortcut("/")]
+    let env = makeEnv(settings)
+    let quick = env.shortcuts.shortcuts(for: .lazySearch)
+    XCTAssertTrue(quick.contains(Shortcut("t", [.command, .shift])), "read with ⇧⌘T today")
+    let before = env.settings.settings
+    let plan = ShortcutPreset.plan(.firefox, env: env)
+    ShortcutPreset.apply(plan, env: env)
+    XCTAssertTrue(env.shortcuts.shortcuts(for: .lazySearch).contains(Shortcut("k", .command)), "Firefox's ⌘K")
+    XCTAssertTrue(ShortcutPreset.undo(ShortcutPresetChange(plan: plan), env: env).isEmpty)
+    XCTAssertEqual(env.settings.settings.remappedCommands, before.remappedCommands)
+    XCTAssertEqual(env.settings.settings.keysSavedSinceAnywhere, before.keysSavedSinceAnywhere)
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .lazySearch), quick, "⇧⌘T the quick search's again")
+  }
+
+  /// Reopen closed page's keys saved by an older Dew list ⇧⌘T, the quick search's now: Arc, then Undo, gives both their
+  /// keys back as they read before.
+  func testArcUndoKeepsReopensKeysSavedByAnOlderDew() {
+    var settings = CommandSettings()
+    settings.switchMappingMode(to: .classic)
+    let mine = Shortcut("x", [.command, .control])
+    settings.remappedCommands[CommandID.reopenClosedPage.rawValue] = [Shortcut("t", [.command, .shift]), mine]
+    let env = makeEnv(settings)
+    let quick = env.shortcuts.shortcuts(for: .lazySearch)
+    let reopen = env.shortcuts.shortcuts(for: .reopenClosedPage)
+    let plan = ShortcutPreset.plan(.arc, env: env)
+    ShortcutPreset.apply(plan, env: env)
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .reopenClosedPage).first, Shortcut("t", [.command, .shift]), "Arc's ⇧⌘T")
+    XCTAssertTrue(ShortcutPreset.undo(ShortcutPresetChange(plan: plan), env: env).isEmpty)
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .lazySearch), quick)
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .reopenClosedPage), reopen)
+  }
+
+  // MARK: Chrome
+
+  /// Classic already is Chrome's: the card is the few keys Chrome has added since, Search from anywhere's ⌥⌘N included
+  /// (Chrome's split view), said on the card.
+  func testChromeFromClassicTakesSearchFromAnywheresKeysAndSaysSo() throws {
+    var settings = CommandSettings()
+    settings.switchMappingMode(to: .classic)
+    let env = makeEnv(settings)
+    let plan = ShortcutPreset.plan(.chrome, env: env)
+    XCTAssertFalse(plan.changesStyle)
+    let split = try XCTUnwrap(plan.keys.first { $0.command == CommandID.newPageInSide.rawValue && $0.from != nil })
+    XCTAssertEqual(split.from, CommandID.searchFromAnyApp.rawValue)
+    XCTAssertEqual(plan.yours, ["Open the Delete Browsing Data options (⇧⌘⌫)"])
+    XCTAssertLessThan(plan.keys.count, 8, "\(plan.keys.map(\.keys))")
+  }
+
+  // MARK: Undo list
+
+  /// The undo list keeps the card as one entry, read back after a relaunch, and says it in a line.
+  func testTheUndoListKeepsThePresetAsOneEntry() throws {
+    let env = makeEnv()
+    let plan = ShortcutPreset.plan(.arc, env: env)
+    let entry = HelpChange(what: .shortcutPreset(ShortcutPresetChange(plan: plan)), chat: "c")
+    let ledger = HelpChangeLedger(defaults: UserDefaults(suiteName: "preset-\(UUID())")!)
+    ledger.record(entry)
+    XCTAssertEqual(ledger.changes, [entry])
+    XCTAssertTrue(entry.line.hasPrefix("Shortcuts like Arc: Classic, "), entry.line)
+    XCTAssertTrue(ledger.recentText().contains("Shortcut style: modern → classic"), ledger.recentText())
+    XCTAssertTrue(ledger.recentText().contains("cmd+d → "), ledger.recentText())
+    XCTAssertEqual(plan.title, "Set up shortcuts like Arc?")
+  }
+}

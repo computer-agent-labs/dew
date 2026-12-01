@@ -694,7 +694,7 @@ extension DewCommands {
     Command(name: "press", usage: "press <keys>", summary: "Does what a shortcut does in Dew (cmd+t, shift+cmd+n, D…); keys Dew doesn't use go to the page.") { dew, args in try await dew.asAgentInput { try await dew.press(args) } },
     Command(name: "settings", usage: "settings [<search>] | get <key> | set <key> <value> | open [<section>]",
             summary: "Lists, reads and changes settings, or opens the Settings window.") { dew, args in try dew.settings(args) },
-    Command(name: "shortcuts", usage: "shortcuts [<search>] | set <command> <keys>… | add <command> <keys> | remove <command> <keys> | reset [<command> | --all]",
+    Command(name: "shortcuts", usage: "shortcuts [<search>] | set <command> <keys>… | add <command> <keys> | remove <command> <keys> | reset [<command> | --all] | like <browser> [--dry-run]",
             summary: "Lists and changes keyboard shortcuts.") { dew, args in try dew.shortcuts(args) },
     Command(name: "buttons", usage: "buttons [list] | add <command> [--in top|pill|sidebar] [--after <button>] | hide <button> | show <button> [--in …] [--after …] | move <button> --in top|pill|sidebar [--after <button>] | reset | icon <button> <SF Symbol name, emoji, custom:<id> or default> | reset-icons",
             summary: "Lists the buttons in the top bar, the title pill and the sidebar, and adds, hides, shows, moves or resets them, as Customize Buttons does, or sets a command's icon everywhere it shows (with Undo).") { dew, args in try dew.buttons(args) },
@@ -1523,6 +1523,22 @@ extension DewCommands {
       let conflicts = env.shortcuts.conflictingCommandIDs.contains(id) ? " (another command has the same keys: dew shortcuts \(given.first?.dewDescription ?? ""))" : ""
       return Output("\(id.rawValue): \(shown.isEmpty ? "none" : shown.joined(separator: ", "))\(conflicts)",
                     data: ["command": id.rawValue, "shortcuts": shown])
+    case "like":
+      // Another browser's keys (`ShortcutPreset`), as Dew Agent's card sets them: its style, then each key, taken from any
+      // command that had it. --dry-run says what would change.
+      guard let name = args.rest(from: 1), !name.isEmpty else { throw Failure("usage: dew shortcuts like <browser> [--dry-run]", code: 2) }
+      guard let table = BrowserShortcutTable.named(name) else {
+        throw Failure("Dew doesn't know \(name)'s shortcuts. It knows: \(BrowserShortcutTable.knownNames.joined(separator: ", ")).", code: 2)
+      }
+      let plan = ShortcutPreset.plan(table, env: env)
+      let dry = args.has("dry-run")
+      if !dry, !plan.isEmpty { ShortcutPreset.apply(plan, env: env) }
+      let data: [String: Any] = [
+        "browser": table.id, "applied": !dry && !plan.isEmpty, "style": plan.styleAfter.mode.name,
+        "keys": plan.keys.map { ["keys": $0.keys, "command": $0.command, "from": $0.from as Any] },
+        "yours": plan.yours, "refused": plan.refused,
+      ]
+      return Output(plan.text(applied: !dry && !plan.isEmpty), data: data)
     case "reset":
       if args.has("all") {
         env.shortcuts.resetAll()
