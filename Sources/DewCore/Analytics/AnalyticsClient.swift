@@ -86,6 +86,9 @@ public final class AnalyticsClient {
   /// This Mac's settings (`MachineSettings`: every key starts with "analytics.").
   public enum Keys {
     public static let anonymousID = "analytics.anonymousID"
+    /// This Mac's own random id, on every event as `$device_id`: kept across sign-ins and sign-outs, so one person's
+    /// Macs can be told apart. Never made from the hardware.
+    public static let deviceID = "analytics.deviceID"
     /// The account this Mac's anonymous id was joined to (`$identify` sent).
     public static let identifiedAs = "analytics.identifiedAs"
     public static let launched = "analytics.launched"
@@ -266,6 +269,14 @@ public final class AnalyticsClient {
     return id
   }
 
+  /// This Mac's random id (`Keys.deviceID`), made once and never reset.
+  var deviceID: String {
+    if let id = defaults.string(forKey: Keys.deviceID), !id.isEmpty { return id }
+    let id = UUID().uuidString
+    defaults.set(id, forKey: Keys.deviceID)
+    return id
+  }
+
   /// Signed in since the last event: this Mac's anonymous events join the account (PostHog's `$identify`), once. Signed
   /// out since: a new anonymous id, so the next person on this Mac isn't taken for the last account.
   private func followAccount() {
@@ -335,6 +346,7 @@ public final class AnalyticsClient {
     properties["$app_build"] = config.appBuild
     properties["$os"] = "Mac OS X"
     properties["$os_version"] = config.osVersion
+    properties["$device_id"] = deviceID
     properties["signed_in"] = accountID() != nil
     properties["by"] = (by ?? actor()).rawValue
     var person = person

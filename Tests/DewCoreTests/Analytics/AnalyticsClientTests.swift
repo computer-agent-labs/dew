@@ -131,6 +131,10 @@ final class AnalyticsClientTests: XCTestCase {
     XCTAssertEqual(sent[1]["distinct_id"] as? String, "user_1", "the sign-out is the account's own event")
     XCTAssertEqual(sent[2]["distinct_id"] as? String, second)
     XCTAssertEqual(properties(sent[3])["$anon_distinct_id"] as? String, second, "the second account never takes the first's id")
+    let devices = Set(sent.compactMap { properties($0)["$device_id"] as? String })
+    XCTAssertEqual(devices.count, 1, "the Mac's own id stays through sign-ins and sign-outs, so one person's Macs are told apart")
+    XCTAssertNotEqual(devices.first, first)
+    XCTAssertNotEqual(devices.first, second)
   }
 
   func testAnotherAccountRightAfterOneNeverJoinsTheFirstsAnonymousId() async throws {

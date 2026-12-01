@@ -48,7 +48,8 @@ copy, to try events out.
 
 ## On every event
 
-The Dew version and build, the macOS version, whether you are signed in, and who did it (`by`: you, an agent through
+The Dew version and build, the macOS version, a random id made on this Mac (`$device_id`, kept through sign-ins and
+sign-outs, so one person's Macs can be told apart; never made from the hardware), whether you are signed in, and who did it (`by`: you, an agent through
 the `dew` tool, or Dew Agent). Each event carries the time it happened; PostHog adds a rough location from the connection (country, city).
 
 ## The events
