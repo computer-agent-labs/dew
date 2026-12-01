@@ -68,6 +68,9 @@ extension DewSyncSuites {
         try await ctx.waitUntil("\(tab === page ? "p" : "c") shown", timeout: 5) { app.mainPaneTab === tab }
       }
 
+      // The Undo stack is the app's: earlier tests in the launch leave their steps on it. This test counts its own.
+      app.undoStack.removeAll { _ in true }
+
       // An earlier step: c marked as done, its close on the server.
       try await show(earlier)
       env.run(.doneMainPage, keyboardShortcut: true)
