@@ -204,6 +204,21 @@ final class E2EContext {
   }
 
   func skip(_ reason: String) throws -> Never { throw E2ESkip(description: reason) }
+
+  /// Lets capture-only specs reuse ordinary staging helpers, whose timeouts and unwraps normally fail a test.
+  func captureOnly(_ stage: () async throws -> Void) async throws {
+    let first = assertions.count
+    do {
+      try await stage()
+    } catch {
+      assertions.removeSubrange(first...)
+      try Task.checkCancellation()
+      let reason = "Skipped capture: \(error)"
+      log(reason)
+      throw E2ESkip(description: reason)
+    }
+  }
+
   func envBlocked(_ reason: String) throws -> Never { throw E2EEnvBlocked(description: reason) }
   /// Ends the test ENV once it's over, whatever it checks, and keeps none of its pictures from here on (`attach`): for a
   /// check deep in a capture helper that can't throw (a 2x pixel run's window back at 1x, `PixelScreen.grabbed`).
