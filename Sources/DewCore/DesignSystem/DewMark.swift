@@ -11,6 +11,14 @@ public enum DewMark {
   /// command bar when it has none (`LazySearchOptionsBuilder.pageIcon`). As an image's fallback it shows once the
   /// image is known to be missing (`CommandImageCache.foundNothing`); before that, the quiet `FaviconPlaceholder`.
   public static let fallbackSymbol = "dew.mark"
+  /// Dew Agent's icon, the app icon the person picked: the catalog's old
+  /// sparkle names still name it, so every surface that drew the sparkle (Lazy Search,
+  /// the command bar, the agent picker, the top bar, the Agents hub, its chat rows, the setup chat) draws the mark.
+  public static let agentSymbols: Set<String> = [fallbackSymbol, DewSymbol.dewAgent.rawValue, DewSymbol.dewAgentFilled.rawValue]
+  /// Whether a symbol name draws as the Dew mark (`agentSymbols`).
+  public static func drawsMark(_ name: String) -> Bool { agentSymbols.contains(name) }
+  /// The mark's side for a glyph set at `pointSize`: a little over the font's size, as the sparkle's glyph filled it.
+  public static func side(forPointSize pointSize: CGFloat) -> CGFloat { (pointSize * 1.15).rounded() }
   /// Up to this size (points) the small picture, made for a 15-18 pt row, is drawn; above it the big one.
   static let smallUpTo: CGFloat = 24
 }

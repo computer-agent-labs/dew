@@ -310,6 +310,12 @@ enum SymbolImages {
                     appearance: NSAppearance, scale: CGFloat) -> Rendered? {
     let launchTally = LaunchTally.begin()
     defer { LaunchTally.end("symbols.image", launchTally) }
+    // Dew Agent's icon: the picked app icon's mark in its own colours, never tinted (`DewMark.drawsMark`).
+    if DewMark.drawsMark(name) {
+      let side = DewMark.side(forPointSize: pointSize)
+      guard let mark = DewMarkImage.image(points: side, appearance: appearance, scale: scale) else { return nil }
+      return Rendered(image: mark, size: CGSize(width: side, height: side), scale: scale, outline: nil, ink: nil, opaqueImage: nil, inkAlpha: 1)
+    }
     var resolved = color
     appearance.performAsCurrentDrawingAppearance { resolved = color.usingColorSpace(.extendedSRGB) ?? color }
     // SwiftUI draws a few symbols differently under the dark colour scheme (macOS 27): the table's dark drawing then.

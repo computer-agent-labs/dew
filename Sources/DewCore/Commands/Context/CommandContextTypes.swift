@@ -330,7 +330,7 @@ public struct ToastRequest: Sendable, Hashable {
 
   /// A Dew Agent feature asked for on a private page (nothing of private browsing goes to the backend). Passive
   /// features (Magic Previews, the translator offer) just don't run there.
-  public static let dewAgentOffInIncognito = ToastRequest(id: "dewAgent.offInIncognito", title: "Dew Agent is off in incognito", icon: "sparkles",
+  public static let dewAgentOffInIncognito = ToastRequest(id: "dewAgent.offInIncognito", title: "Dew Agent is off in incognito", icon: DewMark.fallbackSymbol,
                                                        sentiment: .negative)
 
   /// A feature asked for while Settings › AI has it (or "AI") off: nothing is sent.

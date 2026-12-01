@@ -644,7 +644,7 @@ public extension CommandContext {
 
   func openURLExternally(_ url: URL) { NSWorkspace.shared.open(url) }
   func performAIAction(_ action: AIAction, tabID: UUID?) {
-    showToast(ToastRequest(title: "Dew Agent is not available yet", subtitle: "This feature needs the Dew backend.", icon: "sparkles", sentiment: .negative))
+    showToast(ToastRequest(title: "Dew Agent is not available yet", subtitle: "This feature needs the Dew backend.", icon: DewMark.fallbackSymbol, sentiment: .negative))
   }
   func rewordPage(_ tabID: UUID?, prompt: String) { performAIAction(.reword, tabID: tabID) }
   func omniboxSuggestions(extensionID: String, text: String) async -> OmniboxResult { OmniboxResult() }

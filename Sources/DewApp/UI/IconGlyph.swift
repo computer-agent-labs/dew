@@ -105,8 +105,11 @@ enum IconGlyph {
 
   /// `DewMarkGlyph(size:height:)`: the mark of the pick as last applied (`DewImage.logoChoice`), square, fitted in the
   /// `size` × `height` box and centred, in the surface's Light or Dark.
-  private static func dewMark(_ style: Style, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
-    let side = min(style.size, style.height)
+  /// `glyph`: Dew Agent's icon in a glyph's place (the old sparkle), the mark at the font's size as the sparkle's glyph
+  /// was, within the box when there is one.
+  private static func dewMark(_ style: Style, glyph: Bool = false, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
+    let boxSide = min(style.size, style.height)
+    let side = !glyph ? boxSide : boxSide > 0 ? min(boxSide, DewMark.side(forPointSize: style.fontSize)) : DewMark.side(forPointSize: style.fontSize)
     guard side > 0, let image = DewMarkImage.image(points: side, icon: DewImage.logoChoice, appearance: appearance, scale: scale) else {
       return nil
     }
@@ -132,6 +135,7 @@ enum IconGlyph {
   private static func text(_ name: String, _ style: Style, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
     guard !name.isEmpty else { return nil }
     if name == DewMark.fallbackSymbol { return dewMark(style, appearance: appearance, scale: scale) }
+    if DewMark.drawsMark(name) { return dewMark(style, glyph: true, appearance: appearance, scale: scale) }
     let box = CGSize(width: style.size, height: style.height)
     switch IconTextKind.classify(name) {
     case .emoji(let emoji):
@@ -156,6 +160,8 @@ enum IconGlyph {
   }
 
   private static func custom(_ name: String, _ style: Style, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
+    // Dew Agent's icon (the old sparkle's names): the Dew mark.
+    if DewMark.drawsMark(name) { return dewMark(style, glyph: true, appearance: appearance, scale: scale) }
     guard let image = DewImage.nsImage(named: name) else { return nil }
     // A symbol asset at the font's point size and weight (scaling the whole image, its padding with it, to 1.2 × the
     // size drew Settings' AI tab glyph 18 × 19 px against the reference capture's 21 × 21 at 19 pt medium; measured

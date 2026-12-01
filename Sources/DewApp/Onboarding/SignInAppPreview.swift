@@ -990,7 +990,7 @@ final class PreviewWindow: NSView {
     if let reader = d.symbol("doc.plaintext", size: 15, color: t.icon) {
       d.ink("page.bar.reader", reader, in: bar, origin: CGPoint(x: 16, y: (barHeight - reader.size.height) / 2))
     }
-    if let sparkles = d.symbol("sparkles", size: 15, color: t.icon) {
+    if let sparkles = d.symbol(DewSymbol.dewAgent.rawValue, size: 15, color: t.icon) {
       let x = width - 16 - sparkles.size.width
       d.ink("page.bar.dewAgent", sparkles, in: bar, origin: CGPoint(x: x, y: (barHeight - sparkles.size.height) / 2))
       // The HStack's own spacing (8) and the sparkles' 12 pt leading padding.
