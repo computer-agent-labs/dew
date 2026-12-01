@@ -82,13 +82,18 @@ enum TabListRowMetrics {
     return ceil(h) + 24 + 2 * emptyDropAreaVerticalInset
   }
 
-  /// A section's "Drop a page here" area: its text's height at `width`, the icon's room when it shows one.
+  /// A section's "Drop a page here" area: its text's height at `width`, the icon's room when it shows one. Main's and
+  /// Side's are one size, the taller text's: an empty Side section's area is the size of Main's (`SideSectionPlacement`),
+  /// and at some widths one of the two lines wraps once more than the other. Quick's and the tour's texts size their own.
   @MainActor
   static func emptyDropAreaHeight(for section: TabListSection, width: CGFloat, icon: Bool = false, quick: Bool = false,
                                   quickKeys: String? = nil, explains: Bool = false) -> CGFloat {
-    let text = EmptyAreaCopy.text(for: section, quick: quick, quickKeys: quickKeys, explains: explains) as NSString
-    let h = text.boundingRect(with: NSSize(width: max(100, width - 36), height: 200), options: [.usesLineFragmentOrigin],
-                              attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).height
+    func textHeight(_ section: TabListSection) -> CGFloat {
+      let text = EmptyAreaCopy.text(for: section, quick: quick, quickKeys: quickKeys, explains: explains) as NSString
+      return text.boundingRect(with: NSSize(width: max(100, width - 36), height: 200), options: [.usesLineFragmentOrigin],
+                               attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).height
+    }
+    let h = quick || explains ? textHeight(section) : TabListSection.allCases.map(textHeight).max() ?? textHeight(section)
     return ceil(h) + 36 + 2 * emptyDropAreaVerticalInset + (icon ? SideSectionPlacement.dropAreaIconRoom : 0)
   }
 }
