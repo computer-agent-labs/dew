@@ -103,8 +103,7 @@ public struct DewAPIClient: Sendable {
     _ = try await send(request("DELETE", "/v1/sync", token: token))
   }
 
-  // MARK: Dew Agent
-
+  // MARK: Billing (each answers 404 `billing_off` while billing is off for the account)
 
 
 

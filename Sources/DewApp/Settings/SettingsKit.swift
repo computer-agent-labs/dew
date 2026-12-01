@@ -212,6 +212,10 @@ enum Settings {
     case link(value: String?, id: String?, action: () -> Void)
     /// A small spinner (`ProgressView().controlSize(.small)`).
     case spinner
+    /// A number typed or stepped (`SettingsStepper`): its value, range and step, how it reads, the words before it for a
+    /// value (kept live as it's stepped or typed), and what a new value does.
+    case stepper(id: String, value: () -> Int, range: ClosedRange<Int>, step: Int, format: (Int) -> String, detail: (Int) -> String,
+                 set: (Int) -> Void)
   }
 
   struct Row {
@@ -308,6 +312,7 @@ enum Settings {
     case let .button(title, prominent, id, _): kind = "button:\(title):\(prominent):\(id ?? "")"
     case let .link(value, id, _): kind = "link:\(value ?? ""):\(id ?? "")"
     case .spinner: kind = "spinner"
+    case let .stepper(id, _, range, step, _, _, _): kind = "stepper:\(id):\(range):\(step)"
     }
     let menu = "\(r.pickerDividersBefore.sorted())\(r.pickerSymbols.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" })"
     return "\(r.title)|\(r.subtitle ?? "")|\(kind)|\(r.custom == nil ? "" : r.customIsLive ? "live" : "custom")|\(r.indent)|\(r.controlDisabled)|\(r.controlWidth ?? -1)|\(r.unavailable)|\(r.frameID ?? "")|\(r.accessibilityID ?? "")|\(r.controlFrameID ?? "")|\(r.controlAccessibilityID ?? "")|\(menu)|\(r.buttonValueID ?? "")|\(r.warning)|\(r.info != nil)|\(r.installProblem.map { "\($0.id):\($0.isRetrying):\($0.meanwhile)" } ?? "")|\(r.sideButton.map { "\($0.title):\($0.id)" } ?? "")|\(r.subtitleOneLine)|\(r.subtitleID ?? "")"
@@ -663,6 +668,11 @@ final class SettingsRowView: NSView {
         let changed = self.changed
         button.action = { action(); changed() }
       }
+    case let .stepper(_, value, range, step, format, detail, set):
+      guard let stepper = control as? SettingsStepper else { return }
+      let changed = self.changed
+      stepper.set = { set($0); changed() }
+      stepper.show(value(), range: range, step: step, format: format, detail: detail)
     case .none, .link, .spinner:
       break
     }
@@ -774,6 +784,8 @@ final class SettingsRowView: NSView {
       AccessibilityFixes.setIdentifier("preferences.picker.\(id ?? row.title)", on: popup)
       ViewAnchors.tag(popup, "preferences.picker.\(id ?? row.title)")
       control = popup
+    case let .stepper(id, value, range, step, format, detail, set):
+      control = SettingsStepper(id: id, label: row.title, value: value(), range: range, step: step, format: format, detail: detail) { set($0); changed() }
     case .spinner:
       let spinner = NSProgressIndicator()
       spinner.style = .spinning

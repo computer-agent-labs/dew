@@ -198,8 +198,8 @@ public enum SettingsSearch {
     "Your account isn't available in this build.", "No tweaks yet.", "Saved ", "Looking for agents…", "No AI agents found",
     "Dew isn't your default browser", "Paused", "On this Mac", "Can't reach its key", "Locked pages", "Daily allowance",
     // Plan & usage's states and the parts of rows that are searched (the credits meter, auto top-up's limits, Change plan's
-    // sheet, the usage while it loads or after it failed).
-    "AI credits", "When under", "Buy each time", "Up to", "Billed", "Usage by day", "Couldn't load your usage",
+    // sheet, Buy credits' custom amount, the usage while it loads or after it failed).
+    "AI credits", "Credits", "When under", "Buy each time", "Up to", "Billed", "Usage by day", "Couldn't load your usage",
     "Couldn't load your plan",
     // Part of a row or page that is searched (Hindsight's kinds, Site Search's and Waypoints' own pages, the Sync card,
     // Auto mode's sheet, whose row is searched).
