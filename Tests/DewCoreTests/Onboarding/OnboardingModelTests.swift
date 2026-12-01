@@ -4,18 +4,18 @@ import XCTest
 @MainActor
 final class OnboardingModelTests: XCTestCase {
   func testPages() {
-    XCTAssertEqual(OnboardingPage.allCases, [.importData, .apps, .look, .appIcon, .basics, .sync, .ai, .agents, .browsing, .defaultBrowser, .welcome])
+    XCTAssertEqual(OnboardingPage.allCases, [.importData, .apps, .look, .appIcon, .basics, .browsing, .ai, .agents, .sync, .defaultBrowser, .welcome])
     let model = OnboardingModel()
     XCTAssertEqual(model.page, .importData)
     XCTAssertEqual(model.importStage, .pick)
   }
 
   /// Arc / Zen: the import brings applets, so Pick your apps is off the path: ten steps (Pick your icon after the look,
-  /// Search your way, Sync, AI, Connect your agents, Browse in peace).
-  func testArcPathHasEightSteps() async {
+  /// Search your way, Browse in peace, AI, Connect your agents, Sync).
+  func testArcPathHasTenSteps() async {
     let model = OnboardingModel()
     model.showsApps = false
-    XCTAssertEqual(model.path, [.importData, .look, .appIcon, .basics, .sync, .ai, .agents, .browsing, .defaultBrowser, .welcome])
+    XCTAssertEqual(model.path, [.importData, .look, .appIcon, .basics, .browsing, .ai, .agents, .sync, .defaultBrowser, .welcome])
     XCTAssertEqual(model.stepCount, 10)
     XCTAssertEqual(model.step, 1)
     model.importStage = .done
@@ -32,7 +32,7 @@ final class OnboardingModelTests: XCTestCase {
     XCTAssertEqual(model.page, .appIcon, "back from Search your way: Pick your icon")
     await model.next()
     await model.next()
-    XCTAssertEqual(model.page, .sync, "Sync after Search your way")
+    XCTAssertEqual(model.page, .browsing, "Browse in peace: after Search your way")
     XCTAssertEqual(model.step, 5)
     await model.next()
     XCTAssertEqual(model.page, .ai)
@@ -41,19 +41,19 @@ final class OnboardingModelTests: XCTestCase {
     XCTAssertEqual(model.page, .agents)
     XCTAssertEqual(model.step, 7)
     await model.next()
-    XCTAssertEqual(model.page, .browsing)
+    XCTAssertEqual(model.page, .sync, "Sync: after Connect your agents")
     XCTAssertEqual(model.step, 8)
     await model.next()
     XCTAssertEqual(model.page, .defaultBrowser)
     XCTAssertEqual(model.step, 9)
     model.back()
-    XCTAssertEqual(model.page, .browsing, "back from the default browser: Browse in peace")
+    XCTAssertEqual(model.page, .sync, "back from the default browser: Sync")
     model.back()
     XCTAssertEqual(model.page, .agents, "then Connect your agents")
     model.back()
     XCTAssertEqual(model.page, .ai, "then AI")
     model.back()
-    XCTAssertEqual(model.page, .sync, "then Sync")
+    XCTAssertEqual(model.page, .browsing, "then Browse in peace")
     model.back()
     XCTAssertEqual(model.page, .basics, "then Search your way")
     model.go(to: .defaultBrowser)
@@ -63,7 +63,7 @@ final class OnboardingModelTests: XCTestCase {
   }
 
   /// Start fresh (or a browser that brings no applets): Pick your apps second, eleven steps.
-  func testFreshPathHasNineSteps() async {
+  func testFreshPathHasElevenSteps() async {
     let model = OnboardingModel()
     model.showsApps = true
     XCTAssertEqual(model.stepCount, 11)

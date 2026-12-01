@@ -245,7 +245,7 @@ public extension AnalyticsEvent {
     .init(name: "analytics_turned_off", when: "\"Share usage stats\" is turned off", carries: "nothing; it is the last event"),
     .init(name: "signed_in", when: "a sign-in finishes", carries: "email, Apple or Google"),
     .init(name: "signed_out", when: "you log out", carries: "nothing"),
-    .init(name: "setup_page_shown", when: "a page of the first-run setup comes up", carries: "which page (import, apps, look, basics, default browser, welcome)"),
+    .init(name: "setup_page_shown", when: "a page of the first-run setup comes up", carries: "which page (import, apps, look, appIcon, basics, browsing, ai, agents, sync, defaultBrowser, welcome)"),
     .init(name: "setup_finished", when: "setup's last page is passed", carries: "the full setup or the short one"),
     .init(name: "default_browser_set", when: "Dew becomes the default browser from inside Dew", carries: "from setup or from Settings"),
     .init(name: "import_finished", when: "an import from another browser ends",

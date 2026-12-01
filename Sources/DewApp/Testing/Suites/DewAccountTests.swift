@@ -510,6 +510,148 @@ final class DewAccountSuites: E2ESuiteProvider {
         ctx.expect(app.requiresSignIn, "logout returns to the sign-in card")
       }
 
+      // Skip for now (the account is only for AI and Sync): the link under the email goes straight into
+      // setup, signed out. AI says it needs an account; Sync (after Connect agents) starts off and says so too. Leaving
+      // Sync with either on brings the sign-in card back, with Not now (AI and Sync off, on past Sync); both off goes on
+      // without it; signing in there goes on past Sync with AI kept on.
+      s.test("welcome: Skip for now opens setup signed out; leaving Sync with AI or Sync on asks for an account, Not now turns them off",
+             requires: ui) { ctx in
+        try await E2EDew.resetMock(ctx)
+        let backend = try E2EDew.backend(ctx)
+        let (_, w) = try await ctx.shell()
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let controller = try ctx.unwrap(app.services.windows.controller(of: app), "window controller")
+        let sync = try ctx.unwrap(backend.sync, "sync")
+        let oldGate = app.enforcesAccountGate
+        let oldOnboarding = app.onboarding
+        let oldSkipped = app.services.signInSkipped
+        let oldAutoSync = sync.autoSync
+        let restore = SetupRestore(app: app)
+        // As a new account sees it: Classic sidebar off (automated runs start with it on), so the pictures show the
+        // workspace row and the Locked section.
+        let oldClassic = app.preferences.classicSidebar
+        app.setBoolPreference(.classicSidebar, false)
+        await Self.waitForWindowToSettle(w, ctx)
+        let frame = w.frame
+        backend.account.logOut()
+        backend.ai.enabled = true
+        sync.setAutoSync([], showNotification: false)
+        app.services.signInSkipped = false
+        app.onboarding = nil
+        app.enforcesAccountGate = true
+        ctx.onCleanup {
+          await restore.restore()
+          app.setBoolPreference(.classicSidebar, oldClassic)
+          sync.setAutoSync(oldAutoSync, showNotification: false)
+          app.services.setupAsksSignIn = false
+          app.services.signInSkipped = oldSkipped
+          app.enforcesAccountGate = oldGate
+          app.onboarding = oldOnboarding
+          backend.account.logOut()
+          backend.account.resetSignIn()
+          w.setFrame(frame, display: true)
+          app.refreshDisplayedTabs(immediately: true)
+          await Self.waitForWindowToSettle(w, ctx)
+        }
+        try await ctx.env.ensureForeground(w)
+        _ = try await ctx.visibleControl("signin.welcomeReady", in: w, "sign-in card", timeout: 12)
+        try await Self.waitForCard(w, controller, ctx)
+        let field = try await ctx.visibleControl("signin.email", in: w, "Email")
+        let skip = try await ctx.visibleControl("signin.skip", in: w, "Skip for now")
+        ctx.expect(skip.maxY < field.minY && field.minY - skip.maxY < 30, "Skip for now sits just under the email",
+                   "email \(field), skip \(skip)")
+        let footer = try await ctx.visibleControl("signin.privacyPolicy", in: w, "footer")
+        ctx.expect(skip.minY > footer.maxY, "Skip for now stays clear of the footer", "skip \(skip), footer \(footer)")
+        for scheme in [ColorSchemeSetting.light, .dark] {
+          app.colorScheme = scheme
+          await ctx.sleep(1.2)
+          ctx.capture(w, "signin-skip-\(scheme.rawValue)")
+        }
+        app.colorScheme = .light
+
+        // Skip for now: setup, signed out (a setup waiting behind the card, as at a first launch).
+        let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
+        setup.allowsDockChange = false
+        app.onboarding = setup
+        await E2EInput.click(at: NSPoint(x: skip.midX, y: skip.midY), in: w)
+        _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "setup opens", timeout: 5)
+        try await Self.waitForSetupCard(w, app, ctx)
+        ctx.expect(!app.requiresSignIn && !backend.account.isSignedIn, "setup without an account")
+        ctx.expect(app.services.machineDefaults.bool(forKey: AppServices.signInSkippedKey), "the choice is kept for the next launch")
+        @MainActor func shots(_ name: String) async {
+          for scheme in [ColorSchemeSetting.light, .dark] {
+            setup.colorScheme = scheme
+            await ctx.sleep(0.6)
+            ctx.capture(w, "\(name)-\(scheme.rawValue)")
+          }
+          setup.colorScheme = .light
+        }
+        await shots("setup-skipped-import")
+
+        // AI: on, as for everyone, in a build with the AI page (`OnboardingModel.leftOut`).
+        let leftOut = setup.model.leftOut()
+        if !leftOut.contains(.ai) {
+          setup.model.go(to: .ai)
+          _ = try await ctx.visibleControl("setup.page.ai", in: w, "AI")
+          ctx.expect(setup.aiOn && setup.needsAccount, "AI on, no account")
+          await shots("setup-ai-no-account")
+          try await Self.click("setup.primary", "Continue", in: w, ctx)
+          if !leftOut.contains(.agents) { _ = try await ctx.visibleControl("setup.page.agents", in: w, "Connect agents") }
+        }
+
+        // Sync: after Connect agents, off to start with no account.
+        setup.model.go(to: .sync)
+        _ = try await ctx.visibleControl("setup.page.sync", in: w, "Sync")
+        ctx.expectEqual(setup.model.step, setup.model.path.firstIndex(of: .sync).map { $0 + 1 }, "Sync's dot")
+        try await ctx.waitUntil("Sync starts off with no account", timeout: 2) { !setup.syncOn }
+        await shots("setup-sync-off")
+        try await Self.click("setup.sync.toggle", "Sync's switch", in: w, ctx)
+        try await ctx.waitUntil("Sync on", timeout: 2) { setup.syncOn }
+        ctx.expect(sync.autoSync.isEmpty, "only a choice until Continue")
+        await shots("setup-sync-on")
+
+        // Continue: the sign-in card, saying what needs the account, with Not now.
+        try await Self.click("setup.primary", "Continue", in: w, ctx)
+        let notNow = try await ctx.visibleControl("signin.notNow", in: w, "Not now", timeout: 5)
+        ctx.expect(app.requiresSignIn && app.services.setupAsksSignIn, "the card asks for an account")
+        ctx.expect(E2EViewFrames.frame("signin.skip", in: w) == nil, "Not now, not Skip for now")
+        ctx.expectEqual(setup.model.page, .sync, "setup waits on Sync")
+        for scheme in [ColorSchemeSetting.light, .dark] {
+          app.colorScheme = scheme
+          await ctx.sleep(1.2)
+          ctx.capture(w, "setup-signin-ask-\(scheme.rawValue)")
+        }
+        app.colorScheme = .light
+
+        // Not now: AI and Sync off, on past Sync.
+        await E2EInput.click(at: NSPoint(x: notNow.midX, y: notNow.midY), in: w)
+        _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "on past Sync", timeout: 5)
+        ctx.expect(!app.requiresSignIn && !app.services.setupAsksSignIn, "the card went")
+        ctx.expect(!setup.aiOn && !setup.syncOn && sync.autoSync.isEmpty && !backend.account.isSignedIn, "AI and Sync off, still no account")
+        await ctx.sleep(0.6)
+        ctx.capture(w, "setup-after-not-now")
+
+        // Both off: Sync's Continue goes on without asking.
+        setup.model.go(to: .sync)
+        _ = try await ctx.visibleControl("setup.page.sync", in: w, "Sync again")
+        try await Self.click("setup.primary", "Continue", in: w, ctx)
+        _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "both off: on without an account", timeout: 5)
+        ctx.expect(!app.requiresSignIn, "no sign-in card")
+
+        // AI on, then signing in on the card: on past Sync, AI kept on.
+        setup.setAI(true)
+        setup.model.go(to: .sync)
+        _ = try await ctx.visibleControl("setup.page.sync", in: w, "Sync, AI on")
+        try await Self.click("setup.primary", "Continue", in: w, ctx)
+        let email = try await ctx.visibleControl("signin.email", in: w, "the card's email", timeout: 5)
+        await E2EInput.click(at: NSPoint(x: email.midX, y: email.midY), in: w)
+        await E2EInput.type("setup-ask@example.com", in: w)
+        await E2EInput.press(.returnKey, in: w)
+        try await ctx.waitUntil("the code was mailed", timeout: 5) {
+          backend.account.signInStep == .waitingForCode(email: "setup-ask@example.com")
+        }
+      }
+
       // What a sign-out during the card's 0.5 s move back can leave: a frame on the way (under 1000 pt) turned small-window
       // mode on, the card came back, the move ran on to the full frame, and the card went again from there, so its move
       // back changes no frame and no resize turns the mode off: the sidebar stayed hidden in a full-size window.

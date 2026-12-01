@@ -100,10 +100,24 @@ final class AppServices {
   var enforcesAccountGate = !AppDelegate.isAutomatedRun
   /// Signed out, or signed in to a new account that is still being asked its name (the server makes the account at the
   /// code, before "What should we call you?").
+  /// Skipped ("Skip for now" on the sign-in card) stays out of it, until setup's Sync asks for an account
+  /// (`setupAsksSignIn`).
   var requiresSignIn: Bool {
-    guard enforcesAccountGate, let account = backend?.account else { return enforcesAccountGate }
-    return !account.isSignedIn || account.signInStep == .askForName
+    let skipped = signInSkipped && !setupAsksSignIn
+    guard enforcesAccountGate, let account = backend?.account else { return enforcesAccountGate && !skipped }
+    if account.signInStep == .askForName { return true }
+    return !account.isSignedIn && !skipped
   }
+  /// "Skip for now" on the sign-in card: setup and the browser open signed out, on this Mac's own data; AI and Sync are
+  /// what need an account, asked for after setup's Sync when either is on (Settings › Account signs
+  /// in any time). This Mac's, kept across launches.
+  var signInSkipped = false {
+    didSet { if signInSkipped != oldValue { machineDefaults.set(signInSkipped, forKey: Self.signInSkippedKey) } }
+  }
+  /// Setup's Sync asked for an account (AI or Sync on, none here): the sign-in card shows over setup, with "Not now"
+  /// (`OnboardingSystem.asksForAccount`). Not kept: a relaunch opens setup on Sync again.
+  var setupAsksSignIn = false
+  static let signInSkippedKey = "signInSkipped"
   /// Hook for the command bar: open "Lazy Search", optionally editing a tab's URL.
   @ObservationIgnored var openCommandBar: (@MainActor (_ request: CommandBarRequest) -> Void)?
   /// ⌥⌘N's floating bar (`QuickSearchPanel`, owned by the app delegate).
@@ -138,6 +152,7 @@ final class AppServices {
     self.engine = engine
     self.defaults = defaults
     self.machineDefaults = machineDefaults ?? defaults
+    signInSkipped = self.machineDefaults.bool(forKey: Self.signInSkippedKey)
     self.accountData = accountData
     LaunchMarks.mark("services.initStart")
     dataDirectory = userDataDirectory

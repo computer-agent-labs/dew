@@ -253,91 +253,11 @@ extension DewAccountSuites {
       setup.colorScheme = .light
       try await Self.click("setup.primary", "Continue", in: w, ctx)
 
-      // Sync (2026-11-30): before AI, what syncs and its switch, two Macs syncing on the right. On by default, but
-      // only a choice until Continue: nothing turns on while the person decides.
-      _ = try await ctx.visibleControl("setup.page.sync", in: w, "Sync")
-      ctx.expectEqual(setup.model.step, showsApps ? 6 : 5, "Sync: after Search your way")
-      _ = try await ctx.visibleControl("setup.syncPicture", in: w, "two Macs syncing on the right")
-      let syncBefore = backend.sync?.autoSync ?? []
-      ctx.expect(setup.syncOn, "the switch starts on")
-      for look in [ColorSchemeSetting.light, .dark] {
-        setup.colorScheme = look
-        try await Task.sleep(for: .milliseconds(400))
-        ctx.capture(w, "setup-sync-on-\(look.rawValue)")
-      }
-      setup.colorScheme = .light
-      try await Self.click("setup.sync.toggle", "Sync's switch", in: w, ctx)
-      try await ctx.waitUntil("Sync's switch turns off", timeout: 2) { !setup.syncOn }
-      ctx.expectEqual(backend.sync?.autoSync ?? [], syncBefore, "off on the page: auto-sync untouched until Continue")
-      for look in [ColorSchemeSetting.light, .dark] {
-        setup.colorScheme = look
-        try await Task.sleep(for: .milliseconds(400))
-        ctx.capture(w, "setup-sync-off-\(look.rawValue)")
-      }
-      setup.colorScheme = .light
-      try await Self.click("setup.sync.toggle", "Sync's switch", in: w, ctx)
-      try await ctx.waitUntil("Sync's switch turns back on", timeout: 2) { setup.syncOn }
-      try await Self.click("setup.primary", "Continue", in: w, ctx)
-      _ = try await ctx.visibleControl("setup.page.ai", in: w, "AI, after Sync")
-      if let sync = backend.sync {
-        ctx.expect(sync.autoSync.contains(.session), "Continue with the switch on: auto-sync's Workspaces & Pages on")
-        // The rest of the walk as before (no live sync running behind it).
-        sync.setAutoSync(syncBefore, showNotification: false)
-      }
-
-      // AI: its own step, the one switch; off turns every feature off, each keeping its own switch.
-      // Lazy Search lights Dew Agent's row while it's on.
-      _ = try await ctx.visibleControl("setup.page.ai", in: w, "AI")
-      ctx.expectEqual(setup.model.step, showsApps ? 7 : 6, "AI: after Sync")
-      if setup.aiOn, case .lazySearch(let search) = setup.previewSpec.overlay {
-        ctx.expect(search.ai && search.aiLit, "on: Dew Agent's row shows, lit", "\(search)")
-        for look in [ColorSchemeSetting.light, .dark] {
-          setup.colorScheme = look
-          try await Task.sleep(for: .milliseconds(400))
-          ctx.capture(w, "setup-ai-on-\(look.rawValue)")
-        }
-        setup.colorScheme = .light
-      }
-      if setup.aiOn { try await Self.click("setup.basics.ai", "AI's switch", in: w, ctx) }
-      try await ctx.waitUntil("AI's switch turns it off", timeout: 2) { !setup.aiOn }
-      ctx.expect(!backend.ai.enabled && !backend.ai.isOn(.names) && !backend.ai.isOn(.previews) && backend.ai.isSwitchedOn(.names),
-                 "AI off: every feature, each keeping its own switch")
-      if case .lazySearch(let search) = setup.previewSpec.overlay {
-        ctx.expect(search.search == "DuckDuckGo" && !search.ai, "off: Dew Agent's row goes", "\(search)")
-      } else {
-        ctx.expect(false, "Lazy Search shows over the window on the AI step")
-      }
-      for group in AIColumn.groups {
-        ctx.expect(SetupRowDetail.fits(group.detail), "\"\(group.detail)\" fits its row")
-      }
-      for look in [ColorSchemeSetting.light, .dark] {
-        setup.colorScheme = look
-        try await Task.sleep(for: .milliseconds(400))
-        ctx.capture(w, "setup-ai-off-\(look.rawValue)")
-      }
-      setup.colorScheme = .light
-      SetupFlowAgents.fixAgents?(setup)
-      try await Self.click("setup.primary", "Continue", in: w, ctx)
-
-      if let loaded = SetupFlowAgents.loaded {
-        // Connect your agents: detected agents pre-selected, others shown clearly as Not installed.
-        _ = try await ctx.visibleControl("setup.page.agents", in: w, "Connect your agents")
-        ctx.expectEqual(setup.model.step, showsApps ? 8 : 7, "Connect your agents: after AI")
-        try await ctx.waitUntil("agents loaded", timeout: 3) { loaded(setup) }
-        for look in [ColorSchemeSetting.light, .dark] {
-          setup.colorScheme = look
-          try await Task.sleep(for: .milliseconds(400))
-          ctx.capture(w, "setup-agents-\(look.rawValue)")
-        }
-        setup.colorScheme = .light
-        try await Self.click("setup.primary", "Connect agents", in: w, ctx)
-      }
-
       // Browse in peace: the ad blocker starts off and the spam ad stays, so there's time to try it; on pops it, off
       // brings it back, on pops it again. The password managers open in Dew's glass,
       // not AppKit's menu; Classic is a card.
       _ = try await ctx.visibleControl("setup.page.browsing", in: w, "Browse in peace")
-      ctx.expectEqual(setup.model.step, showsApps ? 9 : 8, "Browse in peace: after Connect your agents")
+      ctx.expectEqual(setup.model.step, showsApps ? 6 : 5, "Browse in peace: after Search your way")
       try await ctx.waitUntil("the blocker starts off", timeout: 2) { !setup.adBlockerOn }
       ctx.expect(setup.previewSpec.page == .adDemo && !setup.previewSpec.adBlocked && extensions.currentAdBlocker == ExtensionDefaults.off,
                  "the ad page, with the blocker off")
@@ -455,10 +375,94 @@ extension DewAccountSuites {
       setup.colorScheme = .light
       try await Self.click("setup.primary", "Continue", in: w, ctx)
 
+      // AI: its own step, the one switch; off turns every feature off, each keeping its own switch.
+      // Lazy Search lights Dew Agent's row while it's on.
+      // In a build that has it (`OnboardingModel.leftOut`).
+      let leftOut = setup.model.leftOut()
+      if !leftOut.contains(.ai) {
+        _ = try await ctx.visibleControl("setup.page.ai", in: w, "AI")
+        ctx.expectEqual(setup.model.step, Self.dot(setup, .ai, full: showsApps ? 7 : 6), "AI: after Browse in peace")
+        if setup.aiOn, case .lazySearch(let search) = setup.previewSpec.overlay {
+          ctx.expect(search.ai && search.aiLit, "on: Dew Agent's row shows, lit", "\(search)")
+          for look in [ColorSchemeSetting.light, .dark] {
+            setup.colorScheme = look
+            try await Task.sleep(for: .milliseconds(400))
+            ctx.capture(w, "setup-ai-on-\(look.rawValue)")
+          }
+          setup.colorScheme = .light
+        }
+        if setup.aiOn { try await Self.click("setup.basics.ai", "AI's switch", in: w, ctx) }
+        try await ctx.waitUntil("AI's switch turns it off", timeout: 2) { !setup.aiOn }
+        ctx.expect(!backend.ai.enabled && !backend.ai.isOn(.names) && !backend.ai.isOn(.previews) && backend.ai.isSwitchedOn(.names),
+                   "AI off: every feature, each keeping its own switch")
+        if case .lazySearch(let search) = setup.previewSpec.overlay {
+          ctx.expect(search.search == "DuckDuckGo" && !search.ai, "off: Dew Agent's row goes", "\(search)")
+        } else {
+          ctx.expect(false, "Lazy Search shows over the window on the AI step")
+        }
+        for group in AIColumn.groups {
+          ctx.expect(SetupRowDetail.fits(group.detail), "\"\(group.detail)\" fits its row")
+        }
+        for look in [ColorSchemeSetting.light, .dark] {
+          setup.colorScheme = look
+          try await Task.sleep(for: .milliseconds(400))
+          ctx.capture(w, "setup-ai-off-\(look.rawValue)")
+        }
+        setup.colorScheme = .light
+        SetupFlowAgents.fixAgents?(setup)
+        try await Self.click("setup.primary", "Continue", in: w, ctx)
+      }
+
+      if let loaded = SetupFlowAgents.loaded, !leftOut.contains(.agents) {
+        // Connect your agents: detected agents pre-selected, others shown clearly as Not installed.
+        _ = try await ctx.visibleControl("setup.page.agents", in: w, "Connect your agents")
+        ctx.expectEqual(setup.model.step, Self.dot(setup, .agents, full: showsApps ? 8 : 7), "Connect your agents: after AI")
+        try await ctx.waitUntil("agents loaded", timeout: 3) { loaded(setup) }
+        for look in [ColorSchemeSetting.light, .dark] {
+          setup.colorScheme = look
+          try await Task.sleep(for: .milliseconds(400))
+          ctx.capture(w, "setup-agents-\(look.rawValue)")
+        }
+        setup.colorScheme = .light
+        try await Self.click("setup.primary", "Connect agents", in: w, ctx)
+      }
+
+      // Sync, after Connect your agents (or AI): what syncs and its switch, two Macs syncing on
+      // the right. On by default when signed in, but only a choice until Continue: nothing turns on while the person decides.
+      _ = try await ctx.visibleControl("setup.page.sync", in: w, "Sync")
+      ctx.expectEqual(setup.model.step, Self.dot(setup, .sync, full: showsApps ? 9 : 8), "Sync: after Connect your agents")
+      _ = try await ctx.visibleControl("setup.syncPicture", in: w, "two Macs syncing on the right")
+      let syncBefore = backend.sync?.autoSync ?? []
+      ctx.expect(setup.syncOn, "the switch starts on")
+      for look in [ColorSchemeSetting.light, .dark] {
+        setup.colorScheme = look
+        try await Task.sleep(for: .milliseconds(400))
+        ctx.capture(w, "setup-sync-on-\(look.rawValue)")
+      }
+      setup.colorScheme = .light
+      try await Self.click("setup.sync.toggle", "Sync's switch", in: w, ctx)
+      try await ctx.waitUntil("Sync's switch turns off", timeout: 2) { !setup.syncOn }
+      ctx.expectEqual(backend.sync?.autoSync ?? [], syncBefore, "off on the page: auto-sync untouched until Continue")
+      for look in [ColorSchemeSetting.light, .dark] {
+        setup.colorScheme = look
+        try await Task.sleep(for: .milliseconds(400))
+        ctx.capture(w, "setup-sync-off-\(look.rawValue)")
+      }
+      setup.colorScheme = .light
+      try await Self.click("setup.sync.toggle", "Sync's switch", in: w, ctx)
+      try await ctx.waitUntil("Sync's switch turns back on", timeout: 2) { setup.syncOn }
+      try await Self.click("setup.primary", "Continue", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "Default browser, after Sync")
+      if let sync = backend.sync {
+        ctx.expect(sync.autoSync.contains(.session), "Continue with the switch on: auto-sync's Workspaces & Pages on")
+        // The rest of the walk as before (no live sync running behind it).
+        sync.setAutoSync(syncBefore, showNotification: false)
+      }
+
       // Default browser: never changed in a test; Not now moves on.
       _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "Default browser")
       ctx.expectEqual(setup.model.step, Self.dot(setup, .defaultBrowser, full: showsApps ? 10 : 9),
-                      "Default browser's step: after Look, Pick your icon, Search, Sync, AI, Agents and Browsing")
+                      "Default browser's step: after Look, Pick your icon, Search, Browsing, AI, Agents and Sync")
       // Share usage stats: the tick is Settings' switch; See what's shared opens What Dew shares in the column, its switch
       // the same setting, Done (or the chevron) back to the step.
       let sharedBefore = app.preferences.shareUsageStats
@@ -839,8 +843,8 @@ extension DewAccountSuites {
       setup.model.go(to: .basics)
       try await Task.sleep(for: .milliseconds(500))
       try await doubleClick("setup.primary", "Continue on Search your way")
-      ctx.expectEqual(setup.model.page, .sync, "a double-click on Continue moves one page: Sync")
-      try await doubleClick("setup.back", "Back on Sync")
+      ctx.expectEqual(setup.model.page, .browsing, "a double-click on Continue moves one page: Browse in peace")
+      try await doubleClick("setup.back", "Back on Browse in peace")
       ctx.expectEqual(setup.model.page, .basics, "a double-click on Back moves one page: Search your way")
       setup.model.complete()
       try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }

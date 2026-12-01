@@ -3,13 +3,13 @@ import Observation
 
 /// The setup after sign-in, in the sign-in's card: bring your things over from another browser, pick your apps (only
 /// when the import brought none), the look, Dew's icon in the Dock, how you search, the ad blocker and the rest of the
-/// basics, the default browser, then the welcome card. Sign-in itself is the card's first state, before these. The
-/// basics are split over several pages: `basics` is Search your way, keeping its raw value so a setup saved on it picks
-/// up there; `browsing` is Browse in peace, after it. `appIcon`: Settings' App icon choices, after the look. `ai`: AI
-/// on or off, its own page, after Search your way. `sync`: what syncs, how, and its switch, between Search your way and
-/// AI.
+/// basics, the default browser, then the welcome card. Sign-in itself is the card's first state, before these.
+/// `appIcon`: Settings' App icon choices, after the look. Then Search your way (`basics`, keeping the raw value of the
+/// single basics page it replaced, so a setup saved on it picks up there), Browse in peace (`browsing`, the add-ons
+/// page), AI (`ai`: on or off), Connect agents, then Sync (`sync`: what syncs, how, and its switch). Leaving Sync with
+/// AI or Sync on and no account asks for one (`OnboardingSystem.asksForAccount`).
 public enum OnboardingPage: String, CaseIterable, Sendable {
-  case importData = "import", apps, look, appIcon, basics, sync, ai, agents, browsing, defaultBrowser, welcome
+  case importData = "import", apps, look, appIcon, basics, browsing, ai, agents, sync, defaultBrowser, welcome
 }
 
 /// Where the import page is: picking a browser, picking its profiles (when it has two or more), what comes over,

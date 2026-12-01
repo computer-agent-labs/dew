@@ -51,6 +51,8 @@ final class SignInCard: NSView, NSTextFieldDelegate {
   private var cornerRadius: CGFloat = 0
   private var shownAppleWebView: NSView?
   private var cornerObservation: StateObservation?
+  /// "Skip for now" under the email (or "Not now" when setup's Sync asked for an account): it comes in with the footer.
+  private weak var skipRow: NSView?
 
   private var backend: DewBackend? { app.commandSystem?.env.backend }
   private var account: DewAccount? { backend?.account }
@@ -174,6 +176,10 @@ final class SignInCard: NSView, NSTextFieldDelegate {
       SignInReveal.applyGlide(.title, reveal: intro, model: introModel, frame: titleFrame, titleFrame: titleFrame, to: title)
     }
     SignInReveal.apply(.footer, reveal: intro, to: footer)
+    if let skipRow, columnKey.hasPrefix("welcome") {
+      if skipRow.layer == nil { skipRow.wantsLayer = true }
+      SignInReveal.apply(.footer, reveal: intro, to: skipRow)
+    }
     // The letters typing in, their ink, "home" dropping to its line, "Dew" beside the mark, the spark's strokes.
     logo.showIntro(intro)
     (title as? SignInWelcomeTitle)?.showIntro(intro)
@@ -218,7 +224,7 @@ final class SignInCard: NSView, NSTextFieldDelegate {
     case .confirmLink(let address, _): setColumn(key: "link \(address)", confirmLink(account, email: address))
     case .askForName: setColumn(key: "name \(account.isSavingName) \(account.nameError ?? "")", askForName(account))
     default:
-      setColumn(key: "welcome \(working) \(String(describing: account.signInStep)) \(providers.isWaitingForSafari) \(providers.appleWebView != nil) \(account.signedOutReason ?? "")",
+      setColumn(key: "welcome \(working) \(String(describing: account.signInStep)) \(providers.isWaitingForSafari) \(providers.appleWebView != nil) \(account.signedOutReason ?? "") \(setupAsk ?? "")",
                 welcome(account))
     }
   }
@@ -260,10 +266,9 @@ final class SignInCard: NSView, NSTextFieldDelegate {
     apple.tagE2E("signin.apple")
     email.isEnabled = !working
     let field = SignInFieldRow(field: email, buttonID: "signin.continueEmail", disabled: working) { [weak self] in self?.continueWithEmail(account) }
-    var rows: [SignInColumn.Row] = [
-      .init(SignInWelcomeTitle(), 0),
-      .init(google, 26), .init(apple, 9), .init(SignInOrDivider(), 9 + 2), .init(field, 9 + 2),
-    ]
+    // Setup's Sync asked for an account: what it's for instead of the welcome (no intro plays then).
+    var rows: [SignInColumn.Row] = setupAsk.map { step("Sign in to Dew", $0) } ?? [.init(SignInWelcomeTitle(), 0)]
+    rows += [.init(google, 26), .init(apple, 9), .init(SignInOrDivider(), 9 + 2), .init(field, 9 + 2)]
     // What's under way, what went wrong, or why the account was signed out: 14 pt under the email (over the space below).
     let status: NSView?
     if providers.isWorking {
@@ -283,8 +288,32 @@ final class SignInCard: NSView, NSTextFieldDelegate {
         }
       }
     }
-    if let status { rows.append(.init(status, 14, overlay: true)) }
+    // "Skip for now" 16 pt under the email, over the space below like the status (nothing above moves, so the intro's
+    // glide lands where it always did); not while something's under way or a status shows there.
+    if let status {
+      rows.append(.init(status, 14, overlay: true))
+    } else {
+      // Skip: straight into setup, signed out (the account is only for AI and Sync). Not now: AI and Sync off, and
+      // setup goes on past Sync.
+      let asked = setupAsk != nil
+      let link = SignInLink(title: asked ? "Not now" : "Skip for now") { [weak self] in
+        guard let self else { return }
+        self.providers.cancel()
+        if asked { self.app.onboarding?.declineAccount() } else { self.app.services.signInSkipped = true }
+      }
+      link.tagE2E(asked ? "signin.notNow" : "signin.skip")
+      let row: NSView = link
+      skipRow = row
+      rows.append(.init(row, 16, overlay: true))
+    }
     return SignInColumn(rows: rows)
+  }
+
+  /// Setup's Sync asked for an account (`AppServices.setupAsksSignIn`): what needs it, in one line.
+  private var setupAsk: String? {
+    guard app.services.setupAsksSignIn, let setup = app.onboarding else { return nil }
+    let what = setup.aiOn && setup.syncOn ? "AI and Sync need" : setup.aiOn ? "AI needs" : "Sync needs"
+    return "\(what) a Dew account, or pick Not now to turn \(setup.aiOn && setup.syncOn ? "them" : "it") off."
   }
 
   private func step(_ title: String, _ text: String) -> [SignInColumn.Row] {
@@ -619,6 +648,16 @@ final class SignInColumn: NSView {
     var h: CGFloat = 0
     for (k, r) in rows.enumerated() where !r.overlay { h += (k > 0 ? r.spacing : 0) + rowHeight(r.view, width: width) }
     return h
+  }
+
+  /// An overlay row lies under the column's own height, out of its bounds: it takes its clicks all the same (Skip for
+  /// now, the status's Cancel).
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let local = convert(point, from: superview)
+    for r in rows where r.overlay && !r.view.isHidden && r.view.frame.contains(local) {
+      if let hit = r.view.hitTest(local) { return hit }
+    }
+    return super.hitTest(point)
   }
 
   override func layout() {

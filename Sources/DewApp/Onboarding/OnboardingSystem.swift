@@ -228,9 +228,16 @@ final class OnboardingSystem {
   private func canLeave(_ page: OnboardingPage) async -> Bool {
     switch page {
     case .apps: applyPickedApps()
-    case .sync: applySyncChoice()
     case .agents: return await agents?.apply() ?? true
     case .browsing: installDewAdBlocker()
+    case .sync:
+      // AI or Sync on with no account here: the sign-in card asks for one first; signed in, the choice applies and setup
+      // goes on (`followSignIn`); Not now turns both off (`declineAccount`).
+      if asksForAccount {
+        app?.services.setupAsksSignIn = true
+        return false
+      }
+      applySyncChoice()
     case .defaultBrowser: return await makeDewDefault()
     case .welcome: keepInDockIfAsked()
     default: break
@@ -251,7 +258,7 @@ final class OnboardingSystem {
     updatePath()
     model.go(to: page)
     setUpWithDew = state.setUpWithDew ?? true
-    syncOn = state.syncOn ?? true
+    syncChoice = state.syncOn
   }
 
   private var currentImportEligibleForDewAgent: Bool? {
@@ -277,7 +284,7 @@ final class OnboardingSystem {
       importEligibleForDewAgent: currentImportEligibleForDewAgent,
       importBroughtSpaces: currentImportBroughtSpaces,
       setUpWithDew: setUpWithDew,
-      syncOn: syncOn
+      syncOn: syncChoice
     )
   }
 
@@ -577,13 +584,25 @@ final class OnboardingSystem {
 
   /// Signing out (setup gives way to the sign-in card): a wait for a System Settings switch stops, so it can't go on by
   /// itself after signing back in; the page then says it was cancelled, with Try again.
+  ///
+  /// Signed in from Sync's ask (`asksForAccount`): on to the next page at once, so the card comes back past Sync (a new
+  /// account's name still comes first, on the sign-in card).
   private func followSignIn(_ app: AppState) {
     withObservationTracking {
       _ = app.requiresSignIn
+      _ = app.backend?.account.isSignedIn
     } onChange: { [weak self, weak app] in
       Task { @MainActor [weak self, weak app] in
         guard let self, let app else { return }
         if app.requiresSignIn { self.stopWaitingForSwitch() }
+        // Only the setup on screen: the app keeps one attached that isn't shown (`AppDelegate`), which mustn't take it.
+        if app.onboarding === self, app.services.setupAsksSignIn, app.backend?.account.isSignedIn == true {
+          app.services.setupAsksSignIn = false
+          if self.model.page == .sync {
+            self.applySyncChoice()
+            self.model.advance()
+          }
+        }
         self.followSignIn(app)
       }
     }
@@ -794,14 +813,17 @@ final class OnboardingSystem {
     showingUsageStats = false
   }
 
-  /// The Sync step's switch (`SyncColumn`): on unless the person turns it off on the page. It's only a choice until
-  /// they leave the step forwards (`applySyncChoice`), so nothing goes up while they're still deciding. Kept with setup's
-  /// progress, so Back to it after a relaunch shows what they chose.
-  private(set) var syncOn = true {
-    didSet { if oldValue != syncOn { saveProgressIfActive() } }
+  /// The Sync step's switch (`SyncColumn`): on unless the person turns it off on the page, and off to start with no
+  /// account here. It's only a choice until they leave the step forwards (`applySyncChoice`), so nothing goes up while
+  /// they're still deciding.
+  var syncOn: Bool { syncChoice ?? !needsAccount }
+  /// The person's flip of the switch (or Not now's off); nil: the default above. Kept with setup's progress, so Back to
+  /// it after a relaunch shows what they chose.
+  private var syncChoice: Bool? {
+    didSet { if oldValue != syncChoice { saveProgressIfActive() } }
   }
 
-  func setSync(_ on: Bool) { syncOn = on }
+  func setSync(_ on: Bool) { syncChoice = on }
 
   /// Leaving the Sync step: on, auto-sync's Workspaces & Pages (everything live sync carries; Cookies stays as it was);
   /// off, auto-sync off on this Mac. As Settings › Account › Sync sets it (live sync itself only runs for the account
@@ -820,6 +842,25 @@ final class OnboardingSystem {
   var aiOn: Bool { AppExtras.isPresent && (env.backend?.ai.enabled ?? true) }
 
   func setAI(_ on: Bool) { env.backend?.ai.enabled = on }
+
+  // MARK: The account
+
+  /// No account here (skipped on the sign-in card: the account is only for AI and Sync). Never in
+  /// automated runs without the account gate.
+  var needsAccount: Bool { app?.enforcesAccountGate == true && env.backend?.account.isSignedIn != true }
+
+  /// Leaving Sync asks for an account: none here, and AI or Sync on. Both off: setup goes on without one.
+  var asksForAccount: Bool { needsAccount && (aiOn || syncOn) }
+
+  /// "Not now" on the sign-in card Sync asked for: AI and Sync off, and on with the setup.
+  func declineAccount() {
+    setAI(false)
+    syncChoice = false
+    app?.services.setupAsksSignIn = false
+    guard model.page == .sync else { return }
+    applySyncChoice()
+    model.advance()
+  }
 
   /// The ad blocker isn't off (Dew's own, or an extension).
   var adBlockerOn: Bool { (extensionDefaults?.currentAdBlocker ?? ExtensionDefaults.builtIn) != ExtensionDefaults.off }
