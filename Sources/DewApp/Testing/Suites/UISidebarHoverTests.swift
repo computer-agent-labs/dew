@@ -113,6 +113,42 @@ extension UISuites {
       corner.cancelTracking()
     }
 
+    // Found: on the shown page's row, hovering ✓ struck the title through while "double-click to rename" had moved
+    // it up, so the line ran above the words. The nudge goes while the title is struck, and the title comes back down.
+    s.test("sidebar: hovering Mark as done hides the rename nudge, so the line runs through the title",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let t = try await ctx.workspace(d, "Done nudge", tree: [("a", []), ("b", [])])
+      await d.e2eSelectTab(id: t["a"])
+      @MainActor func row() -> TabRow? {
+        var found: TabRow?
+        @MainActor func walk(_ view: NSView) {
+          if found == nil, let row = view as? TabRow, row.window === w, !row.isPreview, !row.drawOnly,
+             row.tab.id.uuidString == t["a"] { found = row }
+          for sub in view.subviews where found == nil { walk(sub) }
+        }
+        if let content = w.contentView { walk(content) }
+        return found
+      }
+      try await ctx.env.ensureForeground(w)
+      let r = try ctx.unwrap(await ctx.rowFrame(d, t["a"]), "a's row")
+      await E2EInput.hover(to: NSPoint(x: r.midX, y: r.midY), in: w)
+      try await ctx.waitUntil("a, the shown page, says double-click to rename", timeout: 3) {
+        row()?.testState.activeInList == true && row()?.testState.nudge == true
+      }
+      var doneFrame: NSRect?
+      try await ctx.waitUntil("a's ✓", timeout: 2) {
+        doneFrame = E2EViewFrames.frame("tabRow.done.\(t["a"])", in: w)
+        return doneFrame != nil
+      }
+      let done = try ctx.unwrap(doneFrame, "a's ✓")
+      await E2EInput.hover(to: NSPoint(x: done.midX, y: done.midY), in: w)
+      try await ctx.waitUntil("a's title struck through, without the nudge", timeout: 2) {
+        row()?.testState.struck == true && row()?.testState.nudge == false
+      }
+      ctx.capture(w, "done-hover-no-nudge")
+    }
+
     // Found: a page's title stayed struck through, or its ✓ showed, with the pointer elsewhere. Rows kept their own
     // hover and missed "exited" when they moved, were handed another page or were covered under a still pointer; a
     // parent's ✓ preview stayed on its sub-pages. The list now hands the hover to the row under the real pointer.

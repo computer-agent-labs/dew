@@ -1739,9 +1739,13 @@ final class TabRow: NSView {
     var current: Bool
     var laidOut: Bool
     var title: String
+    /// "double-click to rename" shows under the title; the title is struck through.
+    var nudge: Bool
+    var struck: Bool
   }
   var testState: TestState {
-    TestState(activeInList: shown.activeInList, current: Shown(self) == shown, laidOut: !needsLayout, title: title.stringValue)
+    TestState(activeInList: shown.activeInList, current: Shown(self) == shown, laidOut: !needsLayout, title: title.stringValue,
+              nudge: nudgeShown, struck: titleStruck)
   }
 
   override func layout() {
