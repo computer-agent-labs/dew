@@ -562,9 +562,8 @@ struct LazySearchOptionsBuilder {
       add("agents", "Agents", "what your agents are doing", .symbol("cursorarrow.rays"), mode: .filter(.agents),
           keywords: ["agents", "agent"], names: ["agents"], namedFrom: 4)
       if snapshot.askDewOn {
-        let legacyAgentID = "dewAgent"
         add("ask", "Ask Dew", "about this page", .custom("dew.sparkle.filled"), tint: .dewAgent, mode: .filter(.askDew),
-            keywords: ["ask", legacyAgentID], names: ["ask dew", legacyAgentID], namedFrom: 4)
+            keywords: LazySearchModel.askModeKeywords, names: LazySearchModel.askModeNames, namedFrom: 4)
       }
       // Web apps you've been to (the applet catalog's), by name: their places, search and actions ("Slack ⇥").
       if typed.count >= 3 {

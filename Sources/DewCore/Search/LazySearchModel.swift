@@ -1847,8 +1847,12 @@ extension LazySearchModel {
     return visited
   }
 
+  static let legacyAgentID = "dewAgent"
+  static let askModeKeywords = ["ask", legacyAgentID]
+  static let askModeNames = ["ask dew", "dew agent", "ask \(legacyAgentID)", legacyAgentID]
+
   /// The mode a keyword opens: a Site Search keyword (yours first), a visited web app's name ("slack"), "agents",
-  /// "ask" / "dewAgent". Not in private browsing (the site or Dew Agent would get what's typed), except Commands.
+  /// or an Ask Dew alias. Not in private browsing (the site or Dew Agent would get what's typed), except Commands.
   public func mode(forKeyword typed: String) -> LazySearchMode? {
     let keyword = typed.lowercased()
     if keyword == "/" { return .filter(.command) }
@@ -1859,8 +1863,9 @@ extension LazySearchModel {
     if let app = visitedApp(forKeyword: keyword) { return .filter(.app(id: app.id, name: app.name)) }
     if let site = learnedSiteSearches.first(where: { $0.keyword == keyword }) { return .site(site) }
     if ["agents", "agent"].contains(keyword) { return .filter(.agents) }
-    let legacyAgentID = "dewAgent"
-    if ["ask", legacyAgentID].contains(keyword), snapshot.askDewOn { return .filter(.askDew) }
+    if snapshot.askDewOn, Self.askModeKeywords.contains(keyword) || Self.askModeNames.contains(keyword) {
+      return .filter(.askDew)
+    }
     return nil
   }
 

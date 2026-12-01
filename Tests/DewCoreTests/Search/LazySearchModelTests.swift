@@ -913,12 +913,13 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(stopped.calls.map(\.1), [true])
   }
 
-  /// Review fixes: "ask dew" (with its space) finds Ask Dew; an agent on a page this bar doesn't list keeps the page
-  /// and its question to itself.
+  /// Both Ask Dew names find the mode. An agent on a private page keeps the page and its question private.
   func testModeNameWithASpaceAndPrivateAgentPages() {
     let model = makeModel()
-    model.searchText = "ask dew"
-    XCTAssertTrue(model.flatOptions.contains { $0.action == .enterMode(.filter(.askDew)) })
+    for query in ["ask dew", "ask dew"] {
+      model.searchText = query
+      XCTAssertTrue(model.flatOptions.contains { $0.action == .enterMode(.filter(.askDew)) }, query)
+    }
     let hiddenPage = UUID()
     env.lazySearchAgents = { [LazySearchAgent(id: "p", name: "Codex", status: "asks: the card ending 4242?", tabID: hiddenPage, isAsking: true)] }
     let bar = makeModel()

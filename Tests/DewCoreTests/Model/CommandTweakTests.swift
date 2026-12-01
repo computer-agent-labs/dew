@@ -54,7 +54,7 @@ final class CommandTweakTests: XCTestCase {
     // An AI command is its one step.
     var mixed = morning()
     mixed.steps.append(step("ask", .string("Summarize {page}")))
-    XCTAssertEqual(TweakCheck.check(mixed).problems, [.commandStep(0, "asks Dew, so it's the command's only step")])
+    XCTAssertEqual(TweakCheck.check(mixed).problems, [.commandStep(0, "asks Dew Agent, so it's the command's only step")])
     let ai = TweakRecipe(name: "Bullets", kind: .command, steps: [step("ask", .string("Summarize {page} as 3 bullets for Slack"))])
     XCTAssertEqual(TweakCheck.check(ai).problems, [])
     XCTAssertTrue(ai.isAICommand)
