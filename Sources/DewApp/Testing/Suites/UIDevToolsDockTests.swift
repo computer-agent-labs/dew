@@ -134,9 +134,9 @@ extension UISuites {
       try await ctx.env.ensureForeground(w)
     }
 
-    // A link's mini-window page is found by its view now (its DevTools docked there): keys in it read as
-    // its page's, with the page's own field focus, as in a page's mini-window. Typing in a field types; a single key
-    // outside one is still Dew's. Real keys into the page: Dew in front.
+    // Guard: a link's mini-window page lives in its workspace (Junk drawer, or a rule's), so keys in it are its page's, with
+    // the page's own field focus, as in a page's mini-window: typing in a field types, and a single key outside one is
+    // Dew's. Real keys into the page: Dew in front.
     s.test("devtools dock: in a link's mini-window, typing in a field types; outside one a single key is Dew's",
            timeout: 60, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()

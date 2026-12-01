@@ -73,7 +73,8 @@ final class PageTweakRuntime {
 
   // MARK: Plans
 
-  /// A page by its id: a workspace's, an applet, or a link's mini-window (which belongs to no workspace).
+  /// A page by its id: a workspace's (a link's mini-window page's too: it lives in its workspace), an applet, or one with
+  /// no workspace while it has a browser (a popup adopted before it's placed).
   private func page(_ id: UUID) -> BrowserTab? { runtime?.anyTab(withID: id) }
 
   /// A page's plan now: its site's and workspace's active page tweaks, none on a private page.
