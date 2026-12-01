@@ -1157,6 +1157,16 @@ final class ExtensionAnchoredPopupLayer: NSView {
   private var layoutNow: ExtensionPopoverLayout?
   /// The top bar's bottom in the window (the popup sits under it when its icon isn't on screen).
   var topBarBottom: CGFloat = 0 { didSet { if topBarBottom != oldValue { needsLayout = true } } }
+  /// Hidden by the shell (e.g. while signed out or behind the welcome card).
+  var suppressed = false {
+    didSet {
+      if suppressed != oldValue {
+        if suppressed { tearDownCard() }
+        updateVisibility()
+        if !suppressed, shown.extensionID != nil, shownHandle != nil { needsLayout = true }
+      }
+    }
+  }
   private var monitor: Any?
   private var observation: StateObservation?
   private var maxPage: CGSize?
@@ -1190,7 +1200,17 @@ final class ExtensionAnchoredPopupLayer: NSView {
   private func takeShown() {
     shown = readShown()
     shownHandle = session?.handle
+    updateVisibility()
     needsLayout = true
+  }
+
+  private func updateVisibility() {
+    let active = !suppressed && shown.extensionID != nil && shownHandle != nil
+    if active {
+      isHidden = false
+    } else if card == nil {
+      isHidden = true
+    }
   }
 
   @available(*, unavailable)
@@ -1216,14 +1236,19 @@ final class ExtensionAnchoredPopupLayer: NSView {
     return card.frame.contains(local) ? super.hitTest(point) : nil
   }
 
+  private func tearDownCard() {
+    card?.removeFromSuperview()
+    card = nil
+    layoutNow = nil
+    cardShadow.isHidden = true
+    stopMonitor()
+    isHidden = true
+  }
+
   override func layout() {
     super.layout()
-    guard let extensionID = shown.extensionID, let handle = shownHandle else {
-      card?.removeFromSuperview()
-      card = nil
-      layoutNow = nil
-      cardShadow.isHidden = true
-      stopMonitor()
+    guard let extensionID = shown.extensionID, let handle = shownHandle, !suppressed else {
+      tearDownCard()
       return
     }
     let layout = ExtensionPopoverLayout.make(anchor: shown.anchor, content: shown.contentSize, window: bounds.size, topBarBottom: topBarBottom)

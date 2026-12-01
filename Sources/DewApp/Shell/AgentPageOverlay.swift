@@ -379,6 +379,7 @@ final class AgentEdgeLabels: NSView {
     self.app = app
     super.init(frame: .zero)
     wantsLayer = true
+    isHidden = true
     observation = StateObservation(value: { [weak self] in self?.read() ?? Shown() }, changed: { [weak self] motion in
       guard let self else { return }
       self.take()
@@ -417,6 +418,7 @@ final class AgentEdgeLabels: NSView {
   /// The cards (the shell's geometry, window coordinates) and the toolbar band, under the shell's motion. In the root's
   /// layout pass: reads only what's stored.
   func place(main: CGRect, side: CGRect?, band: CGFloat, motion: Animation? = nil) {
+    isHidden = subviews.isEmpty
     guard cards.main != main || cards.side != side || cards.band != band else { return }
     cards = (main, side, band)
     refresh(motion: motion)
@@ -435,6 +437,7 @@ final class AgentEdgeLabels: NSView {
     for view in old.flatMap({ [$0.marker as NSView?, $0.notice as NSView?] }).compactMap({ $0 }) where !kept.contains(ObjectIdentifier(view)) {
       fade(view, in: false, motion: motion)
     }
+    isHidden = subviews.isEmpty
   }
 
   private func add(_ page: Page?, card: CGRect, old: [(tab: UUID, marker: AgentMarkerLabel?, notice: (any AgentQuestionNoticeView)?, frame: CGRect)],
@@ -507,7 +510,12 @@ final class AgentEdgeLabels: NSView {
       view.removeFromSuperview()
     } else {
       CATransaction.begin()
-      CATransaction.setCompletionBlock { view.removeFromSuperview() }
+      CATransaction.setCompletionBlock { [weak self] in
+        MainActor.assumeIsolated {
+          view.removeFromSuperview()
+          if let self { self.isHidden = self.subviews.isEmpty }
+        }
+      }
       LayerMotion.set(layer, "opacity", to: 0, animation: motion)
       CATransaction.commit()
     }

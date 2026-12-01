@@ -28,12 +28,8 @@ final class ToolbarBandFillView: NSView {
   private var dividerHeight: CGFloat = 1
   private var dividerColor: CGColor?
   private var dividerScale: CGFloat = 0
-  private let cutBackMask = {
-    // Its own corners are the band's, not its pane's: the pane's rounded top clips it at rest too.
-    let mask = PeekCutBackMask()
-    mask.keepsMask = true
-    return mask
-  }()
+  private var cornerRadius: CGFloat = 0
+  private let cutBackMask = PeekCutBackMask()
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -48,6 +44,11 @@ final class ToolbarBandFillView: NSView {
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    applyTopCorners()
+  }
+
   override func layout() {
     super.layout()
     CATransaction.begin()
@@ -55,7 +56,20 @@ final class ToolbarBandFillView: NSView {
     for sublayer in layer?.sublayers ?? [] where sublayer !== divider { sublayer.frame = bounds }
     placeDivider()
     CATransaction.commit()
+    applyTopCorners()
     if let layer { cutBackMask.place(on: layer) }
+  }
+
+  private func applyTopCorners() {
+    guard let layer else { return }
+    let flipped = layer.contentsAreFlipped()
+    let top: CACornerMask = flipped ? [.layerMinXMinYCorner, .layerMaxXMinYCorner] : [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    if layer.cornerRadius != cornerRadius { layer.cornerRadius = cornerRadius }
+    if layer.cornerCurve != WindowCorners.layerCurve { layer.cornerCurve = WindowCorners.layerCurve }
+    if layer.maskedCorners != top { layer.maskedCorners = top }
+    CATransaction.commit()
   }
 
   /// The frames the fills and the divider take at `size`, for a caller that moves them on its own curve while the band
@@ -87,8 +101,12 @@ final class ToolbarBandFillView: NSView {
   }
 
   /// Cuts the band back with its card behind a Peek, on the Peek's spring: a mask the pane's size, `inset` in on every
-  /// side, so its top corners and sides are the card's (`PeekCutBack`) and its bottom is past the band's.
+  /// side, so its top corners and sides are the card's (`PeekCutBack`) and its bottom is past the band's. At rest
+  /// (`inset == 0`), the mask is removed and the layer's own top-two `maskedCorners` clip the top corners so no full-pane
+  /// mask extends over the page below.
   func cutBack(by inset: CGFloat, cornerRadius: CGFloat, pane: CGSize) {
+    self.cornerRadius = cornerRadius
+    applyTopCorners()
     guard let layer else { return }
     // As wide as the band is now (it follows its card on every frame), as tall as the pane: the corners are the card's.
     cutBackMask.set(inset, cornerRadius: cornerRadius, on: layer,

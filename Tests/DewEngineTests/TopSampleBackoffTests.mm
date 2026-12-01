@@ -4,6 +4,9 @@
 #include "DewTopSampleBackoff.h"
 
 using dew::NextTopChurnInterval;
+using dew::ShouldArmPeriodicTopSampleRefresh;
+using dew::TopSampleVideoResumeAction;
+using dew::VideoPauseTopSampleAction;
 
 @interface TopSampleBackoffTests : XCTestCase
 @end
@@ -40,6 +43,39 @@ using dew::NextTopChurnInterval;
 // A fresh page (no wait set yet, 0) backs off from a second.
 - (void)testAFreshPageStartsFromOneSecond {
   XCTAssertEqual(NextTopChurnInterval(0, true, false, true), 2);
+}
+
+// Active video playback suppresses the repeating 5 s top-strip verification loop; non-video dynamic tops keep up to
+// two verification captures, and static reusable tops never arm periodic captures.
+- (void)testPeriodicRefreshSuppressedDuringActiveVideo {
+  XCTAssertTrue(ShouldArmPeriodicTopSampleRefresh(/*acceptedReusable=*/false, /*hasVideo=*/false, 0, 2));
+  XCTAssertTrue(ShouldArmPeriodicTopSampleRefresh(/*acceptedReusable=*/false, /*hasVideo=*/false, 1, 2));
+  XCTAssertFalse(ShouldArmPeriodicTopSampleRefresh(/*acceptedReusable=*/false, /*hasVideo=*/false, 2, 2));
+  XCTAssertFalse(ShouldArmPeriodicTopSampleRefresh(/*acceptedReusable=*/false, /*hasVideo=*/true, 0, 2));
+  XCTAssertFalse(ShouldArmPeriodicTopSampleRefresh(/*acceptedReusable=*/true, /*hasVideo=*/false, 0, 2));
+}
+
+// Pausing or ending video resumes top-edge verification on visible dynamic-top pages only when a periodic refresh
+// was actually held back during playback (hover-preview pauses on already-backed-off pages do nothing).
+- (void)testVideoPauseResumesDynamicTopVerification {
+  XCTAssertEqual(VideoPauseTopSampleAction(/*heldForVideo=*/true, /*topEdgeSampled=*/true, /*acceptedReusable=*/false,
+                                           /*topSampleWanted=*/false, /*active=*/true, /*ghostVisible=*/true,
+                                           /*ageSinceAccepted=*/6.0, /*dynamicRefreshInterval=*/5.0),
+                 TopSampleVideoResumeAction::kSampleSoon);
+  XCTAssertEqual(VideoPauseTopSampleAction(true, true, false, false, true, true, 2.0, 5.0),
+                 TopSampleVideoResumeAction::kArmRefresh);
+  XCTAssertEqual(VideoPauseTopSampleAction(false, true, false, false, true, true, 6.0, 5.0),
+                 TopSampleVideoResumeAction::kNone);
+  XCTAssertEqual(VideoPauseTopSampleAction(true, false, false, false, true, true, 6.0, 5.0),
+                 TopSampleVideoResumeAction::kNone);
+  XCTAssertEqual(VideoPauseTopSampleAction(true, true, true, false, true, true, 6.0, 5.0),
+                 TopSampleVideoResumeAction::kNone);
+  XCTAssertEqual(VideoPauseTopSampleAction(true, true, false, true, true, true, 6.0, 5.0),
+                 TopSampleVideoResumeAction::kNone);
+  XCTAssertEqual(VideoPauseTopSampleAction(true, true, false, false, false, true, 6.0, 5.0),
+                 TopSampleVideoResumeAction::kNone);
+  XCTAssertEqual(VideoPauseTopSampleAction(true, true, false, false, true, false, 6.0, 5.0),
+                 TopSampleVideoResumeAction::kNone);
 }
 
 @end

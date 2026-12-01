@@ -103,11 +103,14 @@ final class ModalLayer: NSView {
     super.init(frame: .zero)
     LayerTabLinks.install()
     wantsLayer = true
+    isHidden = true
     backdrop.alphaValue = 0
     backdrop.isHidden = true
     backdrop.tap = { [weak system] in system?.env.modals.clickOut(keyboardShortcut: false) }
     backdrop.app = app
     addSubview(backdrop)
+    panelShadow.isHidden = true
+    panelShadowFrame.isHidden = true
     addSubview(panelShadow)
     addSubview(panelShadowFrame)
     ViewAnchors.tag(panelShadowFrame, "glassPanel.shadow")
@@ -139,6 +142,7 @@ final class ModalLayer: NSView {
       r.add(self.system.env.settings.settings.allowBlurBehindModals)
       r.add(self.profileSignedIn(modals.modal))
       r.add(self.isActiveWindowsLayer)
+      r.add(self.miniWindowTabID == nil && self.system.env.recentPages.isVisible)
       return r
     }, changed: { [weak self] _ in self?.sync() })
     wantedTourLine = app.hints?.lazySearchLine
@@ -297,6 +301,12 @@ final class ModalLayer: NSView {
     backdrop.layer?.opacity = 0
     backdrop.alphaValue = 0
     backdrop.isHidden = true
+    updateLayerVisibility()
+  }
+
+  private func updateLayerVisibility() {
+    let recentVisible = miniWindowTabID == nil && system.env.recentPages.isVisible
+    isHidden = !(shown || !backdrop.isHidden || content != nil || recentVisible)
   }
 
   private func sync() {
@@ -330,6 +340,7 @@ final class ModalLayer: NSView {
       DispatchQueue.main.asyncAfter(deadline: .now() + (animation?.duration ?? 0)) { [weak self] in
         guard let self, self.fade == generation, !self.shown else { return }
         self.backdrop.isHidden = true
+        self.updateLayerVisibility()
       }
     }
     // The modal, made afresh for each presentation (the kept command bar opened again).
@@ -398,6 +409,7 @@ final class ModalLayer: NSView {
       }
     }
     watchSideTip()
+    updateLayerVisibility()
     needsLayout = true
   }
 

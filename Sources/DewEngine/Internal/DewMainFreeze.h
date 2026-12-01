@@ -6,7 +6,7 @@
 // Checkpoints are the main run loop's entry, exit, the start of each pass (before timers) and waking; sleep starts at
 // before-waiting, seen last of every observer so the commit counts as busy. The main thread only stores a few atomics
 // per checkpoint. A watcher thread checks them every 100 ms while the main thread is awake and parks once it has slept
-// 1 s. On a freeze it samples the main thread's stack (every 20 ms for the first second, then every 250 ms up to 30 s),
+// 100 ms. On a freeze it samples the main thread's stack (every 20 ms for the first second, then every 250 ms up to 30 s),
 // and once the freeze ends writes one record: its length, what was running, what waited, the Mac's state. At most
 // `per_hour` records a rolling hour; freezes past that are counted, and the next record says how many.
 //
@@ -542,7 +542,7 @@ class Watcher {
   Beats* beats = nullptr;
   Budget budget;
   uint64_t period = 0;       // between checks while the main thread sleeps, or in a handled gap (100 ms)
-  uint64_t park_after = 0;   // the main thread asleep this long: park (1 s)
+  uint64_t park_after = 0;   // the main thread asleep this long: park (100 ms)
   uint64_t fast_gap = 0;     // between samples for the first `fast_for` (20 ms, 1 s)
   uint64_t fast_for = 0;
   uint64_t slow_gap = 0;     // after that (250 ms), up to `sample_for` (30 s)
@@ -558,7 +558,7 @@ class Watcher {
 
   void Configure(const Clock& clock) {
     period = clock.Ticks(100);
-    park_after = clock.Ticks(1000);
+    park_after = clock.Ticks(100);
     fast_gap = clock.Ticks(20);
     fast_for = clock.Ticks(1000);
     slow_gap = clock.Ticks(250);

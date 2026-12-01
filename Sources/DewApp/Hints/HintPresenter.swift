@@ -1075,6 +1075,8 @@ final class HintOverlayView: NSView {
   private var page: CGRect = .zero
   private var observation: StateObservation?
   private var on = false
+  private var allowed = false
+  private var spotlightActive = false
   /// The palette's colours and glass/incognito state the card was last drawn in.
   private struct StyleState: Equatable {
     var background: NSColor
@@ -1104,10 +1106,16 @@ final class HintOverlayView: NSView {
     self.app = app
     super.init(frame: .zero)
     wantsLayer = true
+    isHidden = true
     addSubview(spotlight)
     spotlight.presenter = presenter
     presenter.spotlight = spotlight
     spotlight.app = app
+    spotlight.onActiveChanged = { [weak self] active in
+      guard let self else { return }
+      self.spotlightActive = active
+      self.isHidden = !(self.allowed && active)
+    }
     setAccessibilityElement(false)
   }
 
@@ -1139,7 +1147,8 @@ final class HintOverlayView: NSView {
   func place(frame: CGRect, page: CGRect, shown: Bool) {
     if self.frame != frame { self.frame = frame }
     spotlight.frame = bounds
-    isHidden = !shown
+    allowed = shown
+    isHidden = !(shown && spotlightActive)
     guard shown, !windowClosed else {
       if on {
         on = false

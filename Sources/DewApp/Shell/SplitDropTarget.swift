@@ -60,6 +60,7 @@ final class SplitDropTarget: NSView {
     self.slot = slot
     super.init(frame: .zero)
     wantsLayer = true
+    isHidden = true
     observation = StateObservation(value: { [weak self] in self?.readShown() }, changed: { [weak self] _ in
       guard let self else { return }
       self.shown = self.readShown()
@@ -125,6 +126,7 @@ final class SplitDropTarget: NSView {
   /// Shows it over `card` (or fades it out), registering its frame for the drag engine. In the root's layout pass.
   func show(_ card: CGRect?, cornerRadius: CGFloat, contentWidth: CGFloat? = nil) {
     if let card {
+      isHidden = false
       frame = card
       self.contentWidth = contentWidth
       content?.contentWidth = contentWidth
@@ -144,10 +146,19 @@ final class SplitDropTarget: NSView {
       if let old = content {
         content = nil
         CATransaction.begin()
-        CATransaction.setCompletionBlock { MainActor.assumeIsolated { old.removeFromSuperview() } }
+        CATransaction.setCompletionBlock { [weak self] in
+          MainActor.assumeIsolated {
+            old.removeFromSuperview()
+            if let self, !self.wanted, self.subviews.isEmpty { self.isHidden = true }
+          }
+        }
         FadingDropTargetView.fade(old.layer, from: 1, to: 0)
         CATransaction.commit()
+      } else if subviews.isEmpty {
+        isHidden = true
       }
+    } else if subviews.isEmpty {
+      isHidden = true
     }
   }
 

@@ -34,6 +34,42 @@ public enum MaxGlassOutline {
   }
 }
 
+/// Splits a glass view's bounds around an opaque interior cutout into up to four non-overlapping strips (top, bottom,
+/// left, right) so WindowServer blurs only the visible chrome around an opaque web page (e.g. a Mini Window floating
+/// over playing video) instead of running a full-window Gaussian blur every frame.
+public enum MaxGlassCutout {
+  /// Minimum width and height of the opaque interior before splitting into strips; smaller cutouts stay on a single
+  /// full-bounds backdrop.
+  public static let minimumCutoutSide: CGFloat = 32
+
+  /// Returns up to four non-overlapping strips covering `bounds \ cutout`, or `nil` when the caller should keep a
+  /// single full-bounds backdrop (nil cutout, empty bounds, or cutout narrower/shorter than `minimumCutoutSide`).
+  public static func strips(bounds: CGRect, cutout: CGRect?) -> [CGRect]? {
+    guard let cutout, bounds.width >= 1, bounds.height >= 1 else { return nil }
+    let clipped = cutout.intersection(bounds)
+    guard !clipped.isNull, !clipped.isEmpty else { return nil }
+    // Snap inward to whole points so strips never leave sub-pixel gaps along the cutout boundary.
+    let minX = ceil(clipped.minX)
+    let minY = ceil(clipped.minY)
+    let maxX = floor(clipped.maxX)
+    let maxY = floor(clipped.maxY)
+    let width = maxX - minX
+    let height = maxY - minY
+    guard width >= minimumCutoutSide, height >= minimumCutoutSide else { return nil }
+    var result: [CGRect] = []
+    result.reserveCapacity(4)
+    let topH = minY - bounds.minY
+    if topH > 0 { result.append(CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: topH)) }
+    let bottomH = bounds.maxY - maxY
+    if bottomH > 0 { result.append(CGRect(x: bounds.minX, y: maxY, width: bounds.width, height: bottomH)) }
+    let leftW = minX - bounds.minX
+    if leftW > 0 { result.append(CGRect(x: bounds.minX, y: minY, width: leftW, height: height)) }
+    let rightW = bounds.maxX - maxX
+    if rightW > 0 { result.append(CGRect(x: maxX, y: minY, width: rightW, height: height)) }
+    return result
+  }
+}
+
 /// Our own glass: a WindowServer-aware backdrop layer (it sees the wallpaper, other apps' windows and our own layers
 /// under it, with no permission) running our filter chain (`MaxGlassRecipe`), cut to a shape. Apple's Liquid Glass is
 /// the same kind of layer with its `glassBackground` filter at half the window's resolution (probe, a
@@ -50,6 +86,12 @@ public final class MaxGlassView: NSView {
   /// when the cut really changed, so a glass that just moves costs no layer work.
   public var outline: MaxGlassOutline = .rect(radius: 0, continuous: false) {
     didSet { if !outline.sameCut(as: oldValue) { cutChanged = true; needsLayout = true } }
+  }
+  /// An opaque interior rectangle (in this view's flipped bounds coordinates) that completely hides the glass behind
+  /// it. When non-nil and large enough (`MaxGlassCutout`), the glass splits its `CABackdropLayer` into non-overlapping
+  /// strips around the cutout so WindowServer skips blurring pixels covered by the opaque content.
+  public var opaqueCutout: CGRect? {
+    didSet { if opaqueCutout != oldValue { cutChanged = true; needsLayout = true } }
   }
   private var cutChanged = true
   private var laidOutSize: CGSize?
@@ -113,6 +155,10 @@ public final class MaxGlassView: NSView {
 
   private let root = CALayer()
   private let backdrop: CALayer = MaxGlassRecipe.makeBackdrop()
+  /// Up to four non-overlapping strip backdrops allocated lazily only when `opaqueCutout` is used.
+  private var cutoutBackdrops: [CALayer] = []
+  /// Whether `cutoutBackdrops` are currently active instead of the full-bounds `backdrop`.
+  private var usingCutout = false
   /// The spatial trial's wide blur (`--dew-glass-test=spatial`, `MaxGlassSpatial.live`): a second backdrop in
   /// `backdrop`'s group (one capture, shared), above it at the tail's weight; nil without the switch (the default).
   /// Shown only with the key look while colour set `c3` shows.
@@ -207,7 +253,7 @@ public final class MaxGlassView: NSView {
   public func matchWindowOpacity() {
     guard let window, MaxGlassRecipe.isSupported else { return }
     let aware = !window.isOpaque
-    for layer in [backdrop] + [tail].compactMap({ $0 })
+    for layer in [backdrop] + [tail].compactMap({ $0 }) + cutoutBackdrops
     where (layer.value(forKey: "windowServerAware") as? Bool) != aware {
       layer.setValue(aware, forKey: "windowServerAware")
     }
@@ -223,9 +269,32 @@ public final class MaxGlassView: NSView {
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
     let bounds = self.bounds
-    backdrop.frame = bounds
-    tail?.frame = bounds
     tone.frame = bounds
+    if !reduceTransparency, tail == nil, let strips = MaxGlassCutout.strips(bounds: bounds, cutout: opaqueCutout) {
+      usingCutout = true
+      backdrop.isHidden = true
+      let aware = window.map { !$0.isOpaque } ?? true
+      while cutoutBackdrops.count < strips.count {
+        let strip = MaxGlassRecipe.makeBackdrop(windowServerAware: aware)
+        MaxGlassRecipe.applyBackdrop(strip, dark: dark, key: keyLook, reduceTransparency: reduceTransparency)
+        root.insertSublayer(strip, below: tone)
+        cutoutBackdrops.append(strip)
+      }
+      for (index, strip) in cutoutBackdrops.enumerated() {
+        if index < strips.count {
+          strip.isHidden = false
+          strip.frame = strips[index]
+        } else {
+          strip.isHidden = true
+        }
+      }
+    } else {
+      usingCutout = false
+      backdrop.isHidden = false
+      backdrop.frame = bounds
+      tail?.frame = bounds
+      for strip in cutoutBackdrops { strip.isHidden = true }
+    }
     switch outline {
     case let .rect(radius, continuous): cut(radius: radius, curve: continuous ? .continuous : .circular)
     case .capsule: cut(radius: min(bounds.width, bounds.height) / 2, curve: .continuous)
@@ -238,8 +307,11 @@ public final class MaxGlassView: NSView {
   private func updateEnabled(transaction: Bool = true) {
     if transaction { CATransaction.begin(); CATransaction.setDisableActions(true) }
     let on = !reduceTransparency && !backdropOff && bounds.width >= 1 && bounds.height >= 1
-    MaxGlassRecipe.setEnabled(backdrop, on)
-    if let tail { MaxGlassRecipe.setEnabled(tail, on && !tail.isHidden) }
+    MaxGlassRecipe.setEnabled(backdrop, on && !usingCutout)
+    if let tail { MaxGlassRecipe.setEnabled(tail, on && !usingCutout && !tail.isHidden) }
+    for strip in cutoutBackdrops {
+      MaxGlassRecipe.setEnabled(strip, on && usingCutout && !strip.isHidden)
+    }
     if transaction { CATransaction.commit() }
   }
 
@@ -251,6 +323,9 @@ public final class MaxGlassView: NSView {
 
   private func applyRecipe() {
     MaxGlassRecipe.apply(to: backdrop, tail: tail, tone: tone, dark: dark, key: keyLook, reduceTransparency: reduceTransparency)
+    for strip in cutoutBackdrops {
+      MaxGlassRecipe.applyBackdrop(strip, dark: dark, key: keyLook, reduceTransparency: reduceTransparency)
+    }
     cutChanged = true   // the backdrop's on/off follows Reduce Transparency, set in layout
     needsLayout = true
   }

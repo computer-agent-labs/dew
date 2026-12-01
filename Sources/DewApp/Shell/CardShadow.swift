@@ -1,6 +1,5 @@
 import AppKit
 import Accelerate
-import CoreImage
 import DewCore
 import QuartzCore
 
@@ -71,8 +70,8 @@ final class CardShadow: NSView {
 
   /// Each card's eight pieces: its four corners at their own size, its four edges stretched along it, outside the card.
   private var pieceLayers: [[CALayer]] = []
-  /// Everything the shadow draws (the pieces and `cornerHolder`), under the edge fades' mask (`fadeMask`) when there are
-  /// any; the view's own layer keeps the split screen's mask.
+  /// Everything the shadow draws (the pieces), under the edge fades' mask (`fadeMask`) when there are any; the view's
+  /// own layer keeps the split screen's mask.
   private let content = StillLayer()
   /// The edge fades (`show`'s `fade`): nothing past the room's edge, whole at the card's.
   private let fadeMask = StillLayer()
@@ -83,13 +82,6 @@ final class CardShadow: NSView {
   private var fadeMade: FadeImage?
   /// The pieces' layout the mask was last shown with (`FadePlane.layout`): another one takes its place at once.
   private var fadeLayout: [Int] = []
-  /// The cards' corner pieces (the only ones that reach into a card), under the cut (`showCut`) while no card's shadow
-  /// reaches another.
-  private let cornerHolder = StillLayer()
-  /// The cut: an opaque layer composited `CISourceOutCompositing` over one cover per card (`showCut`).
-  private let cutMask = StillLayer()
-  private let cutRest = StillLayer()
-  private var cutCovers: [CALayer] = []
   private let maskLayer = StillShapeLayer()
   private var cards: [Card] = []
 
@@ -166,13 +158,11 @@ final class CardShadow: NSView {
     let now = Shown(cards: cards, cutouts: cutouts, dark: dark, scale: scale, size: bounds.size)
     guard now != shown else { return }
     shown = now
-    if cornerHolder.superlayer !== content { content.addSublayer(cornerHolder) }
-    cornerHolder.frame = content.bounds
     while pieceLayers.count < cards.count {
-      let pieces = (0..<8).map { index -> CALayer in
+      let pieces = (0..<8).map { _ -> CALayer in
         let piece = StillLayer()
         piece.actions = ["contents": NSNull()]
-        (index < 4 ? cornerHolder : content).addSublayer(piece)
+        content.addSublayer(piece)
         return piece
       }
       pieceLayers.append(pieces)
@@ -184,10 +174,6 @@ final class CardShadow: NSView {
     let overlaps = cards.indices.contains { i in
       all.indices.contains { j in i != j && cards[i].rect.insetBy(dx: -reach, dy: -reach).intersects(all[j].rect) }
     }
-    // The cards' own shadow, no card near another: the corner pieces are the uncut slice under the cut, on the GPU
-    // (`showCut`).
-    let ownCut = style == .levitation && !overlaps
-    var cutCards: [Card] = []
     for (layers, card) in zip(pieceLayers, cards) {
       guard let slice = Self.slice(style, cornerRadius: card.cornerRadius, coverRadius: card.coverRadius, dark: dark, scale: scale),
             card.rect.width >= 2 * slice.extent, card.rect.height >= 2 * slice.extent else {
@@ -206,17 +192,11 @@ final class CardShadow: NSView {
       let frames = Self.pieceFrames(card.rect, reach: slice.reach, cap: slice.reach + slice.extent)
       for (index, piece) in layers.enumerated() {
         piece.isHidden = false
-        if ownCut, index < 4 {
-          piece.contents = slice.uncut[index]
-        } else {
-          piece.contents = slice.pieces[index]
-        }
+        piece.contents = slice.pieces[index]
         piece.contentsScale = scale
         LayerMotion.set(piece, frame: frames[index], animation: animation, gated: gated)
       }
-      if ownCut { cutCards.append(card) }
     }
-    showCut(ownCut ? cutCards : nil, reach: reach, animation: animation, gated: gated)
     guard overlaps else {
       settleGeneration &+= 1
       settleTask?.cancel()
@@ -289,44 +269,6 @@ final class CardShadow: NSView {
     }
     LayerMotion.set(fadeMask, frame: outer, animation: motion, gated: gated)
     if !attached { content.mask = fadeMask }
-  }
-
-  /// The cut over the corner pieces (an opaque rectangle with each card's cover shape taken out, as the shadow's one
-  /// mask): `cornerHolder`'s mask is an opaque layer composited `CISourceOutCompositing` over a cover per card, a layer
-  /// in Core Animation's own corner, moving with its card. Nil: no cut here (the pieces carry it,
-  /// or the view's own mask does). A test harness (1x, macOS 26.6.2): the reference cut's pixels exactly, radius 10
-  /// and 11, light, frame and dark grounds, every alpha, a card the window's size; the same cut put on each corner
-  /// piece by a mask of its own was 1-3 levels off on 11-16 px a corner, and the slice cut in Core Graphics (`cut`) 1
-  /// level on 8-98 px.
-  private func showCut(_ cards: [Card]?, reach: CGFloat, animation: Animation?, gated: Bool) {
-    guard let cards else {
-      if cornerHolder.mask != nil { cornerHolder.mask = nil }
-      return
-    }
-    if cutRest.superlayer == nil {
-      cutRest.backgroundColor = CGColor(gray: 0, alpha: 1)
-      cutRest.compositingFilter = CIFilter(name: "CISourceOutCompositing")
-      cutMask.addSublayer(cutRest)
-    }
-    // The mask reaches past the view by the shadow's reach.
-    cutMask.frame = cornerHolder.bounds.insetBy(dx: -reach, dy: -reach)
-    cutRest.frame = cutMask.bounds
-    // A cover made now (or a mask coming back on) takes its card's place at once; one already there moves with its card.
-    let moving = cornerHolder.mask === cutMask ? cutCovers.count : 0
-    while cutCovers.count < cards.count {
-      let cover = StillLayer()
-      cover.backgroundColor = CGColor(gray: 0, alpha: 1)
-      cover.cornerCurve = WindowCorners.layerCurve
-      cutMask.insertSublayer(cover, below: cutRest)
-      cutCovers.append(cover)
-    }
-    for (k, cover) in cutCovers.enumerated() {
-      cover.isHidden = k >= cards.count
-      guard k < cards.count else { continue }
-      cover.cornerRadius = cards[k].coverRadius
-      LayerMotion.set(cover, frame: cards[k].rect.offsetBy(dx: reach, dy: reach), animation: k < moving ? animation : nil, gated: gated)
-    }
-    if cornerHolder.mask !== cutMask { cornerHolder.mask = cutMask }
   }
 
   /// Bakes the cut once the cards have stood still for `settleQuiet` after their last motion (a later change starts over).
@@ -586,8 +528,6 @@ final class CardShadow: NSView {
   /// A card's shadow, cut into its eight pieces (`pieceFrames`' order), and how far its corners reach into the card.
   struct Slice {
     var pieces: [CGImage]
-    /// The corner pieces before the cover is cut out (the slice as it is), for `showCut`; the edges' are `pieces`'.
-    var uncut: [CGImage]
     var extent: CGFloat
     /// The style's reach in whole pixels.
     var reach: CGFloat
@@ -720,11 +660,9 @@ final class CardShadow: NSView {
     // The cut-out: nothing under the card's cover shape, its edge antialiased as the mask's was.
     guard let cover = coverage(Shapes.roundedRect(CGRect(x: reach, y: reach, width: inner, height: inner), radius: coverRadius), alpha: 1)
     else { return nil }
-    let whole = total.map { UInt8(max(0, min(255, ($0 * 255).rounded()))) }
     for i in 0..<count { total[i] *= 1 - cover[i] }
     let alpha = total.map { UInt8(max(0, min(255, ($0 * 255).rounded()))) }
-    guard let image = blackImage(alpha: alpha, width: pixels, height: pixels),
-          let uncutImage = blackImage(alpha: whole, width: pixels, height: pixels) else { return nil }
+    guard let image = blackImage(alpha: alpha, width: pixels, height: pixels) else { return nil }
     // The pieces, in the image's pixels (top-down rows, as it shows).
     let r = Int((reach * scale).rounded())
     let c = Int(((reach + extent) * scale).rounded())
@@ -741,8 +679,7 @@ final class CardShadow: NSView {
       CGRect(x: pixels - r, y: c, width: r, height: mid),
     ]
     let pieces = rects.compactMap { image.cropping(to: $0) }
-    let uncut = rects.prefix(4).compactMap { uncutImage.cropping(to: $0) }
-    guard pieces.count == rects.count, uncut.count == 4 else { return nil }
+    guard pieces.count == rects.count else { return nil }
     let uniform = rects.indices.map { index -> Bool in
       let x0 = Int(rects[index].minX), y0 = Int(rects[index].minY), w = Int(rects[index].width), h = Int(rects[index].height)
       switch index {
@@ -751,7 +688,7 @@ final class CardShadow: NSView {
       default: return true
       }
     }
-    let slice = Slice(pieces: pieces, uncut: uncut, extent: extent, reach: reach, alpha: alpha, pixels: pixels, rects: rects, uniform: uniform)
+    let slice = Slice(pieces: pieces, extent: extent, reach: reach, alpha: alpha, pixels: pixels, rects: rects, uniform: uniform)
     slices[key] = slice
     return slice
   }

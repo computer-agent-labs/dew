@@ -21,7 +21,14 @@ final class WorkspaceSwitcherHUD: NSView {
   /// Each change of `shown`: a hide only ends (hides the column) if nothing came after it.
   private var generation = 0
   /// The root's sidebar shows: the switcher is left out (RootView's `if !geo.input.sidebarVisible`).
-  var sidebarVisible = false { didSet { if sidebarVisible != oldValue { needsLayout = true } } }
+  var sidebarVisible = false {
+    didSet {
+      if sidebarVisible != oldValue {
+        if visible || shown { isHidden = false }
+        needsLayout = true
+      }
+    }
+  }
 
   private struct Entry {
     let tile: WorkspaceColumn.Tile
@@ -32,14 +39,17 @@ final class WorkspaceSwitcherHUD: NSView {
     self.app = app
     super.init(frame: .zero)
     wantsLayer = true
+    isHidden = true
     addSubview(panel)
     panel.isHidden = true
     state = readState()
     workspaces = app.drawnWorkspaces
+    if visible { isHidden = false }
     observation = StateObservation(value: { [weak self] in self?.readState() ?? State() }, changed: { [weak self] _ in
       guard let self else { return }
       self.state = self.readState()
       self.workspaces = self.app.drawnWorkspaces
+      if self.visible || self.shown { self.isHidden = false }
       self.needsLayout = true
     })
   }
@@ -98,6 +108,7 @@ final class WorkspaceSwitcherHUD: NSView {
   func place(frame: CGRect, sidebarVisible: Bool, motion: Animation?) {
     self.frame = frame
     self.sidebarVisible = sidebarVisible
+    if visible || shown { isHidden = false }
     shellMotion = needsLayout ? motion : nil
   }
 
@@ -146,6 +157,7 @@ final class WorkspaceSwitcherHUD: NSView {
     } else {
       guard let motion else {
         panel.isHidden = true
+        isHidden = true
         return
       }
       CATransaction.begin()
@@ -153,6 +165,7 @@ final class WorkspaceSwitcherHUD: NSView {
         MainActor.assumeIsolated {
           guard let self, self.generation == current, !self.shown else { return }
           self.panel.isHidden = true
+          self.isHidden = true
         }
       }
       LayerMotion.set(layer, "sublayerTransform.translation.x", to: shift, animation: motion)

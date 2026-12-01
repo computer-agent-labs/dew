@@ -537,7 +537,13 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
   ///   - animated: the container animates to that size (the page is held meanwhile); else the page just fits.
   ///   - inAnimatedUpdate: shown a turn after an animated update (a browser made then): the top may move, so a page
   ///     attached now starts at the probe's top, but without `animated`'s hold.
+  /// Told when a page view attaches to or detaches from this container (`hasShownView` flips).
+  var onAttachmentChanged: (() -> Void)?
+  var hasShownView: Bool { !subviews.isEmpty }
+
   func show(_ browserView: NSView?, frame: CGRect, containerSize: CGSize? = nil, animated: Bool = false, inAnimatedUpdate: Bool = false) {
+    let hadShown = hasShownView
+    defer { if hasShownView != hadShown { onAttachmentChanged?() } }
     for sub in subviews where sub !== browserView { sub.removeFromSuperview() }
     guard let browserView else {
       liveTop = nil
@@ -791,11 +797,13 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
   }
 
   func hideAll() {
+    let hadShown = hasShownView
     for sub in subviews { sub.removeFromSuperview() }
     dropKeptSize()
     // No page to move: a page attached later starts from the probe, not from this one's motion.
     liveTop = nil
     attachedMidMotion = false
+    if hadShown { onAttachmentChanged?() }
   }
 
   /// The page's top inset as it moves (`topLink`, `slidePageTop`): entering or leaving focus mode the page's top moves

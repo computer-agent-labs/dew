@@ -56,6 +56,7 @@ final class SideCardHostView: NSView {
   init() {
     super.init(frame: .zero)
     wantsLayer = true
+    isHidden = true
     shadowView.alphaValue = 0
     addSubview(shadowView)
     addSubview(probe)
@@ -159,8 +160,12 @@ final class SideCardHostView: NSView {
   /// way) when the change is animated; else at once. `mainMove`: how far the main card's right edge moves in this change
   /// (its model's new minus old): the slide covers the same distance on the same curve. From the root's layout pass.
   func update(shown: Bool, motion: Animation?, mainMove: CGFloat) {
+    if shown, isHidden { isHidden = false }
     guard shown != onScreen else {
-      if phase == .hidden { set(away, animation: nil) }
+      if phase == .hidden {
+        set(away, animation: nil)
+        isHidden = true
+      }
       return
     }
     generation &+= 1
@@ -204,6 +209,7 @@ final class SideCardHostView: NSView {
     let landing = shown && phase == .entering
     set(shown ? 0 : away, animation: nil)
     phase = shown ? .shown : .hidden
+    isHidden = !shown
     probe.isHidden = !shown
     showShadow(shown, fading: landing)
     // Gone past the edge: its page is let go on the next turn (not from inside a layout or a commit's completion).

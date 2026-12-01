@@ -191,6 +191,9 @@ final class HintSpotlightView: NSView {
   private var sweepLayer: CAGradientLayer?
   /// The card's shadow is out while the tour's card holds for the next step or glides there.
   private var shadowAway = false
+  /// Told whenever the spotlight starts or stops drawing (a card shadow/connector or the finale sweep).
+  var onActiveChanged: ((Bool) -> Void)?
+  var isActiveDrawing: Bool { shownContent != nil || sweepLayer != nil }
 
   override var isFlipped: Bool { true }
 
@@ -224,6 +227,7 @@ final class HintSpotlightView: NSView {
       clear()
       return
     }
+    onActiveChanged?(true)
     let palette = app.palette
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
@@ -351,6 +355,7 @@ final class HintSpotlightView: NSView {
     removeConnector()
     shownPlacement = nil
     shownContent = nil
+    onActiveChanged?(sweepLayer != nil)
   }
 
   private func removeConnector() {
@@ -726,6 +731,7 @@ final class HintSpotlightView: NSView {
   func sweep() {
     sweepLayer?.removeFromSuperlayer()
     guard let host = layer, bounds.width > 0 else { return }
+    onActiveChanged?(true)
     let dark = ColorMath.isDark(effectiveAppearance)
     let colour = NSColor.white.withAlphaComponent(dark ? 0.12 : 0.45).cgColor
     let width = max(188, bounds.width * 0.2)
@@ -761,7 +767,10 @@ final class HintSpotlightView: NSView {
     Task { @MainActor [weak self, weak band] in
       try? await Task.sleep(for: .seconds(length + 0.05))
       band?.removeFromSuperlayer()
-      if self?.sweepLayer === band { self?.sweepLayer = nil }
+      if let self, self.sweepLayer === band {
+        self.sweepLayer = nil
+        self.onActiveChanged?(self.isActiveDrawing)
+      }
     }
   }
 }

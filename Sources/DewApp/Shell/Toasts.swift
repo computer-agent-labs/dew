@@ -118,9 +118,17 @@ final class Toasts: NSView {
     handRelease = HandRelease(on: clip, moved: { [weak self] in self?.checkHand() }, exited: { [weak self] in self?.releaseHand() })
     clearAll.enabledChanged = { [weak self] in self?.checkHand() }
     take()
+    if toasts.isEmpty {
+      shadows.last?.isHidden = true
+      isHidden = true
+    }
     observation = StateObservation(value: { [weak self] in self?.reads() ?? Reads() }, changed: { [weak self] _ in
       guard let self else { return }
       self.take()
+      if !self.toasts.isEmpty || self.shownStack {
+        self.isHidden = false
+        self.onVisibilityChanged?(true)
+      }
       if let asksForLayout = self.asksForLayout {
         self.pendingUpdate = true
         asksForLayout()
@@ -129,6 +137,9 @@ final class Toasts: NSView {
       }
     })
   }
+
+  /// Told when the toast stack transitions between idle-hidden (no toasts) and visible.
+  var onVisibilityChanged: ((Bool) -> Void)?
 
   /// Who lays a change out: nil, the stack at once, from its observation (a mini-window's); set, the view that lays the
   /// stack out is asked for a layout and calls `layOutPending` from it: the main window's toast layer
@@ -548,6 +559,8 @@ final class Toasts: NSView {
       for view in shadows { view.layer?.shadowOpacity = 0 }
       setShadowPaths { _ in [] }
       shadows.last?.isHidden = true
+      isHidden = true
+      onVisibilityChanged?(false)
       app.toasts.resetHoverIfEmpty()
       return
     }
@@ -1453,10 +1466,18 @@ final class ToastHostingView: NSView {
     self.stack = stack
     super.init(frame: .zero)
     wantsLayer = true
+    isHidden = stack.isHidden
     addSubview(stack)
     stack.inToastLayer = true
     hitArea.host = self
-    stack.asksForLayout = { [weak self] in self?.needsLayout = true }
+    stack.onVisibilityChanged = { [weak self] visible in
+      self?.isHidden = !visible
+    }
+    stack.asksForLayout = { [weak self] in
+      guard let self else { return }
+      if !self.stack.isHidden { self.isHidden = false }
+      self.needsLayout = true
+    }
   }
 
   @available(*, unavailable)

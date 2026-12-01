@@ -104,6 +104,13 @@ final class BrowserHost: NSView {
   var cornerRadius: CGFloat = 0 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
   /// Behind a Peek: the page cut back by this on every side.
   var cutBack: CGFloat = 0 { didSet { if cutBack != oldValue { needsLayout = true } } }
+  /// Whether a browser view is currently attached inside this host's container.
+  var hasAttachedPage: Bool { container.hasShownView }
+  /// Told when `hasAttachedPage` flips (deferred attach after order-in, browser creation, or detach).
+  var onAttachmentChanged: (() -> Void)? {
+    get { container.onAttachmentChanged }
+    set { container.onAttachmentChanged = newValue }
+  }
   /// Whether it shows the page (not closing, and this host owns it), and the page's browser's generation (a new browser
   /// is shown again): read outside layout.
   private var shown = Shown(showsPage: false, browserGeneration: 0)

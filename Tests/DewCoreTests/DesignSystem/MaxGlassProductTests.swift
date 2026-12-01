@@ -58,6 +58,55 @@ final class MaxGlassProductTests: XCTestCase {
     XCTAssertTrue(MaxGlassWallpaper.backed(shows: "solid"))   // the window itself stays opaque
   }
 
+  /// An opaque interior cutout (e.g. a Mini Window's web page) splits the backdrop into up to four non-overlapping
+  /// strips covering the visible chrome with zero gaps and zero overlap with the interior.
+  @MainActor func testOpaqueCutoutSplitsIntoNonOverlappingStrips() {
+    let bounds = CGRect(x: 0, y: 0, width: 600, height: 600)
+    let cutout = CGRect(x: 17, y: 63, width: 566, height: 512)
+    let strips = MaxGlassCutout.strips(bounds: bounds, cutout: cutout)
+    XCTAssertEqual(strips?.count, 4)
+    if let strips {
+      for (i, a) in strips.enumerated() {
+        XCTAssertTrue(bounds.contains(a), "strip \(i) stays within bounds")
+        XCTAssertTrue(a.intersection(cutout).isEmpty, "strip \(i) never overlaps opaque interior")
+        for b in strips.dropFirst(i + 1) {
+          XCTAssertTrue(a.intersection(b).isEmpty, "strips never overlap each other")
+        }
+      }
+      let stripArea = strips.reduce(0) { $0 + $1.width * $1.height }
+      let totalArea = bounds.width * bounds.height
+      XCTAssertEqual(stripArea + cutout.width * cutout.height, totalArea, accuracy: 0.5)
+      XCTAssertLessThan(stripArea / totalArea, 0.25)
+    }
+
+    // Degenerate or tiny cutouts fall back to a single full-bounds backdrop.
+    XCTAssertNil(MaxGlassCutout.strips(bounds: bounds, cutout: nil))
+    XCTAssertNil(MaxGlassCutout.strips(bounds: bounds, cutout: CGRect(x: 100, y: 100, width: 20, height: 20)))
+    XCTAssertNil(MaxGlassCutout.strips(bounds: .zero, cutout: cutout))
+
+    // Fractional cutouts snap inward so strips slightly widen rather than leaving sub-pixel seams.
+    let fractional = MaxGlassCutout.strips(bounds: bounds, cutout: CGRect(x: 16.4, y: 62.6, width: 566.2, height: 512.2))
+    XCTAssertEqual(fractional?.count, 4)
+    if let fractional {
+      let snapped = CGRect(x: 17, y: 63, width: 565, height: 511)
+      let area = fractional.reduce(0) { $0 + $1.width * $1.height }
+      XCTAssertEqual(area + snapped.width * snapped.height, bounds.width * bounds.height, accuracy: 0.5)
+    }
+
+    // View integration: toggling `opaqueCutout` switches cleanly between 4 strip backdrops and 1 full-bounds backdrop.
+    let view = MaxGlassView(frame: bounds)
+    view.opaqueCutout = cutout
+    view.layoutSubtreeIfNeeded()
+    let sublayersCutout = view.layer?.sublayers ?? []
+    let visibleStrips = sublayersCutout.filter { !$0.isHidden && $0.frame != bounds }
+    XCTAssertEqual(visibleStrips.count, 4)
+
+    view.opaqueCutout = nil
+    view.layoutSubtreeIfNeeded()
+    let visibleAfterClear = (view.layer?.sublayers ?? []).filter { !$0.isHidden && $0.frame != bounds }
+    XCTAssertEqual(visibleAfterClear.count, 0)
+  }
+
   #if DEW_MAX_GLASS_LAB
   func testTheLabReadsItsSwitches() {
     for s in switches {

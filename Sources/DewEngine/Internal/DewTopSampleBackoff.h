@@ -26,4 +26,35 @@ inline double NextTopChurnInterval(double current, bool accepted, bool shownChan
   return 1.0;
 }
 
+// Whether a dynamic top should arm the 5 s periodic verification refresh. Static reusable tops are already
+// invalidated by kColorObserver; actively playing video pages must not run repeating 5 s surface copies while
+// playback runs (every new video frame looks like a changed top and re-arms forever, burning GPU and RAM).
+// Navigation, scroll, theme change, and pausing video still sample as normal.
+inline bool ShouldArmPeriodicTopSampleRefresh(bool acceptedReusable, bool hasVideo, size_t unchangedCount,
+                                              size_t maxUnchanged) {
+  return !acceptedReusable && !hasVideo && unchangedCount < maxUnchanged;
+}
+
+// Action when active video playback stops (pause/end) on a visible dynamic-top page:
+// - none: nothing to do (no periodic refresh was held back during playback, not sampled yet, static reusable top,
+//   already wanted, or not visible)
+// - sampleSoon: previous sample is at least `dynamicRefreshInterval` old, so refresh shortly after pause
+// - armRefresh: previous sample is recent, so resume the normal periodic verification timer
+enum class TopSampleVideoResumeAction {
+  kNone,
+  kSampleSoon,
+  kArmRefresh,
+};
+
+inline TopSampleVideoResumeAction VideoPauseTopSampleAction(bool heldForVideo, bool topEdgeSampled,
+                                                            bool acceptedReusable, bool topSampleWanted, bool active,
+                                                            bool ghostVisible, double ageSinceAccepted,
+                                                            double dynamicRefreshInterval) {
+  if (!heldForVideo || !topEdgeSampled || acceptedReusable || topSampleWanted || !active || !ghostVisible) {
+    return TopSampleVideoResumeAction::kNone;
+  }
+  return ageSinceAccepted >= dynamicRefreshInterval ? TopSampleVideoResumeAction::kSampleSoon
+                                                    : TopSampleVideoResumeAction::kArmRefresh;
+}
+
 }  // namespace dew

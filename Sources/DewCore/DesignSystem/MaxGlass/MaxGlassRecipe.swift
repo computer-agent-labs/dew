@@ -259,6 +259,31 @@ enum MaxGlassRecipe {
     tone.backgroundColor = nil
   }
 
+  /// Applies the glass filter chain to a single backdrop layer (used by cutout strip backdrops in `MaxGlassView`).
+  static func applyBackdrop(_ backdrop: CALayer, dark: Bool, key: Bool = true, reduceTransparency: Bool) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    guard isSupported, !reduceTransparency else {
+      backdrop.filters = nil
+      return
+    }
+    let face = Self.face(dark: dark, key: key)
+    #if DEW_MAX_GLASS_LAB   // APPLE-ARM
+    if MaxGlass.filter == .apple, let glass = filter("glassBackground") {
+      glass.setValue(5, forKey: "inputBlurRadius")
+      glass.setValue(dark ? 1.125 : 0.96, forKey: "inputFaceColorMatrixWhite")
+      glass.setValue(dark ? 0.08 : 0.4, forKey: "inputFaceColorMatrixBlack")
+      glass.setValue(dark ? 1.3 : 1.2, forKey: "inputFaceColorMatrixSaturation")
+      glass.setValue(dark ? 0.35 : 1, forKey: "inputFaceColorMatrixMaxLuma")
+      backdrop.filters = [glass]
+      return
+    }
+    #endif
+    backdrop.filters = chain(blurRadius: face.blurRadius, matrix: face.matrix, curves: face.curves,
+                             after: afterCurves(dark: dark, key: key))
+  }
+
   /// A gaussian (edges normalised), a colour matrix, a curve per channel, then a colour matrix after it if any.
   private static func chain(blurRadius: Double, matrix: [[Double]], curves: [[Double]], after: [[Double]]?) -> [NSObject] {
     var filters: [NSObject] = []

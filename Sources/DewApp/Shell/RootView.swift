@@ -54,6 +54,7 @@ final class RootView: NSView {
   private var modalLayer: ModalLayer?
   /// The window not key: grey 0.37 at 12 % over everything (RootView's last layer).
   private let keyDim = KeyDim()
+  private var keyDimFadeGeneration = 0
   private let toasts: Toasts
   /// The toast stack's own layer (`ToastHostingView`), nil with `AppState.toastsInRoot` (the root holds it then).
   /// It stays in the root, under the not-key dim: an AppKit subview's `needsLayout` lays out only the layer (the toast
@@ -790,11 +791,11 @@ final class RootView: NSView {
     step("welcomeCard") { placeWelcomeCard() }
     // Tips' layer: hidden while the sign-in or setup card is up.
     step("hintOverlay") { hintOverlay.place(frame: bounds, page: geo.mainCard, shown: !presence.showsWelcomeCard) }
-    themePicker.isHidden = presence.showsWelcomeCard
+    themePicker.suppressed = presence.showsWelcomeCard
     themePicker.frame = bounds
-    // ModalLayer: not while signed out.
+    // ModalLayer: not while signed out or while welcome/setup card covers the shell.
     if let layer = extensionPopups as? ExtensionAnchoredPopupLayer {
-      layer.isHidden = presence.requiresSignIn
+      layer.suppressed = presence.requiresSignIn || presence.showsWelcomeCard
       layer.frame = bounds
       layer.topBarBottom = geo.topBar.maxY
     }
@@ -1151,11 +1152,29 @@ final class RootView: NSView {
     // the shell out once more, as RootView's body did. Off while the first-launch intro plays (`showsInactiveDim`,
     // since a macOS prompt taking the keyboard mid-intro would dim the card's glass and mark); in at its end.
     keyDim.layer?.opacity = app.showsInactiveDim ? 1 : 0
+    keyDim.isHidden = !app.showsInactiveDim
     observations.append(StateObservation(value: { app.showsInactiveDim }, changed: { [weak self] _ in
       guard let self else { return }
-      LayerMotion.set(self.keyDim.layer!, "opacity", to: app.showsInactiveDim ? 1 : 0,
-                          animation: AnimationPolicy.app(.easeInOut(duration: 0.2)))
+      let dim = app.showsInactiveDim
+      self.keyDimFadeGeneration &+= 1
+      let generation = self.keyDimFadeGeneration
+      if dim { self.keyDim.isHidden = false }
+      let fade = AnimationPolicy.app(.easeInOut(duration: 0.2))
+      LayerMotion.set(self.keyDim.layer!, "opacity", to: dim ? 1 : 0, animation: fade)
       self.keyDim.noteChange()
+      if !dim {
+        let wait = fade?.duration ?? 0
+        if wait <= 0 {
+          self.keyDim.isHidden = true
+        } else {
+          DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            MainActor.assumeIsolated {
+              guard let self, self.keyDimFadeGeneration == generation, !self.app.showsInactiveDim else { return }
+              self.keyDim.isHidden = true
+            }
+          }
+        }
+      }
       if AppState.rootAnimationsWhole {
         RootView.noteBody()
         self.state = ShellState(app)
@@ -1263,13 +1282,15 @@ final class RootView: NSView {
     // stays under everything, the cards too, whether or not a welcome card shows: hidden here, it stayed hidden after
     // sign-in and setup, and the frame showed the window's plain colour.
     for view in subviews where view !== signInCard && view !== setupCard && view !== toastsView && view !== keyDim && view !== standInDesktop
-      && view !== setupDesktop && view !== modalLayer && !isDesktopPicture(view) {
+      && view !== setupDesktop && view !== modalLayer && view !== themePicker && view !== hintOverlay && view !== extensionPopups
+      && !isDesktopPicture(view) {
       view.isHidden = view.isHidden || shows
       // A view that doesn't un-hide itself (one made on demand too, as the corner) belongs in this list.
+      // Self-hiding idle overlays (`sideHost`, `mainDim`, `sideDim`, `agentGlows`, `agentLabels`,
+      // `workspaceSwitcher`, `splitDropTarget`, `pairDropTarget`, `mainPaneDropTarget`, `sidePaneDropTarget`)
+      // stay hidden when unused and un-hide themselves on active state.
       if !shows, view === frameBackground || view === cardShadow || view === mainCard || view === topBar || view === sidebar
-        || view === splitHandle || view === agentGlows || view === agentLabels || view === mainDim || view === sideDim
-        || view === workspaceSwitcher || view === splitDropTarget || view === pairDropTarget || view === mainPaneDropTarget || view === sidePaneDropTarget
-        || view === sideHost || view === cornerLayer || view === buttonEditor
+        || view === splitHandle || view === cornerLayer || view === buttonEditor
         || view is MissionControlBlur {  // neither un-hides itself
         view.isHidden = false
       }

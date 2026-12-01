@@ -15,6 +15,8 @@ final class OverrideDimView: NSView {
   /// The root's say: the active window and the command system are there (RootView's `if app.isActiveWindow, let env`).
   var active = false { didSet { if active != oldValue { refresh(motion: nil) } } }
   private var dimmed = false
+  private var fadingOut = false
+  private var fadeGeneration = 0
   /// The override key dims this area (read outside layout: the root sets `active` in its layout pass).
   private var wantsDim = false
   private var observation: StateObservation?
@@ -24,6 +26,7 @@ final class OverrideDimView: NSView {
     self.area = area
     super.init(frame: .zero)
     wantsLayer = true
+    isHidden = true
     layer?.backgroundColor = NSColor.black.withAlphaComponent(0.4).cgColor
     layer?.cornerCurve = WindowCorners.layerCurve
     layer?.opacity = 0
@@ -49,18 +52,39 @@ final class OverrideDimView: NSView {
   /// Where it goes and how round (`.clipShape(RoundedRectangle(cornerRadius: geo.cornerRadius)).placed(in: hole)`), on the
   /// shell's motion.
   func place(_ hole: CGRect, cornerRadius: CGFloat, motion: Animation?) {
+    if dimmed || fadingOut, isHidden { isHidden = false }
     layer?.cornerRadius = cornerRadius
     LayerMotion.set(self, frame: hole, animation: motion)
   }
 
   private func refresh(motion: Animation?) {
     let now = active && wantsDim
+    if now, isHidden { isHidden = false }
     guard now != dimmed, let layer else { return }
     dimmed = now
+    fadeGeneration &+= 1
+    let generation = fadeGeneration
     if now {
+      fadingOut = false
+      isHidden = false
       LayerMotion.set(layer, "opacity", to: 1, animation: nil)
     } else {
-      LayerMotion.set(layer, "opacity", to: 0, animation: Motion.scaled(.fastSnap), gated: false)
+      let fade = Motion.scaled(.fastSnap)
+      LayerMotion.set(layer, "opacity", to: 0, animation: fade, gated: false)
+      let wait = fade.duration
+      if wait <= 0 {
+        fadingOut = false
+        isHidden = true
+      } else {
+        fadingOut = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+          MainActor.assumeIsolated {
+            guard let self, self.fadeGeneration == generation, !self.dimmed else { return }
+            self.fadingOut = false
+            self.isHidden = true
+          }
+        }
+      }
     }
   }
 

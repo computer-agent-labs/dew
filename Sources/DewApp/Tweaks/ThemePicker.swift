@@ -56,6 +56,14 @@ final class ThemePickerPanel: NSView {
   /// The padded panel's layout frame (its E2E frame `themePicker`, outside the scale).
   private let e2eFrame = Probe()
   private var shown = false
+  /// Hidden by the shell (e.g. while the sign-in or setup card is up).
+  var suppressed = false {
+    didSet {
+      if suppressed != oldValue {
+        isHidden = suppressed || (!shown && content?.stage.superview == nil)
+      }
+    }
+  }
   private var fades = FadeTickets()
   private var monitor: Any?
   private var observation: StateObservation?
@@ -73,6 +81,7 @@ final class ThemePickerPanel: NSView {
     ViewAnchors.tag(e2eFrame, "themePicker")
     setAccessibilityElement(false)
     shown = Self.wanted(app)
+    isHidden = !shown
     e2eFrame.isHidden = !shown
     if shown {
       let c = ensureContent()
@@ -157,6 +166,7 @@ final class ThemePickerPanel: NSView {
     e2eFrame.isHidden = !wanted
     let c: Content
     if wanted {
+      isHidden = suppressed
       c = ensureContent()
       _ = fades.take(c.stage)
       if c.stage.superview == nil { addSubview(c.stage, positioned: .below, relativeTo: e2eFrame) }
@@ -167,7 +177,10 @@ final class ThemePickerPanel: NSView {
       installMonitor()
     } else {
       removeMonitor()
-      guard let existing = content else { return }
+      guard let existing = content else {
+        isHidden = true
+        return
+      }
       c = existing
       // Put away mid-drag: its waiting step is saved.
       c.picker.endDrag()
@@ -177,6 +190,7 @@ final class ThemePickerPanel: NSView {
         guard let self, !self.shown, let c = self.content, self.fades.isCurrent(ticket, for: c.stage) else { return }
         c.stage.isHidden = true
         c.stage.removeFromSuperview()
+        self.isHidden = true
       }
     }
     layoutSubtreeIfNeeded()

@@ -70,6 +70,7 @@ final class MiniWindowRoot: NSView {
   private let questionLayer = QuestionLayer()
   private var question: NSView?
   private var questionKey: String?
+  private var questionFadeGeneration = 0
   /// "Open subpage?"'s `glassPanelShadow()`: a floating panel's one downward shadow round the card's glass
   /// (design rule G9), over the scrim and under the card, clipped with them to the page's corners and faded with them.
   /// No edge fades: the card is centred on the page.
@@ -89,6 +90,7 @@ final class MiniWindowRoot: NSView {
   private var wasQuestion = false
   /// What `layout` shows, read outside layout by `update`.
   private var fullscreen = false
+  private var pageReadyForCutout = false
   private var windowRadius: CGFloat = ShellGeometry.defaultWindowCornerRadius
   private var popupFront: (handle: any BrowserHandle, sourceID: UUID)?
 
@@ -121,6 +123,7 @@ final class MiniWindowRoot: NSView {
     groundView.layer?.addSublayer(ground)
     ground.shadowOffset = Shadow.offset(down: 2, for: ground)
     addSubview(groundView)
+    host.onAttachmentChanged = { [weak self] in self?.needsLayout = true }
     addSubview(host)
     if let suggestions { addSubview(suggestions) }
     outline.borderWidth = 1
@@ -133,6 +136,8 @@ final class MiniWindowRoot: NSView {
     questionLayer.addSubview(questionShadowFrame)
     questionShadow.isHidden = true
     questionShadowFrame.isHidden = true
+    questionLayer.isHidden = true
+    findClip.isHidden = true
     ViewAnchors.tag(questionShadowFrame, "glassPanel.shadow")
     pageCards.layer?.cornerCurve = .continuous
     addSubview(pageCards)
@@ -176,6 +181,8 @@ final class MiniWindowRoot: NSView {
     r.add(tab.liveState.isFullscreen)
     r.add(tab.liveState.inEngineFullscreenWindow)
     r.add(tab.liveState.isFinding)
+    r.add(tab.liveState.startedFirstLoad)
+    r.add(tab.liveState.isDiscarded)
     r.add(tab.liveState.trouble)
     r.add(tab.liveState.currentSlowPage != nil)
     r.add(shownError)
@@ -241,6 +248,7 @@ final class MiniWindowRoot: NSView {
     // Not when the engine shows the fullscreen in its own window (WebKit's): the mini-window stays as it is.
     let fullscreen = tab.liveState.isFullscreen && !tab.liveState.inEngineFullscreenWindow
     self.fullscreen = fullscreen
+    pageReadyForCutout = tab.liveState.startedFirstLoad && !tab.liveState.isDiscarded && tab.liveState.trouble == nil
     windowRadius = app.layout.windowCornerRadius
     if case .popup(let handle, let sourceID)? = modals.current { popupFront = (handle, sourceID) } else { popupFront = nil }
     if wasFullscreen != nil, wasFullscreen != fullscreen, let window = controller?.window, window.styleMask.contains(.fullScreen) != fullscreen {
@@ -391,6 +399,7 @@ final class MiniWindowRoot: NSView {
         guard let self else { return false }
         return self.pageQuestionShowing || self.commandModalShowing
       }
+      findClip.isHidden = false
       findClip.addSubview(bar)
       findBar = bar
       bar.frame = findFrame.offsetBy(dx: 0, dy: -bar.height)
@@ -398,7 +407,12 @@ final class MiniWindowRoot: NSView {
     } else if !shows, let bar = findBar {
       findBar = nil
       LayerMotion.set(bar, frame: findFrame.offsetBy(dx: 0, dy: -findFrame.height), animation: motion)
-      DispatchQueue.main.asyncAfter(deadline: .now() + (motion == nil ? 0 : 0.25)) { [weak bar] in bar?.removeFromSuperview() }
+      DispatchQueue.main.asyncAfter(deadline: .now() + (motion == nil ? 0 : 0.25)) { [weak self, weak bar] in
+        bar?.removeFromSuperview()
+        if let self, self.findBar == nil, self.findClip.subviews.isEmpty {
+          self.findClip.isHidden = true
+        }
+      }
     }
   }
 
@@ -444,7 +458,26 @@ final class MiniWindowRoot: NSView {
         }
       }
       let peeking = peekHandle != nil
-      LayerMotion.set(questionLayer.layer!, "opacity", to: key == nil || peeking ? 0 : 1, animation: motion)
+      let showQuestion = key != nil && !peeking
+      questionFadeGeneration &+= 1
+      let generation = questionFadeGeneration
+      if showQuestion {
+        questionLayer.isHidden = false
+      }
+      LayerMotion.set(questionLayer.layer!, "opacity", to: showQuestion ? 1 : 0, animation: motion)
+      if !showQuestion {
+        let wait = motion?.duration ?? 0
+        if wait <= 0 {
+          questionLayer.isHidden = true
+        } else {
+          DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            MainActor.assumeIsolated {
+              guard let self, self.questionFadeGeneration == generation else { return }
+              self.questionLayer.isHidden = true
+            }
+          }
+        }
+      }
     }
     questionLayer.takesClicks = key != nil && peekHandle == nil
     showPeek()
@@ -556,9 +589,19 @@ final class MiniWindowRoot: NSView {
     let radius = fullscreen ? 0 : ShellGeometry.cardCornerRadius(windowCornerRadius: windowRadius)
     let inset: CGFloat = fullscreen ? 0 : ShellGeometry.cardOutlineInset
     let page = card.insetWithin(dx: inset, dy: inset)   // MiniWindowRootView's: never `CGRect.null` for a card under its outline
+    let pageRadius = max(0, radius - inset)
+    // Skip blurring behind the opaque web page interior once the page is attached and painted, keeping a >= 16 pt
+    // margin tucked under the opaque page on all four sides (wider than the glass blur radius and continuous corners).
+    let cornerReach = ceil(1.53 * pageRadius)
+    let cutoutMargin = max(16, cornerReach)
+    let cutout = page.insetBy(dx: cutoutMargin, dy: cutoutMargin)
+    let canCutout = pageReadyForCutout && host.hasAttachedPage && !fullscreen && peekHandle == nil
+      && engineFullscreenCard == nil && host.cutBack == 0
+      && cutout.width >= MaxGlassCutout.minimumCutoutSide && cutout.height >= MaxGlassCutout.minimumCutoutSide
+    background.opaqueCutout = canCutout ? cutout : nil
     host.frame = page
     suggestions?.frame = page
-    host.cornerRadius = max(0, radius - inset)
+    host.cornerRadius = pageRadius
     if trouble.superview == nil { addSubview(trouble, positioned: .above, relativeTo: host) }
     trouble.frame = page
     trouble.layer?.cornerRadius = max(0, radius - inset)
@@ -676,6 +719,7 @@ final class MiniWindowBackground: NSView {
   private let fill = GlassFillView()
   private var glass: NSView?
   var cornerRadius: CGFloat = 16 { didSet { needsLayout = true } }
+  var opaqueCutout: CGRect? { didSet { if opaqueCutout != oldValue { needsLayout = true } } }
   private var observation: StateObservation?
 
   init(app: AppState) {
@@ -735,6 +779,7 @@ final class MiniWindowBackground: NSView {
     let opacity: Double
     if #available(macOS 26, *), let view = glass as? GlassView {
       view.cornerRadius = cornerRadius
+      view.opaqueCutout = opaqueCutout
       fill.frame = view.bounds
       opacity = Palette.glassFillOpacity(dark: ColorMath.isDark(appearance))
     } else {

@@ -71,6 +71,17 @@ final class MaxGlassSurfaceView: NSView {
 
   var cornerRadius: CGFloat = 0 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
 
+  /// An opaque interior rectangle (in this view's flipped coordinates) covered completely by opaque content above the
+  /// glass: forwarded to `MaxGlassView.opaqueCutout` so WindowServer blurs only the visible bezel/header strips.
+  var opaqueCutout: CGRect? {
+    didSet {
+      if opaqueCutout != oldValue {
+        own?.opaqueCutout = opaqueCutout
+        needsLayout = true
+      }
+    }
+  }
+
   /// Whether our glass cuts its content to its corners (Apple's always does). Off, the glass and the veil are in the
   /// shape behind the content, the content as it is. The window's frame (`FrameBackground`) relies on that: its fill
   /// reaches the window's own corner mask, where a fill cut to the same radius left the anti-aliased corner pixels to
@@ -296,6 +307,7 @@ final class MaxGlassSurfaceView: NSView {
     case .own:
       let glass = MaxGlassView(frame: bounds)
       glass.outline = .rect(radius: cornerRadius, continuous: !circularCorners)
+      glass.opaqueCutout = opaqueCutout
       glass.dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
       glass.setParked(Sidebar.isParked(self), immediately: true)
       addSubview(glass)

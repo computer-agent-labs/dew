@@ -366,6 +366,7 @@ final class PageCardsLayerView: NSView {
   override init(frame: NSRect) {
     super.init(frame: frame)
     wantsLayer = true
+    isHidden = true
     layer?.masksToBounds = true
     layer?.cornerCurve = WindowCorners.layerCurve
     // Pointer action: none — a click anywhere on a page's card (its buttons too) focuses its pane, so its keys are its own
@@ -565,13 +566,16 @@ final class PageCardsLayerView: NSView {
   func refresh() {
     guard let tabID, let app, let host = PageCards.host(for: tabID) else {
       subviews.forEach { $0.removeFromSuperview() }
+      isHidden = true
       return
     }
     guard window != nil else {
       if host.superview === self { host.removeFromSuperview() }
+      isHidden = subviews.isEmpty
       return
     }
     for sub in subviews where sub !== host { sub.removeFromSuperview() }
+    isHidden = false
     // In the window first, then the card: a card's field takes the keyboard as it appears (`onAppear`), which needs a
     // window to do it in.
     let attaching = host.superview !== self

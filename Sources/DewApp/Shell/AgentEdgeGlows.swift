@@ -30,8 +30,11 @@ final class AgentEdgeGlows: NSView {
     self.app = app
     super.init(frame: .zero)
     wantsLayer = true
+    isHidden = true
     addSubview(main)
     addSubview(side)
+    main.onHiddenChanged = { [weak self] in self?.updateVisibility() }
+    side.onHiddenChanged = { [weak self] in self?.updateVisibility() }
     observation = StateObservation(value: { [weak self] in self?.readGlows() ?? Glows() }, changed: { [weak self] motion in
       guard let self else { return }
       self.glows = self.readGlows()
@@ -73,6 +76,11 @@ final class AgentEdgeGlows: NSView {
     let sideColour = cards.side == nil ? nil : glows.side
     side.show(colour: sideColour, card: cards.side ?? .zero, cornerRadius: cards.radius, animation: motion)
     side.report(sideColour == nil ? nil : glows.sideTab)
+    updateVisibility()
+  }
+
+  private func updateVisibility() {
+    isHidden = main.isHidden && side.isHidden
   }
 }
 
@@ -93,10 +101,12 @@ final class AgentEdgeGlow: NSView {
   private var shownColour: NSColor?
   /// The page whose `agent.glow.<page>` it reports: only while it shows.
   private var reported: UUID?
+  var onHiddenChanged: (() -> Void)?
 
   override init(frame: NSRect) {
     super.init(frame: frame)
     wantsLayer = true
+    isHidden = true
     band.fillColor = nil
     band.lineWidth = AgentGlowLook.lineWidth
     band.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "filters": NSNull()]
@@ -169,9 +179,15 @@ final class AgentEdgeGlow: NSView {
       }
       LayerMotion.set(layer, "opacity", to: 0, animation: animation)
       CATransaction.commit()
+      if !fading, drawsPicture == nil {
+        isHidden = true
+        onHiddenChanged?()
+      }
       return
     }
     fadingOut = false
+    isHidden = false
+    onHiddenChanged?()
     LayerMotion.set(layer, "opacity", to: 1, animation: animation)
     if let picture {
       shownColour = colour
@@ -218,6 +234,8 @@ final class AgentEdgeGlow: NSView {
     picture?.removeFromSuperview()
     picture = nil
     drawsPicture = nil
+    isHidden = true
+    onHiddenChanged?()
   }
 
   /// `strokeBorder(…).blur(radius: 14.5)`: a Core Image blur on the band (off with `DEW_CORE_IMAGE=0`). The view asks for

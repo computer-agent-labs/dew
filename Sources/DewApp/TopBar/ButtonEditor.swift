@@ -198,6 +198,7 @@ final class ButtonEditorLayer: NSView {
       mark.isHidden = true
       chip.isHidden = true
       shadowLayer.isHidden = true
+      isHidden = true
     }
 
     @available(*, unavailable)
@@ -212,10 +213,12 @@ final class ButtonEditorLayer: NSView {
         mark.isHidden = true
         chip.isHidden = true
         shadowLayer.isHidden = true
+        isHidden = true
         shownItem = nil
         ViewAnchors.untag(chip)
         return
       }
+      isHidden = false
       let editing = app.buttonEditing
       let appearance = effectiveAppearance
       if let rect = editing.mark(for: editing.target(at: drag.location, for: drag)) {

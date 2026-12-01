@@ -1081,6 +1081,7 @@ class Bridge : public CefV8Handler {
       if (!drm.empty()) {
         msg->GetArgumentList()->SetString(6, drm);
       }
+      msg->GetArgumentList()->SetBool(7, bits.size() > 4 && bits[4] == '1');  // any playing <video> (incl. disablePiP)
       frame->SendProcessMessage(PID_BROWSER, msg);
     } else if (n == "colors") {
       CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(kMsgColors);
@@ -2242,7 +2243,7 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
   const compute = () => {
     pending = false;
     wrapSession();
-    let audible = false, video = false, prot = false, sounding = null, elementHeard = false;
+    let audible = false, video = false, playingVideo = false, prot = false, sounding = null, elementHeard = false;
     const els = new Set(known);
     document.querySelectorAll('video,audio').forEach(e => els.add(e));
     for (const el of els) {
@@ -2261,7 +2262,10 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
         if (!(el.duration < 5) && (!sounding || el === current)) sounding = el;
       }
       // A video that isn't in the page (a canvas or WebGL texture's source) is nothing to show or to hold captures for.
-      if (el.isConnected && el.tagName === 'VIDEO' && el.readyState > 0 && playing && !el.disablePictureInPicture) video = true;
+      if (el.isConnected && el.tagName === 'VIDEO' && el.readyState > 0 && playing) {
+        playingVideo = true;
+        if (!el.disablePictureInPicture) video = true;
+      }
       if (el.isConnected && el.tagName === 'VIDEO' && el.mediaKeys) prot = true;
       if (!el.isConnected && el.paused && el !== current) known.delete(el);
     }
@@ -2279,7 +2283,7 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
     if (current) lastPlayer = null;
     if (webAudioAudible) { audible = true; webAudioHeard = true; }
     const pip = !!document.pictureInPictureElement;
-    const bits = (audible ? '1' : '0') + (video ? '1' : '0') + (pip ? '1' : '0') + (prot ? '1' : '0');
+    const bits = (audible ? '1' : '0') + (video ? '1' : '0') + (pip ? '1' : '0') + (prot ? '1' : '0') + (playingVideo ? '1' : '0');
     const now = session();
     if (bits !== last || now !== lastSession) { last = bits; lastSession = now; report(bits, now); }
     const wantProtPoll = prot && !document.hidden;
@@ -2409,7 +2413,7 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
   const tell = text => {
     if (errorsTold >= 20) return;
     errorsTold++;
-    try { report(last || '0000', lastSession, clip(text)); } catch (e) {}
+    try { report(last || '00000', lastSession, clip(text)); } catch (e) {}
   };
   // Nothing the page made is read beyond what the browser itself sets (the error, the key statuses), and no promise of
   // the page's gets a handler: its own error reporting sees what it always did.
@@ -2441,7 +2445,7 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
     if (!drmWatch || drmTold >= 20) return;
     drmTold++;
     o.trusted = true;
-    try { report(last || '0000', lastSession, '', stringify(o)); } catch (e) {}
+    try { report(last || '00000', lastSession, '', stringify(o)); } catch (e) {}
   };
   // Made with the hooks (`installDrm`): a document with the watch off allocates none of the watch's maps.
   let keysKS = null, sessionKS = null;
@@ -2780,7 +2784,7 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
   queueMicrotask(wrapSession);
   setTimeout(wrapSession, 0);
   window.addEventListener('pagehide', () => {
-    if ((last && last !== '0000') || lastSession) { last = '0000'; lastSession = ''; report('0000', ''); }
+    if ((last && last !== '00000') || lastSession) { last = '00000'; lastSession = ''; report('00000', ''); }
   });
   // Back from the back/forward cache: reported as gone when it left, so said again as it is.
   window.addEventListener('pageshow', e => { if (e.persisted) { last = ''; schedule(); } });

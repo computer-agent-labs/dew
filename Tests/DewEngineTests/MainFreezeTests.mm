@@ -249,15 +249,24 @@ class Sim {
   XCTAssertTrue(Contains(RecordLines(last, sim.clock, FakeNames()), "not recorded since the last record"));
 }
 
-// Asleep for a second, the watcher parks; the main thread's next wake wakes it (once), and it watches again.
+// Asleep for 100 ms, the watcher parks; the main thread's next wake wakes it (once), and it watches again.
 - (void)testTheWatcherParksWhileTheMainThreadSleeps {
   Sim sim;
   sim.Busy(1000, 1010);
   sim.Busy(60000, 60400);  // a freeze right after a long sleep
   sim.RunUntil(61000);
-  XCTAssertEqual(sim.watcher.parks(), 1u);
-  XCTAssertLessThan(sim.watcher.ticks(), 60u, "about 20 checks before parking, then the freeze's; none for the minute asleep");
+  XCTAssertEqual(sim.watcher.parks(), 2u, "parks during the idle gap before 60 s and again after the freeze ends");
+  XCTAssertLessThan(sim.watcher.ticks(), 40u, "checks briefly before parking, then the freeze's; none while parked");
   XCTAssertEqual(sim.records.size(), 1u, "and the freeze after waking is still caught");
+
+  // Short idle sleeps (< 100 ms) keep watching without parking; once idle for >= 100 ms, it parks cleanly.
+  Sim shortIdle;
+  shortIdle.Busy(1000, 1010);
+  shortIdle.Busy(1050, 1060);
+  shortIdle.RunUntil(1080);
+  XCTAssertEqual(shortIdle.watcher.parks(), 0u, "40 ms sleep does not park");
+  shortIdle.RunUntil(1500);
+  XCTAssertEqual(shortIdle.watcher.parks(), 1u, "idle past 100 ms parks");
 
   Beats b;
   b.Configure(Clock());

@@ -227,6 +227,10 @@ static BOOL ChromeUITrackingDisabled() {
 static const void* kSuppressedOverlayKey = &kSuppressedOverlayKey;
 // Decided once: a child window of an adopted Chrome window that reaches into its hidden UI but is kept as it is.
 static const void* kKeptChromeUIWindowKey = &kKeptChromeUIWindowKey;
+// Current child-window ordering of a ghost relative to its host (NSWindowBelow at rest; NSWindowAbove while a kept
+// child widget window is attached) and re-entrancy guard for in-place reordering.
+static const void* kGhostAppliedOrderKey = &kGhostAppliedOrderKey;
+static const void* kGhostOrderSyncingKey = &kGhostOrderSyncingKey;
 
 static BOOL IsSuppressedOverlay(NSWindow* w) {
   return [objc_getAssociatedObject(w, kSuppressedOverlayKey) boolValue];
@@ -322,6 +326,42 @@ static BOOL ShouldSuppressOverlay(NSWindow* child) {
     }
   }
   return YES;
+}
+
+// A transparent ghost window sits below its host so WindowServer does not composite its hidden titlebar backdrop
+// layer above the host's playing video surface. If Chromium attaches a kept interactive child widget (dialog,
+// location-bar bubble, chooser) to the ghost, temporarily promote the ghost above the host until that child closes.
+// Side-effect-free: reads only the suppression flag already set by addChildWindow:/setAlphaValue:.
+static NSWindowOrderingMode GhostDesiredOrder(NSWindow* ghost) {
+  for (NSWindow* child in ghost.childWindows) {
+    if (!IsSuppressedOverlay(child)) {
+      return NSWindowAbove;
+    }
+  }
+  return NSWindowBelow;
+}
+
+static void SyncGhostWindowOrder(NSWindow* ghost, NSWindow* host) {
+  if (!ghost || !host || ghost == host || !IsGhost(ghost)) {
+    return;
+  }
+  if ([objc_getAssociatedObject(ghost, kGhostOrderSyncingKey) boolValue]) {
+    return;
+  }
+  const NSWindowOrderingMode desired = GhostDesiredOrder(ghost);
+  NSNumber* applied = objc_getAssociatedObject(ghost, kGhostAppliedOrderKey);
+  if (applied && applied.integerValue == desired) {
+    return;
+  }
+  objc_setAssociatedObject(ghost, kGhostOrderSyncingKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  objc_setAssociatedObject(ghost, kGhostAppliedOrderKey, @(desired), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  SetGhostOrderingAllowed(ghost, YES);
+  [host addChildWindow:ghost ordered:desired];
+  if (host.isVisible) {
+    [ghost orderWindow:desired relativeTo:host.windowNumber];
+  }
+  SetGhostOrderingAllowed(ghost, NO);
+  objc_setAssociatedObject(ghost, kGhostOrderSyncingKey, nil, OBJC_ASSOCIATION_ASSIGN);
 }
 
 // Every live browser (weak): pages that share a renderer see each other's JS dialogs ("Not responding").
@@ -422,7 +462,14 @@ static void InstallGhostWindowHooks(Class cls) {
     return ^(NSWindow* self, id sender) {
       const BOOL wasGhost = IsGhost(self);
       if (!wasGhost && self.parentWindow && ShouldSuppressOverlay(self)) {
+        self.alphaValue = 0.0;
         [self orderFront:sender];  // a bubble in an adopted window's hidden Chrome UI: shown (transparent), never key
+        NSWindow* parent = self.parentWindow;
+        if (parent && IsGhost(parent)) {
+          if (NSWindow* host = parent.parentWindow) {
+            SyncGhostWindowOrder(parent, host);
+          }
+        }
         return;
       }
       if (!wasGhost && !IsOrClaimGhost(self)) {
@@ -494,6 +541,14 @@ static void InstallGhostWindowHooks(Class cls) {
     return ^(NSWindow* self, CGFloat alpha) {
       const BOOL hide = IsGhost(self) || ShouldSuppressOverlay(self);
       ((void (*)(id, SEL, CGFloat))orig)(self, @selector(setAlphaValue:), hide ? 0.0 : alpha);
+      if (IsSuppressedOverlay(self)) {
+        NSWindow* parent = self.parentWindow;
+        if (parent && IsGhost(parent)) {
+          if (NSWindow* host = parent.parentWindow) {
+            SyncGhostWindowOrder(parent, host);
+          }
+        }
+      }
     };
   });
   // Click-through stays for a hidden overlay or bubble of an adopted Chrome window (Chromium makes a widget take the
@@ -508,8 +563,22 @@ static void InstallGhostWindowHooks(Class cls) {
   Hook(cls, @selector(addChildWindow:ordered:), ^id(IMP orig) {
     return ^(NSWindow* self, NSWindow* child, NSWindowOrderingMode place) {
       ((void (*)(id, SEL, NSWindow*, NSWindowOrderingMode))orig)(self, @selector(addChildWindow:ordered:), child, place);
-      if (IsGhost(self) && child && ShouldSuppressOverlay(child)) {
-        child.alphaValue = 0.0;
+      if (IsGhost(self) && child) {
+        if (ShouldSuppressOverlay(child)) {
+          child.alphaValue = 0.0;
+        } else if (NSWindow* host = self.parentWindow) {
+          SyncGhostWindowOrder(self, host);
+        }
+      }
+    };
+  });
+  Hook(cls, @selector(removeChildWindow:), ^id(IMP orig) {
+    return ^(NSWindow* self, NSWindow* child) {
+      ((void (*)(id, SEL, NSWindow*))orig)(self, @selector(removeChildWindow:), child);
+      if (IsGhost(self)) {
+        if (NSWindow* host = self.parentWindow) {
+          SyncGhostWindowOrder(self, host);
+        }
       }
     };
   });
@@ -1213,6 +1282,8 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   CGFloat _acceptedBacking;
   double _acceptedGutter;
   NSUInteger _topSampleRefresh;      // the pending verification of an accepted measurement
+  BOOL _topSampleRefreshArmed;       // YES while a 5 s dynamic verification dispatch_after is pending
+  BOOL _topSampleRefreshHeldForVideo;  // YES when active video suppressed/cancelled a pending dynamic verification
   NSUInteger _topDynamicRefreshUnchanged;  // consecutive unchanged dynamic-top verifications (backs off to stop at idle)
   NSUInteger _topSampleReuses, _topSampleInputDeferrals, _topSampleProtectedHolds, _topSampleMotionHolds;
   NSUInteger _focusReleasedOnHide;     // hidden with the keyboard focus in it: AppKit gave it to the window in the hide
@@ -1327,7 +1398,7 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   BOOL _pageWidthFitTimedOut;
   dispatch_source_t _pageWidthFitTimeout;
   void (^_pageWidthFitReply)(DewPageWidthFitReading, int, int, int, double, BOOL);
-  std::map<std::string, std::array<bool, 4>> _mediaFrames;  // frame id -> audible, hasVideo, inPiP, protected video
+  std::map<std::string, std::array<bool, 5>> _mediaFrames;  // frame id -> audible, hasVideo (PiP), inPiP, protected, playingVideo
   std::map<std::string, MediaSessionFrame> _mediaSessionFrames;
   uint64_t _mediaSessionStarts;
   std::string _mediaSessionFrame;  // the frame whose session is reported ("" for none)
@@ -1399,7 +1470,7 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   BOOL _lastNavigationIsPost;
   BOOL _failedLoadWasPost;
   NSInteger _loadFailureCount;
-  BOOL _hasVideo, _isInPictureInPicture, _isSecure, _isEditableFocused;
+  BOOL _hasVideo, _hasPlayingVideo, _isInPictureInPicture, _isSecure, _isEditableFocused;
   NSTimeInterval _extensionLeaseTypedAt;  // `leaseExtensionsTyping:`
   NSTimeInterval _personInputAt;          // the last click or key into this page (`notePersonInput`)
   NSUInteger _scriptedFocusLeaseDocument;  // _documentGeneration + 1 once a focus without input leased (once a document)
@@ -2901,6 +2972,9 @@ static NSString* DewSiteOfURL(NSURL* url) {
   if (_parentWindow && _ghostNSWindow) {
     [_parentWindow removeChildWindow:_ghostNSWindow];
   }
+  if (_ghostNSWindow) {
+    objc_setAssociatedObject(_ghostNSWindow, kGhostAppliedOrderKey, nil, OBJC_ASSOCIATION_ASSIGN);
+  }
   _parentWindow = nil;
   if (_ghostNSWindow && _ghostNSWindow.isVisible) {
     [_ghostNSWindow orderOut:nil];
@@ -2930,11 +3004,13 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit();
       if (_parentWindow) {
         [_parentWindow removeChildWindow:_ghostNSWindow];
       }
+      const NSWindowOrderingMode ghostOrder = GhostDesiredOrder(_ghostNSWindow);
+      objc_setAssociatedObject(_ghostNSWindow, kGhostAppliedOrderKey, @(ghostOrder), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
       SetGhostOrderingAllowed(_ghostNSWindow, YES);
       if (host.isVisible) {
-        [_ghostNSWindow orderWindow:NSWindowAbove relativeTo:host.windowNumber];
+        [_ghostNSWindow orderWindow:ghostOrder relativeTo:host.windowNumber];
       }
-      [host addChildWindow:_ghostNSWindow ordered:NSWindowAbove];
+      [host addChildWindow:_ghostNSWindow ordered:ghostOrder];
       SetGhostOrderingAllowed(_ghostNSWindow, NO);
       _parentWindow = host;
       id d = _ghostNSWindow.delegate;
@@ -3574,8 +3650,12 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
     } else {
       ++_topSampleReuses;
       if (!(_acceptedReusable && _topReusable)) {
-        const double remaining = MAX(0.5, kTopSampleDynamicRefresh - (DewUptime() - _acceptedAt));
-        [self armTopSampleRefreshAfter:remaining];
+        if (_hasPlayingVideo) {
+          _topSampleRefreshHeldForVideo = YES;
+        } else {
+          const double remaining = MAX(0.5, kTopSampleDynamicRefresh - (DewUptime() - _acceptedAt));
+          [self armTopSampleRefreshAfter:remaining];
+        }
       }
       [self pumpThumbnailIfNeeded];
     }
@@ -5073,6 +5153,8 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   }
   ++_topSamplePump;  // a pending deadline belongs to the previous document
   ++_topSampleRefresh;
+  _topSampleRefreshArmed = NO;
+  _topSampleRefreshHeldForVideo = NO;
   _topSampleWanted = NO;
   _topSampleNotBefore = 0;
   _topSampleFailures = 0;
@@ -5397,6 +5479,8 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   // Its frames are gone, video and Picture in Picture with them (as when freed in place, -markDiscarded): nothing holds
   // captures back, and the camera / microphone / screen it was using are told as off.
   _hasVideo = NO;
+  _hasPlayingVideo = NO;
+  _topSampleRefreshHeldForVideo = NO;
   _hasProtectedVideo = NO;
   _isInPictureInPicture = NO;
   _isEditableFocused = NO;
@@ -5531,6 +5615,8 @@ void PageContentDone(void* context, const char* data, size_t size, double ms, co
   _mediaFrames.clear();
   _isAudible = NO;
   _hasVideo = NO;
+  _hasPlayingVideo = NO;
+  _topSampleRefreshHeldForVideo = NO;
   _hasProtectedVideo = NO;
   _isInPictureInPicture = NO;
   _isEditableFocused = NO;
@@ -5874,7 +5960,10 @@ static NSColor* ParseCSSColor(NSString* s) {
     if (!args || args->GetSize() < 3) {
       return;
     }
-    _mediaFrames[frameId] = {args->GetBool(0), args->GetBool(1), args->GetBool(2), args->GetSize() > 3 && args->GetBool(3)};
+    const bool hasVideo = args->GetBool(1);
+    const bool playingVideo = args->GetSize() > 7 ? args->GetBool(7) : hasVideo;
+    _mediaFrames[frameId] = {args->GetBool(0), hasVideo, args->GetBool(2), args->GetSize() > 3 && args->GetBool(3),
+                             playingVideo};
     [self recomputeMedia];
     // What kept the page's media from playing (kMediaObserver: an element's error, a key system's refusal), with the
     // frame's site. A private page's stays out of the log.
@@ -6143,12 +6232,13 @@ static NSColor* ParseCSSColor(NSString* s) {
 }
 
 - (void)recomputeMedia {
-  bool audible = false, video = false, pip = false, protectedVideo = false;
+  bool audible = false, video = false, pip = false, protectedVideo = false, playingVideo = false;
   for (auto& it : _mediaFrames) {
     audible |= it.second[0];
     video |= it.second[1];
     pip |= it.second[2];
     protectedVideo |= it.second[3];
+    playingVideo |= it.second[4];
   }
   DewStateFields f = 0;
   if (_isAudible != audible) {
@@ -6156,6 +6246,9 @@ static NSColor* ParseCSSColor(NSString* s) {
     f |= DewStateFieldAudio;
   }
   const BOOL protectedEnded = _hasProtectedVideo && !protectedVideo;
+  const BOOL videoStarted = !_hasPlayingVideo && playingVideo;
+  const BOOL videoEnded = _hasPlayingVideo && !playingVideo;
+  _hasPlayingVideo = playingVideo;
   if (_hasVideo != video || _isInPictureInPicture != pip || _hasProtectedVideo != protectedVideo) {
     _hasVideo = video;
     _isInPictureInPicture = pip;
@@ -6164,6 +6257,28 @@ static NSColor* ParseCSSColor(NSString* s) {
   }
   if (f) {
     [self notify:f];
+  }
+  if (videoStarted) {
+    if (_topSampleRefreshArmed) {
+      _topSampleRefreshHeldForVideo = YES;
+      _topSampleRefreshArmed = NO;
+    }
+    ++_topSampleRefresh;  // stop periodic 5 s top-strip copies while video plays
+  } else if (videoEnded) {
+    const BOOL held = _topSampleRefreshHeldForVideo;
+    _topSampleRefreshHeldForVideo = NO;
+    const double age = _acceptedAt > 0 ? (DewUptime() - _acceptedAt) : kTopSampleDynamicRefresh;
+    switch (dew::VideoPauseTopSampleAction(held, _topEdgeSampled, _acceptedReusable, _topSampleWanted, _active,
+                                          _ghostVisible, age, kTopSampleDynamicRefresh)) {
+      case dew::TopSampleVideoResumeAction::kNone:
+        break;
+      case dew::TopSampleVideoResumeAction::kSampleSoon:
+        [self requestTopSample:0.25];
+        break;
+      case dew::TopSampleVideoResumeAction::kArmRefresh:
+        [self armTopSampleRefresh];
+        break;
+    }
   }
   if (protectedEnded) {
     [self pumpTopSample];  // a measurement held while it was there
@@ -6409,27 +6524,38 @@ static NSColor* ParseCSSColor(NSString* s) {
 // Verifies the accepted measurement after a while, if the page is still shown at its top (else when it gets back there).
 // Static reusable tops are already invalidated by kColorObserver on DOM/style/scroll/resize changes, so they need no
 // periodic idle capture. Dynamic tops run up to two 5 s verification captures (catching late heroes and satisfying
-// scroll-back verification) before stopping at idle (kColorObserver still resamples on real DOM/style/scroll changes).
+// scroll-back verification) before stopping at idle (kColorObserver still resamples on real DOM/style/scroll changes),
+// and pause periodic verification while video is actively playing so live video frames never keep the 5 s copy loop alive.
 - (void)armTopSampleRefresh {
-  if (_acceptedReusable) {
-    ++_topSampleRefresh;
-    return;
-  }
   static constexpr double kBackoff[] = {kTopSampleDynamicRefresh, kTopSampleDynamicRefresh};
-  if (_topDynamicRefreshUnchanged >= sizeof(kBackoff) / sizeof(kBackoff[0])) {
+  constexpr size_t kMaxUnchanged = sizeof(kBackoff) / sizeof(kBackoff[0]);
+  if (!dew::ShouldArmPeriodicTopSampleRefresh(_acceptedReusable, _hasPlayingVideo, _topDynamicRefreshUnchanged,
+                                             kMaxUnchanged)) {
+    if (_hasPlayingVideo && !_acceptedReusable && _topDynamicRefreshUnchanged < kMaxUnchanged) {
+      _topSampleRefreshHeldForVideo = YES;
+    }
+    _topSampleRefreshArmed = NO;
     ++_topSampleRefresh;
     return;
   }
+  _topSampleRefreshHeldForVideo = NO;
   [self armTopSampleRefreshAfter:kBackoff[_topDynamicRefreshUnchanged]];
 }
 
 - (void)armTopSampleRefreshAfter:(double)after {
   const NSUInteger refresh = ++_topSampleRefresh;
+  _topSampleRefreshArmed = YES;
   __weak DewBrowser* weakSelf = self;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(after * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
     DewBrowser* s = weakSelf;
-    if (s && s->_topSampleRefresh == refresh && !s->_closed && s->_active) {
-      if (s->_ghostVisible) {
+    if (!s || s->_topSampleRefresh != refresh) {
+      return;
+    }
+    s->_topSampleRefreshArmed = NO;
+    if (!s->_closed && s->_active) {
+      if (s->_hasPlayingVideo) {
+        s->_topSampleRefreshHeldForVideo = YES;
+      } else if (s->_ghostVisible) {
         [s requestTopSample:0];
       } else {
         s->_topSampleWanted = YES;
