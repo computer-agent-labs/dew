@@ -343,6 +343,14 @@ public final class LayoutState {
     }
   }
 
+  /// Out and docked (A), as ⌘← leaves a floating one: the tour's end, and setup's end with no tour to open it. A small
+  /// window or focus mode keeps its floating sidebar as it is.
+  public func showDocked() {
+    guard !isSmallWindow, !focusModeActive else { return }
+    leftPanelFloatingEnabled = false
+    showLeftPanel = true
+  }
+
   /// Feeds the window width (on resize) into small-window mode.
   public func updateWindowWidth(_ width: CGFloat) {
     let small = width < Self.smallWindowWidthThreshold && !sidebarPlacement.isHorizontal

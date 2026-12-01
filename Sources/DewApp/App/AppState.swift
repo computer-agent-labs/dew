@@ -127,6 +127,12 @@ final class AppState {
       Task { @MainActor in body() }
     }
   }
+  /// Setup's hand-off: the card gives way now (`MainWindowController.cardGivesWayNow`).
+  func welcomeCardGoesNow() {
+    services.windows?.controller(of: self)?.cardGivesWayNow()
+  }
+  /// The width the window is growing to as the welcome card gives way, nil when it isn't growing.
+  var welcomeCardGrowthWidth: CGFloat? { services.windows?.controller(of: self)?.growthTargetWidth }
   /// Hook for the command bar: open "Lazy Search", optionally editing a tab's URL.
   var openCommandBar: (@MainActor (_ request: CommandBarRequest) -> Void)? {
     get { services.openCommandBar }
@@ -1544,6 +1550,12 @@ final class SidebarUIState {
   /// The page carried off by its title in the top bar (`DragController.beginAddressDrag`), until the drag ends: its title
   /// has left the bar (`TitlePill`).
   var addressDragTabID: UUID?
+  /// The hidden sidebar waits where it shows, out of sight (`Sidebar.holdInPlace`): the tour's turn before it slides the
+  /// sidebar out, so its rows are made and drawn before the slide and the slide moves a finished sidebar. Docked only.
+  var heldInPlace = false
+  /// The sidebar has been laid out held in place (`heldInPlace`) and is still there: the commit with it laid out is out once
+  /// a commit follows.
+  @ObservationIgnored var heldLaidOut = false
   /// The strip's open drop-down (`SidebarStrip`): a pill's drawer (its item's id) or the ☰ list's (`stripAllPagesID`).
   var stripDropDown: UUID?
   /// True while a `SidebarStrip` is mounted in this window (`DragController.strip`), so pane drop targets bind strip

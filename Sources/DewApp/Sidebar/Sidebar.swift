@@ -42,6 +42,7 @@ final class Sidebar: NSView {
   private let favoritesTab: FavoritesPill
   private var observation: StateObservation?
   private var cardObservation: StateObservation?
+  private var heldObservation: StateObservation?
   private var workspaceID: UUID?
   /// The floating panel's glass and outline, and its shadow on the page.
   private let panelBackground: FloatingPanel
@@ -116,6 +117,8 @@ final class Sidebar: NSView {
   /// Sliding out: past the edge it's going to, and the slide's turn (a later one, or showing again, makes its end a
   /// no-op).
   private var slidingOut: (to: CGRect, generation: Int)?
+  /// Hidden where it shows (`holdInPlace`): its frame in the window, held past the edge as a slide-out holds it.
+  private var heldHere = false
   private var slideOutGeneration = 0
   private static let slideKeyPath = "sublayerTransform.translation.x"
 
@@ -150,6 +153,28 @@ final class Sidebar: NSView {
       LayerMotion.set(layer, Self.slideKeyPath, to: 0, animation: shown ? animation : nil)
     }
     LayerMotion.set(self, frame: target, animation: animation)
+  }
+
+  /// Hidden where it shows: the frame in the window and what's in it translated past the edge (`hidden`), as a slide-out
+  /// holds it, in one transaction, so nothing of it shows. Past the edge AppKit makes no rows for its list and draws none
+  /// of its labels (their visible rect is empty), so a first show made and drew them all in the slide's commit, after the
+  /// slide had started: its first frame came a refresh late, half out. Held here for a turn before the tour slides it out
+  /// (`SidebarUIState.heldInPlace`), they're made and drawn out of sight in that turn's commit. It takes no clicks
+  /// (`hitTest`) or hover meanwhile, has no accessibility (`accessibilityShown`) and, parked, no keyboard.
+  private func holdInPlace(_ frame: CGRect, hidden: CGRect) {
+    guard let layer else { return }
+    if heldHere, self.frame == frame, slidingOut?.to == hidden { return }
+    heldHere = true
+    slideOutGeneration &+= 1
+    slidingOut = (hidden, slideOutGeneration)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    LayerMotion.set(layer, Self.slideKeyPath, to: hidden.minX - frame.minX, animation: nil)
+    LayerMotion.set(self, frame: frame, animation: nil)
+    CATransaction.commit()
+    // Its tables make the rows in view, now that they have a view.
+    for table in controller.tables { table.needsLayout = true }
+    app.sidebar.heldLaidOut = true
   }
 
   /// The slide out is over (or cut short): the frame past the edge, no translation, in one transaction (nothing moves on
@@ -284,6 +309,13 @@ final class Sidebar: NSView {
     // What the layout places (the row, the favorites' room, the fixed Tidy and Clear row and the room under the title, which
     // follow the Pinned section's setting and what's in the list), read here and kept: `layout()` reads only `shown`.
     shown = readShown()
+    // Held in place for the tour's slide (`SidebarUIState.heldInPlace`): the row pass waiting (the step's new sections)
+    // runs now, out of sight, not in the slide's commit; the root places the sidebar in this turn's layout.
+    heldObservation = StateObservation(value: { [weak self] in self?.app.sidebar.heldInPlace ?? false }, changed: { [weak self] _ in
+      guard let self else { return }
+      if self.app.sidebar.heldInPlace { self.flushPendingRows() }
+      self.superview?.needsLayout = true
+    })
     pinnedObservation = StateObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
       let was = self.shown
@@ -627,9 +659,12 @@ final class Sidebar: NSView {
       landDocking()
     }
     if docksInPlace(geometry, motion: motion), let motion { return startDocking(geometry, motion: motion) }
-    let placement = shown ? current : (shownPlacement ?? current)
+    // Held in place for the tour's slide (`holdInPlace`): laid out docked, as the slide will show it. Hidden, a sidebar is
+    // floating (`LayoutState.leftPanelWidth`), and the slide docks it.
+    let holds = !shown && app.sidebar.heldInPlace && AnimationPolicy.app.enabled
+    let placement = holds ? .docked : shown ? current : (shownPlacement ?? current)
     // `.transaction(value: placement)`: a placement swapped while off screen doesn't animate.
-    let placementChanged = placement != (shownPlacement ?? placement)
+    let placementChanged = !holds && placement != (shownPlacement ?? placement)
     // The slide in from past the edge keeps its curve; only what the new placement changes (its frame, its panel) is
     // put there at once, off screen, first: dropping the whole motion popped the sidebar in where it should slide.
     let slide = motion
@@ -642,11 +677,23 @@ final class Sidebar: NSView {
     // Hidden: past the window's edge (its own side's), its shadow too.
     let hiddenX = onRight ? geometry.input.windowSize.width + Self.shadowReach : -(frame.maxX + Self.shadowReach)
     let x = shown ? frame.minX : hiddenX
+    let hidden = CGRect(x: hiddenX, y: frame.minY, width: frame.width, height: frame.height)
+    // Held in place while hidden (`holdInPlace`). Let go of, shown or not: past the edge at once, from where a show slides
+    // out on its own curve, as ⌘←'s does.
+    if heldHere && !holds {
+      heldHere = false
+      app.sidebar.heldLaidOut = false
+      endSlideOut()
+    }
     if placementChanged && !wasShown {
       endSlideOut()
-      LayerMotion.set(self, frame: CGRect(x: hiddenX, y: frame.minY, width: frame.width, height: frame.height), animation: nil)
+      LayerMotion.set(self, frame: hidden, animation: nil)
     }
-    move(to: CGRect(x: x, y: frame.minY, width: frame.width, height: frame.height), shown: shown, animation: slide)
+    if holds {
+      holdInPlace(frame, hidden: hidden)
+    } else {
+      move(to: CGRect(x: x, y: frame.minY, width: frame.width, height: frame.height), shown: shown, animation: slide)
+    }
     // Below the narrowest width the parts at their fixed sizes don't fit: the workspace row's corners, the favorites and
     // the title would stick out of the narrow column over the page while dragging it shut.
     if shown { clipsNarrow = placement == .docked && frame.width < Metrics.sidebarMinWidth }
@@ -1211,7 +1258,11 @@ final class Sidebar: NSView {
   }
 
   // Pointer action: none — notes the pointer is over the sidebar
-  override func mouseEntered(with event: NSEvent) { app.layout.hoveringLeftPanel = true }
+  override func mouseEntered(with event: NSEvent) {
+    // Held in place, out of sight (`holdInPlace`): no hover.
+    guard !heldHere else { return }
+    app.layout.hoveringLeftPanel = true
+  }
   // Pointer action: none — notes the pointer is over the sidebar
   override func mouseExited(with event: NSEvent) { app.layout.hoveringLeftPanel = false }
 

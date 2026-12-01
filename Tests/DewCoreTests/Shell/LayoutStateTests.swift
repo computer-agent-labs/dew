@@ -377,6 +377,24 @@ final class LayoutStateTests: ShellTestCase {
     assertFloatingHidden(layout)
   }
 
+  /// The tour's end and setup's end with no tour: hidden or over the page, it docks; a small window keeps it floating.
+  func testShowDocked_docksHiddenAndFloatingShown_notInSmallWindow() {
+    let layout = makeLayout()
+    layout.showLeftPanel = false
+    layout.showDocked()
+    assertDocked(layout)
+
+    layout.showLeftPanel = false
+    layout.showLeftPanel = true
+    assertFloatingShown(layout)
+    layout.showDocked()
+    assertDocked(layout)
+
+    layout.isSmallWindow = true
+    layout.showDocked()
+    assertFloatingHidden(layout)
+  }
+
   func testUpdateWindowWidthDrivesSmallWindow() {
     let layout = makeLayout()
     layout.updateWindowWidth(999)

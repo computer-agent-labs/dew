@@ -14,6 +14,9 @@ protocol OnboardingExtras: AnyObject {
   func agentsStep(_ system: OnboardingSystem) -> any SetupAgentsStep
   /// Starts Set Up with Dew in `app` (in the background while the tour shows), or nil when Dew Agent isn't there.
   func setUpWithDew(_ app: AppState) -> ((_ app: AppState, _ inBackground: Bool) -> Void)?
+  /// Setup's end with no tour and Set Up with Dew to come: Dew Agent's panel in `app`, open from the growth's first frame,
+  /// at the width it has once grown (`RightPanelState.openAtOnce`).
+  func openSetUpPanel(_ app: AppState)
 }
 
 /// Setup's Connect agents page (`OnboardingExtras.agentsStep`).

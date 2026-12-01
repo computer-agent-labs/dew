@@ -172,7 +172,8 @@ final class HintSystem {
     var stageWorkspaceID: UUID?
     /// The stage workspace is ready and the step's card may show.
     var prepared = false
-    /// The sidebar was hidden and the tour showed it: hidden again when the tour ends.
+    /// The sidebar was hidden and the tour showed it: docked, or over the page in a small window or focus mode, where it
+    /// closes again when the tour ends.
     var showedSidebar = false
     /// Steps this tour leaves out, decided once and kept: the dots count the same from the first card to the last.
     var leftOut: Set<TourStep>?
@@ -223,6 +224,18 @@ final class HintSystem {
   @ObservationIgnored private var tourLooksSoon = false
   @ObservationIgnored private var tourQuickLooks = 0
   @ObservationIgnored private var tourLooksUntil: TimeInterval = 0
+  /// Setup's end: the tour's first step gets ready no sooner than this (uptime), the grown window seen standing still
+  /// first (`setupFinished(after:)`), and the look that starts it then.
+  @ObservationIgnored private var tourPreparesAt: TimeInterval = 0
+  @ObservationIgnored private var tourPauseOver: ScheduledWork?
+  /// When the tour last slid a sidebar out for its step (uptime): its card looks for its control at once meanwhile.
+  @ObservationIgnored private var tourSlidSidebarAt: TimeInterval?
+  /// The window whose sidebar the tour is sliding out, from the turn that holds it in place until the slide's first commit
+  /// is out (`showSidebarForTour`): its sidebar counts as out, and the card waits.
+  @ObservationIgnored private weak var tourSlideApp: AppState?
+  /// After the tour's slide, its card shows no sooner than this (uptime): the slide nearly out, so the card comes as it
+  /// settles (`slideAfterHold`). A look before then keeps it hidden.
+  @ObservationIgnored private var tourCardNotBefore: TimeInterval = 0
   /// What the tour depended on at the last look (`tourInputs`): only a change of these starts the two minutes again.
   @ObservationIgnored private var tourInputsSeen: [String] = []
 
@@ -1384,12 +1397,23 @@ final class HintSystem {
   /// and only with Tips on.
   /// `dewAgentSetup`: the welcome card's Set Up with Dew tick was kept: onboarding starts the setup out of sight
   /// (`AppExtras.hints`' `backgroundSetup`), and the tour's `dewAgentSetup` step shows its plan.
+  /// `pause`: its first step (the sidebar sliding out, its card) waits this long, the grown window seen standing still
+  /// first (`OnboardingSystem.tourPause`); the tour is under way meanwhile.
   /// Returns whether the tour runs.
   @discardableResult
-  func setupFinished(cohort: TourCohort, tour: Bool, dewAgentSetup: Bool = false) -> Bool {
+  func setupFinished(cohort: TourCohort, tour: Bool, dewAgentSetup: Bool = false, after pause: Duration = .zero) -> Bool {
     guard isEnabled, services != nil else { return false }
     let tours = toursAfterSetup(tour)
     if tours { defaults.set(dewAgentSetup, forKey: Self.dewAgentSetupKey) }
+    if tours, pause > .zero {
+      tourPreparesAt = ProcessInfo.processInfo.systemUptime + Double(pause.components.seconds)
+        + Double(pause.components.attoseconds) / 1e18
+      tourPauseOver?.cancel()
+      tourPauseOver = scheduler.schedule(after: pause) { [weak self] in
+        self?.tourPauseOver = nil
+        self?.lookForTour()
+      }
+    }
     send(.setupFinished(cohort: cohort, tour: tours))
     return tours
   }
@@ -2137,8 +2161,9 @@ final class HintSystem {
             tour.step == .dewAgentSetup ? backgroundSetup.map { "\($0.phase)|\($0.chatID?.uuidString ?? "")|\(setupChatShown(tour.app))" } ?? "" : ""]
   }
 
-  /// The tour may show in its window now: setup's card is gone, the windows of the last quit are back, no modal is up.
+  /// The tour may show in its window now: setup's pause is over, its card is gone, the windows of the last quit are back, no modal is up.
   private func tourMayPrepare(_ app: AppState) -> Bool {
+    guard ProcessInfo.processInfo.systemUptime >= tourPreparesAt else { return false }
     guard let services, !services.requiresSignIn, services.onboarding == nil, !services.windows.isRestoringWindows, !app.isClosed,
           app === keyApp, let window = app.window, window.isVisible, !window.inLiveResize, !hasSheet(window),
           !app.isAnyModalShowing, !app.showsThemePicker, services.commandSystem?.env.modals.modal == nil else { return false }
@@ -2218,12 +2243,11 @@ final class HintSystem {
         }
         stage.liveState.showsSections = true
         app.refreshDisplayedTabs(immediately: true)
-        // The steps point into the sidebar: shown for them, and put back as it was after. (Only peeking at the edge:
-        // closed, and kept out from here.)
+        // The steps point into the sidebar: shown for them, docked, and left out after (`showSidebarForTour`). (Only
+        // peeking at the edge: closed, and kept out from here.)
         if !sidebarOut(app) {
           run.showedSidebar = true
-          withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
-          app.edgeReveal?.keepOut()
+          showSidebarForTour(in: app)
         }
       case .lazySearch:
         guard let stage, run.leftOut?.contains(.lazySearch) != true else {
@@ -2244,8 +2268,7 @@ final class HintSystem {
         app.refreshDisplayedTabs(immediately: true)
         if !sidebarOut(app) {
           run.showedSidebar = true
-          withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
-          app.edgeReveal?.keepOut()
+          showSidebarForTour(in: app)
         }
       case .done:
         guard let stage, run.leftOut?.contains(.done) != true else {
@@ -2262,8 +2285,7 @@ final class HintSystem {
         app.refreshDisplayedTabs(immediately: true)
         if !sidebarOut(app) {
           run.showedSidebar = true
-          withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
-          app.edgeReveal?.keepOut()
+          showSidebarForTour(in: app)
         }
       case .workspaces:
         if let stage, app.currentWorkspace !== stage {
@@ -2273,8 +2295,7 @@ final class HintSystem {
         run.quickInOtherWindow = services.library.isShownInOtherWindow(actions.ensureQuick())
         if !sidebarOut(app) {
           run.showedSidebar = true
-          withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
-          app.edgeReveal?.keepOut()
+          showSidebarForTour(in: app)
         }
       case .askDew:
         if !dewAgentAvailable || run.leftOut?.contains(.askDew) == true {
@@ -2433,7 +2454,7 @@ final class HintSystem {
   /// `app`'s sidebar is out for the tour: shown, and not just peeking at the left edge or held for a moment by ⌘ (those
   /// go again by themselves, as the pointer heads for the card).
   private func sidebarOut(_ app: AppState) -> Bool {
-    app.layout.showLeftPanel && app.edgeReveal?.isPeeking != true
+    (app.layout.showLeftPanel && app.edgeReveal?.isPeeking != true) || tourSlideApp === app
   }
 
   /// The tour's step `step` is in the sidebar, which is closed in `app` (the person closed it during the step, or it only
@@ -2443,16 +2464,121 @@ final class HintSystem {
     return TourScript.needsSidebar(step) && !sidebarOut(app)
   }
 
-  /// The card's Open sidebar: out as the step's start had it (over the page, where the tour opened a closed one; docked,
-  /// where it was the person's own docked sidebar), and kept out (a peek doesn't go). The card goes back to the step.
+  /// The card's Open sidebar: out as the tour opens it (`showSidebarForTour`). The card goes back to the step.
   func tourOpenSidebar() {
     guard let tour, let app = tour.app, !app.isClosed, asksForSidebar(tour.step, in: app) else { return }
-    withAppAnimation(.fastSnap) {
-      if !tour.showedSidebar, !app.layout.isSmallWindow, !app.focus.focusMode { app.layout.leftPanelFloatingEnabled = false }
-      app.layout.showLeftPanel = true
-    }
-    app.edgeReveal?.keepOut()
+    showSidebarForTour(in: app)
     refreshTour()
+  }
+
+  /// The tour opens `app`'s sidebar docked, as ⌘← leaves it, so the page makes room once, at that step, and it's the
+  /// person's own open sidebar after the tour. A small window or focus mode, which keep it over the page, open it there.
+  /// Kept out either way (a peek doesn't go).
+  ///
+  /// A hidden docked sidebar is held in place out of sight first (`SidebarUIState.heldInPlace`), so its rows are made and
+  /// drawn, with the step's own changes (the stage's sections), in this turn's commit; it slides out on the next turn, a
+  /// finished sidebar, ⌘←'s slide with nothing else in its commit. Slid in the same turn, its first frame came a refresh
+  /// late, half out. The card waits until the slide's turn has committed and the slide is nearly out (`updateTourCard`):
+  /// built in the slide's turn, before that turn's commit, its art (a long turn in Debug) held the slide's first frame
+  /// until the slide had run its course, and the sidebar showed out in one frame.
+  private func showSidebarForTour(in app: AppState) {
+    tourQuickLooks = 0
+    let docks = !app.layout.showLeftPanel && !app.layout.isSmallWindow && !app.layout.focusModeActive
+      && AnimationPolicy.app.enabled
+    // Its slide already coming (held in place now): that one.
+    if tourSlideApp === app { return }
+    guard docks, tourSlideApp == nil else { return slideSidebarForTour(in: app) }
+    tourSlideApp = app
+    app.sidebar.heldInPlace = true
+    slideAfterHold(in: app, until: ProcessInfo.processInfo.systemUptime + 0.3)
+  }
+
+  /// The slide once the sidebar has been laid out held in place and its turn's commit has taken that out
+  /// (`heldLaidOut`), looked at after each turn's commit (`afterTurnCommits`). By `deadline` (uptime) the slide goes
+  /// whatever.
+  private func slideAfterHold(in app: AppState, until deadline: TimeInterval) {
+    let now = ProcessInfo.processInfo.systemUptime
+    Self.afterTurnCommits(limit: max(0.02, deadline - now)) { [weak self, weak app] in
+      guard let self, let app else { return }
+      guard self.tourSlideApp === app, self.tour != nil, !app.isClosed else {
+        app.sidebar.heldInPlace = false
+        if self.tourSlideApp === app { self.tourSlideApp = nil }
+        return
+      }
+      // Shown meanwhile (⌘←, its own slide let go of the hold): nothing to wait for.
+      guard app.sidebar.heldLaidOut || app.layout.showLeftPanel || ProcessInfo.processInfo.systemUptime >= deadline else {
+        return self.slideAfterHold(in: app, until: deadline)
+      }
+      self.slideSidebarForTour(in: app)
+      app.sidebar.heldInPlace = false
+      // The card first looks 200 ms after the slide's turn has committed, once the web page beside the sidebar has
+      // taken its new width: through the slide the page keeps its old size, clipped, and takes the new one in a single
+      // resize as ⌘←'s spring ends (`PageCard`'s shrink hold). The card's build, a long turn, then comes in neither the
+      // slide's own turn nor before that resize, which it held until the card showed, the screen still in between.
+      Self.afterTurnCommits { [weak self, weak app] in
+        guard let self, let app, self.tourSlideApp === app else { return }
+        self.tourSlideApp = nil
+        self.tourCardNotBefore = ProcessInfo.processInfo.systemUptime + Double(Self.cardAfterSlideMs) / 1000
+        self.tourPoll?.cancel()
+        self.tourWaits = true
+        self.tourLooksSoon = true
+        self.tourPoll = self.scheduler.schedule(after: .milliseconds(Self.cardAfterSlideMs)) { [weak self] in
+          guard let self else { return }
+          self.tourPoll = nil
+          self.refreshTour()
+        }
+      }
+    }
+  }
+
+  /// How long after the commit of the tour's slide's turn its card first looks (`slideAfterHold`): past the end of
+  /// ⌘←'s 0.2 s spring, when the page beside the sidebar is fitted to its new width.
+  private static let cardAfterSlideMs = 200
+
+  private func slideSidebarForTour(in app: AppState) {
+    tourSlidSidebarAt = ProcessInfo.processInfo.systemUptime
+    LayoutState.slideDocked(app.layout)
+    if !app.layout.showLeftPanel { withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true } }
+    app.edgeReveal?.keepOut()
+  }
+
+  /// Runs `body` once the turn of the run loop this is called in has had its Core Animation commit: at that run loop's
+  /// next `beforeWaiting` (or the one of a run loop it runs inside), after CA's commit there (an observer after CA's at
+  /// order 2,000,000, as `AppState.syncEngineVisibilityAfterCommit`), so what it changes goes in a commit of its own.
+  /// Run loops run inside the turn (the engine's pump, many a turn with a web page in front) commit too, before the
+  /// turn's own layout and commit: their `beforeWaiting`s and exits don't count, told apart by their `entry` (as
+  /// `UpdateCycle` does). `body` runs right there, in that run loop, not in a block a run loop inside it could run. By
+  /// `limit` (seconds) it runs anyway, from a timer: a menu's or a live resize's tracking loop can hold the turn.
+  private static func afterTurnCommits(limit: TimeInterval = 0.3, _ body: @escaping @MainActor () -> Void) {
+    final class Wait { var depth = 0; var done = false; var observers: [CFRunLoopObserver] = []; var timer: CFRunLoopTimer? }
+    let wait = Wait()
+    let run: @MainActor () -> Void = {
+      guard !wait.done else { return }
+      wait.done = true
+      wait.observers.forEach { CFRunLoopObserverInvalidate($0) }
+      if let timer = wait.timer { CFRunLoopTimerInvalidate(timer) }
+      body()
+    }
+    let loop = CFRunLoopGetMain()
+    let entry = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.entry.rawValue, true, 0) { _, _ in
+      MainActor.assumeIsolated { wait.depth += 1 }
+    }
+    let turnEnd = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue,
+                                                     true, 2_000_001) { _, activity in
+      MainActor.assumeIsolated {
+        if activity == .exit { wait.depth -= 1 } else if wait.depth <= 0 { run() }
+      }
+    }
+    let timer = CFRunLoopTimerCreateWithHandler(nil, CFAbsoluteTimeGetCurrent() + limit, 0, 0, 0) { _ in
+      MainActor.assumeIsolated { run() }
+    }
+    for observer in [entry, turnEnd].compactMap({ $0 }) {
+      wait.observers.append(observer)
+      CFRunLoopAddObserver(loop, observer, .commonModes)
+    }
+    wait.timer = timer
+    CFRunLoopAddTimer(loop, timer, .commonModes)
+    CFRunLoopWakeUp(loop)
   }
 
   /// Set Up with Dew: Dew Agent's panel in `app`'s window shows a chat with something in it (asked, or on its way), where
@@ -2656,6 +2782,9 @@ final class HintSystem {
       // showing the card; if the row is scrolled below the fold, fall back cleanly without a marker.
       let waitingForDoneButton = run.step == .done && anchor == .practiceDoneButton && doneRow != nil
         && HintAnchors.visibleFrame(.playgroundPageRow, in: window) != nil
+      // The sidebar the tour just slid out brings the control in within its slide: looked for at once meanwhile, so the
+      // card comes as the slide settles.
+      let sidebarSliding = tourSlidSidebarAt.map { ProcessInfo.processInfo.systemUptime - $0 < 0.6 } == true
       if !waitingForDoneButton && (run.step == .askDew || run.step == .dewAgentSetup || run.step == .lazySearch || run.step == .done
           || anchor == .sidebarToggle) {
         pointsAtControl = false
@@ -2663,12 +2792,19 @@ final class HintSystem {
       } else {
         if !hidden {
           tourWaits = true
-          tourLooksSoon = waitingForDoneButton
+          tourLooksSoon = waitingForDoneButton || sidebarSliding
         }
         hidden = true
       }
     } else {
       tourQuickLooks = 0
+    }
+    // The tour is sliding the sidebar out, or the page beside it hasn't taken its new width yet (`showSidebarForTour`,
+    // `slideAfterHold`): the card waits, so its art goes neither in the slide's turn nor before that resize, and looks
+    // again once both are done.
+    if tourSlideApp === app || ProcessInfo.processInfo.systemUptime < tourCardNotBefore, run.result == nil {
+      if !hidden { tourWaits = true }
+      hidden = true
     }
     if covered { cancelWorkspaceOpenDemo() }
     let waitingForRowOpen = run.step == .workspaces && !run.hopped && run.result == nil && rowIsOn(app)
@@ -2815,6 +2951,12 @@ final class HintSystem {
     defaults.removeObject(forKey: Self.dewAgentSetupKey)
     let run = tour
     tour = nil
+    // A slide of the sidebar still to come (`showSidebarForTour`) doesn't: held in place, it goes back past the edge.
+    if let app = tourSlideApp {
+      app.sidebar.heldInPlace = false
+      tourSlideApp = nil
+    }
+    tourCardNotBefore = 0
     tourAskedFor = false
     tourWaits = false
     tourCard = nil
@@ -2823,7 +2965,10 @@ final class HintSystem {
     cardDoneRow = nil
     clearTourSections()
     sweepPracticePages(clearHome: true)
-    if let run, run.showedSidebar, let app = run.app, !app.isClosed, app.layout.showLeftPanel {
+    // The sidebar stays as it is: the tour opened it docked, the person's own from here on. Only one it opened over the
+    // page (a small window, focus mode) and still out there closes again.
+    if let run, run.showedSidebar, let app = run.app, !app.isClosed, app.layout.showLeftPanel,
+       app.layout.leftPanelFloatingEnabled {
       withAppAnimation(.fastSnap) { app.layout.showLeftPanel = false }
     }
   }

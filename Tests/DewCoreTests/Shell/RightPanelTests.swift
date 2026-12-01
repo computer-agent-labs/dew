@@ -85,6 +85,31 @@ final class RightPanelTests: ShellTestCase {
     XCTAssertTrue(panel.showing)
   }
 
+  /// Setup's hand-off: open in one step, at the width the window is growing to, with nothing left for a later step; the
+  /// open is saved, and a step of an open already pending doesn't run after it.
+  func testOpenAtOnceOpensAtTheWidthTheWindowGrowsTo() {
+    let panel = makePanel(windowWidth: 940, sideViewType: .assistant)  // the card's frame: its share is 376
+    var steps = 0
+    var opens: [Bool] = []
+    panel.didOpenStep = { steps += 1 }
+    panel.onPanelStateChange = { [unowned panel] in opens.append(panel.isShowingOrOpening) }
+    panel.openAtOnce(windowWidth: 1440)
+    XCTAssertTrue(panel.showing)
+    XCTAssertEqual(opens, [true], "the open is told once, as a two-step open's is")
+    XCTAssertEqual(panel.width, RightPanelState.initialWidth, "the grown window's share, not the card's")
+    XCTAssertEqual(panel.contentWidth, RightPanelState.initialWidth)
+    XCTAssertEqual(steps, 1)
+    XCTAssertEqual(makePanel(windowWidth: 1440).showing, true, "saved open")
+
+    let narrow = makePanel(windowWidth: 940, sideViewType: .assistant)
+    narrow.showing = false
+    narrow.showing = true  // a two-step open pending
+    narrow.openAtOnce(windowWidth: 800)  // share 320
+    XCTAssertEqual(narrow.width, 320)
+    scheduler.advance(by: .milliseconds(20))
+    XCTAssertEqual(narrow.width, 320, "the pending step was called off")
+  }
+
   /// `didOpenStep` runs once per open, right after the width step (the panel already showing), and never for a close,
   /// a cancelled open or a width set directly (a drag).
   func testDidOpenStepRunsOnceAfterTheWidthStepOnly() {
