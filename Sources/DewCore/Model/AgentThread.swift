@@ -104,12 +104,18 @@ public struct AgentThread: Identifiable, Equatable, Sendable {
   /// Dew Agent may still name it: its words are the question's (or it has none).
   public var wantsDewAgentName: Bool { titleSource == nil || titleSource == .provisional }
 
-  public init(id: UUID = UUID(), kind: Kind = .dewAgent, agentName: String = "Dew Agent", title: String? = nil, sourceWorkspaceID: UUID?,
+  /// Dew's own agent's name, and the name its threads were stored under (`init`).
+  public static let ownAgentName = "Dew Agent"
+  static let formerOwnAgentName = "Dew Agent"
+
+  public init(id: UUID = UUID(), kind: Kind = .dewAgent, agentName: String = ownAgentName, title: String? = nil, sourceWorkspaceID: UUID?,
               sourceProfileID: UUID?, surface: Surface, createdAt: Date = Date(), executionMacID: String? = nil,
               sourceIsPrivate: Bool? = nil) {
     self.id = id
     self.kind = kind
-    self.agentName = agentName
+    // Dew's own threads saved (or synced from a Mac) under an earlier name read as Dew
+    // Agent's.
+    self.agentName = kind == .dewAgent && agentName == Self.formerOwnAgentName ? Self.ownAgentName : agentName
     self.title = title
     self.sourceWorkspaceID = sourceWorkspaceID
     self.sourceProfileID = sourceProfileID

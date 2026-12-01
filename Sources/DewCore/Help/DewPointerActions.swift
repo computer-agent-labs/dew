@@ -58,7 +58,7 @@ public enum DewPointerActions {
           does: "Shows its address at the bottom left when Preview URL on hover is on; holding ⌘ or ⇧ says it'll open as a subpage or a side page.",
           commands: [.toggleShowLinksOnHover], settings: ["preview-links"], keywords: "url"),
     .init("link-magic-preview", how: "Hold ⌘ while pointing at a link",
-          does: "After a moment, Dew Agent's Magic Preview card shows what the link is about (Settings › Dew Agent › Magic Previews).",
+          does: "After a moment, Dew's Magic Preview card shows what the link is about (Settings › AI › Magic Previews).",
           keywords: "magic command hold dewAgent summary card"),
     .init("agent-pick", how: "Click or drag over a page while choosing for Send to Agent or Hide This",
           does: "A click picks the part under the pointer; a drag picks an area.",

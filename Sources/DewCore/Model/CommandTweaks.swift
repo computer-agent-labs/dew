@@ -80,7 +80,7 @@ public enum CommandTweakCheck {
       case .ok: break
       }
     }
-    if asks > 0 && steps.count > 1 { out.append((0, "asks Dew, so it's the command's only step")) }
+    if asks > 0 && steps.count > 1 { out.append((0, "asks Dew Agent, so it's the command's only step")) }
     // Past a tweak's own limit, `TweakCheck` says so already.
     if steps.count > CommandTweakStep.maxSteps, steps.count <= TweakCheck.maxSteps {
       out.append((CommandTweakStep.maxSteps, "is past \(CommandTweakStep.maxSteps) steps"))

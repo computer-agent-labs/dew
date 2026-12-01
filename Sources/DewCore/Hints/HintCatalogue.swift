@@ -769,7 +769,7 @@ public enum TourScript {
     case .askDew:
       // What to ask it: how to do something, to change something, or to get tasks done. Lazy Search finds "Ask
       // Dew Agent" by name.
-      let what = "Ask Dew how to use Dew, or let it change settings and get tasks done for you."
+      let what = "Ask Dew Agent how to use Dew, or let it change settings and get tasks done for you."
       // AI off: Dew Agent is still where to ask, once it's on; its button turns AI on.
       guard dewAgent else {
         let off = "\(what) Turn on AI first."
