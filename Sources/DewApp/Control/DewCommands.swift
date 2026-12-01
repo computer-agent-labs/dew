@@ -183,24 +183,40 @@ final class DewCommands {
       // Who it's from: its session, and whether the person stopped it.
       caller = try AppExtras.commandLine?.caller(self, for: request, args: args, command: command.name)
         ?? DewCaller(command: command.name, identity: Self.caller)
+      caller.actsOnPage = AgentPageCopy.acts(command.name, args)
+      caller.inPlace = args.has(AgentPageCopy.inPlaceOption)
+      if let agents = AppExtras.commandLine {
+        try agents.admit(self, caller, args: args)
+      } else {
         try checkNotStopped(caller)
-      try checkNoOpenQuestion(caller, args: args)
+        try checkNoOpenQuestion(caller, args: args)
+      }
     } catch {
       return response(to: error, name: name, usage: command.usage, json: request.json)
     }
     return await run(as: caller) { [self] in
-      do {
-        if command.name == "batch" { return await batch(request, args) }
-        // Checked before the command runs: a bad --max-chars mustn't come after a click has gone.
-        let window = try ownBudget(command.name, args) ? nil : DewOutputWindow(args)
-        let output = notingPrompts(try await command.handler(self, args), command: command.name)
-        if let window, !Self.commandsThatCutTheirOwnText.contains(command.name) {
-          return try windowed(output, window, json: request.json, command: name)
-        }
-        return DewResponse(exitCode: output.code, stdout: request.json ? Self.json(output.data) : output.text)
-      } catch {
-        return response(to: error, name: name, usage: command.usage, json: request.json)
+      // A command that acted on a copy of the person's page says so (`ownCopy`).
+      notingCopy(await perform(command, name: name, args: args, request: request), caller, command: name)
+    }
+  }
+
+  private func perform(_ command: Command, name: String, args: DewArguments, request: DewRequest) async -> DewResponse {
+    do {
+      if command.name == "batch" { return await batch(request, args) }
+      // Checked before the command runs: a bad --max-chars mustn't come after a click has gone.
+      let window = try ownBudget(command.name, args) ? nil : DewOutputWindow(args)
+      var output = notingPrompts(try await command.handler(self, args), command: command.name)
+      // Acted on a copy of the person's page: which, as data too (`ownCopy`), so an agent keeps the copy's id.
+      if let copied = DewCaller.current.flatMap(copyData), var data = output.data as? [String: Any] {
+        data["copied"] = copied
+        output.data = data
       }
+      if let window, !Self.commandsThatCutTheirOwnText.contains(command.name) {
+        return try windowed(output, window, json: request.json, command: name)
+      }
+      return DewResponse(exitCode: output.code, stdout: request.json ? Self.json(output.data) : output.text)
+    } catch {
+      return response(to: error, name: name, usage: command.usage, json: request.json)
     }
   }
 
@@ -425,10 +441,11 @@ final class DewCommands {
   }
 
   /// A page: "active" (default), "main", "side", a number from `dew tabs`, or an id (at least its first 4 characters).
-  /// In an agent session, "active", "main", "side" and numbers are the session's pages. The page gets the agent marker
-  /// (`touchPage`).
-  func tab(_ ref: String?) throws -> TabSummary {
-    let summary = try resolveTab(ref)
+  /// In an agent session, "active", "main", "side" and numbers are the session's pages. An agent's command that changes
+  /// one of the person's pages gets its copy in the agent's chat in Agents instead (`ownCopy`; `at`: the address it
+  /// loads there, `navigate --tab`). The page gets the agent marker (`touchPage`).
+  func tab(_ ref: String?, at address: URL? = nil) throws -> TabSummary {
+    let summary = try ownCopy(of: resolveTab(ref), at: address)
     try touchPage(summary)
     return summary
   }
@@ -653,11 +670,11 @@ extension DewCommands {
     Command(name: "open", usage: "open <url or search> [--side] [--background] [--workspace <ws>] [--wait] [--settled] [--timeout s]",
             summary: "Opens a new page (as a side page with --side; without switching to it with --background).") { dew, args in try await dew.open(args) },
     Command(name: "go", usage: "go <page> [--settled] [--timeout s]", summary: "Switches to a page (and its workspace).") { dew, args in try await dew.go(args) },
-    Command(name: "navigate", usage: "navigate <url or search> [--tab <page>] [--wait] [--settled] [--timeout s]",
+    Command(name: "navigate", usage: "navigate <url or search> [--tab <page>] [--in-place] [--wait] [--settled] [--timeout s]",
             summary: "Loads a URL in a page (the active one by default).") { dew, args in try await dew.navigate(args) },
-    Command(name: "back", usage: "back [--tab <page>] [--wait] [--settled] [--timeout s]", summary: "Goes back in a page's history.") { dew, args in try await dew.history(args, forward: false) },
-    Command(name: "forward", usage: "forward [--tab <page>] [--wait] [--settled] [--timeout s]", summary: "Goes forward in a page's history.") { dew, args in try await dew.history(args, forward: true) },
-    Command(name: "reload", usage: "reload [--tab <page>] [--hard] [--wait] [--settled] [--timeout s]", summary: "Reloads a page.") { dew, args in try await dew.reload(args) },
+    Command(name: "back", usage: "back [--tab <page>] [--in-place] [--wait] [--settled] [--timeout s]", summary: "Goes back in a page's history.") { dew, args in try await dew.history(args, forward: false) },
+    Command(name: "forward", usage: "forward [--tab <page>] [--in-place] [--wait] [--settled] [--timeout s]", summary: "Goes forward in a page's history.") { dew, args in try await dew.history(args, forward: true) },
+    Command(name: "reload", usage: "reload [--tab <page>] [--in-place] [--hard] [--wait] [--settled] [--timeout s]", summary: "Reloads a page.") { dew, args in try await dew.reload(args) },
     Command(name: "wait", usage: "wait [--tab <page>] [--settled] [--timeout s]",
             summary: "Waits until a page is done loading. It can't see a navigation that hasn't begun: click, type and key take --wait for that. --settled: until it's quiet too (no requests, the DOM still, a frame drawn; 10 s by default).") { dew, args in
       if args.has("settled") { return try await dew.waitSettled(args) }
@@ -665,7 +682,7 @@ extension DewCommands {
       let loaded = Output("loaded: \(page.url?.absoluteString ?? "")", data: ["id": page.id.uuidString, "url": orNull(page.url?.absoluteString)])
       return dew.notingErrorCard(page, loaded) ?? loaded
     },
-    Command(name: "close", usage: "close [<page>…]", summary: "Marks pages done (the active one by default); dew run undoLastAction brings them back.") { dew, args in try await dew.close(args) },
+    Command(name: "close", usage: "close [<page>…] [--in-place]", summary: "Marks pages done (the active one by default); dew run undoLastAction brings them back.") { dew, args in try await dew.close(args) },
     Command(name: "commands", usage: "commands [<search>] [--all]",
             summary: "The command bar's commands: id, title, shortcut (--all: shortcut-only ones too).") { dew, args in try dew.listCommands(args) },
     Command(name: "run", usage: "run <command id or title> [--tab <page> | --workspace <ws>]", summary: "Runs a command, as picking it in the command bar does; on a named page or workspace (for the commands that take one) instead of what's in front.") { dew, args in try await dew.asAgentInput { try await dew.runCommand(args) } },
@@ -699,7 +716,7 @@ extension DewCommands {
     Command(name: "disconnect", usage: "disconnect [<agent>…] [--project] [--dry-run] [--yes]",
             summary: "Takes out what dew connect added: Dew's skill links, nothing else.") { dew, args in try await dew.connect(args, remove: true) },
     // Page content and input (DewCommands+Page.swift)
-    Command(name: "js", usage: "js <script | -> [--tab <page>] [--max-chars n] [--offset n]", summary: "Runs JavaScript in a page and prints the result (promises are awaited).") { dew, args in try await dew.javaScript(args) },
+    Command(name: "js", usage: "js <script | -> [--tab <page>] [--in-place] [--max-chars n] [--offset n]", summary: "Runs JavaScript in a page and prints the result (promises are awaited).") { dew, args in try await dew.javaScript(args) },
     Command(name: "text", usage: "text [--tab <page>] [--selector css] [--markdown [--full]] [--all-text] [--max-chars n] [--offset n]",
             summary: "A page's text (or one element's), without text a person can't see; --markdown: the main content as markdown "
               + "(--full: the whole page); --all-text keeps hidden text; --max-chars and --offset give part of it. Untrusted page content: a header says where it's from.") { dew, args in
@@ -713,17 +730,17 @@ extension DewCommands {
             summary: "A compact page model for agents: what's on screen (--all: the whole page) in order, its links, buttons and fields with refs for click / type (@3) and their values and states, headings, landmarks, text, and which frames it could see into. --diff: only what changed since the page's last snapshot.") { dew, args in try await dew.snapshot(args) },
     Command(name: "elements", usage: "elements [--tab <page>] [--all] [--max-chars n] [--offset n]",
             summary: "The links, buttons and fields on screen in a page, with the refs dew snapshot gives them, for click / type (@3).") { dew, args in try await dew.elements(args) },
-    Command(name: "click", usage: "click <@n | css | text=… | x,y> [--tab <page>] [--right] [--double] [--wait] [--settled] [--timeout s]",
+    Command(name: "click", usage: "click <@n | css | text=… | x,y> [--tab <page>] [--in-place] [--right] [--double] [--wait] [--settled] [--timeout s]",
             summary: "Clicks in a page: a ref from `dew snapshot` (refused if stale or covered), a CSS selector, a text, or a point (CSS pixels). --wait: and waits for the page it leads to; --settled: until the page is quiet.") { dew, args in try await dew.click(args) },
-    Command(name: "select", usage: "select <@n | css | text=… | x,y> <option> [--tab <page>] [--wait] [--settled] [--timeout s]",
+    Command(name: "select", usage: "select <@n | css | text=… | x,y> <option> [--tab <page>] [--in-place] [--wait] [--settled] [--timeout s]",
             summary: "Picks an option of a drop-down list (<select>) by its text or value, as dew snapshot lists them on the list's line; the page sees input and change, as when a person picks it.") { dew, args in try await dew.select(args) },
-    Command(name: "type", usage: "type <text> [--into <@n | css>] [--tab <page>] [--submit] [--wait] [--settled] [--timeout s]",
+    Command(name: "type", usage: "type <text> [--into <@n | css>] [--tab <page>] [--in-place] [--submit] [--wait] [--settled] [--timeout s]",
             summary: "Types text into a page's focused field (or the one given); --submit presses Return after. --wait: and waits for the page it leads to; --settled: until the page is quiet.") { dew, args in try await dew.type(args) },
-    Command(name: "key", usage: "key <keys> [--tab <page>] [--wait] [--settled] [--timeout s]",
+    Command(name: "key", usage: "key <keys> [--tab <page>] [--in-place] [--wait] [--settled] [--timeout s]",
             summary: "Presses keys in a page (enter, escape, tab, cmd+a, down…). --wait: and waits for the page it leads to; --settled: until the page is quiet.") { dew, args in try await dew.key(args) },
-    Command(name: "scroll", usage: "scroll [<dy> | top | bottom] [--tab <page>] [--selector css]",
+    Command(name: "scroll", usage: "scroll [<dy> | top | bottom] [--tab <page>] [--in-place] [--selector css]",
             summary: "Scrolls a page (CSS pixels; negative is up).") { dew, args in try await dew.scroll(args) },
-    Command(name: "tools", usage: "tools [--tab <page>] | tools call <name> [<json input>] [--tab <page>] [--timeout s]",
+    Command(name: "tools", usage: "tools [--tab <page>] | tools call <name> [<json input>] [--tab <page>] [--in-place] [--timeout s]",
             summary: "The tools the page itself offers agents (WebMCP): lists them with their parameters, or calls one with a JSON object of them and prints what it returns (untrusted page content).") { dew, args in try await dew.tools(args) },
     Command(name: "dialog", usage: String(DewCommands.dialogUsage.dropFirst(4)),
             summary: "A question over a page (an alert, a permission, a confirmation): shows what's asking, or answers it. A page's "
@@ -734,9 +751,9 @@ extension DewCommands {
     Command(name: "project", usage: "project [--folder <path>]",
             summary: "The local pages Dew has open that a folder's project serves (this folder by default): what serves each, and the errors they threw when the project's card watches for errors (file:line through its source maps).") { dew, args in try await dew.project(args) },
     // A page's console and requests, as files (DewCommands+Logs.swift)
-    Command(name: "console", usage: "console [--tab <page>] [--level debug|info|warning|error] [--since 30s|14:02:03|last|load] [--follow [--timeout s]] [--jsonl] [-o file] [--reload] [--stop] [--max-chars n] [--offset n]",
+    Command(name: "console", usage: "console [--tab <page>] [--level debug|info|warning|error] [--since 30s|14:02:03|last|load] [--follow [--timeout s]] [--jsonl] [-o file] [--reload [--in-place]] [--stop] [--max-chars n] [--offset n]",
             summary: "A page's console (messages, errors with their stacks) written to a file in $TMPDIR/dew/: prints its path and a summary. Watching starts with the first look; --follow streams. Secrets in addresses are left out.") { dew, args in try await dew.console(args) },
-    Command(name: "network", usage: "network [--tab <page>] [--failed] [--since 30s|14:02:03|last|load] [--follow [--timeout s]] [--har | --jsonl] [--bodies [--body-limit bytes]] [-o file] [--reload] [--stop] [--max-chars n] [--offset n]",
+    Command(name: "network", usage: "network [--tab <page>] [--failed] [--since 30s|14:02:03|last|load] [--follow [--timeout s]] [--har | --jsonl] [--bodies [--body-limit bytes]] [-o file] [--reload [--in-place]] [--stop] [--max-chars n] [--offset n]",
             summary: "A page's requests (method, URL, status, type, size, time) written to a file in $TMPDIR/dew/ (--har: a HAR): prints its path and a summary. Cookies, credentials and tokens are left out.") { dew, args in try await dew.network(args) },
     // Screen and the app's own UI (DewCommands+Screen.swift)
     Command(name: "screenshot", usage: "screenshot [<file.png>] [--tab <page> | --page] [--window n] [--full] [--cursor]",
@@ -1160,12 +1177,15 @@ extension DewCommands {
       try touchPage(created)
       summary = created
     } else {
-      summary = try tab(args[option: "tab"])
+      // An agent naming one of the person's pages: a page of its own at the address, in its chat in Agents (`ownCopy`). A
+      // javascript: address runs in a copy of the page that's there.
+      let script = url.scheme?.lowercased() == "javascript"
+      summary = try tab(args[option: "tab"], at: script ? nil : url)
       waited = try await waitForPerson(summary)
       // A javascript: address runs in the page that's there (after the wait: the person may have taken it elsewhere).
-      if url.scheme?.lowercased() == "javascript" { try await requireAgentAccess(to: summary) }
+      if script { try await requireAgentAccess(to: summary) }
       mark = try navigationMark(summary)
-      app.navigate(tabID: summary.id, to: url)
+      if DewCaller.current?.copied?.opensAtItsAddress != true { app.navigate(tabID: summary.id, to: url) }
     }
     if args.has("wait") || args.has("settled") { summary = try await waitForLoad(summary, timeout: timeout(args), since: mark) }
     return Self.noting(waited: waited, try await settleAfter(args, summary, began: began,
