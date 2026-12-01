@@ -97,6 +97,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     LaunchMarks.mark("app.didFinishLaunching")
+    // A build made with Private/ that didn't find its private side is broken, not public (`PrivateExpected`).
+    PrivateExpected.check()
+    // What the private side left from an earlier run (pictures half-received for Dew Agent), once the launch has settled.
+    AppExtras.core?.appLaunched()
     LaunchMarks.stepTotals("atDidFinish")
     if let factory = pendingEngineFactory {
       pendingEngineFactory = nil
