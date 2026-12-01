@@ -324,8 +324,8 @@ final class TopBar: NSView {
   // bar's empty space and the window's top margin drag and zoom the window themselves (`TopBarChromeNSView`'s
   // `performDrag`), on public API: while the pointer is over anything of the bar (a control, the empty strip, the
   // margin), the window isn't movable (`NSWindow.isMovable`), so the window server moves it from none of it and the
-  // chromes' `performDrag` does; off the bar it is again. While the sign-in card shows (`isMovableByWindowBackground`)
-  // the strip stays the window server's.
+  // chromes' `performDrag` does; off the bar it is again. While the sign-in or setup card shows
+  // (`MainWindow.movesByBackground`) the strip stays the window server's.
   private var stripTracking: NSTrackingArea?
   /// The window this bar made unmovable, to give back.
   private weak var heldWindow: NSWindow?
@@ -363,7 +363,7 @@ final class TopBar: NSView {
   /// Not movable while `point` (window coordinates) is over something of the bar that takes a press (a control, a
   /// chrome), not the hidden bar's nothing.
   private func holdWindow(at point: NSPoint) {
-    guard let window, !window.isMovableByWindowBackground, let superview else {
+    guard let window, (window as? MainWindow)?.movesByBackground != true, let superview else {
       releaseWindow()
       return
     }

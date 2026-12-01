@@ -36,6 +36,55 @@ extension DewAccountSuites {
     try await body()
   }
 
+  /// Signed in to a new account, setup started fresh and on Pick your look with Personal picked: the theme picker in the
+  /// column, the default theme in it. Everything put back after the test.
+  @MainActor
+  static func openPersonalLook(_ ctx: E2EContext, email: String) async throws -> (AppState, NSWindow, OnboardingSystem) {
+    try await E2EDew.resetMock(ctx)
+    let backend = try E2EDew.backend(ctx)
+    let (_, w) = try await ctx.shell()
+    let app = try ctx.unwrap(E2EDew.app, "app")
+    try await E2EDew.signIn(ctx, email: email, name: "Press Tester", newAccount: true)
+    let restore = SetupRestore(app: app)
+    let theme = app.preferences.customTheme
+    ctx.onCleanup {
+      app.onboarding = nil
+      app.customTheme = theme
+      await restore.restore()
+      backend.account.logOut()
+      await Self.waitForWindowToSettle(w, ctx)
+    }
+    let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
+    setup.allowsDockChange = false
+    app.onboarding = setup
+    _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "the browsers page", timeout: 5)
+    try await Self.waitForSetupCard(w, app, ctx)
+    try await Self.click("setup.startFresh", "Start fresh", in: w, ctx)
+    _ = try await ctx.visibleControl("setup.page.apps", in: w, "Pick your apps")
+    setup.model.go(to: .look)
+    _ = try await ctx.visibleControl("setup.page.look", in: w, "Pick your look")
+    app.customTheme = .default
+    try await Self.click("setup.look.custom", "Personal", in: w, ctx)
+    try await ctx.waitUntil("Personal applies", timeout: 2) { app.preferences.colorScheme == .custom }
+    _ = try await ctx.visibleControl("setup.page.look.custom", in: w, "Look's theme picker")
+    _ = try await ctx.visibleControl("setup.look.picker", in: w, "the theme picker")
+    // The column has slid in.
+    try await Task.sleep(for: .milliseconds(600))
+    return (app, w, setup)
+  }
+
+  /// Where a drag on the theme picker's `id` starts: the middle, or the grain dial's top edge (it turns around its middle,
+  /// where a press reads no angle).
+  static func dragStart(_ id: String, _ control: NSRect) -> NSPoint {
+    NSPoint(x: control.midX, y: id == "themePicker.grain" ? control.maxY - 3 : control.midY)
+  }
+
+  /// The window and 60 pt around it (window coordinates): a video of it shows the window move, or stay.
+  @MainActor
+  static func aroundWindow(_ w: NSWindow) -> NSRect {
+    NSRect(x: -60, y: -60, width: w.frame.width + 120, height: w.frame.height + 120)
+  }
+
   /// The setup's dots in this build: every page (Pick your apps only when `apps`) less those it leaves out
   /// (`OnboardingModel.leftOut`: AI and Connect agents in a build without them, Sync without Dew's server).
   @MainActor
@@ -858,6 +907,126 @@ extension DewAccountSuites {
       ctx.expectEqual(setup.model.page, .basics, "a double-click on Back moves one page: Search your way")
       setup.model.complete()
       try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
+    }
+
+    // While the card shows, the window moves by its empty space and by nothing else (`MainWindow.movesByBackground`,
+    // `BackgroundPress`). AppKit's drag by the background (`isMovableByWindowBackground`) moved it from any view that
+    // didn't say otherwise: Personal's colour picker dragged the whole window. Posted input: the decision and the picker's
+    // own drags (the window server moves a window only for real input: the spec after this one).
+    s.test("setup: no control on Personal's page moves the window, its empty space does; a drag on the colour picker, the intensity and the grain changes the theme",
+           requires: [.fixtures, .shellDriver]) { ctx in
+      let (app, w, _) = try await Self.openPersonalLook(ctx, email: "setup-press@example.com")
+      let frame = try ctx.unwrap(w.contentView?.superview, "the window's frame")
+      ctx.expect(!w.isMovableByWindowBackground, "AppKit's drag by the background is off: it moved the window from the colour picker")
+      ctx.expect((w as? MainWindow)?.movesByBackground == true, "the card moves the window by its empty space")
+      /// What's under `point`, and whether a press there moves the window.
+      @MainActor func press(at point: NSPoint) -> (moves: Bool, hit: String) {
+        guard let hit = frame.hitTest(point) else { return (false, "nothing") }
+        return (BackgroundPress.movesWindow(from: hit), "\(type(of: hit))")
+      }
+      var controls = ["themePicker.canvas", "themePicker.intensity", "themePicker.grain", "themePicker.add",
+                      "themePicker.appearance.light", "themePicker.appearance.dark", "setup.primary", "setup.look.others", "setup.back"]
+      // The first page of presets (the default theme is a colour).
+      controls += CustomTheme.colourPresets.prefix(3).map { "themePicker.preset.\($0.name)" }
+      for id in controls {
+        let control = try await ctx.visibleControl(id, in: w, id)
+        // Its middle and a point 2 pt in from its corner: a control's own parts (a dot, a glyph, a label) never move it.
+        for point in [NSPoint(x: control.midX, y: control.midY), NSPoint(x: control.minX + 2, y: control.maxY - 2)] {
+          let (moves, hit) = press(at: point)
+          ctx.expect(!moves, "a press on \(id) leaves the window where it is", "at \(point): \(hit)")
+        }
+      }
+      // The card's empty space: its left margin, the room between the picker and Continue, and the step dots (a
+      // picture).
+      let card = try await ctx.visibleControl("setup.card", in: w, "the setup card")
+      let primary = try await ctx.visibleControl("setup.primary", in: w, "Continue")
+      let steps = try await ctx.visibleControl("setup.steps", in: w, "the step dots")
+      for (point, what) in [(NSPoint(x: card.minX + 12, y: card.midY), "the card's left margin"),
+                            (NSPoint(x: primary.midX, y: primary.maxY + 7), "the room between the picker and Continue"),
+                            (NSPoint(x: steps.midX, y: steps.midY), "the step dots")] {
+        let (moves, hit) = press(at: point)
+        ctx.expect(moves, "a press on \(what) moves the window", "at \(point): \(hit)")
+      }
+
+      // The picker's own drags change the theme, and the window stays.
+      let start = w.frame
+      let recorder = E2EVideoRecorder.isRequested ? E2EVideoRecorder(window: w, rect: Self.aroundWindow(w), fps: 30, seconds: 15) : nil
+      @MainActor func drag(_ id: String, by d: CGFloat, changes: @MainActor (CustomTheme, CustomTheme) -> Bool) async throws {
+        let control = try await ctx.visibleControl(id, in: w, id)
+        let before = app.preferences.customTheme
+        let from = Self.dragStart(id, control)
+        let gesture = await E2EDragGesture.begin(at: from, in: w)
+        await gesture.move(to: NSPoint(x: from.x + d, y: from.y - d / 2), duration: 0.5) { recorder?.pointer(at: $0) }
+        await gesture.release()
+        await ctx.sleep(0.4)
+        ctx.expect(changes(before, app.preferences.customTheme), "a drag on \(id) changes the theme")
+        ctx.expect(w.frame == start, "a drag on \(id) leaves the window where it is", "\(start) → \(w.frame)")
+      }
+      try await drag("themePicker.canvas", by: 40) { $0.dots.first != $1.dots.first }
+      try await drag("themePicker.intensity", by: -30) { $0.intensity != $1.intensity }
+      try await drag("themePicker.grain", by: 30) { $0.grain != $1.grain }
+      try await recorder?.finish(to: ctx.artifactDirectory.appendingPathComponent("setup-personal-drags-video"))
+    }
+
+    // The same with the real pointer, which the window server sees and moves windows for: a drag on the colour picker
+    // changed the colour while the window followed the pointer.
+    s.test("setup: with the real pointer, a drag on Personal's colour picker changes the colour and leaves the window where it is; a drag on the card's empty space moves it, and from behind another app brings Dew forward",
+           requires: [.fixtures, .shellDriver, .foreground]) { ctx in
+      guard CGPreflightPostEventAccess() else { throw E2EEnvBlocked(description: "no event-posting access: real drags needed") }
+      let (app, w, _) = try await Self.openPersonalLook(ctx, email: "setup-pointer@example.com")
+      try await ctx.env.ensureForeground(w)
+      await ctx.sleep(0.4)
+      let start = w.frame
+      ctx.onCleanup { w.setFrame(start, display: true) }
+      let recorder = E2EVideoRecorder.isRequested ? E2EVideoRecorder(window: w, rect: Self.aroundWindow(w), fps: 30, seconds: 15) : nil
+      @MainActor func moved() -> String { "window \(start) → \(w.frame)" }
+
+      // A 40 pt drag on each of the picker's controls: the theme changes, the window stays.
+      for (id, changes) in [("themePicker.canvas", { (a: CustomTheme, b: CustomTheme) in a.dots.first != b.dots.first }),
+                            ("themePicker.intensity", { $0.intensity != $1.intensity }),
+                            ("themePicker.grain", { $0.grain != $1.grain })] as [(String, (CustomTheme, CustomTheme) -> Bool)] {
+        let control = try await ctx.visibleControl(id, in: w, id)
+        let before = app.preferences.customTheme
+        await RealPointer.press(at: Self.dragStart(id, control), in: w, wobble: 40)
+        await ctx.sleep(0.4)
+        ctx.expect(changes(before, app.preferences.customTheme), "a drag on \(id) changes the theme")
+        ctx.expect(w.frame == start, "a drag on \(id) leaves the window where it is", moved())
+        w.setFrame(start, display: true)
+        await ctx.sleep(0.2)
+      }
+      // The card's left margin: the window follows the pointer, 40 pt each way.
+      let card = try await ctx.visibleControl("setup.card", in: w, "the setup card")
+      let margin = NSPoint(x: card.minX + 12, y: card.midY)
+      @MainActor func followed() -> Bool { abs(w.frame.minX - start.minX - 40) <= 2 && abs(w.frame.minY - start.minY + 40) <= 2 }
+      await RealPointer.press(at: margin, in: w, wobble: 40)
+      await ctx.sleep(0.4)
+      ctx.expect(followed(), "a drag on the card's empty space moves the window with the pointer, 40 pt each way", moved())
+
+      // The same with the Finder in front and Dew's window still over it: the drag moves the window and brings Dew
+      // forward with its window key, as any click on a window does.
+      w.setFrame(start, display: true)
+      ctx.onCleanup { AppActivation.activate(ignoringOtherApps: true) }
+      let finder = try ctx.unwrap(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder")
+        .first { !$0.isTerminated }, "the Finder")
+      NSApp.yieldActivation(to: finder)
+      _ = finder.activate()
+      try await ctx.waitUntil("the Finder is in front", timeout: 5) { !NSApp.isActive }
+      // The Finder's windows come forward with it: Dew's goes back on top of them (the Finder stays the active app).
+      @MainActor func under() -> Int { NSWindow.windowNumber(at: w.convertPoint(toScreen: margin), belowWindowWithWindowNumber: 0) }
+      let onTop = await ctx.poll(timeout: 3, interval: 0.2) {
+        if under() != w.windowNumber { w.orderFrontRegardless() }
+        return under() == w.windowNumber
+      }
+      let owner = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(under())) as? [[String: Any]])?
+        .first?[kCGWindowOwnerName as String] as? String ?? "-"
+      try ctx.require(onTop && !NSApp.isActive, "Dew behind the Finder, its window under the press",
+                      "window there \(under()) (\(owner); this one \(w.windowNumber)), Dew active \(NSApp.isActive)")
+      await RealPointer.press(at: margin, in: w, wobble: 40)
+      ctx.expect(await ctx.poll(timeout: 2) { NSApp.isActive && w.isKeyWindow },
+                 "from behind the Finder, a drag on the card's empty space brings Dew forward with its window key",
+                 "Dew active \(NSApp.isActive), window key \(w.isKeyWindow)")
+      ctx.expect(followed(), "from behind the Finder, the drag moves the window with the pointer, 40 pt each way", moved())
+      try await recorder?.finish(to: ctx.artifactDirectory.appendingPathComponent("setup-personal-pointer-video"))
     }
 
     s.test("setup: an import that brings uBlock Origin Lite turned on starts Browse in peace with the ad blocker on, the ad already gone; off still turns it off, and Dew's own waits for the import's copy",

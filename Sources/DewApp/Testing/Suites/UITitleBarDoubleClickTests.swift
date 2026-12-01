@@ -515,7 +515,7 @@ extension UISuites {
 
 /// The real pointer (HID-level events, which the window server sees, and moves windows for).
 @MainActor
-private enum RealPointer {
+enum RealPointer {
   static let source = CGEventSource(stateID: .hidSystemState)
 
   private static func post(_ type: CGEventType, _ p: NSPoint, clicks: Int64 = 1) {

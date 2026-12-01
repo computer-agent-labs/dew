@@ -617,17 +617,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     app.layout.windowCornerRadius = WindowCorners.radius(of: window)
   }
 
-  /// The root and the layers beside it (the command layer with the modals' backdrop, `ModalBackdropNSView`, and the
-  /// modal layer, whose modals go on sign-out) are laid out first, so the views dropped on sign-out are out of the
-  /// window before the flag changes: a hosting view that heard of the flag after losing its graph crashed
-  /// (EXC_BAD_ACCESS in `AG::Graph::value_set_internal`). Setting the flag earlier doesn't help: the update may have
-  /// run before `followSignInGate`'s task.
+  /// The card moves the window by its empty space, never by a control (`MainWindow.movesByBackground`). Not AppKit's
+  /// `isMovableByWindowBackground`: that moved it from a colour picker's drag too, and every hosting view in the window
+  /// observes it, so one going away on sign-out, its graph already gone, crashed when it changed. Nothing observes this
+  /// one.
   private func setMovableByBackground(_ movable: Bool) {
-    guard let window else { return }
-    window.contentView?.layoutSubtreeIfNeeded()
-    commandLayer?.layoutSubtreeIfNeeded()
-    modalLayer?.layoutSubtreeIfNeeded()
-    window.isMovableByWindowBackground = movable
+    (window as? MainWindow)?.movesByBackground = movable
   }
 
   /// The card's size again, if something else moved the window.

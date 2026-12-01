@@ -372,7 +372,20 @@ final class MainWindow: StaysClosedWindow {
   /// returns the event to deliver, nil = consumed.
   var keyEventFallback: (@MainActor (NSEvent) -> NSEvent?)?
 
-  // Pointer action: none — a right-click makes its window key first, for its menu; its mouse moves skip another window's view
+  /// The window moves by its empty space (while the sign-in or setup card shows, `MainWindowController`): a press there
+  /// that nothing under the pointer takes (`BackgroundPress`) drags it, below the title-bar strip, which stays the window
+  /// server's as in any window. A control's press, a colour picker's drag too, never moves it.
+  var movesByBackground = false
+
+  /// `event` is a press on the window's empty space that moves it (`movesByBackground`).
+  private func movesFromBackground(_ event: NSEvent) -> Bool {
+    guard movesByBackground, event.type == .leftMouseDown, !event.modifierFlags.contains(.control),
+          event.locationInWindow.y < contentLayoutRect.maxY, let frame = contentView?.superview,
+          let hit = frame.hitTest(frame.convert(event.locationInWindow, from: nil)) else { return false }
+    return BackgroundPress.movesWindow(from: hit)
+  }
+
+  // Pointer action: none — a right-click makes its window key first, for its menu; its mouse moves skip another window's view; a press on the sign-in or setup card's empty space moves the window
   override func sendEvent(_ event: NSEvent) {
     switch PageCardsLayerView.filter(event, in: self) {
     case .drop: return
@@ -380,6 +393,14 @@ final class MainWindow: StaysClosedWindow {
     case .pass: break
     }
     ExitKeyKeeper.noteInput(event, in: self)
+    if movesFromBackground(event) {
+      // AppKit's own handling of the press first: with Dew behind another app or the window not key, it brings Dew
+      // forward and makes the window key, as any click does. Nothing under the pointer takes the press, so it does
+      // nothing more. Then the move.
+      super.sendEvent(event)
+      performDrag(with: event)
+      return
+    }
     if event.type == .keyDown, event.keyCode == 48, let editor = firstResponder as? NSTextView { linkLayerFields(around: editor) }
     // An AppKit popover's focused view (a text field's editor) is this window's first responder too, and with mouse
     // moves on (`EdgeReveal.install`) this window sends its own moves there, in its coordinates. The popover's content

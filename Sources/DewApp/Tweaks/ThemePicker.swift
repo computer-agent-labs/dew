@@ -1043,6 +1043,7 @@ final class ThemePickerContent: NSView {
       setAccessibilityRole(.slider)
       setAccessibilityLabel("Intensity")
       setAccessibilityIdentifier("themePicker.intensity")
+      ViewAnchors.tag(self, "themePicker.intensity")
       tip = ToolTip(on: self, app: app) { [DewToolTip("Intensity")] }
     }
 
@@ -1211,6 +1212,7 @@ final class ThemePickerContent: NSView {
       setAccessibilityRole(.slider)
       setAccessibilityLabel("Grain")
       setAccessibilityIdentifier("themePicker.grain")
+      ViewAnchors.tag(self, "themePicker.grain")
       tip = ToolTip(on: self, app: app, text: { "Grain" })
     }
 
