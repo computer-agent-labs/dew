@@ -794,6 +794,11 @@ final class AppServices {
         height: max(50, raw.height - MiniWindowRegistry.headerHeight - 8 - outlineInset)
       )
     }
+    // An agent's page in the hub that no window's pane is about to show: its one hidden size, not the active window's
+    // page size (`AgentHub.hiddenPageSize`; it takes it each time it's hidden, `TabRuntime.syncDetachedSize`).
+    if AgentHub.isAgentPage(tab), !windows.open.contains(where: { $0.panesWouldShow(tab) }) {
+      return AgentHub.hiddenPageSize
+    }
     let hosting = windows.open.first { $0.activeApplet === tab }
       ?? tab.workspace.flatMap(windows.window(showing:))
       ?? windows.active

@@ -15,6 +15,11 @@ import DewCore
 ///   keeps the rest, and a card still wider fits the pane as before (`PageCards.paneCardWidth`).
 /// - The divider dragged while it's grown: the person's new width stands and is saved; the page's cards don't grow it
 ///   again until its last one goes.
+///
+/// An agent's page beside its chat in the Agents hub grows it too, to the window's whole share for side pages
+/// (`RightPanelState.maxWidth`, 45%) while it shows there, so websites stay usable for the agent (`agentPageNeed`). The
+/// open goes straight to that width.
+/// The divider dragged meanwhile: the person's width stands for that page until the panel closes or shows another.
 extension AppState {
   /// Grows the right panel for the side page's cards, or gives the person's width back: after a page's cards change
   /// (`PageCards`) and whenever the displayed pages do.
@@ -22,19 +27,44 @@ extension AppState {
     if let declined = sideCardFitDeclined, PageCards.existingPresenter(for: declined)?.current == nil { sideCardFitDeclined = nil }
     // The side page held at its size before the panel moves for its cards (a page that became the side page with one up).
     if let side = displayedSecondaryTab { PageCards.holdPage(side.id, app: self) }
-    rightPanel.setTemporaryWidth(sideCardNeed())
+    if let declined = agentPageFitDeclined, !rightPanel.dividerDragging,
+       !rightPanel.isShowingOrOpening || currentWorkspace?.secondaryTab?.id != declined {
+      agentPageFitDeclined = nil
+    }
+    let needs = [sideCardNeed(), agentPageNeed()].compactMap { $0 }
+    rightPanel.setTemporaryWidth(needs.max())
+  }
+
+  /// The split screen opening (`AppEffects.setSplitScreen`): an agent's page in the hub opens it at its widest at once,
+  /// not at the person's width and then grown when the page shows (`fitSideCard`, after the open's step).
+  func fitAgentPageAtOpen() {
+    if let need = agentPageNeed() { rightPanel.setTemporaryWidth(need) }
+  }
+
+  /// An agent's page beside its chat in the Agents hub (`BrowserActions.showBesideThread`): the panel at the window's
+  /// whole share for side pages (`.infinity`, capped at `maxWidth` as the window resizes), opening or open. nil: not one,
+  /// or the person dragged the divider while it showed (`agentPageFitDeclined`).
+  private func agentPageNeed() -> CGFloat? {
+    guard !isClosed, rightPanel.isShowingOrOpening, !rightPanel.showHover, rightPanel.sideViewType == .sideWebView,
+          let hub = currentWorkspace, hub.isAgents, let side = hub.secondaryTab, !side.isNativePage,
+          side.liveState.miniWindowID == nil, !side.liveState.inFullscreenWindow, agentPageFitDeclined != side.id
+    else { return nil }
+    return .infinity
   }
 
   /// `tabID` is this window's side page and its cards grow the right panel (or keep it grown): its page keeps its size
   /// meanwhile (`PageCards`), as `setTemporaryWidth` will grow it (wider than the person's width).
   func sideCardGrows(for tabID: UUID) -> Bool {
     guard displayedSecondaryTab?.id == tabID, let need = sideCardNeed() else { return false }
-    return need > min(rightPanel.savedWidth, rightPanel.maxWidth)
+    // An agent's page in the hub has the panel at its widest already: its cards can't grow it more.
+    let width = agentPageNeed() != nil ? rightPanel.maxWidth : rightPanel.savedWidth
+    return need > min(width, rightPanel.maxWidth)
   }
 
   /// The person dragged the divider while the panel was grown for the side page's cards.
   func sideCardFitDropped() {
     sideCardFitDeclined = displayedSecondaryTab?.id
+    if currentWorkspace?.isAgents == true { agentPageFitDeclined = currentWorkspace?.secondaryTab?.id }
     // Its page lays out at the person's width again, no longer held for the grow.
     if let side = displayedSecondaryTab { PageCards.holdPage(side.id, app: self) }
   }

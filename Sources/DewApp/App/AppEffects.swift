@@ -600,6 +600,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   func setSplitScreen(open: Bool) {
     if open { app.rightPanel.sideViewType = .sideWebView }
     app.rightPanel.showing = open
+    if open { app.fitAgentPageAtOpen() }
     app.refreshDisplayedTabs()
   }
 

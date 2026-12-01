@@ -287,6 +287,9 @@ NS_SWIFT_UI_ACTOR
 /// Chromium auto-resize (hosted extension popups): the page lays out between these sizes and reports the size it
 /// wants in `autoSize`. Calling it again applies new bounds.
 - (void)enableAutoResizeMin:(NSSize)min max:(NSSize)max;
+/// The page's size while its view is in no window (an agent's page nobody is looking at): it takes it after the pass that
+/// takes the view out of its window, and at once if it's out of one now. Zero: none (it keeps the size it last had).
+- (void)setDetachedSize:(NSSize)size;
 - (void)setAudioMuted:(BOOL)muted;
 /// "play", "pause", "next" or "previous", asked of the frame whose media session is reported, for the document that
 /// reported it (nothing happens when it just left). Next and previous only do something when the page took a handler.

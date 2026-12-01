@@ -1056,6 +1056,7 @@ public final class TabRuntime {
     tab.liveState.browserGeneration &+= 1
     tab.liveState.pageEngine = handle.pageEngine
     handle.setAutomaticPageWidthFit(preferences.automaticPageWidthFit)
+    syncDetachedSize(of: tab, handle)
     var state = handle.state
     if suppressMainContentLoaded { state.mainContentLoadedAt = nil }
     apply(state, to: tab, changed: applyLoading ? .all : BrowserState.Fields.all.subtracting(.loading))
@@ -1364,6 +1365,8 @@ public final class TabRuntime {
     let now = Date()
     for (id, handle) in browsers {
       let visible = ids.contains(id)
+      // Hidden now: an agent's page in the hub goes back to its one size once out of its window.
+      if !visible, visibleTabIDs.contains(id), let tab = findTab(id) { syncDetachedSize(of: tab, handle) }
       if visible != visibleTabIDs.contains(id) || !visible { handle.setVisible(visible) }
       if visible { hiddenSince[id] = nil } else if hiddenSince[id] == nil { hiddenSince[id] = now }
     }
@@ -1376,6 +1379,15 @@ public final class TabRuntime {
     errorRetry.refreshAll()  // a failed page's retries run only while it's on screen
     onVisibleTabsChanged?(tabs)
     if changed { schedulePageAfterClosing() }
+  }
+
+  /// An agent's page in the Agents hub is one size while its view is in no window (`AgentHub.hiddenPageSize`): every time
+  /// it stops being shown (the panel closed, another page or chat shown, back from a mini-window or the main pane), not
+  /// the size of where it was last shown (a side pane's ~400 pt put sites in their phone layout for the agent). Others
+  /// keep the size they last had. Read as the page gets its browser and each time it's hidden, so a page moved in or out
+  /// of the hub takes it, or drops it, the next time it's hidden.
+  private func syncDetachedSize(of tab: BrowserTab, _ handle: any BrowserHandle) {
+    handle.setDetachedSize(AgentHub.isAgentPage(tab) ? AgentHub.hiddenPageSize : .zero)
   }
 
   /// `setVisibleTabs(_:hidingOthers: false)`: `tabs` go on screen besides those already there.

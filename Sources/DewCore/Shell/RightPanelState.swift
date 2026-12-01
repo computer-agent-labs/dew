@@ -238,9 +238,11 @@ public final class RightPanelState {
 
   private var storedWidth: CGFloat
 
-  /// A width the open panel takes for now, over the person's (`savedWidth`): its side page's card is wider than its pane
-  /// (`AppState.fitSideCard`). Never saved: the person's width comes back when it's cleared, and stays what an open
-  /// restores and what's saved. Only ever wider than theirs; capped, as theirs is, at `maxWidth`. nil: none.
+  /// A width the open panel takes for now, over the person's (`savedWidth`): its side page's card is wider than its pane,
+  /// or it's an agent's page beside its chat in the Agents hub (`AppState.fitSideCard`; `.infinity` there: the window's
+  /// whole share, `maxWidth`, as the window resizes). Never saved: the person's width comes back when it's cleared, and
+  /// stays what a later open restores and what's saved. Set while the panel opens, the open goes straight to it. Only
+  /// ever wider than theirs; capped, as theirs is, at `maxWidth`. nil: none.
   public private(set) var temporaryWidth: CGFloat?
   /// The person set the width (the divider dragged) while it was grown: their width stands, and the grow is dropped.
   @ObservationIgnored public var temporaryWidthDropped: (@MainActor () -> Void)?
@@ -251,7 +253,12 @@ public final class RightPanelState {
     let grown = proposed.flatMap { $0 > min(savedWidth, maxWidth) ? $0 : nil }
     guard grown != temporaryWidth else { return }
     temporaryWidth = grown
-    guard storedWidth > 0, pendingOpen == nil, !contentCollapsePending else { return }
+    // Opening: its content is laid out at the width the open's step goes to (`setShowing`), so the page is sized once.
+    if pendingOpen != nil {
+      contentWidth = openingWidth
+      return
+    }
+    guard storedWidth > 0, !contentCollapsePending else { return }
     let width = fittedWidth
     guard width != storedWidth else { return }
     storedWidth = width
@@ -262,6 +269,13 @@ public final class RightPanelState {
   /// The open panel's width: the person's (`savedWidth`), or `temporaryWidth` while that's wider, within the window's
   /// share for the side view (`maxWidth`) and never below `minWidth`.
   private var fittedWidth: CGFloat { max(Self.minWidth, min(max(savedWidth, temporaryWidth ?? 0), maxWidth)) }
+
+  /// The width an open goes to: the person's (`openWidth`), or `fittedWidth` while a temporary width is set; 0 when theirs
+  /// wouldn't open.
+  private var openingWidth: CGFloat {
+    let width = clampedWidth(savedWidth)
+    return width > 0 && temporaryWidth != nil ? fittedWidth : width
+  }
 
   /// Width of the side card / hole. Setting it (live resize) also moves `contentWidth`, clamps to
   /// `maxWidth`, and treats anything below 200 as closed (0). A width set while the panel is grown for a card
@@ -428,6 +442,8 @@ public final class RightPanelState {
 
     guard showing != newValue else {
       if wasOpening && !newValue {
+        // Called off before its step: a temporary width set as it opened goes with it, as with any close.
+        temporaryWidth = nil
         contentWidth = storedWidth
         noteClosed()
       }
@@ -435,12 +451,14 @@ public final class RightPanelState {
     }
 
     if newValue {
-      contentWidth = clampedWidth(savedWidth)
+      contentWidth = openingWidth
       let step: @MainActor () -> Void = { [weak self] in
         guard let self else { return }
         pendingOpen = nil
         openStepRanAt = ProcessInfo.processInfo.systemUptime
         applyWidth(savedWidth, updatesContent: false)
+        // A temporary width set as it opened: the open goes to it, the person's width still the one saved.
+        if temporaryWidth != nil, storedWidth > 0 { storedWidth = fittedWidth }
         if contentWidth != storedWidth { contentWidth = storedWidth }
         didOpenStep?()
       }

@@ -531,6 +531,50 @@ final class RightPanelTests: ShellTestCase {
     XCTAssertEqual(testDefaults.double(forKey: "rightPanelWidth"), 300)
   }
 
+  /// A temporary width set as the panel opens (an agent's page in the hub, `AppState.fitAgentPageAtOpen`): the open goes
+  /// straight to it, its content laid out at it from the first step, the person's width still the one saved. `.infinity`
+  /// is the window's whole share, through a resize.
+  func testATemporaryWidthSetWhileOpeningOpensStraightToItWithoutSaving() {
+    let panel = makePanel(windowWidth: 1600, sideViewType: .sideWebView)  // max = 720
+    panel.width = 400
+    panel.showing = false
+    panel.showing = true
+    panel.setTemporaryWidth(.infinity)
+    XCTAssertEqual(panel.contentWidth, 720, "the content laid out at the widest before the card opens")
+    scheduler.advance(by: RightPanelState.openStepDelay)
+    XCTAssertEqual(panel.width, 720)
+    XCTAssertEqual(panel.contentWidth, 720)
+    XCTAssertEqual(panel.savedWidth, 400)
+    XCTAssertEqual(testDefaults.double(forKey: "rightPanelWidth"), 400, "the widest is never saved")
+    windowWidth = 1200
+    panel.fitToWindow()
+    XCTAssertEqual(panel.width, 540, "the new window's share")
+    panel.setTemporaryWidth(nil)
+    XCTAssertEqual(panel.width, 400, "the person's width back")
+
+    // Set before the open (the split screen opening on the page): the same.
+    panel.showing = false
+    panel.setTemporaryWidth(.infinity)
+    panel.showing = true
+    XCTAssertEqual(panel.contentWidth, 540)
+    scheduler.advance(by: RightPanelState.openStepDelay)
+    XCTAssertEqual(panel.width, 540)
+    panel.showing = false
+    panel.showing = true
+    scheduler.advance(by: RightPanelState.openStepDelay)
+    XCTAssertEqual(panel.width, 400, "a close ends it: the next open is at the person's width")
+
+    // Closed before its open's step ran (opened and closed again at once): the widest goes with it too.
+    panel.showing = false
+    panel.showing = true
+    panel.setTemporaryWidth(.infinity)
+    panel.showing = false
+    XCTAssertNil(panel.temporaryWidth)
+    panel.showing = true
+    scheduler.advance(by: RightPanelState.openStepDelay)
+    XCTAssertEqual(panel.width, 400, "the next open is at the person's width")
+  }
+
   func testFittingNeverClosesThePanel() {
     let panel = makePanel(windowWidth: 1000, sideViewType: .downloadManager)  // max = 220
     panel.width = 220

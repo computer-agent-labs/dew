@@ -205,6 +205,7 @@ public extension BrowserHandle {
     Task { @MainActor in _ = try? await evaluateJavaScript(WebNotificationFilter.muteScript(muted)) }
   }
   func setSpeculativePreload(_ enabled: Bool) {}
+  func setDetachedSize(_ size: CGSize) {}
   func setRunsWithoutDew(_ on: Bool) {}
   var runsWithoutDewPressed: Bool { false }
 }

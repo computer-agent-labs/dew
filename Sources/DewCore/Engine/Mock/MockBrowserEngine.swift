@@ -569,6 +569,9 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   public private(set) var notificationsMuted = false
   public func setAudioMuted(_ muted: Bool) { state.isMuted = muted; notify(.audio) }
   public func setSpeculativePreload(_ enabled: Bool) { speculativePreload = enabled }
+  /// The last `setDetachedSize` (`.zero`: none).
+  public private(set) var detachedSize: CGSize = .zero
+  public func setDetachedSize(_ size: CGSize) { detachedSize = size }
   public func setNotificationsMuted(_ muted: Bool) { notificationsMuted = muted }
   /// Simulates an in-flight pre-commit navigation where Chromium has set `state.url` (with a stale `mainContentLoadedAt`
   /// and active `navigationPendingSince`) before `documentURL` commits.

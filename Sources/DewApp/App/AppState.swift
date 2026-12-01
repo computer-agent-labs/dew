@@ -248,6 +248,9 @@ final class AppState {
   /// The side page whose cards the person resized the panel over (the divider dragged while it was grown for them): it
   /// isn't grown for them again until its last card goes (`fitSideCard`).
   @ObservationIgnored var sideCardFitDeclined: UUID?
+  /// The hub's agent page the person resized the panel over (the divider dragged while it was at its widest for it): it
+  /// isn't widened again until the panel closes or shows another page (`fitSideCard`).
+  @ObservationIgnored var agentPageFitDeclined: UUID?
   /// How much narrower the side page was than the panel when last read (`AppState.sidePageInset`).
   @ObservationIgnored var sidePageInsetSeen: CGFloat?
   /// A pass that found the window not key (a `dew` or agent switch while Dew is behind another app): the page gets the

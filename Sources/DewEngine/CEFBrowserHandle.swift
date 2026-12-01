@@ -292,6 +292,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   func setAutoResize(minimum: CGSize, maximum: CGSize) { core.enableAutoResizeMin(minimum, max: maximum) }
   func setAudioMuted(_ muted: Bool) { core.setAudioMuted(muted) }
   func setSpeculativePreload(_ enabled: Bool) { core.speculativePreload = enabled }
+  func setDetachedSize(_ size: CGSize) { core.setDetachedSize(size) }
 
   func evaluateJavaScript(_ script: String) async throws -> String? {
     try await evaluateJavaScript(script, userGesture: false)

@@ -1382,6 +1382,28 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(handle.reloadCount, 1, "once")
   }
 
+  /// An agent's page in the Agents hub is one size whenever nobody looks at it: its browser is told
+  /// `AgentHub.hiddenPageSize` as it's made and each time it's hidden, not left at the size of where it last showed. Other
+  /// pages keep theirs; a page moved out of the hub drops it the next time it's hidden.
+  func testAHubPageTakesItsHiddenSizeAsItsMadeAndEachTimeItsHidden() {
+    let hub = actions.ensureAgents()
+    let page = actions.createTab(in: hub, url: URL(string: "https://agent.example")!, switchToTab: false)!
+    runtime.ensureBrowser(for: page, startsHidden: true)
+    let other = openTab("https://a.com")
+    XCTAssertEqual(mock(page).detachedSize, AgentHub.hiddenPageSize, "as it's made")
+    XCTAssertEqual(mock(other).detachedSize, .zero, "not a hub page: it keeps its size")
+
+    runtime.setVisibleTabs([page])
+    mock(page).setDetachedSize(.zero)
+    runtime.setVisibleTabs([other])
+    XCTAssertEqual(mock(page).detachedSize, AgentHub.hiddenPageSize, "hidden again after it was shown")
+
+    runtime.setVisibleTabs([page])
+    actions.moveTab(page, to: ws)
+    runtime.setVisibleTabs([other])
+    XCTAssertEqual(mock(page).detachedSize, .zero, "out of the hub: its last size again")
+  }
+
   /// A workspace switch's turn: the show-only call shows the new page and leaves every other page as
   /// it is, the one left behind still shown; the full call after the commit hides it.
   func testAShowOnlyVisibleTabsCallLeavesTheOtherPagesAloneAndTheFullCallHidesThem() {

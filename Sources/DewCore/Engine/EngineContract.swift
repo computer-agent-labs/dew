@@ -898,6 +898,10 @@ public struct PageCapabilities: Sendable, Equatable {
   func setNotificationsMuted(_ muted: Bool)
   /// Enables strict navigation policy routing (including ordinary http/https subframes) while a hidden spare preloads.
   func setSpeculativePreload(_ enabled: Bool)
+  /// The page's size while its `view` is in no window (an agent's page in the Agents hub, nobody looking at it,
+  /// `TabRuntime.syncDetachedSize`): it takes it after the pass that takes the view out, and at once if it's out now.
+  /// `.zero`: none, it keeps its last size. Default: nothing.
+  func setDetachedSize(_ size: CGSize)
   /// Asks the page's media session to play, pause, or go to the next / previous track: the page's own handler when it
   /// took one, else (play and pause) the element the session follows. Nothing happens without a session.
   func mediaControl(_ action: MediaControlAction)

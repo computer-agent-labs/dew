@@ -1330,6 +1330,8 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   NSURL* _pendingInitialURL;  // `loadURL:` called before `createWithURL:`: passed directly to avoid about:blank → LoadURL double nav
   void (^_deferredCreate)(void);  // deferred browser creation waiting for the first `loadURL:` after delegate attach
   NSSize _initialSize;  // preferred viewport size (points) before `_hostView` is attached to a pane
+  NSSize _detachedSize;  // the page's size while `_hostView` is in no window (`setDetachedSize:`); zero: none
+  BOOL _detachedSizeDue;  // `_hostView` left its window: the next geometry sync gives it `_detachedSize`
   BOOL _emptySpare;  // when YES and initial URL is nil, create with empty URL (chrome://ignore/) so no about:blank commits
   NSString* _title;
   NSURL* _titleURL;
@@ -1889,6 +1891,35 @@ static NSURL* WithStandIn(NSURL* url) {
   _initialSize = size;
   if (!_hostView.window && size.width >= 50 && size.height >= 50) {
     _hostView.frame = NSMakeRect(0, 0, size.width, size.height);
+  }
+}
+
+- (void)setDetachedSize:(NSSize)size {
+  const BOOL valid = std::isfinite(size.width) && std::isfinite(size.height) && size.width >= 50 && size.height >= 50;
+  _detachedSize = valid ? size : NSZeroSize;
+  if (valid && !_hostView.window) {
+    [self scheduleDetachedSize];
+  }
+}
+
+// After the pass that took the view out of its window (with the geometry sync): a page moved straight to another pane,
+// out of one window and into one in the same pass, never takes it.
+- (void)scheduleDetachedSize {
+  _detachedSizeDue = YES;
+  [self scheduleGeometrySync];
+}
+
+- (void)applyDetachedSizeIfDue {
+  if (!_detachedSizeDue) {
+    return;
+  }
+  _detachedSizeDue = NO;
+  if (_closed || _hostView.window || _autoResize || _detachedSize.width <= 0) {
+    return;
+  }
+  _initialSize = _detachedSize;  // the ghost, if it's made later, starts at it too (`initialGhostBounds`)
+  if (!NSEqualSizes(_hostView.frame.size, _detachedSize)) {
+    [_hostView setFrameSize:_detachedSize];
   }
 }
 
@@ -2890,6 +2921,7 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit();
 }
 
 - (void)syncGeometry {
+  [self applyDetachedSizeIfDue];
   if (!_ghostNSWindow || _closed) {
     return;
   }
@@ -3250,9 +3282,14 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
       // When _active && shouldShowGhost, updateGhostVisibility already called syncGeometry.
       [self syncGeometry];
     }
-  } else if (_hasFocus) {
-    _hasFocus = NO;
-    [self.delegate browser:self didChangeFocus:NO];
+  } else {
+    if (_detachedSize.width > 0) {
+      [self scheduleDetachedSize];
+    }
+    if (_hasFocus) {
+      _hasFocus = NO;
+      [self.delegate browser:self didChangeFocus:NO];
+    }
   }
   [self observeFirstResponder];
   if (host) {

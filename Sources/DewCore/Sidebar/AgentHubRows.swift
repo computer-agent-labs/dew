@@ -68,6 +68,16 @@ extension SidebarRowsBuilder {
 /// The hub's threads and pages as its sidebar shows them, for its rows, its keys and its drops.
 @MainActor
 public enum AgentHub {
+  /// An agent's page's size while nobody is looking at it, always the same: a desktop layout for the agent whatever
+  /// window is open or how the page
+  /// was last shown (`TabRuntime.syncDetachedSize`, `AppServices.preferredBrowserSize`).
+  public static let hiddenPageSize = CGSize(width: 1280, height: 800)
+
+  /// `tab` is a web page in the hub (an agent's: Dew Agent's or an outside agent's), not a chat or another of Dew's pages.
+  public static func isAgentPage(_ tab: BrowserTab) -> Bool {
+    tab.workspace?.isAgents == true && !tab.isNativePage
+  }
+
   /// The threads with their chat's tab in `workspace` (the hub), newest first (`AgentThread.latestAt`, then id).
   public static func threads(in workspace: Workspace) -> [AgentThread] {
     guard workspace.isAgents, let library = workspace.library else { return [] }
