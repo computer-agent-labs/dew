@@ -268,11 +268,18 @@ class SetupAppPreview: NSView {
 /// on.
 @MainActor
 final class SignInAppPreview: SetupAppPreview {
+  /// Follows the switch while the card is up (a check-in can bring the account's flag, as setup's picture does).
+  private var classic: StateObservation?
+
   init(app: AppState) {
     var spec = SetupPreviewSpec.example
-    spec.workspaceRow = LockedSection.isEnabled
+    spec.workspaceRow = app.preferences.lockedSectionEnabled
     super.init(app: app, spec: spec, shadowStyle: .glassPanelIntro)
     followsIntro = true
+    classic = StateObservation(value: { [weak app] in app?.preferences.lockedSectionEnabled ?? true }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.spec.workspaceRow = self.app.preferences.lockedSectionEnabled
+    })
   }
 
   @available(*, unavailable)
