@@ -1860,7 +1860,19 @@ extension E2EContext {
     try await waitUntil("\(what) on screen", timeout: timeout) { E2EViewFrames.frame(id, in: w) != nil }
     for _ in 0..<15 {
       guard let full = E2EViewFrames.frame(id, in: w) else { break }
-      if let visible = E2EViewFrames.visibleFrame(id, in: w), visible.height >= full.height - 1 { return visible }
+      if let visible = E2EViewFrames.visibleFrame(id, in: w), visible.height >= full.height - 1 {
+        // Where it stays: a control still moving (rows above it coming in, a card sliding in as a sheet goes) is clicked
+        // beside it at its first frame. Two reads 50 ms apart agree, within 1 s.
+        var last = visible
+        for _ in 0..<20 {
+          await sleep(0.05)
+          guard let now = E2EViewFrames.visibleFrame(id, in: w) else { break }
+          if now == last { return now }
+          last = now
+        }
+        if let now = E2EViewFrames.visibleFrame(id, in: w), now.height >= full.height - 1 { return now }
+        continue
+      }
       guard let viewport = E2EViewFrames.scrollViewport(id, in: w) else { break }
       // Window coordinates: below the viewport = smaller y; negative wheel deltas scroll further down.
       let dy = full.minY < viewport.minY ? -(viewport.minY - full.minY + 12) : (full.maxY - viewport.maxY + 12)

@@ -392,7 +392,7 @@ extension UISuites {
       // With the site's access answer, one row in Agent access ("Access, Tools"); picking it and Remove takes both.
       store.record(AgentGrant(agentKey: key, agentName: "Dew", site: site, scope: .always, allowed: true),
                    session: AgentSession(pid: 1, started: 0))
-      try await AgentAccessE2E.open(ctx, env, in: w, waitingForAgents: false)
+      try await AgentAccessE2E.open(ctx, env, in: w)
       let link = try await ctx.visibleControl("preferences.link.advanced.agentAccess", in: w, "the Agent access row",
                                               scrollingIn: AgentAccessE2E.list)
       await E2EInput.click(at: NSPoint(x: link.midX, y: link.midY), in: w)
@@ -454,7 +454,7 @@ extension UISuites {
       seed(codexKey, "Codex", "docs.example", .session(live))
       seed(codexKey, "Codex", "docs.example", .session(live), kind: .tools)
       seed(claudeKey, "Claude Code", "mail.example", .once(live, until: Date().addingTimeInterval(600)))
-      try await AgentAccessE2E.open(ctx, env, in: w, waitingForAgents: false)
+      try await AgentAccessE2E.open(ctx, env, in: w)
       let accessRow = try await ctx.visibleControl("preferences.link.advanced.agentAccess", in: w, "the Agent access row",
                                                    scrollingIn: AgentAccessE2E.list)
       ctx.capture(w, "agent access row in ai")
