@@ -30,6 +30,10 @@ public struct EngineOptions: Sendable {
   /// 0038 the app's `DewEngineBootstrap.notificationCenterDelegate` then becomes the notification centre's delegate
   /// before Chromium starts, and Dew asks macOS at launch while it hasn't been asked (`SiteNotificationsAuthorization`).
   public var systemNotifications = false
+  /// The app keeps its own passkeys (Chromium patch 0067, docs/passkeys-dew-store.md): Dew answers sites' WebAuthn as
+  /// this Mac's passkey authenticator, and passkey autofill goes to its list. The app installs the store
+  /// (`BrowserEngine.setPasskeyStore`); a harness that doesn't (the engine self-tests) leaves it off.
+  public var passkeyStore = false
   /// Defer starting the external CEF message pump until `BrowserEngine.startMessagePump()` is called after window show.
   public var deferMessagePumpStart = false
   /// The Keychain item Chromium keeps its data key's password in (`SafeStorage.names`: "Dew Safe Storage" in someone's
@@ -81,6 +85,7 @@ public enum DewEngineBootstrap {
     settings.unpackedExtensions = options.unpackedExtensions
     settings.extraSwitches = options.extraSwitches.mapValues { $0 ?? "" }
     settings.sandboxed = options.sandboxed
+    settings.passkeyStore = options.passkeyStore
     settings.liveMainFrameRate = options.liveMainFrameRate
     settings.mainFrameFullRate = options.mainFrameFullRate
     settings.keychainServiceName = options.keychainNames?.service

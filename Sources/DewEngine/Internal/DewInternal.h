@@ -180,6 +180,9 @@ bool SiteQuestionsSupported();
 // through to Chromium, whose dialog the app shows. DEW_ENGINE_NO_PASSKEY_DIALOG=1 leaves both off.
 void PreparePasskeyDialog();
 void InstallPasskeyDialogHandler();
+// Dew's own passkey store (patch 0067): the store handler and the autofill handler.
+void InstallPasskeyStoreHandler(bool wanted);
+bool PasskeyStoreSupported();
 bool PasskeyDialogSupported();
 // Chromium patch 0069 (`dew_system_passkey_check_gate_v1`): without the browser passkey entitlement Chromium skips
 // macOS's synchronous `isDeviceConfiguredForPasskeys` question at each WebAuthn request (DewPasskeys.mm).

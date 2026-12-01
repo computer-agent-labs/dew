@@ -1609,6 +1609,7 @@ void DewActivateApp(void) {
     dew::Log("page discard: no patch 0009 exports; hidden pages are freed by closing their browser (they reopen at their URL)");
   }
   dew::PreparePasskeyDialog();
+  dew::InstallPasskeyStoreHandler(settings.passkeyStore);
   // Patch 0038: Chromium's banners go through UNUserNotificationCenter, whose delegate is one per process; the app's
   // becomes it before Chromium's service starts, and Chromium shares it (see DewEngineSettings).
   if (settings.notificationCenterDelegate) {
@@ -4566,6 +4567,7 @@ static NSInteger DewFileDescriptorLimit() {
     @"nativeFormReset" : @(dew::NativeFormResetExported()),
     @"passkeyDialog" : @(dew::PasskeyDialogSupported()),
     @"systemPasskeyCheckGate" : @(dew::SystemPasskeyCheckGateExported()),
+    @"passkeyStore" : @(dew::PasskeyStoreSupported()),
     @"hiddenGpuEvict" : @(dew::HiddenGpuEvictExported()),
     @"parkHiddenCompositor" : @(dew::ParkHiddenCompositorExported()),
     @"blockHiddenAutoplay" : @(dew::BlockHiddenAutoplayExported()),

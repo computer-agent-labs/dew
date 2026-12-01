@@ -727,7 +727,19 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   @objc(browser:requestsPasskey:)
   func browser(_ browser: DewBrowser, requestsPasskey request: DewPasskeyRequest) {
     guard let delegate else { request.performAction(0, index: 0); return }
-    delegate.browser(self, requestsPasskey: CEFPasskeyRequest(core: request))
+    delegate.browser(self, requestsPasskey: CEFPasskeyRequest(core: request, browser: id))
+  }
+
+  // Passkey autofill (Chromium patch 0067): Dew's list under the sign-in field.
+  @objc(browser:offersPasskeys:otherDevice:)
+  func browser(_ browser: DewBrowser, offersPasskeys passkeys: [[String: Any]], otherDevice: Bool) {
+    (delegate as? any PasskeyAutofillDelegate)?.browser(self, offersPasskeys: passkeys.compactMap(PasskeySuggestion.init(engine:)),
+                                                        otherDevice: otherDevice)
+  }
+
+  @objc(browserPasskeysEnded:)
+  func browserPasskeysEnded(_ browser: DewBrowser) {
+    (delegate as? any PasskeyAutofillDelegate)?.browserPasskeysEnded(self)
   }
 
   @objc(browser:storageAccessRefusedForSite:onSite:reason:)
@@ -901,4 +913,9 @@ private final class DevToolsObservation: @unchecked Sendable {
     guard let end else { return }
     if Thread.isMainThread { MainActor.assumeIsolated { end() } } else { Task { @MainActor in end() } }
   }
+}
+
+extension CEFBrowserHandle: PasskeyAutofillHandle {
+  func selectPasskeyNow(_ credentialID: Data) -> Bool { core.selectPasskey(credentialID.base64URLEncoded) }
+  func usePasskeyFromAnotherDeviceNow() -> Bool { core.usePasskeyFromAnotherDevice() }
 }

@@ -115,6 +115,9 @@ NS_SWIFT_UI_ACTOR
 /// own delegate (`-dew_addChromiumNotificationDelegate:`), and it passes on the responses for Chromium's
 /// notifications. Without the export nothing is set.
 @property(nonatomic, strong, nullable) id<UNUserNotificationCenterDelegate> notificationCenterDelegate;
+/// The app keeps its own passkeys (Chromium patch 0067): Chromium's WebAuthn calls go to `DewPasskeyStore`'s handler and
+/// passkey autofill to the page's delegate. Without the patch's exports nothing changes.
+@property(nonatomic) BOOL passkeyStore;
 /// Defer starting the external CEF message pump (`dew::PumpSetRunning(true)`) until `-startMessagePump` is called
 /// after the first window is ordered on screen so Chromium UI tasks do not compete with pre-first-frame SwiftUI layout.
 @property(nonatomic) BOOL deferMessagePumpStart;

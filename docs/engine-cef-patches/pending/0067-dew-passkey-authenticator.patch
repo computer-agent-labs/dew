@@ -1,0 +1,1117 @@
+diff --git a/cef/libcef/browser/chrome/dew_webauthn_dialog.cc b/cef/libcef/browser/chrome/dew_webauthn_dialog.cc
+index d39deab..d5d1564 100644
+--- a/cef/libcef/browser/chrome/dew_webauthn_dialog.cc
++++ b/cef/libcef/browser/chrome/dew_webauthn_dialog.cc
+@@ -22,12 +22,19 @@
+ #include "base/no_destructor.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "base/task/single_thread_task_runner.h"
++#include "base/base64url.h"
+ #include "base/values.h"
+ #include "cef/libcef/browser/browser_host_base.h"
+ #include "cef/libcef/browser/thread_util.h"
+ #include "chrome/browser/ui/webauthn/authenticator_request_dialog_view_controller.h"
++#include "chrome/browser/webauthn/authenticator_request_dialog_controller.h"
+ #include "chrome/browser/webauthn/authenticator_request_dialog_model.h"
++#include "chrome/browser/webauthn/authenticator_request_scheduler.h"
++#include "chrome/browser/webauthn/chrome_authenticator_request_delegate.h"
++#include "components/password_manager/core/browser/passkey_credential.h"
++#include "content/public/browser/render_frame_host.h"
+ #include "content/public/browser/web_contents.h"
++#include "device/fido/mac/dew_passkeys.h"
+ #include "device/fido/pin.h"
+ #include "device/fido/public/fido_transport_protocol.h"
+ #include "ui/display/types/display_constants.h"
+@@ -43,6 +50,13 @@ namespace {
+ using Model = AuthenticatorRequestDialogModel;
+ using Step = AuthenticatorRequestDialogModel::Step;
+ 
++std::string Base64Url(const std::vector<uint8_t>& bytes) {
++  std::string out;
++  base::Base64UrlEncode(bytes, base::Base64UrlEncodePolicy::OMIT_PADDING,
++                        &out);
++  return out;
++}
++
+ // The app's dialog handler: |open| (the dialog's id and the CefBrowser id of
+ // its page; false = can't show it, the request is cancelled), |changed| (its
+ // state changed: read it again) and |closed| (Chrome closed it; |succeeded|:
+@@ -136,6 +150,10 @@ const char* StepName(Step step) {
+       return "selectAccount";
+     case Step::kPreSelectAccount:
+       return "preSelectAccount";
++    case Step::kChromeProfileCreatePasskey:
++      // Dew (patch 0067): Dew's "Save a passkey?" (the Mac's platform
++      // authenticator is Dew's own store).
++      return "chromeProfileCreatePasskey";
+     default:
+       // Steps Dew has no card for (Google Password Manager's, Windows', and
+       // any Chrome adds later): the app shows a generic card with Cancel.
+@@ -175,6 +193,21 @@ const char* MechanismType(const Model::Mechanism::Type& type) {
+   return "other";
+ }
+ 
++// Dew (patch 0067): "dew" for Dew's own passkeys (the Mac's platform
++// authenticator while the app's store is registered).
++const char* CredentialSource(device::AuthenticatorType source) {
++  switch (source) {
++    case device::AuthenticatorType::kTouchID:
++      return device::fido::mac::dew::HasHandler() ? "dew" : "profile";
++    case device::AuthenticatorType::kICloudKeychain:
++      return "icloud";
++    case device::AuthenticatorType::kPhone:
++      return "phone";
++    default:
++      return "other";
++  }
++}
++
+ const char* PinErrorName(device::pin::PINEntryError error) {
+   switch (error) {
+     case device::pin::PINEntryError::kNoError:
+@@ -242,6 +275,13 @@ class DewWebAuthnDialog : public AuthenticatorRequestDialogViewController,
+       state.Set("create", model_->request_type ==
+                               device::FidoRequestType::kMakeCredential);
+       state.Set("rpId", model_->relying_party_id);
++      // Dew (patch 0067): the account a create is for (Dew's save card).
++      if (model_->request_type == device::FidoRequestType::kMakeCredential) {
++        base::DictValue user;
++        user.Set("name", model_->user_entity.name.value_or(""));
++        user.Set("displayName", model_->user_entity.display_name.value_or(""));
++        state.Set("user", std::move(user));
++      }
+       if (model_->cable_qr_string) {
+         state.Set("qr", *model_->cable_qr_string);
+       }
+@@ -258,6 +298,13 @@ class DewWebAuthnDialog : public AuthenticatorRequestDialogViewController,
+         if (!mechanism.display_name.empty()) {
+           item.Set("displayName", base::UTF16ToUTF8(mechanism.display_name));
+         }
++        // Dew (patch 0067): whose passkey a credential row is.
++        if (const auto* credential =
++                std::get_if<Model::Mechanism::Credential>(&mechanism.type)) {
++          item.Set("source", CredentialSource(credential->value().source));
++          // The account (one passkey per account and site in Dew's store).
++          item.Set("userId", Base64Url(credential->value().user_id));
++        }
+         mechanisms.Append(std::move(item));
+       }
+       state.Set("mechanisms", std::move(mechanisms));
+@@ -395,6 +442,7 @@ enum DewWebAuthnAction {
+   kDewWebAuthnPriorityConfirm = 8,        // selectPriorityMechanism
+   kDewWebAuthnBioDone = 9,                // inlineBioEnrollment
+   kDewWebAuthnPreselectAccount = 10,      // index, preSelectAccount
++  kDewWebAuthnCreatePasskeyAccept = 11,   // chromeProfileCreatePasskey
+ };
+ 
+ // Registers the app's dialog handler; null |open| goes back to Chrome's views.
+@@ -508,6 +556,12 @@ bool DoAction(DewWebAuthnDialog* dialog, int action, int index) {
+       }
+       model->OnBioEnrollmentDone();
+       return true;
++    case kDewWebAuthnCreatePasskeyAccept:
++      if (step != Step::kChromeProfileCreatePasskey || model->ui_disabled_) {
++        return false;
++      }
++      model->OnChromeProfileCreatePasskeyAccepted();
++      return true;
+   }
+   return false;
+ }
+@@ -587,3 +641,145 @@ extern "C" __attribute__((visibility("default"))) bool dew_webauthn_pin(
+   }
+   return dew_webauthn::DoPIN(dialog, base::UTF8ToUTF16(pin));
+ }
++
++// Dew (patch 0067): passkey autofill in Dew's own suggestions list. A
++// conditional request's passkeys go to the app (|passkeys|: the page's
++// CefBrowser id and JSON), never to Chrome's dropdown; |ended| when the request
++// is aborted. The app answers a pick with dew_passkeys_conditional_select
++// and "a phone or security key" with dew_passkeys_conditional_other.
++namespace dew_webauthn {
++namespace {
++
++struct ConditionalHandler {
++  void (*passkeys)(int browser_id, const char* json) = nullptr;
++  void (*ended)(int browser_id) = nullptr;
++};
++
++ConditionalHandler g_conditional;
++
++const char* PasskeySource(password_manager::PasskeyCredential::Source source) {
++  using Source = password_manager::PasskeyCredential::Source;
++  switch (source) {
++    case Source::kTouchId:
++      return device::fido::mac::dew::HasHandler() ? "dew" : "profile";
++    case Source::kICloudKeychain:
++      return "icloud";
++    case Source::kAndroidPhone:
++      return "phone";
++    default:
++      return "other";
++  }
++}
++
++int BrowserId(content::WebContents* web_contents) {
++  auto browser = web_contents
++                     ? CefBrowserHostBase::GetBrowserForContents(web_contents)
++                     : nullptr;
++  return browser ? browser->GetIdentifier() : 0;
++}
++
++ChromeAuthenticatorRequestDelegate* RequestDelegate(int browser_id) {
++  if (!CEF_CURRENTLY_ON_UIT()) {
++    return nullptr;
++  }
++  auto browser = CefBrowserHostBase::GetBrowserForBrowserId(browser_id);
++  content::WebContents* web_contents =
++      browser ? browser->GetWebContents() : nullptr;
++  return web_contents
++             ? AuthenticatorRequestScheduler::GetRequestDelegate(web_contents)
++             : nullptr;
++}
++
++}  // namespace
++
++bool OnConditionalPasskeys(
++    content::WebContents* web_contents,
++    const std::vector<password_manager::PasskeyCredential>& passkeys,
++    bool other_device) {
++  const int browser_id = BrowserId(web_contents);
++  if (!g_conditional.passkeys || !browser_id) {
++    return false;
++  }
++  base::DictValue state;
++  base::ListValue list;
++  for (const auto& passkey : passkeys) {
++    base::DictValue item;
++    item.Set("id", Base64Url(passkey.credential_id()));
++    item.Set("userId", Base64Url(passkey.user_id()));
++    item.Set("rpId", passkey.rp_id());
++    item.Set("name", passkey.username());
++    item.Set("displayName", passkey.display_name());
++    item.Set("source", PasskeySource(passkey.source()));
++    list.Append(std::move(item));
++  }
++  state.Set("passkeys", std::move(list));
++  state.Set("otherDevice", other_device);
++  std::string json;
++  base::JSONWriter::Write(state, &json);
++  g_conditional.passkeys(browser_id, json.c_str());
++  return true;
++}
++
++bool PasskeyStoreActive() {
++  return device::fido::mac::dew::HasHandler();
++}
++
++void OnPasskeyRequestPage(content::RenderFrameHost* frame) {
++  content::WebContents* web_contents =
++      frame ? content::WebContents::FromRenderFrameHost(frame) : nullptr;
++  device::fido::mac::dew::SetNextRequestPage(
++      BrowserId(web_contents), frame && !frame->GetParentOrOuterDocument());
++}
++
++void OnConditionalEnded(content::WebContents* web_contents) {
++  const int browser_id = BrowserId(web_contents);
++  if (g_conditional.ended && browser_id) {
++    g_conditional.ended(browser_id);
++  }
++}
++
++}  // namespace dew_webauthn
++
++extern "C" __attribute__((visibility("default"))) void
++dew_passkeys_set_conditional_handler(
++    void (*passkeys)(int browser_id, const char* json),
++    void (*ended)(int browser_id)) {
++  dew_webauthn::g_conditional = {passkeys, ended};
++}
++
++// The person picked passkey |credential_id| (base64url) from the app's list:
++// the page's conditional request goes on with it. False when the page has no
++// request waiting.
++extern "C" __attribute__((visibility("default"))) bool
++dew_passkeys_conditional_select(int browser_id, const char* credential_id) {
++  ChromeAuthenticatorRequestDelegate* delegate =
++      dew_webauthn::RequestDelegate(browser_id);
++  if (!delegate || !delegate->dialog_controller() || !credential_id) {
++    return false;
++  }
++  std::optional<std::vector<uint8_t>> id = base::Base64UrlDecode(
++      credential_id, base::Base64UrlDecodePolicy::IGNORE_PADDING);
++  if (!id) {
++    return false;
++  }
++  delegate->dialog_controller()->OnAccountPreselected(*id);
++  return true;
++}
++
++// "Use a phone or security key" from the app's list: the request becomes a
++// modal one (Dew's passkey card).
++extern "C" __attribute__((visibility("default"))) bool
++dew_passkeys_conditional_other(int browser_id) {
++  ChromeAuthenticatorRequestDelegate* delegate =
++      dew_webauthn::RequestDelegate(browser_id);
++  if (!delegate || !delegate->dialog_controller()) {
++    return false;
++  }
++  delegate->dialog_controller()->TransitionToModalWebAuthnRequest();
++  return true;
++}
++
++// Marker: this engine has Dew's own passkey store (patch 0067).
++extern "C" __attribute__((visibility("default"))) int dew_passkeys_v1() {
++  return 1;
++}
+diff --git a/cef/libcef/browser/chrome/dew_webauthn_dialog.h b/cef/libcef/browser/chrome/dew_webauthn_dialog.h
+index 2d40531..571218f 100644
+--- a/cef/libcef/browser/chrome/dew_webauthn_dialog.h
++++ b/cef/libcef/browser/chrome/dew_webauthn_dialog.h
+@@ -6,14 +6,20 @@
+ #pragma once
+ 
+ #include <memory>
++#include <vector>
+ 
+ struct AuthenticatorRequestDialogModel;
+ class AuthenticatorRequestDialogViewController;
+ 
+ namespace content {
++class RenderFrameHost;
+ class WebContents;
+ }  // namespace content
+ 
++namespace password_manager {
++class PasskeyCredential;
++}  // namespace password_manager
++
+ namespace dew_webauthn {
+ 
+ // Dew (patch 0029): true when the app registered a WebAuthn dialog handler
+@@ -30,6 +36,26 @@ std::unique_ptr<AuthenticatorRequestDialogViewController> CreateDialog(
+     content::WebContents* web_contents,
+     AuthenticatorRequestDialogModel* model);
+ 
++// Dew (patch 0067): a conditional (autofill) request on |web_contents|'s
++// page has these passkeys to offer. True when the app took them (it lists
++// them under the field itself): Chrome's dropdown then gets none.
++bool OnConditionalPasskeys(
++    content::WebContents* web_contents,
++    const std::vector<password_manager::PasskeyCredential>& passkeys,
++    bool other_device);
++
++// Dew (patch 0067): the page's conditional request ended (aborted).
++void OnConditionalEnded(content::WebContents* web_contents);
++
++// Dew (patch 0067): a WebAuthn request from |frame| is about to make its
++// discoveries: Dew's passkey store gets the frame's browser (and whether it is
++// the page's main frame) with each of the request's calls.
++void OnPasskeyRequestPage(content::RenderFrameHost* frame);
++
++// Dew (patch 0067): the app registered Dew's own passkey store, which answers
++// as this Mac's platform authenticator.
++bool PasskeyStoreActive();
++
+ }  // namespace dew_webauthn
+ 
+ #endif  // CEF_LIBCEF_BROWSER_CHROME_DEW_WEBAUTHN_DIALOG_H_
+diff --git a/chrome/browser/password_manager/chrome_webauthn_credentials_delegate.cc b/chrome/browser/password_manager/chrome_webauthn_credentials_delegate.cc
+index f58979e..3bcb7b8 100644
+--- a/chrome/browser/password_manager/chrome_webauthn_credentials_delegate.cc
++++ b/chrome/browser/password_manager/chrome_webauthn_credentials_delegate.cc
+@@ -13,6 +13,7 @@
+ #include "base/time/time.h"
+ #include "base/timer/elapsed_timer.h"
+ #include "build/build_config.h"
++#include "cef/libcef/features/features.h"
+ #include "chrome/browser/webauthn/authenticator_request_dialog_model.h"
+ #include "components/password_manager/core/browser/passkey_credential.h"
+ #include "components/password_manager/core/browser/password_ui_utils.h"
+@@ -21,6 +22,10 @@
+ #include "device/fido/public/fido_types.h"
+ #include "ui/base/l10n/l10n_util.h"
+ 
++#if BUILDFLAG(ENABLE_CEF)
++#include "cef/libcef/browser/chrome/dew_webauthn_dialog.h"
++#endif
++
+ #if !BUILDFLAG(IS_ANDROID)
+ #include "chrome/browser/webauthn/authenticator_request_dialog_controller.h"
+ #include "chrome/browser/webauthn/authenticator_request_scheduler.h"
+@@ -224,6 +229,17 @@ void ChromeWebAuthnCredentialsDelegate::OnCredentialsReceived(
+     std::vector<PasskeyCredential> credentials,
+     SecurityKeyOrHybridFlowAvailable security_key_or_hybrid_flow_available) {
+   last_request_was_aborted_ = false;
++#if BUILDFLAG(ENABLE_CEF)
++  // Dew (patch 0067): the app lists them under the field itself (Dew's
++  // own suggestions), so Chrome's autofill dropdown gets none.
++  if (dew_webauthn::OnConditionalPasskeys(
++          web_contents_, credentials,
++          security_key_or_hybrid_flow_available.value())) {
++    credentials.clear();
++    security_key_or_hybrid_flow_available =
++        SecurityKeyOrHybridFlowAvailable(false);
++  }
++#endif
+   if (!credentials.empty() && !passkeys_after_fill_recorded_) {
+     passkeys_after_fill_recorded_ = true;
+     base::UmaHistogramBoolean(
+@@ -239,6 +255,10 @@ void ChromeWebAuthnCredentialsDelegate::OnCredentialsReceived(
+ }
+ 
+ void ChromeWebAuthnCredentialsDelegate::NotifyWebAuthnRequestAborted() {
++#if BUILDFLAG(ENABLE_CEF)
++  // Dew (patch 0067): the app's list goes with the request.
++  dew_webauthn::OnConditionalEnded(web_contents_);
++#endif
+   passkeys_ = std::nullopt;
+   last_request_was_aborted_ = true;
+   NotifyClientsOfPasskeyAvailability();
+diff --git a/chrome/browser/webauthn/chrome_authenticator_request_delegate.cc b/chrome/browser/webauthn/chrome_authenticator_request_delegate.cc
+index f823fea..8d9b8ec 100644
+--- a/chrome/browser/webauthn/chrome_authenticator_request_delegate.cc
++++ b/chrome/browser/webauthn/chrome_authenticator_request_delegate.cc
+@@ -4,6 +4,12 @@
+ 
+ #include "chrome/browser/webauthn/chrome_authenticator_request_delegate.h"
+ 
++#include "cef/libcef/features/features.h"
++
++#if BUILDFLAG(ENABLE_CEF)
++#include "cef/libcef/browser/chrome/dew_webauthn_dialog.h"
++#endif
++
+ #include <algorithm>
+ #include <array>
+ #include <cstdint>
+@@ -692,6 +698,11 @@ void ChromeAuthenticatorRequestDelegate::ConfigureDiscoveries(
+   DCHECK(request_type == device::FidoRequestType::kGetAssertion ||
+          resident_key_requirement.has_value());
+   request_source_ = request_source;
++#if BUILDFLAG(ENABLE_CEF)
++  // Dew (patch 0067): the page this request's discoveries are for, for
++  // Dew's passkey store (made right after this, in the same task).
++  dew_webauthn::OnPasskeyRequestPage(GetRenderFrameHost());
++#endif
+ 
+   // Without the UI enabled, discoveries like caBLE, Android AOA, iCloud
+   // keychain, and the enclave, don't make sense.
+@@ -1444,6 +1455,15 @@ void ChromeAuthenticatorRequestDelegate::ConfigureICloudKeychain(
+           request_source, is_active_profile_authenticator_user,
+           is_icloud_keychain_configured, rp_id == "google.com",
+           GetICloudKeychainPref(prefs)));
++  // Dew (patch 0067): with Dew's own passkey store, a create the site doesn't
++  // steer to a phone or a security key goes to it (this Mac's authenticator)
++  // first, never to iCloud Keychain, which Dew doesn't offer; with no iCloud
++  // Keychain way listed, the controller fell through to the phone's QR code.
++#if BUILDFLAG(ENABLE_CEF)
++  if (dew_webauthn::PasskeyStoreActive()) {
++    dialog_controller_->set_should_create_in_icloud_keychain(false);
++  }
++#endif
+ }
+ 
+ #endif
+diff --git a/chrome/browser/webauthn/chrome_web_authentication_delegate.cc b/chrome/browser/webauthn/chrome_web_authentication_delegate.cc
+index 0f9b546..0db09ea 100644
+--- a/chrome/browser/webauthn/chrome_web_authentication_delegate.cc
++++ b/chrome/browser/webauthn/chrome_web_authentication_delegate.cc
+@@ -82,6 +82,7 @@
+ 
+ #if BUILDFLAG(IS_MAC)
+ #include "device/fido/mac/credential_metadata.h"
++#include "device/fido/mac/dew_passkeys.h"
+ #endif
+ 
+ namespace {
+@@ -279,6 +280,16 @@ void ChromeWebAuthenticationDelegate::
+                   return;
+                 }
+ 
++#if BUILDFLAG(IS_MAC)
++                // Dew (patch 0067): Dew's own passkeys are the platform
++                // authenticator; available when the Mac can verify the person.
++                if (device::fido::mac::dew::HasHandler()) {
++                  std::move(callback).Run(
++                      device::fido::mac::dew::IsUserVerifyingAvailable());
++                  return;
++                }
++#endif
++
+                 // Chrome disables platform authenticators in Guest sessions.
+                 // They may be available (behind an additional interstitial) in
+                 // Incognito mode.
+diff --git a/device/fido/BUILD.gn b/device/fido/BUILD.gn
+index 91f4152..c60e61e 100644
+--- a/device/fido/BUILD.gn
++++ b/device/fido/BUILD.gn
+@@ -239,6 +239,8 @@ component("fido") {
+         "mac/make_credential_operation.h",
+         "mac/make_credential_operation.mm",
+         "mac/operation.h",
++        "mac/dew_passkeys.h",
++        "mac/dew_passkeys.mm",
+         "mac/touch_id_context.h",
+         "mac/touch_id_context.mm",
+         "mac/util.h",
+diff --git a/device/fido/fido_discovery_factory.cc b/device/fido/fido_discovery_factory.cc
+index 2e8b50b..b55def6 100644
+--- a/device/fido/fido_discovery_factory.cc
++++ b/device/fido/fido_discovery_factory.cc
+@@ -31,6 +31,7 @@
+ #if BUILDFLAG(IS_MAC)
+ #include "base/process/process_info.h"
+ #include "device/fido/mac/discovery.h"
++#include "device/fido/mac/dew_passkeys.h"
+ #include "device/fido/mac/icloud_keychain.h"
+ #endif  // BUILDFLAG(IS_MAC)
+ 
+@@ -204,7 +205,12 @@ FidoDiscoveryFactory::MaybeCreateWinWebAuthnApiDiscovery() {
+ std::vector<std::unique_ptr<FidoDiscoveryBase>>
+ FidoDiscoveryFactory::MaybeCreatePlatformDiscovery() const {
+   std::vector<std::unique_ptr<FidoDiscoveryBase>> ret;
+-  if (mac_touch_id_config_) {
++  // Dew (patch 0067): Dew's own passkeys answer as the Mac's platform
++  // authenticator, in place of Chrome's profile (Touch ID) one.
++  if (fido::mac::dew::HasHandler()) {
++    ret.emplace_back(
++        std::make_unique<fido::mac::dew::DewPasskeyDiscovery>());
++  } else if (mac_touch_id_config_) {
+     ret.emplace_back(std::make_unique<fido::mac::FidoTouchIdDiscovery>(
+         *mac_touch_id_config_));
+   }
+diff --git a/device/fido/mac/dew_passkeys.h b/device/fido/mac/dew_passkeys.h
+new file mode 100644
+index 0000000..1c47552
+--- /dev/null
++++ b/device/fido/mac/dew_passkeys.h
+@@ -0,0 +1,104 @@
++// Copyright 2026 Computer Agent Labs, Inc. Portions copyright The Chromium
++// Authors. Use of this source code is governed by a BSD-style license.
++
++#ifndef DEVICE_FIDO_MAC_DEW_PASSKEYS_H_
++#define DEVICE_FIDO_MAC_DEW_PASSKEYS_H_
++
++#include <memory>
++#include <optional>
++#include <string>
++
++#include "base/component_export.h"
++#include "base/functional/callback.h"
++#include "base/memory/weak_ptr.h"
++#include "base/values.h"
++#include "device/fido/fido_authenticator.h"
++#include "device/fido/fido_discovery_base.h"
++
++// Dew (patch 0067): Dew's own passkeys. The app keeps the keys (in the
++// Keychain, beside its logins) and answers as the Mac's platform authenticator,
++// in place of Chrome's profile (Touch ID) authenticator. Chrome's client side
++// (origin and rpId checks, clientDataJSON, the dialog's steps) is unchanged.
++// The app registers with dew_passkeys_set_handler (dlsym) and answers each
++// call with dew_passkeys_answer; everything runs on the browser UI thread.
++namespace device::fido::mac::dew {
++
++// The app's JSON answer to one call (nothing: no handler, or unreadable).
++using Answer = base::OnceCallback<void(std::optional<base::DictValue>)>;
++
++// The app registered its handler: Chrome's Touch ID authenticator is not made.
++COMPONENT_EXPORT(DEVICE_FIDO) bool HasHandler();
++
++// The Mac can verify the person (the app's answer): what
++// isUserVerifyingPlatformAuthenticatorAvailable says while HasHandler().
++COMPONENT_EXPORT(DEVICE_FIDO) bool IsUserVerifyingAvailable();
++
++// The page of the request whose discoveries are made next (the embedder's
++// browser id, 0 when unknown, and whether it is the page's main frame): set
++// by the request delegate just before, taken by the next DewPasskeyDiscovery.
++// Each call to the app carries it, so the app can tell which tab asks.
++struct RequestPage {
++  int browser_id = 0;
++  bool main_frame = false;
++};
++COMPONENT_EXPORT(DEVICE_FIDO) void SetNextRequestPage(int browser_id,
++                                                      bool main_frame);
++
++class COMPONENT_EXPORT(DEVICE_FIDO) DewPasskeyAuthenticator
++    : public FidoAuthenticator {
++ public:
++  explicit DewPasskeyAuthenticator(RequestPage page);
++  DewPasskeyAuthenticator(const DewPasskeyAuthenticator&) = delete;
++  DewPasskeyAuthenticator& operator=(const DewPasskeyAuthenticator&) = delete;
++  ~DewPasskeyAuthenticator() override;
++
++  // FidoAuthenticator:
++  void InitializeAuthenticator(base::OnceClosure callback) override;
++  void MakeCredential(CtapMakeCredentialRequest request,
++                      MakeCredentialOptions options,
++                      MakeCredentialCallback callback) override;
++  void GetAssertion(CtapGetAssertionRequest request,
++                    CtapGetAssertionOptions options,
++                    GetAssertionCallback callback) override;
++  void GetPlatformCredentialInfoForRequest(
++      const CtapGetAssertionRequest& request,
++      const CtapGetAssertionOptions& options,
++      GetPlatformCredentialInfoForRequestCallback callback) override;
++  void Cancel() override;
++  AuthenticatorType GetType() const override;
++  std::string GetId() const override;
++  const AuthenticatorSupportedOptions& Options() const override;
++  std::optional<FidoTransportProtocol> AuthenticatorTransport() const override;
++  void GetTouch(base::OnceClosure callback) override;
++  base::WeakPtr<FidoAuthenticator> GetWeakPtr() override;
++
++ private:
++  // Sends |kind| with the request's page added.
++  int CallApp(const char* kind, base::DictValue call, Answer answer);
++
++  const RequestPage page_;
++  // The app's open call (make / get), cancelled with the authenticator.
++  int pending_token_ = 0;
++  base::WeakPtrFactory<DewPasskeyAuthenticator> weak_factory_{this};
++};
++
++class COMPONENT_EXPORT(DEVICE_FIDO) DewPasskeyDiscovery
++    : public FidoDiscoveryBase {
++ public:
++  DewPasskeyDiscovery();
++  ~DewPasskeyDiscovery() override;
++
++  // FidoDiscoveryBase:
++  void Start() override;
++
++ private:
++  void Started();
++
++  const RequestPage page_;
++  std::unique_ptr<DewPasskeyAuthenticator> authenticator_;
++  base::WeakPtrFactory<DewPasskeyDiscovery> weak_factory_{this};
++};
++
++}  // namespace device::fido::mac::dew
++
++#endif  // DEVICE_FIDO_MAC_DEW_PASSKEYS_H_
+diff --git a/device/fido/mac/dew_passkeys.mm b/device/fido/mac/dew_passkeys.mm
+new file mode 100644
+index 0000000..2b4eb11
+--- /dev/null
++++ b/device/fido/mac/dew_passkeys.mm
+@@ -0,0 +1,466 @@
++// Copyright 2026 Computer Agent Labs, Inc. Portions copyright The Chromium
++// Authors. Use of this source code is governed by a BSD-style license.
++
++#include "device/fido/mac/dew_passkeys.h"
++
++#include <map>
++#include <optional>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "base/base64url.h"
++#include "base/functional/bind.h"
++#include "base/functional/callback.h"
++#include "base/json/json_reader.h"
++#include "base/json/json_writer.h"
++#include "base/memory/scoped_refptr.h"
++#include "base/no_destructor.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/values.h"
++#include "components/device_event_log/device_event_log.h"
++#include "device/fido/attestation_object.h"
++#include "device/fido/attestation_statement.h"
++#include "device/fido/authenticator_data.h"
++#include "device/fido/authenticator_get_assertion_response.h"
++#include "device/fido/authenticator_make_credential_response.h"
++#include "device/fido/authenticator_supported_options.h"
++#include "device/fido/ctap_get_assertion_request.h"
++#include "device/fido/ctap_make_credential_request.h"
++#include "device/fido/discoverable_credential_metadata.h"
++#include "device/fido/fido_request_handler_base.h"
++#include "device/fido/public/fido_constants.h"
++#include "device/fido/public/public_key_credential_descriptor.h"
++#include "device/fido/public/public_key_credential_user_entity.h"
++
++namespace device::fido::mac::dew {
++namespace {
++
++// The app's handler: |request| starts a call (|kind| "list", "make" or "get",
++// its |json|), answered later with dew_passkeys_answer(|token|, json);
++// |cancel| drops one Chrome no longer waits for; |available| says whether the
++// Mac can verify the person.
++struct Handler {
++  void (*request)(int token, const char* kind, const char* json) = nullptr;
++  void (*cancel)(int token) = nullptr;
++  bool (*available)() = nullptr;
++};
++
++Handler g_handler;
++int g_next_token = 0;
++RequestPage g_next_page;
++
++struct Pending {
++  scoped_refptr<base::SequencedTaskRunner> runner;
++  Answer answer;
++};
++
++std::map<int, Pending>& PendingCalls() {
++  static base::NoDestructor<std::map<int, Pending>> calls;
++  return *calls;
++}
++
++std::string Base64Url(base::span<const uint8_t> bytes) {
++  std::string out;
++  base::Base64UrlEncode(bytes, base::Base64UrlEncodePolicy::OMIT_PADDING,
++                        &out);
++  return out;
++}
++
++std::optional<std::vector<uint8_t>> FromBase64Url(const std::string* value) {
++  if (!value) {
++    return std::nullopt;
++  }
++  return base::Base64UrlDecode(*value,
++                               base::Base64UrlDecodePolicy::IGNORE_PADDING);
++}
++
++const char* UserVerification(UserVerificationRequirement requirement) {
++  switch (requirement) {
++    case UserVerificationRequirement::kRequired:
++      return "required";
++    case UserVerificationRequirement::kPreferred:
++      return "preferred";
++    case UserVerificationRequirement::kDiscouraged:
++      return "discouraged";
++  }
++  return "preferred";
++}
++
++base::ListValue CredentialIds(
++    const std::vector<PublicKeyCredentialDescriptor>& list) {
++  base::ListValue ids;
++  for (const auto& descriptor : list) {
++    ids.Append(Base64Url(descriptor.id));
++  }
++  return ids;
++}
++
++std::optional<PublicKeyCredentialUserEntity> User(
++    const base::DictValue* user) {
++  if (!user) {
++    return std::nullopt;
++  }
++  std::optional<std::vector<uint8_t>> id =
++      FromBase64Url(user->FindString("userId"));
++  if (!id) {
++    return std::nullopt;
++  }
++  const std::string* name = user->FindString("name");
++  const std::string* display_name = user->FindString("displayName");
++  return PublicKeyCredentialUserEntity(
++      std::move(*id), name ? std::make_optional(*name) : std::nullopt,
++      display_name ? std::make_optional(*display_name) : std::nullopt);
++}
++
++// Sends one call to the app: 0 when there's no handler (|answer| is run with
++// nothing, later).
++int Call(const char* kind, const base::DictValue& request, Answer answer) {
++  scoped_refptr<base::SequencedTaskRunner> runner =
++      base::SequencedTaskRunner::GetCurrentDefault();
++  if (!g_handler.request) {
++    runner->PostTask(FROM_HERE,
++                     base::BindOnce(std::move(answer), std::nullopt));
++    return 0;
++  }
++  const int token = ++g_next_token;
++  PendingCalls()[token] = Pending{runner, std::move(answer)};
++  std::string json;
++  base::JSONWriter::Write(request, &json);
++  g_handler.request(token, kind, json.c_str());
++  return token;
++}
++
++void Drop(int token) {
++  if (token && PendingCalls().erase(token) && g_handler.cancel) {
++    g_handler.cancel(token);
++  }
++}
++
++}  // namespace
++
++bool HasHandler() {
++  return g_handler.request != nullptr;
++}
++
++bool IsUserVerifyingAvailable() {
++  return g_handler.available && g_handler.available();
++}
++
++void SetNextRequestPage(int browser_id, bool main_frame) {
++  g_next_page = RequestPage{browser_id, main_frame};
++}
++
++DewPasskeyAuthenticator::DewPasskeyAuthenticator(RequestPage page)
++    : page_(page) {}
++
++int DewPasskeyAuthenticator::CallApp(const char* kind,
++                                     base::DictValue call,
++                                     Answer answer) {
++  call.Set("browserId", page_.browser_id);
++  call.Set("mainFrame", page_.main_frame);
++  return Call(kind, call, std::move(answer));
++}
++
++DewPasskeyAuthenticator::~DewPasskeyAuthenticator() {
++  Drop(pending_token_);
++}
++
++void DewPasskeyAuthenticator::InitializeAuthenticator(
++    base::OnceClosure callback) {
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
++                                                           std::move(callback));
++}
++
++void DewPasskeyAuthenticator::GetPlatformCredentialInfoForRequest(
++    const CtapGetAssertionRequest& request,
++    const CtapGetAssertionOptions& options,
++    GetPlatformCredentialInfoForRequestCallback callback) {
++  base::DictValue call;
++  call.Set("rpId", request.rp_id);
++  call.Set("allow", CredentialIds(request.allow_list));
++  CallApp("list", std::move(call),
++       base::BindOnce(
++           [](std::string rp_id,
++              GetPlatformCredentialInfoForRequestCallback callback,
++              std::optional<base::DictValue> answer) {
++             std::vector<DiscoverableCredentialMetadata> found;
++             const base::ListValue* passkeys =
++                 answer ? answer->FindList("passkeys") : nullptr;
++             if (passkeys) {
++               for (const base::Value& item : *passkeys) {
++                 const base::DictValue* passkey = item.GetIfDict();
++                 if (!passkey) {
++                   continue;
++                 }
++                 std::optional<std::vector<uint8_t>> id =
++                     FromBase64Url(passkey->FindString("id"));
++                 std::optional<PublicKeyCredentialUserEntity> user =
++                     User(passkey);
++                 if (!id || !user) {
++                   continue;
++                 }
++                 found.emplace_back(AuthenticatorType::kTouchID, rp_id,
++                                    std::move(*id), std::move(*user),
++                                    /*provider_name=*/"Dew");
++               }
++             }
++             const bool any = !found.empty();
++             std::move(callback).Run(
++                 std::move(found),
++                 any ? FidoRequestHandlerBase::RecognizedCredential::
++                           kHasRecognizedCredential
++                     : FidoRequestHandlerBase::RecognizedCredential::
++                           kNoRecognizedCredential);
++           },
++           request.rp_id, std::move(callback)));
++}
++
++void DewPasskeyAuthenticator::MakeCredential(CtapMakeCredentialRequest request,
++                                             MakeCredentialOptions options,
++                                             MakeCredentialCallback callback) {
++  base::DictValue user;
++  user.Set("id", Base64Url(request.user.id));
++  user.Set("name", request.user.name.value_or(""));
++  user.Set("displayName", request.user.display_name.value_or(""));
++  base::ListValue algorithms;
++  for (const auto& param :
++       request.public_key_credential_params.public_key_credential_params()) {
++    algorithms.Append(static_cast<int>(param.algorithm));
++  }
++  base::DictValue call;
++  call.Set("rpId", request.rp.id);
++  call.Set("clientDataHash", Base64Url(request.client_data_hash));
++  call.Set("user", std::move(user));
++  call.Set("algorithms", std::move(algorithms));
++  call.Set("exclude", CredentialIds(request.exclude_list));
++  call.Set("uv", UserVerification(request.user_verification));
++  Drop(pending_token_);
++  pending_token_ = CallApp(
++      "make", std::move(call),
++      base::BindOnce(
++          [](base::WeakPtr<DewPasskeyAuthenticator> self,
++             MakeCredentialCallback callback,
++             std::optional<base::DictValue> answer) {
++            if (self) {
++              self->pending_token_ = 0;
++            }
++            const std::string* status =
++                answer ? answer->FindString("status") : nullptr;
++            if (!status || *status != "ok") {
++              MakeCredentialStatus failure =
++                  MakeCredentialStatus::kAuthenticatorResponseInvalid;
++              if (status && *status == "noAlgorithm") {
++                failure = MakeCredentialStatus::kNoCommonAlgorithms;
++              } else if (status && *status == "excluded") {
++                failure =
++                    MakeCredentialStatus::kUserConsentButCredentialExcluded;
++              } else if (status && *status == "denied") {
++                failure = MakeCredentialStatus::kUserConsentDenied;
++              }
++              FIDO_LOG(EVENT) << "Dew passkey create: "
++                              << (status ? *status : "no answer");
++              std::move(callback).Run(failure, std::nullopt);
++              return;
++            }
++            std::optional<std::vector<uint8_t>> auth_data_bytes =
++                FromBase64Url(answer->FindString("authenticatorData"));
++            std::optional<AuthenticatorData> auth_data =
++                auth_data_bytes
++                    ? AuthenticatorData::DecodeAuthenticatorData(
++                          *auth_data_bytes)
++                    : std::nullopt;
++            if (!auth_data) {
++              std::move(callback).Run(
++                  MakeCredentialStatus::kAuthenticatorResponseInvalid,
++                  std::nullopt);
++              return;
++            }
++            AuthenticatorMakeCredentialResponse response(
++                FidoTransportProtocol::kInternal,
++                AttestationObject(
++                    std::move(*auth_data),
++                    std::make_unique<NoneAttestationStatement>()));
++            response.is_resident_key = true;
++            response.transports.emplace();
++            // Only this Mac (and the person's other Macs, by sync): Dew
++            // answers no phone over hybrid.
++            response.transports->insert(FidoTransportProtocol::kInternal);
++            std::move(callback).Run(MakeCredentialStatus::kSuccess,
++                                    std::move(response));
++          },
++          weak_factory_.GetWeakPtr(), std::move(callback)));
++}
++
++void DewPasskeyAuthenticator::GetAssertion(CtapGetAssertionRequest request,
++                                           CtapGetAssertionOptions options,
++                                           GetAssertionCallback callback) {
++  base::DictValue call;
++  call.Set("rpId", request.rp_id);
++  call.Set("clientDataHash", Base64Url(request.client_data_hash));
++  call.Set("allow", CredentialIds(request.allow_list));
++  call.Set("uv", UserVerification(request.user_verification));
++  Drop(pending_token_);
++  pending_token_ = CallApp(
++      "get", std::move(call),
++      base::BindOnce(
++          [](base::WeakPtr<DewPasskeyAuthenticator> self,
++             GetAssertionCallback callback,
++             std::optional<base::DictValue> answer) {
++            if (self) {
++              self->pending_token_ = 0;
++            }
++            const std::string* status =
++                answer ? answer->FindString("status") : nullptr;
++            std::vector<AuthenticatorGetAssertionResponse> responses;
++            const base::ListValue* assertions =
++                answer && status && *status == "ok"
++                    ? answer->FindList("assertions")
++                    : nullptr;
++            if (assertions) {
++              for (const base::Value& item : *assertions) {
++                const base::DictValue* assertion = item.GetIfDict();
++                if (!assertion) {
++                  continue;
++                }
++                std::optional<std::vector<uint8_t>> auth_data_bytes =
++                    FromBase64Url(assertion->FindString("authenticatorData"));
++                std::optional<std::vector<uint8_t>> signature =
++                    FromBase64Url(assertion->FindString("signature"));
++                std::optional<std::vector<uint8_t>> id =
++                    FromBase64Url(assertion->FindString("credentialId"));
++                std::optional<PublicKeyCredentialUserEntity> user =
++                    User(assertion->FindDict("user"));
++                std::optional<AuthenticatorData> auth_data =
++                    auth_data_bytes ? AuthenticatorData::DecodeAuthenticatorData(
++                                          *auth_data_bytes)
++                                    : std::nullopt;
++                if (!auth_data || !signature || !id || !user) {
++                  continue;
++                }
++                AuthenticatorGetAssertionResponse response(
++                    std::move(*auth_data), std::move(*signature),
++                    FidoTransportProtocol::kInternal);
++                response.credential = PublicKeyCredentialDescriptor(
++                    CredentialType::kPublicKey, std::move(*id));
++                response.user_entity = std::move(*user);
++                responses.emplace_back(std::move(response));
++              }
++            }
++            if (responses.empty()) {
++              GetAssertionStatus failure =
++                  GetAssertionStatus::kAuthenticatorResponseInvalid;
++              if (status && *status == "notRecognized") {
++                failure =
++                    GetAssertionStatus::kUserConsentButCredentialNotRecognized;
++              } else if (status && *status == "denied") {
++                failure = GetAssertionStatus::kUserConsentDenied;
++              }
++              FIDO_LOG(EVENT) << "Dew passkey sign-in: "
++                              << (status ? *status : "no answer");
++              std::move(callback).Run(failure, {});
++              return;
++            }
++            std::move(callback).Run(GetAssertionStatus::kSuccess,
++                                    std::move(responses));
++          },
++          weak_factory_.GetWeakPtr(), std::move(callback)));
++}
++
++void DewPasskeyAuthenticator::Cancel() {
++  Drop(pending_token_);
++  pending_token_ = 0;
++}
++
++AuthenticatorType DewPasskeyAuthenticator::GetType() const {
++  // The Mac's platform authenticator, as Chrome's profile one: the dialog's
++  // "this Mac" paths (account list, create sheet, autofill) all apply.
++  return AuthenticatorType::kTouchID;
++}
++
++std::string DewPasskeyAuthenticator::GetId() const {
++  return "DewPasskeyAuthenticator";
++}
++
++std::optional<FidoTransportProtocol>
++DewPasskeyAuthenticator::AuthenticatorTransport() const {
++  return FidoTransportProtocol::kInternal;
++}
++
++const AuthenticatorSupportedOptions& DewPasskeyAuthenticator::Options() const {
++  static const base::NoDestructor<AuthenticatorSupportedOptions> options([] {
++    AuthenticatorSupportedOptions o;
++    o.is_platform_device = AuthenticatorSupportedOptions::PlatformDevice::kYes;
++    o.supports_resident_key = true;
++    o.user_verification_availability = AuthenticatorSupportedOptions::
++        UserVerificationAvailability::kSupportedAndConfigured;
++    o.supports_user_presence = true;
++    return o;
++  }());
++  return *options;
++}
++
++void DewPasskeyAuthenticator::GetTouch(base::OnceClosure callback) {
++  // The person already chose Dew in the dialog: that is the touch.
++  std::move(callback).Run();
++}
++
++base::WeakPtr<FidoAuthenticator> DewPasskeyAuthenticator::GetWeakPtr() {
++  return weak_factory_.GetWeakPtr();
++}
++
++DewPasskeyDiscovery::DewPasskeyDiscovery()
++    : FidoDiscoveryBase(FidoTransportProtocol::kInternal),
++      page_(std::exchange(g_next_page, RequestPage{})) {}
++
++DewPasskeyDiscovery::~DewPasskeyDiscovery() = default;
++
++void DewPasskeyDiscovery::Start() {
++  if (!observer()) {
++    return;
++  }
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(&DewPasskeyDiscovery::Started,
++                                weak_factory_.GetWeakPtr()));
++}
++
++void DewPasskeyDiscovery::Started() {
++  if (!observer()) {
++    return;
++  }
++  authenticator_ = std::make_unique<DewPasskeyAuthenticator>(page_);
++  observer()->DiscoveryStarted(this, /*success=*/true, {authenticator_.get()});
++}
++
++}  // namespace device::fido::mac::dew
++
++// Registers the app's passkey store (null |request|: Chrome's own Touch ID
++// authenticator again, for new requests).
++extern "C" __attribute__((visibility("default"))) void
++dew_passkeys_set_handler(void (*request)(int token,
++                                             const char* kind,
++                                             const char* json),
++                             void (*cancel)(int token),
++                             bool (*available)()) {
++  device::fido::mac::dew::g_handler = {request, cancel, available};
++}
++
++// The app's answer to call |token| (JSON), on the browser UI thread (the app's
++// main thread). Unknown or cancelled tokens are ignored. The answer is handled
++// in a later task, so the app may answer inside its |request|.
++extern "C" __attribute__((visibility("default"))) void dew_passkeys_answer(
++    int token,
++    const char* json) {
++  using device::fido::mac::dew::PendingCalls;
++  auto it = PendingCalls().find(token);
++  if (it == PendingCalls().end()) {
++    return;
++  }
++  device::fido::mac::dew::Pending pending = std::move(it->second);
++  PendingCalls().erase(it);
++  std::optional<base::DictValue> answer =
++      json ? base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC)
++           : std::nullopt;
++  pending.runner->PostTask(FROM_HERE, base::BindOnce(std::move(pending.answer),
++                                                     std::move(answer)));
++}
+diff --git a/third_party/blink/renderer/modules/credentialmanagement/authentication_credentials_container.cc b/third_party/blink/renderer/modules/credentialmanagement/authentication_credentials_container.cc
+index 4972243..c4dc1a6 100644
+--- a/third_party/blink/renderer/modules/credentialmanagement/authentication_credentials_container.cc
++++ b/third_party/blink/renderer/modules/credentialmanagement/authentication_credentials_container.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "third_party/blink/renderer/modules/credentialmanagement/authentication_credentials_container.h"
+ 
++#include <cstdlib>
++
+ #include <memory>
+ #include <optional>
+ #include <utility>
+@@ -2006,7 +2008,11 @@ AuthenticationCredentialsContainer::create(
+     const bool is_conditional =
+         options->mediation() ==
+         V8CredentialMediationRequirement::Enum::kConditional;
+-    if ((is_conditional && !(dew_flows & kDewPasskeyFlowConditional)) ||
++    // Dew (patch 0067): Dew's own passkey store makes no passkey without
++    // its card, so a conditional create stays refused with it.
++    const bool dew_store = std::getenv("DEW_ENGINE_PASSKEY_STORE") != nullptr;
++    if ((is_conditional &&
++         (dew_store || !(dew_flows & kDewPasskeyFlowConditional))) ||
+         (!is_conditional && !(dew_flows & kDewPasskeyFlowCreate))) {
+       resolver->Reject(MakeGarbageCollected<DOMException>(
+           DOMExceptionCode::kNotAllowedError, kDewPasskeyNotAllowedMessage));
+diff --git a/third_party/blink/renderer/modules/credentialmanagement/public_key_credential.cc b/third_party/blink/renderer/modules/credentialmanagement/public_key_credential.cc
+index b4c22a7..00972ac 100644
+--- a/third_party/blink/renderer/modules/credentialmanagement/public_key_credential.cc
++++ b/third_party/blink/renderer/modules/credentialmanagement/public_key_credential.cc
+@@ -77,7 +77,10 @@ dew_passkey_flows_v1() {
+       return list.find(",all,") != std::string::npos ||
+              list.find(std::string(",") + name + ",") != std::string::npos;
+     };
+-    const bool conditional = listed("conditional");
++    // Dew (patch 0067): with Dew's own passkey store, passkey autofill goes
++    // to Chromium, which hands its passkeys to Dew's list (never its dropdown).
++    const bool conditional = std::getenv("DEW_ENGINE_PASSKEY_STORE") != nullptr ||
++                             listed("conditional");
+     const bool get = dialog || listed("get");
+     const bool create = dialog || listed("create");
+     const bool digital = listed("digital");
+@@ -245,6 +248,9 @@ void OnGetClientCapabilitiesComplete(
+       }
+       set_cap("conditionalGet", taken_over);
+       set_cap("conditionalCreate", false);
++    } else if (std::getenv("DEW_ENGINE_PASSKEY_STORE") != nullptr) {
++      // Dew (patch 0067): Dew's store makes no passkey without its card.
++      set_cap("conditionalCreate", false);
+     }
+     if (!(dew_flows & kDewPasskeyFlowCreate)) {
+       set_cap("passkeyPlatformAuthenticator", false);

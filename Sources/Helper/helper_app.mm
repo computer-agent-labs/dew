@@ -2494,7 +2494,9 @@ const char kPasskeyKeeper[] = R"JS((function (armNative, allowDeferred) {
 // Chromium's dropdown entries), `get` (modal sign-in: its security key, phone and account dialogs), `create` (its
 // create dialogs; also says platform passkeys are there when they are), `digital` (Digital Credentials: its phone
 // dialog), `immediate` (an immediate sign-in, `uiMode: 'immediate'` with a passkey or passwords only: its immediate
-// sheet; also says immediateGet), or `all`.
+// sheet; also says immediateGet), or `all`. DEW_ENGINE_PASSKEY_STORE (the app sets it when the engine has Chromium
+// patch 0067, Dew's own passkey store) lets passkey autofill through too: Chromium hands its passkeys to Dew's list
+// under the field, never to its dropdown.
 struct PasskeyFlows {
   bool dialog = false;
   bool conditional = false;
@@ -2513,7 +2515,7 @@ const PasskeyFlows kChromiumPasskeyFlows = [] {
   };
   const bool dialog = getenv("DEW_ENGINE_PASSKEY_DIALOG") != nullptr;
   flows.dialog = dialog;
-  flows.conditional = listed("conditional");
+  flows.conditional = (dialog && getenv("DEW_ENGINE_PASSKEY_STORE") != nullptr) || listed("conditional");
   flows.get = dialog || listed("get");
   flows.create = dialog || listed("create");
   flows.digital = listed("digital");

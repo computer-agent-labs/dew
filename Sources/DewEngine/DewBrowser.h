@@ -91,6 +91,15 @@ NS_SWIFT_UI_ACTOR
                          reason:(NSInteger)reason;
 /// A login pop-up this page opened gave `site` its cookies on `topLevelSite` for a while (patch 0054's pop-up rule).
 - (void)browser:(DewBrowser*)browser storageAccessGrantedToSite:(NSString*)site onSite:(NSString*)topLevelSite;
+/// The page's passkey autofill request (a conditional `navigator.credentials.get`) has these passkeys to offer under
+/// its sign-in field (Chromium patch 0067): each {`id` (credential id, base64url), `userId`, `rpId`, `name`,
+/// `displayName`, `source` ("dew", "icloud", "phone", "other")}. `otherDevice`: a phone or security key can answer too.
+/// Picked with `selectPasskey:`; replaced by the next call, gone at `browserPasskeysEnded:` or the next page.
+- (void)browser:(DewBrowser*)browser
+    offersPasskeys:(NSArray<NSDictionary<NSString*, id>*>*)passkeys
+       otherDevice:(BOOL)otherDevice;
+/// The page's passkey autofill request ended (aborted by the page).
+- (void)browserPasskeysEnded:(DewBrowser*)browser;
 @end
 
 NS_SWIFT_UI_ACTOR
@@ -436,6 +445,15 @@ NS_SWIFT_UI_ACTOR
 @interface DewBrowser (ShownContextMenu)
 /// Test hook: the page context menu being shown now, if any (a test closes the menu it opened).
 + (nullable NSMenu*)testShownContextMenu;
+@end
+
+/// Passkey autofill (Chromium patch 0067, DewPasskeys.mm).
+@interface DewBrowser (DewPasskeys)
+/// The person picked a passkey (`id` from `browser:offersPasskeys:otherDevice:`): the page's passkey autofill request
+/// goes on with it (Dew's store asks for Touch ID). NO when the page has no request waiting (Chromium patch 0067).
+- (BOOL)selectPasskey:(NSString*)credentialID;
+/// "Use a phone or security key": the page's passkey autofill request becomes Dew's passkey card (patch 0029).
+- (BOOL)usePasskeyFromAnotherDevice;
 @end
 
 NS_ASSUME_NONNULL_END

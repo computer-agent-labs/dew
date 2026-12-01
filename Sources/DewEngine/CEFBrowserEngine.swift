@@ -519,3 +519,45 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     extensionsController.deliverSidePanelOptionsChange(identifier, tab: tab)
   }
 }
+
+// Dew's own passkey store (Chromium patch 0067): Chromium's calls go to the app's `PasskeyStoreHost`.
+extension CEFBrowserEngine: PasskeyStoreEngine {
+  var passkeyStoreAvailable: Bool { DewPasskeyStore.isSupported }
+
+  func installPasskeyStore(_ store: (any PasskeyStoreHost)?) {
+    guard DewPasskeyStore.isSupported else { return }
+    guard let store else {
+      DewPasskeyStore.setRequestHandler(nil, cancel: nil, available: nil)
+      return
+    }
+    let calls = PasskeyStoreCalls(store: store)
+    // The engine calls these on the main thread (Chromium's UI thread).
+    DewPasskeyStore.setRequestHandler({ token, kind, json in
+      MainActor.assumeIsolated { calls.start(token: token, kind: kind, json: json) }
+    }, cancel: { token in
+      MainActor.assumeIsolated { calls.cancel(token: token) }
+    }, available: {
+      MainActor.assumeIsolated { calls.store?.canVerifyPerson ?? false }
+    })
+  }
+}
+
+/// Chromium's open calls into the store: each answered once, unless Chromium cancelled it first.
+@MainActor
+private final class PasskeyStoreCalls {
+  weak var store: (any PasskeyStoreHost)?
+  private var running: [Int: Task<Void, Never>] = [:]
+
+  init(store: any PasskeyStoreHost) { self.store = store }
+
+  func start(token: Int, kind: String, json: Data) {
+    guard let store else { DewPasskeyStore.answer(token, json: Data(#"{"status":"error"}"#.utf8)); return }
+    running[token] = Task { @MainActor [weak self] in
+      let answer = await store.handle(kind: kind, json: json)
+      guard let self, self.running.removeValue(forKey: token) != nil, !Task.isCancelled else { return }
+      DewPasskeyStore.answer(token, json: answer)
+    }
+  }
+
+  func cancel(token: Int) { running.removeValue(forKey: token)?.cancel() }
+}

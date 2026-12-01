@@ -465,8 +465,10 @@ final class CEFDeviceChooserRequest: DeviceChooserRequest {
 @MainActor
 final class CEFPasskeyRequest: PasskeyRequest {
   let core: DewPasskeyRequest
-  init(core: DewPasskeyRequest) {
+  let browser: BrowserID?
+  init(core: DewPasskeyRequest, browser: BrowserID?) {
     self.core = core
+    self.browser = browser
     core.onChange = { [weak self] in self?.onChange?() }
     core.onClose = { [weak self] succeeded in self?.onClose?(succeeded) }
   }

@@ -231,7 +231,8 @@ NS_SWIFT_UI_ACTOR
 /// A site's passkey request (WebAuthn) that needs the person, a phone (QR code) or a security key, which the app shows
 /// instead of Chromium's dialog (Chromium patch 0029). `state` is patch 0029's JSON (`step`, `create`, `rpId`, `qr`,
 /// `securityKeyOnQR`, `bluetoothOn`, `offTheRecord`, `uiDisabled`, `canTryAgain`, `mechanisms` [{`type`, `name`,
-/// `displayName`}], `priorityMechanism`, `accounts` [{`name`, `displayName`}], `pin` {`minLength`, `attempts`, `error`},
+/// `displayName`, and for a passkey `source`: "dew", "icloud", "phone", "other"}], `priorityMechanism`,
+/// `accounts` [{`name`, `displayName`}], `pin` {`minLength`, `attempts`, `error`},
 /// `uvAttempts`, `bioSamples`, `bioSamplesRemaining`); it changes as the request moves on (`onChange`). `onClose`:
 /// Chromium closed it (`succeeded`: the page got its passkey). A request dropped open is cancelled.
 NS_SWIFT_UI_ACTOR
@@ -245,6 +246,22 @@ NS_SWIFT_UI_ACTOR
 - (BOOL)performAction:(NSInteger)action index:(NSInteger)index;
 /// The PIN the person typed (never logged); NO at another step.
 - (BOOL)enterPIN:(NSString*)pin;
+@end
+
+/// Dew's own passkey store (Chromium patch 0067, docs/passkeys-dew-store.md): Dew answers WebAuthn as the Mac's platform
+/// authenticator, keeping the keys itself, in place of Chrome's profile (Touch ID) authenticator. Chromium has checked
+/// the page's origin and rpId and made clientDataJSON; the app gets each call (`kind`: "list", "make" or "get", JSON with
+/// bytes in base64url) and answers it once with `answer:json:` (on the main thread, also from inside the handler). A
+/// call Chromium no longer waits for comes to `cancel` (its answer is then ignored). `available`: the Mac can verify the
+/// person (what `isUserVerifyingPlatformAuthenticatorAvailable` says). Without a handler every call answers an error.
+NS_SWIFT_UI_ACTOR
+@interface DewPasskeyStore : NSObject
+/// The engine has patch 0067 (and 0029, whose card shows the steps), and DEW_ENGINE_NO_PASSKEY_STORE isn't set.
+@property(class, nonatomic, readonly) BOOL isSupported;
++ (void)setRequestHandler:(nullable void (^)(NSInteger token, NSString* kind, NSData* json))request
+                   cancel:(nullable void (^)(NSInteger token))cancel
+                available:(nullable BOOL (^)(void))available;
++ (void)answer:(NSInteger)token json:(NSData*)json;
 @end
 
 /// A pending permission prompt. `respond` must be called exactly once; if the object is
