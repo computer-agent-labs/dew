@@ -106,6 +106,9 @@ final class DewCommands {
   /// `--workspace Agents`: the hub's pages are its threads'.
   static let agentsNotAWorkspace = Failure("Agents holds agents' threads, not pages of its own: open without --workspace, in your session "
                                            + "(dew session start makes one), and the page goes in its thread's folder there", code: 2)
+  /// `dew workspaces go Agents` from a hub session: the hub as it was, not its page (`dew go` takes the person to that).
+  static let sessionShowsItsPageWithGo = Failure("a session doesn't take the person to Agents: to show them one of your pages they asked "
+                                                  + "to see, dew go <page>; when a page needs them to do something, dew ask-human", code: 2)
 
   struct ThreadPages: Sendable {
     var workspace: UUID
@@ -669,7 +672,7 @@ extension DewCommands {
     Command(name: "tab", usage: "tab [<page>] | rename <page> [<title>] | move <page> <ws>", summary: "One page: its title, URL, state. rename gives it a name of its own (none: its site's title); move sends it to another workspace.") { dew, args in try dew.tabInfo(args) },
     Command(name: "open", usage: "open <url or search> [--side] [--background] [--workspace <ws>] [--wait] [--settled] [--timeout s]",
             summary: "Opens a new page (as a side page with --side; without switching to it with --background).") { dew, args in try await dew.open(args) },
-    Command(name: "go", usage: "go <page> [--settled] [--timeout s]", summary: "Switches to a page (and its workspace).") { dew, args in try await dew.go(args) },
+    Command(name: "go", usage: "go <page> [--settled] [--timeout s]", summary: "Switches to a page (and its workspace). In a session in Agents, one of your own pages takes the person to it in your chat: only when they asked to see it.") { dew, args in try await dew.go(args) },
     Command(name: "navigate", usage: "navigate <url or search> [--tab <page>] [--in-place] [--wait] [--settled] [--timeout s]",
             summary: "Loads a URL in a page (the active one by default).") { dew, args in try await dew.navigate(args) },
     Command(name: "back", usage: "back [--tab <page>] [--in-place] [--wait] [--settled] [--timeout s]", summary: "Goes back in a page's history.") { dew, args in try await dew.history(args, forward: false) },
@@ -983,6 +986,8 @@ extension DewCommands {
       return Output("made workspace \(Self.shortID(id))", data: ["id": id.uuidString])
     case "go", "open", "switch":
       let w = try namedWorkspace(rest, "go")
+      // A hub session's Agents is its page (`dew go`), not the hub's own main page as the person left it.
+      if sessionThread != nil, w.id == Workspace.agentsWorkspaceId { throw Self.sessionShowsItsPageWithGo }
       app.goToWorkspace(w.id)
       return Output("now in \(w.title)", data: ["id": w.id.uuidString])
     case "rename":
@@ -1141,8 +1146,12 @@ extension DewCommands {
     let began = Date()
     try requireBrowser()
     var t = try tab(args.positionals.first)
-    // A hub session's page is its own page in front, never the person's window moved.
-    if sessionThread != nil, isOwnSessionPage(t.id) { showInSession(t.id) } else { try app.goToTab(t.id) }
+    // A hub session's own page: the person taken to it, in its thread in Agents, as Needs-you's Go to it does
+    // (`AgentPresence.showPage`), so an agent can show them a page they asked to see. Not a way to ask them for
+    // something: that's `dew ask-human`. Any other page: the plain `goToTab`.
+    if AppExtras.commandLine?.goToSessionPage(self, t.id) != true {
+      try app.goToTab(t.id)
+    }
     if args.has("settled") { t = try await waitForLoad(t, timeout: timeout(args)) }
     return try await settleAfter(args, t, began: began, Output("now on \(Self.clip(t.overriddenTitle ?? t.title))", data: ["id": t.id.uuidString]))
   }
