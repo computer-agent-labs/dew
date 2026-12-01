@@ -1573,7 +1573,8 @@ enum DewAgentButton {
       guard let app else { return [] }
       // On its key the words already say "Ask Dew": the tooltip invites a question instead (`TopBarDewAgentButton`).
       if button?.keyTitle != nil { return [DewToolTip("Questions? Just ask Dew", shortcut: app.keycaps(.toggleAssistant))] }
-      return [DewToolTip("Ask Dew", shortcut: app.keycaps(.toggleAssistant)), DewToolTip("Reword page/selection")]
+      // Its click opens the chat and nothing else, so it names only that (no "Reword page/selection" line).
+      return [DewToolTip("Ask Dew", shortcut: app.keycaps(.toggleAssistant))]
     }
   }
 
