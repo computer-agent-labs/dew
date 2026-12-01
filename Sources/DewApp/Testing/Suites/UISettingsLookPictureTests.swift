@@ -18,6 +18,12 @@ private struct Opening { var syncMs: Double; var rootLayouts: Int; var rootMs: D
 ///    bound only catches a broken picture: at most 15 % off the live copy (a blank picture, or one
 ///    in the wrong appearance, is far more), and Magic's Light and Dark stills differ from each other by more than that.
 ///    Captures `settings-theme-{light,dark}-{still,live}`.
+/// 3. Each still has the app in it, in Dark and in Light: as the cards draw them (not with `DEW_SETTINGS_LIVE_PREVIEWS=1`,
+///    which draws none), and drawn from a laid-out live copy and without one (a window made for the draw, whose subviews'
+///    layers aren't in its tree yet). The app covers 37–52 % of a still's pixels and an empty still none, so each needs
+///    a quarter; the two draws of a look must match (at most 1 % of pixels apart), so a picture drawn without a live copy
+///    can't be upside down, misplaced or missing Custom's theme. Reads the stills, not the screen, so it runs in the
+///    background.
 extension UISuites {
   func addSettingsLookPictureTests(_ s: E2ESuite) {
     let shell: Set<E2ERequirement> = [.shellDriver]
@@ -76,6 +82,82 @@ extension UISuites {
       ctx.metric("settings_open.host_layout_ms", samples: warm.map(\.hostMs))
       if !SettingsLookPictures.live {
         ctx.expect(warm.allSatisfy { $0.draws == 0 }, "later openings draw no picture again", warm.map { "\($0.draws)" }.joined(separator: ","))
+      }
+    }
+
+    s.test("settings: theme pictures show the app in Dark and Light", timeout: 60, requires: shell) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let host = try ctx.unwrap(w.contentView, "the window's content")
+      let previous = app.preferences.colorScheme
+      defer {
+        env.modals.dismiss()
+        SettingsLookPictures.reset()
+        app.preferences.colorScheme = previous
+        app.updatePalette()
+      }
+      let least = 0.25, apart = 0.01
+      let width = ThemePickerRow.pictureWidth
+      for scheme in [ColorSchemeSetting.dark, .light] {
+        app.preferences.colorScheme = scheme
+        app.updatePalette()
+        await ctx.sleep(0.4)
+        let dark = scheme == .dark
+        @MainActor func key(_ look: ColorSchemeSetting) -> SettingsLookPictures.Key {
+          SettingsLookPictures.Key(look: look, width: width, dark: dark, scale: w.backingScaleFactor,
+                                   custom: look == .custom ? app.palette.customTheme : nil)
+        }
+        @MainActor func stills(_ look: ColorSchemeSetting, _ how: String) -> [CGImage] {
+          let images = SettingsLookPictures.stills(for: key(look)) ?? []
+          let inked = images.map { Self.inkedFraction($0) }
+          let shown = inked.map { String(format: "%.1f %%", $0 * 100) }.joined(separator: ", ")
+          ctx.log("\(scheme.rawValue) \(look.rawValue) (\(how)): app on \(shown) of the picture")
+          ctx.expect(!inked.isEmpty && inked.allSatisfy { $0 >= least },
+                     "\(look.rawValue)'s picture shows the app in \(scheme.rawValue) (\(how))", shown.isEmpty ? "no picture" : shown)
+          return images
+        }
+        if SettingsLookPictures.liveFromEnvironment {
+          ctx.log("DEW_SETTINGS_LIVE_PREVIEWS=1: the cards draw no stills, so only the draws below are checked")
+        } else {
+          SettingsLookPictures.reset()
+          env.modals.present(.accountPreferences(.general))
+          _ = try await ctx.visibleControl("preferences.theme.custom", in: w, "Custom's card", scrollingIn: "preferences.general.list")
+          try await ctx.waitUntil("each look's picture is drawn for \(scheme.rawValue)", timeout: 5) {
+            SettingsLookPictures.drawnCount(dark: dark) == ColorSchemeSetting.allCases.count
+          }
+          for look in ColorSchemeSetting.allCases { _ = stills(look, "the cards") }
+          env.modals.dismiss()
+          try await ctx.waitUntil("Settings closed", timeout: 2) { env.modals.modal == nil }
+        }
+        for look in ColorSchemeSetting.allCases {
+          // A live copy as the card shows it, laid out and through a display cycle, so its layers are in its tree, and the
+          // draw must take it (else both draws would be fresh and match without testing anything).
+          let live = SetupLookThumbnail(app: app, look: look, spec: .example, magicTint: SetupLookThumbnail.defaultMagicTint, width: width)
+          live.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+          live.frame = CGRect(origin: .zero, size: SettingsLookPictures.pictureSize(width: width))
+          host.addSubview(live)
+          live.layoutSubtreeIfNeeded()
+          try await ctx.waitUntil("\(look.rawValue)'s live copy has its layers in its tree", timeout: 2) {
+            let apps = Self.appViews(in: live)
+            return !apps.isEmpty && apps.allSatisfy { $0.layer?.sublayers?.isEmpty == false }
+          }
+          SettingsLookPictures.reset()
+          let lentBefore = SettingsLookPictures.lentDraws
+          SettingsLookPictures.drawStills(key(look), app: app, on: host, live: live)
+          ctx.expect(SettingsLookPictures.lentDraws == lentBefore + 1, "\(look.rawValue)'s still is drawn from its live copy")
+          let lent = stills(look, "from its live copy")
+          live.removeFromSuperview()
+          SettingsLookPictures.reset()
+          SettingsLookPictures.drawStills(key(look), app: app, on: host, live: nil)
+          let made = stills(look, "no live copy")
+          let differing = zip(lent, made).map { Self.differingFraction($0, $1) }
+          let shown = differing.map { String(format: "%.2f %%", $0 * 100) }.joined(separator: ", ")
+          ctx.log("\(scheme.rawValue) \(look.rawValue): the two draws differ on \(shown) of pixels")
+          ctx.expect(lent.count == made.count && differing.allSatisfy { $0 <= apart },
+                     "\(look.rawValue)'s picture without a live copy matches its live copy's in \(scheme.rawValue)",
+                     "\(shown) (limit \(Int(apart * 100)) %; \(lent.count) vs \(made.count) windows)")
+        }
       }
     }
 
@@ -155,5 +237,43 @@ extension UISuites {
         ctx.expect(false, "Magic's Light and Dark stills were captured", "missing")
       }
     }
+  }
+}
+
+extension UISuites {
+  /// The app windows (`PreviewWindow`) in `view`'s tree.
+  @MainActor static func appViews(in view: NSView) -> [PreviewWindow] {
+    view.subviews.flatMap { ($0 as? PreviewWindow).map { [$0] } ?? appViews(in: $0) }
+  }
+
+  /// `image` as 8-bit sRGB RGBA pixels (premultiplied).
+  static func rgba(_ image: CGImage) -> [UInt8] {
+    let width = image.width, height = image.height
+    var pixels = [UInt8](repeating: 0, count: width * height * 4)
+    pixels.withUnsafeMutableBytes { buffer in
+      guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+      context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    }
+    return pixels
+  }
+
+  /// The share of `image`'s pixels with anything drawn on them (alpha over 10 %).
+  static func inkedFraction(_ image: CGImage) -> Double {
+    let pixels = rgba(image), count = image.width * image.height
+    guard count > 0 else { return 0 }
+    var inked = 0
+    for i in 0..<count where pixels[i * 4 + 3] > 25 { inked += 1 }
+    return Double(inked) / Double(count)
+  }
+
+  /// The share of pixels where `a` and `b` differ by more than 10 in a channel (1 when their sizes differ).
+  static func differingFraction(_ a: CGImage, _ b: CGImage) -> Double {
+    guard a.width == b.width, a.height == b.height, a.width * a.height > 0 else { return 1 }
+    let p = rgba(a), q = rgba(b), count = a.width * a.height
+    var differing = 0
+    for i in 0..<count where (0..<4).contains(where: { abs(Int(p[i * 4 + $0]) - Int(q[i * 4 + $0])) > 10 }) { differing += 1 }
+    return Double(differing) / Double(count)
   }
 }

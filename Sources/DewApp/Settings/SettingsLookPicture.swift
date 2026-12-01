@@ -275,8 +275,9 @@ final class SettingsLookPicture: NSView {
 
   /// Each look's windows' app (`faces`, `PreviewWindow`); their frame, edge and shadow are drawn live.
   private static var cache: [Key: [CGImage]] = [:]
-  /// Pictures drawn, and their main-thread time (tests, the perf harness).
+  /// Pictures drawn, and their main-thread time (tests, the perf harness); and how many were drawn from a live copy.
   static private(set) var draws = 0
+  static private(set) var lentDraws = 0
   static private(set) var drawMs = 0.0
 
   static func stills(for key: Key) -> [CGImage]? { cache[key] }
@@ -306,11 +307,12 @@ final class SettingsLookPicture: NSView {
     }
   }
 
-  /// The example the app in `face` shows: `SetupThumbWindow.show`'s spec (the look's tint on the frame; no
-  /// highlights, overlay, toast, rows or veil).
+  /// The example the app in `face` shows: `SetupThumbWindow.show`'s spec (the look's tint on the frame, Custom's theme
+  /// for its new page; no highlights, overlay, toast, rows or veil).
   static func appSpec(_ face: Face) -> SetupPreviewSpec {
     var spec = SetupPreviewSpec.example
     spec.frameTint = face.tint.map { SetupPreviewColor($0) }
+    spec.customTheme = face.custom
     spec.highlights = []
     spec.overlay = nil
     spec.toast = nil
@@ -340,8 +342,8 @@ final class SettingsLookPicture: NSView {
     let shownFaces = faces(key)
     // The live copy only once it has its tile's size: one not laid out yet (0 × 0 before the window's first layout)
     // would cache a blank still till the key changes. System's lends both its windows (light, then dark), as they come
-    // in its tree: a fresh one drew blank there (29.7 % of the System still off its live copy, the two frames without
-    // their app).
+    // in its tree. Without a live copy to lend, a fresh window is made for the draw (`picture` draws its subviews,
+    // whose layers aren't in its tree yet).
     var lent: [PreviewWindow] = []
     if let live, live.look == key.look, live.superview === host, live.bounds.size == size {
       lent = appViews(in: live)
@@ -371,6 +373,7 @@ final class SettingsLookPicture: NSView {
     cache = cache.filter { $0.key.look != key.look || $0.key.dark != key.dark || $0.key.width != key.width || $0.key.scale != key.scale }
     cache[key] = images
     draws += 1
+    if !lent.isEmpty { lentDraws += 1 }
     drawMs += (CACurrentMediaTime() - t0) * 1000
   }
 
@@ -384,7 +387,7 @@ final class SettingsLookPicture: NSView {
   }
 
   /// Draws every layer under `layer` that waits for its display (a canvas made this turn draws only at the commit, and
-  /// `render(in:)` takes what a layer holds now).
+  /// `render(in:)` takes what a layer holds now). `render(_:in:)` calls it for each view's layer.
   private static func displayTree(_ layer: CALayer) {
     layer.displayIfNeeded()
     for sublayer in layer.sublayers ?? [] { displayTree(sublayer) }
@@ -397,9 +400,8 @@ final class SettingsLookPicture: NSView {
   private static func picture(of view: NSView, size: CGSize, scale: CGFloat) -> CGImage? {
     view.layoutSubtreeIfNeeded()
     view.displayIfNeeded()
-    if let layer = view.layer { displayTree(layer) }
     let width = Int((size.width * scale).rounded()), height = Int((size.height * scale).rounded())
-    guard let layer = view.layer, width > 0, height > 0,
+    guard view.layer != nil, width > 0, height > 0,
           let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
@@ -407,8 +409,37 @@ final class SettingsLookPicture: NSView {
     // The app is flipped: it draws top-down.
     context.translateBy(x: 0, y: size.height)
     context.scaleBy(x: 1, y: -1)
-    layer.render(in: context)
+    render(view, in: context)
     return context.makeImage()
+  }
+
+  /// Draws `view`'s layer, then each subview whose layer isn't in that layer's tree yet, at its frame. AppKit puts a
+  /// subview's layer under its superview's only in a later display cycle, so a window made for a still this turn has a
+  /// backing layer with no sublayers at all, and `render(in:)` alone draws it clear. The context runs the way `view`
+  /// does (top-down when it's flipped), so a subview goes at its frame's origin, turned over when it runs the other
+  /// way. A layer in a flipped view's tree draws its contents (text, icons, the page's picture) top-down, which it takes
+  /// from the layers above it (`contentsAreFlipped()`); one not in the tree yet has none above it and would draw them
+  /// upside down, so for the draw it's flipped itself. `render(in:)` applies each layer's own opacity. A subview's
+  /// bounds are taken to be its frame's size at the origin, as in the app picture's windows: a scaled or shifted bounds
+  /// isn't drawn that way.
+  private static func render(_ view: NSView, in context: CGContext) {
+    guard !view.isHidden, view.alphaValue > 0, let layer = view.layer else { return }
+    displayTree(layer)
+    layer.render(in: context)
+    for subview in view.subviews where subview.layer?.superlayer !== layer {
+      let frame = subview.frame
+      context.saveGState()
+      context.translateBy(x: frame.minX, y: frame.minY)
+      if subview.isFlipped != view.isFlipped {
+        context.translateBy(x: 0, y: frame.height)
+        context.scaleBy(x: 1, y: -1)
+      }
+      let flips = subview.isFlipped && subview.layer?.contentsAreFlipped() == false
+      if flips { subview.layer?.isGeometryFlipped = true }
+      render(subview, in: context)
+      if flips { subview.layer?.isGeometryFlipped = false }
+      context.restoreGState()
+    }
   }
 
   /// The Custom theme's grain over `size` at `scale` (`SetupThumbWindow`'s, whose copy is private): the tile repeated,
