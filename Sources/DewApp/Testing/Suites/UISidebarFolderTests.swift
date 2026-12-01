@@ -396,7 +396,8 @@ extension UISuites {
       let (d, w) = try await ctx.shell()
       await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      let t = try await ctx.workspace(d, "Folder hold", tree: [("a", []), ("b", []), ("c", []), ("d", []), ("e", []), ("f", [])])
+      let t = try await ctx.workspace(d, "Folder hold", tree: [("a", []), ("b", []), ("c", []), ("d", []), ("e", []), ("f", []),
+                                                               ("g", ["g1"])])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
       @MainActor func page(_ name: String) throws -> BrowserTab { try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == t[name] }, name) }
       let a = try page("a"), b = try page("b"), c = try page("c"), dd = try page("d"), e = try page("e"), f = try page("f")
@@ -479,6 +480,20 @@ extension UISuites {
       await g.release()
       try await ctx.waitUntil("a at the closed folder's end", timeout: 3) { FolderLayout.pages(in: closed) == [e, f, a] }
       ctx.expect(closed.isCollapsed, "the closed folder stays closed")
+      await E2EInput.settle(0.3)
+
+      // 4. A subpage held on the open folder's row: its slot's dots go with the slot (before the fix the held slot kept
+      //    them).
+      let g1 = try page("g1")
+      g = try await pickUp(t["g1"])
+      lit = await hold(g, onto: { folderRow(open) }) { app.sidebar.tabDrag?.folderTarget === open }
+      try ctx.require(lit, "the open folder's row lights for g1")
+      await ctx.sleep(0.2)
+      ctx.capture(w, "folders-hold-subpage-dots")
+      ctx.expect(slotRow(g1)?.slotOutlineDrawnForTesting == false && slotRow(g1)?.subpageDotsDrawnForTesting == false,
+                 "held: g1's slot and its dots undrawn")
+      await g.release()
+      try await ctx.waitUntil("g1 at the open folder's end", timeout: 3) { FolderLayout.folder(of: g1) === open }
       await E2EInput.settle(0.3)
     }
 

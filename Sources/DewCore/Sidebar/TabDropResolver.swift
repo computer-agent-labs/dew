@@ -69,8 +69,8 @@ public enum TabDropResolver {
   }
 
   /// The pages (the selection's roots) dropped on Main page `target`'s row make a folder with it: right after it and
-  /// its subpages, then a folder of it and them where it was, named "New Folder"; `target` in a folder already, they
-  /// join that folder there instead (one level of folders). From Side too (they come to Main), a side page leaving its
+  /// its subpages, then a folder of it and them where it was, named "New Folder". A page in a folder isn't held
+  /// (`TabDragSession.updateAttach`: folders don't nest). From Side too (they come to Main), a side page leaving its
   /// pair. One Undo: the pages' places and the folder made.
   static func dropOnPage(_ target: BrowserTab, session: TabDragSession, actions: BrowserActions) -> Outcome {
     guard let workspace = target.workspace, FolderLayout.isMain(target), !session.isSelected(target) else { return .cancelled }
@@ -80,7 +80,7 @@ public enum TabDropResolver {
       leavePair(session)
       let slot = DropSlot(tab: workspace.runEnd(of: target), above: false)
       _ = dropPages(session, actions: actions, at: slot, sub: false)
-      if target.membership == nil, case .folder(let folder)? = actions.group([target] + session.roots) { made = folder }
+      if FolderLayout.membership(of: target) == nil, case .folder(let folder)? = actions.group([target] + session.roots) { made = folder }
     }
     guard moves.changed || made != nil else { return .cancelled }
     moves.noteMoved(by: actions)

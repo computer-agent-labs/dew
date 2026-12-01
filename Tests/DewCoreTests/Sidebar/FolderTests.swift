@@ -194,8 +194,8 @@ final class FolderLayoutTests: XCTestCase {
   }
 
   /// A page held on the middle of another Main page's row makes a folder: at the drop a folder of the two where that
-  /// page was, for its rename; several pages too, a side page among them coming to Main; onto a page in a folder they
-  /// join it right after that page. One Undo each, the folder made going with it.
+  /// page was, for its rename; several pages too, a side page among them coming to Main; a page in a folder doesn't hold
+  /// (folders don't nest). One Undo each, the folder made going with it.
   func testPagesDroppedOnAPagesRowMakeAFolderThereOrJoinItsFolder() throws {
     let a = tab("a"); let b = tab("b"); let c = tab("c"); let d = tab("d"); let e = tab("e")
     let s = tab("s")
@@ -227,16 +227,29 @@ final class FolderLayoutTests: XCTestCase {
     effects.performUndo()
     XCTAssertTrue(ws.folders.isEmpty && s.displayInSideView, "one Undo: no folder, s back in Side")
 
-    // Onto a page in a folder: they join it, right after that page; no new folder.
+    // Onto a page in a folder: no hold (folders don't nest): its row places the page as between any two pages, and the
+    // drop goes where the slot shows.
     let h = folder("H")
     put(b, in: h)
     put(c, in: h)
-    let join = TabDragSession(draggingTab: a)
-    _ = join.updateAttach(over: b, fractionY: 0.5, now: t0, allowed: anyPage)
-    _ = join.updateAttach(over: b, fractionY: 0.5, now: t0 + TabDragSession.attachDwell + 0.01, allowed: anyPage)
-    XCTAssertEqual(TabDropResolver.dropOnList(join, actions: actions), .reordered)
-    XCTAssertEqual(ws.folders.count, 1)
-    XCTAssertEqual(shown, ["[H]", "b", "a", "c", "d", "e"])
+    let inFolder = TabDragSession(draggingTab: a)
+    _ = inFolder.updateVertical(over: b, fractionY: 0.75)
+    let slot = inFolder.draggedPosition
+    XCTAssertFalse(inFolder.updateAttach(over: b, fractionY: 0.5, now: t0, allowed: anyPage).holding, "no hold in a folder")
+    XCTAssertFalse(inFolder.updateAttach(over: b, fractionY: 0.5, now: t0 + TabDragSession.attachDwell + 0.01, allowed: anyPage).attaching)
+    XCTAssertNil(inFolder.attachTarget, "b's row never lights")
+    XCTAssertTrue(inFolder.showsSlot, "the slot still shows")
+    XCTAssertEqual(inFolder.draggedPosition, slot)
+
+    // A page whose folder id no longer resolves (its folder removed on another Mac) shows loose and holds as one: the
+    // drop makes a folder of it and the dragged page (re-review).
+    e.setMembership(FolderMembership(folderID: UUID()))
+    let dangling = TabDragSession(draggingTab: a)
+    _ = dangling.updateAttach(over: e, fractionY: 0.5, now: t0, allowed: anyPage)
+    XCTAssertTrue(dangling.updateAttach(over: e, fractionY: 0.5, now: t0 + TabDragSession.attachDwell + 0.01, allowed: anyPage).attaching,
+                  "a dangling folder id holds like a loose page")
+    guard case .madeFolder(let id3) = TabDropResolver.dropOnList(dangling, actions: actions) else { return XCTFail("a folder of e and a") }
+    XCTAssertEqual([e, a].map { FolderLayout.folder(of: $0)?.id }, [id3, id3])
     _ = d
   }
 
@@ -319,12 +332,27 @@ final class FolderLayoutTests: XCTestCase {
     TabDropResolver.dropOnList(u, actions: actions)
     XCTAssertEqual(FolderLayout.pages(in: bare), [a])
 
-    // A folder dragged by its row never holds, nor does a folder hold its own pages (held left there, they come out).
+    // A folder dragged by its row never holds.
     let byRow = TabDragSession(draggingFolder: closed)
     XCTAssertFalse(byRow.updateFolderHold(over: open, fractionY: 0.5, now: t0).holding)
+
+    // Its own folder's row holds as any folder's: d to the closed folder's end, the folder still closed.
+    XCTAssertEqual(FolderLayout.pages(in: closed), [d, e])
     let own = TabDragSession(draggingTab: d)
-    XCTAssertFalse(own.updateFolderHold(over: closed, fractionY: 0.5, now: t0).holding, "d's own folder")
-    _ = (b, c)
+    _ = own.updateFolderHold(over: closed, fractionY: 0.5, now: t0)
+    XCTAssertTrue(own.updateFolderHold(over: closed, fractionY: 0.5, now: lit).attaching, "d's own folder lights")
+    XCTAssertTrue(own.folderTarget === closed)
+    TabDropResolver.dropOnList(own, actions: actions)
+    XCTAssertEqual(FolderLayout.pages(in: closed), [e, d], "d at its end")
+    XCTAssertTrue(closed.isCollapsed)
+    // Some pages in it, some not: the same, all at its end.
+    ws.liveState.selection = [b, d]
+    let some = TabDragSession(draggingTab: b)
+    _ = some.updateFolderHold(over: open, fractionY: 0.5, now: t0)
+    XCTAssertTrue(some.updateFolderHold(over: open, fractionY: 0.5, now: lit).attaching, "b's own folder, d from another")
+    TabDropResolver.dropOnList(some, actions: actions)
+    XCTAssertEqual(FolderLayout.pages(in: open), [c, b, d], "both at its end")
+    XCTAssertEqual(FolderLayout.pages(in: closed), [e])
   }
 
   /// In a folder's left indent no hold starts, so a page held left out of its folder stays
@@ -351,18 +379,19 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertTrue(s.showsSlot)
     _ = s.updateFolderHold(over: g, fractionY: 0.5, now: t0)
     XCTAssertFalse(s.updateFolderHold(over: g, fractionY: 0.5, now: lit).holding, "nor on a folder's row")
+    XCTAssertFalse(s.updateFolderHold(over: f, fractionY: 0.5, now: lit).holding, "nor on its own folder's")
     XCTAssertNil(s.folderTarget)
     TabDropResolver.dropOnList(s, actions: actions)
     XCTAssertNil(FolderLayout.folder(of: m), "dropped out of F")
 
-    // Right of the indent: b's middle holds again.
+    // Right of the indent: G's row holds again (a page in a folder, as b, never holds).
     let r = TabDragSession(draggingTab: a)
     _ = r.updateVertical(over: b, fractionY: 0.8)
     _ = r.updateFolderExit(left: true)
     _ = r.updateFolderExit(left: false)
-    _ = r.updateAttach(over: b, fractionY: 0.5, now: t0, allowed: anyPage)
-    XCTAssertTrue(r.updateAttach(over: b, fractionY: 0.5, now: lit, allowed: anyPage).attaching)
-    XCTAssertTrue(r.attachTarget === b)
+    _ = r.updateFolderHold(over: g, fractionY: 0.5, now: t0)
+    XCTAssertTrue(r.updateFolderHold(over: g, fractionY: 0.5, now: lit).attaching)
+    XCTAssertTrue(r.folderTarget === g)
     _ = c
   }
 
@@ -395,7 +424,7 @@ final class FolderLayoutTests: XCTestCase {
     fresh.leaveTargets()
     fresh.updateOverFolderRow(f, fractionY: 0.5)
     XCTAssertEqual(fresh.draggedPosition?.membership, FolderMembership(folderID: f.id))
-    // Its own folder's page (it can't hold that): the middle places it as before, into it.
+    // Its own folder's page (it holds there too, once lit): until then the middle places it as before, into it.
     let own = TabDragSession(draggingTab: c)
     own.updateOverFolderRow(f, fractionY: 0.2)
     own.updateOverFolderRow(f, fractionY: 0.5)

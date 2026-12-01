@@ -1337,13 +1337,13 @@ final class TabRow: NSView {
         let drag = dragged ? inputs.drag : nil
         dragLit = drag?.lit == true
         dragHeld = drag?.held == true
-        slotSubTab = dragLit ? drag?.subTab : nil
+        slotSubTab = dragLit || dragHeld ? drag?.subTab : nil
       } else {
         // The slot isn't drawn while a row is held, as `RowInputs.Drag`.
         let session = dragged ? app.sidebar.tabDrag : nil
         dragLit = session?.showsSlot ?? false
         dragHeld = session.map { $0.draggedPosition != nil && $0.holdsRow } ?? false
-        slotSubTab = dragLit ? app.sidebar.tabDrag?.draggedIsSubTab : nil
+        slotSubTab = dragLit || dragHeld ? app.sidebar.tabDrag?.draggedIsSubTab : nil
       }
       // The page's title, address, favicon and load as the list's feed took them (`TabRow.feed`; observed there, not
       // on the page), else the page's own.
@@ -1526,6 +1526,7 @@ final class TabRow: NSView {
   func drawsStaleDepth(card: SidebarRow.CardEdges?) -> Bool { AgentHub.drawsAsSubTab(tab, card: card) != isSubTab }
   /// E2E: whether the row draws its page as a subpage (indented, with the connector).
   var drawnAsSubpageForTesting: Bool { shownIsSubTab }
+  var subpageDotsDrawnForTesting: Bool { !subTabDots.isHidden && subTabDots.opacity > 0 }
 
   // MARK: State (TabRow's)
 
@@ -2221,13 +2222,13 @@ final class TabRow: NSView {
   ///
   /// It comes and goes with the depth's slide (a fade on the 0.1 s ease), and at once otherwise.
   private func layoutSubTabDots(appearance: NSAppearance, motion: Animation?) {
-    guard shownIsSubTab else {
+    guard drawsSubTabDots else {
       if let motion, !subTabDots.isHidden {
         // Fades where it was, then goes.
         LayerMotion.set(subTabDots, "opacity", to: 0, animation: motion)
         dotsHide?.cancel()
         let hide = DispatchWorkItem { [weak self] in
-          guard let self, !self.shownIsSubTab else { return }
+          guard let self, !self.drawsSubTabDots else { return }
           self.subTabDots.isHidden = true
           self.dotsHide = nil
         }
@@ -2266,6 +2267,10 @@ final class TabRow: NSView {
     }
     LayerMotion.set(subTabDots, "opacity", to: opacity, animation: appearing ? motion : nil)
   }
+
+  /// A held row hides the slot (`dragHeld`), its depth's dots with it; they come back with the slot (
+  /// the drop preview hides, the subpage indicator doesn't).
+  private var drawsSubTabDots: Bool { shownIsSubTab && !(shown.dragged && shown.dragHeld) }
 
   /// Hides the dots once their fade out has run (a depth change in place).
   private var dotsHide: DispatchWorkItem?

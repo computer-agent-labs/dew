@@ -245,16 +245,19 @@ public final class TabDragSession {
   }
 
   /// Over row `tab`: the page (or the selection), from either section, held over the middle of a main page's row (30–70 %
-  /// of its height) for `attachDwell` would make a folder with it (`allowed`: the caller's rule). Returns whether it's
-  /// over such a middle (`holding`: the slot isn't moved meanwhile, so the row stays under the pointer; outside the band
-  /// the row's halves place it as usual, `updateVertical`), whether it would attach now, and whether that changed (a
-  /// haptic). Held but not yet attaching, `waitLeft` says when it will: the caller tracks the pointer again then, as a
-  /// still pointer sends no events.
+  /// of its height), not in a folder, for `attachDwell` would make a folder with it (`allowed`: the caller's rule).
+  /// Returns whether it's over such a middle (`holding`: the slot isn't moved meanwhile, so the row stays under the
+  /// pointer; outside the band the row's halves place it as usual, `updateVertical`), whether it would attach now, and
+  /// whether that changed (a haptic). Held but not yet attaching, `waitLeft` says when it will: the caller tracks the
+  /// pointer again then, as a still pointer sends no events.
   /// `y`: the pointer's height in the window, for `holdSettle` (nil: not checked).
   public func updateAttach(over tab: BrowserTab, fractionY: Double, y: Double? = nil, now: Date = Date(),
                            allowed: (BrowserTab, BrowserTab) -> Bool)
     -> (holding: Bool, attaching: Bool, changed: Bool, waitLeft: TimeInterval) {
+    // A page in a folder: no folder with it (folders don't nest), so its row places the page as any other. In one as
+    // the list shows it: a folder id that no longer resolves (its folder removed on another Mac) is a loose page.
     guard Self.isRowMiddle(fractionY), !movesGroup, !inFolderIndent, !tab.displayInSideView,
+          FolderLayout.membership(of: tab) == nil,
           !isSelected(tab), let draggingTab, allowed(draggingTab, tab) else {
       return (false, false, releaseHold(), 0)
     }
@@ -289,14 +292,18 @@ public final class TabDragSession {
     return (true, ready, true, waitLeft)
   }
 
-  /// Folder `folder`'s row can hold this drag (`updateFolderHold`): pages, not a folder or divider dragged by its row; not
-  /// in its left indent (`inFolderIndent`); not in Agents; not pages all in it already (going in changes nothing, and
-  /// held left there they come out of it, `updateFolderExit`).
+  /// Folder `folder`'s row can hold this drag (`updateFolderHold`): pages, not a folder or divider dragged by its row;
+  /// not in its left indent (`inFolderIndent`: held left there they come out of it, `updateFolderExit`); not in Agents.
+  /// Pages already in it too, as any folder: held, they go to its end.
   private func canHold(_ folder: PageFolder) -> Bool {
-    guard !movesGroup, !inFolderIndent, draggingTab != nil, let ws = folder.workspace, ws === workspace, !ws.isAgents else {
-      return false
-    }
-    return !roots.allSatisfy { FolderLayout.folder(of: $0) === folder }
+    guard !movesGroup, !inFolderIndent, draggingTab != nil, let ws = folder.workspace, ws === workspace else { return false }
+    return !ws.isAgents
+  }
+
+  /// The dragged pages are all in `folder` already: until its row lights, its middle places them as before
+  /// (`updateOverFolderRow`), a closed folder's keeping its only page in it.
+  private func allIn(_ folder: PageFolder) -> Bool {
+    roots.allSatisfy { FolderLayout.folder(of: $0) === folder }
   }
 
   /// Places the page by folder `folder`'s row (`updateOverFolder`, the folder exit) while it's held on its middle and not
@@ -460,10 +467,11 @@ public final class TabDragSession {
   /// (`updateFolderHold`), keeps the slot the page had until it lights, as a page row's does (`updateAttach`): nothing
   /// moves under the pointer, and no slot shows "into" before the folder does (coming up onto a folder,
   /// "before it turns to a folder preview, it turns to a subpage preview first"). With no slot yet, the row gives it one.
-  /// A row that can't hold this drag (its own pages, a dragged folder, its left indent) places it as before.
+  /// A row that can't hold this drag (a dragged folder, its left indent) places it as before, and so does the folder the
+  /// pages are all in already: its middle keeps them in it (2026-11-30) until it lights.
   @discardableResult
   public func updateOverFolderRow(_ folder: PageFolder, fractionY: Double) -> Bool {
-    if Self.isRowMiddle(fractionY), draggedPosition != nil, folder !== draggedFolder, canHold(folder) { return false }
+    if Self.isRowMiddle(fractionY), draggedPosition != nil, folder !== draggedFolder, canHold(folder), !allIn(folder) { return false }
     return updateOverFolder(folder, fractionY: fractionY)
   }
 
