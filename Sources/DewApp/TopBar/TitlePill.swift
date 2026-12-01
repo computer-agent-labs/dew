@@ -1434,7 +1434,9 @@ final class TitlePill: NSView {
       let stack = CGRect(x: shownCrumb, y: 0, width: 15 + 4 + textWidth, height: height)
       let wordsFrame = CGRect(x: shownCrumb + 19, y: (height - textHeight) / 2, width: textWidth, height: textHeight)
       if words {
-        restTitle.update(s.title, size: 13, weight: .medium, color: NSColor.labelColor.opacity(textOpacity),
+        // The label's own words, as measured (`measuredWords`): a thread not asked anything yet reads "New chat" there, not
+        // its agent's name (`AgentThreadTitle.shown`); drawn from `s.title`, "Dew Agent" was cut to the width of "New chat".
+        restTitle.update(title.attributedStringValue.string, size: 13, weight: .medium, color: NSColor.labelColor.opacity(textOpacity),
                          frame: wordsFrame, centre: CGPoint(x: stack.midX, y: stack.midY), appearance: appearance, scale: scale,
                          animation: layoutMotion)
       } else {
