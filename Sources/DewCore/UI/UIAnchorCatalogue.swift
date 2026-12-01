@@ -138,7 +138,7 @@ extension UIAnchors {
     "high-refresh-rate": SettingPlace("High refresh rate (120 FPS)", .advanced),
     "hardware-video-on-youtube": SettingPlace("Hardware video on YouTube", .advanced),
     "preload-top-sites": SettingPlace("Preload top sites while typing", .advanced),
-    "classic-sidebar": SettingPlace(Preferences.classicSidebarTitle(), .advanced),
+    "classic-sidebar": SettingPlace(Preferences.classicSidebarTitle(), .advanced, shownWhen: "for the accounts in its test cohort"),
     "play-protected-video-with-webkit": SettingPlace("Play protected video with WebKit", .advanced),
     "developer-mode": SettingPlace("Developer mode", .advanced, shownWhen: "in a dev build, or for testers"),
     "ai": SettingPlace("AI", .dewAgent),
