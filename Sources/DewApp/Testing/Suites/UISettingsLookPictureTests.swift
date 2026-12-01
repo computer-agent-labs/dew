@@ -106,7 +106,8 @@ extension UISuites {
         let dark = scheme == .dark
         @MainActor func key(_ look: ColorSchemeSetting) -> SettingsLookPictures.Key {
           SettingsLookPictures.Key(look: look, width: width, dark: dark, scale: w.backingScaleFactor,
-                                   custom: look == .custom ? app.palette.customTheme : nil)
+                                   custom: look == .custom ? app.palette.customTheme : nil,
+                                   workspaceRow: app.preferences.lockedSectionEnabled)
         }
         @MainActor func stills(_ look: ColorSchemeSetting, _ how: String) -> [CGImage] {
           let images = SettingsLookPictures.stills(for: key(look)) ?? []
@@ -133,7 +134,9 @@ extension UISuites {
         for look in ColorSchemeSetting.allCases {
           // A live copy as the card shows it, laid out and through a display cycle, so its layers are in its tree, and the
           // draw must take it (else both draws would be fresh and match without testing anything).
-          let live = SetupLookThumbnail(app: app, look: look, spec: .example, magicTint: SetupLookThumbnail.defaultMagicTint, width: width)
+          var spec = SetupPreviewSpec.example
+          spec.workspaceRow = app.preferences.lockedSectionEnabled
+          let live = SetupLookThumbnail(app: app, look: look, spec: spec, magicTint: SetupLookThumbnail.defaultMagicTint, width: width)
           live.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
           live.frame = CGRect(origin: .zero, size: SettingsLookPictures.pictureSize(width: width))
           host.addSubview(live)
@@ -158,6 +161,33 @@ extension UISuites {
                      "\(look.rawValue)'s picture without a live copy matches its live copy's in \(scheme.rawValue)",
                      "\(shown) (limit \(Int(apart * 100)) %; \(lent.count) vs \(made.count) windows)")
         }
+      }
+
+      // The sidebar the person has (the workspace row with the Locked section, as tests start; the workspace column with
+      // Classic sidebar on): turning Classic sidebar on while Settings is open draws the cards again with the column, and
+      // the two pictures differ.
+      if !SettingsLookPictures.liveFromEnvironment {
+        let row = app.preferences.lockedSectionEnabled
+        try ctx.require(row, "the sidebar people have to start from")
+        let dark = ColorMath.isDark(w.effectiveAppearance)
+        @MainActor func light(_ row: Bool) -> [CGImage]? {
+          SettingsLookPictures.stills(for: SettingsLookPictures.Key(look: .light, width: width, dark: dark, scale: w.backingScaleFactor,
+                                                                    custom: nil, workspaceRow: row))
+        }
+        SettingsLookPictures.reset()
+        env.modals.present(.accountPreferences(.general))
+        _ = try await ctx.visibleControl("preferences.theme.custom", in: w, "Custom's card", scrollingIn: "preferences.general.list")
+        try await ctx.waitUntil("Light's picture of the sidebar the person has", timeout: 5) { light(row) != nil }
+        // Kept now: a card keeps the latest picture only, so the other sidebar's replaces it.
+        let a = try ctx.unwrap(light(row)?.first, "the first picture")
+        await ctx.classicSidebarOn()
+        try await ctx.waitUntil("Light's picture drawn again with the other sidebar", timeout: 5) { light(!row) != nil }
+        let b = try ctx.unwrap(light(!row)?.first, "the second")
+        let apart = Self.differingFraction(a, b)
+        ctx.log(String(format: "Light: the column and the workspace row pictures differ on %.2f %% of pixels", apart * 100))
+        ctx.expect(apart > 0.01, "the picture follows the sidebar", String(format: "%.2f %%", apart * 100))
+        env.modals.dismiss()
+        try await ctx.waitUntil("Settings closed", timeout: 2) { env.modals.modal == nil }
       }
     }
 

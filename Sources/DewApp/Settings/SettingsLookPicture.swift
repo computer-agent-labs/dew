@@ -8,9 +8,10 @@ import QuartzCore
 /// bar, workspaces, applets, title, page) built at full size and scaled down, two of them for System. The page is made
 /// again on each opening of Settings, so five cards built six of those every time. Here the app in each window of a
 /// picture (`PreviewWindow`, cut to the picture's rect) is drawn once into an image at the picture's pixel scale (per
-/// look, appearance, width, screen scale and the Custom theme) and shown as that image, one layer per window; a change
-/// of any of those draws it again. The Locked section isn't in the key: it only moves New Page in the example's list,
-/// which the picture leaves out (`items = []`). Each window's frame (its fill: white 96.5 % / 15 % or the Custom
+/// look, appearance, width, screen scale, the Custom theme and the sidebar) and shown as that image, one layer per
+/// window; a change of any of those draws it again. The sidebar is the one the person has, as setup's and the sign-in
+/// card's pictures show it: the workspace row with Classic sidebar off, the workspace column with it on
+/// (`SetupPreviewSpec.workspaceRow`). Each window's frame (its fill: white 96.5 % / 15 % or the Custom
 /// theme's gradient and grain, the look's tint over it), its r6 continuous corners, its 1 pt edge and its shadow (black
 /// 10 %, r3, 1 down) stay live round the image, as `SetupThumbWindow` draws them; System's dark window, with its
 /// shadow, shows right of the sidebar's middle (35 %), as live. Nothing in the picture moves or follows the pointer
@@ -48,12 +49,17 @@ final class SettingsLookPicture: NSView {
   /// The Custom theme as `observation` last read it (Custom's card only; the key and the draw read this, never the palette).
   private var customTheme: CustomTheme
   private var observation: StateObservation?
+  /// The sidebar the person has (`lockedSectionEnabled`: the workspace row and the Locked section come together), as
+  /// `rowObservation` last read it; the key and the live copy read this.
+  private var workspaceRow: Bool
+  private var rowObservation: StateObservation?
 
   init(app: AppState, look: ColorSchemeSetting, width: CGFloat) {
     self.app = app
     self.look = look
     self.width = width
     customTheme = app.palette.customTheme
+    workspaceRow = app.preferences.lockedSectionEnabled
     super.init(frame: .zero)
     wantsLayer = true
     splitMask.backgroundColor = NSColor.black.cgColor
@@ -73,6 +79,8 @@ final class SettingsLookPicture: NSView {
     guard window != nil else {
       observation?.cancel()
       observation = nil
+      rowObservation?.cancel()
+      rowObservation = nil
       cancelDraw()
       return
     }
@@ -85,7 +93,17 @@ final class SettingsLookPicture: NSView {
                                       self.refresh()
                                     })
     }
+    // The sidebar: Classic sidebar flipped, or the account gaining or losing its switch, while Settings is open.
+    if rowObservation == nil {
+      rowObservation = StateObservation(value: { [weak app] in app?.preferences.lockedSectionEnabled ?? true },
+                                       changed: { [weak self, weak app] _ in
+                                         guard let self, let app else { return }
+                                         self.workspaceRow = app.preferences.lockedSectionEnabled
+                                         self.refresh()
+                                       })
+    }
     customTheme = app.palette.customTheme
+    workspaceRow = app.preferences.lockedSectionEnabled
     refresh()
   }
 
@@ -105,10 +123,11 @@ final class SettingsLookPicture: NSView {
     placeFaces()
   }
 
-  /// The key for what the card shows now: its appearance, the screen's scale, Custom's theme.
+  /// The key for what the card shows now: its appearance, the screen's scale, Custom's theme, the sidebar.
   private var key: SettingsLookPictures.Key {
     SettingsLookPictures.Key(look: look, width: width, dark: ColorMath.isDark(effectiveAppearance),
-                             scale: window?.backingScaleFactor ?? 2, custom: look == .custom ? customTheme : nil)
+                             scale: window?.backingScaleFactor ?? 2, custom: look == .custom ? customTheme : nil,
+                             workspaceRow: workspaceRow)
   }
 
   /// What it shows: the live copy with the switch on; else the key's stills when drawn, or the live copy and a draw.
@@ -148,9 +167,13 @@ final class SettingsLookPicture: NSView {
   private func showLive() {
     shownKey = nil
     for face in faces { face.holder.isHidden = true }
-    if live == nil {
-      let thumbnail = SetupLookThumbnail(app: app, look: look, spec: .example,
-                                             magicTint: SetupLookThumbnail.defaultMagicTint, width: width)
+    if let live {
+      if live.spec.workspaceRow != workspaceRow { live.spec.workspaceRow = workspaceRow }
+    } else {
+      var spec = SetupPreviewSpec.example
+      spec.workspaceRow = workspaceRow
+      let thumbnail = SetupLookThumbnail(app: app, look: look, spec: spec,
+                                         magicTint: SetupLookThumbnail.defaultMagicTint, width: width)
       thumbnail.frame = bounds
       addSubview(thumbnail)
       live = thumbnail
@@ -264,6 +287,8 @@ final class SettingsLookPicture: NSView {
     var scale: CGFloat
     /// Custom's theme (its colours, gradient, grain, appearance); nil for the other looks.
     var custom: CustomTheme?
+    /// The workspace row instead of the column (`SetupPreviewSpec.workspaceRow`).
+    var workspaceRow: Bool
   }
 
   /// One window of a picture: its appearance, Magic's tint, Custom's theme (its frame).
@@ -308,9 +333,10 @@ final class SettingsLookPicture: NSView {
   }
 
   /// The example the app in `face` shows: `SetupThumbWindow.show`'s spec (the look's tint on the frame, Custom's theme
-  /// for its new page; no highlights, overlay, toast, rows or veil).
-  static func appSpec(_ face: Face) -> SetupPreviewSpec {
+  /// for its new page; no highlights, overlay, toast, rows or veil), with the sidebar `key` has.
+  static func appSpec(_ face: Face, workspaceRow: Bool) -> SetupPreviewSpec {
     var spec = SetupPreviewSpec.example
+    spec.workspaceRow = workspaceRow
     spec.frameTint = face.tint.map { SetupPreviewColor($0) }
     spec.customTheme = face.custom
     spec.highlights = []
@@ -345,7 +371,7 @@ final class SettingsLookPicture: NSView {
     // in its tree. Without a live copy to lend, a fresh window is made for the draw (`picture` draws its subviews,
     // whose layers aren't in its tree yet).
     var lent: [PreviewWindow] = []
-    if let live, live.look == key.look, live.superview === host, live.bounds.size == size {
+    if let live, live.look == key.look, live.spec.workspaceRow == key.workspaceRow, live.superview === host, live.bounds.size == size {
       lent = appViews(in: live)
       if lent.count != shownFaces.count || lent.contains(where: { $0.bounds.width <= 0 }) { lent = [] }
     }
@@ -356,7 +382,7 @@ final class SettingsLookPicture: NSView {
         preview = lent[index]
         made = false
       } else {
-        preview = PreviewWindow(app: app, spec: appSpec(face))
+        preview = PreviewWindow(app: app, spec: appSpec(face, workspaceRow: key.workspaceRow))
         preview.appearance = NSAppearance(named: face.dark ? .darkAqua : .aqua)
         preview.scale = scale
         let window = SetupPreviewSpec.windowSize
