@@ -158,6 +158,11 @@ public extension BrowserHandle {
   func exitPictureInPicture() {}
   /// An engine with no Console panel of its own opens its inspector as it is.
   func showDevToolsConsole() { showDevTools() }
+  /// An engine without Chrome's toggle opens its inspector, or brings it forward.
+  func toggleDevTools() { showDevTools() }
+  /// An engine whose DevTools never docks in the page.
+  func dockedDevToolsContains(_ responder: NSResponder) -> Bool { false }
+  var dockedPageRect: CGRect? { nil }
   /// An engine without a login pop-up rule (patch 0054's): nothing to arm.
   func watchAsLoginPopup(openedFrom openerURL: URL) {}
   /// Ends the page's screen share (`BrowserState.screenShare`); an engine without the picker has none.

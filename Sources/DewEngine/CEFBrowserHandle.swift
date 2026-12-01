@@ -441,6 +441,16 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
 
   func showDevTools() { core.showDevTools() }
   func showDevToolsConsole() { core.showDevToolsConsole() }
+  func toggleDevTools() { core.toggleDevTools() }
+  var dockedPageRect: CGRect? {
+    guard core.hasDockedDevTools else { return nil }
+    let page = core.pageContentFrame, host = view.bounds
+    return CGRect(x: page.minX, y: view.isFlipped ? page.minY : host.height - page.maxY, width: page.width, height: page.height)
+  }
+  func dockedDevToolsContains(_ responder: NSResponder) -> Bool {
+    guard let view = responder as? NSView else { return false }
+    return core.dockedDevToolsContains(view)
+  }
 
   /// Developer mode: on for the page's site of now (the app's registrable domain), off with nil; the page reloads.
   var runsWithoutDewPressed: Bool { core.runsWithoutDewSite != nil || noDewPressedOn }

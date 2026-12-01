@@ -804,6 +804,20 @@ static void InstallRWHVHooks(Class cls) {
   });
 }
 
+// Every view of class `cls` under `root` (to the same depth as FindSubviewOfClass), not looking inside one found.
+static void CollectSubviewsOfClass(NSView* root, NSString* cls, int depth, NSMutableArray<NSView*>* out) {
+  if (!root || depth > 8) {
+    return;
+  }
+  for (NSView* v in root.subviews) {
+    if ([NSStringFromClass(v.class) isEqualToString:cls]) {
+      [out addObject:v];
+    } else {
+      CollectSubviewsOfClass(v, cls, depth + 1, out);
+    }
+  }
+}
+
 static NSView* FindSubviewOfClass(NSView* root, NSString* cls, int depth) {
   if (!root || depth > 8) {
     return nil;
@@ -1123,6 +1137,11 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   NSView* _container;
   NSView* _compositorView;
   NSView* _webContentsView;
+  // DevTools docked in this page's own (ghost) window (patch 0057): its web contents view, moved into the container
+  // beside the page's like the page's own. Chromium lays both out (the page where the DevTools front end puts it); nil
+  // or out of the container once DevTools undocks or closes.
+  __weak NSView* _dockedDevToolsView;
+  NSInteger _dockedDevToolsAdoptions;
   BOOL _internal;
   // Web Store installs whose call went on to Chrome, which asks Dew itself (patch 0032): id → the page's icon and manifest.
   NSMutableDictionary<NSString*, NSDictionary*>* _storeInstallsAsked;
@@ -2645,7 +2664,21 @@ static NSString* DewSiteOfURL(NSURL* url) {
       _compositorView = comp;
     }
   }
-  NSView* wcv = FindSubviewOfClass(content, @"WebContentsViewCocoa", 0);
+  // The page's web contents view, and any other in the ghost: DevTools docked in this page's window (patch 0057), whose
+  // view Chromium adds beside the page's. The page's is the one already known (Chromium re-attaching it), else the first.
+  NSMutableArray<NSView*>* found = [NSMutableArray array];
+  CollectSubviewsOfClass(content, @"WebContentsViewCocoa", 0, found);
+  NSView* wcv = nil;
+  if (_webContentsView && [found containsObject:_webContentsView]) {
+    wcv = _webContentsView;
+  } else if (!(_webContentsView && _webContentsView.superview == _container)) {
+    wcv = found.firstObject;
+  }
+  for (NSView* other in found) {
+    if (other != wcv) {
+      [self adoptDockedDevToolsView:other];
+    }
+  }
   BOOL moved = NO;
   if (_compositorView && _compositorView.superview != _container) {
     [_compositorView removeFromSuperview];
@@ -2678,10 +2711,16 @@ static NSString* DewSiteOfURL(NSURL* url) {
     }
     [wcv removeFromSuperview];
     NSSize cs = _container.bounds.size;
-    wcv.frame = NSMakeRect(_insets.left, _insets.bottom, cs.width - _insets.left - _insets.right,
-                           cs.height - _insets.top - _insets.bottom);
-    (void)frame;
-    [_container addSubview:wcv positioned:NSWindowAbove relativeTo:_compositorView];
+    if ([self hasDockedDevTools]) {
+      // Beside docked DevTools the page is where Chromium's layout put it (the DevTools front end's choice), in the
+      // ghost's content view, which the container mirrors.
+      wcv.frame = frame;
+    } else {
+      wcv.frame = NSMakeRect(_insets.left, _insets.bottom, cs.width - _insets.left - _insets.right,
+                             cs.height - _insets.top - _insets.bottom);
+    }
+    [_container addSubview:wcv positioned:NSWindowAbove relativeTo:_dockedDevToolsView.superview == _container
+                                                                       ? _dockedDevToolsView : _compositorView];
     _webContentsView = wcv;
     moved = YES;
   }
@@ -2714,6 +2753,78 @@ static NSString* DewSiteOfURL(NSURL* url) {
   } else {
     Log("browser %ld: giving up reparenting (comp=%p wcv=%p)", (long)_handleIdentifier, _compositorView, wcv);
   }
+}
+
+// DevTools docked in this page's own window (patch 0057): Chromium added its web contents view to the ghost beside the
+// page's. It moves into the container under the page's view (Chromium's own order: the page over the DevTools view,
+// which spans the whole area and draws around the page), keeping the frame Chromium gave it: the container mirrors the
+// ghost's content view (no Chrome UI around a page's own window), so Chromium's later layouts land on it as they do on
+// the page's. Not in a window Chrome made (its extension side panel's view stays in the ghost, as before).
+- (void)adoptDockedDevToolsView:(NSView*)view {
+  if (_foreignWindow || !dew::DevToolsDockEnabled() || view.superview == _container || !_cefBrowser ||
+      !_cefBrowser->GetHost()->HasDevTools()) {
+    return;
+  }
+  const NSRect frame = view.frame;
+  [view removeFromSuperview];
+  view.frame = frame;
+  if (_webContentsView.superview == _container) {
+    [_container addSubview:view positioned:NSWindowBelow relativeTo:_webContentsView];
+  } else {
+    [_container addSubview:view positioned:NSWindowAbove relativeTo:_compositorView];
+  }
+  _dockedDevToolsView = view;
+  if (++_dockedDevToolsAdoptions <= 5 || _dockedDevToolsAdoptions % 50 == 0) {
+    Log("browser %ld: docked DevTools view moved in beside the page (%s; page %s; count=%ld)", (long)_handleIdentifier,
+        NSStringFromRect(frame).UTF8String, NSStringFromRect(_webContentsView.frame).UTF8String,
+        (long)_dockedDevToolsAdoptions);
+  }
+}
+
+- (BOOL)hasDockedDevTools {
+  return _dockedDevToolsView && _dockedDevToolsView.superview == _container;
+}
+
+- (NSRect)pageContentFrame {
+  return _webContentsView.superview == _container ? [_hostView convertRect:_webContentsView.frame fromView:_container]
+                                                  : NSZeroRect;
+}
+
+- (NSRect)dockedDevToolsFrame {
+  return [self hasDockedDevTools] ? [_hostView convertRect:_dockedDevToolsView.frame fromView:_container] : NSZeroRect;
+}
+
+- (void)closeDevTools {
+  if (_cefBrowser) {
+    _cefBrowser->GetHost()->CloseDevTools();
+  }
+}
+
+// Chrome keeps DevTools' own settings in the profile's `devtools.preferences`, each value a JSON string; the front end
+// reads them when it opens and writes `currentDockState` when its Dock side menu changes it.
+- (BOOL)setDevToolsDockSide:(NSString*)side {
+  static const char* kPrefs = "devtools.preferences";
+  if (!_requestContext || !_requestContext->HasPreference(kPrefs) || !_requestContext->CanSetPreference(kPrefs)) {
+    return NO;
+  }
+  CefRefPtr<CefValue> current = _requestContext->GetPreference(kPrefs);
+  CefRefPtr<CefDictionaryValue> dict = current && current->GetType() == VTYPE_DICTIONARY
+                                           ? current->GetDictionary()->Copy(false)
+                                           : CefDictionaryValue::Create();
+  dict->SetString("currentDockState", ToStd([NSString stringWithFormat:@"\"%@\"", side]));
+  CefRefPtr<CefValue> value = CefValue::Create();
+  value->SetDictionary(dict);
+  CefString error;
+  const bool ok = _requestContext->SetPreference(kPrefs, value, error);
+  if (!ok) {
+    Log("browser %ld: DevTools dock side not set (%s)", (long)_handleIdentifier, error.ToString().c_str());
+  }
+  return ok;
+}
+
+- (BOOL)dockedDevToolsContainsView:(NSView*)view {
+  NSView* docked = _dockedDevToolsView;
+  return view && docked && docked.superview == _container && [view isDescendantOf:docked];
 }
 
 - (void)ghostContentChanged {
@@ -8028,6 +8139,13 @@ static BOOL IsStatelessDevToolsMethod(NSString* method) {
   [self runChromeCommand:IDC_DEV_TOOLS_CONSOLE];
 }
 
+// Chrome's ⌥⌘I (`ToggleDevToolsWindow(browser, Show)`): opens DevTools (docked by default, patch 0057), closes it when
+// it's docked, brings its window forward when it's undocked. Without docking it's always a window: open or forward, as
+// CEF's ShowDevTools did.
+- (void)toggleDevTools {
+  [self runChromeCommand:IDC_DEV_TOOLS];
+}
+
 - (void)runChromeCommand:(int)command {
   if (!_cefBrowser) {
     return;
@@ -8503,6 +8621,17 @@ static void DewDumpView(NSView* v, int depth, NSMutableString* out) {
   d[@"nativeFormSignalRenderer"] = _nativeFormSignalRenderer ?: @"";
   d[@"cefId"] = @(self.cefIdentifier);
   d[@"reparented"] = @(_compositorView.superview == _container && _webContentsView.superview == _container);
+  // DevTools docked in the page (patch 0057): open at all, and where the web contents views are.
+  d[@"devToolsOpen"] = @(_cefBrowser && _cefBrowser->GetHost()->HasDevTools());
+  d[@"devToolsDocked"] = @([self hasDockedDevTools]);
+  {
+    NSMutableArray<NSView*>* inGhost = [NSMutableArray array];
+    NSMutableArray<NSView*>* inContainer = [NSMutableArray array];
+    CollectSubviewsOfClass(_ghostNSWindow.contentView, @"WebContentsViewCocoa", 0, inGhost);
+    CollectSubviewsOfClass(_container, @"WebContentsViewCocoa", 0, inContainer);
+    d[@"webContentsViewsInGhost"] = @(inGhost.count);
+    d[@"webContentsViewsInContainer"] = @(inContainer.count);
+  }
   d[@"reattachCount"] = @(_reattachCount);
   d[@"topColorSampleCount"] = @(_topColorSampleCount);
   d[@"devToolsPersistent"] = @(_devToolsPersistent);

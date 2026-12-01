@@ -583,5 +583,7 @@ public enum DefaultShortcuts {
     // Close Window (⇧⌘W) closes the mini-window, as its close light does (`AppState.closeWindow`): the key did nothing
     // there, and the menu's Close Window closed the browser window behind it.
     .closeWindow,
+    // DevTools for its page, docked in the mini-window or a window of its own.
+    .showInspectorMain, .showConsoleMain,
   ]
 }

@@ -704,6 +704,7 @@ extension UISuites {
       let tree = try await ctx.workspace(d, "DevTools", tree: [("page", [])])
       try await ctx.clickRow(d, w, tree["page"])
       let b = try await ctx.readyBrowser(d, w, tree["page"])
+      DewEngineBootstrap.setDevToolsDockSide(b, "undocked")   // its own window, with an engine that docks it too
       let before = Set(NSApp.windows.map(ObjectIdentifier.init))
       b.showDevTools()
       @MainActor func frontEnds() async -> [String] {
@@ -717,7 +718,13 @@ extension UISuites {
         return !found.isEmpty
       }
       ctx.log("DevTools front end: \(found.map { String($0.prefix(60)) })")
-      let window = NSApp.windows.first { !before.contains(ObjectIdentifier($0)) && $0.isVisible }
+      // Its window shows with the front end (before it, on an engine that can dock DevTools: Chromium shows it once the
+      // front end has loaded, patch 0057).
+      var window: NSWindow?
+      _ = await ctx.poll(timeout: 5) {
+        window = NSApp.windows.first { !before.contains(ObjectIdentifier($0)) && $0.isVisible }
+        return window != nil
+      }
       ctx.expect(window != nil, "DevTools' window shows")
       if let window {
         await ctx.sleep(1.5)

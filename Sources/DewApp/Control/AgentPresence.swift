@@ -103,6 +103,9 @@ final class AgentPresence {
   /// (`waitWhilePaused`). Only this of `takeover`, copied when it changes, so the views don't redraw at the watch's rate.
   var pauses: [UUID: AgentCallerKey] = [:]
   @ObservationIgnored var takeover = AgentTakeover<AgentCallerKey>()
+  /// Where a page itself is in its view while DevTools is docked beside it (`BrowserHandle.pageContentRect`); nil: the
+  /// whole view. The app's; pointings are placed by it (`pointings(on:)`).
+  @ObservationIgnored var pageFrame: ((UUID) -> CGRect?)?
   /// What each watched page's marker says, by agent, for a marker that comes back for a pause.
   @ObservationIgnored var actors: [UUID: [AgentCallerKey: Actor]] = [:]
   /// The views of the pages being watched, held weakly.

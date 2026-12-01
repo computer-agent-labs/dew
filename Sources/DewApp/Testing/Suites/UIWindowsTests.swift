@@ -468,7 +468,9 @@ extension UISuites {
       let a = try await ctx.workspace(d, "Console", tree: [("page", [])], urls: [try ctx.fixture("/tab", ["n": "75"])])
       await d.e2eSelectWorkspace(id: a.ws)
       try await ctx.clickRow(d, w, a["page"])
-      _ = try await ctx.readyBrowser(d, w, a["page"])
+      let page = try await ctx.readyBrowser(d, w, a["page"])
+      // DevTools in a window of its own (an engine that docks it would put it beside the page: patch 0057).
+      DewEngineBootstrap.setDevToolsDockSide(page, "undocked")
       ctx.expect(env.shortcuts.shortcuts(for: .showConsoleMain).contains(Shortcut("j", [.command, .option])), "⌥⌘J is Show console")
       let before = Set(NSApp.windows.map(ObjectIdentifier.init))
       @MainActor func devToolsWindows() -> [NSWindow] {
@@ -487,6 +489,9 @@ extension UISuites {
       let inspector = try await opens(.showInspectorMain, "⌥⌘I opens DevTools")
       try await ctx.env.ensureForeground(inspector)
       ctx.capture(inspector, "devtools-1-inspector")
+      // Keys typed in DevTools' window are its own: the pipeline runs no Dew shortcut in a window it doesn't own.
+      ctx.expectEqual(app.commandSystem?.resolver.snapshot(for: inspector).window, .other(htmlFullscreenTabID: nil),
+                      "DevTools' window is one Dew passes keys through in")
       try await ctx.env.ensureForeground(w)
       env.run(.showConsoleMain)
       await ctx.sleep(1.5)
@@ -525,6 +530,7 @@ extension UISuites {
       // DevTools, in a window of its own (how Dew opens it).
       try await ctx.clickRow(d, w, a["tools"])
       let tools = try await ctx.readyBrowser(d, w, a["tools"])
+      DewEngineBootstrap.setDevToolsDockSide(tools, "undocked")   // its own window, with an engine that docks it too
       let before = Set(NSApp.windows.map(ObjectIdentifier.init))
       tools.showDevTools()
       var found: NSWindow?

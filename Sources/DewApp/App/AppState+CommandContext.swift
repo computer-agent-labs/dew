@@ -417,8 +417,11 @@ extension AppState: CommandContext {
   func setAudioMuted(_ tabID: UUID, muted: Bool) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.setAudioMuted(muted) }
   // A link's mini-window page belongs to no workspace: the runtime still has it.
   func togglePictureInPicture(_ tabID: UUID) { (findTab(tabID) ?? runtime.anyTab(withID: tabID)).map(togglePictureInPicture(of:)) }
-  func showDevTools(_ tabID: UUID) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.showDevTools() }
-  func showDevToolsConsole(_ tabID: UUID) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.showDevToolsConsole() }
+  // A link's mini-window page belongs to no workspace: the runtime still has it (as for Picture in Picture).
+  func showDevTools(_ tabID: UUID) { (findTab(tabID) ?? runtime.anyTab(withID: tabID)).flatMap { runtime.browser(for: $0) }?.toggleDevTools() }
+  func showDevToolsConsole(_ tabID: UUID) {
+    (findTab(tabID) ?? runtime.anyTab(withID: tabID)).flatMap { runtime.browser(for: $0) }?.showDevToolsConsole()
+  }
   func startAgentPick(_ tabID: UUID) {
     guard let tab = findTab(tabID) else { return }
     AppExtras.appChat?.startPick(tab, hiding: false, in: self)
@@ -1272,7 +1275,8 @@ extension AppState: CommandContext {
       return browser
     }
     if let b = owns(displayedPrimaryTab) ?? owns(displayedSecondaryTab) { return b }
-    if let window = view.window, let tabID = effects.miniWindows.tabID(for: window), let b = owns(findTab(tabID)) { return b }
+    if let window = view.window, let tabID = effects.miniWindows.tabID(for: window),
+       let b = owns(findTab(tabID) ?? runtime.anyTab(withID: tabID)) { return b }   // a link's mini-window page too
     if let b = popupModalBrowser(containing: responder) { return b }
     for tab in library.allTabs + library.allApplets { if let b = owns(tab) { return b } }
     return nil

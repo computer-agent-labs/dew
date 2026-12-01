@@ -131,7 +131,9 @@ extension DewCommands {
     done = true
     presence.pointerStepsAside(on: page.id, for: key)
     let offscreen = item.rect.map { rect in
-      let box = AgentCursorGeometry.viewRect(rect, facts: item.facts, viewWidth: browser.view.bounds.width)
+      var facts = item.facts
+      facts.pageFrame = browser.dockedPageRect
+      let box = AgentCursorGeometry.viewRect(rect, facts: facts, viewWidth: browser.view.bounds.width)
       return AgentPointingLayout.offView(box, view: browser.view.bounds.size) != nil
     } ?? true
     return (slot.id, slot.replaced != nil, offscreen)

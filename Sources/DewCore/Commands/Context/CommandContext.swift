@@ -137,6 +137,7 @@ public protocol CommandContext: AnyObject {
   func fitPageWidth(_ tabID: UUID)
   func setAudioMuted(_ tabID: UUID, muted: Bool)
   func togglePictureInPicture(_ tabID: UUID)
+  /// Chrome's ⌥⌘I: DevTools opens, closes when docked, comes forward when it's a window of its own.
   func showDevTools(_ tabID: UUID)
   /// Chrome's ⌥⌘J: DevTools opens on its Console (an open one comes forward as it is, as in Chrome).
   func showDevToolsConsole(_ tabID: UUID)

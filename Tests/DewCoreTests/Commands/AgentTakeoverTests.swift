@@ -257,6 +257,20 @@ final class AgentCursorGeometryTests: XCTestCase {
     XCTAssertEqual(G.viewPoint(facts.point!, facts: facts, viewWidth: 800), CGPoint(x: 140, y: 120))
   }
 
+  /// DevTools docked beside the page: the page is only part of its view, 500 pt wide from x = 300 (docked left). Its CSS
+  /// pixels scale by the page's width, not the view's, and start where the page does (the agent's pointer and pointings
+  /// drew too big and too far left before).
+  func testAPageBesideDockedDevToolsIsPlacedAtItsOwnFrame() {
+    let page = CGRect(x: 300, y: 0, width: 500, height: 600)
+    let facts = G.PageFacts(rect: CGRect(x: 10, y: 20, width: 100, height: 30), point: CGPoint(x: 60, y: 35), innerWidth: 500,
+                            pageFrame: page)
+    XCTAssertEqual(G.highlight(facts, viewSize: CGSize(width: 800, height: 600)), CGRect(x: 310, y: 20, width: 100, height: 30))
+    XCTAssertEqual(G.viewPoint(facts.point!, facts: facts, viewWidth: 800), CGPoint(x: 360, y: 35))
+    // Page zoom on top: 125 % in the 500 pt page.
+    let zoomed = G.PageFacts(rect: CGRect(x: 8, y: 16, width: 80, height: 24), point: nil, innerWidth: 400, pageFrame: page)
+    XCTAssertEqual(G.highlight(zoomed, viewSize: CGSize(width: 800, height: 600)), CGRect(x: 310, y: 20, width: 100, height: 30))
+  }
+
   func testNoBoxForNothingOutOfViewOrMostOfThePage() {
     let size = CGSize(width: 800, height: 600)
     XCTAssertNil(G.highlight(G.PageFacts(rect: nil, point: CGPoint(x: 1, y: 1), innerWidth: 800), viewSize: size), "a frame Dew can't see into")

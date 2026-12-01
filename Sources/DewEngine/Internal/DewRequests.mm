@@ -117,6 +117,20 @@ void ReclaimBrowserMemoryIfSupported() {
   }
 }
 
+static bool g_devToolsDock = false;
+
+bool EnableDevToolsDock() {
+  using DockFn = int (*)(int);
+  void* handle = FrameworkHandle();
+  auto fn = handle ? reinterpret_cast<DockFn>(dew::EngineExport(handle, "devtools_dock_v1")) : nullptr;
+  g_devToolsDock = fn && !getenv("DEW_ENGINE_NO_DEVTOOLS_DOCK") && fn(1) == 1;
+  return g_devToolsDock;
+}
+
+bool DevToolsDockEnabled() {
+  return g_devToolsDock;
+}
+
 bool BlockHiddenAutoplayExported() {
   static const bool exported = [] {
     void* handle = FrameworkHandle();

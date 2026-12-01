@@ -929,9 +929,19 @@ public struct PageCapabilities: Sendable, Equatable {
   func runScript(_ script: String, inFramesWhere match: @escaping (URL) -> Bool) -> Int
 
   func showDevTools()
+  /// Chrome's ⌥⌘I (`IDC_DEV_TOOLS`): DevTools opens (docked by default, with an engine that docks it), closes when it's
+  /// docked, and comes forward when it's a window of its own.
+  func toggleDevTools()
   /// Chrome's ⌥⌘J: DevTools opens on its Console panel; an open one comes forward on the panel it's on (Chrome picks the
   /// panel only when DevTools opens).
   func showDevToolsConsole()
+  /// `responder` is in DevTools docked inside this page's own view (beside the page, `showDevTools`' Dock side): keys
+  /// typed there are DevTools', like keys in DevTools' own window.
+  func dockedDevToolsContains(_ responder: NSResponder) -> Bool
+  /// Where the page itself is in `view` (points, top left origin) while DevTools is docked beside it; nil when the page
+  /// is the whole view. Dew's things over the page (picking, the agent's pointer and pointings) place and read their
+  /// points from it.
+  var dockedPageRect: CGRect? { get }
   /// Developer mode (`DeveloperMode`): on, the page reloads with none of Dew's page scripts, observers, passkey stand-ins
   /// or field scripts in any frame (no `window.dew` either), until it closes or a main-frame navigation goes to another
   /// site; off, it reloads with them. `state.runsWithoutDew` follows. Engines without Dew's page scripts do nothing.

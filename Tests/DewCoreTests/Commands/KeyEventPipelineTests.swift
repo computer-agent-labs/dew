@@ -1857,6 +1857,33 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(pipeline.handleKeyDown(down("d"), snapshot: devTools), .passThrough)
   }
 
+  /// In DevTools docked beside the page, every key is DevTools' but its own ⌥⌘I and ⌥⌘J, which Dew runs: passed on,
+  /// they'd reach the page's window, where the engine runs no Chrome command, so ⌥⌘I wouldn't close it.
+  func testDevToolsDockedBesideThePageKeepsItsOwnKeysForDew() throws {
+    let docked = KeyboardFocusSnapshot(window: .main, responder: .devTools)
+    let page = try XCTUnwrap(context.primaryTabID)
+    XCTAssertEqual(pipeline.handleKeyDown(down("i", [.command, .option]), snapshot: docked), .consume)
+    XCTAssertEqual(context.log.last, "showDevTools(\(page))")
+    XCTAssertEqual(pipeline.handleKeyDown(down("j", [.command, .option]), snapshot: docked), .consume)
+    XCTAssertEqual(context.log.last, "showDevToolsConsole(\(page))")
+    XCTAssertEqual(pipeline.handleKeyDown(down("d"), snapshot: docked), .passThrough, "typing is DevTools'")
+    XCTAssertEqual(pipeline.handleKeyDown(down("l", .command), snapshot: docked), .passThrough, "its other ⌘ keys too")
+
+    // A mini-window's page: ⌥⌘I and ⌥⌘J work from the page and from DevTools docked in the mini-window, for that
+    // page; D typed in its DevTools stays DevTools'.
+    let mini = context.tabs[2].id
+    context.miniWindowTabID = mini
+    let miniPage = KeyboardFocusSnapshot(window: .miniWindow(tabID: mini), responder: .webContent(.primary))
+    let miniDevTools = KeyboardFocusSnapshot(window: .miniWindow(tabID: mini), responder: .devTools)
+    for snapshot in [miniPage, miniDevTools] {
+      XCTAssertEqual(pipeline.handleKeyDown(down("i", [.command, .option]), snapshot: snapshot), .consume, "\(snapshot.responder)")
+      XCTAssertEqual(context.log.last, "showDevTools(\(mini))", "\(snapshot.responder)")
+      XCTAssertEqual(pipeline.handleKeyDown(down("j", [.command, .option]), snapshot: snapshot), .consume, "\(snapshot.responder)")
+      XCTAssertEqual(context.log.last, "showDevToolsConsole(\(mini))", "\(snapshot.responder)")
+    }
+    XCTAssertEqual(pipeline.handleKeyDown(down("d"), snapshot: miniDevTools), .passThrough, "D in its DevTools isn't Done")
+  }
+
   func testPiPShortcutInHTMLFullscreenWindow() {
     let tab = context.tabs[3].id
     let fullscreen = KeyboardFocusSnapshot(window: .other(htmlFullscreenTabID: tab), responder: .webContent(.primary))

@@ -1421,6 +1421,8 @@ final class UISuites: E2ESuiteProvider {
       addAppletsTests(s)
       // MARK: More windows on one session (UIWindowsTests.swift)
       addWindowsTests(s)
+      // MARK: DevTools docked beside its page (UIDevToolsDockTests.swift)
+      addDevToolsDockTests(s)
       // MARK: A window takes its frame before its content is laid out (UILaunchFrameTests.swift)
       addLaunchFrameTests(s)
       // MARK: The page is laid out at its card's inner size in every layout (UIPageViewportTests.swift)
@@ -2380,7 +2382,16 @@ private final class QuitStress {
     }
     await part("DevTools docked") {
       try await ctx.clickRow(d, w, t["tools2"])
-      let window = try await openDevTools(ctx, try await ctx.readyBrowser(d, w, t["tools2"]))
+      // An engine that docks DevTools beside its page (patch 0057): docked right, so ⌘Q comes with it docked.
+      let b2 = try await ctx.readyBrowser(d, w, t["tools2"])
+      if DewEngineBootstrap.diagnostics(ctx.engine)["devToolsDock"] as? Bool == true {
+        DewEngineBootstrap.setDevToolsDockSide(b2, "right")
+        b2.showDevTools()
+        s.docked = await ctx.poll(timeout: 5) { DewEngineBootstrap.devToolsDockFrames(b2)?.devTools != nil }
+        ctx.expect(s.docked, "the second page's DevTools docks beside it")
+        return
+      }
+      let window = try await openDevTools(ctx, b2)
       NSApp.activate()
       window.makeKeyAndOrderFront(nil)
       await ctx.sleep(1)   // its frontend loaded and focused
@@ -2456,6 +2467,7 @@ private final class QuitStress {
 
   /// Opens DevTools for |b| (Dew's own way: in a window of its own) and returns that window.
   private static func openDevTools(_ ctx: E2EContext, _ b: any BrowserHandle) async throws -> NSWindow {
+    DewEngineBootstrap.setDevToolsDockSide(b, "undocked")   // an engine that docks it (patch 0057) would put it in the page
     let before = Set(NSApp.windows.map(ObjectIdentifier.init))
     b.showDevTools()
     var window: NSWindow?

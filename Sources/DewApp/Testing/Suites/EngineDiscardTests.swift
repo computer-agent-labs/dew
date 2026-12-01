@@ -306,6 +306,7 @@ extension EngineSuites {
       let page = try ctx.ownSiteFixture("/nav/keep.html")
       let br = try await ctx.openBrowser(page, waitForLoad: false)
       try await ctx.waitForOwnSiteLoad(br, page)
+      DewEngineBootstrap.setDevToolsDockSide(br.handle, "undocked")   // its own window, with an engine that docks it too
       let before = Set(NSApp.windows.map(ObjectIdentifier.init))
       br.handle.showDevTools()
       let opened = await ctx.poll(timeout: 8) { NSApp.windows.contains { !before.contains(ObjectIdentifier($0)) && $0.isVisible } }

@@ -165,8 +165,19 @@ public final class KeyEventPipeline {
     // 5. A key press ends a modifier long-press.
     longPressTimer.cancel()
 
-    // 6. No shortcuts while typing in DevTools.
-    if snapshot.responder == .devTools { return .passThrough }
+    // 6. No shortcuts while typing in DevTools, but DevTools' own ⌥⌘I and ⌥⌘J (their bound keys): inside DevTools docked
+    // beside the page they close it (⌥⌘I) as in Chrome. Passed on, DevTools leaves them to the page's window, where
+    // the engine runs no Chrome command.
+    if snapshot.responder == .devTools {
+      for id in [CommandID.showInspectorMain, .showConsoleMain] where env.shortcuts.shortcuts(for: id).contains(where: { bound in
+        let key = env.shortcuts.keycap(bound)
+        return !env.shortcuts.isDisabled(bound) && flags == key.modifiers && keyCharacter == key.key.character
+      }) {
+        if !event.isARepeat { env.run(id, keyboardShortcut: true) }
+        return consumed(event)
+      }
+      return .passThrough
+    }
 
     // 6b. The applets' ⌥ number badges are on screen (⌥ held alone 0.8 s): ⌥ + a shown number opens that applet, also
     // from a page's text field, where a quick ⌥ + number types its character. The state is checked

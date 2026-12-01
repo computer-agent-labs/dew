@@ -409,6 +409,24 @@ public enum DewEngineBootstrap {
     (engine.underlying as? CEFBrowserEngine)?.core.suppressPostInstallTabs(for: seconds)
   }
 
+  /// Test hook: the side DevTools opens on next in the page's profile (Chrome's own `currentDockState`: "bottom", "left",
+  /// "right", "undocked"), as its ⋮ Dock side menu leaves it. False when the profile has no DevTools preferences to set.
+  @MainActor @discardableResult public static func setDevToolsDockSide(_ handle: any BrowserHandle, _ side: String) -> Bool {
+    (handle as? CEFBrowserHandle)?.core.setDevToolsDockSide(side) ?? false
+  }
+
+  /// Test hook: the frames, in the page's host view, of the page's web contents and of DevTools docked beside it (nil
+  /// when DevTools isn't docked there). Nil for a page without an engine view.
+  @MainActor public static func devToolsDockFrames(_ handle: any BrowserHandle) -> (page: NSRect, devTools: NSRect?)? {
+    guard let core = (handle as? CEFBrowserHandle)?.core, core.pageContentFrame.width > 0 else { return nil }
+    return (core.pageContentFrame, core.hasDockedDevTools ? core.dockedDevToolsFrame : nil)
+  }
+
+  /// Test hook: closes the page's DevTools, docked or in its own window (CEF's `CloseDevTools`).
+  @MainActor public static func closeDevTools(_ handle: any BrowserHandle) {
+    (handle as? CEFBrowserHandle)?.core.closeDevTools()
+  }
+
   /// Raw DevTools protocol call on a page (tests).
   @MainActor public static func devTools(_ handle: any BrowserHandle, method: String, params: String?) async -> (String?, String?) {
     guard let h = handle as? CEFBrowserHandle else { return (nil, "not a CEF handle") }

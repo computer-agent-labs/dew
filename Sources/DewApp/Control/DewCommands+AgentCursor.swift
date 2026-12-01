@@ -108,7 +108,8 @@ extension DewCommands {
     guard size.width > 1, size.height > 1,
           let json = try? await evaluateInDewWorld(browser, Self.cursorTargetScript(point: point.map { ($0.x, $0.y) }, find: find, focus: focus))
             as? [String: Any],
-          let facts = AgentCursorGeometry.PageFacts(json: json) else { return }
+          var facts = AgentCursorGeometry.PageFacts(json: json) else { return }
+    facts.pageFrame = browser.dockedPageRect
     let tip = facts.point.map { AgentCursorGeometry.viewPoint($0, facts: facts, viewWidth: size.width) }
     presence.point(on: page.id, AgentPresence.Cursor(kind: kind, point: tip, target: AgentCursorGeometry.highlight(facts, viewSize: size),
                                                      viewSize: size, colour: caller.colour, label: caller.label, serial: 0))

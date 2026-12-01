@@ -1,0 +1,210 @@
+diff --git a/cef/libcef/browser/browser_host_base.cc b/cef/libcef/browser/browser_host_base.cc
+index dcd33e2..a47b5ab 100644
+--- a/cef/libcef/browser/browser_host_base.cc
++++ b/cef/libcef/browser/browser_host_base.cc
+@@ -19,6 +19,7 @@
+ #include "cef/libcef/browser/thread_util.h"
+ #include "cef/libcef/common/frame_util.h"
+ #include "cef/libcef/common/net/url_util.h"
++#include "chrome/browser/devtools/devtools_window.h"
+ #include "chrome/browser/platform_util.h"
+ #include "chrome/browser/resource_coordinator/lifecycle_unit_state.mojom-shared.h"
+ #include "chrome/browser/resource_coordinator/utils.h"
+@@ -700,6 +701,17 @@ void CefBrowserHostBase::ShowDevTools(const CefWindowInfo& windowInfo,
+   }
+ }
+ 
++// Dew (patch 0057): DevTools docked in the inspected page's own window
++// (dew_devtools_dock_v1), which has no CEF browser host of its own.
++static DevToolsWindow* DockedDevToolsWindowFor(
++    content::WebContents* web_contents) {
++  auto* window = web_contents
++                     ? DevToolsWindow::GetInstanceForInspectedWebContents(
++                           web_contents)
++                     : nullptr;
++  return window && window->IsDocked() ? window : nullptr;
++}
++
+ void CefBrowserHostBase::CloseDevTools() {
+   if (!CEF_CURRENTLY_ON_UIT()) {
+     CEF_POST_TASK(CEF_UIT,
+@@ -710,6 +722,11 @@ void CefBrowserHostBase::CloseDevTools() {
+   if (devtools_window_runner_) {
+     devtools_window_runner_->CloseDevTools();
+   }
++  // Dew (patch 0057): DevTools docked in this page's own window has no
++  // browser host of its own; close it as its own close button does.
++  if (auto* docked = DockedDevToolsWindowFor(GetWebContents())) {
++    static_cast<DevToolsUIBindings::Delegate*>(docked)->CloseWindow();
++  }
+ }
+ 
+ bool CefBrowserHostBase::HasDevTools() {
+@@ -718,10 +735,11 @@ bool CefBrowserHostBase::HasDevTools() {
+     return false;
+   }
+ 
+-  if (devtools_window_runner_) {
+-    return devtools_window_runner_->HasDevTools();
++  if (devtools_window_runner_ && devtools_window_runner_->HasDevTools()) {
++    return true;
+   }
+-  return false;
++  // Dew (patch 0057): or DevTools docked in this page's own window.
++  return !!DockedDevToolsWindowFor(GetWebContents());
+ }
+ 
+ bool CefBrowserHostBase::SendDevToolsMessage(const void* message,
+diff --git a/cef/libcef/browser/browser_info_manager.cc b/cef/libcef/browser/browser_info_manager.cc
+index 0ad39d1..bb98b3e 100644
+--- a/cef/libcef/browser/browser_info_manager.cc
++++ b/cef/libcef/browser/browser_info_manager.cc
+@@ -18,6 +18,7 @@
+ #include "cef/libcef/common/cef_switches.h"
+ #include "cef/libcef/common/frame_util.h"
+ #include "cef/libcef/common/values_impl.h"
++#include "chrome/browser/devtools/devtools_window.h"
+ #include "chrome/browser/ui/webui/top_chrome/webui_contents_preload_state.h"
+ #include "content/public/browser/child_process_host.h"
+ #include "content/public/browser/render_frame_host.h"
+@@ -27,6 +28,10 @@
+ #include "content/public/browser/web_ui_controller.h"
+ #include "content/public/common/url_constants.h"
+ 
++// Dew (patch 0057): DevTools may dock in a CEF page's window
++// (dew_devtools_dock_v1 turned it on). Defined in devtools_window.cc.
++bool DewDevToolsDockEnabled();
++
+ namespace {
+ 
+ // Timeout delay for new browser info responses.
+@@ -444,6 +449,21 @@ void CefBrowserInfoManager::CheckNewBrowserInfoOnUIThread(
+     return;
+   }
+ 
++  // Dew (patch 0057): with DevTools docking on, Chromium makes DevTools' front
++  // end before any CEF browser for it: docked, it never has one; undocked, CEF
++  // makes it once the front end has loaded and its window shows, which waits
++  // on this answer. Answered at once as Chrome UI is, not after the timeout
++  // (every open took 2 s).
++  if (DewDevToolsDockEnabled()) {
++    auto* contents = content::WebContents::FromRenderFrameHost(rfh);
++    if (contents && DevToolsWindow::AsDevToolsWindow(contents) &&
++        !CefBrowserHostBase::GetBrowserForHost(rfh)) {
++      g_info_manager->ContinueNewBrowserInfo(global_token, nullptr,
++                                             /*is_excluded=*/true);
++      return;
++    }
++  }
++
+   // Chrome UI, PDF viewer and print preview create excluded frames that are
+   // not tracked by CefBrowserInfo.
+   CefBrowserInfo* browser_info;
+diff --git a/cef/libcef/browser/devtools/devtools_window_runner.cc b/cef/libcef/browser/devtools/devtools_window_runner.cc
+index fe9cad5..9a1f2ea 100644
+--- a/cef/libcef/browser/devtools/devtools_window_runner.cc
++++ b/cef/libcef/browser/devtools/devtools_window_runner.cc
+@@ -43,8 +43,12 @@ void CefDevToolsWindowRunner::ShowDevTools(
+         content::DevToolsManagerDelegate::DevToolsOptions());
+   }
+ 
+-  // The DevTools browser host should now exist.
+-  DCHECK(browser_host_);
++  // The DevTools browser host should now exist, unless DevTools docked in the
++  // inspected page's own window (Dew, patch 0057): that has no browser host
++  // of its own, and these params would never be taken.
++  if (!browser_host_) {
++    pending_params_.reset();
++  }
+ }
+ 
+ void CefDevToolsWindowRunner::CloseDevTools() {
+diff --git a/chrome/browser/devtools/devtools_window.cc b/chrome/browser/devtools/devtools_window.cc
+index ba77837..807cc32 100644
+--- a/chrome/browser/devtools/devtools_window.cc
++++ b/chrome/browser/devtools/devtools_window.cc
+@@ -5,6 +5,7 @@
+ #include "chrome/browser/devtools/devtools_window.h"
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <memory>
+ #include <set>
+ #include <string_view>
+@@ -135,6 +136,7 @@
+ #endif
+ 
+ #if BUILDFLAG(ENABLE_CEF)
++#include "cef/libcef/browser/chrome/browser_delegate.h"
+ #include "chrome/browser/ui/browser.h"
+ #endif
+ 
+@@ -146,6 +148,14 @@ using content::WebContents;
+ 
+ namespace {
+ 
++// Dew (patch 0057, DevTools docked in the page's window): set by the embedder
++// through dew_devtools_dock_v1() (end of this file). While true, a CEF-managed
++// normal browser window can dock DevTools as Chrome's own windows do (the
++// front end gets can_dock=true, so its Dock side menu shows, and docked
++// DevTools goes into the inspected page's own window). Default false: CEF's
++// behaviour (never docked), and other embedders, are unchanged.
++std::atomic<bool> g_dew_devtools_dock{false};
++
+ typedef std::vector<DevToolsWindow*> DevToolsWindows;
+ DevToolsWindows& GetDevToolsWindowInstances() {
+   static base::NoDestructor<DevToolsWindows> instances;
+@@ -1428,12 +1438,30 @@ DevToolsWindow* DevToolsWindow::Create(
+ #endif  // BUILDFLAG(IS_MAC)
+     DevtoolsUIController* devtools_ui_controller =
+         browser ? DevtoolsUIController::From(browser) : nullptr;
+-    if (!devtools_ui_controller || !devtools_ui_controller->CanDockDevtools()) {
++#if BUILDFLAG(ENABLE_CEF)
++    // Dew (patch 0057): a page's own window, which CEF makes a popup-type
++    // Browser (no Chrome controls) for every Views-hosted browser, can dock
++    // DevTools like a normal one: its BrowserView has the same contents
++    // container and DevTools view. Only one the embedder hosts (Views-hosted:
++    // its pages and the pop-ups it adopts); a window Chrome made itself
++    // (an extension's tabs.create, its pop-ups) keeps DevTools in a window of
++    // its own, as the embedder shows only that window's page.
++    const bool dew_dock =
++        g_dew_devtools_dock.load(std::memory_order_relaxed) && browser &&
++        browser->cef_delegate() && browser->cef_delegate()->IsViewsHosted() &&
++        devtools_ui_controller &&
++        (browser->GetType() == BrowserWindowInterface::TYPE_NORMAL ||
++         browser->GetType() == BrowserWindowInterface::TYPE_POPUP);
++#else
++    const bool dew_dock = false;
++#endif
++    if (!dew_dock && (!devtools_ui_controller ||
++                      !devtools_ui_controller->CanDockDevtools())) {
+       can_dock = false;
+     }
+ 
+ #if BUILDFLAG(ENABLE_CEF)
+-    if (can_dock && browser && browser->cef_delegate()) {
++    if (can_dock && browser && browser->cef_delegate() && !dew_dock) {
+       // Don't dock DevTools for CEF-managed browsers.
+       can_dock = false;
+     }
+@@ -2438,3 +2466,20 @@ void DevToolsWindow::AttachToBrowser(BrowserWindowInterface* browser) {
+   tab_list->InsertWebContentsAt(0, std::move(owned_web_contents), false,
+                                 std::nullopt);
+ }
++
++bool DewDevToolsDockEnabled() {
++  return g_dew_devtools_dock.load(std::memory_order_relaxed);
++}
++
++// Dew (patch 0057): the embedder looks this up in the CEF framework (dlsym)
++// and calls it on the browser process UI thread before it opens DevTools.
++// `enable` != 0 lets DevTools opened afterwards dock in the inspected page's
++// own (normal) browser window, as in Chrome; 0 keeps CEF's rule (always its
++// own window). A DevTools already open keeps what it had. Returns the switch's
++// version, 1: a symbol that is found and answers 1 is how the embedder knows
++// the engine has it.
++extern "C" __attribute__((visibility("default"))) int dew_devtools_dock_v1(
++    int enable) {
++  g_dew_devtools_dock.store(enable != 0, std::memory_order_relaxed);
++  return 1;
++}

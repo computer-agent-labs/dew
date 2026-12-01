@@ -1466,6 +1466,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       return app?.browserHandle(containing: responder) ?? app?.extensions?.popupBrowser(containing: responder)
         ?? GoogleBrowserSignInWindow.browser(containing: responder)
     }
+    // DevTools docked beside a page, in that page's own view: no shortcuts while typing there, as in DevTools' window.
+    commands.resolver.isDevTools = { [weak self] responder in
+      self?.app(containing: responder)?.browserHandle(containing: responder)?.dockedDevToolsContains(responder) == true
+    }
     commands.resolver.isExtensionPopup = { [weak app] responder in app?.extensions?.popupBrowser(containing: responder) != nil }
     commands.resolver.isPopupModal = { [weak self] responder in self?.app(containing: responder)?.popupModalBrowser(containing: responder) != nil }
     commands.resolver.htmlFullscreenTabID = { [weak self] window in
@@ -1521,6 +1525,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // The agents in the commands' and Lazy Search's view: Esc ends "Send to Agent"'s picking first, Lazy Search lists
     // the agents asking a question or at work, suggestions wait while one acts (`AppChatExtras.commandsMade`).
     AppExtras.appChat?.commandsMade(env, app: app)
+    // Pointings over a page placed where the page is while DevTools is docked beside it.
+    AgentPresence.shared.pageFrame = { [weak app] id in
+      guard let runtime = app?.services.runtime, let tab = runtime.anyTab(withID: id) else { return nil }
+      return runtime.browser(for: tab)?.dockedPageRect
+    }
     PermissionGuide.shared.defaults = importer.defaults
     PermissionGuide.shared.relaunchApp = { [weak env] in env?.relaunchApp() }
     PermissionGuide.shared.palette = { [weak app] in app?.palette }

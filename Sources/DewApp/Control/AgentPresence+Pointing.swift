@@ -29,16 +29,24 @@ extension AgentPresence {
     var pending = false
     /// The page's site, said on the note (`--site`).
     var site: String?
+    /// Where the page itself is in its view while DevTools is docked beside it (`AgentPresence.pageFrame`, set as it's
+    /// read); nil: the whole view.
+    var pageFrame: CGRect?
 
     var facts: AgentCursorGeometry.PageFacts {
-      AgentCursorGeometry.PageFacts(rect: rect, point: nil, innerWidth: innerWidth, visualScale: visualScale, visualOffset: visualOffset)
+      AgentCursorGeometry.PageFacts(rect: rect, point: nil, innerWidth: innerWidth, visualScale: visualScale, visualOffset: visualOffset,
+                                    pageFrame: pageFrame)
     }
   }
 
   typealias PointingBook = AgentPointingBook<AgentCallerKey, Pointing>
 
-  /// What's up on a page, oldest first.
-  func pointings(on tabID: UUID) -> [PointingBook.Entry] { pointingBook.entries(on: tabID) }
+  /// What's up on a page, oldest first, placed for where the page is in its view now (`pageFrame`).
+  func pointings(on tabID: UUID) -> [PointingBook.Entry] {
+    let entries = pointingBook.entries(on: tabID)
+    guard let frame = pageFrame?(tabID) else { return entries }
+    return entries.map { var entry = $0; entry.item.pageFrame = frame; return entry }
+  }
 
   /// `key` pointed something out on the page: its pointer there steps aside, so it isn't left on a control the
   /// person is told to press; it comes back with the agent's next input.

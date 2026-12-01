@@ -325,6 +325,20 @@ NS_SWIFT_UI_ACTOR
 /// Chrome's own ⌥⌘J command (`IDC_DEV_TOOLS_CONSOLE`), run for this page: DevTools opens on its Console; an open one
 /// comes forward on the panel it's on, as in Chrome.
 - (void)showDevToolsConsole;
+/// Chrome's own ⌥⌘I command (`IDC_DEV_TOOLS`), run for this page: DevTools opens, closes when docked, and comes forward
+/// when it's a window of its own, as in Chrome.
+- (void)toggleDevTools;
+/// `view` is, or is inside, DevTools docked in this page's own window (patch 0057): its keys are DevTools', not the page's.
+- (BOOL)dockedDevToolsContainsView:(NSView*)view;
+/// DevTools is docked beside this page, in its host view.
+@property(nonatomic, readonly) BOOL hasDockedDevTools;
+/// Tests: the page's web contents and docked DevTools' views' frames in the host view (zero without them).
+@property(nonatomic, readonly) NSRect pageContentFrame;
+@property(nonatomic, readonly) NSRect dockedDevToolsFrame;
+/// Tests: closes DevTools, docked or in its own window.
+- (void)closeDevTools;
+/// Tests: the side DevTools opens on next in this page's profile (Chrome's `currentDockState`).
+- (BOOL)setDevToolsDockSide:(NSString*)side;
 - (void)printPage;
 - (void)viewSource;
 - (void)togglePictureInPicture;

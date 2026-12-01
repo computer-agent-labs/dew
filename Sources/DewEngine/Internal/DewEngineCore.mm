@@ -1603,6 +1603,8 @@ void DewActivateApp(void) {
   dew::InstallSiteQuestionHandlers();
   dew::InstallPasskeyDialogHandler();
   dew::InstallDisplayCaptureHandler();
+  // DevTools docks in its page's own window (patch 0057), before anything can open it.
+  dew::EnableDevToolsDock();
   // Before any page or extension can ask: with patch 0032 Chrome's extension confirmations come to Dew from the start
   // (the extension system itself warms up a moment later; nothing presses Chrome's dialogs).
   DewInstallExtensionPromptHandler(engine);
@@ -4355,6 +4357,7 @@ static NSInteger DewFileDescriptorLimit() {
     @"hiddenGpuEvict" : @(dew::HiddenGpuEvictExported()),
     @"parkHiddenCompositor" : @(dew::ParkHiddenCompositorExported()),
     @"blockHiddenAutoplay" : @(dew::BlockHiddenAutoplayExported()),
+    @"devToolsDock" : @(dew::DevToolsDockEnabled()),
     @"screenSharePicker" : @(dew::DisplayCaptureSupported()),
     @"pumpMicrosecondSchedule" : @(dew::PumpScheduleUsExported()),
     @"nativeMediaHook" : @(dew::NativeMediaHookExported()),

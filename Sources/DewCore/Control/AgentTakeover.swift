@@ -212,9 +212,14 @@ public enum AgentCursorGeometry {
     /// `visualViewport`: pinch zoom's scale and where the visible part starts.
     public var visualScale: Double
     public var visualOffset: CGPoint
+    /// Where the page itself is in its view (points, top left origin) when it doesn't fill it: DevTools docked beside it.
+    /// Nil: the page is the whole view.
+    public var pageFrame: CGRect?
 
-    public init(rect: CGRect?, point: CGPoint?, innerWidth: Double, visualScale: Double = 1, visualOffset: CGPoint = .zero) {
+    public init(rect: CGRect?, point: CGPoint?, innerWidth: Double, visualScale: Double = 1, visualOffset: CGPoint = .zero,
+                pageFrame: CGRect? = nil) {
       self.rect = rect; self.point = point; self.innerWidth = innerWidth; self.visualScale = visualScale; self.visualOffset = visualOffset
+      self.pageFrame = pageFrame
     }
 
     public init?(json: [String: Any]) {
@@ -234,15 +239,17 @@ public enum AgentCursorGeometry {
   /// How much of the visible page a box may cover and still be shown: a box round most of the page says nothing.
   public static let largestShare = 0.6
 
-  /// CSS pixels → points of the page's view (`viewWidth` wide, top left origin).
+  /// CSS pixels → points of the page's view (`viewWidth` wide, top left origin): the page fills it, or is at its
+  /// `pageFrame` in it.
   public static func viewPoint(_ p: CGPoint, facts: PageFacts, viewWidth: Double) -> CGPoint {
-    let zoom = viewWidth / facts.innerWidth * facts.visualScale
-    return CGPoint(x: (p.x - facts.visualOffset.x) * zoom, y: (p.y - facts.visualOffset.y) * zoom)
+    let page = facts.pageFrame ?? CGRect(x: 0, y: 0, width: viewWidth, height: 0)
+    let zoom = page.width / facts.innerWidth * facts.visualScale
+    return CGPoint(x: page.minX + (p.x - facts.visualOffset.x) * zoom, y: page.minY + (p.y - facts.visualOffset.y) * zoom)
   }
 
   public static func viewRect(_ r: CGRect, facts: PageFacts, viewWidth: Double) -> CGRect {
     let origin = viewPoint(r.origin, facts: facts, viewWidth: viewWidth)
-    let zoom = viewWidth / facts.innerWidth * facts.visualScale
+    let zoom = Double(facts.pageFrame?.width ?? CGFloat(viewWidth)) / facts.innerWidth * facts.visualScale
     return CGRect(x: origin.x, y: origin.y, width: r.width * zoom, height: r.height * zoom)
   }
 
