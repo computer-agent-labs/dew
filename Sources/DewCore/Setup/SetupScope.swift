@@ -353,6 +353,22 @@ public struct SetupScope {
 
   // MARK: Looking up
 
+  /// What each of its ids stands for, by things' own ids (workspaces', folders', pages', applets', bookmarks'; a group by
+  /// its workspace, site and pages; an applet set by its scope). Two scopes with the same table name everything the same
+  /// way, so a plan made on one means the same on the other (`SetupKept`: a plan kept across a quit).
+  @MainActor public var names: [String: String] {
+    var out: [String: String] = [:]
+    for w in workspaces { out[w.id] = w.workspace.id.uuidString }
+    for f in folders { out[f.id] = f.folder.id.uuidString }
+    for p in pages { out[p.id] = p.page.id.uuidString }
+    for g in groups { out[g.id] = "\(g.workspaceID)|\(g.host)|" + g.pages.joined(separator: ",") }
+    for s in appletSets { out[s.id] = "\(s.scope)" }
+    for a in applets { out[a.id] = a.tab.id.uuidString }
+    for f in bookmarkFolders { out[f.id] = f.item.id }
+    for b in bookmarks { out[b.id] = b.item.id }
+    return out
+  }
+
   public func workspace(_ id: String) -> WorkspaceEntry? { workspaceIndex[id].map { workspaces[$0] } }
   public func folder(_ id: String) -> FolderEntry? { folderIndex[id].map { folders[$0] } }
   public func page(_ id: String) -> PageEntry? { pageIndex[id].map { pages[$0] } }

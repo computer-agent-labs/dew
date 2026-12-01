@@ -37,6 +37,10 @@
 #                   written; the test asks for the kill and the script SIGKILLs the app: no quit, no save on the way out),
 #                   then dew-agent-crash-verify (the chat comes back from its journal with what was cut off and Continue,
 #                   and nothing resumes by itself)
+#                   setup-kept = five launches on one profile, Tips on: onboarding's Set Up with Dew kept across a quit
+#                   (setup-kept-ready: its plan written; setup-kept-restore: back as Ready at the tour's step, quit there;
+#                   setup-kept-at-step: Ready there at once, then a run left going; setup-kept-fresh: the run starts
+#                   again by itself, the two-launch end drops it, and one is stopped; setup-kept-stopped: nothing again)
 # Options:
 #   --no-build      use the existing build
 #   --app APP       test this exact packaged app (implies --no-build)
@@ -164,6 +168,10 @@ phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";;": a single ";" 
       PHASE_EXTRA=(engine-guard-write "--engine-data-guard" engine-guard-kill "--engine-data-guard"
                    engine-guard-refuse "--engine-data-guard") ;;
     dew-agent-crash) PHASES=("dew-agent-crash-write:1" "dew-agent-crash-verify:0"); PHASE_KILL=(dew-agent-crash-write 1) ;;
+    setup-kept)   # SetupKeptRelaunchE2ESuites, with Tips on
+      PHASES=("setup-kept-ready:1" "setup-kept-restore:0" "setup-kept-at-step:0" "setup-kept-fresh:0" "setup-kept-stopped:0")
+      PHASE_EXTRA=(setup-kept-ready "--hints" setup-kept-restore "--hints" setup-kept-at-step "--hints" setup-kept-fresh "--hints"
+                   setup-kept-stopped "--hints") ;;
     *) PHASES=("$spec:1") ;;
   esac
 }

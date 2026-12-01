@@ -227,6 +227,14 @@ final class HintSystem {
   /// `dewAgentSetup` step asks them. Cleared once answered, when that tour ends however it ends (`endTour`), and at a
   /// restart (`restartTour`): it belongs to that welcome card's tour, so Help's Restart walkthrough never asks it.
   private static let dewAgentSetupKey = "hints.tour.dewAgentSetup"
+  /// This launch ended an unfinished tour by the two-launch rule (`launched(ordinary:)`): onboarding's setup kept across
+  /// the quit is dropped, not left in Dew Agent's panel.
+  private(set) var tourGaveUpAtLaunch = false
+  /// The welcome card's tour runs, with its Sort with Dew step still to come or up: onboarding's setup kept across a
+  /// quit is that step's (`DewAgentSetupService.restoreKept`).
+  var setupStepAhead: Bool {
+    isEnabled && !stopped && !tourSilenced && engine.ledger.tour.isActive && dewAgentSetupWanted && engine.ledger.tour.step != .finale
+  }
   private var dewAgentSetupWanted: Bool { defaults.bool(forKey: Self.dewAgentSetupKey) }
   private static let cleanQuitKey = "hints.quitCleanly"
   static let restartedByUpdaterKey = "hints.restartedByUpdater"
@@ -319,7 +327,10 @@ final class HintSystem {
   /// setup is told so once, and practice pages or a legacy Playground no tour needs any more are swept.
   func launched(ordinary: Bool) {
     guard isEnabled else { return }
+    let touring = engine.ledger.tour.isActive
     send(.launched(ordinary: ordinary))
+    // The two-launch rule ended it just now (`HintEngine.launched`): onboarding's setup kept across the quit goes too.
+    if touring, !engine.ledger.tour.isActive { tourGaveUpAtLaunch = true }
     if setupDone, !engine.ledger.setupFinished { send(.setupFinished(cohort: .fresh, tour: false)) }
     // A link that launched Dew landed in Junk drawer before Tips listened: told now, in this launch's session.
     services?.actions.hints.releaseHeldLinkArrival()

@@ -613,4 +613,21 @@ final class SetupTests: XCTestCase {
     XCTAssertNil(store.load(now: Date(timeIntervalSince1970: 1_000_000 + 8 * 24 * 3600)))
     XCTAssertNil(store.load(now: Date(timeIntervalSince1970: 1_000_000 + 3600)), "an expired record is cleared")
   }
+
+  // MARK: Kept across a quit
+
+  /// A plan names things by place (`w1`, `p3`): kept across a quit, it's used again only while a fresh look at the library
+  /// names everything the same way (`SetupScope.names`). A page closed or opened before another workspace's pages shifts
+  /// their names, so the plan would mean other pages: not the same.
+  func testAKeptPlanIsUsedOnlyWhileTheLibraryNamesEverythingTheSameWay() {
+    let a = page("A", "https://a.example/", in: w1)
+    page("B", "https://b.example/", in: w1)
+    page("C", "https://c.example/", in: w2)
+    let before = scope().names
+    XCTAssertEqual(scope().names, before, "the same library: the same names")
+    let c = scope().pages.first { $0.page.title == "C" }?.id
+    actions.removeTab(a)
+    XCTAssertNotEqual(scope().names, before, "a page closed: not the same")
+    XCTAssertNotEqual(scope().pages.first { $0.page.title == "C" }?.id, c, "its neighbours' names moved")
+  }
 }

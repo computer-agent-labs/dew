@@ -750,6 +750,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services.hints = hints
         hints.start(setupDone: (!(self.onboarding?.needsOnboarding ?? false) && !(self.onboarding?.hasPendingWalkthrough ?? false)) || Self.isAutomatedRun, personOpenedDew: firstLaunch)
         LinkClickModifiers.shared.onMouseDown = { [weak hints] event in hints?.mouseDown(event) }
+        // Onboarding's Set Up with Dew kept across the quit, now that Tips knows where the tour is.
+        if let app = self.appState { AppExtras.core?.tipsStarted(app) }
       }
 
       let deferWindowRestore = !services.requiresSignIn && services.onboarding == nil && !playsGlassIntro
