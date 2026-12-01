@@ -1334,8 +1334,10 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   int _scriptsVersionAtCreate;
   int _scriptsSyncedVersion;
   std::unordered_set<std::string> _scriptsSyncedProcesses;
+  int _drmWatchVersionAtCreate;
   BOOL _hasShownAtCreate;
   BOOL _shownChangedSinceCreate;
+  NSUInteger _loadFinishSyncedGeneration;
   BOOL _speculativePreload;
   BOOL _speculativePreloadEverSet;
   /// "Run this page without Dew"'s site (`runsWithoutDewSite`), and whether it was ever on (its frames are told then).
@@ -1548,6 +1550,7 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
     _createdAtMs = NowMs();
     _scriptsVersionAtCreate = -1;
     _scriptsSyncedVersion = -1;
+    _drmWatchVersionAtCreate = -1;
     _devToolsTimeout = 20.0;
     _routedSessions = std::make_shared<RoutedDevToolsSessions>();
     _routedSessionHandlers = [NSMutableDictionary dictionary];
@@ -3680,6 +3683,14 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
   _scriptsVersionAtCreate = version;
 }
 
+- (int)drmWatchVersionAtCreate {
+  return _drmWatchVersionAtCreate;
+}
+
+- (void)setDrmWatchVersionAtCreate:(int)version {
+  _drmWatchVersionAtCreate = version;
+}
+
 // CEF 158 frame identifiers are `"<RenderProcessHostID_hex>-<LocalFrameToken>"` (`frame_util::MakeFrameIdentifier`).
 // Keying synced scripts by the monotonic renderer process ID prefix guarantees exact per-process delivery:
 // same-process subframes (including about:blank/srcdoc) skip redundant 105 KB copies, while every new OOPIF,
@@ -3719,11 +3730,12 @@ static std::string ScriptsProcessKey(CefRefPtr<CefFrame> frame) {
   return YES;
 }
 
+- (BOOL)needsDrmWatchSyncForVersion:(int)version {
+  return _foreignWindow || _drmWatchVersionAtCreate < 0 || _drmWatchVersionAtCreate != version;
+}
+
 - (BOOL)needsShownSync {
-  if (!_foreignWindow && _hasShownAtCreate && !_shownChangedSinceCreate) {
-    return NO;  // extra_info already carried initial "shown" to every renderer of this browser
-  }
-  return YES;
+  return _foreignWindow || !_hasShownAtCreate || _shownChangedSinceCreate;
 }
 
 // The renderer helper holds a hidden page's window.print() until Dew shows the page (kPrintHold).
@@ -5098,7 +5110,10 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
       _progress = 1.0;
       // A navigation that ended without committing or failing (stopped, a download, a 204) is over too.
       f |= [self endPendingNavigation];
-      [self refreshZoomLevel];
+      if (!_mainContentLoadedAt || _loadFinishSyncedGeneration != _documentGeneration) {
+        _loadFinishSyncedGeneration = _documentGeneration;
+        [self refreshZoomLevel];
+      }
       [self syncCommittedURL];
       if (!_mainRendererPID) {
         [self askMainRendererPIDIfUnknown];
@@ -7762,6 +7777,10 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
   [engine registerBrowser:child];
   client = child.client;
   extraInfo = [engine makeExtraInfo];
+  if (extraInfo) {
+    child.scriptsVersionAtCreate = engine.scriptsVersion;
+    child.drmWatchVersionAtCreate = engine.drmWatchVersion;
+  }
   _pendingPopups[popupId] = PendingPopup{child, disposition, features};
   return DewOpenDecisionAllow;
 }
@@ -7860,7 +7879,12 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site) {
     [child setInitialSize:_hostView.bounds.size];
   }
   [engine registerBrowser:child];
-  [child createWithURL:url extraInfo:[engine makeExtraInfo]];
+  CefRefPtr<CefDictionaryValue> childExtra = [engine makeExtraInfo];
+  if (childExtra) {
+    child.scriptsVersionAtCreate = engine.scriptsVersion;
+    child.drmWatchVersionAtCreate = engine.drmWatchVersion;
+  }
+  [child createWithURL:url extraInfo:childExtra];
   __weak DewBrowser* weakSelf = self;
   dispatch_async(dispatch_get_main_queue(), ^{
     DewBrowser* s = weakSelf;

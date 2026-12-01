@@ -918,32 +918,35 @@ class App : public CefApp, public CefBrowserProcessHandler {
         }
       }
     }
-    // Upstream Chromium 158 macOS performance features left off by CEF's --disable-field-trial-config (Skia Graphite &
-    // GPU init/cache/cmd-buffer, HTTP/code-cache/network/image-decode/font/Blink/background memory-trim wins).
+    // Upstream Chromium 158 macOS performance features shipped in Chrome 158 Stable that CEF's
+    // --disable-field-trial-config leaves off by default (V8 allocation-limit & code-cache tuning, Skia Graphite &
+    // GPU init/cache/cmd-buffer, HTTP/zstd/network/image-decode/font/Blink/background memory-trim wins).
     // Experimental Canary V8/Oilpan trials (V8Flag_turbolev, V8Flag_homomorphic_ic, V8MaxValidPolymorphicMapCount,
-    // V8SideStepTransitions, V8Flag_sqrt_allocation_limits, LazyParseInlineStyleSheets, UseIcu4xNormalizer,
-    // MemoryConsumerForNGShapeCache, LRUCacheMemoryConsumer) and disabling HeapVectorPromptlyFree are intentionally
-    // omitted: they regressed DOM-burst workloads (TodoMVC-JavaScript-ES5 / ES6-Webpack / Vue / TipTap) with zero
-    // 1–20 tab RAM reduction.
+    // V8SideStepTransitions, LazyParseInlineStyleSheets, UseIcu4xNormalizer, MemoryConsumerForNGShapeCache,
+    // LRUCacheMemoryConsumer), SkipPostTaskForCallbacks, and disabling HeapVectorPromptlyFree are intentionally
+    // omitted: each regressed overall benchmark throughput or DOM-burst workloads.
     // Kill switch: DEW_ENGINE_NO_158_PERF=1.
     if (isChromium158OrNewer && !getenv("DEW_ENGINE_NO_158_PERF")) {
       static const char* const k158PerfFeatures[] = {
-          // V8 cache maintenance
+          // V8 allocation limits & cache maintenance (Chrome 158 Stable defaults)
+          "V8Flag_sqrt_allocation_limits:sqrt_allocation_limits_factor/80/sqrt_allocation_limits_slow_factor/80/sqrt_allocation_limits_minimal_factor/20/sqrt_allocation_limits_min_growing_factor/1.1/sqrt_allocation_limits_max_growing_factor/4",
+          "V8Flag_code_cache_source_hash_sha256",
           "V8Flag_intl_date_time_pattern_generator_cache_eviction",
           // GPU, Skia Graphite, compositing & display
           // CADisplayLinkInGpu, SkipPostTaskForCallbacks, and SingleVideoFrameRateThrottling are intentionally
-          // omitted: all three are FEATURE_DISABLED_BY_DEFAULT in Chromium 158; CADisplayLinkInGpu replaces
-          // CVDisplayLinkMac with undocumented SLSGetDisplayLink + WindowServerEventPumpThread on NSRunLoop, and
-          // SkipPostTaskForCallbacks invokes DoFinishSwapBuffers/BufferPresented synchronously inside
-          // CommitPresentedFrameToCA before CATransaction flushes, dropping ~8% of 120 Hz frames on M4 Pro.
+          // omitted: CADisplayLinkInGpu replaces CVDisplayLinkMac with undocumented SLSGetDisplayLink +
+          // WindowServerEventPumpThread on NSRunLoop, and SkipPostTaskForCallbacks regressed Speedometer throughput
+          // across DOM suites on M4 Pro.
           "SkiaGraphiteDrawListLayer",
-          "SkiaGraphiteSmallPathAtlas:min_path_size_for_msaa/32",
           "SkiaGraphiteUsePersistentCache",
+          "UseDynamicBackingAllocations",
           "GpuInitOptimization",
           "GpuPersistentCacheMetadata:preload_count/50",
           "IncreasedCmdBufferParseSlice",
           "Canvas2dDeferredFlush",
-          // Blink, page loads, startup, network & text
+          "OnlyUseWindowResizeHelperOnResize",
+          // Blink, page loads, startup, network, autofill & text
+          "InhibitMessagePumpWakeupCounter",
           "StreamlineRendererInit",
           "PreferWarmRendererProcess",
           "LazyBlinkTimezoneInit",
@@ -952,6 +955,8 @@ class App : public CefApp, public CefBrowserProcessHandler {
           "DeferSessionStorageScavengingOnStartup",
           "PrioritizeMainFrameNavigationNetworkResponse",
           "HttpCacheInitializeDiskCacheBackendEarly",
+          "HttpCacheZstdCompression",
+          "HttpCacheZstdDecompression",
           "SQLitePersistentCookieStoreEarlyInit:check_disk/true",
           "EarlyCookieLoadOnPreconnect",
           "CreateNetworkContextNonBlocking",
@@ -964,6 +969,8 @@ class App : public CefApp, public CefBrowserProcessHandler {
           "SimdutfBase64Encode",
           "CacheGurlSchemeIsHttpOrHttpsResult",
           "PMLoadingPageVoterV2",
+          "AutofillFixIframeOwnership",
+          "AutofillOptimizeIsNormalizedNameVariantOf",
           // Tab-close & background memory reclaim
           "BoostClosingTabs",
           "ANGLEPurgeableBufferPool",
@@ -976,6 +983,13 @@ class App : public CefApp, public CefBrowserProcessHandler {
         const std::string name = std::string(feature).substr(0, std::string(feature).find(':'));
         if (!isDisabled(name) && !listed(enabled, name) && !listed(cefEnabled, name)) {
           enabled += std::string(enabled.empty() ? "" : ",") + feature;
+        }
+      }
+      // Chrome 158 Stable disables XMLRustForNonXslt (emergency kill switch) and deprecated privacy/ad APIs
+      // (ConversionMeasurement, FencedFrames, BrowsingTopics).
+      for (const char* off : {"XMLRustForNonXslt", "ConversionMeasurement", "FencedFrames", "BrowsingTopics"}) {
+        if (!listed(enabled, off) && !listed(cefEnabled, off) && !listed(disabled, off)) {
+          disabled += std::string(disabled.empty() ? "" : ",") + off;
         }
       }
     }
@@ -1252,6 +1266,7 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
 @implementation DewEngineCore {
   // WebKit routing's watch was on at some point this run: each frame's renderer is told the flag of now from then on.
   BOOL _protectedPlaybackWatchEverOn;
+  int _drmWatchVersion;
   DewEngineSettings* _settings;
   CefRefPtr<dew::App> _app;
   NSMutableDictionary<NSNumber*, DewBrowser*>* _browsers;  // handleIdentifier -> browser (alive until closed)
@@ -2628,6 +2643,7 @@ static void DewRunAfterShownCommit(NSView* view, void (^block)(void)) {
                              // permanently via `setSpeculativePreload(false)` + `OnFrameAttached`.
                              info->SetBool("speculativePreload", browser.speculativePreload || emptySpare);
                              browser.scriptsVersionAtCreate = s->_scriptsVersion;
+                             browser.drmWatchVersionAtCreate = s->_drmWatchVersion;
                            }
                            [browser createWithURL:url extraInfo:info];
                          }];
@@ -3013,12 +3029,17 @@ static void PruneQuietInstalls(NSMutableDictionary<NSString*, NSNumber*>* until,
 
 // MARK: Protected playback watch (WebKit routing)
 
+- (int)drmWatchVersion {
+  return _drmWatchVersion;
+}
+
 - (void)setProtectedPlaybackWatch:(BOOL)on {
   if (_protectedPlaybackWatch == on) {
     return;
   }
   _protectedPlaybackWatch = on;
   _protectedPlaybackWatchEverOn = _protectedPlaybackWatchEverOn || on;
+  ++_drmWatchVersion;
   for (DewBrowser* b in _browsers.allValues) {
     CefRefPtr<CefBrowser> cb = b.cefBrowser;
     if (!cb) {
@@ -3027,7 +3048,8 @@ static void PruneQuietInstalls(NSMutableDictionary<NSString*, NSNumber*>* until,
     std::vector<CefString> ids;
     cb->GetFrameIdentifiers(ids);
     for (const auto& fid : ids) {
-      [self sendProtectedPlaybackWatchToFrame:cb->GetFrameByIdentifier(fid) isToggle:YES];
+      CefRefPtr<CefFrame> f = cb->GetFrameByIdentifier(fid);
+      [self sendProtectedPlaybackWatchToFrame:f isToggle:YES];
     }
   }
 }

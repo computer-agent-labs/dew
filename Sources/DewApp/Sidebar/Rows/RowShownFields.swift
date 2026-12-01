@@ -39,9 +39,10 @@ final class RowShownFields {
       isBlank = tab.urlString == "about:blank"
       faviconURL = tab.faviconURL
       faviconImage = tab.liveState.faviconImage
-      // The stored flag (`TabLiveState.updateLoadDisplay`), not `loadState`: a load's progress steps don't wake the feed.
+      // The stored flags (`TabLiveState.updateLoadDisplay`), not `loadState`/`loadPhase`: keeps the offline-only
+      // favicon guard through the navigation's first full load while ignoring later subframe loads.
       notLoaded = tab.liveState.isNotLoaded
-      isLiveLoading = tab.liveState.hasBrowser && tab.liveState.isLoading
+      isLiveLoading = tab.liveState.hasBrowser && tab.liveState.isInitialLoadActive
       isPrivate = tab.isPrivatePage
     }
 

@@ -15,30 +15,37 @@ final class TabLoadDisplayTests: XCTestCase {
     XCTAssertNil(live.loadError)
     XCTAssertTrue(live.isNotLoaded)
     XCTAssertFalse(live.hasCompletedLoad)
+    XCTAssertFalse(live.isInitialLoadActive)
     live.loadState = .loading(0.3)
     XCTAssertEqual(live.displayedLoadProgress, 0.3)
     XCTAssertTrue(live.displaysLoading)
     XCTAssertFalse(live.isNotLoaded)
     XCTAssertFalse(live.hasCompletedLoad)
+    XCTAssertTrue(live.isInitialLoadActive)
     live.loadState = .loading(0.6)
     XCTAssertEqual(live.displayedLoadProgress, 0.6, "a progress step moves the fill")
     live.mainContentLoadedAt = Date()
     XCTAssertEqual(live.displayedLoadProgress, 1, "main content in: the pill is full")
     XCTAssertFalse(live.displaysLoading, "and Reload is back")
+    XCTAssertTrue(live.isInitialLoadActive, "initial load stays active past DOMContentLoaded until first full load")
     live.navigationPendingSince = Date()
     XCTAssertEqual(live.displayedLoadProgress, 0.6, "a new navigation on its way: the load shows again")
     XCTAssertTrue(live.displaysLoading)
+    XCTAssertTrue(live.isInitialLoadActive)
     live.navigationPendingSince = nil
     live.loadState = .loaded(nil)
     XCTAssertEqual(live.displayedLoadProgress, 1)
     XCTAssertFalse(live.displaysLoading)
     XCTAssertNil(live.loadError)
     XCTAssertTrue(live.hasCompletedLoad)
+    XCTAssertFalse(live.isInitialLoadActive)
     live.documentGeneration += 1
     XCTAssertFalse(live.hasCompletedLoad, "a new document resets completion")
+    XCTAssertTrue(live.isInitialLoadActive)
     let err = LoadError(code: -105, description: "ERR_NAME_NOT_RESOLVED", failedURL: nil)
     live.loadState = .loaded(err)
     XCTAssertEqual(live.loadError, err)
+    XCTAssertFalse(live.isInitialLoadActive)
     live.loadState = .notLoaded
     live.mainContentLoadedAt = nil
     XCTAssertEqual(live.displayedLoadProgress, 0)
@@ -46,6 +53,7 @@ final class TabLoadDisplayTests: XCTestCase {
     XCTAssertNil(live.loadError)
     XCTAssertTrue(live.isNotLoaded)
     XCTAssertFalse(live.hasCompletedLoad)
+    XCTAssertFalse(live.isInitialLoadActive)
   }
 
   func testIframeLoadsFlippingThePhaseWriteNeitherValue() {
@@ -60,6 +68,7 @@ final class TabLoadDisplayTests: XCTestCase {
       _ = live.loadError
       _ = live.isNotLoaded
       _ = live.hasCompletedLoad
+      _ = live.isInitialLoadActive
     } onChange: { count.value += 1 }
     var phaseWrites = 0
     for i in 0..<40 {
@@ -75,6 +84,7 @@ final class TabLoadDisplayTests: XCTestCase {
     XCTAssertNil(live.loadError)
     XCTAssertFalse(live.isNotLoaded)
     XCTAssertTrue(live.hasCompletedLoad)
+    XCTAssertFalse(live.isInitialLoadActive)
   }
 
   func testAChangeStillTellsItsReaders() {

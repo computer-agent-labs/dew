@@ -521,6 +521,7 @@ void DewForgetProfileExtensionStates(void);
 - (nullable NSString*)accountFilesPath;
 - (CefRefPtr<CefDictionaryValue>)makeExtraInfo;
 @property(nonatomic, readonly) int scriptsVersion;
+@property(nonatomic, readonly) int drmWatchVersion;
 - (void)sendUserScriptsToFrame:(CefRefPtr<CefFrame>)frame;
 // "High refresh rate" (patch 0027): the rate of now to a frame's renderer, while the switch is live.
 - (void)sendMainFrameRateToFrame:(CefRefPtr<CefFrame>)frame;
@@ -766,8 +767,10 @@ extern BOOL DewInternalBrowsersUseAlloy;
 /// Tells `frame` (each frame when nil) whether Dew shows the page, for the renderer's print hold.
 - (void)sendShownStateToFrame:(CefRefPtr<CefFrame>)frame;
 @property(nonatomic) int scriptsVersionAtCreate;
+@property(nonatomic) int drmWatchVersionAtCreate;
 - (void)noteScriptsSyncedToFrame:(CefRefPtr<CefFrame>)frame version:(int)version;
 - (BOOL)needsScriptsSyncForFrame:(CefRefPtr<CefFrame>)frame version:(int)version;
+- (BOOL)needsDrmWatchSyncForVersion:(int)version;
 - (BOOL)needsShownSync;
 - (DewOpenDecision)onBeforePopupURL:(NSURL* _Nullable)url
                        disposition:(DewDisposition)disposition

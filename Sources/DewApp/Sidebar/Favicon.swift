@@ -134,7 +134,7 @@ final class Favicon: NSView {
       } else {
         icon = FaviconLoader.shared.rowIcon(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url,
                                             isPrivate: tab.isPrivatePage,
-                                            preferOffline: tab.liveState.hasBrowser && tab.liveState.isLoading)
+                                            preferOffline: tab.liveState.hasBrowser && tab.liveState.isInitialLoadActive)
       }
       switch icon {
       case .image(let picture): image = picture

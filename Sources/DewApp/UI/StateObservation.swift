@@ -203,6 +203,9 @@ final class UpdateCycle {
   private var queue: [@MainActor () -> Void] = []
   private var observer: CFRunLoopObserver?
   private var turnObserver: CFRunLoopObserver?
+  /// Whether the run-loop observers are currently attached (`arm()` on enqueue, `disarm()` once a turn ends idle):
+  /// avoids invoking Swift closures on every idle CEF pump run-loop cycle when no UI observations are pending.
+  private var armed = false
   /// This turn's `beforeWaiting` flush has run: what's queued from now on waits for another turn.
   private var flushedThisTurn = false
   /// For each run loop running inside another (a modal, a pump's `CFRunLoopRunInMode`, and each event AppKit waits
@@ -221,7 +224,6 @@ final class UpdateCycle {
         if activity == .exit { UpdateCycle.shared.flushOnExit() } else { UpdateCycle.shared.flushForTurn() }
       }
     }
-    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
     // A new turn (or one woken): what's queued now is flushed before it sleeps.
     let starts = CFRunLoopActivity.entry.rawValue | CFRunLoopActivity.beforeTimers.rawValue | CFRunLoopActivity.afterWaiting.rawValue
     turnObserver = CFRunLoopObserverCreateWithHandler(nil, starts, true, 0) { _, activity in
@@ -231,7 +233,25 @@ final class UpdateCycle {
         cycle.flushedThisTurn = false
       }
     }
-    CFRunLoopAddObserver(CFRunLoopGetMain(), turnObserver, .commonModes)
+  }
+
+  private func arm() {
+    guard !armed else { return }
+    armed = true
+    let loop = CFRunLoopGetMain()
+    if let observer { CFRunLoopAddObserver(loop, observer, .commonModes) }
+    if let turnObserver { CFRunLoopAddObserver(loop, turnObserver, .commonModes) }
+    // If armed late in an otherwise idle turn (after order 1_000_000, e.g. inside AppKit's display cycle), ensure the
+    // run loop wakes immediately to flush on the next turn rather than sleeping until an external event.
+    CFRunLoopWakeUp(loop)
+  }
+
+  private func disarm() {
+    guard armed else { return }
+    armed = false
+    let loop = CFRunLoopGetMain()
+    if let observer { CFRunLoopRemoveObserver(loop, observer, .commonModes) }
+    if let turnObserver { CFRunLoopRemoveObserver(loop, turnObserver, .commonModes) }
   }
 
   /// Updates waiting for a flush (`DEW_COUNTS=1`'s command bar commit lines, `CommandBarCommits`).
@@ -239,6 +259,7 @@ final class UpdateCycle {
 
   func enqueue(_ update: @escaping @MainActor () -> Void) {
     queue.append(update)
+    arm()
     if flushedThisTurn { wakeForNextTurn() }
   }
 
@@ -262,6 +283,12 @@ final class UpdateCycle {
 
   /// The `beforeWaiting` flush: after it, work queued this turn needs another turn.
   private func flushForTurn() {
+    if queue.isEmpty && !wakePosted && outerFlushed.isEmpty {
+      chainedWakes = 0
+      flushedThisTurn = false
+      disarm()
+      return
+    }
     // A turn the last one didn't wake for its work: a chain of woken turns has ended.
     if !wakePosted { chainedWakes = 0 }
     wakePosted = false
@@ -275,6 +302,10 @@ final class UpdateCycle {
   private func flushOnExit() {
     flush()
     flushedThisTurn = outerFlushed.popLast() ?? false
+    if queue.isEmpty && !wakePosted && outerFlushed.isEmpty && !flushedThisTurn {
+      chainedWakes = 0
+      disarm()
+    }
   }
 
   /// Runs every pending update now (also those queued while flushing), up to 8 rounds of them: what's queued past that

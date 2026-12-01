@@ -207,7 +207,6 @@ final class TabRow: NSView {
       slotHand = SlotHand(on: self)
     }
     wantsLayer = true
-    layerUsesCoreImageFilters = true
     fill.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
     fill.anchorPoint = CGPoint(x: 0, y: 0.5)
     fill.cornerRadius = Metrics.tabRowCornerRadius

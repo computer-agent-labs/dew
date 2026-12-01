@@ -113,6 +113,11 @@ public final class TabLiveState {
   /// (`updateLoadDisplay`, reset on `documentGeneration` change or `.notLoaded`): observers like
   /// `SiteSuggestionToaster` and `PageComebacks` aren't re-triggered by subframe loads after the main document loaded.
   public private(set) var hasCompletedLoad = false
+  /// True while a navigation is still pending or completing its first full load (before `.loaded`), and false across
+  /// later subframe loads on the same document. Reads only stored flags (`displaysLoading`, `isNotLoaded`,
+  /// `hasCompletedLoad`) so favicon/row observers keep the offline-only guard through full load without waking on
+  /// subframe load churn.
+  public var isInitialLoadActive: Bool { displaysLoading || (!isNotLoaded && !hasCompletedLoad) }
   /// The "Still waiting for <host>…" / "Stopped loading <host>" the page shows (`SlowPage`, `slowPagePhase`); stale once
   /// a document commits.
   public var slowPage: SlowPage.Record?

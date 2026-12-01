@@ -1375,11 +1375,14 @@ void Client::OnFrameAttached(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> 
     // already received the launch rate via kMainFrameFullRateSwitch in OnWebKitInitialized).
     [engine sendMainFrameRateIfChangedToFrame:frame];
     // And WebKit routing's protected playback watch of now (its EME hooks), over the page's creation-time extra_info.
-    [engine sendProtectedPlaybackWatchToFrame:frame];
+    // Always refresh frames restored from the back-forward cache (CEF excludes cached frames from broadcasts).
+    if (!b || reattached || [b needsDrmWatchSyncForVersion:engine.drmWatchVersion]) {
+      [engine sendProtectedPlaybackWatchToFrame:frame];
+    }
   }
   // And whether Dew shows the page: a renderer that came after the browser's creation (another site, a frame of its
-  // own) has only this once visibility has changed since creation.
-  if (b && frame && [b needsShownSync]) {
+  // own) has only this once visibility has changed since creation, and BFCached frames need a fresh frame-local push.
+  if (b && frame && (reattached || [b needsShownSync])) {
     [b sendShownStateToFrame:frame];
   }
   if (b && frame && [b needsSpeculativePreloadSync]) {

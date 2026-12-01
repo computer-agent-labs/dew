@@ -4827,15 +4827,17 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       }
     }
     const std::string key = frame->GetIdentifier().ToString();
-    if (!frame->IsMain() && editable && node && node->IsFormControlElement() && browser &&
+    const auto armed_it = armed_subframe_fields_.find(key);
+    const bool needs_arm =
+        armed_it == armed_subframe_fields_.end() || !armed_it->second || !armed_it->second->IsValid();
+    if (!frame->IsMain() && editable && node && node->IsFormControlElement() && browser && needs_arm &&
         !RunsWithoutDewAtLoadStart(browser, frame)) {
       if (NativeSubframeBootstrapActive()) {
         uint64_t hi = 0, lo = 0;
         if (ParseFrameTokenHex(key, &hi, &lo)) {
           const auto& nb = NativeBootstrap();
           const bool recent_user = nb.recent_input && nb.recent_input(hi, lo, 1000) == 1;
-          const bool candidate = FocusedControlIsCandidateExport() && FocusedControlIsCandidateExport()(hi, lo);
-          if (recent_user || candidate) {
+          if (recent_user || (FocusedControlIsCandidateExport() && FocusedControlIsCandidateExport()(hi, lo))) {
             ArmSubframeFields(browser->GetIdentifier(), frame, "focusin", /*replay_focusin=*/true);
           }
         }
@@ -4941,12 +4943,16 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     if (name == kMsgShown) {
       const bool shown = message->GetArgumentList()->GetBool(0);
       const int bid = browser->GetIdentifier();
-      browsers_[bid].shown = shown ? 1 : 0;
+      const int val = shown ? 1 : 0;
+      const bool changed = browsers_[bid].shown != val;
+      browsers_[bid].shown = val;
       if (NativePrintHoldActive()) {
         if (frame) {
-          PushFrameShown(frame->GetIdentifier().ToString(), shown ? 1 : 0);
+          PushFrameShown(frame->GetIdentifier().ToString(), val);
         }
-        PushBrowserShown(browser, shown ? 1 : 0);
+        if (changed) {
+          PushBrowserShown(browser, val);
+        }
       } else if (frame && shown) {
         PageShownChanged(frame);
       }
