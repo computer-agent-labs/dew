@@ -249,12 +249,10 @@ final class TopBarButton: NSView {
     // not the 23 or so of its own size: at 760 pt one more of them folded).
     let drawnIcon = drawnIcon
     let box: CGFloat = drawnIcon?.isIconLike == true ? 0 : 16
-    // In the primary ink, not the band's: the person's own glyphs draw in the primary over the button's secondary (the
-    // person's own Lock page glyph was near-black in the reference capture, grey here, measured 19 Nov), a
-    // tint too (Dew Agent moved here is primary even while its chat shows). A built-in at home draws its
-    // symbol below, in the band's ink or its tint.
+    // In the band's ink or its tint, as a built-in's symbol below: the person's own buttons look like Dew's beside them
+    // (since 2026-12-01; in the primary from 2026-11-19 they read darker and heavier).
     // Design exception I1: the person's own icon, an emoji among them: theirs, as a workspace's icon is.
-    if let icon = drawnIcon, let drawn = IconGlyph.draw(icon, .init(color: .labelColor, fontSize: Metrics.topBarSymbolSize, size: box, height: box,
+    if let icon = drawnIcon, let drawn = IconGlyph.draw(icon, .init(color: ink, fontSize: Metrics.topBarSymbolSize, size: box, height: box,
                                                            imageCornerRadius: 3),
                                                 cache: nil, offline: true, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
       glyph.removeAnimation(forKey: "dew.contents")

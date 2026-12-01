@@ -2425,12 +2425,12 @@ final class PillIconButton: NSView {
       let scale = window?.backingScaleFactor ?? 2
       // Bold body, drawn at 13 pt semibold (measured, 19 Nov: bold's ink is 11 % heavier than the reference
       // capture's; semibold's matches to 0.5 %).
-      // In the primary, hovered or not, not the button's ink: the person's own buttons on the pill draw in the primary
-      // (its "+" was 39 in the reference capture, 137 here at 1x; measured 19 Nov).
+      // In the button's ink, as a built-in's symbol below (the accent under the pointer): the person's own buttons look
+      // like Dew's beside them (since 2026-12-01; they drew in the primary from 2026-11-19).
       // A glyph at its own size, in no box (so it lands on whole pixels here, centred and snapped below; in a 20 pt box
       // it was drawn half a pixel off inside its own picture); an image in a 16 pt one.
       let box: CGFloat = icon.isIconLike ? 0 : 16
-      guard let drawn = IconGlyph.draw(icon, .init(color: .labelColor, fontSize: 13, weight: .semibold, size: box,
+      guard let drawn = IconGlyph.draw(icon, .init(color: color, fontSize: 13, weight: .semibold, size: box,
                                                        height: box, imageCornerRadius: 3),
                                            cache: nil, offline: true, appearance: appearance, scale: scale) else { return }
       drawn.apply(to: glyph)
