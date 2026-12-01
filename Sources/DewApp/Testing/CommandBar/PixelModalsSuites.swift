@@ -29,6 +29,10 @@ final class PixelModalsSuites: E2ESuiteProvider {
         let p = try await PixelModals(ctx)
         try await p.eachLook { try await p.lazySearch() }
       }
+      s.test("modals-agent-logos", timeout: 300, requires: ui) { ctx in
+        let p = try await PixelModals(ctx)
+        try await p.eachLook { try await p.agentLogos() }
+      }
       s.test("modals-cmdk-history-settings-shelves", timeout: 900, requires: ui) { ctx in
         let p = try await PixelModals(ctx)
         try await p.eachLook { try await p.commandLineHistorySettingsShelves() }
@@ -339,6 +343,28 @@ final class PixelModals {
   }
 
   // MARK: B. Lazy Search (Space over a page): chips, key caps, Ask, agents, an app's scope
+
+  /// Agents' own marks (`AgentLogo`) on Lazy Search's agent rows and an agent's scope chip: Cursor, OpenCode and T3 Code
+  /// beside Claude Code.
+  func agentLogos() async throws {
+    let tab = pages["roadmap"]
+    let agents = [
+      LazySearchAgent(id: "l1", name: "Cursor", status: "working on a page", tabID: tab, isAsking: false),
+      LazySearchAgent(id: "l2", name: "OpenCode", status: "asks: Which branch should I use?", tabID: tab, isAsking: true, allowsReply: true),
+      LazySearchAgent(id: "l3", name: "T3 Code", status: "active 2 minutes ago", tabID: nil, isAsking: false, isWorking: false),
+      LazySearchAgent(id: "l4", name: "Claude Code", status: "working on a page", tabID: tab, isAsking: false),
+    ]
+    let before = env.lazySearchAgents
+    env.lazySearchAgents = { agents }
+    try await openBar(LazySearchRequest())
+    bar.model?.enterMode(.filter(.agents)); await shot("agents", "logos-mode")
+    if highlight({ $0.agentID == "l1" }) {
+      _ = bar.model?.handleTab(); await ctx.sleep(0.4)
+      await shot("agents", "logos-scope-cursor")
+    }
+    await close()
+    env.lazySearchAgents = before
+  }
 
   func lazySearch() async throws {
     try await openBar(LazySearchRequest())
