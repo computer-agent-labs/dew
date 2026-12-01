@@ -153,9 +153,13 @@ extension CommandTrackSuites {
         func string(_ e: AXUIElement, _ attribute: String) -> String {
           var v: CFTypeRef?
           guard AXUIElementCopyAttributeValue(e, attribute as CFString, &v) == .success, let v else { return "" }
-          // A row's age ("– 1 minute ago") is read when each arm's card is, and a slow run read Home's on either side of
-          // the minute ("– a few seconds ago" in one arm): the same row either way.
-          if let s = v as? String { return s.range(of: #"^– .+ ago$"#, options: .regularExpression) != nil ? "– (its age)" : s }
+          // A row's age ("– 1 minute ago", "– done 1 minute ago", "– 1 minute ago in Agent hub") is read when each arm's
+          // card is, and a slow run read it on either side of the minute ("a few seconds ago" in one arm): the same row
+          // either way, so the age itself is left out.
+          if let s = v as? String {
+            guard s.hasPrefix("– ") else { return s }
+            return s.replacingOccurrences(of: #"(a few seconds|an? [a-z]+|\d+ [a-z]+) ago"#, with: "(its age)", options: .regularExpression)
+          }
           if let n = v as? NSNumber { return n.stringValue }
           return ""
         }
