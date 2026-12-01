@@ -421,5 +421,73 @@ enum PixelExtra {
       await px.rest(1.2)
       px.save("section-headers", "main-side", "magic-night")
     }
+
+    // Three surfaces no other pixel test reaches: the hovered link's pill over the page, ⌥⌘N's panel (the applet test's
+    // capture sits behind its applet), and the cheat sheet scrolled into its list (its section titles move with it).
+    s.test("extra: the link pill, the Quick Search panel and the cheat sheet scrolled", timeout: 180,
+           requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Pixel pill", tree: [("p", [])], urls: [try ctx.fixture("/tab", ["n": "7"])])
+      try await ctx.clickRow(d, w, t["p"])
+      _ = try await ctx.readyBrowser(d, w, t["p"])
+      let tab = try ctx.unwrap(app.library.workspaces.flatMap(\.tabs).first { $0.id.uuidString == t["p"] }, "the page")
+
+      // The link pill: "Show a link's address on hover" on, a link hovered.
+      let showed = app.preferences.showLinksOnHover
+      app.preferences.showLinksOnHover = true
+      ctx.onCleanup { app.preferences.showLinksOnHover = showed; tab.liveState.hoveredLinkURL = nil }
+      tab.liveState.hoveredLinkURL = URL(string: "https://example.com/pixel/a-long/path/to/a/page?query=pill")
+      await ctx.sleep(1.0)
+      ctx.capture(w, "pixel/extra/link-pill/light")
+      tab.liveState.hoveredLinkURL = nil
+      await ctx.sleep(0.4)
+
+      // ⌥⌘N's panel, as the applet test opens it, a query typed, its caret hidden.
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      ctx.onCleanup { delegate.quickSearch.hide() }
+      delegate.showQuickSearch()
+      try await ctx.waitUntil("⌥⌘N's panel shows, its field typed in", timeout: 3) {
+        delegate.quickSearch.isShown && delegate.quickSearch.window?.firstResponder is NSTextView
+      }
+      let quick = try ctx.unwrap(delegate.quickSearch.window, "⌥⌘N's panel")
+      ctx.env.registerOwnWindow(quick)
+      if let editor = quick.firstResponder as? NSTextView { editor.insertText("pixel", replacementRange: editor.selectedRange()) }
+      await ctx.sleep(1.2)
+      PixelMotion.hideCaret(in: quick)
+      ctx.capture(quick, "pixel/extra/quick-search/light")
+      delegate.quickSearch.hide()
+      await ctx.sleep(0.6)
+
+      // The cheat sheet, its list scrolled 120 pt in through its clip view.
+      let panel = app.rightPanel
+      let (wasType, wasShowing) = (panel.sideViewType, panel.showing)
+      ctx.onCleanup { panel.showing = false; panel.sideViewType = wasType; if wasShowing { panel.showing = true } }
+      withAppAnimation(.fastSnap) { panel.sideViewType = .cheatSheet; panel.showing = true }
+      await ctx.sleep(1.2)
+      @MainActor func field(_ view: NSView) -> NSTextField? {
+        if let f = view as? NSTextField, f.placeholderString?.hasPrefix("Search Commands") == true { return f }
+        for sub in view.subviews { if let f = field(sub) { return f } }
+        return nil
+      }
+      @MainActor func scrolls(_ view: NSView, near x: CGFloat, into found: inout [NSScrollView]) {
+        if let s = view as? NSScrollView, s.window === w {
+          let r = s.convert(s.bounds, to: nil)
+          if r.minX - 40 < x, x < r.maxX + 40 { found.append(s) }
+        }
+        for sub in view.subviews { scrolls(sub, near: x, into: &found) }
+      }
+      let root = try ctx.unwrap(w.contentView?.superview ?? w.contentView, "the window's view")
+      let search = try ctx.unwrap(field(root), "the cheat sheet's search field")
+      var found: [NSScrollView] = []
+      scrolls(root, near: search.convert(search.bounds, to: nil).midX, into: &found)
+      let list = try ctx.unwrap(found.max { $0.bounds.height < $1.bounds.height }, "the cheat sheet's list")
+      let clip = list.contentView
+      let down: CGFloat = (list.documentView?.isFlipped ?? true) ? 1 : -1
+      clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + down * 120))
+      list.reflectScrolledClipView(clip)
+      await ctx.sleep(0.8)
+      ctx.capture(w, "pixel/extra/cheat-sheet-scrolled/light")
+    }
   }
 }
