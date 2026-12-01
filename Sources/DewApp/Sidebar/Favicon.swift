@@ -108,7 +108,7 @@ final class Favicon: NSView {
     /// Find the Raccoon: a raccoon has this page's tab and left trash where its icon was (`TabFaviconView`'s
     /// `takenByRaccoon`, a look only): the first of its bits (`RaccoonTrash`), at the size less 3 pt.
     var trash: String?
-    /// An agent thread's chat: Dew Agent's mark (`AgentThreadIcon`): the picked app icon's, full colour at rest, in the accent while it works.
+    /// An agent thread's chat: Dew Agent's mark (`AgentThreadIcon`): the picked app icon's, in its own colours.
     var thread: AgentThreadIconLook?
     var accent: NSColor?
 
