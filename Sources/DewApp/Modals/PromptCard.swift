@@ -31,20 +31,32 @@ final class PromptCard: NSView {
     /// A second E2E frame on the button: a command dialog's `modal.button.<title>` (`ModalActionButtonView`'s `e2eFrame`).
     var alsoTagged: String? = nil
     /// More ways to answer, in Dew's list (`DewMenuList`) under an arrow joined to the button (a split button:
-    /// Dew Agent's site card's Allow, with "Allow once"; `ContentModalButton.more`).
+    /// Dew Agent's site card's Allow, with "Allow once"). The list leads with this button's own answer, ticked (`moreList`).
     var more: [DewMenuItem] = []
     /// What VoiceOver calls the arrow.
     var moreLabel = "More options"
     /// The answers are the person's alone: the arrow refuses to open for input another agent delivers (`AgentInput`),
     /// saying this, and its list is hidden from `dew ui state`. Its rows' actions refuse on their own.
     var morePersonOnly: String? = nil
-    /// Its list shows every row whole (`ContentModalButton.moreWholeRows`).
-    var moreWholeRows = false
+    /// This answer's words as its list's ticked first row, where the button's short title doesn't say how long it lasts
+    /// beside the other rows (Allow: "Allow for this chat", "Allow until Dew quits"); nil: its title.
+    var moreAnswer: String? = nil
+    /// Off: the list is `more` alone, no ticked answer first (the Setup card's Open ⌄, kept as it was).
+    var moreLeadsWithAnswer = true
     /// Dew's tooltip above it, which VoiceOver hears as its hint unless it has its own.
     var toolTip: String? = nil
     /// What VoiceOver adds after the title ("for the rest of this chat").
     var hint: String? = nil
     var action: () -> Void
+
+    /// The arrow's list, as the needs-you card's: this answer ticked, a line, then `more`, every row whole
+    /// (`DewMenuItem.splitList`).
+    var moreList: [DewMenuItem] {
+      guard moreLeadsWithAnswer else { return more }
+      // Its own action; the list runs it on the main actor, where it was made.
+      nonisolated(unsafe) let answer = action
+      return DewMenuItem.splitList(answer: moreAnswer ?? title, action: { answer() }, more: more)
+    }
 
     /// `ContentModalButton.triggerShortcuts`.
     var triggerKeys: [String] {
@@ -1485,7 +1497,6 @@ extension PageCards.Answer {
       button.more = more
       button.moreLabel = moreLabel
       button.morePersonOnly = "Only you can answer this."
-      button.moreWholeRows = true
     }
     return button
   }

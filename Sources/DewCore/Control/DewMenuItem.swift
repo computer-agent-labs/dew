@@ -40,4 +40,14 @@ public struct DewMenuItem {
   }
 
   public static var divider: DewMenuItem { DewMenuItem(title: "", kind: .divider) }
+
+  /// A card's split button's ⌄ list, as the needs-you card's (every card's ⌄ the same): the button's own answer first,
+  /// ticked, running the button's action, then a line, then its other answers (`more`). A list that already starts with a
+  /// ticked row names the answer in its own words (an outside agent's Allow once, an agent's lengths) and stays as it is.
+  /// With no other answers there's no list.
+  public static func splitList(answer: String, action: @escaping @MainActor () -> Void, more: [DewMenuItem]) -> [DewMenuItem] {
+    guard let first = more.first else { return [] }
+    if first.checked, case .action = first.kind { return more }
+    return [.button(answer, checked: true, action: action), .divider] + more
+  }
 }

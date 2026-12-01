@@ -94,3 +94,35 @@ extension NeedsYou {
   }
 }
 
+/// `dew ask-human` asked without `--reply` on a page off screen (`NeedsYouPageAskAnswers`), answered as its banner does:
+/// Skip (its "Can't") and Done; one it can't take keeps the card up with why.
+@MainActor
+final class CornerPageAskAnswers: NSView, CornerPart {
+  private let stack: CornerStack
+
+  init(app: AppState, entry: NeedsYou.Entry, host: NeedsYou.Host) {
+    let needsYou = app.services.needsYou
+    let answer: (Bool) -> Void = { [weak needsYou] done in
+      guard let needsYou else { return }
+      needsYou.answerPageAsk(entry, done: done, in: host)
+      if needsYou.problems[entry.id] == nil { needsYou.keysBack(from: host, now: true) }
+    }
+    stack = CornerStack([CornerButtonRow(app: app, buttons: [
+      PromptCard.Button(title: "Done", role: .mainAction, testID: "needsYou.agent.question.done.\(entry.id)", shortcutEnabled: false) { answer(true) },
+      PromptCard.Button(title: "Skip", role: .cancelAction, testID: "needsYou.agent.question.cant.\(entry.id)", shortcutEnabled: false) { answer(false) },
+    ])], spacing: 8)
+    super.init(frame: .zero)
+    addSubview(stack)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  func height(width: CGFloat) -> CGFloat { stack.height(width: width) }
+
+  override func layout() {
+    super.layout()
+    stack.frame = bounds
+  }
+}

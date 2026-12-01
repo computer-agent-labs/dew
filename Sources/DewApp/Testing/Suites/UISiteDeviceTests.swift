@@ -213,7 +213,7 @@ extension UISuites {
       // Allow once's with a divider between), Don't allow itself; an engine that can't grant once: its two buttons.
       let kinds: [(title: String, control: String?, row: String?, value: ContentSettingValue?)] = request.canAllowOnce
         ? [("Always allow", "promptModal.button.\(allowTitle).more", "promptModal.button.\(allowTitle).list.2", .allow),
-           ("Never allow", "promptModal.button.\(refuseTitle).more", "promptModal.button.\(refuseTitle).list.0", .block),
+           ("Never allow", "promptModal.button.\(refuseTitle).more", "promptModal.button.\(refuseTitle).list.2", .block),
            (refuseTitle, nil, nil, nil)]
         : [(allowTitle, nil, nil, .allow), (refuseTitle, nil, nil, nil)]
       for pick in kinds {

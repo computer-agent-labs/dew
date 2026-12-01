@@ -228,7 +228,6 @@ final class CornerButtonRow: NSView, CornerPart {
     for spec in ordered {
       var spec = spec
       spec.shortcutEnabled = false
-      spec.moreWholeRows = !spec.more.isEmpty
       let view: NSView
       if spec.role == .mainAction || !spec.more.isEmpty {
         let button = PromptCard.makeButton(app: app, spec: spec)

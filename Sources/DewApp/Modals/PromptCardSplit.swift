@@ -107,8 +107,8 @@ extension PromptCard {
       if let closedAt, Date().timeIntervalSince(closedAt) < 0.3 { return }
       if let refusal = spec.morePersonOnly, AgentInput.refuse(refusal) { return }
       DewToolTipCenter.shared.dismissAll()
-      let list = DewMenuList(app: app, items: spec.more, id: "\(id).list", label: spec.moreLabel,
-                                 hiddenFromAgents: spec.morePersonOnly != nil, wholeRows: spec.moreWholeRows)
+      let list = DewMenuList(app: app, items: spec.moreList, id: "\(id).list", label: spec.moreLabel,
+                                 hiddenFromAgents: spec.morePersonOnly != nil, wholeRows: true)
       self.list = list
       arrow.held = true
       list.present(from: arrow) { [weak self, weak list] in
