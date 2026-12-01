@@ -75,6 +75,9 @@ public enum DewSymbol: String, CaseIterable, Sendable {
   case dewAgent = "dew.sparkle"
   /// Dew Agent filled (`dew.sparkle.3.svg`).
   case dewAgentFilled = "dew.sparkle.filled"
+  /// Dew Agent as an outline: the app icon's sun and glass wave as lines, where its neighbours are outline symbols and
+  /// the coloured mark (`DewMark`) would stand out (Settings' AI tab, design rule I4).
+  case agentOutline = "dew.agent"
   /// Incognito's hat and glasses: SF Symbols' `hat.widebrim.fill` over `eyeglasses` (bold),
   /// from their own outlines, in Ultralight, Regular and Black. The
   /// incognito workspace's tile badge and sidebar title, its top-bar tag, Lazy Search's banner and the command that makes

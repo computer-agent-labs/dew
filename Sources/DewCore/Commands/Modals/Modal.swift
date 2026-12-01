@@ -181,7 +181,8 @@ public enum PreferencesCategory: Hashable, Sendable, CaseIterable {
   public var icon: IconSpec {
     switch self {
     case .general, .siteSearch: return .symbol("gearshape")
-    case .dewAgent, .agentAccess: return .custom("dew.sparkle.filled")
+    case .dewAgent: return .custom(DewSymbol.agentOutline.rawValue)
+    case .agentAccess: return Self.agentAccessHost.icon
     case .pagesAndLinks: return .symbol("link")
     case .websiteSettings: return .symbol("globe")
     case .passwordManager: return .symbol("key")
