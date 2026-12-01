@@ -277,6 +277,7 @@ final class E2EShellAdapter: E2EShellDriving {
     switch t {
     case .workspace: return "workspace"
     case .splitScreen: return "splitScreen"
+    case .pairWithMain: return "pairWithMain"
     case .newWorkspaceButton: return "newWorkspaceButton"
     case .emptyArea: return "emptyArea"
     case .createPage: return "createPage"

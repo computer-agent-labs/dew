@@ -61,7 +61,7 @@ extension UISuites {
       try await ctx.waitUntil("opened by hand: X", timeout: 3) { app.effects.isSplitScreenOpen && ws.secondaryTab === x }
     }
 
-    s.test("drag: a page held on the middle of another page's row pairs with it and shows only beside it",
+    s.test("drag: a page dropped on Attach to over the main page pairs with it and shows only beside it",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -73,62 +73,36 @@ extension UISuites {
       // A loaded first: its row's fill is its load's progress, which would still be growing in the pictures below.
       try await ctx.clickRow(d, w, t["A"])
       try await ctx.waitUntil("A loaded", timeout: 10) { a.liveState.displayedLoadProgress >= 1 }
-      // A title long enough to run under A's right half, where S would show.
-      app.actions.renameTab(a, as: "A page with a title long enough to run under the right half of its row")
-      try await ctx.clickRow(d, w, t["B"])
       await ctx.sleep(0.3)
 
-      // S, a main page: straight onto A's row, no trip to Side first (2026-11-25).
+      // S, a main page, picked up with A shown: "Attach to A" over the main card (a page held on a row makes a
+      // folder), no trip to Side first.
       let src = try ctx.unwrap(await ctx.rowFrame(d, t["S"]), "row S")
       let g = await E2EDragGesture.begin(at: NSPoint(x: src.minX + src.width * 0.3, y: src.midY), in: w)
       await g.move(to: NSPoint(x: g.position.x + 12, y: g.position.y - 14), duration: 0.08)
       try await ctx.waitUntil("drag started", timeout: 1.5) { d.e2eDragProjection() != nil }
-      // Onto A's row's right half (only that half pairs: 2026-11-30), at its middle as it is drawn
-      // now (the slot may have moved the rows on the way).
-      let target = try ctx.unwrap(await ctx.rowFrame(d, t["A"]), "row A")
-      await g.move(to: NSPoint(x: target.minX + target.width * 0.75, y: target.midY), duration: 0.4)
-      // Held there, A's row lights (only a lit row pairs: `TabDragSession.attachDwell`).
-      await g.hover(0.1)
-      if let now = d.e2eSidebarRowFrame(tabID: t["A"]) {
-        await g.move(to: NSPoint(x: now.minX + now.width * 0.75, y: now.midY), duration: 0.1)
+      try await ctx.waitUntil("Attach to and Side Page shown", timeout: 3) {
+        app.sidebar.dropFrames.pairCard != nil && app.sidebar.dropFrames.splitScreen != nil
       }
-      await g.hover(TabDragSession.attachDwell + 0.4)
-      ctx.expectEqual(app.sidebar.tabDrag?.attachTarget?.id.uuidString, t["A"], "A's row is the target, lit")
-      // Lit as a pair to the side (2026-11-30): only A's row's right half, where S would show, and the card under
-      // the pointer half as wide.
-      @MainActor func listRow(_ page: BrowserTab) -> TabRow? {
-        var found: TabRow?
-        @MainActor func walk(_ view: NSView) {
-          if found == nil, let row = view as? TabRow, !row.isPreview, !row.drawOnly, row.window === w, row.tab === page { found = row }
-          for sub in view.subviews where found == nil { walk(sub) }
-        }
-        if let content = w.contentView { walk(content) }
-        return found
-      }
-      if let row = listRow(a), let lit = row.attachLitFrameForTesting {
-        ctx.expect(lit.minX >= row.bounds.midX - 1 && lit.maxX <= row.bounds.maxX,
-                   "only A's row's right half is lit (lit \(lit), row \(row.bounds))")
-        // …and A lays out as the pair's main half will: its long title ends before that half (2026-11-30).
-        ctx.expect(row.titleMaxXForTesting <= lit.minX, "A's title ends before its right half (\(row.titleMaxXForTesting) of \(lit.minX))")
-      } else {
-        ctx.expect(false, "A's row lit")
-      }
-      let full = TabDragPreviewLayout.rowWidth(sidebarWidth: app.layout.savedLeftPanelWidth)
-      let card = app.dragController.panel?.tabPreviewForTesting?.rowCardWidthForTesting
-      ctx.expectEqual(card.map { abs($0 - full / 2) < 0.5 }, true, "the dragged card is half as wide (\(String(describing: card)) of \(full))")
+      // The part of the main card left of the side drop area (top-left window coordinates in the frames).
+      let pair = try ctx.unwrap(app.sidebar.dropFrames.pairCard, "Attach to")
+      let sideArea = try ctx.unwrap(app.sidebar.dropFrames.splitScreen, "Side Page")
+      let height = try ctx.unwrap(w.contentView, "content").bounds.height
+      await g.move(to: NSPoint(x: (pair.minX + sideArea.minX) / 2, y: height - pair.midY), duration: 0.4)
+      try await ctx.waitUntil("Attach to lit", timeout: 3) { app.sidebar.tabDrag?.hoveredTarget == .pairWithMain }
       ctx.capture(w, "attach-hover")
-      // The card's panel as it draws itself (a background run's window server has no image of it).
-      if let panel = app.dragController.panel { ctx.capture(panel, "attach-hover-card", drawn: true) }
       await g.release()
-      app.actions.renameTab(a, as: "")
       try await ctx.waitUntil("S attached to A", timeout: 3) { a.workspace?.attachedSide(of: a) === side }
       ctx.expect(side.displayInSideView, "S is A's side page")
       try await ctx.waitUntil("S drawn in A's row, in neither list", timeout: 3) { d.e2eSidebarRowFrame(tabID: t["S"]) == nil }
-      ctx.expect(a.workspace?.secondaryTab !== side, "not beside B")
+      try await ctx.waitUntil("the pair shows, A beside S", timeout: 3) {
+        a.workspace?.secondaryTab === side && app.effects.isSplitScreenOpen
+      }
 
-      // A brings S beside it, B closes the split screen again.
-      app.effects.setSplitScreen(open: false)
-      try await ctx.waitUntil("the split screen closed", timeout: 3) { !app.effects.isSplitScreenOpen }
+      // B closes the split screen again (closed before the pair), and A brings S beside it.
+      try await ctx.clickRow(d, w, t["B"])
+      try await ctx.waitUntil("the split screen closed on B", timeout: 3) { !app.effects.isSplitScreenOpen }
+      ctx.expect(a.workspace?.secondaryTab !== side, "not beside B")
       try await ctx.clickRow(d, w, t["A"])
       try await ctx.waitUntil("S beside A, the split screen open", timeout: 3) {
         a.workspace?.secondaryTab === side && app.effects.isSplitScreenOpen
@@ -222,7 +196,7 @@ extension UISuites {
       await pull.move(to: NSPoint(x: pull.position.x - 12, y: pull.position.y + 14), duration: 0.08)
       try await ctx.waitUntil("S's drag started", timeout: 1.5) { d.e2eDragProjection() != nil }
       let bRow = try ctx.unwrap(await ctx.rowFrame(d, t["B"]), "row B")
-      // B's row's bottom edge (AppKit's y up: its minY), off its middle, where a drop would pair S with B.
+      // B's row's bottom edge (AppKit's y up: its minY), off its middle, where a drop would make a folder with B.
       await pull.move(to: NSPoint(x: bRow.minX + bRow.width * 0.3, y: bRow.minY + 4), duration: 0.3)
       await pull.hover(0.3)
       ctx.capture(w, "pair-drag-out")

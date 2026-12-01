@@ -11,14 +11,17 @@ final class FloatingChromeRenderTests: XCTestCase {
     for sidebarWidth in stride(from: CGFloat(150), through: 400, by: 25) {
       let rowWidth = L.rowWidth(sidebarWidth: sidebarWidth)
       let panel = CGRect(origin: .zero, size: L.panelSize(rowWidth: rowWidth))
-      let card = L.rowCardFrame(rowWidth: rowWidth)
+      // Picked up at the row's size, carried shrunk: both fit, and the badge and cursor follow the carried card.
+      let full = L.rowCardFrame(rowWidth: rowWidth)
+      let card = L.carriedCardFrame(rowWidth: rowWidth)
       let badge = L.rowBadgeFrame(rowWidth: rowWidth)
       let shadowRoom = card.insetBy(dx: -3, dy: -3)
       let stacked = card.offsetBy(dx: L.rowStackOffset, dy: L.rowStackOffset).insetBy(dx: -3, dy: -3)
       let mini = L.miniWindowFrame(rowWidth: rowWidth)
       let miniStacked = mini.offsetBy(dx: L.miniWindowStackOffset, dy: L.miniWindowStackOffset).insetBy(dx: -3, dy: -3)
-      for (name, rect) in [("badge", badge), ("card shadow", shadowRoom), ("stacked card", stacked),
-                           ("mini window", mini.insetBy(dx: -3, dy: -3)), ("stacked mini window", miniStacked)] {
+      for (name, rect) in [("badge", badge), ("card shadow", shadowRoom), ("picked-up card shadow", full.insetBy(dx: -3, dy: -3)),
+                           ("stacked card", stacked), ("mini window", mini.insetBy(dx: -3, dy: -3)),
+                           ("stacked mini window", miniStacked)] {
         XCTAssertTrue(panel.contains(rect), "\(name) \(rect) outside panel \(panel) (sidebar \(sidebarWidth))")
       }
       // Badge: centred on the card's right edge, top-aligned with the card.
@@ -27,6 +30,8 @@ final class FloatingChromeRenderTests: XCTestCase {
       // The row's vertical midpoint stays on the cursor (old panel origin `mouse − (w/2, h − 18)`).
       XCTAssertEqual(L.cursorOffsetFromTop, card.midY)
       XCTAssertEqual(card.midX, panel.midX)
+      XCTAssertEqual(full.midY, card.midY)
+      XCTAssertLessThan(card.width, full.width)
     }
   }
 }

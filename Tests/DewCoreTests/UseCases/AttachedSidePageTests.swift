@@ -185,6 +185,11 @@ final class AttachedSidePageTests: XCTestCase {
     XCTAssertNil(notes.parent)
     effects.performUndo()
     XCTAssertTrue(ws.attachedSide(of: docs) === notes, "one Undo pairs them again")
+    // Picked out again and dropped on Side Page: a side page still, paired with nothing.
+    TabDropResolver.dropOnSplitScreen(session: TabDragSession(draggingTab: notes), actions: actions, toSide: true)
+    XCTAssertNil(notes.attachedToID)
+    XCTAssertTrue(notes.displayInSideView, "still a side page")
+    XCTAssertNil(ws.attachedSide(of: docs))
   }
 
   /// A pair in a workspace the window doesn't show follows as within one: a page opened there from another workspace
@@ -417,65 +422,6 @@ final class AttachedSidePageTests: XCTestCase {
       if case .tab(let tab, .main) = $0.kind { return tab.title } else { return nil }
     }
     XCTAssertEqual(mainRows, ["docs", "notes"])
-  }
-
-  /// A page held over the middle of a main page's row for `attachDwell` attaches to it at the drop, from either
-  /// section; passing over a row's middle, over its top or bottom or its left half, or with several pages, it moves as
-  /// before. Let go
-  /// over the middle before the row lights, it lands where the list shows it (option (a)).
-  func testAPageHeldOverTheMiddleOfAMainPagesRowAttachesToIt() {
-    let docs = page("docs"), mail = page("mail"), notes = page("notes", side: true)
-    let allowed: (BrowserTab, BrowserTab) -> Bool = { self.actions.canAttach($0, to: $1) }
-    let t0 = Date()
-
-    // Under Docs, indented, then onto its row's middle and let go at once: Docs' subpage, as shown, not its pair.
-    let todo = page("todo")
-    let quick = TabDragSession(draggingTab: todo)
-    quick.updateVertical(over: docs, fractionY: 0.8)
-    quick.updateHorizontal(fractionX: 0.9)
-    XCTAssertEqual(quick.draggedPosition, DropSlot(tab: docs, above: false))
-    XCTAssertEqual(quick.draggedIsSubTab, true, "the list shows it as Docs' subpage")
-    XCTAssertTrue(quick.updateAttach(over: docs, fractionY: 0.55, onRight: true, now: t0, allowed: allowed).holding)
-    XCTAssertNotEqual(TabDropResolver.dropOnList(quick, actions: actions), .attached, "let go before Docs' row lit")
-    XCTAssertNil(ws.attachedMain(of: todo), "not paired")
-    XCTAssertTrue(todo.parent === docs, "Docs' subpage, as the list showed")
-    actions.removeSubtab(todo)
-    let s = TabDragSession(draggingTab: notes)
-    XCTAssertEqual(s.updateAttach(over: docs, fractionY: 0.2, onRight: true, now: t0, allowed: allowed).holding, false)
-    // The left half of the middle places the page as the row's top and bottom do.
-    XCTAssertFalse(s.updateAttach(over: docs, fractionY: 0.5, onRight: false, now: t0, allowed: allowed).holding)
-    XCTAssertFalse(s.updateAttach(over: docs, fractionY: 0.5, onRight: false, now: t0 + 1, allowed: allowed).attaching,
-                   "held on the left half, it never lights")
-    XCTAssertNil(s.attachTarget)
-    let slot = s.draggedPosition
-    s.hoveredTarget = .emptyArea(.side)
-    let held = s.updateAttach(over: docs, fractionY: 0.5, onRight: true, now: t0, allowed: allowed)
-    XCTAssertTrue(held.holding && !held.attaching, "over the middle: held, not pairing yet")
-    XCTAssertNil(s.hoveredTarget, "over the list's row, the Side drop area it came from no longer takes it")
-    XCTAssertNil(s.attachTarget, "a drag passing over lights nothing")
-    let over = s.updateAttach(over: docs, fractionY: 0.55, onRight: true, now: t0 + TabDragSession.attachDwell + 0.01, allowed: allowed)
-    XCTAssertTrue(over.attaching && over.changed)
-    XCTAssertEqual(s.draggedPosition, slot, "the list doesn't move under the pointer")
-    XCTAssertFalse(s.updateAttach(over: docs, fractionY: 0.6, onRight: true, now: t0 + 1, allowed: allowed).changed, "still the same row")
-    XCTAssertEqual(TabDropResolver.dropOnList(s, actions: actions), .attached)
-    XCTAssertTrue(ws.attachedMain(of: notes) === docs)
-    XCTAssertTrue(notes.displayInSideView, "it stays a side page")
-
-    // A main page too: it becomes Docs' side page (Notes lets go).
-    let m = TabDragSession(draggingTab: mail)
-    _ = m.updateAttach(over: docs, fractionY: 0.5, onRight: true, now: t0, allowed: allowed)
-    _ = m.updateAttach(over: docs, fractionY: 0.5, onRight: true, now: t0 + TabDragSession.attachDwell + 0.01, allowed: allowed)
-    XCTAssertTrue(m.attachTarget === docs)
-    XCTAssertEqual(TabDropResolver.dropOnList(m, actions: actions), .attached)
-    XCTAssertTrue(mail.displayInSideView && ws.attachedMain(of: mail) === docs)
-    XCTAssertNil(notes.attachedToID)
-
-    let other = page("other")
-    ws.liveState.selection = [notes, other]
-    let several = TabDragSession(draggingTab: notes)
-    _ = several.updateAttach(over: docs, fractionY: 0.5, onRight: true, now: t0, allowed: allowed)
-    XCTAssertFalse(several.updateAttach(over: docs, fractionY: 0.5, onRight: true, now: t0 + 1, allowed: allowed).attaching, "not several pages")
-    XCTAssertNil(several.attachTarget)
   }
 
   /// ⌘T's bar closing redraws only the rows whose page changed (`CommandBarCloseSuites`). Each main page's row asks

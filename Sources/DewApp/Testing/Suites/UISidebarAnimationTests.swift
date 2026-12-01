@@ -293,7 +293,8 @@ extension UISuites {
       let frame = try ctx.unwrap(d.e2eSplitDropTargetFrame(), "drop target frame")
       ctx.expect(frame.contains(NSPoint(x: point!.x, y: height - point!.y)), "the sample point is inside the drop target", "\(frame)")
       // Fade in: scheduled 0 → 1 over 0.2 s; presentation opacity rises monotonically to 1.
-      let fadeIn = FadingDropTargetView.fadeCount == fadesBefore + 1 ? FadingDropTargetView.lastFade : nil
+      // Two drop areas fade in together: Side Page and Attach to over the main page.
+      let fadeIn = FadingDropTargetView.fadeCount == fadesBefore + 2 ? FadingDropTargetView.lastFade : nil
       ctx.expect(fadeIn.map { $0.from == 0 && $0.to == 1 && abs($0.duration - Motion.duration(0.2)) < 0.001 } ?? false, "a 0.2 s fade-in (at the app's length) was scheduled", "\(String(describing: fadeIn))")
       var rising: [Float] = []
       let tIn = CACurrentMediaTime()
@@ -324,7 +325,7 @@ extension UISuites {
         falling.append(layer.presentation()?.opacity ?? layer.opacity)
         await ctx.sleep(0.01)
       }
-      let fadeOut = FadingDropTargetView.fadeCount == fadesBeforeDrop + 1 ? FadingDropTargetView.lastFade : nil
+      let fadeOut = FadingDropTargetView.fadeCount == fadesBeforeDrop + 2 ? FadingDropTargetView.lastFade : nil
       ctx.expect(fadeOut.map { $0.from == 1 && $0.to == 0 && abs($0.duration - Motion.duration(0.2)) < 0.001 } ?? false, "a 0.2 s fade-out (at the app's length) was scheduled", "\(String(describing: fadeOut))")
       ctx.expect(zip(falling, falling.dropFirst()).allSatisfy { $1 <= $0 + 0.01 }, "the drop target fades out monotonically",
                  "\(falling.map { String(format: "%.2f", $0) })")

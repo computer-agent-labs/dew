@@ -193,6 +193,53 @@ final class FolderLayoutTests: XCTestCase {
     _ = (a, c)
   }
 
+  /// A page held on the middle of another Main page's row makes a folder: at the drop a folder of the two where that
+  /// page was, for its rename; several pages too, a side page among them coming to Main; onto a page in a folder they
+  /// join it right after that page. One Undo each, the folder made going with it.
+  func testPagesDroppedOnAPagesRowMakeAFolderThereOrJoinItsFolder() throws {
+    let a = tab("a"); let b = tab("b"); let c = tab("c"); let d = tab("d"); let e = tab("e")
+    let s = tab("s")
+    s.displayInSideView = true
+    let anyPage: (BrowserTab, BrowserTab) -> Bool = { _, _ in true }
+    let t0 = Date()
+    let drag = TabDragSession(draggingTab: d)
+    XCTAssertTrue(drag.updateAttach(over: b, fractionY: 0.5, now: t0, allowed: anyPage).holding)
+    XCTAssertNil(drag.attachTarget, "passing over lights nothing yet")
+    XCTAssertTrue(drag.updateAttach(over: b, fractionY: 0.5, now: t0 + TabDragSession.attachDwell + 0.01, allowed: anyPage).attaching)
+    guard case .madeFolder(let id) = TabDropResolver.dropOnList(drag, actions: actions) else { return XCTFail("a folder made") }
+    let f = try XCTUnwrap(ws.folder(withID: id))
+    XCTAssertEqual(shown, ["a", "[\(f.name)]", "b", "d", "c", "e"], "where b was, b then d")
+    let later = try XCTUnwrap(actions.createFolder(in: ws), "an empty folder made since (no Undo step of its own)")
+    effects.performUndo()
+    XCTAssertEqual(ws.folders.map(\.id), [later.id], "the folder made goes with its Undo; the one made since stays")
+    ws.removeFolder(later)
+    XCTAssertEqual(shown, ["a", "b", "c", "d", "e"])
+
+    // Several pages, a side page among them: they hold too, all go in, the side page to Main.
+    ws.liveState.selection = [s, e]
+    let several = TabDragSession(draggingTab: s)
+    XCTAssertTrue(several.updateAttach(over: c, fractionY: 0.5, now: t0, allowed: anyPage).holding, "several pages hold too")
+    _ = several.updateAttach(over: c, fractionY: 0.5, now: t0 + TabDragSession.attachDwell + 0.01, allowed: anyPage)
+    guard case .madeFolder(let id2) = TabDropResolver.dropOnList(several, actions: actions) else { return XCTFail("a folder of all") }
+    XCTAssertEqual([c, s, e].map(\.folderID), [id2, id2, id2])
+    XCTAssertFalse(s.displayInSideView, "the side page came to Main")
+    XCTAssertEqual(shown.prefix(4), ["a", "b", "[\(PageFolder.defaultName)]", "c"], "the folder where c was, c first")
+    effects.performUndo()
+    XCTAssertTrue(ws.folders.isEmpty && s.displayInSideView, "one Undo: no folder, s back in Side")
+
+    // Onto a page in a folder: they join it, right after that page; no new folder.
+    let h = folder("H")
+    put(b, in: h)
+    put(c, in: h)
+    let join = TabDragSession(draggingTab: a)
+    _ = join.updateAttach(over: b, fractionY: 0.5, now: t0, allowed: anyPage)
+    _ = join.updateAttach(over: b, fractionY: 0.5, now: t0 + TabDragSession.attachDwell + 0.01, allowed: anyPage)
+    XCTAssertEqual(TabDropResolver.dropOnList(join, actions: actions), .reordered)
+    XCTAssertEqual(ws.folders.count, 1)
+    XCTAssertEqual(shown, ["[H]", "b", "a", "c", "d", "e"])
+    _ = d
+  }
+
   func testTurningPagesOfOneFolderIntoADividerPutsItWhereTheFirstIs() {
     let a = tab("a"); let b = tab("b"); let c = tab("c")
     let f = folder("F")

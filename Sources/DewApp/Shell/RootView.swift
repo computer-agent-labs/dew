@@ -40,6 +40,8 @@ final class RootView: NSView {
   private var sideCardFade = 0
   /// Hover mode: where a dragged main page opens the split screen.
   private let splitDropTarget: SplitDropTarget
+  /// Hover mode, beside it over the main page: where a dragged page pairs with the main page.
+  private let pairDropTarget: SplitDropTarget
   /// RootView's `PaneDropTarget`s: the main card takes a dragged side page, the side card a dragged main page, with the
   /// split screen open.
   private let mainPaneDropTarget: SplitDropTarget
@@ -122,6 +124,7 @@ final class RootView: NSView {
     sidePanel = PanelGlass(app: app)
     sideViews = SideViews(app: app)
     splitDropTarget = SplitDropTarget(app: app)
+    pairDropTarget = SplitDropTarget(app: app, slot: .pairCard)
     mainPaneDropTarget = SplitDropTarget(app: app, slot: .mainCard)
     sidePaneDropTarget = SplitDropTarget(app: app, slot: .sideCard)
     splitHandle = SplitHandle(app: app)
@@ -156,6 +159,8 @@ final class RootView: NSView {
     sideHost.host([sideCard, sidePanel, sideViews])
     sideHost.onFinish = { [weak self] shown in self?.sideSlid(shown: shown) }
     addSubview(sideHost)
+    // The pair's drop area runs on under the side one (no strip of page between them).
+    addSubview(pairDropTarget)
     addSubview(splitDropTarget)
     addSubview(mainPaneDropTarget)
     addSubview(sidePaneDropTarget)
@@ -721,6 +726,14 @@ final class RootView: NSView {
     sideHost.showPeekBlur(peek && sideHost.phase != .hidden ? open?.sideCard : nil, cornerRadius: geo.cornerRadius)
     // SidePaneCard's hover mode: the drop target over the side card's place, fading in and out.
     step("splitDropTarget") { splitDropTarget.show(state.showHover ? geo.sideCard : nil, cornerRadius: geo.cornerRadius) }
+    // "Attach to" over the main card (shown while a page that can attach is dragged, `DragController.pairTakes`): in hover
+    // mode under the side drop area, its glyph and words in the part left of it (the side target is checked first where
+    // they overlap, `registryHit`); with the split screen open, the whole main card.
+    step("pairDropTarget") {
+      let hoverSide = state.showHover ? geo.sideCard : nil
+      pairDropTarget.place(hoverSide != nil || shown ? geo.mainCard : nil, cornerRadius: geo.cornerRadius,
+                           contentWidth: hoverSide.map { max(0, $0.minX - geo.mainCard.minX) })
+    }
     // A page dragged (by its title in the top bar or its row) with the split screen open: the other pane's card takes it.
     step("paneDropTargets") {
       mainPaneDropTarget.place(geo.mainCard, cornerRadius: geo.cornerRadius)
@@ -1255,7 +1268,7 @@ final class RootView: NSView {
       // A view that doesn't un-hide itself (one made on demand too, as the corner) belongs in this list.
       if !shows, view === frameBackground || view === cardShadow || view === mainCard || view === topBar || view === sidebar
         || view === splitHandle || view === agentGlows || view === agentLabels || view === mainDim || view === sideDim
-        || view === workspaceSwitcher || view === splitDropTarget || view === mainPaneDropTarget || view === sidePaneDropTarget
+        || view === workspaceSwitcher || view === splitDropTarget || view === pairDropTarget || view === mainPaneDropTarget || view === sidePaneDropTarget
         || view === sideHost || view === cornerLayer || view === buttonEditor
         || view is MissionControlBlur {  // neither un-hides itself
         view.isHidden = false

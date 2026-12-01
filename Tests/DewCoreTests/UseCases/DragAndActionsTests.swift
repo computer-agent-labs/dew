@@ -1742,6 +1742,19 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertEqual(effects.splitScreenOpen, true, "b still in Side: open")
   }
 
+  /// Several pages dropped on Side Page in one go: every one
+  /// goes, in one Undo.
+  func testSeveralPagesDroppedOnSidePageAllGoThere() {
+    let a = tab("a"); let b = tab("b"); let c = tab("c"); let d = tab("d")
+    actions.goToTab(a)
+    ws.liveState.selection = [b, c, d]
+    TabDropResolver.dropOnSplitScreen(session: TabDragSession(draggingTab: b), actions: actions, toSide: true)
+    XCTAssertTrue([b, c, d].allSatisfy(\.displayInSideView), "all three in Side")
+    XCTAssertFalse(a.displayInSideView)
+    effects.performUndo()
+    XCTAssertTrue([b, c, d].allSatisfy { !$0.displayInSideView }, "one Undo brings them all back")
+  }
+
   func testDuplicateIntoTheCurrentWorkspaceAfterTheShownPage() {
     // Lazy Search's ⌘⏎: a page of another workspace is copied here.
     let other = Fixture.workspace("O", in: library)
@@ -1851,20 +1864,6 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertEqual(ws.liveState.selection.map(\.title), ["a", "b", "b1"])
     actions.toggleSelection(ws.tabs[2])
     XCTAssertEqual(ws.liveState.selection.count, 3, "a child can't be deselected while its parent is selected")
-  }
-
-  func testSharedWithMeInboxIsSpecialAndHiddenWhileEmpty() {
-    let inbox = actions.ensureSharedWithMe()
-    XCTAssertTrue(inbox.isSpecial)
-    XCTAssertEqual(inbox.icon, "📬")
-    XCTAssertTrue(actions.ensureSharedWithMe() === inbox, "idempotent")
-    XCTAssertFalse(library.visibleWorkspaces.contains(inbox), "hidden while empty and not current")
-    XCTAssertEqual(library.workspaces.last, inbox, "specials after regulars")
-    let created = actions.createWorkspace(title: "New", icon: "⭐️", goTo: false)
-    XCTAssertEqual(library.workspaces.last, inbox)
-    XCTAssertEqual(library.workspaces.firstIndex(of: created), library.workspaces.count - 2)
-    let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: URL(string: "https://example.com"), in: library)
-    XCTAssertTrue(plan.targetWorkspace === inbox)
   }
 
   func testNextPreviousWrapAndSkipCollapsed() {

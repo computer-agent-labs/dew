@@ -1272,6 +1272,8 @@ struct SidebarDropFrames {
   /// The "+" is pinned past the scrolling tiles (the workspace row), not one of them (the column).
   var newWorkspaceButtonPinned = false
   var splitScreen: CGRect?
+  /// Hover mode's drop area over the main page, beside `splitScreen`: a release there pairs the page with it.
+  var pairCard: CGRect?
   /// The main card while a side page is dragged, and the side card while a main page is, with the split screen open
   /// (`PaneDropTarget`): a release there sends the page across.
   var mainCard: CGRect?

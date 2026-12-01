@@ -42,6 +42,8 @@ public enum SidebarDropTarget: Hashable {
   case workspace(UUID)
   case newWorkspaceButton
   case splitScreen(toSide: Bool)
+  /// Hover mode's drop area over the main page: the dragged page pairs with it, as its side page (`BrowserActions.attach`).
+  case pairWithMain
   /// The applets section: pins the dragged page.
   case applets
   /// An open folder without pages ("Drop pages here", also when there's no page to place a slot by): the pages go in.
@@ -83,9 +85,9 @@ public final class TabDragSession {
   /// subpage (`updateHorizontal`), and lets go of the pair at the drop (`TabDropResolver`).
   public var leavesPair: Bool { draggingTab.workspace?.attachedMain(of: draggingTab) != nil }
 
-  /// How long the page rests over a row's middle before the row lights as the page it would pair with: a drag passing
-  /// over the rows doesn't flash every row it crosses. Only a lit row pairs: let go sooner, the page lands where the
-  /// list shows it, the slot and its indent (after a quick drop showed a subpage and paired).
+  /// How long the page rests over a row's middle before the row lights as the page it would make a folder with: a drag
+  /// passing over the rows doesn't flash every row it crosses. Only a lit row takes the pages: let go sooner, they land
+  /// where the list shows them, the slot and its indent.
   public static let attachDwell: TimeInterval = 0.2
   /// The side panel was closed at drag start and opened in hover mode (restored at the end).
   public var openedSplitScreenForDrag = false
@@ -212,17 +214,16 @@ public final class TabDragSession {
     return move(to: movesGroup ? betweenFamilies(slot) : slot)
   }
 
-  /// Over row `tab`: one page, from either section, held over the middle of a main page's row (30–70 % of its height),
-  /// on its right half (`onRight`: past the pill's middle, the side page's tile), for `attachDwell` would attach to it
-  /// (`allowed`: `BrowserActions.canAttach`). Returns whether it's over such a middle (`holding`: the slot isn't moved
-  /// meanwhile, so the row stays under the pointer; outside the band the row's halves place it as before,
-  /// `updateVertical`), whether it would attach now, and whether that changed (a haptic). Held but not yet attaching,
-  /// `waitLeft` says when it will: the caller tracks the pointer again then, as a still pointer sends no events.
-  public func updateAttach(over tab: BrowserTab, fractionY: Double, onRight: Bool, now: Date = Date(),
-                           allowed: (BrowserTab, BrowserTab) -> Bool) -> (holding: Bool, attaching: Bool, changed: Bool, waitLeft: TimeInterval) {
-    // The row's left half places the page as its top and bottom do: slot and indent.
-    let inBand = fractionY > 0.3 && fractionY < 0.7 && onRight
-    guard inBand, !movesGroup, roots.count == 1, !tab.displayInSideView, !isSelected(tab), allowed(draggingTab, tab) else {
+  /// Over row `tab`: the page (or the selection), from either section, held over the middle of a main page's row (30–70 %
+  /// of its height) for `attachDwell` would make a folder with it (`allowed`: the caller's rule). Returns whether it's
+  /// over such a middle (`holding`: the slot isn't moved meanwhile, so the row stays under the pointer; outside the band
+  /// the row's halves place it as usual, `updateVertical`), whether it would attach now, and whether that changed (a
+  /// haptic). Held but not yet attaching, `waitLeft` says when it will: the caller tracks the pointer again then, as a
+  /// still pointer sends no events.
+  public func updateAttach(over tab: BrowserTab, fractionY: Double, now: Date = Date(), allowed: (BrowserTab, BrowserTab) -> Bool)
+    -> (holding: Bool, attaching: Bool, changed: Bool, waitLeft: TimeInterval) {
+    let inBand = fractionY > 0.3 && fractionY < 0.7
+    guard inBand, !movesGroup, !tab.displayInSideView, !isSelected(tab), allowed(draggingTab, tab) else {
       attachCandidate = nil
       let changed = attachTarget != nil
       if changed { attachTarget = nil }
@@ -359,7 +360,7 @@ public final class TabDragSession {
     if draggedPosition != nil { draggedPosition = nil }
     switch target {
     case .workspace, .newWorkspaceButton, .applets, .emptyArea, .folder: return true
-    case .splitScreen, .createPage, .lockedSection, .sideLockedSection: return false
+    case .splitScreen, .pairWithMain, .createPage, .lockedSection, .sideLockedSection: return false
     }
   }
 

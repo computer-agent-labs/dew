@@ -23,8 +23,13 @@ final class SplitDropTarget: NSView {
     case mainCard
     /// The side card, a main page dragged (`dropFrames.sideCard`, `.splitScreen(toSide: true)`).
     case sideCard
+    /// "Attach to <the main page>" over the main card (`dropFrames.pairCard`, `.pairWithMain`): in hover mode beside
+    /// `splitScreen`, or with the split screen open (`DragController.pairTakes`); the page pairs with the main page.
+    case pairCard
 
-    var toSide: Bool { self != .mainCard }
+    var toSide: Bool { self != .mainCard && self != .pairCard }
+    /// The target the drag lights over it.
+    var target: SidebarDropTarget { self == .pairCard ? .pairWithMain : .splitScreen(toSide: toSide) }
   }
 
   private let app: AppState
@@ -45,6 +50,9 @@ final class SplitDropTarget: NSView {
   struct Shown: Equatable {
     var hovered: Bool
     var accentAlt: NSColor
+    /// Its words under the icon: "Side Page" in hover mode, "Attach to <the main page>" over the main
+    /// page; none on a pane's card.
+    var label: String? = nil
   }
 
   init(app: AppState, slot: Slot = .splitScreen) {
@@ -72,32 +80,55 @@ final class SplitDropTarget: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   private func readShown() -> Shown {
-    Shown(hovered: app.sidebar.tabDrag?.hoveredTarget == .splitScreen(toSide: slot.toSide), accentAlt: app.palette.accentAlt)
+    let label: String? = switch slot {
+      case .splitScreen: "Side Page"
+      case .pairCard: app.mainPaneTab.map { "Attach to \($0.titleForTabRow)" } ?? "Attach"
+      case .sideCard: "Side Page"
+      case .mainCard: nil
+    }
+    // The pair's tint is the main accent, as its ink (the side page's, the alternate accent).
+    let tint = slot == .pairCard ? app.palette.accent : app.palette.accentAlt
+    return Shown(hovered: app.sidebar.tabDrag?.hoveredTarget == slot.target, accentAlt: tint, label: label)
   }
 
-  /// `PaneDropTarget`'s `if`: a page of the other pane dragged (no applet), and that pane's card takes it.
+  /// `PaneDropTarget`'s `if`: a page of the other pane dragged (no applet), and that pane's card takes it; the pair's:
+  /// `DragController.pairTakes`.
   private func readWanted() -> Bool {
-    guard let tab = app.sidebar.tabDrag?.draggingTab, app.sidebar.appletDrag == nil, tab.displayInSideView != slot.toSide else { return false }
+    if slot == .pairCard { return app.sidebar.tabDrag.map { DragController.pairTakes($0.draggingTab, app: app) } ?? false }
+    // A side page picked out of its pair: the side card takes it too, to stay there unpaired.
+    guard let tab = app.sidebar.tabDrag?.draggingTab, app.sidebar.appletDrag == nil,
+          tab.displayInSideView != slot.toSide || (slot == .sideCard && tab.attachedToID != nil) else { return false }
     return DragController.otherPaneTakes(tab, app: app)
   }
 
   /// A pane's target over `card` (nil: that card isn't there), from the root's layout pass; shown while it's wanted.
-  func place(_ card: CGRect?, cornerRadius: CGFloat) {
+  /// `contentWidth`: the pair's glyph and words in the part left of hover mode's side drop area.
+  func place(_ card: CGRect?, cornerRadius: CGFloat, contentWidth: CGFloat? = nil) {
     paneCard = card.map { ($0, cornerRadius) }
+    paneContentWidth = contentWidth
     showPane()
   }
 
+  private var paneContentWidth: CGFloat?
+
   private func showPane() {
-    if paneWanted, let paneCard { show(paneCard.rect, cornerRadius: paneCard.radius) } else { show(nil, cornerRadius: 0) }
+    if paneWanted, let paneCard {
+      show(paneCard.rect, cornerRadius: paneCard.radius, contentWidth: paneContentWidth)
+    } else {
+      show(nil, cornerRadius: 0)
+    }
   }
 
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
   /// Shows it over `card` (or fades it out), registering its frame for the drag engine. In the root's layout pass.
-  func show(_ card: CGRect?, cornerRadius: CGFloat) {
+  func show(_ card: CGRect?, cornerRadius: CGFloat, contentWidth: CGFloat? = nil) {
     if let card {
       frame = card
+      self.contentWidth = contentWidth
+      content?.contentWidth = contentWidth
+      content?.needsLayout = true
       content?.radius = cornerRadius
       if let window, let host = window.contentView {
         let r = convert(bounds, to: nil)
@@ -122,6 +153,8 @@ final class SplitDropTarget: NSView {
 
   /// The drop frame last registered.
   private var registered: CGRect?
+  /// `PassiveHostingView.contentWidth`, as last shown.
+  private var contentWidth: CGFloat?
 
   /// The drag engine's frame for the split's drop, and the content's arrival, just after the root's layout pass that
   /// calls `show` (a write there reads the drop frames too, and the root's layout would then follow every drop frame a
@@ -138,6 +171,8 @@ final class SplitDropTarget: NSView {
         view.frame = self.bounds
         view.autoresizingMask = [.width, .height]
         view.toSide = self.slot.toSide
+        view.pairs = self.slot == .pairCard
+        view.contentWidth = self.contentWidth
         view.shown = { [weak self] in self?.shown ?? Shown(hovered: false, accentAlt: .clear) }
         self.addSubview(view)
         self.content = view
@@ -152,6 +187,7 @@ final class SplitDropTarget: NSView {
       case .splitScreen: \.splitScreen
       case .mainCard: \.mainCard
       case .sideCard: \.sideCard
+      case .pairCard: \.pairCard
     }
     if frame == nil {
       DispatchQueue.main.async { [weak app] in
@@ -205,6 +241,12 @@ final class PassiveHostingView: NSView {
   var shown: () -> SplitDropTarget.Shown = { .init(hovered: false, accentAlt: .clear) }
   /// The arrow toward the split screen (and the side accent), or toward Main (the main accent): `SplitScreenDropTargets.toSide`.
   var toSide = true
+  /// Hover mode's pair target: the link glyph in the main accent.
+  var pairs = false
+  /// The width from the left its glyph and words centre in (the pair target runs on under the side target); nil: all.
+  var contentWidth: CGFloat?
+  /// The words under the glyph (`SplitDropTarget.Shown.label`).
+  private let label = Label(labelWithString: "")
   var radius: CGFloat = 0 {
     didSet {
       guard radius != oldValue else { return }
@@ -226,6 +268,12 @@ final class PassiveHostingView: NSView {
     arrow.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull()]
     layer?.addSublayer(arrow)
     arrow.zPosition = 10
+    label.font = .systemFont(ofSize: 15, weight: .semibold)
+    label.alignment = .center
+    label.lineBreakMode = .byTruncatingTail
+    label.wantsLayer = true
+    label.layer?.zPosition = 10
+    addSubview(label)
     setAccessibilityElement(false)
   }
 
@@ -246,14 +294,25 @@ final class PassiveHostingView: NSView {
     shownTarget = hovered
     LayerMotion.replace(tint, "backgroundColor", to: shown.accentAlt.opacity(hovered ? 0.3 : 0.1).cgColor(in: appearance), animation: ease)
     let ink: NSColor = hovered ? (toSide ? .accentSide : .accentMain) : NSColor.secondaryLabelColor.opacity(0.4)
-    let symbol = toSide ? "rectangle.righthalf.inset.fill.arrow.right" : "rectangle.lefthalf.inset.fill.arrow.left"
+    let symbol = pairs ? "link" : toSide ? "rectangle.righthalf.inset.fill.arrow.right" : "rectangle.lefthalf.inset.fill.arrow.left"
     if let image = SymbolImages.image(symbol, pointSize: 30, weight: .medium, color: ink,
                                      appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
       // `foregroundStyle` eases with the tint (`animationWrapper(.easeInOut(duration: 0.1), value: hovered)`): a crossfade.
       LayerMotion.replace(arrow, "contents", to: image.image, animation: ease)
       arrow.contentsScale = image.scale
       arrow.bounds = CGRect(origin: .zero, size: image.size)
-      arrow.position = CGPoint(x: bounds.midX, y: bounds.midY)
+      // With words, the glyph and the words together centred, 10 pt apart.
+      let words = shown.label ?? ""
+      label.isHidden = words.isEmpty
+      label.stringValue = words
+      label.textColor = hovered ? (toSide ? .accentSide : .accentMain) : NSColor.secondaryLabelColor
+      let lh = words.isEmpty ? 0 : label.intrinsicContentSize.height
+      let block = image.size.height + (words.isEmpty ? 0 : 10 + lh)
+      let midX = contentWidth.map { min($0, bounds.width) / 2 } ?? bounds.midX
+      let room = contentWidth.map { min($0, bounds.width) } ?? bounds.width
+      arrow.position = CGPoint(x: midX, y: bounds.midY - block / 2 + image.size.height / 2)
+      let lw = min(room - 40, label.intrinsicContentSize.width)
+      label.frame = CGRect(x: midX - lw / 2, y: bounds.midY - block / 2 + image.size.height + 10, width: max(0, lw), height: lh)
     }
   }
 }

@@ -166,6 +166,9 @@ final class TabRow: NSView {
   /// The lit dashed outline while a held page would pair with this one (`AttachDropOutline`), and its E2E frame.
   private var attachOutline: StillShapeLayer?
   private var attachProbe: ClickThroughView?
+  /// The slot's folder face while a page held on this row would make a folder with it (`SlotFace.folder`): the new
+  /// folder's glyph (`FolderIcon`), made the first time it shows.
+  private var folderFace: FolderIcon?
 
   /// `DEW_ROW_CONTROLS_EAGER=1`: a row makes every control it may show (the hover's five, the slot's three, the grip's
   /// place, "(N pages)", Save and the rename nudge) with their pointers and tooltips as it's made, hidden until they show,
@@ -1825,7 +1828,7 @@ final class TabRow: NSView {
       dropOutline.strokeColor = color.opacity(lit ? 1 : 0.5).cgColor(in: appearance)
     }
     layoutPair(pillRect: pillRect, subTab: subTab, appearance: appearance)
-    layoutAttachOutline(pillRect: pillRect, subTab: subTab, appearance: appearance)
+    layoutAttachOutline(pillRect: pillRect, appearance: appearance)
     // Icon slot: 25 pt after 5 pt of padding; the favicon centred in it. A hub chat's comes after its chevron's slot
     // (`AgentHub.chevronShift` further in), so every chat's icon sits in one column, pages or not.
     let chevronShift = shown.hubChat == nil ? 0 : AgentHub.chevronShift
@@ -1842,6 +1845,7 @@ final class TabRow: NSView {
     } else {
       [caretButton, backButton, selectButton].forEach { $0?.isHidden = true }
       slotGlyph.isHidden = true
+      folderFace?.isHidden = true
     }
     // The grip's place, made the first time the grip shows.
     let gripPlace = face == .grip ? makeGripProbe() : gripProbe
@@ -1874,9 +1878,8 @@ final class TabRow: NSView {
     layoutSubTabDots(appearance: appearance, motion: depthMotion)
     lock.isHidden = true  // the lock is the hover's button now (`LockToggle`)
     trackLongHover()
-    // A pair's main page's half ends 4 pt before the pill's middle (its tile 2 pt before it). Lit to pair with, it lays
-    // out as that pair's main half will: the right tile is clear for the outline and the half card.
-    let contentEnd = pairHalves || shown.attachTarget ? pillRect.midX - PairTile.gap : pillRect.maxX - Metrics.tabPadding
+    // A pair's main page's half ends 4 pt before the pill's middle (its tile 2 pt before it).
+    let contentEnd = pairHalves ? pillRect.midX - PairTile.gap : pillRect.maxX - Metrics.tabPadding
     let lockWidth = dragged ? 0 : layoutActions(pillRect: pillRect, end: contentEnd)
     for button in madeActions where dragged { button.isHidden = true }
     // The title: 13 pt, 5 pt after the slot; dimmed to 70 % once loaded unless it's the shown page; italic for a page
@@ -2061,10 +2064,13 @@ final class TabRow: NSView {
     outer.cornerRadius = Metrics.tabRowCornerRadius
     outer.backgroundColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
     // Each tile 3 pt in from the pill (the content's 5 pt less 2), a sub-page's half a point less tall.
-    let tiles = PairTile.frames(in: pillRect, subTab: subTab)
-    let radius = PairTile.cornerRadius
-    left.frame = tiles.main
-    right.frame = tiles.side
+    let vertical = PairTile.inset - (subTab ? 0.5 : 0)
+    let y = pillRect.minY + vertical, height = pillRect.height - 2 * vertical
+    let radius = Metrics.tabRowCornerRadius - PairTile.inset
+    left.frame = CGRect(x: pillRect.minX + PairTile.inset, y: y,
+                        width: max(0, pillRect.midX - PairTile.gap / 2 - pillRect.minX - PairTile.inset), height: height)
+    right.frame = CGRect(x: pillRect.midX + PairTile.gap / 2, y: y,
+                         width: max(0, pillRect.maxX - PairTile.inset - pillRect.midX - PairTile.gap / 2), height: height)
     for (tile, half) in [(left, PairShown.Half.main), (right, .side)] {
       tile.isHidden = false
       tile.cornerRadius = radius
@@ -2090,18 +2096,15 @@ final class TabRow: NSView {
     half.take(PairSideHalf.Look(accentAlt: shown.accentAlt, hovering: pair.hoveringSide))
   }
 
-  /// `AttachDropOutline`: the dashed outline while a page held over a main page's row's middle would pair with it, lit in
-  /// the alternate accent (`PageDropOutline(color: accentAlt, isLit: true)`), on the row's right half only: the side
-  /// page's tile, where the page would show (`PairTile.frames`), so it reads as a pair to the side (
-  /// only the right half of the destination row lights).
-  private func layoutAttachOutline(pillRect: CGRect, subTab: Bool, appearance: NSAppearance) {
+  /// A page held over this row's middle makes a folder of the two: the row turns
+  /// into a folder's card, solid (never the dashed outline a slot or drop area has, which read as one more place in the
+  /// list): the folder's accent at 16 % with a 1.5 pt line of it; its icon turns into a folder's (`SlotFace.folder`).
+  private func layoutAttachOutline(pillRect: CGRect, appearance: NSAppearance) {
     let shows = shown.attachTarget
     guard shows || attachOutline != nil else { return }
     let outline = attachOutline ?? {
       let outline = StillShapeLayer()
-      outline.lineWidth = 2
-      outline.lineCap = .round
-      outline.lineDashPattern = [4, 6]
+      outline.lineWidth = 1.5
       outline.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "hidden": NSNull()]
       // Over the outer pill (or the emboss), under the tiles and the row's content: the tiles sit on its fill.
       if let pairPill { layer?.insertSublayer(outline, above: pairPill) } else { layer?.insertSublayer(outline, above: emboss.light) }
@@ -2117,27 +2120,16 @@ final class TabRow: NSView {
     }()
     probe.isHidden = !shows
     if shows {
-      let half = PairTile.frames(in: pillRect, subTab: subTab).side
-      probe.frame = half
+      probe.frame = pillRect
       ViewAnchors.tag(probe, "tabRow.attachTarget.\(tab.id.uuidString)")
       outline.frame = bounds
-      outline.path = Shapes.continuous(half.insetBy(dx: 1, dy: 1), radius: PairTile.cornerRadius - 1)
-      outline.fillColor = shown.accentAlt.opacity(0.12).cgColor(in: appearance)
-      outline.strokeColor = shown.accentAlt.cgColor(in: appearance)
+      outline.path = Shapes.continuous(pillRect.insetBy(dx: 0.75, dy: 0.75), radius: Metrics.tabRowCornerRadius - 0.75)
+      outline.fillColor = shown.accent.opacity(0.16).cgColor(in: appearance)
+      outline.strokeColor = shown.accent.cgColor(in: appearance)
     } else {
       ViewAnchors.untag(probe)
     }
   }
-
-  /// Where the row's right half starts (the side page's tile, `PairTile.frames`), in the row's coordinates: a page held
-  /// past it over the row's middle pairs (`TabDragSession.updateAttach`).
-  var pairSplitX: CGFloat { (lastPill ?? bounds).midX + PairTile.gap / 2 }
-
-  /// E2E: where the title ends, in the row's coordinates.
-  var titleMaxXForTesting: CGFloat { title.frame.maxX }
-
-  /// E2E: the part of the row lit as the page a held page would pair with, in the row's coordinates; nil while unlit.
-  var attachLitFrameForTesting: CGRect? { attachProbe.flatMap { $0.isHidden ? nil : $0.frame } }
 
   /// The title's room as last laid out (before it's fitted to its text), for `layoutTitleOnly`.
   private var titleRoom: CGFloat?
@@ -2435,14 +2427,31 @@ final class TabRow: NSView {
     let selectMode = shown.selectMode
     let visibleChildren = shown.visibleChildren > 0
     let renaming = shown.renaming
+    // Held on for a folder: the icon turns into a folder's, as the slot's other faces do; in select
+    // mode too (several pages dragged), over the row's box.
+    let folder = !renaming && shown.attachTarget
     // A hub chat: the agent's icon always, its chevron before it (`layoutHubChevron`), never the sub-page caret.
-    let showsCaret = shown.hubChat == nil
+    let showsCaret = !folder && shown.hubChat == nil
       && ((shown.collapsed && !shown.hasReport) || ((hovered || shown.blankPage) && visibleChildren))
-    let showsBack = !renaming && !selectMode && !showsCaret && hovered && shown.backToLocked
-    let grip = !renaming && !selectMode && !showsCaret && !showsBack && shown.gripHovered
-    let emoji = !renaming && !selectMode && !showsCaret && !showsBack && !grip ? shown.emoji : nil
+    let showsBack = !renaming && !selectMode && !folder && !showsCaret && hovered && shown.backToLocked
+    let grip = !renaming && !selectMode && !folder && !showsCaret && !showsBack && shown.gripHovered
+    let emoji = !renaming && !selectMode && !folder && !showsCaret && !showsBack && !grip ? shown.emoji : nil
+    if folder {
+      let icon = folderFace ?? {
+        let icon = FolderIcon()
+        addSubview(icon)
+        folderFace = icon
+        return icon
+      }()
+      let side = Metrics.faviconSize + 2
+      icon.frame = Pixel.centred(CGSize(width: side, height: side), on: CGPoint(x: slot.midX, y: slot.midY),
+                                 scale: window?.backingScaleFactor ?? 2)
+      // The new folder's glyph, folder and plus, in the accent.
+      icon.show(icon: nil, fallback: "folder.fill.badge.plus", tint: shown.accent, open: false)
+    }
+    folderFace?.isHidden = !folder
     // Each made the first time it shows.
-    let selectShows = selectMode && !renaming
+    let selectShows = selectMode && !renaming && !folder
     let caretShows = !selectMode && showsCaret && !renaming
     if selectShows { _ = makeSelect() }
     if caretShows { _ = makeCaret() }
@@ -2492,9 +2501,10 @@ final class TabRow: NSView {
       slotGlyph.contentsScale = scale
       slotGlyph.frame = drawn.frame.offsetBy(dx: slot.midX - 7.5, dy: slot.midY - 7.5)
     }
-    let faceShown = selectShows || caretShows || showsBack || grip || emoji != nil
+    let faceShown = selectShows || caretShows || showsBack || grip || emoji != nil || folder
     if !renaming { favicon.isHidden = faceShown }
     if renaming { return .rename }
+    if folder { return .folder }
     if selectMode { return .select }
     if showsCaret { return .caret }
     if showsBack { return .back }
@@ -2525,7 +2535,7 @@ final class TabRow: NSView {
   // MARK: The slot's flip (`simplePivotY`)
 
   /// What the icon slot shows (`iconSlot`, `TabRowIcon`).
-  private enum SlotFace: Equatable { case select, caret, rename, back, grip, emoji, favicon }
+  private enum SlotFace: Equatable { case select, caret, rename, back, grip, emoji, favicon, folder }
 
   private func faceLayer(_ face: SlotFace) -> CALayer? {
     switch face {
@@ -2535,6 +2545,7 @@ final class TabRow: NSView {
     case .back: return backButton?.layer
     case .grip, .emoji: return slotGlyph
     case .favicon: return favicon.layer
+    case .folder: return folderFace?.layer
     }
   }
 
@@ -2572,6 +2583,7 @@ final class TabRow: NSView {
     case .rename?: renameIcon.isHidden = false
     case .grip?, .emoji?: slotGlyph.isHidden = false
     case .favicon?: favicon.isHidden = false
+    case .folder?: folderFace?.isHidden = false
     case .caret?, nil: break
     }
   }

@@ -17,6 +17,8 @@ public enum TabDropResolver {
     case unpinnedApplet
     case splitScreenToggled
     case attached
+    /// Held on a page's row: a folder of them was made there (its rename starts), or they went into its folder.
+    case madeFolder(UUID)
     case miniWindows(count: Int)
     case miniWindowConfirmationRequested
     case cancelled
@@ -25,11 +27,9 @@ public enum TabDropResolver {
   /// Drop on a tab row / "New Page" target (uses the session's projected slot and indent state).
   @discardableResult
   public static func dropOnList(_ session: TabDragSession, actions: BrowserActions) -> Outcome {
-    // A page held over the middle of a main page's row until it lit: attached to it, as its side page
-    // (`TabDragSession.updateAttach`). Let go before it lit, it lands in the slot shown (`attachDwell`).
-    if let main = session.attachTarget {
-      return actions.attach(session.draggingTab, to: main) ? .attached : .cancelled
-    }
+    // Held over the middle of a Main page's row until it lit (`TabDragSession.updateAttach`): a folder with it. Let go
+    // before it lit, it lands in the slot shown (`attachDwell`).
+    if let target = session.attachTarget { return dropOnPage(target, session: session, actions: actions) }
     // A page of another workspace released on this workspace's rows: they can't take it (it would get a parent in the
     // other workspace), so it stays where it was. The workspace's tile moves it.
     if let slotWorkspace = session.draggedPosition?.tab.workspace, slotWorkspace !== session.draggingTab.workspace {
@@ -66,11 +66,46 @@ public enum TabDropResolver {
     if session.draggingTab.attachedToID != nil { session.draggingTab.attachedToID = nil }
   }
 
-  private static func dropPages(_ session: TabDragSession, actions: BrowserActions) -> Outcome {
+  /// The pages (the selection's roots) dropped on Main page `target`'s row make a folder with it: right after it and
+  /// its subpages, then a folder of it and them where it was, named "New Folder"; `target` in a folder already, they
+  /// join that folder there instead (one level of folders). From Side too (they come to Main), a side page leaving its
+  /// pair. One Undo: the pages' places and the folder made.
+  static func dropOnPage(_ target: BrowserTab, session: TabDragSession, actions: BrowserActions) -> Outcome {
+    guard let workspace = target.workspace, FolderLayout.isMain(target), !session.isSelected(target) else { return .cancelled }
+    let moves = PageMoveSnapshot(workspace, actions: actions)
+    var made: PageFolder?
+    actions.mutingUndo {
+      leavePair(session)
+      let slot = DropSlot(tab: workspace.runEnd(of: target), above: false)
+      _ = dropPages(session, actions: actions, at: slot, sub: false)
+      if target.membership == nil, case .folder(let folder)? = actions.group([target] + session.roots) { made = folder }
+    }
+    guard moves.changed || made != nil else { return .cancelled }
+    moves.noteMoved(by: actions)
+    // Its Undo: the pages back, and only the folder this drop made goes (one made since stays).
+    actions.fx.registerUndo(title: made == nil ? "Page moved" : "Folder made", menuName: made == nil ? "Move Page" : "Make Folder",
+                            stack: false, scope: .orderOf([workspace]), undo: { [weak actions, weak workspace, weak made] in
+      guard let actions else { return }
+      actions.mutingUndo {
+        moves.restore(using: actions)
+        if let made, let workspace, workspace.folders.contains(made) {
+          for page in workspace.tabs where page.folderID == made.id { page.setMembership(nil) }
+          workspace.removeFolder(made)
+          FolderLayout.normalize(workspace)
+        }
+      }
+    }, cleanup: nil)
+    return made.map { .madeFolder($0.id) } ?? .reordered
+  }
+
+  /// The roots at `slot` (the drag's slot by default), as subpages or not (`sub`: the drag's indent by default).
+  private static func dropPages(_ session: TabDragSession, actions: BrowserActions, at first: DropSlot? = nil,
+                                sub forced: Bool? = nil) -> Outcome {
     let roots = session.roots
-    var slot = session.draggedPosition
+    let start = first ?? session.draggedPosition
+    var slot = start
     for (i, tab) in roots.enumerated() {
-      let sub = session.draggedIsSubTab ?? tab.isSubTab
+      let sub = forced ?? session.draggedIsSubTab ?? tab.isSubTab
       drop(tab, slot: slot, sub: sub, actions: actions, excluded: { session.isSelected($0) })
       // Out of a subpage, in Main: the slot's folder section (a subpage is in its parent's). In the split screen it keeps
       // its folder, for when it comes back (as a drop on their section does).
@@ -86,8 +121,8 @@ public enum TabDropResolver {
     // A folder without pages that was next to them stays where the drag showed it (with a slot; without one they're
     // in their places).
     if let workspace = session.draggingTab.workspace {
-      if let first = session.draggedPosition {
-        FolderLayout.normalize(workspace, away: .init(pages: Set(session.selectedTabs.map(\.id)), aboveSlot: first.above))
+      if let start {
+        FolderLayout.normalize(workspace, away: .init(pages: Set(session.selectedTabs.map(\.id)), aboveSlot: start.above))
       } else {
         FolderLayout.normalize(workspace)
       }
@@ -378,7 +413,7 @@ public enum TabDropResolver {
     var section: TabListSection?
     switch session.hoveredTarget {
     case .emptyArea(let s)?: section = s
-    case .workspace?, .newWorkspaceButton?, .splitScreen?, .applets?: return .cancelled
+    case .workspace?, .newWorkspaceButton?, .splitScreen?, .pairWithMain?, .applets?: return .cancelled
     case .folder(let id)?:
       guard let folder = workspace.folder(withID: id) else { return .cancelled }
       actions.unpinApplet(tab, into: workspace)
@@ -446,10 +481,16 @@ public enum TabDropResolver {
 
   /// Drop on the split-screen target: toggles the dragged tab only.
   @discardableResult
-  public static func dropOnSplitScreen(session: TabDragSession, actions: BrowserActions) -> Outcome {
+  /// `toSide`: the target's way (nil: across from the dragged page's section). Every root not there yet goes, the selection
+  /// too (several pages to Side in one go); a side page out of its pair dropped on Side stays there,
+  /// loose (it lets go of its pair in every drop, `leavePair`).
+  public static func dropOnSplitScreen(session: TabDragSession, actions: BrowserActions, toSide: Bool? = nil) -> Outcome {
     undoableDrop(session, actions) {
-      let tab = session.draggingTab, toMain = tab.displayInSideView
-      actions.toggleTabInSideView(tab)
+      let tab = session.draggingTab, toMain = !(toSide ?? !tab.displayInSideView)
+      let moving = session.roots.filter { $0.workspace != nil && $0.displayInSideView == toMain }
+      for page in moving { actions.toggleTabInSideView(page) }
+      // Out of its pair onto Side, already there: shown there, loose.
+      if moving.isEmpty, !toMain, tab.workspace != nil { actions.goToTab(tab, userInitiated: false) }
       // The side page let go on the main card: with nothing left in Side the split screen closes, so the next main page
       // dragged finds the side's drop area (it opens only over a closed split screen). In the drop, so
       // ⌘Z opens it again with the page.
