@@ -29,7 +29,12 @@ final class PanelHeader: NSView {
   /// Laid out over the docked column's place (`place(docking:)`).
   private var docking = false
   var layoutMotion: Animation?
-  /// Fading out (the panel locked into the docked column): no clicks, no hover, not in the accessibility tree.
+  /// Fading out (the panel locked into the docked column): no clicks, no hover, no tooltips, not in the accessibility
+  /// tree.
+  ///
+  /// No tooltips: out, its sidebar toggle stays laid out and its tracking area still hears the pointer at opacity 0. A
+  /// sidebar that has never floated has it out from launch with no frame (nothing clips the toggle), its row at the
+  /// docked column's top: over the first favorite tile, which showed "Hide left panel" beside the tile's card.
   ///
   /// Out, its sidebar toggle and Lazy Search report no E2E frames either, so the ids find the top bar's own buttons
   /// over the docked sidebar. It stays drawn at opacity 0, laid out for the panel's width when it last showed, and with
@@ -47,6 +52,8 @@ final class PanelHeader: NSView {
       HintAnchors.tag(lazySearch, .lazySearchButton, when: !isHiddenWhenOut)
       tagDewAgent()
       HintAnchors.tag(sidebarToggle, .sidebarToggle, when: !isHiddenWhenOut)
+      // Its tooltips' gate reads this plain property: going out takes a shown one away.
+      for tip in toolTips { tip.showWhenChanged() }
     }
   }
 
@@ -122,6 +129,8 @@ final class PanelHeader: NSView {
       },
       DewAgentButton.toolTip(on: dewAgent, app: app),
     ]
+    // Out, none of them (its row's are gated the same way, `tipsShowWhen`).
+    for tip in toolTips { tip.showWhen = { [weak self] in !(self?.isHiddenWhenOut ?? true) } }
     shown = readShown()
     chrome.alwaysShowTopBar = shown.alwaysShowTopBar
     tagDewAgent()

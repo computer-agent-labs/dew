@@ -265,7 +265,14 @@ extension UISuites {
                    "card \(layout.card) tile \(onScreen)")
       }
       ctx.expect(shown.showsPicture, "it shows the picture Dew kept of the pinned page")
-      ctx.expect(toolTip() == nil, "the card replaces the tile's title tooltip")
+      // No other tooltip beside it either, past a hint's wait: the floating sidebar's header, out over the docked column,
+      // had its sidebar toggle's "Hide left panel" show over the tile.
+      var stray = toolTip()
+      for _ in 0..<8 where stray == nil {
+        await ctx.sleep(0.1)
+        stray = toolTip()
+      }
+      ctx.expect(stray == nil, "the card replaces the tile's title tooltip, and no other tooltip shows", stray.map { "\($0.rows.map(\.title))" } ?? "")
       if let image = E2ECapture.screenImage(in: onScreen.union(shown.frame).insetBy(dx: -24, dy: -24)), let png = E2ECapture.pngData(image) {
         ctx.attach(png, name: "page-card-pinned.png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
       }
