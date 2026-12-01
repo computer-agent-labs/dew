@@ -543,6 +543,10 @@ extension UISuites {
       guard let mask = container.scroll.layer?.mask as? CAGradientLayer else { return wrong + ["no mask under a stuck copy \(covered) pt tall"] }
       let height = container.scroll.bounds.height
       if abs(mask.frame.height - height) > 0.5 { wrong.append("mask \(mask.frame.height) pt tall, its view \(height)") }
+      // The stops run from the view's top on screen: from y = 0 where the scroll view's layer is drawn flipped.
+      if let layer = container.scroll.layer, (mask.startPoint.y < 0.5) != layer.contentsAreFlipped() {
+        wrong.append("mask runs from the view's bottom (start \(mask.startPoint.y), layer flipped \(layer.contentsAreFlipped()))")
+      }
       let colors = (mask.colors as? [CGColor]) ?? []
       let locations = (mask.locations ?? []).map { CGFloat(truncating: $0) * height }
       for y in stride(from: CGFloat(1), to: covered - 6, by: 4) {

@@ -8,6 +8,9 @@
 #                   the script asserts exit ≤ 10 s and no crash report for the pid)
 #                   window-relaunch = four launches on one profile: a seed leaves two windows at known frames, then
 #                   three relaunches check they come back unmoved, the active one key, the shell laid out for its window
+#                   sidebar-stuck-relaunch = four launches on one profile: a seed leaves a long workspace scrolled to its
+#                   page in front (its line and New Page stuck on top), then three relaunches check the pages under them
+#                   are hidden from the first frame; all runs the seed as its third launch
 #                   sidebar-relaunch = three launches on one profile: drag the sidebar to 255 pt and close the window,
 #                   collapse it and ⌘Q, then reopen it: the width comes back each time
 #                   quit-marks = the quit timing pass: seven launches on one profile with DEW_QUIT_MARKS=1, a seed with
@@ -148,6 +151,8 @@ phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";;": a single ";" 
       PHASES=("sidebar-relaunch-resize:1" "sidebar-relaunch-collapse:0" "sidebar-relaunch-reopen:0")
       PHASE_EXTRA=(sidebar-relaunch-resize "--account-data" sidebar-relaunch-collapse "--account-data"
                    sidebar-relaunch-reopen "--account-data") ;;
+    sidebar-stuck-relaunch)
+      PHASES=("sidebar-stuck-relaunch-seed:1" "sidebar-stuck-relaunch-1:0" "sidebar-stuck-relaunch-2:0" "sidebar-stuck-relaunch-3:0") ;;
     webkit-store-relaunch) PHASES=("webkit-store-write:1" "webkit-store-delete:0") ;;   # WebKitStoreRelaunchE2ESuites
     quit-marks)
       PHASES=("quit-marks-seed:1" "quit-marks-1:0" "quit-marks-2:0" "quit-marks-3:0" "quit-marks-4:0" "quit-marks-5:0" "quit-marks-6:0")
@@ -157,7 +162,9 @@ phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";;": a single ";" 
       # A hung launch is sampled and ended after 90 s, not the 900 s default (a fixed limit: not scaled to its tests).
       (( TIMEOUT_SET )) || { DEW_E2E_TIMEOUT=90; DEW_E2E_TIMEOUT_GIVEN=1; }
       PHASES=(); b=${spec#launch-stress-b}; for n in {$(( (b - 1) * 25 + 1 ))..$(( b * 25 ))}; do PHASES+=("launch-stress-$n:1"); done ;;
-    all) PHASES=("all:1" "covered-windows:1") ;;   # A launch of its own: see keep_showing.
+    # covered-windows: a launch of its own, see keep_showing. sidebar-stuck-relaunch-seed: a fresh launch whose list comes
+    # up scrolled, the one place its page mask is made before the window flips its layer (its relaunches stay explicit).
+    all) PHASES=("all:1" "covered-windows:1" "sidebar-stuck-relaunch-seed:1") ;;
     account-migration)
       PHASES=("account-migration-seed:1" "account-migration-verify:0")
       PHASE_EXTRA=(account-migration-seed "--account-data=off" account-migration-verify "--account-data") ;;
@@ -213,7 +220,7 @@ resolve_phases() {
 }
 # A spec refused here is refused before anything is built or launched (a subshell: the launches are resolved for real
 # further down, where their settings apply). Not in the internal per-launch call (--launch-phase): it gets its launch's
-# spec as an argument, SPEC stays "all", and it inherits DEW_E2E_FOREGROUND_TESTS, which "all" (2 launches) refuses.
+# spec as an argument, SPEC stays "all", and it inherits DEW_E2E_FOREGROUND_TESTS, which "all" (3 launches) refuses.
 (( ${#PHASE_ARGS} )) || ( resolve_phases ) || exit 2
 (( LIST_PHASES )) && { resolve_phases; for p in "${PHASES[@]}"; do print -r -- "${p%:*}"; done; exit 0 }
 

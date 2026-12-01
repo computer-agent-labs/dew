@@ -20,7 +20,7 @@ final class UISuites: E2ESuiteProvider {
     }, E2ESuite("mission-control", explicitOnly: true) { s in
       s.summary = "Real Mission Control with grouping off: \"Dew is here\" on Dew's windows, screen captures (takes the whole screen: run it exclusive, on the Mac host)."
       addMissionControlTests(s)
-    }, persistWrite(), persistVerify()] + windowRelaunchSuites()
+    }, persistWrite(), persistVerify()] + windowRelaunchSuites() + sidebarStuckRelaunchSuites()
   }
 
   private func ui() -> E2ESuite {

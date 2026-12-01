@@ -566,7 +566,10 @@ final class TabListContainerView: NSView {
 
   /// Masks `view` so its content fades to 10 % over the 5 pt above `edge` (from the view's top), and, with `top`, is
   /// hidden above `top` and fades in from 10 % over the 5 pt under it; or removes the mask. The gradient runs from the
-  /// top edge: y = 1 in the layer's unit space, unless the layer is drawn flipped (the scroll view's is).
+  /// top edge: y = 1 in the layer's unit space, unless the layer is drawn flipped (the scroll view's is). Which way it
+  /// runs is read from the view tree (`Shadow.runsDown`), not `contentsAreFlipped()`, which is only right once AppKit has
+  /// flipped the view's layer in its window: a mask made before that ran upside down until the stuck label changed, the
+  /// pages showing under the stuck line and New Page and the list's last rows hidden.
   private static func fade(_ view: NSView, with gradient: CAGradientLayer, below top: CGFloat = 0, above edge: CGFloat?,
                            clearTail: Bool = false) {
     guard let layer = view.layer else { return }
@@ -575,7 +578,7 @@ final class TabListContainerView: NSView {
       return
     }
     let height = view.bounds.height
-    let flipped = layer.contentsAreFlipped()
+    let flipped = Shadow.runsDown(layer)
     gradient.frame = view.bounds
     gradient.startPoint = CGPoint(x: 0.5, y: flipped ? 0 : 1)
     gradient.endPoint = CGPoint(x: 0.5, y: flipped ? 1 : 0)
