@@ -161,6 +161,11 @@ extension UISuites {
       }
       await shots("fedcm-split-card")
       try await ctx.waitUntil("…closes itself after signing in", timeout: 15) { card() == nil }
+      // DevTools' FedCm domain off before the load (ask() turns it on again). After a pop-up sign-in Chromium shows the
+      // chooser for the request even while a load is replacing its page, and with the domain on (only this test's
+      // FedCm.enable; never on for a person) its DevTools handler looks the request up on the new page, finds none and
+      // crashes the browser.
+      _ = try? await page.devToolsMethod("FedCm.disable", params: [:])
       page.load(site)
       // The site back in the main pane (a page in a closed split's side pane isn't shown, and Chromium shows its bubble
       // only over a page that is).
