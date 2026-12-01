@@ -293,17 +293,16 @@ extension UISuites {
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let commands = try ctx.unwrap(E2EDrivers.commands, "command driver")
-      let shared = try ctx.unwrap(app.library.workspaces.first(where: \.isSharedWithMe), "Shared with me workspace")
       let quick = try ctx.unwrap(app.library.workspaces.first(where: \.isQuick), "Quick")
       let previous = app.currentWorkspace
-      let home = try ctx.unwrap(app.actions.createTab(in: shared, url: try ctx.fixture("/nav/a.html"), switchToTab: true), "return page")
-      // Its page goes, so Shared with me hides again, and the window goes back: left there, it stayed in the workspace
-      // column and was the workspace every later test's deleted one went back to.
+      let homeWS = try await ctx.workspace(d, "Quick return", tree: [("home", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let origin = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == homeWS.ws }, "origin workspace")
+      let homeID = homeWS["home"]
+      let home = try ctx.unwrap(origin.tabs.first { $0.id.uuidString == homeID }, "return page")
+      await d.e2eSelectTab(id: homeID)
       ctx.onCleanup {
-        app.actions.removeTab(home, userInitiated: false, canUndo: false)
         if let previous, app.library.workspaces.contains(previous) { app.actions.goToWorkspace(previous, userInitiated: false) }
       }
-      let homeID = home.id.uuidString
       _ = try await ctx.readyBrowser(d, w, homeID)
       for iteration in 0..<5 {
         try await ctx.env.ensureForeground(w)
@@ -320,7 +319,7 @@ extension UISuites {
         try await ctx.env.ensureForeground(w)
         await E2EInput.press("d", in: w)
         try await ctx.waitUntil("its last page closes and the window goes back where Q was pressed", timeout: 5) {
-          page.workspace == nil && quick.tabs.isEmpty && app.currentWorkspace === shared
+          page.workspace == nil && quick.tabs.isEmpty && app.currentWorkspace === origin
         }
         ctx.expect(app.library.workspaces.contains(quick), "Quick isn't deleted when emptied")
         await ctx.sleep(0.3)

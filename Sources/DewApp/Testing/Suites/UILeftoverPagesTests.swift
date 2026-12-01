@@ -117,7 +117,7 @@ extension UISuites {
         ctx.expect(ctx.isDisplayed(d, w, page), "and is still shown")
       }
 
-      try await ctx.step("Preferences › External links lists the app; Remove asks again next time") {
+      try await ctx.step("Settings › Pages & Links lists the app; Remove asks again next time") {
         let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
         env.modals.present(.accountPreferences(.pagesAndLinks))
         ctx.onCleanup { env.modals.dismiss() }

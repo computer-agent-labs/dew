@@ -198,7 +198,7 @@ extension UISuites {
       }
     }
 
-    s.test("sidebar create menu: ↓ ↑ move through the rows, Return, Space and the keypad's Enter run New Folder; New Folder is off in Shared with me",
+    s.test("sidebar create menu: ↓ ↑ move through the rows, Return, Space and the keypad's Enter run New Folder; New Folder is off in Agent hub and on in Junk drawer",
            requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -245,20 +245,17 @@ extension UISuites {
         await ctx.sleep(0.4)
       }
 
-      // Shared with me: no folder there, and the row can't run.
-      if let special = app.library.visibleWorkspaces.first(where: \.isSharedWithMe) {
-        app.actions.goToWorkspace(special)
-        try await ctx.waitUntil("on \(special.displayTitle)", timeout: 3) { app.currentWorkspace === special }
-        ctx.expect(!SidebarCreateMenu.Item.folder.isEnabled(in: app), "New Folder is off in Shared with me")
-        app.actions.goToWorkspace(workspace)
-      } else {
-        ctx.log("Shared with me hidden in this profile: New Folder's off state not checked")
-      }
-      // Quick takes folders (Organize makes them there).
-      let quick = try ctx.unwrap(app.library.workspaces.first(where: \.isQuick), "Quick")
+      // Agent hub: its folders are its threads', so New Folder is off.
+      let agents = app.actions.ensureAgents()
+      app.actions.goToWorkspace(agents)
+      try await ctx.waitUntil("on \(agents.displayTitle)", timeout: 3) { app.currentWorkspace === agents }
+      ctx.expect(!SidebarCreateMenu.Item.folder.isEnabled(in: app), "New Folder is off in Agent hub")
+      app.actions.goToWorkspace(workspace)
+      // Junk drawer takes folders (Organize makes them there).
+      let quick = try ctx.unwrap(app.library.workspaces.first(where: \.isQuick), "Junk drawer")
       app.actions.goToWorkspace(quick)
-      try await ctx.waitUntil("on Quick", timeout: 3) { app.currentWorkspace === quick }
-      ctx.expect(SidebarCreateMenu.Item.folder.isEnabled(in: app), "New Folder is on in Quick")
+      try await ctx.waitUntil("on Junk drawer", timeout: 3) { app.currentWorkspace === quick }
+      ctx.expect(SidebarCreateMenu.Item.folder.isEnabled(in: app), "New Folder is on in Junk drawer")
       app.actions.goToWorkspace(workspace)
     }
 

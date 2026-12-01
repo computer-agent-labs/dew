@@ -4,7 +4,7 @@
 import AppKit
 import DewCore
 
-/// Dew's own workspaces' tiles (Quick, Agents) draw their glyph like the All workspaces box
+/// Dew's own workspaces' tiles (Junk drawer, Agent hub) draw their glyph like the All workspaces box
 /// (`SpecialWorkspaceGlyph`): quiet at rest, parts springing out on hover. The design's pictures come from here:
 /// every glyph, picked and backup, in the real sidebar, at rest and hovered, in Light and Dark. Pictures, so their own
 /// suite, run only when named (`special-workspace-icons`); the routine check is `ui/special workspace icons: the Agent
@@ -12,7 +12,7 @@ import DewCore
 final class UISpecialWorkspaceIconSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("special-workspace-icons", explicitOnly: true) { s in
-      s.summary = "Quick and Agents: every glyph and backup in the bottom bar, their active states and the sidebar title's, light and dark (pictures)."
+      s.summary = "Junk drawer and Agent hub: every glyph and backup in the bottom bar, their active states and the sidebar title's, light and dark (pictures)."
       UISuites().addSpecialWorkspaceIconTests(s)
     }]
   }
@@ -65,7 +65,7 @@ extension UISuites {
   }
 
   func addSpecialWorkspaceIconTests(_ s: E2ESuite) {
-    s.test("special workspace icons: Quick and Agents draw their glyphs in the sidebar's bottom bar; the picked glyphs and their backups at rest and hovered, Light and Dark",
+    s.test("special workspace icons: Junk drawer and Agent hub draw their glyphs in the sidebar's bottom bar; the picked glyphs and their backups at rest and hovered, Light and Dark",
            timeout: 300, requires: [.shellDriver, .fixtures]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -112,18 +112,18 @@ extension UISuites {
         let look = dark ? "dark" : "light"
         for glyph in SpecialWorkspaceGlyphChoice.quickGlyphs {
           choice.quick = glyph
-          ctx.expectEqual(SpecialWorkspaceGlyph.glyph(for: quick), glyph, "Quick draws \(glyph.rawValue)")
+          ctx.expectEqual(SpecialWorkspaceGlyph.glyph(for: quick), glyph, "Junk drawer draws \(glyph.rawValue)")
           try await shoot(quick, "\(glyph.rawValue)-quick-\(look)")
         }
         for glyph in SpecialWorkspaceGlyphChoice.agentsGlyphs {
           choice.agents = glyph
-          ctx.expectEqual(SpecialWorkspaceGlyph.glyph(for: agents), glyph, "Agents draws \(glyph.rawValue)")
+          ctx.expectEqual(SpecialWorkspaceGlyph.glyph(for: agents), glyph, "Agent hub draws \(glyph.rawValue)")
           try await shoot(agents, "\(glyph.rawValue)-agents-\(look)")
         }
       }
     }
 
-    s.test("special workspace icons: active states: Quick empty, with pages and current; Agents idle, working, needing the person and current; Light and Dark",
+    s.test("special workspace icons: active states: Junk drawer empty, with pages and current; Agent hub idle, working, needing the person and current; Light and Dark",
            timeout: 400, requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -150,7 +150,7 @@ extension UISuites {
       }
       // Quick's own pages are never closed: its empty look is shot only when it starts empty.
       let quickStartsEmpty = quick.tabs.isEmpty
-      ctx.log("Quick starts with \(quick.tabs.count) pages")
+      ctx.log("Junk drawer starts with \(quick.tabs.count) pages")
       // A workspace of the person's is current, so none of Dew's own is selected unless a state says so.
       let home = try await ctx.workspace(d, "Icon states home", tree: [("a", [])])
       @MainActor func goHome() async { if let ws = app.library.workspaces.first(where: { $0.id.uuidString == home.ws }) { app.pickWorkspace(ws) }; await ctx.sleep(0.4) }
@@ -182,11 +182,11 @@ extension UISuites {
           choice.quick = glyph
           if let page = quickPage { app.actions.removeTab(page, userInitiated: false, canUndo: false); quickPage = nil }
           if quickStartsEmpty {
-            try await ctx.waitUntil("Quick is empty", timeout: 3) { quick.isGrayedOut }
+            try await ctx.waitUntil("Junk drawer is empty", timeout: 3) { quick.isGrayedOut }
             try await shoot(quick, "\(glyph.rawValue)-quick-empty-\(look)")
           }
           quickPage = app.actions.createTab(in: quick, url: try ctx.fixture("/nav/b.html"))
-          try await ctx.waitUntil("Quick holds a page", timeout: 3) { !quick.isGrayedOut }
+          try await ctx.waitUntil("Junk drawer holds a page", timeout: 3) { !quick.isGrayedOut }
           try await shoot(quick, "\(glyph.rawValue)-quick-pages-\(look)")
           try await current(quick, "\(glyph.rawValue)-quick-current-\(look)")
         }

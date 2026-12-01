@@ -4,9 +4,9 @@
 import AppKit
 import DewCore
 
-/// Air Traffic (2026-10-28/29): "always open in" rules typed in Preferences › External links send links from other
+/// Air Traffic: "always open in" rules typed in Settings › Pages & Links send links from other
 /// apps to their workspace (in its profile, after a redirect too); a page already open there is shown, and stays there
-/// when another workspace is picked (a copy goes); each link has a mini-window of its own (2026-11-03); previews
+/// when another workspace is picked (a copy goes); each link has a mini-window of its own; previews
 /// skipped for rule links with a toast to change it; "Keep in" follows a click to a site with a rule; an archived
 /// workspace's rules are paused.
 extension UISuites {
@@ -26,7 +26,7 @@ extension UISuites {
       let hereWS = try ctx.unwrap(UUID(uuidString: here.ws).flatMap { app.library.workspace(withID: $0) }, "workspace")
       try await ctx.clickRow(d, w, here["a"])
 
-      // Preferences › External links: "localhost" typed in the new rule's field and Return: a rule for the workspace shown.
+      // Settings › Pages & Links: "localhost" typed in the new rule's field and Return: a rule for the workspace shown.
       // As the default browser: a test copy never is, and the rules are greyed and take no clicks then.
       DefaultBrowser.statusOverride = .dew
       ctx.onCleanup { DefaultBrowser.statusOverride = nil }
@@ -281,16 +281,14 @@ extension UISuites {
       _ = try await site.preview(d, back, in: rulesWS)
     }
 
-    s.test("air traffic: Waypoints' footer: Other links open in names Junk drawer, not Agents; its mini-window row picks Never, which Pages & Links shows and links follow",
+    s.test("air traffic: Waypoints' footer: Other links open in names Junk drawer, not Agents; its mini-window row picks Never, which Pages & Links shows and links follow; an unmatched link lands in Junk drawer",
            timeout: 60, requires: shell) { ctx in
-      let (_, w) = try await ctx.shell()
+      let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
       let site = AirTraffic(ctx: ctx, app: app)
       _ = try ctx.unwrap(app.library.workspaces.first(where: \.isAgents), "the Agents workspace (Dew's own, after Junk drawer)")
-      let openIn = app.library.defaultPagePreference.openInWorkspace
-      ctx.onCleanup { app.library.defaultPagePreference.openInWorkspace = openIn }
       app.library.defaultPagePreference.openInWorkspace = .junkDrawer
       DefaultBrowser.statusOverride = .dew
       ctx.onCleanup { DefaultBrowser.statusOverride = nil }
@@ -301,6 +299,13 @@ extension UISuites {
       let fallback = try await site.popUp("preferences.picker.Preferred workspace", in: w, "Other links open in")
       ctx.expect(fallback.titleOfSelectedItem?.hasPrefix(Workspace.quickTitle) == true, "links that match no waypoint: Junk drawer, not Agent hub",
                  fallback.titleOfSelectedItem)
+      let fallbackTitles = site.titles(of: fallback)
+      ctx.expect(fallbackTitles.filter { $0.hasPrefix(Workspace.quickTitle) }.count == 1,
+                 "Other links open in lists Junk drawer once", "\(fallbackTitles)")
+      ctx.expect(fallbackTitles.last?.hasPrefix(Workspace.quickTitle) == true,
+                 "Junk drawer is last (the default) in Other links open in", "\(fallbackTitles)")
+      ctx.expect(!fallbackTitles.contains { $0.hasPrefix(Workspace.agentsTitle) },
+                 "Agent hub is not offered in Other links open in", "\(fallbackTitles)")
       let preview = try await site.popUp("preferences.picker.waypoints.previewMode", in: w, "the sheet's mini-window row")
       ctx.expectEqual(preview.titleOfSelectedItem, LinkPreviewMode.always.title, "every link previews, as set")
       _ = ctx.capture(w, "waypoints-footer")
@@ -316,7 +321,22 @@ extension UISuites {
       let page = try await site.popUp("preferences.picker.Preview links in the mini-window first", in: w, "Pages & Links' mini-window row")
       try await ctx.waitUntil("Pages & Links shows Never too", timeout: 3) { page.titleOfSelectedItem == LinkPreviewMode.never.title }
       let link = try site.url("/nav/a.html", "never")
-      ctx.expect(OpenInWorkspaceUseCase.externalLinkPlan(for: link, in: app.library).closePopOut, "a link from another app skips the mini-window")
+      let quick = app.actions.ensureQuick()
+      let neverPlan = OpenInWorkspaceUseCase.externalLinkPlan(for: link, in: app.library)
+      ctx.expect(neverPlan.closePopOut, "a link from another app skips the mini-window")
+      ctx.expect(neverPlan.targetWorkspace === quick, "unmatched link's plan targets Junk drawer")
+
+      try await ctx.step("a link matching no waypoint lands in Junk drawer") {
+        env.modals.dismiss()
+        app.library.linkPreviewMode = .always
+        let unmatched = try ctx.fixture("/nav/a.html", ["via": "unmatched-\(site.tag)"])
+        let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: unmatched, in: app.library)
+        ctx.expect(plan.rule == nil && plan.targetWorkspace === quick && !plan.closePopOut,
+                   "unmatched link plans for Junk drawer in a mini-window")
+        delegate.open(unmatched)
+        let landed = try await site.preview(d, unmatched, in: quick)
+        ctx.expect(landed.workspace === quick && quick.tabs.contains(landed), "the unmatched link landed in Junk drawer")
+      }
     }
 
     s.test("air traffic: a new waypoint can't go to Agents; one saved before still shows Agents in its row",
@@ -454,14 +474,17 @@ private struct AirTraffic {
     self.ctx = ctx
     self.app = app
     let mode = app.library.linkPreviewMode
+    let openIn = app.library.defaultPagePreference.openInWorkspace
     let rules = app.library.linkRules
     app.library.linkPreviewMode = .always
+    app.library.defaultPagePreference.openInWorkspace = .junkDrawer
     // A rule of the profile's for the site: taken out meanwhile.
     for rule in rules where rule.text == Self.site { app.library.removeLinkRule(id: rule.id) }
     ctx.onCleanup { [app] in
       for rule in app.library.linkRules where !rules.contains(rule) { app.library.removeLinkRule(id: rule.id) }
       for rule in rules where !app.library.linkRules.contains(where: { $0.id == rule.id }) { app.library.saveLinkRule(rule) }
       app.library.linkPreviewMode = mode
+      app.library.defaultPagePreference.openInWorkspace = openIn
     }
   }
 
