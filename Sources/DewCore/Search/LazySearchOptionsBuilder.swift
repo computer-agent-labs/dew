@@ -149,12 +149,16 @@ struct LazySearchOptionsBuilder {
     if model.canAskDew, goTo == nil, symbolMode == nil { top.append(askDewOption()) }
 
     var sections: [LazySearchSection] = [section("", top)]
-    // Search under Go to ("git" completing to github.com still searches "git"), an extension's own search, and the
-    // modes named by what's typed ("youtube", "agen", "yt") with ⇥ on their right: how Site Search, Agents and Ask
-    // Dew Agent are found without knowing their keyword. A keyword typed in full opens its mode with ⇥.
+    // Search under Go to ("git" completing to github.com still searches "git"), up to two live search suggestions,
+    // an extension's own search, and the modes named by what's typed ("youtube", "agen", "yt") with ⇥ on their right:
+    // how Site Search, Agents and Ask Dew are found without knowing their keyword. A keyword typed in full opens its
+    // mode with ⇥.
     var more: [LazySearchOption] = []
     if goTo != nil, !fullAddress, let first = search.first {
       more.append(first)
+    }
+    if !fullAddress, symbolMode == nil {
+      more += searchSuggestionOptions(excluding: goTo)
     }
     if !fullAddress { more += search.dropFirst() }
     // (Nor Ask Dew's mode for a web page: "ask" completing to ask.com.)
@@ -855,15 +859,17 @@ struct LazySearchOptionsBuilder {
     return best.map { topHitOption($0.hit, section: "Jump") }
   }
 
+  private var searchEngineIcon: IconSpec {
+    if case .custom = snapshot.searchEngine { return .symbol("magnifyingglass") }
+    return snapshot.searchEngine.icon
+  }
+
   private func searchSection() -> LazySearchSection {
     let engine = snapshot.searchEngine
-    let icon: IconSpec
-    if case .custom = engine { icon = .symbol("magnifyingglass") } else { icon = engine.icon }
-    // (While the Search row is highlighted the model swaps in the inline suggestion — `LazySearchModel.recompute`.)
     let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
     var options = [LazySearchOption(
       id: "Search|query", action: .search(query: query), title: query.isEmpty ? "Start typing" : query,
-      subtitle: "– on \(engine.name)", icon: icon, disabled: query.isEmpty)]
+      subtitle: "– on \(engine.name)", icon: searchEngineIcon, disabled: query.isEmpty)]
     // No extension omnibox in private browsing: the extension would get what's typed.
     if model.omniboxExtension == nil, !model.isPrivate {
       for ext in snapshot.extensions where ext.omniboxKeyword != nil {
@@ -873,6 +879,28 @@ struct LazySearchOptionsBuilder {
       }
     }
     return section("Search", options)
+  }
+
+  /// Up to `LazySearchModel.searchSuggestionLimit` search-engine suggestions for the typed query, skipping blanks,
+  /// duplicates, the exact query itself, and any site already shown as Go to.
+  private func searchSuggestionOptions(excluding goTo: String?) -> [LazySearchOption] {
+    let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !query.isEmpty, !model.isPrivate, model.omniboxExtension == nil, model.siteSearch == nil,
+          model.filterValue == nil, !URL.isLocalPath(addressText) else { return [] }
+    let icon = searchEngineIcon
+    var seen: Set<String> = [query.lowercased()]
+    if let goTo { seen.insert(goTo.lowercased()) }
+    var out: [LazySearchOption] = []
+    for raw in model.searchSuggestions {
+      let suggestion = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+      let key = suggestion.lowercased()
+      guard !suggestion.isEmpty, seen.insert(key).inserted else { continue }
+      out.append(LazySearchOption(
+        id: "Search|suggestion:\(key)", action: .search(query: suggestion), title: suggestion,
+        icon: icon, isSearchSuggestion: true))
+      if out.count >= LazySearchModel.searchSuggestionLimit { break }
+    }
+    return out
   }
 
   private func omniboxSection() -> LazySearchSection? {

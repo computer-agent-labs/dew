@@ -252,6 +252,75 @@ extension CommandTrackSuites {
         }
       }
     }
+
+    s.test("command bar: search suggestions list up to two rows below Search without overwriting the typed query", timeout: 60,
+           requires: [.shellDriver, .commandDriver]) { ctx in
+      let (_, w, _) = try await ctx.commandTrackShell()
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      let previousClient = system.suggestionsClient
+      system.suggestionsClient = SuggestionRowsFixture()
+      ctx.onCleanup {
+        system.suggestionsClient = previousClient
+        system.env.modals.dismiss()
+      }
+      system.env.presentLazySearch()
+      try await ctx.waitUntil("Lazy Search open", timeout: 3) { system.currentLazySearchModel != nil }
+      let model = try ctx.unwrap(system.currentLazySearchModel, "Lazy Search")
+      try await ctx.waitUntil("the bar's field focused", timeout: 3) {
+        w.firstResponder.map(CommandBarFieldRegistry.isCommandBarFieldEditor) == true
+      }
+      let editor = try ctx.unwrap(w.firstResponder as? NSTextView, "the field editor")
+      let field = try ctx.unwrap(CommandBarFieldRegistry.field, "the bar's field")
+
+      try await ctx.step("typing \"tes\" keeps Search exact and lists two suggestions below") {
+        editor.selectAll(nil)
+        editor.insertText("tes", replacementRange: editor.selectedRange())
+        try await ctx.waitUntil("two suggestion rows", timeout: 5) {
+          model.flatOptions.filter(\.isSearchSuggestion).map(\.title) == ["test", "tesla"]
+        }
+        ctx.expectEqual(field.stringValue, "tes", "field keeps exact typed text")
+        ctx.expectEqual(model.flatOptions.first?.id, "Search|query", "Search leads")
+        ctx.expectEqual(model.flatOptions.first?.title, "tes", "Search row stays \"tes\"")
+        ctx.expectEqual(model.ghostText.completion, "", "no ghost completion on Search row")
+        await ctx.sleep(0.2)
+        ctx.capture(w, "lazy-search-suggestions-tes")
+      }
+
+      try await ctx.step("highlighting a suggestion shows its ghost suffix and Tab fills the field") {
+        let firstSuggestion = try ctx.unwrap(model.flatOptions.firstIndex { $0.isSearchSuggestion && $0.title == "test" }, "test row")
+        model.highlightedIndex = firstSuggestion
+        ctx.expectEqual(model.ghostText.completion, "t", "grey suffix for highlighted suggestion")
+        await ctx.sleep(0.15)
+        ctx.capture(w, "lazy-search-suggestions-highlighted")
+        editor.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        try await ctx.waitUntil("Tab filled \"test\"", timeout: 3) { model.searchText == "test" && field.stringValue == "test" }
+      }
+
+      try await ctx.step("spelling fix suggestion appears for non-prefix query") {
+        editor.selectAll(nil)
+        editor.insertText("reciepe", replacementRange: editor.selectedRange())
+        try await ctx.waitUntil("spelling fix rows", timeout: 5) {
+          model.flatOptions.filter(\.isSearchSuggestion).map(\.title) == ["recipe", "recipe finder"]
+        }
+        ctx.expectEqual(model.flatOptions.first?.title, "reciepe", "Search row keeps typed text")
+        await ctx.sleep(0.15)
+        ctx.capture(w, "lazy-search-suggestions-typo")
+      }
+
+      system.env.modals.dismiss()
+      try await ctx.waitUntil("Lazy Search closed", timeout: 3) { system.currentLazySearchModel == nil }
+    }
+  }
+}
+
+private struct SuggestionRowsFixture: SearchSuggestionsFetching {
+  func suggestions(for query: String) async throws -> [String] {
+    try await Task.sleep(nanoseconds: 100_000_000)
+    switch query.lowercased() {
+    case "tes": return ["tes", "test", "tesla", "tesla stock"]
+    case "reciepe": return ["recipe", "recipe finder", "recipes"]
+    default: return []
+    }
   }
 }
 

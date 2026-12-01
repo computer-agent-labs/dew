@@ -13,6 +13,8 @@ public final class LazySearchModel {
   /// In private browsing, where Dew Agent is off.
   public static let privatePlaceholder = "Search or type an address"
   public static let historyPageSize = 100
+  /// Maximum number of live search-engine suggestion rows listed under the top rows.
+  public static let searchSuggestionLimit = 2
 
   @ObservationIgnored public let env: CommandEnvironment
   @ObservationIgnored private let suggestionsClient: any SearchSuggestionsFetching
@@ -47,7 +49,6 @@ public final class LazySearchModel {
   /// hover takes the highlight only once the pointer has moved from there.
   @ObservationIgnored public var restingPointer = RestingPointer()
   @ObservationIgnored private var lastRecomputedSettings: CommandSettings?
-  @ObservationIgnored private var lastRecomputedHighlight: Int = -1
   @ObservationIgnored private var lastRecomputedMinute: Int = -1
   @ObservationIgnored private var lastRecomputedOpenInSide = false
   @ObservationIgnored private var lastRecomputedKeepsPageText = false
@@ -295,6 +296,7 @@ public final class LazySearchModel {
       // Another list: its first row, as entering a mode does (⌫ out of Commands kept the row the highlight was on, and
       // Enter ran what was there on the empty bar).
       highlightedIndex = 0
+      if newValue != nil { clearSearchSuggestions() }
       if newValue == .history { loadVisits() } else if isPickingHistory { cancelHistoryPicks() }
       recompute()
       requestKeptPages()
@@ -327,6 +329,7 @@ public final class LazySearchModel {
     showAllOmniboxResults = false
     // "/ " lists only commands; what follows filters them.
     if filterValue == nil, omniboxExtension == nil, siteSearch == nil, newValue.hasPrefix("/ ") {
+      clearSearchSuggestions()
       filterValue = .command
       text = String(newValue.dropFirst(2))
       textRevision += 1
@@ -340,10 +343,33 @@ public final class LazySearchModel {
       text = ""
       textRevision += 1
     }
+    pruneSearchSuggestions()
     recompute()
     scheduleSuggestions()
     requestOmniboxSuggestions()
     requestKeptPages()
+  }
+
+  private func clearSearchSuggestions() {
+    suggestionsTask?.cancel()
+    suggestionsTask = nil
+    searchSuggestions = []
+    if flatOptions[safe: highlightedIndex]?.isSearchSuggestion == true { highlightedIndex = 0 }
+  }
+
+  /// Drops stale engine suggestions when the query changes, keeping only suggestions that still extend what's typed so
+  /// matching rows don't flicker away while fresh suggestions load.
+  private func pruneSearchSuggestions() {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, filterValue == nil, siteSearch == nil, omniboxExtension == nil, !isPrivate else {
+      searchSuggestions = []
+      return
+    }
+    let lowered = trimmed.lowercased()
+    searchSuggestions = searchSuggestions.filter { raw in
+      let item = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      return item != lowered && item.hasPrefix(lowered)
+    }
   }
 
   public func setAutocompleteSuggestion(_ suggestion: String?) {
@@ -356,6 +382,7 @@ public final class LazySearchModel {
     guard ext?.id != omniboxExtension?.id else { return }
     omniboxExtension = ext
     omniboxResult = OmniboxResult()
+    if ext != nil { clearSearchSuggestions() }
     recompute()
   }
 
@@ -394,7 +421,10 @@ public final class LazySearchModel {
 
   /// Re-reads the app state (e.g. after a tab finished loading while the bar is open).
   public func refreshSnapshot() {
+    let previousEngine = snapshot.searchEngine
+    let wasPrivate = isPrivate
     snapshot = LazySearchSnapshot.capture(env)
+    if snapshot.searchEngine != previousEngine || isPrivate != wasPrivate { clearSearchSuggestions() }
     appPlacesCache = [:]
     visitedAppsCache = nil
     actuallyVisitedAppCache = [:]
@@ -485,21 +515,11 @@ public final class LazySearchModel {
   /// ⌘ held or the pill hovered.
   public var useSecondaryAction: Bool { env.keyboard.currentModifiers.contains(.command) || manualUseSecondaryAction }
 
-  /// Inline-completion candidates: ranked domains, then the search engine's suggestions (disabled under filters).
+  /// Inline-completion candidates: ranked domains only (disabled under filters and Site Search).
+  /// Search engine suggestions are shown as separate rows below the top rows instead of overwriting the typed query.
   public var autoCompleteSuggestions: [String] {
-    // Site Search and Ask take what's typed as it is: no site to complete.
     if filterValue?.hasSeparateStructure == true || siteSearch != nil { return [] }
-    // A keyword Tab opens, typed exactly ("ft", "slack", "agents"), completes to a site only: the engine's suggestion
-    // ("ftx") would be the Search row's query and its grey text, and take Tab and ⏎ from the keyword.
-    // Any other text ("f", "ftx", "ft c") keeps them.
-    return typedIsKeyword ? snapshot.domains : snapshot.domains + searchSuggestions
-  }
-
-  /// What's typed is exactly a keyword Tab opens (`mode(forKeyword:)`, under `keywordMode`'s guards).
-  private var typedIsKeyword: Bool {
-    let typed = text.trimmingCharacters(in: .whitespaces)
-    guard filterValue == nil, omniboxExtension == nil, siteSearch == nil, !typed.isEmpty else { return false }
-    return mode(forKeyword: typed) != nil
+    return snapshot.domains
   }
 
   public var placeholder: String {
@@ -608,6 +628,10 @@ public final class LazySearchModel {
     if let url = option.url?.absoluteString, let rest = Self.remainder(of: Self.stripScheme(url), after: stripped) {
       return (typed, rest)
     }
+    if option.isSearchSuggestion {
+      if let rest = Self.remainder(of: option.title, after: typed) { return (typed, rest) }
+      return (typed, "")
+    }
     var title = option.title
     for divider in [" – ", " - ", " | "] { title = title.components(separatedBy: divider)[0] }
     // The title follows what was typed past "https://" / "www.", which it doesn't have.
@@ -646,7 +670,7 @@ public final class LazySearchModel {
     guard !completion.isEmpty else { return }
     let page = selectedOption.flatMap { $0.url != nil ? Self.destination(of: $0.id) : nil }
     let full = typed + completion
-    if !URL.isWebsite(full) {
+    if selectedOption?.isSearchSuggestion == true || !URL.isWebsite(full) {
       searchText = full
     } else if let slash = completion.firstIndex(of: "/") {
       searchText = typed + completion[...slash]
@@ -806,9 +830,7 @@ public final class LazySearchModel {
     // the text to Dew Agent.
     let picked = flatOptions[safe: index]?.id
     let nowMinute = Int(env.now().timeIntervalSince1970 / 60)
-    let autocompleteHighlightChanged = currentAutocompleteSuggestion != nil && highlightedIndex != lastRecomputedHighlight
     let needsRebuild = flatOptions.isEmpty
-      || autocompleteHighlightChanged
       || lastRecomputedSettings != env.settings.settings
       || lastRecomputedMinute != nowMinute
       || lastRecomputedOpenInSide != openInSide
@@ -1442,8 +1464,9 @@ public final class LazySearchModel {
     suggestionsTask?.cancel()
     suggestionsTask = nil
     let query = text
-    // Not in Site Search either: what's typed there is for that site, not for the engine's suggestions.
-    guard filterValue == nil, siteSearch == nil, !query.trimmingCharacters(in: .whitespaces).isEmpty, !isPrivate else { return }
+    // Not in Site Search or an extension's omnibox either: what's typed there isn't for the engine's suggestions.
+    guard filterValue == nil, siteSearch == nil, omniboxExtension == nil,
+          !query.trimmingCharacters(in: .whitespaces).isEmpty, !isPrivate else { return }
     let client = suggestionsClient
     let delay = suggestionsDebounce
     // The engine searches go to: what's typed goes to its own suggestion service only (none for most).
@@ -1456,8 +1479,11 @@ public final class LazySearchModel {
         try? await client.suggestions(for: query)
       }
       guard let suggestions = asked, !Task.isCancelled else { return }
-      guard let self, self.text == query else { return }
+      guard let self, self.text == query, self.filterValue == nil, self.siteSearch == nil, self.omniboxExtension == nil,
+            self.snapshot.searchEngine == engine, !self.isPrivate else { return }
+      guard suggestions != self.searchSuggestions else { return }
       self.searchSuggestions = suggestions
+      self.recompute(keepingHighlight: true)
     }
   }
 
@@ -1586,6 +1612,7 @@ public final class LazySearchModel {
     restingPointer.rest()
     let current = flatOptions[safe: highlightedIndex]?.id
     let keep = keepingHighlight ? current : nil
+    let keptSuggestion = keepingHighlight && flatOptions[safe: highlightedIndex]?.isSearchSuggestion == true
     let held = tabHeldDestination.flatMap { held in current.map(Self.destination(of:)) == held ? held : nil }
     let started = DispatchTime.now().uptimeNanoseconds
     defer { lastRecomputeMs = Double(DispatchTime.now().uptimeNanoseconds - started) / 1e6 }
@@ -1602,8 +1629,15 @@ public final class LazySearchModel {
     built = built.filter { !$0.options.isEmpty }
     let answer = filterValue == nil && omniboxExtension == nil && siteSearch == nil && !opensInMiniWindow ? answerOption : nil
     if answer != answerAboveBar { answerAboveBar = answer }
-    if let keep, let index = built.flatMap(\.options).firstIndex(where: { $0.id == keep }) {
-      highlightedIndex = index
+    if let keep {
+      let nextFlat = built.flatMap(\.options)
+      if let index = nextFlat.firstIndex(where: { $0.id == keep }) {
+        highlightedIndex = index
+      } else if keptSuggestion {
+        // A carried-over suggestion row disappeared in a fresh reply: snap back to exact Search so Return never runs
+        // whichever row shifted into that slot.
+        highlightedIndex = nextFlat.firstIndex(where: { $0.id == "Search|query" }) ?? 0
+      }
     } else if let held, let index = built.flatMap(\.options).firstIndex(where: { Self.destination(of: $0.id) == held }) {
       highlightedIndex = index
     }
@@ -1614,24 +1648,6 @@ public final class LazySearchModel {
     if let current, let now = built.flatMap(\.options)[safe: highlightedIndex], now.id != current,
        [.askDew, .askHelp].contains(now.action) {
       highlightedIndex = 0
-    }
-    // The highlighted Search row searches the inline suggestion, unless that's a
-    // site Go to has on top: Search under it searches what was typed ("git", not "github.com").
-    if let suggestion = currentAutocompleteSuggestion, !snapshot.domainSet.contains(suggestion),
-       filterValue?.hasSeparateStructure != true, siteSearch == nil {
-      var offset = 0
-      for s in built.indices {
-        let local = highlightedIndex - offset
-        if built[s].options.indices.contains(local) {
-          if case .search = built[s].options[local].action {
-            built[s].options[local].action = .search(query: suggestion)
-            built[s].options[local].title = suggestion
-            built[s].options[local].disabled = false
-          }
-          break
-        }
-        offset += built[s].options.count
-      }
     }
     sections = built
     let resultCount = countHistoryResults()
@@ -1645,7 +1661,6 @@ public final class LazySearchModel {
     flatOptions = flat
     flatSectionTitles = titles
     lastRecomputedSettings = env.settings.settings
-    lastRecomputedHighlight = highlightedIndex
     lastRecomputedMinute = Int(env.now().timeIntervalSince1970 / 60)
     lastRecomputedOpenInSide = openInSide
     lastRecomputedKeepsPageText = keepsPageText
@@ -1707,7 +1722,8 @@ extension LazySearchModel {
   /// row that draws a tab key (a passage or History row doesn't).
   public var tabTarget: (index: Int, mode: LazySearchMode)? {
     // One letter with a grey completion: Tab takes the completion ("w" → wikipedia.org), as it always has.
-    if completesOneLetter { return nil }
+    // A highlighted prefix suggestion also owns Tab so pressing ⇥ fills the grey suffix instead of entering a keyword mode.
+    if completesOneLetter || completesHighlightedSuggestion { return nil }
     func keywordTarget(_ mode: LazySearchMode) -> (index: Int, mode: LazySearchMode)? {
       func drawsTabKey(_ option: LazySearchOption) -> Bool { option.style != .passage && option.style != .history }
       let index = flatOptions.firstIndex { $0.action == .enterMode(mode) }
@@ -1764,6 +1780,12 @@ extension LazySearchModel {
   /// One letter with a completion: Tab takes the completion, even when the letter is a keyword of yours.
   private var completesOneLetter: Bool { text.count == 1 && completesAddress }
 
+  /// A highlighted prefix search suggestion shows a grey suffix: Tab fills that suggestion into the field rather than
+  /// opening a keyword mode ("agents" + ↓ onto "agents near me" + ⇥).
+  private var completesHighlightedSuggestion: Bool {
+    selectedOption?.isSearchSuggestion == true && !ghostText.completion.isEmpty
+  }
+
   /// Tab has an address to complete: grey text after what's typed, or the field's inline completion while Go to is
   /// highlighted. That completion is written into the field and Go to's address is the completion itself, so nothing
   /// is grey after it: a keyword typed under it ("slack" completing to slackware.org) took Tab from the field.
@@ -1773,10 +1795,11 @@ extension LazySearchModel {
     return suggestion.count > text.count
   }
 
-  /// The mode what's typed names outright ("yt", "agents", "/"), outside any mode: Tab opens it whatever is highlighted.
+  /// The mode what's typed names outright ("yt", "agents", "/"), outside any mode: Tab opens it whatever is highlighted
+  /// (except when a highlighted prefix suggestion owns Tab to fill its grey suffix).
   private var keywordMode: LazySearchMode? {
     let typed = text.trimmingCharacters(in: .whitespaces)
-    guard !completesOneLetter, filterValue == nil, omniboxExtension == nil, siteSearch == nil, !typed.isEmpty else { return nil }
+    guard !completesOneLetter, !completesHighlightedSuggestion, filterValue == nil, omniboxExtension == nil, siteSearch == nil, !typed.isEmpty else { return nil }
     let mode = mode(forKeyword: typed)
     // Ask Dew's keyword over a web page ("ask" completing to a visited ask.com): no Ask Dew there, and Tab completes
     // the site.
@@ -1911,8 +1934,7 @@ extension LazySearchModel {
     case .site(let site):
       siteSearch = site
       env.hints.signal(.siteSearchUsed)
-      suggestionsTask?.cancel()
-      searchSuggestions = []
+      clearSearchSuggestions()
       // (The previous text's grey completion would be searched on the site otherwise.)
       currentAutocompleteSuggestion = nil
       text = ""

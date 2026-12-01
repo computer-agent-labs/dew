@@ -81,13 +81,17 @@ Every candidate gets a score on one 0–1000 scale (`LazySearchScoring`):
 | A page named exactly (every typed word a whole title word, 2 words or 5+ letters) | +120 if it's the only one (+40 if several); an open one +90 more |
 
 - **The top rows are always the same, in the same order**: first the web, Go to the address typed or the site the
-  grey completion offers, else Search; after Go to, that site's page already open elsewhere, to jump to; after Search,
-  **Ask Dew** (not in private browsing, with Ask Dew off, or in ⌥⌘N's bar). No Ask Dew (nor the Help row) for a
-  web page: an address, a path or a site completing in grey. So ⏎ always goes or searches; ↓ then ⏎ jumps or asks.
+  grey completion offers, else Search (always your exact typed query — engine suggestions never overwrite it); after Go
+  to, that site's page already open elsewhere, to jump to; after Search, **Ask Dew** (not in private browsing, with
+  Ask Dew off, or in ⌥⌘N's bar). No Ask Dew (nor the Help row) for a web page: an address, a path or a site
+  completing in grey. So ⏎ always goes or searches what you typed; ↓ then ⏎ jumps or asks.
   Only `/`, `*` and `#` put their mode first.
 - Nothing scored goes above them: an open page, a workspace, an agent or a command named by what's typed heads the
   groups under them (the scores below order the groups and their rows). An answer worked out on the Mac shows over
-  the bar, out of its rows (⌘C or a click copies it). Search comes under Go to, with an extension's search and the modes named by what's typed.
+  the bar, out of its rows (⌘C or a click copies it). Right after the top rows come Search (when Go to led), up to **2
+  live search-engine suggestions** (using the active search engine's icon, labelled `Suggestion`; highlighting a prefix
+  suggestion shows its grey suffix and gives `⇥` to filling it into the field, while Search keeps keyword `⇥`), an
+  extension's search, and the modes named by what's typed.
 - Then groups, ordered by their best row: **Pages** (4), **Agents** (3), **Commands** (4), **Workspaces** (2), **Folders** (3). (Tags went when they became shelves.)
   Your own AI commands are commands: their emoji and "– Ask Dew"; they run on the page in front.
 - Past searches (Google, Bing, DuckDuckGo, Ecosia, Perplexity, YouTube results) don't count as the site: "goo" means
@@ -148,9 +152,9 @@ the search over the X page being read.)
 `rd` Reddit, `gpt`, `pp` Perplexity, `ddg`, `mail`. Two letters or more, so a one-letter Tab still accepts the grey
 completion. A keyword of the shipped list ("ft", "ebay") and a visited web app's name ("slack") give way to an address
 being completed, shown grey after what's typed or written into the field while Go to is highlighted ("ft" completing to
-ftp.example.org, "slack" to slackware.org): Tab completes it. A search suggestion never does: a keyword Tab opens,
-typed exactly ("ft", "slack", "agents"), completes to a site only, so the engine's "ftx" for "ft" isn't grey, isn't the
-Search row's query and doesn't take Tab or ⏎; "f" or "ftx" typed still gets it. Your own: Settings › General › Site Search (also the "Site Search settings" command) lists the built-in
+ftp.example.org, "slack" to slackware.org): Tab completes it. Inline autocomplete is for visited sites only — search
+engine suggestions appear as up to two separate rows below the top rows, so the engine's "ftx" for "ft" never
+overwrites the Search row or takes Tab or ⏎ from the keyword. Your own: Settings › General › Site Search (also the "Site Search settings" command) lists the built-in
 keywords and adds, edits and removes yours; they're saved as `siteSearchShortcuts` in `commands.json` (keyword → address
 with `[searchTerms]` or `%s`). A keyword is 2 or more letters or digits, its address an http(s) one with the
 placeholder; one named as a built-in keyword replaces it. Only Tab (or its row)

@@ -179,13 +179,16 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
   /// ★ Bookmarks' page rows: the saved page it is. Its ✕ (and ⌥⌘⌫, or ⌘⌫ with nothing typed before the caret,
   /// `LazySearchDeleteKey`) takes it off Shelves, not out of history.
   public var shelfItemID: String?
+  /// A search engine's query suggestion listed under Search (not the typed Search row itself, and not Dew's daily
+  /// `.suggestion` tip). Drawn with the completed suffix emphasized and a quiet "Suggestion" kind label.
+  public var isSearchSuggestion: Bool
 
   public init(id: String, action: LazySearchAction, secondaryAction: LazySearchSecondaryAction? = nil, title: String, subtitle: String? = nil,
               subtitleIcon: IconSpec? = nil, icon: IconSpec, iconTint: IconTint? = nil, url: URL? = nil,
               disabled: Bool = false, keycaps: [String]? = nil, style: Style = .standard, newFeature: Bool = false, shiftOption: Bool = false,
               category: CommandCategory? = nil, colorOnHighlight: Bool = true, priority: CommandPriority? = nil, rightText: String? = nil,
               passage: String? = nil, fromHindsight: Bool = false, shelfPath: String? = nil, spoken: String? = nil,
-              credit: String? = nil) {
+              credit: String? = nil, isSearchSuggestion: Bool = false) {
     self.id = id; self.action = action; self.secondaryAction = secondaryAction; self.title = title; self.subtitle = subtitle
     self.subtitleIcon = subtitleIcon; self.icon = icon; self.iconTint = iconTint; self.url = url; self.disabled = disabled
     self.keycaps = keycaps; self.style = style; self.newFeature = newFeature; self.shiftOption = shiftOption; self.category = category
@@ -193,6 +196,7 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
     self.spoken = spoken; self.credit = credit
     self.fromHindsight = fromHindsight
     self.shelfPath = shelfPath
+    self.isSearchSuggestion = isSearchSuggestion
   }
 
 

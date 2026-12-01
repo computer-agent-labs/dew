@@ -1187,7 +1187,7 @@ final class LazySearch: NSView {
           y += 45
         case .standard, .command:
           placed.append(ListPlace(kind: .standard, id: option.id, option: option, index: index,
-                                  label: showsHeaders ? nil : Self.rowLabel(section.title),
+                                  label: showsHeaders ? nil : (Self.rowLabel(section.title) ?? (option.isSearchSuggestion ? "Suggestion" : nil)),
                                   frame: CGRect(x: 0, y: y, width: width, height: Self.rowHeight)))
           y += Self.rowHeight
         }
@@ -1663,6 +1663,29 @@ final class LazySearch: NSView {
       return 0.2126 * linear(rgb.redComponent) + 0.7152 * linear(rgb.greenComponent) + 0.0722 * linear(rgb.blueComponent)
     }
 
+    /// A search suggestion's title: when it starts with what was typed, the typed prefix stays regular secondary ink
+    /// and the completed suffix is semibold primary ink; a spelling fix or non-prefix suggestion is semibold primary
+    /// throughout.
+    private static func suggestionTitle(_ suggestion: String, typed: String, secondaryInk: NSColor) -> NSAttributedString {
+      let style = NSMutableParagraphStyle()
+      style.lineBreakMode = .byTruncatingTail
+      let regular = NSFont.systemFont(ofSize: 13, weight: .regular)
+      let semibold = NSFont.systemFont(ofSize: 13, weight: .semibold)
+      let prefix = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !prefix.isEmpty,
+         let match = suggestion.range(of: prefix, options: [.anchored, .caseInsensitive]),
+         match.upperBound < suggestion.endIndex {
+        let out = NSMutableAttributedString(string: suggestion, attributes: [
+          .font: semibold, .foregroundColor: NSColor.labelColor, .paragraphStyle: style,
+        ])
+        out.addAttributes([.font: regular, .foregroundColor: secondaryInk], range: NSRange(match, in: suggestion))
+        return out
+      }
+      return NSAttributedString(string: suggestion, attributes: [
+        .font: semibold, .foregroundColor: NSColor.labelColor, .paragraphStyle: style,
+      ])
+    }
+
     func show(_ option: LazySearchOption, index: Int, highlighted: Bool, actionText: String, label: String?,
               context: RowContext, cache: CommandImageCache, appearance: NSAppearance, scale: CGFloat) {
       self.option = option
@@ -1827,8 +1850,13 @@ final class LazySearch: NSView {
       }
       end -= 12
       // The title and the subtitle in what's left (labels carry 2 pt of their own each side).
-      title.stringValue = option.title
-      title.textColor = option.disabled ? NSColor.secondaryLabelColor.opacity(0.4) : .labelColor
+      if option.isSearchSuggestion, !option.disabled {
+        title.attributedStringValue = Self.suggestionTitle(option.title, typed: context.searchText, secondaryInk: barSecondaryInk)
+      } else {
+        title.font = .systemFont(ofSize: 13)
+        title.stringValue = option.title
+        title.textColor = option.disabled ? NSColor.secondaryLabelColor.opacity(0.4) : .labelColor
+      }
       let ts = title.intrinsicContentSize
       let available = max(0, end - x)
       let titleWidth = min(ts.width, available + 4)

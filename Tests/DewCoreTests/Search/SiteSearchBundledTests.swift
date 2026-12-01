@@ -173,21 +173,22 @@ final class SiteSearchBundledTests: XCTestCase {
     XCTAssertTrue(plain.handleTab())
     XCTAssertEqual(plain.siteSearch?.name, "eBay")
 
-    // The engine's suggestion for a keyword typed exactly ("ft" → "ftx") isn't an address: the field completes nothing,
-    // so the Search row searches "ft" and Tab opens the keyword's search. Any other text ("f", "ftx") keeps it.
-    for (typed, suggestion, kept) in [("ft", "ftx", false), ("f", "ftx", true), ("ftx", "ftx news", true)] {
+    // Engine suggestions stay out of inline autocomplete for keywords and non-keywords alike: they appear as separate
+    // rows below, so the Search row keeps what's typed and Tab on a keyword ("ft") opens its Site Search.
+    for (typed, suggestion) in [("ft", "ftx"), ("f", "ftx"), ("ftx", "ftx news")] {
       let suggested = makeModel(suggestions: FixedSuggestions(["f": ["ftx"], "ft": ["ftx"], "ftx": ["ftx news"]]))
       suggested.suggestionsDebounce = 0
       suggested.searchText = typed
       await suggested.suggestionsArrived()
       XCTAssertEqual(suggested.searchSuggestions, [suggestion], typed)
-      XCTAssertEqual(suggested.autoCompleteSuggestions.contains(suggestion), kept, typed)
-      guard !kept else { continue }
-      // What the field takes: the first candidate starting with what's typed.
+      XCTAssertFalse(suggested.autoCompleteSuggestions.contains(suggestion), typed)
+      XCTAssertEqual(suggested.flatOptions.filter(\.isSearchSuggestion).map(\.title), [suggestion], typed)
+      XCTAssertEqual(suggested.flatOptions.first { $0.id == "Search|query" }?.action, .search(query: typed), typed)
+      guard typed == "ft" else { continue }
+      // What the field takes: domains only, so nothing completes for "ft" and Tab enters Financial Times.
       suggested.setAutocompleteSuggestion(suggested.autoCompleteSuggestions.first { $0.hasPrefix(typed) && $0 != typed })
       XCTAssertNil(suggested.currentAutocompleteSuggestion)
       XCTAssertTrue(suggested.ghostText.completion.isEmpty)
-      XCTAssertEqual(suggested.flatOptions.first { $0.id == "Search|query" }?.action, .search(query: "ft"))
       XCTAssertTrue(suggested.handleTab())
       XCTAssertEqual(suggested.siteSearch?.name, "Financial Times")
     }

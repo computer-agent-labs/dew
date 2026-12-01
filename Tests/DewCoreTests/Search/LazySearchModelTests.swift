@@ -141,14 +141,146 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(searchRow(model)?.title, "git", "Search isn't highlighted: it keeps the typed text")
   }
 
-  func testHighlightedSearchRowSearchesTheInlineSuggestion() {
-    let model = makeModel()
-    model.searchText = "swift c"
-    model.setAutocompleteSuggestion("swift concurrency")
-    XCTAssertTrue(isSearch(model.flatOptions.first))
-    XCTAssertEqual(model.flatOptions[0].title, "swift concurrency")
+  /// Search suggestions never overwrite the typed Search row: up to two appear as separate rows under the top rows,
+  /// deduplicating the typed query and any Go-to site, supporting spelling fixes, keeping the highlight pinned when
+  /// arriving late, and pruning stale suggestions on edit.
+  func testSearchRowKeepsTypedTextAndListsUpToTwoSuggestionsBelow() async throws {
+    let client = FixedSuggestions([
+      "tes": ["tes", "TES", "  ", "test", "Test", "tesla", "tesla stock"],
+      "reciepe": ["recipe", "recipe finder", "recipes"],
+      "git": ["github.com", "git rebase", "git stash", "git log"],
+      "xyz": [],
+    ])
+    let model = makeModel(suggestions: client)
+    model.suggestionsDebounce = 0
+    model.searchText = "tes"
+    await model.suggestionsArrived()
+
+    // Search row stays exact; Return searches "tes", never "test".
+    XCTAssertEqual(model.flatOptions.first?.id, "Search|query")
+    XCTAssertEqual(model.flatOptions.first?.title, "tes")
+    XCTAssertEqual(model.flatOptions.first?.action, .search(query: "tes"))
+    XCTAssertEqual(model.ghostText.completion, "", "no grey completion on the typed Search row")
+    XCTAssertFalse(model.autoCompleteSuggestions.contains("test"), "search suggestions stay out of inline autocomplete")
+
+    // Up to two deduplicated suggestions sit right under the top rows (Search + Ask Dew), ahead of other groups,
+    // carrying the active search engine's icon.
+    let suggestionRows = model.flatOptions.filter(\.isSearchSuggestion)
+    XCTAssertEqual(suggestionRows.map(\.title), ["test", "tesla"])
+    XCTAssertEqual(suggestionRows.map(\.icon), [SearchEngine.google.icon, SearchEngine.google.icon])
+    let askIndex = try XCTUnwrap(model.flatOptions.firstIndex { $0.action == .askDew })
+    XCTAssertEqual(askIndex, 1)
+    XCTAssertEqual(model.flatOptions[2].title, "test")
+    XCTAssertEqual(model.flatOptions[3].title, "tesla")
+
+    // Even a stray non-domain autocomplete suggestion never overwrites Search.
+    model.setAutocompleteSuggestion("test")
+    XCTAssertEqual(model.flatOptions.first?.title, "tes")
     model.choose(at: 0)
-    XCTAssertEqual(lastAction, "createTab(https://www.google.com/search?q=swift%20concurrency,side:false,last:false)")
+    XCTAssertEqual(lastAction, "createTab(https://www.google.com/search?q=tes,side:false,last:false)")
+
+    // Choosing a suggestion row searches that suggestion; with Ask Dew off, suggestions sit directly under Search.
+    var noDewAgentSnapshot = LazySearchSnapshot.capture(env)
+    noDewAgentSnapshot.askDewOn = false
+    env.modals.present(.lazySearch(LazySearchRequest()))
+    let noDewAgent = LazySearchModel(env: env, suggestionsClient: client, snapshot: noDewAgentSnapshot)
+    noDewAgent.suggestionsDebounce = 0
+    noDewAgent.searchText = "tes"
+    await noDewAgent.suggestionsArrived()
+    XCTAssertEqual(noDewAgent.flatOptions.prefix(3).map(\.title), ["tes", "test", "tesla"])
+    noDewAgent.choose(at: 2)
+    XCTAssertEqual(lastAction, "createTab(https://www.google.com/search?q=tesla,side:false,last:false)")
+
+    // Non-prefix spelling corrections appear as rows too, with no ghost text.
+    let typo = makeModel(suggestions: client)
+    typo.suggestionsDebounce = 0
+    typo.searchText = "reciepe"
+    await typo.suggestionsArrived()
+    XCTAssertEqual(typo.flatOptions.first?.title, "reciepe")
+    XCTAssertEqual(typo.flatOptions.filter(\.isSearchSuggestion).map(\.title), ["recipe", "recipe finder"])
+    typo.highlightedIndex = try XCTUnwrap(typo.flatOptions.firstIndex { $0.title == "recipe" })
+    XCTAssertEqual(typo.ghostText.completion, "")
+    typo.choose(at: typo.highlightedIndex)
+    XCTAssertEqual(lastAction, "createTab(https://www.google.com/search?q=recipe,side:false,last:false)")
+
+    // Under Go to ("git" -> github.com), suggestions skip the Go-to domain and sit directly under the Search row.
+    let underGoTo = makeModel(suggestions: client)
+    underGoTo.suggestionsDebounce = 0
+    underGoTo.searchText = "git"
+    underGoTo.setAutocompleteSuggestion("github.com")
+    await underGoTo.suggestionsArrived()
+    let searchIdx = try XCTUnwrap(underGoTo.flatOptions.firstIndex { $0.id == "Search|query" })
+    XCTAssertEqual(underGoTo.flatOptions[searchIdx].title, "git")
+    XCTAssertEqual(underGoTo.flatOptions[searchIdx + 1].title, "git rebase")
+    XCTAssertEqual(underGoTo.flatOptions[searchIdx + 2].title, "git stash")
+    XCTAssertFalse(underGoTo.flatOptions.filter(\.isSearchSuggestion).map(\.title).contains("github.com"))
+
+    // Highlighting a prefix suggestion over a keyword ("agents" -> "agents near me") gives Tab to the ghost suffix,
+    // while Row 1 keeps keyword Tab.
+    let keywordClient = FixedSuggestions(["agents": ["agents near me", "agents list"]])
+    let keywordModel = makeModel(suggestions: keywordClient)
+    keywordModel.suggestionsDebounce = 0
+    keywordModel.searchText = "agents"
+    await keywordModel.suggestionsArrived()
+    XCTAssertEqual(keywordModel.tabTarget?.mode, .filter(.agents), "exact Search row keeps keyword Tab")
+    keywordModel.highlightedIndex = try XCTUnwrap(keywordModel.flatOptions.firstIndex { $0.title == "agents near me" })
+    XCTAssertEqual(keywordModel.ghostText.completion, " near me")
+    XCTAssertNil(keywordModel.tabTarget, "highlighted prefix suggestion owns Tab")
+    XCTAssertFalse(keywordModel.handleTab(), "handleTab yields to ghost completion on highlighted prefix suggestion")
+    keywordModel.acceptGhostCompletion()
+    XCTAssertEqual(keywordModel.searchText, "agents near me")
+
+    // Disappearing carried-over suggestion snaps back to exact Search (never whatever moved into its slot); arriving
+    // late keeps a highlighted non-suggestion row below pinned; editing clears stale non-matching suggestions.
+    let controlled = ControlledSuggestions()
+    let late = makeModel(suggestions: controlled)
+    late.suggestionsDebounce = 0
+    late.searchText = "tes"
+    await controlled.waitForRequest("tes")
+    controlled.deliver("tes", ["tesla", "tesla stock"])
+    await late.suggestionsArrived()
+    late.searchText = "tesl"
+    await controlled.waitForRequest("tesl")
+    let stockIdx = try XCTUnwrap(late.flatOptions.firstIndex { $0.title == "tesla stock" })
+    late.highlightedIndex = stockIdx
+    controlled.deliver("tesl", ["tesla", "tesla model 3"])
+    await late.suggestionsArrived()
+    XCTAssertEqual(late.selectedOption?.id, "Search|query", "dropped suggestion snaps highlight back to exact Search")
+    XCTAssertEqual(late.selectedOption?.title, "tesl")
+    late.searchText = "xyz"
+    XCTAssertTrue(late.flatOptions.filter(\.isSearchSuggestion).isEmpty, "stale suggestions clear on edit")
+    await controlled.waitForRequest("xyz")
+    controlled.deliver("xyz", [])
+    await late.suggestionsArrived()
+
+    // Late suggestions arriving above a highlighted row below (Pages) keep that row pinned.
+    late.searchText = "verge"
+    await controlled.waitForRequest("verge")
+    let vergeIdx = try XCTUnwrap(late.flatOptions.firstIndex { $0.title == "The Verge" })
+    late.highlightedIndex = vergeIdx
+    controlled.deliver("verge", ["verge tech", "verge reviews"])
+    await late.suggestionsArrived()
+    XCTAssertEqual(late.selectedOption?.title, "The Verge", "late suggestions keep lower highlighted row pinned")
+
+    // Closing a mode chip (Ask Dew) with text still in the field does not immediately send that prompt to search suggestions.
+    let modeProbe = FakeSuggestions()
+    let modeModel = makeModel(suggestions: modeProbe)
+    modeModel.suggestionsDebounce = 0
+    modeModel.filter = .askDew
+    modeModel.searchText = "private page question"
+    modeModel.filter = nil
+    await modeModel.suggestionsArrived()
+    XCTAssertTrue(modeProbe.queries.value.isEmpty, "closing a mode chip waits for the next edit")
+
+    // Switching search engine on snapshot refresh clears stale suggestions from the previous engine.
+    let switched = makeModel(suggestions: client)
+    switched.suggestionsDebounce = 0
+    switched.searchText = "tes"
+    await switched.suggestionsArrived()
+    XCTAssertEqual(switched.flatOptions.filter(\.isSearchSuggestion).map(\.title), ["test", "tesla"])
+    env.settings.settings.preferredSearchEngine = .duckDuckGo
+    switched.refreshSnapshot()
+    XCTAssertTrue(switched.flatOptions.filter(\.isSearchSuggestion).isEmpty, "engine change clears previous engine suggestions")
   }
 
   func testGhostCompletionFromHighlightedURLAndTitle() {
@@ -806,23 +938,36 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(model.selectedOption?.title, "Getting started", "still highlighted after the Tab")
   }
 
-  /// A search suggestion shown in the field (grey): Tab fills it in, it doesn't open a Site Search.
-  func testTabFillsInASearchSuggestion() {
+  /// Highlighting a search suggestion row shows its grey suffix, and Tab fills it into the field to keep typing
+  /// (without appending a trailing "/" even when the query looks like a domain).
+  func testTabFillsInASearchSuggestion() async throws {
     context.history.append(HistoryEntry(url: URL(string: "https://bestpizza.example.com/menu")!, lastVisitTitle: "best pizza menu",
                                         visitScore: 50, lastVisit: Date()))
     context.history.append(HistoryEntry(url: URL(string: "https://bestpizza.example.com/search?q=margherita")!,
                                         lastVisitTitle: "margherita | Best Pizza", visitScore: 50))
-    let model = makeModel()
+    let client = FixedSuggestions([
+      "best pizz": ["best pizza near me", "best pizza nyc"],
+      "nod": ["node.js", "nodejs"],
+    ])
+    let model = makeModel(suggestions: client)
+    model.suggestionsDebounce = 0
     model.searchText = "best pizz"
-    model.highlightedIndex = try! XCTUnwrap(model.flatOptions.firstIndex { isSearch($0) })
-    model.setAutocompleteSuggestion("best pizza near me")
-    XCTAssertEqual(searchRow(model)?.title, "best pizza near me")
+    await model.suggestionsArrived()
+    XCTAssertEqual(searchRow(model)?.title, "best pizz")
+    model.highlightedIndex = try XCTUnwrap(model.flatOptions.firstIndex { $0.isSearchSuggestion && $0.title == "best pizza near me" })
     XCTAssertNil(model.tabTargetIndex)
     XCTAssertFalse(model.handleTab(), "the field takes Tab")
     XCTAssertNil(model.siteSearch)
     XCTAssertEqual(model.ghostText.completion, "a near me")
     model.acceptGhostCompletion()
     XCTAssertEqual(model.searchText, "best pizza near me")
+
+    model.searchText = "nod"
+    await model.suggestionsArrived()
+    model.highlightedIndex = try XCTUnwrap(model.flatOptions.firstIndex { $0.isSearchSuggestion && $0.title == "node.js" })
+    XCTAssertEqual(model.ghostText.completion, "e.js")
+    model.acceptGhostCompletion()
+    XCTAssertEqual(model.searchText, "node.js", "search suggestion does not append a trailing slash")
   }
 
   /// A keyword typed in full opens its mode whatever row is highlighted ("yt" → Search YouTube).
@@ -1840,7 +1985,9 @@ final class LazySearchModelTests: XCTestCase {
     await model.suggestionsArrived()
     XCTAssertEqual(client.queries.value, ["swi"], "the first request was cancelled by the next keystroke")
     XCTAssertEqual(model.searchSuggestions, ["swi suggestion"])
-    XCTAssertTrue(model.autoCompleteSuggestions.contains("swi suggestion"))
+    XCTAssertFalse(model.autoCompleteSuggestions.contains("swi suggestion"), "inline autocomplete is domains only")
+    XCTAssertEqual(searchRow(model)?.title, "swi")
+    XCTAssertEqual(model.flatOptions.filter(\.isSearchSuggestion).map(\.title), ["swi suggestion"])
   }
 
   /// The bar asks for the engine searches go to (a DuckDuckGo user's typing went to Google).
@@ -2077,8 +2224,9 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(model.flatOptions[index].title, "GitHub")
   }
 
-  /// Pressing Enter when nothing changed since the last rebuild skips a redundant `recompute()`, while changing the
-  /// highlighted row under an active inline autocomplete suggestion still rebuilds so the Search row gets the suggestion.
+  /// Pressing Enter when nothing changed since the last rebuild skips a redundant `recompute()`, including when moving
+  /// onto Search under an active Go-to autocomplete (Search keeps the exact typed text), while changing `openInSide`
+  /// via `toggleLock(.side)` still rebuilds before performing.
   func testChooseSkipsRedundantRecomputeWhenUnchanged() {
     let model = makeModel()
     model.searchText = "https://example.com"
@@ -2097,8 +2245,9 @@ final class LazySearchModelTests: XCTestCase {
     searchModel.highlightedIndex = searchIdx
     let beforeAutocompleteChoose = searchModel.computeCount
     searchModel.choose(at: searchIdx)
-    XCTAssertEqual(searchModel.computeCount, beforeAutocompleteChoose + 1,
-                   "changing highlightedIndex with an active autocomplete suggestion must still recompute")
+    XCTAssertEqual(searchModel.computeCount, beforeAutocompleteChoose,
+                   "moving onto Search under a Go-to autocomplete keeps the exact typed query without recomputing")
+    XCTAssertEqual(lastAction, "createTab(https://www.google.com/search?q=git,side:false,last:false)")
 
     let sideModel = makeModel()
     sideModel.searchText = "https://example.com"
@@ -2258,5 +2407,40 @@ private final class FakeSuggestions: SearchSuggestionsFetching {
     queries.value.append(query)
     return ["\(query) suggestion"]
   }
+}
 
+@MainActor
+private final class ControlledSuggestions: SearchSuggestionsFetching {
+  private var pending: [String: CheckedContinuation<[String], Never>] = [:]
+  private var waiting: [String: CheckedContinuation<Void, Never>] = [:]
+  private(set) var queries: [String] = []
+
+  func suggestions(for query: String) async throws -> [String] {
+    queries.append(query)
+    return await withTaskCancellationHandler {
+      await withCheckedContinuation { cont in
+        if Task.isCancelled {
+          cont.resume(returning: [])
+          waiting.removeValue(forKey: query)?.resume()
+        } else {
+          pending[query]?.resume(returning: [])
+          pending[query] = cont
+          waiting.removeValue(forKey: query)?.resume()
+        }
+      }
+    } onCancel: {
+      Task { @MainActor [weak self] in
+        self?.pending.removeValue(forKey: query)?.resume(returning: [])
+      }
+    }
+  }
+
+  func waitForRequest(_ query: String) async {
+    if pending[query] != nil { return }
+    await withCheckedContinuation { waiting[query] = $0 }
+  }
+
+  func deliver(_ query: String, _ results: [String]) {
+    pending.removeValue(forKey: query)?.resume(returning: results)
+  }
 }
