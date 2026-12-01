@@ -22,8 +22,11 @@
 // `/v1/sync/records` merges like the server: per field the later time wins (equal: the larger device id), tombstones,
 // a whole record made after its delete comes back, epochs bumped by DELETE /v1/sync. A change that's too large (16 KB, a
 // `cookies` or `tweak` record 64 KB), a tweak field the server doesn't know, or not a change at all is left out and listed in the push's `rejected`, as is a cookie set
-// whose `base` is older than the mock's, or a push emptying 5 or more sites that have cookies, a wipe (`stale`). Visits in a cleared range sent later are kept, as on the server. No
-// WebSocket doorbell: the app polls the mock.
+// whose `base` is older than the mock's, or a push emptying 5 or more sites that have cookies, a wipe (`stale`). Visits in a
+// cleared range sent later are kept, as on the server. Once a `synckey/account` is set the account is sealed, Reset account
+// included: a readable value in a sealed collection is refused, and its `migrated` takes the readable ones off, as on the
+// server. No WebSocket
+// doorbell: the app polls the mock.
 
 import crypto from 'node:crypto';
 
@@ -77,6 +80,36 @@ function planRestore(version, now) {
 
 // A tweak's fields, as the server allows them.
 const TWEAK_FIELDS = new Set(['recipe', 'on', 'version', 'versions', 'source', 'created', 'updated', 'order']);
+// End-to-end encrypted history's key records, as the server allows them.
+const SYNCKEY_FIELDS = new Set(['keyId', 'wrapped', 'made', 'migrated']);
+const SYNCKEY_IDS = new Set(['account', 'recovery']);
+const VISIT_FIELDS = new Set(['url', 'title', 'time']);
+const COOKIE_FIELDS = new Set(['cookies', 'empty']);
+// As the server's `SEALED`: the fields sealed once an epoch is, and the
+// collections whose ids must be opaque.
+const OPAQUE = /^s\/[A-Za-z0-9_-]{16,64}$/;
+const fieldsOf = (...f) => ({fields: new Set(f)});
+const SEALED = {
+  profile: fieldsOf('name'), bookmark: fieldsOf('title', 'url', 'icon', 'keepsTitle', 'source', 'sourceId'), workspace: fieldsOf('title', 'icon', 'iconUrl', 'pinnedExtensions'), folder: fieldsOf('name', 'icon'),
+  divider: fieldsOf('name', 'icon'), page: fieldsOf('url', 'title', 'overriddenTitle', 'favicon', 'lockedUrl'),
+  applet: fieldsOf('url', 'title', 'overriddenTitle', 'favicon', 'lockedUrl'),
+  site: {...fieldsOf('camera', 'microphone', 'location', 'notifications', 'autoPlay', 'adBlock', 'popOuts', 'zoom', 'userAgent', 'openIn'), opaqueIds: OPAQUE},
+  rule: fieldsOf('match', 'text'), tweak: fieldsOf('recipe', 'versions', 'source'),
+  settings: fieldsOf('pinnedExtensions', 'customTheme', 'translationLanguage', 'notTranslated', 'tone', 'role', 'savedPrompts', 'instructions', 'tidyInstructions', 'buttons'),
+  visit: {...fieldsOf('url', 'title'), opaqueIds: OPAQUE}, cookies: {...fieldsOf('cookies'), opaqueIds: OPAQUE},
+  commandsettings: fieldsOf('searchEngine', 'researchEngine'), webext: {...fieldsOf('name'), opaqueIds: OPAQUE},
+  extdefaults: fieldsOf('passwordManager', 'adBlocker'), agentthread: fieldsOf('title', 'execution', 'executionMacName'),
+  agentevent: fieldsOf('text', 'deliveryNote'),
+};
+const SEALED_VALUE = /^e1\.([A-Za-z0-9_-]{16})\.[A-Za-z0-9+/]+={0,2}$/;
+const isSealedValue = (v, keyId) => { const m = typeof v === 'string' ? SEALED_VALUE.exec(v) : null; return m !== null && (keyId === undefined || m[1] === keyId); };
+const sealable = (c, keyId) => {
+  const rule = SEALED[c.collection];
+  if (!rule) return true;
+  if (rule.opaqueIds && !rule.opaqueIds.test(c.id)) return false;
+  if (!c.set) return true;
+  return Object.entries(c.set).every(([f, [v]]) => !rule.fields.has(f) || v === null || isSealedValue(v, keyId ?? undefined));
+};
 
 export function createSyncRoutes(ctx) {
   const {sendJSON, state} = ctx;
@@ -108,6 +141,12 @@ export function createSyncRoutes(ctx) {
     const set = Object.entries(change.set || {}).map(([f, [value, t]]) => [f, value, cap(t)]);
     if (change.collection === 'cookies' && typeof change.base === 'number' && row && row.deletedAt === undefined
       && (row.times.cookies ?? 0) > change.base) return 'stale';
+    if (change.collection === 'synckey' && change.set) {
+      // One key per epoch; a recovery wrap is of the account's key.
+      const keyId = change.set.keyId?.[0];
+      if (change.id === 'account' && row && row.deletedAt === undefined && typeof row.fields.keyId === 'string' && keyId !== undefined && keyId !== row.fields.keyId) return 'stale';
+      if (change.id === 'recovery' && l.rows.get('synckey/account')?.fields.keyId !== keyId) return 'invalid';
+    }
     const whole = () => write(Object.fromEntries(set.map(([f, v]) => [f, v])), Object.fromEntries(set.map(([f, , t]) => [f, t])));
     // Only a whole record makes one (a patch of a pruned one is dropped).
     if (!row) { if (change.create) whole(); return; }
@@ -119,7 +158,9 @@ export function createSyncRoutes(ctx) {
     let changed = false;
     for (const [f, value, t] of set) {
       const known = times[f];
-      if (known === undefined || t > known || (t === known && device > row.device && JSON.stringify(fields[f]) !== JSON.stringify(value))) {
+      // A sealed value replaces a readable one whatever the times.
+      const seals = SEALED[change.collection]?.fields.has(f) && isSealedValue(value) && fields[f] != null && !isSealedValue(fields[f]);
+      if (seals || known === undefined || t > known || (t === known && device > row.device && JSON.stringify(fields[f]) !== JSON.stringify(value))) {
         fields[f] = value; times[f] = t; changed = true;
       }
     }
@@ -132,7 +173,9 @@ export function createSyncRoutes(ctx) {
     const kept = rows.slice(0, limit);
     const more = rows.length > limit;
     // A whole page ends at the last sequence number, as the server's does.
-    return {epoch: l.epoch, seq: l.seq, records: kept.map(rowView), more, cursor: more ? kept.at(-1).seq : Math.max(l.seq, after), doorbell: null};
+    // `sealed`: the account is sealed, its epoch's key there or not yet (after Reset account), as the server says.
+    return {epoch: l.epoch, seq: l.seq, records: kept.map(rowView), more, cursor: more ? kept.at(-1).seq : Math.max(l.seq, after), doorbell: null,
+            ...(l.sealed ? {sealed: true} : {})};
   }
 
   // Why a change is left out ('invalid', 'too_large'), or null. Only the shape and the size, not every server check.
@@ -140,12 +183,18 @@ export function createSyncRoutes(ctx) {
     if (!c || typeof c !== 'object' || Array.isArray(c) || typeof c.collection !== 'string' || typeof c.id !== 'string' || !c.id) return 'invalid';
     if (c.base !== undefined && (typeof c.base !== 'number' || !(c.base >= 0))) return 'invalid';
     if (c.cleared !== undefined && typeof c.cleared !== 'boolean') return 'invalid';
+    if (c.collection === 'synckey' && c.delete !== undefined) return 'invalid';
     if (c.delete !== undefined) return typeof c.delete === 'number' && c.set === undefined ? null : 'invalid';
     if (!c.set || typeof c.set !== 'object' || Array.isArray(c.set) || Object.keys(c.set).length === 0) return 'invalid';
     if (Object.values(c.set).some((pair) => !Array.isArray(pair) || pair.length !== 2 || typeof pair[1] !== 'number')) return 'invalid';
     if (c.collection === 'tweak' && Object.keys(c.set).some((f) => !TWEAK_FIELDS.has(f))) return 'invalid';
     if (c.collection === 'tweaksettings' && Object.keys(c.set).some((f) => f !== 'off')) return 'invalid';
-    return JSON.stringify(c.set).length > (c.collection === 'cookies' || c.collection === 'tweak' ? 64 : 16) * 1024 ? 'too_large' : null;
+    if (c.collection === 'synckey' && (!SYNCKEY_IDS.has(c.id) || Object.keys(c.set).some((f) => !SYNCKEY_FIELDS.has(f)))) return 'invalid';
+    if (c.collection === 'synckey' && c.id === 'account' && typeof c.set.keyId?.[0] !== 'string') return 'invalid';
+    if (c.collection === 'visit' && Object.keys(c.set).some((f) => !VISIT_FIELDS.has(f))) return 'invalid';
+    if (c.collection === 'cookies' && Object.keys(c.set).some((f) => !COOKIE_FIELDS.has(f))) return 'invalid';
+    const kb = c.collection === 'cookies' || c.collection === 'tweak' ? 88 : SEALED[c.collection] ? 24 : 16;
+    return JSON.stringify(c.set).length > kb * 1024 ? 'too_large' : null;
   }
   const given = (c) => {
     const o = c && typeof c === 'object' && !Array.isArray(c) ? c : {};
@@ -156,13 +205,18 @@ export function createSyncRoutes(ctx) {
   // over sites with cookies, and that device's empty sets over sites with cookies are refused for 15 minutes after. An
   // empty set marked `cleared` (Clear data) never counts.
   function cookieWipe(l, device, changes) {
+    // An empty set, readable or sealed (a sealed one says so beside it, `empty`), as the server's `isEmptyCookieSet`.
+    const emptySet = (c) => (Array.isArray(c.set?.cookies?.[0]) && c.set.cookies[0].length === 0)
+      || (isSealedValue(c.set?.cookies?.[0]) && c.set?.empty?.[0] === true);
     const over = changes.filter((c) => {
       if (c.collection !== 'cookies' || c.delete !== undefined) return false;
-      if (c.cleared === true && Array.isArray(c.set?.cookies?.[0]) && c.set.cookies[0].length === 0) return false;
+      if (c.cleared === true && emptySet(c)) return false;
       const row = l.rows.get(`cookies/${c.id}`);
-      return row && row.deletedAt === undefined && Array.isArray(row.fields.cookies) && row.fields.cookies.length > 0;
+      // A sealed set says whether it's empty beside it (`empty`), as on the server.
+      return row && row.deletedAt === undefined && ((Array.isArray(row.fields.cookies) && row.fields.cookies.length > 0)
+        || (isSealedValue(row.fields.cookies) && row.fields.empty === false));
     });
-    const emptied = over.filter((c) => Array.isArray(c.set?.cookies?.[0]) && c.set.cookies[0].length === 0);
+    const emptied = over.filter(emptySet);
     const now = Date.now();
     l.cookieWipes ||= new Map();
     const wipe = emptied.length >= 5;
@@ -175,17 +229,22 @@ export function createSyncRoutes(ctx) {
   const restorableNow = (user) => new Map([...live(user).rows.values()]
     .filter((r) => RESTORABLE.has(r.collection) && r.deletedAt === undefined)
     .map((r) => [`${r.collection}/${r.id}`, {c: r.collection, id: r.id, fields: structuredClone(r.fields)}]));
+  // The account's key as version history sees it (`versions.accountKey`): the epoch's, else the last one it had (just
+  // after Reset account, until a Mac sends the key again). A version under another key is never listed or restored.
+  const epochKey = (l) => { const r = l.rows.get('synckey/account'); return r && r.deletedAt === undefined && typeof r.fields.keyId === 'string' ? r.fields.keyId : null; };
+  const versionKey = (l) => epochKey(l) ?? l.lastKeyId ?? null;
   function takeVersion(user, kind = 'copy', at = Date.now()) {
     const l = live(user);
     const state = restorableNow(user);
     if (!state.size) return null;
-    const version = {id: crypto.randomUUID().replace(/-/g, ''), at, kind, epoch: l.epoch, state, ...versionInfo(state)};
+    const version = {id: crypto.randomUUID().replace(/-/g, ''), at, kind, epoch: l.epoch, keyId: epochKey(l), state, ...versionInfo(state)};
     (l.versions ||= []).push(version);
     return version;
   }
   const versionView = (v) => ({id: v.id, at: v.at, kind: v.kind, workspaces: v.workspaces, pages: v.pages, hash: v.hash});
   function versionList(user) {
-    const versions = [...(live(user).versions || [])].sort((a, b) => b.at - a.at);
+    const key = versionKey(live(user));
+    const versions = [...(live(user).versions || [])].filter((v) => v.keyId === key).sort((a, b) => b.at - a.at);
     const now = Date.now();
     const recent = [];
     for (const minutes of RECENT_MINUTES) {
@@ -197,8 +256,9 @@ export function createSyncRoutes(ctx) {
   }
   function versionRestore(user, id) {
     const l = live(user);
-    const version = (l.versions || []).find((v) => v.id === id);
+    const version = (l.versions || []).find((v) => v.id === id && v.keyId === versionKey(l));
     if (!version) return {status: 404, body: {error: {code: 'not_found', message: 'That version is gone.'}}};
+    if (version.keyId !== epochKey(l)) return {status: 409, body: {error: {code: 'key_pending', message: 'Your Macs are still setting up sync. Try again in a minute.'}}};
     const now = restorableNow(user);
     takeVersion(user, 'restore');
     const plan = planRestore(version.state, now);
@@ -234,11 +294,46 @@ export function createSyncRoutes(ctx) {
     l.pushes += 1;
     const rejected = [];
     const wiped = cookieWipe(l, String(b.deviceId || ''), b.changes.filter((c) => !refusal(c)));
-    for (const change of b.changes) {
+    // Sealed once the epoch has a key, or one comes in this push (a readable record sent ahead of it is refused too).
+    // The key records first: the rest is judged by the account's key after them.
+    const rank = (c) => c?.collection !== 'synckey' ? 2 : c.id === 'account' ? 0 : 1;
+    const ordered = [...b.changes].sort((x, y) => rank(x) - rank(y));
+    // A sealed account stays sealed across Reset account: a new epoch waits for its key.
+    let sealed = l.sealed === true
+      || ordered.some((c) => c && c.collection === 'synckey' && c.id === 'account' && typeof c.set?.keyId?.[0] === 'string');
+    for (const change of ordered) {
       const bad = refusal(change);
       if (bad) { rejected.push({...given(change), reason: bad}); continue; }
+      if (sealed && !sealable(change, l.rows.get('synckey/account')?.fields.keyId ?? null)) {
+        rejected.push({collection: change.collection, id: change.id, reason: 'invalid'}); continue;
+      }
+      // Under the account's key only (not a losing key's, not an older Dew's).
+      if (sealed && SEALED[change.collection] && (!b.keyId || b.keyId !== l.rows.get('synckey/account')?.fields.keyId)) {
+        rejected.push({collection: change.collection, id: change.id, reason: 'invalid'}); continue;
+      }
       if (wiped.has(change)) { rejected.push({collection: change.collection, id: change.id, reason: 'stale'}); continue; }
-      if (liveMerge(user, String(b.deviceId || ''), change) === 'stale') rejected.push({collection: change.collection, id: change.id, reason: 'stale'});
+      const seqBefore = l.seq;
+      const merged = liveMerge(user, String(b.deviceId || ''), change);
+      if (merged === 'stale' || merged === 'invalid') { rejected.push({collection: change.collection, id: change.id, reason: merged}); continue; }
+      if (l.seq === seqBefore || change.collection !== 'synckey' || change.id !== 'account' || !change.set) continue;
+      sealed = true;
+      l.sealed = true;
+      l.lastKeyId = change.set.keyId?.[0] ?? l.lastKeyId;
+      // The first Mac sealed what it had: what's still readable in a sealed collection goes.
+      if (typeof change.set.migrated?.[0] === 'number') {
+        for (const [key, row] of l.rows) {
+          const rule = SEALED[row.collection];
+          if (!rule) continue;
+          // Readable ids go whole (tombstones too); readable values of sealed fields are emptied, the structure kept.
+          if (rule.opaqueIds && !rule.opaqueIds.test(row.id)) { l.rows.delete(key); continue; }
+          if (row.deletedAt !== undefined) continue;
+          // Emptied at time 0 under the next sequence number, as the server does.
+          const readable = Object.keys(row.fields).filter((f) => rule.fields.has(f) && row.fields[f] !== null && !isSealedValue(row.fields[f]));
+          if (readable.length === 0) continue;
+          for (const f of readable) { row.fields[f] = null; row.times[f] = 0; }
+          l.seq += 1; row.seq = l.seq;
+        }
+      }
     }
     return {status: 200, body: {...livePage(user, Number(b.after) || 0), rejected}};
   }
@@ -248,10 +343,18 @@ export function createSyncRoutes(ctx) {
     const m = req.method;
     const body = () => r.json() || {};
 
+    // A sealed account's records only to a build that seals (`X-Dew-Sealing: 1`), as the server's 426.
+    const updateRequired = (user) => live(user).sealed === true && req.headers['x-dew-sealing'] !== '1';
     if (m === 'POST' && path === '/v1/sync/records') {
       const user = ctx.requireUser(req, res); if (!user) return;
-      const out = livePush(user, body());
-      const hold = live(user).holdPushesMs || 0;
+      const b = body();
+      const l = live(user);
+      // A stale epoch first (409), as the server answers it before anything else.
+      if (!(b.epoch !== undefined && b.epoch !== null && b.epoch !== l.epoch) && updateRequired(user)) {
+        return sendJSON(res, 426, {error: {code: 'update_required', message: 'Update Dew to keep syncing.'}});
+      }
+      const out = livePush(user, b);
+      const hold = l.holdPushesMs || 0;
       if (hold > 0) await new Promise((resolve) => setTimeout(resolve, hold));
       return sendJSON(res, out.status, out.body);
     }
@@ -259,6 +362,7 @@ export function createSyncRoutes(ctx) {
       const user = ctx.requireUser(req, res); if (!user) return;
       const refused = formatRefusal(user, r.q.get('format'));
       if (refused) return sendJSON(res, refused.status, refused.body);
+      if (updateRequired(user)) return sendJSON(res, 426, {error: {code: 'update_required', message: 'Update Dew to keep syncing.'}});
       const page = livePage(user, Number(r.q.get('after')) || 0, Math.min(500, Number(r.q.get('limit')) || 500));
       if (page.records.length) live(user).downloads = (live(user).downloads || 0) + 1;
       return sendJSON(res, 200, page);
@@ -285,7 +389,7 @@ export function createSyncRoutes(ctx) {
           return sendJSON(res, 200, {ok: true, seq: l.seq, records: changes.length, tabs: changes.filter((c) => c.collection === 'page').length,
                                      ...(preset ? {preset: b.preset} : {})});
         }
-        const out = livePush(user, {deviceId: b.deviceId || 'mock-other-mac', after: 0, changes: b.changes || []});
+        const out = livePush(user, {deviceId: b.deviceId || 'mock-other-mac', after: 0, changes: b.changes || [], keyId: b.keyId});
         return sendJSON(res, out.status, out.body);
       }
     }
@@ -305,10 +409,14 @@ export function createSyncRoutes(ctx) {
     }
     if (m === 'GET' && path === '/v1/sync/versions') {
       const user = ctx.requireUser(req, res); if (!user) return;
+      // A sealed account's versions only to a build that seals, as the server.
+      if (updateRequired(user)) return sendJSON(res, 426, {error: {code: 'update_required', message: 'Update Dew to keep syncing.'}});
       return sendJSON(res, 200, versionList(user));
     }
     if (m === 'POST' && path === '/v1/sync/versions/restore') {
       const user = ctx.requireUser(req, res); if (!user) return;
+      // A sealed account's versions only to a build that seals, as the server.
+      if (updateRequired(user)) return sendJSON(res, 426, {error: {code: 'update_required', message: 'Update Dew to keep syncing.'}});
       const out = versionRestore(user, String(body().id || ''));
       return sendJSON(res, out.status, out.body);
     }
@@ -330,6 +438,8 @@ export function createSyncRoutes(ctx) {
     }
     if (m === 'DELETE' && path === '/v1/sync') {
       const user = ctx.requireUser(req, res); if (!user) return;
+      // Only a build that seals may reset a sealed account, and it's refused before the copy.
+      if (updateRequired(user)) return sendJSON(res, 426, {error: {code: 'update_required', message: 'Update Dew to keep syncing.'}});
       takeVersion(user, 'reset');
       const l = live(user); l.epoch += 1; l.rows.clear();
       return ctx.send(res, 204, '');
