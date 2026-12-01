@@ -349,6 +349,31 @@ enum PixelTopBar {
       await shoot(ctx, sc, "address", "hover")
     }
 
+    // Background: posted moves and the window's own capture need no front (no key presses, no focus).
+    s.test("topbar: the pill showing a website address with a port, at rest and hovered",
+           timeout: 120, requires: requires.subtracting([.foreground])) { ctx in
+      let sc = try await scene(ctx, try ctx.fixture("/nav/a.html"))
+      sc.app.preferences.showURLInTitleBar = true
+      // Not loaded (nothing answers there): the address stays, its error card below the strip. The scheme's own port
+      // first, to log what the engine commits for it.
+      for (surface, address, shown) in [("address-default-port", "http://pixel.invalid:80/docs/page", false),
+                                        ("address-port", "http://pixel.invalid:8080/docs/page?id=7#top", true),
+                                        ("address-ipv6-port", "http://[::1]:9/docs/page", true)] {
+        sc.app.runtime.navigate(sc.tab, to: try ctx.unwrap(URL(string: address), address))
+        // A load that fails at once can be over before a poll sees it start.
+        _ = await ctx.poll(timeout: 3, interval: 0.05) { sc.tab.liveState.displaysLoading }
+        try? await ctx.waitUntil("the load ended", timeout: 15) { !sc.tab.liveState.displaysLoading }
+        ctx.log("\(surface): the page's address \(sc.tab.url?.absoluteString ?? "none")")
+        guard shown else { continue }
+        await ctx.sleep(1)
+        await park(sc)
+        await shoot(ctx, sc, surface, "rest")
+        try await hover(ctx, sc, "topbar.titleBar")
+        await shoot(ctx, sc, surface, "hover")
+        await park(sc)
+      }
+    }
+
     s.test("topbar: the workspace breadcrumb with the sidebar hidden, at rest and with the title hovered", timeout: 90, requires: requires) { ctx in
       let sc = try await scene(ctx, try ctx.fixture("/nav/a.html"))
       // Not "Pixel": a breadcrumb once cut that one name to "Pi…" with room to spare (its crumb measured 58 pt where

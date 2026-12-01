@@ -1945,11 +1945,11 @@ final class TitlePill: NSView {
   private var shownURLTitle: NSAttributedString?
 
   /// The address with "Show website address", and its width: the scheme only while the pointer is on the title (60 %),
-  /// the host medium at 80 %, the path at 60 %, the query and fragment at 62.5 % of that; body, one line. Each part
-  /// (scheme, host, path, query, fragment) is measured alone and sized up to the whole pixel, and placed at the sum of
-  /// those before it, no kerning from one to the next. One string here, so each part's last letter carries the kern
-  /// that puts the next where it starts (measured, 19 Nov: one run of text came out 3 pt narrower, its parts
-  /// drifting).
+  /// the host (with a port that isn't the scheme's own: `AddressHost`) medium at 80 %, the path at 60 %, the query and
+  /// fragment at 62.5 % of that; body, one line. Each part (scheme, host, path, query, fragment) is measured alone and
+  /// sized up to the whole pixel, and placed at the sum of those before it, no kerning from one to the next. One string
+  /// here, so each part's last letter carries the kern that puts the next where it starts (measured 19 Nov: one run
+  /// of text came out 3 pt narrower, its parts drifting).
   private func urlTitle(_ url: URL?, hovering: Bool, scale: CGFloat) -> (NSAttributedString, CGFloat) {
     let regular = NSFont.systemFont(ofSize: 13), medium = NSFont.systemFont(ofSize: 13, weight: .medium)
     func ink(_ opacity: CGFloat) -> NSColor { NSColor.labelColor.opacity(self.ink?.textOpacity(opacity) ?? opacity) }
@@ -1960,7 +1960,7 @@ final class TitlePill: NSView {
     }
     var parts: [NSAttributedString] = []
     if hovering, let scheme = comps.scheme { parts.append(NSAttributedString(string: "\(scheme)://", attributes: [.font: regular, .foregroundColor: ink(0.6)])) }
-    parts.append(NSAttributedString(string: comps.host ?? "", attributes: [.font: medium, .foregroundColor: ink(0.8)]))
+    parts.append(NSAttributedString(string: AddressHost.text(comps), attributes: [.font: medium, .foregroundColor: ink(0.8)]))
     if !comps.path.isEmpty && comps.path != "/" { parts.append(NSAttributedString(string: comps.path, attributes: [.font: regular, .foregroundColor: ink(0.6)])) }
     if let q = comps.query { parts.append(NSAttributedString(string: "?\(q)", attributes: [.font: regular, .foregroundColor: ink(0.6 * 0.625)])) }
     if let f = comps.fragment { parts.append(NSAttributedString(string: "#\(f)", attributes: [.font: regular, .foregroundColor: ink(0.6 * 0.625)])) }
