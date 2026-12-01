@@ -67,9 +67,9 @@ public enum SettingsSearch {
     // Pages & Links
     "link-preview": Extra(group: "Links from other apps", subtitle: LinkPreviewMode.settingSubtitle),
     "preview-links": Extra(group: "Hover and peek", subtitle: "The address shows at the bottom of the page.", keywords: "url status bar"),
-    "peek-applet-links": Extra(group: "Hover and peek", subtitle: "Links to other sites show over the pinned page. ⌘-click opens them as a page."),
-    "peek-locked-page-links": Extra(group: "Hover and peek", subtitle: "Links to other sites show over the locked page. ⌘-click opens them as a page."),
-    "locked-pages-first": Extra(group: "Pages", subtitle: "Locked pages stay at the top of their workspace.", keywords: "pinned tabs",
+    "peek-applet-links": Extra(group: "Hover and peek", subtitle: "Links to other sites show over the favorite. ⌘-click opens them as a page.", keywords: "favorite applet"),
+    "peek-locked-page-links": Extra(group: "Hover and peek", subtitle: "Links to other sites show over the pinned page. ⌘-click opens them as a page.", keywords: "locked page"),
+    "locked-pages-first": Extra(group: "Pages", subtitle: "Pinned pages stay at the top of their workspace.", keywords: "pinned tabs locked pages",
                                 revealedBy: "settings.classic-sidebar"),
     // Websites
     "notifications": Extra(group: "Across all websites", subtitle: "Every workspace, only the one you're in, or none. Each website still asks first.",

@@ -183,7 +183,7 @@ extension BrowserActions {
       if wasActive, let page = library.currentWorkspace?.activeTab { fx.didActivate(page) }
     }
     if !isCurrent {
-      fx.present(toast: .init(title: "Back in \(destination.titleWithIcon())", icon: "pin.slash", primary: true, showsUndo: false))
+      fx.present(toast: .init(title: "Back in \(destination.titleWithIcon())", icon: "star.slash", primary: true, showsUndo: false))
     }
   }
 

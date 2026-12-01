@@ -66,7 +66,7 @@ final class SettingsSearchTests: XCTestCase {
   /// the same value, and the two menus whose names the page takes from their own type. Any other entry is a chevron.
   func testOnlyPlainSwitchesAndTwoMenusAreLive() {
     let switches: Set<String> = ["Animations", "Always show the top bar", "Website name in the top bar", "Tips and shortcut hints",
-                                 "Show a link's address on hover", "Peek links from pinned pages", "Peek links from locked pages",
+                                 "Show a link's address on hover", "Peek links from favorites", "Peek links from pinned pages",
                                  "Unload unused pages", "Fade icons of unloaded pages", "Nightly updates",
                                  "Fit pages that are slightly too wide"]
     let menus: Set<String> = ["Shortcut style", "When shortcuts clash"]

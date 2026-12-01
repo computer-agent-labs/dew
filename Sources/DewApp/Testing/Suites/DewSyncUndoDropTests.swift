@@ -49,7 +49,7 @@ extension DewSyncSuites {
       }
 
       // Here: y closed in B (by its key's command), then A's folder locked (its list restored on Undo; its toast,
-      // "Locked “…”", isn't titled as its step, "Folder locked").
+      // "Pinned “…”", isn't titled as its step, "Folder pinned").
       await d.e2eSelectWorkspace(id: tb.ws)
       await d.e2eSelectTab(id: y.id.uuidString)
       try await ctx.waitUntil("y shown", timeout: 5) { app.mainPaneTab === y }
@@ -58,8 +58,8 @@ extension DewSyncSuites {
       try await ctx.waitUntil("y closed", timeout: 3) { y.liveState.pendingDeletion }
       app.actions.setLocked(true, for: folder)
       let titles = { app.undoStack.actions.dropFirst(stepsBefore).map(\.title) }
-      try ctx.require(titles() == [BrowserActions.markedAsDoneTitle, "Folder locked"], "two steps", "\(titles())")
-      @MainActor func folderToast() -> Bool { app.allWindows.contains { $0.toasts.toasts.contains { $0.id.hasPrefix("undo.Locked") } } }
+      try ctx.require(titles() == [BrowserActions.markedAsDoneTitle, "Folder pinned"], "two steps", "\(titles())")
+      @MainActor func folderToast() -> Bool { app.allWindows.contains { $0.toasts.toasts.contains { $0.id.hasPrefix("undo.Pinned") } } }
       try ctx.require(folderToast(), "the folder's Undo toast is up")
 
       try await ctx.step("another Mac deletes x, in A: only A's folder step goes, and its toast") {

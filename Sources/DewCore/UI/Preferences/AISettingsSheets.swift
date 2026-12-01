@@ -54,7 +54,7 @@ public enum AISettingsSheets {
 
   /// How Tidy sorts' row and sheet.
   public enum Tidy {
-    public static let subtitle = "Tidy follows these within its own limits. It never closes pages or moves locked ones."
+    public static let subtitle = "Tidy follows these within its own limits. It never closes pages or moves pinned ones."
     public static let example = "Keep GitHub and Linear together. Group by project, not by site. Never make folders."
     /// The row's line while there are no instructions.
     public static let none = "Tell Tidy how you like your pages sorted."

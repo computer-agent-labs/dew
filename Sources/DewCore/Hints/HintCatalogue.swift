@@ -221,7 +221,7 @@ public enum HintCatalogue {
       mastery: [.sidebarCreateOpened], byUse: 45 * 60,
       netNeeds: .flag(.regularWorkspace),
       copy: HintCopy(icon: "plus.square.on.square", title: "Create anything from +",
-                     body: "Start a workspace, incognito space, folder, or pinned page here, or drop a page onto it.")),
+                     body: "Start a workspace, incognito space, folder, or favorite here, or drop a page onto it.")),
     // Sidebar Now Playing mini media player card.
     HintDefinition(
       id: .mediaPlayer, priority: 4, style: .card, anchor: .nowPlayingCard, on: [.mediaCardShown],
@@ -268,7 +268,7 @@ public enum HintCatalogue {
       mastery: [.workspaceCleared], byUse: 2 * 3600,
       netNeeds: .all([.stat(.clearablePagesInWorkspace, atLeast: 6), .flag(.regularWorkspace)]),
       copy: HintCopy(icon: "tornado", title: "Clear the clutter",
-                     body: "Sweep away unlocked pages at once. Locked pages stay safe, and undo brings closed pages back.")),
+                     body: "Sweep away unpinned pages at once. Pinned pages stay safe, and undo brings closed pages back.")),
     // Agents hub discovery tip: anchored right above the Agents hub button in the bottom bar.
     HintDefinition(
       id: .agentsHub, priority: 4, style: .card, anchor: .agentsHubButton, on: [.dewAgentAsked, .pageOpened],
@@ -649,12 +649,11 @@ public enum TourScript {
 
   /// `dewAgent`: Ask Dew is on (Settings › AI); off, the tour has no Dew Agent step and its last card doesn't name it.
   /// `row`: the workspaces are a row that opens from the workspace's name (Classic sidebar off), not a column.
-  /// The words say what each thing is for, then what to do: descriptive, never verbose.
-  /// The sidebar step one part at a time, each ringed in turn as the person clicks through: part `index` of
-  /// `TourStep.sidebarParts`, top to bottom, each ringing its own drop area. The areas keep their usual words ("Drop
-  /// here to lock"); the card says what the part is for. `locked`: the sidebar has its Locked section; without it
-  /// (Classic sidebar on, as a new account starts) the step is Pages and Side, so a fresh account still gets the step.
-  /// Side is always one of them, Two things at once or not.
+  /// The words say what each thing is for, then what to do.
+  /// The sidebar step one part at a time: part `index` of `TourStep.sidebarParts`, top to bottom, each ringing its own
+  /// drop area. The areas keep their usual words ("Drop here to pin"); the card says what the part is for. `locked`:
+  /// the sidebar has its Locked section; without it (Classic sidebar on, as a new account starts) the step is Pages
+  /// and Side. Side is always one of them, whether Two things at once ran or not.
   public static func sidebarPart(_ index: Int, locked: Bool = true) -> TourCopy {
     let parts = sidebarPartList(locked: locked)
     let at = min(max(index, 0), parts.count - 1)
@@ -664,7 +663,7 @@ public enum TourScript {
 
   static func sidebarPartList(locked: Bool) -> [(String, String, HintAnchorID)] {
     let all: [(String, String, HintAnchorID)] = [
-      ("Locked pages", "Keep pages open above this line. Done and Clear won't close them. Drag a page here to lock it.", .sidebarLocked),
+      ("Pinned pages", "Keep pages open above this line. Done and Clear won't close them. Drag a page here to pin it.", .sidebarLocked),
       // (Its ✓ is taught on the practice page's row, in Done: the area this card rings is empty.)
       ("Pages", "Your open pages live here like a to-do list. Each page stays here until you're done with it.", .sidebarPages),
       ("Side", "Open a second page next to the one you're on. Drop any page here.", .sidebarSide),

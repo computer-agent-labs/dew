@@ -150,7 +150,7 @@ enum TabRowMenu {
       if !threadItems.isEmpty { items += threadItems + [.divider] }
     }
     // One Undo for the pages it closes, started by the first that closes, as the keyboard's Mark as done (a locked page
-    // in a selection is spared there, without "It's locked!"; one picked alone still asks). (TabRowMenuContent.markDone.)
+    // in a selection is spared there, without "It's pinned"; one picked alone still asks). (TabRowMenuContent.markDone.)
     items.append(.button("Mark as done", systemImage: "checkmark") {
       // (Tips hear a page marked done by the pointer: `markDoneByPointer`.)
       app.markDoneByPointer(roots, showLockWarning: !isSelectMode)
@@ -163,18 +163,18 @@ enum TabRowMenu {
     // Nothing is locked in Quick.
     if workspace?.isQuick != true {
       if isSelectMode {
-        items.append(.button("Lock all", systemImage: "lock") { app.actions.lockTabs(selectionOrTab, locked: true) })
-        items.append(.button("Unlock all", systemImage: "lock.open") { app.actions.lockTabs(selectionOrTab, locked: false) })
+        items.append(.button("Pin all", systemImage: "pin") { app.actions.lockTabs(selectionOrTab, locked: true) })
+        items.append(.button("Unpin all", systemImage: "pin.slash") { app.actions.lockTabs(selectionOrTab, locked: false) })
       } else {
-        items.append(.button(tab.locked ? "Unlock" : "Lock", systemImage: tab.locked ? "lock.open" : "lock") { app.actions.toggleLock(tab) })
+        items.append(.button(tab.locked ? "Unpin" : "Pin", systemImage: tab.locked ? "pin.slash" : "pin") { app.actions.toggleLock(tab) })
       }
     }
-    items.append(.menu("Locked Navigation", systemImage: "lock.rotation", enabled: !isSelectMode && tab.locked, [
-      .button("Reset to Locked URL", systemImage: "arrow.left", enabled: tab.canGoBackToLockedURL) {
+    items.append(.menu("Pinned URL", systemImage: "pin", enabled: !isSelectMode && tab.locked, [
+      .button("Reset to Pinned URL", systemImage: "arrow.left", enabled: tab.canGoBackToLockedURL) {
         if let url = app.actions.resetToLockedURL(tab) { app.runtime.navigate(tab, to: url) }
       },
-      .button("Edit locked URL", systemImage: "lock.doc") { app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id))) },
-      .button("Replace locked URL with current", systemImage: "lock.doc", enabled: tab.canGoBackToLockedURL) {
+      .button("Edit Pinned URL", systemImage: "pencil") { app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id))) },
+      .button("Replace Pinned URL with Current", systemImage: "arrow.triangle.2.circlepath", enabled: tab.canGoBackToLockedURL) {
         app.actions.replaceLockedURLWithCurrent(tab)
       },
     ]))
@@ -218,7 +218,7 @@ enum TabRowMenu {
       items.append(.button("Open in mini-window", systemImage: "pip") { app.effects.openMiniWindows(for: [tab]) })
     }
     if !isSelectMode, app.actions.editsApplets(in: workspace) {
-      items.append(.button("Pin page", systemImage: "square.grid.3x2", enabled: app.actions.canPinAsApplet(tab)) { app.actions.pinAsApplet(tab) })
+      items.append(.button("Add to Favorites", systemImage: "star", enabled: app.actions.canPinAsApplet(tab)) { app.actions.pinAsApplet(tab) })
     }
     // Not across the private browsing boundary (`BrowserActions.canMove`). Junk drawer takes pages too (pages without a
     // home yet), not the tour's Playground; the tour's practice pages stay in the Playground.
@@ -366,7 +366,7 @@ enum FolderMenu {
     // so a row a flip keeps (`RowUpdate.keep`) has its menu read afresh.
     // (Nor in Quick: nothing is locked there.)
     if app.preferences.lockedSectionEnabled, folder.workspace?.isQuick != true {
-      items.append(.button(folder.isLocked ? "Unlock Folder" : "Lock Folder", systemImage: folder.isLocked ? "lock.open" : "lock") {
+      items.append(.button(folder.isLocked ? "Unpin Folder" : "Pin Folder", systemImage: folder.isLocked ? "pin.slash" : "pin") {
         app.actions.setLocked(!folder.isLocked, for: folder)
       })
     }

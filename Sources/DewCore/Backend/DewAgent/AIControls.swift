@@ -75,7 +75,7 @@ public enum AIFeature: String, CaseIterable, Sendable {
     case .previews: return "Hold ⌘ over a link for a summary."
     case .summaries: return "A short report on the page you're on."
     case .rewrite: return "Simpler, shorter or another language."
-    case .names: return "When you lock a page or start a workspace."
+    case .names: return "When you pin a page or start a workspace."
     case .tidyDownloads: return "“doc_8f3a.pdf” becomes “March electricity bill.pdf”."
     case .tidyTabs: return "One click sorts loose pages into folders."
     }

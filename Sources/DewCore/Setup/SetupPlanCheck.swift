@@ -373,7 +373,7 @@ public enum SetupPlanCheck {
     var setsSeen: Set<String> = []
     for setPlan in plan.applets ?? [] {
       guard let set = scope.appletSet(setPlan.set) else {
-        problems.append("\(setPlan.set) isn't a set of applets of this setup.")
+        problems.append("\(setPlan.set) isn't a set of favorites of this setup.")
         continue
       }
       guard setsSeen.insert(set.id).inserted else { problems.append("\(set.id) is listed twice in applets."); continue }
@@ -389,7 +389,7 @@ public enum SetupPlanCheck {
         } else if let entry = scope.page(id) {
           guard let page = place(entry, as: id, in: set.id) else { continue }
           guard page.workspace?.editableAppletScope == set.scope else {
-            problems.append("\(id) is on another profile than \(set.id)'s applets.")
+            problems.append("\(id) is on another profile than \(set.id)'s favorites.")
             continue
           }
           items.append(.page(page))
@@ -402,28 +402,28 @@ public enum SetupPlanCheck {
         } else if id.lowercased().hasPrefix("host:") {
           let host = SetupScope.normalizedHost(String(id.dropFirst(5)))
           guard !host.isEmpty, scope.knownHosts.contains(host), let url = URL(string: "https://\(host)/") else {
-            problems.append("\(id) isn't one of the person's sites: an applet's site must be one they have open or visited.")
+            problems.append("\(id) isn't one of the person's sites: a favorite's site must be one they have open or visited.")
             continue
           }
           guard hosts.insert(host).inserted else { continue }
           items.append(.site(host: host, url: url))
         } else {
-          problems.append("\(id) in \(set.id) isn't an applet, a page, a bookmark or host:<site>.")
+          problems.append("\(id) in \(set.id) isn't a favorite, a page, a bookmark or host:<site>.")
         }
       }
       if items.count > BrowserLibrary.maxApplets {
-        problems.append("\(set.id) can hold \(BrowserLibrary.maxApplets) applets; the plan gives it \(items.count).")
+        problems.append("\(set.id) can hold \(BrowserLibrary.maxApplets) favorites; the plan gives it \(items.count).")
       }
       let removed = set.applets.compactMap { scope.applet($0)?.tab }.filter { $0.isApplet && !kept.contains(ObjectIdentifier($0)) }
       // Applets in use stay: setup doesn't replace an applet the person is using.
       let inUse = removed.filter { tab in tab.lastAccessed.map { now.timeIntervalSince($0) < appletInUse } ?? false }
       if !inUse.isEmpty {
         let ids = inUse.compactMap { tab in scope.applets.first { $0.tab === tab }?.id }.joined(separator: ", ")
-        problems.append("\(ids) were opened this week: keep the applets the person uses.")
+        problems.append("\(ids) were opened this week: keep the favorites the person uses.")
       }
       let why = clean(setPlan.why).map { String($0.prefix(maximumWhy * 2)) }
       if !removed.isEmpty && why == nil {
-        problems.append("\(set.id) replaces applets: say why in its \"why\".")
+        problems.append("\(set.id) replaces favorites: say why in its \"why\".")
       }
       let changes = !removed.isEmpty || items.contains { if case .keep = $0 { false } else { true } }
         || items.compactMap { if case .keep(let tab) = $0 { tab } else { nil } } != set.applets.compactMap({ scope.applet($0)?.tab })
@@ -434,7 +434,7 @@ public enum SetupPlanCheck {
 
     // Copies, counted once a folder's are known and those left out are dropped.
     if made.count > maximumBookmarkPages {
-      problems.append("The plan adds \(made.count) bookmarks as pages and applets; a setup adds at most \(Self.maximumBookmarkPages): add only the few the person would open from each workspace.")
+      problems.append("The plan adds \(made.count) bookmarks as pages and favorites; a setup adds at most \(maximumBookmarkPages): add only the few the person would open from each workspace.")
     }
     let madeSet = Set(made.map { ObjectIdentifier($0.tab) })
 

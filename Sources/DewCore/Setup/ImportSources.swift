@@ -28,7 +28,7 @@ public struct ImportSourcesStore: Sendable {
   public static func label(for title: String?, browser: String) -> String {
     let title = title ?? ""
     if title.isEmpty { return browser }
-    if title == "Favorites" { return "\(browser) favorites" }
+    if title == "Favorites" || title == "More favorites" { return "\(browser) favorites" }
     return title.localizedCaseInsensitiveContains(browser) ? title : "\(browser): \(title)"
   }
 }

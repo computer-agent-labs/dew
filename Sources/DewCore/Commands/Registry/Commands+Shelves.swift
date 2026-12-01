@@ -8,18 +8,18 @@ extension Commands {
       CommandDefinition(.savePage, row: { env in
         CommandRow(title: "Save page", subtitle: pageSubtitle(env, secondary: false), icon: .symbol("tray.and.arrow.down.fill"),
                    disabled: savablePages(env.context, .miniWindowAndPrimaryTab).isEmpty || env.context.shelfLibrary == nil, category: .shelves,
-                   keywords: "bookmark read later shelf star favorite keep", priority: .high)
+                   keywords: "bookmark read later shelf star keep", priority: .high)
       }) { inv in save(inv, .miniWindowAndPrimaryTab) },
 
       CommandDefinition(.saveSidePage, row: { env in
         CommandRow(title: "Save side page", subtitle: pageSubtitle(env, secondary: true), icon: .symbol("tray.and.arrow.down.fill"),
                    disabled: !canSave(env, .secondaryTab), shiftOption: true, category: .shelves,
-                   keywords: "bookmark read later shelf star favorite keep", priority: .medium)
+                   keywords: "bookmark read later shelf star keep", priority: .medium)
       }) { inv in save(inv, .secondaryTab) },
 
       CommandDefinition(.showShelves, fixedRow: {
         CommandRow(title: "Show shelves", icon: .symbol("books.vertical.fill"), category: .shelves,
-                   keywords: "bookmarks library favorites unsorted read later", priority: .medium)
+                   keywords: "bookmarks library unsorted read later", priority: .medium)
       }) { inv in
         inv.modals.present(.shelves, keyboardShortcut: inv.keyboardShortcut)
         inv.env.hints.signal(.shelvesOpened)

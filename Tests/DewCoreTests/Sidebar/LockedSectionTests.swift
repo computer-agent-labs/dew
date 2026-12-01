@@ -391,7 +391,7 @@ final class LockedSectionTests: XCTestCase {
     XCTAssertEqual(shown(), ["🔒l", "🔒[F]", "🔒b", "b1", "🔒c", "──", "+", "a", "d"])
     XCTAssertEqual(b.lockedURL, b.url)
     XCTAssertFalse(b1.locked, "subpages keep their own lock")
-    XCTAssertEqual(effects.toasts.last?.title, "Locked “F”")
+    XCTAssertEqual(effects.toasts.last?.title, "Pinned “F”")
     actions.setLocked(false, for: f)
     XCTAssertEqual(shown(), ["🔒l", "──", "+", "[F]", "b", "b1", "c", "a", "d"], "first under the hairline")
     effects.performUndo()
@@ -440,7 +440,7 @@ final class LockedSectionTests: XCTestCase {
     actions.setPrimary(page, in: ws)
     actions.setPrimary(a, in: ws)
     XCTAssertNil(page.workspace)
-    XCTAssertTrue(effects.confirmations.isEmpty, "no \"It's locked!\"")
+    XCTAssertTrue(effects.confirmations.isEmpty, "no \"It's pinned\"")
   }
 
   /// Esc on its command bar (`discardNewPage`): it goes though it's locked, back to the page that was shown.
@@ -454,7 +454,7 @@ final class LockedSectionTests: XCTestCase {
     actions.discardNewPage(page)
     XCTAssertNil(page.workspace)
     XCTAssertTrue(ws.primaryTab === b)
-    XCTAssertTrue(effects.confirmations.isEmpty, "no \"It's locked!\"")
+    XCTAssertTrue(effects.confirmations.isEmpty, "no \"It's pinned\"")
   }
 
   /// A New Page the person locked themselves stays, also without the warning; a page with an address isn't touched.

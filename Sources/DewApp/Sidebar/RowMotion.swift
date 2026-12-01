@@ -51,35 +51,36 @@ enum PivotY {
   static func stop(_ layer: CALayer) { layer.removeAnimation(forKey: key) }
 }
 
-/// The lock on a page's row (TabRow.swift's `LockToggle` in `tabActionStyle(.icon)`): the filled lock over its outline,
-/// cross-fading (the fill 100 % locked, 60 % locked and hovered, 40 % hovered unlocked, none at rest unlocked), closed while
-/// locked or hovered, open otherwise (2.5 pt to the side), turned about its vertical middle by (closed ? −180° : 0) −
-/// (locked ? 0 : 180°) at perspective 0.5: a hovered unlocked lock flips over closed, and a click flips it back. A change
-/// of the lock eases in and out over 0.3 s, of the hover over 0.1 s on a locked page, 0.3 s on an unlocked one.
+/// The pin on a page's row (TabRow.swift's `LockToggle` in `tabActionStyle(.icon)`): the filled pin over its outline,
+/// cross-fading (the fill 100 % pinned, 60 % pinned and hovered, 40 % hovered unpinned, none at rest unpinned), upright
+/// while pinned or hovered and tipped over by `restTilt` at rest unpinned: a hovered unpinned pin stands up, and a click
+/// keeps it standing (pinned) or lets it tip back. A change of the pin eases in and out over 0.3 s, of the hover over
+/// 0.1 s on a pinned page, 0.3 s on an unpinned one. (locked pages became pinned pages, and the lock's
+/// flip a cross-fade with a small tilt.)
 @MainActor
 final class LockToggle: TabActionButton {
-  /// The page is locked.
+  /// The page is pinned.
   var isOn = false { didSet { if isOn != oldValue { needsLayout = true } } }
-  private let flip = StillLayer()
+  /// How far an unpinned pin leans at rest, clockwise (radians: 30°).
+  static let restTilt: CGFloat = -.pi / 6
+  private let tilt = StillLayer()
   private let filled = StillLayer()
   private let outline = StillLayer()
   private var shown: (on: Bool, hovered: Bool)?
-  private var shownAngle: Double?
 
   init(drawOnly: Bool = false) {
-    super.init(symbol: "lock.fill", drawOnly: drawOnly)
+    super.init(symbol: "pin.fill", drawOnly: drawOnly)
     glyphLayer.isHidden = true
-    for l in [filled, outline] { flip.addSublayer(l) }
-    pressLayer.addSublayer(flip)
+    for l in [filled, outline] { tilt.addSublayer(l) }
+    pressLayer.addSublayer(tilt)
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
   override func drawGlyph(lit hovered: Bool, appearance: NSAppearance, hoverMotion: Animation?) {
-    let closed = hovered || isOn
+    let upright = hovered || isOn
     let fill: CGFloat = isOn ? (hovered ? 0.6 : 1) : (hovered ? 0.4 : 0)
-    let angle = ((closed ? -180.0 : 0) - (isOn ? 0 : 180)) * .pi / 180
     var change: Animation?
     if let shown {
       if shown.on != isOn { change = .easeInOut(duration: 0.3) } else if shown.hovered != hovered { change = .easeInOut(duration: isOn ? 0.1 : 0.3) }
@@ -88,58 +89,21 @@ final class LockToggle: TabActionButton {
     let motion = AnimationPolicy.app(change)
     let scale = window?.backingScaleFactor ?? 2
     let ink = NSColor.labelColor.opacity(0.6)
-    let solid = SymbolImages.image(closed ? "lock.fill" : "lock.open.fill", pointSize: pointSize, weight: .bold, color: ink, appearance: appearance, scale: scale)
-    let line = SymbolImages.image(closed ? "lock" : "lock.open", pointSize: pointSize, weight: .bold, color: ink, appearance: appearance, scale: scale)
-    flip.bounds = CGRect(origin: .zero, size: bounds.size)
-    flip.position = CGPoint(x: bounds.midX, y: bounds.midY)
-    // `.offset(x: 1.5)` and `.padding(.leading, 2)` while open: 2.5 pt off the middle before the turn.
-    let x = bounds.midX + (closed ? 0 : 2.5)
-    var depth: CGFloat = 1
+    let solid = SymbolImages.image("pin.fill", pointSize: pointSize, weight: .bold, color: ink, appearance: appearance, scale: scale)
+    let line = SymbolImages.image("pin", pointSize: pointSize, weight: .bold, color: ink, appearance: appearance, scale: scale)
+    tilt.bounds = CGRect(origin: .zero, size: bounds.size)
+    tilt.position = CGPoint(x: bounds.midX, y: bounds.midY)
     for (layer, image) in [(filled, solid), (outline, line)] {
       guard let image else { continue }
       layer.contents = image.image
       layer.contentsScale = image.scale
       layer.bounds = CGRect(origin: .zero, size: image.size)
-      depth = max(depth, image.size.width, image.size.height)
-      if layer.position == .zero {
-        layer.position = CGPoint(x: x, y: bounds.midY)
-      } else {
-        layer.position.y = bounds.midY
-        LayerMotion.set(layer, "position.x", to: x, animation: motion)
-      }
+      layer.position = CGPoint(x: bounds.midX, y: bounds.midY)
     }
     LayerMotion.set(filled, "opacity", to: fill, animation: motion)
     LayerMotion.set(outline, "opacity", to: 1 - fill, animation: motion)
-    var perspective = CATransform3DIdentity
-    perspective.m34 = -0.5 / depth
-    pressLayer.sublayerTransform = perspective
-    LayerMotion.set(flip, "opacity", to: hovered ? 1 : 0.85, animation: hoverMotion)
-    turn(to: angle, animation: motion)
-  }
-
-  /// The turn about the vertical middle, from where it shows now (a turn of a full 180° each way: −180° ↔ −360°).
-  private func turn(to angle: Double, animation: Animation?) {
-    guard angle != shownAngle else { return }
-    let from = shownAngle.map { current(between: $0) } ?? angle
-    let target = shownAngle
-    shownAngle = angle
-    flip.setValue(angle, forKeyPath: "transform.rotation.y")
-    guard let animation, target != nil, let basic = animation.caAnimation(keyPath: "transform.rotation.y", in: flip) as? CABasicAnimation else {
-      flip.removeAnimation(forKey: "dew.lockTurn")
-      return
-    }
-    basic.fromValue = from
-    basic.toValue = angle
-    flip.add(basic, forKey: "dew.lockTurn")
-  }
-
-  /// The angle shown now, near `last` (read back from the layer, which gives it within ±180°).
-  private func current(between last: Double) -> Double {
-    guard flip.animation(forKey: "dew.lockTurn") != nil,
-          let shown = flip.presentation()?.value(forKeyPath: "transform.rotation.y") as? Double else { return last }
-    let from = (flip.animation(forKey: "dew.lockTurn") as? CABasicAnimation)?.fromValue as? Double ?? last
-    let mid = (from + last) / 2
-    return shown + (2 * .pi * ((mid - shown) / (2 * .pi)).rounded())
+    LayerMotion.set(tilt, "opacity", to: hovered ? 1 : 0.85, animation: hoverMotion)
+    LayerMotion.set(tilt, "transform.rotation.z", to: upright ? 0 : Self.restTilt, animation: motion)
   }
 }
 

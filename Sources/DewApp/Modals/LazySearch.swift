@@ -809,7 +809,7 @@ final class LazySearch: NSView {
     case "Agents": return "Agent"
     case "Tags": return "Tag"
     case "Folders": return "Folder"
-    case "Pinned pages": return "Pinned page"
+    case "Favorites": return "Favorite"
     case "With this page": return "Dew Agent"
     case "Settings": return "Setting"
     case "Your reports": return "Report"

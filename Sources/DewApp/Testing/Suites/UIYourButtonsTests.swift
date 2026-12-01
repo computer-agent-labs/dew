@@ -134,19 +134,19 @@ extension UISuites {
       try await click("buttonEditor.search", "the panel's search")
       try await ctx.waitUntil("the search takes typing", timeout: 3) { w.firstResponder is NSTextView }
       let field = try ctx.unwrap(w.firstResponder as? NSTextView, "the search field")
-      field.insertText("lock page", replacementRange: field.selectedRange())
-      // Matched, not just suggested (with nothing typed a few are offered, Lock page among them): New page has gone.
-      try await ctx.waitUntil("Lock page is offered", timeout: 3) {
+      field.insertText("pin page", replacementRange: field.selectedRange())
+      // Matched, not just suggested (with nothing typed a few are offered, Pin page among them): New page has gone.
+      try await ctx.waitUntil("Pin page is offered", timeout: 3) {
         shown("buttonEditor.result.\(lock.rawValue)") && !shown("buttonEditor.result.\(CommandID.newPage.rawValue)")
       }
       ctx.capture(w, "buttons-customize-panel")
       E2EInput.pressNow(.returnKey, in: w)
-      try await ctx.waitUntil("⏎ added Lock page at the top bar's end", timeout: 3) { layout().topBar.last == .command(lock) }
+      try await ctx.waitUntil("⏎ added Pin page at the top bar's end", timeout: 3) { layout().topBar.last == .command(lock) }
       ctx.expect(app.buttonEditing.isEditing, "⏎ in the search didn't end customizing")
       field.selectAll(nil)
       field.insertText("rename page", replacementRange: field.selectedRange())
       try await ctx.waitUntil("Rename page is offered", timeout: 3) { shown("buttonEditor.result.\(rename.rawValue)") }
-      // Laid out first: a background run's window lays out late (Lock page, just added, reached the bar mid-drag).
+      // Laid out first: a background run's window lays out late (Pin page, just added, reached the bar mid-drag).
       w.contentView?.layoutSubtreeIfNeeded()
       w.displayIfNeeded()
       await ctx.sleep(0.5)
@@ -228,7 +228,7 @@ extension UISuites {
       }
       ctx.expect(env.shortcuts.displayShortcut(for: .toggleRightPanel) != nil, "split screen keeps its shortcut")
       try await click("topbar.own.\(lock.rawValue)", "the lock page button")
-      try await ctx.waitUntil("the button ran Lock page", timeout: 3) { tab.locked }
+      try await ctx.waitUntil("the button ran Pin page", timeout: 3) { tab.locked }
       env.run(.unlockMainPage)
       try await ctx.waitUntil("unlocked", timeout: 3) { !tab.locked }
       ctx.capture(w, "buttons-custom")
@@ -298,7 +298,7 @@ extension UISuites {
       // The "…" lists what folded, last-placed first to fold: a row runs its command.
       let place = shown("topbar.overflow.topBar") ? "topBar" : "titleBar"
       let folded = own.filter { !(place == "topBar" ? topShown : titleShown).contains($0) }
-      // The last-placed: it opens a modal (Lock page's toasts would stack over the sheet's buttons later on).
+      // The last-placed: it opens a modal (Pin page's toasts would stack over the sheet's buttons later on).
       let pick = try ctx.unwrap(folded.last, "a folded button of the person's")
       ctx.expect(pick == own.last, "the last-placed folded")
       ctx.capture(w, "buttons-overflow")
@@ -457,7 +457,7 @@ extension UISuites {
       for own in [CommandID.lockMainPage, .renameMainPage, .copyLinkMainPage] { app.buttonEditing.add(own, app: app) }
       // One button per command: offered again, it's refused (it's in the top bar).
       app.buttonEditing.add(.lockMainPage, to: .titleBar, app: app)
-      ctx.expect(!layout().titleBar.contains(.command(.lockMainPage)), "Lock page isn't added to a second place")
+      ctx.expect(!layout().titleBar.contains(.command(.lockMainPage)), "Pin page isn't added to a second place")
       try await ctx.waitUntil("three more", timeout: 3) { layout().topBar.filter(\.isOwn).count == 4 }
       ctx.expect(layout().canAdd(to: .topBar, counting: BarButtons.counting(app)), "the off one takes no place: room for a fourth")
       captureBoth: do {
@@ -967,17 +967,17 @@ extension UISuites {
       env.modals.present(.lazySearch(LazySearchRequest(filter: .command)))
       try await ctx.waitUntil("its command bar takes typing", timeout: 3) { w2.firstResponder is NSTextView }
       let field = try ctx.unwrap(w2.firstResponder as? NSTextView, "the command bar's field")
-      field.insertText("lock page", replacementRange: field.selectedRange())
+      field.insertText("pin page", replacementRange: field.selectedRange())
       await ctx.sleep(0.5)
       // The first window's key watch lets the second window's ⏎ through, not to the first window. Handed a real event
       // for the second window: in background runs a pressed key reaches the key window only.
       let enter = try ctx.unwrap(WindowInput.keyEvent(.keyDown, key: .returnKey, modifiers: [], in: w2), "a ⏎ in the second window")
       ctx.expect(first.buttonEditing.handle(enter) === enter, "the first window's customizing passes the second window's ⏎ on")
-      // What the command bar's ⏎ does: its highlighted row runs (here Lock page's).
+      // What the command bar's ⏎ does: its highlighted row runs (here Pin page's).
       let model = try ctx.unwrap(first.commandSystem?.currentLazySearchModel, "the command bar's model")
-      try await ctx.waitUntil("Lock page is listed", timeout: 3) { model.flatOptions.contains { $0.title == "Lock page" } }
-      model.choose(at: try ctx.unwrap(model.flatOptions.firstIndex { $0.title == "Lock page" }, "Lock page's row"))
-      try await ctx.waitUntil("⏎ ran Lock page in the second window", timeout: 4) { env.lastExecutedCommandID == .lockMainPage }
+      try await ctx.waitUntil("Pin page is listed", timeout: 3) { model.flatOptions.contains { $0.title == "Pin page" } }
+      model.choose(at: try ctx.unwrap(model.flatOptions.firstIndex { $0.title == "Pin page" }, "Pin page's row"))
+      try await ctx.waitUntil("⏎ ran Pin page in the second window", timeout: 4) { env.lastExecutedCommandID == .lockMainPage }
       env.run(.unlockMainPage)
       ctx.expect(first.buttonEditing.isEditing, "the first window still customizes")
       // The customizing window's own ⏎: the command bar's while it shows, else it ends customizing.
@@ -1481,7 +1481,7 @@ extension UISuites {
 
     // `dew buttons` (and Dew Agent's buttons tool, which runs it after its card): the same layout Customize Buttons sets, with
     // a toast and its Undo; its refusals; a change through dew mcp is the person's, and Dew Agent's only with its card's yes.
-    s.test("your buttons: dew buttons add puts Lock page in the top bar and Undo takes it back; through dew mcp only after Dew Agent's card",
+    s.test("your buttons: dew buttons add puts Pin page in the top bar and Undo takes it back; through dew mcp only after Dew Agent's card",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
@@ -1504,12 +1504,12 @@ extension UISuites {
       ctx.expect(listed.status == 0 && listed.stdout.contains("Top bar (top): Focus mode, Downloads (when needed), Side page")
                  && listed.stdout.contains("Hidden: none"), "dew buttons lists each place", listed.stdout + listed.stderr)
 
-      let added = await dew("buttons", "add", "Lock", "page")
-      try ctx.require(added.status == 0, "dew buttons add Lock page", added.stderr)
-      ctx.expectEqual(added.stdout, "Added Lock page to the top bar", "it says what changed")
-      ctx.expectEqual(app.preferences.buttonLayout.topBar.last, .command(lock), "Lock page at the top bar's end")
+      let added = await dew("buttons", "add", "Pin", "page")
+      try ctx.require(added.status == 0, "dew buttons add Pin page", added.stderr)
+      ctx.expectEqual(added.stdout, "Added Pin page to the top bar", "it says what changed")
+      ctx.expectEqual(app.preferences.buttonLayout.topBar.last, .command(lock), "Pin page at the top bar's end")
       try await ctx.waitUntil("its button drawn in the top bar", timeout: 3) { E2EViewFrames.frame(ownID, in: w) != nil }
-      ctx.expect(app.toasts.visibleToasts.contains { $0.title == "Added Lock page to the top bar" && $0.action?.title == "Undo" },
+      ctx.expect(app.toasts.visibleToasts.contains { $0.title == "Added Pin page to the top bar" && $0.action?.title == "Undo" },
                  "a toast with Undo", app.toasts.visibleToasts.map(\.title).joined(separator: ", "))
       ctx.capture(w, "dew-buttons-added")
       // Undo (the toast's, ⌘Z's command) takes it back.
@@ -1523,7 +1523,7 @@ extension UISuites {
       ctx.expect(back.status == 1 && back.stderr.contains("stay at the title bar's left"), "back and forward stay", back.stderr)
       let shown = await dew("buttons", "show", "downloads")
       ctx.expect(shown.status == 0 && shown.stdout.contains("Nothing changed"), "already shown: nothing to do", shown.stdout + shown.stderr)
-      let bad = await dew("buttons", "add", "Lock", "page", "--in", "menu")
+      let bad = await dew("buttons", "add", "Pin", "page", "--in", "menu")
       ctx.expectEqual(bad.status, 2, "--in takes top, pill or sidebar")
       let moved = await dew("buttons", "move", "Focus", "mode", "--in", "pill", "--after", "reload")
       ctx.expect(moved.status == 0 && app.preferences.buttonLayout.titleBar == [.builtIn(.backForward), .builtIn(.reload), .builtIn(.focusMode), .builtIn(.copyLink)],
@@ -1532,15 +1532,15 @@ extension UISuites {
       ctx.expectEqual(app.preferences.buttonLayout, .standard, "Dew's own buttons back")
 
       // Through dew mcp a change is the person's: refused, and only Dew Agent's card lets one through.
-      let agent = await dew("buttons", "add", "Lock", "page", mcp: true)
+      let agent = await dew("buttons", "add", "Pin", "page", mcp: true)
       ctx.expect(agent.status != 0 && agent.stderr.contains("only the person"), "an agent's change is refused", agent.stderr)
       ctx.expectEqual(app.preferences.buttonLayout, .standard, "nothing changed")
       ctx.expectEqual(await dew("buttons", "list", mcp: true).status, 0, "an agent can list them")
-      let toastsBefore = app.toasts.visibleToasts.filter { $0.title == "Added Lock page to the top bar" }.count
-      let allowed = await DewCommands.$buttonsAllowedOnCard.withValue(true) { await dew("buttons", "add", "Lock", "page", mcp: true) }
+      let toastsBefore = app.toasts.visibleToasts.filter { $0.title == "Added Pin page to the top bar" }.count
+      let allowed = await DewCommands.$buttonsAllowedOnCard.withValue(true) { await dew("buttons", "add", "Pin", "page", mcp: true) }
       ctx.expect(allowed.status == 0 && app.preferences.buttonLayout.topBar.last == .command(lock), "with the card's yes, it's made", allowed.stderr)
       // Its Undo is the chat's step: no toast (or ⌘Z) of its own beside it.
-      ctx.expect(app.toasts.visibleToasts.filter { $0.title == "Added Lock page to the top bar" }.count <= toastsBefore,
+      ctx.expect(app.toasts.visibleToasts.filter { $0.title == "Added Pin page to the top bar" }.count <= toastsBefore,
                  "Dew Agent's change shows no toast of its own")
     }
 

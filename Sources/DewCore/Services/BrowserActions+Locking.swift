@@ -75,8 +75,8 @@ extension BrowserActions {
     guard notify else { return }
     let title = tab.titleForTabRow
     let suffix = title.isEmpty ? "" : ": \(title)"
-    fx.present(toast: .init(title: tab.locked ? "Locked Page\(suffix)" : "Unlocked\(suffix)", subtitle: tab.url?.host(),
-                            icon: tab.locked ? "lock.fill" : "lock.open.fill", sentiment: tab.locked ? .positive : .neutral,
+    fx.present(toast: .init(title: tab.locked ? "Pinned\(suffix)" : "Unpinned\(suffix)", subtitle: tab.url?.host(),
+                            icon: tab.locked ? "pin.fill" : "pin.slash.fill", sentiment: tab.locked ? .positive : .neutral,
                             primary: !tab.displayInSideView, showsUndo: undoable))
   }
 
@@ -84,8 +84,8 @@ extension BrowserActions {
     if locked, tabs.contains(where: { $0.workspace?.isQuick == true }) { return refuseLockInQuick() }
     let targets = TabLockingUseCase.selectionToLock(from: tabs)
     let undoable = setLocked(locked, targets)
-    fx.present(toast: .init(title: " \(targets.count) \(targets.count == 1 ? "page" : "pages") \(locked ? "locked" : "unlocked")",
-                            icon: locked ? "lock.fill" : "lock.open.fill", showsUndo: undoable))
+    fx.present(toast: .init(title: " \(targets.count) \(targets.count == 1 ? "page" : "pages") \(locked ? "pinned" : "unpinned")",
+                            icon: locked ? "pin.fill" : "pin.slash.fill", showsUndo: undoable))
   }
 
   /// Locks or unlocks `tabs` and puts each in its place (`relocate`), in the order they show. One Undo for all of them:
@@ -144,7 +144,7 @@ extension BrowserActions {
     }
     guard !snapshots.isEmpty else { return false }
     // Each workspace's lock snapshot: its whole list.
-    fx.registerUndo(title: locked ? "Locked" : "Unlocked", menuName: locked ? "Lock" : "Unlock", stack: false, scope: .orderOf(workspaces),
+    fx.registerUndo(title: locked ? "Pinned" : "Unpinned", menuName: locked ? "Pin" : "Unpin", stack: false, scope: .orderOf(workspaces),
                     undo: { for snapshot in snapshots { snapshot.restore(keepingAdditions: true) } }, cleanup: nil)
     return true
   }
@@ -243,11 +243,11 @@ extension BrowserActions {
     let count = workspace.tabs.filter { $0.folderID == folder.id && FolderLayout.isMain($0) && $0.parent == nil }.count
     if !workspace.isPrivate { Analytics.capture(.pageLockChanged(locked: locked, pages: count, folder: true)) }
     moveAcrossHairline(folder, locked: locked, in: workspace)
-    fx.registerUndo(title: locked ? "Folder locked" : "Folder unlocked", menuName: locked ? "Lock Folder" : "Unlock Folder", stack: false,
+    fx.registerUndo(title: locked ? "Folder pinned" : "Folder unpinned", menuName: locked ? "Pin Folder" : "Unpin Folder", stack: false,
                     scope: .orderOf([workspace]), undo: { snapshot.restore(keepingAdditions: true) }, cleanup: nil)
-    fx.present(toast: .init(title: "\(locked ? "Locked" : "Unlocked") “\(folder.displayName)”",
+    fx.present(toast: .init(title: "\(locked ? "Pinned" : "Unpinned") “\(folder.displayName)”",
                             subtitle: count == 0 ? nil : "\(count) \(count == 1 ? "page" : "pages")",
-                            icon: locked ? "lock.fill" : "lock.open.fill", sentiment: locked ? .positive : .neutral,
+                            icon: locked ? "pin.fill" : "pin.slash.fill", sentiment: locked ? .positive : .neutral,
                             primary: true, showsUndo: true))
   }
 
@@ -270,7 +270,7 @@ extension BrowserActions {
 
   /// Lock in Quick: refused, with `moveOutOfQuickFirst`.
   private func refuseLockInQuick() {
-    fx.present(toast: .init(title: "Lock is off in \(Workspace.quickTitle)", subtitle: Self.moveOutOfQuickFirst, icon: "hand.raised.fill", sentiment: .negative))
+    fx.present(toast: .init(title: "Pinning is off in \(Workspace.quickTitle)", subtitle: Self.moveOutOfQuickFirst, icon: "hand.raised.fill", sentiment: .negative))
   }
 
   // MARK: Existing data

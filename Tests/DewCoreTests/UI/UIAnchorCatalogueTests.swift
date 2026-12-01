@@ -151,7 +151,7 @@ final class UIAnchorCatalogueTests: XCTestCase {
     XCTAssertEqual(UIAnchors.describe("settings.preview-links"), "Show a link's address on hover, in Settings › Pages & Links.")
     XCTAssertEqual(UIAnchors.describe("settings.notifications"), "Notifications from workspaces, in Settings › Websites.")
     XCTAssertEqual(UIAnchors.describe("settings.locked-pages-first"),
-                   "Keep locked pages on top, in Settings › Pages & Links (with Classic sidebar on).")
+                   "Keep pinned pages on top, in Settings › Pages & Links (with Classic sidebar on).")
     XCTAssertEqual(UIAnchors.describe("settings.expert-mode"), "Expert Mode, in the Shortcuts cheat sheet.")
     XCTAssertNil(UIAnchors.describe("settings.reduce-hints"), "a setting without a control has no anchor")
     XCTAssertNotNil(UIAnchors.describe("settings.ai"))

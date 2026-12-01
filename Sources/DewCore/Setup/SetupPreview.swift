@@ -102,7 +102,7 @@ public struct SetupPreview {
       var detail = names.joined(separator: ", ")
       let removed = swaps.flatMap(\.removed).map { Self.siteName($0) }
       if !removed.isEmpty { detail += " · moves " + removed.joined(separator: ", ") + " to pages" }
-      applets = Extra(title: "Pinned pages", detail: detail, why: swaps.compactMap(\.why).first)
+      applets = Extra(title: "Favorites", detail: detail, why: swaps.compactMap(\.why).first)
     }
     if !change.rules.isEmpty {
       let names = Dictionary(change.workspaces.map { ($0.key, $0.title) }, uniquingKeysWith: { a, _ in a })
@@ -223,7 +223,7 @@ extension SetupChange {
     var parts: [String?] = [total > 0 ? "\(total) \(total == 1 ? "workspace" : "workspaces")" + (newWorkspaces > 0 ? " (\(newWorkspaces) new)" : "") : nil]
     parts += [count(movedPages, "page moved", "pages moved"), count(newPages, "page from your bookmarks", "pages from your bookmarks"),
               count(folders, "folder", "folders"),
-              count(addedApplets, "pinned page", "pinned pages"), count(rules.count, "link rule", "link rules"),
+              count(addedApplets, "favorite", "favorites"), count(rules.count, "link rule", "link rules"),
               count(archive.count, "archived", "archived")]
     return (parts.compactMap { $0 } + ["closes nothing"]).joined(separator: " · ")
   }
@@ -299,7 +299,7 @@ extension SetupChange {
     if let rule = rules.first, let target = workspaces.first(where: { $0.key == rule.workspaceKey }) {
       tips.append("Links to \(rule.rule.text) from Slack, Mail and other apps now open in \(target.title).")
     }
-    if addedApplets > 0 { tips.append("Pinned pages sit at the top of the sidebar in every workspace: one click opens them.") }
+    if addedApplets > 0 { tips.append("Favorites sit at the top of the sidebar in every workspace: one click opens them.") }
     if workspaces.count > 1, let steps = ShortcutSentences.workspaceSteps(above: keys(.previousWorkspace), below: keys(.nextWorkspace)) {
       tips.append(steps)
     }
@@ -431,9 +431,9 @@ extension SetupPreview {
     if !effective.rules.isEmpty { parts.append("Links open in their workspace") }
     let added = effective.addedApplets
     if added > 0 {
-      parts.append("\(added) \(added == 1 ? "pinned page" : "pinned pages")")
+      parts.append("\(added) \(added == 1 ? "favorite" : "favorites")")
     } else if !effective.applets.isEmpty {
-      parts.append("Pinned pages updated")
+      parts.append("Favorites updated")
     }
     if !effective.archive.isEmpty { parts.append("\(effective.archive.count) archived") }
     return ChatSummary(tiles: tiles, more: more, line: parts.isEmpty ? nil : parts.joined(separator: " · "), headline: effective.headline,

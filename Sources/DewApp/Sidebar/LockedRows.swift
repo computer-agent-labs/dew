@@ -23,11 +23,11 @@ private func lockFade(_ layers: [CALayer?]) {
 }
 
 /// The lock a line starts with while pages are above it (`LockLineMark`): lock.fill, 11 pt medium, primary at 65 %, centred
-/// in a favicon's box the line's 22 pt high; pointed at, "Pages above this line are locked. Done and Clear leave them." at its
+/// in a favicon's box the line's 22 pt high; pointed at, "Pages above this line are pinned. Done and Clear leave them." at its
 /// trailing side (not while Main's line is under the workspace row's panel).
 @MainActor
 final class LockLineMark: NSView {
-  static let tip = "Pages above this line are locked. Done and Clear leave them."
+  static let tip = "Pages above this line are pinned. Done and Clear leave them."
   private let glyph = StillLayer()
   private let coverable: Bool
   private var lockTip: ToolTip?
@@ -60,7 +60,7 @@ final class LockLineMark: NSView {
     let launchTally = LaunchTally.begin()
     defer { LaunchTally.end("lockLineMark.layout", launchTally) }
     super.layout()
-    guard let image = SymbolImages.image("lock.fill", pointSize: 11, weight: .medium, color: ink, appearance: effectiveAppearance,
+    guard let image = SymbolImages.image("pin.fill", pointSize: 11, weight: .medium, color: ink, appearance: effectiveAppearance,
                                         scale: window?.backingScaleFactor ?? 2) else { return }
     image.apply(to: glyph)
     glyph.bounds = CGRect(origin: .zero, size: image.size)
@@ -109,7 +109,7 @@ private final class LockLine {
 final class LockDropHint: NSView {
   private let line = LockLine()
   private let glyph = StillLayer()
-  private let label = Label(labelWithString: "Drop above to lock")
+  private let label = Label(labelWithString: "Drop above to pin")
   private var targeted = false
   private var accent: NSColor = .controlAccentColor
 
@@ -158,7 +158,7 @@ final class LockDropHint: NSView {
     label.textColor = ink
     label.frame = CGRect(x: end - textWidth - 2, y: ((bounds.height - size.height) / 2).rounded(), width: ceil(size.width), height: size.height)
     var groupStart = end - textWidth
-    if let image = SymbolImages.image("lock.fill", pointSize: 11, weight: .medium, color: ink, appearance: appearance,
+    if let image = SymbolImages.image("pin.fill", pointSize: 11, weight: .medium, color: ink, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       image.apply(to: glyph)
       glyph.bounds = CGRect(origin: .zero, size: image.size)
@@ -224,7 +224,7 @@ final class SideLockLine: NSView {
   private let plate = StillLayer()
   private let mark: LockLineMark
   private let line = LockLine()
-  private let label = Label(labelWithString: "Drop to lock")
+  private let label = Label(labelWithString: "Drop to pin")
   /// The line's own 22 pt, where its e2e frame is.
   private let frameHost = PassThroughView()
   private var observation: StateObservation?
@@ -250,7 +250,7 @@ final class SideLockLine: NSView {
     ViewAnchors.tag(frameHost, "sidebar.sideLockLine")
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
-    setAccessibilityLabel("Locked side pages are above this line")
+    setAccessibilityLabel("Pinned side pages are above this line")
     shown = Shown(app)
     observation = StateObservation(value: { [weak self] in self.map { Shown($0.app) } ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
@@ -361,7 +361,7 @@ final class SideLockLine: NSView {
 /// (`showOnAppear`), waiting its lane's full delay (`.dewToolTipLane()`).
 @MainActor
 final class LockDropArea: NSView {
-  static let tip = "Locked pages stay open above this line. Done and Clear leave them."
+  static let tip = "Pinned pages stay open above this line. Done and Clear leave them."
   private let app: AppState
   private let preview: Bool
   /// The list's workspace (`LockDropAreaCell(workspace:)`); nil: the window's current one.
@@ -371,7 +371,7 @@ final class LockDropArea: NSView {
   private var lockTip: ToolTip?
   private let outline = DropOutline()
   private let glyph = StillLayer()
-  private let label = Label(labelWithString: "Drop here to lock")
+  private let label = Label(labelWithString: "Drop here to pin")
   /// The outline's rect, where its e2e frame is.
   private let frameHost = PassThroughView()
   private var observation: StateObservation?
@@ -472,7 +472,7 @@ final class LockDropArea: NSView {
     label.textColor = ink
     let size = label.intrinsicContentSize
     var glyphWidth: CGFloat = 0
-    let image = SymbolImages.image("lock.fill", pointSize: 11, weight: .semibold, color: ink, appearance: appearance,
+    let image = SymbolImages.image("pin.fill", pointSize: 11, weight: .semibold, color: ink, appearance: appearance,
                                   scale: window?.backingScaleFactor ?? 2)
     if let image { glyphWidth = image.size.width + 6 }
     // The text's own width (a label's natural width carries 2 pt either side), as wide as the area lets it be.

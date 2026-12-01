@@ -997,7 +997,7 @@ final class MiniWindowActions: NSView {
     tips = [
       ToolTip(on: done, app: app) { [weak self] in
         guard let self else { return [] }
-        if self.tab.locked { return [DewToolTip("Locked: back to the main window", shortcut: self.app.keycaps(.doneMainPage))] }
+        if self.tab.locked { return [DewToolTip("Pinned: back to the main window", shortcut: self.app.keycaps(.doneMainPage))] }
         let back = self.tab.isApplet || self.app.effects.miniWindows.showsAlreadyOpenPage(self.tab)
         return [DewToolTip(back ? "Done: back to the main window" : "Mark as done", shortcut: self.app.keycaps(.doneMainPage))]
       },
@@ -1074,7 +1074,7 @@ final class MiniWindowActions: NSView {
     let box = CGRect(x: Metrics.tabPadding, y: Metrics.tabPadding, width: bounds.width - 2 * Metrics.tabPadding,
                      height: Metrics.tabPillHeight - 2 * Metrics.tabPadding)
     var x = box.minX
-    done.shownSymbol = locked ? "lock.fill" : "checkmark"
+    done.shownSymbol = locked ? "pin.fill" : "checkmark"
     done.frame = CGRect(x: x, y: box.minY, width: w, height: box.height)
     x += w
     for d in dividers { d.backgroundColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance) }

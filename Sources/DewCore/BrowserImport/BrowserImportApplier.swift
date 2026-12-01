@@ -6,11 +6,11 @@ import GRDB
 /// - history → history items + visits (score 100 per visit, like a real visit), de-duplicated on (URL, time) so a
 ///   re-import adds nothing;
 /// - bookmarks → Shelves (`shelveBookmarks`: a shelf per folder, "Bar" and "Other" for loose pages, the Reading List to
-///   Unsorted; no history items, no tags); a bookmarks bar with fewer than 30 pages also becomes a "Favorites" ⭐️
+///   Unsorted; no history items, no tags); a bookmarks bar with fewer than 30 pages also becomes a "Bookmarks bar" ⭐️
 ///   workspace;
 /// - open tabs → one workspace per window / Arc or Zen space (pinned → locked pages, folders → folders, the folders in
 ///   them → dividers, split views → side pages);
-/// - Arc favorites / Zen essentials → applets (the shared set; what doesn't fit goes in a "Favorites" folder of the
+/// - Arc favorites / Zen essentials → applets (the shared set; what doesn't fit goes in a "More favorites" folder of the
 ///   first new workspace, locked);
 /// - cookies → `cookieSink` (the engine's `setCookies`) with every attribute, in batches;
 /// - passwords → `passwordSink` (Dew Keychain).
@@ -84,32 +84,35 @@ public struct BrowserImportApplier {
     }
 
     var created: [Workspace] = []
-    if let bookmarks, let favorites = favoritesWorkspace(bookmarks, icons: icons) { created.append(favorites) }
+    let bar = bookmarks.flatMap { favoritesWorkspace($0, icons: icons) }
+    if let bar { created.append(bar) }
     var unnamedFolders: [UUID] = []
     created += payload.session.map { makeWorkspace($0, icons: icons, unnamedFolders: &unnamedFolders) }
     // Another profile's: on that profile, and named so (a browser's windows; Arc's and Zen's spaces keep their names).
     if let profile, !profile.isPersonal {
       for workspace in created {
         workspace.profileID = profile.id
-        if workspace.title == "Favorites" || !payload.browser.importsSpaces {
+        if workspace === bar || !payload.browser.importsSpaces {
           workspace.title = "\(workspace.title ?? "") (\(profile.name))"
         }
       }
     }
     // A second import of the same windows or spaces (setup's import, then Import from Browser; or the same browser
     // twice) adds nothing for them: history and bookmarks already de-duplicate.
-    created.removeAll(where: isAlreadyImported)
-    // Favorites past the applet places that an earlier import already made locked pages (its "Favorites" folder) don't
-    // come in again: with every space already imported, they'd make a new "Favorites" workspace each time.
-    // Only the target profile's workspaces: another profile's favorites go in its own Favorites folder.
+    // The bar's workspace was "Favorites" (and "Favorites (profile)") before Favorites named the tiles: an import from then
+    // counts as this one.
+    created.removeAll { isAlreadyImported($0, alsoNamed: $0 === bar ? Self.earlierBarTitle($0.title) : nil) }
+    // Favorites past the applet places that an earlier import already made pinned pages (its "More favorites" folder)
+    // don't come in again: with every space already imported, they'd make a new "More favorites" workspace each time.
+    // Only the target profile's workspaces: another profile's favorites go in its own "More favorites" folder.
     let targetProfileID = profile.flatMap { $0.isPersonal ? nil : $0.id }
     let lockedPages = Set(library.workspacesArray.filter { $0.profileID == targetProfileID }.flatMap(\.tabs).filter(\.locked)
       .compactMap { ($0.lockedURL ?? $0.url).map(Self.pageKey) })
     let appletScope: AppletScope = profile.map { $0.isPersonal ? .shared : .profile($0.id) } ?? .shared
     let overflow = addApplets(payload.applets, in: appletScope, icons: icons, summary: &summary).filter { !lockedPages.contains(Self.pageKey($0.url)) }
     if !overflow.isEmpty {
-      let favoritesTitle = profile.map { $0.isPersonal ? "Favorites" : "Favorites (\($0.name))" } ?? "Favorites"
-      let folderTarget = created.first { !payload.session.isEmpty && $0.title != favoritesTitle } ?? {
+      let favoritesTitle = profile.map { $0.isPersonal ? "More favorites" : "More favorites (\($0.name))" } ?? "More favorites"
+      let folderTarget = created.first { !payload.session.isEmpty && $0 !== bar && $0.title != favoritesTitle } ?? {
         let workspace = Workspace(title: favoritesTitle, icon: "⭐️")
         if let profile, !profile.isPersonal { workspace.profileID = profile.id }
         created.append(workspace)
@@ -202,9 +205,9 @@ public struct BrowserImportApplier {
     return overflow
   }
 
-  /// Favorites past the applet places: locked pages in a "Favorites" folder at the top of `workspace`.
+  /// Favorites past the applet places: pinned pages in a "More favorites" folder (not "Favorites": that's the tiles) at the top of `workspace`.
   func addFavoritesFolder(_ sources: [ImportedSessionTab], to workspace: Workspace, icons: ImportedPageIcons = ImportedPageIcons()) {
-    let folder = PageFolder(name: "Favorites", icon: "star.fill")
+    let folder = PageFolder(name: "More favorites", icon: "star.fill")
     workspace.insertFolder(folder)
     for (offset, source) in sources.enumerated() {
       let tab = BrowserTab(url: source.url, title: source.title ?? "")
@@ -224,14 +227,24 @@ public struct BrowserImportApplier {
   /// The library already has a workspace of this name holding every page of `workspace` (it came from an earlier
   /// import, maybe rearranged since; an empty space, any of that name). A window that gained pages, or a renamed
   /// workspace, still comes in.
-  func isAlreadyImported(_ workspace: Workspace) -> Bool {
+  func isAlreadyImported(_ workspace: Workspace, alsoNamed earlier: String? = nil) -> Bool {
     let pages = Set(workspace.tabs.compactMap { ($0.lockedURL ?? $0.url).map(Self.pageKey) })
     guard let title = workspace.title else { return false }
+    let titles = [title] + (earlier.map { [$0] } ?? [])
     return library.workspacesArray.contains { existing in
-      existing !== workspace && existing.profileID == workspace.profileID && existing.title?.caseInsensitiveCompare(title) == .orderedSame
+      existing !== workspace && existing.profileID == workspace.profileID
+        && titles.contains { existing.title?.caseInsensitiveCompare($0) == .orderedSame }
         && pages.isSubset(of: Set(existing.tabs.compactMap { ($0.lockedURL ?? $0.url).map(Self.pageKey) }))
     }
   }
+
+  /// The bookmarks bar's workspace as earlier imports named it: "Favorites", "Favorites (Work)".
+  static func earlierBarTitle(_ title: String?) -> String? {
+    guard let title, title.hasPrefix(barTitle) else { return nil }
+    return "Favorites" + title.dropFirst(barTitle.count)
+  }
+
+  static let barTitle = "Bookmarks bar"
 
   nonisolated static func pageKey(_ url: URL) -> String {
     var string = url.absoluteString.lowercased()
@@ -342,11 +355,11 @@ public struct BrowserImportApplier {
     return (plan.pages, plan.shelves)
   }
 
-  /// The bookmarks bar as a "Favorites" ⭐️ workspace when it holds 1–29 pages (old behaviour).
+  /// The bookmarks bar as a "Bookmarks bar" ⭐️ workspace when it holds 1–29 pages (old behaviour).
   func favoritesWorkspace(_ bookmarks: ImportedBookmarks, icons: ImportedPageIcons = ImportedPageIcons()) -> Workspace? {
     let favorites = bookmarks.bar.flatMap { $0.flattened() }.filter { BrowserImporter.isImportableURL($0.bookmark.url) }
     guard !favorites.isEmpty, favorites.count < Self.favoritesWorkspaceLimit else { return nil }
-    let workspace = Workspace(title: "Favorites", icon: "⭐️")
+    let workspace = Workspace(title: Self.barTitle, icon: "⭐️")
     for favorite in favorites {
       guard let url = URL(string: favorite.bookmark.url) else { continue }
       let tab = BrowserTab(url: url, title: favorite.bookmark.title)

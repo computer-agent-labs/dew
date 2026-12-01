@@ -128,8 +128,8 @@ extension Commands {
       // Set Up with Dew: the whole browser laid out (workspaces, folders, applets, links from other apps), checked on a
       // preview and applied once.
       CommandDefinition(.setUpWithDew, fixedRow: {
-        CommandRow(title: "Set Up with Dew", subtitle: "organise your workspaces, folders and pinned pages", icon: .symbol("sparkles.rectangle.stack"),
-                   category: .workspaces, keywords: "setup set up organise organize arrange layout workspaces folders pinned pages applets dewAgent tidy sort import",
+        CommandRow(title: "Set Up with Dew", subtitle: "organise your workspaces, folders and favorites", icon: .symbol("sparkles.rectangle.stack"),
+                   category: .workspaces, keywords: "setup set up organise organize arrange layout workspaces folders favorites pinned pages applets dewAgent tidy sort import",
                    priority: .medium)
       }) { inv in inv.context.performAIAction(.setUp, tabID: inv.context.activeTabID) },
 
@@ -164,7 +164,7 @@ public extension CommandEnvironment {
     let count = context.clearablePageCount(inWorkspace: workspace.id)
     modals.present(.sensitiveOperation(SensitiveOperation(
       title: "sweep sweep",
-      message: "**\(count.description + " page".pluralize(count: count))** in **\(IconText.titleWithIcon(workspace))** will be marked as done. \nDon't worry, locked pages\(LockedSection.isEnabled ? " and everything above the line" : "") will be spared.",
+      message: "**\(count.description + " page".pluralize(count: count))** in **\(IconText.titleWithIcon(workspace))** will be marked as done. \nDon't worry, pinned pages\(LockedSection.isEnabled ? " and everything above the line" : "") will be spared.",
       icon: .symbol("🧹"),
       buttons: [
         ModalButton(title: "Clean up", icon: .symbol("tornado"), style: .mainAction) { [weak self] in self?.context.clearWorkspace(workspace.id) },

@@ -177,7 +177,7 @@ final class BrowserImportReaderTests: XCTestCase {
   /// pinned groups locked (a group in a group by its path), open groups folders (an unnamed one "Group 1", for Dew Agent to
   /// name), the last pane of a split to the side, pins at their pinned address with their custom names. Top Apps tiles
   /// are applets, once each across the profiles sharing them, a tile folder's flattened; a profile on the same data
-  /// with Top Apps of its own gets them as locked pages in a "Favorites" folder at its top. A profile with no window
+  /// with Top Apps of its own gets them as locked pages in a "More favorites" folder at its top. A profile with no window
   /// brings its parked pins. Another folder's profile, a blank tab and a private profile stay out. The profile picker
   /// shows Ardia's names, the summary Ardia's words.
   func testArdiaProfilesTopAppsPinnedGroupsAndSplits() throws {
@@ -206,7 +206,7 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(payload.applets[1].title, "Mail", "a pin still at its address keeps its title")
     XCTAssertEqual(payload.session[1].tabs.map { "\($0.url.host ?? "") \($0.locked)" }, ["video.example.com true", "encyclopedia.example.com false"])
     XCTAssertEqual(payload.session[2].tabs.map { "\($0.url.host ?? "") \($0.folders)" },
-                   ["weather.example.com [\"Favorites\"]", "maps.example.com []", "trip.example.com [\"Trips\"]"],
+                   ["weather.example.com [\"More favorites\"]", "maps.example.com []", "trip.example.com [\"Trips\"]"],
                    "parked pins, its own Top App in Favorites, its group a locked folder")
     XCTAssertTrue(payload.session[2].tabs.allSatisfy(\.locked))
     XCTAssertEqual(importer().scan(browser: .ardia).summary, "3 profiles · 8 pinned · 3 top apps")

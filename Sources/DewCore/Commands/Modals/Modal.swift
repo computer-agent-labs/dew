@@ -380,7 +380,7 @@ public enum Modal: Equatable {
     case .setSearchEngine: return "Set search engine"
     case .displayCapturePermissionPrompt: return "Request display capture permission"
     case .accountPreferences: return "Account preferences"
-    case .editLockedUrl: return "Edit locked URL"
+    case .editLockedUrl: return "Edit pinned URL"
     case .askForName: return "Ask for name"
     case .quitting: return "Quitting"
     case .archivedWorkspaces: return "Archived workspaces"
@@ -389,7 +389,7 @@ public enum Modal: Equatable {
     case .shelfPicker: return "Pick a shelf"
     case .deleteWorkspace: return "Delete workspace"
     case .signIn: return "Sign in"
-    case .appletPicker: return "Add a pinned page"
+    case .appletPicker: return "Add a favorite"
     case .report(let request): return request.kind == .idea ? "Suggest an idea" : "Report a problem"
     case .reports: return "Your reports"
     }

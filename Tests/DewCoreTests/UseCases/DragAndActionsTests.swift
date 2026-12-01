@@ -963,7 +963,7 @@ final class BrowserActionsTests: XCTestCase {
     let a = tab("a"); a.locked = true
     actions.removeTab(a)
     XCTAssertEqual(order, ["a"])
-    XCTAssertEqual(effects.confirmations.last?.title, "It's locked!")
+    XCTAssertEqual(effects.confirmations.last?.title, "It's pinned")
     effects.confirmations.last?.buttons.first?.action()
     XCTAssertFalse(a.locked)
 

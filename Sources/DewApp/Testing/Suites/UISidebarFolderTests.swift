@@ -27,7 +27,7 @@ extension UISuites {
       let last = try ctx.unwrap(await ctx.rowFrame(d, try ctx.unwrap(t.order.last, "the last page")), "the last row")
       let point = NSPoint(x: last.midX, y: last.minY - 70)
       let menu = try ctx.unwrap(Self.contextMenu(at: point, in: w), "a menu on the list's empty space")
-      ctx.expectEqual(menu.items.map(\.title), ["New Page", "New Folder", "New Locked Folder"], "the empty space's menu")
+      ctx.expectEqual(menu.items.map(\.title), ["New Page", "New Folder", "New Pinned Folder"], "the empty space's menu")
       menu.performActionForItem(at: try ctx.unwrap(menu.items.firstIndex { $0.title == "New Folder" }, "New Folder"))
       let folder = try ctx.unwrap(workspace.folders.first, "a folder")
       ctx.expectEqual(app.sidebar.renamingFolderItemID, folder.id, "its name ready to type")

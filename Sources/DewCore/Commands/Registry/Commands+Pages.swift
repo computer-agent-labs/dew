@@ -147,14 +147,14 @@ extension Commands {
       },
 
       CommandDefinition(.goBackToMainLockedUrl, row: { env in
-        CommandRow(title: "Reset page to locked URL", subtitle: pageSubtitle(env, secondary: false, selectionAware: false), icon: .symbol("lock.rotation"),
+        CommandRow(title: "Reset page to pinned URL", subtitle: pageSubtitle(env, secondary: false, selectionAware: false), icon: .symbol("arrow.uturn.backward"),
                    disabled: env.context.primaryTab.map { !$0.canGoBackToLockedURL } ?? true, category: .webNavigation, keywords: "go back", priority: .medium)
       }) { inv in
         inv.withSelectionTarget(.miniWindowAndPrimaryTab) { target in inv.context.goBackToLockedURL(target.tabIDs) }
       },
 
       CommandDefinition(.goBackToSideLockedUrl, row: { env in
-        CommandRow(title: "Reset side page to locked URL", subtitle: pageSubtitle(env, secondary: true, selectionAware: false), icon: .symbol("lock.rotation"),
+        CommandRow(title: "Reset side page to pinned URL", subtitle: pageSubtitle(env, secondary: true, selectionAware: false), icon: .symbol("arrow.uturn.backward"),
                    disabled: env.context.secondaryTab.map { !$0.canGoBackToLockedURL } ?? true, shiftOption: true, category: .webNavigation,
                    keywords: "go back", priority: .medium)
       }) { inv in
@@ -162,7 +162,7 @@ extension Commands {
       },
 
       CommandDefinition(.editLockedUrl, row: { env in
-        CommandRow(title: "Edit locked URL", subtitle: pageSubtitle(env, secondary: false, selectionAware: false), icon: .symbol("lock.doc"),
+        CommandRow(title: "Edit pinned URL", subtitle: pageSubtitle(env, secondary: false, selectionAware: false), icon: .symbol("pencil"),
                    disabled: env.context.primaryTab.map { !$0.isLocked } ?? true, category: .customization, keywords: "go back", priority: .low)
       }) { inv in
         guard let tabID = inv.tabID(.primaryTab) else { return }
@@ -170,7 +170,7 @@ extension Commands {
       },
 
       CommandDefinition(.editSideLockedUrl, row: { env in
-        CommandRow(title: "Edit locked side URL", subtitle: pageSubtitle(env, secondary: true, selectionAware: false), icon: .symbol("lock.doc"),
+        CommandRow(title: "Edit pinned side URL", subtitle: pageSubtitle(env, secondary: true, selectionAware: false), icon: .symbol("pencil"),
                    disabled: env.context.secondaryTab.map { !$0.isLocked } ?? true, shiftOption: true, category: .customization,
                    keywords: "go back", priority: .low)
       }) { inv in
@@ -214,7 +214,7 @@ public extension CommandEnvironment {
     }
     guard showLockWarning else { return }
     let children = tab.childIDs.compactMap(context.tab).filter { !$0.isPendingDeletion && !$0.isLocked }
-    var buttons = [ModalButton(title: "Unlock", style: .mainAction) { [weak self] in self?.context.setTabLocked([tabID], locked: false) }]
+    var buttons = [ModalButton(title: "Unpin", style: .mainAction) { [weak self] in self?.context.setTabLocked([tabID], locked: false) }]
     if !children.isEmpty {
       buttons.append(ModalButton(title: "Mark \(children.count) \("subpage".pluralize(count: children.count)) as done",
                                  keyboardShortcuts: shortcuts.keycaps(for: tab.isInSideView ? .doneSideSubPages : .doneMainSubPages),
@@ -228,8 +228,8 @@ public extension CommandEnvironment {
         self.modals.dismiss()
       })
     }
-    modals.present(.sensitiveOperation(SensitiveOperation(title: "It's locked!", message: "You need to unlock this page before marking it as done!",
-                                                          icon: .symbol("lock.fill"), buttons: buttons)))
+    modals.present(.sensitiveOperation(SensitiveOperation(title: "It's pinned", message: "Unpin it to mark it done.",
+                                                          icon: .symbol("pin.fill"), buttons: buttons)))
   }
 
   /// Close every non-locked, non-pending child page.

@@ -53,7 +53,7 @@ enum EmojiCatalog {
     if !query.trimmingCharacters(in: .whitespaces).isEmpty {
       return [Section(title: "Results", items: EmojiSearch.search(all, query: query).map(\.emoji))]
     }
-    var out = [Section(title: "Favorites", items: favorites)]
+    var out = [Section(title: "Suggested", items: favorites)]
     let grouped = Dictionary(grouping: all, by: \.group)
     for (i, name) in groupNames.enumerated() where i != 2 {
       if let items = grouped[i] { out.append(Section(title: name, items: items.map(\.emoji))) }

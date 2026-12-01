@@ -505,8 +505,8 @@ extension Commands {
                                          icon: "magnifyingglass", category: .lazySearch, keywords: "address bar url edit link active"))
     entries.append(ShortcutSettingsEntry(id: .doneActivePage, title: "Mark active page as done", subtitle: "close the page in the active pane",
                                          icon: "checkmark.circle", category: .pages, keywords: "close tab done active page"))
-    entries.append(ShortcutSettingsEntry(id: .toggleLockPage, title: "Lock or unlock page", subtitle: "toggle lock on the active page",
-                                         icon: "lock.fill", category: .customization, keywords: "pin unpin tab lock unlock toggle"))
+    entries.append(ShortcutSettingsEntry(id: .toggleLockPage, title: "Pin or unpin page", subtitle: "toggle pin on the active page",
+                                         icon: "pin.fill", category: .customization, keywords: "pin pinned unpin tab lock unlock locked toggle"))
     for index in 0..<9 {
       entries.append(ShortcutSettingsEntry(id: .goToPage(index), title: "Go to page \(index + 1)",
                                            subtitle: index == 8 ? "last page in the workspace" : nil,
@@ -527,8 +527,8 @@ extension Commands {
     entries.append(ShortcutSettingsEntry(id: .zoomTextOut, title: "Zoom text out", subtitle: nil,
                                          icon: "minus.magnifyingglass", category: .webNavigation, keywords: "text font size smaller"))
     for index in 0..<BrowserLibrary.maxApplets {
-      entries.append(ShortcutSettingsEntry(id: .goToApplet(index), title: "Go to pinned page \(index + 1)", subtitle: nil,
-                                           icon: "square.grid.3x2", category: .pages, keywords: "pinned page applet app dock \(index + 1)"))
+      entries.append(ShortcutSettingsEntry(id: .goToApplet(index), title: "Go to favorite \(index + 1)", subtitle: nil,
+                                           icon: "star", category: .pages, keywords: "favorite favourite star applet app dock \(index + 1)"))
     }
     entries.append(ShortcutSettingsEntry(id: .closePeek, title: "Close Peek or pop-up", subtitle: "while previewing a link or sign-in pop-up",
                                          icon: "xmark", category: .pages, keywords: "peek popup close"))

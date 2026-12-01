@@ -236,10 +236,10 @@
 
     <class-extension extends="tab" description="A page.">
       <cocoa class="DewScriptTab"/>
-      <property name="location" code="loca" description="&apos;pinned&apos; for a locked page, else &apos;unpinned&apos;." type="text" access="r">
+      <property name="location" code="loca" description="&apos;pinned&apos; for a pinned page, else &apos;unpinned&apos;." type="text" access="r">
         <cocoa key="location"/>
       </property>
-      <property name="locked" code="DwLk" description="Is the page locked?" type="boolean">
+      <property name="locked" code="DwLk" description="Is the page pinned?" type="boolean">
         <cocoa key="isLocked"/>
       </property>
       <property name="side" code="DwSi" description="Is the page shown as the side page, in split view?" type="boolean" access="r">

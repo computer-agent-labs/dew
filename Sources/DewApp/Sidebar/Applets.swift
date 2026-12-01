@@ -3,7 +3,7 @@ import DewCore
 
 /// The applets above the workspace's title: the set's tiles laid out by `AppletGrid` (rows of three, four sharing one
 /// row while they fit, columns that no longer fit hidden), then the "+" place while the last row has room; with no
-/// applet, the dashed "Add pinned pages +" box. A tile: the page's favicon (18 pt, r3.8) on a light chip (white 42 %
+/// applet, the dashed "Add favorites +" box. A tile: the page's favicon (18 pt, r3.8) on a light chip (white 42 %
 /// light / 6 % dark) with the rows' emboss, the open applet's tint at 28 % (14 % hovered), easing over 0.1 s. A click
 /// opens the applet; a right-click its menu.
 ///
@@ -56,10 +56,10 @@ final class Applets: NSView {
     ViewAnchors.anchor(self, "applets")  // the applets section's UI anchor
     slot.action = { [weak self] in self?.openPicker() }
     addBox.action = { [weak self] in self?.openPicker() }
-    slotTip = ToolTip(on: slot, app: app, text: { "Add a pinned page" })
+    slotTip = ToolTip(on: slot, app: app, text: { "Add a favorite" })
     addTip = ToolTip(on: addBox, app: app, text: { [weak self] in
-      self?.workspace?.appletScope != .shared ? "Pin pages for this workspace (it has its own profile, so its own pinned pages)"
-        : "Pin pages at the top of the sidebar, one click away"
+      self?.workspace?.appletScope != .shared ? "Favorites for this workspace (it has its own profile, so its own favorites)"
+        : "Your favorite sites, one click away"
     })
     ViewAnchors.tag(self, "applets")
     observe()
@@ -464,7 +464,7 @@ final class Applets: NSView {
     override func menu(for event: NSEvent) -> NSMenu? {
       var items: [DewMenuItem] = []
       if app.actions.editsApplets(in: workspace) {
-        items.append(.button("Unpin", systemImage: "pin.slash") { [app, tab, workspace] in app.actions.unpinApplet(tab, otherwise: workspace) })
+        items.append(.button("Remove from Favorites", systemImage: "star.slash") { [app, tab, workspace] in app.actions.unpinApplet(tab, otherwise: workspace) })
       }
       items.append(.button("Reload", systemImage: "arrow.clockwise", enabled: tab.liveState.hasBrowser) { [app, tab] in app.runtime.reload(tab) })
       items.append(.button("Free (unload)", systemImage: "bolt.fill", enabled: tab.liveState.hasBrowser) { [app, tab] in app.effects.unload(tab) })
@@ -569,7 +569,7 @@ final class Applets: NSView {
     override init(frame: NSRect) {
       super.init(frame: frame)
       layer?.addSublayer(plus)
-      setAccessibilityLabel("Add a pinned page")
+      setAccessibilityLabel("Add a favorite")
       ViewAnchors.tag(self, "applets.slot.0")
     }
 
@@ -587,13 +587,13 @@ final class Applets: NSView {
     }
   }
 
-  /// No applet yet (`AppletAddBox`): "Add pinned pages +" over "or drag a page here to pin it" (11 pt), the second line
+  /// No applet yet (`AppletAddBox`): "Add favorites +" over "or drag a page here to add it" (11 pt), the second line
   /// shortened, then gone, then only the "+", as it narrows; primary at 38 % (60 % hovered).
   final class AddBox: Dashed {
     /// A page this set can take is being dragged: the drop outline in the dashed box's place (the set's own layer draws it).
     var dragging = false
     var isDropTarget = false
-    private let first = Label(labelWithString: "Add pinned pages")
+    private let first = Label(labelWithString: "Add favorites")
     private let second = Label(labelWithString: "")
     private let plus = StillLayer()
     /// `DEW_RENDER=public`: the two lines drawn at the button's rest scale (`RestScaledWords`), the labels kept
@@ -607,7 +607,7 @@ final class Applets: NSView {
       if !restWords.isEmpty { first.alphaValue = 0; second.alphaValue = 0 }
       first.font = .systemFont(ofSize: 13)
       second.font = .systemFont(ofSize: 11)
-      // The box reads the lines it shows as its name ("Add pinned pages, or drag a page here to pin it"): no texts of
+      // The box reads the lines it shows as its name ("Add favorites, or drag a page here to add it"): no texts of
       // their own.
       first.setAccessibilityElement(false)
       second.setAccessibilityElement(false)
@@ -620,10 +620,10 @@ final class Applets: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The lines it shows, as the last layout left them (only the "+" left: "Add pinned pages").
+    /// The lines it shows, as the last layout left them (only the "+" left: "Add favorites").
     override func accessibilityLabel() -> String? {
       let words = [first, second].filter { !$0.isHidden }.map(\.stringValue).filter { !$0.isEmpty }
-      return words.isEmpty ? "Add pinned pages" : words.joined(separator: ", ")
+      return words.isEmpty ? "Add favorites" : words.joined(separator: ", ")
     }
 
     override func layout() {
@@ -640,7 +640,7 @@ final class Applets: NSView {
       let addWidth = fs.width - 4 + 6 + plusSize.width
       // `ViewThatFits`: the longest that fits.
       var secondText: String?
-      for candidate in ["or drag a page here to pin it", "or drag a page here"] {
+      for candidate in ["or drag a page here to add it", "or drag a page here"] {
         second.stringValue = candidate
         if second.intrinsicContentSize.width - 4 <= bounds.width, addWidth <= bounds.width { secondText = candidate; break }
       }

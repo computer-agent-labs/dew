@@ -45,7 +45,7 @@ enum SidebarEmptySpaceMenu {
     })
     // In the Locked section, above the hairline: the pages put in it are locked (`LockedSection`).
     if LockedSection.isEnabled {
-      menu.addItem(ClosureMenuAction.item(title: "New Locked Folder", symbol: "lock") { [weak app, weak workspace] in
+      menu.addItem(ClosureMenuAction.item(title: "New Pinned Folder", symbol: "pin") { [weak app, weak workspace] in
         guard let app, let workspace, let folder = app.actions.createFolder(in: workspace, locked: true) else { return }
         app.sidebar.renamingFolderItemID = folder.id
       })

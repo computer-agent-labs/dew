@@ -2199,7 +2199,7 @@ extension WorkspaceOverviewSheet {
     private func updateAccessibility() {
       var parts = [looks.title]
       if let host = looks.host, !host.isEmpty { parts.append(host) }
-      if looks.locked { parts.append("locked") }
+      if looks.locked { parts.append("pinned") }
       if row?.isSubpage == true { parts.append("subpage") }
       setAccessibilityLabel(parts.joined(separator: ", "))
       // `.accessibilityAddTraits(highlighted ? .isSelected : [])`.
@@ -2228,7 +2228,7 @@ extension WorkspaceOverviewSheet {
       var right = bounds.width - 8
       lock.isHidden = !looks.locked
       if looks.locked {
-        let w = WorkspaceOverviewSheet.place(lock, symbol: "lock.fill", pointSize: 10, weight: .regular, color: .secondaryLabelColor, x: 0, midY: midY,
+        let w = WorkspaceOverviewSheet.place(lock, symbol: "pin.fill", pointSize: 10, weight: .regular, color: .secondaryLabelColor, x: 0, midY: midY,
                                             appearance: appearance, scale: scale)
         lock.frame.origin.x = right - w
         right -= w + 8

@@ -33,11 +33,11 @@ public enum AlertCatalogue {
   /// "Locked at the top" (Advanced › Auto-order locked pages; with Classic sidebar on).
   public static func lockedAtTheTop(context: any CommandContext) -> SensitiveOperation {
     SensitiveOperation(
-      title: "Locked at the top",
-      message: "Keep your workspaces tidy by letting Dew automatically order locked pages above other pages. Dragging a page into the locked area will also lock it for you.",
-      icon: .symbol("lock.rectangle.stack"),
+      title: "Pinned at the top",
+      message: "Keep your workspaces tidy by letting Dew automatically order pinned pages above other pages. Dragging a page into the pinned area will also pin it for you.",
+      icon: .symbol("pin.fill"),
       buttons: [
-        ModalButton(title: "Organize my locked pages", icon: .symbol("lock.fill"), style: .mainAction) {
+        ModalButton(title: "Organize my pinned pages", icon: .symbol("pin.fill"), style: .mainAction) {
           context.setBoolPreference(.orderedLockedTabList, true)
         },
         ModalButton(title: "Keep manual order", style: .cancelAction) {},

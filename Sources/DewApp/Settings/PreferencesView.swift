@@ -1010,7 +1010,7 @@ enum GeneralPreferences {
         Settings.Group(title: "Experimental", footer: nil, rows: (ctx.showsClassicSidebar ? [
           // Only for the accounts with its flag (`DewFlag.classicSidebar`).
           Settings.Row(title: "Classic sidebar",
-                           subtitle: "Keeps the sidebar as it is. Turn it off to try what's new: workspaces in a row under the title, and locked pages in their own section above Tidy and Clear.",
+                           subtitle: "Keeps the sidebar as it is. Turn it off to try what's new: workspaces in a row under the title, and pinned pages in their own section above Tidy and Clear.",
                            control: pref(.classicSidebar)),
         ] : []) + [
           Settings.Row(title: "Play protected video with WebKit",
@@ -1093,9 +1093,9 @@ enum GeneralPreferences {
           Settings.Row(title: "Show a link's address on hover", subtitle: "The address shows at the bottom of the page.",
                            control: .toggle(id: "Preview URL", disabled: false, disabledValue: false, get: { ctx.boolPreference(.showLinksOnHover) },
                                             set: { ctx.setBoolPreference(.showLinksOnHover, $0) })),
-          Settings.Row(title: "Peek links from pinned pages", subtitle: "Links to other sites show over the pinned page. ⌘-click opens them as a page.",
+          Settings.Row(title: "Peek links from favorites", subtitle: "Links to other sites show over the favorite. ⌘-click opens them as a page.",
                            control: pref(.peekAppletLinks)),
-          Settings.Row(title: "Peek links from locked pages", subtitle: "Links to other sites show over the locked page. ⌘-click opens them as a page.",
+          Settings.Row(title: "Peek links from pinned pages", subtitle: "Links to other sites show over the pinned page. ⌘-click opens them as a page.",
                            control: pref(.peekLockedPageLinks)),
         ]),
         // On localhost pages, which folder serves them.
@@ -1112,7 +1112,7 @@ enum GeneralPreferences {
       guard ctx.boolPreference(.classicSidebar) else { return groups }
       groups.append(
         Settings.Group(title: "Pages", footer: nil, rows: [
-          Settings.Row(title: "Keep locked pages on top", subtitle: "Locked pages stay at the top of their workspace.",
+          Settings.Row(title: "Keep pinned pages on top", subtitle: "Pinned pages stay at the top of their workspace.",
                            control: .toggle(id: "Auto-order locked pages", disabled: false, disabledValue: false,
                                             get: { ctx.boolPreference(.orderedLockedTabList) }, set: { on in
                                               if on {

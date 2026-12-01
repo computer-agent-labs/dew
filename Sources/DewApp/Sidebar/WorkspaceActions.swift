@@ -83,7 +83,7 @@ final class WorkspaceActions: NSView {
       },
       ToolTip(on: clear, app: app, side: .trailing) { [weak app] in
         guard let app, !app.workspaceRow.coversActionsRow else { return [] }
-        return [DewToolTip("Close the unlocked pages under this line")]
+        return [DewToolTip("Close the unpinned pages under this line")]
       },
     ]
     observe()
@@ -170,9 +170,9 @@ final class WorkspaceActions: NSView {
 
   /// The row's and its buttons' words to accessibility (unnamed with Classic sidebar on, as before the Locked section).
   private func syncLabels() {
-    setAccessibilityLabel(shown.lockedSectionSetting ? "Locked pages are above this line" : "")
-    clear.setAccessibilityHelp(shown.lockedSectionSetting ? "Closes this workspace's unlocked pages. Locked pages, above the line, stay."
-                                                          : "Closes this workspace's unlocked pages.")
+    setAccessibilityLabel(shown.lockedSectionSetting ? "Pinned pages are above this line" : "")
+    clear.setAccessibilityHelp(shown.lockedSectionSetting ? "Closes this workspace's unpinned pages. Pinned pages, above the line, stay."
+                                                          : "Closes this workspace's unpinned pages.")
     broom.setAccessibilityLabel(shown.organizes ? (shown.tidying ? "Organizing" : "Organize") : (shown.tidying ? "Tidying" : "Tidy"))
     broom.setAccessibilityHelp(shown.organizes
       ? "Proposes which pages are done, which go in a folder or another workspace, and which start a new one. You pick, and can undo it."

@@ -7,9 +7,9 @@ extension Commands {
         let tab = env.context.primaryTab
         // Nothing is locked in Quick.
         let inQuick = env.context.currentWorkspace?.isQuick == true
-        return CommandRow(title: "Lock page", subtitle: inQuick ? quickRefusal : tab?.commandSubtitle, icon: .symbol("lock.fill"),
+        return CommandRow(title: "Pin page", subtitle: inQuick ? quickRefusal : tab?.commandSubtitle, icon: .symbol("pin.fill"),
                           disabled: tab == nil || tab?.isLocked == true || inQuick,
-                          category: .customization, keywords: "pin unpin tab lock unlock", priority: .medium)
+                          category: .customization, keywords: "pin pinned unpin tab lock unlock locked", priority: .medium)
       }) { inv in
         inv.withSelectionTarget(.primaryTab) { target in
           switch target {
@@ -21,8 +21,8 @@ extension Commands {
 
       CommandDefinition(.unlockMainPage, row: { env in
         let tab = env.context.primaryTab
-        return CommandRow(title: "Unlock main page", subtitle: tab?.commandSubtitle, icon: .symbol("lock.open.fill"), disabled: tab == nil || tab?.isLocked == false,
-                          category: .customization, keywords: "pin unpin tab lock unlock", priority: .medium)
+        return CommandRow(title: "Unpin page", subtitle: tab?.commandSubtitle, icon: .symbol("pin.slash.fill"), disabled: tab == nil || tab?.isLocked == false,
+                          category: .customization, keywords: "pin pinned unpin tab lock unlock locked", priority: .medium)
       }) { inv in
         inv.withSelectionTarget(.primaryTab) { target in
           switch target {
@@ -88,16 +88,16 @@ extension Commands {
       CommandDefinition(.lockSidePage, row: { env in
         let tab = env.context.secondaryTab
         let inQuick = env.context.currentWorkspace?.isQuick == true
-        return CommandRow(title: "Lock side page", subtitle: inQuick ? quickRefusal : tab?.commandSubtitle, icon: .symbol("lock.fill"),
+        return CommandRow(title: "Pin side page", subtitle: inQuick ? quickRefusal : tab?.commandSubtitle, icon: .symbol("pin.fill"),
                           disabled: tab == nil || tab?.isLocked == true || inQuick,
-                          shiftOption: true, category: .customization, keywords: "pin unpin tab lock unlock", priority: .medium)
+                          shiftOption: true, category: .customization, keywords: "pin pinned unpin tab lock unlock locked", priority: .medium)
       }) { inv in
         inv.withSelectionTarget(.secondaryTab) { target in
           switch target {
           case .selection(let ids): inv.context.setTabLocked(ids, locked: true)
           case .tab(let id):
             if inv.context.tab(id)?.isLocked == true {
-              inv.context.showToast(ToastRequest(title: "Did you mean unlock?", importance: .critical, sentiment: .negative, primary: false))
+              inv.context.showToast(ToastRequest(title: "Did you mean unpin?", importance: .critical, sentiment: .negative, primary: false))
             } else {
               inv.context.setTabLocked([id], locked: true)
             }
@@ -108,8 +108,8 @@ extension Commands {
       CommandDefinition(.unlockSidePage, row: { env in
         let tab = env.context.secondaryTab
         // As Unlock main page: unavailable with no side page, or one that isn't locked.
-        return CommandRow(title: "Unlock side page", subtitle: tab?.commandSubtitle, icon: .symbol("lock.open.fill"), disabled: tab == nil || tab?.isLocked == false,
-                          shiftOption: true, category: .customization, keywords: "pin unpin tab lock unlock", priority: .medium)
+        return CommandRow(title: "Unpin side page", subtitle: tab?.commandSubtitle, icon: .symbol("pin.slash.fill"), disabled: tab == nil || tab?.isLocked == false,
+                          shiftOption: true, category: .customization, keywords: "pin pinned unpin tab lock unlock locked", priority: .medium)
       }) { inv in
         inv.withSelectionTarget(.secondaryTab) { target in
           switch target {
@@ -118,7 +118,7 @@ extension Commands {
             if inv.context.tab(id)?.isLocked == true {
               inv.context.setTabLocked([id], locked: false)
             } else {
-              inv.context.showToast(ToastRequest(title: "Did you mean lock?", importance: .critical, sentiment: .negative, primary: false))
+              inv.context.showToast(ToastRequest(title: "Did you mean pin?", importance: .critical, sentiment: .negative, primary: false))
             }
           }
         }

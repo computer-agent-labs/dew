@@ -26,7 +26,7 @@ import DewCore
 ///
 /// The slot's faces change as a card turning (`PivotY`): the face before turns away about its vertical middle, then the
 /// next turns in (select mode's box the other way, as the rename's and the grip's faces); the caret just comes and
-/// goes. The lock flips between its outline and filled faces (`LockToggle`).
+/// goes. The pin cross-fades between its outline and filled faces and stands up as it's pinned (`LockToggle`).
 @MainActor
 final class TabRow: NSView {
   /// The pointing hand (`Pointer`).
@@ -353,7 +353,7 @@ final class TabRow: NSView {
       }
       lock.onHover = { [weak self] on in self?.lockHovered = on; self?.needsLayout = true }
       tip = { [unowned lock, unowned self] in
-        ToolTip(on: lock, app: self.app, side: .trailing) { [weak self] in [DewToolTip(self?.tab.locked == true ? "Unlock page" : "Lock page")] }
+        ToolTip(on: lock, app: self.app, side: .trailing) { [weak self] in [DewToolTip(self?.tab.locked == true ? "Unpin page" : "Pin page")] }
       }
     case .done:
       button = TabActionButton(symbol: "checkmark", drawOnly: drawOnly)
@@ -473,13 +473,13 @@ final class TabRow: NSView {
       guard let self else { return }
       if let url = self.app.actions.resetToLockedURL(self.tab) { self.app.runtime.navigate(self.tab, to: url) }
     }
-    button.setAccessibilityLabel("Go back to locked page")
+    button.setAccessibilityLabel("Go back to pinned page")
     insertControl(button)
     wrapPageButtonHover(button)
     addTip(slot: true) { [unowned button, unowned self] in
       ToolTip(on: button, app: self.app, side: .trailing) { [weak self] in
         guard let self else { return [] }
-        return [DewToolTip("Go back to locked page",
+        return [DewToolTip("Go back to pinned page",
                            shortcut: self.tab.displayInSideView ? self.app.keycaps(.goBackToSideLockedUrl) : self.app.keycaps(.goBackToMainLockedUrl))]
       }
     }
@@ -713,7 +713,7 @@ final class TabRow: NSView {
       guard pair else { return Metrics.leftIconWidth }
       switch kind {
       case .more: return Self.pairButtonWidth("ellipsis")
-      case .lock: return Self.pairButtonWidth("lock.fill")
+      case .lock: return Self.pairButtonWidth("pin.fill")
       case .done: return Self.pairButtonWidth("checkmark")
       case .audio: return Self.pairButtonWidth(shown.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
       case .share: return Self.pairButtonWidth(shown.sharing ? ScreenSharePicker.sharingIcon : ScreenSharePicker.shareInsteadIcon)
@@ -756,7 +756,7 @@ final class TabRow: NSView {
     }
     shareButton?.setAccessibilityLabel(shown.sharing ? ScreenSharePicker.stopTitle : ScreenSharePicker.shareInsteadTitle)
     shareButton?.setAccessibilityIdentifier(shown.sharing ? "tabRow.screenShare.stop" : "tabRow.screenShare.instead")
-    lockButton?.setAccessibilityLabel(shown.locked ? "Unlock page" : "Lock page")
+    lockButton?.setAccessibilityLabel(shown.locked ? "Unpin page" : "Pin page")
     for (button, shown, w) in items {
       let id = ObjectIdentifier(button)
       let was = shownActions[id]
@@ -2397,14 +2397,14 @@ final class TabRow: NSView {
         guard let self else { return }
         if let url = self.app.actions.resetToLockedURL(self.tab) { self.app.runtime.navigate(self.tab, to: url) }
       }
-      button.setAccessibilityLabel("Go back to locked page")
+      button.setAccessibilityLabel("Go back to pinned page")
       if !drawOnly { button.onHover = { [weak self] on in self?.pageButtonHovered(on) } }
       button.layer?.opacity = 0
       addSubview(button)
       if !drawOnly {
         let tip = ToolTip(on: button, app: app, side: .trailing) { [weak self] in
           guard let self else { return [] }
-          return [DewToolTip("Go back to locked page",
+          return [DewToolTip("Go back to pinned page",
                              shortcut: self.tab.displayInSideView ? self.app.keycaps(.goBackToSideLockedUrl) : self.app.keycaps(.goBackToMainLockedUrl))]
         }
         tip.rowHovered = { [weak self] in self?.hovered }

@@ -185,7 +185,7 @@ struct LazySearchOptionsBuilder {
       // Named groups, ordered by their best row. (Commands keep the row a command named outright had above Search: "shortcuts"
       // still lists Site Search settings after the cheat sheet and the rest.)
       let groups: [(Scored.Kind, String, Int)] = [
-        (.applet, "Pinned pages", 3), (.page, "Pages", 4), (.agent, "Agents", 3), (.command, "Commands", 4),
+        (.applet, "Favorites", 3), (.page, "Pages", 4), (.agent, "Agents", 3), (.command, "Commands", 4),
         (.workspace, "Workspaces", 2), (.folder, "Folders", 3),
       ]
       var byTitle: [String: (best: Int, rows: [LazySearchOption])] = [:]
@@ -1067,7 +1067,7 @@ struct LazySearchOptionsBuilder {
 
   private func appletOption(_ applet: TabSummary) -> LazySearchOption {
     LazySearchOption(
-      id: "Pinned pages|applet:\(applet.id.uuidString)", action: .applet(applet.id), title: applet.rowTitle, subtitle: "– Pinned page",
+      id: "Favorites|applet:\(applet.id.uuidString)", action: .applet(applet.id), title: applet.rowTitle, subtitle: "– Favorite",
       icon: Self.pageIcon(favicon: applet.faviconURL, page: applet.url, isPrivate: applet.isPrivate), url: applet.url)
   }
 

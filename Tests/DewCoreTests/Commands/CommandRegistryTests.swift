@@ -11,6 +11,23 @@ final class CommandRegistryTests: XCTestCase {
     env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
   }
 
+  /// "Pin" and "pinned" find pinning, never a Favorites command; "favorite" finds Favorites (the names moved: locked
+  /// pages became pinned pages, and pinned pages Favorites). Search matches a word's start, so neither word may sit in
+  /// Favorites' keywords.
+  func testPinFindsPinningAndFavoriteFindsFavorites() {
+    let commands = env.paletteCommands()
+    func found(_ term: String) -> Set<CommandID> {
+      Set(commands.filter { SearchTokens($0.row.searchText).matches([Substring(term)]) }.map(\.id))
+    }
+    let favorites: Set<CommandID> = [.pinPageAsApplet, .unpinApplet, .addApplet]
+    for term in ["pin", "pinned", "lock"] {
+      XCTAssertTrue(found(term).contains(.lockMainPage), "\(term) finds Pin page")
+      XCTAssertTrue(found(term).isDisjoint(with: favorites), "\(term): \(found(term).intersection(favorites))")
+    }
+    XCTAssertFalse(found("favorite").intersection(favorites).isEmpty, "favorite finds Favorites")
+    XCTAssertFalse(found("favorite").contains(.lockMainPage))
+  }
+
   // MARK: Registry shape
 
   func testRegistryCoversTheCatalogue() {
@@ -240,7 +257,7 @@ final class CommandRegistryTests: XCTestCase {
     context.tabs[0].isPoppedOut = true
     env.markDone(.tab(locked), source: .app)
     XCTAssertEqual(context.log.last, "setPoppedOut(\(locked),false)")
-    XCTAssertNil(env.modals.modal, "no It's locked!")
+    XCTAssertNil(env.modals.modal, "no It's pinned")
     XCTAssertFalse(context.log.contains { $0.hasPrefix("closeTab") })
 
     let applet = TabSummary(title: "Gmail", url: URL(string: "https://mail.google.com/"), isPoppedOut: true)
@@ -404,7 +421,7 @@ final class CommandRegistryTests: XCTestCase {
     context.tabs[1].parentID = locked; context.tabs[2].parentID = locked
     context.tabs[0].childIDs = [context.tabs[1].id, context.tabs[2].id]
     env.markDone(.tab(locked), source: .app)
-    guard case .sensitiveOperation(let question) = env.modals.modal else { return XCTFail("It's locked! asks") }
+    guard case .sensitiveOperation(let question) = env.modals.modal else { return XCTFail("It's pinned asks") }
     question.buttons.first { $0.title == "Mark 2 subpages as done" }?.action()
     XCTAssertEqual(context.stackFlags, [false, true], "the locked page's subpages marked as done are one Undo")
   }

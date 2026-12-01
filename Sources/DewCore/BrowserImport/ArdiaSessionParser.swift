@@ -12,7 +12,7 @@ import Foundation
 /// Top Apps tiles (Arc's favorites) → applets: those of the profile that owns the folder and of the profiles sharing
 /// Top Apps with it (Ardia mirrors them into each, `pinKey` naming the original), once each; a tile folder's tiles
 /// are applets in its place (Dew's applets have no folders). Another profile on that data keeps Top Apps of its own:
-/// Dew has one set of applets per profile, so those come as locked pages in a "Favorites" folder at the top of its
+/// Dew has one set of applets per profile, so those come as pinned pages in a "More favorites" folder at the top of its
 /// workspace, as favorites past the applet places do. A profile with no open
 /// window keeps its pins in `parkedPins`: they come over the same way.
 ///
@@ -174,7 +174,7 @@ public enum ArdiaSessionParser {
       if !sharesOwnersTopApps(profileID) {
         var tileKeys = Set<String>()
         for item in entries[profileID] ?? [] where item.pin == "tile" && tileKeys.insert(item.key).inserted {
-          if let tab = sessionTab(item, folders: ["Favorites"]) { pinned.append(tab) }
+          if let tab = sessionTab(item, folders: ["More favorites"]) { pinned.append(tab) }
         }
       }
       for item in entries[profileID] ?? [] where item.pin != "tile" {

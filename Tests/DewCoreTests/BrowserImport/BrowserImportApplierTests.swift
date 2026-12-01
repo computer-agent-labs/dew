@@ -69,8 +69,8 @@ final class BrowserImportApplierTests: XCTestCase {
     XCTAssertEqual(bookmarkRows.1, 0)
     XCTAssertEqual(bookmarkRows.2, 0, "a bookmark isn't a history item")
 
-    // Workspaces: Favorites (bookmarks bar) + one per window.
-    XCTAssertEqual(library.workspaces.map { $0.title ?? "" }, ["Favorites", "Chrome window 1", "Chrome window 2"])
+    // Workspaces: Bookmarks bar + one per window.
+    XCTAssertEqual(library.workspaces.map { $0.title ?? "" }, ["Bookmarks bar", "Chrome window 1", "Chrome window 2"])
     XCTAssertEqual(library.workspaces[0].icon, "⭐️")
     XCTAssertEqual(library.workspaces[0].tabs.compactMap { $0.url?.host }, ["mail.example.com", "news.example.com", "tracker.example.com", "papers.example.com"])
     XCTAssertEqual(library.workspaces[1].tabs.map(\.locked), [true, false])
@@ -109,10 +109,10 @@ final class BrowserImportApplierTests: XCTestCase {
     XCTAssertEqual(visits, 3)
   }
 
-  /// Several profiles at once: the last used goes into Personal; another lands in a Dew profile of its name — its
-  /// windows on it and named so, its bookmarks bar "Favorites (Work)", its cookies in that profile's store. Shelves are
-  /// one for every profile: the same bookmarks land on the same shelves once. Imported again: the same Dew profile,
-  /// nothing twice.
+  /// Several profiles at once: the last used goes into Personal; another lands in a Dew
+  /// profile of its name — its windows on it and named so, its bookmarks bar "Bookmarks bar (Work)", its cookies in that
+  /// profile's store. Shelves are one for every profile: the same bookmarks land on the same shelves once. Imported
+  /// again: the same Dew profile, nothing twice.
   func testAnotherProfileLandsInADewProfileOfItsName() async throws {
     try fixture.makeChrome()
     let payload = read(.chrome, [.bookmarks, .session, .cookies])
@@ -127,8 +127,8 @@ final class BrowserImportApplierTests: XCTestCase {
     let workProfile = try XCTUnwrap(library.profiles.first { $0.name == "Work" })
     XCTAssertEqual(library.profiles.count, 2)
     let onWork = library.workspaces.filter { $0.profileID == workProfile.id }
-    XCTAssertEqual(onWork.map { $0.title ?? "" }, ["Favorites (Work)", "Chrome window 1 (Work)", "Chrome window 2 (Work)"])
-    XCTAssertEqual(library.workspaces.filter { $0.profileID == nil }.map { $0.title ?? "" }, ["Favorites", "Chrome window 1", "Chrome window 2"])
+    XCTAssertEqual(onWork.map { $0.title ?? "" }, ["Bookmarks bar (Work)", "Chrome window 1 (Work)", "Chrome window 2 (Work)"])
+    XCTAssertEqual(library.workspaces.filter { $0.profileID == nil }.map { $0.title ?? "" }, ["Bookmarks bar", "Chrome window 1", "Chrome window 2"])
     XCTAssertEqual(sinks, [.shared, .isolated(id: workProfile.id.uuidString)])
     XCTAssertEqual(work.bookmarks, 0, "the same bookmarks are on Shelves already")
     XCTAssertEqual(library.shelves.map(\.title), ["Bar", "Work", "Other"])
@@ -183,11 +183,11 @@ final class BrowserImportApplierTests: XCTestCase {
     payload.applets += (0..<BrowserLibrary.maxApplets).map { ImportedSessionTab(url: URL(string: "https://work\($0).example.com/")!, locked: true) }
     let applier = BrowserImportApplier(library: library, database: try AppDatabase.inMemory())
     _ = try await applier.apply(payload)
-    XCTAssertTrue(library.workspaces.contains { $0.folders.contains { $0.name == "Favorites" } }, "Personal's extra favorites")
+    XCTAssertTrue(library.workspaces.contains { $0.folders.contains { $0.name == "More favorites" } }, "Personal's extra favorites")
     _ = try await applier.apply(payload, into: BrowserImportTarget(profileName: "Work"))
     let work = try XCTUnwrap(library.profiles.first { $0.name == "Work" })
     let workPages = library.workspaces.filter { $0.profileID == work.id }.flatMap(\.tabs)
-      .filter { FolderLayout.folder(of: $0)?.name == "Favorites" }.compactMap { $0.url?.host }
+      .filter { FolderLayout.folder(of: $0)?.name == "More favorites" }.compactMap { $0.url?.host }
     // Its first six favorites are its applets; the last two, locked in Personal's folder too, go in its own.
     XCTAssertEqual(Set(workPages), ["work4.example.com", "work5.example.com"], "\(workPages)")
     XCTAssertEqual(library.applets(in: .profile(work.id)).count, BrowserLibrary.maxApplets)
@@ -247,9 +247,13 @@ final class BrowserImportApplierTests: XCTestCase {
     XCTAssertEqual(second.workspaces, 1, "only the window that lost a page comes in again")
     XCTAssertEqual(library.workspaces.count, 4)
     XCTAssertEqual(library.workspaces.filter { $0.title == "Chrome window 1" }.count, 2)
+    // An import from before Favorites named the tiles called the bar's workspace "Favorites": still the same bar.
+    library.workspaces[0].title = "Favorites"
+    let again = try await applier.apply(read(.chrome, [.bookmarks]))
+    XCTAssertEqual(again.workspaces, 0, "the bar's workspace under its earlier name comes in once")
     library.workspaces[0].title = "Bar"
     let third = try await applier.apply(read(.chrome, [.bookmarks]))
-    XCTAssertEqual(third.workspaces, 1, "a renamed Favorites workspace isn't the bookmarks bar any more")
+    XCTAssertEqual(third.workspaces, 1, "a renamed bar workspace isn't the bookmarks bar any more")
   }
 
   /// The folders made from tab groups without a name are listed for Dew Agent to name; a named group's folder isn't, nor
@@ -309,7 +313,7 @@ final class BrowserImportApplierTests: XCTestCase {
     let library = BrowserLibrary()
     let summary = try await BrowserImportApplier(library: library, database: try AppDatabase.inMemory()).apply(read(.arc, [.session]))
     XCTAssertEqual(summary.workspaces, 2)
-    XCTAssertEqual(library.workspaces.map { $0.title ?? "" }, ["Work", "Empty"], "no \"Favorites (Arc)\" workspace")
+    XCTAssertEqual(library.workspaces.map { $0.title ?? "" }, ["Work", "Empty"], "no \"More favorites (Arc)\" workspace")
     XCTAssertEqual(library.workspaces.map(\.icon), ["💼", "🏠"])
     let work = try XCTUnwrap(library.workspaces.first { $0.title == "Work" })
     let titles = work.tabs.map { $0.overriddenTitle ?? $0.url?.absoluteString ?? "" }
@@ -334,7 +338,7 @@ final class BrowserImportApplierTests: XCTestCase {
   }
 
   /// Applets already there stay; a favorite already an applet isn't added twice; what doesn't fit (6 places) goes in a
-  /// "Favorites" folder at the top of the first new workspace, locked.
+  /// "More favorites" folder at the top of the first new workspace, locked.
   func testFavoritesPastTheAppletPlacesGoInAFavoritesFolder() async throws {
     try fixture.makeArc()
     let library = BrowserLibrary()
@@ -347,13 +351,13 @@ final class BrowserImportApplierTests: XCTestCase {
     XCTAssertEqual(library.applets(in: .shared).last?.url?.host, "calendar.example.com")
     XCTAssertEqual(summary.applets, 1, "mail.example.com was already an applet")
     let work = try XCTUnwrap(library.workspaces.first { $0.title == "Work" })
-    let favorites = try XCTUnwrap(work.folders.first { $0.name == "Favorites" })
+    let favorites = try XCTUnwrap(work.folders.first { $0.name == "More favorites" })
     XCTAssertEqual(work.tabs.first?.url?.host, "extra.example.com")
     XCTAssertEqual(FolderLayout.folder(of: work.tabs[0])?.id, favorites.id)
     XCTAssertTrue(work.tabs[0].locked)
 
     // Imported again (setup's import, then Import from Browser): the spaces are there already, and so is the extra
-    // favorite, as a locked page in their Favorites folder: no new "Favorites" workspace for it.
+    // favorite, as a locked page in their "More favorites" folder: no new "More favorites" workspace for it.
     let count = library.workspaces.count
     let again = try await BrowserImportApplier(library: library, database: try AppDatabase.inMemory()).apply(payload)
     XCTAssertEqual(again.workspaces, 0)

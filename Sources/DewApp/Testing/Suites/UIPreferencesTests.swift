@@ -319,7 +319,7 @@ extension UISuites {
       app.setBoolPreference(.orderedLockedTabList, false)
       env.modals.present(.accountPreferences(.pagesAndLinks))
       let onPagesAndLinks = { env.modals.modal == .accountPreferences(.pagesAndLinks) }
-      let asking = { E2EViewFrames.frame("modal.button.Organize my locked pages", in: w) != nil }
+      let asking = { E2EViewFrames.frame("modal.button.Organize my pinned pages", in: w) != nil }
 
       try await ctx.clickSettingsSwitch("Auto-order locked pages", on: "pagesAndLinks", in: w)
       try await ctx.waitUntil("the question shows over Settings", timeout: 3) { asking() && onPagesAndLinks() }
@@ -335,7 +335,7 @@ extension UISuites {
       ctx.expect(!app.boolPreference(.orderedLockedTabList), "Esc left the switch off")
 
       try await ctx.clickSettingsSwitch("Auto-order locked pages", on: "pagesAndLinks", in: w)
-      let organize = try await ctx.visibleControl("modal.button.Organize my locked pages", in: w, "Organize my locked pages")
+      let organize = try await ctx.visibleControl("modal.button.Organize my pinned pages", in: w, "Organize my pinned pages")
       await E2EInput.click(at: NSPoint(x: organize.midX, y: organize.midY), in: w)
       try await ctx.waitUntil("Organize turned it on; Settings stays", timeout: 2) {
         app.boolPreference(.orderedLockedTabList) && !asking() && onPagesAndLinks()

@@ -772,7 +772,7 @@ final class WorkspaceColumnPreview: NSView {
 
   /// The applets as `Applets` draws them at rest, drawn only (`AppletsSectionView` under `sidebarPreview`): no drop
   /// frame, test frames, tooltips, hover or drag. Each tile its favicon (18 pt, r3.8) on a light chip in the applets'
-  /// emboss; a free place's dashed "+"; no applet yet, the dashed "Add pinned pages +" box.
+  /// emboss; a free place's dashed "+"; no applet yet, the dashed "Add favorites +" box.
   final class PreviewApplets: NSView {
     private let app: AppState
     /// The workspace's applets and whether its set takes more, handed in by the preview (from its observation).
@@ -782,7 +782,7 @@ final class WorkspaceColumnPreview: NSView {
     private var tiles: [(chip: CALayer, emboss: Emboss, favicon: Favicon)] = []
     private let dashes = StillShapeLayer()
     private let plus = StillLayer()
-    private let addTitle = Label(labelWithString: "Add pinned pages")
+    private let addTitle = Label(labelWithString: "Add favorites")
     private let addHint = Label(labelWithString: "")
 
     init(app: AppState) {
@@ -856,7 +856,7 @@ final class WorkspaceColumnPreview: NSView {
       let applets = self.applets
       let ink = NSColor.labelColor
       if applets.isEmpty {
-        // No applet yet: the dashed box, "Add pinned pages +" over "or drag a page here to pin it" (11 pt), primary at 38 %.
+        // No applet yet: the dashed box, "Add favorites +" over "or drag a page here to add it" (11 pt), primary at 38 %.
         let box = CGRect(x: 0, y: 0, width: bounds.width, height: AppletGrid.tileHeight)
         dashes.isHidden = false
         plus.isHidden = false
@@ -873,7 +873,7 @@ final class WorkspaceColumnPreview: NSView {
         let fs = addTitle.intrinsicContentSize
         let addWidth = fs.width - 4 + 6 + ps.width
         var hint: String?
-        for candidate in ["or drag a page here to pin it", "or drag a page here"] {
+        for candidate in ["or drag a page here to add it", "or drag a page here"] {
           addHint.stringValue = candidate
           if addHint.intrinsicContentSize.width - 4 <= box.width, addWidth <= box.width { hint = candidate; break }
         }

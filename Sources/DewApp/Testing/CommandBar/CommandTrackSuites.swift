@@ -1724,18 +1724,18 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
 
         try await ctx.step("library updated") {
-          try await ctx.waitUntil("Favorites + window workspaces", timeout: 5) {
+          try await ctx.waitUntil("Bookmarks bar + window workspaces", timeout: 5) {
             let titles = d.e2eWorkspaces().map(\.title)
-            return titles.contains("Favorites") && titles.contains("Chrome window 1")
+            return titles.contains("Bookmarks bar") && titles.contains("Chrome window 1")
           }
-          let favorites = try ctx.unwrap(d.e2eWorkspaces().first { $0.title == "Favorites" }, "Favorites workspace")
+          let favorites = try ctx.unwrap(d.e2eWorkspaces().first { $0.title == "Bookmarks bar" }, "Bookmarks bar workspace")
           ctx.expectEqual(favorites.tabs.compactMap { $0.url?.host }, ["mail.example.com", "tracker.example.com"], "bookmarks bar pages")
           try await ctx.waitUntil("history index reloaded", timeout: 5) { system.env.context.historyEntries().count >= historyBefore + 2 }
           let homeGone = emptyHome.map { !app.library.workspaces.contains($0) } ?? false
           if onlyHome { ctx.expect(homeGone, "the empty Home gave way to the imported workspaces") }
           if startedOnHome, homeGone {
             let current = d.e2eWorkspaces().first { $0.id == d.e2eCurrentWorkspaceID() }?.title
-            ctx.expect(current == "Favorites" || current == "Chrome window 1", "on a workspace the import brought", current ?? "none")
+            ctx.expect(current == "Bookmarks bar" || current == "Chrome window 1", "on a workspace the import brought", current ?? "none")
           }
           await d.e2eSelectWorkspace(id: favorites.id)
           await ctx.sleep(0.6)
@@ -1746,7 +1746,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         // (Tracker), shown from Dew's icon store before any visit. Captured in light and dark first, so a build without
         // them gives the "before" pictures.
         try await ctx.step("imported pages show their site icons") {
-          let favorites = try ctx.unwrap(app.library.workspacesArray.first { $0.title == "Favorites" }, "Favorites workspace")
+          let favorites = try ctx.unwrap(app.library.workspacesArray.first { $0.title == "Bookmarks bar" }, "Bookmarks bar workspace")
           let window = try ctx.unwrap(app.library.workspacesArray.first { $0.title == "Chrome window 1" }, "window workspace")
           let pages = favorites.tabs + window.tabs
           @MainActor func shown(_ tab: BrowserTab) -> NSImage? {

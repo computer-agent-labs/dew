@@ -39,7 +39,7 @@ public struct SetupPreviewSpec: Equatable, Sendable {
       switch self {
       case .applets: return "star.fill"
       case .workspaces: return "square.stack.3d.up.fill"
-      case .locked: return "lock.fill"
+      case .locked: return "pin.fill"
       case .folder: return "folder.fill"
       }
     }

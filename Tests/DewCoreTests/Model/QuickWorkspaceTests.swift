@@ -293,7 +293,7 @@ final class QuickWorkspaceTests: XCTestCase {
       let page = Fixture.tab("https://page\(enabled ? 1 : 2).example", in: quick)
       actions.toggleLock(page, notify: false)
       XCTAssertFalse(page.locked, "Lock, LockedSection.isEnabled \(enabled)")
-      XCTAssertEqual(effects.toasts.last?.title, "Lock is off in \(Workspace.quickTitle)")
+      XCTAssertEqual(effects.toasts.last?.title, "Pinning is off in \(Workspace.quickTitle)")
       XCTAssertEqual(effects.toasts.last?.subtitle, BrowserActions.moveOutOfQuickFirst)
       actions.lockTabs([page], locked: true)
       XCTAssertFalse(page.locked, "Lock all, LockedSection.isEnabled \(enabled)")

@@ -745,7 +745,7 @@ public final class BrowserActions {
       guard showLockWarning else { return false }
       let children = tab.childTabs.filter { !$0.liveState.pendingDeletion && !$0.locked }
       var buttons: [ConfirmationRequest.Button] = [
-        .init(title: "Unlock", style: .main) { [weak self] in
+        .init(title: "Unpin", style: .main) { [weak self] in
           self?.toggleLock(tab)
           self?.fx.dismissModal()
         }
@@ -762,8 +762,8 @@ public final class BrowserActions {
           self?.fx.dismissModal()
         })
       }
-      fx.present(confirmation: .init(title: "It's locked!", message: "You need to unlock this page before marking it as done!",
-                                     icon: "lock.fill", buttons: buttons))
+      fx.present(confirmation: .init(title: "It's pinned", message: "Unpin it to mark it done.",
+                                     icon: "pin.fill", buttons: buttons))
       return false
     }
     // A thread's chat in Agents isn't closed: it's archived. No page went, so no Undo stacked.
@@ -2049,7 +2049,7 @@ public final class BrowserActions {
     let count = LockedSection.clearTargets(in: ws).count
     fx.present(confirmation: .init(
       title: "sweep sweep",
-      message: "**\(count) \(count == 1 ? "page" : "pages")** in **\(ws.titleWithIcon())** will be marked as done. \nDon't worry, locked pages\(LockedSection.isEnabled ? " and everything above the line" : "") will be spared.",
+      message: "**\(count) \(count == 1 ? "page" : "pages")** in **\(ws.titleWithIcon())** will be marked as done. \nDon't worry, pinned pages\(LockedSection.isEnabled ? " and everything above the line" : "") will be spared.",
       icon: "🧹",
       buttons: [
         .init(title: "Clean up", style: .main) { [weak self] in self?.clearWorkspace(ws); self?.fx.dismissModal() },

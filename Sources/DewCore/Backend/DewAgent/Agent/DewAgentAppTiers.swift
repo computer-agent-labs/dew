@@ -51,8 +51,8 @@ public enum DewAgentAppTiers {
   /// v1. The main-page command with a named page covers its side-page twin.
   public static let commands: [DewAgentAppCommand] = [
     // Tier 1: just runs, with Undo.
-    .init(.lockMainPage, .one, .page, done: "Locked", inverse: .unlockMainPage),
-    .init(.unlockMainPage, .one, .page, done: "Unlocked", inverse: .lockMainPage),
+    .init(.lockMainPage, .one, .page, done: "Pinned", inverse: .unlockMainPage),
+    .init(.unlockMainPage, .one, .page, done: "Unpinned", inverse: .lockMainPage),
     .init(.duplicateMainPage, .one, .page, done: "Copied"),
     .init(.makeSubpage, .one, .page, done: "Made a subpage:", inverse: .removeSubpage),
     .init(.removeSubpage, .one, .page, done: "No longer a subpage:", inverse: .makeSubpage),
@@ -65,9 +65,9 @@ public enum DewAgentAppTiers {
     .init(.zoomReset, .one, .page, done: "Actual size:"),
     // No Undo: whether Picture in Picture is on isn't something Dew can read back, so a second toggle could turn it on.
     .init(.togglePipInMainPage, .one, .page, done: "Picture in Picture:"),
-    .init(.pinPageAsApplet, .one, .page, done: "Pinned page:"),
+    .init(.pinPageAsApplet, .one, .page, done: "Added to Favorites:"),
     .init(.savePage, .one, .page, done: "Saved to Unsorted:"),
-    .init(.goBackToMainLockedUrl, .one, .page, done: "Back to its locked address:"),
+    .init(.goBackToMainLockedUrl, .one, .page, done: "Back to its pinned address:"),
     .init(.toggleRightPanel, .one, .window, done: "Side page", inverse: .toggleRightPanel, coversChat: true),
     .init(.toggleLeftPanel, .one, .window, done: "Sidebar", inverse: .toggleLeftPanel),
     .init(.focusMode, .one, .window, done: "Focus mode", inverse: .focusMode),

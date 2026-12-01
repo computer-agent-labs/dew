@@ -5,27 +5,27 @@ extension Commands {
   static var applets: [CommandDefinition] {
     [
       CommandDefinition(.pinPageAsApplet, row: { env in
-        CommandRow(title: "Pin page", subtitle: "At the top of the sidebar", icon: .symbol("square.grid.3x2"),
+        CommandRow(title: "Add to Favorites", subtitle: "At the top of the sidebar", icon: .symbol("star"),
                    disabled: !(env.context.primaryTabID.map(env.context.canPinAsApplet) ?? false), category: .pages,
-                   keywords: "pinned page pin applet app dock favorite", priority: .low)
+                   keywords: "favorite favourite star applet app dock", priority: .low)
       }) { inv in
         guard let tabID = inv.tabID(.primaryTab), inv.context.canPinAsApplet(tabID) else { return }
         inv.context.pinAsApplet(tabID)
       },
 
       CommandDefinition(.unpinApplet, row: { env in
-        CommandRow(title: "Unpin page", subtitle: "Keep it as a page of this workspace", icon: .symbol("square.grid.3x2"),
+        CommandRow(title: "Remove from Favorites", subtitle: "Keep it as a page of this workspace", icon: .symbol("star.slash"),
                    disabled: !env.context.editsApplets || !(env.context.primaryTabID.map(env.context.isApplet) ?? false),
-                   category: .pages, keywords: "pinned page unpin applet app dock remove", priority: .low)
+                   category: .pages, keywords: "favorite favourite star applet app dock remove", priority: .low)
       }) { inv in
         guard inv.context.editsApplets, let tabID = inv.tabID(.primaryTab), inv.context.isApplet(tabID) else { return }
         inv.context.unpinApplet(tabID)
       },
 
       CommandDefinition(.addApplet, row: { env in
-        CommandRow(title: "Add pinned page", subtitle: "Pin a page at the top of the sidebar", icon: .symbol("square.grid.3x2"),
+        CommandRow(title: "Add favorite", subtitle: "A site at the top of the sidebar", icon: .symbol("star"),
                    disabled: !env.context.editsApplets || env.context.appletPlacesLeft == 0, category: .pages,
-                   keywords: "pinned page pin applet app dock web apps", priority: .low)
+                   keywords: "favorite favourite star applet app dock web apps", priority: .low)
       }) { inv in
         guard inv.context.editsApplets, inv.context.appletPlacesLeft > 0 else { return }
         inv.modals.present(.appletPicker)

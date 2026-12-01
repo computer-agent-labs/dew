@@ -94,7 +94,7 @@ extension UISuites {
       ctx.expect(E2EMenuWatch.hasMenuWindow(), "the menu shows on screen", "\(E2EMenuWatch.menuWindows())")
       let titles = menu.items.map(\.title)
       ctx.log("⋯ menu: \(titles)")
-      for title in ["Mark as done", "Lock", "Rename", "Duplicate", "Move to"] {
+      for title in ["Mark as done", "Pin", "Rename", "Duplicate", "Move to"] {
         ctx.expect(titles.contains(title), "the menu has “\(title)”", "\(titles)")
       }
       menu.cancelTracking()

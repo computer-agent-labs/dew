@@ -593,7 +593,7 @@ public struct BrowserImportSummary: Sendable, Equatable {
     }
   }
 
-  /// "3 workspaces · 48 locked pages · 6 applets · 1,204 history items · 812 cookies".
+  /// "3 workspaces · 48 pinned pages · 6 favorites · 1,204 history items · 812 cookies".
   public var detailText: String {
     let formatter = NumberFormatter()
     formatter.numberStyle = .decimal
@@ -602,8 +602,8 @@ public struct BrowserImportSummary: Sendable, Equatable {
     }
     return [
       count(workspaces, "workspace", "workspaces"),
-      count(lockedPages, "locked page", "locked pages"),
-      count(applets, "pinned page", "pinned pages"),
+      count(lockedPages, "pinned page", "pinned pages"),
+      count(applets, "favorite", "favorites"),
       count(historyItems, "history item", "history items"),
       count(bookmarks, "bookmark", "bookmarks"),
       count(shelves, "new shelf", "new shelves"),

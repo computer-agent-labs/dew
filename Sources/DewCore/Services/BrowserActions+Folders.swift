@@ -498,7 +498,7 @@ extension BrowserActions {
     guard count > 0 else { return }
     let locked = pages.count - count
     var message = "The \(count == 1 ? "page" : "\(count) pages") in “\(folder.displayName)” will close"
-    message += locked > 0 ? ". Locked pages stay, and the folder with them." : ", and the folder goes with them."
+    message += locked > 0 ? ". Pinned pages stay, and the folder with them." : ", and the folder goes with them."
     message += " You can undo it."
     fx.present(confirmation: .init(
       title: "Mark \(count == 1 ? "1 page" : "\(count) pages") as done?", message: message, icon: "checkmark",

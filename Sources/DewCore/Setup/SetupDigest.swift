@@ -100,7 +100,7 @@ public enum SetupDigest {
   static func extras(_ scope: SetupScope) -> [String] {
     var out: [String] = []
     if !scope.appletSets.isEmpty {
-      out.append("Applets (\(BrowserLibrary.maxApplets) places a set):")
+      out.append("Favorites (applets, \(BrowserLibrary.maxApplets) places a set):")
       for set in scope.appletSets {
         let items = set.applets.compactMap { id in scope.applet(id).map { "\($0.id) \(clip($0.title, 30)) — \($0.host)\(used($0.tab))" } }
         out.append("  \(set.id) \(set.name): " + (items.isEmpty ? "none" : items.joined(separator: "; ")))
@@ -119,7 +119,7 @@ public enum SetupDigest {
 
   static func line(_ page: SetupScope.PageEntry) -> String {
     var marks: [String] = []
-    if page.page.locked { marks.append("locked") }
+    if page.page.locked { marks.append("pinned") }
     if page.page.overriddenTitle != nil { marks.append("named by the person") }
     if page.openTwice { marks.append("open twice") }
     let address = clip(page.address, maximumAddress)

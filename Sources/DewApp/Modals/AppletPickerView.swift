@@ -22,7 +22,7 @@ final class AppletPickerView: NSView {
   private let glass: PanelGlass
   private let outline = StillShapeLayer()
   private let titleIcon = StillLayer()
-  private let title = Label(labelWithString: "Add a pinned page")
+  private let title = Label(labelWithString: "Add a favorite")
   private let subtitle = Label(labelWithString: "")
   private let fieldBox = StillShapeLayer()
   private let glassGlyph = StillLayer()
@@ -252,7 +252,7 @@ final class AppletPickerView: NSView {
       }
     }
     empty.isHidden = !flat.isEmpty
-    empty.stringValue = "No site matches “\(text)”. Type a web address to pin any site."
+    empty.stringValue = "No site matches “\(text)”. Type a web address to add any site."
     navigable?.update(config())
     needsLayout = true
   }
@@ -386,7 +386,7 @@ final class AppletPickerView: NSView {
       setAccessibilityLabel(choice.name)
       ViewAnchors.tag(self, "appletPicker.\(choice.id)")
       if !address {
-        tip = ToolTip(on: self, app: app, text: { [choice] in choice.isPinned ? "\(choice.name) is already pinned" : choice.url.host() ?? choice.name })
+        tip = ToolTip(on: self, app: app, text: { [choice] in choice.isPinned ? "\(choice.name) is already a favorite" : choice.url.host() ?? choice.name })
       }
       // Only its URLs (Sendable) go into the closure.
       let faviconURL = self.choice.faviconURL, pageURL = self.choice.url
@@ -443,10 +443,10 @@ final class AppletPickerView: NSView {
         shape.backgroundColor = (lit ? accent.opacity(0.25) : .clear).cgColor(in: appearance)
         shape.strokeColor = nil
         drawFavicon(size: 24, at: CGPoint(x: 14, y: (bounds.height - 24) / 2), appearance: appearance, scale: scale)
-        let text = NSMutableAttributedString(string: "Pin ", attributes: [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.labelColor])
+        let text = NSMutableAttributedString(string: "Add ", attributes: [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.labelColor])
         text.append(NSAttributedString(string: choice.name, attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: NSColor.labelColor]))
         name.attributedStringValue = text
-        pin.stringValue = choice.isPinned ? "Already pinned" : "Pin ↩"
+        pin.stringValue = choice.isPinned ? "Already a favorite" : "Add ↩"
         let ps = pin.intrinsicContentSize
         let pinFrame = CGRect(x: bounds.width - 14 - (ps.width - 4) - (choice.isPinned ? 0 : 12), y: (bounds.height - ps.height - 4) / 2,
                               width: ps.width - 4 + (choice.isPinned ? 0 : 12), height: ps.height + 4)

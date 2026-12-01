@@ -155,7 +155,7 @@ final class PixelSettingsSuites: E2ESuiteProvider {
           if await px.open(.pagesAndLinks, waitFor: "preferences.pagesAndLinks.list"),
              await px.reveal("preferences.toggle.Auto-order locked pages", in: "preferences.pagesAndLinks.list") {
             await px.click("preferences.toggle.Auto-order locked pages")
-            if await px.waitFor("modal.button.Organize my locked pages") { await px.shot("sheet-locked-pages/ask/\(look.name)") }
+            if await px.waitFor("modal.button.Organize my pinned pages") { await px.shot("sheet-locked-pages/ask/\(look.name)") }
           }
           px.app.setBoolPreference(.classicSidebar, classic)
           // Third-party cookies: "Preferences changed".

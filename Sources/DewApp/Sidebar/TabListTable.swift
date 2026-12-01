@@ -3455,7 +3455,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
 enum EmptyAreaCopy {
   /// What each part of the sidebar is for, as the tour's sidebar step shows it in the part's own drop area.
-  static let locked = "Locked pages are the ones you keep. Done and Clear leave them."
+  static let locked = "Pinned pages are the ones you keep. Done and Clear leave them."
   static func explained(_ section: TabListSection) -> String {
     switch section {
     case .main: return "Pages are what you're on today. Mark them as done (✓) when you're done."

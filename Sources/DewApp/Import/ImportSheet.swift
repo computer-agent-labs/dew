@@ -1007,10 +1007,10 @@ final class ImportChooserPart: SetupBox {
   private func sigmaRow() -> SetupHostButton {
     let icon = SetupAppIcon(image: state.sigmaImage, size: 32, fallback: "sum")
     sigmaIcon = icon
-    let content = SetupChoiceRow(title: "SigmaOS", detail: "Workspaces, locked pages and bookmarks", leading: icon,
+    let content = SetupChoiceRow(title: "SigmaOS", detail: "Workspaces, pinned pages and bookmarks", leading: icon,
                                      trailing: SetupSymbol("chevron.right", pointSize: 11, weight: .semibold, color: .secondaryLabelColor, frameWidth: 18))
     let button = SetupHostButton(press: .signIn, child: content) { [weak self] in self?.send(.sigmaOS) }
-    button.setAccessibilityLabel("SigmaOS, Workspaces, locked pages and bookmarks")
+    button.setAccessibilityLabel("SigmaOS, Workspaces, pinned pages and bookmarks")
     ViewAnchors.tag(button, "import.row.sigmaos")
     return button
   }

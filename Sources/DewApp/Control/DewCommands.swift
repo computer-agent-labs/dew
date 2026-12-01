@@ -531,7 +531,7 @@ final class DewCommands {
     var flags: [String] = []
     if t.id == app.primaryTabID { flags.append("main") }
     if t.id == app.secondaryTabID { flags.append("side") } else if t.isInSideView { flags.append("in-side") }
-    if t.isLocked { flags.append("locked") }
+    if t.isLocked { flags.append("pinned") }
     if t.isPlayingAudio { flags.append(t.isAudioMuted ? "muted" : "audio") }
     if t.isPoppedOut { flags.append("mini-window") }
     let tab = app.library.tab(withID: t.id)
