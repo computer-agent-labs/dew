@@ -149,7 +149,7 @@ extension Commands {
 
       CommandDefinition(.askHowTo, fixedRow: {
         CommandRow(title: "How do I…", subtitle: "ask Dew Agent how to do anything in Dew", icon: .symbol("questionmark.bubble.fill"),
-                   category: .help, keywords: "help how to where find setting shortcut ask dew agent ask dew dewAgent question support", priority: .low)
+                   category: .help, keywords: "help how to where find setting shortcut ask dew agent dewAgent question support", priority: .low)
       }) { inv in inv.context.performAIAction(.askHelp, tabID: inv.context.activeTabID) },
 
       CommandDefinition(.suggestIdea, fixedRow: {

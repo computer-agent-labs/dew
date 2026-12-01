@@ -12,7 +12,7 @@ extension Commands {
 
       CommandDefinition(.toggleAssistant, fixedRow: {
         CommandRow(title: "Ask Dew", subtitle: "Q&A about the current page", icon: .custom("dew.sparkle.filled"), newFeature: true,
-                   category: .pages, keywords: "chat faq help ai gpt answer", priority: .high)
+                   category: .pages, keywords: "dew agent dewAgent chat faq help ai gpt answer", priority: .high)
       }) { inv in
         inv.context.performAIAction(.toggleAssistant, tabID: inv.context.activeTabID)
       },
@@ -20,7 +20,7 @@ extension Commands {
       // ⌥A: first press records, the second asks the transcript.
       CommandDefinition(.toggleRecordingForAssistant, fixedRow: {
         CommandRow(title: "Ask Dew (using voice)", subtitle: "Q&A about the current page", icon: .custom("dew.sparkle.filled"), newFeature: true,
-                   category: .pages, keywords: "chat faq help ai gpt answer voice record", priority: .high)
+                   category: .pages, keywords: "dew agent dewAgent chat faq help ai gpt answer voice record", priority: .high)
       }) { inv in
         inv.context.performAIAction(.toggleVoiceRecording, tabID: inv.context.activeTabID)
       },
