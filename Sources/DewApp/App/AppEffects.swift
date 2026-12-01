@@ -1110,8 +1110,12 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     // A job's worker's page, behind: held for the person, a card at the top right says the job needs them
     // (`NeedsYou`); nothing pops up over the person's page.
     if let tab, needsYou.hold(modal, for: tab) { return }
-    // A kind it doesn't hold is turned down without a word (Dew's uncounted no).
-    if let tab, turnedDownForJob(tab, "ask for " + permission.kinds.map(\.rawValue).sorted().joined(separator: " and ")) {
+    // Only to send notifications: never held for the person nor turned down; it waits on the page's own card for when
+    // they go there (`onlyAsksToNotify`). Its worker carries on, told so.
+    if let tab, modal.onlyAsksToNotify {
+      AppExtras.appChat?.leftNotificationAsk(modal, on: tab, in: app)
+    } else if let tab, turnedDownForJob(tab, "ask for " + permission.kinds.map(\.rawValue).sorted().joined(separator: " and ")) {
+      // A kind it doesn't hold is turned down without a word (Dew's uncounted no).
       permission.dismissUnseen()
       return
     }

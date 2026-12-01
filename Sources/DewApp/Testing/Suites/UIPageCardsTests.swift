@@ -665,7 +665,7 @@ extension UISuites {
 
     // A site's question asked while its page shows nowhere: its needs-you card. In the foreground: the needs-you cards
     // show only while Dew is the active app (`NeedsYou.pickHost` reads `NSApp.isActive`).
-    s.test("page cards: a site's question asked while its page shows nowhere has a needs-you card naming the page (Go to it only), after split view closed too; a private page's only in its own window",
+    s.test("page cards: a site's question asked while its page shows nowhere has a needs-you card naming the page (Go to it only), after split view closed too; a private page's only in its own window; one asking only to send notifications has none",
            timeout: 120, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -716,6 +716,40 @@ extension UISuites {
         try await ctx.waitUntil("a needs-you card for the next", timeout: 5) { hint() != nil }
         app.effects.pageQuestionsEnded(of: askerTab)
         try await ctx.waitUntil("gone with its question", timeout: 5) { hint() == nil }
+        try await ctx.clickRow(d, w, t["asker"])
+        try await ctx.waitUntil("the asking page shows again", timeout: 5) { ctx.isDisplayed(d, w, t["asker"]) }
+      }
+
+      // A site asking only to send notifications never calls the person away: no needs-you card, it just waits on its
+      // page's card for when they go there. Asking for that and something else is still a hint.
+      try await ctx.step("a hidden page asking only to send notifications: no needs-you card; it waits on its page's card, unanswered, shown with the page; mixed with another kind it's a hint as before") {
+        let needsYou = app.services.needsYou
+        let askerID = try ctx.unwrap(UUID(uuidString: t["asker"]), "the asking page")
+        let askerTab = try ctx.unwrap(app.library.tab(withID: askerID), "its page")
+        @MainActor func hint() -> NeedsYou.Entry? { needsYou.entries.first { $0.kind == .waitingPage && $0.tabID == askerID } }
+        try await ctx.clickRow(d, w, t["other"])
+        try await ctx.waitUntil("the other page shows", timeout: 5) { ctx.isDisplayed(d, w, t["other"]) }
+        let notify = MockPermissionRequest.make(origin: URL(string: "https://video.example.com"), kinds: [.notifications])
+        app.effects.present(permission: notify, for: askerTab)
+        ctx.onCleanup { PageCards.existingPresenter(for: askerID)?.take().forEach(ModalPresenter.answerDefault) }
+        try await ctx.waitUntil("its question is its page's", timeout: 5) { PageCards.hasCard(askerID) }
+        await ctx.sleep(1.0)
+        ctx.capture(w, "hidden-page-asks-notifications")
+        ctx.expect(hint() == nil, "no needs-you card for it", hint()?.need)
+        ctx.expect(E2EViewFrames.ids(prefix: "needsYou.card.waiting.", in: w).isEmpty, "nothing in the window's corner")
+        ctx.expect(notify.decision == nil, "unanswered: not turned down")
+        try await ctx.clickRow(d, w, t["asker"])
+        try await ctx.waitUntil("its page shows with its card over it", timeout: 5) {
+          ctx.isDisplayed(d, w, t["asker"]) && PageCards.existingPresenter(for: askerID)?.current?.onlyAsksToNotify == true
+        }
+        ctx.expect(notify.decision == nil, "still unanswered, for the person to answer there")
+        PageCards.existingPresenter(for: askerID)?.take().forEach(ModalPresenter.answerDefault)
+        try await ctx.clickRow(d, w, t["other"])
+        try await ctx.waitUntil("the other page shows", timeout: 5) { ctx.isDisplayed(d, w, t["other"]) }
+        let mixed = MockPermissionRequest.make(origin: URL(string: "https://video.example.com"), kinds: [.notifications, .geolocation])
+        app.effects.present(permission: mixed, for: askerTab)
+        try await ctx.waitUntil("notifications with your location: a needs-you card as before", timeout: 5) { hint() != nil }
+        PageCards.existingPresenter(for: askerID)?.take().forEach(ModalPresenter.answerDefault)
         try await ctx.clickRow(d, w, t["asker"])
         try await ctx.waitUntil("the asking page shows again", timeout: 5) { ctx.isDisplayed(d, w, t["asker"]) }
       }

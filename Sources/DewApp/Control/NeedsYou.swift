@@ -465,10 +465,11 @@ final class NeedsYou {
 
   /// The page questions a running job's unseen page holds for the person: a site permission and the camera or
   /// microphone, which the engine keeps open while held (`DewAgentTests`, the hidden pages' test). The rest are
-  /// turned down (`AppEffects.turnedDownForJob`).
+  /// turned down (`AppEffects.turnedDownForJob`), but for a site asking only to send notifications, which waits on its
+  /// page's own card (`onlyAsksToNotify`).
   static func holds(_ modal: ModalPresenter.Modal) -> Bool {
     switch modal {
-    case .permission: return true
+    case .permission: return !modal.onlyAsksToNotify
     case .mediaCapture(let request, _, _): return !PromptCopy.isScreenShare(request.kinds)
     default: return false
     }

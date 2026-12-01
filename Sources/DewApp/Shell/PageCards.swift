@@ -112,7 +112,7 @@ enum PageCards {
   /// A site's question (`answerWaits`) asked while its page showed nowhere: a
   /// needs-you card names the page and what it asks (`NeedsYou`'s `.waitingPage`), Go to it only; it's answered on the
   /// page's own card. It goes once the page shows (`pageShown`), or the question is answered or ends (a reload, the page
-  /// closed). Newest last.
+  /// closed). Newest last. A site asking only to send notifications isn't one (`onlyAsksToNotify`): it just waits there.
   static func unseenQuestions() -> [(tabID: UUID, modal: ModalPresenter.Modal)] {
     store.askedUnseen.flatMap { tabID, ids in
       (presenters[tabID]?.all ?? []).filter { ids.contains($0.id) }.map { (tabID, $0) }
@@ -123,7 +123,7 @@ enum PageCards {
   /// page showed nowhere is one.
   private static func noteUnseen(_ tabID: UUID, _ presenter: ModalPresenter) {
     let ids = Set(presenter.all.map(\.id))
-    let new = presenter.all.filter { answerWaits($0) && known[tabID]?.contains($0.id) != true }
+    let new = presenter.all.filter { answerWaits($0) && !$0.onlyAsksToNotify && known[tabID]?.contains($0.id) != true }
     known[tabID] = ids
     var unseen = (store.askedUnseen[tabID] ?? []).intersection(ids)
     if !isShown(tabID) { unseen.formUnion(new.map(\.id)) }

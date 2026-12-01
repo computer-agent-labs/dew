@@ -128,6 +128,14 @@ extension ModalPresenter.Modal {
     }
   }
 
+  /// A site asking only to send notifications: never a reason to call the person away from what they're doing. It waits
+  /// on its page's own card, unanswered, for when they go to the page: no needs-you card (`PageCards.noteUnseen`), not
+  /// held for a job's page (`NeedsYou.holds`) nor turned down there (`AppEffects.present(permission:for:)`).
+  var onlyAsksToNotify: Bool {
+    if case .permission(let r, _) = self { return r.kinds == [.notifications] }
+    return false
+  }
+
   /// What a permission question asks for ("your camera"); nil for other questions.
   var promptWants: String? {
     switch self {
