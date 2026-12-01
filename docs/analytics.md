@@ -14,6 +14,11 @@ earlier events; a quit before it goes sends it at the next launch. The switch go
 follows you to your other Macs, where what waits is dropped instead, and so is what waits on a Mac whose switch was
 turned off while Dew was closed.
 
+`DO_NOT_TRACK=1` in Dew's environment turns it off for that whole launch, whatever the switch says: nothing is queued
+or sent, and what waited stays on the Mac until a launch without it. Any value but empty, `0` or `false` counts. A
+Dew opened from the Dock or Finder doesn't see a shell's variables; `launchctl setenv DO_NOT_TRACK 1` sets it for apps
+opened that way too.
+
 ## Never sent
 
 - Addresses, sites, page titles and page text.

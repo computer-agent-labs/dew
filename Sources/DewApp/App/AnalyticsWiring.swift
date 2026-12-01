@@ -9,7 +9,8 @@ extension AppDelegate {
   /// run or a build without the update feed (a fork's, a local one), unless `--analytics` asks for it (trying the events
   /// out against a test project, `DEW_POSTHOG_KEY` in the environment).
   func installAnalytics() {
-    guard Analytics.client == nil, !Self.isAutomatedRun else { return }
+    // `DO_NOT_TRACK` in the environment: no client at all for this launch, so nothing is queued or sent.
+    guard Analytics.client == nil, !Self.isAutomatedRun, !AnalyticsClient.Config.doNotTrack() else { return }
     guard options.analytics || (!options.isDevOrTestLaunch && AppVersion.isPublished()) else { return }
     // Trying the events out sends to the test project it names, never to Dew's own: without a key, nothing.
     let key = options.analytics ? ProcessInfo.processInfo.environment["DEW_POSTHOG_KEY"] ?? "" : AnalyticsClient.Config.bundledProjectKey()

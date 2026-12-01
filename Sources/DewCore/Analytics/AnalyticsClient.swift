@@ -67,6 +67,13 @@ public final class AnalyticsClient {
     }
 
     public static let usHost = URL(string: "https://us.i.posthog.com")!
+
+    /// `DO_NOT_TRACK` set in Dew's environment (the console convention, consoledonottrack.com): no
+    /// analytics for the whole life of that launch, whatever the switch says. Any value but empty, "0" or "false".
+    public static func doNotTrack(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+      guard let value = environment["DO_NOT_TRACK"]?.trimmingCharacters(in: .whitespaces).lowercased() else { return false }
+      return !["", "0", "false"].contains(value)
+    }
     /// The PostHog project this build sends to: `DEW_POSTHOG_KEY` when it was built (Config/Backend.xcconfig, carried in
     /// the Info.plist's `DewPostHogKey`). Empty, as in a build made without one or with the setting left unexpanded
     /// (`$(…)`): no analytics client.

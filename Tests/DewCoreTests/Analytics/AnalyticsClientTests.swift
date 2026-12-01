@@ -347,6 +347,33 @@ final class AnalyticsClientTests: XCTestCase {
     XCTAssertEqual(names(sent), ["app_launched"])
   }
 
+  func testDoNotTrackInTheEnvironmentTurnsAnalyticsOffForTheLaunch() {
+    for value in ["1", "true", "TRUE", "yes", " 1 "] {
+      XCTAssertTrue(AnalyticsClient.Config.doNotTrack(["DO_NOT_TRACK": value]), value)
+    }
+    for value in ["", "0", "false", "False"] {
+      XCTAssertFalse(AnalyticsClient.Config.doNotTrack(["DO_NOT_TRACK": value]), "\"\(value)\" is not a yes")
+    }
+    XCTAssertFalse(AnalyticsClient.Config.doNotTrack([:]))
+  }
+
+  /// The project key a build carries (`DewPostHogKey`): a build without one, or with the setting left unexpanded, has
+  /// none, so no client is made and nothing is sent.
+  func testABuildsProjectKeyIsOnlyARealOne() {
+    let rows: [(String, Any?, String)] = [
+      ("missing", nil, ""),
+      ("empty", "", ""),
+      ("whitespace", "  \n", ""),
+      ("unexpanded", "$(DEW_POSTHOG_KEY)", ""),
+      ("not text", 42, ""),
+      ("a key", " phc_test ", "phc_test"),
+    ]
+    for (name, value, expected) in rows {
+      let info: [String: Any] = value.map { ["DewPostHogKey": $0] } ?? [:]
+      XCTAssertEqual(AnalyticsClient.Config.bundledProjectKey(info: info), expected, name)
+    }
+  }
+
   func testNothingIsBuiltOrSentWithoutAClient() {
     Analytics.client = nil
     var built = false
