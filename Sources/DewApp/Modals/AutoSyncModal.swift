@@ -53,7 +53,7 @@ final class AutoSyncModal: NSView {
       PromptCard.Button(title: Self.mainButtonTitle(value, current: current), role: value == current ? .cancelAction : .mainAction) {
         sync?.setAutoSync(value, showNotification: true)
         if !value.isEmpty, env.backend?.account.isSignedIn == false {
-          env.backend?.presentSignIn?()
+          env.backend?.askToSignIn(for: .sync)
         } else {
           env.modals.dismiss()
         }

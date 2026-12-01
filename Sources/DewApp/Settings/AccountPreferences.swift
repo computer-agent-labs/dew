@@ -45,7 +45,7 @@ enum AccountPreferences {
                            subtitle: "Sync your workspaces and pages across your Macs, and use Dew Agent. Your pages on this Mac stay as they are.",
                            control: .button(title: "Sign in", prominent: true, id: "account.signIn") {
                              // Over Settings, which stays on Account; outside Settings, the card is the modal.
-                             if let sheets = PreferencesView.sheets(for: env) { sheets.signIn() } else { env.modals.present(.signIn) }
+                             signIn(for: nil, env: env)
                            },
                            controlFrameID: "account.signIn"),
         ]))
@@ -152,6 +152,13 @@ enum AccountPreferences {
     }
   }
 
+  /// The sign-in over Settings (outside Settings, the modal), saying what asked for it (`DewBackend.askToSignIn(for:)`).
+  static func signIn(for ask: SignInAsk?, env: CommandEnvironment) {
+    guard let sheets = PreferencesView.sheets(for: env) else { return env.backend?.askToSignIn(for: ask) ?? env.modals.present(.signIn) }
+    env.backend?.signInAsk = ask
+    sheets.signIn()
+  }
+
   // MARK: Sync
 
   private static func syncGroup(_ sync: SyncService, signedIn: Bool, narrow: Bool, env: CommandEnvironment, app: AppState,
@@ -165,6 +172,8 @@ enum AccountPreferences {
       grid = AutoSyncGrid(app: app, selection: selection, idPrefix: "preferences.sync.tile",
                               minimumTileWidth: narrow ? narrowTileWidth : AutoSyncGrid.defaultMinimumTileWidth) {
         sync.setAutoSync($0, showNotification: false)
+        // Turned on signed out: the sign-in, saying Sync needs the account (2026-12-01); the choice stays.
+        if !$0.isEmpty, !signedIn { signIn(for: .sync, env: env) }
       }
       kept.grid = (selection, narrow, grid)
     }

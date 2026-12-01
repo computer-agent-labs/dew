@@ -26,8 +26,11 @@ public final class DewBackend {
   // App hooks (set by the app target).
   /// Opens a page in a new tab of Junk drawer.
   @ObservationIgnored public var openURL: ((URL) -> Void)?
-  /// Shows the sign-in modal (a feature that needs an account was used while signed out).
+  /// Shows the sign-in modal (a feature that needs an account was used while signed out). Call `askToSignIn(for:)`,
+  /// which says what asked first.
   @ObservationIgnored public var presentSignIn: (() -> Void)?
+  /// What asked for the account (the card says it in its line), until the card goes; nil: a plain sign-in.
+  public var signInAsk: SignInAsk?
   /// Shows a toast (title, subtitle, SF Symbol, negative?).
   @ObservationIgnored public var toast: ((_ title: String, _ subtitle: String?, _ icon: String, _ negative: Bool) -> Void)?
   /// SigmaOS is on this Mac (its container exists; nothing in it is read). The app turns this off for automated runs,
@@ -96,6 +99,12 @@ public final class DewBackend {
     toast = nil
     importSigmaOSData = nil
     allowReadingSigmaOS = nil
+  }
+
+  /// The sign-in, saying what needs the account (`SignInAsk`: AI or Sync).
+  public func askToSignIn(for ask: SignInAsk?) {
+    signInAsk = ask
+    presentSignIn?()
   }
 
   /// "Bring it over" (the offer, or Settings › Account). With SigmaOS on this Mac: what's left of it, its data into
@@ -210,5 +219,18 @@ public final class DewAgentSettings {
     public static let tidyInstructions = "tidyInstructions"
     public static let autoMode = "dewAgentAutoMode"
     public static let autoModeSeal = "dewAgentAutoModeSeal"
+  }
+}
+
+/// What asked for a Dew account while signed out: the sign-in card's line says it.
+public enum SignInAsk: Equatable, Sendable {
+  case ai, sync
+
+  /// The card's line under "Sign in to Dew".
+  public var line: String {
+    switch self {
+    case .ai: "AI needs a Dew account."
+    case .sync: "Sync needs a Dew account."
+    }
   }
 }

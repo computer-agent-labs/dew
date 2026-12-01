@@ -253,7 +253,7 @@ public final class SyncService {
   /// "Sync now" (Settings › Account): live sync's push and pull at once. Signed out, the
   /// sign-in; with auto-sync off, a hint where to turn it on.
   public func syncNow() async {
-    guard account.isSignedIn else { backend?.presentSignIn?(); return }
+    guard account.isSignedIn else { backend?.askToSignIn(for: .sync); return }
     guard account.ownsOpenData else { return }
     guard !autoSync.isEmpty, let live else {
       backend?.toast?("Sync is off", "Pick what to sync in Settings › Account.", "icloud.slash", false)

@@ -555,7 +555,6 @@ final class DewAccountTests: XCTestCase {
     XCTAssertFalse(afterLogOut.isSignedIn, "a Log out sticks")
   }
 
-
   func testCachedProfilesFromOlderBuildsStillDecode() throws {
     let old = #"{"userID":"8A1F7C1E-6A8B-4F2B-9C1D-0E8F2B3A4C5D","email":"ann@x.com","name":"Ann","plan":"Pro","status":"Onboarded","isPaying":true}"#
     let profile = try JSONDecoder().decode(DewAccount.Profile.self, from: Data(old.utf8))

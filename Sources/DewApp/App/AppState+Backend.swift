@@ -126,7 +126,7 @@ extension AppState {
   /// on, this Mac joins the new epoch and sends its session again.
   func resetDewAccount() {
     guard let backend, let token = backend.account.token else {
-      backend?.presentSignIn?()
+      backend?.askToSignIn(for: nil)
       return
     }
     // The epoch change that follows is this Mac's own: it joins the new epoch at once, while other Macs wait for its

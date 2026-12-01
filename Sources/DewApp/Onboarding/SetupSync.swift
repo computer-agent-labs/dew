@@ -18,12 +18,9 @@ final class SyncColumn: SetupPageColumn {
     ("clock.arrow.circlepath", "History", "Find what you saw on any Mac"),
     ("slider.horizontal.3", "Settings & shortcuts", "Your look, search and keys"),
   ]
-  /// How it works, under the rows.
-  static let how = "Changes reach your other Macs in a second or two. Private workspaces never leave this Mac."
 
   private let toggle: SetupSettingRow
   private let rows = SetupBox()
-  private let note: NSTextField
   private var shownOn: Bool?
 
   init(app: AppState, system: OnboardingSystem) {
@@ -31,7 +28,6 @@ final class SyncColumn: SetupPageColumn {
       guard let system else { return }
       system.setSync(!system.syncOn)
     }
-    note = SetupText.wrapping(SyncColumn.how, font: .systemFont(ofSize: SetupRowDetail.size), color: .secondaryLabelColor, lineSpacing: 2)
     let primary = SetupPrimaryButton(title: "Continue") { [weak system] in
       guard let system else { return }
       Task { await system.model.next() }
@@ -40,8 +36,9 @@ final class SyncColumn: SetupPageColumn {
     let groupRows = SyncColumn.synced.map { SetupAIGroupRow(symbol: $0.symbol, title: $0.title, detail: $0.detail) }
     for row in groupRows { rows.addSubview(row) }
     let label = SetupSectionLabel("What syncs")
-    let toggle = self.toggle, rows = self.rows, note = self.note
-    let stack = SetupStack(parts: [toggle, label, rows, note]) { width in
+    // Deliberately no line under the rows explaining how sync works.
+    let toggle = self.toggle, rows = self.rows
+    let stack = SetupStack(parts: [toggle, label, rows]) { width in
       var out: [(NSView, CGRect)] = [(toggle, CGRect(x: 0, y: 0, width: width, height: 48))]
       var y: CGFloat = 48 + 20
       let lh = label.height(width: width)
@@ -50,10 +47,7 @@ final class SyncColumn: SetupPageColumn {
       for (k, row) in groupRows.enumerated() { row.frame = CGRect(x: 0, y: CGFloat(k) * (44 + 8), width: SetupMetrics.columnWidth, height: 44) }
       let gh = CGFloat(groupRows.count) * 44 + CGFloat(max(0, groupRows.count - 1)) * 8
       out.append((rows, CGRect(x: 0, y: y, width: width, height: gh)))
-      y += gh + 14
-      let nh = SetupText.height(note, width: width)
-      out.append((note, CGRect(x: 0, y: y, width: width, height: nh)))
-      return (out, y + nh)
+      return (out, y + gh)
     }
     setContent(stack, animation: nil)
     start()

@@ -136,6 +136,7 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
   /// `onDisappear`: the provider's window or session goes, and a failure or a link's question with it.
   private func disappeared() {
     providers.cancel()
+    env.backend?.signInAsk = nil
     if case .failed = account?.signInStep { account?.resetSignIn() }
     if case .confirmLink = account?.signInStep { account?.resetSignIn() }
   }
@@ -143,6 +144,8 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
   // MARK: The step
 
   private var working: Bool { account?.signInStep == .working || providers.isWorking }
+  /// What asked for the account (`DewBackend.askToSignIn(for:)`), while the card is up.
+  private var ask: SignInAsk? { env.backend?.signInAsk }
   private var codeComplete: Bool { code.value.filter(\.isNumber).count == 6 }
 
   /// What the column shows (everything `modalColumn(_:)` reads); the column is built again when it changes.
@@ -158,7 +161,7 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
     default:
       if account.isSignedIn, let profile = account.profile { return "in|\(profile.email)" }
       return "welcome|\(String(describing: account.signInStep))|\(providers.isWorking)|\(providers.isWaitingForSafari)|"
-        + "\(providers.isSigningInWithApple)|\(account.signedOutReason ?? "")"
+        + "\(providers.isSigningInWithApple)|\(account.signedOutReason ?? "")|\(ask?.line ?? "")"
     }
   }
 
@@ -282,7 +285,9 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
     apple.tagE2E("signin.apple")
     email.isEnabled = !working
     let field = SignInFieldRow(field: email, buttonID: "signin.continueEmail", disabled: working) { [weak self] in self?.continueWithEmail() }
-    var rows = step("Sign in to Dew", "Sync your workspaces and pages across your Macs, and use Dew Agent.")
+    // Asked by AI or Sync: what needs the account, in one line.
+    var rows = step("Sign in to Dew", ask?.line ?? "Sync your workspaces and pages across your Macs, and use Dew Agent.")
+    if ask != nil, let line = rows.last?.view { ViewAnchors.tag(line, "signin.askLine") }
     rows += [.init(google, 20), .init(apple, 9), .init(SignInOrDivider(), 9 + 2), .init(field, 9 + 2)]
     // What's under way, what went wrong, or why the account was signed out: 14 pt under the email (over the space below).
     let status: NSView?

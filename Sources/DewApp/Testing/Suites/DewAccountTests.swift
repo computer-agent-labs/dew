@@ -979,6 +979,49 @@ final class DewAccountSuites: E2ESuiteProvider {
         ctx.expectEqual(backend.account.profile?.email, "apple@example.com", "the existing account, linked by its email")
       }
 
+      // Signed out (Skip for now), Sync turned on in Settings opens the sign-in with one line saying it needs the
+      // account. (Ask Dew and AI turned on say AI needs it: Dew Agent's tests, the "signedOutAsks" place.)
+      s.test("signed out: Sync turned on in Settings opens the sign-in saying what needs the account", requires: ui) { ctx in
+        try await E2EDew.resetMock(ctx)
+        let backend = try E2EDew.backend(ctx)
+        let (_, w) = try await ctx.shell()
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+        let sync = try ctx.unwrap(backend.sync, "sync")
+        let oldGate = app.enforcesAccountGate, oldSkipped = app.services.signInSkipped, oldAutoSync = sync.autoSync
+        let oldClassic = app.preferences.classicSidebar
+        backend.account.logOut()
+        app.setBoolPreference(.classicSidebar, false)
+        app.services.signInSkipped = true
+        app.enforcesAccountGate = true
+        sync.setAutoSync([], showNotification: false)
+        defer {
+          env.modals.dismiss()
+          app.enforcesAccountGate = oldGate
+          app.services.signInSkipped = oldSkipped
+          sync.setAutoSync(oldAutoSync, showNotification: false)
+          backend.signInAsk = nil
+          app.setBoolPreference(.classicSidebar, oldClassic)
+        }
+        ctx.expect(!app.requiresSignIn, "skipped: the browser, no card")
+        @MainActor func askLine(_ what: String) async throws -> String {
+          _ = try await ctx.visibleControl("signin.askLine", in: w, "the sign-in's line (\(what))", timeout: 5)
+          return backend.signInAsk?.line ?? ""
+        }
+
+        // Settings › Account: a Sync tile, the sign-in saying Sync needs it; the choice stays.
+        env.modals.present(.accountPreferences(.account))
+        let tile = try await ctx.visibleControl("preferences.sync.tile.Workspaces & Pages", in: w, "Workspaces & Pages", scrollingIn: "preferences.account.list")
+        await E2EInput.click(at: NSPoint(x: tile.midX, y: tile.midY), in: w)
+        let line3 = try await askLine("Settings › Sync")
+        ctx.expectEqual(line3, "Sync needs a Dew account.", "Sync on in Settings says Sync needs it")
+        ctx.expect(sync.autoSync.contains(.session) && E2EViewFrames.frame("preferences.sheet.signIn", in: w) != nil, "the choice kept; the card over Settings")
+        await ctx.sleep(0.8)
+        ctx.capture(w, "signin-ask-settings-sync")
+      }
+
+      s.addTests(at: "signedOutAsks")
+
       // Sign in opens over Settings, which stays on Account; Esc and a click outside close only the card.
       s.test("Account tab: Sign in opens over Settings; Esc and a click outside close only the card; a link opened meanwhile asks in it", requires: ui) { ctx in
         try await E2EDew.resetMock(ctx)
