@@ -171,6 +171,24 @@ public extension AnalyticsEvent {
     AnalyticsEvent("suggestion_answered", ["kind": .string(kind), "answer": .string(answer)])
   }
 
+  // MARK: Encrypted sync
+
+  /// End-to-end encryption was turned on for the account (`from`: settings or nudge). Sent with a private workspace in
+  /// front too: it's the account's, not what's done there.
+  static func encryptionTurnedOn(from: String) -> AnalyticsEvent {
+    AnalyticsEvent("encryption_turned_on", ["from": .string(from)], sentInPrivate: true)
+  }
+
+  /// This Mac finished encrypting what it had synced (`migrated`), after making the account's key: how long it took.
+  static func encryptionFinished(seconds: Int) -> AnalyticsEvent {
+    AnalyticsEvent("encryption_finished", ["seconds": .int(seconds)], sentInPrivate: true)
+  }
+
+  /// A Mac without the account's key got it (`method`: icloud, allow or code).
+  static func syncKeyJoined(method: String) -> AnalyticsEvent {
+    AnalyticsEvent("sync_key_joined", ["method": .string(method)], sentInPrivate: true)
+  }
+
   /// A tweak was kept (`kind`: page, command or rule).
   static func tweakAdded(kind: String) -> AnalyticsEvent { AnalyticsEvent("tweak_added", ["kind": .string(kind)]) }
 
@@ -282,6 +300,9 @@ public extension AnalyticsEvent {
     .init(name: "card_filled", when: "Dew fills a saved card", carries: "nothing"),
     .init(name: "suggestion_answered", when: "you take or turn down one of Dew's suggestions", carries: "Dew's name for the suggestion, and taken, not now or never"),
     .init(name: "tweak_added", when: "a tweak is kept", carries: "page, command or rule"),
+    .init(name: "encryption_turned_on", when: "you turn on end-to-end encryption for your synced data", carries: "from Settings or the sidebar's card"),
+    .init(name: "encryption_finished", when: "a Mac finishes encrypting your synced data after it was turned on", carries: "how many seconds it took"),
+    .init(name: "sync_key_joined", when: "a Mac gets your encryption key", carries: "how: iCloud Keychain, another Mac's Allow or the recovery code"),
     .init(name: "agent_active_day", when: "an outside agent uses Dew through the `dew` tool, once a day per agent",
           carries: "the agent (Claude Code, Codex…), or \"app\" for a terminal or script"),
   ]

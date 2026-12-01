@@ -35,6 +35,18 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     set { lock.withLock { _sealsAccount = newValue } }
   }
   private var _sealsAccount = false
+  /// How far the server's rollout has gone (`manual`, `new` or `nudge`, as the mock takes it), and the account's Macs on
+  /// an older Dew (when each last synced, ms): `GET /v1/sync/encryption`'s answer, as the server makes it.
+  var encryptionStage: String {
+    get { lock.withLock { _encryptionStage } }
+    set { lock.withLock { _encryptionStage = newValue } }
+  }
+  private var _encryptionStage = "manual"
+  var olderMacs: [Double] {
+    get { lock.withLock { _olderMacs } }
+    set { lock.withLock { _olderMacs = newValue } }
+  }
+  private var _olderMacs: [Double] = []
   /// The server's clock for join requests (`opened`, their 15 minutes), ms.
   var serverNow: Double {
     get { lock.withLock { _serverNow ?? Date().timeIntervalSince1970 * 1000 } }
@@ -274,6 +286,19 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     case ("POST", "/v1/auth/email/verify"): return json(["token": "dew_tester", "user": user, "isNew": false])
     case ("GET", "/v1/me"): return json(["user": user, "sync": ["head": NSNull()]])
     case ("GET", "/v1/sync/head"): return json(["head": NSNull()])
+    case ("GET", "/v1/sync/encryption"), ("POST", "/v1/sync/encryption"):
+      return lock.withLock { () -> (Data, HTTPURLResponse) in
+        let on = _sealsAccount || sealedAccount
+        let offer = _encryptionStage != "manual"
+        if method == "POST", !on {
+          guard offer else { return json(["error": ["code": "not_offered", "message": "Encryption can't be turned on for this account yet."]], 403) }
+          _sealsAccount = true
+        }
+        let nowOn = _sealsAccount || sealedAccount
+        return json(["on": nowOn, "sealed": sealedAccount, "offer": offer,
+                     "nudge": _encryptionStage == "nudge" && !nowOn && _olderMacs.isEmpty,
+                     "olderMacs": _olderMacs.sorted(by: >).map { ["lastSynced": $0] }])
+      }
     case ("DELETE", "/v1/sync"):
       reset()
       return json([:], 204)

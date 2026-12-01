@@ -3,33 +3,60 @@ import DewCore
 
 /// `key.fill` "Keep your synced data safe if you lose this Mac" / [Make a recovery code] / ✕ under the pages (Account/
 /// RecoveryCodePage.swift's `RecoveryNudgeCard`, in AppKit; `RecoveryCodeNudge`), on the crash note's card with its
-/// parts (`CrashNoteCard`'s button and ✕): 12 pt in on every side (design rule S2); the symbol (13 pt, secondary) in a 20 pt
-/// slot and 6 pt before the words (13 pt, primary 85 %, wrapping), ✕ at the end; the button 8 pt under them, trailing.
+/// parts (`CrashNoteCard`'s button and ✕): 12 pt in on every side (design rule S2); the symbol (13 pt, secondary) in a
+/// 20 pt slot and 6 pt before the words (13 pt, primary 85 %, wrapping), ✕ at the end; the button 8 pt under them,
+/// trailing. The encryption nudge (`Kind.encryption`, `EncryptionOffer`) is the same card: `lock.fill` "Encrypt your
+/// synced data so only your Macs can read it" / [Turn on] / ✕.
 @MainActor
 final class RecoveryNudgeCard: NSView {
+  enum Kind {
+    case recoveryCode
+    case encryption
+
+    var symbol: String { self == .recoveryCode ? "key.fill" : "lock.fill" }
+    var words: String { self == .recoveryCode ? "Keep your synced data safe if you lose this Mac" : EncryptionOffer.nudgeWords }
+    var button: String { self == .recoveryCode ? "Make a recovery code" : EncryptionOffer.turnOn }
+    /// Accessibility ids and anchors: `sidebar.recoveryNudge`, `sidebar.encryptionNudge`.
+    var id: String { self == .recoveryCode ? "sidebar.recoveryNudge" : "sidebar.encryptionNudge" }
+  }
+
+  let kind: Kind
   private let background: EmbossedCard
-  private let emoji = SymbolGlyph(name: "key.fill", pointSize: 13, color: .secondaryLabelColor)
-  private let words = WrapLabel(wrappingLabelWithString: "Keep your synced data safe if you lose this Mac")
+  private let emoji: SymbolGlyph
+  private let words: WrapLabel
   private let close = CrashNoteCard.CloseButton()
   private let make: CrashNoteCard.NoteButton
 
-  init(app: AppState) {
+  init(app: AppState, kind: Kind = .recoveryCode) {
+    self.kind = kind
     background = EmbossedCard(app: app)
-    make = CrashNoteCard.NoteButton(app: app, title: "Make a recovery code", id: "sidebar.recoveryNudge.make", main: true) { [weak app] in
-      app?.openRecoveryCodePage()
+    emoji = SymbolGlyph(name: kind.symbol, pointSize: 13, color: .secondaryLabelColor)
+    words = WrapLabel(wrappingLabelWithString: kind.words)
+    make = CrashNoteCard.NoteButton(app: app, title: kind.button, id: "\(kind.id).\(kind == .recoveryCode ? "make" : "turnOn")",
+                                    main: true) { [weak app] in
+      switch kind {
+      case .recoveryCode: app?.openRecoveryCodePage()
+      case .encryption: app?.askTurnOnEncryption(from: "nudge")
+      }
     }
     super.init(frame: .zero)
     wantsLayer = true
     for view in [background, emoji, words, close, make] as [NSView] { addSubview(view) }
     words.font = .systemFont(ofSize: 13)
     words.textColor = NSColor.labelColor.opacity(0.85)
-    close.action = { [weak app] in app?.recoveryNudgeNotNow() }
+    close.action = { [weak app] in
+      switch kind {
+      case .recoveryCode: app?.recoveryNudgeNotNow()
+      case .encryption: app?.encryptionNudgeNotNow()
+      }
+    }
     close.setAccessibilityLabel("Not now")
-    close.setAccessibilityIdentifier("sidebar.recoveryNudge.close")
+    close.setAccessibilityIdentifier("\(kind.id).close")
+    ViewAnchors.tag(close, "\(kind.id).close")
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
-    setAccessibilityIdentifier("sidebar.recoveryNudge")
-    ViewAnchors.tag(self, "sidebar.recoveryNudge")
+    setAccessibilityIdentifier(kind.id)
+    ViewAnchors.tag(self, kind.id)
   }
 
   @available(*, unavailable)

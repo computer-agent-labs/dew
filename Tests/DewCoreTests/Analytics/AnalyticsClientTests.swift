@@ -550,6 +550,7 @@ final class AnalyticsClientTests: XCTestCase {
       .workspaceCreated(isPrivate: false), .workspaceDeleted, .workspaceArchived, .extensionInstalled, .extensionRemoved,
       .passwordSaved, .passwordFilled, .cardFilled, .suggestionAnswered(kind: "address-in-title-bar", answer: "taken"),
       .tweakAdded(kind: "page"), .agentActiveDay(agent: "claude-code"),
+      .encryptionTurnedOn(from: "settings"), .encryptionFinished(seconds: 40), .syncKeyJoined(method: "icloud"),
     ]
     XCTAssertEqual(Set(made.map(\.name)), Set(AnalyticsEvent.baseCatalogue.map(\.name)), "the list and the events are the same")
     // With the private side's events, when this build has them (`DewExtras`).

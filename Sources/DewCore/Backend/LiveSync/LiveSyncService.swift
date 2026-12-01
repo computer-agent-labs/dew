@@ -206,7 +206,17 @@ public final class LiveSyncService: LiveSyncTap {
   public var needsHistoryKey: Bool { accountKeyID != nil && !hasHistoryKey }
   /// The server switched encrypted sync on for this account (`seal` in its answers; account by
   /// account): this Mac makes the account's key when it has none, as with `sealsHistory`.
-  @ObservationIgnored public private(set) var serverSeals = false
+  @ObservationIgnored public private(set) var serverSeals = false { didSet { noteEncryption() } }
+  /// What the server says about turning encrypted sync on (`GET /v1/sync/encryption`): asked once a launch after the
+  /// first sync that caught up, then once a day, and when it's turned on. Nil: not asked yet.
+  public private(set) var encryption: DewAPIClient.EncryptionStatus? { didSet { noteEncryption() } }
+  @ObservationIgnored private var encryptionAsked: Date?
+  /// The account is encrypted, or about to be: switched on (by the server, this Mac or the rollout), sealed, or its key
+  /// known here. Kept observable for Settings' row and the nudge.
+  public private(set) var encryptionOn = false
+  /// This Mac seals what it has after encryption was turned on: its key is the account's, and `migrated` isn't sent
+  /// yet (the row's "Encrypting…").
+  public private(set) var encrypting = false
   /// Asking the account's other Macs for its key, and answering their requests.
   public let keyRequests: LiveKeyRequests
 
@@ -279,6 +289,8 @@ public final class LiveSyncService: LiveSyncTap {
     accountKeyID = nil
     recoveryMade = nil
     serverSeals = false
+    encryption = nil
+    encryptionAsked = nil
     keyRequests.reset()
     // Its hour's answers and requests are counted in the profile's settings, across launches.
     keyRequests.defaults = sync?.defaults
@@ -978,6 +990,7 @@ public final class LiveSyncService: LiveSyncTap {
         try await exchange(token: token, same: same)
       }
       guard same() else { return }
+      noteEncryption()
       // A join waiting for its answer, or for a reset account's session, hasn't synced (nothing went up).
       if !ledger.state.joining {
         lastSynced = now()
@@ -990,6 +1003,11 @@ public final class LiveSyncService: LiveSyncTap {
         }
         // The doorbell stopped sync while this round's last request was on its way: the reason stays.
         keepPauseReason()
+        // Whether encryption is on or offered: once a launch after catching up, then once a day.
+        if caughtUp, encryptionAsked.map({ now().timeIntervalSince($0) >= 86_400 }) ?? true {
+          encryptionAsked = now()
+          await refreshEncryption()
+        }
       }
     } catch let error as DewAPIError where error.isUnauthorized {
       await account.checkIn()
@@ -1318,6 +1336,36 @@ public final class LiveSyncService: LiveSyncTap {
       guard same() else { return }
       keyRequests.tick(account: accountID?.uuidString ?? "", key: nil)
     }
+  }
+
+  // MARK: Turning encryption on
+
+  /// Asks the server whether encryption is on, offered, and which of the account's Macs run an older Dew. A failure
+  /// keeps what it said last.
+  public func refreshEncryption() async {
+    guard isActive, let token = account.token, let id = accountID else { return }
+    guard let status = try? await api.encryptionStatus(token: token), isActive, accountID == id else { return }
+    if encryption != status { encryption = status }
+  }
+
+  /// Turns encryption on for the account (Settings' Turn on, confirmed in its dialog): from the next sync this Mac
+  /// makes the account's key and seals everything it has. One way. Throws the server's refusal.
+  public func turnOnEncryption() async throws {
+    guard isActive, let token = account.token, let id = accountID else { throw DewAPIError.notSignedIn }
+    let status = try await api.turnOnEncryption(token: token)
+    guard isActive, accountID == id else { return }
+    encryption = status
+    if status.on && !serverSeals { serverSeals = true }
+    Task { [weak self] in await self?.syncNow() }
+  }
+
+  /// `encryptionOn` and `encrypting`, from what this Mac knows.
+  private func noteEncryption() {
+    let keys = ledger?.state.historyKeys
+    let on = serverSeals || sealsHistory || accountKeyID != nil || keys?.serverSealed == true || encryption?.on == true
+    if encryptionOn != on { encryptionOn = on }
+    let sealing = hasHistoryKey && accountKeyID != nil && keys?.migrated == nil
+    if encrypting != sealing { encrypting = sealing }
   }
 
   /// Whether the server's answer says the account is switched on for encrypted sync.
@@ -1716,7 +1764,7 @@ public final class LiveSyncService: LiveSyncTap {
     let requests = rows.filter { $0.collection == SyncJoin.collection }
     if !requests.isEmpty, let accountID,
        let key = keyRequests.take(requests, account: accountID.uuidString, key: sealsRecords ? historyKey : nil, keyID: accountKeyID) {
-      await adoptKey(key)
+      await adoptKey(key, method: "allow")
       // Another pass downloads what's sealed, now readable, and deletes the request.
       runAgain = true
     }
@@ -2128,6 +2176,7 @@ public final class LiveSyncService: LiveSyncTap {
   private func mirrorKeys() {
     let keys = ledger?.state.historyKeys ?? LiveSyncState.HistoryKeys()
     accountKeyID = keys.keyID
+    defer { noteEncryption() }
     let saved = keys.keyID != nil && keys.recoveryKeyID == keys.keyID && keys.serverRecoveryWrapped == keys.recoveryWrapped
       && !keys.unsent.contains("recovery")
     recoveryMade = saved ? keys.recoveryMade.map { Date(timeIntervalSince1970: $0 / 1000) } : nil
@@ -2190,7 +2239,7 @@ public final class LiveSyncService: LiveSyncTap {
           let key = try? keyStore.loadSynced(account: accountID.uuidString), key.id == want else { return }
     iCloudCopy = key.id
     keyRequests.stopAsking()
-    await adoptKey(key)
+    await adoptKey(key, method: "icloud")
   }
 
 
@@ -2352,6 +2401,10 @@ public final class LiveSyncService: LiveSyncTap {
         state.historyKeys.unsent.insert("migrated")
         return []
       }
+      // How long this Mac took to seal what it had, from making the key.
+      if keyMadeHere == historyKey.id, let made = keys.made {
+        Analytics.capture(.encryptionFinished(seconds: max(0, Int((at - made) / 1000))))
+      }
       writeState()
       return true
     }
@@ -2397,15 +2450,17 @@ public final class LiveSyncService: LiveSyncTap {
       return .wrongCode
     }
     keyRequests.stopAsking()
-    await adoptKey(key)
+    await adoptKey(key, method: "code")
     await syncNow()
     return .done
   }
 
   /// The account's key, come to a Mac without it (a recovery code, or another Mac's Allow): kept, the account's sealed
   /// records downloaded again, now readable, and this Mac's own visits sent up sealed.
-  private func adoptKey(_ key: SyncKey) async {
+  /// `method`: how it came, for `sync_key_joined` (icloud, allow or code).
+  private func adoptKey(_ key: SyncKey, method: String) async {
     guard let accountID else { return }
+    Analytics.capture(.syncKeyJoined(method: method))
     do {
       try keyStore?.save(key, account: accountID.uuidString)
     } catch {

@@ -40,7 +40,7 @@ public enum AnalyticsDisclosure {
     ]),
     Group(symbol: "slider.horizontal.3", title: "Settings", detail: "on or off",
           sentence: "Which switches are on, and how many pages, folders and workspaces you have.", events: [
-      "active_day", "setting_changed", "analytics_turned_off",
+      "active_day", "setting_changed", "analytics_turned_off", "encryption_turned_on", "encryption_finished", "sync_key_joined",
     ]),
     Group(symbol: "person.crop.circle", title: "Your Dew account", detail: "email and name",
           sentence: "When you're signed in, it carries your account's email and name.", events: []),

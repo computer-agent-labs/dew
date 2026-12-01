@@ -11,10 +11,11 @@ extension AppState {
     actions.createTab(in: nil, url: DewPage.recoveryCode.url, switchToTab: true, title: DewPage.recoveryCode.title)
   }
 
-  /// The nudge under the pages (`RecoveryCodeNudge`).
+  /// The nudge under the pages (`RecoveryCodeNudge`), never during Set Up (a new account's first Mac makes its key at
+  /// its first sync, which can come while Set Up still shows).
   var showsRecoveryNudge: Bool {
     _ = recoveryNudgeChanged
-    return RecoveryCodeNudge.shows(live: liveSync, defaults: defaults)
+    return onboarding == nil && RecoveryCodeNudge.shows(live: liveSync, defaults: defaults)
   }
 
   func recoveryNudgeNotNow() {

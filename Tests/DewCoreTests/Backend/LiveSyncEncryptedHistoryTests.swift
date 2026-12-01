@@ -319,6 +319,96 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     XCTAssertEqual(readOnB, 1)
   }
 
+  // MARK: Turning it on from the app
+
+  /// While the rollout is `manual` nothing is offered and the server refuses; past it, Settings' Turn on switches the
+  /// account on, this Mac makes the key and seals what it has ("Encrypting…", then On), and another Mac waits for it.
+  func testTurningOnFromTheAppIsOfferedPastManualAndSealsTheAccount() async throws {
+    a.configureLive = { [keysA] live in live.keyStore = keysA; live.sealsHistory = false }
+    let w = Fixture.workspace("Bank stuff", in: a.library)
+    Fixture.tab("https://bank.example/login", title: "Bank", in: w)
+    try await a.start()
+    try await rounds(a)
+    XCTAssertEqual(a.live.encryption, DewAPIClient.EncryptionStatus(on: false, offer: false, nudge: false), "asked once caught up")
+    XCTAssertNil(EncryptionOffer.row(a.live), "no row while it isn't offered")
+    do {
+      try await a.live.turnOnEncryption()
+      XCTFail("refused while the rollout is manual")
+    } catch {}
+    try await rounds(a, 1)
+    XCTAssertNil(server.row(LiveSyncRecords.syncKey, "account"), "and nothing sealed")
+    XCTAssertFalse(a.live.encryptionOn)
+
+    server.encryptionStage = "new"
+    await a.live.refreshEncryption()
+    XCTAssertEqual(EncryptionOffer.row(a.live), .off, "Turn on")
+    try await a.live.turnOnEncryption()
+    XCTAssertTrue(a.live.encryptionOn)
+    XCTAssertTrue(server.sealsAccount, "the account is switched on")
+    try await rounds(a, 1)
+    let key = try XCTUnwrap(keysA.load(account: account), "this Mac made the account's key")
+    XCTAssertEqual(server.row(LiveSyncRecords.syncKey, "account")?.fields["keyId"] as? String, key.id)
+    try await rounds(a)
+    XCTAssertNotNil(server.row(LiveSyncRecords.syncKey, "account")?.fields["migrated"], "everything went up sealed")
+    XCTAssertEqual(EncryptionOffer.row(a.live), .on)
+    XCTAssertFalse(a.live.encrypting)
+    XCTAssertTrue(isSealed(server.row(LiveSyncRecords.workspace, w.id.uuidString)?.fields["title"]))
+
+    // The other Mac, never told: the account is sealed, so it's on there too, and it waits for the key.
+    try await b.start()
+    try await rounds(b)
+    XCTAssertTrue(b.live.needsHistoryKey)
+    XCTAssertEqual(EncryptionOffer.row(b.live), .on, "not Encrypting… on a Mac without the key")
+  }
+
+  /// The nudge: only once the server says so (every recent Mac seals), never once the account is on; again 14 days
+  /// after a Not now, never after two.
+  func testTheNudgeWaitsForOlderMacsAndComesBackOnceAfterNotNow() async throws {
+    a.configureLive = { [keysA] live in live.keyStore = keysA; live.sealsHistory = false }
+    server.encryptionStage = "nudge"
+    server.olderMacs = [1_792_900_000_000]
+    try await a.start()
+    try await rounds(a)
+    let defaults = a.defaults
+    let now = Date(timeIntervalSince1970: a.clock)
+    XCTAssertEqual(a.live.encryption?.olderMacs.count, 1)
+    XCTAssertFalse(EncryptionOffer.showsNudge(live: a.live, defaults: defaults, now: now), "an older Mac holds it back")
+
+    server.olderMacs = []
+    await a.live.refreshEncryption()
+    XCTAssertTrue(EncryptionOffer.showsNudge(live: a.live, defaults: defaults, now: now))
+    // An agent's Not now is refused: two would hide it for good.
+    for _ in 0..<2 {
+      let taken = await AgentInput.during { EncryptionOffer.nudgeNotNow(live: a.live, defaults: defaults, now: now) }
+      XCTAssertFalse(taken)
+    }
+    XCTAssertEqual(AgentInput.refused, EncryptionOffer.agentNotNowRefusal)
+    AgentInput.refused = nil
+    XCTAssertTrue(EncryptionOffer.showsNudge(live: a.live, defaults: defaults, now: now), "still shown")
+    EncryptionOffer.nudgeNotNow(live: a.live, defaults: defaults, now: now)
+    XCTAssertFalse(EncryptionOffer.showsNudge(live: a.live, defaults: defaults, now: now.addingTimeInterval(13 * 86_400)))
+    XCTAssertTrue(EncryptionOffer.showsNudge(live: a.live, defaults: defaults, now: now.addingTimeInterval(14 * 86_400)))
+    EncryptionOffer.nudgeNotNow(live: a.live, defaults: defaults, now: now.addingTimeInterval(14 * 86_400))
+    XCTAssertFalse(EncryptionOffer.showsNudge(live: a.live, defaults: defaults, now: now.addingTimeInterval(400 * 86_400)), "never after two")
+
+    // Another Mac's account, off: shown there; turned on from it, gone.
+    b.configureLive = { [keysB] live in live.keyStore = keysB }
+    try await b.start()
+    try await rounds(b)
+    XCTAssertTrue(EncryptionOffer.showsNudge(live: b.live, defaults: b.defaults, now: now), "Not now is counted per Mac")
+    try await b.live.turnOnEncryption()
+    XCTAssertFalse(EncryptionOffer.showsNudge(live: b.live, defaults: b.defaults, now: now))
+  }
+
+  func testTheDialogNamesTheAccountsOlderMacs() {
+    XCTAssertNil(EncryptionOffer.olderMacsLine([]))
+    let one = EncryptionOffer.olderMacsLine([.init(lastSynced: 1_793_000_000_000)])
+    XCTAssertTrue(one?.hasPrefix("A Mac that last synced on ") == true, one ?? "")
+    XCTAssertTrue(one?.hasSuffix("runs an older Dew. It stops syncing until Dew updates.") == true, one ?? "")
+    XCTAssertEqual(EncryptionOffer.olderMacsLine([.init(lastSynced: 2), .init(lastSynced: 1)]),
+                   "2 of your Macs run an older Dew. They stop syncing until Dew updates.")
+  }
+
   /// Shelves: rows synced readable
   /// before the account is sealed go up again sealed; then the server has only their place on Shelves readable, and a
   /// Mac with the key gets them back whole.

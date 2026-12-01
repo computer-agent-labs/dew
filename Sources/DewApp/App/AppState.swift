@@ -95,6 +95,8 @@ final class AppState {
   var showsUpdateCard: Bool { readyUpdateVersion != nil || updateCardState != .ready }
   /// Bumped by the recovery code nudge's Not now (`showsRecoveryNudge` reads the account's settings, which aren't observed).
   var recoveryNudgeChanged = 0
+  /// Bumped by the encryption nudge's Not now (`showsEncryptionNudge`), as `recoveryNudgeChanged`.
+  var encryptionNudgeChanged = 0
   /// The note after the app (or a page) quit unexpectedly in an earlier run (`CrashNoteCard`).
   var crashNote: CrashNote? {
     get { services.crashNote }

@@ -65,6 +65,9 @@ export function createDewMock(helpers) {
           marks: {}, tokens: [], identities: {}, ai: {requests: 0, tokens: 0, used: 0},
           head: null, snapshots: [], blobs: new Map(), dump: null, dumpViolations: [], uploads: 0,
         };
+        // A new account starts with encrypted sync on once the rollout is past `manual`, as
+        // `POST /__mock/encrypted-sync-rollout` sets it (sync.mjs).
+        if ((state.encryptedSyncStage || 'manual') !== 'manual') user.encryptedSync = true;
         state.users.set(key, user);
       }
       Object.assign(user, fields);

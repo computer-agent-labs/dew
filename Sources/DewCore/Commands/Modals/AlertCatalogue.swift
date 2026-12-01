@@ -115,6 +115,20 @@ public enum AlertCatalogue {
       option: option)
   }
 
+  /// Turning on end-to-end encryption (Settings › Account › Sync, or the sidebar's card): one way, and the account's
+  /// Macs on an older Dew stop syncing until it updates (`olderMacs`, the line `EncryptionOffer.olderMacsLine` makes).
+  public static func turnOnEncryption(olderMacs: String?, turnOn: @escaping @MainActor () -> Void,
+                                      cancel: @escaping @MainActor () -> Void) -> SensitiveOperation {
+    SensitiveOperation(
+      title: EncryptionOffer.dialogTitle,
+      message: [EncryptionOffer.dialogMessage, olderMacs].compactMap { $0 }.joined(separator: "\n\n"),
+      icon: .symbol("lock.fill"),
+      buttons: [
+        ModalButton(title: EncryptionOffer.turnOn, style: .mainAction, shortcutEnabled: false) { turnOn() },
+        ModalButton(title: "Cancel", style: .cancelAction) { cancel() },
+      ])
+  }
+
   /// "Delete account" confirmation (Settings › Account): what goes from Dew's servers, what stays on this Mac.
   public static func deleteAccount(email: String, activeDownloads: Int, delete: @escaping @MainActor () -> Void,
                                    cancel: @escaping @MainActor () -> Void) -> SensitiveOperation {

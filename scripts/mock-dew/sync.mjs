@@ -16,6 +16,11 @@
 //                                      below it is refused with 426 `update_required` (→ {format})
 //   POST /__mock/encrypted-sync        {email, on}: the per-account switch: answers say `seal: true`
 //   POST /__mock/keyjoin/expire        {email, id}: a join request runs out now, as the server's expiry after 15 minutes
+//   POST /__mock/encrypted-sync-rollout {stage}: `manual` (the default), `new` or `nudge`: how far the
+//                                      server's rollout has gone. New accounts start on from `new` (index.mjs), and
+//                                      `GET /v1/sync/encryption` offers Turn on, and from `nudge` the sidebar's card
+//   POST /__mock/sync-device           {email, deviceId, sealing, seenAt?}: a Mac of the account as its last push left it
+//                                      (`sealing: false`: an older Dew), for `/v1/sync/encryption`'s `olderMacs`
 //
 // Version history: `GET /v1/sync/versions` and `POST /v1/sync/versions/restore {id}`, with
 // the server's answers and the same restore (an exact rewind of the sidebar and Shelves but profiles made since and
@@ -124,6 +129,20 @@ export function createSyncRoutes(ctx) {
   ctx.headView = () => null;
 
   const live = (user) => (user.live ||= {epoch: 0, seq: 0, rows: new Map(), pushes: 0});
+  // Each Mac that pushed, whether it seals and when (the server's `syncDevices`).
+  const noteDevice = (user, device, sealing, seenAt = Date.now()) => {
+    const l = live(user);
+    (l.devices ||= new Map()).set(String(device || ''), {sealing: sealing === true, seenAt});
+  };
+  // As the server does it: on, offered, the nudge, and the Macs seen in 30 days that don't seal.
+  const encryptionView = (user) => {
+    const stage = state.encryptedSyncStage || 'manual';
+    const l = live(user), since = Date.now() - 30 * 86_400_000;
+    const on = user.encryptedSync === true || l.sealed === true;
+    const olderMacs = [...(l.devices || new Map()).values()].filter((d) => d.seenAt >= since && !d.sealing)
+      .sort((a, b) => b.seenAt - a.seenAt).map((d) => ({lastSynced: d.seenAt}));
+    return {on, sealed: l.sealed === true, offer: stage !== 'manual', nudge: stage === 'nudge' && !on && olderMacs.length === 0, olderMacs};
+  };
   const rowView = (row) => ({...row, deleted: row.deletedAt !== undefined});
 
   // Returns 'stale' for a cookie set based on an older one than the mock's.
@@ -412,6 +431,7 @@ export function createSyncRoutes(ctx) {
       const user = ctx.requireUser(req, res); if (!user) return;
       const b = body();
       const l = live(user);
+      if (!formatRefusal(user, b.format)) noteDevice(user, b.deviceId, req.headers['x-dew-sealing'] === '1');
       // A stale epoch first (409), as the server answers it before anything else.
       if (!(b.epoch !== undefined && b.epoch !== null && b.epoch !== l.epoch) && updateRequired(user)) {
         return sendJSON(res, 426, {error: {code: 'update_required', message: 'Update Dew to keep syncing.'}});
@@ -493,6 +513,31 @@ export function createSyncRoutes(ctx) {
         const version = takeVersion(user, b.kind || 'copy', typeof b.at === 'number' ? b.at : Date.now());
         return version ? sendJSON(res, 200, {id: version.id}) : sendJSON(res, 400, {error: 'nothing to copy'});
       }
+    }
+    if (m === 'GET' && path === '/v1/sync/encryption') {
+      const user = ctx.requireUser(req, res); if (!user) return;
+      return sendJSON(res, 200, encryptionView(user));
+    }
+    if (m === 'POST' && path === '/v1/sync/encryption') {
+      const user = ctx.requireUser(req, res); if (!user) return;
+      if (req.headers['x-dew-sealing'] !== '1') return sendJSON(res, 426, {error: {code: 'update_required', message: 'Update Dew to turn on encryption.'}});
+      const view = encryptionView(user);
+      if (view.on) return sendJSON(res, 200, view);
+      if (!view.offer) return sendJSON(res, 403, {error: {code: 'not_offered', message: "Encryption can't be turned on for this account yet."}});
+      user.encryptedSync = true;
+      return sendJSON(res, 200, {...view, on: true, nudge: false});
+    }
+    if (m === 'POST' && path === '/__mock/encrypted-sync-rollout') {
+      const stage = String(body().stage || 'manual');
+      state.encryptedSyncStage = stage === 'new' || stage === 'nudge' ? stage : 'manual';
+      return sendJSON(res, 200, {stage: state.encryptedSyncStage});
+    }
+    if (m === 'POST' && path === '/__mock/sync-device') {
+      const b = body();
+      const user = state.users.get(String(b.email || '').toLowerCase());
+      if (!user) return sendJSON(res, 404, {error: 'no such user'});
+      noteDevice(user, b.deviceId || 'mock-other-mac', b.sealing === true, typeof b.seenAt === 'number' ? b.seenAt : Date.now());
+      return sendJSON(res, 200, encryptionView(user));
     }
     if (path === '/__mock/presets' && m === 'GET') return sendJSON(res, 200, {presets: PRESETS});
     if (m === 'POST' && (path === '/__mock/encrypted-sync' || path === '/__mock/keyjoin/expire')) {

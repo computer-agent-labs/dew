@@ -130,6 +130,20 @@ enum AccountPreferences {
     return Settings.Group(title: nil, footer: nil, rows: [reset, row])
   }
 
+  /// Turn on's dialog over Settings, as Reset account's, once the server has said which of the account's Macs run an
+  /// older Dew. Only the person's click opens it.
+  private static func confirmEncryption(_ live: LiveSyncService, env: CommandEnvironment, app: AppState) {
+    if AgentInput.refuse(EncryptionOffer.agentRefusal) { return }
+    guard PreferencesView.sheets(for: env) != nil else {
+      app.askTurnOnEncryption(from: "settings")
+      return
+    }
+    Task { @MainActor in
+      await live.refreshEncryption()
+      PreferencesView.sheets(for: env)?.ask("turnOnEncryption", app.encryptionOperation(from: "settings"))
+    }
+  }
+
   /// Over Settings, as Log out: Settings stays on Account. Its switch shows the dialog again in place.
   private static func confirmReset(env: CommandEnvironment, app: AppState) {
     guard let sheets = PreferencesView.sheets(for: env) else {
@@ -220,6 +234,22 @@ enum AccountPreferences {
       rows.append(row.tagged(app: app, accessibility: "preferences.sync.status", controlFrame: "preferences.sync.syncNow"))
       // Version history (`VersionHistoryRow`): the list over Settings.
       rows.append(VersionHistorySettings.row(sync: sync, env: env, app: app))
+      // End-to-end encryption (`EncryptionOffer`): Turn on while it's offered, then "Encrypting…" and On.
+      if let live = sync.live, let state = EncryptionOffer.row(live) {
+        let row: Settings.Row
+        switch state {
+        case .off:
+          row = Settings.Row(title: EncryptionOffer.title, subtitle: EncryptionOffer.offLine,
+                             control: .button(title: EncryptionOffer.turnOn, prominent: false, id: "sync.encryption") {
+                               confirmEncryption(live, env: env, app: app)
+                             })
+        case .encrypting:
+          row = Settings.Row(title: EncryptionOffer.title, subtitle: EncryptionOffer.encrypting, control: .spinner)
+        case .on:
+          row = Settings.Row(title: EncryptionOffer.title, subtitle: EncryptionOffer.onLine)
+        }
+        rows.append(row.tagged(app: app, accessibility: "preferences.sync.encryption", controlFrame: "preferences.sync.encryption"))
+      }
       // The recovery code (`SyncPreferencesView.recoveryRow`), once the account's history is sealed.
       if let live = sync.live, live.accountKeyID != nil {
         let (subtitle, button) = RecoveryCodeRow.texts(live)
