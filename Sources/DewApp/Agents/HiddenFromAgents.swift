@@ -4,8 +4,9 @@ import DewCore
 /// Dew's agents pages (`dew://agents`, `dew://agents/live`) and the coding agents' threads in the Agents hub
 /// (`dew://agent-thread/…`: their transcripts, permission cards and Stop) are the person's:
 /// they show coding agents' threads and answer agents' questions, so what comes in through `dew` doesn't see or drive
-/// them. A window screenshot has a
-/// plain placeholder where they are. `dew ui` clicks, scrolls, typing and keys aimed at them are refused, and so are
+/// them. So is the recovery code page (`dew://recovery-code`): the code is a
+/// credential, and its window isn't screenshotted at all while it shows (`DewCommands.showsRecoveryCode`). A window
+/// screenshot has a plain placeholder where they are. `dew ui` clicks, scrolls, typing and keys aimed at them are refused, and so are
 /// the page commands (`text`, `html`, `js`, `screenshot --page`…) and opening the pages. (An agent's permission card
 /// takes no Return: its Allow is a click only.) A `dew` from an agent and one from the person at
 /// a terminal look the same, so this holds for every `dew` call; the person sees and uses them in Dew as ever.
@@ -20,12 +21,14 @@ enum HiddenFromAgents {
 
   /// Why a `dew` command can't do `what` here.
   static func refusal(_ what: String) -> String {
-    "\(what): Dew's agents pages (dew://agents) and the agents' chats in Agents are hidden from agents. Only the person sees and uses them, in Dew"
+    "\(what): Dew's agents pages (dew://agents), the agents' chats in Agents and the recovery code page are hidden from agents. Only the person sees and uses them, in Dew"
   }
 
-  /// A page whose content is hidden: every native `dew://` page (the agents pages for now), and an agent's thread's chat
-  /// in the hub (`dew://agent-thread/<id>`).
-  nonisolated static func hides(_ url: URL?) -> Bool { NativePages.isNative(url) || DewPage.agentThreadID(url) != nil }
+  /// A page whose content is hidden: every native `dew://` page (the agents pages for now), an agent's thread's chat
+  /// in the hub (`dew://agent-thread/<id>`), and the recovery code page (`dew://recovery-code`: the code is a credential).
+  nonisolated static func hides(_ url: URL?) -> Bool {
+    NativePages.isNative(url) || DewPage.agentThreadID(url) != nil || DewPage.page(url) == .recoveryCode
+  }
 
   /// A page hidden by its address (`hides(_:)`), or one Dew opened for itself for a moment (`TabLiveState.isDewsOwn`: T3
   /// Code's approval page, which holds Dew's sign-in code).

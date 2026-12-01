@@ -222,12 +222,8 @@ extension Commands {
       CommandDefinition(.resetAccount, persistedID: false, fixedRow: {
         CommandRow(title: "Reset account", icon: .symbol("sun.and.horizon.fill"), category: .migration, keywords: "clear restart delete fresh", priority: .low)
       }) { inv in
-        inv.modals.present(.sensitiveOperation(SensitiveOperation(
-          title: "Start fresh!", message: "Reset Dew to a fresh new account", icon: .symbol("sun.and.horizon.fill"),
-          buttons: [
-            ModalButton(title: "Reset account", style: .mainAction) { [context = inv.context] in context.performBackendAction(.resetAccount) },
-            ModalButton(title: "Cancel", style: .cancelAction) { [modals = inv.modals] in modals.dismiss() },
-          ])))
+        // Reset account's own dialog (`AlertCatalogue.resetAccount`), as Settings shows it: the app knows the key.
+        inv.context.performBackendAction(.resetAccount)
       },
     ]
   }
@@ -345,6 +341,15 @@ extension Commands {
                           rightText: "Pro feature ⚡️", icon: .symbol("arrow.clockwise.icloud.fill"),
                           category: .settingsPrivacy, keywords: "settings preferences", priority: .low)
       }) { inv in inv.modals.present(.autoSyncPreferences, keyboardShortcut: inv.keyboardShortcut) },
+
+      // Only once the account's history is sealed: the page that makes the code, or takes it on a Mac that waits for it.
+      CommandDefinition(.recoveryCode, row: { env in
+        guard let live = env.backend?.sync?.live, live.accountKeyID != nil else { return nil }
+        let subtitle = live.needsHistoryKey ? "enter yours to read your synced data here"
+          : live.recoveryMade == nil ? "not made yet" : "made"
+        return CommandRow(title: "Recovery code", subtitle: subtitle, icon: .symbol("key.fill"), category: .settingsPrivacy,
+                          keywords: "sync history encrypted encryption key lost new mac recover", priority: .low)
+      }) { inv in inv.context.openRecoveryCodePage() },
 
       CommandDefinition(.showAccountInformation, fixedRow: {
         CommandRow(title: "Account information", icon: .symbol("person.crop.square.filled.and.at.rectangle.fill"), category: .settingsPrivacy,

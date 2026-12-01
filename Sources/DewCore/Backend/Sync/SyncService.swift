@@ -98,6 +98,8 @@ public final class SyncService {
   @ObservationIgnored public weak var modals: ModalCenter?
   /// Live sync, which follows the account and these switches.
   @ObservationIgnored public weak var live: LiveSyncService?
+  /// Opens the recovery code page (the app's; Settings › Account › Sync's row).
+  @ObservationIgnored public var openRecoveryCodePage: (@MainActor () -> Void)?
   @ObservationIgnored public var now: () -> Date = Date.init
   @ObservationIgnored private var started = false
   /// The account behind a token, from the account's last `GET /v1/me` (when its profile doesn't have it).
@@ -360,7 +362,7 @@ public final class SyncService {
   }
 
   /// The signed-in account's id: its profile's, else the one the account's last `GET /v1/me` returned for this token.
-  var currentAccountID: UUID? {
+  public var currentAccountID: UUID? {
     guard let token = account.token else { return nil }
     if let id = account.profile?.userID { return Self.accountUUID(id) }
     return refreshedUser?.token == token ? refreshedUser?.id : nil

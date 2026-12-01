@@ -65,10 +65,29 @@ public struct SensitiveOperation: Equatable {
   public var icon: IconSpec?
   public var buttons: [ModalButton]
   public var large: Bool
-  public init(title: String?, message: String, icon: IconSpec?, buttons: [ModalButton] = [], large: Bool = false) {
-    self.title = title; self.message = message; self.icon = icon; self.buttons = buttons; self.large = large
+  /// A switch the answer depends on, under the message (Reset account's "Also make a new key"); nil: none, as before.
+  public var option: Option?
+  public init(title: String?, message: String, icon: IconSpec?, buttons: [ModalButton] = [], large: Bool = false, option: Option? = nil) {
+    self.title = title; self.message = message; self.icon = icon; self.buttons = buttons; self.large = large; self.option = option
   }
-  public static func == (lhs: Self, rhs: Self) -> Bool { lhs.title == rhs.title && lhs.message == rhs.message }
+  public static func == (lhs: Self, rhs: Self) -> Bool { lhs.title == rhs.title && lhs.message == rhs.message && lhs.option == rhs.option }
+
+  /// A small switch with its label, and the lines under it that say what it changes. `locked`: shown as it is, not to be
+  /// changed (the line says why). `changed` gets the new value; the caller shows the dialog again with it.
+  public struct Option: Equatable {
+    public var title: String
+    public var isOn: Bool
+    public var locked: Bool
+    public var lines: [String]
+    public var id: String
+    public var changed: @MainActor (Bool) -> Void
+    public init(title: String, isOn: Bool, locked: Bool = false, lines: [String], id: String, changed: @escaping @MainActor (Bool) -> Void) {
+      self.title = title; self.isOn = isOn; self.locked = locked; self.lines = lines; self.id = id; self.changed = changed
+    }
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+      lhs.title == rhs.title && lhs.isOn == rhs.isOn && lhs.locked == rhs.locked && lhs.lines == rhs.lines
+    }
+  }
 }
 
 /// Parameters of a Lazy Search presentation.

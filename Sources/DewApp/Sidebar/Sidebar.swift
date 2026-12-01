@@ -268,6 +268,7 @@ final class Sidebar: NSView {
       _ = self?.app.services.updateCardState
       _ = self?.app.services.updateCardAnswering
       _ = self?.app.crashNote
+      _ = self?.app.showsRecoveryNudge
       _ = self?.app.hints?.footerCard
     }, changed: { [weak self] _ in
       self?.updateNowPlaying()
@@ -833,17 +834,27 @@ final class Sidebar: NSView {
   }
 
   /// `TabColumnView`'s card: the note after a crash (not built yet), else a downloaded update's card until the restart,
-  /// else the tip strip a compact hint docks here (`SidebarTipCardView`, this window's only). One card at a time. It
-  /// pushes the list up and takes the bottom place, sliding up from the bottom edge and fading in (fastSnap); the tip
+  /// else the recovery code's nudge, else the tip strip a compact hint docks here (`SidebarTipCardView`, this window's
+  /// only). One card at a time. It pushes the list up and takes the bottom place, sliding up from the bottom edge and fading in (fastSnap); the tip
   /// strip fades in and out in place (`.transition(.opacity)`).
   private func updateUpdateCard(animated: Bool = true) {
     let note = app.crashNote
     let version = note == nil ? app.readyUpdateVersion : nil
-    let tip = note == nil && version == nil ? app.hints?.footerCard.flatMap { card in
+    // The recovery code's nudge (`RecoveryNudgeCard`): after the crash note and the update card, before a tip.
+    let nudge = note == nil && version == nil && app.showsRecoveryNudge
+    let tip = note == nil && version == nil && !nudge ? app.hints?.footerCard.flatMap { card in
       card.windowNumber == app.window?.windowNumber ? card : nil
     } : nil
-    let key = note.map { "note:\($0.kind):\($0.runLaunchedAt.timeIntervalSince1970)" } ?? version.map { "update:\($0)" }
-      ?? tip.map { "tip:\($0.token)" }
+    let key: String?
+    if let note {
+      key = "note:\(note.kind):\(note.runLaunchedAt.timeIntervalSince1970)"
+    } else if let version {
+      key = "update:\(version)"
+    } else if nudge {
+      key = "recoveryNudge"
+    } else {
+      key = tip.map { "tip:\($0.token)" }
+    }
     // The same tip just learned: its ✓ fills in place.
     if let tip, let card = updateCard as? SidebarTipCard { card.setMastered(tip.mastered) }
     guard key != shownCard else { return }
@@ -863,7 +874,17 @@ final class Sidebar: NSView {
                          gotIt: { [weak app] in app?.hints?.footerCardDismissed(model.token) },
                          turnOffTips: { [weak app] in if let app { app.hints?.turnOffTips(in: app) } })
     }
-    if let card: NSView = note.map({ CrashNoteCard(app: app, note: $0) }) ?? version.map({ _ in UpdateReadyCard(app: app) }) ?? tipCard {
+    let made: NSView?
+    if let note {
+      made = CrashNoteCard(app: app, note: note)
+    } else if version != nil {
+      made = UpdateReadyCard(app: app)
+    } else if nudge {
+      made = RecoveryNudgeCard(app: app)
+    } else {
+      made = tipCard
+    }
+    if let card = made {
       columnHost.addSubview(card)
       updateCard = card
       let place = updateCardFrame(below: columnBottom)
@@ -952,7 +973,7 @@ final class Sidebar: NSView {
     let c = columnRect.width > 0 ? columnRect : bounds
     let (left, width) = pageColumn(c)
     let inset = shown.rowOn || nowPlaying != nil ? 0 : Self.cardBottomInset
-    let height = (updateCard as? CrashNoteCard)?.height(for: width)
+    let height = (updateCard as? CrashNoteCard)?.height(for: width) ?? (updateCard as? RecoveryNudgeCard)?.height(for: width)
       ?? (updateCard as? SidebarTipCard).map { SidebarTipCard.height($0.model, width: width) } ?? UpdateReadyCard.height
     return CGRect(x: left, y: bottom - inset - height, width: width, height: height)
   }

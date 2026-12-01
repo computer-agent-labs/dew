@@ -985,7 +985,9 @@ enum CommandDialogs {
                               buttons: buttons(operation.presentedButtons { [env] in env.modals.dismiss() }, modals: env.modals), identifier: "modal.dialog")
       }
       return PromptCard(app: app, title: operation.presentedTitle, iconSpec: operation.presentedIcon, text: operation.message,
-                            buttons: buttons(operation.presentedButtons { [env] in env.modals.dismiss() }, modals: env.modals), keyRowAlways: false, identifier: "modal.dialog")
+                            buttons: buttons(operation.presentedButtons { [env] in env.modals.dismiss() }, modals: env.modals),
+                            content: operation.option.map { SensitiveOptionView(app: app, option: $0) }, keyRowAlways: false,
+                            identifier: "modal.dialog")
     case .modalAlert(let content, let large):
       if large {
         return WideDialog(app: app, title: content.title, iconSpec: content.icon, iconFlipped: content.horizontalFlipIcon, text: content.text,

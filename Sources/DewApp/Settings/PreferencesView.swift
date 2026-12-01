@@ -623,7 +623,8 @@ final class PreferencesView: NSView {
                             buttons: buttons, identifier: "modal.dialog")
     }
     return PromptCard(app: app, title: operation.presentedTitle, iconSpec: operation.presentedIcon, text: operation.message,
-                          buttons: buttons, keyRowAlways: false, identifier: "modal.dialog")
+                          buttons: buttons, content: operation.option.map { SensitiveOptionView(app: app, option: $0) }, keyRowAlways: false,
+                          identifier: "modal.dialog")
   }
 
   /// A dialog over Settings with its shadow (black 25 %, 24 pt, 10 pt down), at the card's own size.

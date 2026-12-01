@@ -59,6 +59,7 @@ extension DewCommands {
        let shown = modals.shownPreferencesCategory ?? category, (PreferencesModalView.sheetHost(shown) ?? shown) == .dewAgent {
       return "Settings › AI, with the sites Hindsight skips"
     }
+    if showsRecoveryCode(state) { return "the recovery code page" }
     if AppExtras.commandLine?.quotesReading(in: state) == true {
       return "the Dew Agent panel with a passage of a page the person read quoted open under an answer (From what you read)"
     }
@@ -68,11 +69,20 @@ extension DewCommands {
     return nil
   }
 
+  /// The window shows the recovery code page (`dew://recovery-code`): no screenshot of it, and no field's value in `dew ui
+  /// state`.
+  static func showsRecoveryCode(_ state: AppState) -> Bool { state.windowVisibleTabs.contains(where: \.isRecoveryCodePage) }
+
   /// Through `dew mcp`, no window picture while it shows the person's reading (`personsReading`). Synchronous: called
   /// before the capture and again right after the picture is taken, in the same main-actor turn as it (the redraw and
   /// other awaits come before), so what opened meanwhile drops the picture.
   func refuseOverPersonsReading(_ window: NSWindow) throws {
-    guard Self.forAgentTool, let state = windowState(of: window), let shown = Self.personsReading(in: state) else { return }
+    guard let state = windowState(of: window) else { return }
+    // The recovery code is a credential: no picture of its window, whoever asks.
+    if Self.showsRecoveryCode(state) {
+      throw Failure("the window shows the recovery code page, a credential: no screenshot of it is taken. Try again once it's closed")
+    }
+    guard Self.forAgentTool, let shown = Self.personsReading(in: state) else { return }
     throw Failure("""
       the window shows \(shown), which is the person's: a screenshot through dew mcp isn't taken over it. Take the \
       page alone (--page), or try again once the person closes it

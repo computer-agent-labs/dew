@@ -1200,7 +1200,7 @@ final class PageCard: NSView {
     // A chat's words on frosted glass, not on the picture's dots (`NewPageBackgroundView(frosted:)`): a Dew Agent chat's
     // tab, and a setup's live chat over the hub's page.
     // Agents at work too (`dew://agents/live`): the hub's wall on the chats' frosted glass.
-    newPage?.frosted = page.dewPage == .agentThread || page.hubLiveChat != nil || NativePages.isLive(page.tab?.url)
+    newPage?.frosted = page.dewPage?.isFrosted == true || page.hubLiveChat != nil || NativePages.isLive(page.tab?.url)
     // The New Page's own search: an ordinary New Page only (not Dew's own pages, a hub's live chat, or incognito's,
     // which is its own view and keeps the floating bar).
     let searchTab = wanted && !dewPage && page.dewPage == nil && page.hubLiveChat == nil && page.tab?.isNewPage == true ? page.tab : nil
@@ -1248,6 +1248,9 @@ final class PageCard: NSView {
       made = { UnpackedExtensionsPage(app: app, system: extensions) }
     } else if page == .acknowledgements {
       made = { AcknowledgementsPage(app: app) }
+    } else if page == .recoveryCode {
+      // The recovery code page, hidden from agents.
+      made = { RecoveryCodePage(app: app) }
     } else if let agent {
       made = agent.make
     }

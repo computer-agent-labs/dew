@@ -184,6 +184,9 @@ public final class LiveSyncService: LiveSyncTap {
   /// When the account's current recovery code was made, once the server has it under the account's key; nil: none
   /// for its key, or not saved yet (offline, or on its way).
   public private(set) var recoveryMade: Date?
+  /// A recovery code made here is on its way to the server (offline, or the push not answered yet): "Saving", not "Not
+  /// made yet".
+  public private(set) var recoverySaving = false
   /// The account live sync runs for (its settings, as the recovery code nudge's, are kept per account).
   public var syncedAccountID: UUID? { accountID }
   /// A recovery code can be made: this Mac has the account's key and the server has confirmed it's the account's
@@ -2042,6 +2045,8 @@ public final class LiveSyncService: LiveSyncTap {
     let saved = keys.keyID != nil && keys.recoveryKeyID == keys.keyID && keys.serverRecoveryWrapped == keys.recoveryWrapped
       && !keys.unsent.contains("recovery")
     recoveryMade = saved ? keys.recoveryMade.map { Date(timeIntervalSince1970: $0 / 1000) } : nil
+    let saving = !saved && keys.keyID != nil && keys.recoveryKeyID == keys.keyID && keys.recoveryWrapped != nil
+    if recoverySaving != saving { recoverySaving = saving }
     defer { noteConfirmed() }
     // A key kept here that isn't the account's (it started over on another Mac) is set aside, not deleted: if the
     // server named another key by mistake, it isn't lost.

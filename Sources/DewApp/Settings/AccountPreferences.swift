@@ -38,7 +38,7 @@ enum AccountPreferences {
       if account.isSignedIn, let profile = account.profile {
         groups += signedIn(profile, account: account, backend: backend, env: env, app: app, kept: kept)
         if let sync = backend.sync { groups.append(syncGroup(sync, signedIn: true, narrow: cardProfile(account) != nil, env: env, app: app, kept: kept)) }
-        groups.append(deleteAccountGroup(profile, account: account, env: env))
+        groups.append(deleteAccountGroup(profile, account: account, env: env, app: app))
       } else {
         groups.append(Settings.Group(title: nil, footer: account.signedOutReason, rows: [
           Settings.Row(title: "Sign in to Dew",
@@ -108,11 +108,18 @@ enum AccountPreferences {
     }, cancel: { modals.present(.accountPreferences(.account)) })))
   }
 
-  // MARK: Delete account
+  // MARK: Reset and delete account
 
-  /// Last on the page, under Sync: deletes the account from Dew's servers after a confirmation (`DELETE /v1/me`); a spinner
-  /// while it does.
-  private static func deleteAccountGroup(_ profile: DewAccount.Profile, account: DewAccount, env: CommandEnvironment) -> Settings.Group {
+  /// Last on the page, under Sync: Reset account (its dialog, `AppState.resetAccountOperation`: the synced data goes, a
+  /// sealed account keeps its key unless asked), then Delete
+  /// account, which deletes the account from Dew's servers after a confirmation (`DELETE /v1/me`; a spinner while it does).
+  private static func deleteAccountGroup(_ profile: DewAccount.Profile, account: DewAccount, env: CommandEnvironment,
+                                         app: AppState) -> Settings.Group {
+    let reset = Settings.Row(title: "Reset account",
+                             subtitle: "Delete what's synced from Dew's server. Every Mac joins again, and what's on your Macs stays.",
+                             control: .button(title: "Reset account", prominent: false, id: "account.reset") {
+                               confirmReset(env: env, app: app)
+                             }, controlFrameID: "account.reset")
     let subtitle = "Delete your Dew account and everything synced with it from Dew's servers. Your workspaces and pages on this Mac stay."
     let row = account.isDeletingAccount
       ? Settings.Row(title: "Delete account", subtitle: subtitle, control: .spinner)
@@ -120,7 +127,17 @@ enum AccountPreferences {
                          control: .button(title: "Delete account", prominent: false, id: "account.delete") {
                            confirmDelete(profile, account: account, env: env)
                          }, controlFrameID: "account.delete")
-    return Settings.Group(title: nil, footer: nil, rows: [row])
+    return Settings.Group(title: nil, footer: nil, rows: [reset, row])
+  }
+
+  /// Over Settings, as Log out: Settings stays on Account. Its switch shows the dialog again in place.
+  private static func confirmReset(env: CommandEnvironment, app: AppState) {
+    guard let sheets = PreferencesView.sheets(for: env) else {
+      app.askResetAccount()
+      return
+    }
+    func ask(_ operation: SensitiveOperation) { sheets.ask("resetAccount", operation) }
+    ask(app.resetAccountOperation(newKey: false, show: ask))
   }
 
   private static func confirmDelete(_ profile: DewAccount.Profile, account: DewAccount, env: CommandEnvironment) {
@@ -198,6 +215,13 @@ enum AccountPreferences {
       rows.append(row.tagged(app: app, accessibility: "preferences.sync.status", controlFrame: "preferences.sync.syncNow"))
       // Version history (`VersionHistoryRow`): the list over Settings.
       rows.append(VersionHistorySettings.row(sync: sync, env: env, app: app))
+      // The recovery code (`SyncPreferencesView.recoveryRow`), once the account's history is sealed.
+      if let live = sync.live, live.accountKeyID != nil {
+        let (subtitle, button) = RecoveryCodeRow.texts(live)
+        let row = Settings.Row(title: RecoveryCodeRow.title, subtitle: subtitle,
+                                   control: .button(title: button, prominent: false, id: "sync.recoveryCode") { sync.openRecoveryCodePage?() })
+        rows.append(row.tagged(app: app, accessibility: "preferences.sync.recoveryCode", controlFrame: "preferences.sync.recoveryCode"))
+      }
     }
     return Settings.Group(title: "Sync", footer: sync.autoSync.isEmpty ? "Syncing is off on this Mac. Pick what to sync above to turn it on."
                                 : "Changes reach your other Macs within seconds.", rows: rows)

@@ -120,6 +120,8 @@ public protocol CommandContext: AnyObject {
   /// New Folder can make one here: not in Agents, nor for a selection of only Side pages.
   var canMakeNewFolder: Bool { get }
   func tidyWorkspace(_ workspaceID: UUID)
+  /// `dew://recovery-code`: the one open, else a new page with it.
+  func openRecoveryCodePage()
   /// The last Set Up with Dew can still be put back (its record is kept a week on this Mac).
   var canPutBackSetup: Bool { get }
   /// Puts the last setup back, as its Put it back does.
@@ -603,6 +605,7 @@ public extension CommandContext {
   var canMakeNewFolder: Bool { true }
   /// Tidy: the workspace's loose pages put in order with Dew's plan, with one Undo.
   func tidyWorkspace(_ workspaceID: UUID) {}
+  func openRecoveryCodePage() {}
   /// Without the app's model (previews, tests): the pages that aren't locked.
   func clearablePageCount(inWorkspace workspaceID: UUID) -> Int {
     tabs(inWorkspace: workspaceID).filter { !$0.isLocked }.count

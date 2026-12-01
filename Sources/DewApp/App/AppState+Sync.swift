@@ -97,6 +97,10 @@ extension AppState {
     }
     liveSync = live
     sync.live = live
+    sync.openRecoveryCodePage = { [weak self] in
+      self?.commandSystem?.env.modals.dismiss()
+      self?.openRecoveryCodePage()
+    }
     connectExtensionsToLiveSync()
   }
 

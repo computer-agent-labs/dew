@@ -50,7 +50,7 @@ extension AppState {
     switch action {
     // The command logs out at once; Preferences › Account asks first.
     case .logOut: logOutOfDew()
-    case .resetAccount: resetDewAccount()
+    case .resetAccount: askResetAccount()
     case .checkForUpdates: checkForUpdates()
     // Every tip shows again, on every Mac (`Tips`), with Tips turned back on: a reset while they're
     // off would otherwise show nothing. What the hints learned starts over too (`HintSystem.reset`).
@@ -121,25 +121,60 @@ extension AppState {
     showToast(ToastRequest(title: "Logged out of Dew", subtitle: "Your workspaces and pages stay on this Mac.", icon: "hand.wave.fill"))
   }
 
-  /// "Reset account" (already confirmed by the command): deletes what's synced (`DELETE /v1/sync`: every record, a new
-  /// epoch). The local session is kept — this build never wipes local data from an account action; with sync
-  /// on, this Mac joins the new epoch and sends its session again.
-  func resetDewAccount() {
+  /// Reset account's dialog (`AlertCatalogue.resetAccount`), from the command bar and the recovery code page: the same
+  /// one Settings shows over itself (`resetAccountOperation`).
+  func askResetAccount(newKey: Bool = false) {
+    guard let modals = commandSystem?.env.modals else { return }
+    modals.present(.sensitiveOperation(resetAccountOperation(newKey: newKey) { modals.present(.sensitiveOperation($0)) }))
+  }
+
+  /// The dialog's key, from the condition the reset itself uses
+  /// (`LiveSyncService.resetKeepsKey`): no switch on a readable account; "Also make a new key" off on a Mac whose key the
+  /// server has confirmed as the account's, on and locked on any other (none, not confirmed yet, or a sealed account's
+  /// new epoch with no key sent yet).
+  func resetKey(newKey: Bool) -> AlertCatalogue.ResetKey {
+    guard let live = liveSync, let keeps = live.resetKeepsKey else { return .readable }
+    return keeps ? .here(newKey: newKey) : .notHere
+  }
+
+  /// Reset account's dialog; `show` shows it again when its switch changes.
+  func resetAccountOperation(newKey: Bool, show: @escaping @MainActor (SensitiveOperation) -> Void) -> SensitiveOperation {
+    AlertCatalogue.resetAccount(resetKey(newKey: newKey), reset: { [weak self] newKey in
+      // The person's alone: deleting the account's synced data, and maybe its key, isn't an agent's to confirm.
+      if AgentInput.isActive {
+        AgentInput.refused = "Only you can reset your Dew account."
+        return
+      }
+      self?.resetDewAccount(newKey: newKey)
+    }, changed: { [weak self] on in
+      guard let self else { return }
+      show(self.resetAccountOperation(newKey: on, show: show))
+    }, cancel: {})
+  }
+
+  /// "Reset account" (confirmed in its dialog): deletes what's synced (`DELETE /v1/sync`: every record, a new epoch).
+  /// The local session is kept — this build never wipes local data from an account action; with sync on,
+  /// this Mac joins the new epoch and sends its session again. A sealed account keeps its key unless `newKey`
+  /// (`LiveSyncService.resettingAccount`).
+  func resetDewAccount(newKey: Bool = false) {
     guard let backend, let token = backend.account.token else {
       backend?.askToSignIn(for: nil)
       return
     }
-    // The epoch change that follows is this Mac's own: it joins the new epoch at once, while other Macs wait for its
-    // session before asking.
-    liveSync?.resettingAccount()
+    let live = liveSync
     Task { @MainActor [weak self] in
       do {
-        try await backend.api.clearSync(sealing: true, token: token)
+        if let live {
+          // The epoch change that follows is this Mac's own: it joins the new epoch at once, while other Macs wait for its
+          // session before asking.
+          try await live.resetAccount(newKey: newKey)
+        } else {
+          try await backend.api.clearSync(sealing: true, token: token)
+        }
         _ = try? await backend.account.refreshUser()
         self?.showToast(ToastRequest(title: "Synced data deleted", subtitle: "Your pages on this Mac are unchanged.",
                                      icon: "icloud.slash", sentiment: .positive))
       } catch {
-        self?.liveSync?.resettingAccount(done: false)
         self?.showToast(ToastRequest(title: "Couldn't reset your account", subtitle: DewAPIError.from(error).errorDescription,
                                      icon: "exclamationmark.triangle.fill", sentiment: .negative))
       }

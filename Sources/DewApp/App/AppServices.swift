@@ -58,8 +58,10 @@ final class AppServices {
   @ObservationIgnored var backend: DewBackend?
   /// The `dew` command line tool's socket (`AppDelegate.startCommandLineControl`).
   @ObservationIgnored var commandLine: DewControlServer?
-  /// Live sync (`AppState+Sync.swift`).
-  @ObservationIgnored var liveSync: LiveSyncService?
+  /// Live sync (`AppState+Sync.swift`). Observed: it's installed after the windows first draw (`later.service`), and the
+  /// sidebar's encrypted sync cards (the recovery code nudge, another device's request) read it. Set once, so it costs
+  /// nothing.
+  var liveSync: LiveSyncService?
   /// Keeps the text of the pages the person reads, when they've turned it on (Hindsight).
   @ObservationIgnored var hindsight: HindsightService?
   /// Automatic updates (published builds only; installed by `AppDelegate.startUpdates`).

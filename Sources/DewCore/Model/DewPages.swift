@@ -15,8 +15,15 @@ public enum DewPage: String, CaseIterable, Sendable {
   case agentThread = "agent-thread"
   /// Find the Raccoon (`RaccoonGame`), the offline game the "No internet!" card opens: the whole page area in Main.
   case findTheRaccoon = "find-the-raccoon"
+  /// The recovery code page: making, checking and typing the account's code.
+  /// Hidden from agents, and no window screenshot while it shows (`DewCommands.showsRecoveryCode`): the code is a
+  /// credential.
+  case recoveryCode = "recovery-code"
 
   public var url: URL { URL(string: "\(BrowserTab.internalScheme)://\(rawValue)")! }
+
+  /// Drawn over New Page's frosted glass, not the picture's dots: words to read (an agent's chat, the recovery code).
+  public var isFrosted: Bool { self == .agentThread || self == .recoveryCode }
 
   public var title: String {
     switch self {
@@ -25,6 +32,7 @@ public enum DewPage: String, CaseIterable, Sendable {
     case .agents: return "Agent threads"
     case .agentThread: return "Dew Agent"
     case .findTheRaccoon: return "Find the Raccoon"
+    case .recoveryCode: return "Recovery code"
     }
   }
 

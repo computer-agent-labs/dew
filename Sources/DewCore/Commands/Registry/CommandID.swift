@@ -270,6 +270,8 @@ public extension CommandID {
   static let changeAdBlocker: CommandID = "changeAdBlocker"
   static let autoHideTopbar: CommandID = "autoHideTopbar"
   static let editAutoSyncPreferences: CommandID = "editAutoSyncPreferences"
+  /// The recovery code page, once the account's history is sealed.
+  static let recoveryCode: CommandID = "recoveryCode"
   static let showAccountInformation: CommandID = "showAccountInformation"
   static let notificationSettings: CommandID = "settings.notificationSettings"
   static let changeColorScheme: CommandID = "settings.changeColorScheme"

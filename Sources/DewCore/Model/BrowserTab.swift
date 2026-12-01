@@ -231,6 +231,8 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   public var dewPage: DewPage? { DewPage.page(url) }
   /// Drawn by Dew, never loaded in the engine: a New Page or a `DewPage`.
   public var isNativePage: Bool { isNewPage || dewPage != nil }
+  /// `dew://recovery-code` (`DewPage.recoveryCode`).
+  public var isRecoveryCodePage: Bool { dewPage == .recoveryCode }
   /// A New Page with nothing on it: a Look it up report an earlier build
   /// saved, and its sources (children), make it a page to keep.
   public var isFreshNewPage: Bool { isNewPage && liveState.pageReport == nil && liveState.keptReportJSON == nil && !children.contains { !$0.liveState.pendingDeletion } }

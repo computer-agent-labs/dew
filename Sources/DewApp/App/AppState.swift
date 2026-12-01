@@ -85,6 +85,16 @@ final class AppState {
     get { services.readyUpdateVersion }
     set { services.readyUpdateVersion = newValue }
   }
+  /// What the Update ready card shows (`ReadyUpdateFlow`).
+  var updateCardState: UpdateCardState {
+    get { services.updateCardState }
+    set { services.updateCardState = newValue }
+  }
+  /// The Update ready card is in the sidebar's card place: an update is ready, one downloads, or Check for updates
+  /// answers there.
+  var showsUpdateCard: Bool { readyUpdateVersion != nil || updateCardState != .ready }
+  /// Bumped by the recovery code nudge's Not now (`showsRecoveryNudge` reads the account's settings, which aren't observed).
+  var recoveryNudgeChanged = 0
   /// The note after the app (or a page) quit unexpectedly in an earlier run (`CrashNoteCard`).
   var crashNote: CrashNote? {
     get { services.crashNote }

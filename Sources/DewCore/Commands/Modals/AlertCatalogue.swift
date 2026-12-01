@@ -60,6 +60,61 @@ public enum AlertCatalogue {
       ])
   }
 
+  /// Reset account's key, as its dialog shows it.
+  public enum ResetKey: Equatable, Sendable {
+    /// The account isn't sealed: no key to keep or make, no switch.
+    case readable
+    /// This Mac has the account's key: "Also make a new key", off unless asked.
+    case here(newKey: Bool)
+    /// This Mac doesn't: a new key, on and locked.
+    case notHere
+  }
+
+  public enum ResetCopy {
+    public static let title = "Reset your account?"
+    public static let message = "Dew deletes your synced data from its server, and your other Macs join again. What's on each Mac stays."
+    public static let newKey = "Also make a new key"
+    public static let whenToMakeOne = "Make a new key if you lost a Mac or someone may have seen your recovery code."
+    public static let noKeyHere = "This Mac doesn't have your key, so resetting makes a new one."
+    public static let newKeyCost = "Your other Macs and your iPhone are let in again, with Allow or your new recovery code. You'll make a new recovery code, and older version history can't be opened."
+    public static let confirm = "Reset account"
+  }
+
+  /// Reset account's dialog (one Reset account, in Settings, the command bar and the recovery code
+  /// page). A plain reset keeps a sealed account's key; "Also make a new key" makes one (`LiveSyncService.resettingAccount`).
+  /// `reset` gets whether to make a new key; `changed` shows the dialog again with the switch's new value.
+  public static func resetAccount(_ key: ResetKey, reset: @escaping @MainActor (_ newKey: Bool) -> Void,
+                                  changed: @escaping @MainActor (_ newKey: Bool) -> Void,
+                                  cancel: @escaping @MainActor () -> Void) -> SensitiveOperation {
+    let newKey: Bool
+    let option: SensitiveOperation.Option?
+    // Design exception K5: the switch sits under the message, not in Reset account's ⌄ list. It
+    // changes what the reset costs, and the line under it says so as it's flipped (and why it's on and locked on a Mac
+    // without the key), which a ⌄ item can't show before the click.
+    switch key {
+    case .readable:
+      newKey = false
+      option = nil
+    case .here(let on):
+      newKey = on
+      option = .init(title: ResetCopy.newKey, isOn: on, lines: [on ? ResetCopy.newKeyCost : ResetCopy.whenToMakeOne], id: "reset.newKey",
+                     changed: changed)
+    case .notHere:
+      newKey = true
+      option = .init(title: ResetCopy.newKey, isOn: true, locked: true, lines: [ResetCopy.noKeyHere, ResetCopy.newKeyCost], id: "reset.newKey",
+                     changed: { _ in })
+    }
+    return SensitiveOperation(
+      title: ResetCopy.title,
+      message: ResetCopy.message,
+      icon: .symbol("arrow.counterclockwise.circle"),
+      buttons: [
+        ModalButton(title: ResetCopy.confirm, style: .mildDanger, shortcutEnabled: false) { reset(newKey) },
+        ModalButton(title: "Cancel", style: .cancelAction) { cancel() },
+      ],
+      option: option)
+  }
+
   /// "Delete account" confirmation (Settings › Account): what goes from Dew's servers, what stays on this Mac.
   public static func deleteAccount(email: String, activeDownloads: Int, delete: @escaping @MainActor () -> Void,
                                    cancel: @escaping @MainActor () -> Void) -> SensitiveOperation {

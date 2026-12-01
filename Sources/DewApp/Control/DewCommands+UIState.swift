@@ -227,10 +227,15 @@ extension DewCommands {
     return "window"
   }
 
-  /// What has the keyboard in `window`: a page, the command bar, another of Dew's fields. A secure field's text never.
+  /// What has the keyboard in `window`: a page, the command bar, another of Dew's fields. A secure field's text never,
+  /// nor any field's while the recovery code page shows (its fields hold the code as it's typed: a credential).
   func focus(in window: NSWindow, app: AppState) -> DewUIState.Focus {
     let area = app.focusedArea.rawValue
     guard let responder = window.firstResponder else { return DewUIState.Focus(kind: "none", area: area) }
+    // The window asked about: the page may be in another window than the first.
+    if Self.showsRecoveryCode(windowState(of: window) ?? app) {
+      return DewUIState.Focus(kind: "field", area: area, label: "the recovery code page", value: nil, secure: true, view: "RecoveryCodePageView")
+    }
     // In one of Dew's agents pages: that it's there, nothing of what's in it (`HiddenFromAgents`).
     if let view = responder as? NSView, HiddenFromAgents.covers(view) {
       return DewUIState.Focus(kind: "hidden", area: area, label: HiddenFromAgents.placeholder)
