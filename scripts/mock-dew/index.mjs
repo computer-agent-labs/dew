@@ -21,7 +21,8 @@
 //                                        excerpt)
 //   GET    /__mock/magic-link?email=E    the last sign-in email to E ({code, linkToken, url})
 //   POST   /__mock/user                  create/update a user {email, name?, withToken?, setupFinished?,
-//                                         serverWithoutSetupFlag?} (→ {user, token?})
+//                                         serverWithoutSetupFlag?, flags?} (→ {user, token?}); `flags`: the test
+//                                         cohorts' flags /v1/me answers (none unless given)
 import crypto from 'node:crypto';
 import {existsSync} from 'node:fs';
 
@@ -76,8 +77,10 @@ export function createDewMock(helpers) {
       return token;
     },
     apiUser(u) {
+      // `flags`: the test cohorts' flags, none unless a test gives the user some (`POST /__mock/user {flags: [...]}`), as
+      // the real server always answers them; without the key the app reads a server from before them (switches shown).
       const view = {id: u.id, email: u.email, name: u.name, pictureUrl: u.pictureUrl, createdAt: u.createdAt, providers: [...u.providers].sort(),
-                    ...(u.marks ?? {})};
+                    ...(u.marks ?? {}), flags: u.flags ?? []};
       // The server's `userView`: setup finished on some Mac, and a live workspace record (a synced library).
       // `serverWithoutSetupFlag: true` on the user answers as a server from before the flag (neither key).
       if (u.serverWithoutSetupFlag) return view;
