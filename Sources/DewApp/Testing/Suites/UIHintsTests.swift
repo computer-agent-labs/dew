@@ -2641,6 +2641,67 @@ extension UISuites {
       ctx.expect(hints.ledger.tour.practiced.contains(.workspaces), "Workspaces credited as practiced")
     }
 
+    // The list look (`WorkspaceRowLayout`): Hop between them's two beats, on the header and then on the open list, light
+    // and dark, captured with the card. The card rings the whole list at rest.
+    s.test("tips: with the workspace list, Hop between them asks on the header and then rings the open list",
+           timeout: 150, requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let (app, hints) = try tips(ctx, used: 0)
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      try workspaceRowOn(ctx, app)
+      let layout = WorkspaceRowLayout.shared
+      let wasList = layout.isList
+      layout.isList = true
+      let (scheme, appearance) = (app.preferences.colorScheme, NSApp.appearance)
+      ctx.onCleanup {
+        if hints.isTourRunning { hints.send(.tourSkip) }
+        layout.isList = wasList
+        app.preferences.colorScheme = scheme
+        NSApp.appearance = appearance
+      }
+      let named: [(String, String)] = [("Side projects", "🔥"), ("YC", "🟧"), ("Work", "🧑‍💻"), ("Reading", "📖"),
+                                       ("Robots", "🤖"), ("Garden", "🌿"), ("Playful Picasso", "🎨")]
+      for (i, (title, icon)) in named.enumerated() {
+        let made = try await ctx.workspace(d, "Tour list \(i)", tree: [("t\(i)", [])])
+        let ws = try ctx.unwrap(WorkspaceRowSlots.regular(app).first { $0.id.uuidString == made.ws }, "workspace \(title)")
+        app.actions.editWorkspace(ws, title: title, icon: icon)
+      }
+      // The tour runs in the last one made (current): Playful Picasso.
+      let home = try ctx.unwrap(app.currentWorkspace, "home")
+      ctx.expectEqual(home.title, "Playful Picasso", "the tour's workspace")
+      @MainActor func ringsAround(_ id: HintAnchorID) -> Bool {
+        guard let ring = HintPresenter.lastShown?.placement?.target, let control = HintAnchors.visibleFrame(id, in: w),
+              let height = w.contentView?.bounds.height else { return false }
+        return ring.contains(CGPoint(x: control.midX, y: height - control.midY))
+      }
+      @MainActor func atRest(_ id: HintAnchorID) -> Bool {
+        hints.tourCard?.anchor == id && hints.tourCard?.hidden == false && HintPresenter.lastShown?.holding == false
+          && HintPresenter.lastShown?.gliding == false && ringsAround(id)
+      }
+      env.run(.restartWalkthrough)
+      try await wait(ctx, hints, "the first card is up", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
+      await jumpTo(ctx, hints, .workspaces)
+      try await wait(ctx, hints, "Hop's first beat on the header", timeout: 8) {
+        hints.tourCard?.step == .workspaces && hints.tourCard?.rowOpen == false && atRest(.workspaceRow)
+      }
+      await ctx.sleep(0.5)
+      keepWithCard(ctx, w, "tour-list-hop-beat1-light")
+      try await clickOnCard(ctx, hints, w, "tour.card.showMe")
+      try await wait(ctx, hints, "Hop's second beat: the card at rest on the open list", timeout: 6) {
+        hints.tourCard?.rowOpen == true && atRest(.workspaceRow)
+      }
+      let list = try ctx.unwrap(app.workspaceRow?.rowFrameInWindow, "the open list")
+      let ring = try ctx.unwrap(HintPresenter.lastShown?.placement?.target, "the card's ring")
+      ctx.log("list \(list), ring \(ring)")
+      ctx.expect(ring.height >= list.height - 1, "the ring takes in the whole list", "\(ring) \(list)")
+      await ctx.sleep(0.6)
+      keepWithCard(ctx, w, "tour-list-hop-beat2-light")
+      app.preferences.colorScheme = .dark
+      NSApp.appearance = NSAppearance(named: .darkAqua)
+      await ctx.sleep(1.0)
+      keepWithCard(ctx, w, "tour-list-hop-beat2-dark")
+    }
+
     // The workspace row on: the bottom bar's first button goes back to the workspace this window showed before, left of
     // Junk drawer. In Junk drawer, the Workspaces step's card rings Junk drawer and names that button as the way back,
     // never the row up top, and pressing it finishes the step.
