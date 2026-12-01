@@ -3,10 +3,10 @@ import DewCore
 /// Turning end-to-end encryption on: Settings › Account › Sync's
 /// row and the sidebar's card ask in one dialog, and only the person can confirm it.
 extension AppState {
-  /// The card under the pages (`EncryptionOffer.showsNudge`), never during Set Up.
+  /// The card under the pages (`EncryptionOffer.showsNudge`), never during Set Up or the tour after it.
   var showsEncryptionNudge: Bool {
     _ = encryptionNudgeChanged
-    return onboarding == nil && EncryptionOffer.showsNudge(live: liveSync, defaults: defaults)
+    return onboarding == nil && hints?.holdsSidebarNudges != true && EncryptionOffer.showsNudge(live: liveSync, defaults: defaults)
   }
 
   func encryptionNudgeNotNow() {

@@ -60,7 +60,11 @@ final class HintSystem {
   // MARK: State
 
   @ObservationIgnored private weak var services: AppServices?
-  @ObservationIgnored private var engine: HintEngine
+  @ObservationIgnored private var engine: HintEngine {
+    didSet { if tourRuns != engine.ledger.tour.isActive { tourRuns = engine.ledger.tour.isActive } }
+  }
+  /// The tour runs (`isTourRunning`), kept observable for `holdsSidebarNudges`.
+  private(set) var tourRuns = false
   @ObservationIgnored private let store: HintStore
   @ObservationIgnored private let scheduler: any ShellScheduler
   @ObservationIgnored private let defaults: UserDefaults
@@ -268,6 +272,7 @@ final class HintSystem {
     engine = HintEngine(ledger: ledger ?? HintLedger())
     tokenEpoch = Self.newTokenEpoch()
     isEnabled = ledger != nil
+    tourRuns = engine.ledger.tour.isActive
     if isEnabled { wire() }
   }
 
@@ -1430,6 +1435,12 @@ final class HintSystem {
   // MARK: - The tour
 
   var isTourRunning: Bool { engine.ledger.tour.isActive }
+
+  /// The sidebar's own nudges (the recovery code's and turning on encryption's) wait for the tour: they show once it's
+  /// over, finished or skipped (or given up by the two-launch rule). A profile whose Set Up ended without a tour, or that
+  /// is older than Tips, never has one running, so nothing waits. Neither does a tour that Tips being off silenced: it
+  /// shows nothing, so it holds nothing back. Observed: the nudge shows the moment the tour ends.
+  var holdsSidebarNudges: Bool { tourRuns && !tourSilenced }
 
   /// Whether the Workspaces step is in Beat 2 (opened row, or column mode) rather than Beat 1 (closed header).
   /// Includes `.opening` so Beat 1's card holds quietly with `waiting = true` until `.open` lands, while a canceled

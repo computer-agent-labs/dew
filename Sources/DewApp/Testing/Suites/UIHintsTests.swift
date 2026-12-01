@@ -238,6 +238,50 @@ extension UISuites {
 
     // The ✓ on three rows (real hover and clicks) brings "Mark pages done faster" as a sidebar footer strip with
     // the Done key; the window's keyboard focus is what it was, and clicking its ✓ counts as "Got it!".
+    s.test("tips: the sidebar's nudges wait for the tour, not just Set Up, and show the moment it's over",
+           timeout: 120, requires: [.shellDriver, .fixtures]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let (app, hints) = try tips(ctx, used: 0)
+      try DewSyncSuites.refusePrivateRun(ctx)
+      try await E2EDew.resetMock(ctx)
+      let backend = try E2EDew.backend(ctx)
+      let sync = try ctx.unwrap(backend.sync, "cloud sync")
+      let live = try ctx.unwrap(app.liveSync, "live sync")
+      try await E2EDew.signIn(ctx, email: "tips-nudge@example.com")
+      let savedAutoSync = sync.autoSync
+      ctx.onCleanup {
+        sync.setAutoSync(savedAutoSync, showNotification: false)
+        EncryptionOffer.forgetNudge(live: live, defaults: app.defaults)
+        app.encryptionNudgeChanged += 1
+      }
+      EncryptionOffer.forgetNudge(live: live, defaults: app.defaults)
+      let card = { E2EViewFrames.frame("sidebar.encryptionNudge", in: w) }
+
+      // The tour runs, as it does once Set Up is done; then the turn-on-encryption nudge is due.
+      ctx.expect(hints.setupFinished(cohort: .fresh, tour: true), "the tour starts")
+      try await wait(ctx, hints, "the tour runs") { hints.isTourRunning }
+      try await E2EDew.mock(ctx, "POST", "/__mock/encrypted-sync-rollout", body: ["stage": "nudge"])
+      sync.setAutoSync([.session], showNotification: false)
+      try await ctx.waitUntil("the nudge is due", timeout: 30, poll: 0.3) {
+        await live.syncNow()
+        return live.encryption?.nudge == true
+      }
+      await ctx.sleep(0.8)
+      ctx.expect(!app.showsEncryptionNudge && card() == nil, "no nudge while the tour runs")
+
+      // Tips off silences the tour: it shows nothing, so it holds nothing back. Back on, it holds the nudge again.
+      app.setBoolPreference(.enableNudges, false)
+      try await ctx.waitUntil("the nudge, with Tips off", timeout: 5) { app.showsEncryptionNudge && card() != nil }
+      app.setBoolPreference(.enableNudges, true)
+      try await ctx.waitUntil("held again with Tips on", timeout: 5) { !app.showsEncryptionNudge && card() == nil }
+
+      // The tour is over: the nudge shows at once, with no relaunch.
+      hints.send(.tourSkip)
+      try await ctx.waitUntil("the nudge, once the tour is over", timeout: 5) {
+        !hints.isTourRunning && app.showsEncryptionNudge && card() != nil
+      }
+    }
+
     s.test("tips: three ✓ clicks bring the Done key's hint in the sidebar footer, the keyboard stays where it was, ✓ retires it",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
