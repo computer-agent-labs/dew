@@ -90,18 +90,20 @@ struct HandCircle {
   private static let egg: CGFloat = 0.04
   private static let tilt: CGFloat = -0.012
 
-  init(around rect: CGRect, within bounds: CGRect) {
+  /// - Parameter hug: a big block (the open workspace list): a squarer oval close round it, not a round one that runs
+  ///   over the title above it and out of the sidebar.
+  init(around rect: CGRect, within bounds: CGRect, hug: Bool = false) {
     let (w, h) = (rect.width / 2, rect.height / 2)
     let wide = rect.width > rect.height * 2.2
-    roundness = wide ? 2.6 : 2
-    var rx = wide ? w + max(10, rect.width * 0.08) : w + max(6, rect.width * 0.2)
+    roundness = hug ? 6 : wide ? 2.6 : 2
+    var rx = hug ? w + 16 : wide ? w + max(10, rect.width * 0.08) : w + max(6, rect.width * 0.2)
     let margin = 3 + Self.width / 2 + rx * Self.egg
     var midX = rect.midX
     let overLeft = (bounds.minX + margin) - (midX - rx), overRight = (midX + rx) - (bounds.maxX - margin)
     if overLeft > 0 { rx -= overLeft / 2; midX += overLeft / 2 }
     if overRight > 0 { rx -= overRight / 2; midX -= overRight / 2 }
-    var ry = wide ? h + max(8, rect.height * 0.3) : h + max(6, rect.height * 0.2)
-    if wide {
+    var ry = hug ? h + 10 : wide ? h + max(8, rect.height * 0.3) : h + max(6, rect.height * 0.2)
+    if wide && !hug {
       let across = pow(min(w / max(rx, 1), 0.97), roundness)
       ry = min(max(h / pow(max(0.05, 0.94 - across), 1 / roundness), h + 4), h + 5)
     }
@@ -285,7 +287,9 @@ final class HintSpotlightView: NSView {
           buildThinConnector(line: placement.line, target: placement.target, radius: placement.targetRadius, colour: colour,
                              appearance: appearance, keepsProgress: keepsProgress)
         } else if let line = placement.line, let target = placement.target {
-          buildConnector(line: line, target: target, colour: colour, appearance: appearance, dark: dark, keepsProgress: keepsProgress)
+          // The open workspace list is a tall block: the circle hugs it.
+          let hug: Bool = { if case .tour(let model) = content { return model.anchor == .workspaceRow && model.rowOpen && WorkspaceRowLayout.shared.isList }; return false }()
+          buildConnector(line: line, target: target, colour: colour, appearance: appearance, dark: dark, hug: hug, keepsProgress: keepsProgress)
         }
       }
       if presenter.connectorSerial != drawnSerial {
@@ -375,7 +379,8 @@ final class HintSpotlightView: NSView {
 
   /// The group: the circle's pieces, the line and the head's two strokes, at 90 % with the marker's soft shadow; drawn
   /// in after `lead` (or whole, `keepsProgress`, where it already was).
-  private func buildConnector(line: HintLine, target: CGRect, colour: NSColor, appearance: NSAppearance, dark: Bool, keepsProgress: Bool = false) {
+  private func buildConnector(line: HintLine, target: CGRect, colour: NSColor, appearance: NSAppearance, dark: Bool, hug: Bool = false,
+                              keepsProgress: Bool = false) {
     let wasDrawn = keepsProgress && drawn
     let opacity = connector?.opacity ?? 0
     connector?.removeFromSuperlayer()
@@ -388,7 +393,7 @@ final class HintSpotlightView: NSView {
     group.shadowOpacity = Float(dark ? 0.4 : 0.16)
     group.shadowRadius = 1.5
     let ink = colour.cgColor(in: appearance)
-    let circle = HandCircle(around: target, within: bounds)
+    let circle = HandCircle(around: target, within: bounds, hug: hug)
     let arrow = HintMarker.arrow(line, landingOn: circle)
     var circlePieces: [(CAShapeLayer, [CGFloat], [CGFloat])] = []
     for piece in circle.pieces() {

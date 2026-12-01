@@ -2694,6 +2694,8 @@ extension UISuites {
       let ring = try ctx.unwrap(HintPresenter.lastShown?.placement?.target, "the card's ring")
       ctx.log("list \(list), ring \(ring)")
       ctx.expect(ring.height >= list.height - 1, "the ring takes in the whole list", "\(ring) \(list)")
+      let said = hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? ""
+      ctx.expect(said.contains("by name") && said.contains("Click one to switch"), "it says the list shows them by name", said)
       await ctx.sleep(0.6)
       keepWithCard(ctx, w, "tour-list-hop-beat2-light")
       app.preferences.colorScheme = .dark

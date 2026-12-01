@@ -683,7 +683,8 @@ public enum TourScript {
                           rowOpen: Bool = true, setup: SetupCounts? = nil, dewAgentAvailability: AskDewAvailability? = nil,
                           hasPracticePages: Bool = true, awayInQuick: Bool = false, backButton: Bool = false,
                           quickInOtherWindow: Bool = false, otherLocalWorkspace: Bool = false,
-                          newChat: Bool = false, setupRun: TourSetupCard? = nil, setupWaits: Bool = false) -> TourCopy {
+                          newChat: Bool = false, setupRun: TourSetupCard? = nil, setupWaits: Bool = false,
+                          list: Bool = false) -> TourCopy {
     let availability = dewAgentAvailability ?? (dewAgent ? .ready(panelOpen: false) : .unavailable)
     let dewAgentReady: Bool = { if case .ready = availability { true } else { false } }()
     switch step {
@@ -744,8 +745,9 @@ public enum TourScript {
                         bodyAway: away, bodyAwayWithoutKey: awayWithoutKey, bodyDemo: demo,
                         command: nil, command2: .previousWorkspace, anchor: .workspaceRow)
       }
+      // `list`: the row shows its workspaces as a list, each by its name (`WorkspaceRowLayout`).
       let own = row
-        ? "Switch between your workspaces here."
+        ? (list ? "Here are your workspaces by name. Click one to switch." : "Switch between your workspaces here.")
         : "Your workspaces live here ({more} edits)."
       if quickInOtherWindow {
         let fallback = otherLocalWorkspace

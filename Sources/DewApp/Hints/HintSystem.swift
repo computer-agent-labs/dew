@@ -2385,7 +2385,8 @@ final class HintSystem {
                              dewAgentAvailability: avail, hasPracticePages: hasPractice, awayInQuick: awayInQuick,
                              backButton: step == .workspaces && tourBackButton(app),
                              quickInOtherWindow: quickElsewhere, otherLocalWorkspace: otherLocal, newChat: newChat,
-                             setupRun: step == .dewAgentSetup ? tourSetupCard : nil, setupWaits: step == .finale && setupShownLater)
+                             setupRun: step == .dewAgentSetup ? tourSetupCard : nil, setupWaits: step == .finale && setupShownLater,
+                             list: rowOn && WorkspaceRowLayout.shared.isList)
     }
     return app.map { asksForSidebar(step, in: $0) } == true ? TourScript.openSidebar(copy) : copy
   }
