@@ -166,13 +166,8 @@ final class AppServices {
     database = try early?.database ?? AppDatabase.open(at: dbURL)
     if Self.servicesMade == 1 { Self.launchDatabaseOpenedHere = early == nil }
     LaunchMarks.mark("db.opened")
-    // Classic sidebar is off for a new account: the Locked section and the workspace row come
-    // with it. Someone who already finished setup and never set it keeps the sidebar they have; a new account's off is
-    // stored at once, or its next launch (setup finished, nothing stored) would read it as such a someone. Its switch
-    // is only the accounts' with the flag (`DewFlag.classicSidebar`), from the account the Mac
-    // last stored until the check-in says (`BackendWiring`). Flags not known yet (the first launch of a build with
-    // them): shown, so a sidebar kept as it was isn't rearranged before the check-in. Automated runs and unit tests
-    // keep what they were written for: the switch, on.
+    // Classic sidebar: off for a new account, its switch only the flagged accounts' (`Preferences.prepareLaunch`).
+    // Automated runs and unit tests keep what they were written for: the switch, on.
     // Developer mode's switch (`DeveloperMode`): a Debug build or a dev id has it, on; otherwise only the accounts with
     // the server's `developer` flag, as the Mac last stored the account, until the check-in says (`BackendWiring`).
     // Automated runs and unit tests turn it on themselves.
@@ -182,10 +177,8 @@ final class AppServices {
       Preferences.developerModeDefault = DeveloperMode.isDevBuild
     }
     if Self.gatesClassicSidebar {
-      Preferences.classicSidebarDefault = false
-      Preferences.classicSidebarShownDefault = DewAccount.storedFlags(in: self.machineDefaults).map { $0.contains(DewFlag.classicSidebar.rawValue) } ?? true
-      if defaults.object(forKey: Preferences.Keys.classicSidebar) == nil, defaults.object(forKey: Preferences.Keys.legacyWorkspaceRow) == nil {
-        defaults.set(OnboardingStateStore(userDataDirectory: userDataDirectory).load().completed, forKey: Preferences.Keys.classicSidebar)
+      Preferences.prepareLaunch(in: defaults, flags: DewAccount.storedFlags(in: self.machineDefaults)) {
+        OnboardingStateStore(userDataDirectory: userDataDirectory).load().completed
       }
     }
     // Before the library loads: its tidy-up puts the Locked section's pages first only with the section on.

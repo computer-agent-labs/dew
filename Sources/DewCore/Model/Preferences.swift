@@ -119,6 +119,21 @@ public final class Preferences {
     if let row = defaults.object(forKey: Keys.legacyWorkspaceRow) as? Bool { return row }
     return !classicSidebarDefault
   }
+  /// The app's own launches (`AppServices`), before a `Preferences` is made: Classic sidebar is off for a new account
+  /// (the Locked section and the workspace row come with it), and its switch is only the accounts' with the flag
+  /// (`DewFlag.classicSidebar`), from the account as the Mac last stored it (`flags`) until the check-in says
+  /// (`BackendWiring`). Flags not known yet: shown, so a sidebar kept as it was isn't rearranged before the check-in.
+  /// With nothing stored, someone who already finished setup, or has the flag, keeps the sidebar they have: on. A new
+  /// account's off is stored at once, or its next launch (setup finished, nothing stored) would read it as such a
+  /// someone.
+  public static func prepareLaunch(in defaults: UserDefaults, flags: Set<String>?, setupFinished: () -> Bool) {
+    let flagged = flags?.contains(DewFlag.classicSidebar.rawValue)
+    classicSidebarDefault = false
+    classicSidebarShownDefault = flagged ?? true
+    if defaults.object(forKey: Keys.classicSidebar) == nil, defaults.object(forKey: Keys.legacyWorkspaceRow) == nil {
+      defaults.set(flagged == true || setupFinished(), forKey: Keys.classicSidebar)
+    }
+  }
   /// Settings › Advanced › "Developer mode" (QA tools: the Developer menu and the command bar's Developer section,
   /// `DeveloperMode`). This Mac's alone, never synced (`LiveSyncRecords.perMacSwitches`). Only with its switch
   /// (`developerModeShown`): without it, it reads off and setting it does nothing, whatever is stored.

@@ -167,7 +167,7 @@ final class PreferencesParityTests: XCTestCase {
   }
 
   /// The "Workspace row" switch became Classic sidebar: a Mac that had the row on comes in with the
-  /// safe space off (the row still shows), one that had it off with Classic sidebar on; the old key goes.
+  /// Classic sidebar off (the row still shows), one that had it off with Classic sidebar on; the old key goes.
   func testWorkspaceRowSwitchBecomesClassicSidebar() {
     defaults.set(true, forKey: "enableWorkspaceRow")
     let rowOn = Preferences(defaults: defaults)
@@ -219,6 +219,35 @@ final class PreferencesParityTests: XCTestCase {
     Preferences.classicSidebarShownDefault = true
     defaults.set(true, forKey: Preferences.Keys.classicSidebar)
     XCTAssertFalse(Preferences.lockedSectionEnabled(in: defaults), "with the switch: the stored choice")
+  }
+
+  /// A launch of the app (`Preferences.prepareLaunch`): with nothing stored under Classic sidebar's key, a flagged
+  /// account, or one past setup, starts with it on and the switch shown; a new account starts with it off. A stored
+  /// choice, or the workspace row's from before, wins. Without the flag the switch is hidden and the sidebar off.
+  func testClassicSidebarAtLaunch() {
+    defer { Preferences.classicSidebarShownDefault = true; Preferences.classicSidebarDefault = true }
+    let flag = DewFlag.classicSidebar.rawValue
+    let rows: [(label: String, stored: Bool?, row: Bool?, flags: Set<String>?, setup: Bool, shown: Bool, on: Bool)] = [
+      ("flagged, nothing stored, past setup", nil, nil, [flag], true, true, true),
+      ("flagged, nothing stored, in setup", nil, nil, [flag, "developer"], false, true, true),
+      ("flagged, stored off", false, nil, [flag], true, true, false),
+      ("flagged, the workspace row on from before", nil, true, [flag], true, true, false),
+      ("unflagged, past setup", nil, nil, [], true, false, false),
+      ("unflagged, stored on", true, nil, ["developer"], true, false, false),
+      ("a new account, flags not known yet", nil, nil, nil, false, true, false),
+      ("past setup, flags not known yet", nil, nil, nil, true, true, true),
+    ]
+    for r in rows {
+      defaults.removePersistentDomain(forName: suite)
+      if let stored = r.stored { defaults.set(stored, forKey: Preferences.Keys.classicSidebar) }
+      if let row = r.row { defaults.set(row, forKey: Preferences.Keys.legacyWorkspaceRow) }
+      Preferences.prepareLaunch(in: defaults, flags: r.flags) { r.setup }
+      XCTAssertEqual(Preferences.lockedSectionEnabled(in: defaults), !r.on, r.label)
+      let prefs = Preferences(defaults: defaults)
+      XCTAssertEqual(prefs.classicSidebarShown, r.shown, r.label)
+      XCTAssertEqual(prefs.classicSidebar, r.on, r.label)
+      XCTAssertNotNil(defaults.object(forKey: Preferences.Keys.classicSidebar), "stored at once: \(r.label)")
+    }
   }
 
   /// Developer mode reads off without its switch (no flag, not a dev build) whatever is stored, and setting it does
