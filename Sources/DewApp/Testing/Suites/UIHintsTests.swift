@@ -3173,21 +3173,5 @@ extension UISuites {
   }
 }
 
-/// A tour card's "Turn on AI" opens Settings at AI, the card aside: AI is turned on there, as
-/// the person would, and Settings closed; the tour carries on from the same step.
-@MainActor private func turnOnAIInSettings(_ ctx: E2EContext, _ app: AppState, _ hints: HintSystem, _ ai: AIControls) async throws {
-  let env = try ctx.unwrap(app.commandSystem?.env, "the commands' environment")
-  try await ctx.waitUntil("Turn on AI opens Settings at AI, the card aside", timeout: 3) {
-    if case .accountPreferences(.dewAgent)? = env.modals.modal { return hints.tourCard?.hidden != false }
-    return false
-  }
-  let step = hints.tourStep
-  ai.enabled = true
-  ai.set(.chat, on: true)
-  env.modals.dismiss()
-  try await ctx.waitUntil("Settings closed", timeout: 3) { env.modals.modal == nil }
-  ctx.expectEqual(hints.tourStep, step, "the tour kept its step while Settings was up")
-}
-
 /// The menu a right-click on a tip opened (`rightClickMenu`).
 @MainActor private final class TipMenuSeen { var menu: NSMenu? }
