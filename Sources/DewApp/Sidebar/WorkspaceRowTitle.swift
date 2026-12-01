@@ -34,7 +34,8 @@ final class WorkspaceRowTitle: NSView {
   private let icon = StillLayer()
   /// The downward chevron in the icon's place while the closed title is hovered (`showsChevron`).
   private let chevron = StillLayer()
-  private var drawnChevron: (appearance: NSAppearance.Name, scale: CGFloat)?
+  /// The chevron's picture's key, and how far down its picture its ink's middle sits (points).
+  private var drawnChevron: (appearance: NSAppearance.Name, scale: CGFloat, inkMid: CGFloat)?
   private var shownChevron: Bool?
   /// The E2E frames of the icon's slot, the chevron (only while it shows) and the name (`workspaceRow.icon`,
   /// `workspaceRow.chevron`, `workspaceRow.titleText`): drawn nothing, never hit.
@@ -75,6 +76,33 @@ final class WorkspaceRowTitle: NSView {
   /// The icon, its circle, chevron and dot 1.5 pt above the title's middle, level with the name.
   static let iconLift: CGFloat = 1.5
   static let moreWidth: CGFloat = Metrics.leftIconWidth
+  static let nameFont = NSFont.systemFont(ofSize: 15, weight: .semibold)
+  /// The name's middle line in the title (half its lowercase height above its baseline), from the last layout.
+  private(set) var nameMiddleY: CGFloat = 0
+
+  /// How far down `image` (`height` points tall) the middle of its ink sits, in points; the box's middle when it draws none.
+  static func inkMiddle(_ image: CGImage, height: CGFloat) -> CGFloat {
+    let w = image.width, h = image.height
+    guard w > 0, h > 0, height > 0 else { return height / 2 }
+    var pixels = [UInt8](repeating: 0, count: w * h * 4)
+    let drew = pixels.withUnsafeMutableBytes { buffer -> Bool in
+      guard let context = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+      context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+      return true
+    }
+    guard drew else { return height / 2 }
+    // The context's rows run from the top of the picture.
+    var top = h, bottom = -1
+    for row in 0..<h {
+      for x in 0..<w where pixels[row * w * 4 + x * 4 + 3] > 32 {
+        top = min(top, row); bottom = max(bottom, row)
+        break
+      }
+    }
+    guard bottom >= top else { return height / 2 }
+    return CGFloat(top + bottom + 1) / 2 * height / CGFloat(h)
+  }
 
   init(app: AppState) {
     self.app = app
@@ -403,12 +431,8 @@ final class WorkspaceRowTitle: NSView {
                                      appearance: appearance, scale: scale) {
       image.apply(to: chevron)
       chevron.bounds = CGRect(origin: .zero, size: image.size)
-      drawnChevron = (appearance.name, scale)
+      drawnChevron = (appearance.name, scale, Self.inkMiddle(image.image, height: image.size.height))
     }
-    let chevronSize = chevron.bounds.size
-    let chevronPlace = onWindowPixels(CGRect(x: column.midX - chevronSize.width / 2, y: glyph.midY - chevronSize.height / 2,
-                                             width: chevronSize.width, height: chevronSize.height))
-    chevron.position = CGPoint(x: chevronPlace.midX, y: chevronPlace.midY)
     let shrunk = NSValue(caTransform3D: CATransform3DMakeScale(0.8, 0.8, 1))
     let pressedChevron = NSValue(caTransform3D: CATransform3DMakeScale(0.88, 0.88, 1))
     let whole = NSValue(caTransform3D: CATransform3DIdentity)
@@ -419,7 +443,6 @@ final class WorkspaceRowTitle: NSView {
     LayerMotion.set(icon, "opacity", to: showsChevron ? 0 : 1, animation: chevronMotion)
     LayerMotion.replace(icon, "transform", to: showsChevron ? shrunk : whole, animation: chevronMotion)
     chevronMark.isHidden = !showsChevron
-    chevronMark.frame = chevronPlace
     // The icon's slot: the favicon column, the pill's height, centred on the title.
     iconMark.frame = CGRect(x: column.minX, y: (bounds.height - Metrics.tabPillHeight) / 2, width: column.width, height: Metrics.tabPillHeight)
     // The bubble: a 30 pt circle centred on the glyph itself.
@@ -456,7 +479,7 @@ final class WorkspaceRowTitle: NSView {
     let room = max(0, switcherFrame.maxX - x - Self.nameGap)
     // Cut by `TailCut`, shown as it is: AppKit's own tail cut keeps more of the words.
     let words = TailCut.cut(shown.title, attributes: [
-      .font: NSFont.systemFont(ofSize: 15, weight: .semibold),
+      .font: Self.nameFont,
       .kern: 0.1,
       .foregroundColor: NSColor.labelColor.opacity(0.9),
       .paragraphStyle: Self.clipping,
@@ -470,9 +493,19 @@ final class WorkspaceRowTitle: NSView {
     let size = name.intrinsicContentSize
     // The name's room, left-aligned (a label draws its words 2 pt in from its frame).
     name.frame = CGRect(x: x - 2, y: (bounds.height - ceil(size.height)) / 2, width: room + 4, height: ceil(size.height))
+    // The words' middle line: half the lowercase height above their baseline, where the eye reads the middle of a name.
+    nameMiddleY = name.frame.minY + name.firstBaselineOffsetFromTop - Self.nameFont.xHeight / 2
     // The name's own frame (`.frame(height: Metrics.tabPillHeight)` on the `Text`): its words' width, the pill's height.
     nameMark.frame = CGRect(x: x, y: (bounds.height - Metrics.tabPillHeight) / 2, width: min(room, ceil(words.size().width)),
                             height: Metrics.tabPillHeight)
+    // The chevron's ink centred on the name's middle line (design rule S6: one line through the middle of both). By its
+    // picture's box, 1.5 pt up with the icon, it would sit 3 pt above the words' middle.
+    let chevronSize = chevron.bounds.size
+    let chevronInkMid = drawnChevron?.inkMid ?? chevronSize.height / 2
+    let chevronPlace = onWindowPixels(CGRect(x: column.midX - chevronSize.width / 2, y: nameMiddleY - chevronInkMid,
+                                             width: chevronSize.width, height: chevronSize.height))
+    chevron.position = CGPoint(x: chevronPlace.midX, y: chevronPlace.midY)
+    chevronMark.frame = chevronPlace
     scheduleReport()
   }
 

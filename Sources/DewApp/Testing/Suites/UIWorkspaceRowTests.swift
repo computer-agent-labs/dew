@@ -43,17 +43,27 @@ extension UISuites {
       let iconBox = try ctx.unwrap(E2EViewFrames.frame("workspaceRow.icon", in: w), "the workspace icon")
       let titleText = try ctx.unwrap(E2EViewFrames.frame("workspaceRow.titleText", in: w), "the workspace title text")
       let moreOnHover = try ctx.unwrap(E2EViewFrames.frame("workspaceRow.settings", in: w), "the hover ⋯")
-      // The icon's slot is the title's height; the icon, and the chevron in its place, sit `iconLift` above its middle,
-      // level with the name (window points: up).
-      let lift = WorkspaceRowTitle.iconLift
-      ctx.expect(abs(chevron.midX - iconBox.midX) < 0.5 && abs(chevron.midY - lift - iconBox.midY) < 0.5,
-                 "the chevron replaces the workspace icon in-place", "chevron=\(chevron) icon=\(iconBox)")
+      ctx.expect(abs(chevron.midX - iconBox.midX) < 0.5, "the chevron replaces the workspace icon in-place",
+                 "chevron=\(chevron) icon=\(iconBox)")
       ctx.expect(abs(titleText.minX - titleTextBefore.minX) < 0.5 && abs(iconBox.minX - iconBoxBefore.minX) < 0.5,
                  "hovering causes zero horizontal movement of the icon or title text")
-      ctx.expect(abs(chevron.midY - lift - iconBox.midY) < 0.5 && abs(iconBox.midY - titleText.midY) < 0.5
-                   && abs(titleText.midY - moreOnHover.midY) < 0.5,
-                 "icon slot, title text and ⋯ share one horizontal centerline, the chevron the icon's",
-                 "chevron=\(chevron.midY) icon=\(iconBox.midY) text=\(titleText.midY) more=\(moreOnHover.midY)")
+      ctx.expect(abs(iconBox.midY - titleText.midY) < 0.5 && abs(titleText.midY - moreOnHover.midY) < 0.5,
+                 "icon slot, title text and ⋯ share one horizontal centerline",
+                 "icon=\(iconBox.midY) text=\(titleText.midY) more=\(moreOnHover.midY)")
+      // Design rule S6: one line through the middle of the name's lowercase letters cuts through the
+      // middle of the chevron's ink. Measured on the window's own picture: it sat 3 pt high by its box.
+      let picture = try ctx.unwrap(E2ECapture.windowImage(w), "a capture of the window")
+      let scale = CGFloat(picture.width) / w.frame.width
+      func top(_ r: NSRect) -> CGRect { CGRect(x: r.minX, y: w.frame.height - r.maxY, width: r.width, height: r.height) }
+      let blank = top(titleText)
+      let background = try ctx.unwrap(E2ECapture.pixel(picture, atTopLeftPoint: CGPoint(x: blank.maxX + 3, y: blank.midY), scale: scale),
+                                       "the title's fill after the name")
+      let chevronRows = try ctx.unwrap(Self.inkRows(picture, area: top(chevron).insetBy(dx: 0, dy: -4), scale: scale, background: background),
+                                       "the chevron's ink")
+      let nameRows = try ctx.unwrap(Self.inkRows(picture, area: blank, scale: scale, background: background), "the name's ink")
+      let chevronMiddle = Self.middle(of: chevronRows, atLeast: 0), nameMiddle = Self.middle(of: nameRows, atLeast: 0.6)
+      ctx.expect(abs(chevronMiddle - nameMiddle) <= 1, "one line cuts through the middle of the chevron and the name",
+                 "chevron's ink middle \(chevronMiddle) pt, the name's lowercase middle \(nameMiddle) pt (from the window's top)")
       _ = ctx.capture(w, "workspace-row-title-hover")
 
       // Clicking the chevron/title opens and pins the row, and switches the chevron back to the workspace icon.
@@ -1538,5 +1548,40 @@ func workspaceSwipeGesture(_ ctx: E2EContext, _ w: NSWindow, at point: NSPoint, 
   for (i, m) in [Int64(1), 2, 2, 3].enumerated() {
     await ctx.sleep(0.016)
     E2EInput.scroll(dx: (dx.last ?? 0) * (i < 3 ? 0.5 : 0), dy: dy, at: point, in: w, momentum: m)
+  }
+}
+
+extension UISuites {
+  /// For each pixel row of `area` (top-left window points) that holds ink (pixels unlike `background`), its distance
+  /// from the window's top in points and how many inked pixels it holds; nil when the area draws none.
+  @MainActor
+  static func inkRows(_ image: CGImage, area: CGRect, scale: CGFloat, background: E2ECapture.Pixel) -> [(y: CGFloat, count: Int)]? {
+    let px = CGRect(x: area.minX * scale, y: area.minY * scale, width: area.width * scale, height: area.height * scale).integral
+    guard let crop = image.cropping(to: px), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+    let width = crop.width, height = crop.height
+    var buf = [UInt8](repeating: 0, count: width * height * 4)
+    guard let cg = CGContext(data: &buf, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
+                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    cg.draw(crop, in: CGRect(x: 0, y: 0, width: width, height: height))
+    var rows: [(y: CGFloat, count: Int)] = []
+    for y in 0..<height {
+      var count = 0
+      for x in 0..<width {
+        let i = (y * width + x) * 4
+        let diff = max(abs(Int(buf[i]) - background.r), abs(Int(buf[i + 1]) - background.g), abs(Int(buf[i + 2]) - background.b))
+        if diff > 40 { count += 1 }
+      }
+      if count > 0 { rows.append(((px.minY + CGFloat(y) + 0.5) / scale, count)) }
+    }
+    return rows.isEmpty ? nil : rows
+  }
+
+  /// The middle (points) of the rows holding at least `share` of the fullest row's ink: 0 for all the ink, about 0.6 for
+  /// a name's lowercase band (its ascenders and capitals are thinner rows above it).
+  static func middle(of rows: [(y: CGFloat, count: Int)], atLeast share: Double) -> CGFloat {
+    let most = rows.map(\.count).max() ?? 0
+    let band = rows.filter { Double($0.count) >= Double(most) * share }.map(\.y)
+    guard let first = band.min(), let last = band.max() else { return 0 }
+    return (first + last) / 2
   }
 }
