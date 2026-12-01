@@ -12,6 +12,10 @@ final class KeyboardFocusResolver {
   var isBrowserWindow: ((NSWindow) -> Bool)?
   /// Tab shown by a pop-out mini-window, if `window` is one.
   var miniWindowTabID: (NSWindow) -> UUID? = { _ in nil }
+  /// The window the key being handled came from (the one its snapshot was taken for), while the pipeline handles it:
+  /// the commands it runs take their mini-window from it (`AppState.miniWindowTabID`), not from whichever window is key
+  /// by then.
+  weak var keyEventWindow: NSWindow?
   /// Tab whose HTML5 fullscreen window this is (the PiP shortcut keeps working there).
   var htmlFullscreenTabID: (NSWindow) -> UUID? = { _ in nil }
   /// Web area of a responder (a view inside a browser's `BrowserHandle.view`). Defaults to the context's focus area.
@@ -256,7 +260,8 @@ final class KeyboardMonitor {
                                               alreadyDelivered: wasHandled(event)) else { return false }
     droppedRedispatches += 1
     guard event.type == .keyDown else { return true }
-    let snapshot = resolver.snapshot(for: NSApp.keyWindow ?? NSApp.mainWindow)
+    let window = NSApp.keyWindow ?? NSApp.mainWindow
+    let snapshot = resolver.snapshot(for: window)
     let started = ProcessInfo.processInfo.systemUptime, modalBefore = pipeline.env.modals.modalID, outerKey = handlingKey
     handlingKey = event.timestamp
     defer { pageAnswered(event.timestamp) }
@@ -271,7 +276,7 @@ final class KeyboardMonitor {
     if let done = secondPassDone.first(where: { $0.timestamp == event.timestamp }) {
       consumed = done.consumed
     } else {
-      consumed = pipeline.handleUnconsumedKeyDown(KeyEvent(event), snapshot: snapshot)
+      consumed = handling(from: window) { pipeline.handleUnconsumedKeyDown(KeyEvent(event), snapshot: snapshot) }
       noteSecondPass(event, consumed: consumed)
     }
     if !consumed, !snapshot.editableFocused { _ = performMenuKeyEquivalent(event) }
@@ -298,6 +303,15 @@ final class KeyboardMonitor {
   private func noteSecondPass(_ event: NSEvent, consumed: Bool) {
     secondPassDone.append((event.timestamp, consumed))
     if secondPassDone.count > 16 { secondPassDone.removeFirst(secondPassDone.count - 16) }
+  }
+
+  /// Runs `body` (the pipeline handling a key) with `window`, the key's, as the window its commands act from
+  /// (`KeyboardFocusResolver.keyEventWindow`).
+  private func handling<T>(from window: NSWindow?, _ body: () -> T) -> T {
+    let outer = resolver.keyEventWindow
+    resolver.keyEventWindow = window
+    defer { resolver.keyEventWindow = outer }
+    return body()
   }
 
   /// A key event reached a Dew window (native first responder). Returns the event to deliver (nil = consumed).
@@ -340,10 +354,11 @@ final class KeyboardMonitor {
     observedKeyDowns += 1
     noteHandled(event)
     followKeyboardLayout()
-    let snapshot = resolver.snapshot(for: event.window ?? NSApp.keyWindow)
+    let window = event.window ?? NSApp.keyWindow
+    let snapshot = resolver.snapshot(for: window)
     let outerKey = handlingKey
     handlingKey = event.timestamp
-    let dispatch = pipeline.handleKeyDown(KeyEvent(event), snapshot: snapshot)
+    let dispatch = handling(from: window) { pipeline.handleKeyDown(KeyEvent(event), snapshot: snapshot) }
     handlingKey = outerKey
     if pipeline.env.recentPages.isOpen {
       if event.modifierFlags.contains(.control) { scheduleRecentPagesReveal() }
@@ -355,7 +370,9 @@ final class KeyboardMonitor {
       // The game passes on every key with ⌘, ⌃ or ⌥ (a page would hand it back to Dew, `pageDidNotHandle`): Dew's second
       // pass runs it now ("Always the website" ⌘;), then the menus.
       if gameHasKeyboard(event) {
-        if pipeline.handleUnconsumedKeyDown(KeyEvent(event), snapshot: snapshot) || performMenuKeyEquivalent(event) { return nil }
+        if handling(from: window, { pipeline.handleUnconsumedKeyDown(KeyEvent(event), snapshot: snapshot) }) || performMenuKeyEquivalent(event) {
+          return nil
+        }
         return event
       }
       awaitPageIfOpensCommandBar(event, snapshot: snapshot)
@@ -387,7 +404,7 @@ final class KeyboardMonitor {
     handlingKey = event.timestamp
     defer { handlingKey = outerKey }
     defer { focusCommandBarIfPresented(since: modalBefore, by: event, handlerStarted: started) }
-    return pipeline.handleFindFieldKeyDown(key, snapshot: snapshot) ? nil : menuEvent(event)
+    return handling(from: event.window ?? NSApp.keyWindow, { pipeline.handleFindFieldKeyDown(key, snapshot: snapshot) }) ? nil : menuEvent(event)
   }
 
   // MARK: Opening the command bar by key
@@ -656,8 +673,9 @@ final class KeyboardMonitor {
   private func keyUp(_ event: NSEvent) -> NSEvent? {
     noteHandled(event)
     if gameTakes(event) { return event }
-    let snapshot = resolver.snapshot(for: event.window ?? NSApp.keyWindow)
-    switch pipeline.handleKeyUp(KeyEvent(event), snapshot: snapshot) {
+    let window = event.window ?? NSApp.keyWindow
+    let snapshot = resolver.snapshot(for: window)
+    switch handling(from: window, { pipeline.handleKeyUp(KeyEvent(event), snapshot: snapshot) }) {
     case .passThrough: return event
     case .consume, .consumeAndCloseKeyWindow: return nil
     }
@@ -725,7 +743,8 @@ final class KeyboardMonitor {
       noteSecondPass(event, consumed: true)
       return true
     }
-    let snapshot = resolver.snapshot(for: event.window ?? NSApp.keyWindow)
+    let window = event.window ?? NSApp.keyWindow
+    let snapshot = resolver.snapshot(for: window)
     // Chromium hands a key the page didn't handle to the menus by re-dispatching it through the Chromium window the
     // event arrived in (`UnhandledKeyboardEventHandler` → `NativeWidgetMacNSWindowHost::RedispatchKeyEvent`). A page
     // shown in a Dew window has no such window, so nothing re-dispatched it and ⌘C / ⌘V / ⌘X / ⌘A / ⌘Z never reached
@@ -736,7 +755,7 @@ final class KeyboardMonitor {
       noteSecondPass(event, consumed: true)
       return true
     }
-    var consumed = pipeline.handleUnconsumedKeyDown(KeyEvent(event), snapshot: snapshot)
+    var consumed = handling(from: window) { pipeline.handleUnconsumedKeyDown(KeyEvent(event), snapshot: snapshot) }
     if !consumed, !chromiumRedispatches, !snapshot.editableFocused { consumed = performMenuKeyEquivalent(event) }
     noteSecondPass(event, consumed: consumed)
     return consumed

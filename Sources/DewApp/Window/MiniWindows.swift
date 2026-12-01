@@ -254,6 +254,18 @@ final class MiniWindowRegistry {
     controllers.first { $0.value.window === window }?.key
   }
 
+  /// Tab of the mini-window `window` is, or belongs to: its sheet, a popover or panel shown from it (a child window), at
+  /// any depth. A key window of a mini-window's own is still that mini-window for its commands (⌥O takes its page back,
+  /// never the main window's page). Nil for a browser window and what belongs to one.
+  func tabID(owning window: NSWindow) -> UUID? {
+    var current: NSWindow? = window
+    while let w = current {
+      if let tabID = tabID(for: w) { return tabID }
+      current = w.sheetParent ?? w.parent
+    }
+    return nil
+  }
+
   func window(for tabID: UUID) -> NSWindow? { controllers[tabID]?.window }
 
   /// The mini-window controller of `window`, if it is one.

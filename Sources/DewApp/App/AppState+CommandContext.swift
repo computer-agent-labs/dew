@@ -97,9 +97,15 @@ extension AppState: CommandContext {
   var primaryTabID: UUID? { mainPaneTab?.id }
   var secondaryTabID: UUID? { currentWorkspace?.secondaryTab?.id }
 
+  /// The mini-window the person is acting in, which wins over the main window for ⌥O, ⇧⌥O and every mini-window target:
+  /// the key window's, the mini-window itself or a window of its own (its sheet, a popover or panel shown from it);
+  /// else the one the key being handled came from (`KeyboardFocusResolver.keyEventWindow`). Either way round a
+  /// mini-window wins: a key typed at the main window as a mini-window took the keyboard is the mini-window's, and so
+  /// is one from a mini-window while the main window is key.
   var miniWindowTabID: UUID? {
-    guard let key = NSApp.keyWindow, !(key is MainWindow) else { return nil }
-    return effects.miniWindows.tabID(for: key)
+    let minis = effects.miniWindows
+    if let key = NSApp.keyWindow, let tabID = minis.tabID(owning: key) { return tabID }
+    return commandSystem?.resolver.keyEventWindow.flatMap { minis.tabID(owning: $0) }
   }
 
   var selectedTabIDs: [UUID] {
