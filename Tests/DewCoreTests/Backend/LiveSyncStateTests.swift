@@ -184,10 +184,19 @@ final class LiveSyncStateTests: XCTestCase {
     a.preferences.reduceHints = true
     a.preferences.languagesWithTranslationDisabled = ["fr"]
     a.backend.dewAgentSettings.tidyInstructions = "Group by project, not by site."
+    a.backend.dewAgentSettings.efforts = ["model-a": "high"]
+    // A model only a newer build knows: kept and passed on as it is, never rewritten to the default.
+    a.backend.dewAgentSettings.modelID = "model-from-a-newer-build"
     try await Task.sleep(for: .milliseconds(20))
     try await a.round()
     try await b.round()
     XCTAssertEqual(b.backend.dewAgentSettings.tidyInstructions, "Group by project, not by site.", "Tidy's instructions go with the account")
+    XCTAssertEqual(b.backend.dewAgentSettings.efforts, ["model-a": "high"], "the effort picked per model goes too")
+    XCTAssertEqual(b.backend.dewAgentSettings.modelID, "model-from-a-newer-build", "the picked model goes as its id")
+    try await b.round()
+    try await a.round()
+    XCTAssertEqual(a.backend.dewAgentSettings.modelID, "model-from-a-newer-build", "and comes back unchanged")
+    XCTAssertEqual(server.row(LiveSyncRecords.settings, LiveSyncRecords.dewAgentID)?.fields["model"] as? String, "model-from-a-newer-build")
     XCTAssertTrue(b.preferences.reduceHints)
     XCTAssertEqual(b.preferences.languagesWithTranslationDisabled, ["fr"])
     // The tone, role and Custom instructions an older build synced are no longer written.

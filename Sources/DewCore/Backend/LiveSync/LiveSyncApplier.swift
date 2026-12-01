@@ -755,6 +755,8 @@ public struct LiveSyncApplier {
       if let f = plan.upserts[LiveRecordKey(LiveSyncRecords.settings, LiveSyncRecords.dewAgentID)], let a = applier.sources.dewAgent {
         // Kept as it came, even an id this build doesn't know: never rewritten to `default` here.
         if let v = f["model"]?.string, v != a.modelID { a.modelID = v }
+        // The effort per model: a record from a build before it lacks the field and leaves this Mac's as it is.
+        if let v = f["efforts"]?.object?.compactMapValues(\.string), v != a.efforts { a.efforts = v }
         // Settings › AI: a field an older build's record lacks leaves the switch as it is.
         if let v = f[AIControls.enabledKey]?.bool, v != a.ai.enabled { a.ai.enabled = v }
         for feature in AIFeature.synced {

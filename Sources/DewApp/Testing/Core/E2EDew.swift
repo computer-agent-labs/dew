@@ -23,6 +23,7 @@ enum E2EDew {
   /// AI's settings as a fresh profile has them: the default model, every feature at its default.
   static func resetAISettings(_ settings: DewAgentSettings) {
     settings.modelID = DewAgentSettings.defaultModelID
+    settings.efforts = [:]
     settings.ai.enabled = true
     for feature in AIFeature.allCases { settings.ai.set(feature, on: feature.defaultOn) }
   }
