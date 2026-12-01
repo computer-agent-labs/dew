@@ -60,6 +60,101 @@ extension UISuites {
       ctx.expect(E2EViewFrames.frame("passwords.detail.cancel", in: edit.window) == nil, "Cancel puts the card back to reading")
     }
 
+    // Settings under a coloured Personal theme: the password, address and card lists sit on raised
+    // glass at the panel's level, split by hairlines, their fields carved in (design rules G12, G13), never on the theme's
+    // frame colour as a peach fill; what is chosen, on or acted on keeps the accent. Stills of each page, a picked login
+    // with its card, a confirmation over Settings and the picked login in dark, in front (in background mode the pixel
+    // kit's Settings captures came out clear).
+    s.test("settings: pages stay neutral under a coloured theme, containers on panel-level glass, the accent on choices and actions (stills)", timeout: 240,
+           requires: [.shellDriver, .foreground, .captures]) { ctx in
+      let (_, w) = try await ctx.shell()
+      try await ctx.env.ensureForeground(w)
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let passwords = try ctx.unwrap(app.passwords, "passwords")
+      if let extensions = app.commandSystem?.extensions, extensions.currentPasswordManager != ExtensionDefaults.builtIn {
+        extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+      }
+      let host = "neutral-\(UUID().uuidString.prefix(6).lowercased()).example.com"
+      _ = await passwords.importRows([.init(host: host, username: "jane@example.com", password: "correct-horse-1")])
+      ctx.onCleanup {
+        try? passwords.controller.store.delete(host: host, username: "jane@example.com")
+        passwords.controller.storeDidChange()
+      }
+      let (scheme, theme) = (app.colorScheme, app.customTheme)
+      ctx.onCleanup { app.customTheme = theme; app.colorScheme = scheme }
+      app.customTheme = CustomTheme(dots: [.init(hue: 15, chroma: 0.8)], intensity: 0.2, appearance: .light)
+      app.colorScheme = .custom
+      ctx.onCleanup { while env.modals.modal != nil { env.modals.dismiss() } }
+      for (category, name) in [(PreferencesCategory.general, "1-general"), (.websiteSettings(.settings), "2-websites"),
+                               (.profiles, "3-profiles"), (.shortcuts, "4-shortcuts"), (.passwordManager, "5-passwords")] {
+        while env.modals.modal != nil { env.modals.dismiss() }
+        env.autofillSection = .passwords
+        env.modals.present(.accountPreferences(category))
+        await ctx.sleep(1.2)
+        ctx.capture(w, "settings-neutral/\(name)")
+      }
+      // The login picked: its row and its card.
+      let row = try await E2EWindowHelpers.frameInAnyWindow(ctx, "passwords.row", timeout: 8)
+      await E2EInput.click(at: NSPoint(x: row.frame.midX, y: row.frame.midY), in: row.window)
+      _ = try await E2EWindowHelpers.frameInAnyWindow(ctx, "passwords.detail.edit", timeout: 5)
+      await ctx.sleep(1.0)
+      ctx.capture(w, "settings-neutral/6-passwords-picked")
+      // Its card in Edit: the fields typed in, the generator's plate beside the password.
+      let edit = try await E2EWindowHelpers.frameInAnyWindow(ctx, "passwords.detail.edit", timeout: 5)
+      await E2EInput.click(at: NSPoint(x: edit.frame.midX, y: edit.frame.midY), in: edit.window)
+      _ = try await E2EWindowHelpers.frameInAnyWindow(ctx, "passwords.detail.cancel", timeout: 5)
+      await ctx.sleep(1.0)
+      ctx.capture(w, "settings-neutral/9-passwords-editing")
+      let cancel = try await E2EWindowHelpers.frameInAnyWindow(ctx, "passwords.detail.cancel", timeout: 5)
+      await E2EInput.click(at: NSPoint(x: cancel.frame.midX, y: cancel.frame.midY), in: cancel.window)
+      await ctx.sleep(0.6)
+      // Addresses with one open (its fields carved into its card).
+      if let autofill = passwords.autofill {
+        let home = SavedAddress(label: "Home", fullName: "Jane Appleseed", street: "12 Main St", city: "Springfield", region: "IL",
+                                postcode: "62704", country: "US", phone: "+1 217 555 0100", email: "jane@example.com")
+        _ = autofill.save(home)
+        ctx.onCleanup { autofill.delete(home) }
+        while env.modals.modal != nil { env.modals.dismiss() }
+        env.autofillSection = .addresses
+        env.modals.present(.accountPreferences(.passwordManager))
+        await ctx.sleep(1.2)
+        if let address = try? await E2EWindowHelpers.frameInAnyWindow(ctx, "autofill.address.row.0", timeout: 5) {
+          await E2EInput.click(at: NSPoint(x: address.frame.midX, y: address.frame.midY), in: address.window)
+          await ctx.sleep(1.0)
+        }
+        ctx.capture(w, "settings-neutral/10-address-picked")
+      }
+      // Pages with cards on cards and fields: Account, AI.
+      for (category, name) in [(PreferencesCategory.account, "11-account"), (.dewAgent, "12-ai")] {
+        while env.modals.modal != nil { env.modals.dismiss() }
+        env.autofillSection = .passwords
+        env.modals.present(.accountPreferences(category))
+        await ctx.sleep(1.2)
+        ctx.capture(w, "settings-neutral/\(name)")
+      }
+      // Back to the picked login for the confirmation and dark stills.
+      while env.modals.modal != nil { env.modals.dismiss() }
+      env.autofillSection = .passwords
+      env.modals.present(.accountPreferences(.passwordManager))
+      await ctx.sleep(1.2)
+      let again = try await E2EWindowHelpers.frameInAnyWindow(ctx, "passwords.row", timeout: 8)
+      await E2EInput.click(at: NSPoint(x: again.frame.midX, y: again.frame.midY), in: again.window)
+      await ctx.sleep(1.0)
+      // A confirmation over Settings as it is today ("Preferences changed"), closed unanswered.
+      if let sheets = PreferencesView.sheets(for: env) {
+        sheets.ask("preferencesChanged", AlertCatalogue.preferencesChangedQuestion(env: env))
+        await ctx.sleep(1.0)
+        ctx.capture(w, "settings-neutral/8-confirmation")
+        sheets.closeSheet()
+        await ctx.sleep(0.6)
+      }
+      // The same in the theme's dark appearance, Settings still open (the levels' order in dark).
+      app.customTheme = CustomTheme(dots: [.init(hue: 15, chroma: 0.8)], intensity: 0.2, appearance: .dark)
+      await ctx.sleep(1.2)
+      ctx.capture(w, "settings-neutral/7-passwords-picked-dark")
+    }
+
     s.test("suspension: a typed form survives blur and a background suspension pass while an eligible control unloads",
            requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
