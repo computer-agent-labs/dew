@@ -43,6 +43,9 @@ final class NavigableNSTextField: NSTextField {
   var rowDelete: (() -> Bool)?
   private var didAutoFocus = false
   private(set) var tookKeyboard = false
+  /// The caret or selection to put back as the field next takes the keyboard (a New Page's own search coming back from
+  /// under another bar or a dialog), instead of selecting all; used once.
+  var selectionOnFocus: NSRange?
   private var keyWindowObserver: NSObjectProtocol?
 
   override func viewDidMoveToWindow() {
@@ -69,7 +72,12 @@ final class NavigableNSTextField: NSTextField {
     if commandBarSession != nil, !registered || !CommandBarFieldRegistry.isCurrentSession(commandBarSession) { return false }
     guard window.makeFirstResponder(self), let editor = currentEditor(), window.firstResponder === editor else { return false }
     tookKeyboard = true
-    editor.selectAll(nil)
+    if let range = selectionOnFocus, range.location + range.length <= (stringValue as NSString).length {
+      editor.selectedRange = range
+    } else {
+      editor.selectAll(nil)
+    }
+    selectionOnFocus = nil
     applyInsertionColor()
     if registered { announceKeyboard(in: window) }
     return true
@@ -128,6 +136,26 @@ final class NavigableNSTextField: NSTextField {
     let result = super.becomeFirstResponder()
     applyInsertionColor()
     return result
+  }
+
+  /// The keyboard went elsewhere (a click on another field, the window's first responder cleared): the caret is kept for
+  /// `retakeKeyboard`.
+  override func textDidEndEditing(_ notification: Notification) {
+    selectionAtEnd = (notification.object as? NSText)?.selectedRange
+    super.textDidEndEditing(notification)
+  }
+
+  /// The caret or selection as the field last let go of the keyboard without being left (`textDidEndEditing`).
+  private var selectionAtEnd: NSRange?
+
+  /// Takes the keyboard back after it went elsewhere while the field stayed shown (a New Page's own field, its picture
+  /// clicked): the caret where it was. True once the field has it.
+  @discardableResult
+  func retakeKeyboard() -> Bool {
+    if let window, let editor = currentEditor(), window.firstResponder === editor { return true }
+    tookKeyboard = false
+    if selectionOnFocus == nil { selectionOnFocus = selectionAtEnd }
+    return takeKeyboardFocus()
   }
 
   /// ⌘Z while the field is being typed in, is empty and has nothing of its own to undo (a search typed and deleted

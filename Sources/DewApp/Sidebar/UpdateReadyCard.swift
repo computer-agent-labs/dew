@@ -35,6 +35,69 @@ final class EmbossedCard: NSView {
   var onCard = false { didSet { if onCard != oldValue { sync(shown) } } }
   /// It lies on the frosted picture (`OverFrostedPicture.isOver`), read when it moves and when a mark changes.
   private var overFrostedPicture = false
+  /// On a New Page's picture (its own search's backing, `NewPageSearchHost`): the glass is live over the picture
+  /// under it, never clear over the desktop's.
+  var overPage = false { didSet { if overPage != oldValue { sync(shown) } } }
+  /// The New Page search's glass (`NewPageSearchHost`): the page's own blurred picture inside the card's shape
+  /// (`frost`, laid at `frostFrame` in the card; none on a gradient), the tint over it (`NewPageSearchContrast.tint`:
+  /// the palette's background at the lowest level that passes design rule C10), then the emboss. The card's glass draws
+  /// only the tint there (`overFrostedUnderlay`): the frost under it is the page's. Nil: the card's own look.
+  struct PageGlass {
+    var frost: CGImage?
+    var frostFrame: CGRect
+    var tint: NSColor
+    /// While the New Page's own search has something typed (`TypingFrost`, `setTyping`): the page's wash
+    /// over the card's frost (the picture's colour at 75 %), so the frosted page shows under it as around it, and the tint
+    /// the picture's colour lifted over that (`NewPageSearchContrast.typingTint`) in place of `tint`.
+    var wash: NSColor?
+    var typingTint: NSColor?
+  }
+  var pageGlass: PageGlass? {
+    didSet {
+      let was = oldValue
+      if (was == nil) != (pageGlass == nil) { sync(shown) }
+      if was?.frost !== pageGlass?.frost || was?.frostFrame != pageGlass?.frostFrame || was?.tint != pageGlass?.tint
+        || was?.wash != pageGlass?.wash || was?.typingTint != pageGlass?.typingTint { needsLayout = true }
+    }
+  }
+  /// The page glass's frost, cut to the card's shape, under its glass, and the typing frost's wash over it.
+  private let frostClip = CALayer()
+  private let frostImage = CALayer()
+  private let frostWash = CALayer()
+  /// The page glass's tints, inside its glass (the fill's layer; the chip's place without the system's glass): at rest and
+  /// while typing, crossfaded by `setTyping`.
+  private let restTint = CALayer()
+  private let typingTint = CALayer()
+  /// The very light soft shadow round the page glass while typing, in light (`TypingFrost.halo`): a shape
+  /// casting it (`haloCaster`), in a clip that keeps it outside the card's shape (`haloClip`, its mask the outline's
+  /// outside), so it never darkens the glass.
+  private let haloClip = CALayer()
+  private let haloCaster = CALayer()
+  private let haloMask = CAShapeLayer()
+  /// The New Page's own search has something typed (`setTyping`).
+  private(set) var typing = false
+  /// The typing frost's share shown (0 at rest, 1 typing).
+  private var typingProgress: CGFloat = 0
+
+  /// The New Page's typing frost came in or went (`NewPageSearchHost`): the page's wash over the card's
+  /// frost and the typing tint fade in as the rest tint fades out, the tight drop shadow goes down to
+  /// `TypingFrost.shadowShare` (the rim light stays) and, in light, the soft halo comes in, all on `animation`.
+  func setTyping(_ on: Bool, animation: Animation?) {
+    typing = on
+    typingProgress = on ? 1 : 0
+    applyTyping(animation: animation)
+  }
+
+  /// The typing frost's layers at `typingProgress`, for the appearance shown.
+  private func applyTyping(animation: Animation?) {
+    let progress = typingProgress
+    let dark = ColorMath.isDark(effectiveAppearance)
+    LayerMotion.set(frostWash, "opacity", to: progress, animation: animation)
+    LayerMotion.set(typingTint, "opacity", to: progress, animation: animation)
+    LayerMotion.set(restTint, "opacity", to: 1 - progress, animation: animation)
+    LayerMotion.set(emboss.shadow, "opacity", to: 1 - progress * (1 - CGFloat(TypingFrost.shadowShare(dark: dark))), animation: animation)
+    LayerMotion.set(haloClip, "opacity", to: TypingFrost.halo(dark: dark) == nil ? 0 : progress, animation: animation)
+  }
 
   /// How much of the theme's tint fills the card's glass (`EmbossedCardBackground.fillOpacity`): in light a card on the
   /// frame's glass (0.65) fills at 0.8, a step lighter and still see-through; dark keeps the frame's, incognito its ink
@@ -70,6 +133,41 @@ final class EmbossedCard: NSView {
     layer?.zPosition = -1
     fill.wantsLayer = true
     for l in [chip, wash] { l.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()] }
+    for l in [frostClip, frostImage] {
+      l.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "cornerRadius": NSNull()]
+    }
+    frostClip.masksToBounds = true
+    frostClip.cornerCurve = .continuous
+    frostClip.isHidden = true
+    frostImage.contentsGravity = .resize
+    frostImage.magnificationFilter = .linear
+    frostImage.minificationFilter = .linear
+    frostClip.addSublayer(frostImage)
+    frostWash.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    frostWash.opacity = 0
+    frostClip.addSublayer(frostWash)
+    for l in [restTint, typingTint] {
+      l.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "cornerRadius": NSNull()]
+      l.cornerCurve = .continuous
+      l.isHidden = true
+    }
+    typingTint.opacity = 0
+    haloClip.actions = ["bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+    haloCaster.actions = ["bounds": NSNull(), "position": NSNull(), "shadowPath": NSNull(), "shadowOpacity": NSNull(),
+                          "shadowRadius": NSNull(), "shadowOffset": NSNull()]
+    haloMask.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    haloMask.fillRule = .evenOdd
+    haloCaster.shadowColor = NSColor.black.cgColor
+    haloCaster.shadowOffset = .zero
+    haloClip.mask = haloMask
+    haloClip.addSublayer(haloCaster)
+    haloClip.opacity = 0
+    haloClip.isHidden = true
+    haloClip.zPosition = -2
+    layer?.addSublayer(haloClip)
+    // Under everything the card draws (its glass's layer, a subview's, sits over the layers added here).
+    frostClip.zPosition = -1
+    layer?.addSublayer(frostClip)
     layer?.addSublayer(emboss.shadow)
     // The key's side over the emboss's shadow and under the face; its foot over the glass, under the wash and the light.
     layer?.addSublayer(keyEdge.side)
@@ -111,8 +209,8 @@ final class EmbossedCard: NSView {
       }
       // On the frame: clear over wallpaper glass (`maxGlassOverDesktop`); over the frosted picture: its fill alone on the
       // page's blur (`maxGlassOverFrostedUnderlay`).
-      view.overDesktop = !frosted
-      view.overFrostedUnderlay = frosted
+      view.overDesktop = !frosted && !overPage
+      view.overFrostedUnderlay = frosted || pageGlass != nil
     } else {
       glass?.removeFromSuperview()
       glass = nil
@@ -154,7 +252,50 @@ final class EmbossedCard: NSView {
     let look = shown
     let frosted = frostedLook
     let path = isCircle ? CGPath(ellipseIn: bounds, transform: nil) : Shapes.continuous(bounds, radius: min(cornerRadius, bounds.height / 2))
-    if frosted && onCard {
+    frostClip.isHidden = pageGlass?.frost == nil
+    if let pageGlass, let frost = pageGlass.frost {
+      frostClip.frame = bounds
+      frostClip.cornerRadius = min(cornerRadius, bounds.height / 2)
+      frostImage.contents = frost
+      frostImage.frame = pageGlass.frostFrame
+      frostImage.contentsScale = window?.backingScaleFactor ?? 2
+      frostWash.frame = bounds
+      frostWash.backgroundColor = pageGlass.wash?.cgColor(in: appearance)
+    } else {
+      frostImage.contents = nil
+    }
+    restTint.isHidden = pageGlass == nil
+    typingTint.isHidden = pageGlass == nil
+    layOutHalo(dark: dark)
+    if let pageGlass {
+      // The page's glass: the tint over the page's frost, the opacity in the colour; the rest and
+      // typing tints on layers of their own inside the glass, so they crossfade (`setTyping`).
+      var host: CALayer? = layer
+      if #available(macOS 26, *), let view = glass as? GlassView {
+        view.frame = bounds
+        view.cornerRadius = min(cornerRadius, bounds.height / 2)
+        fill.frame = view.bounds
+        fill.layer?.backgroundColor = NSColor.clear.cgColor
+        fill.alphaValue = 1
+        host = fill.layer
+      }
+      chip.isHidden = true
+      for l in [restTint, typingTint] where l.superlayer !== host {
+        l.removeFromSuperlayer()
+        if host === layer { layer?.insertSublayer(l, above: chip) } else { host?.addSublayer(l) }
+      }
+      if host === layer {
+        // Over the chip's place: under the key's foot, the wash and the light.
+        restTint.zPosition = 0
+        typingTint.zPosition = 0
+      }
+      for l in [restTint, typingTint] {
+        l.frame = bounds
+        l.cornerRadius = min(cornerRadius, bounds.height / 2)
+      }
+      restTint.backgroundColor = pageGlass.tint.cgColor(in: appearance)
+      typingTint.backgroundColor = (pageGlass.typingTint ?? pageGlass.tint).cgColor(in: appearance)
+    } else if frosted && onCard {
       // Its emboss alone: the card under it is its surface.
       chip.isHidden = true
     } else if #available(macOS 26, *), let view = glass as? GlassView {
@@ -188,7 +329,34 @@ final class EmbossedCard: NSView {
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
+    // The typing recipe is per appearance (the halo in light only, the tight shadow's share).
+    if pageGlass != nil { applyTyping(animation: nil) }
     needsLayout = true
+  }
+
+  /// The halo for the page glass (`TypingFrost.halo`): the card's outline casting a soft shadow `drop` down, shown only
+  /// outside the outline. The path is moved rather than the shadow offset, so it lies down in this flipped view.
+  private func layOutHalo(dark: Bool) {
+    guard pageGlass != nil, let halo = TypingFrost.halo(dark: dark), bounds.width > 0, bounds.height > 0 else {
+      haloClip.isHidden = true
+      return
+    }
+    let room = CGFloat(halo.blur * 3 + halo.drop + 2)
+    let outer = bounds.insetBy(dx: -room, dy: -room)
+    let radius = min(cornerRadius, bounds.height / 2)
+    let outline = Shapes.continuous(bounds, radius: radius)
+    haloClip.isHidden = false
+    haloClip.frame = bounds
+    haloCaster.frame = haloClip.bounds
+    var down = CGAffineTransform(translationX: 0, y: CGFloat(halo.drop))
+    haloCaster.shadowPath = outline.copy(using: &down)
+    haloCaster.shadowRadius = CGFloat(halo.blur)
+    haloCaster.shadowOpacity = Float(halo.opacity)
+    let mask = CGMutablePath()
+    mask.addRect(outer)
+    mask.addPath(outline)
+    haloMask.frame = haloClip.bounds
+    haloMask.path = mask
   }
 }
 

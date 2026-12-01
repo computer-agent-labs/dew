@@ -153,6 +153,8 @@ final class AppState {
   @ObservationIgnored private var lastActiveTabID: UUID?
   /// Web area focus requested by `setKeyboardFocus` that the engine hasn't delivered yet (see `focusedArea`).
   @ObservationIgnored var pendingKeyboardFocus: (area: FocusArea, until: Date)?
+  /// The pane a command run from the New Page's own field acts on (`CommandContext.commandPane`), for that run only.
+  @ObservationIgnored var commandPane: FocusArea?
   @ObservationIgnored private var lastWorkspaceID: UUID?
   @ObservationIgnored private var appearanceObservation: NSKeyValueObservation?
 
@@ -1018,8 +1020,10 @@ final class AppState {
   /// A command modal (Settings, Lazy Search, ⌘K, the command system's alerts) is up in this window: only the active one,
   /// and not while it shows in a mini-window.
   var isCommandModalShowing: Bool {
-    guard isActiveWindow, let commandModals = commandSystem?.env.modals else { return false }
-    return commandModals.modal != nil && !commandModals.showingInMiniWindow
+    guard isActiveWindow, let env = commandSystem?.env else { return false }
+    let commandModals = env.modals
+    // Not the New Page's own search: it's the page, not a modal over the window.
+    return commandModals.modal != nil && !commandModals.showingInMiniWindow && !env.isNewPageSearchSession(commandModals.modal)
   }
 
   /// A modal covers the sidebar, so its rows don't hover: a command modal or one of the window's own (a page's cards

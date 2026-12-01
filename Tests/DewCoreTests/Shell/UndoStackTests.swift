@@ -34,7 +34,7 @@ final class UndoStackTests: XCTestCase {
     XCTAssertEqual(log.entries, ["undo b", "undo a"])
   }
 
-  /// Reopen closed page (⇧⌘T): the last matching action is undone where it is, with the steps stacked under it; what
+  /// Reopen closed page: the last matching action is undone where it is, with the steps stacked under it; what
   /// was pushed since stays, in its order.
   func testUndoLastMatchingLeavesLaterActions() {
     let stack = UndoStack()

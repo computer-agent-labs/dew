@@ -13,6 +13,9 @@ final class NavigableField: NSObject, NSTextFieldDelegate {
     var isCommandBar = false
     var commandBarSession: UUID?
     var placeholder: String
+    /// The placeholder's ink, instead of AppKit's placeholder grey (a New Page's own search: the contrast gate's 62 %,
+    /// which holds 4.5:1 on its backings).
+    var placeholderColor: NSColor?
     var text: () -> String
     var setText: (String) -> Void
     var fontSize: CGFloat = 20
@@ -89,7 +92,7 @@ final class NavigableField: NSObject, NSTextFieldDelegate {
     field.cell?.isScrollable = true
     field.delegate = self
     field.stringValue = text
-    field.placeholderString = config.placeholder
+    setPlaceholder(config)
     field.autoFocus = config.autoFocus
     field.commandBarSession = config.isCommandBar ? config.commandBarSession : nil
     field.insertionColor = config.insertionColor
@@ -98,6 +101,18 @@ final class NavigableField: NSObject, NSTextFieldDelegate {
     field.copyWhenNothingSelected = config.onCopyWhenNothingSelected
     field.rowDelete = config.onCommandDelete
     if config.isCommandBar { CommandBarFieldRegistry.field = field }
+  }
+
+  /// The placeholder, in its own ink when the config gives one; set only when it changes.
+  private func setPlaceholder(_ config: Config) {
+    guard let color = config.placeholderColor else {
+      if field.placeholderAttributedString != nil { field.placeholderAttributedString = nil }
+      if field.placeholderString != config.placeholder { field.placeholderString = config.placeholder }
+      return
+    }
+    let font = field.font ?? .systemFont(ofSize: config.fontSize)
+    let wanted = NSAttributedString(string: config.placeholder, attributes: [.foregroundColor: color, .font: font])
+    if field.placeholderAttributedString?.isEqual(to: wanted) != true { field.placeholderAttributedString = wanted }
   }
 
   /// `dismantleNSView`.
@@ -124,7 +139,7 @@ final class NavigableField: NSObject, NSTextFieldDelegate {
     allowComplete = config.allowComplete
     field.isHidden = false
     field.stringValue = text
-    field.placeholderString = config.placeholder
+    setPlaceholder(config)
     field.commandBarSession = config.isCommandBar ? config.commandBarSession : nil
     field.insertionColor = config.insertionColor
     field.applyInsertionColor()
@@ -167,7 +182,7 @@ final class NavigableField: NSObject, NSTextFieldDelegate {
     field.copyWhenNothingSelected = config.onCopyWhenNothingSelected
     field.rowDelete = config.onCommandDelete
     field.applyInsertionColor()
-    if field.placeholderString != config.placeholder { field.placeholderString = config.placeholder }
+    setPlaceholder(config)
 
     let index = config.highlightedIndex()
     if index >= config.numberOfOptions && config.numberOfOptions > 0 {

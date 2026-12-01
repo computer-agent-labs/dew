@@ -49,8 +49,14 @@ public protocol CommandContext: AnyObject {
 
   // MARK: - State: focus & chrome
 
-  /// Which web area is first responder (`.app` = native UI or the window itself).
+  /// Which web area is first responder (`.app` = native UI or the window itself); `commandPane` while that is set.
   var focusedArea: FocusArea { get }
+  /// The pane a command run from a page's own native field acts on (the New Page's own search field): while set,
+  /// `focusedArea` reads it, so the command finds that field's page and pane as a key typed in the page would.
+  var commandPane: FocusArea? { get set }
+  /// The split screen shows the Side Page now (opening counts): not once it closed, nor with another side view in its
+  /// place, though `secondaryTabID` still names the page it shows when it opens again.
+  var sidePageShown: Bool { get }
   /// The focused web area has an editable element focused (from the engine's `BrowserState.isEditableFocused`).
   var isEditableFocused: Bool { get }
   /// Host of the page in the focused area (Google Docs special cases).

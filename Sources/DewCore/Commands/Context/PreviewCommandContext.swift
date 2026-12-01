@@ -17,7 +17,14 @@ public final class PreviewCommandContext: CommandContext {
   public var miniWindowTabID: UUID?
   public var selectedTabIDs: [UUID] = []
   public var hoveredTabID: UUID?
-  public var focusedArea: FocusArea = .primary
+  public var focusedArea: FocusArea {
+    get { commandPane ?? keyboardArea }
+    set { keyboardArea = newValue }
+  }
+  private var keyboardArea: FocusArea = .primary
+  public var commandPane: FocusArea?
+  /// Tests close the split screen (or put another side view in its place) by setting it false.
+  public var sidePageShown = true
   public var isEditableFocused = false
   public var focusedPageHost: String?
   public var chrome = ChromeState()
@@ -175,7 +182,8 @@ public final class PreviewCommandContext: CommandContext {
   public func goToTab(_ tabID: UUID) {
     guard let tab = tab(tabID) else { return }
     currentWorkspaceID = tab.workspaceID
-    if tab.isInSideView { secondaryTabID = tabID } else { primaryTabID = tabID }
+    // A Side page brought forward opens the split on it, as the app's does (`BrowserActions.goToTab`).
+    if tab.isInSideView { secondaryTabID = tabID; sidePageShown = true } else { primaryTabID = tabID }
     record("goToTab(\(tabID))")
   }
 

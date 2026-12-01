@@ -675,6 +675,7 @@ final class PageCard: NSView {
     let peekMotion = peekInset != self.peekInset ? AnimationPolicy.app(.spring(response: PeekSpring.response, dampingFraction: PeekSpring.dampingFraction)) : motion
     self.peekInset = peekInset
     newPage?.place(inside.insetBy(dx: peekInset, dy: peekInset), cornerRadius: contentRadius, animation: peekMotion)
+    newPage?.searchTopInset = bandHeight
     // Update `fill`'s border outset BEFORE `fill.place` (preserving Peek/resize springs), and update `outline` AFTER
     // `outline.place` so `sizeMotionEnds` is already armed before `restingHidden` schedules its hide delay.
     updateFillEdge()
@@ -1200,6 +1201,11 @@ final class PageCard: NSView {
     // tab, and a setup's live chat over the hub's page.
     // Agents at work too (`dew://agents/live`): the hub's wall on the chats' frosted glass.
     newPage?.frosted = page.dewPage == .agentThread || page.hubLiveChat != nil || NativePages.isLive(page.tab?.url)
+    // The New Page's own search: an ordinary New Page only (not Dew's own pages, a hub's live chat, or incognito's,
+    // which is its own view and keeps the floating bar).
+    let searchTab = wanted && !dewPage && page.dewPage == nil && page.hubLiveChat == nil && page.tab?.isNewPage == true ? page.tab : nil
+    newPage?.searchTopInset = bandHeight
+    newPage?.showSearch(for: searchTab, inSide: pane == .side)
     // The palette written ahead for a New Page (`updatePage`) that didn't come after all (another page took its place
     // before the root's layout): `showsWallpaper` goes back to what the counted backdrops say (off unless another shows),
     // as the New Page's leaving would have put it; the count itself stays as it was.

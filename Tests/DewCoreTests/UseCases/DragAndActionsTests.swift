@@ -1142,7 +1142,7 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertTrue(actions.recentlyClosed.isEmpty, "no longer listed or searchable")
     XCTAssertFalse(actions.restoreClosedPage(b.id), "nor picked from Recent Pages")
     effects.performUndo()
-    XCTAssertFalse(b.liveState.pendingDeletion, "⌘Z / ⇧⌘T still bring it back")
+    XCTAssertFalse(b.liveState.pendingDeletion, "Undo and Reopen closed page still bring it back")
     XCTAssertTrue(b.workspace === ws)
   }
 
@@ -1168,7 +1168,7 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertFalse(actions.recentlyClosed.contains { $0 === side })
     XCTAssertEqual(other.tabs.count, 1, "no copy was opened in the workspace that was in front")
 
-    // Its own Undo step, when its turn comes, undoes nothing more, and says so to ⇧⌘T (which passes over it): also
+    // Its own Undo step, when its turn comes, undoes nothing more, and says so to Reopen closed page (which passes over it): also
     // when the page was closed again since (that close has its own step).
     XCTAssertEqual([actions.undosPassedOver, actions.closeUndosRun], [0, 1])
     XCTAssertFalse(actions.restoreClosedPage(side), "it isn't closed any more")
@@ -1398,7 +1398,8 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertNil(ws.secondaryTab)
   }
 
-  /// The panel changed while the Side New Page was shown (Dew Agent took it): given up, the New Page leaves it there.
+  /// The panel changed while the Side New Page was shown (Dew Agent took it): given up, the New Page leaves it there. Brought
+  /// back over it (New Side Page on the hidden Side New Page), it takes the panel from Dew Agent: given up, Dew Agent is back.
   func testAnUnusedSideNewPageLeavesAPanelThatChangedSince() {
     tab("a")
     effects.panel = RightPanelShown(showing: true, view: .downloadManager)
@@ -1407,6 +1408,24 @@ final class BrowserActionsTests: XCTestCase {
     actions.discardNewPage(fresh)
     XCTAssertEqual(effects.panel, RightPanelShown(showing: true, view: .assistant), "not back on Downloads")
     XCTAssertNil(fresh.workspace)
+
+    effects.panel = RightPanelShown(showing: true, view: .downloadManager)
+    let hidden = actions.newPage(inSide: true, openCommandBar: false)!
+    effects.panel = RightPanelShown(showing: true, view: .assistant)
+    actions.goToTab(hidden)
+    XCTAssertEqual(effects.panel, RightPanelShown(showing: true, view: .sideWebView), "the split screen on it again")
+    actions.discardNewPage(hidden)
+    XCTAssertEqual(effects.panel, RightPanelShown(showing: true, view: .assistant), "Dew Agent again, not Downloads")
+
+    // Brought back over an extension's own view (no panel state to give back): given up, the split closes, as on the
+    // first time, not back on Downloads.
+    effects.panel = RightPanelShown(showing: true, view: .downloadManager)
+    let overExtension = actions.newPage(inSide: true, openCommandBar: false)!
+    effects.panel = nil
+    actions.goToTab(overExtension)
+    actions.discardNewPage(overExtension)
+    XCTAssertNotEqual(effects.panel, RightPanelShown(showing: true, view: .downloadManager), "not back on Downloads")
+    XCTAssertEqual(effects.panel?.showing, false, "the split closed")
   }
 
   /// Taken from the split screen whose Side page went meanwhile: the panel closes, not opens again with nothing in it.

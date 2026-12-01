@@ -266,8 +266,8 @@ final class PixelModals {
     if let request {
       await present(.lazySearch(request))
     } else if bar.model == nil {
-      // ⌘T's bar (`newPageCommand`'s request), without the New Page it makes first: the white page stays behind it.
-      await present(.lazySearch(LazySearchRequest(createLastTab: true)))
+      // The floating bar (Space's request; ⌘T's New Page shows its own search in the page).
+      await present(.lazySearch(LazySearchRequest()))
     }
     try await bar.open()
   }

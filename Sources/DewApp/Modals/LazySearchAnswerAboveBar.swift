@@ -34,6 +34,9 @@ final class LazySearchAnswerAboveBar: NSView {
   var changed: (() -> Void)?
   /// The room over the bar in its window, to its top (`lazySearchRoomAboveBar`): an open credit scrolls within it.
   var roomAboveBar: CGFloat = .infinity
+  /// In a New Page's own search: no glass, outline or panel shadow of its own; the host's backing (or the frost) is
+  /// under it.
+  var plain = false { didSet { if plain != oldValue { needsLayout = true } } }
 
   /// What it shows, as its observation last read it (`layout()` reads only this).
   private struct Shown: Equatable {
@@ -161,11 +164,13 @@ final class LazySearchAnswerAboveBar: NSView {
     // `panelOverlay`: clipped 1 pt in (r13), the 1 pt outline on its edge 0.5 pt in; the glass r14 with its rim 1 pt in.
     clip.frame = bounds.insetBy(dx: 1, dy: 1)
     glass.frame = CGRect(x: -1, y: -1, width: size.width, height: size.height)
+    glass.isHidden = plain
+    outline.isHidden = plain
     outline.frame = bounds
     outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 13.5)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
     // `GlassPanelShadow(shape: r13).padding(1)`, only where Apple's glass is.
-    panelShadow.isHidden = !LiquidGlass.isAvailable || size.width <= 0 || size.height <= 0
+    panelShadow.isHidden = plain || !LiquidGlass.isAvailable || size.width <= 0 || size.height <= 0
     if !panelShadow.isHidden {
       panelShadow.frame = bounds.insetBy(dx: 1, dy: 1)
       panelShadow.show([CardShadow.Card(rect: panelShadow.bounds, cornerRadius: 13, coverRadius: 13)], animation: nil)

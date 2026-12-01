@@ -191,7 +191,7 @@ extension BrowserActions {
       // Back to the page shown before, when it's still there (a fresh New Page left for the shelf went: `setPrimary`)…
       if let previous, previous.workspace === workspace, !previous.liveState.pendingDeletion { self.setPrimary(previous, in: workspace) }
       // …then the pages go the way any page closes (`removingTab`): unloaded, and the next page shown if one of them
-      // still was. (Not into "recently closed": ⇧⌘T keeps reopening what the person closed.)
+      // still was. (Not into "recently closed": Reopen closed page keeps reopening what the person closed.)
       self.keepingRecentlyClosed {
         for tab in created where tab.workspace === workspace { self.removingTab(tab, userInitiated: false, canUndo: false) }
       }

@@ -104,7 +104,7 @@ final class ShelvesTests: XCTestCase {
     XCTAssertEqual(ws.tabs.map(\.url?.host), ["mine.com"])
     XCTAssertTrue(ws.primaryTab === mine, "a page the workspace still has, not the New Page that went")
     XCTAssertEqual(actions.recentlyClosed.map(\.id).filter { closedBefore.contains($0) }, closedBefore,
-                   "what the person closed is still there for ⇧⌘T")
+                   "what the person closed is still there for Reopen closed page")
     XCTAssertFalse(actions.recentlyClosed.contains { page in opened.contains { $0 === page } })
     XCTAssertTrue(opened.allSatisfy { page in effects.unloaded.contains { $0 === page } })
   }
@@ -205,7 +205,7 @@ final class ShelvesTests: XCTestCase {
     XCTAssertEqual(ws.tabs.map(\.url?.host), ["mine.com"], "and its pages")
     XCTAssertTrue(ws.primaryTab === mine)
     XCTAssertTrue(openedPages.allSatisfy { page in effects.unloaded.contains { $0 === page } }, "closed as any page is: unloaded")
-    XCTAssertFalse(actions.recentlyClosed.contains { page in openedPages.contains { $0 === page } }, "not in recently closed (⇧⌘T)")
+    XCTAssertFalse(actions.recentlyClosed.contains { page in openedPages.contains { $0 === page } }, "not in recently closed (Reopen closed page)")
     XCTAssertNil(library.shelfOpenSource(library.addShelf(title: "Empty").id).flatMap { $0.tabs.isEmpty ? nil : $0 }, "nothing to open")
   }
 

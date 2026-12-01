@@ -10,6 +10,10 @@ enum NewPageLook {
     case .system, .magic: palette.systemIsDark
     case .custom: palette.customTheme.appearance.isDark(systemIsDark: palette.systemIsDark)
     }
+    // E2E captures of the New Page's own search (`NewPageSearchLooksProbe`): one picture in every theme, Magic too.
+    if let scene = pinnedScene {
+      return NewPageBackdrop.Look(.linear(degrees: 160), [("808080", 0), ("808080", 1)], art: "backdrop-\(scene)-\(dark ? "dark" : "light")")
+    }
     // The Custom theme's new page is its own colours, softer (`CustomTheme.newPageColors`).
     if palette.setting == .custom { return palette.customTheme.newPageLook(dark: dark) }
     return NewPageBackdrop.pick(on: pinnedDate ?? date ?? Date()).look(dark: dark)
@@ -18,6 +22,10 @@ enum NewPageLook {
   /// DevTools: `--ui-date=YYYY-MM-DD` pins the day the new page's background is picked for (it changes by day), so two
   /// builds' pictures taken either side of midnight show the same one; the `dither-look` probe sets it to show each in
   /// turn. Nil: today.
+  /// The captures' picture (`D1-clouds`, `D21-glitch`), its -light or -dark art by the appearance; nil: the day's or
+  /// the theme's.
+  @MainActor static var pinnedScene: String?
+
   @MainActor static var pinnedDate: Date? = {
     guard let day = TestLaunch.value("ui-date") else { return nil }
     let formatter = DateFormatter()

@@ -270,7 +270,7 @@ enum PixelExtra {
       ctx.onLateCleanup { app.library.removeApplet(applet) }
       await ctx.sleep(0.8)
       try await p.eachLook {
-        p.env.modals.present(.lazySearch(LazySearchRequest(createLastTab: true)))
+        p.env.modals.present(.lazySearch(LazySearchRequest()))
         try await p.bar.open()
         try await p.bar.type("reading")
         await p.shot("results", "folder")
@@ -334,8 +334,8 @@ enum PixelExtra {
           await ctx.sleep(0.4)
         }
         let hide = { PixelMotion.hideCaret(in: w) }
-        // ⌘T's bar closing.
-        p.env.modals.present(.lazySearch(LazySearchRequest(createLastTab: true)))
+        // The floating bar closing (⌘T's New Page shows its own search in the page).
+        p.env.modals.present(.lazySearch(LazySearchRequest()))
         try await p.bar.open()
         await ctx.sleep(0.8)
         try await ctx.captureMotion(w, "pixel/modals/bar/close-15ms", appearance: look, frames: E2EMotionFrames.every(through: 450), before: hide) {

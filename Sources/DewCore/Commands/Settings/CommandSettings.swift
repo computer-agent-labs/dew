@@ -39,7 +39,8 @@ public struct CommandSettings: Codable, Equatable, Sendable {
   /// The commands (New Window, New Workspace) whose keys this Mac saved since ⌥⌘N became Search from anywhere's inside
   /// Dew and ⌘N New Window's in Modern: read as saved. Otherwise a saved New Window ⌥⌘N is Modern's earlier default
   /// and reads as ⌘N, and a saved New Workspace ⌘N is Modern's earlier alias and reads as gone
-  /// (`ShortcutStore.rebuild`). This Mac's own.
+  /// (`ShortcutStore.rebuild`). Lazy Search's too, since ⇧⌘T became the quick search's: one saved before reads with ⇧⌘T
+  /// added. This Mac's own.
   public var keysSavedSinceAnywhere: Set<String> = []
 
   public init() {}

@@ -35,6 +35,11 @@ final class LazySearchRaisedRow: NSView {
   }
   private var shown: Shown
   private var observation: StateObservation?
+  /// On a New Page's own search: the glass's tint (`LazySearch.embeddedRowBackground`). The key is then that glass one
+  /// level up, never a plate: the tint again over the card's glass at `NewPageSearchContrast.raisedStep` (dark lifted
+  /// 10 levels), so the picture still shows through it, with the emboss and the key's bottom as everywhere (design rule
+  /// G14). Its text holds design rule C10 on exactly that (`NewPageSearchContrast.raisedSurfaces`, the gate).
+  var backgroundOverride: NSColor? { didSet { if backgroundOverride != oldValue { needsLayout = true } } }
 
   init(app: AppState) {
     self.app = app
@@ -82,6 +87,13 @@ final class LazySearchRaisedRow: NSView {
     needsLayout = true
   }
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    var view = superview
+    while let current = view, !(current is LazySearch) { view = current.superview }
+    backgroundOverride = (view as? LazySearch)?.embeddedRowBackground
+  }
+
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
     needsLayout = true
@@ -100,11 +112,20 @@ final class LazySearchRaisedRow: NSView {
     let dark = ColorMath.isDark(appearance)
     let scale = window?.backingScaleFactor ?? 2
     let radius = min(Self.cornerRadius, bounds.height / 2)
-    if #available(macOS 26, *), let view = glass as? GlassView {
+    glass?.isHidden = backgroundOverride != nil
+    if let override = backgroundOverride {
+      // On the New Page's glass: the card's tint one step up, see-through (no live glass of its own: the card's frost
+      // under it is the glass).
+      plain.isHidden = false
+      plain.frame = bounds
+      plain.path = Shapes.continuous(bounds, radius: radius)
+      let face = Self.face(background: override, incognito: false, dark: dark)
+      plain.fillColor = face.color.opacity(NewPageSearchContrast.raisedStep).cgColor(in: appearance)
+    } else if #available(macOS 26, *), let view = glass as? GlassView {
       view.frame = bounds
       view.cornerRadius = radius
       fill.frame = view.bounds
-      let face = Self.face(background: shown.background, incognito: shown.incognito, dark: dark)
+      let face = Self.face(background: backgroundOverride ?? shown.background, incognito: shown.incognito, dark: dark)
       // The opacity in the colour, not on the view.
       fill.layer?.backgroundColor = face.color.opacity(face.opacity).cgColor(in: appearance)
       fill.alphaValue = 1

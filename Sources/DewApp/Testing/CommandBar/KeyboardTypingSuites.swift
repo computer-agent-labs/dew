@@ -1469,6 +1469,385 @@ extension CommandTrackSuites {
     // ⌘T's New Page hides the page left behind once the window has committed its first frame: that frame
     // goes out without the hide's work, and must not show the old page. On a red page, as the window server shows the
     // window: no frame from the card's first on has red beside it, in place and deferred; then the page's view is hidden.
+    // The New Page's own search: ⌘T opens the page with its field in one frame and keeps every key typed right after
+    // it, from a page or from a New Page. Esc steps (text, then the page), so each round ends with as many as it takes.
+    s.test("command bar: typed right after ⌘T into the New Page's own search, every letter lands in one first commit", timeout: 150,
+           requires: web.union([.foreground])) { ctx in
+      let (d, w, _) = try await ctx.commandTrackShell()
+      let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      let pageID = await d.e2eCreateTab(url: try ctx.fixture("/keyboard/typing.html"), workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
+      var dropped: [String] = [], notDirect: [String] = [], split: [String] = [], inPage: [String] = []
+      var checkedRounds = 0, firstCommitOff: String?
+      for round in 0..<6 {
+        let fromPage = round % 2 == 0
+        if fromPage {
+          await d.e2eSelectTab(id: pageID)
+          try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
+          await ctx.sleep(0.3)
+        }
+        let delay: Double? = [0, 0.04, nil][round % 3]
+        let typed = "https://e2e-own-\(round).test/x"
+        if let delay {
+          await E2EInput.press("t", modifiers: .command, in: w)
+          await ctx.sleep(delay)
+          await E2EInput.type(typed, in: w)
+        } else {
+          for event in Self.keyEvents("t", modifiers: .command, in: w) + typed.flatMap({ Self.keyEvents($0, in: w) }) {
+            E2EInput.dispatch(event)
+          }
+        }
+        let tag = "\(delay.map { "\(Int($0 * 1000)) ms" } ?? "queued") \(fromPage ? "page" : "new page")"
+        let complete = await ctx.poll(timeout: 3) { c.e2eCommandBarText == typed }
+        let session = system.env.modals.modalID
+        if !complete { dropped.append("\(tag): \(c.e2eCommandBarText)") }
+        if !system.env.isEmbeddedNewPageSearch(system.env.modals.modal) { inPage.append("\(tag): \(system.env.modals.modal?.screenName ?? "none")") }
+        if let opening = system.monitor.lastCommandBarOpening, opening.session == session {
+          if !opening.focusedInHandler || opening.heldForField > 0 || opening.heldForPage > 0 {
+            notDirect.append("\(tag): focused in handler \(opening.focusedInHandler), held \(opening.heldForPage)/\(opening.heldForField)")
+          }
+        } else {
+          notDirect.append("\(tag): no opening recorded")
+        }
+        switch await Self.awaitCommandBarFirstCommit(session: session, ctx: ctx) {
+        case .unavailable(let why): firstCommitOff = why
+        case .pending: split.append("\(tag): no commit recorded within 1 s")
+        case .recorded(problem: .none): checkedRounds += 1
+        case .recorded(problem: let problem?): checkedRounds += 1; split.append("\(tag): \(problem)")
+        case .unattributable: break
+        }
+        // Esc clears the text, then gives the New Page up for the page before it.
+        for _ in 0..<3 where c.e2eIsCommandBarOpen {
+          await E2EInput.press(.escape, in: w)
+          await ctx.sleep(0.15)
+        }
+        try await ctx.waitUntil("Esc gives the New Page up", timeout: 3) { !c.e2eIsCommandBarOpen }
+        await ctx.sleep(0.2)
+      }
+      ctx.expect(inPage.isEmpty, "⌘T opened the New Page's own search, not the floating bar", inPage.joined(separator: " | "))
+      ctx.expect(dropped.isEmpty, "every round kept every typed letter", dropped.joined(separator: " | "))
+      ctx.expect(notDirect.isEmpty, "⌘T's handler focused the page's field: typed keys went straight in", notDirect.joined(separator: " | "))
+      if let firstCommitOff {
+        ctx.log("first commit not checked: \(firstCommitOff)")
+      } else {
+        ctx.expect(checkedRounds > 0, "the first commit was checked in at least one round", "every round's typing came before it")
+        ctx.expect(split.isEmpty, "the first commit had the field and its New Page together", split.joined(separator: " | "))
+      }
+    }
+
+    // The keys for the two searches: ⇧⌘T opens the floating bar over the page you're on in both styles, also while one
+    // of the page's fields has the keyboard; ⌘T opens a New Page with its own search; in Modern, Space opens the
+    // floating bar too.
+    s.test("command bar: ⇧⌘T opens the quick search over the page in Classic and Modern, ⌘T the New Page's own search, Space the quick search in Modern",
+           timeout: 120, requires: web.union([.foreground])) { ctx in
+      let (d, w, _) = try await ctx.commandTrackShell()
+      let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = system.env
+      let savedMode = env.shortcuts.mappingMode
+      ctx.onCleanup {
+        env.modals.dismiss()
+        env.setMappingMode(savedMode)
+      }
+      let pageID = await d.e2eCreateTab(url: try ctx.fixture("/keyboard/typing.html"), workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
+      let b = try ctx.unwrap(d.e2eBrowser(tabID: pageID), "page browser")
+      _ = try await ctx.waitForJS(b, "document.readyState === 'complete'", timeout: 10)
+
+      /// The floating bar is up over the loaded page: not a New Page, not the New Page's own search.
+      @MainActor func expectQuickSearch(_ what: String) async throws {
+        try await ctx.waitUntil("\(what): a bar opens", timeout: 3) { c.e2eIsCommandBarOpen }
+        let modal = env.modals.modal
+        var overPage = false
+        if case .lazySearch(let request)? = modal { overPage = !request.createLastTab }
+        ctx.expect(overPage && !env.isEmbeddedNewPageSearch(modal), "\(what): the quick search (the floating bar)",
+                   modal?.screenName ?? "none")
+        ctx.expect(app.focusedTab?.id.uuidString == pageID, "\(what): over the page it was pressed on")
+        await E2EInput.press(.escape, in: w)
+        try await ctx.waitUntil("\(what): Esc closes it", timeout: 3) { !c.e2eIsCommandBarOpen }
+        ctx.expect(app.focusedTab?.id.uuidString == pageID, "\(what): the page is still there")
+        await ctx.sleep(0.2)
+      }
+
+      /// ⌘T: a New Page with its own search; Esc steps back to the page.
+      @MainActor func expectNewPage(_ what: String) async throws {
+        await E2EInput.press("t", modifiers: .command, in: w)
+        try await ctx.waitUntil("\(what): a bar opens", timeout: 3) { c.e2eIsCommandBarOpen }
+        ctx.expect(env.isEmbeddedNewPageSearch(env.modals.modal) && app.focusedTab?.isNewPage == true,
+                   "\(what): ⌘T opens a New Page with its own search", env.modals.modal?.screenName ?? "none")
+        for _ in 0..<3 where c.e2eIsCommandBarOpen {
+          await E2EInput.press(.escape, in: w)
+          await ctx.sleep(0.15)
+        }
+        try await ctx.waitUntil("\(what): Esc gives the New Page up", timeout: 3) { app.focusedTab?.id.uuidString == pageID }
+        await ctx.sleep(0.2)
+      }
+
+      /// With the caret in the New Page's own field (the page's own keys, as a page's field passes them on): ⇧⌘T the quick
+      /// search over it (its words back after), ⌘L the field itself, its text selected, ⌘T with text kept, ⌘W done with
+      /// the New Page and its search.
+      @MainActor func keysInTheNewPagesField(_ what: String) async throws {
+        await E2EInput.press("t", modifiers: .command, in: w)
+        try await ctx.waitUntil("\(what): the New Page's own search", timeout: 3) { env.isEmbeddedNewPageSearch(env.modals.modal) }
+        let newPage = app.focusedTab?.id
+        await ctx.sleep(0.3)
+        await E2EInput.type("git", in: w)
+        let typed = await ctx.poll(timeout: 2) { c.e2eCommandBarText == "git" }
+        ctx.expect(typed, "\(what): typed into the New Page's own field", c.e2eCommandBarText)
+        await E2EInput.press("t", modifiers: [.command, .shift], in: w)
+        let quick = await ctx.poll(timeout: 2) { env.floatingLazySearchShown }
+        ctx.expect(quick, "\(what): ⇧⌘T in the New Page's field: the quick search over it", env.modals.modal?.screenName ?? "none")
+        await E2EInput.press(.escape, in: w)
+        let back = await ctx.poll(timeout: 3) { env.isEmbeddedNewPageSearch(env.modals.modal) && c.e2eCommandBarText == "git" }
+        ctx.expect(back, "\(what): its own search back, with its words", c.e2eCommandBarText)
+        await ctx.sleep(0.3)
+        await E2EInput.press("l", modifiers: .command, in: w)
+        await ctx.sleep(0.3)
+        ctx.expect(env.isEmbeddedNewPageSearch(env.modals.modal) && app.focusedTab?.id == newPage,
+                   "\(what): ⌘L in the field: the New Page's field is its address field", env.modals.modal?.screenName ?? "none")
+        await E2EInput.type("hub", in: w)
+        let replaced = await ctx.poll(timeout: 2) { c.e2eCommandBarText == "hub" }
+        ctx.expect(replaced, "\(what): ⌘L selected the field's text (typing replaced it)", c.e2eCommandBarText)
+        await E2EInput.press("t", modifiers: .command, in: w)
+        await ctx.sleep(0.3)
+        ctx.expect(env.isEmbeddedNewPageSearch(env.modals.modal) && app.focusedTab?.id == newPage && c.e2eCommandBarText == "hub",
+                   "\(what): ⌘T in the field with text: the New Page and its words stay", c.e2eCommandBarText)
+        await E2EInput.press("w", modifiers: .command, in: w)
+        let done = await ctx.poll(timeout: 3) { app.focusedTab?.id != newPage && !c.e2eIsCommandBarOpen }
+        ctx.expect(done, "\(what): ⌘W in the field: done with the New Page, its search with it",
+                   "\(app.focusedTab?.url?.absoluteString ?? "none"), \(env.modals.modal?.screenName ?? "none")")
+        await d.e2eSelectTab(id: pageID)
+        try await ctx.waitUntil("\(what): page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
+        await ctx.sleep(0.2)
+      }
+
+      for mode in [ShortcutMappingMode.classic, .modern] {
+        env.setMappingMode(mode)
+        await ctx.sleep(0.3)
+        await d.e2eSelectTab(id: pageID)
+        try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
+        ctx.expectEqual(env.shortcuts.hintShortcut(for: .lazySearch),
+                        mode == .classic ? Shortcut("t", [.command, .shift]) : Shortcut(.space), "\(mode): the quick search's key shown")
+        ctx.expect(env.shortcuts.hintShortcut(for: .reopenClosedPage) == nil, "\(mode): Reopen closed page has no key")
+        // Over the loaded page, the page not typing.
+        w.makeFirstResponder(nil)
+        await ctx.sleep(0.2)
+        await E2EInput.press("t", modifiers: [.command, .shift], in: w)
+        try await expectQuickSearch("\(mode) ⇧⌘T over the page")
+        // While a field of the page has the keyboard.
+        _ = try await ctx.waitForJS(b, "(() => { const f = document.querySelector('input, textarea') || document.body.appendChild(document.createElement('input')); f.focus(); return document.activeElement === f })()", timeout: 5)
+        await ctx.sleep(0.3)
+        await E2EInput.press("t", modifiers: [.command, .shift], in: w)
+        try await expectQuickSearch("\(mode) ⇧⌘T while the page's field is typed in")
+        try await expectNewPage("\(mode)")
+        try await keysInTheNewPagesField("\(mode)")
+        if mode == .modern {
+          // Space types into a page's field: the page's field let go of first.
+          _ = try await ctx.waitForJS(b, "(document.activeElement && document.activeElement.blur(), true)", timeout: 5)
+          w.makeFirstResponder(nil)
+          await ctx.sleep(0.3)
+          await E2EInput.press(.space, in: w)
+          try await expectQuickSearch("Modern Space over the page")
+        }
+      }
+      await d.e2eCloseTab(id: pageID)
+    }
+
+    // The New Page's own search is that page's, in its pane: the page leaving the pane takes it away (nothing hidden stays
+    // up, ⌘T then opens a New Page again); with the keyboard in the other pane's page, that page's Esc and keys are its
+    // own; a parked search (the other pane's New Page has the session) takes no click but brings its session back, and
+    // its rows still scroll; the Side Page's New Page's ⌘ keys act on it, never main's page; the split closing takes its
+    // search away.
+    s.test("command bar: the New Page's own search is its page's (a page from the sidebar, the other pane's keys, a parked search)",
+           timeout: 240, requires: web.union([.foreground])) { ctx in
+      let (d, w, _) = try await ctx.commandTrackShell()
+      let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = system.env
+      ctx.onCleanup { env.modals.dismiss() }
+      let url = try ctx.fixture("/keyboard/typing.html")
+      let pageID = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
+
+      /// The New Page search host showing `pane`'s page.
+      @MainActor func host(inSide: Bool) -> NewPageSearchHost? {
+        func find(_ view: NSView) -> NewPageSearchHost? {
+          if let host = view as? NewPageSearchHost, host.inSide == inSide, host.window != nil, !host.isHiddenOrHasHiddenAncestor { return host }
+          for sub in view.subviews { if let hit = find(sub) { return hit } }
+          return nil
+        }
+        return w.contentView.flatMap(find)
+      }
+      /// The New Page's own search is up, for `page`.
+      @MainActor func ownSearch(for page: UUID?) -> Bool {
+        guard env.isEmbeddedNewPageSearch(env.modals.modal), case .lazySearch(let request)? = env.modals.modal else { return false }
+        return request.newPageID == page
+      }
+
+      // 1. The page taken from the sidebar (its row's selection) while the New Page's search has words: nothing stays up
+      // hidden, and ⌘T opens a New Page with its own search.
+      await E2EInput.press("t", modifiers: .command, in: w)
+      try await ctx.waitUntil("⌘T: the New Page's own search", timeout: 3) { ownSearch(for: app.focusedTab?.id) }
+      let firstNewPage = app.focusedTab?.id
+      await ctx.sleep(0.3)
+      await E2EInput.type("abc", in: w)
+      _ = await ctx.poll(timeout: 2) { c.e2eCommandBarText == "abc" }
+      await d.e2eSelectTab(id: pageID)
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
+      let gone = await ctx.poll(timeout: 2) { env.modals.modal == nil }
+      ctx.expect(gone, "the page from the sidebar: the New Page's search went with its page", env.modals.modal?.screenName ?? "none")
+      await E2EInput.press("t", modifiers: .command, in: w)
+      let again = await ctx.poll(timeout: 3) { ownSearch(for: app.focusedTab?.id) && app.focusedTab?.isNewPage == true }
+      ctx.expect(again, "then ⌘T: a New Page with its own search", "\(app.focusedTab?.url?.absoluteString ?? "none"), \(env.modals.modal?.screenName ?? "none")")
+      await E2EInput.type("x", in: w)
+      let typedThere = await ctx.poll(timeout: 2) { c.e2eCommandBarText == "x" }
+      ctx.expect(typedThere, "and its field takes the keys", c.e2eCommandBarText)
+      ctx.log("first New Page \(firstNewPage?.uuidString ?? "-"), now \(app.focusedTab?.id.uuidString ?? "-")")
+      for _ in 0..<3 where c.e2eIsCommandBarOpen {
+        await E2EInput.press(.escape, in: w)
+        await ctx.sleep(0.15)
+      }
+      try await ctx.waitUntil("back on the page", timeout: 3) { app.focusedTab?.id.uuidString == pageID }
+
+      // 2. Split: the New Page's own search in main with words, a page in the Side Page with the keyboard. Esc is that
+      // page's (the New Page keeps its words), and Dew's keys work there.
+      let side = try ctx.unwrap(app.actions.createTab(in: app.currentWorkspace, url: url, switchToTab: true, displayInSideView: true), "side page")
+      try await ctx.waitUntil("side page shown", timeout: 10) { app.currentWorkspace?.secondaryTab === side }
+      try await ctx.waitUntil("side browser", timeout: 10) { d.e2eBrowser(tabID: side.id.uuidString) != nil }
+      let sideBrowser = try ctx.unwrap(d.e2eBrowser(tabID: side.id.uuidString), "side browser")
+      _ = try await ctx.waitForJS(sideBrowser, "document.readyState === 'complete'", timeout: 10)
+      _ = try await ctx.js(sideBrowser, "(window.__escapes = 0, document.addEventListener('keydown', e => { if (e.key === 'Escape') window.__escapes++ }, true), true)")
+      _ = app.setKeyboardFocus(.primary)
+      await ctx.sleep(0.2)
+      await E2EInput.press("t", modifiers: .command, in: w)
+      try await ctx.waitUntil("⌘T in main: the New Page's own search", timeout: 3) { ownSearch(for: app.currentWorkspace?.primaryTab?.id) }
+      let mainNewPage = app.currentWorkspace?.primaryTab
+      await ctx.sleep(0.3)
+      await E2EInput.type("git", in: w)
+      _ = await ctx.poll(timeout: 2) { c.e2eCommandBarText == "git" }
+      ctx.expect(app.setKeyboardFocus(.secondary), "the keyboard to the Side Page's page")
+      _ = try await ctx.waitForJS(sideBrowser, "(() => { const f = document.querySelector('input, textarea') || document.body.appendChild(document.createElement('input')); f.focus(); return document.activeElement === f })()", timeout: 5)
+      await ctx.sleep(0.3)
+      await E2EInput.press(.escape, in: w)
+      let reached = await ctx.poll(timeout: 2) { ((try? await ctx.js(sideBrowser, "window.__escapes"))?.double ?? 0) >= 1 }
+      ctx.expect(reached, "Esc in the Side Page's page reaches that page")
+      ctx.expect(app.currentWorkspace?.primaryTab === mainNewPage && mainNewPage?.isNewPage == true, "the New Page stays in main")
+      ctx.expect(host(inSide: false)?.search?.model.searchText == "git", "with its words",
+                 host(inSide: false)?.search?.model.searchText ?? "no field")
+      ctx.expect(!env.isEmbeddedNewPageSearch(env.modals.modal), "nothing of it over the page with the keyboard",
+                 env.modals.modal?.screenName ?? "none")
+      await E2EInput.press("t", modifiers: [.command, .shift], in: w)
+      let quick = await ctx.poll(timeout: 2) { env.floatingLazySearchShown }
+      ctx.expect(quick, "⇧⌘T in the Side Page's page: the quick search", env.modals.modal?.screenName ?? "none")
+      env.modals.dismiss()
+      await ctx.sleep(0.3)
+
+      // 3. Parked: a New Side Page's search takes the session; a click on main's parked field brings main's back (its
+      // words), and nothing is picked or given up.
+      await d.e2eCloseTab(id: side.id.uuidString)
+      await ctx.sleep(0.3)
+      _ = app.setKeyboardFocus(.primary)
+      if !ownSearch(for: mainNewPage?.id) { env.restoreEmbeddedNewPageSearch() }
+      try await ctx.waitUntil("main's own search", timeout: 3) { ownSearch(for: mainNewPage?.id) }
+      env.newPageCommand(inSide: true)
+      try await ctx.waitUntil("a New Side Page's own search", timeout: 3) { ownSearch(for: app.currentWorkspace?.secondaryTab?.id) }
+      let sideNewPage = app.currentWorkspace?.secondaryTab
+      await ctx.sleep(0.6)
+      let parked = try ctx.unwrap(host(inSide: false), "main's New Page")
+      let field = try ctx.unwrap(parked.search, "main's parked field")
+      let point = field.convert(NSPoint(x: field.bounds.midX, y: field.bounds.midY), to: nil)
+      await ParkedClick.click(point, in: w)
+      let moved = await ctx.poll(timeout: 3) { ownSearch(for: mainNewPage?.id) }
+      ctx.expect(moved, "a click on the parked field: main's own search back", env.modals.modal?.screenName ?? "none")
+      ctx.expect(parked.search?.model.searchText == "git", "with its words", parked.search?.model.searchText ?? "no field")
+      ctx.expect(mainNewPage?.isNewPage == true && app.currentWorkspace?.primaryTab === mainNewPage, "nothing picked in main")
+      ctx.expect(app.currentWorkspace?.secondaryTab === sideNewPage && sideNewPage?.isNewPage == true, "the Side New Page stays")
+
+      // 4. Parked with more rows than shown: the scroll wheel over them still scrolls them (only a press is the page's).
+      var rowsShown = 0
+      for letter in ["e", "a", "o", "s"] where rowsShown < 7 {
+        await E2EInput.press("a", modifiers: .command, in: w)
+        await E2EInput.type(letter, in: w)
+        await ctx.sleep(0.8)
+        rowsShown = parked.search?.model.flatOptions.count ?? 0
+      }
+      ctx.expect(rowsShown >= 7, "7 or more rows in main's search (\(rowsShown))")
+      env.newPageCommand(inSide: true)
+      try await ctx.waitUntil("the Side New Page's search again: main's parked", timeout: 3) { ownSearch(for: sideNewPage?.id) }
+      await ctx.sleep(0.6)
+      @MainActor func list(in view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView, let doc = scroll.documentView, doc.frame.height > scroll.contentView.bounds.height + 1,
+           !scroll.isHiddenOrHasHiddenAncestor { return scroll }
+        for sub in view.subviews { if let hit = list(in: sub) { return hit } }
+        return nil
+      }
+      if let search = parked.search, let rows = parked.cardFrames.rows, let scroller = list(in: search) {
+        let before = scroller.contentView.bounds.origin.y
+        let center = parked.convert(NSPoint(x: rows.midX, y: rows.midY), to: nil)
+        for _ in 0..<6 {
+          E2EInput.scroll(dy: -40, at: center, in: w)
+          await ctx.sleep(0.1)
+        }
+        let scrolled = await ctx.poll(timeout: 2) { abs(scroller.contentView.bounds.origin.y - before) > 4 }
+        ctx.expect(scrolled, "the wheel over the parked rows scrolls them", "\(before) → \(scroller.contentView.bounds.origin.y)")
+        ctx.expect(ownSearch(for: sideNewPage?.id), "and leaves the session where it is", env.modals.modal?.screenName ?? "none")
+      } else {
+        ctx.expect(false, "main's parked rows, scrollable", "rows \(String(describing: parked.cardFrames.rows))")
+      }
+      env.modals.dismiss()
+      if let sideNewPage { await d.e2eCloseTab(id: sideNewPage.id.uuidString) }
+      if let mainNewPage { await d.e2eCloseTab(id: mainNewPage.id.uuidString) }
+
+      // 5. The Side Page's New Page beside main's loaded page: ⌘L in its field is its own field (never main's address bar),
+      // ⌘W closes it (never main's page).
+      @MainActor func open(_ tab: BrowserTab?) -> Bool { tab.map { t in app.currentWorkspace?.tabs.contains { $0 === t } == true } ?? false }
+      await d.e2eSelectTab(id: pageID)
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
+      let mainPage = app.currentWorkspace?.primaryTab
+      _ = app.setKeyboardFocus(.primary)
+      await ctx.sleep(0.3)
+      env.newPageCommand(inSide: true)
+      try await ctx.waitUntil("a New Side Page's own search beside the page", timeout: 3) { ownSearch(for: app.currentWorkspace?.secondaryTab?.id) }
+      let sideBeside = app.currentWorkspace?.secondaryTab
+      await ctx.sleep(0.4)
+      await E2EInput.type("doc", in: w)
+      _ = await ctx.poll(timeout: 2) { c.e2eCommandBarText == "doc" }
+      await E2EInput.press("l", modifiers: .command, in: w)
+      await ctx.sleep(0.5)
+      ctx.expect(ownSearch(for: sideBeside?.id) && c.e2eCommandBarText == "doc", "Side ⌘L: the Side New Page's own field, its words",
+                 "\(env.modals.modal?.screenName ?? "none"): \(c.e2eCommandBarText)")
+      await E2EInput.press("w", modifiers: .command, in: w)
+      let sideClosed = await ctx.poll(timeout: 3) { !open(sideBeside) }
+      ctx.expect(sideClosed, "Side ⌘W: done with the Side New Page")
+      ctx.expect(open(mainPage) && app.currentWorkspace?.primaryTab === mainPage, "main's page stays, still in main")
+      ctx.expect(!env.isNewPageSearchSession(env.modals.modal), "its search went with it", env.modals.modal?.screenName ?? "none")
+
+      // 6. The split closed while the Side New Page's search has words: its search goes, nothing stays up hidden.
+      env.modals.dismiss()
+      env.newPageCommand(inSide: true)
+      try await ctx.waitUntil("a New Side Page's own search", timeout: 3) { ownSearch(for: app.currentWorkspace?.secondaryTab?.id) }
+      let sideToHide = app.currentWorkspace?.secondaryTab
+      await ctx.sleep(0.4)
+      await E2EInput.type("x", in: w)
+      _ = await ctx.poll(timeout: 2) { c.e2eCommandBarText == "x" }
+      app.toggleSplitScreen()
+      try await ctx.waitUntil("the split closed", timeout: 3) { !app.sidePageShown }
+      let hidden = await ctx.poll(timeout: 2) { env.modals.modal == nil }
+      ctx.expect(hidden, "the split closed: the Side New Page's search went", env.modals.modal?.screenName ?? "none")
+      ctx.expect(open(sideToHide), "the Side New Page itself isn't discarded")
+      // New Side Page with the split closed: that Side New Page comes back into view, with its own search.
+      env.newPageCommand(inSide: true)
+      let back = await ctx.poll(timeout: 3) { app.sidePageShown && ownSearch(for: sideToHide?.id) }
+      ctx.expect(back && app.currentWorkspace?.secondaryTab === sideToHide, "New Side Page, split closed: the split opens on it, its own search",
+                 "shown \(app.sidePageShown), \(env.modals.modal?.screenName ?? "none")")
+      env.modals.dismiss()
+      if let sideToHide { await d.e2eCloseTab(id: sideToHide.id.uuidString) }
+      await d.e2eCloseTab(id: pageID)
+    }
+
     s.test("command bar: ⌘T's first frame has the New Page, the page left behind hidden after it", timeout: 90,
            requires: web.union([.foreground, .inProcessGPU, .captures])) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
@@ -1652,4 +2031,18 @@ extension CommandTrackSuites {
 // DEW_COMMAND_CLOSE_OLD=1, so the old arm's "every row in view" check doesn't apply.
 extension CommandTrackSuites {
   static var closeOldArmLaysOutEveryRow: Bool { false }
+}
+
+/// A real click (HID-level CGEvents, as a person's mouse) for the New Page's parked search.
+@MainActor private enum ParkedClick {
+  static let source = CGEventSource(stateID: .hidSystemState)
+  static func click(_ point: NSPoint, in window: NSWindow) async {
+    let s = window.convertPoint(toScreen: point)
+    let p = CGPoint(x: s.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - s.y)
+    for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+      CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+      try? await Task.sleep(nanoseconds: 90_000_000)
+    }
+    try? await Task.sleep(nanoseconds: 150_000_000)
+  }
 }

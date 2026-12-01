@@ -402,7 +402,9 @@ public final class ShortcutStore {
   private func persistRemap(_ shortcuts: [Shortcut], for id: CommandID) {
     var next = settings.settings
     next.remappedCommands[id.rawValue] = shortcuts
-    if id == .newWindow || id == .createWorkspace { next.keysSavedSinceAnywhere.insert(id.rawValue) }
+    if [.newWindow, .createWorkspace, .lazySearch, .undoLastAction, .reopenClosedPage].contains(id) {
+      next.keysSavedSinceAnywhere.insert(id.rawValue)
+    }
     settings.settings = next
     rebuild()
   }
@@ -429,6 +431,21 @@ public final class ShortcutStore {
     // remap of New Workspace saved before lists it. In Modern it reads as gone, here and for the keys that give way
     // below, so ⌘N is New Window's. Once this Dew saves New Workspace's keys (`keysSavedSinceAnywhere`), a ⌘N recorded
     // there is theirs. Classic's New Window always had ⌘N, so a ⌘N saved on New Workspace there was chosen.
+    let commandShiftT = Shortcut("t", [.command, .shift])
+    // ⇧⌘T is the quick search's in both styles: a remap of Lazy Search saved before (by a Dew that didn't record it in
+    // `keysSavedSinceAnywhere`) doesn't list it, and reads with it added, unless the person put ⇧⌘T on another command
+    // (Undo's and Reopen closed page's lists saved before, from when it was theirs, aside, below). Once this Dew saves Lazy
+    // Search's keys, they read as saved: ⇧⌘T taken away stays away.
+    let quickSearchID = CommandID.lazySearch.rawValue
+    let oldHolders = Set([CommandID.undoLastAction.rawValue, CommandID.reopenClosedPage.rawValue].filter { !savedSinceAnywhere.contains($0) })
+    func holdsCommandShiftT(_ list: [Shortcut]) -> Bool { list.contains { Shortcut($0.key, $0.modifiers) == commandShiftT } }
+    if !savedSinceAnywhere.contains(quickSearchID), let saved = remaps[quickSearchID], !holdsCommandShiftT(saved),
+       mapping[.lazySearch].map(holdsCommandShiftT) == true,
+       !remaps.contains(where: { $0.key != quickSearchID && !oldHolders.contains($0.key) && holdsCommandShiftT($0.value) }) {
+      remaps[quickSearchID] = saved + [commandShiftT]
+    }
+    let quickSearch = remaps[quickSearchID] ?? mapping[.lazySearch] ?? []
+    let quickSearchHoldsCommandShiftT = holdsCommandShiftT(quickSearch)
     let newWorkspace = CommandID.createWorkspace.rawValue
     if mappingMode == .modern, !savedSinceAnywhere.contains(newWorkspace), let saved = remaps[newWorkspace] {
       remaps[newWorkspace] = saved.filter { Shortcut($0.key, $0.modifiers) != commandN }
@@ -439,13 +456,13 @@ public final class ShortcutStore {
       // shortcut the remap keeps gets this mapping's flags (Chrome's order in Classic, Modern's layer-behind
       // aliases), any other shortcut none.
       let defaults = mapping[id] ?? []
-      // ⇧⌘T was Undo's in Classic until Reopen closed page took it: a remap of Undo saved before then
-      // lists it. The key is Reopen closed page's now (it runs first), so Undo doesn't hold it or show it as its
-      // hint; in Modern, where that command has no key, the saved ⇧⌘T stays Undo's. A person who gives Reopen closed
-      // page other keys keeps their Undo list as they saved it.
+      // ⇧⌘T was Undo's in Classic, then Reopen closed page's, and is the quick search's now in both styles: a remap of
+      // Undo or Reopen closed page saved before lists it. While the quick search holds it (its own keys not remapped
+      // without it), neither holds it or shows it as its hint. Once this Dew saves their keys, they read as saved: a ⇧⌘T
+      // recorded there now is theirs, a clash shown like any other.
       var kept = shortcuts
-      if id == .undoLastAction, remaps[CommandID.reopenClosedPage.rawValue] == nil, let taken = mapping[.reopenClosedPage] {
-        kept.removeAll { saved in taken.contains { $0 == saved } }
+      if oldHolders.contains(id.rawValue), quickSearchHoldsCommandShiftT {
+        kept.removeAll { Shortcut($0.key, $0.modifiers) == commandShiftT }
       }
       // ⌥⌘N was Modern's New Window until Search from anywhere took it inside Dew too and New Window moved to ⌘N: a
       // remap of New Window saved before lists it. While Search from anywhere keeps ⌥⌘N, that ⌥⌘N reads

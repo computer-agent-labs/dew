@@ -1104,9 +1104,9 @@ final class KeyEventPipelineTests: XCTestCase {
   }
 
   func testUnmappedClassicShortcutShowsAboutShortcuts() {
-    let cmdShiftT = down("t", [.command, .shift])
-    XCTAssertEqual(pipeline.handleKeyDown(cmdShiftT, snapshot: page), .passThrough)
-    XCTAssertTrue(pipeline.handleUnconsumedKeyDown(cmdShiftT, snapshot: page))
+    let nextTab = down("]", [.command, .shift])
+    XCTAssertEqual(pipeline.handleKeyDown(nextTab, snapshot: page), .passThrough)
+    XCTAssertTrue(pipeline.handleUnconsumedKeyDown(nextTab, snapshot: page))
     guard case .modalAlert(let content, _) = env.modals.modal else { return XCTFail() }
     XCTAssertEqual(content.title, "About Shortcuts")
   }
@@ -1129,7 +1129,6 @@ final class KeyEventPipelineTests: XCTestCase {
     let cases: [(key: Character, flags: NSEvent.ModifierFlags, ran: (String) -> Bool)] = [
       // New Page, or back to the empty one the first ⌘T made (`newPageCommand` reuses it).
       ("t", .command, { $0 == "newPage(side:false)" || $0.hasPrefix("goToTab(") }),
-      ("t", [.command, .shift], { $0 == "reopenClosedPage" }),
       ("]", [.command, .shift], { $0 == "goToNextTab(primary:true)" }),
       ("[", [.command, .shift], { $0 == "goToPreviousTab(primary:true)" }),
       ("w", .command, { $0.hasPrefix("closeTab(") }),
@@ -1146,6 +1145,13 @@ final class KeyEventPipelineTests: XCTestCase {
         XCTAssertEqual(context.log.filter(c.ran).count, before + 1, name)
         env.modals.dismiss()
       }
+    }
+    // ⇧⌘T: the quick search over the page, before it, also while one of its fields is typed in.
+    for snapshot in [page, typingInPage] {
+      reset()
+      XCTAssertEqual(press("t", [.command, .shift], snapshot).down, .consume, "⇧⌘T, typing: \(snapshot.editableFocused)")
+      XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest()), "the floating bar over the page")
+      env.modals.dismiss()
     }
     reset()
     // ⌃Tab / ⌃⇧Tab open the recent pages switcher, before the page, also while typing.
@@ -1678,6 +1684,88 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(press("w", .command, typingInPage).down, .passThrough, "a modal is up")
     XCTAssertEqual(closedTabs(), 0)
     XCTAssertFalse(context.log.contains("newPage(side:false)"))
+  }
+
+  /// The New Page's own field is its page's: ⌘T, ⇧⌘T, ⌘L and ⌘W with the caret in it run Dew's shortcuts, in both
+  /// styles, as a page's field passes them on (⌘L: the field is the page's address field, its text selected); the Edit
+  /// menu's keys stay the field's (a floating bar's field keeps all, above). The Side Page's New Page's field acts on that
+  /// page and pane, never main's page: the native field has the keyboard (`.app`), not a pane.
+  func testTheNewPagesOwnFieldRunsCommandShortcutsAsAPageFieldDoes() {
+    let field = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: true, isEmpty: false))
+    for mode in [ShortcutMappingMode.classic, .modern] {
+      env.setMappingMode(mode)
+      env.modals.dismiss()
+      env.run(.newPage, keyboardShortcut: true)
+      guard case .lazySearch(let request)? = env.modals.modal, let page = request.newPageID else { return XCTFail("\(mode): no own search") }
+      let model = LazySearchModel(env: env, request: request)
+      env.currentLazySearchModel = { model }
+      XCTAssertEqual(press("a", .command, field).down, .passThrough, "\(mode): ⌘A selects the field's text")
+      XCTAssertEqual(press("t", [.command, .shift], field).down, .consume, "\(mode): ⇧⌘T")
+      XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest()), "\(mode): the quick search over the New Page")
+      env.modals.dismiss()
+      XCTAssertTrue(env.restoreEmbeddedNewPageSearch())
+      XCTAssertEqual(press("l", .command, field).down, .consume, "\(mode): ⌘L")
+      XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal), "\(mode): ⌘L: the New Page's field is its address field")
+      XCTAssertEqual(model.fieldFocusRequests, 1, "\(mode): its text selected")
+      env.currentLazySearchModel = { nil }
+      XCTAssertEqual(press("t", .command, field).down, .consume, "\(mode): ⌘T")
+      XCTAssertNil(env.modals.modal, "\(mode): empty, the New Page given up for the page before it")
+      XCTAssertTrue(context.log.contains("closeTab(\(page))"), "\(mode)")
+      env.run(.newPage, keyboardShortcut: true)
+      let next = context.primaryTabID!
+      context.clearLog()
+      XCTAssertEqual(press("w", .command, field).down, .consume, "\(mode): ⌘W")
+      XCTAssertTrue(context.log.contains("closeTab(\(next))"), "\(mode): done with the New Page")
+      XCTAssertNil(env.modals.modal, "\(mode): its search went with it")
+      context.primaryTabID = context.tabs[0].id
+      // The Side Page's New Page beside main's loaded page.
+      let main = context.primaryTabID!
+      env.run(.newPageInSide, keyboardShortcut: true)
+      guard case .lazySearch(let sideRequest)? = env.modals.modal, let side = sideRequest.newPageID, side == context.secondaryTabID
+      else { return XCTFail("\(mode): no Side own search") }
+      let sideModel = LazySearchModel(env: env, request: sideRequest)
+      env.currentLazySearchModel = { sideModel }
+      context.focusedArea = .app
+      XCTAssertEqual(press("l", .command, field).down, .consume, "\(mode): Side ⌘L")
+      XCTAssertEqual(env.modals.modal, .lazySearch(sideRequest), "\(mode): Side ⌘L: its own field, not main's address bar")
+      XCTAssertEqual(sideModel.fieldFocusRequests, 1, "\(mode): Side ⌘L: its text selected")
+      sideModel.searchText = "doc"
+      XCTAssertEqual(press("t", .command, field).down, .consume, "\(mode): Side ⌘T")
+      XCTAssertEqual(env.modals.modal, .lazySearch(sideRequest), "\(mode): Side ⌘T with words: kept")
+      XCTAssertEqual(sideModel.fieldFocusRequests, 2, "\(mode): Side ⌘T with words: its text selected")
+      context.clearLog()
+      XCTAssertEqual(press("w", .command, field).down, .consume, "\(mode): Side ⌘W")
+      XCTAssertTrue(context.log.contains("closeTab(\(side))"), "\(mode): Side ⌘W is done with the Side New Page")
+      XCTAssertFalse(context.log.contains("closeTab(\(main))"), "\(mode): never main's page")
+      XCTAssertEqual(context.primaryTabID, main, "\(mode)")
+      XCTAssertEqual(context.focusedArea, .app, "\(mode): the field's pane only for that run")
+      env.currentLazySearchModel = { nil }
+      env.modals.dismiss()
+      context.focusedArea = .primary
+    }
+  }
+
+  /// Split screen: the New Page's own search in main, the keyboard in the Side Page's page. Esc and Dew's keys there are
+  /// that page's: the search goes (its words kept for the New Page), nothing is cleared or given up.
+  func testTheNewPagesOwnSearchLeavesTheOtherPanesKeysToIt() {
+    env.setMappingMode(.modern)
+    env.run(.newPage, keyboardShortcut: true)
+    let newPage = context.primaryTabID!
+    guard case .lazySearch(let request)? = env.modals.modal else { return XCTFail("no own search") }
+    let model = LazySearchModel(env: env, request: request)
+    env.currentLazySearchModel = { model }
+    model.searchText = "git"
+    let docs = TabSummary(workspaceID: context.currentWorkspaceID, title: "Docs", url: URL(string: "https://docs.dev"), isInSideView: true)
+    context.tabs.append(docs)
+    context.secondaryTabID = docs.id
+    context.focusedArea = .secondary
+    let side = KeyboardFocusSnapshot(window: .main, responder: .webContent(.secondary), editableFocused: false)
+    _ = pipeline.handleKeyDown(escape(at: time + 1), snapshot: side)
+    XCTAssertEqual(model.searchText, "git", "Esc isn't the New Page's")
+    XCTAssertNil(env.modals.modal, "its search went: nothing over the page with the keyboard")
+    XCTAssertEqual(env.strictMappingState(side), .app, "Dew's keys work there")
+    XCTAssertFalse(context.log.contains("closeTab(\(newPage))"))
+    XCTAssertEqual(context.primaryTabID, newPage)
   }
 
   /// The find bar's field is typed in like a page's field, not like Dew's own fields (above): Chrome's reserved keys run

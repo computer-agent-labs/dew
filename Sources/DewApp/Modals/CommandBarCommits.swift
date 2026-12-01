@@ -31,6 +31,15 @@ import QuartzCore
 /// (`laidOutBeforeTyping`, `barTyped`), but nothing says which mark on the bar is whose, so such a commit with the bar
 /// left for layout is `typedOverBar`: not judged (the E2E logs it), never counted as whole. The opening is whole only
 /// when the bar was laid out at the commit.
+/// What shows the main window's command bar: the modal layer (`ModalLayer`), or a New Page's own search
+/// (`NewPageSearchHost`): its bar is shown, and laid out.
+@MainActor
+protocol CommandBarCommitHost: NSView {
+  var commandBarCommitState: (bar: Bool, barLaidOut: Bool) { get }
+}
+
+extension ModalLayer: CommandBarCommitHost {}
+
 @MainActor
 enum CommandBarCommits {
   struct FirstCommit {
@@ -91,7 +100,7 @@ enum CommandBarCommits {
   private(set) static var firstCommit: FirstCommit?
 
   private static var session: UUID?
-  private static weak var layer: ModalLayer?
+  private static weak var layer: (any CommandBarCommitHost)?
   private static var keyTime: TimeInterval = 0
   private static var caughtUpMs: Double?
   private static var caughtUpParts: String?
@@ -102,8 +111,8 @@ enum CommandBarCommits {
   private static var lastWall: TimeInterval = 0
   private static var lastCPU: UInt64 = 0
 
-  /// The main window's command bar was shown for `session` (`ModalLayer.sync`).
-  static func opened(session: UUID, layer: ModalLayer) {
+  /// The main window's command bar was shown for `session` (`ModalLayer.sync`, or a New Page's own search).
+  static func opened(session: UUID, layer: any CommandBarCommitHost) {
     guard records else { return }
     stop()
     let now = ProcessInfo.processInfo.systemUptime
@@ -151,6 +160,16 @@ enum CommandBarCommits {
     #endif
   }
 
+  /// The window's root over `view` (the modal layer's superview; a page card's, further up).
+  private static func rootView(of view: NSView) -> RootView? {
+    var next = view.superview
+    while let ancestor = next {
+      if let root = ancestor as? RootView { return root }
+      next = ancestor.superview
+    }
+    return nil
+  }
+
   private static func stop() {
     if let observer { CFRunLoopObserverInvalidate(observer) }
     observer = nil
@@ -158,7 +177,7 @@ enum CommandBarCommits {
   }
 
   private static func committed(_ activity: CFRunLoopActivity) {
-    guard let session, let layer, let root = layer.superview as? RootView else { return stop() }
+    guard let session, let layer, let root = rootView(of: layer) else { return stop() }
     let now = ProcessInfo.processInfo.systemUptime
     let (bar, barLaidOut) = layer.commandBarCommitState
     let shell = root.commandBarCommitState

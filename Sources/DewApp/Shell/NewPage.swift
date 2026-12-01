@@ -133,6 +133,19 @@ final class NewPage: NSView {
   private let picture = StillLayer()
   /// The frost's veil (`NewPageFrost`), over the picture or gradient while `frosted`.
   private let veil = StillLayer()
+  /// The typing frost (`TypingFrost`), over the picture and under the search while the New Page's own search has
+  /// something typed (`setTypingFrost`): the picture blurred as the glass's cards blur it (`glassFrost`, the same image;
+  /// none on a gradient, and none while it's pending: the wash alone meanwhile, then the blur fades in) under the picture's
+  /// own colour at `TypingFrost.washOpacity` (`typingWash`), faded in and out as one.
+  private let typingFrost = CALayer()
+  private let typingBlur = StillLayer()
+  private let typingWash = StillLayer()
+  /// The typing frost is in (the host's say).
+  private(set) var typingFrostOn = false
+#if DEW_E2E
+  /// E2E: the typing frost's opacity as shown (its crossfade under Reduce Motion, `NewPageSearchLooksProbe`).
+  var e2eTypingFrostOpacity: Float { typingFrost.presentation()?.opacity ?? typingFrost.opacity }
+#endif
   /// Under frosted glass (`NewPageBackgroundView(frosted:)`): a Dew Agent chat's tab.
   var frosted = false {
     didSet {
@@ -150,6 +163,43 @@ final class NewPage: NSView {
   }
   /// The kind it was counted as while shown (`Palette.backdropAppeared(frosted:)`), so it leaves as the kind it came.
   private var countedFrosted = false
+  /// The search's glass is waiting for its blur: the host's tint is raised over the sharp picture meanwhile.
+  private(set) var frostPending = false {
+    didSet { if frostPending != oldValue { onFrostPendingChange?(frostPending) } }
+  }
+  var onFrostPendingChange: ((Bool) -> Void)?
+  /// The blur being worked out off the main thread, by what it's for: a finished one applies only while this matches.
+  private var frostJob: FrostKey?
+  private struct FrostKey: Equatable {
+    var art: ObjectIdentifier
+    var box: CGSize
+    var scale: CGFloat
+    var space: String
+  }
+  /// The New Page's own search's glass frosts the picture under it (`NewPageSearchHost`; the picture stays
+  /// sharp): the page works out the same blur as its frost (kept, or off the main thread) without frosting the pane, and
+  /// hands it over as `glassFrost`.
+  var searchGlass = false {
+    didSet {
+      guard searchGlass != oldValue else { return }
+      drawn = nil
+      needsLayout = true
+    }
+  }
+  /// The blurred picture and where it lies (the picture's box, in this view) for the search's glass; nil while pending, for a
+  /// gradient (nothing to blur) or when not asked.
+  private(set) var glassFrost: (image: CGImage, box: CGRect)? {
+    didSet {
+      guard glassFrost?.image !== oldValue?.image || glassFrost?.box != oldValue?.box else { return }
+      searchHost?.needsLayout = true
+      // The typing frost's blur is the same picture: it fades in under the wash once it lands while the frost is in.
+      layOutTypingFrost(size: bounds.size, blurArrived: oldValue == nil && glassFrost != nil)
+    }
+  }
+  /// The New Page's own search (`NewPageSearchHost`), over the picture, under the band (`searchTopInset`).
+  private(set) var searchHost: NewPageSearchHost?
+  /// The band's height over the page: the search's room starts under it.
+  var searchTopInset: CGFloat = 0 { didSet { searchHost?.topInset = searchTopInset } }
   /// What the picture was drawn for: drawn again only when one of these changes.
   private var drawn: (look: NewPageBackdrop.Look, size: CGSize, scale: CGFloat, reach: CGFloat)?
 
@@ -241,6 +291,18 @@ final class NewPage: NSView {
     picture.masksToBounds = true
     picture.isHidden = true
     layer?.addSublayer(picture)
+    typingFrost.actions = ["bounds": NSNull(), "position": NSNull(), "opacity": NSNull(), "hidden": NSNull()]
+    typingFrost.opacity = 0
+    typingFrost.isHidden = true
+    typingFrost.masksToBounds = true
+    typingBlur.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull(), "hidden": NSNull()]
+    typingBlur.contentsGravity = .resize
+    typingBlur.magnificationFilter = .linear
+    typingBlur.minificationFilter = .linear
+    typingWash.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
+    typingFrost.addSublayer(typingBlur)
+    typingFrost.addSublayer(typingWash)
+    layer?.addSublayer(typingFrost)
     veil.isHidden = true
     layer?.addSublayer(veil)
     setAccessibilityIdentifier("content.newPageBackground")
@@ -368,7 +430,9 @@ final class NewPage: NSView {
     LayerMotion.set(gradient, frame: CGRect(origin: .zero, size: frame.size), animation: animation)
     if !picture.isHidden { LayerMotion.set(picture, frame: pictureFrame(frame.size), animation: animation) }
     LayerMotion.set(veil, frame: CGRect(origin: .zero, size: frame.size), animation: animation)
+    LayerMotion.set(typingFrost, frame: CGRect(origin: .zero, size: frame.size), animation: animation)
     draw(in: frame.size)
+    layOutTypingFrost(size: frame.size)
   }
 
   override func layout() {
@@ -381,10 +445,14 @@ final class NewPage: NSView {
       let dark = ColorMath.isDark(effectiveAppearance)
       veil.backgroundColor = (dark ? NSColor.black : NSColor.white).withAlphaComponent(Self.frostVeilOpacity(dark: dark)).cgColor
     }
+    if let searchHost { searchHost.frame = bounds }
+    layOutTypingFrost(size: bounds.size)
   }
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
+    // The typing frost's wash is the picture's colour for the appearance.
+    if searchGlass { needsLayout = true }
     guard frosted else { return }
     needsLayout = true
     // The veil's appearance, for the palette's frosted colour (`NewPageBackgroundView`'s `onChange(of: colorScheme)`).
@@ -396,10 +464,10 @@ final class NewPage: NSView {
     window?.colorSpace?.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
   }
 
-  /// A new screen's colour space (or scale): the frosted picture is blurred again in it.
+  /// A new screen's colour space (or scale): the frosted picture (or the search glass's blur) is blurred again in it.
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
-    guard frosted else { return }
+    guard frosted || searchGlass else { return }
     drawn = nil
     needsLayout = true
   }
@@ -409,18 +477,44 @@ final class NewPage: NSView {
   /// `space`, the window's: the picture is matched into the window's colour space before its blur, and the result
   /// rounded once; an sRGB picture blurred, rounded, then matched by Core Animation came out about half a level darker.
   private static func frostedPicture(_ art: CGImage, box: CGSize, scale: CGFloat, space window: CGColorSpace) -> CGImage? {
+    if let hit = cachedFrost(art, box: box, scale: scale, space: window) { return hit }
+    guard let image = renderFrost(art, box: box, scale: scale, space: window, context: frostContext(window)) else { return nil }
+    storeFrost(image, art: art, box: box, scale: scale, space: window)
+    return image
+  }
+
+  /// The frosted picture already worked out for these, if any (main actor: the cache is the view's).
+  private static func cachedFrost(_ art: CGImage, box: CGSize, scale: CGFloat, space window: CGColorSpace) -> CGImage? {
     let work = max(0.5, scale / 4)
     let width = Int((box.width * work).rounded(.up)), height = Int((box.height * work).rounded(.up))
     let spaceKey = window.name.map { $0 as String } ?? "\(window)"
-    let scaleBits = Double(scale).bitPattern
-    let boxWidthBits = Double(box.width).bitPattern
-    let boxHeightBits = Double(box.height).bitPattern
-    if let hit = frostImageCache.first(where: {
+    return frostImageCache.first(where: {
+      $0.matches(art: art, boxWidthBits: Double(box.width).bitPattern, boxHeightBits: Double(box.height).bitPattern, width: width,
+                 height: height, scaleBits: Double(scale).bitPattern, space: spaceKey)
+    })?.image
+  }
+
+  /// Keeps a frosted picture in the cache (main actor), two at most.
+  private static func storeFrost(_ image: CGImage, art: CGImage, box: CGSize, scale: CGFloat, space window: CGColorSpace) {
+    let work = max(0.5, scale / 4)
+    let width = Int((box.width * work).rounded(.up)), height = Int((box.height * work).rounded(.up))
+    let spaceKey = window.name.map { $0 as String } ?? "\(window)"
+    let scaleBits = Double(scale).bitPattern, boxWidthBits = Double(box.width).bitPattern, boxHeightBits = Double(box.height).bitPattern
+    frostImageCache.removeAll {
       $0.matches(art: art, boxWidthBits: boxWidthBits, boxHeightBits: boxHeightBits, width: width, height: height,
                  scaleBits: scaleBits, space: spaceKey)
-    })?.image {
-      return hit
     }
+    frostImageCache.append(FrostCacheEntry(art: art, boxWidthBits: boxWidthBits, boxHeightBits: boxHeightBits, width: width,
+                                           height: height, scaleBits: scaleBits, space: spaceKey, image: image))
+    if frostImageCache.count > 2 { frostImageCache.removeFirst(frostImageCache.count - 2) }
+  }
+
+  /// `art` blurred as the frost draws it: pure, so it runs off the main thread too with its own `context`, never
+  /// the shared `frostContexts` (that table is the main actor's).
+  nonisolated private static func renderFrost(_ art: CGImage, box: CGSize, scale: CGFloat, space window: CGColorSpace,
+                                              context ciContext: CIContext) -> CGImage? {
+    let work = max(0.5, scale / 4)
+    let width = Int((box.width * work).rounded(.up)), height = Int((box.height * work).rounded(.up))
     guard width > 0, height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
           let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
@@ -435,17 +529,42 @@ final class NewPage: NSView {
     // the blur that fell inside it (premultiplied, then unpremultiplied, then opaque), so an edge keeps the picture's
     // colour without the edge's dots weighing as if repeated beyond it (a clamp darkened the light clouds near the
     // right and top edges by up to 6 levels).
-    let blurred = CIImage(cgImage: still).applyingGaussianBlur(sigma: Double(frostBlurSigma * work)).cropped(to: extent)
+    let blurred = CIImage(cgImage: still).applyingGaussianBlur(sigma: Double(26.5 * work)).cropped(to: extent)
       .unpremultiplyingAlpha().settingAlphaOne(in: extent)
-    guard let image = frostContext(window).createCGImage(blurred, from: extent, format: .RGBA8, colorSpace: window) else { return nil }
-    frostImageCache.removeAll {
-      $0.matches(art: art, boxWidthBits: boxWidthBits, boxHeightBits: boxHeightBits, width: width, height: height,
-                 scaleBits: scaleBits, space: spaceKey)
+    return ciContext.createCGImage(blurred, from: extent, format: .RGBA8, colorSpace: window)
+  }
+
+  /// What crosses to the blur's queue and back (Core Graphics' and Core Image's objects are immutable or used by one job).
+  private struct FrostWork: @unchecked Sendable {
+    let art: CGImage
+    let space: CGColorSpace
+    let image: CGImage?
+  }
+
+  /// Works out `art`'s frost off the main thread and keeps it: `done` runs on the main actor with the picture, or
+  /// nil. A blur already kept comes back at once.
+  static func frostOffMain(_ art: CGImage, box: CGSize, scale: CGFloat, space: CGColorSpace,
+                           done: @escaping @MainActor @Sendable (CGImage?) -> Void) {
+    if let hit = cachedFrost(art, box: box, scale: scale, space: space) { return done(hit) }
+    let work = FrostWork(art: art, space: space, image: nil)
+    DispatchQueue.global(qos: .userInitiated).async {
+      let context = CIContext(options: [.workingColorSpace: work.space, .outputColorSpace: work.space])
+      let finished = FrostWork(art: work.art, space: work.space,
+                               image: renderFrost(work.art, box: box, scale: scale, space: work.space, context: context))
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          if let image = finished.image { storeFrost(image, art: finished.art, box: box, scale: scale, space: finished.space) }
+          done(finished.image)
+        }
+      }
     }
-    frostImageCache.append(FrostCacheEntry(art: art, boxWidthBits: boxWidthBits, boxHeightBits: boxHeightBits, width: width,
-                                           height: height, scaleBits: scaleBits, space: spaceKey, image: image))
-    if frostImageCache.count > 2 { frostImageCache.removeFirst(frostImageCache.count - 2) }
-    return image
+  }
+
+  /// Prewarms the search's frost for the window's New Page (the search's glass shows the picture's blur from its first
+  /// frame): `look`'s picture at the main card's box, off the main thread, so ⌘T finds it kept.
+  static func prewarmSearchFrost(look: NewPageBackdrop.Look, box: CGSize, scale: CGFloat, space: CGColorSpace) {
+    guard let art = look.picture?.image, box.width > 0, box.height > 0 else { return }
+    frostOffMain(art, box: box, scale: scale, space: space) { _ in }
   }
 
   /// Where an aspect-filled image lands in `box`: the picture scaled to cover it (the larger of the two ratios),
@@ -474,6 +593,18 @@ final class NewPage: NSView {
       // gradient does (clipped to the card).
       gradient.contents = nil
       let box = pictureBox(size)
+      // The search glass's blur (`searchGlass`), shown inside the glass's shape over the sharp picture: a kept blur at
+      // once; else worked out off the main thread and handed over only if the picture, box, scale and colour space still
+      // match.
+      var searchBlur: CGImage?
+      frostJob = nil
+      let wantsBlur = searchGlass && !frosted
+      if wantsBlur {
+        searchBlur = Self.cachedFrost(art.image, box: box.size, scale: scale, space: frostSpace)
+        if searchBlur == nil { startSearchFrost(art.image, box: box.size, scale: scale) }
+      }
+      glassFrost = wantsBlur ? searchBlur.map { ($0, box) } : nil
+      frostPending = wantsBlur && searchBlur == nil
       if frosted, let frost = Self.frostedPicture(art.image, box: box.size, scale: scale, space: frostSpace) {
         picture.contents = frost
         picture.contentsGravity = .resize
@@ -494,6 +625,11 @@ final class NewPage: NSView {
     }
     picture.isHidden = true
     picture.contents = nil
+    // A gradient has nothing a 28 pt blur changes: its frost is the veil alone (the search's glass: its tint over the gradient),
+    // never pending.
+    frostJob = nil
+    frostPending = false
+    glassFrost = nil
 #if DEW_E2E
     E2EBackdropPath.current = drawsWithRenderBox ? "RenderBox" : SwiftUIGradient.pathName
 #endif
@@ -577,6 +713,94 @@ final class NewPage: NSView {
     gradient.contents = image
     gradient.contentsScale = scale
     drawn = (look, size, scale, 0)
+  }
+
+  /// The search frost's blur, off the main thread; applied only if what it's for still shows.
+  private func startSearchFrost(_ art: CGImage, box: CGSize, scale: CGFloat) {
+    let space = frostSpace
+    let key = FrostKey(art: ObjectIdentifier(art), box: box, scale: scale, space: space.name.map { $0 as String } ?? "\(space)")
+    frostJob = key
+    Self.frostOffMain(art, box: box, scale: scale, space: space) { [weak self] image in
+      guard let self, self.frostJob == key, self.searchGlass, let image else { return }
+      self.frostJob = nil
+      self.glassFrost = (image, self.pictureBox(self.bounds.size))
+      self.frostPending = false
+    }
+  }
+
+  /// The typing frost in or out (`NewPageSearchHost`, while the New Page's own search has something typed): on
+  /// `animation` (slowSmooth; a 0.15 s crossfade under Reduce Motion), at once with none.
+  func setTypingFrost(_ on: Bool, animation: Animation?) {
+    guard on != typingFrostOn else { return }
+    typingFrostOn = on
+    layOutTypingFrost(size: bounds.size)
+    LayerMotion.set(typingFrost, "opacity", to: on ? 1 : 0, animation: animation)
+  }
+
+  /// The typing frost's layers for the look shown at `size`: the wash in the picture's own colour for the appearance
+  /// (`NewPageSearchContrast.pictureWash`, the same colour the glass's gate passes over) at `TypingFrost.washOpacity`, over
+  /// the glass's own blur of the picture (`glassFrost`): the wash alone while that's pending (veil first), the blur fading
+  /// in under it as it lands (`blurArrived`).
+  private func layOutTypingFrost(size: CGSize, blurArrived: Bool = false) {
+    guard searchGlass, !frosted, size.width > 0, size.height > 0 else {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      typingFrost.isHidden = true
+      CATransaction.commit()
+      return
+    }
+    let dark = ColorMath.isDark(effectiveAppearance)
+    let wash = NewPageSearchContrast.pictureWash(on: look, dark: dark)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    typingFrost.isHidden = false
+    if typingFrost.frame.size != size { typingFrost.frame = CGRect(origin: .zero, size: size) }
+    typingWash.frame = typingFrost.bounds
+    typingWash.backgroundColor = NSColor(red: wash.r, green: wash.g, blue: wash.b, alpha: TypingFrost.washOpacity).cgColor
+    typingBlur.contentsScale = window?.backingScaleFactor ?? 2
+    let blur = glassFrost
+    if let blur { typingBlur.frame = blur.box }
+    CATransaction.commit()
+    guard let blur else {
+      // A gradient (nothing a blur changes) or the blur pending: the wash alone.
+      typingBlur.contents = nil
+      typingBlur.isHidden = true
+      return
+    }
+    guard (typingBlur.contents as AnyObject?) !== blur.image || typingBlur.isHidden else { return }
+    let fade: Animation? = blurArrived && typingFrostOn ? (Motion.reduceMotion ? Animation.easeInOut(duration: 0.15) : Motion.slowSmooth) : nil
+    LayerMotion.crossfade(typingBlur, animation: fade) {
+      self.typingBlur.contents = blur.image
+      self.typingBlur.isHidden = false
+    }
+  }
+
+  /// The New Page's own search over this page (`NewPageSearchHost`), for `tab` in its pane; nil takes it away (another
+  /// page, Dew's own page).
+  func showSearch(for tab: BrowserTab?, inSide: Bool) {
+    guard let tab else {
+      searchHost?.tearDown()
+      searchHost?.removeFromSuperview()
+      searchHost = nil
+      setTypingFrost(false, animation: nil)
+      searchGlass = false
+      return
+    }
+    let host = searchHost ?? {
+      let host = NewPageSearchHost(app: app, inSide: inSide)
+      host.topInset = searchTopInset
+      host.glass = { [weak self] on in self?.searchGlass = on }
+      host.glassFrost = { [weak self] in self?.glassFrost }
+      host.backdropLook = { [weak self] in self?.look }
+      host.frostPending = { [weak self] in self?.frostPending ?? false }
+      host.typingFrost = { [weak self] on, animation in self?.setTypingFrost(on, animation: animation) }
+      onFrostPendingChange = { [weak host] _ in host?.needsLayout = true }
+      addSubview(host)
+      searchHost = host
+      return host
+    }()
+    host.frame = bounds
+    host.show(tab: tab)
   }
 
   /// How far the backdrop reaches above this view: up to the window's top, within the title bar's height; 0 outside a

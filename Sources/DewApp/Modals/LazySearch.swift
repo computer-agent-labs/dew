@@ -95,6 +95,37 @@ final class LazySearch: NSView {
   fileprivate var ownShadowFade = ShadowFade.none
   private var halo: CALayer?
   private var haloID = 0
+  /// Shown in a New Page's own search (`NewPageSearchHost`): no panel glass, outline or shadow of its own (the host
+  /// lays the glass under it), its field height and type size, and its rows; nil in the modal layer.
+  private(set) var embedded: NewPageSearchLook.Spec?
+  /// The rows' height the host leaves under (or over) the field: past it they scroll.
+  var embeddedListRoom: CGFloat = 450 { didSet { if embeddedListRoom != oldValue { layOutList(historyMotion: nil); needsLayout = true } } }
+  /// Room the host keeps between the field and the rows (`NewPageSearchLook.Spec.listGap`: down to the rows' card).
+  var embeddedListGap: CGFloat = 0 { didSet { if embeddedListGap != oldValue { needsLayout = true } } }
+  /// How far in from each side the field's row sits on a New Page whose rows are wider than its field (the rows'
+  /// overhang, `NewPageSearchLook.Spec.overhang`, and the field card's thinner glass): the icon, chips and field keep to the
+  /// well, the rows take the bar's whole width. Beside the well a click falls through to the page (`hitTest`).
+  var embeddedHeaderInset: CGFloat = 0 { didSet { if embeddedHeaderInset != oldValue { needsLayout = true } } }
+  /// The glass under the list on a New Page (`NewPageSearchLook.Spec.list`): the 8 pt foot, less what the list takes of it.
+  private var embeddedFoot: CGFloat = NewPageSearchLook.Spec.pad
+  /// The glass's tint (`NewPageSearchContrast.tint`, opaque): the highlighted row's face takes it for the palette's
+  /// background on a New Page (`LazySearchRaisedRow.face`), so it holds design rule C10 where the background alone
+  /// wouldn't.
+  var embeddedRowBackground: NSColor? {
+    didSet {
+      guard embeddedRowBackground != oldValue else { return }
+      for raised in Self.raisedRows(in: self) { raised.backgroundOverride = embeddedRowBackground }
+    }
+  }
+  private static func raisedRows(in view: NSView) -> [LazySearchRaisedRow] {
+    view.subviews.flatMap { ($0 as? LazySearchRaisedRow).map { [$0] } ?? raisedRows(in: $0) }
+  }
+  /// Told when its height for the width changes (the host lays the search out again).
+  var onEmbeddedHeightChange: (() -> Void)?
+  /// The field's caret or selection as the bar was set aside (another bar or a dialog over the New Page): put back as it
+  /// comes back.
+  private var setAsideSelection: NSRange?
+  private var lastFocusRequests = 0
 
   init(system: CommandSystem, app: AppState, model: LazySearchModel, sessionID: UUID?, isWarmUp: Bool = false) {
     self.system = system
@@ -293,7 +324,8 @@ final class LazySearch: NSView {
     hideLeftovers()
     isShown = true
     isHidden = false
-    field.startOver(Self.fieldConfig(model, app: app, sessionID: sessionID, insertion: nil, count: model.flatOptions.count, isWarmUp: isWarmUp))
+    field.startOver(Self.fieldConfig(model, app: app, sessionID: sessionID, insertion: nil, count: model.flatOptions.count, isWarmUp: isWarmUp,
+                                       embedded: embedded))
     observation = StateObservation(value: { [weak self] in self?.readState() ?? Reads() }, changed: { [weak self] _ in self?.update() })
     followMoves(window != nil)
     update()
@@ -315,15 +347,88 @@ final class LazySearch: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// The rows wider than the field: beside the field's row (outside the well, `embeddedHeaderInset`) the picture shows, so a click there
+  /// is the page's (`NewPageSearchHost.mouseDown`), as anywhere else round the field card.
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    if embedded != nil, embeddedHeaderInset > 0, let superview {
+      let p = convert(point, from: superview)
+      if p.y >= 0, p.y < headerHeight, p.x < embeddedHeaderInset || p.x > bounds.width - embeddedHeaderInset { return nil }
+    }
+    return super.hitTest(point)
+  }
+
   func dismantle() {
     modeBounce?.cancel()
     field.dismantle()
   }
 
-  private static func fieldConfig(_ model: LazySearchModel, app: AppState, sessionID: UUID?, insertion: NSColor?, count: Int, isWarmUp: Bool)
-    -> NavigableField.Config {
+  // MARK: In a New Page
+
+  /// Shows the bar as a New Page's own search laid out by `spec` (`NewPageSearchHost`): the panel's glass, outline and
+  /// shadows go (the host lays the backing), the field takes its height and type size. Nil: the panel again.
+  func embed(_ spec: NewPageSearchLook.Spec?) {
+    guard spec != embedded else { return }
+    embedded = spec
+    let inPanel = spec == nil
+    glass.isHidden = !inPanel
+    outline.isHidden = !inPanel
+    layer?.shadowOpacity = inPanel ? 0.03 : 0
+    if !inPanel { drawsOwnShadow = false }
+    field.field.font = .systemFont(ofSize: fieldFontSize)
+    if spec == nil { embeddedRowBackground = nil }
+    update()
+    needsLayout = true
+  }
+
+  /// Another bar or a dialog came over the New Page: the field lets go of the keyboard and of the command bar's
+  /// place, keeping its text and caret on screen, which come back with the page's search (`resume`).
+  func setAside() {
+    guard embedded != nil else { return }
+    if let editor = field.field.currentEditor(), window?.firstResponder === editor { setAsideSelection = editor.selectedRange }
+    field.field.commandBarSession = nil
+    if CommandBarFieldRegistry.field === field.field { CommandBarFieldRegistry.field = nil }
+    field.field.leave()
+    sessionID = nil
+  }
+
+  /// The New Page's search is back for `sessionID` with the same model: the field takes the command bar's place and
+  /// the keyboard again, its caret or selection as it was set aside (selected all when there was none).
+  func resume(sessionID: UUID) {
+    self.sessionID = sessionID
+    field.field.selectionOnFocus = setAsideSelection
+    setAsideSelection = nil
+    field.update(Self.fieldConfig(model, app: app, sessionID: sessionID, insertion: highlightColor(for: model.selectedOption),
+                                  count: model.flatOptions.count, isWarmUp: isWarmUp, embedded: embedded))
+    field.field.commandBarSession = sessionID
+    CommandBarFieldRegistry.field = field.field
+    field.field.startOver(autoFocus: true)
+  }
+
+  /// The field's own: the keyboard, its text selected (⌘T on the New Page's search with text).
+  func takeKeyboardSelectingAll() {
+    guard let window else { return }
+    if let editor = field.field.currentEditor(), window.firstResponder === editor {
+      editor.selectAll(nil)
+    } else {
+      field.field.startOver(autoFocus: true)
+    }
+  }
+
+  /// The field takes the keyboard now (the key that opened the New Page lays it out: `NewPageSearchHost.layOutOpening`).
+  @discardableResult
+  func focusFieldNow() -> Bool { field.field.takeKeyboardFocus() }
+
+  /// The field takes the keyboard back after it went elsewhere (the New Page's picture clicked), its caret as it was.
+  @discardableResult
+  func retakeKeyboard() -> Bool { field.field.retakeKeyboard() }
+
+  /// The field's frame in this view (the host's E2E anchor and its click-to-focus area).
+  var fieldFrame: CGRect { convert(field.field.frame, from: field.field.superview) }
+
+  private static func fieldConfig(_ model: LazySearchModel, app: AppState, sessionID: UUID?, insertion: NSColor?, count: Int, isWarmUp: Bool,
+                                  embedded: NewPageSearchLook.Spec? = nil) -> NavigableField.Config {
     let ghost = model.ghostText
-    return NavigableField.Config(
+    var config = NavigableField.Config(
       isCommandBar: !isWarmUp, commandBarSession: sessionID, placeholder: model.placeholder,
       text: { model.searchText }, setText: { model.searchText = $0 }, fontSize: 18, fontWeight: .regular, insertionColor: insertion,
       numberOfOptions: count, highlightedIndex: { model.highlightedIndex }, setHighlightedIndex: { model.highlightedIndex = $0 },
@@ -340,11 +445,29 @@ final class LazySearch: NSView {
       onTab: { model.handleTab(backward: $0) },
       textRevision: model.textRevision,
       disabled: model.disabled, selectTextOnSubmit: true, autoFocus: !isWarmUp)
+    if let embedded {
+      config.fontSize = embedded.fontSize
+      // The placeholder in the secondary ink (4.5:1), not AppKit's placeholder grey; while the page frosts (a mode
+      // chip, no text) the typing one (brighter in dark).
+      config.placeholderColor = model.frostsItsNewPage ? NewPageSearchHost.typingSecondaryInk : NewPageSearchHost.ink(NewPageSearchContrast.secondaryInk)
+    }
+    return config
   }
 
   // MARK: State
 
   private var palette: Palette? { app.palette }
+
+  /// The rows' secondary ink: AppKit's in the panel; on a New Page the primary at 64 % (design rule C9's secondary ink,
+  /// tuned), which holds 4.5:1 on the search's glass over every picture (`NewPageSearchContrastTests`). Rows show only
+  /// while something is typed, so it's the typing ink (brighter in dark).
+  var secondaryInk: NSColor {
+    embedded == nil ? .secondaryLabelColor : NewPageSearchHost.typingSecondaryInk
+  }
+
+  /// The quieter secondary (group names, a row's kind) at `share` in the panel; on a New Page the secondary ink itself,
+  /// which is already as quiet as design rule C10 lets text be.
+  func quietInk(_ share: CGFloat) -> NSColor { embedded == nil ? NSColor.secondaryLabelColor.opacity(share) : secondaryInk }
 
   /// Everything the bar shows, compared as a whole (`StateObservation(value:)`): a write of the same value (the model
   /// re-deriving the same rows as a key goes by) lays nothing out.
@@ -381,6 +504,7 @@ final class LazySearch: NSView {
     r.add(tab?.mode)
     r.add(model.verb(for: model.selectedOption))
     r.add(model.modeEntryCount)
+    r.add(model.fieldFocusRequests)
     r.add(model.disabled)
     r.add(model.useSecondaryAction)
     r.add(model.historyEdits)
@@ -441,6 +565,8 @@ final class LazySearch: NSView {
     var row = RowContext()
     /// The answer row whose credit its ⓘ opened (`LazySearchModel.openCredit`).
     var openCredit: String?
+    /// Something is typed or a mode is on: a New Page's own search shows its live rows then.
+    var typing = false
 
     struct Drawn {
       var glyph: IconGlyph.Drawn
@@ -538,10 +664,10 @@ final class LazySearch: NSView {
     // The ghost completion behind the field: what was typed in clear, then the rest and the hint at secondary 50 %.
     let g = model.ghostText
     let hint = model.ghostHint(fullText: g.typed + g.completion)
-    let ghostText = NSMutableAttributedString(string: g.typed, attributes: [.font: NSFont.systemFont(ofSize: 18), .foregroundColor: NSColor.clear])
+    let ghostText = NSMutableAttributedString(string: g.typed, attributes: [.font: NSFont.systemFont(ofSize: fieldFontSize), .foregroundColor: NSColor.clear])
     if !(g.completion.isEmpty && hint == nil) {
       ghostText.append(NSAttributedString(string: g.completion + (hint ?? ""),
-                                          attributes: [.font: NSFont.systemFont(ofSize: 18), .foregroundColor: NSColor.secondaryLabelColor.opacity(0.5)]))
+                                          attributes: [.font: NSFont.systemFont(ofSize: fieldFontSize), .foregroundColor: quietInk(0.5)]))
       s.ghost = ghostText
     }
     s.historyResultCount = model.historyResultCount
@@ -549,11 +675,12 @@ final class LazySearch: NSView {
     s.showsRemove = model.filter == .history && s.historyResultCount > 0
     s.sections = model.sections
     s.showsHeaders = Self.showsHeaders(model.filter)
-    s.actionText = model.activeModifiers.actionDescription(actionVerb: model.verb(for: model.selectedOption))
+    s.actionText = model.highlightedActionText
     s.highlighted = model.leavingHistoryURLs.isEmpty ? model.highlightedIndex : model.highlightPastClosingRows
     s.highlightTint = highlightColor(for: model.flatOptions[safe: s.highlighted])
     s.slides = historySlides()
     s.openCredit = model.openCredit
+    s.typing = !model.searchText.isEmpty || model.filter != nil || model.siteSearch != nil || model.omniboxExtension != nil
     var row = RowContext()
     row.revision = shown.row.revision &+ 1
     row.isPrivate = model.isPrivate
@@ -632,7 +759,13 @@ final class LazySearch: NSView {
       lastHighlight = model.highlightedIndex
       keyboardMoved(from: previous, to: model.highlightedIndex, options: options)
     }
-    field.update(Self.fieldConfig(model, app: app, sessionID: sessionID, insertion: highlightColor(for: model.selectedOption), count: options.count, isWarmUp: isWarmUp))
+    field.update(Self.fieldConfig(model, app: app, sessionID: sessionID, insertion: highlightColor(for: model.selectedOption), count: options.count,
+                                  isWarmUp: isWarmUp, embedded: embedded))
+    // ⌘T on the New Page's own search with text: the caret back in the field, its text selected.
+    if model.fieldFocusRequests != lastFocusRequests {
+      lastFocusRequests = model.fieldFocusRequests
+      takeKeyboardSelectingAll()
+    }
     takeShown()
     updatePrefixChips()
     // Only History's edits animate (`.smooth(duration: 0.3)` on `historyEdits`), and the gone rows leaving after them in a
@@ -651,7 +784,10 @@ final class LazySearch: NSView {
     // The list's height is worked out from its rows' fixed heights (`layOutList`, `LazySearchView.rowsHeight`):
     // the modal layer places the card again only when that height changes. `DEW_LAZY_SEARCH_LAYOUT_EVERY_KEY=1`
     // (`LazySearchView.layoutEveryKey`): on every update.
-    if LazySearchView.layoutEveryKey || fittingHeight != before { superview?.needsLayout = true }
+    if LazySearchView.layoutEveryKey || fittingHeight != before {
+      superview?.needsLayout = true
+      if embedded != nil { onEmbeddedHeightChange?() }
+    }
   }
 
   // (A closed kept card follows nothing: its next opening draws afresh.)
@@ -740,7 +876,12 @@ final class LazySearch: NSView {
     // The keyboard scrolls the rows under the pointer.
     model.restingPointer.rest()
     // By its place: the row may have no view yet (out of view, `realizeRows`); the scroll makes it.
-    if let i = placeByID[options[target].id], places.indices.contains(i) { list.scrollToVisible(places[i].frame) }
+    if let i = placeByID[options[target].id], places.indices.contains(i) {
+      var frame = places[i].frame
+      // The New Page's last row comes into view with its drop shadow under it: the list's end has room for it.
+      if embedded != nil, target == options.count - 1 { frame.size.height += NewPageSearchLook.Spec.rowShadowReach }
+      list.scrollToVisible(frame)
+    }
   }
 
   /// LazySearchView's `historySlides`: how far each row (by flat index, plus one past the end) sits up, 45 pt per row
@@ -851,7 +992,14 @@ final class LazySearch: NSView {
   private(set) var heightMotion: Animation?
 
   /// The card's height for its width: the header and the list (its rows up to 450 pt, ending on a whole row).
-  var fittingHeight: CGFloat { bannerHeight + Self.headerHeight + listHeight + (listCapped ? 8 : 0) + footerHeight }
+  var fittingHeight: CGFloat {
+    if embedded != nil { return headerHeight + (listHeight > 0 ? embeddedListGap + listHeight + embeddedFoot : 0) + footerHeight }
+    return bannerHeight + Self.headerHeight + listHeight + (listCapped ? 8 : 0) + footerHeight
+  }
+  /// The field's band: 60 pt in the panel, the search's field height on a New Page.
+  private var headerHeight: CGFloat { embedded?.fieldHeight ?? Self.headerHeight }
+  /// The type size of the field and its ghost completion.
+  private var fieldFontSize: CGFloat { embedded?.fontSize ?? 18 }
   /// Incognito's banner over the header (`IncognitoSearchBanner`), and ⌥⌘N's ×.
   private var banner: IncognitoBanner?
   /// The prefix chips before the field: the mode chips (a filter, an omnibox extension, Site Search), the picked tags.
@@ -1048,6 +1196,23 @@ final class LazySearch: NSView {
     }
     y += sections.isEmpty ? 0 : 8
     for (id, row) in answerRows where !seenAnswers.contains(id) { row.removeFromSuperview(); answerRows[id] = nil }
+    // A New Page's own search: only its rows (none at rest), in the room the host leaves.
+    var embeddedCap: CGFloat?
+    var everyRowShown = false
+    if let embedded {
+      let rowCount = placed.reduce(0) { $0 + ($1.kind == .header ? 0 : 1) }
+      let wanted = embedded.shownRows(rowCount, typing: shown.typing)
+      everyRowShown = wanted == rowCount
+      var cap: CGFloat = 0, counted = 0
+      for place in placed {
+        if place.kind != .header {
+          if counted == wanted { break }
+          counted += 1
+        }
+        cap = place.frame.maxY
+      }
+      embeddedCap = wanted == 0 ? 0 : cap
+    }
     places = placed
     var byID: [String: Int] = [:]
     for (i, place) in placed.enumerated() where place.kind != .header { byID[place.id] = i }
@@ -1057,9 +1222,22 @@ final class LazySearch: NSView {
     contentHeight = y
     // As tall as the rows, up to the tallest height that ends on a whole row; a capped list keeps 8 pt under it.
     answerHeights = answers
-    let snapped = Self.snappedMaxHeight(sections, headers: showsHeaders, heights: answerHeights)
-    listHeight = min(y, snapped.height)
-    listCapped = snapped.capped
+    if let embedded, let embeddedCap {
+      // Into the bar's foot when every row shows, so the highlighted last row's shadow is never cut.
+      let list = embedded.list(rowsBottom: embeddedCap, contentHeight: y, everyRowShown: everyRowShown)
+      listHeight = min(list.height, max(0, embeddedListRoom))
+      let whole = listHeight >= list.height
+      embeddedFoot = whole ? list.foot : NewPageSearchLook.Spec.pad
+      // More rows than shown: the band under the last visible row is the scroll's inset, so the rows still scroll on whole
+      // rows above it and that row's shadow shows in it.
+      setListBottomInset(whole ? list.inset : 0)
+      listCapped = false
+    } else {
+      let snapped = Self.snappedMaxHeight(sections, headers: showsHeaders, heights: answerHeights)
+      listHeight = min(y, snapped.height)
+      listCapped = snapped.capped
+      setListBottomInset(0)
+    }
     // `.padding(.bottom, 12)` under the footer's line (its tallest button).
     removeResults.title = shown.historyResultCount == 1 ? "Remove this result" : "Remove all \(shown.historyResultCount) results"
     footerHeight = shown.showsMore || shown.showsRemove
@@ -1069,6 +1247,13 @@ final class LazySearch: NSView {
     list.frame = CGRect(x: 0, y: 0, width: width, height: y)
     layingOutList = false
     realizeRows(showing: true, motion: historyMotion, highlighted: highlighted, appearance: appearance, scale: scale)
+  }
+
+  /// The list's scroll keeps `inset` under its rows (a New Page's capped list, `NewPageSearchLook.Spec.list`).
+  private func setListBottomInset(_ inset: CGFloat) {
+    guard scroll.contentInsets.bottom != inset else { return }
+    scroll.automaticallyAdjustsContentInsets = false
+    scroll.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: inset, right: 0)
   }
 
   /// The part of the list with views: all of a plain list (20 rows or fewer); in a lazy one, what the list shows at its scroll offset (`listHeight` tall: the scroll's own frame
@@ -1105,7 +1290,7 @@ final class LazySearch: NSView {
           return label
         }()
         header.stringValue = place.title
-        header.textColor = NSColor.secondaryLabelColor.opacity(0.7)
+        header.textColor = quietInk(0.7)
         let h = header.intrinsicContentSize.height
         // 12 pt medium at 70 %, 24 pt in (the label's own 2 pt inset taken off), 10 above and 4 below its line.
         LayerMotion.set(header, frame: CGRect(x: 24 - 2, y: target.minY + 10 + (Self.sectionLineHeight - h) / 2,
@@ -1205,8 +1390,10 @@ final class LazySearch: NSView {
     let cardMotion = heightMotion
     heightMotion = nil
     // `panelOverlay`: clipped 1 pt in (r13), the 1 pt outline on its edge 0.5 pt in.
-    LayerMotion.set(clip, frame: bounds.insetBy(dx: 1, dy: 1), animation: cardMotion)
-    clip.layer?.cornerRadius = 13
+    // A New Page's own search: no panel, the clip is the bar's own box (the host lays the glass under it).
+    let inPanel = embedded == nil
+    LayerMotion.set(clip, frame: inPanel ? bounds.insetBy(dx: 1, dy: 1) : bounds, animation: cardMotion)
+    clip.layer?.cornerRadius = inPanel ? 13 : 0
     LayerMotion.set(glass, frame: CGRect(x: -1, y: -1, width: size.width, height: size.height), animation: cardMotion)
     LayerMotion.set(outline, frame: bounds, animation: cardMotion)
     LayerMotion.set(outline, path: Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 13.5), animation: cardMotion)
@@ -1227,12 +1414,15 @@ final class LazySearch: NSView {
     if let banner {
       banner.frame = CGRect(x: -1, y: -1, width: size.width, height: bannerHeight)
     }
-    let headerY: CGFloat = -1 + bannerHeight
-    let iconX: CGFloat = 20.5 + 4 - 1
+    let headerY: CGFloat = inPanel ? -1 + bannerHeight : 0
+    // The field's row keeps to the well, inside the wider rows.
+    let headerInset = inPanel ? 0 : embeddedHeaderInset
+    let headerWidth = bounds.width - 2 * headerInset
+    let iconX: CGFloat = 20.5 + 4 - 1 + headerInset
     if let drawn = shown.headerIcon {
       drawn.glyph.apply(to: headerIcon)
       // Leading in its 25 pt frame, centred on the 60 pt header.
-      let box = CGRect(x: iconX, y: headerY + (Self.headerHeight - 20) / 2, width: 20, height: 20)
+      let box = CGRect(x: iconX, y: headerY + (headerHeight - 20) / 2, width: 20, height: 20)
       headerIcon.setAffineTransform(.identity)
       // On a pixel: the 25 pt icon frame (20.5 + 4: a half, rounded right).
       headerIcon.frame = drawn.frame.offsetBy(dx: Pixel.round(box.minX, scale: scale), dy: Pixel.round(box.minY, scale: scale))
@@ -1243,18 +1433,20 @@ final class LazySearch: NSView {
     // (hidden where it doesn't apply), none at all where none applies (⌥⌘N's bar, Dew's own lists).
     let picking = shown.picking
     let tabHint = shown.tabHint
-    let showsTab = !picking && tabHint != nil
-    let showsModifiers = !picking && !shown.modifierChips.isEmpty
+    // On a New Page narrower than the panel the hints go first, so the typed text keeps its room: the modifier chips
+    // under 560 pt (⇧ Side Page alone: the New Page's own search has no Replace), the Tab hint under 520.
+    let showsTab = !picking && tabHint != nil && (inPanel || headerWidth >= 520)
+    let showsModifiers = !picking && !shown.modifierChips.isEmpty && (inPanel || headerWidth >= 560)
     let showsChips = showsTab || showsModifiers
     tabChip.isHidden = !showsTab
     for (_, chip) in modifierChips { chip.isHidden = !showsModifiers }
     // 20 pt in from the card's edge (`clip.bounds.width + 1` in the clip's coordinates): the header's trailing 20 pt
     // counts from the card's edge, not the clip's 1 pt in (from the clip, the chips sat 1 px left).
-    var trailing = clip.bounds.width + 1 - 20
+    var trailing = clip.bounds.width + 1 - 20 - headerInset
     // ⌥⌘N's bar floats alone over another app: an × at its end, 16 pt in, 10 after the field or the chips' 20 pt.
     if let closeButton {
       let end = clip.bounds.width + 1 - 16
-      closeButton.frame = CGRect(x: end - 24, y: headerY + (Self.headerHeight - 24) / 2, width: 24, height: 24)
+      closeButton.frame = CGRect(x: end - 24, y: headerY + (headerHeight - 24) / 2, width: 24, height: 24)
       trailing = closeButton.frame.minX - 10 - (showsChips || picking ? 20 : 0)
     }
     if showsChips {
@@ -1266,6 +1458,12 @@ final class LazySearch: NSView {
       if showsModifiers {
         for (modifier, chip) in modifierChips {
           let token = modifier == .side ? "shift" : modifier == .here ? "option" : "command"
+          // The New Page's own search keeps no room for a chip it never offers (Replace): ⇧ Side Page sits right after
+          // the Tab hint.
+          if !inPanel, !shown.modifierChips.contains(modifier) {
+            chip.isHidden = true
+            continue
+          }
           if !shown.modifierChips.contains(modifier), CommandBarKeys.drawn {
             // Its room only (`ModifierChipRoom`), with the keys drawn in one pass.
             chip.showRoom(token: token, word: modifier.shortText, appearance: appearance, scale: scale)
@@ -1288,7 +1486,7 @@ final class LazySearch: NSView {
       for chip in laidOut.reversed() {
         let s = chip.fittingSize
         trailing -= s.width
-        chip.frame = Pixel.origin(CGRect(x: trailing, y: headerY + (Self.headerHeight - s.height) / 2, width: s.width, height: s.height), scale: scale)
+        chip.frame = Pixel.origin(CGRect(x: trailing, y: headerY + (headerHeight - s.height) / 2, width: s.width, height: s.height), scale: scale)
         trailing -= 8
       }
       trailing += 8 - 10
@@ -1302,23 +1500,23 @@ final class LazySearch: NSView {
       for button in [cancelPicks, removePicked] {
         let size = button.fittingSize
         x -= size.width
-        button.frame = CGRect(x: x, y: headerY + (Self.headerHeight - size.height) / 2, width: size.width, height: size.height)
+        button.frame = CGRect(x: x, y: headerY + (headerHeight - size.height) / 2, width: size.width, height: size.height)
         x -= 8
       }
       pickCount.stringValue = "\(shown.pickCount) selected"
       let ps = pickCount.intrinsicContentSize
       x -= ps.width - 4
-      pickCount.frame = CGRect(x: x - 2, y: headerY + (Self.headerHeight - ps.height) / 2, width: ps.width, height: ps.height)
+      pickCount.frame = CGRect(x: x - 2, y: headerY + (headerHeight - ps.height) / 2, width: ps.width, height: ps.height)
       trailing = x - 10
     }
     // The prefix chips 12 pt after the icon's 29 pt (10 apart), then the field
     // 12 pt on, 5 pt back (`.padding(.leading, -5)`). A mode chip's hover moves them on its spring.
-    var fieldX: CGFloat = 20.5 + 29 + 12 - 1
+    var fieldX: CGFloat = 20.5 + 29 + 12 - 1 + headerInset
     if !prefixChips.isEmpty {
       var x = fieldX
       for (k, chip) in prefixChips.enumerated() {
         let s = chip.fittingSize
-        LayerMotion.set(chip, frame: CGRect(x: x, y: headerY + (Self.headerHeight - s.height) / 2, width: s.width, height: s.height),
+        LayerMotion.set(chip, frame: CGRect(x: x, y: headerY + (headerHeight - s.height) / 2, width: s.width, height: s.height),
                             animation: motion, gated: false)
         chip.needsLayout = true
         x += s.width
@@ -1328,7 +1526,7 @@ final class LazySearch: NSView {
     }
     fieldX -= 5
     let fieldHeight = ceil(field.field.intrinsicContentSize.height)
-    let fieldRect = CGRect(x: fieldX, y: headerY + (Self.headerHeight - fieldHeight) / 2, width: max(0, trailing - fieldX), height: fieldHeight)
+    let fieldRect = CGRect(x: fieldX, y: headerY + (headerHeight - fieldHeight) / 2, width: max(0, trailing - fieldX), height: fieldHeight)
     // By its alignment rect (as the list modals' field is): its cell's own inset falls outside it. Framed directly, the
     // typed text sat 2 px right. On the pixel grid (a half down and right: the reference logged
     // 244.0/207.0, here 243.5/206.5 before); the clip sits on whole pixels in the card, the card on the window's.
@@ -1340,7 +1538,8 @@ final class LazySearch: NSView {
     ghost.isHidden = shown.ghost.length == 0
     LayerMotion.set(ghost, frame: Pixel.origin(fieldRect, scale: scale).offsetBy(dx: -2, dy: 0), animation: motion, gated: false)
     // The list under the header; a capped list keeps 8 pt under it.
-    LayerMotion.set(scroll, frame: CGRect(x: -1, y: headerY + Self.headerHeight, width: size.width, height: listHeight), animation: cardMotion)
+    let listY: CGFloat = embedded == nil ? headerY + headerHeight : headerHeight + embeddedListGap
+    LayerMotion.set(scroll, frame: CGRect(x: inPanel ? -1 : 0, y: listY, width: size.width, height: listHeight), animation: cardMotion)
     let listBottom = scroll.frame.maxY + (listCapped ? 8 : 0)
     // History's footer: View more… and Remove all N results, 12 apart, at the titles' inset (24 pt), 12 pt above the
     // card's bottom.
@@ -1564,11 +1763,11 @@ final class LazySearch: NSView {
         let verb = secondarySelected && !duplicable ? option.secondaryAction.flatMap { context.secondary[$0]?.text } ?? actionText : actionText
         action.isHidden = false
         action.stringValue = verb
-        action.textColor = .secondaryLabelColor
+        action.textColor = barSecondaryInk
         let s = action.intrinsicContentSize
         let ax = slot(s.width - 4 + 4 + 16)
         action.frame = CGRect(x: ax - 2, y: (height - s.height) / 2, width: s.width, height: s.height)
-        if let symbol = SymbolImages.image("chevron.right", pointSize: 13, weight: .semibold, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+        if let symbol = SymbolImages.image("chevron.right", pointSize: 13, weight: .semibold, color: barSecondaryInk, appearance: appearance, scale: scale) {
           chevron.isHidden = false
           symbol.apply(to: chevron)
           let box = ax + s.width - 4 + 4
@@ -1610,7 +1809,7 @@ final class LazySearch: NSView {
       if let rightText = option.rightText {
         right.isHidden = false
         right.stringValue = rightText
-        right.textColor = option.disabled ? NSColor.secondaryLabelColor.opacity(0.8) : .labelColor
+        right.textColor = option.disabled ? barSecondaryInk.opacity(0.8) : .labelColor
         let s = right.intrinsicContentSize
         right.frame = CGRect(x: slot(s.width - 4) - 2, y: (height - s.height) / 2, width: s.width, height: s.height)
       } else {
@@ -1620,7 +1819,7 @@ final class LazySearch: NSView {
       if let label, !highlighted {
         kind.isHidden = false
         kind.stringValue = label
-        kind.textColor = NSColor.secondaryLabelColor.opacity(0.6)
+        kind.textColor = barQuietInk(0.6)
         let s = kind.intrinsicContentSize
         kind.frame = CGRect(x: slot(s.width - 4) - 2, y: (height - s.height) / 2, width: s.width, height: s.height)
       } else {
@@ -1642,7 +1841,7 @@ final class LazySearch: NSView {
       if let sub, !sub.isEmpty {
         subtitle.isHidden = false
         subtitle.stringValue = sub
-        subtitle.textColor = option.disabled ? NSColor.secondaryLabelColor.opacity(0.4) : .secondaryLabelColor
+        subtitle.textColor = option.disabled ? NSColor.secondaryLabelColor.opacity(0.4) : barSecondaryInk
         let ss = subtitle.intrinsicContentSize
         let sx = title.frame.maxX - 2 + 5 - 2
         // Its icon 3 pt after it (`IconGlyph`, 12 pt in a 16 pt box, secondary): a workspace's, after its name.
@@ -1650,7 +1849,7 @@ final class LazySearch: NSView {
         subtitleIcon.isHidden = true
         if let spec = option.subtitleIcon,
            let drawn = subtitleIconMemo.get([context.revision, spec, appearance.name, scale], {
-             IconGlyph.draw(spec, .init(color: .secondaryLabelColor, fontSize: 12, size: 16, height: 16),
+             IconGlyph.draw(spec, .init(color: barSecondaryInk, fontSize: 12, size: 16, height: 16),
                                 cache: cache, offline: context.isPrivate, appearance: appearance, scale: scale)
            }) {
           iconRoom = 3 + 16
@@ -1938,9 +2137,9 @@ final class LazySearch: NSView {
       }
       title.font = .systemFont(ofSize: 13)
       site.font = .systemFont(ofSize: 13)
-      site.textColor = .secondaryLabelColor
+      site.textColor = barSecondaryInk
       right.font = .systemFont(ofSize: 12)
-      right.textColor = .secondaryLabelColor
+      right.textColor = barSecondaryInk
       action.font = .systemFont(ofSize: 13, weight: .medium)
     }
 
@@ -2266,7 +2465,7 @@ extension LazySearch {
         chevron.isHidden = true
         action.isHidden = false
         action.stringValue = actionText
-        action.textColor = .secondaryLabelColor
+        action.textColor = barSecondaryInk
         let s = action.intrinsicContentSize
         end -= s.width - 4
         action.frame = CGRect(x: end - 2, y: top + (height - s.height) / 2, width: s.width, height: s.height)
@@ -2282,7 +2481,7 @@ extension LazySearch {
         action.isHidden = !highlighted
       }
       if copyKeys == nil, highlighted {
-        if let symbol = SymbolImages.image("chevron.right", pointSize: 13, weight: .semibold, color: .secondaryLabelColor, appearance: appearance,
+        if let symbol = SymbolImages.image("chevron.right", pointSize: 13, weight: .semibold, color: barSecondaryInk, appearance: appearance,
                                           scale: scale) {
           symbol.apply(to: chevron)
           chevron.frame = CGRect(x: end - 16 + (16 - symbol.size.width) / 2, y: top + (height - symbol.size.height) / 2, width: symbol.size.width,
@@ -2290,7 +2489,7 @@ extension LazySearch {
         }
         end -= 16 + 4
         action.stringValue = actionText
-        action.textColor = .secondaryLabelColor
+        action.textColor = barSecondaryInk
         let s = action.intrinsicContentSize
         end -= s.width - 4
         action.frame = CGRect(x: end - 2, y: top + (height - s.height) / 2, width: s.width, height: s.height)
@@ -2316,7 +2515,7 @@ extension LazySearch {
       answer.frame = CGRect(x: answerX - 2, y: top + (height - a.height) / 2, width: answerWidth + 4, height: a.height)
       // What it answers, from the glyph to 12 pt before the answer (less the ⓘ's room), leading.
       question.stringValue = questionText
-      question.textColor = .secondaryLabelColor
+      question.textColor = barSecondaryInk
       let q = question.intrinsicContentSize
       let questionWidth = questionText.isEmpty ? 0 : max(0, min(q.width - 4, answerX - 12 - textX - infoRoom))
       question.frame = CGRect(x: textX - 2, y: top + (height - q.height) / 2, width: questionWidth + 4, height: q.height)
@@ -2589,6 +2788,22 @@ extension LazySearch {
       /// Not "dimmed" (ViewRectElement's).
       override func isAccessibilityEnabled() -> Bool { true }
     }
+  }
+}
+
+/// A row's inks follow the bar it's in (`LazySearch.secondaryInk`): AppKit's secondary in the panel, the contrast
+/// gate's 62 % on a New Page.
+@MainActor
+extension NSView {
+  fileprivate var barSecondaryInk: NSColor { enclosingLazySearch?.secondaryInk ?? .secondaryLabelColor }
+  fileprivate func barQuietInk(_ share: CGFloat) -> NSColor { enclosingLazySearch?.quietInk(share) ?? NSColor.secondaryLabelColor.opacity(share) }
+  private var enclosingLazySearch: LazySearch? {
+    var next = superview
+    while let view = next {
+      if let bar = view as? LazySearch { return bar }
+      next = view.superview
+    }
+    return nil
   }
 }
 
@@ -2901,7 +3116,7 @@ extension LazySearch {
       var end = width - 8 - 16
       if highlighted && !picking {
         time.isHidden = true
-        if let symbol = SymbolImages.image("chevron.right", pointSize: 13, weight: .semibold, color: .secondaryLabelColor, appearance: appearance,
+        if let symbol = SymbolImages.image("chevron.right", pointSize: 13, weight: .semibold, color: barSecondaryInk, appearance: appearance,
                                           scale: scale) {
           chevron.isHidden = false
           symbol.apply(to: chevron)
@@ -2910,7 +3125,7 @@ extension LazySearch {
         }
         action.isHidden = false
         action.stringValue = actionText
-        action.textColor = .secondaryLabelColor
+        action.textColor = barSecondaryInk
         let s = action.intrinsicContentSize
         end -= 4 + s.width
         action.frame = CGRect(x: end, y: (height - s.height) / 2, width: s.width, height: s.height)
@@ -2920,7 +3135,7 @@ extension LazySearch {
         if let rightText = option.rightText {
           time.isHidden = false
           time.stringValue = rightText
-          time.textColor = .secondaryLabelColor
+          time.textColor = barSecondaryInk
           let s = time.intrinsicContentSize
           end -= s.width - 4
           time.frame = CGRect(x: end - 2, y: (height - s.height) / 2, width: s.width, height: s.height)
@@ -2941,7 +3156,7 @@ extension LazySearch {
       }()
       site.stringValue = highlighted && !passage ? address : option.subtitle ?? ""
       site.lineBreakMode = highlighted && !passage ? .byTruncatingMiddle : .byTruncatingTail
-      site.textColor = .secondaryLabelColor
+      site.textColor = barSecondaryInk
       let available = max(0, end - x)
       let siteMin: CGFloat = highlighted ? 140 : 70
       let ts = title.intrinsicContentSize, ss = site.intrinsicContentSize

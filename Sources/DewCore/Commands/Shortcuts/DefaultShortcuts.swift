@@ -111,9 +111,9 @@ public enum DefaultShortcuts {
     .init(shortcut: Shortcut("n", [.command, .shift]), command: .createPrivateWorkspace, mappedCommand: nil, prompt: "Incognito?", availableInModernMapping: true),
     .init(shortcut: Shortcut("t", .command), command: .newPage, mappedCommand: nil, prompt: "New page?", availableInModernMapping: true),
     .init(shortcut: Shortcut("w", .command), command: .doneActivePage, mappedCommand: nil, prompt: "Done with this page?", availableInModernMapping: true),
-    // ⇧⌘T reopens the page closed last, not Undo (which takes back whatever was done last). Modern's way for it is
-    // Undo (z).
-    .init(shortcut: Shortcut("t", [.command, .shift]), command: .reopenClosedPage, mappedCommand: .undoLastAction, prompt: "Reopen last closed page?", availableInModernMapping: false),
+    // ⇧⌘T: the quick search over the page you're on, in both styles (one meaning per key). Undo (⌘Z, z) takes a close
+    // back, and Reopen closed page keeps its row with no key.
+    .init(shortcut: Shortcut("t", [.command, .shift]), command: .lazySearch, mappedCommand: nil, prompt: "Quick search?", availableInModernMapping: true),
     .init(shortcut: Shortcut("l", .command), command: .editActivePageLink, mappedCommand: nil, prompt: "Edit URL?", availableInModernMapping: true),
     .init(shortcut: Shortcut(.tab, .control), command: .recentPageNext, mappedCommand: .recentPageNext, prompt: "Recent pages?", availableInModernMapping: true),
     .init(shortcut: Shortcut("]", [.command, .shift]), command: .nextPageInActive, mappedCommand: .nextPage, prompt: "Next tab?", availableInModernMapping: false),
@@ -440,7 +440,8 @@ public enum DefaultShortcuts {
     .init(shortcut: Shortcut("n", [.command, .shift]), command: .newPrivateWindow, priority: .reserved),
     .init(shortcut: Shortcut("w", .command), command: .doneActivePage, priority: .reserved),
     .init(shortcut: Shortcut("w", [.command, .shift]), command: .closeWindow, priority: .reserved),
-    .init(shortcut: Shortcut("t", [.command, .shift]), command: .reopenClosedPage, priority: .reserved),
+    // Chrome's ⇧⌘T reopens a tab; Dew's is the quick search over the page (`classic`), before the page as Chrome has it.
+    .init(shortcut: Shortcut("t", [.command, .shift]), command: .lazySearch, priority: .reserved),
     .init(shortcut: Shortcut(.tab, .control), command: .recentPageNext, priority: .reserved),
     .init(shortcut: Shortcut("]", [.command, .shift]), command: .nextPageInActive, priority: .reserved),
     .init(shortcut: Shortcut(.rightArrow, [.command, .option]), command: .nextPageInActive, priority: .reserved),
@@ -511,9 +512,10 @@ public enum DefaultShortcuts {
     return ordered
   }
 
-  /// These run before the page: ⌘T for immediate typing, and the recent-page switcher in both mappings
-  /// The page must not take Tab while Control is held.
+  /// These run before the page: ⌘T for immediate typing, ⇧⌘T's quick search also while a page's field has the keyboard, and
+  /// the recent-page switcher in both mappings. The page must not take Tab while Control is held.
   public static let modernReserved: [(shortcut: Shortcut, command: CommandID)] = [(Shortcut("t", .command), .newPage),
+    (Shortcut("t", [.command, .shift]), .lazySearch),
     (Shortcut(.tab, .control), .recentPageNext), (Shortcut(.tab, [.control, .shift]), .recentPagePrevious)]
 
   /// Modern: underlying + classic aliases available in Modern, as layer-behind shortcuts (but `modernReserved`).

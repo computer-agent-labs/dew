@@ -123,6 +123,7 @@ extension AppState: CommandContext {
   /// The web area that is actually first responder in the key main window (`.app` when native UI or the window
   /// itself has focus); other windows fall back to the workspace's focused pane.
   var focusedArea: FocusArea {
+    if let commandPane { return commandPane }
     if let window, window.isKeyWindow, let responder = window.firstResponder {
       if let area = webArea(containing: responder) { return area }
       // The find bar's field: its page's area, as a page's own field has (⌘W from a side page's bar is done with it).
@@ -141,6 +142,8 @@ extension AppState: CommandContext {
     case .app: return .app
     }
   }
+
+  var sidePageShown: Bool { rightPanel.isShowingOrOpening && rightPanel.sideViewType == .sideWebView }
 
   var isEditableFocused: Bool { focusedTab?.liveState.isEditableFocused ?? false }
   /// The typing ring and "Currently typing" icon show for a page field being typed in (`CommandSettings.showsTypingIndicator`).

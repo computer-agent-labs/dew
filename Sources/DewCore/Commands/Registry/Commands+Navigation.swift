@@ -302,7 +302,7 @@ extension Commands {
         CommandRow(title: "Lazy Search", subtitle: "search your pages or jump to an existing one", icon: .symbol("magnifyingglass"),
                    category: .lazySearch, keywords: "go to page", priority: .medium)
       }) { inv in
-        if inv.modals.modal?.isLazySearch == true { inv.modals.dismissCancelled() } else { inv.env.presentLazySearch(keyboardShortcut: inv.keyboardShortcut) }
+        if inv.env.floatingLazySearchShown { inv.modals.dismissCancelled() } else { inv.env.presentLazySearch(keyboardShortcut: inv.keyboardShortcut) }
       },
 
       CommandDefinition(.editMainPageLink, row: { env in
@@ -318,7 +318,7 @@ extension Commands {
       CommandDefinition(.lazySearchHistory, fixedRow: {
         CommandRow(title: "Search history", icon: .symbol("clock"), category: .lazySearch, priority: .high)
       }) { inv in
-        if inv.modals.modal?.isLazySearch == true {
+        if inv.env.floatingLazySearchShown {
           inv.modals.dismissCancelled()
         } else {
           inv.modals.present(.lazySearch(LazySearchRequest(filter: .history)), keyboardShortcut: inv.keyboardShortcut)
@@ -413,9 +413,9 @@ extension Commands {
         CommandRow(title: "Undo last action", icon: .symbol("arrow.uturn.backward"), category: .navigation, priority: .high)
       }) { inv in inv.context.undo() },
 
-      // ⇧⌘T (Classic) reopens the page closed last, deliberately not Undo: after a page was marked as done and
-      // another moved, Undo takes the move back and the page stays closed. Undo (⌘Z / z) takes back the last action
-      // of any kind.
+      // Reopens the page closed last, deliberately not Undo: after a page was marked as done and another moved, Undo
+      // takes the move back and the page stays closed. Undo (⌘Z / z) takes back the last action of any kind. No key by
+      // default: ⇧⌘T is the quick search's (`DefaultShortcuts.classic`).
       CommandDefinition(.reopenClosedPage, row: { _ in
         CommandRow(title: "Reopen closed page", icon: .symbol("arrow.uturn.backward.square"), category: .navigation,
                    keywords: "reopen last closed tab restore", priority: .medium)
@@ -564,7 +564,7 @@ extension Commands {
         // Its keys in a browser window: that window's Lazy Search, as Space opens it, and again closes it
         // Over a mini-window, and from its command-bar row, the bar it shows over other apps.
         guard inv.keyboardShortcut, inv.env.poppedOutActiveTab == nil else { return inv.context.showQuickSearch() }
-        if inv.modals.modal?.isLazySearch == true { inv.modals.dismissCancelled() } else { inv.env.presentLazySearch(keyboardShortcut: true) }
+        if inv.env.floatingLazySearchShown { inv.modals.dismissCancelled() } else { inv.env.presentLazySearch(keyboardShortcut: true) }
       },
 
       CommandDefinition(.toggleMainPagePopOut, row: { env in
@@ -641,6 +641,18 @@ public extension CommandEnvironment {
       $0.modalID == modals.modalID && ProcessInfo.processInfo.systemUptime - $0.at < timing.newPageAfterNamingKeepsOpen
     } ?? false
     openedAfterNaming = nil
+    if !inSide, isEmbeddedNewPageSearch(modals.modal), case .lazySearch(let request)? = modals.modal {
+      // ⌘T on the New Page's own search, main's or the Side Page's: with text or a mode's chip, the caret goes back to
+      // the field with the text selected; empty, the page is given up for the one before it where there is one (the Side
+      // Page's: the split closes, as its Esc does). Not right after a workspace was named.
+      if rightAfterNaming { return }
+      let model = currentLazySearchModel()
+      let side = request.modifiers?.contains(.side) == true
+      if let model, model.hasSomethingInField || !embeddedNewPageCanGoBack(inSide: side) { return model.requestFieldFocus() }
+      modalCenterLazySearchClickOut(keyboardShortcut: true)
+      modals.dismiss()
+      return
+    }
     if !inSide, case .lazySearch(let request)? = modals.modal {
       // Opened by itself as the new workspace was named: the ⌘T pressed out of habit right behind it doesn't close it.
       if rightAfterNaming { return }
@@ -651,7 +663,8 @@ public extension CommandEnvironment {
     let workspaceTabs = context.currentWorkspaceID.map { context.tabFlags(inWorkspace: $0) } ?? []
     if let fresh = workspaceTabs.first(where: { $0.isFreshNewPage && $0.isInSideView == inSide }) {
       let activeID = inSide ? context.secondaryTabID : context.primaryTabID
-      if activeID != fresh.id { context.goToTab(fresh.id) }
+      // The Side Page still set but the split closed: brought forward too, which opens the split on it.
+      if activeID != fresh.id || (inSide && !context.sidePageShown) { context.goToTab(fresh.id) }
     } else {
       context.newPage(inSide: inSide)
     }

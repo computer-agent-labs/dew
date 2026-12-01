@@ -63,6 +63,8 @@ public final class LazySearchModel {
   @ObservationIgnored private let targetWorkspaceID: UUID?
   /// ⌥⌘N's bar: the addresses it opens go into a mini-window (`LazySearchRequest.opensInMiniWindow`).
   @ObservationIgnored public let opensInMiniWindow: Bool
+  /// What it was opened with: the New Page's own search is told by it (`isNewPagesOwnSearch`).
+  @ObservationIgnored private let openedAs: LazySearchRequest
   public private(set) var text: String
   /// The text isn't what the person typed: input another agent delivered (`dew ui type`, `AgentInput`), or what the bar
   /// opened with (⌘L's address, a search's terms: the page's). Asking Dew with it is not the person's question (no auto
@@ -214,6 +216,8 @@ public final class LazySearchModel {
   public var manualUseSecondaryAction = false
   /// Set once an option ran; the field stops accepting edits.
   public private(set) var disabled = false
+  /// Bumped by `requestFieldFocus`: the field takes the keyboard and selects its text (⌘T on the New Page's own search).
+  public private(set) var fieldFocusRequests = 0
   /// Pages picked in History to remove together, by address (Remove takes the whole page). While any is, every row's
   /// icon is a box, as the sidebar's picks are, and the header says how many.
   public private(set) var historyPicks: Set<URL> = []
@@ -266,6 +270,7 @@ public final class LazySearchModel {
     self.targetTabID = request.tabID
     self.targetWorkspaceID = request.workspaceID
     self.opensInMiniWindow = request.opensInMiniWindow
+    self.openedAs = request
     if filterValue == .history { loadVisits() }
     // The history it read is the one last indexed: the newer one is indexed now, off the main actor, for the next
     // opening (this one keeps its rows).
@@ -462,6 +467,18 @@ public final class LazySearchModel {
     return pressedModifiers.union(lockedModifiers).intersection(allowed)
   }
 
+  /// The highlighted row's action text (the bar's right side): the row's verb, or what the modifiers held do ("Replace
+  /// current page in a Side Page"). The New Page's own search never says Replace (a New Page has nothing to replace):
+  /// there ⇧ opens the pick in a Side Page beside the New Page (`createTab(inSide:)`, or the Side Page's own page taken
+  /// over with ⌥ too), so it reads "Open in a Side Page", and ⌥ alone shows the row's verb.
+  public var highlightedActionText: String {
+    let option = selectedOption
+    guard isNewPagesOwnSearch else { return activeModifiers.actionDescription(actionVerb: verb(for: option)) }
+    if activeModifiers.contains(.side) { return Self.openInSidePageText }
+    return verb(for: option) ?? option?.action.verb ?? "Go"
+  }
+  public static let openInSidePageText = "Open in a Side Page"
+
   public var openInSide: Bool { activeModifiers.contains(.side) }
   public var openHere: Bool { activeModifiers.contains(.here) }
 
@@ -493,8 +510,25 @@ public final class LazySearchModel {
     return placeholder
   }
 
-  /// Modifier chips shown right of the field.
+  /// The New Page's own search (`NewPageSearchLook`, built into the page), not a bar over the window: opened as its page's
+  /// (`LazySearchRequest.newPageID`), whichever window is in front now (behind another window it keeps its look).
+  public var isNewPagesOwnSearch: Bool { env.isNewPageSearchSession(.lazySearch(openedAs)) }
+
+  /// Something is in the field: text, or a mode or site-search chip (the New Page's own search shows its rows then).
+  public var hasSomethingInField: Bool { !text.isEmpty || filterValue != nil || siteSearch != nil }
+
+  /// The New Page's own search frosts its page (`TypingFrost`): it has something in the field. Clearing the field
+  /// ends it; the field's focus, the window going inactive or another bar over the page don't touch it.
+  public var frostsItsNewPage: Bool { isNewPagesOwnSearch && hasSomethingInField }
+
+  /// Modifier chips shown right of the field. The New Page's own search has no ⌥ Replace: there's nothing on a New Page
+  /// to replace.
   public var modifierChips: [LazySearchModifiers] {
+    let chips = offeredModifierChips
+    return isNewPagesOwnSearch ? chips.filter { $0 != .here } : chips
+  }
+
+  private var offeredModifierChips: [LazySearchModifiers] {
     // ⌥⌘N's bar: what's picked always opens in a mini-window (no page to replace, no split screen).
     if opensInMiniWindow { return [] }
     switch filterValue {
@@ -1095,7 +1129,7 @@ public final class LazySearchModel {
       return
     }
     let mayOpenAddress = !tab.isPrivate || opensIntoPrivate
-    // A closed page (Recent Pages) comes back where it was, as Undo and ⇧⌘T bring it, whatever pane, folder or
+    // A closed page (Recent Pages) comes back where it was, as Undo and Reopen closed page bring it, whatever pane, folder or
     // workspace it was closed in, not as a new page here. With a modifier (here, in Side, a copy), or when it can't
     // come back that way, its address opens as any address would. In an incognito workspace only a page closed in that
     // workspace comes back: any other opens here (`opensHere`: nothing jumps out of it).
@@ -1153,7 +1187,7 @@ public final class LazySearchModel {
       // "Jump" only when Enter shows a place as it is; under ⌥ the modifiers say it ("Replace current page").
       let modifiers = pressedModifiers.union(lockedModifiers).intersection(allowedModifiers(for: option))
       if modifiers.contains(.here) { return nil }
-      if modifiers == .side { return "Open in a Side Page" }
+      if modifiers == .side { return Self.openInSidePageText }
       guard modifiers.isEmpty, let target = appTarget(option) else { return "Open" }
       return target.isApplet && loads(option, in: target.tab) ? "Open" : "Jump"
     }
@@ -1907,6 +1941,32 @@ extension LazySearchModel {
     }
     if filterValue != nil, filterValue != .history || !isPickingHistory { filter = nil }
   }
+
+  /// Esc in the New Page's own search (`NewPageSearchLook`): picks let go, then out of a mode (Tab's, a site's search,
+  /// an extension's keyword, a filter), then the text cleared. False when there was nothing to step out of: the next
+  /// Esc is the page's (`CommandEnvironment.modalCenterKeepsLazySearch`).
+  public func stepOutOnEscape() -> Bool {
+    guard !disabled else { return false }
+    if isPickingHistory {
+      cancelHistoryPicks()
+      return true
+    }
+    if siteSearch != nil || omniboxExtension != nil || filterValue != nil {
+      if siteSearch != nil { clearSiteSearch() }
+      if omniboxExtension != nil { setOmniboxExtension(nil) }
+      if filterValue != nil { filter = nil }
+      highlightedIndex = 0
+      return true
+    }
+    guard !text.isEmpty else { return false }
+    searchText = ""
+    textRevision += 1
+    highlightedIndex = 0
+    return true
+  }
+
+  /// Asks the field to take the keyboard back with its text selected (⌘T on the New Page's own search with text).
+  public func requestFieldFocus() { fieldFocusRequests += 1 }
 
   /// Leaves Site Search (the chip's ×, or ⌫ on an empty field).
   public func clearSiteSearch() {

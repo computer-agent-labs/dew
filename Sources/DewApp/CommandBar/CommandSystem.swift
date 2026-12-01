@@ -126,8 +126,20 @@ final class CommandSystem {
     }
     // Tips: the bar that just closed held a few words and nothing was picked (its model outlives it until the next one).
     env.closedLazySearchWasLeftEmpty = { [weak self] in self?.lazySearchSession?.model.wasLeftEmpty ?? false }
-    // A key opened the bar: its card is laid out now, so its field takes the keyboard before the next key is read.
-    monitor.layOutCommandBar = { [weak self] in self?.modalHostingView?.layoutSubtreeIfNeeded() }
+    // A key opened the bar: its card is laid out now, so its field takes the keyboard before the next key is read. The New
+    // Page's own search is laid out in its page card: the modal layer's pass brings the window up to date for a new New
+    // Page, then the page's host lays its bar out (a reused New Page needs no catch-up).
+    monitor.layOutCommandBar = { [weak self] in
+      guard let self else { return }
+      self.modalHostingView?.layoutSubtreeIfNeeded()
+      if self.env.isEmbeddedNewPageSearch(self.env.modals.modal) { NewPageSearchHost.layOutOpening(self.env.modals.modalID) }
+    }
+    // The New Page's own search steps through its model on Esc and ⌘T; onboarding and the tour keep the floating bar.
+    env.currentLazySearchModel = { [weak self] in self?.currentLazySearchModel }
+    env.embeddedNewPageSearchAllowed = { [weak env] in
+      guard let app = env?.context as? AppState else { return true }
+      return app.onboarding == nil && app.hints?.isTourRunning != true
+    }
     env.modalDismissing = { [weak self] modal, next in
       if case .lazySearch = modal {
         self?.cancelCommandPreload()
@@ -413,6 +425,11 @@ final class CommandSystem {
   /// The Lazy Search model of the current presentation (one per `modalID`, so each presentation starts fresh).
   func lazySearchModel(modalID: UUID, request: LazySearchRequest) -> LazySearchModel {
     if let session = lazySearchSession, session.modalID == modalID { return session.model }
+    // The New Page's own search coming back from under another bar or a dialog keeps its model, its text with it.
+    if let kept = NewPageSearchHost.keptModel(for: request, env: env) {
+      lazySearchSession = (modalID, kept)
+      return kept
+    }
     let model = LazySearchModel(env: env, request: request, suggestionsClient: suggestionsClient)
     lazySearchSession = (modalID, model)
     return model

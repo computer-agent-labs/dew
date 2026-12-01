@@ -1327,10 +1327,29 @@ final class RootView: NSView {
   }
 
   private var newPagePrewarmScheduled = false
+  private var searchFrostPrewarmed: (art: String, size: CGSize)?
+
+  /// The New Page's own search shows the picture's frost from its first frame, inside its glass. The main card's frost
+  /// is worked out off the main thread once the window settles, and again for a new picture or size, so ⌘T finds it
+  /// kept. Its blur on a miss is off the main thread too (`NewPage.searchGlass`).
+  func prewarmSearchFrost() {
+    guard let window, !app.isClosed else { return }
+    let look = NewPageLook.look(app.palette)
+    guard let art = look.art else { return }
+    let rect = convert(mainCard.bounds, from: mainCard)
+    let titleBar = bounds.height - window.contentLayoutRect.maxY
+    let reach = max(0, min(rect.minY, titleBar)).rounded()
+    let box = CGSize(width: mainCard.bounds.width, height: mainCard.bounds.height + reach)
+    guard box.width > 0, box.height > 0, searchFrostPrewarmed.map({ $0.art != art || $0.size != box }) ?? true else { return }
+    searchFrostPrewarmed = (art, box)
+    let space = window.colorSpace?.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    NewPage.prewarmSearchFrost(look: look, box: box, scale: window.backingScaleFactor, space: space)
+  }
 
   /// Pre-renders the New Page `.public` Metal gradient off the main thread once the window has settled so the very
   /// first `⌘T` hits `NewPage`'s `IOSurface` cache instead of blocking on GPU sync.
   private func scheduleNewPagePrewarm() {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in MainActor.assumeIsolated { self?.prewarmSearchFrost() } }
     guard !newPagePrewarmScheduled, window != nil,
           GradientPath.chosen == .public, !GradientPath.timesDraws else { return }
     newPagePrewarmScheduled = true

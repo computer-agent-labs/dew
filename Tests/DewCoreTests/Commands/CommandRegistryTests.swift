@@ -343,7 +343,7 @@ final class CommandRegistryTests: XCTestCase {
   func testNewPageAgainGivesTheNewPageUp() {
     env.run(.newPage, keyboardShortcut: true)
     XCTAssertTrue(context.log.contains("newPage(side:false)"))
-    XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest(createLastTab: true)))
+    XCTAssertEqual(env.modals.modal, newPageBar())
     // ⌘T again closes Lazy Search and gives the unused New Page up, as Esc does; a third ⌘T makes a new one.
     let fresh = context.primaryTabID!
     env.run(.newPage)
@@ -353,16 +353,16 @@ final class CommandRegistryTests: XCTestCase {
     context.clearLog()
     env.run(.newPage)
     XCTAssertTrue(context.log.contains("newPage(side:false)"))
-    XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest(createLastTab: true)))
+    XCTAssertEqual(env.modals.modal, newPageBar())
   }
 
   /// Lazy Search opened by itself as a new workspace was named: the ⌘T pressed out of habit right behind it keeps it
   /// open; a later ⌘T closes it as usual.
   func testNewPageRightAfterNamingAWorkspaceKeepsLazySearchOpen() {
     env.newPageAfterNamingWorkspace()
-    XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest(createLastTab: true)))
+    XCTAssertEqual(env.modals.modal, newPageBar())
     env.run(.newPage)
-    XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest(createLastTab: true)), "the habitual ⌘T keeps it open")
+    XCTAssertEqual(env.modals.modal, newPageBar(), "the habitual ⌘T keeps it open")
     env.run(.newPage)
     XCTAssertNil(env.modals.modal, "only that first ⌘T")
     env.timing.newPageAfterNamingKeepsOpen = 0
@@ -373,7 +373,7 @@ final class CommandRegistryTests: XCTestCase {
     // A ⌘T that opened it before the naming's own opening ran: left open.
     env.run(.newPage)
     env.newPageAfterNamingWorkspace()
-    XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest(createLastTab: true)), "already open: left open")
+    XCTAssertEqual(env.modals.modal, newPageBar(), "already open: left open")
     env.modals.dismiss()
     // Opened by itself, closed, another bar opened: ⌘T closes that one.
     env.newPageAfterNamingWorkspace()
@@ -397,7 +397,7 @@ final class CommandRegistryTests: XCTestCase {
     env.run(.newPage)
     XCTAssertFalse(context.log.contains("newPage(side:false)"))
     XCTAssertTrue(context.log.contains { $0.hasPrefix("goToTab(") })
-    XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest(createLastTab: true)))
+    XCTAssertEqual(env.modals.modal, newPageBar())
   }
 
   /// ⌘T on another Lazy Search (⌘L on a page) closes it and touches no page.
@@ -457,6 +457,285 @@ final class CommandRegistryTests: XCTestCase {
     env.modals.clickOut(keyboardShortcut: true)
     XCTAssertNil(env.modals.modal)
     XCTAssertTrue(context.log.contains("closeTab(\(fresh))"))
+  }
+
+  // MARK: The New Page's own search (NewPageSearchLook)
+
+  /// A New Page's bar as ⌘T (or New Side Page) shows it: the page's own search, bound to the New Page its pane shows.
+  private func newPageBar(inSide: Bool = false) -> Modal {
+    .lazySearch(LazySearchRequest(modifiers: inSide ? .side : nil, createLastTab: true,
+                                  newPageID: inSide ? context.secondaryTabID : context.primaryTabID))
+  }
+
+  /// The New Page's own search, open on a fresh New Page, with its model as the app holds it.
+  private func openPageSearch(inSide: Bool = false) -> (page: UUID, model: LazySearchModel) {
+    env.run(inSide ? .newPageInSide : .newPage, keyboardShortcut: true)
+    guard case .lazySearch(let request)? = env.modals.modal else { fatalError("no bar") }
+    let model = LazySearchModel(env: env, request: request)
+    env.currentLazySearchModel = { model }
+    return ((inSide ? context.secondaryTabID : context.primaryTabID)!, model)
+  }
+
+  /// Esc steps out of a mode, then clears the text, then gives the page up for the one before it; a click on the
+  /// picture never closes anything.
+  func testEscOnTheNewPagesOwnSearchStepsOutThenClearsThenGivesThePageUp() {
+    let (page, model) = openPageSearch()
+    XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal))
+    // Nothing on a New Page to replace: ⇧ Side Page only; a bar over the window keeps ⌥ Replace.
+    XCTAssertEqual(model.modifierChips, [.side])
+    XCTAssertEqual(LazySearchModel(env: env, request: LazySearchRequest()).modifierChips, [.here, .side])
+    // Nor does its highlighted row say Replace: ⇧, with ⌥ or without, opens in a Side Page; ⌥ alone shows the
+    // row's own verb. A bar over the window keeps its texts.
+    let floating = LazySearchModel(env: env, request: LazySearchRequest())
+    for locked in [LazySearchModifiers.side, [.here, .side], .here] {
+      model.lockedModifiers = locked
+      floating.lockedModifiers = locked
+      let text = model.highlightedActionText, other = floating.highlightedActionText
+      XCTAssertFalse(text.contains("Replace"), "\(locked): \(text)")
+      if model.activeModifiers.contains(.side) { XCTAssertEqual(text, "Open in a Side Page", "\(locked)") }
+      XCTAssertEqual(other, floating.activeModifiers.actionDescription(actionVerb: floating.verb(for: floating.selectedOption)),
+                     "\(locked): the floating bar's own text")
+      if floating.activeModifiers == [.here, .side] { XCTAssertEqual(other, "Replace current page in a Side Page") }
+    }
+    model.lockedModifiers = []
+    model.searchText = "git"
+    model.filter = .history
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertNil(model.filter, "the first Esc leaves the mode")
+    XCTAssertEqual(model.searchText, "git", "and keeps the text")
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertEqual(model.searchText, "", "the next clears it")
+    XCTAssertNotNil(env.modals.modal)
+    env.modals.clickOut(keyboardShortcut: false)
+    XCTAssertNotNil(env.modals.modal, "a click on the page closes nothing")
+    XCTAssertFalse(context.log.contains("closeTab(\(page))"))
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertNil(env.modals.modal)
+    XCTAssertTrue(context.log.contains("closeTab(\(page))"), "Work has other pages to go back to")
+  }
+
+  /// A sole ordinary New Page, with nowhere to go back to, stays open on Esc.
+  func testEscOnASoleNewPageKeepsIt() {
+    let empty = WorkspaceSummary(title: "Empty", icon: "e", tabCount: 0, lastAccessed: Date())
+    context.workspaces.append(empty)
+    context.currentWorkspaceID = empty.id
+    context.primaryTabID = nil
+    let (page, _) = openPageSearch()
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertNotNil(env.modals.modal)
+    XCTAssertFalse(context.log.contains("closeTab(\(page))"))
+  }
+
+  /// ⌘T on it: with text, the caret goes back to the field with the text selected; empty, the page is given up.
+  func testNewPageOnTheNewPagesOwnSearchSelectsItsTextOrGivesThePageUp() {
+    let (page, model) = openPageSearch()
+    model.searchText = "git"
+    env.run(.newPage, keyboardShortcut: true)
+    XCTAssertEqual(model.fieldFocusRequests, 1, "the field takes the keyboard with its text selected")
+    XCTAssertNotNil(env.modals.modal)
+    XCTAssertFalse(context.log.contains("closeTab(\(page))"))
+    model.searchText = ""
+    env.run(.newPage, keyboardShortcut: true)
+    XCTAssertNil(env.modals.modal)
+    XCTAssertTrue(context.log.contains("closeTab(\(page))"))
+  }
+
+  /// A bar over the New Page's own search (Space's, ⌘K's) closes on Esc without giving the New Page up, and the page's
+  /// search comes back; Space in the page's own field is typed, never a second bar.
+  func testABarOverTheNewPagesOwnSearchClosesAndLeavesThePage() {
+    let (page, _) = openPageSearch()
+    env.run(.lazySearch, keyboardShortcut: true)
+    XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest()), "Space's bar opens over the page's own search")
+    XCTAssertTrue(env.floatingLazySearchShown)
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertNil(env.modals.modal)
+    XCTAssertFalse(context.log.contains("closeTab(\(page))"), "the New Page stays")
+    XCTAssertTrue(env.restoreEmbeddedNewPageSearch())
+    XCTAssertEqual(env.modals.modal, newPageBar())
+    XCTAssertFalse(env.floatingLazySearchShown)
+  }
+
+  /// The typing frost follows what's in the New Page's own field, not its focus: off while empty, on from the
+  /// first key or a mode chip with no text, off once cleared; a bar over a typed page leaves it on (no flicker as Space's
+  /// bar opens and closes over it). The field's focus and the window's state aren't inputs to it (the E2E captures check
+  /// the field letting go while typed); today's bar never frosts.
+  func testTheNewPagesOwnSearchFrostsItsPageWhileSomethingIsTyped() {
+    let (page, model) = openPageSearch()
+    XCTAssertFalse(model.frostsItsNewPage, "focused and empty: the picture clear")
+    model.searchText = "g"
+    XCTAssertTrue(model.frostsItsNewPage, "a key: frosted")
+    model.searchText = ""
+    XCTAssertFalse(model.frostsItsNewPage, "cleared: clear again")
+    model.filter = .history
+    XCTAssertTrue(model.frostsItsNewPage, "a mode chip with no text: frosted")
+    model.filter = nil
+    XCTAssertFalse(model.frostsItsNewPage)
+    model.searchText = "github"
+    env.run(.lazySearch, keyboardShortcut: true)
+    XCTAssertTrue(env.floatingLazySearchShown)
+    XCTAssertTrue(model.frostsItsNewPage, "another bar over the typed page: still frosted")
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertTrue(model.frostsItsNewPage, "that bar closed: still frosted")
+    XCTAssertNotNil(context.tab(page), "a bar over the New Page closing leaves it, with its own search")
+    // A bar over the window: never a page frost.
+    let floating = LazySearchModel(env: env, request: LazySearchRequest())
+    floating.searchText = "github"
+    XCTAssertFalse(floating.frostsItsNewPage)
+  }
+
+  /// A finish that leaves the New Page shown (an on-Mac answer copied) closes this search; the page's search starts again
+  /// as a usable empty field. One that leaves the page (it navigated) brings nothing back.
+  func testAFinishThatLeavesTheNewPageStartsItsSearchAgain() {
+    let (page, model) = openPageSearch()
+    model.searchText = "12*7"
+    XCTAssertTrue(model.copyAnswerAboveBar())
+    XCTAssertNil(env.modals.modal)
+    XCTAssertTrue(env.restoreEmbeddedNewPageSearch(), "still the fresh New Page")
+    XCTAssertEqual(env.modals.modal, newPageBar())
+    env.modals.dismiss()
+    context.navigate(tabID: page, to: URL(string: "https://github.com")!)
+    XCTAssertFalse(env.restoreEmbeddedNewPageSearch(), "a page that navigated isn't a New Page any more")
+  }
+
+  /// Only the focused pane's New Page gets its search back, and its Esc gives up only that pane's page.
+  func testTheNewPagesOwnSearchFollowsItsPane() {
+    env.run(.newPage, keyboardShortcut: true)
+    let main = context.primaryTabID!
+    env.modals.dismiss()
+    context.tabs.append(TabSummary(workspaceID: context.currentWorkspaceID, title: "Docs", url: URL(string: "https://docs.dev"),
+                                   isInSideView: true))
+    env.run(.newPageInSide, keyboardShortcut: true)
+    let side = context.secondaryTabID!
+    XCTAssertEqual(env.modals.modal, newPageBar(inSide: true), "New Side Page: Side's own")
+    env.modals.dismiss()
+    context.focusedArea = .secondary
+    XCTAssertTrue(env.restoreEmbeddedNewPageSearch())
+    XCTAssertEqual(env.modals.modal, newPageBar(inSide: true), "Side's own")
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertTrue(context.log.contains("closeTab(\(side))"))
+    XCTAssertFalse(context.log.contains("closeTab(\(main))"), "the main New Page and its search stay")
+  }
+
+  /// The New Page's own search is its page's: once the page leaves its pane (a sidebar click, a navigation in place, the
+  /// page closed, the split screen closed) the search goes with it, nothing stays up hidden, and ⌘T opens a New Page with
+  /// its own search again.
+  func testTheNewPagesOwnSearchGoesWithItsPage() {
+    let other = context.tabs[0].id
+    // A sidebar click: another page in the pane; the New Page isn't discarded by it.
+    var (page, model) = openPageSearch()
+    model.searchText = "git"
+    context.primaryTabID = other
+    XCTAssertFalse(env.isEmbeddedNewPageSearch(env.modals.modal), "not its page's any more")
+    XCTAssertFalse(env.floatingLazySearchShown, "nor a bar over the page")
+    env.run(.newPage, keyboardShortcut: true)
+    XCTAssertEqual(context.primaryTabID, page, "⌘T: the New Page again")
+    XCTAssertEqual(env.modals.modal, newPageBar(), "with its own search")
+    XCTAssertFalse(context.log.contains("closeTab(\(page))"))
+    // A navigation in place.
+    env.modals.dismiss()
+    (page, model) = openPageSearch()
+    context.navigate(tabID: page, to: URL(string: "https://github.com/new")!)
+    context.clearLog()
+    env.run(.newPage, keyboardShortcut: true)
+    XCTAssertTrue(context.log.contains("newPage(side:false)"), "a new New Page")
+    XCTAssertNotEqual(context.primaryTabID, page)
+    XCTAssertEqual(env.modals.modal, newPageBar())
+    // The page closed (⌘W from its field, a CLI close).
+    page = context.primaryTabID!
+    context.closeTab(page, source: .app, stackUndo: false, userInitiated: true, canUndo: false)
+    context.clearLog()
+    env.run(.newPage, keyboardShortcut: true)
+    XCTAssertTrue(context.log.contains("newPage(side:false)"))
+    XCTAssertEqual(env.modals.modal, newPageBar())
+    // Space over the other page: its floating bar, not the old search toggled away.
+    context.primaryTabID = other
+    env.run(.lazySearch, keyboardShortcut: true)
+    XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest()))
+    // The split screen closed (or another side view in its place): the Side New Page's search goes, and doesn't come back
+    // on the hidden page; the page itself isn't discarded.
+    env.modals.dismiss()
+    let (side, sideModel) = openPageSearch(inSide: true)
+    sideModel.searchText = "doc"
+    context.sidePageShown = false
+    XCTAssertFalse(env.isEmbeddedNewPageSearch(env.modals.modal), "the Side Page isn't shown")
+    XCTAssertTrue(env.dropEmbeddedNewPageSearchIfNotItsPages(), "its search goes")
+    XCTAssertNil(env.modals.modal, "nothing stays up hidden")
+    context.focusedArea = .secondary
+    XCTAssertFalse(env.restoreEmbeddedNewPageSearch(), "nor comes back on the hidden page")
+    XCTAssertFalse(context.log.contains("closeTab(\(side))"))
+    context.sidePageShown = true
+    XCTAssertTrue(env.restoreEmbeddedNewPageSearch(), "the split open again: back")
+    XCTAssertEqual(env.modals.modal, newPageBar(inSide: true))
+    // New Side Page with the split closed: that Side New Page comes back into view (the split opens on it) with its own
+    // search, not a floating bar over main.
+    env.modals.dismiss()
+    context.sidePageShown = false
+    context.clearLog()
+    env.run(.newPageInSide, keyboardShortcut: true)
+    XCTAssertTrue(context.log.contains("goToTab(\(side))"), "the split opens on it")
+    XCTAssertFalse(context.log.contains("newPage(side:true)"))
+    XCTAssertEqual(env.modals.modal, newPageBar(inSide: true))
+  }
+
+  /// ⌘T on the New Page's own search with only a mode's or a site's chip in its field keeps the page and its chip.
+  func testNewPageOnTheNewPagesOwnSearchKeepsAChip() {
+    let (page, model) = openPageSearch()
+    model.filter = .history
+    env.run(.newPage, keyboardShortcut: true)
+    XCTAssertEqual(model.fieldFocusRequests, 1)
+    XCTAssertEqual(model.filter, .history)
+    XCTAssertNotNil(env.modals.modal)
+    XCTAssertFalse(context.log.contains("closeTab(\(page))"))
+  }
+
+  /// Esc on the first empty Side New Page beside a loaded main page gives it up (the split closes, the keyboard back to
+  /// main), as on the floating bar.
+  func testEscOnASideNewPageBesideALoadedPageGivesItUp() {
+    let main = context.primaryTabID!
+    let (side, _) = openPageSearch(inSide: true)
+    XCTAssertEqual(env.modals.modal, newPageBar(inSide: true))
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertNil(env.modals.modal)
+    XCTAssertTrue(context.log.contains("closeTab(\(side))"))
+    XCTAssertFalse(context.log.contains("closeTab(\(main))"))
+  }
+
+  /// The New Page's own search comes back only where it was: on a New Page that showed it (never one a floating bar
+  /// left, Quick's), in the pane it was in when the keyboard is in neither (a bar over a Side New Page closed; each
+  /// window its own), and not while it can't show (onboarding, the tour).
+  func testTheNewPagesOwnSearchComesBackOnlyWhereItWas() {
+    // Quick's New Page with its floating bar closed: no search of its own comes on it.
+    context.newPage(inSide: false)
+    XCTAssertFalse(env.restoreEmbeddedNewPageSearch(), "a New Page no own search showed on")
+    XCTAssertNil(env.modals.modal)
+    // A Side New Page's search under ⇧⌘T's bar, which closes with the keyboard in neither pane: back in Side.
+    context.tabs.append(TabSummary(workspaceID: context.currentWorkspaceID, title: "Docs", url: URL(string: "https://docs.dev"),
+                                   isInSideView: true))
+    _ = openPageSearch()
+    env.modals.dismiss()
+    let (side, _) = openPageSearch(inSide: true)
+    env.run(.lazySearch, keyboardShortcut: true)
+    XCTAssertTrue(env.floatingLazySearchShown)
+    env.modals.dismiss()
+    context.focusedArea = .app
+    XCTAssertTrue(env.restoreEmbeddedNewPageSearch())
+    XCTAssertEqual(env.modals.modal, newPageBar(inSide: true), "the Side Page's, where it was")
+    XCTAssertEqual(context.secondaryTabID, side)
+    // Another window's own search, in its main pane, meanwhile: this window's still comes back in its Side Page.
+    env.modals.dismiss()
+    let other = PreviewCommandContext.sample()
+    env.retarget(to: other)
+    env.run(.newPage, keyboardShortcut: true)
+    XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal), "the other window's own search")
+    env.modals.dismiss()
+    env.retarget(to: context)
+    XCTAssertTrue(env.restoreEmbeddedNewPageSearch())
+    XCTAssertEqual(env.modals.modal, newPageBar(inSide: true), "this window's: still the Side Page's")
+    // Onboarding or the tour: nothing comes back by itself.
+    env.modals.dismiss()
+    env.embeddedNewPageSearchAllowed = { false }
+    XCTAssertFalse(env.restoreEmbeddedNewPageSearch())
+    XCTAssertNil(env.modals.modal, "no floating ⌘T bar by itself")
   }
 
   func testEditTabURLDecodesSearchTermsAndLocksReplace() {
@@ -573,14 +852,29 @@ final class CommandRegistryTests: XCTestCase {
 
   func testClassicTrapShowsAboutShortcuts() {
     context.focusedArea = .app
-    env.run(CommandID("shift command t"))
+    env.run(CommandID("shift command ]"))
     guard case .modalAlert(let content, _) = env.modals.modal else { return XCTFail("expected About Shortcuts") }
-    XCTAssertEqual(content.icon, .shortcuts(["shift", "command", "t"], changedTo: ["z"]))
+    XCTAssertEqual(content.icon, .shortcuts(["shift", "command", "]"], changedTo: env.shortcuts.keycaps(for: .nextPage)))
     XCTAssertEqual(content.buttons.count, 2, "stick to Dew's, or allow Classic")
     content.buttons[1].action()
     XCTAssertEqual(env.shortcuts.mappingMode, .classic)
     XCTAssertEqual(env.shortcuts.shortcuts(for: .undoLastAction).count, 2)
-    XCTAssertEqual(env.shortcuts.shortcuts(for: .reopenClosedPage), [Shortcut("t", [.command, .shift])])
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .nextPageInActive).first, Shortcut("]", [.command, .shift]))
+  }
+
+  /// ⇧⌘T is the quick search over the page you're on in both styles (not a trap, not a New Page): the floating bar.
+  func testShiftCommandTIsTheQuickSearchInBothStyles() {
+    for mode in [ShortcutMappingMode.classic, .modern] {
+      env.setMappingMode(mode)
+      context.focusedArea = .app
+      let shortcut = Shortcut("t", [.command, .shift])
+      let id = env.shortcuts.appMapping.pairs.first { $0.shortcut == shortcut }?.id
+      XCTAssertEqual(id, .lazySearch, "\(mode)")
+      env.run(.lazySearch, keyboardShortcut: true)
+      XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest()), "\(mode): the floating bar over the page")
+      XCTAssertTrue(env.floatingLazySearchShown, "\(mode)")
+      env.modals.dismiss()
+    }
   }
 
   /// More windows on one session: ⌘N / ⇧⌘W, rows in the command bar.

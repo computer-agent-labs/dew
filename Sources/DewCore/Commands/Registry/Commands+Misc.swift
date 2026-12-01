@@ -469,7 +469,7 @@ extension Commands {
     list.append(CommandDefinition(.lazySearchNewDocs, fixedRow: {
       CommandRow(title: "Show quick actions", icon: .symbol("magnifyingglass"), category: .advanced, priority: .high)
     }) { inv in
-      if inv.modals.modal?.isLazySearch == true {
+      if inv.env.floatingLazySearchShown {
         inv.modals.dismissCancelled()
       } else {
         inv.modals.present(.lazySearch(LazySearchRequest(filter: .newDocs)), keyboardShortcut: inv.keyboardShortcut)

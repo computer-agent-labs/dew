@@ -93,6 +93,13 @@ public final class KeyEventPipeline {
 
   private func keyDownDispatch(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> KeyDispatch {
     guard env.allowsBrowserCommands() else { return .passThrough }
+    // The New Page's own search isn't up for this key when its page left the pane, or the keyboard is in the other pane's
+    // page: that page's Esc, single keys and shortcuts are its own (it goes; the New Page keeps its words).
+    if case .webContent(let area) = snapshot.responder, snapshot.miniWindowTabID == nil {
+      env.dropEmbeddedNewPageSearchIfNotItsPages(keyboardIn: area)
+    } else {
+      env.dropEmbeddedNewPageSearchIfNotItsPages()
+    }
     // The person's commands hold keys only where they're commands (the workspace in front, Ask Dew on).
     env.followUserCommands()
     let keys = shortcutCharacters(event)
@@ -253,12 +260,31 @@ public final class KeyEventPipeline {
       return consumed(event)
     }
 
+    // 9a'. The New Page's own field is its page's (the page is the search): a ⌘ key it doesn't type, move, delete or
+    // pick with runs Dew's shortcut there, as a key a page's field passes on (⌘T, ⇧⌘T, ⌘L, ⌘W, ⌘1), on that page and its
+    // pane (the Side Page's ⌘W closes the Side New Page, never main's page); the Edit menu's keys stay the field's. A
+    // floating bar's field keeps them all.
+    if case .textField(true, _) = snapshot.responder, flags.contains(.command),
+       case .lazySearch(let request)? = env.modals.modal, env.isEmbeddedNewPageSearch(env.modals.modal),
+       !Self.fieldEditingKeyCodes.union(Self.fieldPickingKeyCodes).contains(event.keyCode) {
+      let pane: FocusArea = request.modifiers?.contains(.side) == true ? .secondary : .primary
+      let typing = KeyboardFocusSnapshot(window: snapshot.window, responder: .webContent(pane), editableFocused: true)
+      if let match = secondPassMatch(event, snapshot: typing), !Self.fieldEditMenuShortcuts.contains(match.shortcut) {
+        if !(event.isARepeat && DefaultShortcuts.chromeUnrepeated.contains(match.id)) {
+          env.run(match.id, keyboardShortcut: true, eventCharacters: event.characters, isRepeat: event.isARepeat, inPane: pane)
+        }
+        return consumed(event)
+      }
+    }
+
     // 9. Lazy Search field: only ⌥A (voice) and Space on an empty field (closes it) are shortcuts.
     var overrideMapping: ShortcutMappingState?
     if case .textField(true, let isEmpty) = snapshot.responder {
       let eventShortcut = Shortcut(ShortcutKey.fromTranslated(keyCharacter ?? "_"), flags)
       let voice = env.shortcuts.shortcuts(for: .toggleRecordingForAssistant).filter { !env.shortcuts.isDisabled($0) }
-      let space = env.shortcuts.shortcuts(for: .lazySearch).filter { !env.shortcuts.isDisabled($0) && $0 == Shortcut(.space) }
+      // Not in the New Page's own field: Space is typed there, never a second bar.
+      let space = env.isEmbeddedNewPageSearch(env.modals.modal) ? []
+        : env.shortcuts.shortcuts(for: .lazySearch).filter { !env.shortcuts.isDisabled($0) && $0 == Shortcut(.space) }
       guard voice.contains(eventShortcut) || (isEmpty && space.contains(eventShortcut)) else { return .passThrough }
       overrideMapping = env.guaranteedMappingState(snapshot)
     }
@@ -290,7 +316,7 @@ public final class KeyEventPipeline {
       return consumed(event)
     }
 
-    // 13. Chrome's reserved shortcuts (Classic: ⌘T, ⌘W, ⌘N, ⌘⇧N, ⌘⇧T, next / previous page) run before the page,
+    // 13. Chrome's reserved shortcuts (Classic: ⌘T, ⌘W, ⌘N, ⌘⇧N, ⌘⇧T's quick search, next / previous page) run before the page,
     // which never gets them: also while one of its fields is typed in, whatever the "If shortcuts conflict…"
     // preference or the override key (Chrome's `IsReservedCommandOrKey`). Dew's own fields and modals keep them.
     if let dispatch = reservedDispatch(event, keys: keys, snapshot: snapshot) {
@@ -334,6 +360,10 @@ public final class KeyEventPipeline {
   /// Keys a text field moves or deletes with, ⌘ held too (⌘← to the line's start, ⌘⌫ to delete to it): the field's.
   /// ←, →, ↓, ↑, ⌫, ⌦, Home, End, Page Up, Page Down.
   static let fieldEditingKeyCodes: Set<UInt16> = KeyCode.arrows.union([51, 117, 115, 119, 116, 121])
+
+  /// Keys the command bar's field picks or moves between rows and modes with, ⌘ or ⌥ held too: ⏎, the keypad's Enter,
+  /// Tab, Esc.
+  static let fieldPickingKeyCodes: Set<UInt16> = [36, 76, 48, KeyCode.escape]
 
   /// The Edit menu's keys for a field: its selecting, pasteboard, undo and paste-as-plain-text keys.
   private static let fieldEditMenuShortcuts: Set<Shortcut> = editMenuShortcuts.union([

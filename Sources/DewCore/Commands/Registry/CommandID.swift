@@ -142,7 +142,7 @@ public extension CommandID {
   static let moveSidePageUp: CommandID = "moveSidePageUp"
   static let moveSidePageDown: CommandID = "moveSidePageDown"
   static let undoLastAction: CommandID = "undoLastAction"
-  /// ⇧⌘T as the browsers have it: the page marked as done last comes back, whatever was done since.
+  /// The browsers' ⇧⌘T job (Dew's ⇧⌘T is the quick search): the page marked as done last comes back, whatever was done since.
   static let reopenClosedPage: CommandID = "reopenClosedPage"
   static let selectMainPage: CommandID = "selectMainPage"
   static let selectSidePage: CommandID = "selectSidePage"

@@ -49,6 +49,9 @@ enum CommandModalLayer {
   /// only in its own panel.
   static func showsContent(_ modals: ModalCenter, miniWindowTabID: UUID? = nil) -> Bool {
     guard let modal = modals.modal, !modal.isPopup, !modal.isQuickSearch else { return false }
+    // The New Page's own search is drawn in its page card (`NewPageSearchHost`), not over the window.
+    // One whose page just left isn't drawn either: it goes on the next turn (`dropEmbeddedNewPageSearchIfNotItsPages`).
+    if (modals.delegate as? CommandEnvironment)?.isNewPageSearchSession(modal) == true { return false }
     return modals.showingInMiniWindowTabID == miniWindowTabID
   }
 

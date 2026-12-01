@@ -6,6 +6,9 @@ import Observation
 public protocol ModalCenterDelegate: AnyObject {
   /// Lazy Search dismissal cleanup (fresh new pages, hidden special workspaces).
   func modalCenterLazySearchClickOut(keyboardShortcut: Bool)
+  /// Esc or a click out of Lazy Search that doesn't close it: the New Page's own search (`NewPageSearchLook`) steps out
+  /// of a mode or clears its text first, and stays where there's nowhere to go back to.
+  func modalCenterKeepsLazySearch(keyboardShortcut: Bool) -> Bool
   /// "Yes, close pop-up".
   func modalCenterClosePopup()
   /// Toggle an extension popup closed.
@@ -166,6 +169,7 @@ public final class ModalCenter {
       dismiss()
     case .lazySearch(let request):
       if keyboardShortcut, escapeOverride?() == true { return }
+      if delegate?.modalCenterKeepsLazySearch(keyboardShortcut: keyboardShortcut) == true { return }
       // ⌥⌘N's bar floats over another app, and a mini-window's address bar is the mini-window's: closing either leaves
       // the main window's pages and workspace alone.
       if !request.opensInMiniWindow && showingInMiniWindowTabID == nil {

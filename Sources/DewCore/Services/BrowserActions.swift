@@ -59,12 +59,12 @@ public final class BrowserActions {
   @ObservationIgnored internal var practiceSweepGeneration = 0
   /// How many Undo steps found nothing to show and did nothing: a close's whose page is back already (picked from Recent
   /// Pages since), a closed window's whose workspace is in front already or gone (`registerWindowClosed`). Undo
-  /// (`undoPassingOver`) and Reopen closed page (⇧⌘T) pass over them to the step before. `closeUndosRun`: how many
-  /// closes' Undos did their work or refused it (⇧⌘T stops there).
+  /// (`undoPassingOver`) and Reopen closed page pass over them to the step before. `closeUndosRun`: how many
+  /// closes' Undos did their work or refused it (Reopen closed page stops there).
   @ObservationIgnored public private(set) var undosPassedOver = 0
   @ObservationIgnored public private(set) var closeUndosRun = 0
   public static let recentlyClosedLimit = 50
-  /// The undo steps Reopen closed page (⇧⌘T) looks for: a page (or a folder with its pages) marked as done, and a
+  /// The undo steps Reopen closed page looks for: a page (or a folder with its pages) marked as done, and a
   /// Peek closed (`TabRuntime`), which is a page the person just closed too.
   public static let markedAsDoneTitle = "Marked as done"
   public static let peekClosedTitle = "Peek closed"
@@ -270,7 +270,7 @@ public final class BrowserActions {
 
   /// Undo (⌘Z / z): `undoOnce` undoes the top step (and those stacked under it); while what it undid was passed over
   /// (`undosPassedOver`), the step before goes too. A turn that brought a page back ends it, whatever else in its batch
-  /// was passed over (as ⇧⌘T's). Each turn takes at least one step off, so it ends with the stack. The titles undone,
+  /// was passed over (as Reopen closed page's). Each turn takes at least one step off, so it ends with the stack. The titles undone,
   /// for their toasts.
   public func undoPassingOver(_ undoOnce: () -> String?) -> [String] {
     var titles: [String] = []
@@ -610,6 +610,13 @@ public final class BrowserActions {
   func rememberShownBefore(_ newPage: BrowserTab, in workspace: Workspace, inSide: Bool) {
     let shown = inSide ? workspace.secondaryTab : workspace.primaryTab
     let applet = !inSide && workspace === library.currentWorkspace ? library.activeApplet : nil
+    // Still the Side page but out of view (the split closed, Dew Agent, Downloads or an extension's own view in its place),
+    // brought back: it takes the panel from what shows now (nil for an extension's view, as on the first time), and
+    // gives that back.
+    if inSide, shown === newPage, workspace === library.currentWorkspace,
+       fx.rightPanelShown != RightPanelShown(showing: true, view: .sideWebView) {
+      newPage.liveState.panelBeforeNewPage = fx.rightPanelShown
+    }
     guard shown !== newPage || applet != nil else { return }
     if shown !== newPage {
       newPage.liveState.shownBeforeNewPage = shown
@@ -950,7 +957,7 @@ public final class BrowserActions {
   }
 
   /// A closed page picked from Recent Pages comes back where it was, and is shown: its close is undone, whatever was
-  /// done since, as Reopen closed page (⇧⌘T) does for the last one, not opened as a new page in the workspace in front.
+  /// done since, as Reopen closed page does for the last one, not opened as a new page in the workspace in front.
   /// A subpage that went with its page comes back with it. False, with nothing done or said, when it can't come back
   /// this way: closed without an Undo, or kept on its side of the private boundary (its address opens as a new page).
   /// `show: false` leaves the window as it is (Dew Agent's Undo for a close it made: Dew Agent never switches the person's window).
@@ -1011,7 +1018,7 @@ public final class BrowserActions {
   }
 
   /// Clear history: the pages closed lately leave Lazy Search's Recent Pages and its search, as browsers' closed-tabs
-  /// lists go with their history. Their closes' Undo stays: ⌘Z and Reopen closed page (⇧⌘T) still
+  /// lists go with their history. Their closes' Undo stays: ⌘Z and Reopen closed page still
   /// bring them back (each Undo keeps its page).
   public func historyCleared() {
     recentlyClosed = []

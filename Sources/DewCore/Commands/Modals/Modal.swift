@@ -88,10 +88,15 @@ public struct LazySearchRequest: Equatable, Sendable {
   /// ⌥⌘N from another app: the bar floats alone over that app, and an address
   /// it opens goes into a mini-window, as a link from another app (`CommandContext.openInMiniWindow`).
   public var opensInMiniWindow: Bool
+  /// The New Page whose own search this is (`CommandEnvironment.isEmbeddedNewPageSearch`): set only when a New Page's bar
+  /// (`createLastTab`) is shown in its page, never for a floating bar. The search is that page's, in its pane, and goes
+  /// once the page leaves it.
+  public var newPageID: UUID?
   public init(text: String? = nil, filter: LazySearchFilter? = nil, modifiers: LazySearchModifiers? = nil, createLastTab: Bool = false,
-              isPrivate: Bool = false, tabID: UUID? = nil, workspaceID: UUID? = nil, opensInMiniWindow: Bool = false) {
+              isPrivate: Bool = false, tabID: UUID? = nil, workspaceID: UUID? = nil, opensInMiniWindow: Bool = false,
+              newPageID: UUID? = nil) {
     self.text = text; self.filter = filter; self.modifiers = modifiers; self.createLastTab = createLastTab; self.isPrivate = isPrivate
-    self.tabID = tabID; self.workspaceID = workspaceID; self.opensInMiniWindow = opensInMiniWindow
+    self.tabID = tabID; self.workspaceID = workspaceID; self.opensInMiniWindow = opensInMiniWindow; self.newPageID = newPageID
   }
 }
 

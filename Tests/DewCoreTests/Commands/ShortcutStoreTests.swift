@@ -57,7 +57,8 @@ final class ShortcutStoreTests: XCTestCase {
 
   func testModernDefaultsTableSpotChecks() {
     let (store, _) = makeStore()
-    XCTAssertEqual(store.shortcuts(for: .lazySearch), [Shortcut(.space), Shortcut("/")])
+    XCTAssertEqual(store.shortcuts(for: .lazySearch), [Shortcut(.space), Shortcut("/"), Shortcut("t", [.command, .shift])])
+    XCTAssertTrue(store.shortcuts(for: .lazySearch)[2].reserved, "⇧⌘T before the page, also while one of its fields is typed in")
     XCTAssertEqual(store.shortcuts(for: .doneMainPage), [Shortcut("d"), Shortcut("d", .command)])
     XCTAssertEqual(store.shortcuts(for: .lazySearchCommands), [Shortcut("k", .command)])
     XCTAssertEqual(store.shortcuts(for: .nextPage), [Shortcut(.downArrow), Shortcut("j")])
@@ -80,7 +81,7 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertTrue(newPage[0].reserved, "before the page, as in Classic")
     XCTAssertFalse(newPage[0].layerBehind)
     XCTAssertEqual(store.shortcuts(for: .undoLastAction), [Shortcut("z"), Shortcut("z", .command)])
-    XCTAssertNil(store.standardMapping[.reopenClosedPage], "⇧⌘T is Classic's; Modern reopens a page with Undo")
+    XCTAssertNil(store.standardMapping[.reopenClosedPage], "⇧⌘T is the quick search's; Undo reopens a page")
     XCTAssertNil(store.standardMapping[.nextPageInActive], "Sidebar-order browser aliases stay Classic-only")
     // ⇧W first (the one shown), ⌃W, and ⇧⌘N in Modern too.
     XCTAssertEqual(store.shortcuts(for: .createPrivateWorkspace), [Shortcut("w", .shift), Shortcut("w", .control), Shortcut("n", [.command, .shift])])
@@ -95,7 +96,9 @@ final class ShortcutStoreTests: XCTestCase {
     let (store, _) = makeStore(settings)
     XCTAssertTrue(store.conflictingShortcuts.isEmpty, "Classic v1 defaults have zero conflicts")
     XCTAssertEqual(store.shortcuts(for: .undoLastAction), [Shortcut("z"), Shortcut("z", .command)])
-    XCTAssertEqual(store.shortcuts(for: .reopenClosedPage), [Shortcut("t", [.command, .shift])], "⇧⌘T reopens the closed page, not Undo")
+    XCTAssertNil(store.standardMapping[.reopenClosedPage], "no key: ⇧⌘T is the quick search's, Undo takes a close back")
+    XCTAssertEqual(store.shortcuts(for: .lazySearch).last, Shortcut("t", [.command, .shift]))
+    XCTAssertTrue(store.shortcuts(for: .lazySearch).last?.reserved == true, "⇧⌘T before the page, as Chrome's is")
     XCTAssertEqual(store.shortcuts(for: .nextPageInActive), [Shortcut("]", [.command, .shift]),
                                                              Shortcut(.rightArrow, [.command, .option]), Shortcut(.pageDown, .control)])
     XCTAssertEqual(store.shortcuts(for: .previousPageInActive), [Shortcut("[", [.command, .shift]),
@@ -178,7 +181,8 @@ final class ShortcutStoreTests: XCTestCase {
   /// reserved.
   func testModernKeepsItsOrderButNewPageIsReserved() {
     let (store, _) = makeStore()
-    XCTAssertEqual(store.appMapping.pairs.filter { $0.shortcut.reserved }.map(\.id), [.newPage, .recentPageNext, .recentPagePrevious])
+    XCTAssertEqual(store.appMapping.pairs.filter { $0.shortcut.reserved }.map(\.id), [.lazySearch, .newPage, .recentPageNext, .recentPagePrevious],
+                   "⇧⌘T's quick search, ⌘T and the recent pages run before the page")
     XCTAssertEqual(store.appMapping[.newPage]?.first { $0 == Shortcut("t", .command) }?.layerBehind, false)
     XCTAssertEqual(store.appMapping[.createPrivateWorkspace]?.first { $0 == Shortcut("n", [.command, .shift]) }?.layerBehind, true)
     XCTAssertEqual(store.appMapping[.editActivePageLink]?.first { $0 == Shortcut("l", .command) }?.layerBehind, true)
@@ -192,28 +196,58 @@ final class ShortcutStoreTests: XCTestCase {
     var settings = CommandSettings()
     settings.shortcutMappingMode = .classic
     let (store, persistence) = makeStore(settings)
-    store.update(Shortcut("u", [.control, .option]), replacing: nil, for: .reopenClosedPage)
-    XCTAssertEqual(store.appMapping[.reopenClosedPage]?.first { $0 == Shortcut("t", [.command, .shift]) }?.reserved, true)
+    store.update(Shortcut("u", [.control, .option]), replacing: nil, for: .lazySearch)
+    XCTAssertEqual(store.appMapping[.lazySearch]?.first { $0 == Shortcut("t", [.command, .shift]) }?.reserved, true)
     let reloaded = ShortcutStore(settings: CommandSettingsStore(persistence: persistence), remappableOrder: CommandRegistry.standard.remappableOrder,
                                  layoutID: "com.apple.keylayout.French")
-    XCTAssertEqual(reloaded.appMapping[.reopenClosedPage]?.first { $0 == Shortcut("t", [.command, .shift]) }?.reserved, true)
+    XCTAssertEqual(reloaded.appMapping[.lazySearch]?.first { $0 == Shortcut("t", [.command, .shift]) }?.reserved, true)
     XCTAssertEqual(reloaded.appMapping[.nextPageInActive]?.first?.reserved, true)
   }
 
-  /// A remap of Undo saved while ⇧⌘T was Undo's lists ⇧⌘T: in Classic the key is Reopen closed page's now, so Undo
-  /// doesn't hold it or hint it; in Modern (no Reopen closed page key) it stays Undo's, as saved.
-  func testASavedUndoRemapGivesShiftCommandTToReopenClosedPage() {
+  /// A remap of Undo saved while ⇧⌘T was Undo's, or of Reopen closed page while it was that one's, lists ⇧⌘T: the key is
+  /// the quick search's now in both styles, so neither holds it or hints it, unless the quick search's own keys were
+  /// remapped without it.
+  /// A remap of Lazy Search saved before ⇧⌘T was its key reads with ⇧⌘T added, unless the person put ⇧⌘T on another
+  /// command; once this Dew saves its keys, ⇧⌘T taken away stays away.
+  func testASavedUndoOrReopenRemapGivesShiftCommandTToTheQuickSearch() {
+    let commandShiftT = Shortcut("t", [.command, .shift])
+    // The quick search: its defaults, or a remap saved before (Space and ⌃⌥Q).
+    for (mode, savedQuickSearch) in [ShortcutMappingMode.classic, .modern].flatMap({ mode in [false, true].map { (mode, $0) } }) {
+      var settings = CommandSettings()
+      settings.shortcutMappingMode = mode
+      settings.remappedCommands["undoLastAction"] = [Shortcut("u"), commandShiftT, Shortcut("z", .command)]
+      settings.remappedCommands["reopenClosedPage"] = [commandShiftT, Shortcut("u", [.control, .option])]
+      if savedQuickSearch { settings.remappedCommands["lazySearch"] = [Shortcut(.space), Shortcut("q", [.control, .option])] }
+      let (store, persistence) = makeStore(settings)
+      let row = "\(mode), saved quick search: \(savedQuickSearch)"
+      XCTAssertEqual(store.shortcuts(for: .undoLastAction), [Shortcut("u"), Shortcut("z", .command)], "\(row)")
+      XCTAssertEqual(store.shortcuts(for: .reopenClosedPage), [Shortcut("u", [.control, .option])], "\(row)")
+      XCTAssertTrue(store.shortcuts(for: .lazySearch).contains(commandShiftT), "\(row)")
+      XCTAssertEqual(store.appMapping.pairs.first { $0.shortcut == commandShiftT }?.id, .lazySearch, "\(row): ⇧⌘T reaches it")
+      XCTAssertEqual(store.appMapping[.lazySearch]?.first { $0 == commandShiftT }?.reserved, true, "\(row): before the page")
+      XCTAssertTrue(store.conflictingShortcuts.isEmpty, "\(row): no clash the person never made")
+      XCTAssertEqual(store.hintShortcut(for: .undoLastAction), mode == .classic ? Shortcut("z", .command) : Shortcut("u"),
+                     "\(row): the toast's Undo hint isn't ⇧⌘T")
+      XCTAssertEqual(persistence.load()?.remappedCommands["undoLastAction"]?.count ?? 3, 3, "what was saved isn't rewritten")
+      // The quick search given other keys: ⇧⌘T is the saved remaps' again.
+      store.setShortcuts([Shortcut(.space)], for: .lazySearch)
+      XCTAssertEqual(store.shortcuts(for: .reopenClosedPage), [commandShiftT, Shortcut("u", [.control, .option])], "\(row)")
+      XCTAssertFalse(store.shortcuts(for: .lazySearch).contains(commandShiftT), "\(row): taken away stays away")
+    }
+    // ⇧⌘T the person put on another command: an old quick search remap doesn't take it.
     var settings = CommandSettings()
-    settings.shortcutMappingMode = .classic
-    settings.remappedCommands["undoLastAction"] = [Shortcut("u"), Shortcut("t", [.command, .shift]), Shortcut("z", .command)]
-    let (store, persistence) = makeStore(settings)
-    XCTAssertEqual(store.shortcuts(for: .undoLastAction), [Shortcut("u"), Shortcut("z", .command)])
-    XCTAssertEqual(store.shortcuts(for: .reopenClosedPage), [Shortcut("t", [.command, .shift])])
-    XCTAssertEqual(store.hintShortcut(for: .undoLastAction), Shortcut("z", .command), "the toast's Undo hint isn't ⇧⌘T")
-    XCTAssertEqual(persistence.load()?.remappedCommands["undoLastAction"]?.count ?? 3, 3, "what was saved isn't rewritten")
-    store.settings.settings.shortcutMappingMode = .modern
-    store.rebuild()
-    XCTAssertEqual(store.shortcuts(for: .undoLastAction), [Shortcut("u"), Shortcut("t", [.command, .shift]), Shortcut("z", .command)])
+    settings.remappedCommands["lazySearch"] = [Shortcut(.space)]
+    settings.remappedCommands["reloadMainPage"] = [Shortcut("r", .command), commandShiftT]
+    let (store, _) = makeStore(settings)
+    XCTAssertEqual(store.shortcuts(for: .lazySearch), [Shortcut(.space)])
+    XCTAssertTrue(store.shortcuts(for: .reloadPage).contains(commandShiftT))
+    // ⇧⌘T recorded on Reopen closed page or Undo now, the quick search's own keys untouched: theirs, a clash shown.
+    for command in [CommandID.reopenClosedPage, .undoLastAction] {
+      let (recorded, _) = makeStore()
+      recorded.update(commandShiftT, replacing: nil, for: command)
+      XCTAssertTrue(recorded.shortcuts(for: command).contains(commandShiftT), "\(command): recorded now, kept")
+      XCTAssertTrue(recorded.conflictingShortcuts.contains(commandShiftT), "\(command): a clash with the quick search, shown")
+    }
   }
 
   /// A remap recorded in Classic doesn't take Chrome's order into Modern: its kept shortcuts get Modern's.
@@ -221,14 +255,15 @@ final class ShortcutStoreTests: XCTestCase {
     var settings = CommandSettings()
     settings.shortcutMappingMode = .classic
     let (store, _) = makeStore(settings)
-    store.update(Shortcut("u", [.control, .option]), replacing: nil, for: .reopenClosedPage)
+    store.update(Shortcut("u", [.control, .option]), replacing: nil, for: .lazySearch)
     store.update(Shortcut("u", .shift), replacing: nil, for: .newWindow)
     XCTAssertTrue(store.shortcuts(for: .newWindow).contains(Shortcut("u", .shift)))
     XCTAssertEqual(store.appMapping[.newWindow]?.first { $0 == Shortcut("n", .command) }?.reserved, true)
     store.settings.settings.shortcutMappingMode = .modern
     store.rebuild()
-    XCTAssertEqual(store.appMapping[.reopenClosedPage]?.contains(Shortcut("t", [.command, .shift])), true, "the remap keeps ⇧⌘T")
-    XCTAssertEqual(store.appMapping.pairs.filter { $0.shortcut.reserved }.map(\.id), [.newPage, .recentPageNext, .recentPagePrevious], "Modern reserves new page and recent pages")
+    XCTAssertEqual(store.appMapping[.lazySearch]?.contains(Shortcut("t", [.command, .shift])), true, "the remap keeps ⇧⌘T")
+    XCTAssertEqual(Set(store.appMapping.pairs.filter { $0.shortcut.reserved }.map(\.id)), [.newPage, .lazySearch, .recentPageNext, .recentPagePrevious],
+                   "Modern reserves new page, the quick search's ⇧⌘T and recent pages")
     XCTAssertEqual(store.appMapping[.createPrivateWorkspace]?.first { $0 == Shortcut("n", [.command, .shift]) }?.layerBehind, true, "Modern's ⇧⌘N alias")
   }
 
@@ -634,7 +669,8 @@ final class ShortcutStoreTests: XCTestCase {
     let (store, _) = makeStore(layoutID: "com.apple.keylayout.French")
     XCTAssertEqual(store.layoutTable?.layoutKeys, "french,belgian,azerty")
     XCTAssertEqual(store.appMapping[.goToWorkspace(0)], [Shortcut("1", .command)], "digits stay: the & key is 1 (ShortcutKeyCharacters.digit)")
-    XCTAssertEqual(store.appMapping[.lazySearch], [Shortcut(.space), Shortcut(":")])
+    XCTAssertEqual(store.appMapping[.lazySearch], [Shortcut(.space), Shortcut(":"), Shortcut("t", [.command, .shift])],
+                   "⌘ keys aren't moved")
     XCTAssertEqual(store.appMapping[.goBack], [Shortcut("(")])
     // The standard (display) mapping is unchanged.
     XCTAssertEqual(store.standardMapping[.goToWorkspace(0)], [Shortcut("1", .command)])

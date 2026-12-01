@@ -37,8 +37,8 @@ final class PixelMotionSuites: E2ESuiteProvider {
           }
           try await ctx.captureMotion(w, "pixel/modals/bar/open-15ms", appearance: look,
                                       frames: E2EMotionFrames.every(through: 450), before: { PixelMotion.hideCaret(in: w) }) {
-            // ⌘T's bar (`newPageCommand`'s request) without the New Page it makes first: the white page stays behind it.
-            p.env.modals.present(.lazySearch(LazySearchRequest(createLastTab: true)))
+            // The floating bar (Space's request; ⌘T's New Page shows its own search in the page).
+            p.env.modals.present(.lazySearch(LazySearchRequest()))
           }
           await ctx.sleep(0.6)
           p.env.modals.dismiss()

@@ -108,6 +108,9 @@ public final class CommandEnvironment {
   /// The Lazy Search that just closed was left on three words or more with nothing picked (the app's `CommandSystem`
   /// holds its model). What was typed stays there: only the answer comes back.
   public var closedLazySearchWasLeftEmpty: (() -> Bool)?
+  /// The model of the Lazy Search shown now (the app's `CommandSystem` holds it): the New Page's own search steps through
+  /// it on Esc and ⌘T (`modalCenterKeepsLazySearch`, `newPageCommand`).
+  public var currentLazySearchModel: () -> LazySearchModel? = { nil }
 
 
   public init(context: any CommandContext, settingsPersistence: any CommandSettingsPersistence, keyboardLayoutID: String? = nil) {
@@ -218,8 +221,18 @@ public final class CommandEnvironment {
   ///   - source: how it was run, for analytics (`command_used`); nil: its keys, else a button or another control.
   ///   - via: how the person ran it, for Tips (`HintEvent.command`). Nil: by its key (`keyboardShortcut`), else some other
   ///     way. The key pipeline passes `.classicKey` for a classic alias of a command with a Dew key.
+  ///   - pane: the pane whose page's own native field the key came from (the New Page's own search field): the command
+  ///     acts on that page and pane (`CommandContext.commandPane`), as a key typed in the page would. Nil: the keyboard's.
   public func run(_ id: CommandID, keyboardShortcut: Bool = false, eventCharacters: String? = nil, isRepeat: Bool = false,
-                  source: AnalyticsCommandSource? = nil, via: HintVia? = nil) {
+                  source: AnalyticsCommandSource? = nil, via: HintVia? = nil, inPane pane: FocusArea? = nil) {
+    if let pane, context.commandPane != pane {
+      let window = context
+      let before = window.commandPane
+      window.commandPane = pane
+      defer { window.commandPane = before }
+      run(id, keyboardShortcut: keyboardShortcut, eventCharacters: eventCharacters, isRepeat: isRepeat, source: source, via: via)
+      return
+    }
     guard allowsBrowserCommands() || [.showEmojiPicker, .windowFullscreen].contains(id) else { return }
     lastExecutedCommandID = id
     noteRun(id, source: source ?? (keyboardShortcut ? .shortcut : .button))
@@ -232,11 +245,14 @@ public final class CommandEnvironment {
     let via = via ?? (keyboardShortcut ? .key : .other)
     let byKey = via == .key || via == .classicKey
     let pageBefore = listening && byKey && runDepth == 0 ? context.activeTabID : nil
+    // A New Page's own search whose page left meanwhile (a sidebar click) isn't up for the command, nor left up by it (⌘W).
+    if runDepth == 0 { dropEmbeddedNewPageSearchIfNotItsPages() }
     runDepth += 1
     runCount += 1
     definition.perform(CommandInvocation(env: self, keyboardShortcut: keyboardShortcut, eventCharacters: eventCharacters,
                                          isRepeat: isRepeat))
     runDepth -= 1
+    if runDepth == 0 { dropEmbeddedNewPageSearchIfNotItsPages() }
     guard listening else { return }
     hints.report(.command(id, via: via))
     if byKey, runDepth == 0, let page = context.activeTabID, page != pageBefore { hints.pageSwitched(page, via: .key) }
@@ -249,6 +265,8 @@ public final class CommandEnvironment {
   public func run(_ id: CommandID, target: CommandInvocationTarget, in window: (any CommandContext)? = nil,
                   source: AnalyticsCommandSource = .agent) -> Bool {
     guard allowsBrowserCommands(), let definition = definition(id) else { return false }
+    // Last, in the active window's context: an agent's open took the New Page with its own search out of its pane.
+    defer { dropEmbeddedNewPageSearchIfNotItsPages() }
     lastExecutedCommandID = id
     noteRun(id, source: source)
     let active = context
@@ -407,9 +425,129 @@ public final class CommandEnvironment {
     return command == .goToWorkspace(index)
   }
 
-  public func presentLazySearch(inSide: Bool = false, createLastTab: Bool = false, keyboardShortcut: Bool = false) {
-    modals.present(.lazySearch(LazySearchRequest(modifiers: inSide ? .side : nil, createLastTab: createLastTab)), keyboardShortcut: keyboardShortcut)
+  /// `modal` is the New Page's own search (`NewPageSearchLook`): a New Page's bar (`createLastTab`, which only ⌘T, a
+  /// New Page click and New Side Page ask for) bound to its page (`LazySearchRequest.newPageID`), while that page is
+  /// still the fresh New Page its pane shows. The page card shows it, not the modal layer.
+  public func isEmbeddedNewPageSearch(_ modal: Modal?) -> Bool {
+    guard case .lazySearch(let request)? = modal, let page = request.newPageID else { return false }
+    return showsOwnSearch(request, page: page)
   }
+
+  /// A New Page's bar for `page` can be its own search there: not incognito's New Page (its own view, no picture), nor
+  /// during onboarding or the tour (the floating bar), and `page` is the fresh New Page shown in the bar's pane (not
+  /// navigated, closed, popped out or switched away from; the Side Page's only while the split screen shows it).
+  private func showsOwnSearch(_ request: LazySearchRequest, page: UUID) -> Bool {
+    guard context.currentWorkspace?.isPrivate != true, !request.isPrivate, embeddedNewPageSearchAllowed(),
+          request.createLastTab, !request.opensInMiniWindow, request.tabID == nil, request.filter == nil else { return false }
+    let inSide = request.modifiers?.contains(.side) == true
+    guard (inSide ? context.secondaryTabID : context.primaryTabID) == page, !inSide || context.sidePageShown,
+          let tab = context.tab(page) else { return false }
+    return tab.isFreshNewPage && !tab.isPoppedOut
+  }
+
+  /// `modal` was presented as a New Page's own search (`LazySearchRequest.newPageID`): shown in its page, or about to go
+  /// because the page left (`dropEmbeddedNewPageSearchIfNotItsPages`). Never drawn over the window as a floating bar.
+  public func isNewPageSearchSession(_ modal: Modal?) -> Bool {
+    guard case .lazySearch(let request)? = modal else { return false }
+    return request.newPageID != nil
+  }
+
+  /// The app's say: false during onboarding and the tour, which keep the floating bar.
+  public var embeddedNewPageSearchAllowed: () -> Bool = { true }
+
+  /// A Lazy Search over the page is up (Space's, ⇧⌘T's, ⌘K's, ⌘L's, an incognito New Page's): not the New Page's own
+  /// search, which stays under such a bar. The keys that open a bar close only this one.
+  public var floatingLazySearchShown: Bool { modals.modal?.isLazySearch == true && !isNewPageSearchSession(modals.modal) }
+
+  /// The New Page's own search is up but isn't its page's any more, and goes (dismissed: nothing else is discarded, and
+  /// the field keeps its words for the page coming back): its page left the pane (a sidebar or workspace click, a swipe,
+  /// an agent's or the CLI's open, a navigation in place, a tab switch, the page closed, the split screen closed or
+  /// showing something else), or the keyboard is in the other
+  /// pane's page (`keyboardIn`), whose Esc and keys are that page's. True when it went.
+  @discardableResult
+  public func dropEmbeddedNewPageSearchIfNotItsPages(keyboardIn area: FocusArea? = nil) -> Bool {
+    guard case .lazySearch(let request)? = modals.modal, let page = request.newPageID else { return false }
+    let inSide = request.modifiers?.contains(.side) == true
+    let otherPane: FocusArea = inSide ? .primary : .secondary
+    guard !showsOwnSearch(request, page: page) || area == otherPane else { return false }
+    modals.dismiss()
+    return true
+  }
+
+  /// The New Page in this pane can be given up for something to go back to: Quick's way back, a workspace that
+  /// closes when empty, another page of the pane, or, for the Side Page's, the main pane's page (its Esc closes
+  /// the split and the keyboard goes back there). A sole ordinary New Page has nowhere to go.
+  public func embeddedNewPageCanGoBack(inSide: Bool) -> Bool {
+    guard let page = (inSide ? context.secondaryTabID : context.primaryTabID).flatMap({ context.tab($0) }), page.isFreshNewPage,
+          let workspace = context.currentWorkspace else { return false }
+    if workspace.isQuick || workspace.closesWhenEmpty { return true }
+    if inSide, context.primaryTabID != nil { return true }
+    return context.tabs(inWorkspace: workspace.id).contains { $0.id != page.id && $0.isInSideView == inSide && !$0.isPendingDeletion }
+  }
+
+  /// The New Page's own search comes back once nothing is over it: a bar or a dialog over the page closed, or a
+  /// finish left the page shown (an on-Mac answer copied, a setting changed), which starts it again as a usable empty
+  /// field. Only on a New Page that showed its own search (⌘T's, a New Page click's, New Side Page's: never one Quick's
+  /// or onboarding's floating bar left), in the pane that has the keyboard, else the one the last search was in; only
+  /// where the page's own search may show, with no modal up. True when it presented one.
+  @discardableResult
+  public func restoreEmbeddedNewPageSearch() -> Bool {
+    guard modals.modal == nil else { return false }
+    let sideShown = context.secondaryTabID != nil && context.sidePageShown
+    let inSide: Bool
+    switch context.focusedArea {
+    case .primary: inSide = false
+    case .secondary: inSide = sideShown
+    case .app: inSide = sideShown && ownSearch.lastInSide
+    }
+    guard let page = inSide ? context.secondaryTabID : context.primaryTabID, ownSearch.pages.contains(page),
+          ownSearchRequest(inSide: inSide) != nil else { return false }
+    presentLazySearch(inSide: inSide, createLastTab: true)
+    return true
+  }
+
+  /// A click on a New Page's field in `inSide`'s pane: its own search opens there, the New Page's own entry point (a page
+  /// no search was shown on yet too). True when it presented one.
+  @discardableResult
+  public func openEmbeddedNewPageSearch(inSide: Bool) -> Bool {
+    guard modals.modal == nil, ownSearchRequest(inSide: inSide) != nil else { return false }
+    presentLazySearch(inSide: inSide, createLastTab: true)
+    return true
+  }
+
+  /// The New Page's own search for the page `inSide`'s pane shows, when it can be one there (`showsOwnSearch`).
+  private func ownSearchRequest(inSide: Bool) -> LazySearchRequest? {
+    guard let page = inSide ? context.secondaryTabID : context.primaryTabID else { return nil }
+    let request = LazySearchRequest(modifiers: inSide ? .side : nil, createLastTab: true, newPageID: page)
+    return showsOwnSearch(request, page: page) ? request : nil
+  }
+
+  public func presentLazySearch(inSide: Bool = false, createLastTab: Bool = false, keyboardShortcut: Bool = false) {
+    // A New Page's bar is that page's own search where it can be (bound to it), else the floating bar as before.
+    let own = createLastTab ? ownSearchRequest(inSide: inSide) : nil
+    modals.present(.lazySearch(own ?? LazySearchRequest(modifiers: inSide ? .side : nil, createLastTab: createLastTab)),
+                   keyboardShortcut: keyboardShortcut)
+    // The pane's New Page now has its own search: a bar over it closing leaves it, and it comes back there. Pages
+    // gone or used since are forgotten.
+    if let page = own?.newPageID, isEmbeddedNewPageSearch(modals.modal) {
+      let window = ownSearch
+      window.pages = window.pages.filter { context.tab($0)?.isFreshNewPage == true }
+      window.pages.insert(page)
+      window.lastInSide = inSide
+    }
+  }
+
+  /// What this window (its context) remembers of the New Page's own search: the New Pages that showed it
+  /// (`presentLazySearch`: a bar over one closing doesn't give it up, and only they get it back,
+  /// `restoreEmbeddedNewPageSearch`), and whether it last showed in the Side Page (where it comes back when the keyboard is
+  /// in neither pane: a bar or a dialog over a Side New Page closed). Each window its own.
+  private var ownSearch: OwnSearchMemory {
+    if let memory = ownSearchByWindow.object(forKey: context) { return memory }
+    let memory = OwnSearchMemory()
+    ownSearchByWindow.setObject(memory, forKey: context)
+    return memory
+  }
+  private let ownSearchByWindow = NSMapTable<AnyObject, OwnSearchMemory>.weakToStrongObjects()
 
   /// ⌥⌘N from another app: Lazy Search alone, opening what's picked in a mini-window (`LazySearchRequest.opensInMiniWindow`).
   public func presentQuickSearch() {
@@ -420,6 +558,11 @@ public final class CommandEnvironment {
   /// Replace locked (+ Split Screen for side tabs); toggles when identical. The request names the page and its workspace:
   /// what's entered goes to that page, wherever it is (a mini-window).
   public func editTabURL(_ tabID: UUID, keyboardShortcut: Bool = false) {
+    // A New Page showing its own search: that field is its address field; it takes the keyboard, its text selected.
+    if isEmbeddedNewPageSearch(modals.modal), case .lazySearch(let request)? = modals.modal, request.newPageID == tabID {
+      currentLazySearchModel()?.requestFieldFocus()
+      return
+    }
     guard let tab = context.tab(tabID), var text = tab.url?.absoluteString else { return }
     if let terms = settings.settings.preferredSearchEngine.searchTerms(in: text) { text = terms }
     let modifiers: LazySearchModifiers = tab.isInSideView ? [.here, .side] : .here
@@ -515,8 +658,14 @@ public final class CommandEnvironment {
 extension CommandEnvironment: ModalCenterDelegate {
   public func modalCenterLazySearchClickOut(keyboardShortcut: Bool) {
     // Remove the fresh new pages (no undo); Q's goes back to where Q was pressed (`BrowserActions.discardNewPage`); leave an
-    // empty incognito workspace that closes.
-    for tabID in [context.primaryTabID, context.secondaryTabID].compactMap({ $0 }) {
+    // empty incognito workspace that closes. The New Page's own Esc gives up only its pane's page; a bar over a New
+    // Page that showed its own search (Space, ⇧⌘T) leaves it and its search as they are; a New Page with only the
+    // floating bar (Quick's, incognito's, onboarding's, the tour's) goes, as before.
+    var panes = [context.primaryTabID, context.secondaryTabID].filter { $0.map { !ownSearch.pages.contains($0) } ?? false }
+    if isEmbeddedNewPageSearch(modals.modal), case .lazySearch(let request)? = modals.modal {
+      panes = [request.modifiers?.contains(.side) == true ? context.secondaryTabID : context.primaryTabID]
+    }
+    for tabID in panes.compactMap({ $0 }) {
       guard let tab = context.tab(tabID), tab.isFreshNewPage else { continue }
       context.discardNewPage(tabID)
     }
@@ -527,6 +676,16 @@ extension CommandEnvironment: ModalCenterDelegate {
       // page.
       context.leaveEmptyQuick()
     }
+  }
+
+  /// The New Page's own search: a click never closes it (on its picture it keeps the field and the text). Esc steps
+  /// out of a mode, then clears the text, then gives the page up only where there's something to go back to; a sole
+  /// ordinary New Page stays open.
+  public func modalCenterKeepsLazySearch(keyboardShortcut: Bool) -> Bool {
+    guard isEmbeddedNewPageSearch(modals.modal), case .lazySearch(let request)? = modals.modal else { return false }
+    guard keyboardShortcut else { return true }
+    if let model = currentLazySearchModel(), model.stepOutOnEscape() { return true }
+    return !embeddedNewPageCanGoBack(inSide: request.modifiers?.contains(.side) == true)
   }
 
   public func modalCenterClosePopup() { run(.closePopup) }
@@ -719,4 +878,11 @@ public enum IconText {
     guard let prefix else { return titleAndIcon }
     return "\(prefix) \(titleAndIcon)"
   }
+}
+
+/// A window's memory of the New Page's own search (`CommandEnvironment.ownSearch`).
+@MainActor
+private final class OwnSearchMemory {
+  var pages: Set<UUID> = []
+  var lastInSide = false
 }
