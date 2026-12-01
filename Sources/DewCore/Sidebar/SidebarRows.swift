@@ -164,6 +164,8 @@ public enum SidebarRowsBuilder {
   /// mutates the model, so the list keeps one `Base` for a whole drag and only re-projects it per move. The folders'
   /// names, pages and closed state are read when the rows are made (`rows(from:drag:)`), which the list observes too.
   public struct Base {
+    /// The person hid the New Page row (`ButtonLayout.Part.newPageRow`): no New Page rows (the tour's step keeps its own).
+    public var hidesCreatePage = false
     public var primary: [BrowserTab] = []
     public var secondary: [BrowserTab] = []
     /// Main / the split screen has pages (subpages hidden under a closed page too).
@@ -213,12 +215,22 @@ public enum SidebarRowsBuilder {
     return base
   }
 
-  public static func rows(for workspace: Workspace, drag: TabDragSession?, revealLockDropArea: Bool = false) -> [SidebarRow] {
-    rows(from: base(for: workspace), drag: drag, revealLockDropArea: revealLockDropArea)
+  public static func rows(for workspace: Workspace, drag: TabDragSession?, revealLockDropArea: Bool = false,
+                          hidesCreatePage: Bool = false) -> [SidebarRow] {
+    var base = Self.base(for: workspace)
+    base.hidesCreatePage = hidesCreatePage
+    return rows(from: base, drag: drag, revealLockDropArea: revealLockDropArea)
   }
 
-  /// The rows of `base` with the drag projection applied (reads only the drag session, and the folders).
+  /// The rows of `base` with the drag projection applied (reads only the drag session, and the folders), less the New
+  /// Page rows when the person hid them (not in the tour's step, whose rows are its lesson).
   public static func rows(from base: Base, drag: TabDragSession?, revealLockDropArea: Bool = false) -> [SidebarRow] {
+    let rows = allRows(from: base, drag: drag, revealLockDropArea: revealLockDropArea)
+    guard base.hidesCreatePage, !(base.showsSections && drag == nil) else { return rows }
+    return rows.filter { if case .createPage = $0.kind { return false } else { return true } }
+  }
+
+  private static func allRows(from base: Base, drag: TabDragSession?, revealLockDropArea: Bool) -> [SidebarRow] {
     if let hub = base.hub, let workspace = base.workspace { return hubRows(hub, in: workspace, drag: drag) }
     let dragging = drag != nil
 

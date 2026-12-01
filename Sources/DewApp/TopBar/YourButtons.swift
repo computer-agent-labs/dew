@@ -310,7 +310,7 @@ enum YourButtons {
     ]
     // A space goes between two buttons: moved by dragging, or along its place.
     if item != .builtIn(.backForward), !item.isSpace {
-      for other in ButtonLayout.Place.allCases where other != place {
+      for other in ButtonLayout.Place.bars where other != place {
         actions.append(action("Move to the \(other.title.lowercased())") { [weak app] in
           guard let app else { return }
           move(item, from: place, to: other, app: app)

@@ -17,6 +17,9 @@ public enum ButtonEdit: Equatable, Sendable {
   case move(ButtonLayout.Item, in: ButtonLayout.Place, after: ButtonLayout.Item?)
   /// Dew's own buttons, as Reset to default (the person's icons stay).
   case reset
+  /// A part of the sidebar hidden or shown again (`ButtonLayout.Part`).
+  case hidePart(ButtonLayout.Part)
+  case showPart(ButtonLayout.Part)
   /// The icon of a button's command, wherever its buttons and rows are (nil: Dew's own back).
   case icon(ButtonLayout.Item, CommandIcon?)
   /// Dew's own icons for every command (the places stay).
@@ -32,8 +35,8 @@ public enum ButtonEdit: Equatable, Sendable {
   public var verb: String {
     switch self {
     case .add: return "add"
-    case .hide: return "hide"
-    case .show: return "show"
+    case .hide, .hidePart: return "hide"
+    case .show, .showPart: return "show"
     case .move: return "move"
     case .reset: return "reset"
     case .icon: return "icon"
@@ -63,26 +66,50 @@ public struct ButtonEditProblem: Error, Equatable, Sendable, CustomStringConvert
 extension ButtonLayout.Place {
   /// `top`, `pill` (the title pill) or `sidebar`, as `dew buttons --in` takes them, and the names people use for them.
   public static func named(_ text: String) -> ButtonLayout.Place? {
-    let key = text.lowercased().filter { $0.isLetter }
+    var key = text.lowercased().filter { $0.isLetter }
+    if key.hasPrefix("the"), key.count > 3, named(String(key.dropFirst(3))) != nil { key.removeFirst(3) }
     switch key {
     case "top", "topbar", "toolbar": return .topBar
     case "pill", "title", "titlebar", "titlepill", "url", "urlbar", "addressbar": return .titleBar
-    case "sidebar", "side", "sidebarrow": return .sidebar
+    case "sidebar", "side", "sidebarrow", "sidebartop", "topofthesidebar", "sidebarstoprow", "sidebartoprow": return .sidebar
+    case "sidebarbottom", "bottomofthesidebar", "sidebarsbottomrow", "sidebarbottomrow", "bottomrow", "footer", "sidebarfooter",
+         "bottom":
+      return .sidebarBottom
+    case "sidebaractions", "actions", "aboveyourpages", "abovethepages", "abovepages", "rowaboveyourpages", "nexttoclear",
+         "clearrow", "clearline":
+      return .sidebarActions
     default: return nil
     }
   }
 
-  /// `top`, `pill`, `sidebar`.
+  /// `top`, `pill`, `sidebar`, `sidebar-bottom`, `sidebar-actions`.
   public var argument: String {
     switch self {
     case .topBar: return "top"
     case .titleBar: return "pill"
     case .sidebar: return "sidebar"
+    case .sidebarBottom: return "sidebar-bottom"
+    case .sidebarActions: return "sidebar-actions"
     }
   }
 
-  /// In a sentence: "the top bar".
-  var phrase: String { "the \(title.lowercased())" }
+  /// Where a button is, in a sentence: "in the top bar", "at the top of the sidebar", "in the row above your pages".
+  public var inPhrase: String {
+    switch self {
+    case .sidebar, .sidebarBottom: return "at \(phrase)"
+    default: return "in \(phrase)"
+    }
+  }
+
+  /// In a sentence: "the top bar", "the top of the sidebar" (so it reads apart from the sidebar's other two).
+  public var phrase: String {
+    switch self {
+    case .topBar, .titleBar: return "the \(title.lowercased())"
+    case .sidebar: return "the top of the sidebar"
+    case .sidebarBottom: return "the bottom of the sidebar"
+    case .sidebarActions: return "the row above your pages"
+    }
+  }
 }
 
 extension ButtonLayout.BuiltIn {
@@ -98,6 +125,29 @@ extension ButtonLayout.BuiltIn {
     case "link": return .copyLink
     case "sidebarbutton", "sidebartoggle": return .sidebarToggle
     case "search": return .lazySearch
+    case "allworkspacesbutton", "workspaces": return .allWorkspaces
+    case "quick", "quickworkspace", "junk": return .junkDrawer
+    case "agents", "agentsworkspace", "agentshub", "hub": return .agentHub
+    case "recent", "recentworkspace", "lastworkspace", "previousworkspace", "backtoworkspace", "backtolastworkspace": return .recentWorkspace
+    case "plus", "create", "newbutton", "newmenu", "createbutton", "createmenu": return .create
+    case "broom", "organize", "tidybutton": return .tidy
+    case "clearbutton", "cleanup": return .clear
+    default: return nil
+    }
+  }
+}
+
+extension ButtonLayout.Part {
+  /// A part by its id or name, or a name people use for it ("the favorites box", "New Page").
+  public static func named(_ text: String) -> ButtonLayout.Part? {
+    let key = text.lowercased().filter { $0.isLetter }
+    if let part = allCases.first(where: { $0.rawValue.lowercased() == key || $0.title.lowercased().filter(\.isLetter) == key }) { return part }
+    switch key {
+    case "addfavorite", "favorites", "favoritesbox", "addbox", "addfavoritesbox", "theaddfavoritesbox", "thefavoritesbox",
+         "addapplets", "addapplet", "appletsbox":
+      return .addFavorites
+    case "newpage", "thenewpagerow", "newpagebutton", "newpageline", "newtabrow", "newtab":
+      return .newPageRow
     default: return nil
     }
   }
@@ -146,10 +196,11 @@ extension ButtonLayout {
     func name(_ item: Item) -> String { item.isSpace ? "A space" : title(item) }
     func current(_ item: Item) -> Place? { item.isSpace ? nil : Place.allCases.first { items($0).contains(item) } }
     /// The button `after` is followed by in `place` (nil: `after` is last, or none was named).
+    /// The row above the pages takes a button at its start, left of Tidy, when none was named.
     func before(_ after: Item?, in place: Place) throws -> Item? {
-      guard let after else { return nil }
+      guard let after else { return place == .sidebarActions ? items(place).first { !$0.isSpace } : nil }
       let list = items(place)
-      guard let i = list.firstIndex(of: after) else { throw ButtonEditProblem("\(name(after)) isn't in \(place.phrase).") }
+      guard let i = list.firstIndex(of: after) else { throw ButtonEditProblem("\(name(after)) isn't \(place.inPhrase).") }
       return list.indices.contains(i + 1) ? list[i + 1] : nil
     }
     func done(_ summary: String, _ ask: String, _ button: String) -> ButtonEditResult {
@@ -160,9 +211,12 @@ extension ButtonLayout {
       case .full(let place):
         return ButtonEditProblem("\(place.phrase.prefix(1).uppercased() + place.phrase.dropFirst()) is full: it takes \(Self.maxOwnButtons(in: place)) of your own buttons.")
       case .fixed(.sidebarToggle): return ButtonEditProblem("The sidebar button stays at the sidebar's left.")
+      case .fixed(.allWorkspaces): return ButtonEditProblem("All workspaces stays at the bottom of the sidebar, on its left.")
+      case .fixed(.create): return ButtonEditProblem("New stays at the bottom of the sidebar, on its right.")
       case .fixed: return ButtonEditProblem("Back and forward stay at the title bar's left.")
+      case .home(let b): return ButtonEditProblem("\(name(.builtIn(b))) stays \(b.defaultPlace.inPhrase).")
       case .edge: return ButtonEditProblem("A space goes between two buttons.")
-      case .already(let place): return ButtonEditProblem("\(name(item)) is already in \(place.phrase): move it from there.")
+      case .already(let place): return ButtonEditProblem("\(name(item)) is already \(place.inPhrase): move it from there.")
       }
     }
     /// Into `place` before `before`, from wherever it is.
@@ -178,6 +232,16 @@ extension ButtonLayout {
     }
 
     switch edit {
+    case .hidePart(let part):
+      guard !hides(part) else { throw ButtonEditProblem("\(part.title) is already hidden.", refused: false) }
+      layout.set(part, hidden: true)
+      return done("Hid \(part.phrase)", "Hide \(part.phrase)", "Hide")
+
+    case .showPart(let part):
+      guard hides(part) else { throw ButtonEditProblem("\(part.title) is already shown.", refused: false) }
+      layout.set(part, hidden: false)
+      return done("Put back \(part.phrase)", "Put back \(part.phrase)", "Put back")
+
     case .reset:
       guard !placesAreStandard else { throw ButtonEditProblem("Your buttons are already Dew's own.", refused: false) }
       layout = resettingPlaces
@@ -185,6 +249,11 @@ extension ButtonLayout {
 
     case .icon(let item, let icon):
       if item == .builtIn(.backForward) { throw ButtonEditProblem("Back and forward keep their arrows.") }
+      // The sidebar rows' own (a workspace's button, All workspaces, New, Tidy, Clear) draw their own look, and some share
+      // a command with another (the workspaces' buttons and All workspaces): an icon there would land elsewhere.
+      if case .builtIn(let b) = item, !Place.bars.contains(b.defaultPlace) {
+        throw ButtonEditProblem("\(name(item)) keeps its own look in the sidebar.")
+      }
       guard let command = item.command else { throw ButtonEditProblem("Name the button whose icon changes.") }
       let named = name(item)
       guard let icon else {
@@ -225,7 +294,7 @@ extension ButtonLayout {
       }
       if case .builtIn(let b) = item {
         if !b.movable {
-          guard !contains(b) else { throw ButtonEditProblem("\(name(item)) is already shown, in \(b.defaultPlace.phrase).", refused: false) }
+          guard !contains(b) else { throw ButtonEditProblem("\(name(item)) is already shown, \(b.defaultPlace.inPhrase).", refused: false) }
           guard place == nil || place == b.defaultPlace, after == nil else { throw explain(.fixed(b), item) }
           layout.restore(b)
           return done("Put back \(name(item))", "Put back \(name(item))", "Put back")
@@ -233,22 +302,22 @@ extension ButtonLayout {
         if let now = current(item) {
           // No place: where it is (after another button there: a move along its bar).
           let target = place ?? now
-          guard target != now || after != nil else { throw ButtonEditProblem("\(name(item)) is already shown, in \(now.phrase).", refused: false) }
+          guard target != now || after != nil else { throw ButtonEditProblem("\(name(item)) is already shown, \(now.inPhrase).", refused: false) }
           // Asked for somewhere else: that's a move.
           return try moved(item, to: target, after: after)
         }
         if place == nil, after == nil {
           layout.restore(b)
-          return done("Put back \(name(item)) in \(b.defaultPlace.phrase)", "Put back \(name(item)) in \(b.defaultPlace.phrase)", "Put back")
+          return done("Put back \(name(item)) \(b.defaultPlace.inPhrase)", "Put back \(name(item)) \(b.defaultPlace.inPhrase)", "Put back")
         }
         let target = place ?? b.defaultPlace
         try put(item, in: target, before: try before(after, in: target))
-        return done("Put back \(name(item)) in \(target.phrase)", "Put back \(name(item)) in \(target.phrase)", "Put back")
+        return done("Put back \(name(item)) \(target.inPhrase)", "Put back \(name(item)) \(target.inPhrase)", "Put back")
       }
       // A command: one button per command. No place: where it is already, else the top bar's end.
       let target = place ?? current(item) ?? .topBar
       if let now = current(item) {
-        guard now != target || after != nil else { throw ButtonEditProblem("\(name(item)) is already in \(now.phrase).", refused: false) }
+        guard now != target || after != nil else { throw ButtonEditProblem("\(name(item)) is already \(now.inPhrase).", refused: false) }
         // One button per command: asked for somewhere else, it moves there.
         return try moved(item, to: target, after: after)
       }
@@ -258,6 +327,7 @@ extension ButtonLayout {
     case .move(let item, let place, let after):
       guard !item.isSpace else { throw ButtonEditProblem("Name the button to move.") }
       if case .builtIn(let b) = item, !b.movable { throw explain(.fixed(b), item) }
+      if case .builtIn(let b) = item, b.staysHome, place != b.defaultPlace { throw explain(.home(b), item) }
       guard current(item) != nil else {
         if case .builtIn = item { throw ButtonEditProblem("\(name(item)) is hidden: show it first.") }
         throw ButtonEditProblem("\(name(item)) isn't on a bar: add it instead.")

@@ -44,8 +44,13 @@ final class ButtonEditTests: XCTestCase {
     XCTAssertEqual(ButtonLayout.Place.named("pill"), .titleBar)
     XCTAssertEqual(ButtonLayout.Place.named("title-bar"), .titleBar)
     XCTAssertEqual(ButtonLayout.Place.named("sidebar"), .sidebar)
+    XCTAssertEqual(ButtonLayout.Place.named("sidebar-bottom"), .sidebarBottom)
+    XCTAssertEqual(ButtonLayout.Place.named("the bottom of the sidebar"), .sidebarBottom)
+    XCTAssertEqual(ButtonLayout.Place.named("sidebar-actions"), .sidebarActions)
+    XCTAssertEqual(ButtonLayout.Place.named("above your pages"), .sidebarActions)
     XCTAssertNil(ButtonLayout.Place.named("menu"))
-    XCTAssertEqual(ButtonLayout.Place.allCases.map(\.argument), ["top", "pill", "sidebar"])
+    XCTAssertEqual(ButtonLayout.Place.allCases.map(\.argument), ["top", "pill", "sidebar", "sidebar-bottom", "sidebar-actions"])
+    XCTAssertEqual(ButtonLayout.Place.bars, [.topBar, .titleBar, .sidebar], "Customize Buttons' places")
   }
 
   func testBuiltInsByIdNameOrCommonName() {
@@ -57,6 +62,89 @@ final class ButtonEditTests: XCTestCase {
     XCTAssertEqual(ButtonLayout.BuiltIn.named("back and forward"), .backForward)
     XCTAssertEqual(ButtonLayout.BuiltIn.named("focus mode"), .focusMode)
     XCTAssertNil(ButtonLayout.BuiltIn.named("lock page"), "a command, not a built-in")
+    XCTAssertEqual(ButtonLayout.BuiltIn.named("Clear"), .clear)
+    XCTAssertEqual(ButtonLayout.BuiltIn.named("Agent hub"), .agentHub)
+    XCTAssertEqual(ButtonLayout.BuiltIn.named("agents"), .agentHub)
+    XCTAssertEqual(ButtonLayout.BuiltIn.named("New"), .create)
+    XCTAssertEqual(ButtonLayout.Part.named("the favorites box"), .addFavorites)
+    XCTAssertEqual(ButtonLayout.Part.named("New Page"), .newPageRow)
+    XCTAssertNil(ButtonLayout.Part.named("Clear"))
+  }
+
+  // MARK: The sidebar's rows and parts
+
+  func testTheSidebarsRowsTakeTheirOwnAndThreeOfThePersons() throws {
+    // The row above the pages: no after, it goes at the row's start, left of Tidy.
+    let line = try apply(.add(.command(lock), in: .sidebarActions, after: nil))
+    XCTAssertEqual(line.layout.sidebarActions, [.command(lock), .builtIn(.tidy), .builtIn(.clear)])
+    XCTAssertEqual(line.ask, "Add Pin page to the row above your pages?")
+    // The bottom row: before New, which stays at its end.
+    let bottom = try apply(.add(.command(lock), in: .sidebarBottom, after: nil))
+    XCTAssertEqual(bottom.layout.sidebarBottom.last, .builtIn(.create))
+    XCTAssertEqual(bottom.layout.sidebarBottom.dropLast().last, .command(lock))
+    XCTAssertEqual(bottom.summary, "Added Pin page to the bottom of the sidebar")
+    var full = ButtonLayout.standard
+    for id in [CommandID.newPage, .findText, .duplicateMainPage] { XCTAssertTrue(full.add(id, to: .sidebarBottom)) }
+    XCTAssertEqual(problem(.add(.command(lock), in: .sidebarBottom, after: nil), on: full)?.message,
+                   "The bottom of the sidebar is full: it takes 3 of your own buttons.")
+    // A bar's built-in moves into them; theirs stay in their row.
+    let moved = try apply(.move(.builtIn(.lazySearch), in: .sidebarBottom, after: .builtIn(.agentHub)))
+    XCTAssertFalse(moved.layout.sidebar.contains(.builtIn(.lazySearch)))
+    XCTAssertEqual(moved.layout.sidebarBottom, [.builtIn(.allWorkspaces), .builtIn(.recentWorkspace), .builtIn(.junkDrawer),
+                                                .builtIn(.agentHub), .builtIn(.lazySearch), .builtIn(.create)])
+    // The recent workspace hides, comes back and moves along its row, as Dew's workspaces do.
+    let recentHidden = try apply(.hide(.builtIn(.recentWorkspace)))
+    XCTAssertFalse(recentHidden.layout.contains(.recentWorkspace))
+    XCTAssertEqual(try apply(.show(.builtIn(.recentWorkspace), in: nil, after: nil), to: recentHidden.layout).layout, .standard)
+    let recentLast = try apply(.move(.builtIn(.recentWorkspace), in: .sidebarBottom, after: .builtIn(.agentHub)))
+    XCTAssertEqual(recentLast.layout.sidebarBottom, [.builtIn(.allWorkspaces), .builtIn(.junkDrawer), .builtIn(.agentHub),
+                                                     .builtIn(.recentWorkspace), .builtIn(.create)])
+    XCTAssertEqual(problem(.move(.builtIn(.recentWorkspace), in: .topBar, after: nil))?.message,
+                   "Recent workspace stays at the bottom of the sidebar.")
+    XCTAssertEqual(ButtonLayout.BuiltIn.named("last workspace"), .recentWorkspace)
+    XCTAssertEqual(problem(.move(.builtIn(.clear), in: .topBar, after: nil))?.message, "Clear stays in the row above your pages.")
+    XCTAssertEqual(problem(.move(.builtIn(.create), in: .topBar, after: nil))?.message, "New stays at the bottom of the sidebar, on its right.")
+    let along = try apply(.move(.builtIn(.clear), in: .sidebarActions, after: nil), to: line.layout)
+    XCTAssertEqual(along.layout.sidebarActions, [.builtIn(.clear), .command(lock), .builtIn(.tidy)], "along its own row")
+  }
+
+  func testDewsOwnInTheSidebarsRowsHideAndComeBack() throws {
+    let hid = try apply(.hide(.builtIn(.clear)))
+    XCTAssertEqual(hid.layout.sidebarActions, [.builtIn(.tidy)])
+    XCTAssertEqual(problem(.move(.builtIn(.clear), in: .topBar, after: nil), on: hid.layout)?.message,
+                   "Clear stays in the row above your pages.", "where it goes before whether it's hidden")
+    XCTAssertEqual(hid.ask, "Hide Clear?")
+    let back = try apply(.show(.builtIn(.clear), in: nil, after: nil), to: hid.layout)
+    XCTAssertEqual(back.layout, .standard)
+    let corner = try apply(.hide(.builtIn(.allWorkspaces)))
+    XCTAssertEqual(try apply(.show(.builtIn(.allWorkspaces), in: nil, after: nil), to: corner.layout).layout, .standard)
+    XCTAssertEqual(problem(.show(.builtIn(.agentHub), in: .topBar, after: nil), on: try apply(.hide(.builtIn(.agentHub))).layout)?.message,
+                   "Agent hub stays at the bottom of the sidebar.")
+  }
+
+  /// The sidebar rows' own draw their own look, and Dew's workspaces share All workspaces' command: an icon for one would
+  /// land on Show all workspaces' row while the card names the workspace.
+  func testTheSidebarRowsOwnKeepTheirLook() throws {
+    for b in [ButtonLayout.BuiltIn.junkDrawer, .allWorkspaces, .create, .clear] {
+      XCTAssertEqual(problem(.icon(.builtIn(b), .symbol("trash")))?.message, "\(b.title) keeps its own look in the sidebar.")
+    }
+    // Their commands, as the person's buttons, take one.
+    XCTAssertNoThrow(try apply(.icon(.command(.clearWorkspace), .symbol("trash"))))
+  }
+
+  func testThePartsOfTheSidebarHideAndComeBack() throws {
+    let hid = try apply(.hidePart(.newPageRow))
+    XCTAssertTrue(hid.layout.hides(.newPageRow))
+    XCTAssertEqual(hid.ask, "Hide the New Page row?")
+    XCTAssertEqual(hid.summary, "Hid the New Page row")
+    XCTAssertEqual(hid.layout.storage["removed"], ["newPageRow"], "kept by name, as an older build keeps a newer one's")
+    XCTAssertEqual(problem(.hidePart(.newPageRow), on: hid.layout)?.refused, false)
+    let back = try apply(.showPart(.newPageRow), to: hid.layout)
+    XCTAssertEqual(back.layout, .standard)
+    XCTAssertEqual(back.summary, "Put back the New Page row")
+    let both = try apply(.hidePart(.addFavorites), to: hid.layout).layout
+    XCTAssertEqual(both.hiddenParts, [.addFavorites, .newPageRow])
+    XCTAssertEqual(try apply(.reset, to: both).layout, .standard, "reset shows them again")
   }
 
   // MARK: add
@@ -106,7 +194,7 @@ final class ButtonEditTests: XCTestCase {
   func testTheSidebarTakesThree() throws {
     var layout = ButtonLayout.standard
     for id in [CommandID.newPage, .findText, .duplicateMainPage] { XCTAssertTrue(layout.add(id, to: .sidebar)) }
-    XCTAssertEqual(problem(.add(.command(lock), in: .sidebar, after: nil), on: layout)?.message, "The sidebar is full: it takes 3 of your own buttons.")
+    XCTAssertEqual(problem(.add(.command(lock), in: .sidebar, after: nil), on: layout)?.message, "The top of the sidebar is full: it takes 3 of your own buttons.")
   }
 
   func testAddAHiddenBuiltInShowsIt() throws {
@@ -120,7 +208,7 @@ final class ButtonEditTests: XCTestCase {
   }
 
   func testAddABuiltInThatsShownSaysWhereOrMovesIt() throws {
-    XCTAssertEqual(problem(.add(.builtIn(.dewAgent), in: nil, after: nil)), ButtonEditProblem("Ask Dew is already shown, in the sidebar.", refused: false))
+    XCTAssertEqual(problem(.add(.builtIn(.dewAgent), in: nil, after: nil)), ButtonEditProblem("Ask Dew is already shown, at the top of the sidebar.", refused: false))
     let moved = try apply(.add(.builtIn(.dewAgent), in: .titleBar, after: nil))
     XCTAssertEqual(moved.summary, "Moved Ask Dew to the title bar")
     XCTAssertEqual(moved.layout.titleBar.last, .builtIn(.dewAgent))

@@ -128,7 +128,7 @@ final class ButtonEditing {
   /// whose middle is past the pointer; else off the bars. The sidebar's row first: the floating panel lies over the page's
   /// row, whose pill starts just after the band's buttons, under the panel (a drop on the panel's row went to the title bar).
   func target(at point: CGPoint, for drag: Drag) -> Target {
-    for place in [ButtonLayout.Place.sidebar] + ButtonLayout.Place.allCases.filter({ $0 != .sidebar }) {
+    for place in [ButtonLayout.Place.sidebar] + ButtonLayout.Place.bars.filter({ $0 != .sidebar }) {
       guard let bar = barArea(place), bar.insetBy(dx: -8, dy: -10).contains(point) else { continue }
       let frames = itemFrames(place).filter { $0.key != drag.item }.sorted { $0.value.minX < $1.value.minX }
       return .bar(place, before: frames.first { $0.value.midX > point.x }?.key)
@@ -253,6 +253,9 @@ final class ButtonEditing {
       app.toasts.post(Toast(title: "The sidebar button stays at the left", icon: "sidebar.left", iconColorRole: .failure))
     case .fixed:
       app.toasts.post(Toast(title: "Back and forward stay at the left", icon: "chevron.left", iconColorRole: .failure))
+    case .home(let b):
+      // Customize Buttons edits the bars only: this is the sidebar rows' own (Dew Agent and `dew buttons`).
+      app.toasts.post(Toast(title: "\(b.title) stays in \(b.defaultPlace.phrase)", icon: "rectangle.badge.xmark", iconColorRole: .failure))
     case .edge:
       sayWhereSpacesGo(app)
     case .already(let place):
@@ -407,7 +410,7 @@ struct WhenNeededButton: Identifiable, Hashable {
     let layout = app.preferences.buttonLayout
     let env = app.commandSystem?.env
     var out: [WhenNeededButton] = []
-    for place in ButtonLayout.Place.allCases {
+    for place in ButtonLayout.Place.bars {
       for item in layout.items(place) {
         guard let note = note(item, in: place, app: app) else { continue }
         out.append(WhenNeededButton(item: item, place: place, note: note,

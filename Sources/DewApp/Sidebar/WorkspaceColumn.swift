@@ -54,6 +54,8 @@ final class WorkspaceColumn: NSView {
     var sidebarVisible = false
     /// WorkspaceCreateButtonView's `isHighlighted`: a dragged page over the "+" (`hoveredTarget == .newWorkspaceButton`).
     var plusLit = false
+    /// The person hid New (`ButtonLayout.BuiltIn.create`): the "+" goes too, unless there's no workspace of theirs yet.
+    var hidesPlus = false
     var sidebarDragging = false
     /// `SidebarUIState.dropFramesLive`: a drag is on (or `DEW_DROP_FRAMES_ALWAYS=1`), so the drop frames follow.
     var framesLive = false
@@ -71,6 +73,7 @@ final class WorkspaceColumn: NSView {
       self.unprojected = unprojected.map(\.id)
       regular = (app.sidebar.workspaceDrag?.projected(unprojected) ?? unprojected).map(\.id)
       special = visible.filter(\.isSpecial).map(\.id)
+      hidesPlus = !app.preferences.buttonLayout.contains(.create) && !unprojected.isEmpty
       numbers = app.sidebar.showWorkspaceNumbers
       dragging = app.sidebar.workspaceDrag?.draggingWorkspace.id
       sidebarVisible = app.layout.sidebarVisible
@@ -266,9 +269,9 @@ final class WorkspaceColumn: NSView {
       place(id, special: false, y: y, number: shown.numbers && index < 9 ? index + 1 : nil)
       y += Metrics.workspaceTilePitch
     }
-    // NewWorkspaceButton: 1 pt above and below its 3 pt padding; always there.
-    do {
-      plus.isHidden = false
+    // NewWorkspaceButton: 1 pt above and below its 3 pt padding; there unless the person hid New.
+    plus.isHidden = shown.hidesPlus
+    if !shown.hidesPlus {
       LayerMotion.set(plus, frame: CGRect(x: Self.tileInset, y: y + 1, width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize),
                           animation: motion)
       // `hasWorkspaces: !regular.isEmpty`, before the drag projects it; `.pulsing(pulse && sidebarShown)`: only while the

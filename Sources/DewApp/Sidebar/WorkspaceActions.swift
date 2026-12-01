@@ -8,6 +8,11 @@ import DewCore
 /// what it closes (`hoveringCleanUp`).
 ///
 /// While Tidy works the hairline is an oscilloscope's trace and the broom sweeps (`TidyWave`, `TidyBroom`).
+///
+/// Its buttons are a place of the person's buttons (`ButtonLayout.Place.sidebarActions`, Dew Agent and `dew buttons` only):
+/// Tidy and Clear unless hidden, and the person's own (or a bar's built-in moved here) drawn as the broom is, in the
+/// layout's order, ending at the line's trailing edge. Those that don't leave the line 24 pt aren't drawn, the leftmost
+/// first.
 @MainActor
 final class WorkspaceActions: NSView {
   private let app: AppState
@@ -19,6 +24,9 @@ final class WorkspaceActions: NSView {
   private let clear = ChipButton(kind: .clear)
   private var observation: StateObservation?
   private var toolTips: [ToolTip] = []
+  /// The person's own buttons on the line (and a bar's built-ins moved here), by item.
+  private var ownChips: [ButtonLayout.Item: ChipButton] = [:]
+  private var ownTips: [ButtonLayout.Item: ToolTip] = [:]
   /// The workspace whose line it is (a list's own, a swipe's neighbour); nil: the current one.
   var workspace: Workspace? {
     didSet {
@@ -89,6 +97,44 @@ final class WorkspaceActions: NSView {
     observe()
   }
 
+  /// The chips for the person's own buttons, made and dropped as the layout changes (`syncLabels`, from `observe`).
+  private func syncOwnChips() {
+    var old = ownChips
+    for item in shown.order where !item.isSpace && !Self.isLineOwn(item) {
+      let icon = shown.icons[item] ?? .symbol("command")
+      if let chip = old.removeValue(forKey: item) {
+        chip.icon = icon
+        continue
+      }
+      let chip = ChipButton(kind: .icon)
+      chip.icon = icon
+      chip.setAccessibilityLabel(BarButtons.title(item, app: app))
+      chip.setAccessibilityIdentifier("sidebar.actions.\(item.token)")
+      ViewAnchors.tag(chip, "sidebar.actions.\(item.token)")
+      if case .builtIn(let b) = item, let anchor = b.anchorID { ViewAnchors.anchor(chip, anchor) }
+      chip.action = { [weak app] in if let app { BarButtons.run(item, app: app) } }
+      chip.canHover = { [weak app] in app.map { !$0.sidebar.isDragging && !$0.workspaceRow.coversActionsRow } ?? false }
+      addSubview(chip)
+      ownChips[item] = chip
+      ownTips[item] = ToolTip(on: chip, app: app, side: .trailing) { [weak app] in
+        guard let app, !app.workspaceRow.coversActionsRow else { return [] }
+        if case .builtIn(let b) = item { return [BarButtons.toolTip(b, app: app)] }
+        let env = app.commandSystem?.env
+        let shortcut = item.command.flatMap { id in env?.row(id).flatMap { env?.rowShortcutStrings(id, row: $0) } } ?? []
+        return [DewToolTip(BarButtons.title(item, app: app), shortcut: shortcut)]
+      }
+    }
+    for (item, gone) in old {
+      gone.removeFromSuperview()
+      ownChips[item] = nil
+      ownTips[item]?.dismiss()
+      ownTips[item] = nil
+    }
+  }
+
+  /// Tidy and Clear: the line's own, drawn by their own chips.
+  private static func isLineOwn(_ item: ButtonLayout.Item) -> Bool { item == .builtIn(.tidy) || item == .builtIn(.clear) }
+
   /// Watches what the line shows, for its workspace now, and keeps it: `layout()` reads only `shown`.
   private func observe() {
     observation?.cancel()
@@ -137,6 +183,9 @@ final class WorkspaceActions: NSView {
     var accent = NSColor.clear
     /// The frame under the line: Clear's hover words are read against it.
     var frame = NSColor.clear
+    /// The line's buttons that show now, in order (`ButtonLayout.Place.sidebarActions`), and the person's own glyphs.
+    var order: [ButtonLayout.Item] = [.builtIn(.tidy), .builtIn(.clear)]
+    var icons: [ButtonLayout.Item: IconSpec] = [:]
   }
 
   private var shown = Shown()
@@ -148,6 +197,20 @@ final class WorkspaceActions: NSView {
     shown.lockedSectionSetting = app.preferences.lockedSectionEnabled
     shown.lockedSection = shown.lockedSectionSetting
     shown.endsHover = app.sidebar.isDragging || app.workspaceRow.coversActionsRow || !app.layout.sidebarVisible
+    shown.order = ButtonLayout.spacedOut(app.preferences.buttonLayout.items(.sidebarActions).filter { item in
+      switch item {
+      case .builtIn(.tidy), .builtIn(.clear), .space: return true
+      case .builtIn(let b):
+        guard BarButtons.applies(b, app: app) else { return false }
+        shown.icons[item] = BarButtons.rowGlyph(item, app: app)
+        return true
+      case .command(let id):
+        guard BarButtons.runs(id, app: app) else { return false }
+        shown.icons[item] = BarButtons.rowGlyph(item, app: app)
+        return true
+      case .unknown: return false
+      }
+    })
     guard let ws = workspace ?? app.currentWorkspace else { return shown }
     shown.workspace = ws.id
     // (Not in Quick: nothing is locked there.)
@@ -170,6 +233,7 @@ final class WorkspaceActions: NSView {
 
   /// The row's and its buttons' words to accessibility (unnamed with Classic sidebar on, as before the Locked section).
   private func syncLabels() {
+    syncOwnChips()
     setAccessibilityLabel(shown.lockedSectionSetting ? "Pinned pages are above this line" : "")
     clear.setAccessibilityHelp(shown.lockedSectionSetting ? "Closes this workspace's unpinned pages. Pinned pages, above the line, stay."
                                                           : "Closes this workspace's unpinned pages.")
@@ -206,7 +270,7 @@ final class WorkspaceActions: NSView {
       dropHint.isHidden = false
       dropHint.frame = bounds
       dropHint.show(targeted: shown.dropHintTargeted, accent: shown.accent)
-      for view in [broom, clear, lockMark] as [NSView] { view.isHidden = true }
+      for view in [broom, clear, lockMark] as [NSView] + Array(ownChips.values) { view.isHidden = true }
       // The hint takes the wave's and the broom's place: they're made again after the drag (the wave draws in again if
       // Tidy still works; a plain line if it finished meanwhile, with no ring-down).
       wave.layer.isHidden = true
@@ -217,22 +281,42 @@ final class WorkspaceActions: NSView {
       return
     }
     dropHint.isHidden = true
-    clear.isHidden = false
     clear.isEnabled = shown.clearEnabled
     clear.ground = shown.frame
-    let clearWidth = clear.intrinsicContentSize.width
-    clear.frame = CGRect(x: trailing - clearWidth, y: 0, width: clearWidth, height: height)
-    var buttonsStart = clear.frame.minX
-    broom.isHidden = !shown.showsBroom
-    if shown.showsBroom {
-      broom.sweeping = shown.tidying && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && AnimationPolicy.app.enabled
-      broom.isEnabled = shown.tidying || shown.canTidy
-      broom.frame = CGRect(x: clear.frame.minX - 4 - 26, y: 0, width: 26, height: height)
-      buttonsStart = broom.frame.minX
+    broom.sweeping = shown.tidying && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && AnimationPolicy.app.enabled
+    broom.isEnabled = shown.tidying || shown.canTidy
+    // From the trailing edge, in the layout's order read backwards: each button 4 pt from the next, a space a broom's
+    // room. Main's line (Tidy, Clear) is Clear at the edge and the broom 4 pt before it. One that would leave the line
+    // under 24 pt isn't drawn, nor any left of it.
+    let lineLeast = leading + 7 + (shown.pagesAbove ? Metrics.faviconSize + 6 : 0) + 24 + 8
+    var x = trailing
+    var placed = Set<ObjectIdentifier>()
+    var full = false
+    for item in shown.order.reversed() {
+      let view: ChipButton?
+      switch item {
+      case .builtIn(.clear): view = clear
+      case .builtIn(.tidy): view = shown.showsBroom ? broom : nil
+      case .space: view = nil
+      default: view = ownChips[item]
+      }
+      let width = view.map { $0 === clear ? $0.intrinsicContentSize.width : 26 } ?? 26
+      let start = x - width - (x < trailing ? 4 : 0)
+      if full || start < lineLeast {
+        full = true
+        continue
+      }
+      if let view {
+        view.frame = CGRect(x: start, y: 0, width: width, height: height)
+        placed.insert(ObjectIdentifier(view))
+      }
+      x = start
     }
+    for view in [clear, broom] + Array(ownChips.values) { view.isHidden = !placed.contains(ObjectIdentifier(view)) }
+    let buttonsStart = x
     // Tidy and Clear's width (`onGeometryChange` on their `HStack`): the list keeps them out of the hover that reveals
     // "Drop here to lock" (`TabListController.lockDropAreaHoverTarget`). Not observed (`@ObservationIgnored`).
-    let buttonsWidth = clear.frame.maxX - buttonsStart
+    let buttonsWidth = trailing - buttonsStart
     if abs(app.sidebar.actionsButtonsWidth - buttonsWidth) > 0.5 { app.sidebar.actionsButtonsWidth = buttonsWidth }
     // With pages above it the line starts with the lock, in a favicon's box, 7 pt in; the line 6 pt after it.
     let above = shown.pagesAbove
@@ -265,7 +349,11 @@ final class WorkspaceActions: NSView {
   final class ChipButton: NSView, HoversUnderModal {
     /// The first click into a window that isn't key (or with Dew behind) presses it.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    enum Kind { case broom, clear }
+    /// `icon`: one of the person's own buttons (or a bar's built-in moved here), drawn as the broom is.
+    enum Kind { case broom, clear, icon }
+    /// `icon`'s glyph.
+    var icon: IconSpec? { didSet { if icon != oldValue { iconDrawnFor = nil; needsLayout = true } } }
+    private var iconDrawnFor: (IconSpec, NSAppearance.Name, CGFloat)?
     let kind: Kind
     var action: (() -> Void)?
     var onHover: ((Bool) -> Void)?
@@ -306,11 +394,11 @@ final class WorkspaceActions: NSView {
       } else {
         glyph.actions = ["contents": NSNull()]
         layer?.addSublayer(glyph)
-        layer?.addSublayer(sweep.layer)
+        if kind == .broom { layer?.addSublayer(sweep.layer) }
       }
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
-      setAccessibilityLabel(kind == .clear ? "Clear" : "Tidy")
+      if kind != .icon { setAccessibilityLabel(kind == .clear ? "Clear" : "Tidy") }
       Pointer.button(self) { [weak self] in self.map { $0.isEnabled && !$0.sweeping } ?? false }
     }
 
@@ -345,6 +433,24 @@ final class WorkspaceActions: NSView {
           ? NSColor.mildDanger.readable(on: NSColor.mildDanger.opacity(0.12).flattened(over: ground)) : .mildDanger
         label.textColor = hovering ? danger : NSColor.labelColor.opacity(0.65)
         chip.backgroundColor = NSColor.mildDanger.opacity(hovering ? 0.12 : 0).cgColor(in: appearance)
+      } else if kind == .icon {
+        // The broom's look: a 15 pt glyph in its 26 pt box, primary at 65 %, 90 % hovered over a primary 8 % chip.
+        chip.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.08 : 0).cgColor(in: appearance)
+        chip.opacity = isEnabled ? 1 : 0.45
+        let scale = window?.backingScaleFactor ?? 2
+        if let icon, iconDrawnFor.map({ $0.0 != icon || $0.1 != appearance.name || $0.2 != scale }) ?? true {
+          iconDrawnFor = (icon, appearance.name, scale)
+          let style = IconGlyph.Style(color: .labelColor, fontSize: 13, size: 15, height: 15, imageCornerRadius: 3, templateRendering: true)
+          if let drawn = IconGlyph.draw(icon, style, cache: nil, offline: true, appearance: appearance, scale: scale) {
+            drawn.apply(to: glyph)
+            glyph.contentsScale = scale
+            glyph.bounds = CGRect(origin: .zero, size: drawn.frame.size)
+          } else {
+            glyph.contents = nil
+          }
+        }
+        glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        glyph.opacity = hovering ? 0.9 : 0.65
       } else {
         chip.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.08 : 0).cgColor(in: appearance)
         // On whole pixels (at 5.5, 3.5 pt the broom was blurred).

@@ -651,7 +651,7 @@ final class WorkspaceColumnPreview: NSView {
     actions.show(shown.actions)
     for row in rows { row.removeFromSuperview() }
     rows = []
-    let built = SidebarRowsBuilder.rows(for: workspace, drag: nil)
+    let built = SidebarRowsBuilder.rows(for: workspace, drag: nil, hidesCreatePage: app.preferences.buttonLayout.hides(.newPageRow))
       .prefix(max(1, Int(size.height / Metrics.tabRowPitch) + 1))
     actions.isHidden = shown.lockedSection
     for (index, row) in built.enumerated() {

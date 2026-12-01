@@ -41,6 +41,17 @@ final class StickyCreatePageRowTests: XCTestCase {
     XCTAssertEqual(StickyCreatePageRow.anchors(in: rows), [.init(section: .main, row: 0, count: 2)], "the hairline and the button, one unit")
   }
 
+  /// The person hid the New Page row (`ButtonLayout.Part.newPageRow`, through Dew Agent): no New Page rows in either section,
+  /// so nothing pins; the tour's step keeps its own.
+  func testTheNewPageRowHiddenLeavesNoButton() {
+    tab("a"); tab("s1", side: true)
+    let rows = SidebarRowsBuilder.rows(for: ws, drag: nil, hidesCreatePage: true)
+    XCTAssertEqual(kinds(rows), ["header.main", "actions", "tab", "header.side", "tab"])
+    XCTAssertEqual(StickyCreatePageRow.anchors(in: rows), [])
+    ws.liveState.showsSections = true
+    XCTAssertTrue(kinds(SidebarRowsBuilder.rows(for: ws, drag: nil, hidesCreatePage: true)).contains("create.main"), "the tour's step")
+  }
+
   func testTheLockedSectionIsAboveTheHairlineAndTheButtonUnderIt() {
     tab("a"); let l = tab("l", locked: true); tab("b")
     let rows = rows()

@@ -209,6 +209,10 @@ final class Sidebar: NSView {
   /// the recent one comes and goes.
   private var bottomWorkspaces: [SidebarBottomWorkspaceButton] = []
   private var bottomObservation: StateObservation?
+  /// The bottom row as the person set it (`ButtonLayout.Place.sidebarBottom`): which of Dew's own show, in what order,
+  /// and the person's own buttons between the corners (`SidebarBottomButtons`); with the workspace column, the person's
+  /// own alone, in a row of their own at the bottom.
+  private var bottomButtons: SidebarBottomButtons!
   /// This window has a workspace to list (`updateWorkspace`): the corner buttons show only then.
   private var hasWorkspace = false
   /// The workspace row on with no workspace yet (SidebarView's `else if row`): the column's "+" was the way to make one, so
@@ -247,6 +251,8 @@ final class Sidebar: NSView {
     addSubview(actionsRow)
     addSubview(list)
     addSubview(panelHeader)
+    bottomButtons = SidebarBottomButtons(app: app, host: self)
+    bottomButtons.changed = { [weak self] in self?.needsLayout = true }
     // (The window's list is `app.dragController.tabList` once it's laid out: `layout()`.)
     TabListController.listen(controller)  // `tabRow.row.<page>` from this window's list (UIAnchors.resolvers)
     ViewAnchors.anchor(self, "sidebar")  // the sidebar's UI anchor (every build: Help's guides)
@@ -392,8 +398,10 @@ final class Sidebar: NSView {
     var shown = Shown(rowOn: app.workspaceRow.isOn, rowFrame: app.workspaceRow.rowFrame, lockedSection: locked)
     shown.fullScreen = app.isFullScreen
     if let workspace, app.actions.showsApplets(in: workspace) {
-      shown.showsApplets = true
       shown.appletCount = app.library.applets(for: workspace).count
+      // "Add favorites" hidden (`ButtonLayout.Part.addFavorites`): with none, nothing shows there (a page's
+      // menu still pins it).
+      shown.showsApplets = shown.appletCount > 0 || !app.preferences.buttonLayout.hides(.addFavorites)
     }
     // (What `titleToList` reads matters only with the Locked section, so it's read only then.)
     if locked { shown.titleToList = workspace.map { Self.titleToList(of: $0) } ?? Self.titleToActions }
@@ -629,6 +637,7 @@ final class Sidebar: NSView {
       cornerCreate?.resetHover()
       cornerAllWorkspaces?.resetHover()
       for button in bottomWorkspaces { button.resetHover() }
+      bottomButtons?.resetHover()
     }
     if shown { shownPlacement = current }
     // SidebarView's frame and the column in it move on the change's curve (locking or floating the panel on screen), with
@@ -979,9 +988,92 @@ final class Sidebar: NSView {
     return (left, max(0, c.maxX - 8 - (onRight ? tiles : 0) - left))
   }
 
-  private func slotBottom(_ c: CGRect) -> CGFloat {
-    showsCorners ? c.maxY - 8 - SidebarCornerButton.cell - 6 : c.maxY - 8
+  /// The bottom row (`ButtonLayout.Place.sidebarBottom`): All workspaces at the column's left and New (the "+") at its
+  /// right, on the bottom margin, each unless the person hid it; between them, as one group 4 pt apart centred in the room
+  /// the two corners leave (whether they show or not, so nothing moves as one hides), the recent workspace, Dew's own
+  /// workspaces and the person's buttons in the layout's order. When they don't all fit, the person's buttons fold into a
+  /// "…" at the group's end, the last-placed first; the workspaces never fold. With the workspace column there are no corners or
+  /// workspaces here: only the person's own, when there are some.
+  private func layoutBottomRow(left: CGFloat, width: CGFloat, y: CGFloat) {
+    let side = SidebarCornerButton.cell
+    let items = bottomButtons.shown.items
+    let corners = showsCorners
+    if let all = cornerAllWorkspaces {
+      all.isHidden = !(corners && items.contains(.builtIn(.allWorkspaces)))
+      LayerMotion.set(all, frame: CGRect(x: left, y: y, width: side, height: side), animation: layoutMotion)
+    }
+    if let create = cornerCreate {
+      create.isHidden = !(corners && items.contains(.builtIn(.create)))
+      LayerMotion.set(create, frame: CGRect(x: left + width - side, y: y, width: side, height: side), animation: layoutMotion)
+    }
+    // The group: each entry a view, or nil for a space (a cell's room).
+    var group: [(item: ButtonLayout.Item, view: NSView?)] = []
+    var shownWorkspaces = Set<ObjectIdentifier>()
+    for item in items {
+      switch item {
+      case .builtIn(.allWorkspaces), .builtIn(.create): continue
+      case .builtIn(.recentWorkspace):
+        // The way back to the last workspace (`AppState.recentWorkspace`), while there is one.
+        guard corners, let button = bottomWorkspaces.first(where: \.isRecent) else { continue }
+        shownWorkspaces.insert(ObjectIdentifier(button))
+        group.append((item, button))
+      case .builtIn(let b) where b.specialRank != nil:
+        guard corners, let button = bottomWorkspaces.first(where: { !$0.isRecent && $0.workspace.specialRank == b.specialRank }) else { continue }
+        shownWorkspaces.insert(ObjectIdentifier(button))
+        group.append((item, button))
+      case .space:
+        group.append((item, nil))
+      default:
+        if let cell = bottomButtons.cell(item) { group.append((item, cell)) }
+      }
+    }
+    for button in bottomWorkspaces where !shownWorkspaces.contains(ObjectIdentifier(button)) { button.isHidden = true }
+    guard showsBottomRow else {
+      bottomButtons.hideAll()
+      return
+    }
+    // What fits between the corners: the person's own fold (the last-placed first) until the rest and the "…" fit.
+    let room = width - 2 * side
+    let fits = max(0, Int((room + 4) / (side + 4)))
+    var folded: [ButtonLayout.Item] = []
+    func trimmed(_ list: [(item: ButtonLayout.Item, view: NSView?)]) -> [(item: ButtonLayout.Item, view: NSView?)] {
+      var out: [(item: ButtonLayout.Item, view: NSView?)] = []
+      for entry in list where !(entry.view == nil && (out.isEmpty || out.last?.view == nil)) { out.append(entry) }
+      while out.last?.view == nil, !out.isEmpty { out.removeLast() }
+      return out
+    }
+    group = trimmed(group)
+    while group.count + (folded.isEmpty ? 0 : 1) > fits,
+          let last = group.lastIndex(where: { $0.view is SidebarRowButton }) {
+      folded.insert(group[last].item, at: 0)
+      group[last].view?.isHidden = true
+      group.remove(at: last)
+      group = trimmed(group)
+    }
+    bottomButtons.setFolded(folded)
+    let count = CGFloat(group.count + (folded.isEmpty ? 0 : 1))
+    let span = count * side + max(0, count - 1) * 4
+    var x = left + side + (room - span) / 2
+    for entry in group {
+      if let view = entry.view {
+        view.isHidden = false
+        LayerMotion.set(view, frame: CGRect(x: x, y: y, width: side, height: side), animation: layoutMotion)
+      }
+      x += side + 4
+    }
+    bottomButtons.more.isHidden = folded.isEmpty
+    if !folded.isEmpty {
+      LayerMotion.set(bottomButtons.more, frame: CGRect(x: x, y: y, width: side, height: side), animation: layoutMotion)
+    }
   }
+
+  private func slotBottom(_ c: CGRect) -> CGFloat {
+    showsBottomRow ? c.maxY - 8 - SidebarCornerButton.cell - 6 : c.maxY - 8
+  }
+
+  /// The bottom row takes its line: with the workspace row (its corners), or with the column when the person put buttons
+  /// of their own there.
+  private var showsBottomRow: Bool { showsCorners || (hasWorkspace && bottomButtons?.hasCells == true) }
 
   /// The update card, at the column's bottom (2 pt over it, level with the last workspace tile, with no player card and
   /// no workspace row).
@@ -1140,28 +1232,7 @@ final class Sidebar: NSView {
       y += 22 + Self.actionsToFirstPage - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
     }
     let bleed = TabListContainerView.bleed
-    // The workspace row's corners: All workspaces at the column's left, the "+" at its right, on the bottom margin.
-    let side = SidebarCornerButton.cell
-    let cornerY = c.maxY - 8 - side
-    if let all = cornerAllWorkspaces {
-      all.isHidden = !showsCorners
-      LayerMotion.set(all, frame: CGRect(x: left, y: cornerY, width: side, height: side), animation: layoutMotion)
-    }
-    if let create = cornerCreate {
-      create.isHidden = !showsCorners
-      LayerMotion.set(create, frame: CGRect(x: left + columnWidth - side, y: cornerY, width: side, height: side), animation: layoutMotion)
-    }
-    // The recent workspace and Dew's own between them, one group 4 pt apart, centred in the room the two corners leave.
-    if !bottomWorkspaces.isEmpty {
-      let count = CGFloat(bottomWorkspaces.count)
-      let group = count * side + (count - 1) * 4
-      var x = left + side + (columnWidth - 2 * side - group) / 2
-      for button in bottomWorkspaces {
-        button.isHidden = !showsCorners
-        LayerMotion.set(button, frame: CGRect(x: x, y: cornerY, width: side, height: side), animation: layoutMotion)
-        x += side + 4
-      }
-    }
+    layoutBottomRow(left: left, width: columnWidth, y: c.maxY - 8 - SidebarCornerButton.cell)
     // No workspace with the row on: the "+" with its 3 pt padding at the top-left, 8 pt in and at the column's top
     // (SidebarView's leading `VStack`).
     if let plus = pinnedPlus {

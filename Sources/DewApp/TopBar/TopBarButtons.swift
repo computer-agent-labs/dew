@@ -11,6 +11,13 @@ enum BarButtons {
   static func applies(_ b: ButtonLayout.BuiltIn, app: AppState) -> Bool {
     switch b {
     case .downloads: return app.downloads.hasDownloads
+    // The sidebar's bottom row is there with the workspace row; Dew's own workspaces while they are.
+    case .allWorkspaces, .create: return app.workspaceRow.isOn
+    case .recentWorkspace: return app.workspaceRow.isOn && app.recentWorkspace != nil
+    case .junkDrawer, .agentHub:
+      return app.workspaceRow.isOn && WorkspaceRowSlots.special(app).contains { $0.specialRank == b.specialRank }
+    // As the broom shows (`WorkspaceActions`).
+    case .tidy: return AppExtras.sidebar?.tidyIsOn(app: app) == true
     default: return true
     }
   }
@@ -30,6 +37,31 @@ enum BarButtons {
   /// A built-in's own button with the person's icon for its command (`CommandIcons`), and the glyphs it replaces.
   static func chosen(_ b: ButtonLayout.BuiltIn, app: AppState) -> ChosenGlyph {
     ChosenGlyph(icon: b == .backForward ? nil : app.preferences.buttonLayout.icons[b.command], rest: b.restSymbols)
+  }
+
+  /// A glyph in the sidebar's bottom row or the row above the pages, whose own are outlines (the "+", the broom): Dew's
+  /// filled symbol as its outline when there is one (design rule I4: one style in a row). An icon the person chose
+  /// stays as they chose it (a chosen `lock.fill` stays filled).
+  static func rowGlyph(_ item: ButtonLayout.Item, app: AppState) -> IconSpec {
+    switch item {
+    case .builtIn(let b):
+      let icon = liveIcon(b, app: app)
+      if let chosen = app.preferences.buttonLayout.icons[b.command], CommandIcons.spec(chosen) == icon { return icon }
+      return outline(icon)
+    case .command(let id):
+      let row = app.commandSystem?.env.row(id)
+      let icon = icon(id, row: row)
+      return row?.iconChosen == true ? icon : outline(icon)
+    case .space, .unknown:
+      return .symbol("command")
+    }
+  }
+
+  /// Dew's filled symbol's outline, when there is one (`rowGlyph`; never an icon the person chose).
+  private static func outline(_ icon: IconSpec) -> IconSpec {
+    guard case .symbol(let name) = icon, name.hasSuffix(".fill") else { return icon }
+    let base = String(name.dropLast(5))
+    return NSImage(systemSymbolName: base, accessibilityDescription: nil) == nil ? icon : .symbol(base)
   }
 
   /// The layout's `Counting`, as the editor checks a place's room.

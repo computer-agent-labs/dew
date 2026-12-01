@@ -1,8 +1,9 @@
 import AppKit
 import DewCore
 
-/// `dew buttons`: lists the buttons in the top bar, the title pill and the sidebar's
-/// row, and adds, hides, shows, moves or resets them as Customize Buttons does, or sets a command's icon
+/// `dew buttons`: lists the buttons in the top bar, the title pill, the sidebar's top row, its bottom row and the row
+/// above the pages, and the sidebar's parts that hide (the favorites' Add box, the New Page row), and adds, hides, shows,
+/// moves or resets them as Customize Buttons does, or sets a command's icon
 /// (`CommandIcons`: every button and row for it follows) or puts Dew's back: the same synced layout
 /// (`Preferences.buttonLayout`), held to its rules (`ButtonLayout.applying`), each change with a toast and its Undo (⌘Z).
 /// A change is the person's: refused through `dew mcp` (`personOnlyVerbs`), except Dew Agent's after its card
@@ -37,6 +38,8 @@ extension DewCommands {
         "\(name(.command(id))) (\(CommandIcons.describe(icon)))"
       }.sorted()
       if !others.isEmpty { lines.append("Other icons: \(others.joined(separator: ", "))") }
+      let parts = ButtonLayout.Part.allCases.map { "\($0.title) (\(layout.hides($0) ? "hidden" : "shown"))" }
+      lines.append("Sidebar parts: \(parts.joined(separator: ", "))")
       var data: [[String: Any]] = entries.map { e in
         var row: [String: Any] = ["button": e.title, "id": e.item.isSpace ? "space" : e.item.token,
                                   "place": e.place.map { $0.argument as Any } ?? NSNull(), "state": e.state == .whenNeeded ? "when-needed" : e.state.rawValue]
@@ -46,12 +49,17 @@ extension DewCommands {
       for (id, icon) in layout.icons where !onBars.contains(id) {
         data.append(["button": name(.command(id)), "id": ButtonLayout.Item.command(id).token, "place": NSNull(), "state": "no-button", "icon": icon.token])
       }
+      for part in ButtonLayout.Part.allCases {
+        data.append(["button": part.title, "id": part.rawValue, "place": "sidebar-part", "state": layout.hides(part) ? "hidden" : "shown"])
+      }
       return Output(lines.joined(separator: "\n"), data: data)
     }
 
     func place(_ option: String) throws -> ButtonLayout.Place? {
       guard let text = args[option: option] else { return nil }
-      guard let place = ButtonLayout.Place.named(text) else { throw Failure("--\(option) takes top, pill or sidebar", code: 2) }
+      guard let place = ButtonLayout.Place.named(text) else {
+        throw Failure("--\(option) takes top, pill, sidebar, sidebar-bottom or sidebar-actions", code: 2)
+      }
       return place
     }
     func after() throws -> ButtonLayout.Item? { try args[option: "after"].map { try buttonItem($0) } }
@@ -62,16 +70,21 @@ extension DewCommands {
     let edit: ButtonEdit
     switch verb {
     case "add":
-      let item = try buttonItem(try one("add <command> [--in top|pill|sidebar] [--after <button>]"), adding: true)
+      let item = try buttonItem(try one("add <command> [--in top|pill|sidebar|sidebar-bottom|sidebar-actions] [--after <button>]"), adding: true)
       edit = .add(item, in: try place("in"), after: try after())
     case "hide", "remove":
-      edit = .hide(try buttonItem(try one("hide <button>")))
+      let name = try one("hide <button>")
+      if let part = sidebarPart(name) { edit = .hidePart(part) } else { edit = .hide(try buttonItem(name)) }
     case "show":
-      let item = try buttonItem(try one("show <button> [--in top|pill|sidebar] [--after <button>]"), adding: true)
-      edit = .show(item, in: try place("in"), after: try after())
+      let name = try one("show <button> [--in top|pill|sidebar|sidebar-bottom|sidebar-actions] [--after <button>]")
+      if let part = sidebarPart(name) {
+        edit = .showPart(part)
+      } else {
+        edit = .show(try buttonItem(name, adding: true), in: try place("in"), after: try after())
+      }
     case "move":
-      let item = try buttonItem(try one("move <button> --in top|pill|sidebar [--after <button>]"))
-      guard let into = try place("in") else { throw Failure("usage: dew buttons move <button> --in top|pill|sidebar [--after <button>]", code: 2) }
+      let item = try buttonItem(try one("move <button> --in top|pill|sidebar|sidebar-bottom|sidebar-actions [--after <button>]"))
+      guard let into = try place("in") else { throw Failure("usage: dew buttons move <button> --in top|pill|sidebar|sidebar-bottom|sidebar-actions [--after <button>]", code: 2) }
       edit = .move(item, in: into, after: try after())
     case "reset":
       edit = .reset
@@ -128,7 +141,32 @@ extension DewCommands {
       guard let app, app.preferences.buttonLayout == layout else { return }
       app.preferences.buttonLayout = before
     }, cleanup: nil)
-    app.effects.present(toast: ActionToast(title: summary, icon: "rectangle.3.group", showsUndo: true))
+    let toast = toastWords(summary)
+    app.effects.present(toast: ActionToast(title: toast.title, subtitle: toast.where, icon: "rectangle.3.group", showsUndo: true))
+  }
+
+  /// The toast's words: the summary as its title while it fits the title's one line ("Added Lock page to the top bar");
+  /// longer, the place goes under it ("Added Rename page" / "To the row above your pages"), so it's never cut.
+  static func toastWords(_ summary: String) -> (title: String, where: String?) {
+    let font = NSFont.systemFont(ofSize: 13, weight: .medium)
+    // The toast's title room: its 350 pt less 18 pt either side, the icon's 30 pt column and its ✕.
+    let room = Toasts.width - 36 - 30 - 24
+    guard (summary as NSString).size(withAttributes: [.font: font]).width > room,
+          let cut = [" to the ", " from the ", " in the "].compactMap({ summary.range(of: $0, options: .backwards) }).max(by: { $0.lowerBound < $1.lowerBound })
+    else { return (summary, nil) }
+    let place = summary[cut.lowerBound...].dropFirst()
+    return (String(summary[..<cut.lowerBound]), place.prefix(1).uppercased() + place.dropFirst())
+  }
+
+  /// A part of the sidebar that hides, by name ("Add favorites", "New Page row"), for hide and show: not when the name
+  /// is a command already on a bar (New page as one of the person's buttons is that button).
+  func sidebarPart(_ text: String) -> ButtonLayout.Part? {
+    guard let part = ButtonLayout.Part.named(text) else { return nil }
+    if let app = try? app, let id = try? command(text),
+       ButtonLayout.Place.allCases.contains(where: { app.preferences.buttonLayout.items($0).contains(.command(id)) }) {
+      return nil
+    }
+    return part
   }
 
   /// A button by name: a built-in ("downloads", "Side page"), "space", or a command (its id or title, as `dew run` takes
@@ -140,7 +178,11 @@ extension DewCommands {
     if let b = ButtonLayout.BuiltIn.named(trimmed) { return .builtIn(b) }
     let raw = trimmed.hasPrefix(ButtonLayout.Item.commandPrefix) ? String(trimmed.dropFirst(ButtonLayout.Item.commandPrefix.count)) : trimmed
     let id = try command(raw)
-    if let b = ButtonLayout.BuiltIn.allCases.first(where: { $0.command == id }) { return .builtIn(b) }
+    // A bar's built-in by its command; the sidebar rows' own (Clear, Tidy, New, the workspaces) are named by their names,
+    // so their commands can be buttons of the person's anywhere else.
+    if let b = ButtonLayout.BuiltIn.allCases.first(where: { $0.command == id && ButtonLayout.Place.bars.contains($0.defaultPlace) }) {
+      return .builtIn(b)
+    }
     let item = ButtonLayout.Item.command(id)
     let placed = ButtonLayout.Place.allCases.contains { (try? app.preferences.buttonLayout.items($0).contains(item)) == true }
     if adding, !placed {

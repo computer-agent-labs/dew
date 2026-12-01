@@ -1099,7 +1099,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       }
     }
     let base = self.base ?? withObservationTracking {
-      SidebarRowsBuilder.base(for: workspace)
+      var base = SidebarRowsBuilder.base(for: workspace)
+      base.hidesCreatePage = app.preferences.buttonLayout.hides(.newPageRow)
+      return base
     } onChange: {
       changed(true)
     }
@@ -3012,8 +3014,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// Empty when all is right.
   func rowsMismatchFreshReading() -> [String] {
     guard let workspace, let table, let sideTable else { return ["no list"] }
-    let fresh = SidebarRowsBuilder.rows(from: SidebarRowsBuilder.base(for: workspace),
-                                        drag: app.sidebar.tabDrag, revealLockDropArea: lockDropReveal == .table)
+    let fresh = SidebarRowsBuilder.rows(for: workspace, drag: app.sidebar.tabDrag, revealLockDropArea: lockDropReveal == .table,
+                                        hidesCreatePage: app.preferences.buttonLayout.hides(.newPageRow))
     var wrong: [String] = []
     if fresh.map(\.id) != rows.map(\.id) { wrong.append("rows: \(rows.count) listed, \(fresh.count) read afresh") }
     if table.numberOfRows != sideStart { wrong.append("Main's table: \(table.numberOfRows) rows, \(sideStart) listed") }

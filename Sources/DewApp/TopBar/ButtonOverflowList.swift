@@ -507,7 +507,7 @@ final class ButtonOverflowList: NSView, NSPopoverDelegate {
       surface.onCancel = { [weak app] in app?.buttonEditing.cancelDrag() }
       var actions: [NSAccessibilityCustomAction] = []
       if !item.isSpace {
-        for other in ButtonLayout.Place.allCases where other != place {
+        for other in ButtonLayout.Place.bars where other != place {
           actions.append(YourButtons.action("Move to the \(other.title.lowercased())") { [weak app] in
             guard let app else { return }
             YourButtons.move(item, from: place, to: other, app: app)

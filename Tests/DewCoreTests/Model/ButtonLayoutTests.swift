@@ -30,6 +30,10 @@ final class ButtonLayoutTests: XCTestCase {
     XCTAssertEqual(prefs.buttonLayout.sidebar, [.builtIn(.sidebarToggle), .builtIn(.dewAgent), .builtIn(.lazySearch)],
                    "Ask Dew just left of Lazy Search")
     XCTAssertEqual(prefs.buttonLayout.titleBar, [.builtIn(.backForward), .builtIn(.reload), .builtIn(.copyLink)])
+    XCTAssertEqual(prefs.buttonLayout.sidebarBottom, [.builtIn(.allWorkspaces), .builtIn(.recentWorkspace), .builtIn(.junkDrawer),
+                                                      .builtIn(.agentHub), .builtIn(.create)],
+                   "main's bottom row: All workspaces, the recent workspace, Dew's own workspaces in their rank's order, New")
+    XCTAssertEqual(prefs.buttonLayout.sidebarActions, [.builtIn(.tidy), .builtIn(.clear)])
     XCTAssertTrue(prefs.buttonLayout.removed.isEmpty)
     XCTAssertNil(defaults.object(forKey: Preferences.Keys.buttonLayout), "reading doesn't store anything")
   }
@@ -49,6 +53,58 @@ final class ButtonLayoutTests: XCTestCase {
     XCTAssertEqual(layout?.sidebar, [.builtIn(.sidebarToggle), .builtIn(.lazySearch)])
     XCTAssertEqual(layout?.titleBar, [.builtIn(.backForward), .builtIn(.reload), .builtIn(.copyLink)])
     XCTAssertFalse(layout?.contains(.focusMode) ?? true, "a removed one stays removed")
+    // From before the sidebar's other rows were places: theirs, as main draws them.
+    XCTAssertEqual(layout?.sidebarBottom, ButtonLayout.standard.sidebarBottom)
+    XCTAssertEqual(layout?.sidebarActions, ButtonLayout.standard.sidebarActions)
+  }
+
+  func testTheSidebarsRowsGoUpAndComeBackAsTheyWere() {
+    var layout = ButtonLayout.standard
+    XCTAssertNil(layout.place(.builtIn(.lazySearch), in: .sidebarBottom, before: .builtIn(.create)))
+    XCTAssertTrue(layout.add(lock, to: .sidebarActions))
+    layout.set(.addFavorites, hidden: true)
+    layout.remove(.builtIn(.clear), from: .sidebarActions)
+    let stored = layout.storage
+    XCTAssertEqual(stored["sidebarBottom"], ["allWorkspaces", "recentWorkspace", "junkDrawer", "agentHub", "lazySearch", "create"])
+    XCTAssertEqual(stored["sidebarActions"], ["tidy", "command:lockMainPage"])
+    XCTAssertEqual(ButtonLayout(storage: stored), layout)
+    // An older build (no such places, no such built-ins): the rows are a newer build's lists, Lazy Search stays out of the
+    // sidebar's top row, and the names in `removed` are kept, so the layout goes back up as it came.
+    var older = stored
+    older["sidebarBottom"] = nil
+    older["sidebarActions"] = nil
+    older["laterRow"] = ["allWorkspaces", "lazySearch"]
+    let read = ButtonLayout(storage: older)!
+    XCTAssertFalse(read.sidebar.contains(.builtIn(.lazySearch)), "kept in the newer build's list")
+    XCTAssertEqual(read.storage["laterRow"], ["allWorkspaces", "lazySearch"])
+    XCTAssertTrue(read.hides(.addFavorites))
+  }
+
+  /// A layout from before the recent workspace's button had External links' button: the recent workspace takes its slot,
+  /// and a hidden External links doesn't hide it; "Add pinned pages" is "Add favorites".
+  func testExternalLinksSlotGoesToTheRecentWorkspace() {
+    let old = ButtonLayout(storage: ["topBar": [], "titleBar": [],
+                                     "sidebarBottom": ["allWorkspaces", "junkDrawer", "externalLinks", "agentHub", "create"],
+                                     "removed": ["externalLinks", "addPinnedPages"]])!
+    XCTAssertEqual(old.sidebarBottom, [.builtIn(.allWorkspaces), .builtIn(.junkDrawer), .builtIn(.recentWorkspace),
+                                       .builtIn(.agentHub), .builtIn(.create)], "in External links' slot")
+    XCTAssertTrue(old.contains(.recentWorkspace), "not hidden")
+    XCTAssertTrue(old.hides(.addFavorites))
+    XCTAssertEqual(old.storage["removed"], ["addFavorites"], "written back with today's names")
+  }
+
+  func testTheBottomRowsCornersStayPut() {
+    var layout = ButtonLayout.standard
+    XCTAssertEqual(layout.place(.builtIn(.allWorkspaces), in: .topBar), .fixed(.allWorkspaces))
+    XCTAssertEqual(layout.place(.builtIn(.clear), in: .sidebarBottom), .home(.clear))
+    // A layout another build or a tweak wrote with New first: New goes back to the row's end, All workspaces its start.
+    let odd = ButtonLayout(topBar: [], titleBar: [], sidebarBottom: [.builtIn(.create), .command(lock), .builtIn(.allWorkspaces)])
+    XCTAssertEqual(odd.sidebarBottom.first, .builtIn(.allWorkspaces))
+    XCTAssertEqual(odd.sidebarBottom.last, .builtIn(.create))
+    // One of the rows' own found in another place (a hand-edited record) goes home.
+    let stray = ButtonLayout(topBar: [.builtIn(.clear)], titleBar: [])
+    XCTAssertFalse(stray.topBar.contains(.builtIn(.clear)))
+    XCTAssertEqual(stray.sidebarActions, [.builtIn(.tidy), .builtIn(.clear)])
   }
 
   func testANewerBuildsTokensAreKeptButNotCounted() {

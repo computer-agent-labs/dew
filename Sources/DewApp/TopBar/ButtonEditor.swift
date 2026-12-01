@@ -471,7 +471,7 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
       chip.show(button, dragged: shown.draggedWhenNeeded == button.item)
     }
     whenNeededGroup.isHidden = shown.whenNeeded.isEmpty
-    hiddenSection.show(shown.layout.hiddenBuiltIns, over: shown.overHidden, dragged: shown.draggedFromPanel)
+    hiddenSection.show(shown.layout.hiddenBuiltIns.filter { ButtonLayout.Place.bars.contains($0.defaultPlace) }, over: shown.overHidden, dragged: shown.draggedFromPanel)
     // The results.
     let placedCommands = Set(ButtonLayout.Place.allCases.flatMap { shown.layout.items($0) })
     let ids = Set(shown.results.map(\.commandID))
@@ -524,8 +524,10 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
 
   /// A few of Dew's commands that make good buttons, offered with the person's own while nothing is typed.
   static let suggested: [CommandID] = [.newPage, .findText, .duplicateMainPage, .newFolder]
-  /// A built-in's own command: its button is the built-in, not offered again as a command.
-  static let builtInCommands = Set(ButtonLayout.BuiltIn.allCases.map(\.command))
+  /// A bar's built-in's own command: its button is the built-in, not offered again as a command. The sidebar rows' own
+  /// (All workspaces, New, Tidy, Clear, Dew's workspaces) stay in their rows, so their commands are offered as anyone's
+  /// (Show all workspaces, New workspace, Tidy, Clean up workspace), as on main and as `dew buttons` names them.
+  static let builtInCommands = Set(ButtonLayout.BuiltIn.allCases.filter { ButtonLayout.Place.bars.contains($0.defaultPlace) }.map(\.command))
 
   /// The command bar's rows (how-tos aside), filtered as the command bar filters them (`ModalSearchList.filter`). With
   /// nothing typed: the person's own commands and a few of Dew's, those not on a bar yet.
@@ -939,7 +941,7 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
       self.badge = badge
       var actions: [NSAccessibilityCustomAction] = []
       if item != .builtIn(.backForward) {
-        for other in ButtonLayout.Place.allCases where other != place {
+        for other in ButtonLayout.Place.bars where other != place {
           actions.append(YourButtons.action("Move to the \(other.title.lowercased())") { [weak app] in
             if let app { YourButtons.move(item, from: place, to: other, app: app) }
           })
@@ -991,7 +993,7 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
       setAccessibilityIdentifier("buttonEditor.hidden.\(builtIn.rawValue)")
       ViewAnchors.tag(self, "buttonEditor.hidden.\(builtIn.rawValue)")
       if builtIn.movable {
-        setAccessibilityCustomActions(ButtonLayout.Place.allCases.map { place in
+        setAccessibilityCustomActions(ButtonLayout.Place.bars.map { place in
           YourButtons.action("Add to the \(place.title.lowercased())") { [weak app] in
             guard let app else { return }
             if let refusal = app.preferences.buttonLayout.place(.builtIn(builtIn), in: place, from: nil, counting: BarButtons.counting(app)) {

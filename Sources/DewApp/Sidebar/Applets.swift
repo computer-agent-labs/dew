@@ -104,6 +104,8 @@ final class Applets: NSView {
     var dragging = false
     var sidebarDragging = false
     var editsApplets = false
+    /// The person hid "Add favorites" (`ButtonLayout.Part.addFavorites`): no Add box, no "+" after the tiles.
+    var hidesAdd = false
     /// ⌥-hold's numbered places (the current workspace's set only).
     var numbered: [Int] = []
     /// The open applet's tile, when it's this window's current workspace's.
@@ -136,6 +138,7 @@ final class Applets: NSView {
       }
     } ?? false
     shown.editsApplets = app.actions.editsApplets(in: workspace)
+    shown.hidesAdd = app.preferences.buttonLayout.hides(.addFavorites)
     let badged = app.commandSystem?.env.keyboard.appletBadgePlaces ?? []
     shown.numbered = workspace.appletScope == app.currentWorkspace?.appletScope ? Array(badged).sorted() : []
     shown.activeApplet = workspace === app.currentWorkspace ? app.activeApplet?.id : nil
@@ -283,7 +286,7 @@ final class Applets: NSView {
                        cornerRadius: Metrics.tabRowCornerRadius + 3, appearance: effectiveAppearance)
     let fitsFour = AppletGrid.fitsFourInARow(width: width)
     let places = AppletGrid.places(applets: applets.count, fitsFour: fitsFour)
-    let showPlus = places > applets.count && !shown.sidebarDragging && shown.editsApplets
+    let showPlus = places > applets.count && !shown.sidebarDragging && shown.editsApplets && !shown.hidesAdd
     let shownColumns = AppletGrid.shownColumns(width: width)
     let frames = AppletGrid.frames(places: places, width: width, shownColumns: shownColumns)
     var seen = Set<UUID>()

@@ -1524,7 +1524,7 @@ extension UISuites {
       let shown = await dew("buttons", "show", "downloads")
       ctx.expect(shown.status == 0 && shown.stdout.contains("Nothing changed"), "already shown: nothing to do", shown.stdout + shown.stderr)
       let bad = await dew("buttons", "add", "Pin", "page", "--in", "menu")
-      ctx.expectEqual(bad.status, 2, "--in takes top, pill or sidebar")
+      ctx.expectEqual(bad.status, 2, "--in takes top, pill, sidebar, sidebar-bottom or sidebar-actions")
       let moved = await dew("buttons", "move", "Focus", "mode", "--in", "pill", "--after", "reload")
       ctx.expect(moved.status == 0 && app.preferences.buttonLayout.titleBar == [.builtIn(.backForward), .builtIn(.reload), .builtIn(.focusMode), .builtIn(.copyLink)],
                  "move into the pill after reload", moved.stderr)
@@ -1631,6 +1631,150 @@ extension UISuites {
       ctx.expectEqual(app.preferences.buttonLayout, .standard, "Dew's own buttons and icons")
       try await ctx.waitUntil("Side page's glyph back", timeout: 3) { button("topbar.splitScreen")?.chosen.icon == nil }
       ctx.expectEqual(app.commandSystem?.env.row(lock)?.icon, lockIcon, "Pin page's row has its own icon again")
+    }
+
+    // The sidebar's bottom row and the row above the pages are places of their own (Dew Agent and `dew buttons` only): the
+    // person's buttons drawn as the row's own, the "…" at the narrowest sidebar, Dew's own hidden and back,
+    // and the Add favorites box and the New Page row hidden; nothing moves while nothing's changed.
+    s.test("your buttons: the sidebar's bottom row and the row above the pages take your buttons; Clear, New, the Add favorites box and the New Page row hide",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      try workspaceRowOn(ctx, app)
+      let saved = app.preferences.buttonLayout
+      let savedWidth = app.layout.leftPanelWidth
+      ctx.onCleanup {
+        app.preferences.buttonLayout = saved
+        app.layout.leftPanelWidth = savedWidth
+      }
+      app.preferences.buttonLayout = .standard
+      app.layout.leftPanelWidth = 300
+      let ids = try await ctx.workspace(d, "Sidebar rows", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      try await ctx.clickRow(d, w, ids["a"])
+      let commands = DewCommands(appDelegate: delegate)
+      @MainActor func dew(_ argv: String...) async -> (status: Int32, stdout: String, stderr: String) {
+        let response = await commands.handle(DewRequest(argv: argv, cwd: NSTemporaryDirectory(), json: false, client: nil))
+        return (response.exitCode, response.stdout, response.stderr)
+      }
+      @MainActor func frame(_ id: String) -> CGRect? { E2EViewFrames.frame(id, in: w) }
+      @MainActor func newPageRow() -> Bool { app.dragController.tabList?.rows.contains { $0.debugID.hasPrefix("create.") } ?? false }
+      try await ctx.waitUntil("main's rows", timeout: 5) {
+        frame("sidebar.create") != nil && frame("sidebar.cleanUp") != nil && frame("applets.add") != nil && newPageRow()
+      }
+      // Main's look, for the before and after (nothing of it changes).
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "sidebar-rows-default")
+      let createAtRest = try ctx.unwrap(frame("sidebar.create"), "New at rest")
+      let clearAtRest = try ctx.unwrap(frame("sidebar.cleanUp"), "Clear at rest")
+      let listed = await dew("buttons")
+      ctx.expect(listed.stdout.contains("Bottom of the sidebar (sidebar-bottom): All workspaces")
+                 && listed.stdout.contains("Above your pages (sidebar-actions): Tidy, Clear")
+                 && listed.stdout.contains("Sidebar parts: Add favorites (shown), New Page row (shown)"), "listed", listed.stdout)
+
+      // The person's own, in each row.
+      let lockID = "sidebar.bottom.command:\(CommandID.lockMainPage.rawValue)"
+      let renameID = "sidebar.actions.command:\(CommandID.renameMainPage.rawValue)"
+      let bottom = await dew("buttons", "add", "Pin", "page", "--in", "sidebar-bottom")
+      ctx.expectEqual(bottom.stdout, "Added Pin page to the bottom of the sidebar", "it says where")
+      let line = await dew("buttons", "add", "Rename", "page", "--in", "sidebar-actions")
+      ctx.expectEqual(line.stdout, "Added Rename page to the row above your pages", "it says where")
+      // Too long for the toast's one-line title: the place goes under it, never cut.
+      ctx.expect(app.toasts.visibleToasts.contains { $0.title == "Added Rename page" && $0.text == "To the row above your pages" },
+                 "the toast's title and the place under it", app.toasts.visibleToasts.map { "\($0.title) / \($0.text)" }.joined(separator: ", "))
+      try await ctx.waitUntil("both drawn", timeout: 3) { frame(lockID) != nil && frame(renameID) != nil }
+      let lockFrame = try ctx.unwrap(frame(lockID), "Pin page's button")
+      ctx.expect(abs(lockFrame.midY - createAtRest.midY) <= 0.5, "on the bottom row's line", "\(lockFrame) \(createAtRest)")
+      ctx.expect(lockFrame.maxX < createAtRest.minX, "between the corners")
+      let renameFrame = try ctx.unwrap(frame(renameID), "Rename page's chip")
+      let tidy = frame("sidebar.tidy")
+      ctx.expect(renameFrame.maxX <= (tidy ?? clearAtRest).minX, "left of Tidy and Clear", "\(renameFrame) \(String(describing: tidy))")
+      ctx.expect(frame("sidebar.cleanUp").map { abs($0.minX - clearAtRest.minX) <= 0.5 } ?? false, "Clear stays put")
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "sidebar-rows-own-buttons")
+      // Dew's filled glyph shows as its outline here; an icon the person chose stays as chosen.
+      ctx.expectEqual(await dew("buttons", "icon", "Pin", "page", "star.fill").status, 0, "a chosen icon")
+      ctx.expectEqual(BarButtons.rowGlyph(.command(.lockMainPage), app: app), .symbol("star.fill"), "kept filled")
+      ctx.expectEqual(await dew("buttons", "icon", "Pin", "page", "default").status, 0, "Dew's back")
+      // A click runs its command.
+      try await E2EWindowHelpers.click(ctx, lockID, in: w)
+      try await ctx.waitUntil("Pin page ran", timeout: 3) { app.mainPaneTab?.locked == true }
+      app.mainPaneTab?.locked = false
+
+      // The recent workspace (the one before this): first in the group by default, moved along the row, then hidden.
+      let recentID = "sidebar.bottomWorkspace.recent"
+      try await ctx.waitUntil("the recent workspace's button", timeout: 3) { frame(recentID) != nil }
+      let recentFirst = try ctx.unwrap(frame(recentID), "the recent workspace at rest")
+      let movedRecent = await dew("buttons", "move", "Recent", "workspace", "--in", "sidebar-bottom", "--after", "Agent hub")
+      ctx.expect(movedRecent.stdout == "Moved Recent workspace to the bottom of the sidebar", "moved along its row",
+                 movedRecent.stdout + movedRecent.stderr)
+      try await ctx.waitUntil("drawn after Agent hub", timeout: 3) { (frame(recentID)?.minX ?? 0) > recentFirst.minX + 1 }
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "sidebar-rows-recent-moved")
+      ctx.expectEqual(await dew("buttons", "hide", "Recent", "workspace").stdout, "Hid Recent workspace", "hidden")
+      try await ctx.waitUntil("gone", timeout: 3) { frame(recentID) == nil }
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "sidebar-rows-recent-hidden")
+      ctx.expectEqual(await dew("buttons", "show", "Recent", "workspace").status, 0, "back")
+      try await ctx.waitUntil("back", timeout: 3) { frame(recentID) != nil }
+
+      // At the narrowest sidebar, the person's own fold into the row's "…"; Dew's own workspaces don't.
+      for words in [["Duplicate", "page"], ["Find", "on", "page"]] {
+        _ = await commands.handle(DewRequest(argv: ["buttons", "add"] + words + ["--in", "sidebar-bottom"], cwd: NSTemporaryDirectory(),
+                                             json: false, client: nil))
+      }
+      app.layout.leftPanelWidth = LayoutState.minLeftPanelWidth
+      try await ctx.waitUntil("the \u{2026} at the narrowest", timeout: 3) { frame("sidebar.bottom.more") != nil }
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "sidebar-rows-narrow")
+      app.layout.leftPanelWidth = 300
+      try await ctx.waitUntil("room again: no \u{2026}", timeout: 3) { frame("sidebar.bottom.more") == nil }
+
+      // Dew's own, hidden and put back; the parts hidden.
+      ctx.expectEqual(await dew("buttons", "hide", "Clear").stdout, "Hid Clear", "Clear")
+      ctx.expectEqual(await dew("buttons", "hide", "New").stdout, "Hid New", "New")
+      ctx.expectEqual(await dew("buttons", "hide", "Add favorites").stdout, "Hid the Add favorites box", "the box")
+      ctx.expectEqual(await dew("buttons", "hide", "New Page row").stdout, "Hid the New Page row", "the row")
+      try await ctx.waitUntil("all four gone", timeout: 3) {
+        frame("sidebar.cleanUp") == nil && frame("sidebar.create") == nil && frame("applets.add") == nil && !newPageRow()
+      }
+      let moved = await dew("buttons", "move", "Clear", "--in", "top")
+      ctx.expect(moved.status == 1 && moved.stderr.contains("stays in the row above your pages"), "Clear stays home", moved.stderr)
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "sidebar-rows-hidden")
+      ctx.expectEqual(await dew("buttons", "reset").status, 0, "reset")
+      try await ctx.waitUntil("main's rows again", timeout: 3) {
+        frame("sidebar.create") != nil && frame("sidebar.cleanUp") != nil && frame("applets.add") != nil && newPageRow()
+          && frame(lockID) == nil && frame(renameID) == nil
+      }
+      ctx.expect(frame("sidebar.create").map { abs($0.minX - createAtRest.minX) <= 0.5 } ?? false, "New back where it was")
+    }
+
+    // Customize Buttons offers the sidebar rows' commands to add (Clean up workspace, Tidy, New workspace, Show all
+    // workspaces), as on main: only the bars' built-ins' commands are left out.
+    s.test("your buttons: Customize Buttons' search offers Clean up workspace and the sidebar rows' other commands, as on main",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let saved = app.preferences.buttonLayout
+      ctx.onCleanup {
+        if app.buttonEditing.isEditing { app.buttonEditing.done(refocus: false) }
+        app.preferences.buttonLayout = saved
+      }
+      app.preferences.buttonLayout = .standard
+      let ids = try await ctx.workspace(d, "Customize search", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      try await ctx.clickRow(d, w, ids["a"])
+      @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: w) != nil }
+      env.run(.editButtons)
+      try await ctx.waitUntil("customizing", timeout: 3) { app.buttonEditing.isEditing && shown("buttonEditor.search") }
+      try await E2EWindowHelpers.click(ctx, "buttonEditor.search", in: w)
+      try await ctx.waitUntil("the search takes typing", timeout: 3) { w.firstResponder is NSTextView }
+      let field = try ctx.unwrap(w.firstResponder as? NSTextView, "the search field")
+      field.insertText("clean up", replacementRange: field.selectedRange())
+      try await ctx.waitUntil("Clean up workspace is offered", timeout: 3) { shown("buttonEditor.result.\(CommandID.clearWorkspace.rawValue)") }
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "customize-search-clean-up")
+      for (words, id) in [("create workspace", CommandID.createWorkspace), ("show all workspaces", .showAllWorkspaces)] {
+        field.selectAll(nil)
+        field.insertText(words, replacementRange: field.selectedRange())
+        try await ctx.waitUntil("\(words) is offered", timeout: 3) { shown("buttonEditor.result.\(id.rawValue)") }
+      }
+      app.buttonEditing.done(refocus: false)
+      try await ctx.waitUntil("customizing ended", timeout: 3) { !app.buttonEditing.isEditing }
     }
 
     // A built-in keeps its guide anchor wherever it's moved (`ButtonLayout.BuiltIn.anchorID`): a guide pointing at Ask
