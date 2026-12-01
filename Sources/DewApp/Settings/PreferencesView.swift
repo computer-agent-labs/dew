@@ -518,7 +518,8 @@ final class PreferencesView: NSView {
     let view: NSView
     switch sheet.kind {
     case let .panel(title, content, footer):
-      view = SettingsPanelSheet(app: app, id: sheet.id, title: title, subtitle: sheet.subtitle, content: content, footer: footer, close: close)
+      view = SettingsPanelSheet(app: app, id: sheet.id, title: title, subtitle: sheet.subtitle, content: content, footer: footer,
+                                contentHeight: sheet.contentHeight, close: close)
     case .dialog(let operation):
       view = DialogHost(card: dialogCard(operation, close: close))
     case .signIn:

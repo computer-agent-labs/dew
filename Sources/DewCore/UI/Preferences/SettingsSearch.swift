@@ -167,9 +167,10 @@ public enum SettingsSearch {
     SettingsSearchEntry(anchor: "preferences.find.restore-version", label: "Restore a previous version", tab: .account,
                         subtitle: "Your sidebar and Shelves, up to 7 days back.", keywords: "version history undo backup rewind"),
     // Plan & usage: only while billing is on for the account (`shownNow`).
-    SettingsSearchEntry(anchor: "preferences.find.buy-credits", label: "Buy credits", tab: .planAndUsage, group: "More credits",
+    // Buy credits and Auto top-up open from the lead card's Buy credits (their sheet), at the page's top.
+    SettingsSearchEntry(anchor: "preferences.find.buy-credits", label: "Buy credits", tab: .planAndUsage,
                         subtitle: "They never expire.", keywords: "ai credits top up pay purchase"),
-    SettingsSearchEntry(anchor: "preferences.find.auto-top-up", label: "Auto top-up", tab: .planAndUsage, group: "More credits",
+    SettingsSearchEntry(anchor: "preferences.find.auto-top-up", label: "Auto top-up", tab: .planAndUsage,
                         keywords: "ai credits automatic refill"),
     SettingsSearchEntry(anchor: "preferences.find.manage-billing", label: "Manage billing", tab: .planAndUsage, group: "Billing",
                         subtitle: "Card, invoices and tax id.", keywords: "subscription payment receipt invoice cancel plan"),
@@ -198,9 +199,9 @@ public enum SettingsSearch {
     "Your account isn't available in this build.", "No tweaks yet.", "Saved ", "Looking for agents…", "No AI agents found",
     "Dew isn't your default browser", "Paused", "On this Mac", "Can't reach its key", "Locked pages", "Daily allowance",
     // Plan & usage's states and the parts of rows that are searched (the credits meter, auto top-up's limits, Change plan's
-    // sheet, Buy credits' custom amount, the usage while it loads or after it failed).
+    // sheet, Buy credits' sheet and its custom amount, the usage while it loads or after it failed).
     "AI credits", "Credits", "When under", "Buy each time", "Up to", "Billed", "Usage by day", "Couldn't load your usage",
-    "Couldn't load your plan",
+    "Couldn't load your plan", "Couldn't load the plans", "Plans", "Custom amount", "Couldn't load your credits",
     // Part of a row or page that is searched (Hindsight's kinds, Site Search's and Waypoints' own pages, the Sync card,
     // Auto mode's sheet, whose row is searched).
     "Also keep ", "Add", "Find", "Each website", "Other links open in", "Sync",

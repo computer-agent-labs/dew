@@ -32,6 +32,9 @@ struct SettingsSheet {
   var category: PreferencesCategory?
   /// Runs after the sheet closes, however it closes (✕, Esc, a click outside, a dialog's button).
   var onClose: (() -> Void)?
+  /// A panel as tall as its content (its height at the content's width) instead of the one size every panel has: Change
+  /// plan's cards. Nil: `SettingsSheetMetrics.panelHeight`.
+  var contentHeight: ((CGFloat) -> CGFloat)?
 }
 
 /// `SettingsSheetMetrics`: every panel one size (as wide as Settings' cards, as tall as the page less 14 pt); Settings
@@ -92,12 +95,14 @@ final class SettingsPanelSheet: NSView {
   private let close = CloseX()
   private let content: NSView
   private let footer: (view: NSView, height: (CGFloat) -> CGFloat)?
+  private let contentHeight: ((CGFloat) -> CGFloat)?
 
   init(app: AppState, id: String, title: String, subtitle: String?, content: NSView,
-       footer: (view: NSView, height: (CGFloat) -> CGFloat)?, close: @escaping () -> Void) {
+       footer: (view: NSView, height: (CGFloat) -> CGFloat)?, contentHeight: ((CGFloat) -> CGFloat)? = nil, close: @escaping () -> Void) {
     glass = PanelGlass(app: app)
     self.content = content
     self.footer = footer
+    self.contentHeight = contentHeight
     super.init(frame: CGRect(x: 0, y: 0, width: SettingsSheetMetrics.panelWidth, height: SettingsSheetMetrics.panelHeight))
     wantsLayer = true
     layer?.masksToBounds = false
@@ -136,7 +141,23 @@ final class SettingsPanelSheet: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
-  override var fittingSize: NSSize { NSSize(width: SettingsSheetMetrics.panelWidth, height: SettingsSheetMetrics.panelHeight) }
+  override var fittingSize: NSSize {
+    let width = SettingsSheetMetrics.panelWidth
+    guard let contentHeight else { return NSSize(width: width, height: SettingsSheetMetrics.panelHeight) }
+    // The header as `layout()` places it, the content, then 20 pt to the edge (the footer's room when there is one).
+    let inner = width - 40
+    let footerHeight = footer.map { $0.height(inner) + 12 } ?? 0
+    return NSSize(width: width, height: ceil(headerHeight(textWidth: inner - 24 - 10) + contentHeight(inner) + footerHeight + 20))
+  }
+
+  /// Where the content starts: the title over its subtitle, 16 pt down, at least the ✕'s 24 pt, then 12 pt.
+  private func headerHeight(textWidth: CGFloat) -> CGFloat {
+    var y = 16 + ceil(title.intrinsicContentSize.height)
+    if !subtitle.isHidden {
+      y += 3 + ceil(subtitle.sizeThatFits(NSSize(width: textWidth + 4, height: .greatestFiniteMagnitude)).height)
+    }
+    return max(y, 16 + 24) + 12
+  }
 
   override func layout() {
     super.layout()
@@ -346,19 +367,15 @@ final class SettingsSheetLayer: NSView {
       fill.fillColor = NSColor.black.withAlphaComponent(SettingsSheetMetrics.dimOpacity).cgColor
       CATransaction.commit()
     }
-    /// The press began on the dim: only then is the release a tap (it needs both). A release alone, from a press that
-    /// went to the sheet's field, closed the sheet under it (ui/air traffic "typing goes to the field"; the input
-    /// log showed `closeSheet` from `Dim.mouseUp` as the click on the new rule's field let go).
-    private var pressed = false
+    /// A tap is a press and its release both on the dim itself (`ClickOut`): a release alone, from a press that went
+    /// to the sheet's field, closed the sheet under it, and so did a click on the sheet's own background (its header, a
+    /// card's body), which nothing on the sheet takes and AppKit sends on up to the dim.
+    private var clickOut = ClickOut()
 
     // Pointer action: none — a click outside the sheet
-    override func mouseDown(with event: NSEvent) { pressed = true }
+    override func mouseDown(with event: NSEvent) { clickOut.down(event, on: self) }
     // Pointer action: none — a click outside the sheet
-    override func mouseUp(with event: NSEvent) {
-      defer { pressed = false }
-      guard pressed, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-      tap?()
-    }
+    override func mouseUp(with event: NSEvent) { if clickOut.up(event, on: self) { tap?() } }
   }
 
   /// Settings' own views as a still, blurred `blurRadius`: made once as the sheet opens.

@@ -262,6 +262,9 @@ enum Settings {
     var installProblem: InstallProblem?
     /// A button before the control, 12 pt from it (`SettingsToggle`'s `button`: Auto mode's Configure).
     var sideButton: SideButton?
+    /// The side button after the control instead, 8 pt from it, at the row's end: the action a menu's pick feeds (Plan &
+    /// usage's Buy after its amount).
+    var sideButtonAfter = false
     /// The subtitle on one line, cut at its end (`.lineLimit(1)`: How Tidy sorts' text), and its accessibility id.
     var subtitleOneLine = false
     var subtitleID: String?
@@ -458,6 +461,20 @@ final class SettingsPage: NSView {
   }
 
   final class Flipped: NSView { override var isFlipped: Bool { true } }
+}
+
+/// Settings' segmented choices (Dew Agent sign-in's Ask, Always or Never; Change plan's Monthly or Yearly): the chosen
+/// segment in the theme's accent (a grey or system-blue one reads as disabled or foreign, design rule C2: selected),
+/// its lightness moved the least for the segment's white label to read on it (4.5:1): a pale accent (dark mode's, a
+/// pastel Magic page's) put white words on pale pink. Resolved in the control's appearance; call again when it or the
+/// accent changes.
+@MainActor
+enum SettingsSegments {
+  static func tint(_ control: NSSegmentedControl, accent: NSColor) {
+    let rgba = accent.srgbRGBA(for: control.effectiveAppearance)
+    let readable = rgba.adjustedForContrast(over: [RGBA(r: 1, g: 1, b: 1)], minimum: Contrast.text) ?? rgba
+    control.selectedSegmentBezelColor = readable.nsColor
+  }
 }
 
 /// A Settings card's look (`.settingsCard()`): the fill (r10), its edge and the hairlines between rows, 14 pt in. One
@@ -968,7 +985,7 @@ final class SettingsRowView: NSView {
       if case .button = row.control, value.superview === self { end -= value.intrinsicContentSize.width - 4 + 12 }
       if infoButton != nil { end -= SettingsInfoButton.side + SettingsInfoButton.gap }
     }
-    if let side { end -= SettingsButton.size(side).width + 12 }
+    if let side { end -= SettingsButton.size(side).width + (row.sideButtonAfter ? 8 : 12) }
     return end
   }
 
@@ -1014,6 +1031,11 @@ final class SettingsRowView: NSView {
         end -= 8
       }
     }
+    if row.sideButtonAfter, let side {
+      let s = SettingsButton.size(side)
+      SettingsButton.place(side, at: CGPoint(x: end - s.width, y: snapCentre((rowHeight - s.height) / 2)))
+      end = side.frame.minX - 8
+    }
     if let control {
       let s = controlSize
       control.frame = CGRect(x: end - s.width, y: snapCentre((rowHeight - s.height) / 2), width: s.width, height: s.height)
@@ -1035,7 +1057,7 @@ final class SettingsRowView: NSView {
         end -= 12
       }
     }
-    if let side {
+    if let side, !row.sideButtonAfter {
       let s = SettingsButton.size(side)
       SettingsButton.place(side, at: CGPoint(x: end - s.width, y: snapCentre((rowHeight - s.height) / 2)))
       end = side.frame.minX - 12
