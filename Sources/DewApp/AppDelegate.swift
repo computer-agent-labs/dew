@@ -1649,6 +1649,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       ? prefetched.settings
       : JSONFileExtensionSettingsPersistence(url: dataDirectory.appendingPathComponent("extensions.json")).load()
     let isBuiltInDefault = (settings?.defaultPasswordManager ?? ExtensionDefaults.builtIn) == ExtensionDefaults.builtIn
+    // Gmail's promo stand-in from the same settings, so an early browser (a restored Gmail page, a Gmail link that
+    // opened Dew) has it from its first document; `installExtensionsSystem` sets it again from the loaded model.
+    PageScripts.gmailPromoStandIn = GmailPromoStandIn.applies(adBlocker: settings?.defaultAdBlocker ?? ExtensionDefaults.builtIn)
     return PageScripts.all + (isBuiltInDefault ? [PasswordsPageScript.userScript, AutofillPageScript.userScript] : [])
   }
 
@@ -1662,6 +1665,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let extensions = ExtensionsSystem(commands: commands, controller: app.engine.extensions,
                                       userDataDirectory: options.dataDirectory)
     app.extensions = extensions
+    // Gmail's promo stand-in follows the ad blocker pick: at launch only the flag, as `installPasswords` sends the list
+    // next (the one the early launch sent, so no second broadcast); later picks through `AppState.adBlockerChoiceChanged`.
+    PageScripts.gmailPromoStandIn = GmailPromoStandIn.applies(adBlocker: extensions.model.settings.defaultAdBlocker)
+    let settingsChanged = extensions.model.onSettingsChange
+    extensions.model.onSettingsChange = { [weak app, weak model = extensions.model] in
+      settingsChanged?()
+      if let model { app?.adBlockerChoiceChanged(model.settings.defaultAdBlocker) }
+    }
     // Picked defaults' extensions (Dew's ad blocker, uBlock Origin Lite) install by themselves, never under automation
     // (the ad blocker's E2E spec turns it on).
     extensions.installsDefaultExtensions = !Self.isAutomatedRun

@@ -1095,6 +1095,16 @@ final class AppState {
       && !focus.focusModeLeftPanelAnimating
   }
 
+  /// The ad blocker picked (`ExtensionDefaults`' "dew", "off" or an extension's id), whenever the extension settings
+  /// change after launch: Gmail pages loaded from now on get Dew's answer to its promo request, or no longer do
+  /// (`GmailPromoStandIn`; at launch the flag is set before the first list goes to the engine).
+  func adBlockerChoiceChanged(_ choice: String) {
+    let applies = GmailPromoStandIn.applies(adBlocker: choice)
+    guard PageScripts.gmailPromoStandIn != applies else { return }
+    PageScripts.gmailPromoStandIn = applies
+    if let passwords { passwords.onUserScriptsChanged() } else { engine.setUserScripts(PageScripts.all) }
+  }
+
   /// Side effects of a bool preference changed through `setBoolPreference` (Preferences rows, commands, alerts).
   func preferenceDidChange(_ key: AppPreference) {
     switch key {
@@ -1384,6 +1394,8 @@ enum PageScripts {
   /// Preferences › Advanced "Notifications — From webpages": only inject the per-frame filter when muting is active
   /// (when switched on from `.all`, `muteScript(true)` bootstraps existing open pages inline).
   nonisolated(unsafe) static var notificationFilterNeeded = false
+  /// An ad blocker is picked (`GmailPromoStandIn.applies`; set by `AppState.adBlockerChoiceChanged`).
+  nonisolated(unsafe) static var gmailPromoStandIn = false
 
   /// Effective hardware AV1 decode flag used for `all`: conservative (`false`) on an uncached first launch so
   /// restored YouTube tabs on software-AV1 Macs never miss the script; `AppServices` refreshes once the probe finishes.
@@ -1394,6 +1406,7 @@ enum PageScripts {
   static var all: [UserScript] {
     return (notificationFilterNeeded ? [WebNotificationFilter.userScript] : []) +
       [BrokenLinkRepair.userScript] +
+      (gmailPromoStandIn ? [GmailPromoStandIn.userScript] : []) +
       (YouTubeVideoCodec.applies(preferenceOn: youTubeHardwareVideo, hardwareDecodesAV1: effectiveHardwareDecodesAV1)
        ? [YouTubeVideoCodec.userScript] : [])
   }
