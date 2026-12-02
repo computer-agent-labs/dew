@@ -523,10 +523,15 @@ extension UISuites {
       // Named, it's made: Lazy Search opens in it, as after Return.
       let commands = try ctx.unwrap(app.commandSystem, "command system")
       try await ctx.waitUntil("Lazy Search opens in the named workspace", timeout: 3) { commands.currentLazySearchModel != nil }
+      // It's the New Page's own search: empty, with no page before it to go back to, Esc can leave it up. It goes with its
+      // page when the workspace changes.
       await E2EInput.press(.escape, in: NSApp.keyWindow ?? w)
-      try await ctx.waitUntil("Esc closes it", timeout: 3) { commands.env.modals.modal == nil }
+      _ = await ctx.poll(timeout: 1) { commands.env.modals.modal == nil }
+      ctx.expect(commands.env.modals.modal == nil || commands.env.isEmbeddedNewPageSearch(commands.env.modals.modal),
+                 "Esc closes it, or it's the New Page's own search", commands.env.modals.modal?.screenName ?? "none")
       app.actions.goToWorkspace(homeWorkspace)
       try await ctx.waitUntil("back on the first workspace", timeout: 3) { d.e2eCurrentWorkspaceID() == home.ws }
+      try await ctx.waitUntil("its search goes with its page", timeout: 3) { commands.env.modals.modal == nil }
 
       // A page put in it while the settings are open: the click keeps it, unnamed.
       let used = try await newWorkspace()

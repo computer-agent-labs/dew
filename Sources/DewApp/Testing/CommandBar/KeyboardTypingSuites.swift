@@ -975,6 +975,20 @@ extension CommandTrackSuites {
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let savedMode = system.env.settings.settings.shortcutMappingMode
       defer { system.env.setMappingMode(savedMode) }
+      /// Esc until the bar closes. ⌘T's bar is the New Page's own search: Esc clears its text, then gives the New Page up
+      /// for the page before it. One with nothing to give up for (a New Page that's locked) keeps its search, empty, until
+      /// its page leaves the pane.
+      @MainActor func escape(_ what: String, in window: NSWindow) async throws {
+        for _ in 0..<3 where c.e2eIsCommandBarOpen {
+          await E2EInput.press(.escape, in: window)
+          await ctx.sleep(0.15)
+        }
+        if c.e2eIsCommandBarOpen, system.env.isEmbeddedNewPageSearch(system.env.modals.modal) {
+          ctx.expectEqual(c.e2eCommandBarText, "", "\(what): Esc empties the New Page's own search it keeps")
+          return
+        }
+        try await ctx.waitUntil(what, timeout: 3) { !c.e2eIsCommandBarOpen }
+      }
       await c.e2eSeedHistory(count: 300)
       let pageID = await d.e2eCreateTab(url: try ctx.fixture("/keyboard/typing.html"), workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
       try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
@@ -998,8 +1012,9 @@ extension CommandTrackSuites {
       var checkedRounds = 0, notAttributable: [String] = []
       let heldBefore = system.monitor.heldForCommandBar, handedBefore = system.monitor.releasedForCommandBar
       for round in 0..<16 {
-        // Even rounds from the web page, odd ones from the fresh New Page ⌘T left open. The first key right after ⌘T's
-        // release (E2EInput.press settles ~50 ms), 40 ms after that, or every key already queued when ⌘T is handled.
+        // Even rounds from the web page selected again, odd ones from where the last round's Esc left the window. The first
+        // key right after ⌘T's release (E2EInput.press settles ~50 ms), 40 ms after that, or every key already queued when
+        // ⌘T is handled.
         let mapping: ShortcutMappingMode = round < 8 ? .modern : .classic
         if system.env.settings.settings.shortcutMappingMode != mapping { system.env.setMappingMode(mapping) }
         let fromPage = round % 2 == 0
@@ -1044,8 +1059,7 @@ extension CommandTrackSuites {
         case .recorded(problem: let problem?): checkedRounds += 1; split.append("\(mapping) \(mode) \(fromPage ? "page" : "new page"): \(problem)")
         case .unattributable(let why): notAttributable.append("\(mapping) \(mode) \(fromPage ? "page" : "new page"): \(why)")
         }
-        await E2EInput.press(.escape, in: w)
-        try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
+        try await escape("Esc closes the command bar", in: w)
         await ctx.sleep(0.2)
       }
       ctx.expect(dropped.isEmpty, "every round kept every typed letter", dropped.joined(separator: " | "))
@@ -1096,8 +1110,7 @@ extension CommandTrackSuites {
         let kept = try ctx.unwrap(own.primaryTab, "⌘T's New Page")
         try ctx.require(kept.workspace === own, "⌘T's New Page is in the test's own workspace")
         if !kept.pinned { app.actions.togglePin(kept, notify: false) }
-        await E2EInput.press(.escape, in: w)
-        try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
+        try await escape("Esc closes the command bar", in: w)
 
         var problems: [String] = []
         var checkedCommits = false
@@ -1135,8 +1148,7 @@ extension CommandTrackSuites {
           case .recorded(problem: let problem?): checkedCommits = true; problems.append("\(mode) first commit: \(problem)")
           case .unattributable(let why): ctx.log("\(mode): the reused New Page's first commit not checked, keys typed before it: \(why)")
           }
-          await E2EInput.press(.escape, in: w)
-          try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
+          try await escape("Esc closes the command bar", in: w)
           await ctx.sleep(0.2)
         }
         if !checkedCommits, let firstCommitOff { ctx.log("the reused New Page's first commit not checked: \(firstCommitOff)") }
@@ -1190,8 +1202,7 @@ extension CommandTrackSuites {
         let kept = try ctx.unwrap(own.primaryTab, "⌘T's New Page")
         try ctx.require(kept.workspace === own, "⌘T's New Page is in the test's own workspace")
         if !kept.pinned { app.actions.togglePin(kept, notify: false) }
-        await E2EInput.press(.escape, in: w)
-        try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
+        try await escape("Esc closes the command bar", in: w)
 
         // What ⌘T's key-down found, before its handler ran: j's switch applied, no next-turn refresh pending, and the
         // refresh requests counted so far (`SwitchCost`'s refresh.ask.*).
@@ -1270,8 +1281,7 @@ extension CommandTrackSuites {
           case .recorded(problem: let problem?): ctx.log("rapid reuse \(attempt), first commit (not judged here): \(problem)")
           case .unattributable(let why): ctx.log("rapid reuse \(attempt), first commit (not judged here), keys typed before it: \(why)")
           }
-          await E2EInput.press(.escape, in: w)
-          try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
+          try await escape("Esc closes the command bar", in: w)
           await ctx.sleep(0.2)
         }
         if let verdict {
@@ -1329,8 +1339,7 @@ extension CommandTrackSuites {
           }
           try await ctx.waitUntil("the waiting refresh shows the page switched to", timeout: 1) { app.displayedPrimaryTab === second }
           if opened {
-            await E2EInput.press(.escape, in: w)
-            try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
+            try await escape("Esc closes the command bar", in: w)
           }
           await ctx.sleep(0.2)
         }
@@ -1366,8 +1375,7 @@ extension CommandTrackSuites {
                      "focused in handler \(opening?.focusedInHandler ?? false), held for the field \(opening?.heldForField ?? -1)")
           ctx.expectEqual(system.monitor.releasedForCommandBar - handedBefore, system.monitor.heldForCommandBar - heldBefore,
                           "the keys held while the page decided went to the field")
-          await E2EInput.press(.escape, in: w)
-          try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
+          try await escape("Esc closes the command bar", in: w)
         }
 
         try await ctx.step("\(mapping), Esc while the page still has ⌘L: no bar, and the letters typed for it go too") {
@@ -1405,8 +1413,7 @@ extension CommandTrackSuites {
         ctx.expectEqual(c.e2eCommandBarText, "abc", "nothing else reached it (the x typed for ⌘L's bar went with it)")
         ctx.expect(system.env.modals.modalID == opening?.session, "the older ⌘L didn't open a bar over it")
         _ = try await ctx.js(b, "(document.removeEventListener('keydown', window.__keepCmdL, true), true)")
-        await E2EInput.press(.escape, in: w)
-        try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
+        try await escape("Esc closes the command bar", in: w)
       }
 
       try await ctx.step("a page that keeps ⌘L: the keys typed after it still reach the page, each press before its release") {
@@ -1445,8 +1452,7 @@ extension CommandTrackSuites {
         try await ctx.env.ensureForeground(w2)
         // A new window on a new workspace opens with its bar: closed first, ⌘T would close it.
         if c.e2eIsCommandBarOpen {
-          await E2EInput.press(.escape, in: w2)
-          try await ctx.waitUntil("Esc closes the new window's bar", timeout: 3) { !c.e2eIsCommandBarOpen }
+          try await escape("Esc closes the new window's bar", in: w2)
         }
         await ctx.sleep(0.3)
         for event in Self.keyEvents("t", modifiers: .command, in: w2) + "abc".flatMap({ Self.keyEvents($0, in: w2) }) {
@@ -1458,8 +1464,7 @@ extension CommandTrackSuites {
                    "⌘T's handler focused the second window's field at once",
                    "focused in handler \(opening?.focusedInHandler ?? false), held for the page \(opening?.heldForPage ?? -1), for the field \(opening?.heldForField ?? -1)")
         ctx.expect(CommandBarFieldRegistry.field?.window === w2, "the bar is in the second window")
-        await E2EInput.press(.escape, in: w2)
-        try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
+        try await escape("Esc closes the command bar", in: w2)
         w2.close()
         try await ctx.waitUntil("the second window closes", timeout: 4) { windows.open.count == 1 && second.isClosed }
       }

@@ -14,7 +14,7 @@ private struct Opening: Equatable {
 }
 
 /// The command bar's card is kept between openings (`CommandModalLayer`, `LazySearchView.isShown`) and must open as a new
-/// card would (part of the `cmd` suite). For ⌘K, ⌘T, Space over a page and ⌘L: open, type, arrow down past the list's
+/// card would (part of the `cmd` suite). For ⌘K, Space over a page and ⌘L: open, type, arrow down past the list's
 /// first screen, close; open again: the field as at the first opening (empty; ⌘L's has the address, selected), the
 /// first row highlighted, the list at its top, the field focused, and the first key typed lands in it, also typed with
 /// the opening key in one go (not ⌘L). With `DEW_COMMAND_CARD_FRESH=1` (or `DEW_PALETTE_CACHE_OFF=1`) the card is made
@@ -24,7 +24,7 @@ extension CommandTrackSuites {
   static func commandBarKeptCardTests(_ s: E2ESuite) {
     let web: Set<E2ERequirement> = [.shellDriver, .commandDriver, .fixtures, .realEngine]
 
-    s.test("command bar: kept between openings, it opens as a new one (⌘K, ⌘T, Space over a page, ⌘L)", timeout: 150,
+    s.test("command bar: kept between openings, it opens as a new one (⌘K, Space over a page, ⌘L)", timeout: 150,
            requires: web.union([.foreground])) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
       let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
@@ -69,8 +69,8 @@ extension CommandTrackSuites {
       @MainActor func open(_ opener: String, typing: Character? = nil) async throws {
         try await selectPage()
         switch opener {
-        case "⌘K", "⌘T", "⌘L":
-          let key: Character = opener == "⌘K" ? "k" : opener == "⌘T" ? "t" : "l"
+        case "⌘K", "⌘L":
+          let key: Character = opener == "⌘K" ? "k" : "l"
           if let typing {
             for event in Self.keyEvents(key, modifiers: .command, in: w) + Self.keyEvents(typing, in: w) { E2EInput.dispatch(event) }
           } else {
@@ -207,7 +207,8 @@ extension CommandTrackSuites {
       await ctx.sleep(0.3)
       beforeAnyOpening = axElements()
 
-      for (opener, query) in [("⌘K", "a"), ("⌘T", "github"), ("Space", "github"), ("⌘L", "github")] {
+      // Not ⌘T: its bar is the New Page's own search, drawn in the New Page's card, not this one (its own tests).
+      for (opener, query) in [("⌘K", "a"), ("Space", "github"), ("⌘L", "github")] {
         var first = Opening(text: "", field: "", highlighted: 0, filter: "none")
         var firstField: NavigableNSTextField?
 
@@ -220,7 +221,7 @@ extension CommandTrackSuites {
           ctx.expectEqual(first.highlighted, 0, "the first row highlighted at the first opening")
           await E2EInput.type(query, in: w)
           try await ctx.waitUntil("\(opener): the query typed", timeout: 3) { c.e2eCommandBarText == query }
-          // ⌘T and Space search pages and history only: on a fresh test profile a query can give a dozen rows or fewer,
+          // Space searches pages and history only: on a fresh test profile a query can give a dozen rows or fewer,
           // where ⌘K also lists commands. Walk down as far as the list goes (up to the 13th row) and check the scroll
           // only when the walk went past what fits, so each opener still leaves a moved highlight (and, where it can, a
           // scrolled list) for the next opening to reset.

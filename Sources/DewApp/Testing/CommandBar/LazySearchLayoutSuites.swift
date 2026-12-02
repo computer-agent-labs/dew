@@ -6,15 +6,15 @@ import DewCore
 
 private struct Key { var hostLayouts: Int; var hostMs: Double; var rootLayouts: Int; var rootMs: Double }
 
-/// Lazy Search's height in row steps and its shadow from the card's own frame (part of the `cmd` suite). Opens ⌘T
-/// over a page and types 20 letters, 10 a second, logging per key the modal
-/// host's and the root's layout passes and their time. Run it with and without `DEW_LAZY_SEARCH_LAYOUT_EVERY_KEY=1` and
-/// compare the two runs' `lazysearch_typing.*` metrics. Then, the results settled: the list is as tall as its rows
-/// (capped on a whole row) and, with the switch off, the shadow sits round the card's glass (the card less its
-/// 1 pt rim inset). Captures `lazysearch-typing-final`.
+/// Lazy Search's height in row steps and its shadow from the card's own frame (part of the `cmd` suite). Opens Lazy
+/// Search over a page (Space's command; ⌘T's is the New Page's own search, not this card) and types 20 letters, 10 a
+/// second, logging per key the modal host's and the root's layout passes and their time. Run it with and without
+/// `DEW_LAZY_SEARCH_LAYOUT_EVERY_KEY=1` and compare the two runs' `lazysearch_typing.*` metrics. Then, the results
+/// settled: the list is as tall as its rows (capped on a whole row) and, with the switch off, the shadow sits round the
+/// card's glass (the card less its 1 pt rim inset). Captures `lazysearch-typing-final`.
 extension CommandTrackSuites {
   static func lazySearchLayoutTests(_ s: E2ESuite) {
-    s.test("command bar: typing 20 letters in ⌘T lays out per key only what changed; the list and shadow fit the results",
+    s.test("command bar: typing 20 letters in Lazy Search lays out per key only what changed; the list and shadow fit the results",
            timeout: 90, requires: [.shellDriver, .commandDriver, .fixtures, .realEngine, .foreground]) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
@@ -26,7 +26,7 @@ extension CommandTrackSuites {
       await ctx.sleep(0.5)
       defer { system.env.modals.dismiss() }
 
-      await E2EInput.press("t", modifiers: .command, in: w)
+      system.run(.lazySearch)
       try await ctx.waitUntil("Lazy Search open", timeout: 3) { system.currentLazySearchModel != nil }
       try await ctx.waitUntil("the bar's field focused", timeout: 3) {
         w.firstResponder.map(CommandBarFieldRegistry.isCommandBarFieldEditor) == true

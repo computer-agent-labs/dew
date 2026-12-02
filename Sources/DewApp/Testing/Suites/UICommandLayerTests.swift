@@ -6,13 +6,13 @@ import AppKit
 import ApplicationServices
 import DewCore
 
-/// Each way in: ⌘K (the command bar), Space (Lazy Search; run as its command, so a page that takes Space can't
-/// have it) and ⌘T (the new page card).
+/// Each way in: ⌘K (the command bar) and Space (Lazy Search; run as its command, so a page that takes Space can't
+/// have it). ⌘T's search is the New Page's own, drawn in the New Page's card, not in this layer.
 private struct Way { let name: String; let key: Character?; let command: CommandID }
 
 private struct Cover { let name: String; let open: @MainActor () -> Void; let close: @MainActor () -> Void }
 
-/// The main window's command modals (⌘K, Lazy Search, the ⌘T card) are drawn in a layer the window's
+/// The main window's command modals (⌘K, Lazy Search) are drawn in a layer the window's
 /// controller puts beside the root (`CommandLayer`), so the bar's updates (each key typed in it) don't lay out the whole
 /// shell. The same look: over a page and over a Peek, in the active window and dimmed in an inactive one (the captures
 /// are compared with a `DEW_COMMAND_LAYER_IN_ROOT=1` run's). A click beside the card closes it and the next click reaches
@@ -21,7 +21,7 @@ private struct Cover { let name: String; let open: @MainActor () -> Void; let cl
 /// diagnostic, never a score: the root's layout passes and the command layer's own, per step.
 extension UISuites {
   func addCommandLayerTests(_ s: E2ESuite) {
-    s.test("command layer: ⌘K, Lazy Search and the ⌘T card in their own layer; typing doesn't lay out the root; the same look over a page and a Peek, active and inactive; a click beside closes, the next reaches the page",
+    s.test("command layer: ⌘K and Lazy Search in their own layer; typing doesn't lay out the root; the same look over a page and a Peek, active and inactive; a click beside closes, the next reaches the page",
            timeout: 180, requires: [.shellDriver, .foreground, .fixtures, .realEngine, .commandDriver]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -74,8 +74,7 @@ extension UISuites {
       @MainActor func whole() -> Bool { b.view.superview?.layer?.mask == nil }
 
       let ways = [Way(name: "cmdK", key: "k", command: .lazySearchCommands),
-                  Way(name: "space", key: nil, command: .lazySearch),
-                  Way(name: "cmdT", key: "t", command: .newPage)]
+                  Way(name: "space", key: nil, command: .lazySearch)]
       @MainActor func open(_ way: Way, _ step: String) async throws {
         if let key = way.key { await E2EInput.press(key, modifiers: .command, in: w) } else { system.run(way.command) }
         try await ctx.waitUntil("\(step): \(way.name) shows its card", timeout: 4) { showing() }
@@ -147,14 +146,7 @@ extension UISuites {
           w.makeKeyAndOrderFront(nil)
           if !(await ctx.poll(timeout: 3) { app.isKeyWindow }) { ctx.log("\(over) \(way.name): the window isn't key (\(String(describing: NSApp.keyWindow)))") }
           let start = counts()
-          if over == "peek", way.command == .newPage {
-            // ⌘T over a Peek: whatever it does there (no card in the own-layer arm's first run), captured in both arms.
-            if let key = way.key { await E2EInput.press(key, modifiers: .command, in: w) }
-            let shown = await ctx.poll(timeout: 2) { showing() }
-            ctx.log("peek \(way.name): card shown \(shown), Peek \(peek() != nil)")
-          } else {
-            try await open(way, "\(over) \(way.name)")
-          }
+          try await open(way, "\(over) \(way.name)")
           await ctx.sleep(0.8)
           report("over_\(over).\(way.name).open", since: start)
           ctx.capture(w, "command-layer-\(over)-\(way.name)-active")
