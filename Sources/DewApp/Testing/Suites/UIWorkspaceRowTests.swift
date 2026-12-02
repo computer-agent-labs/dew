@@ -1519,7 +1519,8 @@ extension UISuites {
         // Vice versa: Home in the new window (it may have opened on it); the first window still offers it, and its click
         // brings the new window forward.
         if shownInSecond !== homeWS {
-          w2.makeKeyAndOrderFront(nil)
+          // As the person makes it key; a background run's Dew is never the active app, so AppKit makes no window key.
+          try await ctx.env.ensureForeground(w2)
           try await ctx.waitUntil("the new window is the active one", timeout: 4) { second.isActiveWindow }
           app.actions.goToWorkspace(homeWS)
           if let left = shownInSecond, !left.isBuiltIn {
@@ -1532,7 +1533,7 @@ extension UISuites {
           second.currentWorkspace === homeWS && app.recentWorkspace === homeWS && recentButton(in: w)?.workspace === homeWS
         }
         let recent1 = try ctx.unwrap(E2EViewFrames.frame("sidebar.bottomWorkspace.recent", in: w), "the first window's recent button")
-        w.makeKeyAndOrderFront(nil)
+        try await ctx.env.ensureForeground(w)
         try await ctx.waitUntil("the first window is the active one", timeout: 4) { app.isActiveWindow }
         await E2EInput.click(at: NSPoint(x: recent1.midX, y: recent1.midY), in: w)
         try await ctx.waitUntil("its click brings the new window (on Home) forward; the first window stays on Work", timeout: 4) {
