@@ -327,7 +327,7 @@ public enum DewSettings {
   /// `inCommandSettings` and no "Also on your other Macs." on its card (`syncs`).
   static var siteSearch: DewSetting {
     var setting = DewSetting("site-search", section: "General", title: "Site Search", kind: .list,
-                             keywords: "keyword keywords search a site address bar bang",
+                             keywords: "keyword keywords search a site address bar bang tab",
                              get: { env in SiteSearchKeywords.entries(env.settings.settings.siteSearchShortcuts).map(\.keyword).joined(separator: ", ") },
                              set: { _, _ in throw DewSettingError.invalidValue(key: "site-search", value: "", expected: siteSearchExpected) })
     setting.list = DewSettingList(
@@ -360,7 +360,10 @@ public enum DewSettings {
   static var builtInSiteSearch: DewSetting {
     let key = builtInSiteSearchKey
     var setting = DewSetting(key, section: "General", title: "Site Search", kind: .list,
-                             keywords: "built in built-in keyword keywords turn off on remove disable default reset",
+                             // They take Tab ("gh keeps grabbing my Tab" is this setting); Dew's first keywords by name, the ones that take
+                             // Tab before a completion.
+                             keywords: "built in built-in keyword keywords turn off on remove disable default reset tab "
+                               + SiteSearch.first.map(\.keyword).joined(separator: " "),
                              get: { env in SiteSearchKeywords.turnedOff(env.settings.settings).map(\.keyword).joined(separator: ", ") },
                              set: { _, _ in throw DewSettingError.invalidValue(key: key, value: "", expected: builtInSiteSearchExpected) })
     setting.list = DewSettingList(
