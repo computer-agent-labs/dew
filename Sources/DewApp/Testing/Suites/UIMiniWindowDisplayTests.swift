@@ -97,6 +97,14 @@ extension UISuites {
         ctx.log("this profile opens links from other apps in the main window: no link steps")
         return
       }
+      // A link opened with the keyboard opens on the display of the front window of the app it came from
+      // (`LinkSourceDisplay`); Finder may show one of its own. Here Finder shows none, so a link goes by the
+      // pointer however it was opened, until the steps that say how and give Finder a window.
+      LinkSourceDisplay.windowsForTests = []
+      ctx.onCleanup {
+        LinkSourceDisplay.windowsForTests = nil
+        LinkSourceDisplay.inputForTests = nil
+      }
       /// The pointer onto `screen`, another app in front, `link` opened from it: its mini-window, Dew in front.
       @MainActor func click(on screen: NSScreen, _ name: String) async throws -> NSWindow {
         warp(to: NSPoint(x: screen.frame.midX, y: screen.frame.midY))
@@ -132,6 +140,94 @@ extension UISuites {
         ctx.expectEqual(app.effects.miniWindows.externalTabs.filter { $0.url == link }.count, 1, "one mini-window for the link")
         ctx.expect(MiniWindowRegistry.isOn(laptop, again.screen) && laptop.visibleFrame.contains(again.frame),
                    "now on the laptop's display", "mini-window \(NSStringFromRect(again.frame))")
+      }
+
+      // Reported: macOS makes Dew the active app for a link (its main window key, on the laptop's display) before the
+      // link's Apple Event reaches it; the main window's display won over the one the link was clicked on. Clicked, as a
+      // menu bar item's menu is, with the app in front showing its window on the laptop's display: the pointer's.
+      let early = try ctx.fixture("/theme/blue.html", ["via": "active-\(UUID().uuidString.prefix(8))"])
+      warp(to: NSPoint(x: external.frame.midX, y: external.frame.midY))
+      try await ctx.waitUntil("the pointer is on the second display (made active)", timeout: 3) { NSMouseInRect(NSEvent.mouseLocation, external.frame, false) }
+      finder.activate()
+      try await ctx.waitUntil("another app is in front (made active)", timeout: 5) { !NSApp.isActive }
+      await ctx.sleep(0.3)
+      // As macOS does for a link (plain `activate()` is refused after a few rounds; Dew's own request is granted).
+      MiniWindowRegistry.requestActivation()
+      try await ctx.waitUntil("Dew is made active, the main window key", timeout: 5) { NSApp.isActive && w.isKeyWindow }
+      let finderOnLaptop = NSRect(x: laptop.visibleFrame.minX + 100, y: laptop.visibleFrame.minY + 100, width: 800, height: 500)
+      LinkSourceDisplay.windowsForTests = [LinkDisplay.Window(pid: finder.processIdentifier, frame: finderOnLaptop)]
+      LinkSourceDisplay.inputForTests = .click
+      delegate.open(early)
+      LinkSourceDisplay.windowsForTests = []
+      LinkSourceDisplay.inputForTests = nil
+      try await ctx.waitUntil("its mini-window is open (made active)", timeout: 5) { app.effects.miniWindows.externalTabs.contains { $0.url == early } }
+      let earlyTab = try ctx.unwrap(app.effects.miniWindows.externalTabs.first { $0.url == early }, "its page")
+      ctx.onCleanup { app.actions.removeTab(earlyTab, canUndo: false) }
+      let earlyMini = try ctx.unwrap(d.e2eMiniWindow(tabID: earlyTab.id.uuidString), "its mini-window")
+      ctx.env.registerOwnWindow(earlyMini)
+      try await ctx.step("a link clicked with Dew already made active for it opens where it was clicked, not by the front app's window") {
+        ctx.expect(MiniWindowRegistry.isOn(external, earlyMini.screen) && external.visibleFrame.contains(earlyMini.frame),
+                   "on the second display, not the main window's or the front app's window's", "mini-window \(NSStringFromRect(earlyMini.frame))")
+      }
+      w.makeKeyAndOrderFront(nil)
+      try await ctx.waitUntil("the main window is key again (made active)", timeout: 3) { NSApp.isActive && w.isKeyWindow }
+
+      // Opened with the keyboard in a window on the second display, the pointer left on the laptop's, Dew made active
+      // for it: the window's display.
+      let typed = try ctx.fixture("/theme/blue.html", ["via": "typed-\(UUID().uuidString.prefix(8))"])
+      warp(to: NSPoint(x: laptop.frame.midX, y: laptop.frame.midY))
+      try await ctx.waitUntil("the pointer is on the laptop's display (typed)", timeout: 3) { NSMouseInRect(NSEvent.mouseLocation, laptop.frame, false) }
+      finder.activate()
+      try await ctx.waitUntil("another app is in front (typed)", timeout: 5) { !NSApp.isActive }
+      await ctx.sleep(0.3)
+      let finderWindow = NSRect(x: external.visibleFrame.minX + 100, y: external.visibleFrame.minY + 100, width: 800, height: 500)
+      LinkSourceDisplay.windowsForTests = [LinkDisplay.Window(pid: finder.processIdentifier, frame: finderWindow)]
+      MiniWindowRegistry.requestActivation()
+      try await ctx.waitUntil("Dew is made active, the main window key (typed)", timeout: 5) { NSApp.isActive && w.isKeyWindow }
+      LinkSourceDisplay.inputForTests = .keys
+      delegate.open(typed)
+      LinkSourceDisplay.windowsForTests = []
+      LinkSourceDisplay.inputForTests = nil
+      try await ctx.waitUntil("its mini-window is open (typed)", timeout: 5) { app.effects.miniWindows.externalTabs.contains { $0.url == typed } }
+      let typedTab = try ctx.unwrap(app.effects.miniWindows.externalTabs.first { $0.url == typed }, "its page")
+      ctx.onCleanup { app.actions.removeTab(typedTab, canUndo: false) }
+      let typedMini = try ctx.unwrap(d.e2eMiniWindow(tabID: typedTab.id.uuidString), "its mini-window")
+      ctx.env.registerOwnWindow(typedMini)
+      try await ctx.step("a link opened with the keyboard opens on the display of the window it came from") {
+        ctx.expect(MiniWindowRegistry.isOn(external, typedMini.screen) && external.visibleFrame.contains(typedMini.frame),
+                   "on the second display, where the window is", "mini-window \(NSStringFromRect(typedMini.frame))")
+      }
+      w.makeKeyAndOrderFront(nil)
+      try await ctx.waitUntil("the main window is key again (typed)", timeout: 3) { NSApp.isActive && w.isKeyWindow }
+
+      // Through LaunchServices, as a link from another app comes (`open`, with Finder in front): whichever way macOS
+      // orders Dew's activation and the link, it opens on the pointer's display. The order seen is logged.
+      let viaOpen = try ctx.fixture("/theme/blue.html", ["via": "open-\(UUID().uuidString.prefix(8))"])
+      warp(to: NSPoint(x: external.frame.midX, y: external.frame.midY))
+      try await ctx.waitUntil("the pointer is on the second display (open)", timeout: 3) { NSMouseInRect(NSEvent.mouseLocation, external.frame, false) }
+      finder.activate()
+      try await ctx.waitUntil("another app is in front (open)", timeout: 5) { !NSApp.isActive }
+      await ctx.sleep(0.3)
+      let open = Process()
+      open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+      open.arguments = ["-a", Bundle.main.bundleURL.path, viaOpen.absoluteString]
+      try open.run()
+      var activeFirst: Bool?
+      _ = await ctx.poll(timeout: 5, interval: 0.005) {
+        let opened = app.effects.miniWindows.externalTabs.contains { $0.url == viaOpen }
+        if activeFirst == nil, NSApp.isActive || opened { activeFirst = !opened }
+        return opened
+      }
+      ctx.log("open: Dew \(activeFirst == true ? "was made active before" : "became active after") the link reached it")
+      let openTab = try ctx.unwrap(app.effects.miniWindows.externalTabs.first { $0.url == viaOpen }, "the opened link's page")
+      ctx.onCleanup { app.actions.removeTab(openTab, canUndo: false) }
+      let openMini = try ctx.unwrap(d.e2eMiniWindow(tabID: openTab.id.uuidString), "its mini-window")
+      ctx.env.registerOwnWindow(openMini)
+      try await ctx.waitUntil("Dew comes forward with it (open)", timeout: 5) { NSApp.isActive }
+      await ctx.sleep(0.5)
+      try await ctx.step("a link opened through LaunchServices opens on the pointer's display") {
+        ctx.expect(MiniWindowRegistry.isOn(external, openMini.screen) && external.visibleFrame.contains(openMini.frame),
+                   "on the second display", "mini-window \(NSStringFromRect(openMini.frame))")
       }
     }
   }

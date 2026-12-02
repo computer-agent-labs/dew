@@ -219,6 +219,9 @@ public final class TabLiveState {
   @ObservationIgnored public var launchLinkOriginalURL: URL?
   /// Whether the cold-launch external-link tab matched by `launchLinkOriginalURL` was already open in the workspace.
   @ObservationIgnored public var launchLinkAlreadyOpen = false
+  /// The display the cold-launch link's mini-window opens on, decided once as the link arrived (sized, placed and adopted
+  /// on it): read again later, Dew in front for a while by then would make it the main window's.
+  @ObservationIgnored public var launchLinkScreen: NSScreen?
   /// The URL changed while `openingFromExternalLink`; acted on at the load's next progress.
   public var externalLinkRedirected = false
   /// The address a click on the page in a mini-window went to: once the page gets there, that address's rule can move the

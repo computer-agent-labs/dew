@@ -91,6 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationWillFinishLaunching(_ notification: Notification) {
     LaunchMarks.mark("app.willFinishLaunching")
     BackingScaleRelayout.install()
+    LinkSourceDisplay.start()  // before any link: which app a link came from
     NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleGetURL(_:withReply:)),
                                                  forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
   }
@@ -300,7 +301,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if deferAppStartForExternalLink {
               app.deferMainPaneUntilExternalLink = true
             }
-            if !plan.closePopOut, let screen = MiniWindowRegistry.screenInUse {
+            if !plan.closePopOut, let screen = LinkSourceDisplay.screen {
+              externalTab.liveState.launchLinkScreen = screen  // placed and adopted on the display it's sized for
               services.earlyExternalMiniWindowSize = MiniWindowSize.initial(
                 saved: app.defaults.string(forKey: MiniWindowRegistry.sizeKey).map(NSSizeFromString),
                 visible: screen.visibleFrame.size,
@@ -432,6 +434,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           app.runtime.unload(earlyTab)
           earlyTab.liveState.launchLinkOriginalURL = nil
           earlyTab.liveState.launchLinkAlreadyOpen = false
+          earlyTab.liveState.launchLinkScreen = nil
           if precreatedExternalWasNew {
             app.actions.removeTab(earlyTab, userInitiated: false, canUndo: false)
           }
@@ -450,7 +453,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               app.layout.windowCornerRadius = 10
             }
             app.effects.miniWindows.open(tab: earlyTab, app: app, index: 0, external: true,
-                                         alreadyOpen: precreatedExternalAlreadyOpen, screen: MiniWindowRegistry.screenInUse,
+                                         alreadyOpen: precreatedExternalAlreadyOpen,
+                                         screen: earlyTab.liveState.launchLinkScreen ?? LinkSourceDisplay.screen,
                                          ordersFront: false, deferSwiftUIChrome: deferMiniChrome)
             if let miniWin = app.effects.miniWindows.window(for: earlyTab.id) {
               if deferMiniChrome, let browser = app.runtime.browser(for: earlyTab) {
@@ -514,8 +518,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             // Open the mini-window BEFORE ensureBrowser/navigate so preferredBrowserSize sees exact mini-window
             // dimensions (zero initial resize). On cold launch, defer the window's chrome until first load completes.
+            // Decided once, kept for the link's adoption (`openLinkFromOtherApp`).
+            externalTab.liveState.launchLinkScreen = LinkSourceDisplay.screen
             app.effects.miniWindows.open(tab: externalTab, app: app, index: 0, external: true,
-                                         alreadyOpen: existing != nil, screen: MiniWindowRegistry.screenInUse,
+                                         alreadyOpen: existing != nil, screen: externalTab.liveState.launchLinkScreen,
                                          ordersFront: false, deferSwiftUIChrome: deferMiniChrome)
           }
           if let existing, url.fragment != nil, existing.url != url {
@@ -851,6 +857,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for url in urls { open(url) }
         precreatedExternalTab?.liveState.launchLinkOriginalURL = nil
         precreatedExternalTab?.liveState.launchLinkAlreadyOpen = false
+        precreatedExternalTab?.liveState.launchLinkScreen = nil
         if services.windows.controller(of: app) == nil || app.deferMainPaneUntilExternalLink {
           let externalTab = precreatedExternalTab ?? app.library.allTabs.first { $0.liveState.cameFromOtherApp }
           let gate = ExternalLinkMainPaneGate(app: app, externalTab: externalTab, miniWindow: earlyExternalMiniWindow,
@@ -1068,6 +1075,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for url in urls { open(url) }
         precreatedExternalTab?.liveState.launchLinkOriginalURL = nil
         precreatedExternalTab?.liveState.launchLinkAlreadyOpen = false
+        precreatedExternalTab?.liveState.launchLinkScreen = nil
         if deferAppStartForExternalLink, let app {
           let externalTab = precreatedExternalTab ?? app.library.allTabs.first { $0.liveState.cameFromOtherApp }
           let gate = ExternalLinkMainPaneGate(app: app, externalTab: externalTab, miniWindow: nil,

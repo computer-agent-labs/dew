@@ -725,7 +725,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// none: the preferred one, Junk drawer by default). A page already open there at that
   /// address is shown instead of a copy (another workspace picked for it gets one). It previews in a link's mini-window
   /// ("Keep in <workspace>") unless Settings › Pages & Links says otherwise; then it shows in the main window, with
-  /// a toast to change where it went. The mini-window opens on `screen` (⌥⌘N's bar's), else on the display in use.
+  /// a toast to change where it went. The mini-window opens on `screen` (⌥⌘N's bar's), else on the display the link was
+  /// clicked on (`LinkSourceDisplay`).
   func openLinkFromOtherApp(_ url: URL, screen: NSScreen? = nil) {
     let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
     let target = plan.targetWorkspace ?? app.actions.ensureQuick()
@@ -733,11 +734,13 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     // Check first for a tab pre-created before `MainWindowController` during cold launch (matched by original URL so
     // immediate redirects or rule-driven workspace moves still adopt the exact pre-created tab with zero duplication).
     let precreated = app.library.allTabs.first { $0.liveState.launchLinkOriginalURL == url }
+    let launchScreen = precreated?.liveState.launchLinkScreen
     let alreadyOpen: BrowserTab?
     if let precreated {
       let wasAlreadyOpen = precreated.liveState.launchLinkAlreadyOpen
       precreated.liveState.launchLinkOriginalURL = nil
       precreated.liveState.launchLinkAlreadyOpen = false
+      precreated.liveState.launchLinkScreen = nil
       tab = precreated
       alreadyOpen = wasAlreadyOpen ? precreated : nil
     } else {
@@ -756,6 +759,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
         tab.liveState.cameFromOtherApp = true
       }
     }
+    // Its display, decided once: where the link was opened (a cold launch's, as it arrived), or ⌥⌘N's bar's.
+    let screen = plan.closePopOut ? screen : screen ?? launchScreen ?? LinkSourceDisplay.screen
     // A link that landed in Junk drawer (not one found already open there): its tip says links land there now.
     if alreadyOpen == nil, tab.workspace?.isQuick == true { app.actions.hints.signal(.linkArrivedInJunkDrawer) }
     if plan.closePopOut {
@@ -775,9 +780,9 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     }
   }
 
-  /// Each link from another app has a mini-window of its own. It opens on `screen` (nil: the display in
-  /// use, the pointer's for a link clicked in another app) and the desktop showing there, on the first free spot of the
-  /// cascade (`MiniWindowRegistry.freeOrigin`); the same link again brings its own forward.
+  /// Each link from another app has a mini-window of its own. It opens on `screen` (a link's: the display it was
+  /// clicked on, `LinkSourceDisplay`; nil, from "Change": the display in use) and the desktop showing there, on the first
+  /// free spot of the cascade (`MiniWindowRegistry.freeOrigin`); the same link again brings its own forward.
   /// - Parameter ordersFront: false: the caller's `bringForward` brings one already open forward.
   private func openLinkMiniWindow(for tab: BrowserTab, alreadyOpen: Bool, screen: NSScreen? = nil, ordersFront: Bool = true) {
     // Resolved here, not in `open`: an open one asked for again moves to it, which a page popped out from the sidebar
