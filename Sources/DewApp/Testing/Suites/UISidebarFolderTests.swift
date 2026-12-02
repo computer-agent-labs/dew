@@ -5,6 +5,10 @@
 import AppKit
 import DewCore
 
+/// The menus tracking now (`NSMenu.didBeginTrackingNotification` / `didEndTrackingNotification`: a menu opened by a
+/// right-click, not its submenus).
+@MainActor private final class OpenMenus { var menus: [NSMenu] = [] }
+
 /// Folders: a right-click on the list's empty space makes one; pages dragged onto it go in and
 /// sit on its card, indented so their icons line up with the folder's; a closed folder shows only the page shown; its ✓
 /// asks first, then marks its pages as done with one Undo. Inside a folder a divider splits it: pages dragged onto a
@@ -235,6 +239,168 @@ extension UISuites {
       await d.e2eUndo()
       try await ctx.waitUntil("Undo makes it a folder again", timeout: 3) { Set(workspace.folders.map(\.name)) == ["First", "Second"] }
       ctx.checkTree(d, "after a folder became a divider and back")
+    }
+
+    // A folder goes to another workspace whole (`BrowserActions.moveFolder`): from its menu's "Move to", and dropped on
+    // that workspace's tile. One Undo brings it back each time.
+    s.test("folders: Move to on a folder's menu, then a folder dropped on a workspace's tile, moves it whole to that workspace; one Undo each",
+           requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let there = try await ctx.workspace(d, "Folder target", tree: [("o", [])])
+      let target = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == there.ws }, "the target workspace")
+      let t = try await ctx.workspace(d, "Folder move", tree: [("a", ["a1"]), ("b", []), ("c", [])])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      let a = try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == t["a"] }, "a")
+      let b = try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == t["b"] }, "b")
+      guard case .folder(let folder)? = app.actions.group([a, b]) else { try ctx.fail("a folder") }
+      folder.name = "Trip"
+      folder.icon = "🧭"
+      // The page shown is the folder's, with a subpage: the page outside the folder takes its pane.
+      app.actions.goToTab(a, userInitiated: false)
+      let tag = "folderRow.\(folder.id.uuidString)"
+      try await ctx.waitUntil("the folder's row", timeout: 3) { E2EViewFrames.frame(tag, in: w) != nil }
+      let inFolder = [t["a"], t["a1"], t["b"]]
+      @MainActor func arrived() -> Bool {
+        folder.workspace === target && workspace.folders.isEmpty && ctx.order(d, t.ws) == [t["c"]]
+          && FolderLayout.pages(in: folder).map(\.id.uuidString) == inFolder
+      }
+      @MainActor func back() -> Bool {
+        folder.workspace === workspace && target.folders.isEmpty && ctx.order(d, t.ws) == inFolder + [t["c"]]
+          && FolderLayout.pages(in: folder).map(\.id.uuidString) == inFolder
+      }
+      await ctx.sleep(0.4)
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "folders-move-before")
+
+      // 1. Its menu: "Move to" lists the workspace, then Create new workspace; picking it moves the folder there whole.
+      let row = try ctx.unwrap(E2EViewFrames.frame(tag, in: w), "the folder's row")
+      let menu = try ctx.unwrap(Self.contextMenu(at: NSPoint(x: row.midX, y: row.midY), in: w), "the folder's menu")
+      let moveTo = try ctx.unwrap(menu.items.first { $0.title == "Move to" }?.submenu, "Move to")
+      let titles = moveTo.items.map(\.title)
+      ctx.expect(titles.contains(target.titleWithIcon()), "the target is offered", "\(titles)")
+      ctx.expect(!titles.contains(workspace.titleWithIcon()), "not its own workspace", "\(titles)")
+      ctx.expectEqual(titles.last, "Create new workspace", "then a new workspace")
+      moveTo.performActionForItem(at: try ctx.unwrap(moveTo.items.firstIndex { $0.title == target.titleWithIcon() }, "the target's item"))
+      try await ctx.waitUntil("the folder in the other workspace, whole", timeout: 3) { arrived() }
+      ctx.expect(folder.name == "Trip" && folder.icon == "🧭", "its name and icon")
+      ctx.expectEqual(app.library.currentWorkspace?.id.uuidString, t.ws, "you stay where you are")
+      ctx.expectEqual(workspace.primaryTab?.id.uuidString, t["c"], "the page outside the folder is shown, not an empty pane")
+      await ctx.sleep(0.4)
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "folders-move-source-after")
+      await d.e2eUndo()
+      try await ctx.waitUntil("one Undo brings it back", timeout: 3) { back() }
+      ctx.expect(workspace.primaryTab === a, "and shows the page that was shown")
+
+      // 2. Dragged by its row and held on the workspace's title, the workspace row opens (as for a page); dropped on the
+      //    other workspace's tile there, which lights, the folder goes there whole.
+      try workspaceRowOn(ctx, app)
+      let workspaceRow = try ctx.unwrap(app.workspaceRow, "the workspace row")
+      try await ctx.waitUntil("the folder's row, the workspace row on", timeout: 3) { E2EViewFrames.frame(tag, in: w) != nil }
+      await ctx.sleep(0.3)
+      let folderRow = try ctx.unwrap(E2EViewFrames.frame(tag, in: w), "the folder's row")
+      let icon = try await ctx.visibleControl("workspaceRow.toggle", in: w, "the workspace title's icon")
+      let onIcon = NSPoint(x: icon.midX, y: icon.midY)
+      let g = await E2EDragGesture.begin(at: NSPoint(x: folderRow.minX + folderRow.width * 0.6, y: folderRow.midY), in: w)
+      await g.move(to: NSPoint(x: g.position.x + 12, y: g.position.y + 14), duration: 0.06)
+      try await ctx.waitUntil("the folder's drag started", timeout: 3) { app.sidebar.tabDrag?.draggedFolder === folder }
+      await g.move(to: onIcon, duration: 0.35)
+      for _ in 0..<60 where !workspaceRow.isInteractive { await g.hover(0.025) }
+      try ctx.require(workspaceRow.isInteractive, "the folder held on the title opens the workspace row")
+      let tile = try ctx.unwrap((d as? E2EShellAdapter)?.e2eVisibleWorkspaceTileFrame(workspaceID: there.ws), "the target's tile in the row")
+      await g.move(to: NSPoint(x: tile.midX, y: tile.midY), duration: 0.3)
+      for _ in 0..<20 where app.sidebar.tabDrag?.hoveredTarget != .workspace(target.id) { await g.hover(0.05) }
+      try ctx.require(app.sidebar.tabDrag?.hoveredTarget == .workspace(target.id), "the folder over the workspace's tile lights it",
+                      "\(String(describing: app.sidebar.tabDrag?.hoveredTarget))")
+      await g.release()
+      try await ctx.waitUntil("dropped on the tile, the folder is there whole", timeout: 3) { arrived() }
+      await d.e2eSelectWorkspace(id: there.ws)
+      try await ctx.waitUntil("the target shown", timeout: 3) { E2EViewFrames.frame(tag, in: w) != nil }
+      await ctx.sleep(0.4)
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "folders-move-target-after")
+      await d.e2eSelectWorkspace(id: t.ws)
+      await d.e2eUndo()
+      try await ctx.waitUntil("one Undo brings it back again", timeout: 3) { back() }
+      ctx.checkTree(d, "after a folder moved to another workspace and back")
+    }
+
+    // The folder menu's "Move to" open on the real screen, light and dark (a system menu: no window capture takes it).
+    // A real right-click opens the menu, the arrow keys walk to "Move to" and open it.
+    s.test("folders look: a folder's Move to menu open on the real screen, light and dark", timeout: 120,
+           requires: shell.union([.foreground, .captures])) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      for title in ["Reading", "Work"] { _ = try await ctx.workspace(d, title, tree: [("o", [])]) }
+      let t = try await ctx.workspace(d, "Weekend", tree: [("a", []), ("b", []), ("c", [])])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      let pages = try ["a", "b"].map { id in try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == t[id] }, id) }
+      guard case .folder(let folder)? = app.actions.group(pages) else { try ctx.fail("a folder") }
+      folder.name = "Trip"
+      folder.icon = "🧭"
+      let tag = "folderRow.\(folder.id.uuidString)"
+      try await ctx.waitUntil("the folder's row", timeout: 3) { E2EViewFrames.frame(tag, in: w) != nil }
+      try await ctx.env.ensureForeground(w)
+      guard CGPreflightPostEventAccess() else { throw E2EEnvBlocked(description: "no event-posting access: real clicks needed") }
+      let screen = try ctx.unwrap(w.screen ?? NSScreen.main, "the screen")
+      let screenHeight = try ctx.unwrap(NSScreen.screens.first, "the main display").frame.maxY
+      @MainActor func post(_ type: CGEventType, _ point: NSPoint) {
+        let p = w.convertPoint(toScreen: point)
+        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: p.x, y: screenHeight - p.y),
+                mouseButton: .right)?.post(tap: .cghidEventTap)
+      }
+      @MainActor func key(_ code: CGKeyCode) async {
+        for down in [true, false] {
+          CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)?.post(tap: .cghidEventTap)
+          await ctx.sleep(0.03)
+        }
+      }
+      let open = OpenMenus()
+      let began = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
+        guard let menu = note.object as? NSMenu else { return }
+        nonisolated(unsafe) let tracked = menu
+        MainActor.assumeIsolated { open.menus.append(tracked) }
+      }
+      let ended = NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: nil) { note in
+        guard let menu = note.object as? NSMenu else { return }
+        nonisolated(unsafe) let tracked = menu
+        MainActor.assumeIsolated { open.menus.removeAll { $0 === tracked } }
+      }
+      let saved = app.preferences.colorScheme
+      ctx.onCleanup {
+        NotificationCenter.default.removeObserver(began)
+        NotificationCenter.default.removeObserver(ended)
+        app.colorScheme = saved
+      }
+      for scheme in [ColorSchemeSetting.light, .dark] {
+        app.colorScheme = scheme
+        await ctx.sleep(1.2)
+        let row = try ctx.unwrap(E2EViewFrames.frame(tag, in: w), "the folder's row")
+        let onRow = NSPoint(x: row.midX, y: row.midY)
+        post(.mouseMoved, onRow)
+        await ctx.sleep(0.2)
+        post(.rightMouseDown, onRow)
+        await ctx.sleep(0.05)
+        post(.rightMouseUp, onRow)
+        try await ctx.waitUntil("the folder's menu opens (\(scheme.rawValue))", timeout: 3) { open.menus.count == 1 }
+        let menu = try ctx.unwrap(open.menus.first, "the folder's menu")
+        for _ in 0..<40 where menu.highlightedItem?.title != "Move to" {
+          await key(125)
+          await ctx.sleep(0.05)
+        }
+        try ctx.require(menu.highlightedItem?.title == "Move to", "the arrow keys reach Move to",
+                        menu.highlightedItem?.title ?? "nothing highlighted")
+        // → opens it with its first row lit (a submenu sends no begin-tracking notice of its own).
+        let moveTo = try ctx.unwrap(menu.highlightedItem?.submenu, "Move to's menu")
+        await key(124)
+        try await ctx.waitUntil("Move to opens", timeout: 3) { moveTo.highlightedItem != nil }
+        let titles = moveTo.items.map(\.title)
+        ctx.expect(titles.contains { $0.contains("Reading") } && titles.contains { $0.contains("Work") }
+                     && titles.last == "Create new workspace",
+                   "the workspaces, then Create new workspace", "\(titles)")
+        await ctx.sleep(0.5)
+        _ = ctx.captureScreen(screen, "folders-move-to-menu-\(scheme.rawValue)")
+        menu.cancelTracking()
+        try await ctx.waitUntil("the menu closes", timeout: 3) { open.menus.isEmpty }
+      }
     }
 
     // A workspace without pages: its folders have no pages, and a folder's drag carried by its first page would never

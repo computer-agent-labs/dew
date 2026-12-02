@@ -516,11 +516,15 @@ public enum FolderLayout {
   }
 
   /// Load / cloud repair: memberships of folders the workspace doesn't have, or dividers their folder doesn't have, are
-  /// dropped, subpages take their parent's, and the order is normalized.
-  public static func repair(_ workspace: Workspace) {
+  /// dropped, subpages take their parent's, and the order is normalized. A membership of a folder in `elsewhere` (another
+  /// workspace's) stays as it is: the folder moved there on another Mac and the page's own move hasn't arrived yet
+  /// (`BrowserActions.moveFolder`); it shows loose here until it does, and goes back in the folder when it comes.
+  public static func repair(_ workspace: Workspace, elsewhere: Set<UUID> = []) {
     if workspace.folders.isEmpty {
       for tab in workspace.tabs where tab.folderID != nil || tab.dividerID != nil {
-        tab.setMembership(nil)
+        let root = tab.parent ?? tab
+        let kept = root.folderID.map(elsewhere.contains) == true ? root.membership : nil
+        if tab.membership != kept { tab.setMembership(kept) }
       }
     } else {
       var folderByID: [UUID: PageFolder] = [:]
@@ -535,6 +539,8 @@ public enum FolderLayout {
         let resolved: FolderMembership?
         if let folder = folderByID[membership.folderID] {
           resolved = FolderMembership(folderID: folder.id, dividerID: membership.dividerID.flatMap { folder.divider(withID: $0)?.id })
+        } else if elsewhere.contains(membership.folderID) {
+          continue
         } else {
           resolved = nil
         }

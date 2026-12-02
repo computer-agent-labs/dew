@@ -555,6 +555,11 @@ final class WorkspaceOverviewState {
     guard let tab = library.tab(withID: id), let target = library.workspaces.first(where: { $0.id == targetID }),
           WorkspaceOverview.verdict(moving: tab, to: target, in: library) == .allowed else { return }
     app.actions.moveTab(tab, to: target, inPlace: true)
+    cardsChanged()
+  }
+
+  /// After a move: the search's results again, or the hover and highlight let go of a card that's gone.
+  private func cardsChanged() {
     if let found = searchCards {
       searchResultsChanged(searchResults(in: found))
     } else {
@@ -562,6 +567,14 @@ final class WorkspaceOverviewState {
       if let hovered = hoveredCard, !cards.contains(hovered) { hoveredCard = nil }
       if let highlight, !cards.contains(highlight) { setHighlight() }
     }
+  }
+
+  /// Moves a folder, with its pages, to another workspace, where the sheet is: nothing is gone to, and its undo puts it
+  /// back the same way (`BrowserActions.moveFolder(…inPlace:)`).
+  func move(folder: PageFolder, to targetID: UUID) {
+    guard let target = library.workspaces.first(where: { $0.id == targetID }),
+          app.actions.moveFolder(folder, to: target, inPlace: true) else { return }
+    cardsChanged()
   }
 
   /// ⌘Z with nothing typed in the search field: the app's undo (the move just made).

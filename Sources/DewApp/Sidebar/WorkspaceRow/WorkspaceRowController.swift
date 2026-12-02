@@ -685,15 +685,16 @@ final class WorkspaceRowController {
 
   // MARK: Drags
 
-  /// A drag at `point` (window, top-left): a page over the title opens the row after 250 ms (to drop it on another
-  /// workspace), and the row stays while the page is on the title, the gap or the row.
+  /// A drag at `point` (window, top-left): a page (or a folder, by its row) over the title opens the row after 250 ms (to
+  /// drop it on another workspace), and the row stays while it is on the title, the gap or the row. Not a divider: it
+  /// only moves in its list.
   func dragMoved(to point: CGPoint) {
     guard isOn else { return }
     if app.sidebar.workspaceDrag != nil {
       if state.isVisible, !state.has(.workspaceDrag) { state.add(.workspaceDrag); apply() }
       return
     }
-    guard let session = app.sidebar.tabDrag, !session.movesGroup, app.sidebar.favoriteDrag == nil,
+    guard let session = app.sidebar.tabDrag, session.draggedDivider == nil, app.sidebar.favoriteDrag == nil,
           state.suppressions.isEmpty, let p = sidebarPoint(windowTopLeft: point) else {
       // No longer a page that opens the row: a pending open is dropped.
       dragDwell?.cancel(); dragDwell = nil
@@ -706,8 +707,8 @@ final class WorkspaceRowController {
       dragDwell = after(.milliseconds(250)) { [weak self] in
         guard let self else { return }
         self.dragDwell = nil
-        // Still a page that can go to another workspace, still on the title (its last place in the drag).
-        guard let session = self.app.sidebar.tabDrag, !session.movesGroup, self.app.sidebar.favoriteDrag == nil,
+        // Still a page or folder that can go to another workspace, still on the title (its last place in the drag).
+        guard let session = self.app.sidebar.tabDrag, session.draggedDivider == nil, self.app.sidebar.favoriteDrag == nil,
               let last = self.lastDragPoint, self.identityFrame.contains(last) || self.iconFrame.contains(last) else { return }
         self.sampleSuppressions()
         guard self.state.suppressions.isEmpty else { return }

@@ -46,6 +46,44 @@ final class FolderPersistenceTests: XCTestCase {
     _ = a
   }
 
+  /// A folder moved to another workspace (`BrowserActions.moveFolder`) is there after a relaunch: its record names the
+  /// new workspace, its dividers stay its own, its pages are in it there.
+  func testAFolderMovedToAnotherWorkspaceIsThereAfterARelaunch() async throws {
+    let db = try AppDatabase.inMemory()
+    let library = BrowserLibrary()
+    let store = SessionStore(database: db, library: library)
+    store.startAutosave()
+    let ws = Fixture.workspace("W", in: library)
+    let other = Fixture.workspace("Other", in: library)
+    let a = Fixture.tab("https://a.com", title: "a", in: ws)
+    let b = Fixture.tab("https://b.com", title: "b", in: ws)
+    Fixture.tab("https://c.com", title: "c", in: ws)
+    let folder = PageFolder(name: "Projects", icon: "📁", isCollapsed: true)
+    ws.insertFolder(folder)
+    let divider = PageDivider(name: "Reading")
+    folder.insertDivider(divider, at: 0)
+    a.setMembership(FolderMembership(folderID: folder.id))
+    b.setMembership(FolderMembership(folderID: folder.id, dividerID: divider.id))
+    FolderLayout.normalize(ws)
+    await store.waitForWrites()
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "folders-\(UUID())")!),
+                                 effects: RecordingEffects())
+    XCTAssertTrue(actions.moveFolder(folder, to: other))
+    await store.waitForWrites()
+
+    let restored = try SessionStore.loadLibrary(from: db)
+    let w = try XCTUnwrap(restored.workspace(withID: ws.id))
+    let o = try XCTUnwrap(restored.workspace(withID: other.id))
+    XCTAssertTrue(w.folders.isEmpty)
+    XCTAssertEqual(o.folders.map(\.id), [folder.id])
+    let f = o.folders[0]
+    XCTAssertTrue(f.isCollapsed)
+    XCTAssertEqual(f.dividers.map(\.id), [divider.id])
+    XCTAssertEqual(FolderLayout.pages(in: f).map(\.id), [a.id, b.id])
+    XCTAssertEqual(FolderLayout.pages(under: f.dividers[0]).map(\.id), [b.id])
+    XCTAssertEqual(w.tabs.map(\.title), ["c"])
+  }
+
   func testAnIncognitoWorkspaceKeepsItsFolders() async throws {
     let db = try AppDatabase.inMemory()
     let library = BrowserLibrary()

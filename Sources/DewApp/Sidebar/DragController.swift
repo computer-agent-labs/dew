@@ -224,7 +224,8 @@ final class DragController {
     if let session = app.sidebar.favoriteDrag {
       trackFavoriteDrag(session, at: point, outside: outside)
     } else if let session = app.sidebar.tabDrag {
-      trackTabDrag(session, at: point, outside: outside, otherTargets: !session.movesGroup)
+      // A folder also goes to another workspace's tile (`acceptsDrop`); a divider only moves in its list.
+      trackTabDrag(session, at: point, outside: outside, otherTargets: session.draggedDivider == nil)
     } else if let session = app.sidebar.workspaceDrag {
       if session.isOutsideWindow != outside { session.isOutsideWindow = outside }
       // Outside a drag the frames aren't followed: a tile that appeared after a scroll has a fresh frame among stale
@@ -403,7 +404,7 @@ final class DragController {
         // Agents' own rows (handled above): no target.
         session.leaveTargets()
       }
-    } else if otherTargets, let tab = session.draggingTab, let target = registryHit(point), acceptsDrop(of: tab, on: target) {
+    } else if otherTargets, let target = registryHit(point), acceptsDrop(session, on: target) {
       haptic = session.enter(target)
     } else {
       session.leaveTargets()
@@ -710,6 +711,16 @@ final class DragController {
   }
 
   /// A workspace tile across the private browsing boundary is no target for the page (`BrowserActions.canMove`).
+  private func acceptsDrop(_ session: TabDragSession, on target: SidebarDropTarget) -> Bool {
+    // A folder dragged by its row: only onto a workspace's tile it can move to whole (`BrowserActions.canMoveFolder`).
+    if let folder = session.draggedFolder {
+      guard case .workspace(let id) = target, let workspace = app.library.workspace(withID: id) else { return false }
+      return app.actions.canMoveFolder(folder, to: workspace)
+    }
+    guard let tab = session.draggingTab else { return false }
+    return acceptsDrop(of: tab, on: target)
+  }
+
   private func acceptsDrop(of tab: BrowserTab, on target: SidebarDropTarget) -> Bool {
     guard case .workspace(let id) = target, let workspace = app.library.workspace(withID: id) else {
       // From Agents, only out to another workspace: its split screen and favorites take no page by drag.

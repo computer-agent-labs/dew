@@ -996,6 +996,9 @@ public final class SessionStore {
     var archived: [Workspace] = []
     var legacyQuick: [Workspace] = []
     active.reserveCapacity(prepared.workspaces.count)
+    // Every workspace's folders: a page's folder moved to another workspace by another Mac, before the page's own move
+    // came, stays its folder (`FolderLayout.repair(_:elsewhere:)`).
+    let folderIDs = Set(prepared.workspaces.lazy.flatMap { $0.folders.lazy.map(\.id) })
     library.changeLog.withoutRecording {
       for r in prepared.workspaces {
         let ws = Workspace(id: r.id, title: r.title, icon: r.icon, createdAt: r.createdAt)
@@ -1059,7 +1062,7 @@ public final class SessionStore {
             return folder
           })
         }
-        FolderLayout.repair(ws)
+        FolderLayout.repair(ws, elsewhere: folderIDs)
         ws.primaryTab = r.primaryTabRawID.flatMap { byID[$0] }
         ws.secondaryTab = r.secondaryTabRawID.flatMap { byID[$0] }
         // A page attached to a main page shows only beside it (`Workspace.secondaryTabs`): not beside another one.

@@ -357,6 +357,14 @@ enum FolderMenu {
           ])
         }))
       }
+      // The whole folder to another workspace: the workspaces its pages could go to (the page menu's "Move to"), never
+      // Agents or the tour's Playground; off for a thread's folder or one holding the tour's practice pages.
+      if !workspace.isAgents {
+        let targets = app.actions.folderMoveTargets(folder)
+        items.append(.menu("Move to", systemImage: "arrow.left.arrow.right", enabled: app.actions.canMoveFolderOut(folder), targets.map { target in
+          .button(target.titleWithIcon()) { app.actions.moveFolder(folder, to: target) }
+        } + [.divider, .button("Create new workspace") { app.actions.moveFolderToNewWorkspace(folder) }]))
+      }
     }
     items += [
       .divider,

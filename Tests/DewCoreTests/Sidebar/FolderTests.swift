@@ -32,7 +32,8 @@ final class FolderLayoutTests: XCTestCase {
   private var order: [String] { ws.tabs.map { $0.title ?? "" } }
   /// The Main section as it shows: "[F]" a folder, "-D(b c)" a divider with its pages, "a" a page (loose in a folder
   /// after its row).
-  private var shown: [String] {
+  private var shown: [String] { shown(ws) }
+  private func shown(_ ws: Workspace) -> [String] {
     FolderLayout.entries(of: ws).flatMap { entry -> [String] in
       switch entry {
       case .page(let family): return family.tabs.map { $0.title ?? "" }
@@ -2040,6 +2041,203 @@ final class FolderLayoutTests: XCTestCase {
     let divider = try XCTUnwrap(actions.moveAsDivider([a], into: g))
     XCTAssertTrue(a.workspace === other)
     XCTAssertEqual(FolderLayout.pages(under: divider), [a])
+  }
+
+  // MARK: Moving a folder to another workspace
+
+  /// One Undo, as `UndoStack` runs it: the top step, then down its chain. Its title.
+  @discardableResult
+  private func undoOnce() -> String? { effects.performUndo() }
+
+  /// "Move to ▸ a workspace" on a folder: it arrives whole (name, icon, closed, dividers, pages in order with their
+  /// subpages) at the end of the target's Main, leaves the source, with one toast; one Undo puts it all back, and the
+  /// Undo is the folder's ("Move Folder"). A split screen page that named it stays where it is, outside folders, and
+  /// is back in it after the Undo.
+  func testAFolderMovesToAnotherWorkspaceWholeAndOneUndoPutsItBack() {
+    let x = tab("x"); let a = tab("a"); let a1 = tab("a1", parent: a); let b = tab("b"); let c = tab("c"); tab("y")
+    let side = tab("s")
+    let f = folder("F", dividers: ["D"])
+    f.icon = "📁"
+    f.isCollapsed = true
+    put(a, in: f); put(b, in: f, 0); put(c, in: f); put(side, in: f)
+    side.displayInSideView = true
+    // A split-screen subpage of a folder page: it can't go (`canMove`), and is let go of by its page.
+    let cs = tab("cs", parent: c)
+    cs.displayInSideView = true
+    put(cs, in: f)
+    FolderLayout.normalize(ws)
+    let before = shown
+    XCTAssertEqual(before, ["x", "[F]", "a", "a1", "-D(b)", "c", "y"])
+    let other = Fixture.workspace("Other", in: library)
+    Fixture.tab("https://o.com", title: "o", in: other)
+    let toasts = effects.toasts.count
+
+    XCTAssertTrue(actions.moveFolder(f, to: other))
+    XCTAssertTrue(f.workspace === other)
+    XCTAssertTrue(ws.folders.isEmpty)
+    XCTAssertEqual(shown(other), ["o", "[F]", "a", "a1", "-D(b)", "c"], "at the end of Main, its pages in their order")
+    XCTAssertEqual(shown, ["x", "y"])
+    XCTAssertTrue(f.isCollapsed && f.icon == "📁" && f.name == "F", "as it was")
+    XCTAssertTrue(a1.workspace === other && FolderLayout.folder(of: a1) === f, "a subpage with its page")
+    XCTAssertTrue(side.workspace === ws && side.folderID == nil, "a split screen page stays, outside folders")
+    XCTAssertTrue(cs.workspace === ws && cs.parent == nil, "a split-screen subpage stays, on its own")
+    XCTAssertNil(cs.folderID, "and outside folders: it never rejoins the folder if it comes back")
+    XCTAssertEqual(effects.toasts.count, toasts + 1, "one toast for the folder")
+    XCTAssertEqual(effects.toasts.last?.title, "Folder moved to \(other.titleWithIcon())")
+
+    XCTAssertEqual(undoOnce(), "Folder moved")
+    XCTAssertTrue(effects.undoStack.isEmpty, "one Undo for it all")
+    XCTAssertTrue(f.workspace === ws && other.folders.isEmpty)
+    XCTAssertEqual(shown, before)
+    XCTAssertEqual(shown(other), ["o"])
+    XCTAssertEqual(side.folderID, f.id, "the split screen page is in it again")
+    XCTAssertEqual(cs.folderID, f.id, "the split-screen subpage too")
+    XCTAssertTrue(f.isCollapsed)
+    _ = x
+  }
+
+  /// The page shown is in the folder: the workspace shows the nearest page outside it, the folder's other pages are
+  /// never shown on the way (they'd wake), and the target keeps the folder's order. Undo shows that page again.
+  func testMovingTheFolderOfThePageShownShowsAPageOutsideItAndUndoShowsItAgain() {
+    let x = tab("x"); let a = tab("a"); let b = tab("b"); let c = tab("c"); let y = tab("y")
+    let f = folder("F")
+    put(a, in: f); put(b, in: f); put(c, in: f)
+    FolderLayout.normalize(ws)
+    actions.goToTab(b)
+    XCTAssertTrue(ws.primaryTab === b)
+    let other = Fixture.workspace("Other", in: library)
+    // A page shown is stamped (`lastAccessed`): the folder's others never are on the way.
+    a.lastAccessed = nil
+    c.lastAccessed = nil
+    XCTAssertTrue(actions.moveFolder(f, to: other))
+    XCTAssertTrue(ws.primaryTab === x || ws.primaryTab === y, "a page outside the folder: \(String(describing: ws.primaryTab?.title))")
+    XCTAssertNil(a.lastAccessed, "no other page of the folder shown on the way")
+    XCTAssertNil(c.lastAccessed, "no other page of the folder shown on the way")
+    XCTAssertEqual(shown(other), ["[F]", "a", "b", "c"], "in its order, though the page shown went last")
+    undoOnce()
+    XCTAssertTrue(ws.primaryTab === b, "Undo shows it again")
+    XCTAssertEqual(shown, ["x", "[F]", "a", "b", "c", "y"])
+
+    // Gone to in the other workspace, one of its pages shown there: Undo takes it back, and the other workspace shows
+    // what it showed before, not a page that is no longer its own.
+    let o = Fixture.tab("https://o.com", title: "o", in: other)
+    actions.setPrimary(o, in: other)
+    XCTAssertTrue(actions.moveFolder(f, to: other))
+    actions.goToWorkspace(other)
+    actions.goToTab(a)
+    XCTAssertTrue(other.primaryTab === a)
+    undoOnce()
+    XCTAssertTrue(a.workspace === ws)
+    XCTAssertTrue(other.primaryTab === o, "the other workspace shows its own page again: \(String(describing: other.primaryTab?.title))")
+  }
+
+  /// The page shown has subpages, or is one: a page outside the folder still takes its pane (the page move alone would
+  /// give it to the subpage leaving with it, or empty it). Undo shows it again.
+  func testMovingTheFolderOfAShownPageWithSubpagesOrOfAShownSubpageShowsAPageOutsideIt() {
+    let x = tab("x"); let a = tab("a"); let a1 = tab("a1", parent: a); let b = tab("b"); let y = tab("y")
+    let f = folder("F")
+    put(a, in: f); put(a1, in: f); put(b, in: f)
+    FolderLayout.normalize(ws)
+    let other = Fixture.workspace("Other", in: library)
+    for page in [a, a1] {
+      let name = page.title ?? ""
+      actions.goToTab(page)
+      XCTAssertTrue(ws.primaryTab === page, name)
+      XCTAssertTrue(actions.moveFolder(f, to: other), name)
+      XCTAssertTrue(ws.primaryTab === y, "\(name) shown: the nearest page outside the folder, not \(String(describing: ws.primaryTab?.title))")
+      undoOnce()
+      XCTAssertTrue(ws.primaryTab === page, "\(name) shown: Undo shows it again")
+      XCTAssertEqual(shown, ["x", "[F]", "a", "a1", "b", "y"], name)
+    }
+    _ = (x, b)
+  }
+
+  /// Where a folder can't go, as a page can't: across the private browsing boundary, into Agents or the tour's
+  /// Playground, an archived workspace, its own; nor out of Agents, nor with one of the tour's practice pages in it.
+  func testAFolderMovesOnlyWhereEachOfItsPagesCould() {
+    let a = tab("a")
+    let f = folder("F")
+    put(a, in: f)
+    let other = Fixture.workspace("Other", in: library)
+    let incognito = Fixture.workspace("Secret", in: library)
+    incognito.isPrivate = true
+    let archived = Fixture.workspace("Old", in: library)
+    archived.archivedTimestamp = Date()
+    let agents = actions.ensureAgents()
+    let playground = Fixture.workspace("Playground", in: library, id: Workspace.playgroundWorkspaceID)
+    XCTAssertTrue(actions.canMoveFolder(f, to: other))
+    for (target, why) in [(ws!, "its own"), (incognito, "incognito"), (archived, "archived"), (agents, "Agents"),
+                          (playground, "the Playground")] {
+      XCTAssertFalse(actions.canMoveFolder(f, to: target), why)
+      XCTAssertFalse(actions.moveFolder(f, to: target), why)
+    }
+    XCTAssertFalse(actions.folderMoveTargets(f).contains { $0 === incognito || $0 === agents || $0 === playground || $0 === ws })
+    XCTAssertTrue(actions.folderMoveTargets(f).contains { $0 === other })
+    XCTAssertTrue(f.workspace === ws && a.workspace === ws)
+
+    let practice = Fixture.tab(PlaygroundPages.addressPrefix + "x", title: "practice", in: ws)
+    put(practice, in: f)
+    XCTAssertFalse(actions.canMoveFolderOut(f))
+    XCTAssertFalse(actions.canMoveFolder(f, to: other), "the tour's practice pages stay in the Playground")
+
+    let thread = PageFolder(name: "Thread")
+    agents.insertFolder(thread)
+    Fixture.tab("https://t.com", title: "t", in: agents).setMembership(FolderMembership(folderID: thread.id))
+    XCTAssertFalse(actions.canMoveFolderOut(thread))
+    XCTAssertFalse(actions.canMoveFolder(thread, to: other), "a thread's folder goes with its thread")
+
+    // An incognito folder goes to incognito workspaces only.
+    let secret = PageFolder(name: "S")
+    incognito.insertFolder(secret)
+    let more = Fixture.workspace("More secret", in: library)
+    more.isPrivate = true
+    XCTAssertTrue(actions.canMoveFolder(secret, to: more))
+    XCTAssertFalse(actions.canMoveFolder(secret, to: other))
+  }
+
+  /// Into Quick, nothing is pinned: a pinned folder and its pages let go of their locks there; Undo gives them back.
+  func testAPinnedFolderMovedIntoQuickLetsGoOfItsLocksAndUndoGivesThemBack() {
+    let a = tab("a"); tab("b")
+    let f = folder("F")
+    put(a, in: f)
+    actions.setPinned(true, for: f)
+    XCTAssertTrue(f.isPinned && a.pinned)
+    let quick = actions.ensureQuick()
+    XCTAssertTrue(actions.moveFolder(f, to: quick))
+    XCTAssertFalse(f.isPinned)
+    XCTAssertFalse(a.pinned)
+    XCTAssertTrue(FolderLayout.folder(of: a) === f)
+    undoOnce()
+    XCTAssertTrue(f.workspace === ws)
+    XCTAssertTrue(f.isPinned && a.pinned, "locked again")
+    XCTAssertTrue(FolderLayout.folder(of: a) === f)
+  }
+
+  /// An empty folder moves too: at the end of the target's Main, after its last page.
+  func testAnEmptyFolderMovesToTheEndOfTheTargetsMain() {
+    tab("a")
+    let f = folder("Empty")
+    let other = Fixture.workspace("Other", in: library)
+    let o = Fixture.tab("https://o.com", title: "o", in: other)
+    XCTAssertTrue(actions.moveFolder(f, to: other))
+    XCTAssertEqual(shown(other), ["o", "[Empty]"])
+    XCTAssertEqual(f.anchor, FolderAnchor(after: o.id))
+    undoOnce()
+    XCTAssertTrue(f.workspace === ws)
+    XCTAssertTrue(other.folders.isEmpty)
+  }
+
+  /// "Move to ▸ Create new workspace": a workspace named after the folder (its emoji too), the folder in it, gone to.
+  func testMovingAFolderToANewWorkspaceNamesItAfterTheFolder() throws {
+    let a = tab("a"); tab("b")
+    let f = folder("Trip")
+    f.icon = "🧭"
+    put(a, in: f)
+    let made = try XCTUnwrap(actions.moveFolderToNewWorkspace(f))
+    XCTAssertEqual(made.title, "Trip")
+    XCTAssertEqual(made.icon, "🧭")
+    XCTAssertTrue(f.workspace === made && a.workspace === made)
+    XCTAssertTrue(library.currentWorkspace === made)
   }
 
   func testAPastedLinkIsOneWebAddress() {

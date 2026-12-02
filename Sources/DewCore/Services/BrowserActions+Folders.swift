@@ -428,6 +428,153 @@ extension BrowserActions {
     folder.workspace?.tabs.filter { $0.parent == nil && $0.folderID == folder.id && $0.dividerID == divider.id } ?? []
   }
 
+  // MARK: Moving to another workspace
+
+  /// The workspaces a folder can move to, in the sidebar's order: the visible ones a page of its kind can go to (the
+  /// page menu's "Move to"), not its own, the tour's Playground or Agents (`canMoveFolder`).
+  public func folderMoveTargets(_ folder: PageFolder) -> [Workspace] {
+    library.visibleWorkspaces.filter { canMoveFolder(folder, to: $0) }
+  }
+
+  /// Whether the folder can move to `target` whole (`moveFolder`): not out of Agents (its folders are its threads', and
+  /// go with them) nor into it, not into the tour's Playground or an archived workspace, and only when every
+  /// one of its pages could move there by itself (`canMove`: the private browsing boundary, the tour's practice pages).
+  public func canMoveFolder(_ folder: PageFolder, to target: Workspace) -> Bool {
+    guard let source = folder.workspace, source !== target, !source.isAgents, !target.isAgents, !target.isPlayground,
+          source.isPrivate == target.isPrivate, target.archivedTimestamp == nil,
+          library.workspaces.contains(target) else { return false }
+    return FolderLayout.pages(in: folder).allSatisfy { canMove($0, to: target) }
+  }
+
+  /// A folder moved to another workspace whole (its menu's "Move to", dropped on a workspace's tile, the Workspaces
+  /// sheet): its name, icon, open or closed, pinned or not, its dividers, and its pages in their order with their
+  /// subpages, asleep ones staying asleep. It shows at the end of the target's Main (a pinned one at the end of its
+  /// Pinned section). Each page moves as `moveTab` moves it, so a page's rules hold for each (Quick lets go of locks, a
+  /// subpage in the split screen stays behind, `inPlace` opens pages again in another profile); the page shown goes
+  /// last, so the workspace shows the nearest page outside the folder without waking the others. Pages that name the
+  /// folder but aren't in it (the split screen's, closed ones) stay where they are, outside folders. One Undo puts it
+  /// back. True when it moved.
+  @discardableResult
+  public func moveFolder(_ folder: PageFolder, to target: Workspace, inPlace: Bool = false) -> Bool {
+    guard let source = folder.workspace, canMoveFolder(folder, to: target) else { return false }
+    FolderLayout.normalize(source)
+    let roots = FolderLayout.rootPages(in: folder).filter { !$0.liveState.pendingDeletion }
+    let moving = Set(roots.map(ObjectIdentifier.init))
+    // In the order they show, with their subpages, for the target (each move puts its page at the end).
+    let order = source.tabs.filter { moving.contains(ObjectIdentifier($0.parent ?? $0)) }
+    let memberships = roots.map { ($0, $0.membership) }
+    // Pages naming the folder that don't go with it (Side pages, pages pinned elsewhere): they stay, loose.
+    let loose = source.tabs.filter { $0.parent == nil && $0.folderID == folder.id && !moving.contains(ObjectIdentifier($0)) }
+    let pinned = folder.isPinned
+    let anchor = folder.anchor
+    // The page the source shows, in the folder: its family goes last.
+    let shown = source.primaryTab.flatMap { moving.contains(ObjectIdentifier($0.parent ?? $0)) ? $0 : nil }
+    let shownRoot = shown.map { $0.parent ?? $0 }
+    let sequence = roots.filter { $0 !== shownRoot } + (shownRoot.map { [$0] } ?? [])
+    if roots.contains(where: { source.liveState.selection.contains($0) }) { source.liveState.selection = [] }
+    // The page shown is in the folder: the nearest page outside it takes its pane first, as ↓ / ↑ would reach it (a page
+    // in sight before one a closed folder hides). Left to the page move, the pane would go to the shown page's own
+    // subpage, or to nothing when a subpage is shown, as they leave with it.
+    if !inPlace, let shown {
+      func outside(_ page: BrowserTab) -> Bool { !moving.contains(ObjectIdentifier(page.parent ?? page)) && !page.liveState.pendingDeletion }
+      for list in [FolderLayout.shownOrder(of: source, hidden: false, keeping: shown), FolderLayout.shownOrder(of: source)] {
+        guard let i = list.firstIndex(where: { $0 === shown }),
+              let next = list[(i + 1)...].first(where: outside) ?? list[..<i].last(where: outside) else { continue }
+        setPrimary(next, in: source)
+        break
+      }
+    }
+
+    // The folder itself, first: it never shows in the source again while its pages go (nor goes with an incognito
+    // workspace that closes once its last page has left).
+    let side = FolderLayout.entries(of: target).filter { !$0.families.isEmpty && (!pinned || PinnedSection.holds($0)) }
+    source.removeFolder(folder)
+    folder.setAnchor(FolderAnchor(after: side.last?.families.last?.root.id))
+    target.insertFolder(folder)
+
+    // Undo, one chain: this step on top ("Undo Move Folder") puts the folder back first, with its lock and place, and the
+    // pages that stayed back in it; the pages' own steps then put them back by their neighbours, in it; the step at the
+    // bottom tidies both workspaces and shows the page that was shown, once they're all back.
+    let scope = UndoScope.pages(order + loose, in: [source, target])
+    // What the target showed before (a folder page gone to there since goes back with it: the target shows that again).
+    let targetShown = (main: target.primaryTab, side: target.secondaryTab)
+    fx.registerUndo(title: "Folder moved", menuName: "Move Folder", stack: false, scope: scope, undo: { [weak self] in
+      guard let self else { return }
+      FolderLayout.normalize(source)
+      FolderLayout.normalize(target)
+      if let main = target.primaryTab, main.workspace !== target {
+        self.setPrimary(targetShown.main.flatMap { $0.workspace === target ? $0 : nil }, in: target, followsPair: false)
+      }
+      if let side = target.secondaryTab, side.workspace !== target {
+        self.setSecondary(targetShown.side.flatMap { $0.workspace === target ? $0 : nil }, in: target)
+      }
+      guard !inPlace, let shown, shown.workspace === source, self.library.contains(source) else { return }
+      self.goToTab(shown, userInitiated: false)
+    }, cleanup: nil)
+
+    var reopened = false
+    for page in sequence {
+      reopened = movePage(page, to: target, stackUndo: true, inPlace: inPlace, withFolder: true) || reopened
+    }
+    // Back in their order, together where the first arrived, and in the folder (a move takes a page out of its folder).
+    let arrived = order.filter { $0.workspace === target }
+    let arrivedSet = Set(arrived.map(ObjectIdentifier.init))
+    if let at = target.tabs.firstIndex(where: { arrivedSet.contains(ObjectIdentifier($0)) }) {
+      var list = target.tabs.filter { !arrivedSet.contains(ObjectIdentifier($0)) }
+      list.insert(contentsOf: arrived, at: min(at, list.count))
+      target.reorderTabs(list)
+    }
+    for (root, membership) in memberships where root.workspace === target { root.setMembership(membership) }
+    FolderLayout.normalize(target)
+    // Every page still here naming the folder, once its pages have gone: the loose ones, and subpages that couldn't go
+    // (a split-screen subpage, a practice page), let go of by their page. They leave it; Undo puts them back in.
+    let stayed = source.tabs.filter { $0.folderID == folder.id }.map { ($0, $0.membership) }
+    for (page, _) in stayed { page.setMembership(nil) }
+    fx.registerUndo(title: "Folder moved", menuName: "Move Folder", stack: true, scope: scope, undo: { [weak self, weak folder] in
+      guard let self, let folder else { return }
+      // Moved out of the tour's Playground, which was put away since: it stays where it is (its pages do too). An
+      // incognito workspace that closed once empty comes back with its pages' steps, right after this one.
+      if source.isPlayground, !self.library.contains(source) { return }
+      if folder.workspace !== source {
+        folder.workspace?.removeFolder(folder)
+        source.insertFolder(folder)
+      }
+      if folder.isPinned != pinned, !source.isQuick { folder.isPinned = pinned }
+      folder.setAnchor(anchor)
+      for (page, membership) in stayed where page.workspace === source && page.parent == nil { page.setMembership(membership) }
+    }, cleanup: nil)
+    fx.present(toast: .init(title: "Folder moved to \(target.titleWithIcon())",
+                            subtitle: reopened ? "Opened again in \(library.profile(of: target).name)" : nil,
+                            icon: "arrow.left.arrow.right", primary: true, showsUndo: true))
+    return true
+  }
+
+  /// Whether the folder can leave its workspace at all: not a thread's in Agents, and none of its pages one of the tour's
+  /// practice pages (they stay in the Playground). Its menu's "Move to" is off otherwise, as a page's is.
+  public func canMoveFolderOut(_ folder: PageFolder) -> Bool {
+    guard let source = folder.workspace, !source.isAgents else { return false }
+    return !FolderLayout.pages(in: folder).contains(where: \.isPlaygroundPractice)
+  }
+
+  /// "Move to ▸ Create new workspace" on a folder: a new workspace named after the folder (its emoji too), on its pages'
+  /// profile (an incognito folder's: a new incognito workspace), the folder moved in, and gone to. The move's Undo puts
+  /// the folder back; the workspace stays, as for a page.
+  @discardableResult
+  public func moveFolderToNewWorkspace(_ folder: PageFolder) -> Workspace? {
+    guard let source = folder.workspace, canMoveFolderOut(folder) else { return nil }
+    let ws: Workspace
+    if source.isPrivate {
+      ws = createPrivateWorkspace(goTo: false)
+    } else {
+      let icon = folder.icon.flatMap { $0.isSingleEmoji ? $0 : nil } ?? ""
+      ws = createWorkspace(title: folder.displayName, icon: icon, profileID: source.profileID ?? BrowserProfile.personalID, goTo: false)
+    }
+    guard moveFolder(folder, to: ws) else { return ws }
+    goToWorkspace(ws)
+    if let first = FolderLayout.pages(in: folder).first { goToTab(first, userInitiated: false) }
+    return ws
+  }
+
   // MARK: Editing
 
   /// An empty name gives the folder its default name back.

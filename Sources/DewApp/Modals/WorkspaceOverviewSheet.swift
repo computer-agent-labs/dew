@@ -1625,7 +1625,7 @@ extension WorkspaceOverviewSheet {
         let view = PageRow(app: app, state: state, tab: tab)
         view.beganDrag = { [weak self] in self?.beganDrag?() }
         return view
-      case .folder: return FolderRow(app: app)
+      case .folder: return FolderRow(app: app, state: state)
       case .divider, .label: return LabelRow(app: app)
       }
     }
@@ -2385,14 +2385,16 @@ extension WorkspaceOverviewSheet {
   /// 15 pt favicon box), 8 pt, its name (13 pt medium), 8 pt, how many pages (caption, secondary); primary at 80 %, 8 pt in.
   final class FolderRow: RowBase {
     private let app: AppState
+    private let state: WorkspaceOverviewState
     private let glyph = WorkspaceOverviewSheet.still()
     private let emoji = Label(labelWithString: "")
     private let name = Label(labelWithString: "")
     private let count = Label(labelWithString: "")
     private var folder: PageFolder?
 
-    init(app: AppState) {
+    init(app: AppState, state: WorkspaceOverviewState) {
       self.app = app
+      self.state = state
       super.init(frame: .zero)
       wantsLayer = true
       layer?.addSublayer(glyph)
@@ -2410,7 +2412,27 @@ extension WorkspaceOverviewSheet {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    /// Only a right-click (or a ⌃-click) is its own, for its menu: any other click goes to its card, which opens the
+    /// workspace as it was left.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+      guard frame.contains(point), let event = NSApp.currentEvent else { return nil }
+      let menuClick = event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control))
+      return menuClick ? self : nil
+    }
+
+    /// Only "Move to": the folder, with its pages, to another workspace, where the sheet is (`WorkspaceOverviewState.move`).
+    // Pointer action: folder-menu
+    override func menu(for event: NSEvent) -> NSMenu? {
+      guard let folder, folder.workspace != nil, app.actions.canMoveFolderOut(folder) else { return nil }
+      let state = self.state
+      // The cards' workspaces of its kind, as a page row's "Move to" (`WorkspaceOverview.moveTargets`).
+      let targets = WorkspaceOverview.moveTargets(in: app.library, incognito: folder.workspace?.isPrivate == true)
+        .filter { app.actions.canMoveFolder(folder, to: $0) }
+      let moves: [DewMenuItem] = targets.map { target in
+        DewMenuItem.button(target.titleWithIcon()) { state.move(folder: folder, to: target.id) }
+      }
+      return Menus.menu([DewMenuItem.menu("Move to", enabled: !targets.isEmpty, moves)])
+    }
 
     override func show(_ row: WorkspaceOverview.Row, workspace: Workspace) {
       guard case .folder(let folder, let pages) = row.kind else { return }

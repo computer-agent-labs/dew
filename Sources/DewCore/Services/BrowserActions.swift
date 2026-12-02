@@ -1533,7 +1533,16 @@ public final class BrowserActions {
   public var didMoveTab: (@MainActor (BrowserTab, Workspace) -> Void)?
 
   public func moveTab(_ tab: BrowserTab, to target: Workspace, stackUndo: Bool = false, canUndo: Bool = true, inPlace: Bool = false) {
-    guard let source = tab.workspace, source !== target, canMove(tab, to: target) else { return }
+    movePage(tab, to: target, stackUndo: stackUndo, canUndo: canUndo, inPlace: inPlace)
+  }
+
+  /// `moveTab`. `withFolder`: a page moving with its folder (`moveFolder`), which shows one toast for them all, and
+  /// whose Undo goes to no page (the folder's own step does, so the folder's other pages aren't woken on the way).
+  /// True when its browser opened again in the new workspace's profile (the toast's "Opened again in").
+  @discardableResult
+  func movePage(_ tab: BrowserTab, to target: Workspace, stackUndo: Bool = false, canUndo: Bool = true, inPlace: Bool = false,
+                withFolder: Bool = false) -> Bool {
+    guard let source = tab.workspace, source !== target, canMove(tab, to: target) else { return false }
     // The person's own move (an undoable one, as `didMoveTab`): not a link rule's or Organize's.
     if canUndo, !source.isPrivate, !target.isPrivate { Analytics.capture(.pageMovedToWorkspace) }
     let primary = !tab.displayInSideView
@@ -1542,7 +1551,7 @@ public final class BrowserActions {
     if !inPlace, tab === (primary ? source.primaryTab : source.secondaryTab) {
       continuation = goToSubsequentTabAfterRemoving(tab, action: .move)
     }
-    guard let index = source.tabsArray.firstIndex(of: tab) else { return }
+    guard let index = source.tabsArray.firstIndex(of: tab) else { return false }
     let parent = tab.parent
     // Where it was, by its neighbours, for its Undo (`PageSpot`).
     let spot = PageSpot(of: tab, in: source)
@@ -1588,9 +1597,10 @@ public final class BrowserActions {
       // page never stays in a thread's account where it was moved.
       reopened = fx.reopenInWorkspaceProfile(moved)
     }
-    guard canUndo else { return }
-    // A move the person made (a rule's isn't undoable): suggestions count a link from another app moved (c2).
-    didMoveTab?(tab, target)
+    guard canUndo else { return reopened }
+    // A move the person made (a rule's isn't undoable): suggestions count a link from another app moved (c2). Not one
+    // that went with its folder: that says where the folder goes, not where such links belong.
+    if !withFolder { didMoveTab?(tab, target) }
     // By hand (a rule's move and the Playground's put-away can't be undone and end above); once for several pages.
     if !stackUndo {
       hints.signal(.pageMovedToWorkspace)
@@ -1645,7 +1655,7 @@ public final class BrowserActions {
       }
       if !held.isEmpty { FolderLayout.normalize(source) }
       guard inPlace else {
-        self.goToTab(tab, userInitiated: false)
+        if !withFolder { self.goToTab(tab, userInitiated: false) }
         return
       }
       // Nothing is gone to: the panes are put back as the move changed them, where they are. The workspace the pages
@@ -1665,9 +1675,12 @@ public final class BrowserActions {
       }
       _ = self.fx.reopenInWorkspaceProfile(moved)
     }, cleanup: nil)
-    fx.present(toast: .init(title: "Page moved to \(target.titleWithIcon())",
-                            subtitle: reopened ? "Opened again in \(library.profile(of: target).name)" : nil,
-                            icon: "arrow.left.arrow.right", primary: primary, showsUndo: true))
+    if !withFolder {
+      fx.present(toast: .init(title: "Page moved to \(target.titleWithIcon())",
+                              subtitle: reopened ? "Opened again in \(library.profile(of: target).name)" : nil,
+                              icon: "arrow.left.arrow.right", primary: primary, showsUndo: true))
+    }
+    return reopened
   }
 
   /// A pane whose page just left the workspace (a move in place) shows the nearest page still in that part of the list:

@@ -202,6 +202,80 @@ final class LiveSyncEngineTests: XCTestCase {
 
 @MainActor
 final class LiveSyncRecordsTests: XCTestCase {
+  /// A folder moved to another workspace on one Mac (`BrowserActions.moveFolder`) arrives whole on the other, from the
+  /// fields that changed (what a push sends): in one plan, split across two (its folder's first, as pushes order them),
+  /// and with a relaunch between the two (`FolderLayout.repair`, which drops a page's folder that isn't its workspace's).
+  func testAFolderMovedToAnotherWorkspaceArrivesWholeOnTheOtherMac() async throws {
+    enum Arrival: CaseIterable { case together, split, splitWithRelaunch }
+    for arrival in Arrival.allCases {
+      let here = BrowserLibrary()
+      let ws = Fixture.workspace("W", in: here)
+      let other = Fixture.workspace("Other", in: here)
+      let a = Fixture.tab("https://a.com", title: "a", in: ws)
+      let a1 = Fixture.tab("https://a.com/1", title: "a1", in: ws, parent: a)
+      let b = Fixture.tab("https://b.com", title: "b", in: ws)
+      Fixture.tab("https://c.com", title: "c", in: ws)
+      Fixture.tab("https://o.com", title: "o", in: other)
+      let folder = PageFolder(name: "F", isCollapsed: true)
+      ws.insertFolder(folder)
+      let divider = PageDivider(name: "D")
+      folder.insertDivider(divider, at: 0)
+      a.setMembership(FolderMembership(folderID: folder.id))
+      b.setMembership(FolderMembership(folderID: folder.id, dividerID: divider.id))
+      FolderLayout.normalize(ws)
+      let hereSources = LiveSyncSources(library: here)
+      let before = LiveSyncRecords.all(hereSources)
+
+      // The other Mac, as this one was, saving as it goes.
+      let db = try AppDatabase.inMemory()
+      var there = BrowserLibrary()
+      let store = SessionStore(database: db, library: there)
+      store.startAutosave()
+      var applier = LiveSyncApplier(sources: LiveSyncSources(library: there))
+      let (joined, _) = applier.apply(LiveApplyPlan(upserts: before))
+      XCTAssertTrue(joined.failed.isEmpty, "\(arrival): \(joined.failed)")
+      XCTAssertNotNil(there.workspace(withID: ws.id)?.folder(withID: folder.id), "\(arrival)")
+
+      let actions = BrowserActions(library: here, preferences: Preferences(defaults: UserDefaults(suiteName: "sync-move-\(UUID())")!),
+                                   effects: RecordingEffects())
+      XCTAssertTrue(actions.moveFolder(folder, to: other))
+      let after = LiveSyncRecords.all(hereSources)
+      var changed: [LiveRecordKey: LiveFields] = [:]
+      for (key, fields) in after {
+        let diff = fields.filter { before[key]?[$0.key] != $0.value }
+        if !diff.isEmpty { changed[key] = diff }
+      }
+      let folderFirst = changed.filter { $0.key.collection == LiveSyncRecords.folder || $0.key.collection == LiveSyncRecords.divider }
+      let rest = changed.filter { folderFirst[$0.key] == nil }
+      switch arrival {
+      case .together:
+        XCTAssertTrue(applier.apply(LiveApplyPlan(upserts: changed)).0.failed.isEmpty)
+      case .split, .splitWithRelaunch:
+        XCTAssertTrue(applier.apply(LiveApplyPlan(upserts: folderFirst)).0.failed.isEmpty)
+        if arrival == .splitWithRelaunch {
+          // Quit and opened again between the two: the pages still in the old workspace name a folder that isn't there.
+          await store.waitForWrites()
+          there = try SessionStore.loadLibrary(from: db)
+          applier = LiveSyncApplier(sources: LiveSyncSources(library: there))
+          let w = try XCTUnwrap(there.workspace(withID: ws.id))
+          XCTAssertEqual(w.tabs.filter { $0.folderID == folder.id }.map(\.id), [a.id, a1.id, b.id],
+                         "they keep naming it after the relaunch")
+        }
+        XCTAssertTrue(applier.apply(LiveApplyPlan(upserts: rest)).0.failed.isEmpty)
+      }
+
+      let w = try XCTUnwrap(there.workspace(withID: ws.id))
+      let o = try XCTUnwrap(there.workspace(withID: other.id))
+      let f = try XCTUnwrap(o.folder(withID: folder.id), "\(arrival)")
+      XCTAssertTrue(w.folders.isEmpty, "\(arrival)")
+      XCTAssertTrue(f.isCollapsed, "\(arrival)")
+      XCTAssertEqual(f.dividers.map(\.id), [divider.id], "\(arrival)")
+      XCTAssertEqual(FolderLayout.pages(in: f).map(\.id), [a.id, a1.id, b.id], "\(arrival)")
+      XCTAssertEqual(FolderLayout.pages(under: f.dividers[0]).map(\.id), [b.id], "\(arrival)")
+      XCTAssertEqual(w.tabs.map(\.title), ["c"], "\(arrival)")
+    }
+  }
+
   /// Junk drawer and its pages sync under its fixed ID. Private workspaces and unused New Pages stay here.
   func testRecordsLeaveOutPrivateWorkspacesAndFreshPagesButCarryJunkDrawer() {
     let library = BrowserLibrary()

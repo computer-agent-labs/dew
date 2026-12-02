@@ -376,9 +376,17 @@ public enum TabDropResolver {
     }
   }
 
-  /// Drop on another workspace's tile: move the roots (children travel), stacked undo.
+  /// Drop on another workspace's tile: move the roots (children travel), stacked undo. A folder dragged by its row goes
+  /// whole (`BrowserActions.moveFolder`); a divider goes nowhere.
   @discardableResult
   public static func dropOnWorkspace(_ target: Workspace, session: TabDragSession, actions: BrowserActions) -> Outcome {
+    if let folder = session.draggedFolder {
+      let source = folder.workspace
+      guard actions.moveFolder(folder, to: target) else { return .cancelled }
+      source?.liveState.selection = []
+      return .movedToWorkspace
+    }
+    guard session.draggedDivider == nil else { return .cancelled }
     guard let tab = session.draggingTab, let source = tab.workspace, source !== target, actions.canMove(tab, to: target) else {
       return .cancelled
     }
