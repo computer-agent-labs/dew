@@ -4,7 +4,14 @@ Dew is a web browser for macOS. Pages, workspaces and applets live in a sidebar,
 the keyboard, and Chrome extensions work out of the box. The engine is Chromium, embedded through the Chromium
 Embedded Framework (CEF); the app around it is native Swift 6, AppKit and Core Animation.
 
-Dew runs on macOS 15 or later, on Apple silicon.
+Dew runs on macOS 15 or later, on Apple silicon. Download it from [dewbrowser.com](https://dewbrowser.com/download/),
+or install it with Homebrew:
+
+```
+brew install computer-agent-labs/tap/dew
+```
+
+For nightly builds, `brew install computer-agent-labs/tap/dew@nightly`. Either way, Dew updates itself after that.
 
 ## Status
 
