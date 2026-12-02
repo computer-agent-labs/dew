@@ -464,6 +464,20 @@ extension UISuites {
         return created
       }
 
+      /// Lazy Search closed as a person closes it. On the New Page's own search (⌘T's) the first Esc clears the typed text
+      /// and the next gives the page up where there's a page to go back to; a workspace's only page stays, its search with
+      /// it, and ⌘W closes that page.
+      @MainActor func escapeOut() async throws {
+        await E2EInput.press(.escape, in: keyWindow())
+        if system.env.isEmbeddedNewPageSearch(system.env.modals.modal) {
+          try await ctx.waitUntil("Esc clears the typed text", timeout: 2) { system.currentLazySearchModel?.text.isEmpty ?? true }
+          await E2EInput.press(.escape, in: keyWindow())
+          await ctx.sleep(0.2)
+          if system.env.isEmbeddedNewPageSearch(system.env.modals.modal) { await E2EInput.press("w", modifiers: .command, in: keyWindow()) }
+        }
+        try await ctx.waitUntil("Esc closes it", timeout: 3) { system.env.modals.modal == nil }
+      }
+
       var results: [(String, Double)] = []
       for load in ["bare", "21 workspaces, 1,900 pages"] {
       if load != "bare" {
@@ -486,8 +500,7 @@ extension UISuites {
           let worst = try await typeTimed("⌘\(opener.uppercased()), workspace in use, \(load)", "hello world", openedAt: openedAt,
                                           monitorBefore: monitorBefore, checked: opener == "t")
           if opener == "t" { results.append(("⌘\(opener.uppercased()), workspace in use, \(load)", worst)) }
-          await E2EInput.press(.escape, in: keyWindow())
-          try await ctx.waitUntil("Esc closes it", timeout: 3) { system.env.modals.modal == nil }
+          try await escapeOut()
           await ctx.sleep(0.4)
         }
         try await ctx.step("⌘\(opener.uppercased()) right after naming a new workspace (\(load))") {
@@ -503,8 +516,7 @@ extension UISuites {
                                           monitorBefore: monitorBefore, checked: opener == "t")
           if opener == "t" { results.append(("⌘\(opener.uppercased()), new workspace, \(load)", worst)) }
           ctx.expectEqual(created.title, name, "the new workspace has its name")
-          await E2EInput.press(.escape, in: keyWindow())
-          try await ctx.waitUntil("Esc closes it", timeout: 3) { system.env.modals.modal == nil }
+          try await escapeOut()
           await ctx.sleep(0.4)
         }
       }
