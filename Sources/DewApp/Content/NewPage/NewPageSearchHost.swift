@@ -51,14 +51,20 @@ final class NewPageSearchHost: NSView {
   private var well: CardSlice?
   private var answer: LazySearchAnswerAboveBar?
   /// The field before any session (the Side Page not focused yet, the first frame of a click): the field with its
-  /// placeholder, which a click turns into the search.
+  /// placeholder, which a click turns into the search, and its two chips, ⇥ Every command and ⇧ Side Page, which bring
+  /// the search in and act there as the bar's own (`restChip`). No model before a session: a New Page restored at launch
+  /// reads no tabs or history for it.
   private let restField = Label(labelWithString: "")
   private let restIcon = StillLayer()
+  private let restTab = LazySearch.FieldKeyChip(animatesHover: true)
+  private let restSide = LazySearch.FieldKeyChip(animatesHover: true)
   private var observation: StateObservation?
   private var restoreQueued = false
   /// The search's typing state as last laid out (rows show while typing).
   private var typing = false
   private var laidOut = false
+  /// The next layout moves nothing: a mode came or went with the bar's new height (`LazySearch.onEmbeddedHeightChange`).
+  private var layOutAtOnce = false
   /// Asks the New Page to work out the blur for the glass, whether that blur is still pending, the blur and where it lies
   /// (the picture's box, in this view: it fills the New Page), and the picture shown.
   var glass: ((Bool) -> Void)?
@@ -99,6 +105,14 @@ final class NewPageSearchHost: NSView {
     restField.lineBreakMode = .byTruncatingTail
     restField.isHidden = true
     addSubview(restField)
+    restTab.action = restChip { _ = $0.handleTab() }
+    restSide.action = restChip { $0.togglePin(.side) }
+    restTab.setAccessibilityIdentifier("newPageSearch.rest.tabHint")
+    restSide.setAccessibilityIdentifier("newPageSearch.rest.side")
+    for chip in [restTab, restSide] {
+      chip.isHidden = true
+      addSubview(chip)
+    }
     setAccessibilityIdentifier("newPageSearch")
     ViewAnchors.tag(self, "newPageSearch.host")
     Self.hosts.add(self)
@@ -247,7 +261,10 @@ final class NewPageSearchHost: NSView {
     } else {
       let bar = LazySearch(system: system, app: app, model: model, sessionID: id)
       bar.embed(spec)
-      bar.onEmbeddedHeightChange = { [weak self] in self?.needsLayout = true }
+      bar.onEmbeddedHeightChange = { [weak self] modeChanged in
+        if modeChanged { self?.layOutAtOnce = true }
+        self?.needsLayout = true
+      }
       bar.setAccessibilityIdentifier("newPageSearch.bar")
       ViewAnchors.tag(bar, "newPageSearch.bar")
       addSubview(bar)
@@ -303,10 +320,23 @@ final class NewPageSearchHost: NSView {
 
   // MARK: Clicks
 
-  /// A click on the picture keeps the field and its text and never closes anything; on the other pane's New Page it
-  /// moves the search there.
-  // Pointer action: none — a click on the New Page's picture puts the caret back in its field
-  override func mouseDown(with event: NSEvent) { refocus() }
+  /// A click on the page. On its search (the field's card, the rows' card, the answer's, a parked field) it keeps the
+  /// field and its text and never closes anything, or moves the search here from the other pane (`refocus`). Around it,
+  /// under Modern, it's a click out: the search is left with what's typed and its mode, Dew has the keys
+  /// (`CommandEnvironment.leaveNewPagesOwnSearchOnClickOut`), and once left only a click on its field brings it back.
+  /// Classic: a click anywhere on the page is a click on its search, as before.
+  // Pointer action: new-page-click-out
+  override func mouseDown(with event: NSEvent) {
+    guard let env = app.commandSystem?.env, env.shortcuts.mappingMode == .modern,
+          !onSearch(convert(event.locationInWindow, from: nil)) else { return refocus() }
+    env.leaveNewPagesOwnSearchOnClickOut()
+  }
+
+  /// `point` (in this view) is on the search's glass: the field's card, the rows' card, the answer's, or the bar itself.
+  private func onSearch(_ point: NSPoint) -> Bool {
+    let parts: [NSView?] = [search, fieldCard, rowsCard, answerCard]
+    return parts.contains { view in view.map { $0.superview === self && !$0.isHidden && $0.frame.contains(point) } ?? false }
+  }
 
   /// What a click on the picture does (`mouseDown`): the field takes the keyboard back, its caret where it was, or the
   /// other pane's search opens here, in this host's pane.
@@ -324,11 +354,37 @@ final class NewPageSearchHost: NSView {
 
   /// A parked search (set aside: the other pane's New Page has the session, or a bar is over it) takes no click: a click
   /// on its field or rows is a click on this page (`refocus`), which brings its session here first. Only a press: the
-  /// scroll wheel over its rows still scrolls them.
+  /// scroll wheel over its rows still scrolls them. Left under Modern (nothing up: a click out, Esc), a press on anything
+  /// of its own that takes a press (a chip, a row, its ✕, a button, a link: `LazySearch.takesItsOwnPress`) brings it
+  /// back first and then is that control's, as with the search in: a chip comes back flipped, a row opens. The field and
+  /// the glass only bring it back. Parked for the other pane's New Page, or under another bar, as before.
   override func hitTest(_ point: NSPoint) -> NSView? {
     guard !isHidden, let hit = super.hitTest(point) else { return nil }
-    if sessionID == nil, let search, hit !== self, hit.isDescendant(of: search), Self.isPress(NSApp.currentEvent) { return self }
+    if sessionID == nil, let search, hit !== self, hit.isDescendant(of: search), Self.isPress(NSApp.currentEvent) {
+      return search.takesItsOwnPress(hit) && backForItsControl() ? hit : self
+    }
     return hit
+  }
+
+  /// Left under Modern: the search comes back for a press on its control (`hitTest`); true once it's this page's again
+  /// (also on a second hit test of the same press, its session still on its way here).
+  private func backForItsControl() -> Bool {
+    guard let env = app.commandSystem?.env, env.shortcuts.mappingMode == .modern, env.context.miniWindowTabID == nil,
+          let tabID else { return false }
+    if env.modals.modal == nil { refocus() }
+    guard env.isEmbeddedNewPageSearch(env.modals.modal), case .lazySearch(let request)? = env.modals.modal else { return false }
+    return request.newPageID == tabID
+  }
+
+  /// A chip at rest: the search comes in (`refocus`) and the chip acts on it, as the bar's own chip does.
+  private func restChip(_ act: @escaping (LazySearchModel) -> Void) -> () -> Void {
+    { [weak self] in
+      guard let self else { return }
+      self.refocus()
+      guard let system = self.app.commandSystem, system.env.isEmbeddedNewPageSearch(system.env.modals.modal),
+            let model = system.currentLazySearchModel else { return }
+      act(model)
+    }
   }
 
   private static func isPress(_ event: NSEvent?) -> Bool {
@@ -351,8 +407,10 @@ final class NewPageSearchHost: NSView {
     let pending = frostPending?() ?? false
     // Rows reveal and retract from the field on fastSnap; nothing moves on the first layout or under Reduce Motion
     // (design rule M7: the rows' own views come and go at once there).
-    let motion: Animation? = laidOut && !Motion.reduceMotion ? Motion.fastSnap : nil
+    // A mode coming or going changes the rows at once, as the field (`LazySearch.bounceIntoMode`).
+    let motion: Animation? = laidOut && !Motion.reduceMotion && !layOutAtOnce ? Motion.fastSnap : nil
     laidOut = true
+    layOutAtOnce = false
 
     let column = spec.columnWidth(in: area.width)
     // The well in its card, and the rows' width: the column and the overhang each side, centred under the field (shrunk
@@ -377,21 +435,39 @@ final class NewPageSearchHost: NSView {
       LayerMotion.set(search, frame: barFrame, animation: motion)
       search.isHidden = false
     }
-    // The field at rest, before any session: the field with its placeholder.
+    // The field at rest, before any session: the field with its placeholder, the magnifier and the two chips where the
+    // bar draws them (`LazySearch.headerIconX`, `headerFieldX`, `placeChips`; the field by its alignment rect, as the
+    // bar's), so the first click moves nothing.
     let atRest = search == nil
     restField.isHidden = !atRest
     restIcon.isHidden = !atRest
+    let inset = (listWidth - wellWidth) / 2
+    let headerWidth = barFrame.width - 2 * inset
+    let showsTab = atRest && LazySearch.newPageShowsTab(headerWidth: headerWidth)
+    let showsSide = atRest && LazySearch.newPageShowsModifiers(headerWidth: headerWidth)
+    restTab.isHidden = !showsTab
+    restSide.isHidden = !showsSide
     if atRest {
+      restTab.show(token: "tab", word: LazySearchModel.tabHint(for: .filter(.command)), down: false, tint: nil, locked: false,
+                   appearance: appearance, scale: scale)
+      restSide.show(token: LazySearch.chipToken(.side), word: LazySearchModifiers.side.shortText, down: false, tint: nil,
+                    locked: false, appearance: appearance, scale: scale)
+      let chips = [restTab, restSide].filter { !$0.isHidden }
+      let fieldEnd = chips.isEmpty ? fieldRect.maxX - 12
+        : barFrame.minX + LazySearch.placeChips(chips, end: LazySearch.chipsEnd(clipWidth: barFrame.width, inset: inset),
+                                                headerY: 0, headerHeight: fieldHeight, origin: barFrame.origin, scale: scale)
       restField.font = .systemFont(ofSize: spec.fontSize)
       restField.textColor = Self.ink(NewPageSearchContrast.secondaryInk)
       restField.stringValue = LazySearchModel.defaultPlaceholder
       let h = ceil(restField.intrinsicContentSize.height)
-      restField.frame = CGRect(x: fieldRect.minX + 20.5 + 29 + 12 - 5, y: fieldRect.midY - h / 2,
-                               width: max(0, fieldRect.width - 70), height: h)
+      let x = barFrame.minX + LazySearch.headerFieldX(inset: inset) - LazySearch.fieldPullback
+      restField.frame = Pixel.origin(restField.frame(forAlignmentRect: CGRect(x: x, y: fieldRect.midY - h / 2,
+                                                                               width: max(0, fieldEnd - x), height: h)),
+                                     scale: scale)
       if let drawn = IconGlyph.draw(.symbol("magnifyingglass"), .init(color: .labelColor, fontSize: 20, weight: .medium, size: 20, height: 20),
                                     cache: nil, offline: false, appearance: appearance, scale: scale) {
         drawn.apply(to: restIcon)
-        restIcon.frame = drawn.frame.offsetBy(dx: Pixel.round(fieldRect.minX + 20.5 + 4, scale: scale),
+        restIcon.frame = drawn.frame.offsetBy(dx: barFrame.minX + Pixel.round(LazySearch.headerIconX(inset: inset), scale: scale),
                                               dy: Pixel.round(fieldRect.midY - 10, scale: scale))
       }
     }

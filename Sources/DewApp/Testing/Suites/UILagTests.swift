@@ -464,9 +464,9 @@ extension UISuites {
         return created
       }
 
-      /// Lazy Search closed as a person closes it. On the New Page's own search (⌘T's) the first Esc clears the typed text
-      /// and the next gives the page up where there's a page to go back to; a workspace's only page stays, its search with
-      /// it, and ⌘W closes that page.
+      /// Lazy Search closed as a person closes it. On the New Page's own search (⌘T's) under Modern one Esc closes it (the
+      /// page given up where there's one to go back to); under Classic the first Esc clears the typed text and the next
+      /// gives the page up, and a workspace's only page stays, its search with it, which ⌘W closes.
       @MainActor func escapeOut() async throws {
         await E2EInput.press(.escape, in: keyWindow())
         if system.env.isEmbeddedNewPageSearch(system.env.modals.modal) {
@@ -541,6 +541,11 @@ extension UISuites {
       defer { restore() }
       let start = try ctx.unwrap(app.currentWorkspace, "the current workspace")
       defer { app.actions.goToWorkspace(start) }
+      // Esc on a workspace's only New Page leaves its search under Modern (Classic keeps it open).
+      let env = system.env
+      let savedMode = env.settings.settings.shortcutMappingMode
+      ctx.onCleanup { if env.settings.settings.shortcutMappingMode != savedMode { env.setMappingMode(savedMode) } }
+      if savedMode != .modern { env.setMappingMode(.modern) }
       @MainActor func key() -> NSWindow { NSApp.keyWindow ?? w }
       @MainActor func nameFieldHasKeyboard() -> Bool {
         guard let (pw, _) = windowShowing("workspaceSettings.name") else { return false }
@@ -564,8 +569,12 @@ extension UISuites {
         ctx.expect(system.currentLazySearchModel != nil, "⌘T pressed out of habit keeps Lazy Search open")
         await E2EInput.type("hello", in: key(), interval: 0.04)
         try await ctx.waitUntil("the letters show in its field", timeout: 2) { CommandBarFieldRegistry.field?.stringValue == "hello" }
+        // The New Page's own search: under Modern one Esc leaves its field and clears it, the New Page its only page
+        // (`CommandEnvironment.modalCenterKeepsLazySearch`).
         await E2EInput.press(.escape, in: key())
-        try await ctx.waitUntil("Esc closes it", timeout: 3) { system.env.modals.modal == nil }
+        try await ctx.waitUntil("one Esc closes it", timeout: 3) { system.env.modals.modal == nil }
+        ctx.expect(app.currentWorkspace?.tabs.count == 1 && app.currentWorkspace?.tabs.first?.isFreshNewPage == true,
+                   "the New Page stays, its only page")
         await ctx.sleep(0.4)
       }
       @MainActor func newWorkspace(typing name: String) async throws -> Workspace {

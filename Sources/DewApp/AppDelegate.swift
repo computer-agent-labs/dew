@@ -1545,7 +1545,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     app.openCommandBar = { [weak env] request in
       guard let env else { return }
       switch request.mode {
-      case .search: env.presentLazySearch()
+      // Over a New Page under Modern, its own search instead (`toggleNewPagesOwnSearch`).
+      case .search: if !env.toggleNewPagesOwnSearch() { env.presentLazySearch() }
       case .newPage(let inSide): env.presentLazySearch(inSide: inSide, createLastTab: true)
       case .editURL(let tabID): env.editTabURL(tabID)
       }

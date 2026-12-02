@@ -120,8 +120,9 @@ final class LazySearch: NSView {
   private static func raisedRows(in view: NSView) -> [LazySearchRaisedRow] {
     view.subviews.flatMap { ($0 as? LazySearchRaisedRow).map { [$0] } ?? raisedRows(in: $0) }
   }
-  /// Told when its height for the width changes (the host lays the search out again).
-  var onEmbeddedHeightChange: (() -> Void)?
+  /// Told when its height for the width changes (the host lays the search out again); `modeChanged`: a mode came or went
+  /// with it (its prefix chips changed), so the rows come and go at once (see `bounceIntoMode`).
+  var onEmbeddedHeightChange: ((_ modeChanged: Bool) -> Void)?
   /// The field's caret or selection as the bar was set aside (another bar or a dialog over the New Page): put back as it
   /// comes back.
   private var setAsideSelection: NSRange?
@@ -365,6 +366,59 @@ final class LazySearch: NSView {
   func dismantle() {
     modeBounce?.cancel()
     field.dismantle()
+  }
+
+  /// The header's leading parts, in the bar's points for a header inset (`embeddedHeaderInset`, 0 in the panel): the
+  /// icon's 20 pt box, and where the prefix chips start, the field `fieldPullback` before what follows. A New Page's field
+  /// at rest draws from these (`NewPageSearchHost.layout`), so its first click moves nothing.
+  static func headerIconX(inset: CGFloat) -> CGFloat { 20.5 + 4 - 1 + inset }
+  static func headerFieldX(inset: CGFloat) -> CGFloat { 20.5 + 29 + 12 - 1 + inset }
+  static let fieldPullback: CGFloat = 5
+
+  /// The header's trailing chips, for a bar `clipWidth` wide (its clip's) and a header inset: where they end, whether a
+  /// New Page's header has room for the Tab hint and the modifier chips, each chip's key, and where each lies, right to
+  /// left from the end, 8 apart, centred on the header (in the bar's points, moved by `origin`). Returns where the field
+  /// ends, 10 before them. A New Page's field at rest draws its chips from these too (`NewPageSearchHost.layout`).
+  static func chipsEnd(clipWidth: CGFloat, inset: CGFloat) -> CGFloat { clipWidth + 1 - 20 - inset }
+  static func newPageShowsTab(headerWidth: CGFloat) -> Bool { headerWidth >= 520 }
+  static func newPageShowsModifiers(headerWidth: CGFloat) -> Bool { headerWidth >= 560 }
+  static func chipToken(_ modifier: LazySearchModifiers) -> String {
+    modifier == .side ? "shift" : modifier == .here ? "option" : "command"
+  }
+  static func placeChips(_ chips: [FieldKeyChip], end: CGFloat, headerY: CGFloat, headerHeight: CGFloat,
+                         origin: CGPoint = .zero, scale: CGFloat) -> CGFloat {
+    var trailing = end
+    for chip in chips.reversed() {
+      let s = chip.fittingSize
+      trailing -= s.width
+      chip.frame = Pixel.origin(CGRect(x: trailing, y: headerY + (headerHeight - s.height) / 2, width: s.width, height: s.height), scale: scale)
+        .offsetBy(dx: origin.x, dy: origin.y)
+      trailing -= 8
+    }
+    return trailing + 8 - 10
+  }
+
+  /// A press on `view` (in this bar) is taken by something of its own: whatever handles a press (a chip, a row, its ✕ or
+  /// ⓘ, History's picks and buttons, View more, an answer's links, the scroller). Not the field (its ghost completion
+  /// included) and not the bar's glass: its containers and labels, whose press goes on to the page under them. A New
+  /// Page's search left under Modern lets these take it, coming back first (`NewPageSearchHost.hitTest`).
+  func takesItsOwnPress(_ view: NSView) -> Bool {
+    var next: NSView? = view
+    while let current = next, current !== self {
+      if current === field.field || current === ghost { return false }
+      if Self.handlesPress(current) { return true }
+      next = current.superview
+    }
+    return false
+  }
+
+  private static func handlesPress(_ view: NSView) -> Bool {
+    if let label = view as? NSTextField { return label.isEditable || label.isSelectable }
+    if view is NSScrollView || view is NSClipView { return false }
+    let viewClass = type(of: view)
+    return [#selector(NSView.mouseDown(with:)), #selector(NSView.mouseUp(with:))].contains { selector in
+      viewClass.instanceMethod(for: selector) != NSView.instanceMethod(for: selector)
+    }
   }
 
   // MARK: In a New Page
@@ -662,7 +716,7 @@ final class LazySearch: NSView {
     }
     s.picking = model.isPickingHistory
     s.pickCount = model.historyPicks.count
-    s.tabHint = model.tabTarget.map { model.tabHint(for: $0.mode) }
+    s.tabHint = model.tabTarget.map { LazySearchModel.tabHint(for: $0.mode) }
     s.modifierChips = model.modifierChips
     s.locked = model.lockedModifiers
     s.pressed = model.pressedModifiers
@@ -772,6 +826,7 @@ final class LazySearch: NSView {
       takeKeyboardSelectingAll()
     }
     takeShown()
+    let modeBefore = prefixKey
     updatePrefixChips()
     // Only History's edits animate (`.smooth(duration: 0.3)` on `historyEdits`), and the gone rows leaving after them in a
     // plain stack (20 rows or fewer: a lazy stack doesn't animate layout, so there the swap is instant); never typing. Off
@@ -791,7 +846,7 @@ final class LazySearch: NSView {
     // (`LazySearchView.layoutEveryKey`): on every update.
     if LazySearchView.layoutEveryKey || fittingHeight != before {
       superview?.needsLayout = true
-      if embedded != nil { onEmbeddedHeightChange?() }
+      if embedded != nil { onEmbeddedHeightChange?(prefixKey != modeBefore) }
     }
   }
 
@@ -1423,7 +1478,7 @@ final class LazySearch: NSView {
     // The field's row keeps to the well, inside the wider rows.
     let headerInset = inPanel ? 0 : embeddedHeaderInset
     let headerWidth = bounds.width - 2 * headerInset
-    let iconX: CGFloat = 20.5 + 4 - 1 + headerInset
+    let iconX = Self.headerIconX(inset: headerInset)
     if let drawn = shown.headerIcon {
       drawn.glyph.apply(to: headerIcon)
       // Leading in its 25 pt frame, centred on the 60 pt header.
@@ -1440,14 +1495,14 @@ final class LazySearch: NSView {
     let tabHint = shown.tabHint
     // On a New Page narrower than the panel the hints go first, so the typed text keeps its room: the modifier chips
     // under 560 pt (⇧ Side Page alone: the New Page's own search has no Replace), the Tab hint under 520.
-    let showsTab = !picking && tabHint != nil && (inPanel || headerWidth >= 520)
-    let showsModifiers = !picking && !shown.modifierChips.isEmpty && (inPanel || headerWidth >= 560)
+    let showsTab = !picking && tabHint != nil && (inPanel || Self.newPageShowsTab(headerWidth: headerWidth))
+    let showsModifiers = !picking && !shown.modifierChips.isEmpty && (inPanel || Self.newPageShowsModifiers(headerWidth: headerWidth))
     let showsChips = showsTab || showsModifiers
     tabChip.isHidden = !showsTab
     for (_, chip) in modifierChips { chip.isHidden = !showsModifiers }
     // 20 pt in from the card's edge (`clip.bounds.width + 1` in the clip's coordinates): the header's trailing 20 pt
     // counts from the card's edge, not the clip's 1 pt in (from the clip, the chips sat 1 px left).
-    var trailing = clip.bounds.width + 1 - 20 - headerInset
+    var trailing = Self.chipsEnd(clipWidth: clip.bounds.width, inset: headerInset)
     // ⌥⌘N's bar floats alone over another app: an × at its end, 16 pt in, 10 after the field or the chips' 20 pt.
     if let closeButton {
       let end = clip.bounds.width + 1 - 16
@@ -1462,7 +1517,7 @@ final class LazySearch: NSView {
       }
       if showsModifiers {
         for (modifier, chip) in modifierChips {
-          let token = modifier == .side ? "shift" : modifier == .here ? "option" : "command"
+          let token = Self.chipToken(modifier)
           // The New Page's own search keeps no room for a chip it never offers (Replace): ⇧ Side Page sits right after
           // the Tab hint.
           if !inPanel, !shown.modifierChips.contains(modifier) {
@@ -1488,13 +1543,7 @@ final class LazySearch: NSView {
           laidOut.append(chip)
         }
       }
-      for chip in laidOut.reversed() {
-        let s = chip.fittingSize
-        trailing -= s.width
-        chip.frame = Pixel.origin(CGRect(x: trailing, y: headerY + (headerHeight - s.height) / 2, width: s.width, height: s.height), scale: scale)
-        trailing -= 8
-      }
-      trailing += 8 - 10
+      trailing = Self.placeChips(laidOut, end: trailing, headerY: headerY, headerHeight: headerHeight, scale: scale)
     }
     // History's pick bar: "3 selected", Remove (⌥⌘⌫) on the accent's tint, Cancel; 20 pt from the end (or the ×), 8 apart.
     for view in [pickCount, removePicked, cancelPicks] as [NSView] { view.isHidden = !picking }
@@ -1516,7 +1565,7 @@ final class LazySearch: NSView {
     }
     // The prefix chips 12 pt after the icon's 29 pt (10 apart), then the field
     // 12 pt on, 5 pt back (`.padding(.leading, -5)`). A mode chip's hover moves them on its spring.
-    var fieldX: CGFloat = 20.5 + 29 + 12 - 1 + headerInset
+    var fieldX = Self.headerFieldX(inset: headerInset)
     if !prefixChips.isEmpty {
       var x = fieldX
       for (k, chip) in prefixChips.enumerated() {
@@ -1529,7 +1578,7 @@ final class LazySearch: NSView {
       }
       fieldX = x + 12
     }
-    fieldX -= 5
+    fieldX -= Self.fieldPullback
     let fieldHeight = ceil(field.field.intrinsicContentSize.height)
     let fieldRect = CGRect(x: fieldX, y: headerY + (headerHeight - fieldHeight) / 2, width: max(0, trailing - fieldX), height: fieldHeight)
     // By its alignment rect (as the list modals' field is): its cell's own inset falls outside it. Framed directly, the
@@ -2893,9 +2942,11 @@ extension LazySearch {
   /// the bar presses in to 98.5 % about its centre over 0.1 s (ease out) and 100 ms later springs back (response 0.2,
   /// damping 0.3), as a button does; into a site's search (still in it then) its halo starts with the press and goes
   /// 1.1 s after the release. A newer entry takes over: it presses and lets go itself, and its halo (or none) replaces
-  /// this one's. Not with Reduce Motion; raw `withAnimation`s, so not gated by Allow Animations.
+  /// this one's. Not with Reduce Motion; raw `withAnimation`s, so not gated by Allow Animations. Not in a New Page
+  /// (`embedded`): its glass is the host's and stays still, so only the field's contents would press in and spring
+  /// back inside a container that doesn't move, which looks wrong; a mode changes there at once.
   fileprivate func bounceIntoMode(haloTint: NSColor?) {
-    guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, !isWarmUp, isShown else { return }
+    guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, !isWarmUp, isShown, embedded == nil else { return }
     modeBounce?.cancel()
     modeBounce = Task { @MainActor [weak self] in
       await Task.yield()

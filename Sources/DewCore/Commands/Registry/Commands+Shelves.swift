@@ -30,7 +30,9 @@ extension Commands {
         CommandRow(title: "Search bookmarks", icon: .symbol("star.fill"), category: .shelves,
                    keywords: "shelves find star unsorted read later", priority: .medium)
       }) { inv in
-        inv.modals.present(.lazySearch(LazySearchRequest(filter: .bookmarks(scopeID: nil, path: nil))), keyboardShortcut: inv.keyboardShortcut)
+        if !inv.env.toggleNewPagesOwnSearch(.mode(.bookmarks(scopeID: nil, path: nil)), keyboardShortcut: inv.keyboardShortcut) {
+          inv.modals.present(.lazySearch(LazySearchRequest(filter: .bookmarks(scopeID: nil, path: nil))), keyboardShortcut: inv.keyboardShortcut)
+        }
         inv.env.hints.signal(.shelvesOpened)
       },
 

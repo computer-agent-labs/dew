@@ -474,6 +474,7 @@ extension Commands {
     list.append(CommandDefinition(.lazySearchNewDocs, fixedRow: {
       CommandRow(title: "Show quick actions", icon: .symbol("magnifyingglass"), category: .advanced, priority: .high)
     }) { inv in
+      if inv.env.toggleNewPagesOwnSearch(.mode(.newDocs), keyboardShortcut: inv.keyboardShortcut) { return }
       if inv.env.floatingLazySearchShown {
         inv.modals.dismissCancelled()
       } else {

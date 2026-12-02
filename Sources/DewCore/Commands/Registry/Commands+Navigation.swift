@@ -324,6 +324,8 @@ extension Commands {
       CommandDefinition(.lazySearchHistory, fixedRow: {
         CommandRow(title: "Search history", icon: .symbol("clock"), category: .lazySearch, priority: .high)
       }) { inv in
+        // Over a New Page under Modern: its own search's history mode (`toggleNewPagesOwnSearch`), as for ⌘K, ★ and ⇧Space.
+        if inv.env.toggleNewPagesOwnSearch(.mode(.history), keyboardShortcut: inv.keyboardShortcut) { return }
         if inv.env.floatingLazySearchShown {
           inv.modals.dismissCancelled()
         } else {
@@ -335,6 +337,7 @@ extension Commands {
         CommandRow(title: "Search in a new side page", subtitle: "to multi-task", icon: .symbol("magnifyingglass"), shiftOption: true,
                    category: .lazySearch, keywords: "go to page split screen", priority: .low)
       }) { inv in
+        if inv.env.toggleNewPagesOwnSearch(.side, keyboardShortcut: inv.keyboardShortcut) { return }
         if inv.modals.modal == .lazySearch(LazySearchRequest(modifiers: .side)) {
           inv.modals.dismissCancelled()
         } else {
@@ -354,6 +357,7 @@ extension Commands {
         CommandRow(title: "Command line", subtitle: "search all Dew commands", icon: .symbol("magnifyingglass"), category: .lazySearch,
                    keywords: "palette functions help tools", priority: .critical)
       }) { inv in
+        if inv.env.toggleNewPagesOwnSearch(.mode(.command), keyboardShortcut: inv.keyboardShortcut) { return }
         if case .lazySearch(let request) = inv.modals.modal, request.filter == .command {
           inv.modals.dismissCancelled()
         } else {
@@ -570,7 +574,11 @@ extension Commands {
         // Its keys in a browser window: that window's Lazy Search, as Space opens it, and again closes it
         // Over a mini-window, and from its command-bar row, the bar it shows over other apps.
         guard inv.keyboardShortcut, inv.env.poppedOutActiveTab == nil else { return inv.context.showQuickSearch() }
-        if inv.env.floatingLazySearchShown { inv.modals.dismissCancelled() } else { inv.env.presentLazySearch(keyboardShortcut: true) }
+        if inv.env.floatingLazySearchShown {
+          inv.modals.dismissCancelled()
+        } else if !inv.env.toggleNewPagesOwnSearch(keyboardShortcut: true) {
+          inv.env.presentLazySearch(keyboardShortcut: true)
+        }
       },
 
       CommandDefinition(.toggleMainPagePopOut, row: { env in

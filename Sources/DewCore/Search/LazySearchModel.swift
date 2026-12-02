@@ -1807,8 +1807,8 @@ extension LazySearchModel {
     return mode
   }
 
-  /// What Tab does from a row, for its key's tooltip.
-  public func tabHint(for mode: LazySearchMode) -> String {
+  /// What Tab does from a row, for its key's tooltip and the field's Tab chip (a New Page's at rest too, no model yet).
+  public static func tabHint(for mode: LazySearchMode) -> String {
     switch mode {
     case .site(let site): return "Search \(site.name)"
     case .filter(.app(_, let name)): return "Places in \(name)"
@@ -1992,6 +1992,21 @@ extension LazySearchModel {
     textRevision += 1
     highlightedIndex = 0
     return true
+  }
+
+  /// Modern leaving the New Page's own search (Esc, or Lazy Search's keys): everything in the field goes at once, picks,
+  /// a mode or a site's search, the ⇧ chip and the text, so it comes back as an empty field.
+  public func clearForLeaving() {
+    if isPickingHistory { cancelHistoryPicks() }
+    if siteSearch != nil { clearSiteSearch() }
+    if omniboxExtension != nil { setOmniboxExtension(nil) }
+    if filterValue != nil { filter = nil }
+    lockedModifiers = []
+    if !text.isEmpty {
+      searchText = ""
+      textRevision += 1
+    }
+    highlightedIndex = 0
   }
 
   /// Asks the field to take the keyboard back with its text selected (⌘T on the New Page's own search with text).

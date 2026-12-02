@@ -1543,9 +1543,9 @@ extension CommandTrackSuites {
 
     // The keys for the two searches: ⌘J opens the floating bar over the page you're on in both styles, also while one of
     // the page's fields has the keyboard (the field has it first, and passes it on), and closes it again;
-    // ⌘T opens a New Page with its own search; in Modern, Space opens the floating bar too. ⇧⌘T reopens a closed page in
-    // both, as in Chrome.
-    s.test("command bar: ⌘J opens the quick search over the page and closes it again in Classic and Modern, ⌘T the New Page's own search, Space the quick search in Modern",
+    // ⌘T opens a New Page with its own search, where ⌘J opens the floating bar over it in Classic and in Modern leaves and
+    // brings back that search; in Modern, Space opens the floating bar too. ⇧⌘T reopens a closed page in both, as in Chrome.
+    s.test("command bar: ⌘J opens the quick search over a page and closes it again in Classic and Modern, ⌘T the New Page's own search (in Modern ⌘J leaves and brings it back), Space the quick search in Modern",
            timeout: 120, requires: web.union([.foreground])) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
       let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
@@ -1592,9 +1592,10 @@ extension CommandTrackSuites {
       }
 
       /// With the caret in the New Page's own field (the page's own keys, as a page's field passes them on): the quick
-      /// search's key the quick search over it (its words back after), ⌘L the field itself, its text selected, ⌘T with text
-      /// kept, ⌘W done with the New Page and its search.
-      @MainActor func keysInTheNewPagesField(_ what: String, quick: (Character, NSEvent.ModifierFlags)) async throws {
+      /// search's key the quick search over it under Classic (its words back after), and under Modern that field's own
+      /// (it leaves it, cleared, and again brings it back); ⌘L the field itself, its text selected, ⌘T with text kept, ⌘W
+      /// done with the New Page and its search.
+      @MainActor func keysInTheNewPagesField(_ what: String, mode: ShortcutMappingMode, quick: (Character, NSEvent.ModifierFlags)) async throws {
         await E2EInput.press("t", modifiers: .command, in: w)
         try await ctx.waitUntil("\(what): the New Page's own search", timeout: 3) { env.isEmbeddedNewPageSearch(env.modals.modal) }
         let newPage = app.focusedTab?.id
@@ -1603,11 +1604,24 @@ extension CommandTrackSuites {
         let typed = await ctx.poll(timeout: 2) { c.e2eCommandBarText == "git" }
         ctx.expect(typed, "\(what): typed into the New Page's own field", c.e2eCommandBarText)
         await E2EInput.press(quick.0, modifiers: quick.1, in: w)
-        let shown = await ctx.poll(timeout: 2) { env.floatingLazySearchShown }
-        ctx.expect(shown, "\(what): the quick search's key in the New Page's field: the quick search over it", env.modals.modal?.screenName ?? "none")
-        await E2EInput.press(.escape, in: w)
-        let back = await ctx.poll(timeout: 3) { env.isEmbeddedNewPageSearch(env.modals.modal) && c.e2eCommandBarText == "git" }
-        ctx.expect(back, "\(what): its own search back, with its words", c.e2eCommandBarText)
+        if mode == .modern {
+          let left = await ctx.poll(timeout: 2) { env.modals.modal == nil }
+          ctx.expect(left && app.focusedTab?.id == newPage, "\(what): the quick search's key in the New Page's field leaves it, no second bar",
+                     env.modals.modal?.screenName ?? "none")
+          await E2EInput.press(quick.0, modifiers: quick.1, in: w)
+          let back = await ctx.poll(timeout: 3) { env.isEmbeddedNewPageSearch(env.modals.modal) && !env.floatingLazySearchShown }
+          ctx.expect(back && c.e2eCommandBarText == "", "\(what): again, its own search back, cleared as it left", c.e2eCommandBarText)
+          await ctx.sleep(0.3)
+          await E2EInput.type("git", in: w)
+          let retyped = await ctx.poll(timeout: 2) { c.e2eCommandBarText == "git" }
+          ctx.expect(retyped, "\(what): typed into it again", c.e2eCommandBarText)
+        } else {
+          let shown = await ctx.poll(timeout: 2) { env.floatingLazySearchShown }
+          ctx.expect(shown, "\(what): the quick search's key in the New Page's field: the quick search over it", env.modals.modal?.screenName ?? "none")
+          await E2EInput.press(.escape, in: w)
+          let back = await ctx.poll(timeout: 3) { env.isEmbeddedNewPageSearch(env.modals.modal) && c.e2eCommandBarText == "git" }
+          ctx.expect(back, "\(what): its own search back, with its words", c.e2eCommandBarText)
+        }
         await ctx.sleep(0.3)
         await E2EInput.press("l", modifiers: .command, in: w)
         await ctx.sleep(0.3)
@@ -1659,7 +1673,7 @@ extension CommandTrackSuites {
         await E2EInput.press(quick.0, modifiers: quick.1, in: w)
         try await expectQuickSearch("\(mode) \(name) while the page's field is typed in")
         try await expectNewPage("\(mode)")
-        try await keysInTheNewPagesField("\(mode)", quick: quick)
+        try await keysInTheNewPagesField("\(mode)", mode: mode, quick: quick)
         if mode == .modern {
           // Space types into a page's field: the page's field let go of first.
           _ = try await ctx.waitForJS(b, "(document.activeElement && document.activeElement.blur(), true)", timeout: 5)

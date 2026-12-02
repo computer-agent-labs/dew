@@ -312,10 +312,16 @@ public final class KeyEventPipeline {
     if case .textField(true, let isEmpty) = snapshot.responder {
       let eventShortcut = Shortcut(ShortcutKey.fromTranslated(keyCharacter ?? "_"), flags)
       let voice = env.shortcuts.shortcuts(for: .toggleRecordingForAssistant).filter { !env.shortcuts.isDisabled($0) }
-      // Not in the New Page's own field: Space is typed there, never a second bar.
-      let space = env.isEmbeddedNewPageSearch(env.modals.modal) ? []
+      // The New Page's own field: never a second bar. Under Classic Space is typed there; under Modern Space on its
+      // empty field (a mode's chip alone counts as empty) leaves it as Esc does, the page kept (`toggleNewPagesOwnSearch`).
+      let ownField = env.isEmbeddedNewPageSearch(env.modals.modal)
+      let space = ownField && env.shortcuts.mappingMode != .modern ? []
         : env.shortcuts.shortcuts(for: .lazySearch).filter { !env.shortcuts.isDisabled($0) && $0 == Shortcut(.space) }
       guard voice.contains(eventShortcut) || (isEmpty && space.contains(eventShortcut)) else { return .passThrough }
+      if isEmpty, space.contains(eventShortcut), ownField {
+        if !event.isARepeat { env.toggleNewPagesOwnSearch() }
+        return consumed(event)
+      }
       // Space on an empty field closes whichever bar is up (history, commands too), not only the plain one the command
       // toggles: the ⌘ key's switch to the plain bar (9a'') is that key's alone.
       if isEmpty, space.contains(eventShortcut), env.floatingLazySearchShown {
@@ -876,7 +882,9 @@ public final class KeyEventPipeline {
   /// A click on empty chrome (the top bar's or the sidebar's empty space, design rule M12) would leave the page's
   /// field: Modern (Dew's shortcuts first once no field has the keys, not in Focus), in a browser window or a
   /// mini-window, with nothing of Dew's on top. Classic keeps the field (the caret comes back, as in Chrome).
-  public var emptyChromeClickLeavesField: Bool { chromeClickPage(env.focusSnapshot) != nil }
+  public var emptyChromeClickLeavesField: Bool {
+    env.clickOutLeavesNewPagesOwnSearch || chromeClickPage(env.focusSnapshot) != nil
+  }
 
   /// The key window's page has its keyboard (its web view is the first responder).
   public var pageHasKeyboard: Bool { env.focusSnapshot.isWebContent }
@@ -895,9 +903,11 @@ public final class KeyEventPipeline {
   }
 
   /// A click on empty chrome landed (`emptyChromeClickLeavesField`): the page leaves its field firmly, at once and in
-  /// every frame, so Space and Dew's single keys work. Says whether it did.
+  /// every frame, so Space and Dew's single keys work; a New Page's own search is left, what's typed kept
+  /// (`CommandEnvironment.leaveNewPagesOwnSearchOnClickOut`). Says whether it did.
   @discardableResult
   public func leavePageFieldForChromeClick() -> Bool {
+    if env.leaveNewPagesOwnSearchOnClickOut() { return true }
     guard let tabID = chromeClickPage(env.focusSnapshot) else { return false }
     pageEscape = nil
     escapeUnfocus.cancel()

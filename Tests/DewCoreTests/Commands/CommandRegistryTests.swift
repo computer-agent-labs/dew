@@ -496,8 +496,8 @@ final class CommandRegistryTests: XCTestCase {
     return ((inSide ? context.secondaryTabID : context.primaryTabID)!, model)
   }
 
-  /// Esc steps out of a mode, then clears the text, then gives the page up for the one before it; a click on the
-  /// picture never closes anything.
+  /// Classic: Esc steps out of a mode, then clears the text, then gives the page up for the one before it. Modern: one
+  /// Esc, whatever is in the field. A click on the picture never closes anything.
   func testEscOnTheNewPagesOwnSearchStepsOutThenClearsThenGivesThePageUp() {
     let (page, model) = openPageSearch()
     XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal))
@@ -520,6 +520,7 @@ final class CommandRegistryTests: XCTestCase {
     model.lockedModifiers = []
     model.searchText = "git"
     model.filter = .history
+    env.setMappingMode(.classic)
     env.modals.clickOut(keyboardShortcut: true)
     XCTAssertNil(model.filter, "the first Esc leaves the mode")
     XCTAssertEqual(model.searchText, "git", "and keeps the text")
@@ -532,18 +533,68 @@ final class CommandRegistryTests: XCTestCase {
     env.modals.clickOut(keyboardShortcut: true)
     XCTAssertNil(env.modals.modal)
     XCTAssertTrue(context.log.contains("closeTab(\(page))"), "Work has other pages to go back to")
+
+    env.setMappingMode(.modern)
+    let (next, nextModel) = openPageSearch()
+    nextModel.searchText = "git"
+    nextModel.filter = .history
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertNil(env.modals.modal, "Modern: one Esc, with text and a mode")
+    XCTAssertTrue(context.log.contains("closeTab(\(next))"), "Modern: the page given up at once")
   }
 
-  /// A sole ordinary New Page, with nowhere to go back to, stays open on Esc.
+  /// A sole ordinary New Page (a new workspace's), with nowhere to go back to, is kept on Esc. Classic: its search stays
+  /// open with the caret. Modern: one Esc leaves the field, as a page's (design rule M12), and clears it: the search
+  /// closes so Dew has the keys, and doesn't come back by itself (another bar closing over it) until asked for: ⌘L, a
+  /// click on it, ⌘T, Lazy Search's keys.
   func testEscOnASoleNewPageKeepsIt() {
     let empty = WorkspaceSummary(title: "Empty", icon: "e", tabCount: 0, lastAccessed: Date())
     context.workspaces.append(empty)
     context.currentWorkspaceID = empty.id
     context.primaryTabID = nil
-    let (page, _) = openPageSearch()
+    env.setMappingMode(.classic)
+    var (page, model) = openPageSearch()
     env.modals.clickOut(keyboardShortcut: true)
-    XCTAssertNotNil(env.modals.modal)
+    XCTAssertEqual(env.modals.modal, newPageBar(), "Classic: its search stays open")
     XCTAssertFalse(context.log.contains("closeTab(\(page))"))
+    env.modals.dismiss()
+
+    env.setMappingMode(.modern)
+    (page, model) = openPageSearch()
+    model.searchText = "git"
+    model.filter = .history
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertNil(env.modals.modal, "Modern: one Esc leaves the field, so Dew has the keys")
+    XCTAssertEqual(model.searchText, "", "and clears it")
+    XCTAssertNil(model.filter, "its mode too")
+    XCTAssertEqual(context.primaryTabID, page, "the New Page stays")
+    XCTAssertFalse(context.log.contains("closeTab(\(page))"))
+    XCTAssertFalse(env.restoreEmbeddedNewPageSearch(), "its search doesn't come back by itself")
+    // Reword's bar over it closing: the New Page stays, its search still left.
+    env.modals.present(.lazySearch(LazySearchRequest(filter: .ai)))
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertNil(env.modals.modal)
+    XCTAssertFalse(context.log.contains("closeTab(\(page))"))
+    XCTAssertFalse(env.restoreEmbeddedNewPageSearch())
+    // Switched to Classic meanwhile: its search comes back, as Classic never leaves it; back in Modern, Esc leaves it again.
+    env.setMappingMode(.classic)
+    XCTAssertTrue(env.restoreEmbeddedNewPageSearch(), "Classic: the left search comes back")
+    XCTAssertEqual(env.modals.modal, newPageBar())
+    env.setMappingMode(.modern)
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertNil(env.modals.modal)
+    XCTAssertFalse(env.restoreEmbeddedNewPageSearch(), "Modern again: left again")
+    // Asked for: ⌘L, then (left again) ⌘T, bring it back on the same page, where it comes back by itself again.
+    env.run(.editActivePageLink, keyboardShortcut: true)
+    XCTAssertEqual(env.modals.modal, newPageBar(), "⌘L: its search again")
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertNil(env.modals.modal)
+    context.clearLog()
+    env.run(.newPage, keyboardShortcut: true)
+    XCTAssertFalse(context.log.contains("newPage(side:false)"), "the same New Page")
+    XCTAssertEqual(env.modals.modal, newPageBar(), "⌘T: its search again")
+    env.modals.dismiss()
+    XCTAssertTrue(env.restoreEmbeddedNewPageSearch(), "asked for again: it comes back by itself as before")
   }
 
   /// ⌘T on it: with text, the caret goes back to the field with the text selected; empty, the page is given up.
@@ -560,19 +611,111 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertTrue(context.log.contains("closeTab(\(page))"))
   }
 
-  /// A bar over the New Page's own search (Space's, ⌘K's) closes on Esc without giving the New Page up, and the page's
-  /// search comes back; Space in the page's own field is typed, never a second bar.
-  func testABarOverTheNewPagesOwnSearchClosesAndLeavesThePage() {
-    let (page, _) = openPageSearch()
+  /// Lazy Search's keys over a New Page, here one Work has other pages beside. Modern: they are its own search's, never a
+  /// second bar (`toggleNewPagesOwnSearch`). The plain one's (Space and ⌘J, the command; ⌥⌘N in the window; the sidebar's
+  /// search button): up, they leave it as Esc does, cleared, but the New Page stays; left, they bring it back. A mode's
+  /// (⌘K, ⌘Y, ★, quick actions) and ⇧Space: up, they put the field in that mode or its ⇧ chip, and again leave; left,
+  /// they bring it back in it. A click out leaves it, keeping what's typed and its mode. Another bar over it (Reword's)
+  /// closes on Esc without giving the New Page up. Classic: their bars open over the page's own search, and a click out
+  /// keeps the caret.
+  func testLazySearchKeysOverANewPage() {
+    env.setMappingMode(.modern)
+    let (page, model) = openPageSearch()
+    func stays(_ name: String) {
+      XCTAssertEqual(context.primaryTabID, page, "\(name): the New Page stays")
+      XCTAssertFalse(context.log.contains("closeTab(\(page))"), "\(name)")
+    }
+    let plain: [(String, () -> Void)] = [
+      ("Space, ⌘J", { self.env.run(.lazySearch, keyboardShortcut: true) }),
+      ("⌥⌘N in the window", { self.env.run(.searchFromAnyApp, keyboardShortcut: true) }),
+      ("the search button", { self.env.toggleNewPagesOwnSearch() }),
+    ]
+    for (name, key) in plain {
+      model.searchText = "hi"
+      model.filter = .history
+      key()
+      XCTAssertNil(env.modals.modal, "\(name): leaves the page's own search, no bar")
+      XCTAssertEqual(model.searchText, "", "\(name): cleared, as Esc does")
+      XCTAssertNil(model.filter, "\(name)")
+      stays(name)
+      XCTAssertFalse(env.restoreEmbeddedNewPageSearch(), "\(name): left, it doesn't come back by itself")
+      key()
+      XCTAssertEqual(env.modals.modal, newPageBar(), "\(name): brings it back")
+    }
+
+    let modes: [(String, CommandID, LazySearchFilter)] = [
+      ("⌘K", .lazySearchCommands, .command), ("⌘Y", .lazySearchHistory, .history),
+      ("★", .searchShelves, .bookmarks(scopeID: nil, path: nil)), ("quick actions", .lazySearchNewDocs, .newDocs),
+    ]
+    for (name, id, filter) in modes {
+      env.run(id, keyboardShortcut: true)
+      XCTAssertEqual(env.modals.modal, newPageBar(), "\(name): no bar of its own")
+      XCTAssertEqual(model.filter, filter, "\(name): its mode in the page's own search")
+      env.run(id, keyboardShortcut: true)
+      XCTAssertNil(env.modals.modal, "\(name) again: leaves")
+      XCTAssertNil(model.filter, "\(name): cleared")
+      stays(name)
+      env.run(id, keyboardShortcut: true)
+      XCTAssertEqual(env.modals.modal, newPageBar(), "\(name), left: brings it back")
+      XCTAssertEqual(model.filter, filter, "\(name), left: in its mode")
+    }
+
+    model.clearForLeaving()
+    env.run(.lazySearchInSide, keyboardShortcut: true)
+    XCTAssertEqual(env.modals.modal, newPageBar(), "⇧Space: no Side Page bar")
+    XCTAssertEqual(model.lockedModifiers, .side, "⇧Space: its ⇧ chip, what's picked opens in a Side Page")
+    env.run(.lazySearchInSide, keyboardShortcut: true)
+    XCTAssertNil(env.modals.modal, "⇧Space again: leaves")
+    XCTAssertEqual(model.lockedModifiers, [], "⇧Space: cleared")
+    stays("⇧Space")
+    env.run(.lazySearchInSide, keyboardShortcut: true)
+    XCTAssertEqual(env.modals.modal, newPageBar(), "⇧Space, left: brings it back")
+    XCTAssertEqual(model.lockedModifiers, .side, "⇧Space, left: with its ⇧ chip")
+    model.clearForLeaving()
+
+    // A click out (empty chrome, the New Page around its field): left as Esc leaves it, but what's typed and its mode
+    // stay, and Lazy Search's keys bring them back.
+    model.searchText = "hi"
+    model.filter = .history
+    XCTAssertTrue(env.leaveNewPagesOwnSearchOnClickOut())
+    XCTAssertNil(env.modals.modal, "a click out leaves it")
+    XCTAssertEqual(model.searchText, "hi", "what's typed stays")
+    XCTAssertEqual(model.filter, .history, "its mode too")
+    stays("a click out")
+    XCTAssertFalse(env.restoreEmbeddedNewPageSearch(), "left: it doesn't come back by itself")
+    XCTAssertFalse(env.leaveNewPagesOwnSearchOnClickOut(), "nothing up to leave")
     env.run(.lazySearch, keyboardShortcut: true)
-    XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest()), "Space's bar opens over the page's own search")
-    XCTAssertTrue(env.floatingLazySearchShown)
+    XCTAssertEqual(env.modals.modal, newPageBar(), "⌘J brings it back")
+    XCTAssertEqual(model.searchText, "hi", "with what was typed")
+    model.clearForLeaving()
+
+    // A mini-window with the keys: its own bar, the browser window's New Page left alone.
+    context.miniWindowTabID = context.tabs[0].id
+    env.modals.dismiss()
+    XCTAssertFalse(env.toggleNewPagesOwnSearch(.mode(.command)), "a mini-window's ⌘K: its bar")
+    XCTAssertNil(env.modals.modal)
+    context.miniWindowTabID = nil
+    XCTAssertTrue(env.restoreEmbeddedNewPageSearch())
+
+    env.modals.present(.lazySearch(LazySearchRequest(filter: .ai)))
+    XCTAssertTrue(env.floatingLazySearchShown, "Reword's bar over the page's own search")
     env.modals.clickOut(keyboardShortcut: true)
     XCTAssertNil(env.modals.modal)
-    XCTAssertFalse(context.log.contains("closeTab(\(page))"), "the New Page stays")
+    stays("Reword's bar closed")
     XCTAssertTrue(env.restoreEmbeddedNewPageSearch())
     XCTAssertEqual(env.modals.modal, newPageBar())
-    XCTAssertFalse(env.floatingLazySearchShown)
+
+    env.setMappingMode(.classic)
+    XCTAssertFalse(env.leaveNewPagesOwnSearchOnClickOut(), "Classic: a click out keeps the caret in it")
+    XCTAssertEqual(env.modals.modal, newPageBar())
+    for (name, id) in [("⌘J", CommandID.lazySearch), ("⌘K", .lazySearchCommands), ("⇧Space", .lazySearchInSide)] {
+      env.run(id, keyboardShortcut: true)
+      XCTAssertTrue(env.floatingLazySearchShown, "Classic: \(name)'s bar opens over the page's own search")
+      env.modals.clickOut(keyboardShortcut: true)
+      stays("Classic \(name)")
+      XCTAssertTrue(env.restoreEmbeddedNewPageSearch(), "Classic \(name)")
+      XCTAssertEqual(env.modals.modal, newPageBar())
+    }
   }
 
   /// The typing frost follows what's in the New Page's own field, not its focus: off while empty, on from the
@@ -591,7 +734,7 @@ final class CommandRegistryTests: XCTestCase {
     model.filter = nil
     XCTAssertFalse(model.frostsItsNewPage)
     model.searchText = "github"
-    env.run(.lazySearch, keyboardShortcut: true)
+    env.modals.present(.lazySearch(LazySearchRequest(filter: .ai)))
     XCTAssertTrue(env.floatingLazySearchShown)
     XCTAssertTrue(model.frostsItsNewPage, "another bar over the typed page: still frosted")
     env.modals.clickOut(keyboardShortcut: true)
@@ -728,13 +871,13 @@ final class CommandRegistryTests: XCTestCase {
     context.newPage(inSide: false)
     XCTAssertFalse(env.restoreEmbeddedNewPageSearch(), "a New Page no own search showed on")
     XCTAssertNil(env.modals.modal)
-    // A Side New Page's search under ⌘J's bar, which closes with the keyboard in neither pane: back in Side.
+    // A Side New Page's search under Reword's bar, which closes with the keyboard in neither pane: back in Side.
     context.tabs.append(TabSummary(workspaceID: context.currentWorkspaceID, title: "Docs", url: URL(string: "https://docs.dev"),
                                    isInSideView: true))
     _ = openPageSearch()
     env.modals.dismiss()
     let (side, _) = openPageSearch(inSide: true)
-    env.run(.lazySearch, keyboardShortcut: true)
+    env.modals.present(.lazySearch(LazySearchRequest(filter: .ai)))
     XCTAssertTrue(env.floatingLazySearchShown)
     env.modals.dismiss()
     context.focusedArea = .app

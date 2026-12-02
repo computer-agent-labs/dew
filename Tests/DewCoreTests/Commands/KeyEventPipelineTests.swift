@@ -700,6 +700,28 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertTrue(pipeline.heldPageTabIDs.isEmpty)
     env.run(.lazySearch)
     XCTAssertFalse(pipeline.leavePageFieldForChromeClick(), "not under a modal")
+    // A New Page's own search: the click leaves it, what's typed and its mode kept, no page script; Classic keeps it.
+    env.modals.dismiss()
+    context.focusedArea = .primary
+    for mode in [ShortcutMappingMode.modern, .classic] {
+      env.setMappingMode(mode)
+      env.modals.dismiss()
+      env.run(.newPage, keyboardShortcut: true)
+      guard case .lazySearch(let request)? = env.modals.modal else { return XCTFail("\(mode): no own search") }
+      let model = LazySearchModel(env: env, request: request)
+      env.currentLazySearchModel = { model }
+      model.searchText = "git"
+      model.filter = .history
+      let start = context.scripts.count
+      XCTAssertEqual(pipeline.emptyChromeClickLeavesField, mode == .modern, "\(mode)")
+      XCTAssertEqual(pipeline.leavePageFieldForChromeClick(), mode == .modern, "\(mode)")
+      XCTAssertEqual(env.modals.modal == nil, mode == .modern, "\(mode): Modern leaves the New Page's search")
+      XCTAssertEqual(model.searchText, "git", "\(mode): what's typed kept")
+      XCTAssertEqual(model.filter, .history, "\(mode): its mode kept")
+      XCTAssertEqual(context.scripts.count, start, "\(mode): no page to leave a field of")
+      env.currentLazySearchModel = { nil }
+    }
+    env.modals.dismiss()
   }
 
   func testEscapeClearsMultiSelect() {
@@ -1756,10 +1778,32 @@ final class KeyEventPipelineTests: XCTestCase {
       let model = LazySearchModel(env: env, request: request)
       env.currentLazySearchModel = { model }
       XCTAssertEqual(press("a", .command, field).down, .passThrough, "\(mode): ⌘A selects the field's text")
+      if mode == .classic {
+        let emptyField = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: true, isEmpty: true))
+        XCTAssertEqual(press(" ", [], emptyField).down, .passThrough, "\(mode): Space is typed in its empty field")
+        XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal), "\(mode)")
+      }
       XCTAssertEqual(press("j", .command, field).down, .consume, "\(mode): the quick search's key")
-      XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest()), "\(mode): the quick search over the New Page")
-      env.modals.dismiss()
-      XCTAssertTrue(env.restoreEmbeddedNewPageSearch())
+      if mode == .modern {
+        // Modern: its own search's key, never a second bar: it leaves the field, and again brings it back. Space on its
+        // empty field leaves it too (typed while there's text), the page kept here where there's a page to go back to.
+        XCTAssertNil(env.modals.modal, "\(mode): ⌘J leaves the New Page's own search")
+        XCTAssertEqual(context.primaryTabID, page, "\(mode): the New Page stays")
+        XCTAssertEqual(press("j", .command, appChrome).down, .consume, "\(mode): ⌘J again")
+        XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal), "\(mode): its own search is back")
+        XCTAssertEqual(press(" ", [], field).down, .passThrough, "\(mode): Space typed after text")
+        XCTAssertNotNil(env.modals.modal)
+        let emptyField = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: true, isEmpty: true))
+        XCTAssertEqual(press(" ", [], emptyField).down, .consume, "\(mode): Space on the empty field")
+        XCTAssertNil(env.modals.modal, "\(mode): Space on the empty field leaves it, as Esc does")
+        XCTAssertEqual(context.primaryTabID, page, "\(mode): the New Page stays")
+        XCTAssertEqual(press(" ", [], appChrome).down, .consume, "\(mode): Space, left")
+        XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal), "\(mode): Space brings it back")
+      } else {
+        XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest()), "\(mode): the quick search over the New Page")
+        env.modals.dismiss()
+        XCTAssertTrue(env.restoreEmbeddedNewPageSearch())
+      }
       XCTAssertEqual(press("l", .command, field).down, .consume, "\(mode): ⌘L")
       XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal), "\(mode): ⌘L: the New Page's field is its address field")
       XCTAssertEqual(model.fieldFocusRequests, 1, "\(mode): its text selected")

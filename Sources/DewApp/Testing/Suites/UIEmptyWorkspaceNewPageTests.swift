@@ -7,7 +7,8 @@ import DewCore
 /// On a new workspace, the New Page button becomes the new page's row instead of adding a second one under it
 /// (two New Page rows) (`SidebarRowsBuilder.loneFreshNewPage`). With the workspace row (the usual layout) and with the
 /// workspace column: a new workspace from the "+" menu, the button clicked, one row in its place; the button again goes
-/// to it; given up (Esc), the button is back; used (an address loaded), the button is back above it, under the
+/// to it; given up, the button is back (Esc alone keeps a workspace's only New Page: under Modern it leaves its field,
+/// `CommandEnvironment.modalCenterKeepsLazySearch`); used (an address loaded), the button is back above it, under the
 /// hairline, with "Drop here to lock" above that until a page is pinned.
 extension UISuites {
   func addEmptyWorkspaceNewPageTests(_ s: E2ESuite) {
@@ -17,6 +18,10 @@ extension UISuites {
         let (_, w) = try await ctx.shell()
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
         let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+        // Esc on the New Page's search as Modern has it (Classic keeps the search open).
+        let savedMode = env.settings.settings.shortcutMappingMode
+        ctx.onCleanup { if env.settings.settings.shortcutMappingMode != savedMode { env.setMappingMode(savedMode) } }
+        if savedMode != .modern { env.setMappingMode(.modern) }
         if layout == "workspace row" { try workspaceRowOn(ctx, app) } else { await ctx.pinnedSectionOn() }
         let list = try ctx.unwrap(app.dragController.tabList, "tab list")
         let table = try ctx.unwrap(list.table, "table")
@@ -32,9 +37,15 @@ extension UISuites {
         await ctx.sleep(0.3)
         app.actions.editWorkspace(ws, title: "Projects", icon: "🧹")
         ws.liveState.editingAttribute = nil
-        // Named, Lazy Search opens in it by itself; given up here, to start from the empty workspace.
+        // Named, Lazy Search opens in it by itself. Esc (Modern) leaves its field and keeps the New Page, its only page;
+        // given up here, to start from the empty workspace.
         try await ctx.waitUntil("named: Lazy Search opens in it", timeout: 3) { lazySearchOpen() }
+        let first = try ctx.unwrap(ws.tabs.first, "its New Page")
         env.modals.clickOut(keyboardShortcut: true)
+        try await ctx.waitUntil("Esc: the search closes, the New Page stays", timeout: 3) {
+          !lazySearchOpen() && rows() == ["tab.\(first.id.uuidString).main"]
+        }
+        app.actions.discardNewPage(first)
         try await ctx.waitUntil("empty: only the New Page button", timeout: 3) { !lazySearchOpen() && rows() == ["create.main"] }
         await ctx.sleep(0.3)   // the title drawn with its name
         _ = ctx.capture(w, "\(shot)-1-empty")
@@ -57,8 +68,12 @@ extension UISuites {
         ctx.expect(ws.tabs.count == 1 && ws.tabs.first === page, "the same New Page")
         ctx.expectEqual(rows(), ["tab.\(page.id.uuidString).main"], "still one row")
 
-        // Esc: the page is given up and the button is back where it was.
+        // Esc keeps it, its only page; given up, the button is back where it was.
         env.modals.clickOut(keyboardShortcut: true)
+        try await ctx.waitUntil("Esc: the New Page stays, one row", timeout: 3) {
+          !lazySearchOpen() && ws.tabs.count == 1 && rows() == ["tab.\(page.id.uuidString).main"]
+        }
+        app.actions.discardNewPage(page)
         try await ctx.waitUntil("given up: the button again", timeout: 3) { !lazySearchOpen() && ws.tabs.isEmpty && rows() == ["create.main"] }
         _ = ctx.capture(w, "\(shot)-3-given-up")
 
@@ -73,6 +88,235 @@ extension UISuites {
         }
         await ctx.sleep(0.3)
         _ = ctx.capture(w, "\(shot)-4-used")
+      }
+    }
+
+    // A new workspace's New Page opens its own search once named, its only page (nowhere to go back to). Under Modern,
+    // Esc leaves that field as it leaves a page's (design rule M12): the New Page stays, the search closes and doesn't
+    // come back by itself, the window holds the keys, and a single key ("c", the cheat sheet) is Dew's. ⌘T brings the
+    // search back. Lazy Search's keys are that search's, never a second bar: Space and ⌘J bring it back and leave it,
+    // cleared as Esc leaves it (one press, whatever is typed); ⌘K puts it in Commands; Space on its empty field leaves
+    // it. A click out (the sidebar's empty space, the New Page around its field) leaves it keeping what's typed; a
+    // click on its field brings it back, one on a chip brings it back flipped, one on a row opens it. Under Classic,
+    // Esc keeps the search and its caret. Real keys and clicks, Dew in front.
+    s.test("empty workspace: under Modern, Esc on a new workspace's New Page search leaves its field and Dew's single keys work; Classic keeps the caret",
+           timeout: 60, requires: [.shellDriver, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let panel = app.rightPanel
+      let savedMode = env.settings.settings.shortcutMappingMode
+      let (wasType, wasShowing) = (panel.sideViewType, panel.showing)
+      let start = try ctx.unwrap(app.currentWorkspace, "the current workspace")
+      ctx.onCleanup {
+        if env.modals.modal != nil { env.modals.dismiss() }
+        if env.settings.settings.shortcutMappingMode != savedMode { env.setMappingMode(savedMode) }
+        panel.showing = false
+        panel.sideViewType = wasType
+        if wasShowing { panel.showing = true }
+        app.actions.goToWorkspace(start)
+      }
+      if env.settings.settings.shortcutMappingMode != .modern { env.setMappingMode(.modern) }
+      try await ctx.env.ensureForeground(w)
+      @MainActor func fieldHasKeyboard() -> Bool {
+        env.isEmbeddedNewPageSearch(env.modals.modal) && CommandBarFieldRegistry.field?.currentEditor() != nil
+      }
+      /// Dew's window has the keys, not a field: no field editor, and no field, is its first responder.
+      @MainActor func windowHasKeyboard() -> Bool {
+        w.isKeyWindow && !(w.firstResponder is NSText) && !(w.firstResponder is NSTextField)
+      }
+      @MainActor func describeKeyboard() -> String {
+        "first responder \(w.firstResponder.map { String(describing: type(of: $0)) } ?? "none"), modal \(String(describing: env.modals.modal))"
+      }
+      /// A new workspace, named as Return in its name field names it: its New Page's own search opens with the caret.
+      @MainActor func namedWorkspace(_ name: String) async throws -> (Workspace, BrowserTab) {
+        let ws = app.actions.createWorkspace(title: "", icon: "", editTitle: true)
+        ctx.onCleanup { if app.library.workspaces.contains(ws) { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) } }
+        await ctx.sleep(0.3)
+        app.actions.editWorkspace(ws, title: name, icon: "🧹")
+        ws.liveState.editingAttribute = nil
+        try await ctx.waitUntil("\(name): named, its New Page's search has the keyboard", timeout: 4) { fieldHasKeyboard() }
+        let page = try ctx.unwrap(ws.tabs.first, "the New Page")
+        ctx.expect(ws.tabs.count == 1 && page.isFreshNewPage, "\(name): its only page, a New Page")
+        await ctx.sleep(0.4)
+        return (ws, page)
+      }
+
+      try await ctx.step("Modern: Esc leaves the New Page's field; the window has the keys") {
+        let (ws, page) = try await namedWorkspace("Modern Esc")
+        _ = ctx.capture(w, "modern-1-search")
+        await E2EInput.press(.escape, in: w)
+        await ctx.sleep(0.6)   // past the next turns, where a search coming back by itself would show
+        _ = ctx.capture(w, "modern-2-after-esc")
+        ctx.log("after Esc: \(describeKeyboard())")
+        ctx.expect(env.modals.modal == nil, "Esc leaves the search", describeKeyboard())
+        ctx.expect(CommandBarFieldRegistry.field?.currentEditor() == nil, "no caret in its field")
+        ctx.expect(windowHasKeyboard(), "the window has the keys, no field", describeKeyboard())
+        ctx.expect(ws.tabs.count == 1 && ws.tabs.first === page && page.isFreshNewPage && app.currentWorkspace === ws,
+                   "the New Page stays, in the new workspace")
+      }
+      try await ctx.step("Modern: a single key is Dew's there (c: the cheat sheet)") {
+        let key = try ctx.unwrap(env.shortcuts.shortcuts(for: .toggleCheatSheet).first { $0.isSingleKey }, "the cheat sheet's single key")
+        ctx.expectEqual(key, Shortcut("c"), "Modern's key for it")
+        await E2EInput.press(Character("c"), in: w)
+        try await ctx.waitUntil("c opens the cheat sheet", timeout: 3) { panel.showing && panel.sideViewType == .cheatSheet }
+        ctx.expect(env.modals.modal == nil, "nothing typed into a field")
+        _ = ctx.capture(w, "modern-3-cheat-sheet")
+        await E2EInput.press(Character("c"), in: w)
+        try await ctx.waitUntil("c again closes it", timeout: 3) { !panel.showing }
+        await ctx.sleep(0.4)
+      }
+      try await ctx.step("Modern: Lazy Search's keys are the New Page's own search's: Space, ⌘J, ⌘K, Esc") {
+        let page = try ctx.unwrap(app.currentWorkspace?.tabs.first, "the New Page")
+        @MainActor func model() -> LazySearchModel? { app.commandSystem?.currentLazySearchModel }
+        @MainActor func left(_ what: String) async throws {
+          try await ctx.waitUntil("\(what): leaves the field, the window has the keys", timeout: 3) {
+            env.modals.modal == nil && windowHasKeyboard()
+          }
+          ctx.expect(app.currentWorkspace?.tabs.count == 1 && app.currentWorkspace?.tabs.first === page, "\(what): the New Page stays")
+        }
+        await E2EInput.press(.space, in: w)
+        try await ctx.waitUntil("Space: its own search has the keyboard again", timeout: 3) { fieldHasKeyboard() }
+        ctx.expect(!env.floatingLazySearchShown, "no second bar over the New Page", describeKeyboard())
+        await E2EInput.type("hi", in: w)
+        try await ctx.waitUntil("typed in its own field", timeout: 3) { model()?.searchText == "hi" }
+        _ = ctx.capture(w, "modern-4-space-back")
+        await E2EInput.press(Character("j"), modifiers: .command, in: w)
+        try await left("⌘J with text")
+        _ = ctx.capture(w, "modern-5-cmd-j-left")
+        await E2EInput.press(Character("j"), modifiers: .command, in: w)
+        try await ctx.waitUntil("⌘J again: its own search", timeout: 3) { fieldHasKeyboard() }
+        ctx.expect(!env.floatingLazySearchShown, "no second bar", describeKeyboard())
+        ctx.expectEqual(model()?.searchText ?? "", "", "cleared as it left, as Esc does")
+        await E2EInput.press(Character("k"), modifiers: .command, in: w)
+        try await ctx.waitUntil("⌘K: its own search, in Commands", timeout: 3) { model()?.filter == .command && fieldHasKeyboard() }
+        ctx.expect(!env.floatingLazySearchShown, "⌘K: no bar of its own", describeKeyboard())
+        _ = ctx.capture(w, "modern-6-cmd-k-mode")
+        await E2EInput.press(.space, in: w)
+        try await left("Space on its empty field, Commands' chip alone")
+        await E2EInput.press(Character("k"), modifiers: .command, in: w)
+        try await ctx.waitUntil("⌘K, left: back in Commands", timeout: 3) { model()?.filter == .command && fieldHasKeyboard() }
+        await E2EInput.type("hi", in: w)
+        try await ctx.waitUntil("typed in Commands", timeout: 3) { model()?.searchText == "hi" }
+        await E2EInput.press(.escape, in: w)
+        try await left("one Esc with text and a mode")
+        await ctx.sleep(0.3)
+      }
+      try await ctx.step("Modern: ⌘T brings the New Page's search back") {
+        let page = try ctx.unwrap(app.currentWorkspace?.tabs.first, "the New Page")
+        await E2EInput.press(Character("t"), modifiers: .command, in: w)
+        try await ctx.waitUntil("⌘T: its search has the keyboard again", timeout: 3) { fieldHasKeyboard() }
+        let back = app.commandSystem?.currentLazySearchModel
+        ctx.expect(back?.searchText == "" && back?.filter == nil, "what the last Esc left is cleared: no text, no mode")
+        ctx.expect(app.currentWorkspace?.tabs.count == 1 && app.currentWorkspace?.tabs.first === page, "the same New Page")
+      }
+      try await ctx.step("Modern: a click out (the sidebar's empty space, the New Page around its field) leaves it with what's typed; a click on its field brings it back, on a chip flipped, and a row opens") {
+        let page = try ctx.unwrap(app.currentWorkspace?.tabs.first, "the New Page")
+        @MainActor func host() -> NewPageSearchHost? {
+          func find(_ view: NSView) -> NewPageSearchHost? {
+            if let host = view as? NewPageSearchHost, !host.inSide, host.window != nil, !host.isHiddenOrHasHiddenAncestor { return host }
+            for sub in view.subviews { if let hit = find(sub) { return hit } }
+            return nil
+          }
+          return w.contentView.flatMap(find)
+        }
+        /// What its field holds, up or left (the host keeps the bar and its model).
+        @MainActor func typed() -> String { host()?.search?.model.searchText ?? "" }
+        @MainActor func leftKeepingText(_ what: String) async throws {
+          try await ctx.waitUntil("\(what): leaves the field, the window has the keys", timeout: 3) {
+            env.modals.modal == nil && windowHasKeyboard()
+          }
+          await ctx.sleep(0.6)   // past the next turns, where a search coming back by itself would show
+          ctx.expect(env.modals.modal == nil && windowHasKeyboard(), "\(what): it stays left", describeKeyboard())
+          ctx.expectEqual(typed(), "git", "\(what): what's typed stays")
+          ctx.expect(app.currentWorkspace?.tabs.count == 1 && app.currentWorkspace?.tabs.first === page, "\(what): the New Page stays")
+        }
+        ctx.expect(fieldHasKeyboard(), "⌘T left its field with the keyboard", describeKeyboard())
+        await E2EInput.type("git", in: w)
+        try await ctx.waitUntil("typed in its field", timeout: 3) { typed() == "git" }
+
+        // The sidebar's empty space, under its last page.
+        let list = try ctx.unwrap(app.dragController.tabList?.table, "the page list")
+        let last = list.convert(list.rect(ofRow: list.numberOfRows - 1), to: nil)
+        let sidebar = NSPoint(x: last.midX, y: last.minY - 80)
+        let frame = try ctx.unwrap(w.contentView?.superview, "the window's frame")
+        ctx.log("the sidebar's empty space at \(sidebar): \(frame.hitTest(sidebar).map { String(describing: type(of: $0)) } ?? "nothing")")
+        await E2EInput.click(at: sidebar, in: w)
+        try await leftKeepingText("a click on the sidebar's empty space")
+        _ = ctx.capture(w, "modern-7-sidebar-click-out")
+        await E2EInput.press(.space, in: w)
+        try await ctx.waitUntil("Space: back, with what was typed", timeout: 3) { fieldHasKeyboard() && typed() == "git" }
+
+        // The New Page around its field: a spot on the page itself, clear of the search's cards.
+        let h = try ctx.unwrap(host(), "the New Page's search host")
+        h.layoutSubtreeIfNeeded()
+        let cards = [h.cardFrames.field, h.cardFrames.rows, h.search?.frame].compactMap { $0 }.map { $0.insetBy(dx: -16, dy: -16) }
+        let spots = stride(from: h.bounds.minY + 30, to: h.bounds.maxY - 30, by: 24).flatMap { y in
+          stride(from: h.bounds.minX + 30, to: h.bounds.maxX - 30, by: 24).map { NSPoint(x: $0, y: y) }
+        }
+        let spot = try ctx.unwrap(spots.first { p in !cards.contains { $0.contains(p) } && frame.hitTest(h.convert(p, to: nil)) === h },
+                                  "a spot on the New Page around its search")
+        let around = h.convert(spot, to: nil)
+        ctx.log("the New Page around its field at \(around); its cards \(cards)")
+        await E2EInput.click(at: around, in: w)
+        try await leftKeepingText("a click on the New Page around its field")
+        _ = ctx.capture(w, "modern-8-page-click-out")
+        await E2EInput.click(at: around, in: w)
+        await ctx.sleep(0.6)
+        ctx.expect(env.modals.modal == nil && windowHasKeyboard(), "left, a click on the picture brings nothing back", describeKeyboard())
+
+        // A click on its field: back, with what was typed.
+        let field = try ctx.unwrap(h.cardFrames.field, "the field's card")
+        await E2EInput.click(at: h.convert(NSPoint(x: field.midX, y: field.midY), to: nil), in: w)
+        try await ctx.waitUntil("a click on its field: back, with what was typed", timeout: 3) { fieldHasKeyboard() && typed() == "git" }
+        ctx.expect(!env.floatingLazySearchShown, "its own search, no second bar", describeKeyboard())
+        _ = ctx.capture(w, "modern-9-field-click-back")
+
+        // Left, a click on a control of its bar does that control's job and brings it back: Side Page's chip comes back
+        // flipped; a row opens.
+        @MainActor func shown(_ view: NSView) -> Bool { view.window != nil && !view.isHiddenOrHasHiddenAncestor && view.bounds.width > 0 }
+        @MainActor func views(in view: NSView, _ match: (NSView) -> Bool) -> [NSView] {
+          (match(view) ? [view] : []) + view.subviews.flatMap { views(in: $0, match) }
+        }
+        @MainActor func center(_ view: NSView) -> NSPoint { view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil) }
+        let sideID = "lazySearch.modifier.\(LazySearchModifiers.side.rawValue)"
+        @MainActor func sideChip() throws -> NSView {
+          let bar = try ctx.unwrap(h.search, "the bar")
+          return try ctx.unwrap(views(in: bar) { $0.accessibilityIdentifier() == sideID && shown($0) }.first, "Side Page's chip on its bar")
+        }
+        @MainActor func locked() -> LazySearchModifiers { host()?.search?.model.lockedModifiers ?? [] }
+        await E2EInput.click(at: around, in: w)
+        try await leftKeepingText("a click out, before a chip")
+        ctx.expect(!locked().contains(.side), "Side Page's chip is off")
+        _ = ctx.capture(w, "modern-10-left-before-chip")
+        await E2EInput.click(at: center(try sideChip()), in: w)
+        try await ctx.waitUntil("left, a click on Side Page's chip: back, the chip on", timeout: 3) {
+          fieldHasKeyboard() && locked().contains(.side)
+        }
+        ctx.expectEqual(typed(), "git", "the chip: what's typed stays")
+        ctx.expect(!env.floatingLazySearchShown, "the chip: its own search, no second bar", describeKeyboard())
+        _ = ctx.capture(w, "modern-11-chip-back-flipped")
+        await E2EInput.click(at: center(try sideChip()), in: w)
+        try await ctx.waitUntil("up, the chip again turns it off", timeout: 3) { !locked().contains(.side) && fieldHasKeyboard() }
+
+        await E2EInput.click(at: around, in: w)
+        try await leftKeepingText("a click out, before a row")
+        let bar = try ctx.unwrap(h.search, "the bar")
+        let row = try ctx.unwrap(views(in: bar) { $0 is LazySearch.Row && shown($0) }.min { center($0).y > center($1).y }, "a row on its bar")
+        ctx.log("left, clicking the top row: \(host()?.search?.model.flatOptions.first.map { "\($0.title)" } ?? "?")")
+        await E2EInput.click(at: center(row), in: w)
+        try await ctx.waitUntil("left, a click on a row opens it: the search closes and the New Page is one no more", timeout: 5) {
+          env.modals.modal == nil && !(app.focusedTab?.isFreshNewPage ?? true)
+        }
+        _ = ctx.capture(w, "modern-12-row-opened")
+      }
+      try await ctx.step("Classic: Esc keeps the search and its caret") {
+        env.setMappingMode(.classic)
+        _ = try await namedWorkspace("Classic Esc")
+        await E2EInput.press(.escape, in: w)
+        await ctx.sleep(0.6)
+        _ = ctx.capture(w, "classic-after-esc")
+        ctx.expect(fieldHasKeyboard(), "Classic: the search keeps the keyboard", describeKeyboard())
       }
     }
   }
