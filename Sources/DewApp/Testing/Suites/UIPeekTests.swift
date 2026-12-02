@@ -501,6 +501,51 @@ extension UISuites {
       @MainActor func pageHasPopupCard(_ id: UUID) -> Bool {
         PageCards.existingPresenter(for: id)?.stack.contains { $0.isPopup } == true
       }
+      /// What a click at `point` (window points) lands on.
+      @MainActor func hit(at point: NSPoint) -> NSView? {
+        guard let content = w.contentView else { return nil }
+        return content.hitTest(content.superview?.convert(point, from: nil) ?? point)
+      }
+      /// A spot on the Peek's page beside `popup`'s card (and its bar): on the Peek, not on the pop-up.
+      @MainActor func onPeekBeside(_ popup: any BrowserHandle, _ step: String) throws -> NSPoint {
+        let peekRect = try ctx.unwrap(p0, "\(step): the Peek").view.convert(p0!.view.bounds, to: nil).insetBy(dx: 16, dy: 16)
+        let spots = (0..<49).map { i in
+          NSPoint(x: peekRect.minX + peekRect.width * CGFloat(i % 7) / 6, y: peekRect.minY + peekRect.height * CGFloat(i / 7) / 6)
+        }
+        let beside = spots.filter { spot in
+          !sequence(first: hit(at: spot), next: { $0?.superview }).contains { $0 is PopupStack }
+        }
+        ctx.log("\(step): Peek \(NSStringFromRect(peekRect)), pop-up page \(NSStringFromRect(popup.view.convert(popup.view.bounds, to: nil))), \(beside.count) of 49 spots beside it")
+        return try ctx.unwrap(beside.first, "\(step): a spot on the Peek beside the pop-up")
+      }
+      /// The Peek dimmed under the pop-up over it: its dim covers its page and takes a click on it.
+      @MainActor func peekDimmed(_ spot: NSPoint, _ step: String) {
+        let dim = E2EViewFrames.frame("peek.popupDim", in: w)
+        let peekRect = p0.map { $0.view.convert($0.view.bounds, to: nil) } ?? .zero
+        ctx.expect(dim.map { $0.insetBy(dx: -1, dy: -1).contains(peekRect) } == true, "\(step): the Peek is dimmed under the pop-up",
+                   "dim \(dim.map(NSStringFromRect) ?? "none"), Peek \(NSStringFromRect(peekRect))")
+        let landed = hit(at: spot)
+        ctx.expect(landed?.isDescendant(of: p0!.view) != true, "\(step): a click on the Peek beside the pop-up doesn't reach its page",
+                   landed.map { String(describing: type(of: $0)) } ?? "nothing")
+      }
+      /// A mark on the Peek's page for each press that reaches it (a red wash with a count, so a capture shows it).
+      @MainActor func markClicks(_ h: any BrowserHandle) async throws {
+        _ = try await ctx.js(h, """
+          (document.addEventListener('mousedown', () => { window.__peekClicks = (window.__peekClicks || 0) + 1;
+            const m = document.getElementById('peek-clicked') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'peek-clicked' }));
+            m.style.cssText = 'position:fixed;inset:0;background:rgba(255,0,0,.35);font:bold 40px system-ui;color:#fff;display:flex;align-items:center;justify-content:center;pointer-events:none';
+            m.textContent = 'The Peek got a click (' + window.__peekClicks + ')' }, true),
+           document.addEventListener('mousemove', () => { window.__peekMoves = (window.__peekMoves || 0) + 1 }, true), true)
+          """)
+      }
+      @MainActor func peekClicks(_ h: any BrowserHandle) async -> Double { (try? await ctx.js(h, "window.__peekClicks || 0"))?.double ?? -1 }
+      /// The pointer moved over `spot` (from a little beside it): how many moves `h`'s page saw.
+      @MainActor func movesSeen(_ h: any BrowserHandle, hovering spot: NSPoint) async -> Double {
+        let before = (try? await ctx.js(h, "window.__peekMoves || 0"))?.double ?? 0
+        for dx in stride(from: -24.0, through: 24.0, by: 6.0) { await E2EInput.hover(to: NSPoint(x: spot.x + dx, y: spot.y), in: w) }
+        await ctx.sleep(0.3)
+        return ((try? await ctx.js(h, "window.__peekMoves || 0"))?.double ?? 0) - before
+      }
       @MainActor func openPeek(_ step: String) async throws -> any BrowserHandle {
         try await ctx.waitUntil("\(step): the page is whole", timeout: 3) { b.view.superview?.layer?.mask == nil }
         await E2EInput.click(at: try await ctx.windowPoint(for: "#blank", handle: b), in: w)
@@ -579,14 +624,33 @@ extension UISuites {
       app.clickTabRow(tab, favoriteOpen: false)
       if case .popup(let top, _)? = app.modals.current { ctx.expect(top === first, "1: after a click on the page's row, the pop-up still tops the Peek") } else { ctx.expect(false, "1: after a click on the page's row, the pop-up still tops the Peek") }
 
-      // 1b. A click beside the Peek asks "Close pop-up?": over the Peek and the pop-up, both still drawn under it. Cancel
-      //     leaves the same pop-up card (its page's view never taken down, so it doesn't show blank after).
+      // 1b. The Peek is dimmed under the pop-up, as a page under its own; a real click on the Peek's page beside the
+      //     pop-up doesn't reach that page: it asks "Close pop-up?", over the Peek and the pop-up, both still drawn under
+      //     it. Cancel leaves the pop-up and the Peek as they were: the same pop-up card (its page's view never taken
+      //     down, so it doesn't show blank after), the Peek still dimmed under it. Before, the Peek showed as it was and
+      //     the click went to its page.
       let card = first.view.superview
-      let peekRect = p.view.convert(p.view.bounds, to: nil)
-      await E2EInput.click(at: NSPoint(x: peekRect.minX - 14, y: peekRect.midY), in: w)
-      let cancel = try await frame("1b: Close pop-up? shows", "promptModal.button.Cancel")
+      try await markClicks(p)
+      let onPeek = try onPeekBeside(first, "1b")
+      peekDimmed(onPeek, "1b")
+      // The Peek's buttons stay its own, over the dim: ✓ still closes the Peek and its pop-up, ⌥→ keeps it (step 4).
+      if let close = E2EViewFrames.frame("peek.close", in: w) {
+        let landed = hit(at: NSPoint(x: close.midX, y: close.midY))
+        ctx.expect(sequence(first: landed, next: { $0?.superview }).contains { $0 is PeekButtons }, "1b: a click on the Peek's ✓ is still its button's",
+                   landed.map { String(describing: type(of: $0)) } ?? "nothing")
+      } else { ctx.expect(false, "1b: the Peek's ✓ still shows") }
+      let movesUnderPopup = await movesSeen(p, hovering: onPeek)
+      ctx.expect(movesUnderPopup == 0, "1b: the pointer moving over the dimmed Peek doesn't reach its page", "\(movesUnderPopup) move(s) there")
+      await E2EInput.click(at: onPeek, in: w)
+      await ctx.sleep(0.5)
+      ctx.capture(w, "peek-popup-click-on-peek")
+      let clicks1 = await peekClicks(p)
+      ctx.expect(clicks1 == 0, "1b: the click on the Peek never reached its page", "\(clicks1) press(es) there")
+      let cancel = try await frame("1b: a click on the Peek asks Close pop-up?", "promptModal.button.Cancel")
       if case .confirmation(let c)? = app.modals.current { ctx.expectEqual(c.title, "Close pop-up?", "1b: the question") } else { ctx.expect(false, "1b: Close pop-up? tops the window's list") }
       drawnUnderQuestion(first, "1b")
+      // The Peek's own dim stays under the question's.
+      peekDimmed(onPeek, "1b under Close pop-up?")
       await ctx.sleep(0.6)
       ctx.capture(w, "peek-popup-close-question")
       await E2EInput.click(at: NSPoint(x: cancel.midX, y: cancel.midY), in: w)
@@ -596,6 +660,17 @@ extension UISuites {
       ctx.expect(first.view.superview === card, "1b: the same pop-up card, its page's view kept")
       try await ctx.waitUntil("1b: a click on the pop-up lands on it again", timeout: 3) { onTop(first) }
       ctx.expect(app.runtime.popupSource(of: first) != nil, "1b: Cancel left the pop-up open")
+      ctx.expect(peek() === p, "1b: Cancel left the Peek up")
+      peekDimmed(onPeek, "1b after Cancel")
+      // A click beside the Peek asks the same, as before.
+      let peekRect = p.view.convert(p.view.bounds, to: nil)
+      await E2EInput.click(at: NSPoint(x: peekRect.minX - 14, y: peekRect.midY), in: w)
+      let cancelBeside = try await frame("1b: a click beside the Peek asks Close pop-up?", "promptModal.button.Cancel")
+      if case .confirmation(let c)? = app.modals.current { ctx.expectEqual(c.title, "Close pop-up?", "1b beside: the question") } else { ctx.expect(false, "1b beside: Close pop-up? tops the window's list") }
+      await E2EInput.click(at: NSPoint(x: cancelBeside.midX, y: cancelBeside.midY), in: w)
+      try await ctx.waitUntil("1b beside: Cancel takes the question down, the pop-up on top", timeout: 3) { topIs(first) }
+      let clicks2 = await peekClicks(p)
+      ctx.expect(clicks2 == 0, "1b: no click reached the Peek's page", "\(clicks2) press(es) there")
 
       // 1c. The pop-up's own alert, then a passkey it asks for (a stand-in request, as the passkey spec's, through the same
       //     entry point): over the pop-up and the Peek, answered there, the pop-up on top again after.
@@ -650,6 +725,29 @@ extension UISuites {
       ctx.expect(topIs(p), "2: the Peek is back on top")
       ctx.expect(peek() === p, "2: the Peek is still up")
       ctx.expect(app.runtime.popupHandle(for: tab) === p, "2: the page still links to its Peek")
+
+      // 2b. Another pop-up; a click on the Peek beside it, then "Yes, close pop-up": only the pop-up closes. The Peek is
+      //     on top again, no longer dimmed, and a click on it reaches its page.
+      let yesPopup = try await openPopup(from: p, "2b")
+      try await ctx.waitUntil("2b: a click on the pop-up lands on it", timeout: 3) { onTop(yesPopup) }
+      // Its Pay button's own click was the Peek's: count from here.
+      let clicksBeforeYes = await peekClicks(p)
+      let onPeekAgain = try onPeekBeside(yesPopup, "2b")
+      peekDimmed(onPeekAgain, "2b")
+      await E2EInput.click(at: onPeekAgain, in: w)
+      let yes = try await frame("2b: a click on the Peek asks Close pop-up?", "promptModal.button.Yes, close pop-up")
+      await E2EInput.click(at: NSPoint(x: yes.midX, y: yes.midY), in: w)
+      try await ctx.waitUntil("2b: Yes closes the pop-up", timeout: 6) { app.runtime.popupSource(of: yesPopup) == nil && popup(besides: p) == nil }
+      try await ctx.waitUntil("2b: the Peek is on top again, undimmed", timeout: 3) { topIs(p) && E2EViewFrames.frame("peek.popupDim", in: w) == nil }
+      ctx.expect(peek() === p, "2b: the Peek is still up")
+      let clicks3 = await peekClicks(p) - clicksBeforeYes
+      ctx.expect(clicks3 == 0, "2b: the click on the Peek never reached its page", "\(clicks3) press(es) there")
+      try await ctx.waitUntil("2b: a click on the Peek reaches its page again", timeout: 3) { onTop(p) }
+      // The hover probe sees moves once nothing covers the Peek (so its 0 in 1b meant something).
+      let movesUncovered = await movesSeen(p, hovering: onPeekAgain)
+      ctx.expect(movesUncovered > 0, "2b: the pointer moving over the Peek reaches its page again", "\(movesUncovered) move(s) there")
+      await ctx.sleep(0.4)
+      ctx.capture(w, "peek-popup-closed-by-yes")
 
       // 3. The Peek closes (its ✓) while a pop-up of its page's is up: the pop-up closes with it, nothing left on the page.
       //    So does a sign-in box the Peek's page asked (a stand-in request), unanswered.

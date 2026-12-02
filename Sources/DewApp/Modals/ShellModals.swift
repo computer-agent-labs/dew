@@ -584,6 +584,15 @@ final class Peek: NSView {
   /// Saved logins and addresses under the Peek's focused field (`PeekModalContainer`'s overlay): its page is a page of
   /// its own there (`PasswordsSystem+Popups`).
   private var suggestions: PageSuggestions?
+  /// A pop-up (or an extension's window) over this Peek in its list: the Peek's page dimmed under it, as a page under its
+  /// own pop-up (`PageCardsRoot`: grey at 30 % in luminosity, black at 10 % in a mini-window), and a click on it is a
+  /// click beside the pop-up (`ShellModalLayer.backdropTapped`: "Close pop-up?"). Over the page, its find bar, its logins
+  /// and its certificate warning, under its buttons, which stay its own. It stays under a question over the pop-up, whose
+  /// own dim lies over both.
+  // Design exception G18: the page's own dim under its pop-up, not a frost, so a Peek under its pop-up reads as a page
+  // under its own does.
+  private let popupDim = ShellModalLayer.Backdrop()
+  private var popupDimObservation: StateObservation?
 
   static let slitWidthShare: CGFloat = 0.94
   static let slitHeight: CGFloat = 2
@@ -669,6 +678,27 @@ final class Peek: NSView {
       self.held = self.presenter.holds(self.handle)
       self.askLayout()
     })
+    popupDim.wantsLayer = true
+    popupDim.layer?.masksToBounds = true
+    popupDim.layer?.cornerCurve = .continuous
+    popupDim.isHidden = !underPopup
+    popupDim.tap = { [weak self] in
+      guard let self, let modal = self.presenter.current else { return }
+      ShellModalLayer.backdropTapped(modal, in: self.presenter, app: self.app)
+    }
+    addSubview(popupDim, positioned: .below, relativeTo: buttons)
+    ViewAnchors.tag(popupDim, "peek.popupDim")
+    popupDimObservation = StateObservation(value: { [weak self] in self?.underPopup ?? false }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.popupDim.isHidden = !self.underPopup
+    })
+  }
+
+  /// A pop-up (or an extension's window) lies over this Peek in its list.
+  private var underPopup: Bool {
+    let stack = presenter.stack
+    guard let index = stack.lastIndex(where: { if case .popup(let h, _) = $0 { return h === handle } else { return false } }) else { return false }
+    return stack[stack.index(after: index)...].contains(where: \.isPopup)
   }
 
   @available(*, unavailable)
@@ -755,6 +785,15 @@ final class Peek: NSView {
       }
     }
     certificateWarning?.place(card, cornerRadius: cornerRadius)
+    LayerMotion.set(popupDim, frame: card, animation: move)
+    popupDim.layer?.cornerRadius = cornerRadius
+    if inMiniWindow {
+      popupDim.showTone(nil, hole: .zero)
+      popupDim.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.1).cgColor
+    } else {
+      popupDim.layer?.backgroundColor = nil
+      popupDim.showTone(appearance, hole: .zero)
+    }
     let slit = CGRect(x: card.midX - card.width * Self.slitWidthShare / 2, y: card.midY - Self.slitHeight / 2,
                       width: card.width * Self.slitWidthShare, height: Self.slitHeight)
     let open = AnimationPolicy.app(.spring(response: PeekSpring.response, dampingFraction: PeekSpring.dampingFraction))
