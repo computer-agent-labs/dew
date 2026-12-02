@@ -218,7 +218,7 @@ extension AppDelegate {
   }
 
   /// Classic sidebar's switch shown or not (`Preferences.classicSidebarShown`; the app's own launches only). A change of
-  /// Classic sidebar ends a drag or hold as the switch does (`preferenceDidChange`); the Locked section follows by itself.
+  /// Classic sidebar ends a drag or hold as the switch does (`preferenceDidChange`); the Pinned section follows by itself.
   static func showClassicSidebar(_ shown: Bool, app: AppState) {
     guard AppServices.gatesClassicSidebar, app.preferences.classicSidebarShown != shown else { return }
     let was = app.preferences.classicSidebar

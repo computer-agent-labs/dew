@@ -1572,9 +1572,9 @@ extension UISuites {
       }
       let pin = CommandID.pinMainPage
       let ownID = "topbar.own.\(pin.rawValue)"
-      let lockIcon = app.commandSystem?.env.row(pin)?.icon
+      let pinIcon = app.commandSystem?.env.row(pin)?.icon
 
-      @MainActor func lockRow() -> LazySearchOption? {
+      @MainActor func pinRow() -> LazySearchOption? {
         system.currentLazySearchModel?.flatOptions.first { if case .command(let id) = $0.action { return id == pin } else { return false } }
       }
       /// Lazy Search open on "Pin page", its row drawn with `icon`, captured as `name` in light and dark, then closed.
@@ -1585,7 +1585,7 @@ extension UISuites {
         try await ctx.waitUntil("Lazy Search open", timeout: 3) { system.currentLazySearchModel != nil }
         try await ctx.waitUntil("its field has the keys", timeout: 3) { NSApp.keyWindow?.firstResponder is NSTextView }
         await E2EInput.type("Pin page", in: w)
-        try await ctx.waitUntil("Pin page's row with its icon", timeout: 3) { lockRow() != nil && (icon == nil || lockRow()?.icon == icon) }
+        try await ctx.waitUntil("Pin page's row with its icon", timeout: 3) { pinRow() != nil && (icon == nil || pinRow()?.icon == icon) }
         try await E2EWindowHelpers.captureBothAppearances(ctx, w, name)
         await LagInput.press(Shortcut(.escape), in: w)
         try await ctx.waitUntil("Lazy Search closed", timeout: 3) { system.currentLazySearchModel == nil }
@@ -1635,8 +1635,8 @@ extension UISuites {
       let drew = await dew("symbol", "draw", "--name", "Teapot", "--svg", teapot)
       let drawnID = drew.stdout.split(separator: " ").first { $0.hasPrefix("custom:") }.map { String($0.dropLast()) } ?? ""
       ctx.expect(drew.status == 0 && drew.stdout.hasPrefix("Drew Teapot: custom:"), "dew symbol draw", drew.stdout + drew.stderr)
-      let onLock = await dew("buttons", "icon", "Pin", "page", drawnID)
-      ctx.expect(onLock.status == 0 && onLock.stdout == "Pin page now shows Teapot (drawn)", "a drawn icon on Pin page", onLock.stdout + onLock.stderr)
+      let onPin = await dew("buttons", "icon", "Pin", "page", drawnID)
+      ctx.expect(onPin.status == 0 && onPin.stdout == "Pin page now shows Teapot (drawn)", "a drawn icon on Pin page", onPin.stdout + onPin.stderr)
       let drawnSpec = IconSpec.drawn(String(drawnID.dropFirst("custom:".count)))
       try await ctx.waitUntil("its button draws it", timeout: 3) { button(ownID)?.icon == drawnSpec }
       ctx.expect(app.library.drawnSymbols.contains { "custom:" + DrawnSymbol.text(for: $0.id) == drawnID }, "the draft kept once it's used")
@@ -1649,7 +1649,7 @@ extension UISuites {
       ctx.expect(back.status == 0 && back.stdout == "Put back Dew's icons", "reset-icons", back.stdout + back.stderr)
       ctx.expectEqual(app.preferences.buttonLayout, .standard, "Dew's own buttons and icons")
       try await ctx.waitUntil("Side page's glyph back", timeout: 3) { button("topbar.splitScreen")?.chosen.icon == nil }
-      ctx.expectEqual(app.commandSystem?.env.row(pin)?.icon, lockIcon, "Pin page's row has its own icon again")
+      ctx.expectEqual(app.commandSystem?.env.row(pin)?.icon, pinIcon, "Pin page's row has its own icon again")
     }
 
     // The sidebar's bottom row and the row above the pages are places of their own (Dew Agent and `dew buttons` only): the
@@ -1701,9 +1701,9 @@ extension UISuites {
       ctx.expect(app.toasts.visibleToasts.contains { $0.title == "Added Rename page" && $0.text == "To the row above your pages" },
                  "the toast's title and the place under it", app.toasts.visibleToasts.map { "\($0.title) / \($0.text)" }.joined(separator: ", "))
       try await ctx.waitUntil("both drawn", timeout: 3) { frame(pinID) != nil && frame(renameID) != nil }
-      let lockFrame = try ctx.unwrap(frame(pinID), "Pin page's button")
-      ctx.expect(abs(lockFrame.midY - createAtRest.midY) <= 0.5, "on the bottom row's line", "\(lockFrame) \(createAtRest)")
-      ctx.expect(lockFrame.maxX < createAtRest.minX, "between the corners")
+      let pinFrame = try ctx.unwrap(frame(pinID), "Pin page's button")
+      ctx.expect(abs(pinFrame.midY - createAtRest.midY) <= 0.5, "on the bottom row's line", "\(pinFrame) \(createAtRest)")
+      ctx.expect(pinFrame.maxX < createAtRest.minX, "between the corners")
       let renameFrame = try ctx.unwrap(frame(renameID), "Rename page's chip")
       let tidy = frame("sidebar.tidy")
       ctx.expect(renameFrame.maxX <= (tidy ?? clearAtRest).minX, "left of Tidy and Clear", "\(renameFrame) \(String(describing: tidy))")

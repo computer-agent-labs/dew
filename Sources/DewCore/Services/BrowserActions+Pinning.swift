@@ -94,7 +94,7 @@ extension BrowserActions {
 
   public func togglePin(_ tab: BrowserTab, notify: Bool = true) {
     if !tab.pinned, tab.workspace?.isQuick == true { return refusePinInQuick() }
-    if !tab.pinned, !PinnedSection.canPin(tab) { return refuseLockInSide(paired: tab.workspace?.attachedMain(of: tab) != nil) }
+    if !tab.pinned, !PinnedSection.canPin(tab) { return refusePinInSide(paired: tab.workspace?.attachedMain(of: tab) != nil) }
     let undoable = setPinned(!tab.pinned, [tab])
     guard notify else { return }
     let title = tab.titleForTabRow
@@ -108,7 +108,7 @@ extension BrowserActions {
     if pinned, tabs.contains(where: { $0.workspace?.isQuick == true }) { return refusePinInQuick() }
     // Side pages in the selection stay as they are: pinned are the others.
     let pinnable = pinned ? tabs.filter(PinnedSection.canPin) : tabs
-    if pinnable.isEmpty, !tabs.isEmpty { return refuseLockInSide(paired: false) }
+    if pinnable.isEmpty, !tabs.isEmpty { return refusePinInSide(paired: false) }
     let targets = TabPinningUseCase.selectionToPin(from: pinnable)
     let undoable = setPinned(pinned, targets)
     fx.present(toast: .init(title: " \(targets.count) \(targets.count == 1 ? "page" : "pages") \(pinned ? "pinned" : "unpinned")",
@@ -279,8 +279,8 @@ extension BrowserActions {
     fx.present(toast: .init(title: "Pinning is off in \(Workspace.quickTitle)", subtitle: Self.moveOutOfQuickFirst, icon: "hand.raised.fill", sentiment: .negative))
   }
 
-  /// Lock of a page in the Side section: refused (`PinnedSection.canPin`). A pair is pinned through its main page.
-  private func refuseLockInSide(paired: Bool) {
+  /// Pin of a page in the Side section: refused (`PinnedSection.canPin`). A pair is pinned through its main page.
+  private func refusePinInSide(paired: Bool) {
     fx.present(toast: .init(title: Self.sidePagesCantBePinned, subtitle: paired ? "Pin its main page to pin the pair." : "Move it to Main to pin it.",
                             icon: "hand.raised.fill", sentiment: .negative))
   }
