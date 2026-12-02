@@ -1617,7 +1617,17 @@ extension UISuites {
           hints.tourCard?.step == step && hints.tourCard?.hidden == false && onCard(w, "tour.card.showMe") != nil
         }
         let beforeTitle = hints.tourCard?.title
+        let rowClosed = step == .workspaces && hints.tourCard?.rowOpen == false
         try await clickOnCard(ctx, hints, w, "tour.card.showMe")
+        if rowClosed {
+          // The workspace row on and closed: Show me opens it (the step's first beat), and the card's button then says
+          // Next, which takes them to Junk drawer.
+          try await wait(ctx, hints, "Show me opened the workspace row", timeout: 6) {
+            hints.tourCard?.step == .workspaces && hints.tourCard?.rowOpen == true && hints.tourCard?.hidden == false
+          }
+          ctx.expect(hints.tourCard?.usesNextButton == true, "with the row open its button says Next")
+          try await clickOnCard(ctx, hints, w, "tour.card.showMe")
+        }
         if step == .sidebar {
           try await wait(ctx, hints, "Next moved sidebar forward") {
             hints.tourCard?.step != .sidebar || hints.tourCard?.title != beforeTitle
