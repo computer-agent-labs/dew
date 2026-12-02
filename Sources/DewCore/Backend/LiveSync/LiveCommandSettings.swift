@@ -4,7 +4,8 @@ import Foundation
 /// live sync's records:
 /// - `commandsettings/all`: every setting that goes with the account, a field each;
 /// - `remap/<command id>`: a command's own shortcuts (Preferences › Shortcuts), its whole list in one field (`keys`), so
-///   two Macs remapping different commands both keep theirs. No record: the command's default shortcuts.
+///   two Macs remapping different commands both keep theirs. No record: the command's default shortcuts. A command
+///   whose saved keys read as saved (`CommandSettings.keysSavedSinceAnywhere`) also carries them in `saved`.
 ///
 /// Collections of their own, not records of `settings`: a build from before this compares `settings` as a whole and
 /// would delete a record there it doesn't make, at every start; a collection it doesn't know it leaves alone. This Mac's
@@ -70,7 +71,9 @@ public extension LiveSyncRecords {
     guard let store = sources.shortcuts?.settings, !store.settings.untouched else { return [:] }
     let settings = store.settings
     var out = [LiveRecordKey(commandSettings, commandSettingsID): commandSettingsRecord(settings, local: store.searchFromAnyAppIsLocal)]
-    for (id, shortcuts) in settings.remappedCommands { out[LiveRecordKey(remap, id)] = remapRecord(shortcuts) }
+    for (id, shortcuts) in settings.remappedCommands {
+      out[LiveRecordKey(remap, id)] = remapRecord(shortcuts, saved: settings.keysSavedSinceAnywhere.contains(id))
+    }
     return out
   }
 
@@ -79,7 +82,7 @@ public extension LiveSyncRecords {
     let settings = store.settings
     switch key.collection {
     case commandSettings: return key.id == commandSettingsID ? commandSettingsRecord(settings, local: store.searchFromAnyAppIsLocal) : nil
-    case remap: return settings.remappedCommands[key.id].map(remapRecord)
+    case remap: return settings.remappedCommands[key.id].map { remapRecord($0, saved: settings.keysSavedSinceAnywhere.contains(key.id)) }
     default: return nil
     }
   }
@@ -104,8 +107,20 @@ public extension LiveSyncRecords {
 
   /// A command's shortcuts, each as its keycap tokens (`["shift", "command", "k"]`, what `Shortcut(strings:)` reads);
   /// `[]`: every one removed.
-  nonisolated static func remapRecord(_ shortcuts: [Shortcut]) -> LiveFields {
-    ["keys": .array(shortcuts.map { .array($0.strings.map(LiveValue.string)) })]
+  ///
+  /// `saved`: the keys read as saved (`CommandSettings.keysSavedSinceAnywhere`), not by the rules for keys saved before a
+  /// default moved (`ShortcutStore.rebuild`). Then `saved` holds a copy of `keys`, and the keys read as saved wherever the
+  /// two match (`remapReadsAsSaved`). A copy, not a flag: a field a record leaves out is never sent, so a Mac without the
+  /// mark sends nothing over another Mac's; and an older build, which reads and sends only `keys`, changes the keys
+  /// without the copy, so they read by those rules again.
+  nonisolated static func remapRecord(_ shortcuts: [Shortcut], saved: Bool = false) -> LiveFields {
+    let keys = LiveValue.array(shortcuts.map { .array($0.strings.map(LiveValue.string)) })
+    return saved ? ["keys": keys, "saved": keys] : ["keys": keys]
+  }
+
+  /// Whether a remap record's keys read as saved: its `saved` copy matches them (`remapRecord`).
+  nonisolated static func remapReadsAsSaved(_ fields: LiveFields) -> Bool {
+    fields["keys"] != nil && fields["saved"] == fields["keys"]
   }
 
   /// A remap record's shortcuts; nil when one of them doesn't read here (a key a newer Dew knows).
@@ -176,6 +191,8 @@ extension LiveSyncApplier {
     if plan.deletes.contains(all) { library.changeLog.touchSetting(LiveSyncRecords.commandsSetting) }
     for (key, fields) in plan.upserts where key.collection == LiveSyncRecords.remap {
       took = true
+      // Only the `saved` copy is new (this Mac's own keys are newer, and go up with their own copy, or none).
+      if fields["keys"] == nil { continue }
       guard let list = LiveSyncRecords.remapShortcuts(fields) else {
         failed.insert(key)
         continue
@@ -185,6 +202,15 @@ extension LiveSyncApplier {
       // the old id's record beside the new one's.
       let id = CommandID(key.id).rawValue
       if id != key.id, plan.upserts[LiveRecordKey(LiveSyncRecords.remap, id)] != nil { continue }
+      // The keys read as saved when their `saved` copy matches (`remapRecord`). Other keys than this Mac's without it
+      // (an older build's, or keys saved before the mark) read by `ShortcutStore.rebuild`'s rules for keys saved before a
+      // default moved. The same keys without it (this Mac's own, sent by a build without the copy) keep the mark here,
+      // and the copy goes up (`LiveSyncService.applyUnapplied` notes the keyboard settings again).
+      if LiveSyncRecords.remapReadsAsSaved(fields) {
+        settings.keysSavedSinceAnywhere.insert(id)
+      } else if settings.remappedCommands[id] != list {
+        settings.keysSavedSinceAnywhere.remove(id)
+      }
       settings.remappedCommands[id] = list
       changed += 1
     }
@@ -197,6 +223,7 @@ extension LiveSyncApplier {
     settings.untouched = false
     let rebuild = settings.shortcutMappingMode != shortcuts.settings.settings.shortcutMappingMode
       || settings.remappedCommands != shortcuts.settings.settings.remappedCommands
+      || settings.keysSavedSinceAnywhere != shortcuts.settings.settings.keysSavedSinceAnywhere
     shortcuts.settings.settings = settings
     if rebuild { shortcuts.rebuild() }
     return (changed, declined, failed)

@@ -1845,12 +1845,17 @@ public final class LiveSyncService: LiveSyncTap {
     if !ledger.state.shelvesJoined { plan.drop([LiveSyncRecords.bookmark]) }
     let detached = ledger.state.detached
     let joiningCommands = joinsCommands(&plan)
+    // A remap row of this Mac's own keys without their `saved` copy (sent by an earlier build) keeps the mark here
+    // (`applyCommands`): the copy goes up now, not with the next edit.
+    let remaps = plan.upserts.keys.contains { $0.collection == LiveSyncRecords.remap }
     apply(plan, summary: &summary)
     if joiningCommands {
       ledger.mutate { state -> Set<String> in
         state.commandsJoined = true
         return []
       }
+    }
+    if joiningCommands || remaps {
       noteCommands()
       writeState()
     }

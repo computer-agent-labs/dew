@@ -75,6 +75,28 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertEqual(store.standardMapping.entries.first?.id, .showInspectorMain)
   }
 
+  /// A saved remap naming a command that's gone (`CommandRegistryTests.droppedCommands`) is ignored, not an error: it
+  /// stays in the settings untouched, counts as no remap and binds nothing, its keys before included.
+  func testASavedRemapForADroppedCommandIsIgnored() {
+    for (feature, ids, freedKeys) in CommandRegistryTests.droppedCommands {
+      for raw in ids {
+        let keys = freedKeys + [Shortcut("b", [.command, .option])]
+        var settings = CommandSettings()
+        settings.remappedCommands[raw] = keys
+        for mode in [ShortcutMappingMode.modern, .classic] {
+          settings.shortcutMappingMode = mode
+          let (store, _) = makeStore(settings)
+          let label = "\(feature): \(raw), \(mode)"
+          XCTAssertTrue(store.shortcuts(for: CommandID(rawValue: raw)).isEmpty, label)
+          XCTAssertNil(store.standardMapping[CommandID(rawValue: raw)], label)
+          for key in keys { XCTAssertNil(store.appMapping.entries.first { $0.shortcuts.contains(key) }, "\(label): \(key) binds nothing") }
+          XCTAssertEqual(store.remappedCount, 0, label)
+          XCTAssertNotNil(store.settings.settings.remappedCommands[raw], "\(label): left as it was")
+        }
+      }
+    }
+  }
+
   func testModernKeepsTheClassicAliases() {
     let (store, _) = makeStore()
     let newPage = store.shortcuts(for: .newPage)
@@ -686,7 +708,7 @@ final class ShortcutStoreTests: XCTestCase {
       XCTAssertTrue(s.settings.settings.keysSavedSinceAnywhere.contains(CommandID.newWindow.rawValue), "\(mode)")
       XCTAssertEqual(s.standardMapping[.newWindow], [anywhere], "\(mode)")
       XCTAssertEqual(s.conflictingCommandIDs, [.newWindow, .searchFromAnyApp], "\(mode)")
-      XCTAssertTrue(s.settings.settings.accountSettings.keysSavedSinceAnywhere.isEmpty, "this Mac's own, never synced")
+      XCTAssertTrue(s.settings.settings.accountSettings.keysSavedSinceAnywhere.isEmpty, "not the settings record's: it goes on the remap record (`saved`)")
     }
     // New Workspace remapped in Modern before (its list holds the old ⌘N alias): the alias reads as gone, so ⌘N is
     // New Window's ("⌘N goes to New Window"), also when its saved ⌥⌘N reads as ⌘N.

@@ -37,6 +37,14 @@ final class LiveCommandSettingsRecordsTests: XCTestCase {
     XCTAssertEqual(LiveSyncRecords.remapShortcuts(record), shortcuts)
     XCTAssertEqual(LiveSyncRecords.remapShortcuts(LiveSyncRecords.remapRecord([])), [], "every shortcut removed")
     XCTAssertNil(LiveSyncRecords.remapShortcuts(["keys": .array([.array([.string("command"), .string("notAKey!")])])]))
+    // Keys that read as saved carry their copy, which a build without it reads past.
+    let saved = LiveSyncRecords.remapRecord(shortcuts, saved: true)
+    XCTAssertEqual(saved["saved"], record["keys"])
+    XCTAssertEqual(LiveSyncRecords.remapShortcuts(saved), shortcuts)
+    XCTAssertTrue(LiveSyncRecords.remapReadsAsSaved(saved))
+    XCTAssertFalse(LiveSyncRecords.remapReadsAsSaved(record))
+    XCTAssertFalse(LiveSyncRecords.remapReadsAsSaved(["keys": record["keys"]!, "saved": LiveSyncRecords.remapRecord([])["keys"]!]),
+                   "keys changed since by a build that sends only them")
   }
 
   /// A newer Dew's keys in the clash object stay in this build's record.
@@ -396,6 +404,136 @@ final class LiveCommandSettingsTwoMacsTests: XCTestCase {
     XCTAssertNil(a.shortcuts.settings.settings.remappedCommands[CommandID.tidyWorkspace.rawValue])
     XCTAssertEqual(a.shortcuts.settings.settings.preferredSearchEngine, .bing)
     XCTAssertEqual(server.row(LiveSyncRecords.commandSettings, "all")?.fields["searchEngine"] as? String, "bing")
+  }
+
+  /// Keys saved on one Mac read the same on the others (`LiveSyncRecords.remapRecord`'s `saved`), for each command whose
+  /// saved keys read otherwise when not marked as this Dew's (`ShortcutStore.rebuild`).
+  func testKeysSavedOnOneMacReadTheSameOnTheOthers() async throws {
+    let optionN = Shortcut("n", [.command, .option]), commandN = Shortcut("n", .command)
+    let shiftT = Shortcut("t", [.command, .shift]), commandJ = DefaultShortcuts.quickSearchKey
+    let commandZ = Shortcut("z", .command), optionR = Shortcut("r", [.command, .option])
+    let cases: [(name: String, style: ShortcutMappingMode, save: (ShortcutStore) -> Void, check: (ShortcutStore) -> Void)] = [
+      ("New Window's ⌥⌘N stays, not Modern's earlier default", .modern,
+       { $0.setShortcuts([optionN], for: .newWindow) }, { XCTAssertEqual($0.shortcuts(for: .newWindow), [optionN]) }),
+      ("New Window's ⌥⌘N stays in Classic too", .classic,
+       { $0.setShortcuts([optionN], for: .newWindow) }, { XCTAssertEqual($0.shortcuts(for: .newWindow), [optionN]) }),
+      ("New Workspace's ⌘N stays, not Modern's earlier alias", .modern,
+       { $0.setShortcuts([Shortcut("w"), commandN], for: .createWorkspace) },
+       { XCTAssertEqual($0.shortcuts(for: .createWorkspace), [Shortcut("w"), commandN]) }),
+      ("Lazy Search's ⌘J taken away stays away", .classic,
+       { $0.setShortcuts([Shortcut(.space)], for: .lazySearch) }, { XCTAssertFalse($0.shortcuts(for: .lazySearch).contains(commandJ)) }),
+      ("Undo's ⇧⌘T stays beside Reopen closed page's", .classic,
+       { $0.setShortcuts([commandZ, shiftT], for: .undoLastAction) },
+       { XCTAssertEqual($0.shortcuts(for: .undoLastAction), [commandZ, shiftT]) }),
+      // The quick search keeps a ⇧⌘T saved on it while another command has ⌘J (no ⌘J to put in its place).
+      ("Reopen closed page's ⇧⌘T stays beside the quick search's", .classic,
+       {
+         $0.setShortcuts([commandJ], for: .tidyWorkspace)
+         $0.setShortcuts([Shortcut(.space), shiftT], for: .lazySearch)
+         $0.setShortcuts([shiftT, optionR], for: .reopenClosedPage)
+       },
+       { XCTAssertEqual($0.shortcuts(for: .reopenClosedPage), [shiftT, optionR]) }),
+    ]
+    for c in cases {
+      let server = FakeLiveServer()
+      let a = await LiveMac("mac-a", server: server), b = await LiveMac("mac-b", server: server)
+      customize(a, style: c.style)
+      c.save(a.shortcuts)
+      c.check(a.shortcuts)
+      try await a.start()
+      try await b.start()
+      try await b.round()
+      c.check(b.shortcuts)
+      XCTAssertEqual(b.shortcuts.standardMapping, a.shortcuts.standardMapping, c.name)
+      XCTAssertFalse(b.live.state.hasPending, "\(c.name): what came down isn't sent back")
+    }
+  }
+
+  /// Keys an older build saves (`keys` alone, the copy left as it was) read by the rules for keys saved before a default
+  /// moved, on every Mac, and nothing is sent back over them.
+  func testAnOlderBuildsKeysReadAsKeysSavedBefore() async throws {
+    let optionN = Shortcut("n", [.command, .option]), commandN = Shortcut("n", .command), other = Shortcut("y", [.command, .option])
+    let id = CommandID.newWindow.rawValue
+    customize(a, style: .modern)
+    a.shortcuts.setShortcuts([optionN], for: .newWindow)
+    try await a.start()
+    try await b.start()
+    try await b.round()
+    XCTAssertEqual(b.shortcuts.shortcuts(for: .newWindow), [optionN])
+
+    server.inject(LiveSyncRecords.remap, id, device: "mac-old", fields: ["keys": [optionN.strings, other.strings]],
+                  at: (b.clock + 100) * 1000)
+    try await b.round()
+    try await a.round()
+    for mac in [a!, b!] {
+      XCTAssertFalse(mac.shortcuts.settings.settings.keysSavedSinceAnywhere.contains(id), mac.deviceID)
+      XCTAssertEqual(mac.shortcuts.shortcuts(for: .newWindow), [commandN, other], "\(mac.deviceID): ⌥⌘N reads as ⌘N")
+      XCTAssertFalse(mac.live.state.hasPending, mac.deviceID)
+    }
+  }
+
+  /// A preset's Undo (`ShortcutPreset.undo`) puts a command's earlier keys back without the mark the preset added: the
+  /// other Macs drop it too, and read those keys as keys saved before a default moved again.
+  func testKeysPutBackWithoutTheMarkReadSoOnTheOtherMacs() async throws {
+    let optionN = Shortcut("n", [.command, .option]), commandN = Shortcut("n", .command), other = Shortcut("y", [.command, .option])
+    let id = CommandID.newWindow.rawValue
+    customize(a, style: .modern)
+    // An earlier build's keys, then the preset's (marked).
+    a.shortcuts.settings.settings.remappedCommands[id] = [optionN, other]
+    a.shortcuts.setShortcuts([optionN], for: .newWindow)
+    try await a.start()
+    try await b.start()
+    try await b.round()
+    XCTAssertEqual(b.shortcuts.shortcuts(for: .newWindow), [optionN])
+
+    // Undo, as `ShortcutPreset.undo` writes it: the earlier keys, the preset's mark taken off.
+    var undone = a.shortcuts.settings.settings
+    undone.remappedCommands[id] = [optionN, other]
+    undone.keysSavedSinceAnywhere.remove(id)
+    a.shortcuts.settings.settings = undone
+    a.shortcuts.rebuild()
+    try await noted()
+    try await a.round()
+    try await b.round()
+    for mac in [a!, b!] {
+      XCTAssertFalse(mac.shortcuts.settings.settings.keysSavedSinceAnywhere.contains(id), mac.deviceID)
+      XCTAssertEqual(mac.shortcuts.shortcuts(for: .newWindow), [commandN, other], mac.deviceID)
+    }
+    XCTAssertFalse(b.live.state.hasPending)
+  }
+
+  /// Macs that update after the mark began to sync: one whose mark an earlier build kept to itself sends it, and one
+  /// that took the copy in on an earlier build (and left it) reads the keys as saved (`v30-remap-saved`).
+  func testMacsThatUpdateLaterSendAndReadTheMark() async throws {
+    let optionN = Shortcut("n", [.command, .option]), commandN = Shortcut("n", .command)
+    let id = CommandID.newWindow.rawValue
+    customize(a, style: .modern)
+    // As an earlier build sent them: the keys alone.
+    a.shortcuts.settings.settings.remappedCommands[id] = [optionN]
+    try await a.start()
+    try await b.start()
+    try await b.round()
+    XCTAssertNil(server.row(LiveSyncRecords.remap, id)?.fields["saved"])
+    XCTAssertEqual(b.shortcuts.shortcuts(for: .newWindow), [commandN], "read as saved before ⌥⌘N moved")
+
+    // A's earlier build kept the mark to itself; A updates.
+    a.shortcuts.settings.settings.keysSavedSinceAnywhere.insert(id)
+    try await a.database.writer.write { try AppDatabase.applyLearnedRecords($0, keys: AppDatabase.remapRecordKeys) }
+    try await a.relaunch()
+    try await a.round()
+    XCTAssertNotNil(server.row(LiveSyncRecords.remap, id)?.fields["saved"], "A's mark went up")
+    XCTAssertEqual(a.shortcuts.shortcuts(for: .newWindow), [optionN])
+
+    // B took the copy in on an earlier build and left it; B updates.
+    try await b.round()
+    b.shortcuts.settings.settings.keysSavedSinceAnywhere.remove(id)
+    b.shortcuts.rebuild()
+    XCTAssertEqual(b.shortcuts.shortcuts(for: .newWindow), [commandN])
+    try await b.database.writer.write { try AppDatabase.applyLearnedRecords($0, keys: AppDatabase.remapRecordKeys) }
+    try await b.relaunch()
+    try await b.round()
+    XCTAssertEqual(b.shortcuts.shortcuts(for: .newWindow), [optionN])
+    XCTAssertFalse(b.live.state.hasPending)
   }
 
   /// A newer Dew's value this build can't read: kept here, and not sent over the newer one.

@@ -411,6 +411,11 @@ public struct AppDatabase: Sendable {
       guard try !db.columns(in: "agentThreadEvent").contains(where: { $0.name == "attachments" }) else { return }
       try db.alter(table: "agentThreadEvent") { t in t.add(column: "attachments", .text) }
     }
+    // Remap records' `saved` copy (`LiveSyncRecords.remapRecord`): an earlier build took it in and left it, so a Mac that
+    // updates after another sent it reads those keys as saved too, and one whose own mark never went up sends it.
+    m.registerMigration("v30-remap-saved", foreignKeyChecks: .immediate) { db in
+      try applyLearnedRecords(db, keys: remapRecordKeys)
+    }
     return m
   }
 
@@ -511,6 +516,9 @@ public struct AppDatabase: Sendable {
   static let tweakRecordKeys = "key LIKE 'tweak/%' OR key = 'tweaksettings/all'"
   /// The live-sync records `v28-drawn-symbols` learned.
   static let drawnSymbolRecordKeys = "key >= 'symbol/' AND key < 'symbol0'"
+  /// The live-sync records `v30-remap-saved` applies again: the remapped commands (a range of the key's index, as
+  /// `lockedSectionRecordsSQL`).
+  static let remapRecordKeys = "key >= 'remap/' AND key < 'remap0'"
   /// The live-sync records `v9-command-settings` learned: the command settings, and the remapped commands.
   static let commandRecordKeys = "key = 'commandsettings/all' OR key LIKE 'remap/%'"
   /// The live-sync records `v22-extension-sync` learned: the account's extensions, and its defaults.
