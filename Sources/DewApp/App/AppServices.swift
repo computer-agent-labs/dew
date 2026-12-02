@@ -56,6 +56,8 @@ final class AppServices {
   @ObservationIgnored var passwords: PasswordsSystem?
   /// Dew's backend: account, cloud sync, Dew Agent (installed by `AppDelegate.installBackend`).
   @ObservationIgnored var backend: DewBackend?
+  /// The Mac woke: runs paused for credits check whether they're back (`DewCreditWait.nudge`).
+  @ObservationIgnored private var creditWakeObserver: (any NSObjectProtocol)?
   /// The `dew` command line tool's socket (`AppDelegate.startCommandLineControl`).
   @ObservationIgnored var commandLine: DewControlServer?
   /// Live sync (`AppState+Sync.swift`). Observed: it's installed after the windows first draw (`later.service`), and the
@@ -408,7 +410,9 @@ final class AppServices {
     // Agents: always there, after Junk drawer, in a build with agents (`AppExtras`).
     if AppExtras.isPresent { actions.ensureAgents() }
     // Agent runs the last quit cut off (or a crash): the private side carries on with them or asks.
+    let interrupted = library.interruptedAtLoad
     library.interruptedAtLoad = []
+    AppExtras.core?.libraryLoaded(self, interrupted: interrupted, later: later)
     if library.promotedLegacyQuickWorkspaces > 0 {
       let count = library.promotedLegacyQuickWorkspaces
       library.promotedLegacyQuickWorkspaces = 0
@@ -455,7 +459,15 @@ final class AppServices {
     }
     agentSweepObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
                                                                 queue: .main) { [weak self] _ in
-      MainActor.assumeIsolated { self?.sweepAgentThreads() }
+      MainActor.assumeIsolated {
+        self?.sweepAgentThreads()
+        // Runs paused for credits: credits added elsewhere show up when Dew comes to the front.
+        if let backend = self?.backend { AppExtras.core?.creditsMayHaveChanged(backend) }
+      }
+    }
+    creditWakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil,
+                                                                           queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { if let backend = self?.backend { AppExtras.core?.creditsMayHaveChanged(backend) } }
     }
     // The error card retries a failed page at once when the Mac's connection comes back (`ErrorAutoRetry`), and only
     // pages really on screen: checked again when a window is minimised, covered or uncovered, or the app hidden. The
@@ -564,6 +576,8 @@ final class AppServices {
     agentSweepTimer = nil
     if let agentSweepObserver { NotificationCenter.default.removeObserver(agentSweepObserver) }
     agentSweepObserver = nil
+    if let creditWakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(creditWakeObserver) }
+    creditWakeObserver = nil
     memoryPressureSource?.cancel()
     memoryPressureSource = nil
     stopFlightRecorder(quitting: false)

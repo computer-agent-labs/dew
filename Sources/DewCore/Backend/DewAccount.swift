@@ -143,6 +143,11 @@ public final class DewAccount {
   public private(set) var billing: DewBilling?
   /// A check-in came without `billing` while it was on (`DewBillingStore.refresh` settles it).
   @ObservationIgnored public var onBillingMissing: (@MainActor () -> Void)?
+  /// The plan and credits were heard again (a check-in with them, a purchase, a 402): `DewCreditWait` looks whether
+  /// credits are back.
+  @ObservationIgnored public var onBillingChanged: (@MainActor () -> Void)?
+  /// The last check-in came without `billing` (the server couldn't read it): what's here may be old.
+  @ObservationIgnored public private(set) var billingUnread = false
   public private(set) var isCheckingIn = false
   /// Last background failure (check-in), for the Account tab.
   public private(set) var lastError: String?
@@ -689,8 +694,11 @@ public final class DewAccount {
     dewAgentUsage = checkIn.ai
     if let fresh = checkIn.billing {
       billing = fresh
-    } else if billing != nil {
-      onBillingMissing?()
+      billingUnread = false
+      onBillingChanged?()
+    } else {
+      billingUnread = true
+      if billing != nil { onBillingMissing?() }
     }
     persistProfile()
   }
@@ -699,6 +707,8 @@ public final class DewAccount {
   public func updateBilling(_ newer: DewBilling) {
     guard isSignedIn else { return }
     billing = newer
+    billingUnread = false
+    onBillingChanged?()
   }
 
   /// The server said billing is off for the account (404 `billing_off`): nothing of it shows.
