@@ -49,9 +49,11 @@ enum WebKitPageScripts {
   """
 
   /// Picture in Picture in or out (`WebKitBrowserHandle.togglePictureInPicture`), the way a Chromium page's toggle does
-  /// it: out when the document has one; else the main frame's videos (shadow roots too) that can go, playing before
-  /// paused, heard before muted, then the largest; out of the page's fullscreen first. Says what it did: 'exited',
-  /// 'entered', 'no-video' or 'failed'.
+  /// it: out when the document has one; else the main frame's videos (shadow roots too) that can go, heard first, then
+  /// one the page didn't mark (a muted hero loop marked `disablePictureInPicture` never beats a paused main video), playing
+  /// before paused, then the largest; out of the page's fullscreen first. Says what it did: 'exited',
+  /// 'entered', 'no-video' or 'failed'. A video the page marked `disablePictureInPicture` goes too: that asks the page's
+  /// own controls not to offer it, and this is the person's own command (Netflix's player sets it).
   static let togglePictureInPicture = """
   const pip = v => v.webkitPresentationMode === 'picture-in-picture';
   const all = [];
@@ -63,13 +65,14 @@ enum WebKitPageScripts {
     if (document.pictureInPictureElement) await document.exitPictureInPicture(); else current.webkitSetPresentationMode('inline');
     return 'exited';
   }
-  const can = v => v.readyState > 0 && !v.disablePictureInPicture &&
+  const can = v => v.readyState > 0 &&
     (!v.webkitSupportsPresentationMode || v.webkitSupportsPresentationMode('picture-in-picture'));
   const vids = all.filter(can);
   if (!vids.length) return 'no-video';
   const area = v => { const r = v.getBoundingClientRect(); return r.width * r.height; };
   const heard = v => !v.paused && !v.muted && v.volume > 0 ? 1 : 0;
-  vids.sort((a, b) => (b.paused ? 0 : 1) - (a.paused ? 0 : 1) || heard(b) - heard(a) || area(b) - area(a));
+  const plain = v => v.disablePictureInPicture ? 0 : 1;
+  vids.sort((a, b) => heard(b) - heard(a) || plain(b) - plain(a) || (b.paused ? 0 : 1) - (a.paused ? 0 : 1) || area(b) - area(a));
   if (document.fullscreenElement || document.webkitFullscreenElement) {
     await (document.exitFullscreen ? document.exitFullscreen() : document.webkitExitFullscreen());
     await new Promise(r => setTimeout(r, 500));
