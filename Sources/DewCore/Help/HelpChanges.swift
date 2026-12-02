@@ -12,11 +12,15 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
   public var item: String?
   public var from: String
   public var to: String
-  public init(key: String, section: String, title: String, item: String? = nil, from: String, to: String) {
+  /// A Site Search keyword of theirs whose built-in keyword is off (`CommandSettings.siteSearchOff`, or turned off on the
+  /// same card): without theirs it searches nothing, which its words say.
+  public var builtInOff = false
+  public init(key: String, section: String, title: String, item: String? = nil, from: String, to: String, builtInOff: Bool = false) {
     self.key = key; self.section = section; self.title = title; self.item = item; self.from = from; self.to = to
+    self.builtInOff = builtInOff
   }
 
-  enum CodingKeys: String, CodingKey { case key, section, title, item, from, to }
+  enum CodingKeys: String, CodingKey { case key, section, title, item, from, to, builtInOff }
 
   /// Choice values renamed since a change was saved, by setting key: a change saved before reads as the current choice,
   /// so its line says what Settings says and its Undo finds the setting as the card left it (the shortcut style's old
@@ -32,6 +36,7 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
     section = try c.decode(String.self, forKey: .section)
     title = try c.decode(String.self, forKey: .title)
     item = try c.decodeIfPresent(String.self, forKey: .item)
+    builtInOff = try c.decodeIfPresent(Bool.self, forKey: .builtInOff) ?? false
     let renamed = Self.renamedValues[key] ?? [:]
     from = try c.decode(String.self, forKey: .from)
     to = try c.decode(String.self, forKey: .to)
@@ -68,7 +73,7 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
   public var isOnOff: Bool { item != nil && key == DewSettings.builtInSiteSearchKey }
 
   /// A list item's value in words: the site a Site Search keyword searches (`DewSettings.itemWord`).
-  public func itemWord(_ value: String) -> String { DewSettings.itemWord(value, key: key, item: item ?? "") }
+  public func itemWord(_ value: String) -> String { DewSettings.itemWord(value, key: key, item: item ?? "", builtInOff: builtInOff) }
 
   /// A card of one list's items alone, by what it does to them: "Add a Site Search keyword", "Change 2 Site Search
   /// keywords" (`past`: "Added…", the toast's). Nil for any other card.

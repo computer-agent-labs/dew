@@ -128,14 +128,15 @@ extension SiteSearchKeywords {
   /// What a keyword searches, as a Help card, the chat's Undo list and Help say it: one of the person's addresses by the
   /// name Dew's own keywords give its site ("GitHub"), else by its host ("music.youtube.com", "gitlab.com": a name made
   /// from it would read "Youtube"); with no address of theirs, the built-in keyword's site ("YouTube (built in)"), or
-  /// "nothing".
-  public static func word(_ address: String, keyword: String) -> String {
+  /// "nothing", with why when the built-in is turned off (`builtInOff`).
+  public static func word(_ address: String, keyword: String, builtInOff: Bool = false) -> String {
     if !address.isEmpty {
       let probe = address.replacingOccurrences(of: "%s", with: "x").replacingOccurrences(of: "[searchTerms]", with: "x")
       if let site = SiteSearch.builtIn(forHost: probe, exactly: true) { return site.name }
       return SiteSearch.host(probe) ?? address
     }
-    return replacedBuiltIn(keyword).map { "\($0.name) (built in)" } ?? "nothing"
+    guard let site = replacedBuiltIn(keyword) else { return "nothing" }
+    return builtInOff ? "nothing (Dew's \(site.name) keyword is off)" : "\(site.name) (built in)"
   }
 
   /// Whether `address` (normalized) searches what the built-in `keyword` already does, so one of the person's would add

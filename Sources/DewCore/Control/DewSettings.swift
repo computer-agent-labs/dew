@@ -391,9 +391,9 @@ public enum DewSettings {
   /// A list setting's item and its value as a card, the chat's Undo list and Help read them (`HelpSettingChange`): what a
   /// Site Search keyword searches ("GitHub"; "YouTube (built in)" with none of theirs).
   /// A built-in one by its site while it's on ("YouTube"), "off" once it's turned off.
-  nonisolated public static func itemWord(_ value: String, key: String, item: String) -> String {
+  nonisolated public static func itemWord(_ value: String, key: String, item: String, builtInOff: Bool = false) -> String {
     switch key {
-    case "site-search": return SiteSearchKeywords.word(value, keyword: item)
+    case "site-search": return SiteSearchKeywords.word(value, keyword: item, builtInOff: builtInOff)
     case builtInSiteSearchKey: return value.isEmpty ? SiteSearchKeywords.replacedBuiltIn(item)?.name ?? "on" : value
     default: return HelpSettingChange.word(value)
     }
