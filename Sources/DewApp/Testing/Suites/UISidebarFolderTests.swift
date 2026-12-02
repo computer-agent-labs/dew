@@ -76,12 +76,12 @@ extension UISuites {
       ctx.expect(FolderLayout.folder(of: a) == nil, "above the folder, not in it")
       await ctx.afterDrop(d, r3, "onto the New Page row")
 
-      // 4. On its card, indented: each page's favicon is in line with the folder's icon.
+      // 4. The folder's icon where a page's favicon is; on its card, its pages one subpage indent right of it.
       await ctx.sleep(0.3)
       let icon = try ctx.unwrap(E2EViewFrames.frame("folderRow.icon.\(folder.id.uuidString)", in: w), "the folder's icon")
       let bRow = try ctx.unwrap(await ctx.rowFrame(d, t["b"]), "row b")
       let faviconX = bRow.minX + Metrics.subTabIndent + Metrics.tabPadding + Metrics.leftIconWidth / 2
-      ctx.expect(abs(icon.midX - faviconX) < 1, "the folder's icon and its pages' favicons on one line",
+      ctx.expect(abs(icon.midX - (faviconX - Metrics.subTabIndent)) < 1, "the folder's icon one subpage indent left of its pages' favicons",
                  "icon \(icon.midX), favicon \(faviconX)")
       ctx.capture(w, "folders-card")
 
@@ -928,11 +928,14 @@ extension UISuites {
                  "\(options) and \(caretNow)")
       ctx.expect(abs(options.width - Metrics.leftIconWidth) < 0.5, "the ⋯ keeps a page action's 25 pt", "\(options.size)")
       ctx.capture(w, "divider-caret-hovered")
-      // The folder's caret too: a page caret's 25 × 26 pt, level with the folder's icon, not the pill's full 36 pt.
-      let folderCaret = try ctx.unwrap(E2EViewFrames.frame("folderRow.caret.\(folder.id.uuidString)", in: w), "Work's caret")
+      // The folder's caret too: a page caret's 25 × 26 pt, level with the folder's icon, not the pill's full 36 pt. At
+      // rest the icon shows; hovered, the caret takes its place, as a page's favicon turns into its caret.
       let folderIcon = try ctx.unwrap(E2EViewFrames.frame("folderRow.icon.\(folder.id.uuidString)", in: w), "Work's icon")
-      await E2EInput.hover(to: NSPoint(x: folderCaret.midX, y: folderCaret.midY), in: w)
+      await E2EInput.hover(to: NSPoint(x: folderIcon.midX, y: folderIcon.midY), in: w)
       await ctx.sleep(0.4)
+      let folderCaret = try ctx.unwrap(E2EViewFrames.frame("folderRow.caret.\(folder.id.uuidString)", in: w), "Work's caret")
+      ctx.expect(abs(folderCaret.midX - folderIcon.midX) <= 0.5, "hovered, the caret sits where the folder's icon was",
+                 "\(folderCaret) and \(folderIcon)")
       ctx.expect(abs(folderCaret.width - Metrics.leftIconWidth) < 0.5 && abs(folderCaret.height - 26) < 0.5,
                  "the folder caret's box is a page caret's 25 × 26 pt", "\(folderCaret.size)")
       // Level to the pixel: the 17 pt icon can't sit centred in the 26 pt box at 1x, where its origin goes to a whole
@@ -1046,6 +1049,75 @@ extension UISuites {
         try await ctx.waitUntil("Esc ends the rename", timeout: 3) { app.sidebar.renamingFolderItemID == nil }
         ctx.expectEqual(id == folder.id ? folder.name : divider.name, name, "Esc keeps “\(name)”")
       }
+    }
+
+    // The caret doesn't show all the time. A page with sub-pages (hidden or shown) and a folder show
+    // their icon at rest; hovered, the icon turns into the caret in its place, as a page's icon turns into a folder's
+    // while a page is held on it.
+    s.test("folders: a page with sub-pages and a folder show their icon at rest, the caret only while hovered", requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Carets", tree: [("p", ["p1"]), ("q", ["q1"]), ("x", []), ("y", [])])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      @MainActor func page(_ name: String) throws -> BrowserTab { try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == t[name] }, name) }
+      let p = try page("p"), q = try page("q")
+      guard case .folder(let folder)? = app.actions.group([try page("x")]) else { try ctx.fail("a folder") }
+      folder.name = "Work"
+      let pCollapsed = p.collapseChildren, qCollapsed = q.collapseChildren
+      ctx.onCleanup {
+        if p.collapseChildren != pCollapsed { app.actions.toggleCollapse(p) }
+        if q.collapseChildren != qCollapsed { app.actions.toggleCollapse(q) }
+      }
+      if !p.collapseChildren { app.actions.toggleCollapse(p) }
+      if q.collapseChildren { app.actions.toggleCollapse(q) }
+      app.actions.goToTab(try page("y"), userInitiated: false)
+      @MainActor func row(_ tab: BrowserTab) -> TabRow? {
+        var found: TabRow?
+        @MainActor func walk(_ view: NSView) {
+          if found == nil, let row = view as? TabRow, !row.isPreview, row.window === w, row.tab === tab { found = row }
+          for sub in view.subviews where found == nil { walk(sub) }
+        }
+        if let content = w.contentView { walk(content) }
+        return found
+      }
+      let iconTag = "folderRow.icon.\(folder.id.uuidString)", caretTag = "folderRow.caret.\(folder.id.uuidString)"
+      @MainActor func away() async {
+        await E2EInput.hover(to: NSPoint(x: (w.contentView?.bounds.maxX ?? 0) - 40, y: (w.contentView?.bounds.midY ?? 0)), in: w)
+      }
+      @MainActor func atRest() -> Bool {
+        row(p)?.drawnForTesting.face == "favicon" && row(q)?.drawnForTesting.face == "favicon"
+          && E2EViewFrames.frame(iconTag, in: w) != nil && E2EViewFrames.frame(caretTag, in: w) == nil
+      }
+      await away()
+      try await ctx.waitUntil("p, q and the folder at rest, their icons showing and no caret", timeout: 3) { atRest() }
+      await ctx.sleep(0.4)
+      ctx.capture(w, "carets-at-rest")
+      // Hovered: each page's favicon turns into its caret (p's sub-page hidden, q's shown).
+      for (name, tab) in [("p", p), ("q", q)] {
+        let frame = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: t[name]), "\(name)'s row")
+        await E2EInput.hover(to: NSPoint(x: frame.midX, y: frame.midY), in: w)
+        try await ctx.waitUntil("hovered, \(name)'s favicon turns into its caret", timeout: 2) { row(tab)?.drawnForTesting.face == "caret" }
+        await ctx.sleep(0.4)
+        ctx.capture(w, "caret-hovered-\(name)")
+      }
+      // The folder: its icon in the pages' icon line, the caret in its place while hovered.
+      let icon = try ctx.unwrap(E2EViewFrames.frame(iconTag, in: w), "the folder's icon")
+      let folderRow = try ctx.unwrap(E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w), "the folder's row")
+      let pRow = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: t["p"]), "p's row")
+      ctx.expect(abs(icon.midX - (pRow.minX + Metrics.tabPadding + Metrics.leftIconWidth / 2)) < 1,
+                 "the folder's icon is in line with a page's favicon", "icon \(icon.midX), row \(pRow.minX)")
+      await E2EInput.hover(to: NSPoint(x: folderRow.minX + folderRow.width * 0.6, y: folderRow.midY), in: w)
+      try await ctx.waitUntil("hovered, the folder's icon turns into its caret", timeout: 2) {
+        E2EViewFrames.frame(caretTag, in: w) != nil && E2EViewFrames.frame(iconTag, in: w) == nil
+      }
+      let caret = try ctx.unwrap(E2EViewFrames.frame(caretTag, in: w), "the folder's caret")
+      ctx.expect(abs(caret.midX - icon.midX) <= 0.5 && abs(caret.midY - icon.midY) <= 1, "the caret sits where the icon was",
+                 "\(caret) and \(icon)")
+      await ctx.sleep(0.4)
+      ctx.capture(w, "caret-hovered-folder")
+      // The pointer gone, the icons come back.
+      await away()
+      try await ctx.waitUntil("the icons back once the pointer leaves", timeout: 3) { atRest() }
     }
 
     // Found: a folder's emoji icon (🏛) was cut flat at the top: a 16 pt emoji is bigger than the

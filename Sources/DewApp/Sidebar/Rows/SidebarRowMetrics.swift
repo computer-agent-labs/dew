@@ -3,10 +3,9 @@ import DewCore
 
 // The sidebar rows' metrics and the list's empty-space menu.
 
-/// Folder rows (`PageFolder`): the pages only on an indented, tinted card, their favicons aligned with the folder
-/// icon. Everything sits on two icon lines: a folder's caret where every page's icon
-/// is, its icon one subpage indent right, where a subpage's favicon is; its pages indented that much, on a tinted card
-/// that starts just before them, so their favicons line up with the folder's icon.
+/// Folder rows (`PageFolder`): the pages only on an indented, tinted card. Everything sits on two icon lines: a folder's
+/// icon where every page's icon is (the caret instead while hovered, as a page with sub-pages); its pages one subpage
+/// indent right, on a tinted card that starts just before them, their favicons where a subpage's favicon is.
 enum FolderMetrics {
   /// The pages' indent on a folder's card: a subpage's (`Metrics.subTabIndent`).
   static let indent = Metrics.subTabIndent

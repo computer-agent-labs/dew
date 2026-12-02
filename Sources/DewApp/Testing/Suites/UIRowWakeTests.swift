@@ -379,8 +379,9 @@ extension UISuites {
                    "\(freshRest.made) \(freshRest.tooltips)")
       }
       ctx.expect(fresh.drawnForTesting.face == "favicon", "its slot shows the favicon", fresh.drawnForTesting.face)
-      // Reuse: handed a parent whose sub-pages are hidden, the same row makes the caret and "(1 page)" it shows at rest;
-      // handed page b again, it keeps them (the same views, not shown) and its slot shows the favicon at once.
+      // Reuse: handed a parent whose sub-pages are hidden, the same row makes the "(1 page)" it shows at rest (its slot
+      // keeps the favicon: the caret only comes with the pointer); handed page b again, it keeps it (the same views, not
+      // shown) and its slot shows b's favicon at once.
       let parentCollapsed = parent.collapseChildren
       ctx.onCleanup { if parent.collapseChildren != parentCollapsed { app.actions.toggleCollapse(parent) } }
       if !parent.collapseChildren { app.actions.toggleCollapse(parent) }
@@ -388,8 +389,8 @@ extension UISuites {
       ctx.expect(reused === fresh, "a row handed another page is the same row (reused)")
       fresh.layoutSubtreeIfNeeded()
       let onParent = fresh.controlsForTesting
-      ctx.expect(onParent.made.contains("caret") && onParent.made.contains("count") && fresh.drawnForTesting.face == "caret",
-                 "on the parent with its sub-pages hidden it makes and shows the caret and \"(1 page)\"",
+      ctx.expect(!onParent.made.contains("caret") && onParent.made.contains("count") && fresh.drawnForTesting.face == "favicon",
+                 "on the parent with its sub-pages hidden it makes and shows \"(1 page)\", its favicon at rest, no caret",
                  "\(onParent.made) \(fresh.drawnForTesting.face)")
       _ = content(page).view(reusing: fresh)
       fresh.layoutSubtreeIfNeeded()
@@ -544,10 +545,12 @@ extension UISuites {
                  "on screen, the copies draw p loading and q not loaded, as they are")
       try await letGo(first)
 
-      // Off screen: p's load finishes, q loads, p's sub-page is hidden. Longer than any of their motions would run.
+      // Off screen: p's load finishes, q loads, p's sub-page is hidden and p hovered (the list's hover, which a preview
+      // reads: its caret shows only hovered). Longer than any of their motions would run.
       p.liveState.loadState = .loaded(nil)
       q.liveState.loadState = .loaded(nil)
       app.actions.toggleCollapse(p)
+      p.liveState.sidebarHover = .row
       await ctx.sleep(0.8)
       ctx.expect(parked(), "off screen the copies don't wake for those changes")
 
@@ -572,10 +575,11 @@ extension UISuites {
       UpdateCycle.shared.flush()
       ctx.expect(pNow.observesForTesting && qNow.observesForTesting, "on screen the copies observe their pages")
       app.actions.toggleCollapse(p)
+      p.liveState.sidebarHover = .none
       UpdateCycle.shared.flush()
       controller.swipe.view?.layoutSubtreeIfNeeded()
       let moved = pNow.drawnForTesting
-      ctx.log("p's sub-page shown again while on screen: face \(moved.face), motions [\(moved.motions.joined(separator: " "))]")
+      ctx.log("p's sub-page shown again and the pointer gone while on screen: face \(moved.face), motions [\(moved.motions.joined(separator: " "))]")
       ctx.expect(moved.face == "favicon" && pNow.testState.current, "p's slot shows its favicon again", moved.face)
       if AnimationPolicy.app.enabled {
         ctx.expect(!moved.motions.isEmpty, "a change while on screen moves (the slot turns), as on a list row")

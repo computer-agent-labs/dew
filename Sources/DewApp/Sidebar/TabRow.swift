@@ -19,16 +19,16 @@ import DewCore
 /// Pressed, the pill goes down like a key (0.5 × 1 pt, flat, grey where it had no fill) for at least 0.09 s and springs
 /// back up. The shown page's fill grows with its loading ((x² + 0.3) / 1.3, from 23 %).
 ///
-/// The icon slot: select mode's box; a page with sub-pages' caret (always while they're hidden, else hovered); hovered
-/// on a pinned page that moved, the way back; on the grip, its dots; a report's emoji; the favicon. A page whose
-/// sub-pages are hidden says how many after its title.
+/// The icon slot: select mode's box; a page with sub-pages' caret, only while hovered (its favicon turns into it, as it
+/// turns into a folder's when a page is held on it); hovered on a pinned page that moved, the way back; on the grip, its
+/// dots; a report's emoji; the favicon. A page whose sub-pages are hidden says how many after its title.
 ///
 /// Renaming, Save (or Cancel while nothing changed) at the end. On the active row, resting on a page without its own
 /// name: "double-click to rename" under the title (caption, the accent), shimmering four times.
 ///
 /// The slot's faces change as a card turning (`PivotY`): the face before turns away about its vertical middle, then the
-/// next turns in (select mode's box the other way, as the rename's and the grip's faces); the caret just comes and
-/// goes. The pin cross-fades between its outline and filled faces and stands up as it's pinned (`PinToggle`).
+/// next turns in (select mode's box the other way, as the rename's and the grip's faces); the caret turns in the same
+/// way. The pin cross-fades between its outline and filled faces and stands up as it's pinned (`PinToggle`).
 @MainActor
 final class TabRow: NSView {
   /// The pointing hand (`Pointer`).
@@ -2583,8 +2583,9 @@ final class TabRow: NSView {
     // mode too (several pages dragged), over the row's box.
     let folder = !renaming && shown.attachTarget
     // A hub chat: the agent's icon always, its chevron before it (`layoutHubChevron`), never the sub-page caret.
-    let showsCaret = !folder && shown.hubChat == nil
-      && ((shown.collapsed && !shown.hasReport) || ((hovered || shown.blankPage) && visibleChildren))
+    // Only while hovered (or on a blank page, which has no favicon of its own): at rest the favicon shows, and hidden
+    // sub-pages say how many after the title.
+    let showsCaret = !folder && shown.hubChat == nil && (hovered || shown.blankPage) && visibleChildren
     let showsBack = !renaming && !selectMode && !folder && !showsCaret && hovered && shown.backToPinned
     let grip = !renaming && !selectMode && !folder && !showsCaret && !showsBack && shown.gripHovered
     let emoji = !renaming && !selectMode && !folder && !showsCaret && !showsBack && !grip ? shown.emoji : nil
@@ -2692,7 +2693,7 @@ final class TabRow: NSView {
   private func faceLayer(_ face: SlotFace) -> CALayer? {
     switch face {
     case .select: return selectButton?.layer
-    case .caret: return nil
+    case .caret: return caretButton?.layer
     case .rename: return renameIcon
     case .back: return backButton?.layer
     case .grip, .emoji: return slotGlyph
@@ -2703,7 +2704,7 @@ final class TabRow: NSView {
 
   /// The slot's new face: the one before turns away (0.1 s) while still shown, then this one turns in. TabRowIcon's
   /// faces turn the other way while renaming or on the grip (`reversed: isRenaming || hoveringLeftHalf`), select mode's box
-  /// always; the caret doesn't turn. None on a row's first face, a page handed to the cell, or with animations off.
+  /// always. None on a row's first face, a page handed to the cell, or with animations off.
   private func flipSlot(to face: SlotFace?) {
     defer { showLeavingFace() }
     guard face != shownFace else { return }
@@ -2736,7 +2737,8 @@ final class TabRow: NSView {
     case .grip?, .emoji?: slotGlyph.isHidden = false
     case .favicon?: favicon.isHidden = false
     case .folder?: folderFace?.isHidden = false
-    case .caret?, nil: break
+    case .caret?: caretButton?.isHidden = false
+    case nil: break
     }
   }
 

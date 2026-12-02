@@ -25,9 +25,10 @@ enum CarveBlurContext {
 }
 
 /// A folder's row (Rows/FolderRowViews.swift's `FolderRowView`, in AppKit): in a 40 pt row, a 36 pt pill that takes half
-/// a page's hover tint while hovered (embossed); the caret (▸ squashed to half width, turned down while open, primary
-/// 60 % bold at 85 %) in the pages' icon column, the folder's icon (open or closed outline in the accent, or its emoji or
-/// symbol) one column right, then its name, 13 pt semibold at 85 %, and closed, "· N pages". A click opens or closes it.
+/// a page's hover tint while hovered (embossed); the folder's icon (open or closed outline in the accent, or its emoji or
+/// symbol) in the pages' icon column, turning into the caret (▸ squashed to half width, turned down while open, primary
+/// 60 % bold at 85 %) while hovered, as a page's favicon does (`PivotY`); then its name, 13 pt semibold at 85 %, and
+/// closed, "· N pages". A click opens or closes it.
 ///
 /// A click bounces it (`BouncyButtonStyle.tab`); a drag of 10 pt picks it up with its pages, its place then a dashed outline,
 /// lit where it lands.
@@ -62,6 +63,15 @@ final class FolderRow: NSView {
   /// Change Icon…'s picker, beside the row.
   private let iconPicker = IconPickerPresenter()
   private var wasCollapsed: Bool?
+  /// The icon's column shows the caret (hovered) rather than the icon, as last laid out; nil before the first layout.
+  private var caretFace: Bool?
+  /// The face turning away (`PivotY.goOut`), drawn until it's edge-on.
+  private var leavingFace: NSView?
+  private var leavingWork: DispatchWorkItem?
+  /// The landings last laid out, and until when the icon's bounce for the last one plays (the icon stays till then, under
+  /// the pointer that just let the page go).
+  private var laidOutLandings: Int?
+  private var bounceUntil: CFTimeInterval = 0
   /// On hover: ⋯ (the folder's menu) and ✓ (mark its pages done); renaming: the field and Save / Cancel.
   private let more: TabActionButton
   private let doneButton: TabActionButton
@@ -241,6 +251,9 @@ final class FolderRow: NSView {
     hoveringDone = false
     self.folder = folder
     wasCollapsed = nil
+    caretFace = nil
+    laidOutLandings = nil
+    endLeavingFace()
     observe()
   }
 
@@ -301,6 +314,8 @@ final class FolderRow: NSView {
     /// Pages landed in it (`FolderDropIn.landings`), and the count it shows (`shownCount`: the one from before a page
     /// dropped in, until it's in).
     var landings = 0
+    /// A dragged page on its way into its icon (`FolderDropIn`): the icon stays, never the caret.
+    var droppingIn = false
     var pages = 0
     var renaming = false
     var peekShown = false
@@ -322,6 +337,7 @@ final class FolderRow: NSView {
       frameHighlight = app.palette.frameHighlight
       neutral = app.palette.neutralSelection != nil
       landings = FolderDropIn.landings(of: folder.id, app)
+      droppingIn = app.sidebar.dropIn?.itemID == folder.id
       pages = FolderDropIn.shownCount(FolderLayout.pages(in: folder).count, of: folder.id, app)
       renaming = app.sidebar.renamingFolderItemID == folder.id
       peekShown = FolderPeek.isShown(folder.id, app: app)
@@ -372,7 +388,6 @@ final class FolderRow: NSView {
     // Dragged: the row hidden, a dashed outline in its place, lit where it lands.
     let dragged = shown.dragged
     fill.isHidden = dragged
-    caret.isHidden = dragged
     if dragged { emboss.shadow.isHidden = true; emboss.light.isHidden = true }
     for view in [icon, title, count] as [NSView] { view.alphaValue = dragged ? 0 : 1 }
     dropOutline.layer.isHidden = !dragged
@@ -380,7 +395,8 @@ final class FolderRow: NSView {
       dropOutline.update(pill, in: bounds, color: shown.accent, lit: shown.dragLit, appearance: appearance)
     }
     layoutHoldOutline(pill: pill, appearance: appearance)
-    // The caret: in the 25 pt column after 5 pt of padding, the inner box 5 pt in from the pill's top and bottom.
+    // The icon's column (a page's favicon's): 25 pt after 5 pt of padding, the inner box 5 pt in from the pill's top and
+    // bottom. The icon there, the caret instead while hovered (not dragged, renaming or held on by a page).
     let column = CGRect(x: Metrics.tabPadding, y: pill.minY + Metrics.tabPadding, width: Metrics.leftIconWidth,
                         height: pill.height - 2 * Metrics.tabPadding)
     // Its box (a page caret's 25 × 26 pt) takes the hover: primary 8 % behind it, the glyph from 85 % to full.
@@ -393,12 +409,20 @@ final class FolderRow: NSView {
       let transform = CATransform3DConcat(CATransform3DMakeScale(0.5, 1, 1), CATransform3DMakeRotation(collapsed ? 0 : .pi / 2, 0, 0, 1))
       LayerMotion.replace(caret.glyphLayer, "transform", to: NSValue(caTransform3D: transform), animation: animation)
     }
-    // The icon, one column right, at the favicons' size + 2.
-    let iconColumn = column.offsetBy(dx: Metrics.leftIconWidth + Metrics.tabPadding, dy: 0)
+    // The icon at the favicons' size + 2, centred on whole pixels (it was a pixel high).
     let side = Metrics.faviconSize + 2
-    // Centred on whole pixels (it was a pixel high).
-    icon.frame = Pixel.centred(CGSize(width: side, height: side), on: CGPoint(x: iconColumn.midX, y: iconColumn.midY),
+    icon.frame = Pixel.centred(CGSize(width: side, height: side), on: CGPoint(x: column.midX, y: column.midY),
                                    scale: window?.backingScaleFactor ?? 2)
+    if let laidOutLandings, shown.landings > laidOutLandings, FolderDropIn.plays(app) {
+      let hold = Motion.duration(0.32)
+      bounceUntil = CACurrentMediaTime() + hold
+      DispatchQueue.main.asyncAfter(deadline: .now() + hold + 0.01) { [weak self] in self?.needsLayout = true }
+    }
+    laidOutLandings = shown.landings
+    let bouncing = CACurrentMediaTime() < bounceUntil
+    flipFace(toCaret: hovered && !dragged && !shown.renaming && !shown.holdTarget && !shown.droppingIn && !bouncing)
+    caret.isHidden = !(caretFace ?? false) && leavingFace !== caret
+    icon.isHidden = (caretFace ?? false) && leavingFace !== icon
     icon.show(icon: shown.icon, fallback: PageFolder.defaultSymbol, tint: shown.accent, open: !shown.collapsed)
     // A page in: the icon's bounce, the row's glow behind its fill.
     dropIn.update(landings: shown.landings, bounce: icon.content, pill: Shapes.continuous(pill, radius: Metrics.tabRowCornerRadius),
@@ -434,7 +458,7 @@ final class FolderRow: NSView {
       }
     }
     // The name and, closed, its count (or, renaming, the field and Save / Cancel).
-    let textX = iconColumn.maxX + Metrics.tabPadding
+    let textX = column.maxX + Metrics.tabPadding
     let available = max(0, pill.maxX - Metrics.tabPadding - textX - (showsActions ? actionsWidth : 0))
     updateRename(renaming, x: textX, width: pill.maxX - Metrics.tabPadding - textX, midY: pill.midY)
     if shown.name != shownName {
@@ -513,6 +537,36 @@ final class FolderRow: NSView {
   }
 
 
+
+  /// The icon's column turns between the icon and the caret as a page's slot does (`TabRow.flipSlot`, `PivotY`): the
+  /// face before turns away, then the next turns in. None on the row's first layout, a preview's copy, or with
+  /// animations off.
+  private func flipFace(toCaret: Bool) {
+    guard toCaret != caretFace else { return }
+    let old = caretFace
+    caretFace = toCaret
+    endLeavingFace()
+    guard old != nil, !drawOnly, AnimationPolicy.app.enabled else { return }
+    let out: NSView = toCaret ? icon : caret, into: NSView = toCaret ? caret : icon
+    if let layer = out.layer {
+      leavingFace = out
+      PivotY.goOut(layer, reversed: false)
+      let work = DispatchWorkItem { [weak self] in
+        self?.endLeavingFace()
+        self?.needsLayout = true
+      }
+      leavingWork = work
+      DispatchQueue.main.asyncAfter(deadline: .now() + Motion.duration(PivotY.time), execute: work)
+    }
+    if let layer = into.layer { PivotY.comeIn(layer, reversed: false) }
+  }
+
+  private func endLeavingFace() {
+    leavingWork?.cancel()
+    leavingWork = nil
+    if let layer = leavingFace?.layer { PivotY.stop(layer) }
+    leavingFace = nil
+  }
 
   /// A dragged page held on this row's middle goes into the folder, shown as a held page's row is: the folder card a
   /// held page's row turns into (`TabRow.layoutAttachOutline`), solid, the accent at 16 % with a 1.5 pt line of it,
