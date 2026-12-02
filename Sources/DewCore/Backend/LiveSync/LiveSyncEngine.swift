@@ -89,9 +89,9 @@ public struct LiveSyncState: Codable, Sendable, Equatable {
   /// a join starts, cleared once they met.
   public var webextUnion = false
   /// This Mac's Site Search keywords and built-ins turned off have met the account's (`LiveCommandSettings.swift`): a sync
-  /// went through with them since this build. Until then its records the server has no row of go up dated
-  /// `firstTime(now:)`, so the account's record of the same keyword wins and the others are added
-  /// (`LiveSyncRecords.isSiteSearchFirstSync`). Kept across a "Reset account"; a new account's state starts without it.
+  /// went through with them since this build. Until then this Mac's own stay over the account's record of the same keyword
+  /// and go up again, and the account's others are added (`LiveSyncRecords.isSiteSearchFirstSync`). Kept across a "Reset
+  /// account"; a new account's state starts without it.
   public var siteSearchJoined = false
   /// The last sequence number pulled.
   public var cursor = 0

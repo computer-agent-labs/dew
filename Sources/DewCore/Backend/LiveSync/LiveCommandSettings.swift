@@ -29,10 +29,10 @@ import Foundation
 ///
 /// Site Search's keywords and the built-in ones turned off meet the account's together, on their own
 /// (`LiveSyncState.siteSearchJoined`, `isSiteSearchFirstSync`), and add up rather than the first Mac's winning whole:
-/// until a sync went through with them, this Mac's records the server has no row of go up dated `firstTime(now:)`, so
-/// the account's record of the same keyword (another Mac's address, its removal, or a built-in turned on again) wins, and
-/// every one the account doesn't have joins it. Rows an earlier build took in and left wait to be applied
-/// (`v31-site-search-sync`), so they're never taken for ones removed here.
+/// until a sync went through with them, this Mac's own stay where the account has a record of the same keyword
+/// (another Mac's address, its removal, or a built-in turned on again) and go up again, and the account's others join
+/// this Mac's. They go up as edits of now, never dated `firstTime(now:)`. After that the later edit wins. Rows an earlier
+/// build took in and left wait to be applied (`v31-site-search-sync`), so they're never taken for ones removed here.
 @MainActor
 public extension LiveSyncRecords {
   nonisolated static let commandSettings = "commandsettings"
@@ -48,15 +48,16 @@ public extension LiveSyncRecords {
   nonisolated static let commandCollections: Set<String> = [commandSettings, remap, siteSearch, siteSearchOff]
   /// Whether a record of these collections made here is a first sync's: until this Mac's keyboard settings met the
   /// account's (`LiveSyncState.commandsJoined`). Then the settings go up dated `firstTime(now:)` and the remaps wait.
-  /// After that a new remap is an edit like any other. Site Search's go by `isSiteSearchFirstSync`.
+  /// After that a new remap is an edit like any other. Site Search's never are: this Mac's stay at the first meeting
+  /// (`isSiteSearchFirstSync`), so they go up as edits of now.
   nonisolated static func isFirstSync(_ key: LiveRecordKey, _ state: LiveSyncState) -> Bool {
-    if siteSearchCollections.contains(key.collection) { return isSiteSearchFirstSync(state) }
-    return commandCollections.contains(key.collection) && !state.commandsJoined
+    !siteSearchCollections.contains(key.collection) && commandCollections.contains(key.collection) && !state.commandsJoined
   }
 
   /// Site Search's join rule, for its keywords and the built-ins turned off alike: until they met the account's
-  /// (`LiveSyncState.siteSearchJoined`), one made here goes up dated `firstTime(now:)`, so the account's record of the same
-  /// keyword wins, and never waits.
+  /// (`LiveSyncState.siteSearchJoined`), this Mac's own stay over the account's record of the same keyword (an address,
+  /// a removal, a built-in turned on again) and go up again (`LiveSyncApplier.siteSearchUnion`), and the account's others
+  /// are added. After that the later edit wins.
   nonisolated static func isSiteSearchFirstSync(_ state: LiveSyncState) -> Bool { !state.siteSearchJoined }
 
   nonisolated static let commandSettingsKey = LiveRecordKey(commandSettings, commandSettingsID)
@@ -274,11 +275,17 @@ extension LiveSyncApplier {
       if settings.remappedCommands.removeValue(forKey: key.id) != nil { changed += 1 }
     }
     // Site Search keywords, each as the account has it. One that doesn't read here (a newer Dew's address) waits,
-    // unapplied, like a remap: this Mac's own of that keyword stays meanwhile.
+    // unapplied, like a remap: this Mac's own of that keyword stays meanwhile. At the first meeting (`siteSearchUnion`)
+    // this Mac's own keyword, or built-in turned off, stays over the account's and goes up again.
+    var keptOwn = false
     for (key, fields) in plan.upserts where key.collection == LiveSyncRecords.siteSearch {
       took = true
       guard let address = LiveSyncRecords.siteSearchAddress(keyword: key.id, fields) else {
         failed.insert(key)
+        continue
+      }
+      if siteSearchUnion, let mine = settings.siteSearchShortcuts[key.id], mine != address {
+        keptOwn = true
         continue
       }
       if settings.siteSearchShortcuts[key.id] != address {
@@ -288,6 +295,10 @@ extension LiveSyncApplier {
     }
     for key in plan.deletes where key.collection == LiveSyncRecords.siteSearch {
       took = true
+      if siteSearchUnion, settings.siteSearchShortcuts[key.id] != nil {
+        keptOwn = true
+        continue
+      }
       if settings.siteSearchShortcuts.removeValue(forKey: key.id) != nil { changed += 1 }
     }
     // Built-in keywords turned off, and on again (the delete). One this build doesn't have waits, unapplied.
@@ -301,8 +312,14 @@ extension LiveSyncApplier {
     }
     for key in plan.deletes where key.collection == LiveSyncRecords.siteSearchOff {
       took = true
+      if siteSearchUnion, settings.siteSearchOff.contains(key.id) {
+        keptOwn = true
+        continue
+      }
       if settings.siteSearchOff.remove(key.id) != nil { changed += 1 }
     }
+    // Noted again, so what stayed goes up over the account's.
+    if keptOwn { library.changeLog.touchSetting(LiveSyncRecords.commandsSetting) }
     guard took else { return (0, declined, failed) }
     // The account's now: what goes up from here is this Mac's changes to it.
     settings.untouched = false

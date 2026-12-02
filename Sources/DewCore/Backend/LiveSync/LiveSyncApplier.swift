@@ -41,6 +41,9 @@ public struct LiveSyncApplier {
   /// This plan is a join's (the account's records coming to this Mac whole): an extension installed here that the account
   /// uninstalled stays, and goes up again (a new Mac's extensions join the account's: `LiveExtensions.swift`).
   public var extensionsUnion = false
+  /// This Mac's Site Search keywords and built-ins turned off haven't met the account's yet
+  /// (`LiveSyncRecords.isSiteSearchFirstSync`): this Mac's own stay over the account's, and go up again.
+  public var siteSearchUnion = false
   /// Another Mac's agent thread comes here: kept, with its chat's tab in the hub (the app's `BrowserActions`).
   public var openAgentThread: (AgentThread) -> Void
   /// An agent thread taken away on another Mac: it goes, with its tab, folder and pages (the app's `BrowserActions`),

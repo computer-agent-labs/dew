@@ -1996,6 +1996,7 @@ public final class LiveSyncService: LiveSyncTap {
     guard let ledger, !plan.isEmpty else { return }
     var applier = LiveSyncApplier(sources: sources)
     applier.extensionsUnion = ledger.state.webextUnion
+    applier.siteSearchUnion = LiveSyncRecords.isSiteSearchFirstSync(ledger.state)
     if let willRemoveTabs { applier.willRemoveTabs = willRemoveTabs }
     if let willRemoveWorkspaces { applier.willRemoveWorkspaces = willRemoveWorkspaces }
     if let isLoaded { applier.isLoaded = isLoaded }

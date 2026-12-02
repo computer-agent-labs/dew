@@ -965,8 +965,8 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
 
   /// Site Search keywords and built-ins turned off on a sealed account: the address and `off` sealed, the keyword under an
   /// opaque id, and whole on the other Mac. An older build kept the rows it took in under those ids, sealed (it didn't
-  /// know to open them): once it updates, they're opened and applied (a removal by this Mac's own keyword's id, a built-in
-  /// turned on again by the built-ins'), not left waiting beside its own.
+  /// know to open them): once it updates, they're opened (a removal by this Mac's own keyword's id, a built-in turned on
+  /// again by the built-ins') and met as at a first meeting, its own staying, not left waiting beside them.
   func testSealedKeywordsAnOlderBuildTookInOpenOnceItUpdates() async throws {
     let cloud = MemoryICloudKeychain()
     withICloud(cloud)
@@ -1016,14 +1016,14 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     try await b.relaunch()
     try await rounds(b)
     try await rounds(a, 1)
-    let account = ["mail": "https://mail.example/search?q=%s", "jira": "https://jira.example/search?q=%s"]
-    XCTAssertEqual(b.shortcuts.settings.settings.siteSearchShortcuts, account)
+    let account = ["bank": "https://bank.example/search?q=%s", "mail": "https://mail.example/search?q=%s", "jira": "https://jira.example/search?q=%s"]
+    XCTAssertEqual(b.shortcuts.settings.settings.siteSearchShortcuts, account, "B's bank stays over the account's removal")
     XCTAssertEqual(a.shortcuts.settings.settings.siteSearchShortcuts, account)
-    XCTAssertEqual(b.shortcuts.settings.settings.siteSearchOff, ["yt", "imdb"], "the account's yt, bing turned on again, B's imdb")
-    XCTAssertEqual(a.shortcuts.settings.settings.siteSearchOff, ["yt", "imdb"])
+    XCTAssertEqual(b.shortcuts.settings.settings.siteSearchOff, ["yt", "bing", "imdb"], "the account's yt, B's bing (over its turning on) and imdb")
+    XCTAssertEqual(a.shortcuts.settings.settings.siteSearchOff, ["yt", "bing", "imdb"])
     XCTAssertTrue(b.live.state.siteSearchJoined)
     XCTAssertFalse(b.live.state.unapplied.contains { $0.hasPrefix("sitesearch") })
-    XCTAssertEqual(server.rows(LiveSyncRecords.siteSearch).filter { $0.deletedAt == nil }.count, 2)
+    XCTAssertEqual(server.rows(LiveSyncRecords.siteSearch).filter { $0.deletedAt == nil }.count, 3, "bank, back over its removal")
     XCTAssertTrue(server.rows(LiveSyncRecords.siteSearch).allSatisfy { $0.id.hasPrefix("s/") && ($0.deletedAt != nil || isSealed($0.fields["address"])) })
     XCTAssertTrue(server.rows(LiveSyncRecords.siteSearchOff).allSatisfy { $0.id.hasPrefix("s/") && ($0.deletedAt != nil || isSealed($0.fields["off"])) })
   }

@@ -84,10 +84,12 @@ final class LiveCommandSettingsRecordsTests: XCTestCase {
     state.commandsJoined = true
     LiveSyncEngine.diff([remap: ["keys": .array([])]], state: &state, now: now)
     XCTAssertEqual(state.pending[remap.string]?.fields["keys"]?.time, now)
-    // A Site Search keyword never waits; until the keywords met the account's it goes up older than the account's own.
+    // A Site Search keyword never waits, and goes up as an edit of now before its keywords met the account's too (this
+    // Mac's stay then).
+    state.commandsJoined = false
     let keyword = LiveRecordKey(LiveSyncRecords.siteSearch, "gh")
     LiveSyncEngine.diff([keyword: LiveSyncRecords.siteSearchRecord("https://github.com/search?q=%s")], state: &state, now: now)
-    XCTAssertEqual(state.pending[keyword.string]?.fields["address"]?.time, LiveSyncRecords.firstTime(now: now))
+    XCTAssertEqual(state.pending[keyword.string]?.fields["address"]?.time, now)
     state.siteSearchJoined = true
     let hn = LiveRecordKey(LiveSyncRecords.siteSearch, "hn")
     LiveSyncEngine.diff([hn: LiveSyncRecords.siteSearchRecord("https://hn.algolia.com/?q=%s")], state: &state, now: now)
@@ -640,10 +642,10 @@ final class LiveCommandSettingsTwoMacsTests: XCTestCase {
     XCTAssertEqual(keywords(a), after, "the keywords as they were")
   }
 
-  /// A Mac signing in with keywords and built-ins turned off of its own keeps them and takes the account's: where the
-  /// account has a record of the keyword (an address, a removal, a built-in turned on again), the account's wins. Its
-  /// settings and remaps are still the first Mac's, whole.
-  func testANewMacsKeywordsJoinTheAccountsAndTheAccountsWin() async throws {
+  /// A Mac signing in with keywords and built-ins turned off of its own keeps them and takes the account's others: where
+  /// the account has a record of the same keyword (an address, a removal, a built-in turned on again), this Mac's stays
+  /// and goes to the account. Its settings and remaps are still the first Mac's, whole.
+  func testANewMacsKeywordsJoinTheAccountsAndItsOwnStay() async throws {
     customize(a)
     add(a, "gh", "https://github.com/search?q=%s")
     add(a, "hn", "https://hn.algolia.com/?q=%s")
@@ -665,19 +667,31 @@ final class LiveCommandSettingsTwoMacsTests: XCTestCase {
     try await b.start()
     try await b.round()
     try await a.round()
-    let account = ["gh": "https://github.com/search?q=%s", "hn": "https://hn.algolia.com/?q=%s", "jira": "https://jira.example/search?q=%s"]
-    XCTAssertEqual(keywords(b), account)
+    let account = ["gh": "https://github.com/search?type=code&q=%s", "hn": "https://hn.algolia.com/?q=%s", "jira": "https://jira.example/search?q=%s",
+                   "old": "https://old.example/?q=%s"]
+    XCTAssertEqual(keywords(b), account, "B's gh and old stay over the account's address and removal; hn joins")
     XCTAssertEqual(keywords(a), account)
-    XCTAssertEqual(off(b), ["yt", "imdb"], "the account's bing, turned on again, wins; imdb joins")
-    XCTAssertEqual(off(a), ["yt", "imdb"])
+    XCTAssertEqual(off(b), ["yt", "bing", "imdb"], "B's bing stays off over the account's turning it on; yt joins")
+    XCTAssertEqual(off(a), ["yt", "bing", "imdb"])
     XCTAssertEqual(b.shortcuts.settings.settings.preferredSearchEngine, .duckDuckGo, "the settings are still the first Mac's")
     XCTAssertTrue(b.live.state.siteSearchJoined)
     XCTAssertFalse(b.live.state.hasPending)
+
+    // Met: from here the later edit wins, the account's removal included.
+    a.clock += 120
+    a.shortcuts.settings.settings.removeSiteSearch(keyword: "old")
+    turn(a, "bing", on: true)
+    try await noted()
+    try await a.round()
+    try await b.round()
+    XCTAssertNil(keywords(b)["old"])
+    XCTAssertEqual(off(b), ["yt", "imdb"])
   }
 
   /// A Mac on an older build takes the keyword rows in and leaves them, marked applied. When it updates,
-  /// `v31-site-search-sync` marks them unapplied: it takes the account's keywords (a removal included) instead of
-  /// deleting them as gone here, and its own extra keyword goes up. Its settings had met the account's already.
+  /// `v31-site-search-sync` marks them unapplied: it takes the account's keywords instead of deleting them as gone
+  /// here, and its own go up, staying over the account's (an address, a removal) as at a first meeting. Its settings had
+  /// met the account's already.
   func testAMacThatUpdatesTakesTheAccountsKeywordsAndAddsItsOwn() async throws {
     customize(a)
     add(a, "gh", "https://github.com/search?q=%s")
@@ -710,11 +724,12 @@ final class LiveCommandSettingsTwoMacsTests: XCTestCase {
     try await b.relaunch()
     try await b.round()
     try await a.round()
-    let account = ["gh": "https://github.com/search?q=%s", "hn": "https://hn.algolia.com/?q=%s", "jira": "https://jira.example/search?q=%s"]
-    XCTAssertEqual(keywords(b), account)
+    let account = ["gh": "https://github.com/search?type=code&q=%s", "hn": "https://hn.algolia.com/?q=%s", "jira": "https://jira.example/search?q=%s",
+                   "old": "https://old.example/?q=%s"]
+    XCTAssertEqual(keywords(b), account, "B's own stay; the account's hn joins")
     XCTAssertEqual(keywords(a), account)
-    XCTAssertEqual(off(b), ["yt", "imdb"], "the account's yt off and bing on again, and B's imdb")
-    XCTAssertEqual(off(a), ["yt", "imdb"])
+    XCTAssertEqual(off(b), ["yt", "bing", "imdb"], "the account's yt, and B's bing and imdb")
+    XCTAssertEqual(off(a), ["yt", "bing", "imdb"])
     XCTAssertNil(server.row(LiveSyncRecords.siteSearch, "gh")?.deletedAt, "never taken for removed here")
     XCTAssertNil(server.row(LiveSyncRecords.siteSearchOff, "yt")?.deletedAt, "nor turned on here")
     XCTAssertTrue(b.live.state.siteSearchJoined)
