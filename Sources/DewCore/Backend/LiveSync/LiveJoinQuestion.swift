@@ -29,6 +29,6 @@ public struct LiveJoinQuestion: Equatable, Sendable {
 public enum LiveJoinChoice: Sendable, Equatable {
   /// Both sessions: the account's values win for what both have, the rest of this Mac's goes up.
   case combine
-  /// The account's session replaces this Mac's workspaces, pages, folders, dividers and applets, after a backup.
+  /// The account's session replaces this Mac's workspaces, pages, folders, dividers and favorites, after a backup.
   case useAccount
 }

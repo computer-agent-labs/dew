@@ -133,7 +133,7 @@ final class SetupTests: XCTestCase {
     XCTAssertTrue(small.notes.contains { $0.hasPrefix("Folder Reading had 2 pages") }, "\(small.notes)")
     XCTAssertEqual(small.workspaces[0].entries.count, 2)
 
-    // Over 200 copies, a bookmark applet counted too: refused, after the folder's are known.
+    // Over 200 copies, a bookmark favorite counted too: refused, after the folder's are known.
     let big = Fixture.shelf("Big", (0..<200).map { ("Page \($0)", "https://big.example/\($0)") }, in: library)
     let s2 = scope()
     let bigID = s2.bookmarkFolders.first { $0.item.id == big.id }!.id
@@ -258,7 +258,7 @@ final class SetupTests: XCTestCase {
     XCTAssertTrue(text.contains("another profile"), text)
   }
 
-  func testOnlyThePersonsOwnSitesBecomeAppletsOrRules() {
+  func testOnlyThePersonsOwnSitesBecomeFavoritesOrRules() {
     page("a", "https://linear.app/team", in: w1)
     let s = scope()
     let injected = problems(#"{"workspaces": [], "applets": [{"set": "s1", "items": ["host:evil.example"]}]}"#, s)
@@ -286,11 +286,11 @@ final class SetupTests: XCTestCase {
     for n in 1...4 { page("Essay \(n)", "https://essays.example/\(n)", in: w1).setMembership(FolderMembership(folderID: folder.id)) }
     let s = scope()
     let fid = s.folders[0].id
-    // A locked page listed again in items; an existing folder's id as a plain item; a bare site and an address as applets;
+    // A locked page listed again in items; an existing folder's id as a plain item; a bare site and an address as favorites;
     // six rules.
     let plan = """
       {"workspaces": [{"ws": "w1", "title": "Work", "locked": ["\(id(mail, in: s))"], "items": ["\(id(mail, in: s))", "\(fid)", "\(id(pr, in: s))"]}],
-       "applets": [{"set": "\(s.appletSets.first?.id ?? "s1")", "items": ["github.com", "https://mail.google.com/mail/u/0"]}],
+       "applets": [{"set": "\(s.favoriteSets.first?.id ?? "s1")", "items": ["github.com", "https://mail.google.com/mail/u/0"]}],
        "rules": [\((1...6).map { _ in #"{"contains": "github.com", "to": "w1"}"# }.joined(separator: ","))]}
       """
     guard let change = change(plan, s) else { return }
@@ -298,14 +298,14 @@ final class SetupTests: XCTestCase {
     XCTAssertEqual(work.locked, [mail], "locked, and not placed twice")
     XCTAssertEqual(work.entries.count, 2, "the folder and the PR")
     if case .folder(let f) = work.entries[0] { XCTAssertTrue(f.existing === folder) } else { XCTFail("the folder by its id") }
-    XCTAssertEqual(change.applets.first?.items.count, 2, "both sites as applets")
+    XCTAssertEqual(change.favorites.first?.items.count, 2, "both sites as applets")
     XCTAssertLessThanOrEqual(change.rules.count, 5)
     XCTAssertTrue(change.notes.contains("Only the first 5 link rules were kept."), "\(change.notes)")
   }
 
-  func testAppletsInUseStayAndReplacingOnesSaysWhy() {
+  func testFavoritesInUseStayAndReplacingOnesSaysWhy() {
     let gmail = BrowserTab(url: URL(string: "https://mail.google.com")!, title: "Gmail")
-    library.insertApplet(gmail, in: .shared)
+    library.insertFavorite(gmail, in: .shared)
     gmail.lastAccessed = Date().addingTimeInterval(-3600)
     page("Linear", "https://linear.app", in: w1)
     let s = scope()
@@ -397,9 +397,9 @@ final class SetupTests: XCTestCase {
     XCTAssertEqual(w2.title, "Mine", "a name the person gave since stays")
   }
 
-  func testAppletsComeFromPagesAndSitesAndAReplacedOneGoesBackAsAPage() throws {
+  func testFavoritesComeFromPagesAndSitesAndAReplacedOneGoesBackAsAPage() throws {
     let old = BrowserTab(url: URL(string: "https://old.example")!, title: "Old")
-    library.insertApplet(old, in: .shared)
+    library.insertFavorite(old, in: .shared)
     let linear = page("Linear", "https://linear.app", in: w1)
     page("Cal", "https://calendar.google.com/x", in: w1)
     let s = scope()
@@ -407,12 +407,12 @@ final class SetupTests: XCTestCase {
       {"workspaces": [], "applets": [{"set": "s1", "items": ["\#(id(linear, in: s))", "host:calendar.google.com"], "why": "Daily tools"}]}
       """#, s) else { return }
     let record = actions.applySetup(change, scope: s)
-    XCTAssertEqual(library.applets(in: .shared).map(\.titleForTabRow), ["Linear", "calendar.google.com"])
+    XCTAssertEqual(library.favorites(in: .shared).map(\.titleForTabRow), ["Linear", "calendar.google.com"])
     XCTAssertTrue(w1.tabs.contains(old), "the applet it replaced is a page again, never closed")
-    XCTAssertFalse(old.isApplet)
+    XCTAssertFalse(old.isFavorite)
 
     actions.undoSetup(record)
-    XCTAssertEqual(library.applets(in: .shared), [old])
+    XCTAssertEqual(library.favorites(in: .shared), [old])
     XCTAssertTrue(w1.tabs.contains(linear))
     XCTAssertFalse(w1.tabs.contains(old))
   }
@@ -500,17 +500,17 @@ final class SetupTests: XCTestCase {
     XCTAssertEqual(SetupScope(library: library, sources: [w1.id: "Chrome window 1"]).workspace("w1")?.source, "Chrome window 1")
   }
 
-  func testUndoNeverLosesAnAppletPageWhoseWorkspaceIsGone() {
+  func testUndoNeverLosesAFavoritePageWhoseWorkspaceIsGone() {
     let linear = page("Linear", "https://linear.app/team", in: w2)
     page("Other", "https://other.example", in: w2)
     let s = scope()
-    let plan = #"{"workspaces": [], "applets": [{"set": "\#(s.appletSets[0].id)", "items": ["\#(id(linear, in: s))"], "why": "Daily"}]}"#
+    let plan = #"{"workspaces": [], "applets": [{"set": "\#(s.favoriteSets[0].id)", "items": ["\#(id(linear, in: s))"], "why": "Daily"}]}"#
     guard let change = change(plan, s) else { return }
     let record = actions.applySetup(change, scope: s)
-    XCTAssertTrue(linear.isApplet)
+    XCTAssertTrue(linear.isFavorite)
     library.removeFromWorkspaces(w2)
     actions.undoSetup(record)
-    XCTAssertFalse(linear.isApplet, "back to a page")
+    XCTAssertFalse(linear.isFavorite, "back to a page")
     XCTAssertTrue(linear.workspace === w1, "in a workspace that shows its set, as its own is gone")
   }
 
@@ -536,24 +536,24 @@ final class SetupTests: XCTestCase {
     XCTAssertEqual(library.workspaces.filter { !$0.isPrivate }, [w1, w2], "theirs, not setup's 'before'")
   }
 
-  func testUndoKeepsAppletsUsedAndRulesEditedSince() {
+  func testUndoKeepsFavoritesUsedAndRulesEditedSince() {
     let linear = page("Linear", "https://linear.app/team", in: w1)
     page("Figma", "https://figma.com/file", in: w1)
     let s = scope()
     let plan = """
-      {"workspaces": [], "applets": [{"set": "\(s.appletSets[0].id)", "items": ["\(id(linear, in: s))", "host:figma.com"], "why": "Daily"}],
+      {"workspaces": [], "applets": [{"set": "\(s.favoriteSets[0].id)", "items": ["\(id(linear, in: s))", "host:figma.com"], "why": "Daily"}],
        "rules": [{"contains": "linear.app", "to": "w1"}, {"contains": "figma.com", "to": "w1"}]}
       """
     guard let change = change(plan, s) else { return }
     let record = actions.applySetup(change, scope: s)
-    let figma = library.applets(in: .shared).first { $0.url?.host == "figma.com" }
+    let figma = library.favorites(in: .shared).first { $0.url?.host == "figma.com" }
     figma?.lastAccessed = Date().addingTimeInterval(60)
     var edited = library.linkRules.first { $0.text == "linear.app" }!
     edited.text = "linear.app/team"
     library.updateLinkRule(edited)
     actions.undoSetup(record)
-    XCTAssertTrue(figma?.isApplet == true, "an applet setup made, opened since, stays")
-    XCTAssertFalse(linear.isApplet, "one not opened since goes back to a page")
+    XCTAssertTrue(figma?.isFavorite == true, "an applet setup made, opened since, stays")
+    XCTAssertFalse(linear.isFavorite, "one not opened since goes back to a page")
     XCTAssertTrue(library.linkRules.contains { $0.text == "linear.app/team" }, "a rule edited since stays")
     XCTAssertFalse(library.linkRules.contains { $0.text == "figma.com" }, "an untouched one goes")
   }

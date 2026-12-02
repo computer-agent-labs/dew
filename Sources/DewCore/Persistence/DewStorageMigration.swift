@@ -3,7 +3,7 @@ import GRDB
 
 /// Migration "v5-dew-storage": every kind of item in its own table, one row per item.
 ///
-/// Before it, the profiles, the deleted profiles' ids, the applets, the "always open in" rules and the library's settings
+/// Before it, the profiles, the deleted profiles' ids, the favorites, the "always open in" rules and the library's settings
 /// were JSON in `appState`, a workspace's folders and dividers were JSON in its row, and the site settings were rewritten
 /// whole on every change, as numbers (pop-outs inverted). It also drops what is no longer used: the pages'
 /// shared flag, sender and receive time, the workspaces' Separate Profiles column (a workspace that had it is on a
@@ -161,7 +161,7 @@ enum DewStorageMigration {
     var sites: [String]?
   }
 
-  private struct OldApplet: Decodable {
+  private struct OldFavorite: Decodable {
     var id: String
     var scope: String?
     var url: String?
@@ -208,13 +208,13 @@ enum DewStorageMigration {
       try insert(db, into: "deletedProfile", ["id": id])
     }
 
-    var appletIDs = Set<String>()
+    var favoriteIDs = Set<String>()
     var places: [String: Double] = [:]
-    for a in value("applets").flatMap({ decode([OldApplet].self, $0) }) ?? [] {
-      guard let appletID = UUID(uuidString: a.id)?.uuidString, appletIDs.insert(appletID).inserted else { continue }
+    for a in value("applets").flatMap({ decode([OldFavorite].self, $0) }) ?? [] {
+      guard let favoriteID = UUID(uuidString: a.id)?.uuidString, favoriteIDs.insert(favoriteID).inserted else { continue }
       let place = (places[a.scope ?? ""] ?? 0) + 1
       places[a.scope ?? ""] = place
-      try insert(db, into: "applet", ["id": appletID, "scope": a.scope, "sortKey": place, "url": a.url, "title": a.title,
+      try insert(db, into: "applet", ["id": favoriteID, "scope": a.scope, "sortKey": place, "url": a.url, "title": a.title,
                                       "overriddenTitle": a.overriddenTitle, "faviconURL": a.faviconURL, "lastAccessed": a.lastAccessed,
                                       "createdAt": a.createdAt, "originWorkspaceId": a.originWorkspaceId,
                                       "originPreviousTabId": a.originPreviousTabId, "originParentTabId": a.originParentTabId,
@@ -298,8 +298,8 @@ enum DewStorageMigration {
 
   // MARK: Rows
 
-  /// A row with this migration's columns, in SQL. The app's records (`AppletRecord`, `FolderRecord`, …) gain columns that
-  /// their tables get in later migrations (`v10`'s `folder.locked`, `v17`'s applet names), and a record's `insert` would
+  /// A row with this migration's columns, in SQL. The app's records (`FavoriteRecord`, `FolderRecord`, …) gain columns that
+  /// their tables get in later migrations (`v10`'s `folder.locked`, `v17`'s favorite names), and a record's `insert` would
   /// write them here, before they exist: the migration, and the launch, would fail on any database it moves.
   private static func insert(_ db: Database, into table: String, _ values: KeyValuePairs<String, (any DatabaseValueConvertible)?>) throws {
     let columns = values.map { $0.key.quotedDatabaseIdentifier }.joined(separator: ", ")

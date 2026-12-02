@@ -135,7 +135,7 @@ extension BrowserActions {
     if folder.isCollapsed { folder.isCollapsed = false }
     if divider?.isCollapsed == true { divider?.isCollapsed = false }
     if url == nil { rememberShownBefore(tab, in: workspace, inSide: false) }
-    endAppletForMainPage(in: workspace)
+    endFavoriteForMainPage(in: workspace)
     setPrimary(tab, in: workspace)
     workspace.liveState.focusedOn = .primary
     if openCommandBar && url == nil { fx.openCommandBarForNewPage(inSide: false) }
@@ -206,7 +206,7 @@ extension BrowserActions {
 
   /// `tab` shown as the workspace's main page.
   private func show(_ tab: BrowserTab, in workspace: Workspace) {
-    endAppletForMainPage(in: workspace)
+    endFavoriteForMainPage(in: workspace)
     setPrimary(tab, in: workspace)
     workspace.liveState.focusedOn = .primary
   }
@@ -214,7 +214,7 @@ extension BrowserActions {
   // MARK: Moving pages in and out
 
   /// Moves `pages` (their pages, with subpages) into the folder, at its end (loose there) or at the end of `divider`'s,
-  /// in the order they show. Split screen and shared pages come to Main; applets stay.
+  /// in the order they show. Split screen and shared pages come to Main; favorites stay.
   public func move(_ pages: [BrowserTab], into folder: PageFolder, divider: PageDivider? = nil) {
     guard let workspace = folder.workspace else { return }
     bringOver(pages, to: workspace)
@@ -274,7 +274,7 @@ extension BrowserActions {
   /// The roots of `pages` in `workspace` that can move into a folder, as they show (Main first, then the split screen's
   /// in its list's order).
   private func rootsToMove(_ pages: [BrowserTab], in workspace: Workspace) -> [BrowserTab] {
-    let wanted = Set(pages.filter { $0.workspace === workspace && !$0.isApplet }.map { ObjectIdentifier($0.parent ?? $0) })
+    let wanted = Set(pages.filter { $0.workspace === workspace && !$0.isFavorite }.map { ObjectIdentifier($0.parent ?? $0) })
     let main = FolderLayout.shownOrder(of: workspace, hidden: false)
     let others = workspace.secondaryTabs
     return (main + others).filter { $0.parent == nil && wanted.contains(ObjectIdentifier($0)) }

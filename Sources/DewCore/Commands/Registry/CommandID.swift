@@ -165,10 +165,10 @@ public extension CommandID {
   static let toggleMainPagePopOut: CommandID = "toggleMainPagePopOut"
   static let toggleSidePagePopOut: CommandID = "toggleSidePagePopOut"
   static let markMiniWindowAsDone: CommandID = "miniWindow.markAsDone"
-  static let pinPageAsApplet: CommandID = "pinPageAsApplet"
-  static let unpinApplet: CommandID = "unpinApplet"
-  static let addApplet: CommandID = "addApplet"
-  static func goToApplet(_ index: Int) -> CommandID { CommandID("goToApplet\(index)") }
+  static let addPageToFavorites: CommandID = "pinPageAsApplet"
+  static let unfavorite: CommandID = "unpinApplet"
+  static let addFavorite: CommandID = "addApplet"
+  static func goToFavorite(_ index: Int) -> CommandID { CommandID("goToApplet\(index)") }
   static let reloadMiniWindow: CommandID = "miniWindow.reload"
   static let copyMiniWindowLink: CommandID = "miniWindow.copyLink"
   static let findInMiniWindow: CommandID = "miniWindow.find"

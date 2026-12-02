@@ -244,8 +244,8 @@ extension AppState: CommandContext {
 
   func duplicateTab(_ tabID: UUID, inSide: Bool, switchToTab: Bool) {
     guard let tab = findTab(tabID) else { return }
-    // An applet is in no workspace: its copy is a page in the one in front, so Duplicate still makes one.
-    if tab.isApplet {
+    // A favorite is in no workspace: its copy is a page in the one in front, so Duplicate still makes one.
+    if tab.isFavorite {
       actions.duplicateTab(tab, in: currentWorkspace, switchToTab: switchToTab, openInSide: inSide)
     } else {
       actions.duplicateTab(tab, belowTab: inSide == tab.displayInSideView ? tab : nil, switchToTab: switchToTab, openInSide: inSide)
@@ -264,9 +264,9 @@ extension AppState: CommandContext {
 
   func closeTab(_ tabID: UUID, source: ActionOrigin, stackUndo: Bool, userInitiated: Bool, canUndo: Bool) {
     guard let tab = findTab(tabID) else { return }
-    // Mark as done on an applet leaves it (back to the workspace's page); it stays pinned and loaded.
-    if tab.isApplet {
-      if activeApplet === tab { actions.leaveApplet() }
+    // Mark as done on a favorite leaves it (back to the workspace's page); it stays pinned and loaded.
+    if tab.isFavorite {
+      if activeFavorite === tab { actions.leaveFavorite() }
       return
     }
     actions.removeTab(tab, userInitiated: userInitiated, canUndo: canUndo, stackUndo: stackUndo)
@@ -289,26 +289,26 @@ extension AppState: CommandContext {
     actions.dropNewPageAfterSidePick(tab, sideBefore: sideBefore)
   }
 
-  // MARK: Applets
+  // MARK: Favorites
 
-  var editsApplets: Bool { actions.editsApplets(in: currentWorkspace) }
-  var appletPlacesLeft: Int { actions.appletPlacesLeft }
-  var appletURLs: [URL] { library.applets(for: currentWorkspace).compactMap(\.url) }
-  var appletIDs: [UUID] { library.applets(for: currentWorkspace).map(\.id) }
-  func goToApplet(_ tabID: UUID) { library.allApplets.first { $0.id == tabID }.map(actions.goToApplet) }
-  func isApplet(_ tabID: UUID) -> Bool { library.allApplets.contains { $0.id == tabID } }
+  var editsFavorites: Bool { actions.editsFavorites(in: currentWorkspace) }
+  var favoritePlacesLeft: Int { actions.favoritePlacesLeft }
+  var favoriteURLs: [URL] { library.favorites(for: currentWorkspace).compactMap(\.url) }
+  var favoriteIDs: [UUID] { library.favorites(for: currentWorkspace).map(\.id) }
+  func goToFavorite(_ tabID: UUID) { library.allFavorites.first { $0.id == tabID }.map(actions.goToFavorite) }
+  func isFavorite(_ tabID: UUID) -> Bool { library.allFavorites.contains { $0.id == tabID } }
   func previewsAlreadyOpenPage(_ tabID: UUID) -> Bool { findTab(tabID).map(effects.miniWindows.showsAlreadyOpenPage) ?? false }
-  func canPinAsApplet(_ tabID: UUID) -> Bool { findTab(tabID).map(actions.canPinAsApplet) ?? false }
-  func pinAsApplet(_ tabID: UUID) {
+  func canMakeFavorite(_ tabID: UUID) -> Bool { findTab(tabID).map(actions.canMakeFavorite) ?? false }
+  func makeFavorite(_ tabID: UUID) {
     guard let tab = findTab(tabID) else { return }
-    actions.pinAsApplet(tab)
+    actions.makeFavorite(tab)
   }
-  func unpinApplet(_ tabID: UUID) {
+  func unfavorite(_ tabID: UUID) {
     guard let tab = findTab(tabID) else { return }
-    actions.unpinApplet(tab)
+    actions.unfavorite(tab)
   }
-  func addApplet(_ choice: AppletChoice) { actions.addApplet(choice) }
-  var appletPickerHistory: [HistoryEntry] { historyIndex.entries }
+  func addFavorite(_ choice: FavoriteChoice) { actions.addFavorite(choice) }
+  var favoritePickerHistory: [HistoryEntry] { historyIndex.entries }
 
   func customizeButtons() {
     commandSystem?.env.modals.dismiss()
@@ -1287,7 +1287,7 @@ extension AppState: CommandContext {
     if let b = owns(displayedPrimaryTab) ?? owns(displayedSecondaryTab) { return b }
     if let window = view.window, let tabID = effects.miniWindows.tabID(for: window), let b = owns(findTab(tabID)) { return b }
     if let b = popupModalBrowser(containing: responder) { return b }
-    // Any other page of an open workspace, or an applet: among the pages with a browser now, not every page.
+    // Any other page of an open workspace, or a favorite: among the pages with a browser now, not every page.
     return runtime.pageBrowser(containing: view)
   }
 

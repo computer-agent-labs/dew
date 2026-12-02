@@ -58,7 +58,7 @@ public final class LiveSyncService: LiveSyncTap {
   /// The engine's cookies (nil: cookies don't sync).
   @ObservationIgnored public var cookies: LiveCookies?
 
-  /// Before pages or applets leave the model; before workspaces do; whether a page has a document here.
+  /// Before pages or favorites leave the model; before workspaces do; whether a page has a document here.
   @ObservationIgnored public var willRemoveTabs: (@MainActor ([BrowserTab]) -> Void)?
   @ObservationIgnored public var willRemoveWorkspaces: (@MainActor ([Workspace]) -> Void)?
   @ObservationIgnored public var isLoaded: (@MainActor (BrowserTab) -> Bool)?
@@ -1595,7 +1595,7 @@ public final class LiveSyncService: LiveSyncTap {
   /// What "Use your account's session" replaces: the sidebar. Profiles, sites, rules and settings merge as in
   /// "Combine"; history, cookies, private workspaces and the workspaces kept unsynced aren't records of it.
   nonisolated static let sessionCollections: Set<String> = [LiveSyncRecords.workspace, LiveSyncRecords.page, LiveSyncRecords.folder,
-                                                            LiveSyncRecords.divider, LiveSyncRecords.applet]
+                                                            LiveSyncRecords.divider, LiveSyncRecords.favorite]
 
   nonisolated static func isSession(_ key: LiveRecordKey) -> Bool { sessionCollections.contains(key.collection) }
 
@@ -1692,7 +1692,7 @@ public final class LiveSyncService: LiveSyncTap {
     Logger(subsystem: "com.dewbrowser.macos", category: "live-sync").notice("backed up before the account's session: \(url.lastPathComponent, privacy: .public)")
   }
 
-  /// Before the account's records go in: this Mac's workspaces, pages, folders, dividers and applets the account
+  /// Before the account's records go in: this Mac's workspaces, pages, folders, dividers and favorites the account
   /// doesn't have go (private and kept-unsynced workspaces aren't records, and stay).
   /// A workspace another Mac turned incognito (its record a stub), or one kept unsynced already, stays with everything
   /// in it, as in "Combine". This Mac's own "always open in" rules for the workspaces that go, go with them.

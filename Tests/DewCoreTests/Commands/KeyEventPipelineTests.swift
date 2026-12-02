@@ -263,7 +263,7 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(env.strictMappingState(idle), .popout)
   }
 
-  /// The PiP key in a mini-window (an applet popped out) is for its page, never the main pane's behind it.
+  /// The PiP key in a mini-window (a favorite popped out) is for its page, never the main pane's behind it.
   func testPictureInPictureKeyInAMiniWindowIsForItsPage() {
     let mini = context.tabs[1].id
     context.primaryTabID = context.tabs[0].id
@@ -897,7 +897,7 @@ final class KeyEventPipelineTests: XCTestCase {
 
   // Real layouts (Dvorak, AZERTY, QWERTZ, Russian…): `KeyboardLayoutTests`.
 
-  // MARK: Applets (⌥1–⌥6)
+  // MARK: Favorites (⌥1–⌥6)
 
   /// ⌥ + a digit key, with the character it types on a US layout (⌥1 is "¡"): the physical key is what matches.
   private func optionDigit(_ digit: Character) -> KeyEvent {
@@ -905,140 +905,140 @@ final class KeyEventPipelineTests: XCTestCase {
     return event(.keyDown, keyCode: USKeyLayout.keyCode(for: digit)!, characters: typed[digit]!, flags: .option)
   }
 
-  func testOptionNumberOpensTheAppletAtThatPlace() {
-    let applets = (0..<3).map { _ in UUID() }
-    context.appletIDs = applets
+  func testOptionNumberOpensTheFavoriteAtThatPlace() {
+    let favorites = (0..<3).map { _ in UUID() }
+    context.favoriteIDs = favorites
     XCTAssertEqual(pipeline.handleKeyDown(optionDigit("2"), snapshot: page), .consume)
-    XCTAssertEqual(context.activeAppletID, applets[1])
+    XCTAssertEqual(context.activeFavoriteID, favorites[1])
     XCTAssertEqual(pipeline.handleKeyDown(optionDigit("1"), snapshot: appChrome), .consume)
-    XCTAssertEqual(context.activeAppletID, applets[0])
+    XCTAssertEqual(context.activeFavoriteID, favorites[0])
     XCTAssertEqual(pipeline.handleKeyDown(optionDigit("3"), snapshot: page), .consume)
-    XCTAssertEqual(context.activeAppletID, applets[2])
+    XCTAssertEqual(context.activeFavoriteID, favorites[2])
     _ = pipeline.handleKeyDown(optionDigit("4"), snapshot: page)
-    XCTAssertEqual(context.activeAppletID, applets[2], "no fourth applet: nothing happens")
+    XCTAssertEqual(context.activeFavoriteID, favorites[2], "no fourth applet: nothing happens")
   }
 
   func testOptionNumberTypesWhileTypingInAField() {
     // ⌥5 / ⌥6 type [ and ] on a German layout.
-    context.appletIDs = (0..<6).map { _ in UUID() }
+    context.favoriteIDs = (0..<6).map { _ in UUID() }
     XCTAssertEqual(pipeline.handleKeyDown(optionDigit("5"), snapshot: typingInPage), .passThrough)
-    XCTAssertNil(context.activeAppletID)
+    XCTAssertNil(context.activeFavoriteID)
   }
 
   func testGermanLayoutKeepsOptionFiveAndSixForLastAccessedPages() {
     // The German table turns ⌥[ / ⌥] (previous / next last accessed page) into ⌥5 / ⌥6; they keep them.
     env.shortcuts.setKeyboardLayout("com.apple.keylayout.German")
-    let applets = (0..<6).map { _ in UUID() }
-    context.appletIDs = applets
+    let favorites = (0..<6).map { _ in UUID() }
+    context.favoriteIDs = favorites
     XCTAssertEqual(pipeline.handleKeyDown(optionDigit("5"), snapshot: page), .consume)
     XCTAssertEqual(env.lastExecutedCommandID, .previousLastAccessedPage)
     XCTAssertEqual(pipeline.handleKeyDown(optionDigit("6"), snapshot: page), .consume)
     XCTAssertEqual(env.lastExecutedCommandID, .nextLastAccessedPage)
-    XCTAssertNil(context.activeAppletID)
+    XCTAssertNil(context.activeFavoriteID)
     XCTAssertEqual(pipeline.handleKeyDown(optionDigit("4"), snapshot: page), .consume)
-    XCTAssertEqual(context.activeAppletID, applets[3])
+    XCTAssertEqual(context.activeFavoriteID, favorites[3])
   }
 
   /// The number badges shown while ⌥ is held: the places ⌥ + their number opens once they show.
-  func testAppletBadgePlacesAreTheOnesTheirShortcutOpens() {
-    XCTAssertEqual(env.appletShortcutPlaces(), [], "no applets")
-    context.appletIDs = (0..<3).map { _ in UUID() }
-    XCTAssertEqual(env.appletShortcutPlaces(), [0, 1, 2], "the places that hold an applet")
-    context.appletIDs = (0..<6).map { _ in UUID() }
-    XCTAssertEqual(env.appletShortcutPlaces(), Set(0..<6))
+  func testFavoriteBadgePlacesAreTheOnesTheirShortcutOpens() {
+    XCTAssertEqual(env.favoriteShortcutPlaces(), [], "no applets")
+    context.favoriteIDs = (0..<3).map { _ in UUID() }
+    XCTAssertEqual(env.favoriteShortcutPlaces(), [0, 1, 2], "the places that hold an applet")
+    context.favoriteIDs = (0..<6).map { _ in UUID() }
+    XCTAssertEqual(env.favoriteShortcutPlaces(), Set(0..<6))
     context.isEditableFocused = true
-    XCTAssertEqual(env.appletShortcutPlaces(), Set(0..<6), "a page's text field (a chat applet's): the hold is deliberate")
+    XCTAssertEqual(env.favoriteShortcutPlaces(), Set(0..<6), "a page's text field (a chat applet's): the hold is deliberate")
     context.isEditableFocused = false
     env.focusSnapshotProvider = { KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: false, isEmpty: false)) }
-    XCTAssertEqual(env.appletShortcutPlaces(), [], "a native field (a rename)")
+    XCTAssertEqual(env.favoriteShortcutPlaces(), [], "a native field (a rename)")
     env.focusSnapshotProvider = { KeyboardFocusSnapshot(window: .other(htmlFullscreenTabID: nil), responder: .window) }
-    XCTAssertEqual(env.appletShortcutPlaces(), [], "another window")
+    XCTAssertEqual(env.favoriteShortcutPlaces(), [], "another window")
     env.focusSnapshotProvider = nil
-    env.modals.present(.appletPicker)
-    XCTAssertEqual(env.appletShortcutPlaces(), [], "behind a modal")
+    env.modals.present(.favoritePicker)
+    XCTAssertEqual(env.favoriteShortcutPlaces(), [], "behind a modal")
     env.modals.dismiss()
     context.chrome.focusMode = true
-    XCTAssertEqual(env.appletShortcutPlaces(), Set(0..<6), "Focus mode with the sidebar peeking: Dew shortcuts win")
+    XCTAssertEqual(env.favoriteShortcutPlaces(), Set(0..<6), "Focus mode with the sidebar peeking: Dew shortcuts win")
     context.chrome.leftPanelShowing = false
-    XCTAssertEqual(env.appletShortcutPlaces(), [], "the sidebar hidden: no tiles to badge")
+    XCTAssertEqual(env.favoriteShortcutPlaces(), [], "the sidebar hidden: no tiles to badge")
     context.chrome.leftPanelShowing = true
     context.chrome.focusMode = false
     env.shortcuts.setKeyboardLayout("com.apple.keylayout.German")
-    XCTAssertEqual(env.appletShortcutPlaces(), [0, 1, 2, 3], "⌥5 / ⌥6 are the last-accessed pages there")
+    XCTAssertEqual(env.favoriteShortcutPlaces(), [0, 1, 2, 3], "⌥5 / ⌥6 are the last-accessed pages there")
   }
 
-  /// A chat applet keeps its text field focused. With the badges on screen, ⌥ + a shown number opens that applet from
+  /// A chat favorite keeps its text field focused. With the badges on screen, ⌥ + a shown number opens that favorite from
   /// the field; without them, it types.
-  func testOptionNumberWithTheBadgesShownOpensTheAppletWhileTyping() {
-    let applets = (0..<3).map { _ in UUID() }
-    context.appletIDs = applets
+  func testOptionNumberWithTheBadgesShownOpensTheFavoriteWhileTyping() {
+    let favorites = (0..<3).map { _ in UUID() }
+    context.favoriteIDs = favorites
     XCTAssertEqual(pipeline.handleKeyDown(optionDigit("2"), snapshot: typingInPage), .passThrough, "no badges: it types")
-    XCTAssertNil(context.activeAppletID)
-    env.keyboard.appletBadgePlaces = [0, 1, 2]
+    XCTAssertNil(context.activeFavoriteID)
+    env.keyboard.favoriteBadgePlaces = [0, 1, 2]
     XCTAssertEqual(pipeline.handleKeyDown(optionDigit("2"), snapshot: typingInPage), .consume)
-    XCTAssertEqual(context.activeAppletID, applets[1])
+    XCTAssertEqual(context.activeFavoriteID, favorites[1])
     XCTAssertEqual(pipeline.handleKeyDown(optionDigit("1"), snapshot: page), .consume)
-    XCTAssertEqual(context.activeAppletID, applets[0])
+    XCTAssertEqual(context.activeFavoriteID, favorites[0])
     XCTAssertEqual(pipeline.handleKeyDown(optionDigit("4"), snapshot: typingInPage), .passThrough, "no badge 4: it types")
-    XCTAssertEqual(context.activeAppletID, applets[0])
+    XCTAssertEqual(context.activeFavoriteID, favorites[0])
     let field = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: false, isEmpty: false))
     XCTAssertEqual(pipeline.handleKeyDown(optionDigit("3"), snapshot: field), .passThrough, "a native field (a rename) types")
-    XCTAssertEqual(context.activeAppletID, applets[0])
+    XCTAssertEqual(context.activeFavoriteID, favorites[0])
     _ = pipeline.handleKeyDown(down("2", .shift), snapshot: page)
-    XCTAssertEqual(context.activeAppletID, applets[0], "⇧2 isn't ⌥2")
+    XCTAssertEqual(context.activeFavoriteID, favorites[0], "⇧2 isn't ⌥2")
   }
 
-  /// A modal or a mini-window can come up while ⌥ is held: the shown numbers don't open applets there.
-  func testTheBadgesShownDontOpenAnAppletBehindAModalOrInAMiniWindow() {
-    let applets = (0..<3).map { _ in UUID() }
-    context.appletIDs = applets
-    env.keyboard.appletBadgePlaces = [0, 1, 2]
-    env.modals.present(.appletPicker)
+  /// A modal or a mini-window can come up while ⌥ is held: the shown numbers don't open favorites there.
+  func testTheBadgesShownDontOpenAFavoriteBehindAModalOrInAMiniWindow() {
+    let favorites = (0..<3).map { _ in UUID() }
+    context.favoriteIDs = favorites
+    env.keyboard.favoriteBadgePlaces = [0, 1, 2]
+    env.modals.present(.favoritePicker)
     _ = pipeline.handleKeyDown(optionDigit("2"), snapshot: typingInPage)
-    XCTAssertNil(context.activeAppletID, "behind a modal")
+    XCTAssertNil(context.activeFavoriteID, "behind a modal")
     env.modals.dismiss()
     let mini = KeyboardFocusSnapshot(window: .miniWindow(tabID: UUID()), responder: .webContent(.primary), editableFocused: true)
     _ = pipeline.handleKeyDown(optionDigit("2"), snapshot: mini)
-    XCTAssertNil(context.activeAppletID, "in a mini-window")
+    XCTAssertNil(context.activeFavoriteID, "in a mini-window")
     XCTAssertEqual(pipeline.handleKeyDown(optionDigit("2"), snapshot: typingInPage), .consume)
-    XCTAssertEqual(context.activeAppletID, applets[1])
+    XCTAssertEqual(context.activeFavoriteID, favorites[1])
   }
 
   /// The sidebar can go while ⌥ is held with the badges on screen: their numbers then type again in a page's text field,
   /// and come back with the sidebar.
-  func testTheBadgesShownDontOpenAnAppletOnceTheSidebarIsHidden() {
-    let applets = (0..<3).map { _ in UUID() }
-    context.appletIDs = applets
-    env.keyboard.appletBadgePlaces = [0, 1, 2]
+  func testTheBadgesShownDontOpenAFavoriteOnceTheSidebarIsHidden() {
+    let favorites = (0..<3).map { _ in UUID() }
+    context.favoriteIDs = favorites
+    env.keyboard.favoriteBadgePlaces = [0, 1, 2]
     context.chrome.leftPanelShowing = false
     XCTAssertEqual(pipeline.handleKeyDown(optionDigit("2"), snapshot: typingInPage), .passThrough, "it types")
-    XCTAssertNil(context.activeAppletID)
+    XCTAssertNil(context.activeFavoriteID)
     context.chrome.leftPanelShowing = true
     XCTAssertEqual(pipeline.handleKeyDown(optionDigit("2"), snapshot: typingInPage), .consume)
-    XCTAssertEqual(context.activeAppletID, applets[1])
+    XCTAssertEqual(context.activeFavoriteID, favorites[1])
   }
 
   /// ⌥1–⌥6 give way to a command the user put on those keys (remapped commands move to the end of the mapping).
   func testARemappedCommandOnOptionTwoKeepsItAndItsPlaceGetsNoBadge() {
-    context.appletIDs = (0..<3).map { _ in UUID() }
+    context.favoriteIDs = (0..<3).map { _ in UUID() }
     XCTAssertTrue(env.shortcuts.isDefaultMapping, "no remaps: the defaults")
     env.shortcuts.setShortcuts([Shortcut("2", .option)], for: .doneMainPage)
     XCTAssertEqual(pipeline.handleKeyDown(optionDigit("2"), snapshot: page), .consume)
     XCTAssertEqual(env.lastExecutedCommandID, .doneMainPage)
-    XCTAssertNil(context.activeAppletID)
-    XCTAssertEqual(env.appletShortcutPlaces(), [0, 2])
+    XCTAssertNil(context.activeFavoriteID)
+    XCTAssertEqual(env.favoriteShortcutPlaces(), [0, 2])
     XCTAssertEqual(env.shortcuts.standardMapping.ids.suffix(6), DefaultShortcuts.yielding[...], "after the remapped command")
   }
 
   func testGermanBadgesLeaveOptionFiveToTheLastAccessedPages() {
     env.shortcuts.setKeyboardLayout("com.apple.keylayout.German")
-    context.appletIDs = (0..<6).map { _ in UUID() }
-    env.keyboard.appletBadgePlaces = env.appletShortcutPlaces()
-    XCTAssertEqual(env.keyboard.appletBadgePlaces, [0, 1, 2, 3])
+    context.favoriteIDs = (0..<6).map { _ in UUID() }
+    env.keyboard.favoriteBadgePlaces = env.favoriteShortcutPlaces()
+    XCTAssertEqual(env.keyboard.favoriteBadgePlaces, [0, 1, 2, 3])
     XCTAssertEqual(pipeline.handleKeyDown(optionDigit("5"), snapshot: page), .consume)
     XCTAssertEqual(env.lastExecutedCommandID, .previousLastAccessedPage)
     XCTAssertEqual(pipeline.handleKeyDown(optionDigit("5"), snapshot: typingInPage), .passThrough, "⌥5 types [ there")
-    XCTAssertNil(context.activeAppletID)
+    XCTAssertNil(context.activeFavoriteID)
   }
 
   func testTheKeysLabelDecidesNotItsUSPosition() {
@@ -1904,16 +1904,16 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertFalse(context.log.contains("handlePopup(close)"), "Modern leaves ⌘W Peek-only")
     context.popupModalTabID = nil
 
-    // Remapping an applet away from its ⌥+place digit excludes it from ⌥ badge places and stops ⌥1 from launching it.
-    context.appletIDs = [UUID(), UUID()]
-    env.shortcuts.setShortcuts([Shortcut("1", [.option, .command])], for: .goToApplet(0))
-    XCTAssertFalse(env.appletShortcutPlaces().contains(0), "remapped modifier excludes applet from ⌥ badges")
-    env.shortcuts.setShortcuts([Shortcut("7", .option)], for: .goToApplet(0))
-    XCTAssertFalse(env.appletShortcutPlaces().contains(0), "remapped digit excludes applet from its place badge")
-    env.shortcuts.setShortcuts([Shortcut("1", [.option, .command])], for: .goToApplet(0))
-    env.keyboard.appletBadgePlaces = [0, 1]
+    // Remapping a favorite away from its ⌥+place digit excludes it from ⌥ badge places and stops ⌥1 from launching it.
+    context.favoriteIDs = [UUID(), UUID()]
+    env.shortcuts.setShortcuts([Shortcut("1", [.option, .command])], for: .goToFavorite(0))
+    XCTAssertFalse(env.favoriteShortcutPlaces().contains(0), "remapped modifier excludes applet from ⌥ badges")
+    env.shortcuts.setShortcuts([Shortcut("7", .option)], for: .goToFavorite(0))
+    XCTAssertFalse(env.favoriteShortcutPlaces().contains(0), "remapped digit excludes applet from its place badge")
+    env.shortcuts.setShortcuts([Shortcut("1", [.option, .command])], for: .goToFavorite(0))
+    env.keyboard.favoriteBadgePlaces = [0, 1]
     XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: 18, characters: "1", flags: .option), snapshot: typingInPage), .passThrough)
-    XCTAssertNil(context.activeAppletID, "⌥1 no longer launches remapped applet 0")
+    XCTAssertNil(context.activeFavoriteID, "⌥1 no longer launches remapped applet 0")
   }
 
   /// A held ⌘T opens one page (Chrome drops the repeats); a held ⌃Tab keeps going.

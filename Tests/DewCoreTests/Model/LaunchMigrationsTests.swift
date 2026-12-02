@@ -16,12 +16,12 @@ final class LaunchMigrationsTests: XCTestCase {
 
   // Ids as saving writes them (`UUID.uuidString`): loading skips any other.
   private let workspaceID = "11111111-1111-1111-1111-111111111111", tabID = "22222222-2222-2222-2222-222222222222"
-  private let appletID = "33333333-3333-3333-3333-333333333333"
+  private let favoriteID = "33333333-3333-3333-3333-333333333333"
   private let folderA = "AAAAAAAA-0000-0000-0000-000000000001", folderB = "AAAAAAAA-0000-0000-0000-000000000002"
   private let folderC = "AAAAAAAA-0000-0000-0000-000000000003"
 
   /// A profile on disk as the build before the Locked section left it (`v9-tips`): a folder locked on another Mac (its
-  /// live record taken in and left), one unlocked, one locked and then deleted, a page and an applet with a SigmaOS
+  /// live record taken in and left), one unlocked, one locked and then deleted, a page and a favorite with a SigmaOS
   /// report, and history.
   private func oldProfile(in directory: URL) throws -> URL {
     let url = directory.appendingPathComponent("Dew.sqlite")
@@ -48,7 +48,7 @@ final class LaunchMigrationsTests: XCTestCase {
       try db.execute(sql: "INSERT INTO tab (id, workspaceId, sortKey, title, createdAt, dewAgentReport) VALUES (?, ?, 0, 'Report page', 0, ?)",
                      arguments: [tabID, workspaceID, oldReport])
       try db.execute(sql: "INSERT INTO applet (id, sortKey, title, createdAt, dewAgentReport) VALUES (?, 0, 'Report applet', 0, ?)",
-                     arguments: [appletID, oldReport])
+                     arguments: [favoriteID, oldReport])
       try db.execute(sql: "INSERT INTO historyItem (url, title) VALUES ('https://example.com/', 'Example')")
       let item = db.lastInsertedRowID
       try db.execute(sql: "INSERT INTO historyVisit (itemId, visitedAt) VALUES (?, 0)", arguments: [item])
@@ -108,7 +108,7 @@ final class LaunchMigrationsTests: XCTestCase {
     let directory = try makeDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let url = try oldProfile(in: directory)
-    // v11 clears the pages' reports, then fails on the applets.
+    // v11 clears the pages' reports, then fails on the favorites.
     let pool = try DatabasePool(path: url.path)
     try pool.write { db in try db.execute(sql: "ALTER TABLE applet RENAME TO appletAside") }
     try pool.close()

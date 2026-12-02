@@ -545,7 +545,7 @@ final class AnalyticsClientTests: XCTestCase {
       .lazySearchUsed(result: "page"), .settingChanged("pagePreviews", on: false), .pageCreated(kind: "page", inSide: true), .pageClosed,
       .pageLockChanged(locked: true), .pageLockChanged(locked: false), .pageMovedToWorkspace, .splitViewOpened,
       .miniWindowOpened(fromOtherApp: false), .peekOpened, .folderCreated(divider: false), .folderMarkedDone(pages: 2),
-      .appletAdded(from: "page"), .appletRemoved, .appletOpened,
+      .favoriteAdded(from: "page"), .favoriteRemoved, .favoriteOpened,
       .workspaceCleanedUp(pages: 3), .focusModeChanged(on: true), .pictureInPictureUsed, .downloadStarted,
       .workspaceCreated(isPrivate: false), .workspaceDeleted, .workspaceArchived, .extensionInstalled, .extensionRemoved,
       .passwordSaved, .passwordFilled, .cardFilled, .suggestionAnswered(kind: "address-in-title-bar", answer: "taken"),

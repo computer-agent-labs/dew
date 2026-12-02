@@ -11,9 +11,9 @@ import Foundation
 /// are.
 ///
 /// Bookmarks (`b…`, `bf…`): each is copied once, as a new page made on Apply. One named on its own wins over its
-/// folder's; one already open (any page or applet outside a private workspace) or at the address of another copy is
+/// folder's; one already open (any page or favorite outside a private workspace) or at the address of another copy is
 /// left out with a note, as is one removed from Shelves since; a bookmark id the run never read is refused. At most
-/// `maximumBookmarkPages` copies (pages and applets) a setup. A copy takes its workspace's profile: a new
+/// `maximumBookmarkPages` copies (pages and favorites) a setup. A copy takes its workspace's profile: a new
 /// workspace's is its first open page's, else the structure's `profile`, else the default one.
 @MainActor
 public enum SetupPlanCheck {
@@ -25,7 +25,7 @@ public enum SetupPlanCheck {
   }
 
   /// The plan with its commonest slips mended before it's read (found by the setup eval): an existing folder's id given
-  /// as a plain item is that folder; an applet given as a bare site ("linear.app") or an address is `host:<site>` when
+  /// as a plain item is that folder; a favorite given as a bare site ("linear.app") or an address is `host:<site>` when
   /// it's one of the person's.
   static func mended(_ plan: SetupPlan, scope: SetupScope) -> SetupPlan {
     var plan = plan
@@ -35,16 +35,16 @@ public enum SetupPlanCheck {
         return item
       }
     }
-    if var sets = plan.applets {
+    if var sets = plan.favorites {
       for i in sets.indices {
         sets[i].items = sets[i].items.map { id in
-          if scope.applet(id) != nil || scope.page(id) != nil || id.lowercased().hasPrefix("host:") { return id }
+          if scope.favorite(id) != nil || scope.page(id) != nil || id.lowercased().hasPrefix("host:") { return id }
           let bare = id.replacingOccurrences(of: #"^[a-z]+://"#, with: "", options: .regularExpression).split(separator: "/").first.map(String.init) ?? id
           let host = SetupScope.normalizedHost(bare)
           return scope.knownHosts.contains(host) ? "host:\(host)" : id
         }
       }
-      plan.applets = sets
+      plan.favorites = sets
     }
     return plan
   }
@@ -61,8 +61,8 @@ public enum SetupPlanCheck {
   /// A new folder needs this many pages, a divider this many.
   public nonisolated static let minimumFolderPages = 4
   public nonisolated static let minimumDividerPages = 3
-  /// An applet opened within this long is one the person uses: setup keeps it.
-  public static let appletInUse: TimeInterval = 7 * 24 * 3600
+  /// A favorite opened within this long is one the person uses: setup keeps it.
+  public static let favoriteInUse: TimeInterval = 7 * 24 * 3600
 
   public static func check(_ plan: SetupPlan, scope: SetupScope, library: BrowserLibrary,
                            now: Date = Date()) -> Result<SetupChange, Failure> {
@@ -75,7 +75,7 @@ public enum SetupPlanCheck {
       guard let ws = entry.page.workspace, SetupScope.isIn(ws), library.workspaces.contains(ws) else { return false }
       // Moved by the person since setup read the library (checked again before Apply): theirs, left where it is.
       guard ws === scope.workspace(entry.workspaceID)?.workspace else { return false }
-      return entry.page.parent == nil && FolderLayout.isMain(entry.page) && !entry.page.isApplet
+      return entry.page.parent == nil && FolderLayout.isMain(entry.page) && !entry.page.isFavorite
     }
     func profile(of ws: Workspace) -> UUID { ws.profileID ?? BrowserProfile.personalID }
 
@@ -136,7 +136,7 @@ public enum SetupPlanCheck {
         }
       }
     }
-    for set in plan.applets ?? [] { for id in set.items where id.hasPrefix("p") { direct.insert(id) } }
+    for set in plan.favorites ?? [] { for id in set.items where id.hasPrefix("p") { direct.insert(id) } }
     for ws in plan.workspaces {
       var ids = ws.locked ?? []
       for item in ws.items ?? [] {
@@ -147,7 +147,7 @@ public enum SetupPlanCheck {
       }
       directBookmarks.formUnion(ids.filter(SetupScope.isBookmarkID))
     }
-    for set in plan.applets ?? [] { directBookmarks.formUnion(set.items.filter(SetupScope.isBookmarkID)) }
+    for set in plan.favorites ?? [] { directBookmarks.formUnion(set.items.filter(SetupScope.isBookmarkID)) }
 
     var placedAt: [ObjectIdentifier: String] = [:]
     func place(_ entry: SetupScope.PageEntry, as id: String, in key: String) -> BrowserTab? {
@@ -369,26 +369,26 @@ public enum SetupPlanCheck {
       problems.append("At most \(maximumNewWorkspaces) new workspaces; the plan makes \(newKeys.count).")
     }
 
-    // 3. Applets.
+    // 3. Favorites.
     var setsSeen: Set<String> = []
-    for setPlan in plan.applets ?? [] {
-      guard let set = scope.appletSet(setPlan.set) else {
+    for setPlan in plan.favorites ?? [] {
+      guard let set = scope.favoriteSet(setPlan.set) else {
         problems.append("\(setPlan.set) isn't a set of favorites of this setup.")
         continue
       }
       guard setsSeen.insert(set.id).inserted else { problems.append("\(set.id) is listed twice in applets."); continue }
-      var items: [SetupChange.AppletItem] = []
+      var items: [SetupChange.FavoriteItem] = []
       var kept: Set<ObjectIdentifier> = []
       var hosts: Set<String> = []
       for id in setPlan.items {
-        if let applet = scope.applet(id) {
-          guard applet.setID == set.id else { problems.append("\(id) is in \(applet.setID), not \(set.id)."); continue }
-          guard applet.tab.isApplet, kept.insert(ObjectIdentifier(applet.tab)).inserted else { continue }
-          items.append(.keep(applet.tab))
-          if !applet.host.isEmpty { hosts.insert(applet.host) }
+        if let favorite = scope.favorite(id) {
+          guard favorite.setID == set.id else { problems.append("\(id) is in \(favorite.setID), not \(set.id)."); continue }
+          guard favorite.tab.isFavorite, kept.insert(ObjectIdentifier(favorite.tab)).inserted else { continue }
+          items.append(.keep(favorite.tab))
+          if !favorite.host.isEmpty { hosts.insert(favorite.host) }
         } else if let entry = scope.page(id) {
           guard let page = place(entry, as: id, in: set.id) else { continue }
-          guard page.workspace?.editableAppletScope == set.scope else {
+          guard page.workspace?.editableFavoriteScope == set.scope else {
             problems.append("\(id) is on another profile than \(set.id)'s favorites.")
             continue
           }
@@ -411,14 +411,14 @@ public enum SetupPlanCheck {
           problems.append("\(id) in \(set.id) isn't a favorite, a page, a bookmark or host:<site>.")
         }
       }
-      if items.count > BrowserLibrary.maxApplets {
-        problems.append("\(set.id) can hold \(BrowserLibrary.maxApplets) favorites; the plan gives it \(items.count).")
+      if items.count > BrowserLibrary.maxFavorites {
+        problems.append("\(set.id) can hold \(BrowserLibrary.maxFavorites) favorites; the plan gives it \(items.count).")
       }
-      let removed = set.applets.compactMap { scope.applet($0)?.tab }.filter { $0.isApplet && !kept.contains(ObjectIdentifier($0)) }
-      // Applets in use stay: setup doesn't replace an applet the person is using.
-      let inUse = removed.filter { tab in tab.lastAccessed.map { now.timeIntervalSince($0) < appletInUse } ?? false }
+      let removed = set.favorites.compactMap { scope.favorite($0)?.tab }.filter { $0.isFavorite && !kept.contains(ObjectIdentifier($0)) }
+      // Favorites in use stay: setup doesn't replace a favorite the person is using.
+      let inUse = removed.filter { tab in tab.lastAccessed.map { now.timeIntervalSince($0) < favoriteInUse } ?? false }
       if !inUse.isEmpty {
-        let ids = inUse.compactMap { tab in scope.applets.first { $0.tab === tab }?.id }.joined(separator: ", ")
+        let ids = inUse.compactMap { tab in scope.favorites.first { $0.tab === tab }?.id }.joined(separator: ", ")
         problems.append("\(ids) were opened this week: keep the favorites the person uses.")
       }
       let why = clean(setPlan.why).map { String($0.prefix(maximumWhy * 2)) }
@@ -426,9 +426,9 @@ public enum SetupPlanCheck {
         problems.append("\(set.id) replaces favorites: say why in its \"why\".")
       }
       let changes = !removed.isEmpty || items.contains { if case .keep = $0 { false } else { true } }
-        || items.compactMap { if case .keep(let tab) = $0 { tab } else { nil } } != set.applets.compactMap({ scope.applet($0)?.tab })
+        || items.compactMap { if case .keep(let tab) = $0 { tab } else { nil } } != set.favorites.compactMap({ scope.favorite($0)?.tab })
       if changes {
-        change.applets.append(.init(scope: set.scope, name: set.name, items: items, removed: removed, why: why))
+        change.favorites.append(.init(scope: set.scope, name: set.name, items: items, removed: removed, why: why))
       }
     }
 
@@ -576,12 +576,12 @@ public enum SetupPlanCheck {
 
   static func note(_ change: inout SetupChange, _ note: String) { change.notes.append(note) }
 
-  /// Every address open outside private workspaces, pages and applets, as Shelves compares them: a bookmark at one of
+  /// Every address open outside private workspaces, pages and favorites, as Shelves compares them: a bookmark at one of
   /// these is open already.
   static func openAddresses(_ library: BrowserLibrary) -> Set<String> {
     var out: Set<String> = []
     for ws in library.workspaces where !ws.isPrivate { for tab in ws.tabs { if let url = tab.url { out.insert(ShelfItem.addressKey(url)) } } }
-    for tab in library.allApplets { if let url = tab.url { out.insert(ShelfItem.addressKey(url)) } }
+    for tab in library.allFavorites { if let url = tab.url { out.insert(ShelfItem.addressKey(url)) } }
     return out
   }
 

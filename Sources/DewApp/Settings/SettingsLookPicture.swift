@@ -5,7 +5,7 @@ import QuartzCore
 /// Settings › General › Theme's picture of one look, as a still (`SettingsLookPicture`, in Core Animation).
 ///
 /// Each card's picture is the setup's small live copy of the app (`SetupLookThumbnail`): a whole `PreviewWindow` (title
-/// bar, workspaces, applets, title, page) built at full size and scaled down, two of them for System. The page is made
+/// bar, workspaces, favorites, title, page) built at full size and scaled down, two of them for System. The page is made
 /// again on each opening of Settings, so five cards built six of those every time. Here the app in each window of a
 /// picture (`PreviewWindow`, cut to the picture's rect) is drawn once into an image at the picture's pixel scale (per
 /// look, appearance, width, screen scale, the Custom theme and the sidebar) and shown as that image, one layer per

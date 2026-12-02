@@ -108,7 +108,7 @@ enum ViewCountsWrites {
       w("primaryTab") { _ = $0.primaryTab }, w("secondaryTab") { _ = $0.secondaryTab }, w("tabs") { _ = $0.tabsArray },
       w("title") { _ = $0.title }, w("focusedOn") { _ = $0.liveState.focusedOn },
       w("selection") { _ = $0.liveState.selection },
-      a("shownWorkspace") { _ = $0.shownWorkspace }, a("activeApplet") { _ = $0.activeApplet },
+      a("shownWorkspace") { _ = $0.shownWorkspace }, a("activeApplet") { _ = $0.activeFavorite },
       a("displayedPrimaryTab") { _ = $0.displayedPrimaryTab }, a("displayedSecondaryTab") { _ = $0.displayedSecondaryTab },
       a("presentationHold") { _ = $0.presentationHold }, a("isFullScreen") { _ = $0.isFullScreen },
       a("isActiveWindow") { _ = $0.isActiveWindow }, a("isKeyWindow") { _ = $0.isKeyWindow },

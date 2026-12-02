@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// The column between workspaces, as desktop Spaces: the current column is the real one (`live`: the sidebar puts the
-/// column's views, applets to the list, in it; its table never laid out again while it moves); the neighbours (two each
+/// column's views, favorites to the list, in it; its table never laid out again while it moves); the neighbours (two each
 /// way) are live, read-only previews (`WorkspaceColumnPreview`) that wait just outside the column, laid out and drawn,
 /// clipped away. Each waits in a `Slot` over the column, moved aside by its layer only (AppKit never draws a view it
 /// counts as outside its ancestors).
@@ -527,7 +527,7 @@ private final class SwipeDisplayLink: NSObject {
 }
 
 /// A workspace's column as the sidebar would show it, read-only (WorkspaceSwipe.swift's `WorkspaceColumnPreview`,
-/// `WorkspaceTitlePreview`, `WorkspaceActionsPreview` and `PreviewRow`): its applets, its title, the actions row at rest, and
+/// `WorkspaceTitlePreview`, `WorkspaceActionsPreview` and `PreviewRow`): its favorites, its title, the actions row at rest, and
 /// the page rows that fit, drawn with the list's own row views (`RowContent`) in the list's row heights. Never interactive:
 /// no clicks, hovers, cursors or tooltips (it waits beside the column, over the page); never built past its size.
 @MainActor
@@ -538,7 +538,7 @@ final class WorkspaceColumnPreview: NSView {
   /// (building reads the workspace and makes the rows' observations).
   var size: CGSize { didSet { if size != oldValue { refreshSoon() } } }
   private var refreshQueued = false
-  private var applets: PreviewApplets?
+  private var favorites: PreviewFavorites?
   private let title = TitlePreview()
   private let actions = ActionsPreview()
   private var rows: [NSView] = []
@@ -606,9 +606,9 @@ final class WorkspaceColumnPreview: NSView {
     var title = TitlePreview.Info()
     var actions = ActionsPreview.Info()
     var tabs: [UUID] = []
-    var showsApplets = false
-    var applets: [UUID] = []
-    var editsApplets = false
+    var showsFavorites = false
+    var favorites: [UUID] = []
+    var editsFavorites = false
     var lockedSection = false
     var titleToList: CGFloat = 0
 
@@ -618,9 +618,9 @@ final class WorkspaceColumnPreview: NSView {
       title = TitlePreview.Info(ws)
       actions = ActionsPreview.Info(app, ws)
       tabs = ws.tabs.map(\.id)
-      showsApplets = app.actions.showsApplets(in: ws)
-      applets = app.library.applets(for: ws).map(\.id)
-      editsApplets = app.actions.editsApplets(in: ws)
+      showsFavorites = app.actions.showsFavorites(in: ws)
+      favorites = app.library.favorites(for: ws).map(\.id)
+      editsFavorites = app.actions.editsFavorites(in: ws)
       // Classic sidebar: the fixed line, or the list's own line and `titleToList` (what that reads).
       // The Agents hub's list always has the list's own line, never the fixed one.
       lockedSection = app.preferences.lockedSectionEnabled || ws.isAgents
@@ -635,17 +635,17 @@ final class WorkspaceColumnPreview: NSView {
     refreshQueued = false
     guard let workspace else { return }
     shown = Shown(app, workspace)
-    if shown.showsApplets {
-      let view = applets ?? {
-        let view = PreviewApplets(app: app)
+    if shown.showsFavorites {
+      let view = favorites ?? {
+        let view = PreviewFavorites(app: app)
         addSubview(view, positioned: .below, relativeTo: title)
-        applets = view
+        favorites = view
         return view
       }()
-      view.show(app.library.applets(for: workspace), edits: shown.editsApplets)
+      view.show(app.library.favorites(for: workspace), edits: shown.editsFavorites)
     } else {
-      applets?.removeFromSuperview()
-      applets = nil
+      favorites?.removeFromSuperview()
+      favorites = nil
     }
     title.show(shown.title)
     actions.show(shown.actions)
@@ -668,7 +668,7 @@ final class WorkspaceColumnPreview: NSView {
         view = Self.content(for: row, atTop: index == 0, app: app)?.view(reusing: nil) ?? NSView()
         // Its New Page button reads this workspace's sections, not the shown one's (`CreatePageButtonView.workspace`).
         (view as? CreatePageRow)?.workspace = workspace
-        // A page row draws as it will once its workspace is current (`\.sidebarPreview`): no applet over it, its side
+        // A page row draws as it will once its workspace is current (`\.sidebarPreview`): no favorite over it, its side
         // page shown if it has one, nothing hovered.
         (view as? TabRow)?.isPreview = true
       }
@@ -739,11 +739,11 @@ final class WorkspaceColumnPreview: NSView {
     guard workspace != nil else { return }
     let width = bounds.width
     var y: CGFloat = 0
-    // The applets, 23 pt above the title (the row on: no tile to centre on).
-    if let applets {
-      let h = applets.height(width: width)
-      applets.frame = CGRect(x: 0, y: y, width: width, height: h)
-      y += h + Sidebar.appletsToTitle
+    // The favorites, 23 pt above the title (the row on: no tile to centre on).
+    if let favorites {
+      let h = favorites.height(width: width)
+      favorites.frame = CGRect(x: 0, y: y, width: width, height: h)
+      y += h + Sidebar.favoritesToTitle
     }
     title.frame = CGRect(x: 0, y: y, width: width, height: Metrics.tabPillHeight)
     y += Metrics.tabPillHeight
@@ -776,13 +776,13 @@ final class WorkspaceColumnPreview: NSView {
 
   // MARK: Pieces
 
-  /// The applets as `Applets` draws them at rest, drawn only (`AppletsSectionView` under `sidebarPreview`): no drop
-  /// frame, test frames, tooltips, hover or drag. Each tile its favicon (18 pt, r3.8) on a light chip in the applets'
-  /// emboss; a free place's dashed "+"; no applet yet, the dashed "Add favorites +" box.
-  final class PreviewApplets: NSView {
+  /// The favorites as `Favorites` draws them at rest, drawn only (`FavoritesSectionView` under `sidebarPreview`): no drop
+  /// frame, test frames, tooltips, hover or drag. Each tile its favicon (18 pt, r3.8) on a light chip in the favorites'
+  /// emboss; a free place's dashed "+"; no favorite yet, the dashed "Add favorites +" box.
+  final class PreviewFavorites: NSView {
     private let app: AppState
-    /// The workspace's applets and whether its set takes more, handed in by the preview (from its observation).
-    private var applets: [BrowserTab] = []
+    /// The workspace's favorites and whether its set takes more, handed in by the preview (from its observation).
+    private var favorites: [BrowserTab] = []
     private var edits = false
     private var shownOnce = false
     private var tiles: [(chip: CALayer, emboss: Emboss, favicon: Favicon)] = []
@@ -813,17 +813,17 @@ final class WorkspaceColumnPreview: NSView {
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    func show(_ applets: [BrowserTab], edits: Bool) {
-      self.applets = applets
+    func show(_ favorites: [BrowserTab], edits: Bool) {
+      self.favorites = favorites
       self.edits = edits
       shownOnce = true
-      // A tile per applet, each favicon on its page (here, not in layout: a favicon's observation starts as it's given one).
-      while tiles.count > applets.count {
+      // A tile per favorite, each favicon on its page (here, not in layout: a favicon's observation starts as it's given one).
+      while tiles.count > favorites.count {
         let gone = tiles.removeLast()
         gone.chip.removeFromSuperlayer(); gone.emboss.shadow.removeFromSuperlayer(); gone.emboss.light.removeFromSuperlayer()
         gone.favicon.removeFromSuperview()
       }
-      while tiles.count < applets.count {
+      while tiles.count < favorites.count {
         let chip = StillLayer()
         chip.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "hidden": NSNull(), "bounds": NSNull(), "position": NSNull()]
         let emboss = Emboss()
@@ -836,17 +836,17 @@ final class WorkspaceColumnPreview: NSView {
         addSubview(favicon)
         tiles.append((chip, emboss, favicon))
       }
-      for (tab, tile) in zip(applets, tiles) where tile.favicon.tab !== tab { tile.favicon.tab = tab }
+      for (tab, tile) in zip(favorites, tiles) where tile.favicon.tab !== tab { tile.favicon.tab = tab }
       needsLayout = true
     }
 
-    /// `Applets.height(width:)`.
+    /// `Favorites.height(width:)`.
     func height(width: CGFloat) -> CGFloat {
       guard shownOnce else { return 0 }
-      let applets = self.applets
-      if applets.isEmpty { return AppletGrid.tileHeight }
-      let places = AppletGrid.places(applets: applets.count, fitsFour: AppletGrid.fitsFourInARow(width: width))
-      return AppletGrid.height(places: places, width: width)
+      let favorites = self.favorites
+      if favorites.isEmpty { return FavoriteGrid.tileHeight }
+      let places = FavoriteGrid.places(favorites: favorites.count, fitsFour: FavoriteGrid.fitsFourInARow(width: width))
+      return FavoriteGrid.height(places: places, width: width)
     }
 
     override func layout() {
@@ -859,11 +859,11 @@ final class WorkspaceColumnPreview: NSView {
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
       let dark = ColorMath.isDark(appearance)
-      let applets = self.applets
+      let favorites = self.favorites
       let ink = NSColor.labelColor
-      if applets.isEmpty {
-        // No applet yet: the dashed box, "Add favorites +" over "or drag a page here to add it" (11 pt), primary at 38 %.
-        let box = CGRect(x: 0, y: 0, width: bounds.width, height: AppletGrid.tileHeight)
+      if favorites.isEmpty {
+        // No favorite yet: the dashed box, "Add favorites +" over "or drag a page here to add it" (11 pt), primary at 38 %.
+        let box = CGRect(x: 0, y: 0, width: bounds.width, height: FavoriteGrid.tileHeight)
         dashes.isHidden = false
         plus.isHidden = false
         dashes.frame = bounds
@@ -905,12 +905,12 @@ final class WorkspaceColumnPreview: NSView {
       addTitle.isHidden = true
       addHint.isHidden = true
       let width = bounds.width
-      let places = AppletGrid.places(applets: applets.count, fitsFour: AppletGrid.fitsFourInARow(width: width))
-      let shownColumns = AppletGrid.shownColumns(width: width)
-      let frames = AppletGrid.frames(places: places, width: width, shownColumns: shownColumns)
+      let places = FavoriteGrid.places(favorites: favorites.count, fitsFour: FavoriteGrid.fitsFourInARow(width: width))
+      let shownColumns = FavoriteGrid.shownColumns(width: width)
+      let frames = FavoriteGrid.frames(places: places, width: width, shownColumns: shownColumns)
       let radius = Metrics.tabRowCornerRadius
-      for (index, (_, tile)) in zip(applets, tiles).enumerated() {
-        let shown = index < frames.count && AppletGrid.isShown(place: index, places: places, shownColumns: shownColumns)
+      for (index, (_, tile)) in zip(favorites, tiles).enumerated() {
+        let shown = index < frames.count && FavoriteGrid.isShown(place: index, places: places, shownColumns: shownColumns)
         tile.chip.isHidden = !shown
         tile.favicon.isHidden = !shown
         tile.emboss.update(rect: shown ? frames[index] : .zero, cornerRadius: radius, dark: dark, isOn: shown)
@@ -921,12 +921,12 @@ final class WorkspaceColumnPreview: NSView {
         tile.favicon.frame = CGRect(x: frame.midX - 9, y: frame.midY - 9, width: 18, height: 18)
       }
       // A free place: the dashed "+" (13 pt, primary at 28 %), when this set can take more.
-      let showPlus = places > applets.count && edits
-        && AppletGrid.isShown(place: applets.count, places: places, shownColumns: shownColumns) && applets.count < frames.count
+      let showPlus = places > favorites.count && edits
+        && FavoriteGrid.isShown(place: favorites.count, places: places, shownColumns: shownColumns) && favorites.count < frames.count
       dashes.isHidden = !showPlus
       plus.isHidden = !showPlus
       if showPlus {
-        let slot = frames[applets.count]
+        let slot = frames[favorites.count]
         dashes.frame = bounds
         dashes.path = Shapes.continuous(slot.insetBy(dx: 0.5, dy: 0.5), radius: radius - 0.5)
         dashes.strokeColor = ink.opacity(0.2).cgColor(in: appearance)

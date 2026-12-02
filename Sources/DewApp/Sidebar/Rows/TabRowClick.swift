@@ -5,7 +5,7 @@ extension AppState {
   /// A click on a page's row (TabRow): ⌘ toggles it in the selection, ⇧ extends the selection to it; a pop-up page
   /// shows its pop-up; a side page shows in the side pane (or toggles it, or takes the focus); the current main page
   /// takes the focus; any other page is gone to.
-  func clickTabRow(_ tab: BrowserTab, appletOpen: Bool) {
+  func clickTabRow(_ tab: BrowserTab, favoriteOpen: Bool) {
     // Tips: a click that brings another page to the front is a pointer switch (whichever branch below does it).
     let before = focusedTab?.id
     defer { noteSidebarClick(before: before) }
@@ -51,7 +51,7 @@ extension AppState {
       actions.goToTab(tab)
       return
     }
-    if tab.isPrimary && inPlace && !appletOpen {
+    if tab.isPrimary && inPlace && !favoriteOpen {
       workspace.liveState.focusedOn = .primary
       syncEngineVisibility()
       return

@@ -250,10 +250,10 @@ public enum DefaultShortcuts {
       (.keepPopupAsPage, Shortcut(.rightArrow, .option)),
       (.keepPopupAsPage, Shortcut(">", .shift, layerBehind: true)),
     ]
-    // ⌥1–⌥6: the current workspace's applets, in tile order. Last, so they give way to any other command on those keys
+    // ⌥1–⌥6: the current workspace's favorites, in tile order. Last, so they give way to any other command on those keys
     // (⌥[ / ⌥], which the German and Nordic layout tables turn into ⌥5 / ⌥6; `yielding`).
-    for index in 0..<BrowserLibrary.maxApplets {
-      pairs.append((.goToApplet(index), Shortcut(Character("\(index + 1)"), .option)))
+    for index in 0..<BrowserLibrary.maxFavorites {
+      pairs.append((.goToFavorite(index), Shortcut(Character("\(index + 1)"), .option)))
     }
     return pairs
   }()
@@ -408,15 +408,15 @@ public enum DefaultShortcuts {
       (.keepPopupAsPage, Shortcut(">", .shift, layerBehind: true)),
       (.keepPopupAsPage, Shortcut("o", .command)),
     ]
-    for index in 0..<BrowserLibrary.maxApplets {
-      pairs.append((.goToApplet(index), Shortcut(Character("\(index + 1)"), .option)))
+    for index in 0..<BrowserLibrary.maxFavorites {
+      pairs.append((.goToFavorite(index), Shortcut(Character("\(index + 1)"), .option)))
     }
     return pairs
   }()
 
   /// Commands whose default shortcuts give way to every other command's (dispatch is first match): kept at the end of a
   /// mapping unless remapped (`ShortcutStore.rebuild`).
-  public static let yielding: [CommandID] = (0..<BrowserLibrary.maxApplets).map(CommandID.goToApplet)
+  public static let yielding: [CommandID] = (0..<BrowserLibrary.maxFavorites).map(CommandID.goToFavorite)
 
   /// `mapping` with the `yielding` commands (not in `except`) moved to its end, in their order.
   static func yieldingLast(_ mapping: ShortcutMapping, except: Set<CommandID> = []) -> ShortcutMapping {
@@ -580,7 +580,7 @@ public enum DefaultShortcuts {
     .newWindow, .newPrivateWindow, .searchFromAnyApp,
     // Its address is edited there (⌥Space, ⌘L) and M opens its workspace list.
     .editMainPageLink, .editActivePageLink, .moveMainPage,
-    // Picture in Picture of its page: an applet popped out plays its video there.
+    // Picture in Picture of its page: a favorite popped out plays its video there.
     .togglePipInMainPage,
     // Close Window (⇧⌘W) closes the mini-window, as its close light does (`AppState.closeWindow`): the key did nothing
     // there, and the menu's Close Window closed the browser window behind it.

@@ -2,11 +2,11 @@ import GRDB
 import XCTest
 @testable import DewCore
 
-/// Applets: pinning moves a page out of its workspace, unpinning puts it at the bottom of
+/// Favorites: pinning moves a page out of its workspace, unpinning puts it at the bottom of
 /// the current one, one live page for every shared-profile workspace, shown in the main pane until the user goes to a
 /// page or another workspace.
 @MainActor
-final class AppletActionsTests: XCTestCase {
+final class FavoriteActionsTests: XCTestCase {
   private var library: BrowserLibrary!
   private var ws: Workspace!
   private var other: Workspace!
@@ -27,33 +27,33 @@ final class AppletActionsTests: XCTestCase {
     Fixture.tab("https://\(n).com", title: n, in: workspace ?? ws, parent: parent)
   }
 
-  func testPinningTheShownPageMovesItOutAndKeepsItOnScreenAsTheOpenApplet() {
+  func testFavoritingTheShownPageMovesItOutAndKeepsItOnScreenAsTheOpenFavorite() {
     let a = tab("a"), b = tab("b"), c = tab("c")
     actions.goToTab(b)
-    XCTAssertTrue(actions.pinAsApplet(b))
+    XCTAssertTrue(actions.makeFavorite(b))
     XCTAssertEqual(ws.tabs.map(\.title), ["a", "c"], "the page left its workspace")
     XCTAssertNil(b.workspace)
-    XCTAssertTrue(b.isApplet)
-    XCTAssertEqual(library.applets(in: .shared), [b])
-    XCTAssertEqual(b.appletOrigin, AppletOrigin(workspaceID: ws.id, previousTabID: a.id), "where it was")
-    XCTAssertTrue(library.activeApplet === b, "the page on screen stays on screen, now as the applet")
+    XCTAssertTrue(b.isFavorite)
+    XCTAssertEqual(library.favorites(in: .shared), [b])
+    XCTAssertEqual(b.favoriteOrigin, FavoriteOrigin(workspaceID: ws.id, previousTabID: a.id), "where it was")
+    XCTAssertTrue(library.activeFavorite === b, "the page on screen stays on screen, now as the applet")
     XCTAssertTrue(ws.primaryTab === c, "the workspace's page underneath is the next one")
     XCTAssertFalse(c.isActiveInTabList, "pseudo-active while the applet is shown")
     XCTAssertTrue(c.isPrimary)
   }
 
-  func testPinningAPageInTheBackgroundDoesNotOpenIt() {
+  func testFavoritingAPageInTheBackgroundDoesNotOpenIt() {
     let a = tab("a"), b = tab("b")
     actions.goToTab(a)
-    XCTAssertTrue(actions.pinAsApplet(b))
-    XCTAssertNil(library.activeApplet)
+    XCTAssertTrue(actions.makeFavorite(b))
+    XCTAssertNil(library.activeFavorite)
     XCTAssertTrue(ws.primaryTab === a)
     XCTAssertTrue(a.isActiveInTabList)
   }
 
-  func testPinningAParentOutdentsItsSubpagesInPlace() {
+  func testFavoritingAParentOutdentsItsSubpagesInPlace() {
     let a = tab("a"), a1 = tab("a1", parent: a), a2 = tab("a2", parent: a), b = tab("b")
-    XCTAssertTrue(actions.pinAsApplet(a))
+    XCTAssertTrue(actions.makeFavorite(a))
     XCTAssertEqual(ws.tabs.map(\.title), ["a1", "a2", "b"])
     XCTAssertNil(a1.parent)
     XCTAssertNil(a2.parent)
@@ -61,53 +61,53 @@ final class AppletActionsTests: XCTestCase {
     _ = b
   }
 
-  func testOnlyRealPagesCanBePinnedUpToSixPerSetAndNoneInPrivateWorkspaces() {
+  func testOnlyRealPagesCanBeFavoritesUpToSixPerSetAndNoneInPrivateWorkspaces() {
     let incognito = Fixture.workspace("Private", in: library)
     incognito.isPrivate = true
-    XCTAssertFalse(actions.canPinAsApplet(tab("p", in: incognito)), "private")
-    XCTAssertFalse(actions.showsApplets(in: incognito))
-    XCTAssertTrue(actions.showsApplets(in: ws))
+    XCTAssertFalse(actions.canMakeFavorite(tab("p", in: incognito)), "private")
+    XCTAssertFalse(actions.showsFavorites(in: incognito))
+    XCTAssertTrue(actions.showsFavorites(in: ws))
     let newPage = actions.createTab(in: ws, url: BrowserTab.newPageURL)!
-    XCTAssertFalse(actions.canPinAsApplet(newPage), "New Page")
-    for i in 0..<6 { XCTAssertTrue(actions.pinAsApplet(tab("p\(i)"))) }
-    XCTAssertEqual(actions.appletPlacesLeft, 0)
+    XCTAssertFalse(actions.canMakeFavorite(newPage), "New Page")
+    for i in 0..<6 { XCTAssertTrue(actions.makeFavorite(tab("p\(i)"))) }
+    XCTAssertEqual(actions.favoritePlacesLeft, 0)
     let seventh = tab("seventh")
-    XCTAssertFalse(actions.canPinAsApplet(seventh), "full")
-    XCTAssertFalse(actions.pinAsApplet(seventh))
-    XCTAssertNil(actions.addApplet(url: URL(string: "https://x.com")!))
-    XCTAssertEqual(library.applets(in: .shared).count, 6)
+    XCTAssertFalse(actions.canMakeFavorite(seventh), "full")
+    XCTAssertFalse(actions.makeFavorite(seventh))
+    XCTAssertNil(actions.addFavorite(url: URL(string: "https://x.com")!))
+    XCTAssertEqual(library.favorites(in: .shared).count, 6)
     let separate = Fixture.workspace("Separate", in: library)
     separate.profileID = separate.id
-    XCTAssertTrue(actions.canPinAsApplet(tab("s", in: separate)), "a workspace with its own profile has its own six places")
-    XCTAssertEqual(actions.appletPlacesLeft(in: separate), 6)
+    XCTAssertTrue(actions.canMakeFavorite(tab("s", in: separate)), "a workspace with its own profile has its own six places")
+    XCTAssertEqual(actions.favoritePlacesLeft(in: separate), 6)
   }
 
   func testAWorkspaceWithItsOwnProfileHasItsOwnSet() {
-    let shared = actions.addApplet(url: URL(string: "https://linear.app")!, open: false)!
+    let shared = actions.addFavorite(url: URL(string: "https://linear.app")!, open: false)!
     let separate = Fixture.workspace("Separate", in: library)
     separate.profileID = separate.id
     let mine = tab("mine", in: separate)
-    XCTAssertTrue(actions.pinAsApplet(mine))
-    XCTAssertEqual(mine.appletScope, .profile(separate.id))
-    XCTAssertEqual(library.applets(for: separate), [mine])
-    XCTAssertEqual(library.applets(for: ws), [shared], "the shared set doesn't have it")
-    XCTAssertEqual(library.applets(for: other), [shared], "every shared-profile workspace has the shared set")
+    XCTAssertTrue(actions.makeFavorite(mine))
+    XCTAssertEqual(mine.favoriteScope, .profile(separate.id))
+    XCTAssertEqual(library.favorites(for: separate), [mine])
+    XCTAssertEqual(library.favorites(for: ws), [shared], "the shared set doesn't have it")
+    XCTAssertEqual(library.favorites(for: other), [shared], "every shared-profile workspace has the shared set")
     // Opened from a workspace that doesn't show its set (a notification click): it goes to one that does.
-    actions.goToApplet(mine)
+    actions.goToFavorite(mine)
     XCTAssertTrue(library.currentWorkspace === separate)
-    XCTAssertTrue(library.activeApplet === mine)
-    actions.goToApplet(shared)
-    XCTAssertEqual(library.currentWorkspace?.appletScope, .shared)
-    XCTAssertTrue(library.activeApplet === shared)
+    XCTAssertTrue(library.activeFavorite === mine)
+    actions.goToFavorite(shared)
+    XCTAssertEqual(library.currentWorkspace?.favoriteScope, .shared)
+    XCTAssertTrue(library.activeFavorite === shared)
     // Separate Profiles off: the shared set; the own set is kept for when it's on again.
     actions.goToWorkspace(separate)
-    actions.goToApplet(mine)
+    actions.goToFavorite(mine)
     actions.editWorkspace(separate, ownProfile: false)
-    XCTAssertNil(library.activeApplet, "its own applet closes")
-    XCTAssertEqual(library.applets(for: separate), [shared])
-    XCTAssertEqual(library.applets(in: .profile(separate.id)), [mine])
+    XCTAssertNil(library.activeFavorite, "its own applet closes")
+    XCTAssertEqual(library.favorites(for: separate), [shared])
+    XCTAssertEqual(library.favorites(in: .profile(separate.id)), [mine])
     actions.editWorkspace(separate, ownProfile: true)
-    XCTAssertEqual(library.applets(for: separate), [mine])
+    XCTAssertEqual(library.favorites(for: separate), [mine])
   }
 
   func testPickingAnAppThatIsOpenPinsThatPageOutOfTheList() {
@@ -117,32 +117,32 @@ final class AppletActionsTests: XCTestCase {
     gh1.lastAccessed = Date().addingTimeInterval(-600)
     gh2.lastAccessed = Date().addingTimeInterval(-60)
     actions.goToTab(other)
-    let github = AppletPicker.sections(query: "github", history: [], pinnedURLs: []).first!.choices.first { $0.name == "GitHub" }!
-    let applet = actions.addApplet(github)
-    XCTAssertTrue(applet === gh2, "the most recently used GitHub page")
-    XCTAssertTrue(gh2.isApplet)
+    let github = FavoritePicker.sections(query: "github", history: [], favoriteURLs: []).first!.choices.first { $0.name == "GitHub" }!
+    let favorite = actions.addFavorite(github)
+    XCTAssertTrue(favorite === gh2, "the most recently used GitHub page")
+    XCTAssertTrue(gh2.isFavorite)
     XCTAssertEqual(ws.tabs.map(\.title), ["old", "other"], "out of the list: no duplicate")
-    XCTAssertTrue(library.activeApplet === gh2, "and opened")
-    // Nothing open for it: a new applet.
-    let figma = AppletPicker.sections(query: "figma", history: [], pinnedURLs: []).first!.choices.first { $0.name == "Figma" }!
-    let new = actions.addApplet(figma)!
+    XCTAssertTrue(library.activeFavorite === gh2, "and opened")
+    // Nothing open for it: a new favorite.
+    let figma = FavoritePicker.sections(query: "figma", history: [], favoriteURLs: []).first!.choices.first { $0.name == "Figma" }!
+    let new = actions.addFavorite(figma)!
     XCTAssertEqual(new.url?.host(), "www.figma.com")
-    XCTAssertNil(new.appletOrigin)
+    XCTAssertNil(new.favoriteOrigin)
     XCTAssertEqual(ws.tabs.count, 2)
   }
 
   func testUnpinningSlackClearsItsRecordAndPickingItAgainReusesTheWorkspacePage() {
     let slack = Fixture.tab("https://example-team.slack.com/messages/general", title: "Slack", in: ws)
-    XCTAssertTrue(actions.pinAsApplet(slack))
-    actions.unpinApplet(slack)
-    XCTAssertTrue(library.allApplets.isEmpty)
-    XCTAssertNil(slack.appletScope)
+    XCTAssertTrue(actions.makeFavorite(slack))
+    actions.unfavorite(slack)
+    XCTAssertTrue(library.allFavorites.isEmpty)
+    XCTAssertNil(slack.favoriteScope)
     XCTAssertTrue(slack.workspace === ws)
-    let choice = AppletPicker.sections(query: "slack", history: [],
-                                      pinnedURLs: library.applets(for: ws).compactMap(\.url)).last!.choices.first!
-    XCTAssertFalse(choice.isPinned)
-    XCTAssertTrue(actions.addApplet(choice) === slack)
-    XCTAssertEqual(library.allApplets, [slack])
+    let choice = FavoritePicker.sections(query: "slack", history: [],
+                                      favoriteURLs: library.favorites(for: ws).compactMap(\.url)).last!.choices.first!
+    XCTAssertFalse(choice.isFavorite)
+    XCTAssertTrue(actions.addFavorite(choice) === slack)
+    XCTAssertEqual(library.allFavorites, [slack])
     XCTAssertFalse(ws.tabs.contains(slack), "the existing Slack page moved, rather than opening a duplicate")
   }
 
@@ -152,27 +152,27 @@ final class AppletActionsTests: XCTestCase {
     let d = tab("d")
     func order() -> [String] { ws.tabs.map { ($0.parent == nil ? "" : "↳") + ($0.title ?? "") } }
 
-    XCTAssertTrue(actions.pinAsApplet(b))
-    actions.unpinApplet(b)
+    XCTAssertTrue(actions.makeFavorite(b))
+    actions.unfavorite(b)
     XCTAssertEqual(order(), ["a", "b", "c", "↳c1", "d"], "after the page it followed")
 
-    XCTAssertTrue(actions.pinAsApplet(c))
+    XCTAssertTrue(actions.makeFavorite(c))
     XCTAssertEqual(order(), ["a", "b", "c1", "d"], "its subpage stays, outdented")
-    actions.unpinApplet(c)
+    actions.unfavorite(c)
     XCTAssertEqual(order(), ["a", "b", "c", "c1", "d"])
 
-    XCTAssertTrue(actions.pinAsApplet(a))
-    actions.unpinApplet(a)
+    XCTAssertTrue(actions.makeFavorite(a))
+    actions.unfavorite(a)
     XCTAssertEqual(order(), ["a", "b", "c", "c1", "d"], "it was first")
 
-    XCTAssertTrue(actions.pinAsApplet(d))       // follows c1
+    XCTAssertTrue(actions.makeFavorite(d))       // follows c1
     ws.removeFromTabs(c1)
-    actions.unpinApplet(d)
+    actions.unfavorite(d)
     XCTAssertEqual(order(), ["a", "b", "c", "d"], "the page it followed is gone: the bottom")
 
-    XCTAssertTrue(actions.pinAsApplet(b))       // follows a
+    XCTAssertTrue(actions.makeFavorite(b))       // follows a
     actions.goToWorkspace(other)
-    actions.unpinApplet(b)
+    actions.unfavorite(b)
     XCTAssertTrue(b.workspace === ws, "back to its own workspace, even when unpinned from another")
     XCTAssertEqual(order(), ["a", "b", "c", "d"])
     XCTAssertEqual(effects.toasts.last?.title, "Back in W")
@@ -187,30 +187,30 @@ final class AppletActionsTests: XCTestCase {
     let b1 = tab("b1", parent: b), b2 = tab("b2", parent: b), b3 = tab("b3", parent: b)
     let c = tab("c")
 
-    XCTAssertTrue(actions.pinAsApplet(b2))
-    XCTAssertEqual(b2.appletOrigin, AppletOrigin(workspaceID: ws.id, previousTabID: a.id, parentTabID: b.id, previousSiblingID: b1.id))
+    XCTAssertTrue(actions.makeFavorite(b2))
+    XCTAssertEqual(b2.favoriteOrigin, FavoriteOrigin(workspaceID: ws.id, previousTabID: a.id, parentTabID: b.id, previousSiblingID: b1.id))
     XCTAssertEqual(order(), ["a", "b", "↳b1", "↳b3", "c"])
-    actions.unpinApplet(b2)
+    actions.unfavorite(b2)
     XCTAssertEqual(order(), ["a", "b", "↳b1", "↳b2", "↳b3", "c"], "a subpage again, after the subpage it followed")
     XCTAssertTrue(b2.parent === b)
 
-    XCTAssertTrue(actions.pinAsApplet(b1))
-    actions.unpinApplet(b1)
+    XCTAssertTrue(actions.makeFavorite(b1))
+    actions.unfavorite(b1)
     XCTAssertEqual(order(), ["a", "b", "↳b1", "↳b2", "↳b3", "c"], "it was the first")
 
-    XCTAssertTrue(actions.pinAsApplet(b3))
-    actions.unpinApplet(b3)
+    XCTAssertTrue(actions.makeFavorite(b3))
+    actions.unfavorite(b3)
     XCTAssertEqual(order(), ["a", "b", "↳b1", "↳b2", "↳b3", "c"], "it was the last")
 
-    XCTAssertTrue(actions.pinAsApplet(b2))
+    XCTAssertTrue(actions.makeFavorite(b2))
     actions.moveTab(b, relativeTo: c, isAbove: false)
     XCTAssertEqual(order(), ["a", "c", "b", "↳b1", "↳b3"])
-    actions.unpinApplet(b2)
+    actions.unfavorite(b2)
     XCTAssertEqual(order(), ["a", "c", "b", "↳b1", "↳b2", "↳b3"], "its parent moved: it follows it")
 
-    XCTAssertTrue(actions.pinAsApplet(b2))
+    XCTAssertTrue(actions.makeFavorite(b2))
     actions.removeTab(b1)
-    actions.unpinApplet(b2)
+    actions.unfavorite(b2)
     XCTAssertEqual(order(), ["a", "c", "b", "↳b3", "↳b2"], "the subpage it followed is gone: the last")
   }
 
@@ -220,13 +220,13 @@ final class AppletActionsTests: XCTestCase {
     tab("a2", parent: a)
     tab("b")
     actions.goToTab(a1)
-    XCTAssertTrue(actions.pinAsApplet(a1))
-    XCTAssertTrue(library.activeApplet === a1)
+    XCTAssertTrue(actions.makeFavorite(a1))
+    XCTAssertTrue(library.activeFavorite === a1)
     actions.toggleCollapse(a)
     XCTAssertTrue(a.collapseChildren)
-    actions.unpinApplet(a1)
+    actions.unfavorite(a1)
     XCTAssertEqual(order(), ["a", "↳a1", "↳a2", "b"])
-    XCTAssertNil(library.activeApplet)
+    XCTAssertNil(library.activeFavorite)
     XCTAssertTrue(ws.primaryTab === a1, "still on screen, now as the main page")
     XCTAssertTrue(a1.isActiveInTabList)
     XCTAssertFalse(a.collapseChildren, "its collapsed parent opens to show it")
@@ -236,15 +236,15 @@ final class AppletActionsTests: XCTestCase {
     let a = tab("a"), b = tab("b")
     let b1 = tab("b1", parent: b), b2 = tab("b2", parent: b)
     tab("c")
-    XCTAssertTrue(actions.pinAsApplet(b1))
+    XCTAssertTrue(actions.makeFavorite(b1))
     actions.makeSubtab(b)   // b and its subpages go under a (one level of subpages)
     XCTAssertEqual(order(), ["a", "↳b", "↳b2", "c"])
-    actions.unpinApplet(b1)
+    actions.unfavorite(b1)
     XCTAssertEqual(order(), ["a", "↳b", "↳b1", "↳b2", "c"], "right after its old parent, where it was")
     XCTAssertTrue(b1.parent === a)
 
-    XCTAssertTrue(actions.pinAsApplet(b2))
-    actions.unpinApplet(b2)
+    XCTAssertTrue(actions.makeFavorite(b2))
+    actions.unfavorite(b2)
     XCTAssertEqual(order(), ["a", "↳b", "↳b1", "↳b2", "c"])
     XCTAssertTrue(b2.parent === a)
   }
@@ -256,11 +256,11 @@ final class AppletActionsTests: XCTestCase {
     let b1 = tab("b1", parent: b), b2 = tab("b2", parent: b)
     tab("b3", parent: b)
     tab("c")
-    XCTAssertTrue(actions.pinAsApplet(b2))   // follows b1
+    XCTAssertTrue(actions.makeFavorite(b2))   // follows b1
     actions.removeTab(b1)
     actions.makeSubtab(b)                   // b and b3 go under a
     XCTAssertEqual(order(), ["a", "↳a1", "↳b", "↳b3", "c"])
-    actions.unpinApplet(b2)
+    actions.unfavorite(b2)
     XCTAssertEqual(order(), ["a", "↳a1", "↳b", "↳b2", "↳b3", "c"], "with its old family, not after all of a's subpages")
   }
 
@@ -270,20 +270,20 @@ final class AppletActionsTests: XCTestCase {
     actions.goToTab(a)
     actions.toggleTabInSideView(s)
     XCTAssertTrue(s1.displayInSideView, "the subpage went with it")
-    XCTAssertTrue(actions.pinAsApplet(s1))
+    XCTAssertTrue(actions.makeFavorite(s1))
     XCTAssertFalse(s1.displayInSideView)
-    actions.unpinApplet(s1)
+    actions.unfavorite(s1)
     XCTAssertTrue(s1.parent === s)
     XCTAssertTrue(s1.displayInSideView, "in its parent's list")
     XCTAssertEqual(ws.secondaryTabs, [s, s1])
     XCTAssertTrue(ws.primaryTab === a, "a side page never becomes the main page")
 
-    // Open when unpinned: it shows in the right panel.
+    // Open when notFavorites: it shows in the right panel.
     actions.goToTab(a)
-    XCTAssertTrue(actions.pinAsApplet(s1))
-    actions.goToApplet(s1)
-    actions.unpinApplet(s1)
-    XCTAssertNil(library.activeApplet)
+    XCTAssertTrue(actions.makeFavorite(s1))
+    actions.goToFavorite(s1)
+    actions.unfavorite(s1)
+    XCTAssertNil(library.activeFavorite)
     XCTAssertTrue(ws.secondaryTab === s1)
     XCTAssertTrue(ws.primaryTab === a)
     XCTAssertEqual(ws.liveState.focusedOn, .secondary)
@@ -296,9 +296,9 @@ final class AppletActionsTests: XCTestCase {
     let b1 = tab("b1", parent: b)
     tab("b2", parent: b)
     tab("o", in: other)
-    XCTAssertTrue(actions.pinAsApplet(b1))
+    XCTAssertTrue(actions.makeFavorite(b1))
     actions.moveTab(b, to: other)
-    actions.unpinApplet(b1)
+    actions.unfavorite(b1)
     XCTAssertTrue(b1.workspace === other)
     XCTAssertEqual(order(other), ["o", "b", "↳b1", "↳b2"])
     XCTAssertEqual(effects.toasts.last?.title, "Back in O")
@@ -311,22 +311,22 @@ final class AppletActionsTests: XCTestCase {
     tab("c")
 
     // Its parent was pinned too (its other subpages outdented in place): after the subpage it followed.
-    XCTAssertTrue(actions.pinAsApplet(b2))
-    XCTAssertTrue(actions.pinAsApplet(b))
+    XCTAssertTrue(actions.makeFavorite(b2))
+    XCTAssertTrue(actions.makeFavorite(b))
     XCTAssertEqual(order(), ["a", "b1", "c"])
-    actions.unpinApplet(b2)
+    actions.unfavorite(b2)
     XCTAssertEqual(order(), ["a", "b1", "b2", "c"])
     XCTAssertNil(b2.parent)
-    actions.unpinApplet(b)
+    actions.unfavorite(b)
     actions.makeSubtab(b1)
     actions.makeSubtab(b2)
     XCTAssertEqual(order(), ["a", "b", "↳b1", "↳b2", "c"])
 
     // Its parent was closed (with its other subpages): where the family was.
-    XCTAssertTrue(actions.pinAsApplet(b2))
+    XCTAssertTrue(actions.makeFavorite(b2))
     actions.removeTab(b)
     XCTAssertEqual(order(), ["a", "c"])
-    actions.unpinApplet(b2)
+    actions.unfavorite(b2)
     XCTAssertEqual(order(), ["a", "b2", "c"])
     XCTAssertNil(b2.parent)
 
@@ -336,149 +336,149 @@ final class AppletActionsTests: XCTestCase {
     actions.moveTab(d, to: 0)
     actions.moveTab(d1, to: 1)
     XCTAssertEqual(order(), ["d", "↳d1", "a", "b2", "c"])
-    XCTAssertTrue(actions.pinAsApplet(d1))
+    XCTAssertTrue(actions.makeFavorite(d1))
     actions.removeTab(d)
-    actions.unpinApplet(d1)
+    actions.unfavorite(d1)
     XCTAssertEqual(order(), ["d1", "a", "b2", "c"])
   }
 
   func testUnpinningAPinnedPageFromItsWorkspaceRestoresItsPlace() {
     let a = tab("a"), b = tab("b")
     tab("c")
-    XCTAssertTrue(actions.pinAsApplet(a))
+    XCTAssertTrue(actions.makeFavorite(a))
     actions.goToTab(b)
-    actions.unpinApplet(a)
-    XCTAssertFalse(a.isApplet)
+    actions.unfavorite(a)
+    XCTAssertFalse(a.isFavorite)
     XCTAssertTrue(a.workspace === ws)
     XCTAssertEqual(ws.tabs.map(\.title), ["a", "b", "c"], "back where it was (first)")
     XCTAssertTrue(ws.primaryTab === b, "a background applet doesn't take the main pane")
-    XCTAssertTrue(library.allApplets.isEmpty)
+    XCTAssertTrue(library.allFavorites.isEmpty)
   }
 
-  func testUnpinningTheOpenAppletKeepsItOnScreenAsTheMainPage() {
+  func testUnfavoritingTheOpenFavoriteKeepsItOnScreenAsTheMainPage() {
     tab("a")
-    let slack = actions.addApplet(url: URL(string: "https://app.slack.com/client")!, title: "Slack")!
-    XCTAssertTrue(library.activeApplet === slack, "a picked app opens at once")
-    actions.unpinApplet(slack)
-    XCTAssertNil(library.activeApplet)
+    let slack = actions.addFavorite(url: URL(string: "https://app.slack.com/client")!, title: "Slack")!
+    XCTAssertTrue(library.activeFavorite === slack, "a picked app opens at once")
+    actions.unfavorite(slack)
+    XCTAssertNil(library.activeFavorite)
     XCTAssertTrue(ws.primaryTab === slack)
     XCTAssertTrue(slack.isActiveInTabList)
     XCTAssertEqual(ws.tabs.last, slack)
   }
 
-  func testGoingToAPageOrAnotherWorkspaceClosesTheOpenApplet() {
+  func testGoingToAPageOrAnotherWorkspaceClosesTheOpenFavorite() {
     let a = tab("a"), b = tab("b")
     tab("o", in: other)
     actions.goToTab(a)
-    let applet = actions.addApplet(url: URL(string: "https://linear.app")!)!
+    let favorite = actions.addFavorite(url: URL(string: "https://linear.app")!)!
 
-    XCTAssertTrue(library.activeApplet === applet)
+    XCTAssertTrue(library.activeFavorite === favorite)
     actions.goToTab(a)
-    XCTAssertNil(library.activeApplet, "clicking the (pseudo-active) page underneath")
+    XCTAssertNil(library.activeFavorite, "clicking the (pseudo-active) page underneath")
     XCTAssertTrue(a.isActiveInTabList)
 
-    actions.goToApplet(applet)
+    actions.goToFavorite(favorite)
     actions.goToTab(b)
-    XCTAssertNil(library.activeApplet, "another page")
+    XCTAssertNil(library.activeFavorite, "another page")
     XCTAssertTrue(ws.primaryTab === b)
 
-    actions.goToApplet(applet)
+    actions.goToFavorite(favorite)
     actions.goToNextTab()
-    XCTAssertNil(library.activeApplet, "↓")
+    XCTAssertNil(library.activeFavorite, "↓")
 
-    actions.goToApplet(applet)
+    actions.goToFavorite(favorite)
     actions.newPage(openCommandBar: false)
-    XCTAssertNil(library.activeApplet, "⌘T")
+    XCTAssertNil(library.activeFavorite, "⌘T")
 
-    actions.goToApplet(applet)
+    actions.goToFavorite(favorite)
     actions.createTab(in: ws, url: URL(string: "https://new.com")!, switchToTab: true)
-    XCTAssertNil(library.activeApplet, "a new page switched to")
+    XCTAssertNil(library.activeFavorite, "a new page switched to")
 
-    actions.goToApplet(applet)
+    actions.goToFavorite(favorite)
     actions.goToWorkspace(other)
-    XCTAssertNil(library.activeApplet, "another workspace")
-    XCTAssertTrue(applet.isApplet, "still pinned")
+    XCTAssertNil(library.activeFavorite, "another workspace")
+    XCTAssertTrue(favorite.isFavorite, "still pinned")
   }
 
-  /// ⌘T from an applet, then Esc: the applet is open again over the page it was over, not a page of the list.
-  func testAnUnusedNewPageGoesBackToTheAppletItWasOpenedFrom() {
+  /// ⌘T from a favorite, then Esc: the favorite is open again over the page it was over, not a page of the list.
+  func testAnUnusedNewPageGoesBackToTheFavoriteItWasOpenedFrom() {
     tab("a"); let b = tab("b")
-    let applet = actions.addApplet(url: URL(string: "https://linear.app")!, open: false)!
+    let favorite = actions.addFavorite(url: URL(string: "https://linear.app")!, open: false)!
     actions.goToTab(b)
-    actions.goToApplet(applet)
+    actions.goToFavorite(favorite)
     let fresh = actions.newPage(openCommandBar: false)!
-    XCTAssertNil(library.activeApplet)
+    XCTAssertNil(library.activeFavorite)
     actions.removeTab(fresh, userInitiated: false, canUndo: false)
-    XCTAssertTrue(library.activeApplet === applet)
+    XCTAssertTrue(library.activeFavorite === favorite)
     XCTAssertTrue(ws.primaryTab === b, "the page under it is the one that was there")
 
     // Unpinned meanwhile: the page that was under it.
     let again = actions.newPage(openCommandBar: false)!
-    XCTAssertNil(library.activeApplet)
-    actions.unpinApplet(applet)
+    XCTAssertNil(library.activeFavorite)
+    actions.unfavorite(favorite)
     actions.removeTab(again, userInitiated: false, canUndo: false)
-    XCTAssertNil(library.activeApplet)
+    XCTAssertNil(library.activeFavorite)
     XCTAssertTrue(ws.primaryTab === b)
   }
 
-  /// A workspace with no pages: the applet alone is where ⌘T came from.
-  func testAnUnusedNewPageGoesBackToTheAppletOfAWorkspaceWithoutPages() {
-    let applet = actions.addApplet(url: URL(string: "https://linear.app")!, open: true)!
-    XCTAssertTrue(library.activeApplet === applet)
+  /// A workspace with no pages: the favorite alone is where ⌘T came from.
+  func testAnUnusedNewPageGoesBackToTheFavoriteOfAWorkspaceWithoutPages() {
+    let favorite = actions.addFavorite(url: URL(string: "https://linear.app")!, open: true)!
+    XCTAssertTrue(library.activeFavorite === favorite)
     let fresh = actions.newPage(openCommandBar: false)!
-    XCTAssertNil(library.activeApplet)
+    XCTAssertNil(library.activeFavorite)
     actions.discardNewPage(fresh)
-    XCTAssertTrue(library.activeApplet === applet)
+    XCTAssertTrue(library.activeFavorite === favorite)
     XCTAssertNil(ws.primaryTab)
     XCTAssertTrue(ws.tabs.isEmpty)
   }
 
-  /// From a page, the applet seen earlier doesn't come back.
-  func testAnUnusedNewPageOpenedFromAPageDoesNotOpenAnApplet() {
+  /// From a page, the favorite seen earlier doesn't come back.
+  func testAnUnusedNewPageOpenedFromAPageDoesNotOpenAFavorite() {
     let a = tab("a")
-    let applet = actions.addApplet(url: URL(string: "https://linear.app")!, open: false)!
-    actions.goToApplet(applet)
+    let favorite = actions.addFavorite(url: URL(string: "https://linear.app")!, open: false)!
+    actions.goToFavorite(favorite)
     actions.goToTab(a)
     let fresh = actions.newPage(openCommandBar: false)!
     actions.removeTab(fresh, userInitiated: false, canUndo: false)
-    XCTAssertNil(library.activeApplet)
+    XCTAssertNil(library.activeFavorite)
     XCTAssertTrue(ws.primaryTab === a)
   }
 
-  func testGoingToAnAppletThroughGoToTabOpensIt() {
+  func testGoingToAFavoriteThroughGoToTabOpensIt() {
     tab("a")
-    let applet = actions.addApplet(url: URL(string: "https://linear.app")!, open: false)!
-    XCTAssertNil(library.activeApplet)
-    actions.goToTab(applet)
-    XCTAssertTrue(library.activeApplet === applet)
-    XCTAssertTrue(effects.activated.last === applet)
+    let favorite = actions.addFavorite(url: URL(string: "https://linear.app")!, open: false)!
+    XCTAssertNil(library.activeFavorite)
+    actions.goToTab(favorite)
+    XCTAssertTrue(library.activeFavorite === favorite)
+    XCTAssertTrue(effects.activated.last === favorite)
   }
 
   func testAPrivateWorkspaceShowsTheSharedSetOnlyToOpen() {
     let incognito = Fixture.workspace("Private", in: library)
     incognito.isPrivate = true
-    XCTAssertFalse(actions.showsApplets(in: incognito), "no applet: its place stays empty (nothing is added there)")
-    let applet = actions.addApplet(url: URL(string: "https://linear.app")!)!
-    XCTAssertTrue(library.activeApplet === applet)
+    XCTAssertFalse(actions.showsFavorites(in: incognito), "no applet: its place stays empty (nothing is added there)")
+    let favorite = actions.addFavorite(url: URL(string: "https://linear.app")!)!
+    XCTAssertTrue(library.activeFavorite === favorite)
     actions.editWorkspace(ws, isPrivate: true)
-    XCTAssertTrue(library.activeApplet === applet, "turning Incognito on keeps the shared applet open")
-    XCTAssertEqual(library.applets(for: ws), [applet])
-    XCTAssertTrue(actions.showsApplets(in: ws))
-    XCTAssertFalse(actions.editsApplets(in: ws))
-    XCTAssertEqual(actions.appletPlacesLeft, 0)
-    XCTAssertNil(actions.addApplet(url: URL(string: "https://x.com")!))
-    XCTAssertFalse(actions.canPinAsApplet(tab("a")))
-    XCTAssertFalse(actions.canUnpinApplet(applet, into: ws))
-    actions.unpinApplet(applet)
-    XCTAssertTrue(applet.isApplet, "never unpinned into a private workspace")
-    actions.leaveApplet()
-    actions.goToApplet(applet)
+    XCTAssertTrue(library.activeFavorite === favorite, "turning Incognito on keeps the shared applet open")
+    XCTAssertEqual(library.favorites(for: ws), [favorite])
+    XCTAssertTrue(actions.showsFavorites(in: ws))
+    XCTAssertFalse(actions.editsFavorites(in: ws))
+    XCTAssertEqual(actions.favoritePlacesLeft, 0)
+    XCTAssertNil(actions.addFavorite(url: URL(string: "https://x.com")!))
+    XCTAssertFalse(actions.canMakeFavorite(tab("a")))
+    XCTAssertFalse(actions.canUnfavorite(favorite, into: ws))
+    actions.unfavorite(favorite)
+    XCTAssertTrue(favorite.isFavorite, "never unpinned into a private workspace")
+    actions.leaveFavorite()
+    actions.goToFavorite(favorite)
     XCTAssertTrue(library.currentWorkspace === ws, "opened in the private workspace")
-    XCTAssertTrue(library.activeApplet === applet)
+    XCTAssertTrue(library.activeFavorite === favorite)
   }
 
-  func testASharedAppletOpenedFromAnotherSetsWorkspaceSkipsPrivateOnes() {
-    let applet = actions.addApplet(url: URL(string: "https://linear.app")!, open: false)!
+  func testASharedFavoriteOpenedFromAnotherSetsWorkspaceSkipsPrivateOnes() {
+    let favorite = actions.addFavorite(url: URL(string: "https://linear.app")!, open: false)!
     let incognito = Fixture.workspace("Private", in: library)
     incognito.isPrivate = true
     let separate = Fixture.workspace("Separate", in: library)
@@ -487,178 +487,178 @@ final class AppletActionsTests: XCTestCase {
     other.liveState.lastAccessed = Date().addingTimeInterval(-1200)
     incognito.liveState.lastAccessed = Date()
     actions.goToWorkspace(separate)
-    actions.goToApplet(applet)
+    actions.goToFavorite(favorite)
     XCTAssertTrue(library.currentWorkspace === ws, "a notification click goes to a workspace that isn't private")
-    XCTAssertTrue(library.activeApplet === applet)
+    XCTAssertTrue(library.activeFavorite === favorite)
   }
 
-  func testAnAppletPinnedElsewhereUnpinsBackThereFromAPrivateWorkspace() {
+  func testAFavoriteFromElsewhereUnfavoritesBackThereFromAPrivateWorkspace() {
     let a = tab("a", in: other)
-    XCTAssertTrue(actions.pinAsApplet(a))
+    XCTAssertTrue(actions.makeFavorite(a))
     actions.editWorkspace(ws, isPrivate: true)
-    actions.unpinApplet(a, otherwise: ws)
+    actions.unfavorite(a, otherwise: ws)
     XCTAssertTrue(a.workspace === other, "back where it was, not into the private workspace")
   }
 
-  func testLibraryFindsAppletsById() {
+  func testLibraryFindsFavoritesById() {
     let a = tab("a")
-    XCTAssertTrue(actions.pinAsApplet(a))
+    XCTAssertTrue(actions.makeFavorite(a))
     XCTAssertTrue(library.tab(withID: a.id) === a)
     XCTAssertFalse(library.allTabs.contains(a), "applets aren't workspace pages")
   }
 
-  func testAppletTitleChangesAreRecordedAsAppletChangesNotAsLibraryChanges() {
+  func testFavoriteTitleChangesAreRecordedAsFavoriteChangesNotAsLibraryChanges() {
     let a = tab("a")
-    XCTAssertTrue(actions.pinAsApplet(a))
+    XCTAssertTrue(actions.makeFavorite(a))
     _ = library.changeLog.drain()
     a.title = "Renamed"
     let drained = library.changeLog.drain()
-    XCTAssertFalse(drained.applets.isEmpty)
+    XCTAssertFalse(drained.favorites.isEmpty)
     XCTAssertFalse(drained.library)
     XCTAssertTrue(drained.tabs.isEmpty)
   }
 
   // MARK: Reordering
 
-  private func fourApplets() -> [BrowserTab] {
+  private func fourFavorites() -> [BrowserTab] {
     ["a", "b", "c", "d"].map { name in
-      let tile = actions.addApplet(url: URL(string: "https://\(name).com")!, title: name, open: false)
+      let tile = actions.addFavorite(url: URL(string: "https://\(name).com")!, title: name, open: false)
       XCTAssertNotNil(tile, name)
       return tile!
     }
   }
 
-  func testDraggingAnAppletProjectsItAtThePlaceUnderThePointerAndDropsItThere() throws {
-    let tiles = fourApplets()
-    let session = try XCTUnwrap(AppletDragSession(draggingApplet: tiles[0]))
+  func testDraggingAFavoriteProjectsItAtThePlaceUnderThePointerAndDropsItThere() throws {
+    let tiles = fourFavorites()
+    let session = try XCTUnwrap(FavoriteDragSession(draggingFavorite: tiles[0]))
     XCTAssertEqual(session.targetIndex, 0)
     XCTAssertFalse(session.update(overPlace: 0), "over its own place: nothing moves")
     XCTAssertTrue(session.update(overPlace: 2), "over the third tile: it takes that place")
-    XCTAssertEqual(session.projected(library.applets(in: .shared)).map(\.title), ["b", "c", "a", "d"])
+    XCTAssertEqual(session.projected(library.favorites(in: .shared)).map(\.title), ["b", "c", "a", "d"])
     XCTAssertFalse(session.update(overPlace: 2), "resting there (now its own place): no change")
-    XCTAssertEqual(library.applets(in: .shared).map(\.title), ["a", "b", "c", "d"], "nothing moves before the drop")
+    XCTAssertEqual(library.favorites(in: .shared).map(\.title), ["a", "b", "c", "d"], "nothing moves before the drop")
     _ = library.changeLog.drain()
     session.drop(in: library)
-    XCTAssertEqual(library.applets(in: .shared).map(\.title), ["b", "c", "a", "d"])
-    XCTAssertFalse(library.changeLog.drain().applets.isEmpty, "stored")
+    XCTAssertEqual(library.favorites(in: .shared).map(\.title), ["b", "c", "a", "d"])
+    XCTAssertFalse(library.changeLog.drain().favorites.isEmpty, "stored")
   }
 
-  func testDraggingAnAppletBackwardsAndToTheLastPlace() throws {
-    let tiles = fourApplets()
-    let back = try XCTUnwrap(AppletDragSession(draggingApplet: tiles[3]))
+  func testDraggingAFavoriteBackwardsAndToTheLastPlace() throws {
+    let tiles = fourFavorites()
+    let back = try XCTUnwrap(FavoriteDragSession(draggingFavorite: tiles[3]))
     back.update(overPlace: 1)
-    XCTAssertEqual(back.projected(library.applets(in: .shared)).map(\.title), ["a", "d", "b", "c"])
+    XCTAssertEqual(back.projected(library.favorites(in: .shared)).map(\.title), ["a", "d", "b", "c"])
     back.drop(in: library)
-    XCTAssertEqual(library.applets(in: .shared).map(\.title), ["a", "d", "b", "c"])
-    let last = try XCTUnwrap(AppletDragSession(draggingApplet: tiles[0]))
+    XCTAssertEqual(library.favorites(in: .shared).map(\.title), ["a", "d", "b", "c"])
+    let last = try XCTUnwrap(FavoriteDragSession(draggingFavorite: tiles[0]))
     last.update(overPlace: 3)
     last.drop(in: library)
-    XCTAssertEqual(library.applets(in: .shared).map(\.title), ["d", "b", "c", "a"])
+    XCTAssertEqual(library.favorites(in: .shared).map(\.title), ["d", "b", "c", "a"])
   }
 
-  func testTheDraggedAppletsProjectionLeavesOtherSetsAlone() throws {
-    let tiles = fourApplets()
-    let session = try XCTUnwrap(AppletDragSession(draggingApplet: tiles[1]))
+  func testTheDraggedFavoritesProjectionLeavesOtherSetsAlone() throws {
+    let tiles = fourFavorites()
+    let session = try XCTUnwrap(FavoriteDragSession(draggingFavorite: tiles[1]))
     session.update(overPlace: 3)
     let otherSet = [Fixture.tab("https://x.com", title: "x", in: other)]
     XCTAssertEqual(session.projected(otherSet).map(\.title), ["x"])
-    XCTAssertNil(AppletDragSession(draggingApplet: tab("page")), "a page isn't an applet")
+    XCTAssertNil(FavoriteDragSession(draggingFavorite: tab("page")), "a page isn't an applet")
   }
 
   // MARK: Unpinning by drag (the page goes where it's dropped)
 
-  /// The applet as a page drag over the list, with its slot (what `DragController` builds off the tiles).
-  private func listDrag(_ applet: BrowserTab, slot: DropSlot?, sub: Bool = false, target: SidebarDropTarget? = nil) -> TabDragSession {
-    let session = TabDragSession(draggingTab: applet)
+  /// The favorite as a page drag over the list, with its slot (what `DragController` builds off the tiles).
+  private func listDrag(_ favorite: BrowserTab, slot: DropSlot?, sub: Bool = false, target: SidebarDropTarget? = nil) -> TabDragSession {
+    let session = TabDragSession(draggingTab: favorite)
     session.draggedPosition = slot
     session.draggedIsSubTab = sub
     session.hoveredTarget = target
     return session
   }
 
-  func testDraggedOffTheTilesAnAppletIsUnpinnedWhereItIsDroppedNotWhereItCameFrom() {
+  func testDraggedOffTheTilesAFavoriteIsUnfavoritedWhereItIsDroppedNotWhereItCameFrom() {
     let a = tab("a")
     tab("b")
     let c = tab("c")
-    XCTAssertTrue(actions.pinAsApplet(a))
+    XCTAssertTrue(actions.makeFavorite(a))
     XCTAssertEqual(ws.tabs.map(\.title), ["b", "c"])
-    let outcome = TabDropResolver.dropAppletOnList(listDrag(a, slot: DropSlot(tab: c, above: false)), in: ws, actions: actions)
-    XCTAssertEqual(outcome, .unpinnedApplet)
-    XCTAssertFalse(a.isApplet)
-    XCTAssertTrue(library.applets(in: .shared).isEmpty)
+    let outcome = TabDropResolver.dropFavoriteOnList(listDrag(a, slot: DropSlot(tab: c, above: false)), in: ws, actions: actions)
+    XCTAssertEqual(outcome, .unfavorited)
+    XCTAssertFalse(a.isFavorite)
+    XCTAssertTrue(library.favorites(in: .shared).isEmpty)
     XCTAssertEqual(ws.tabs.map(\.title), ["b", "c", "a"], "below c, where it was dropped (Unpin would put it first)")
-    XCTAssertNil(a.appletOrigin)
+    XCTAssertNil(a.favoriteOrigin)
   }
 
   func testDroppedIndentedItBecomesASubpageAndAmongSidePagesASidePage() {
     let a = tab("a"), b = tab("b"), s = tab("s")
     actions.toggleTabInSideView(s)
     XCTAssertTrue(s.displayInSideView)
-    let x = actions.addApplet(url: URL(string: "https://x.com")!, title: "x", open: false)!
-    TabDropResolver.dropAppletOnList(listDrag(x, slot: DropSlot(tab: a, above: false), sub: true), in: ws, actions: actions)
+    let x = actions.addFavorite(url: URL(string: "https://x.com")!, title: "x", open: false)!
+    TabDropResolver.dropFavoriteOnList(listDrag(x, slot: DropSlot(tab: a, above: false), sub: true), in: ws, actions: actions)
     XCTAssertTrue(x.parent === a, "indented below a: its subpage")
     XCTAssertEqual(ws.primaryTabs.map(\.title), ["a", "x", "b"])
-    let y = actions.addApplet(url: URL(string: "https://y.com")!, title: "y", open: false)!
-    TabDropResolver.dropAppletOnList(listDrag(y, slot: DropSlot(tab: s, above: true)), in: ws, actions: actions)
+    let y = actions.addFavorite(url: URL(string: "https://y.com")!, title: "y", open: false)!
+    TabDropResolver.dropFavoriteOnList(listDrag(y, slot: DropSlot(tab: s, above: true)), in: ws, actions: actions)
     XCTAssertTrue(y.displayInSideView, "among the side pages: a side page")
     XCTAssertEqual(ws.secondaryTabs.map(\.title), ["y", "s"])
   }
 
   func testDroppedOnAnEmptySideSectionItBecomesASidePage() {
     tab("a")
-    let x = actions.addApplet(url: URL(string: "https://x.com")!, title: "x", open: false)!
-    TabDropResolver.dropAppletOnList(listDrag(x, slot: nil, target: .emptyArea(.side)), in: ws, actions: actions)
-    XCTAssertFalse(x.isApplet)
+    let x = actions.addFavorite(url: URL(string: "https://x.com")!, title: "x", open: false)!
+    TabDropResolver.dropFavoriteOnList(listDrag(x, slot: nil, target: .emptyArea(.side)), in: ws, actions: actions)
+    XCTAssertFalse(x.isFavorite)
     XCTAssertTrue(x.displayInSideView)
   }
 
   func testNoPlaceOrAnotherSetLeavesItPinned() {
-    let x = actions.addApplet(url: URL(string: "https://x.com")!, title: "x", open: false)!
-    XCTAssertEqual(TabDropResolver.dropAppletOnList(listDrag(x, slot: nil), in: ws, actions: actions), .cancelled)
+    let x = actions.addFavorite(url: URL(string: "https://x.com")!, title: "x", open: false)!
+    XCTAssertEqual(TabDropResolver.dropFavoriteOnList(listDrag(x, slot: nil), in: ws, actions: actions), .cancelled)
     other.profileID = other.id
     let o = tab("o", in: other)
-    XCTAssertEqual(TabDropResolver.dropAppletOnList(listDrag(x, slot: DropSlot(tab: o, above: true)), in: other, actions: actions), .cancelled,
+    XCTAssertEqual(TabDropResolver.dropFavoriteOnList(listDrag(x, slot: DropSlot(tab: o, above: true)), in: other, actions: actions), .cancelled,
                    "a workspace with its own set")
-    XCTAssertTrue(x.isApplet)
-    XCTAssertEqual(library.applets(in: .shared), [x])
+    XCTAssertTrue(x.isFavorite)
+    XCTAssertEqual(library.favorites(in: .shared), [x])
   }
 
   func testAnArchivedWorkspaceLeavesItPinnedWithItsOrigin() throws {
     let a = tab("a")
     _ = tab("b")
-    XCTAssertTrue(actions.pinAsApplet(a))
-    let origin = try XCTUnwrap(a.appletOrigin)
+    XCTAssertTrue(actions.makeFavorite(a))
+    let origin = try XCTUnwrap(a.favoriteOrigin)
     ws.archivedTimestamp = Date()
-    actions.unpinApplet(a, into: ws)
-    XCTAssertTrue(a.isApplet, "an archived workspace can't take it")
-    XCTAssertEqual(a.appletOrigin, origin, "and it still goes back where it was with Unpin")
+    actions.unfavorite(a, into: ws)
+    XCTAssertTrue(a.isFavorite, "an archived workspace can't take it")
+    XCTAssertEqual(a.favoriteOrigin, origin, "and it still goes back where it was with Unpin")
   }
 
-  func testTheOpenAppletDroppedInTheListStaysOnScreenAsThePage() {
+  func testTheOpenFavoriteDroppedInTheListStaysOnScreenAsThePage() {
     let a = tab("a"), b = tab("b")
     actions.goToTab(a)
-    let x = actions.addApplet(url: URL(string: "https://x.com")!, title: "x")!
-    XCTAssertTrue(library.activeApplet === x)
-    TabDropResolver.dropAppletOnList(listDrag(x, slot: DropSlot(tab: b, above: true)), in: ws, actions: actions)
-    XCTAssertNil(library.activeApplet)
+    let x = actions.addFavorite(url: URL(string: "https://x.com")!, title: "x")!
+    XCTAssertTrue(library.activeFavorite === x)
+    TabDropResolver.dropFavoriteOnList(listDrag(x, slot: DropSlot(tab: b, above: true)), in: ws, actions: actions)
+    XCTAssertNil(library.activeFavorite)
     XCTAssertTrue(ws.primaryTab === x, "still on screen, now as the main page")
     XCTAssertEqual(ws.tabs.map(\.title), ["a", "x", "b"])
   }
 
-  func testMoveAppletClampsAndRecordsOnlyARealMove() {
-    let tiles = fourApplets()
+  func testMoveFavoriteClampsAndRecordsOnlyARealMove() {
+    let tiles = fourFavorites()
     _ = library.changeLog.drain()
-    library.moveApplet(tiles[2], to: 2)
-    XCTAssertTrue(library.changeLog.drain().applets.isEmpty, "same place: nothing to store")
-    library.moveApplet(tiles[0], to: 99)
-    XCTAssertEqual(library.applets(in: .shared).map(\.title), ["b", "c", "d", "a"])
-    library.moveApplet(tiles[0], to: -3)
-    XCTAssertEqual(library.applets(in: .shared).map(\.title), ["a", "b", "c", "d"])
+    library.moveFavorite(tiles[2], to: 2)
+    XCTAssertTrue(library.changeLog.drain().favorites.isEmpty, "same place: nothing to store")
+    library.moveFavorite(tiles[0], to: 99)
+    XCTAssertEqual(library.favorites(in: .shared).map(\.title), ["b", "c", "d", "a"])
+    library.moveFavorite(tiles[0], to: -3)
+    XCTAssertEqual(library.favorites(in: .shared).map(\.title), ["a", "b", "c", "d"])
   }
 }
 
 @MainActor
-final class AppletPersistenceTests: XCTestCase {
+final class FavoritePersistenceTests: XCTestCase {
   private func makeStore() throws -> (SessionStore, BrowserLibrary, AppDatabase, BrowserActions) {
     let db = try AppDatabase.inMemory()
     let library = BrowserLibrary()
@@ -668,7 +668,7 @@ final class AppletPersistenceTests: XCTestCase {
     return (store, library, db, actions)
   }
 
-  func testAppletsRoundTripInOrderAndPinnedPagesLeaveTheTabTable() async throws {
+  func testFavoritesRoundTripInOrderAndFavoritedPagesLeaveTheTabTable() async throws {
     let (store, library, db, actions) = try makeStore()
     let ws = Fixture.workspace("W", in: library)
     library.currentWorkspace = ws
@@ -676,53 +676,53 @@ final class AppletPersistenceTests: XCTestCase {
     let b = Fixture.tab("https://b.com", title: "B", in: ws)
     Fixture.tab("https://c.com", title: "C", in: ws)
     await store.waitForWrites()
-    XCTAssertTrue(actions.pinAsApplet(b))
-    XCTAssertTrue(actions.pinAsApplet(a, at: 0))
-    let linear = actions.addApplet(url: URL(string: "https://linear.app")!, title: "Linear", open: false)!
+    XCTAssertTrue(actions.makeFavorite(b))
+    XCTAssertTrue(actions.makeFavorite(a, at: 0))
+    let linear = actions.addFavorite(url: URL(string: "https://linear.app")!, title: "Linear", open: false)!
     linear.faviconURL = URL(string: "https://linear.app/favicon.ico")
     store.flushSynchronously()
     let rows = try await db.writer.read { db in try String.fetchAll(db, sql: "SELECT title FROM tab ORDER BY sortKey") }
     XCTAssertEqual(rows, ["C"], "pinned pages have no tab row")
 
     let loaded = try SessionStore.loadLibrary(from: db)
-    let applets = loaded.applets(in: .shared)
-    XCTAssertEqual(applets.map(\.title), ["A", "B", "Linear"])
-    XCTAssertEqual(applets.map(\.id), [a.id, b.id, linear.id])
-    XCTAssertEqual(applets[2].faviconURL?.absoluteString, "https://linear.app/favicon.ico")
-    XCTAssertTrue(applets.allSatisfy { $0.isApplet && $0.workspace == nil })
-    XCTAssertEqual(applets[1].appletOrigin, AppletOrigin(workspaceID: ws.id, previousTabID: a.id))
-    XCTAssertNil(applets[2].appletOrigin)
+    let favorites = loaded.favorites(in: .shared)
+    XCTAssertEqual(favorites.map(\.title), ["A", "B", "Linear"])
+    XCTAssertEqual(favorites.map(\.id), [a.id, b.id, linear.id])
+    XCTAssertEqual(favorites[2].faviconURL?.absoluteString, "https://linear.app/favicon.ico")
+    XCTAssertTrue(favorites.allSatisfy { $0.isFavorite && $0.workspace == nil })
+    XCTAssertEqual(favorites[1].favoriteOrigin, FavoriteOrigin(workspaceID: ws.id, previousTabID: a.id))
+    XCTAssertNil(favorites[2].favoriteOrigin)
     XCTAssertEqual(loaded.workspaces.first?.tabs.map(\.title), ["C"])
-    XCTAssertNil(loaded.activeApplet, "the open applet isn't restored: launch shows the workspace's page")
+    XCTAssertNil(loaded.activeFavorite, "the open applet isn't restored: launch shows the workspace's page")
   }
 
   func testAReorderedSetIsStoredInItsNewOrder() async throws {
     let (store, library, db, actions) = try makeStore()
     let ws = Fixture.workspace("W", in: library)
     library.currentWorkspace = ws
-    let tiles = ["A", "B", "C"].map { actions.addApplet(url: URL(string: "https://\($0.lowercased()).com")!, title: $0, open: false)! }
+    let tiles = ["A", "B", "C"].map { actions.addFavorite(url: URL(string: "https://\($0.lowercased()).com")!, title: $0, open: false)! }
     store.flushSynchronously()
-    let session = try XCTUnwrap(AppletDragSession(draggingApplet: tiles[2]))
+    let session = try XCTUnwrap(FavoriteDragSession(draggingFavorite: tiles[2]))
     session.update(overPlace: 0)
     session.drop(in: library)
     store.flushSynchronously()
-    XCTAssertEqual(try SessionStore.loadLibrary(from: db).applets(in: .shared).map(\.title), ["C", "A", "B"])
+    XCTAssertEqual(try SessionStore.loadLibrary(from: db).favorites(in: .shared).map(\.title), ["C", "A", "B"])
   }
 
-  func testUnpinningWritesThePageBackAndEmptiesTheApplets() async throws {
+  func testUnfavoritingWritesThePageBackAndEmptiesTheFavorites() async throws {
     let (store, library, db, actions) = try makeStore()
     let ws = Fixture.workspace("W", in: library)
     library.currentWorkspace = ws
     let a = Fixture.tab("https://a.com", title: "A", in: ws)
     Fixture.tab("https://b.com", title: "B", in: ws)
-    XCTAssertTrue(actions.pinAsApplet(a))
+    XCTAssertTrue(actions.makeFavorite(a))
     store.flushSynchronously()
-    actions.unpinApplet(a)
+    actions.unfavorite(a)
     store.flushSynchronously()
     let loaded = try SessionStore.loadLibrary(from: db)
-    XCTAssertTrue(loaded.allApplets.isEmpty)
+    XCTAssertTrue(loaded.allFavorites.isEmpty)
     XCTAssertEqual(loaded.workspaces.first?.tabs.map(\.title), ["A", "B"], "back where it was")
-    let stored = try await db.writer.read { db in try AppletRecord.fetchCount(db) }
+    let stored = try await db.writer.read { db in try FavoriteRecord.fetchCount(db) }
     XCTAssertEqual(stored, 0)
   }
 
@@ -734,34 +734,34 @@ final class AppletPersistenceTests: XCTestCase {
     let a1 = Fixture.tab("https://a1.com", title: "A1", in: ws, parent: a)
     let a2 = Fixture.tab("https://a2.com", title: "A2", in: ws, parent: a)
     Fixture.tab("https://b.com", title: "B", in: ws)
-    XCTAssertTrue(actions.pinAsApplet(a2))
+    XCTAssertTrue(actions.makeFavorite(a2))
     store.flushSynchronously()
 
     let loaded = try SessionStore.loadLibrary(from: db)
-    let applet = try XCTUnwrap(loaded.applets(in: .shared).first)
-    XCTAssertEqual(applet.appletOrigin, AppletOrigin(workspaceID: ws.id, previousTabID: nil, parentTabID: a.id, previousSiblingID: a1.id))
+    let favorite = try XCTUnwrap(loaded.favorites(in: .shared).first)
+    XCTAssertEqual(favorite.favoriteOrigin, FavoriteOrigin(workspaceID: ws.id, previousTabID: nil, parentTabID: a.id, previousSiblingID: a1.id))
     let loadedWorkspace = try XCTUnwrap(loaded.workspaces.first)
     loaded.currentWorkspace = loadedWorkspace
     let relaunched = BrowserActions(library: loaded, preferences: Preferences(defaults: UserDefaults(suiteName: "applets-db-\(UUID())")!))
-    relaunched.unpinApplet(applet)
+    relaunched.unfavorite(favorite)
     XCTAssertEqual(loadedWorkspace.tabs.map { ($0.parent == nil ? "" : "↳") + ($0.title ?? "") }, ["A", "↳A1", "↳A2", "B"])
   }
 
-  func testAnAppletAlsoStoredAsAPageStaysAPage() async throws {
+  func testAFavoriteAlsoStoredAsAPageStaysAPage() async throws {
     let (store, library, db, _) = try makeStore()
     let ws = Fixture.workspace("W", in: library)
     let a = Fixture.tab("https://a.com", title: "A", in: ws)
     store.flushSynchronously()
-    let row = AppletRecord(id: a.id.uuidString, url: a.url?.absoluteString, title: "A", createdAt: Date())
+    let row = FavoriteRecord(id: a.id.uuidString, url: a.url?.absoluteString, title: "A", createdAt: Date())
     try await db.writer.write { db in try row.insert(db) }
     let loaded = try SessionStore.loadLibrary(from: db)
-    XCTAssertTrue(loaded.allApplets.isEmpty)
+    XCTAssertTrue(loaded.allFavorites.isEmpty)
     XCTAssertEqual(loaded.workspaces.first?.tabs.count, 1)
   }
 }
 
 @MainActor
-final class AppletSetsPersistenceTests: XCTestCase {
+final class FavoriteSetsPersistenceTests: XCTestCase {
   func testEachSetIsStoredAndASetOfAGoneWorkspaceIsDropped() async throws {
     let db = try AppDatabase.inMemory()
     let library = BrowserLibrary()
@@ -774,25 +774,25 @@ final class AppletSetsPersistenceTests: XCTestCase {
     let gone = Fixture.workspace("Gone", in: library)
     gone.profileID = gone.id
     library.currentWorkspace = ws
-    XCTAssertNotNil(actions.addApplet(url: URL(string: "https://linear.app")!, open: false))
-    XCTAssertTrue(actions.pinAsApplet(Fixture.tab("https://mine.com", title: "Mine", in: separate)))
-    XCTAssertTrue(actions.pinAsApplet(Fixture.tab("https://gone.com", title: "Gone", in: gone)))
+    XCTAssertNotNil(actions.addFavorite(url: URL(string: "https://linear.app")!, open: false))
+    XCTAssertTrue(actions.makeFavorite(Fixture.tab("https://mine.com", title: "Mine", in: separate)))
+    XCTAssertTrue(actions.makeFavorite(Fixture.tab("https://gone.com", title: "Gone", in: gone)))
     store.flushSynchronously()
     library.removeFromWorkspaces(gone)
     store.flushSynchronously()
-    XCTAssertEqual(try SessionStore.loadLibrary(from: db).applets(in: .profile(gone.id)).map(\.title), ["Gone"],
+    XCTAssertEqual(try SessionStore.loadLibrary(from: db).favorites(in: .profile(gone.id)).map(\.title), ["Gone"],
                    "a profile outlives its workspace, with its set")
     library.removeProfile(gone.id)
     store.flushSynchronously()
     let loaded = try SessionStore.loadLibrary(from: db)
-    XCTAssertEqual(loaded.applets(in: .shared).map { $0.url?.host() }, ["linear.app"])
-    XCTAssertEqual(loaded.applets(in: .profile(separate.id)).map(\.title), ["Mine"])
-    XCTAssertTrue(loaded.applets(in: .profile(gone.id)).isEmpty, "the set of a profile that's gone")
+    XCTAssertEqual(loaded.favorites(in: .shared).map { $0.url?.host() }, ["linear.app"])
+    XCTAssertEqual(loaded.favorites(in: .profile(separate.id)).map(\.title), ["Mine"])
+    XCTAssertTrue(loaded.favorites(in: .profile(gone.id)).isEmpty, "the set of a profile that's gone")
   }
 }
 
 @MainActor
-final class AppletRuntimeTests: XCTestCase {
+final class FavoriteRuntimeTests: XCTestCase {
   private final class Host: TabRuntimeHost {
     var subpageAsks: [@MainActor (Bool) -> Void] = []
     func confirmSubpage(from source: BrowserTab, decide: @escaping @MainActor (Bool) -> Void) -> Bool {
@@ -832,92 +832,92 @@ final class AppletRuntimeTests: XCTestCase {
   func testAPinnedPageKeepsItsLiveBrowserInTheSharedProfile() {
     let page = actions.createTab(in: ws, url: URL(string: "https://a.com")!, switchToTab: true)!
     let handle = runtime.ensureBrowser(for: page)
-    XCTAssertTrue(actions.pinAsApplet(page))
+    XCTAssertTrue(actions.makeFavorite(page))
     XCTAssertTrue(runtime.browser(for: page) === handle, "no reload: the same browser")
     XCTAssertEqual(runtime.expectedProfile(for: page), .shared)
-    let applet = actions.addApplet(url: URL(string: "https://linear.app")!)!
-    runtime.ensureBrowser(for: applet)
-    XCTAssertEqual(mock(applet).profile, .shared)
+    let favorite = actions.addFavorite(url: URL(string: "https://linear.app")!)!
+    runtime.ensureBrowser(for: favorite)
+    XCTAssertEqual(mock(favorite).profile, .shared)
   }
 
-  func testAnOwnProfileWorkspacesAppletLoadsInThatProfile() {
+  func testAnOwnProfileWorkspacesFavoriteLoadsInThatProfile() {
     let separate = Workspace(title: "Separate")
     library.addToWorkspaces(separate)
     separate.profileID = separate.id
     let page = actions.createTab(in: separate, url: URL(string: "https://a.com")!)!
     let handle = runtime.ensureBrowser(for: page)
-    XCTAssertTrue(actions.pinAsApplet(page))
+    XCTAssertTrue(actions.makeFavorite(page))
     XCTAssertEqual(runtime.expectedProfile(for: page), .isolated(id: separate.id.uuidString))
     XCTAssertTrue(runtime.browser(for: page) === handle, "same profile: same browser")
     actions.editWorkspace(separate, ownProfile: false)
     XCTAssertEqual(runtime.expectedProfile(for: page), .isolated(id: separate.id.uuidString), "an applet keeps its set's profile")
   }
 
-  /// With Peek off for applets (Preferences › External links; on, `testAnAppletsLinkOpensInPeek…`).
-  func testAnAppletsLinksOpenAsTopLevelPagesOfTheCurrentWorkspace() async {
-    actions.preferences.peekAppletLinks = false
-    let applet = actions.addApplet(url: URL(string: "https://app.slack.com/client")!)!
-    runtime.ensureBrowser(for: applet)
-    mock(applet).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newForegroundTab)
+  /// With Peek off for favorites (Preferences › External links; on, `testAFavoritesLinkOpensInPeek…`).
+  func testAFavoritesLinksOpenAsTopLevelPagesOfTheCurrentWorkspace() async {
+    actions.preferences.peekFavoriteLinks = false
+    let favorite = actions.addFavorite(url: URL(string: "https://app.slack.com/client")!)!
+    runtime.ensureBrowser(for: favorite)
+    mock(favorite).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newForegroundTab)
     await Task.yield(); try? await Task.sleep(for: .milliseconds(10))
     XCTAssertEqual(ws.tabs.count, 1)
     let page = ws.tabs[0]
     XCTAssertNil(page.parent, "not a subpage of the applet")
     XCTAssertEqual(page.url?.host(), "b.com")
     XCTAssertTrue(ws.primaryTab === page)
-    XCTAssertNil(library.activeApplet, "the new page is shown")
-    XCTAssertTrue(applet.children.isEmpty)
+    XCTAssertNil(library.activeFavorite, "the new page is shown")
+    XCTAssertTrue(favorite.children.isEmpty)
   }
 
-  func testDewAgentIsOffOnASharedAppletWhileAPrivateWorkspaceIsCurrent() {
-    let applet = actions.addApplet(url: URL(string: "https://app.slack.com/client")!)!
-    runtime.ensureBrowser(for: applet)
-    XCTAssertFalse(runtime.dewAgentIsOff(on: applet))
+  func testDewAgentIsOffOnASharedFavoriteWhileAPrivateWorkspaceIsCurrent() {
+    let favorite = actions.addFavorite(url: URL(string: "https://app.slack.com/client")!)!
+    runtime.ensureBrowser(for: favorite)
+    XCTAssertFalse(runtime.dewAgentIsOff(on: favorite))
     actions.editWorkspace(ws, isPrivate: true)
-    XCTAssertTrue(runtime.dewAgentIsOff(on: applet), "shown in a private workspace")
-    XCTAssertFalse(runtime.isPrivate(applet), "the applet itself isn't private")
+    XCTAssertTrue(runtime.dewAgentIsOff(on: favorite), "shown in a private workspace")
+    XCTAssertFalse(runtime.isPrivate(favorite), "the applet itself isn't private")
     let page = actions.createTab(in: ws, url: URL(string: "https://p.com")!)!
     XCTAssertTrue(runtime.dewAgentIsOff(on: page))
     actions.editWorkspace(ws, isPrivate: false)
-    XCTAssertFalse(runtime.dewAgentIsOff(on: applet))
+    XCTAssertFalse(runtime.dewAgentIsOff(on: favorite))
   }
 
-  /// A shared applet open in a private workspace: its links behave as in any other browser.
-  private func appletInAPrivateWorkspace() -> (BrowserTab, Workspace) {
-    let applet = actions.addApplet(url: URL(string: "https://app.slack.com/client")!)!
-    runtime.ensureBrowser(for: applet)
+  /// A shared favorite open in a private workspace: its links behave as in any other browser.
+  private func favoriteInAPrivateWorkspace() -> (BrowserTab, Workspace) {
+    let favorite = actions.addFavorite(url: URL(string: "https://app.slack.com/client")!)!
+    runtime.ensureBrowser(for: favorite)
     let priv = actions.createPrivateWorkspace()
     _ = actions.createTab(in: priv, url: URL(string: "https://private.example")!, switchToTab: true)   // kept when left
-    actions.goToApplet(applet)
+    actions.goToFavorite(favorite)
     XCTAssertTrue(library.currentWorkspace === priv)
-    XCTAssertTrue(library.activeApplet === applet)
-    return (applet, priv)
+    XCTAssertTrue(library.activeFavorite === favorite)
+    return (favorite, priv)
   }
 
   private func settle() async {
     await Task.yield(); try? await Task.sleep(for: .milliseconds(10))
   }
 
-  func testAnAppletsLinksInAPrivateWorkspaceOpenSignedInInANormalWorkspace() async throws {
-    actions.preferences.peekAppletLinks = false   // a link's page (Peek kept as a page: `…KeptAsAPage…`)
-    let (applet, priv) = appletInAPrivateWorkspace()
-    // A link (target=_blank): a page of the normal workspace keeping Chrome's child (the applet's profile, its opener),
+  func testAFavoritesLinksInAPrivateWorkspaceOpenSignedInInANormalWorkspace() async throws {
+    actions.preferences.peekFavoriteLinks = false   // a link's page (Peek kept as a page: `…KeptAsAPage…`)
+    let (favorite, priv) = favoriteInAPrivateWorkspace()
+    // A link (target=_blank): a page of the normal workspace keeping Chrome's child (the favorite's profile, its opener),
     // shown there, as a web app's link brings its browser window forward.
-    mock(applet).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newForegroundTab)
+    mock(favorite).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newForegroundTab)
     await settle()
     XCTAssertEqual(priv.tabs.count, 1, "not a private page")
     let page = try XCTUnwrap(ws.tabs.first { $0.url?.host() == "b.com" })
     XCTAssertFalse(page.isPrivatePage)
     XCTAssertEqual(runtime.browser(for: page)?.profile, .shared, "signed in, in the applet's profile")
-    XCTAssertTrue(page.liveState.opener === applet)
+    XCTAssertTrue(page.liveState.opener === favorite)
     XCTAssertNil(page.parent)
     XCTAssertTrue(library.currentWorkspace === ws)
     XCTAssertTrue(ws.primaryTab === page)
 
     // ⌘-click (in the background): there too, said in a toast; the private workspace stays current.
     actions.goToWorkspace(priv)
-    actions.goToApplet(applet)
-    mock(applet).simulateWindowOpen(url: URL(string: "https://c.com")!, disposition: .newBackgroundTab)
+    actions.goToFavorite(favorite)
+    mock(favorite).simulateWindowOpen(url: URL(string: "https://c.com")!, disposition: .newBackgroundTab)
     await settle()
     let background = try XCTUnwrap(ws.tabs.first { $0.url?.host() == "c.com" })
     XCTAssertEqual(runtime.browser(for: background)?.profile, .shared)
@@ -925,11 +925,11 @@ final class AppletRuntimeTests: XCTestCase {
     XCTAssertTrue(effects.toasts.last?.title.hasPrefix("Opened in") == true)
     XCTAssertEqual(priv.tabs.count, 1)
 
-    // A sign-in popup stays the applet's; sent to the side, it goes to the normal workspace's side with its browser.
-    mock(applet).simulateWindowOpen(url: URL(string: "https://accounts.example.com")!, disposition: .newPopup)
+    // A sign-in popup stays the favorite's; sent to the side, it goes to the normal workspace's side with its browser.
+    mock(favorite).simulateWindowOpen(url: URL(string: "https://accounts.example.com")!, disposition: .newPopup)
     await settle()
     XCTAssertEqual(priv.tabs.count, 1)
-    let popup = try XCTUnwrap(runtime.popupHandle(for: applet))
+    let popup = try XCTUnwrap(runtime.popupHandle(for: favorite))
     XCTAssertEqual(popup.profile, .shared)
     let side = try XCTUnwrap(runtime.adoptPopup(popup, inSide: true, asChildOf: nil))
     XCTAssertTrue(side.workspace === ws)
@@ -946,22 +946,22 @@ final class AppletRuntimeTests: XCTestCase {
     }
   }
 
-  func testAnAppletsPageSwitchedToInAnotherWorkspaceGetsNoSecondBrowser() async throws {
+  func testAFavoritesPageSwitchedToInAnotherWorkspaceGetsNoSecondBrowser() async throws {
     let showing = ShowingEffects()
     let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "applets-rt-\(UUID())")!),
                                  effects: showing)
     let runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: actions.preferences, history: HistoryStore(database: db))
     runtime.linkClickModifiers = { [] }
     showing.runtime = runtime
-    actions.preferences.peekAppletLinks = false
-    let applet = actions.addApplet(url: URL(string: "https://app.slack.com/client")!)!
-    runtime.ensureBrowser(for: applet)
+    actions.preferences.peekFavoriteLinks = false
+    let favorite = actions.addFavorite(url: URL(string: "https://app.slack.com/client")!)!
+    runtime.ensureBrowser(for: favorite)
     let priv = actions.createPrivateWorkspace()
     _ = actions.createTab(in: priv, url: URL(string: "https://private.example")!, switchToTab: true)
     func fromPrivate() -> MockBrowserHandle {
       actions.goToWorkspace(priv)
-      actions.goToApplet(applet)
-      return runtime.browser(for: applet) as! MockBrowserHandle
+      actions.goToFavorite(favorite)
+      return runtime.browser(for: favorite) as! MockBrowserHandle
     }
     /// The browsers made since `before` (closed ones are forgotten by the engine).
     func made(since before: Set<BrowserID>) -> Set<BrowserID> { Set(engine.browsers.keys).subtracting(before) }
@@ -989,7 +989,7 @@ final class AppletRuntimeTests: XCTestCase {
     handle = fromPrivate()
     handle.simulateWindowOpen(url: URL(string: "https://d.com")!, disposition: .newPopup)
     await settle()
-    let popup = try XCTUnwrap(runtime.popupHandle(for: applet))
+    let popup = try XCTUnwrap(runtime.popupHandle(for: favorite))
     before = Set(engine.browsers.keys)
     let adopted = try XCTUnwrap(runtime.adoptPopup(popup, inSide: true, asChildOf: nil))
     XCTAssertTrue(library.currentWorkspace === ws)
@@ -997,40 +997,40 @@ final class AppletRuntimeTests: XCTestCase {
     XCTAssertTrue(runtime.browser(for: adopted) === popup)
   }
 
-  func testAnAppletsLinkFromAPrivateWorkspaceWithNoNormalOneOpensInANewWorkspace() async throws {
-    actions.preferences.peekAppletLinks = false
-    let applet = actions.addApplet(url: URL(string: "https://app.slack.com/client")!)!
-    runtime.ensureBrowser(for: applet)
+  func testAFavoritesLinkFromAPrivateWorkspaceWithNoNormalOneOpensInANewWorkspace() async throws {
+    actions.preferences.peekFavoriteLinks = false
+    let favorite = actions.addFavorite(url: URL(string: "https://app.slack.com/client")!)!
+    runtime.ensureBrowser(for: favorite)
     actions.editWorkspace(ws, isPrivate: true)
-    XCTAssertTrue(library.activeApplet === applet)
-    mock(applet).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newForegroundTab)
+    XCTAssertTrue(library.activeFavorite === favorite)
+    mock(favorite).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newForegroundTab)
     await settle()
     XCTAssertTrue(ws.tabs.isEmpty)
     let page = try XCTUnwrap(library.workspaces.flatMap(\.tabs).first { $0.url?.host() == "b.com" })
     let workspace = try XCTUnwrap(page.workspace)
     XCTAssertFalse(workspace.isPrivate)
-    XCTAssertEqual(workspace.appletScope, .shared)
+    XCTAssertEqual(workspace.favoriteScope, .shared)
     XCTAssertEqual(runtime.browser(for: page)?.profile, .shared)
     XCTAssertTrue(library.currentWorkspace === workspace)
   }
 
-  func testAnAppletsLinkFromItsMiniWindowInAPrivateWorkspaceAsksFirstThenOpensSignedIn() async throws {
-    let (applet, priv) = appletInAPrivateWorkspace()
-    applet.liveState.miniWindowID = UUID()
-    mock(applet).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newBackgroundTab)
+  func testAFavoritesLinkFromItsMiniWindowInAPrivateWorkspaceAsksFirstThenOpensSignedIn() async throws {
+    let (favorite, priv) = favoriteInAPrivateWorkspace()
+    favorite.liveState.miniWindowID = UUID()
+    mock(favorite).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newBackgroundTab)
     await settle()
     XCTAssertEqual(host.subpageAsks.count, 1, "Open subpage?")
     XCTAssertTrue(ws.tabs.isEmpty && priv.tabs.count == 1, "nothing before the answer")
-    applet.liveState.miniWindowID = nil   // the host returns the mini-window before answering yes
+    favorite.liveState.miniWindowID = nil   // the host returns the mini-window before answering yes
     host.subpageAsks[0](true)
     let page = try XCTUnwrap(ws.tabs.first { $0.url?.host() == "b.com" })
     XCTAssertEqual(runtime.browser(for: page)?.profile, .shared, "Chrome's child, signed in")
     XCTAssertTrue(library.currentWorkspace === ws, "switched to")
     XCTAssertEqual(priv.tabs.count, 1)
-    // No: nothing opens. (A ⌘-click: a plain new page of a mini-window's applet Peeks there, without asking.)
+    // No: nothing opens. (A ⌘-click: a plain new page of a mini-window's favorite Peeks there, without asking.)
     actions.goToWorkspace(priv)
-    applet.liveState.miniWindowID = UUID()
-    mock(applet).simulateWindowOpen(url: URL(string: "https://c.com")!, disposition: .newBackgroundTab)
+    favorite.liveState.miniWindowID = UUID()
+    mock(favorite).simulateWindowOpen(url: URL(string: "https://c.com")!, disposition: .newBackgroundTab)
     await settle()
     XCTAssertEqual(host.subpageAsks.count, 2, "Open subpage?")
     guard host.subpageAsks.count == 2 else { return }
@@ -1040,44 +1040,44 @@ final class AppletRuntimeTests: XCTestCase {
 
   // MARK: Peek
 
-  func testAnAppletsLinkOpensInPeekAndKeptAsAPageIsATopLevelPage() async throws {
-    let applet = actions.addApplet(url: URL(string: "https://app.slack.com/client")!)!
-    runtime.ensureBrowser(for: applet)
-    mock(applet).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newForegroundTab)
+  func testAFavoritesLinkOpensInPeekAndKeptAsAPageIsATopLevelPage() async throws {
+    let favorite = actions.addFavorite(url: URL(string: "https://app.slack.com/client")!)!
+    runtime.ensureBrowser(for: favorite)
+    mock(favorite).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newForegroundTab)
     await settle()
     XCTAssertTrue(ws.tabs.isEmpty, "no page: a Peek")
-    let peek = try XCTUnwrap(runtime.popupHandle(for: applet))
+    let peek = try XCTUnwrap(runtime.popupHandle(for: favorite))
     XCTAssertTrue(runtime.isPeek(peek))
-    XCTAssertTrue(library.activeApplet === applet, "the applet stays")
+    XCTAssertTrue(library.activeFavorite === favorite, "the applet stays")
     let kept = try XCTUnwrap(runtime.keepPeek(peek))
     XCTAssertTrue(kept.workspace === ws)
     XCTAssertNil(kept.parent, "an applet's: a top-level page, as its links were")
     XCTAssertTrue(runtime.browser(for: kept) === peek, "the Peek's browser")
-    XCTAssertTrue(kept.liveState.opener === applet)
+    XCTAssertTrue(kept.liveState.opener === favorite)
     XCTAssertTrue(ws.primaryTab === kept)
-    XCTAssertNil(library.activeApplet, "the kept page is shown")
+    XCTAssertNil(library.activeFavorite, "the kept page is shown")
   }
 
   /// A download from a Peek whose browser's id changed after it was registered (made after its card showed) still
   /// finds the page that opened it.
   func testADownloadFromAPeekWhoseBrowserIDChangedFindsItsSource() async throws {
-    let applet = actions.addApplet(url: URL(string: "https://app.slack.com/client")!)!
-    runtime.ensureBrowser(for: applet)
-    mock(applet).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newForegroundTab)
+    let favorite = actions.addFavorite(url: URL(string: "https://app.slack.com/client")!)!
+    runtime.ensureBrowser(for: favorite)
+    mock(favorite).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newForegroundTab)
     await settle()
-    let peek = try XCTUnwrap(runtime.popupHandle(for: applet) as? MockBrowserHandle)
+    let peek = try XCTUnwrap(runtime.popupHandle(for: favorite) as? MockBrowserHandle)
     let registered = peek.id
     peek.simulateIdentifierDetached()
     XCTAssertNotEqual(peek.id, registered)
-    XCTAssertTrue(runtime.downloadSource(peek.id)?.tab === applet, "the page that opened the Peek")
-    XCTAssertTrue(runtime.downloadSource(registered)?.tab === applet)
+    XCTAssertTrue(runtime.downloadSource(peek.id)?.tab === favorite, "the page that opened the Peek")
+    XCTAssertTrue(runtime.downloadSource(registered)?.tab === favorite)
   }
 
-  func testAnAppletsLinkInAPrivateWorkspaceKeptAsAPageGoesSignedInToANormalWorkspace() async throws {
-    let (applet, priv) = appletInAPrivateWorkspace()
-    mock(applet).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newForegroundTab)
+  func testAFavoritesLinkInAPrivateWorkspaceKeptAsAPageGoesSignedInToANormalWorkspace() async throws {
+    let (favorite, priv) = favoriteInAPrivateWorkspace()
+    mock(favorite).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newForegroundTab)
     await settle()
-    let peek = try XCTUnwrap(runtime.popupHandle(for: applet))
+    let peek = try XCTUnwrap(runtime.popupHandle(for: favorite))
     XCTAssertTrue(runtime.isPeek(peek))
     XCTAssertEqual(peek.profile, .shared, "the applet's profile")
     let kept = try XCTUnwrap(runtime.keepPeek(peek))
@@ -1086,79 +1086,79 @@ final class AppletRuntimeTests: XCTestCase {
     XCTAssertEqual(priv.tabs.count, 1)
   }
 
-  func testAPlainClickToAnotherSiteInAnAppletPeeksAndTheAppletStays() async throws {
-    let applet = actions.addApplet(url: URL(string: "https://mail.google.com/mail")!)!
-    runtime.ensureBrowser(for: applet)
-    mock(applet).simulateNavigation(to: URL(string: "https://mail.google.com/mail/u/0/#inbox/1")!, userGesture: true, isRedirect: false)
-    XCTAssertNil(runtime.popupHandle(for: applet), "its own site: it navigates")
-    mock(applet).simulateNavigation(to: URL(string: "https://news.example.com/story")!, userGesture: true, isRedirect: false)
-    let peek = try XCTUnwrap(runtime.popupHandle(for: applet))
+  func testAPlainClickToAnotherSiteInAFavoritePeeksAndTheFavoriteStays() async throws {
+    let favorite = actions.addFavorite(url: URL(string: "https://mail.google.com/mail")!)!
+    runtime.ensureBrowser(for: favorite)
+    mock(favorite).simulateNavigation(to: URL(string: "https://mail.google.com/mail/u/0/#inbox/1")!, userGesture: true, isRedirect: false)
+    XCTAssertNil(runtime.popupHandle(for: favorite), "its own site: it navigates")
+    mock(favorite).simulateNavigation(to: URL(string: "https://news.example.com/story")!, userGesture: true, isRedirect: false)
+    let peek = try XCTUnwrap(runtime.popupHandle(for: favorite))
     XCTAssertTrue(runtime.isPeek(peek))
-    XCTAssertEqual(mock(applet).loadedURLs.last?.host(), "mail.google.com", "the applet stays where it was")
+    XCTAssertEqual(mock(favorite).loadedURLs.last?.host(), "mail.google.com", "the applet stays where it was")
     XCTAssertTrue(ws.tabs.isEmpty)
   }
 
-  /// A login link to another app in an applet never turns the applet into that app.
-  func testAnAppletsSignInPeekSignedInOnAnotherSiteBecomesAPageAndTheAppletStays() async throws {
+  /// A login link to another app in a favorite never turns the favorite into that app.
+  func testAFavoritesSignInPeekSignedInOnAnotherSiteBecomesAPageAndTheFavoriteStays() async throws {
     runtime.signInGrace = 0.05
-    let applet = actions.addApplet(url: URL(string: "https://app.slack.com/client")!)!
-    runtime.ensureBrowser(for: applet)
-    mock(applet).simulateWindowOpen(url: URL(string: "https://grafana.example/login")!, disposition: .newForegroundTab)
+    let favorite = actions.addFavorite(url: URL(string: "https://app.slack.com/client")!)!
+    runtime.ensureBrowser(for: favorite)
+    mock(favorite).simulateWindowOpen(url: URL(string: "https://grafana.example/login")!, disposition: .newForegroundTab)
     await settle()
-    let peek = try XCTUnwrap(runtime.popupHandle(for: applet))
+    let peek = try XCTUnwrap(runtime.popupHandle(for: favorite))
     XCTAssertTrue(runtime.isPeek(peek))
     (peek as! MockBrowserHandle).simulateAddressChange(to: URL(string: "https://grafana.example/d/home")!)
     try? await Task.sleep(for: .milliseconds(200))
-    XCTAssertNil(runtime.popupHandle(for: applet), "the Peek is gone")
+    XCTAssertNil(runtime.popupHandle(for: favorite), "the Peek is gone")
     let page = try XCTUnwrap(ws.tabs.first { $0.url?.host() == "grafana.example" }, "the signed-in app: a page of its own")
     XCTAssertTrue(runtime.browser(for: page) === peek, "the Peek's browser, signed in")
     XCTAssertNil(page.parent)
-    XCTAssertEqual(mock(applet).loadedURLs.last?.host(), "app.slack.com", "the applet stays on its site")
+    XCTAssertEqual(mock(favorite).loadedURLs.last?.host(), "app.slack.com", "the applet stays on its site")
     XCTAssertTrue(ws.primaryTab === page)
     XCTAssertEqual(effects.toasts.last?.title, "Signed in")
   }
 
-  /// Signed in back on the applet's own site (Slack's sign-in through its identity provider): the applet is the Peek's
+  /// Signed in back on the favorite's own site (Slack's sign-in through its identity provider): the favorite is the Peek's
   /// page, signed in; one signed in on another site never is (above).
-  func testAnAppletsSignInPeekSentBackToItsSiteIsTheApplet() async throws {
+  func testAFavoritesSignInPeekSentBackToItsSiteIsTheFavorite() async throws {
     runtime.signInGrace = 0.05
-    let applet = actions.addApplet(url: URL(string: "https://app.slack.com/client")!)!
-    runtime.ensureBrowser(for: applet)
-    let before = mock(applet)
+    let favorite = actions.addFavorite(url: URL(string: "https://app.slack.com/client")!)!
+    runtime.ensureBrowser(for: favorite)
+    let before = mock(favorite)
     before.simulateWindowOpen(url: URL(string: "https://login.idp.example/login")!, disposition: .newForegroundTab)
     await settle()
-    let peek = try XCTUnwrap(runtime.popupHandle(for: applet))
+    let peek = try XCTUnwrap(runtime.popupHandle(for: favorite))
     XCTAssertTrue(runtime.isPeek(peek))
     (peek as! MockBrowserHandle).simulateNavigation(to: URL(string: "https://app.slack.com/client/T1")!)
     try? await Task.sleep(for: .milliseconds(200))
-    XCTAssertNil(runtime.popupHandle(for: applet), "the Peek is gone")
-    XCTAssertTrue(runtime.browser(for: applet) === peek, "the applet is the Peek's page, signed in")
+    XCTAssertNil(runtime.popupHandle(for: favorite), "the Peek is gone")
+    XCTAssertTrue(runtime.browser(for: favorite) === peek, "the applet is the Peek's page, signed in")
     XCTAssertTrue(before.isClosed)
     XCTAssertTrue(ws.tabs.isEmpty, "no page added")
     XCTAssertEqual(effects.toasts.last?.title, "Signed in")
   }
 
-  func testAnAppletsCommandClickStillOpensAPage() async throws {
-    let applet = actions.addApplet(url: URL(string: "https://app.slack.com/client")!)!
-    runtime.ensureBrowser(for: applet)
+  func testAFavoritesCommandClickStillOpensAPage() async throws {
+    let favorite = actions.addFavorite(url: URL(string: "https://app.slack.com/client")!)!
+    runtime.ensureBrowser(for: favorite)
     runtime.linkClickModifiers = { .command }
-    mock(applet).simulateWindowOpen(url: URL(string: "https://c.com")!, disposition: .newBackgroundTab)
+    mock(favorite).simulateWindowOpen(url: URL(string: "https://c.com")!, disposition: .newBackgroundTab)
     await settle()
-    XCTAssertNil(runtime.popupHandle(for: applet))
+    XCTAssertNil(runtime.popupHandle(for: favorite))
     XCTAssertEqual(ws.tabs.first?.url?.host(), "c.com", "⌘-click: a page, on purpose")
     runtime.linkClickModifiers = { [.command, .shift] }
-    mock(applet).simulateWindowOpen(url: URL(string: "https://d.com")!, disposition: .newForegroundTab)
+    mock(favorite).simulateWindowOpen(url: URL(string: "https://d.com")!, disposition: .newForegroundTab)
     await settle()
-    XCTAssertNil(runtime.popupHandle(for: applet), "⌘⇧-click too")
+    XCTAssertNil(runtime.popupHandle(for: favorite), "⌘⇧-click too")
   }
 
-  func testSuspensionKeepsApplets() {
-    var applets: [BrowserTab] = []
+  func testSuspensionKeepsFavorites() {
+    var favorites: [BrowserTab] = []
     for i in 0..<3 {
-      let applet = actions.addApplet(url: URL(string: "https://app\(i).com")!, open: false)!
-      runtime.ensureBrowser(for: applet)
-      applet.lastAccessed = Date().addingTimeInterval(-24 * 3600)
-      applets.append(applet)
+      let favorite = actions.addFavorite(url: URL(string: "https://app\(i).com")!, open: false)!
+      runtime.ensureBrowser(for: favorite)
+      favorite.lastAccessed = Date().addingTimeInterval(-24 * 3600)
+      favorites.append(favorite)
     }
     let page = actions.createTab(in: ws, url: URL(string: "https://old.com")!)!
     runtime.ensureBrowser(for: page)
@@ -1166,12 +1166,12 @@ final class AppletRuntimeTests: XCTestCase {
     runtime.setVisibleTabs([])
     actions.preferences.enableAutomaticPageSuspension = true
     runtime.runSuspensionPass()
-    XCTAssertTrue(applets.allSatisfy(\.liveState.hasBrowser), "applets run like desktop apps")
+    XCTAssertTrue(favorites.allSatisfy(\.liveState.hasBrowser), "applets run like desktop apps")
     XCTAssertFalse(page.liveState.hasBrowser, "an idle page is still suspended")
   }
 }
 
-final class AppletPickerTests: XCTestCase {
+final class FavoritePickerTests: XCTestCase {
   private func entry(_ url: String, title: String = "", score: Double = 100, daysAgo: Double = 1) -> HistoryEntry {
     HistoryEntry(url: URL(string: url)!, lastVisitTitle: title, visitScore: score, lastVisit: Date().addingTimeInterval(-daysAgo * 86400))
   }
@@ -1185,45 +1185,45 @@ final class AppletPickerTests: XCTestCase {
       entry("https://blog.example.org/", title: "Example Blog", score: 400),
       entry("http://127.0.0.1:3000/", title: "Dev", score: 99_999),
     ]
-    let visited = AppletPicker.mostVisited(history: history, pinnedURLs: [URL(string: "https://app.slack.com/client")!])
+    let visited = FavoritePicker.mostVisited(history: history, favoriteURLs: [URL(string: "https://app.slack.com/client")!])
     XCTAssertEqual(visited.map(\.name), ["GitHub", "Hacker News", "Slack", "Example Blog"],
                    "search pages and local servers don't count; sub-pages count 10 %")
     XCTAssertEqual(visited.map(\.kind), [.app, .app, .app, .site])
-    XCTAssertEqual(visited[2].isPinned, true)
+    XCTAssertEqual(visited[2].isFavorite, true)
     XCTAssertEqual(visited[3].url.absoluteString, "https://blog.example.org/")
 
-    let sections = AppletPicker.sections(query: "", history: history, pinnedURLs: [])
+    let sections = FavoritePicker.sections(query: "", history: history, favoriteURLs: [])
     XCTAssertEqual(sections.first?.title, "Your most visited")
-    XCTAssertEqual(sections.dropFirst().map(\.title), AppletCatalog.Category.allCases.map(\.title))
+    XCTAssertEqual(sections.dropFirst().map(\.title), FavoriteCatalog.Category.allCases.map(\.title))
   }
 
   func testSlackWorkspaceAndClientAreOneAppAndReuseItsPage() {
     let team = URL(string: "https://example-team.slack.com/messages/general")!
-    let visited = AppletPicker.mostVisited(history: [
+    let visited = FavoritePicker.mostVisited(history: [
       entry(team.absoluteString, title: "Slack", score: 9000),
       entry("https://app.slack.com/client/T1/C1", title: "Slack", score: 8000),
-    ], pinnedURLs: [team])
+    ], favoriteURLs: [team])
     XCTAssertEqual(visited.map(\.id), ["app:slack"])
-    XCTAssertTrue(visited.allSatisfy(\.isPinned))
-    let slack = AppletPicker.sections(query: "slack", history: [], pinnedURLs: [team]).last!.choices.first!
-    XCTAssertTrue(slack.isPinned)
-    XCTAssertTrue(AppletPicker.page(team, isFor: slack))
-    XCTAssertNil(AppletCatalog.app(for: URL(string: "https://example-team.slack.com.example.org")))
-    XCTAssertNil(AppletCatalog.app(for: URL(string: "https://notslack.com")))
+    XCTAssertTrue(visited.allSatisfy(\.isFavorite))
+    let slack = FavoritePicker.sections(query: "slack", history: [], favoriteURLs: [team]).last!.choices.first!
+    XCTAssertTrue(slack.isFavorite)
+    XCTAssertTrue(FavoritePicker.page(team, isFor: slack))
+    XCTAssertNil(FavoriteCatalog.app(for: URL(string: "https://example-team.slack.com.example.org")))
+    XCTAssertNil(FavoriteCatalog.app(for: URL(string: "https://notslack.com")))
   }
 
   func testCachedVisitedChoicesRefreshPinnedStateAfterUnpinning() {
     let slack = URL(string: "https://app.slack.com/client")!
     let site = URL(string: "https://zephyrnotes.example.org/")!
     let history = [entry(slack.absoluteString), entry(site.absoluteString)]
-    let cached = AppletPicker.mostVisited(history: history, pinnedURLs: [slack, site])
-    XCTAssertTrue(cached.allSatisfy(\.isPinned))
-    let unpinned = AppletPicker.sections(query: "", visited: cached, pinnedURLs: []).first!.choices
-    XCTAssertTrue(unpinned.allSatisfy { !$0.isPinned })
-    let search = AppletPicker.sections(query: "zephyr", visited: cached, pinnedURLs: []).last!.choices
-    XCTAssertEqual(search.first?.isPinned, false)
-    let repinned = AppletPicker.sections(query: "", visited: unpinned, pinnedURLs: [slack, site]).first!.choices
-    XCTAssertTrue(repinned.allSatisfy(\.isPinned))
+    let cached = FavoritePicker.mostVisited(history: history, favoriteURLs: [slack, site])
+    XCTAssertTrue(cached.allSatisfy(\.isFavorite))
+    let notFavorites = FavoritePicker.sections(query: "", visited: cached, favoriteURLs: []).first!.choices
+    XCTAssertTrue(notFavorites.allSatisfy { !$0.isFavorite })
+    let search = FavoritePicker.sections(query: "zephyr", visited: cached, favoriteURLs: []).last!.choices
+    XCTAssertEqual(search.first?.isFavorite, false)
+    let favoritesAgain = FavoritePicker.sections(query: "", visited: notFavorites, favoriteURLs: [slack, site]).first!.choices
+    XCTAssertTrue(favoritesAgain.allSatisfy(\.isFavorite))
   }
 
   func testMostVisitedSitesKeepSavedFaviconsFromSubpages() {
@@ -1233,81 +1233,81 @@ final class AppletPickerTests: XCTestCase {
     wiki.faviconURL = wikiIcon
     var slack = entry("https://example-team.slack.com/messages/general", score: 8000)
     slack.faviconURL = slackIcon
-    let visited = AppletPicker.mostVisited(history: [
+    let visited = FavoritePicker.mostVisited(history: [
       entry("https://zephyrnotes.example.org/", score: 10000),
       entry("https://app.slack.com/client/T1", score: 9500), wiki, slack,
-    ], pinnedURLs: [])
+    ], favoriteURLs: [])
     XCTAssertEqual(visited.count, 2)
     XCTAssertEqual(visited.first { $0.id == "site:zephyrnotes.example.org" }?.faviconURL, wikiIcon)
     // Apps keep their own icon: a saved one can be another app on the same host, or Slack's unread badge.
     XCTAssertNil(visited.first { $0.id == "app:slack" }?.faviconURL)
-    let search = AppletPicker.sections(query: "zephyr", visited: visited, pinnedURLs: [])
+    let search = FavoritePicker.sections(query: "zephyr", visited: visited, favoriteURLs: [])
     XCTAssertEqual(search.last?.choices.first?.faviconURL, wikiIcon)
   }
 
   func testNoHistoryNoMostVisited() {
-    let sections = AppletPicker.sections(query: "", history: [], pinnedURLs: [])
+    let sections = FavoritePicker.sections(query: "", history: [], favoriteURLs: [])
     XCTAssertEqual(sections.first?.title, "Chat & calls")
   }
 
   func testSearchRanksNamePrefixesFirstAndKeepsTheUsersSites() {
     let history = [entry("https://figment.example.com/", title: "Figment", score: 500)]
-    let results = AppletPicker.sections(query: "fig", history: history, pinnedURLs: [URL(string: "https://www.figma.com/design/abc")!])
+    let results = FavoritePicker.sections(query: "fig", history: history, favoriteURLs: [URL(string: "https://www.figma.com/design/abc")!])
     XCTAssertEqual(results.count, 1)
     XCTAssertEqual(results[0].title, "Apps")
     XCTAssertEqual(results[0].choices.first?.name, "Figma")
-    XCTAssertEqual(results[0].choices.first?.isPinned, true, "a Figma file pinned counts as Figma")
+    XCTAssertEqual(results[0].choices.first?.isFavorite, true, "a Figma file pinned counts as Figma")
     XCTAssertTrue(results[0].choices.contains { $0.name == "Figment" })
-    let byKeyword = AppletPicker.sections(query: "email", history: [], pinnedURLs: [])
+    let byKeyword = FavoritePicker.sections(query: "email", history: [], favoriteURLs: [])
     XCTAssertTrue(byKeyword.first?.choices.contains { $0.name == "Gmail" } == true)
   }
 
   func testTypedAddressesArePinnableAsTheyAre() {
-    let sections = AppletPicker.sections(query: "linear.app/northwind", history: [], pinnedURLs: [])
+    let sections = FavoritePicker.sections(query: "linear.app/northwind", history: [], favoriteURLs: [])
     XCTAssertEqual(sections.first?.title, "Web address")
     XCTAssertEqual(sections.first?.choices.first?.url.absoluteString, "https://linear.app/northwind")
     XCTAssertEqual(sections.first?.choices.first?.name, "linear.app/northwind")
     XCTAssertEqual(sections.last?.choices.first?.name, "Linear", "the matching app too")
-    XCTAssertEqual(AppletPicker.addressURL(for: "localhost:3000")?.absoluteString, "http://localhost:3000")
-    XCTAssertEqual(AppletPicker.addressURL(for: "http://intranet.example.com/x")?.absoluteString, "http://intranet.example.com/x")
-    XCTAssertNil(AppletPicker.addressURL(for: "hello world"))
-    XCTAssertNil(AppletPicker.addressURL(for: "slack"))
-    let pinned = AppletPicker.sections(query: "linear.app/northwind/", history: [],
-                                       pinnedURLs: [URL(string: "https://linear.app/northwind")!])
-    XCTAssertEqual(pinned.first?.choices.first?.isPinned, true)
+    XCTAssertEqual(FavoritePicker.addressURL(for: "localhost:3000")?.absoluteString, "http://localhost:3000")
+    XCTAssertEqual(FavoritePicker.addressURL(for: "http://intranet.example.com/x")?.absoluteString, "http://intranet.example.com/x")
+    XCTAssertNil(FavoritePicker.addressURL(for: "hello world"))
+    XCTAssertNil(FavoritePicker.addressURL(for: "slack"))
+    let pinned = FavoritePicker.sections(query: "linear.app/northwind/", history: [],
+                                       favoriteURLs: [URL(string: "https://linear.app/northwind")!])
+    XCTAssertEqual(pinned.first?.choices.first?.isFavorite, true)
   }
 
   func testNothingMatches() {
-    XCTAssertTrue(AppletPicker.sections(query: "zzqqxx", history: [], pinnedURLs: []).isEmpty)
+    XCTAssertTrue(FavoritePicker.sections(query: "zzqqxx", history: [], favoriteURLs: []).isEmpty)
   }
 }
 
-final class AppletCatalogTests: XCTestCase {
+final class FavoriteCatalogTests: XCTestCase {
   func testAboutAHundredAppsWithUniqueNamesAndWebAddressesInEveryCategory() {
-    let apps = AppletCatalog.all
+    let apps = FavoriteCatalog.all
     XCTAssertGreaterThanOrEqual(apps.count, 100)
     XCTAssertEqual(Set(apps.map(\.id)).count, apps.count, "unique")
     for app in apps {
       XCTAssertEqual(app.url.scheme, "https", app.name)
       XCTAssertNotNil(app.url.host(), app.name)
     }
-    for category in AppletCatalog.Category.allCases {
+    for category in FavoriteCatalog.Category.allCases {
       XCTAssertFalse(apps.filter { $0.category == category }.isEmpty, category.title)
     }
   }
 
   func testPagesMapToTheirApp() {
-    XCTAssertEqual(AppletCatalog.app(for: URL(string: "https://twitter.com/home"))?.name, "X")
-    XCTAssertEqual(AppletCatalog.app(for: URL(string: "https://www.notion.so/team/page"))?.name, "Notion")
-    XCTAssertEqual(AppletCatalog.app(for: URL(string: "https://docs.google.com/spreadsheets/d/1"))?.name, "Google Sheets")
-    XCTAssertEqual(AppletCatalog.app(for: URL(string: "https://docs.google.com/document/d/1"))?.name, "Google Docs")
-    XCTAssertNil(AppletCatalog.app(for: URL(string: "https://example.org")))
+    XCTAssertEqual(FavoriteCatalog.app(for: URL(string: "https://twitter.com/home"))?.name, "X")
+    XCTAssertEqual(FavoriteCatalog.app(for: URL(string: "https://www.notion.so/team/page"))?.name, "Notion")
+    XCTAssertEqual(FavoriteCatalog.app(for: URL(string: "https://docs.google.com/spreadsheets/d/1"))?.name, "Google Sheets")
+    XCTAssertEqual(FavoriteCatalog.app(for: URL(string: "https://docs.google.com/document/d/1"))?.name, "Google Docs")
+    XCTAssertNil(FavoriteCatalog.app(for: URL(string: "https://example.org")))
   }
 }
 
-/// Edges found in review: code that assumed every page belongs to a workspace.
+/// Edges: code that assumed every page belongs to a workspace.
 @MainActor
-final class AppletEdgeTests: XCTestCase {
+final class FavoriteEdgeTests: XCTestCase {
   private var library: BrowserLibrary!
   private var ws: Workspace!
   private var other: Workspace!
@@ -1333,43 +1333,43 @@ final class AppletEdgeTests: XCTestCase {
     let p = tab("p")
     actions.moveTab(p, to: other)
     actions.goToWorkspace(other)
-    XCTAssertTrue(actions.pinAsApplet(p))
+    XCTAssertTrue(actions.makeFavorite(p))
     effects.performUndo()   // "Page moved"
     XCTAssertTrue(p.workspace === ws, "back in its first workspace")
-    XCTAssertFalse(p.isApplet, "…and no longer an applet")
-    XCTAssertTrue(library.allApplets.isEmpty)
+    XCTAssertFalse(p.isFavorite, "…and no longer an applet")
+    XCTAssertTrue(library.allFavorites.isEmpty)
   }
 
-  func testAnAppletIsNeverAParent() {
-    let applet = actions.addApplet(url: URL(string: "https://app.slack.com/client")!)!
-    let page = actions.createTab(in: ws, url: URL(string: "https://b.com")!, parent: applet)!
+  func testAFavoriteIsNeverAParent() {
+    let favorite = actions.addFavorite(url: URL(string: "https://app.slack.com/client")!)!
+    let page = actions.createTab(in: ws, url: URL(string: "https://b.com")!, parent: favorite)!
     XCTAssertNil(page.parent, "a popup it opened, popped out, is a top-level page")
-    XCTAssertTrue(applet.children.isEmpty)
+    XCTAssertTrue(favorite.children.isEmpty)
   }
 
-  func testOpeningAnAppletFromAWorkspaceThatDoesntShowItsSetGoesToOneThatDoes() {
-    let shared = actions.addApplet(url: URL(string: "https://linear.app")!, open: false)!
+  func testOpeningAFavoriteFromAWorkspaceThatDoesntShowItsSetGoesToOneThatDoes() {
+    let shared = actions.addFavorite(url: URL(string: "https://linear.app")!, open: false)!
     let separate = Fixture.workspace("Separate", in: library)
     separate.profileID = separate.id
     let mine = tab("mine", in: separate)
-    XCTAssertTrue(actions.pinAsApplet(mine))
+    XCTAssertTrue(actions.makeFavorite(mine))
     let incognito = actions.createPrivateWorkspace()
     XCTAssertTrue(library.currentWorkspace === incognito)
-    actions.goToApplet(shared)   // a notification click from a private workspace
-    XCTAssertTrue(library.currentWorkspace?.appletScope == .shared, "a workspace on the shared profile")
-    XCTAssertTrue(library.activeApplet === shared)
-    actions.goToApplet(mine)
+    actions.goToFavorite(shared)   // a notification click from a private workspace
+    XCTAssertTrue(library.currentWorkspace?.favoriteScope == .shared, "a workspace on the shared profile")
+    XCTAssertTrue(library.activeFavorite === shared)
+    actions.goToFavorite(mine)
     XCTAssertTrue(library.currentWorkspace === separate, "its own workspace")
-    XCTAssertTrue(library.activeApplet === mine)
+    XCTAssertTrue(library.activeFavorite === mine)
   }
 
-  func testTheAppletsOfAWorkspaceThatsGoneStopRunning() {
+  func testTheFavoritesOfAWorkspaceThatsGoneStopRunning() {
     let separate = Fixture.workspace("Separate", in: library)
     separate.profileID = separate.id
     let mine = tab("mine", in: separate)
-    XCTAssertTrue(actions.pinAsApplet(mine))
+    XCTAssertTrue(actions.makeFavorite(mine))
     mine.liveState.hasBrowser = true
-    let shared = actions.addApplet(url: URL(string: "https://linear.app")!, open: false)!
+    let shared = actions.addFavorite(url: URL(string: "https://linear.app")!, open: false)!
     shared.liveState.hasBrowser = true
     actions.deleteWorkspace(separate)
     XCTAssertTrue(effects.unloaded.contains(mine), "no workspace shows its set any more")
@@ -1379,16 +1379,16 @@ final class AppletEdgeTests: XCTestCase {
   func testAPageInAMiniWindowCantBePinned() {
     let p = tab("p")
     p.liveState.miniWindowID = UUID()
-    XCTAssertFalse(actions.canPinAsApplet(p))
+    XCTAssertFalse(actions.canMakeFavorite(p))
   }
 
   func testUnpinningAfterThePageItFollowedBecameASubpageKeepsFamiliesTogether() {
     let a = tab("a"), b = tab("b"), c = tab("c")
-    XCTAssertTrue(actions.pinAsApplet(c))   // follows b
+    XCTAssertTrue(actions.makeFavorite(c))   // follows b
     actions.makeSubtab(b)                   // b is now a's subpage
     XCTAssertTrue(b.parent === a)
     tab("d")
-    actions.unpinApplet(c)
+    actions.unfavorite(c)
     XCTAssertEqual(ws.tabs.map { ($0.parent == nil ? "" : "↳") + ($0.title ?? "") }, ["a", "↳b", "c", "d"])
   }
 
@@ -1396,13 +1396,13 @@ final class AppletEdgeTests: XCTestCase {
     let opener = tab("opener")
     let p = tab("p")
     p.liveState.opener = opener
-    XCTAssertTrue(actions.pinAsApplet(p))
+    XCTAssertTrue(actions.makeFavorite(p))
     XCTAssertNil(p.liveState.opener, "Back at its first page goes nowhere")
   }
 }
 
 @MainActor
-final class AppletEdgePersistenceTests: XCTestCase {
+final class FavoriteEdgePersistenceTests: XCTestCase {
   func testALockedPinnedPageKeepsItsLock() async throws {
     let db = try AppDatabase.inMemory()
     let library = BrowserLibrary()
@@ -1414,11 +1414,11 @@ final class AppletEdgePersistenceTests: XCTestCase {
     let p = Fixture.tab("https://a.com/home", title: "A", in: ws)
     p.locked = true
     p.lockedURL = URL(string: "https://a.com/home")
-    XCTAssertTrue(actions.pinAsApplet(p))
+    XCTAssertTrue(actions.makeFavorite(p))
     store.flushSynchronously()
     let loaded = try SessionStore.loadLibrary(from: db)
-    let applet = try XCTUnwrap(loaded.applets(in: .shared).first)
-    XCTAssertTrue(applet.locked)
-    XCTAssertEqual(applet.lockedURL?.absoluteString, "https://a.com/home")
+    let favorite = try XCTUnwrap(loaded.favorites(in: .shared).first)
+    XCTAssertTrue(favorite.locked)
+    XCTAssertEqual(favorite.lockedURL?.absoluteString, "https://a.com/home")
   }
 }

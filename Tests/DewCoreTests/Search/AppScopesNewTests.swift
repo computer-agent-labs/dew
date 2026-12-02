@@ -14,7 +14,7 @@ final class AppScopesNewTests: XCTestCase {
                  "Duck.ai", "Venice", "NotebookLM", "Google AI Studio", "Manus", "Genspark", "OpenRouter", "Hugging Face", "LMArena",
                  "Base44", "Cursor", "QuillBot", "TurboScribe", "OpenEvidence", "Suno", "ElevenLabs", "CapCut", "Higgsfield", "Kling",
                  "Magnific", "Picsart", "Photoroom", "remove.bg", "Bookface"] {
-      XCTAssertNotNil(AppletCatalog.all.first { $0.name == name }, name)
+      XCTAssertNotNil(FavoriteCatalog.all.first { $0.name == name }, name)
     }
     XCTAssertEqual(AppScopes.app(for: URL(string: "https://notebooklm.google.com/notebook/abc"))?.name, "NotebookLM", "its old host")
     XCTAssertEqual(AppScopes.app(for: URL(string: "https://lmarena.ai/c/1"))?.name, "LMArena")
@@ -23,17 +23,17 @@ final class AppScopesNewTests: XCTestCase {
     XCTAssertEqual(AppScopes.app(for: URL(string: "https://news.ycombinator.com/item?id=1"))?.name, "Hacker News", "not Bookface")
     XCTAssertEqual(AppScopes.app(for: URL(string: "https://aistudio.google.com/prompts/1"))?.name, "Google AI Studio")
     XCTAssertNil(AppScopes.app(for: URL(string: "https://duckduckgo.com/?q=x")), "the search engine isn't Duck.ai")
-    XCTAssertTrue(AppletCatalog.Category.allCases.contains(.create))
-    XCTAssertEqual(AppletCatalog.all.first { $0.name == "Suno" }?.category, .create)
+    XCTAssertTrue(FavoriteCatalog.Category.allCases.contains(.create))
+    XCTAssertEqual(FavoriteCatalog.all.first { $0.name == "Suno" }?.category, .create)
   }
 
   /// Note-taking and meeting-notes apps have a group of their own; Apple Notes shares iCloud's host by its path.
   func testNotesAndMeetingsApps() {
     for name in ["Granola", "Circleback", "Otter", "Fireflies", "Fathom", "tl;dv", "Read AI", "Tactiq", "Krisp", "Evernote", "Craft",
                  "Apple Notes", "Google Keep", "OneNote", "Bear", "Mem", "Reflect", "Heptabase", "Capacities", "Tana"] {
-      XCTAssertEqual(AppletCatalog.all.first { $0.name == name }?.category, .notes, name)
+      XCTAssertEqual(FavoriteCatalog.all.first { $0.name == name }?.category, .notes, name)
     }
-    XCTAssertEqual(AppletCatalog.Category.notes.title, "Notes & meetings")
+    XCTAssertEqual(FavoriteCatalog.Category.notes.title, "Notes & meetings")
     XCTAssertEqual(AppScopes.app(for: URL(string: "https://notes.granola.ai/d/3f2a"))?.name, "Granola")
     XCTAssertEqual(AppScopes.app(for: URL(string: "https://circleback.ai/meetings/1"))?.name, "Circleback")
     XCTAssertEqual(AppScopes.app(for: URL(string: "https://www.icloud.com/notes/0abc"))?.name, "Apple Notes")
@@ -43,11 +43,11 @@ final class AppScopesNewTests: XCTestCase {
 
   /// Work apps people talk about most, in the groups they belong to; their own subdomains count as them.
   func testWorkAppsFromTheBuzzList() {
-    let groups: [String: AppletCatalog.Category] = [
+    let groups: [String: FavoriteCatalog.Category] = [
       "Snapchat": .chat, "HEY": .mail, "1Password": .docs, "Bitwarden": .docs, "Grammarly": .docs, "OneDrive": .docs, "DeepL": .docs,
       "Typeform": .docs, "Zapier": .projects, "n8n": .projects, "Salesforce": .projects, "Zendesk": .projects, "Google Analytics": .projects,
     ]
-    for (name, category) in groups { XCTAssertEqual(AppletCatalog.all.first { $0.name == name }?.category, category, name) }
+    for (name, category) in groups { XCTAssertEqual(FavoriteCatalog.all.first { $0.name == name }?.category, category, name) }
     XCTAssertEqual(AppScopes.app(for: URL(string: "https://acme.lightning.force.com/lightning/r/Account/001/view"))?.name, "Salesforce")
     XCTAssertEqual(AppScopes.app(for: URL(string: "https://acme.zendesk.com/agent/tickets/12"))?.name, "Zendesk")
     XCTAssertEqual(AppScopes.app(for: URL(string: "https://acme.app.n8n.cloud/workflow/1"))?.name, "n8n")

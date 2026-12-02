@@ -256,7 +256,7 @@ final class KeyboardLayoutTests: XCTestCase {
   }
 
   /// ⌘ alone + a number-row key is its digit by key code (Chrome): AZERTY's & é " ' ( keys, French PC's 6 key (it types
-  /// "-": ⌘6, not Zoom out), Czech's "+" key (⌘1). ⌥ + those keys is ⌥ + the digit too (applets).
+  /// "-": ⌘6, not Zoom out), Czech's "+" key (⌘1). ⌥ + those keys is ⌥ + the digit too (favorites).
   func testCommandNumberRowKeysAreTheirDigits() throws {
     for id in ["com.apple.keylayout.French", "com.apple.keylayout.French-PC", "com.apple.keylayout.Belgian", "com.apple.keylayout.Czech"] {
       for digit in 1...9 {
@@ -272,9 +272,9 @@ final class KeyboardLayoutTests: XCTestCase {
     XCTAssertEqual(press(pc, keyCode: 22, .command).command, .goToWorkspace(5), "⌘6, not Zoom out")
     XCTAssertEqual(press(try rig("com.apple.keylayout.French-PC"), keyCode: 78, .command).command, .zoomOut, "the keypad −")
     let french = try rig("com.apple.keylayout.French")
-    french.context.appletIDs = (0..<3).map { _ in UUID() }
+    french.context.favoriteIDs = (0..<3).map { _ in UUID() }
     XCTAssertEqual(press(french, keyCode: 19, .option).before, .consume)
-    XCTAssertEqual(french.context.activeAppletID, french.context.appletIDs[1], "⌥ + the é key is ⌥2")
+    XCTAssertEqual(french.context.activeFavoriteID, french.context.favoriteIDs[1], "⌥ + the é key is ⌥2")
   }
 
   /// Dvorak – Left / Right Hand rearrange the number row: there ⌘ + those keys follow their labels (Chrome's exception).

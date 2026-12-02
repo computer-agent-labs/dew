@@ -205,7 +205,7 @@ public enum WorkspaceOverview {
 
   /// A page that can be dragged, or moved from its menu: open in a workspace.
   public static func canMove(_ tab: BrowserTab) -> Bool {
-    tab.workspace != nil && !tab.isApplet && !tab.liveState.pendingDeletion
+    tab.workspace != nil && !tab.isFavorite && !tab.liveState.pendingDeletion
   }
 
   /// Whether `tab` may be moved to `target`, looked up again when the page is dropped: the page or the workspace may

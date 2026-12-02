@@ -7,7 +7,7 @@ import Foundation
 ///   where the person clicked "Open in app" themselves stays: they're using it.
 /// - **Sign-in pages**: a page another page opened for signing in (a subpage or a pop-up) that went to a sign-in page
 ///   on another site and was sent back to the opener's site, signed in, closes when it doesn't close itself; the opener
-///   is shown and reloaded, so the person is signed in where they started. A Peek of a locked page's or an applet's sign-in
+///   is shown and reloaded, so the person is signed in where they started. A Peek of a locked page's or a favorite's sign-in
 ///   link on another site (a bank: `fin.test` → `app.finapp.test/login`) is followed on its own site too, and in a
 ///   one-page app, whose address changes with no new page (`/login` → `/dashboard`): signed in there, it closes and the
 ///   page it was opened from goes to the signed-in page, so the page the person was on is signed in. A subpage signed
@@ -46,7 +46,7 @@ public enum LeftoverPages {
 
   /// `url` is an identity provider's page (Google's account picker, Apple's, Microsoft's, an OAuth client's
   /// `?client_id=…&redirect_uri=…`, GitHub's `/login/oauth/authorize?client_id=…`, a SAML request): it shows in the
-  /// sign-in pop-up, never in Peek or in place of a locked page or an applet. A page only about OAuth (a guide's
+  /// sign-in pop-up, never in Peek or in place of a locked page or a favorite. A page only about OAuth (a guide's
   /// `/identity/protocols/oauth2`) isn't one.
   public static func isAuthorizationPage(_ url: URL?) -> Bool { IdentityProviders.isSignInRequest(url) }
 

@@ -113,7 +113,7 @@ public enum DewPointerActions {
           does: "A drop area appears there; dropping it opens the page in split screen. A side page dropped on the main page moves to Main.",
           commands: [.sendToSideView], keywords: "drag split screen side page right"),
     .init("page-drag-applets", how: "Drag a page onto the favorites",
-          does: "Adds it to Favorites, at the top of the sidebar.", commands: [.pinPageAsApplet], keywords: "drag favorite star applet"),
+          does: "Adds it to Favorites, at the top of the sidebar.", commands: [.addPageToFavorites], keywords: "drag favorite star applet"),
     .init("page-drag-new-workspace", how: "Drag a page onto the sidebar's +",
           does: "Makes a new workspace with it.", keywords: "drag new workspace plus"),
     .init("page-drag-out", how: "Drag a page out of the window",

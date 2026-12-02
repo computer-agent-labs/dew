@@ -102,7 +102,7 @@ final class CommandSystem {
           return id.flatMap { app.findTab($0) }
         }()
         // Never arm or preload over a tab that already has a live browser (Replace keeps its Back/Forward history),
-        // an orphaned/applet tab with no workspace, or any private tab/workspace.
+        // an orphaned/favorite tab with no workspace, or any private tab/workspace.
         let armProfile: ProfileKind? = {
           if let target = replaceTarget {
             guard let targetWS = target.workspace, !targetWS.isPrivate, !app.runtime.isPrivate(target),
@@ -249,7 +249,7 @@ final class CommandSystem {
   }
 
   /// Resolves the live target workspace, privacy, and Chromium profile fresh on every check so a workspace switch
-  /// while the bar is open or an unloaded applet/private page never sends speculative requests with the wrong cookies.
+  /// while the bar is open or an unloaded favorite/private page never sends speculative requests with the wrong cookies.
   private static func resolveLivePreloadTarget(for model: LazySearchModel, app: AppState) -> LivePreloadTarget? {
     if model.highlightedOptionReplacesCurrentTab {
       guard let replaceTab = model.replaceTargetTabID.flatMap({ app.findTab($0) }),

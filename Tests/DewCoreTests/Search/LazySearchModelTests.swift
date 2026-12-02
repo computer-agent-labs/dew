@@ -1281,13 +1281,13 @@ final class LazySearchModelTests: XCTestCase {
     context.workspaces[0].isPrivate = false
   }
 
-  /// ⌥⌘N's bar offers the current workspace's applets by name or site; picked, the applet itself shows in a mini-window,
+  /// ⌥⌘N's bar offers the current workspace's favorites by name or site; picked, the favorite itself shows in a mini-window,
   /// as an open page does (not a copy of its site). The main window's bar doesn't list them: their tiles are right there.
-  func testQuickSearchOffersApplets() {
+  func testQuickSearchOffersFavorites() {
     let mail = TabSummary(title: "Inbox – Gmail", url: URL(string: "https://mail.google.com/mail/u/0/"))
     let calendar = TabSummary(title: "Calendar", url: URL(string: "https://calendar.google.com/"))
-    context.applets = [mail, calendar]
-    context.appletIDs = [mail.id, calendar.id]
+    context.favorites = [mail, calendar]
+    context.favoriteIDs = [mail.id, calendar.id]
 
     var model = makeModel(LazySearchRequest(opensInMiniWindow: true))
     XCTAssertFalse(titles(model).contains("Favorites"), "nothing typed: no favorites")
@@ -1297,7 +1297,7 @@ final class LazySearchModelTests: XCTestCase {
     model.searchText = "google"
     XCTAssertEqual(rows(model, "Favorites").map(\.title), ["Inbox – Gmail", "Calendar"], "by site too")
     model.searchText = "calendar"
-    model.choose(at: model.flatOptions.firstIndex { $0.action == .applet(calendar.id) }!)
+    model.choose(at: model.flatOptions.firstIndex { $0.action == .favorite(calendar.id) }!)
     XCTAssertEqual(lastAction, "openInMiniWindow(tab: \(calendar.id))")
     XCTAssertFalse(context.log.contains { $0.hasPrefix("createTab") || $0.hasPrefix("openInMiniWindow(http") }, "\(context.log)")
 

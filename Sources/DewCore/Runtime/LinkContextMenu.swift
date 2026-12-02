@@ -49,12 +49,12 @@ extension TabRuntime {
   }
 
   /// Opens a link as a subpage, in the split screen or as a page, in the workspace `source`'s links open in
-  /// (`destination(forPagesOf:)`: an applet's as top-level pages of its links' workspace). Only a split screen opened
+  /// (`destination(forPagesOf:)`: a favorite's as top-level pages of its links' workspace). Only a split screen opened
   /// from a main page is switched to.
   func openPage(_ url: URL, from source: BrowserTab, as place: OpenAs) {
     guard let workspace = destination(forPagesOf: source) else { return }
     // `source` as the new page's parent or neighbour: only a page of that workspace.
-    let page = source.workspace === workspace && !source.isApplet ? source : nil
+    let page = source.workspace === workspace && !source.isFavorite ? source : nil
     let fromSide = page?.displayInSideView ?? false
     let tab: BrowserTab?
     switch place {

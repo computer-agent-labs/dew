@@ -19,7 +19,7 @@ final class CommandRegistryTests: XCTestCase {
     func found(_ term: String) -> Set<CommandID> {
       Set(commands.filter { SearchTokens($0.row.searchText).matches([Substring(term)]) }.map(\.id))
     }
-    let favorites: Set<CommandID> = [.pinPageAsApplet, .unpinApplet, .addApplet]
+    let favorites: Set<CommandID> = [.addPageToFavorites, .unfavorite, .addFavorite]
     for term in ["pin", "pinned", "lock"] {
       XCTAssertTrue(found(term).contains(.lockMainPage), "\(term) finds Pin page")
       XCTAssertTrue(found(term).isDisjoint(with: favorites), "\(term): \(found(term).intersection(favorites))")
@@ -124,7 +124,7 @@ final class CommandRegistryTests: XCTestCase {
     for id: CommandID in [
       .doneMainPage, .renameMainPage, .newPage, .newPageInSide, .newFolder, .newPrivateWindow, .toggleLockPage,
       .doneActivePage, .editActivePageLink, .goBackInActive, .goForwardInActive, .nextPageInActive, .previousPageInActive,
-      .toggleFocus, .goToWorkspace(0), .goToPage(0), .goToPage(8), .goToApplet(0),
+      .toggleFocus, .goToWorkspace(0), .goToPage(0), .goToPage(8), .goToFavorite(0),
       .moveWorkspaceUp, .moveWorkspaceDown, .windowFullscreen, .zoomTextIn, .zoomTextOut,
       .closePeek, .keepPopupAsPage,
     ] {
@@ -138,7 +138,7 @@ final class CommandRegistryTests: XCTestCase {
     let paletteIDs = Set(env.paletteCommands().map(\.id))
     let settingsIDs = Set(env.shortcutSettingsCommands().map(\.id))
     for id: CommandID in [
-      .goToWorkspace(0), .goToPage(0), .goToApplet(0), .windowFullscreen, .zoomTextIn, .closePeek, .keepPopupAsPage,
+      .goToWorkspace(0), .goToPage(0), .goToFavorite(0), .windowFullscreen, .zoomTextIn, .closePeek, .keepPopupAsPage,
       .newPageInSide, .toggleLockPage, .doneActivePage, .editActivePageLink, .goBackInActive, .goForwardInActive,
       .nextPageInActive, .previousPageInActive,
     ] {
@@ -279,9 +279,9 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertFalse(context.log.contains { $0.hasPrefix("closeTab") })
   }
 
-  /// In a mini-window, Done on a locked page or an applet sends it back to the main window: nothing is closed and
+  /// In a mini-window, Done on a locked page or a favorite sends it back to the main window: nothing is closed and
   /// "It's locked!" isn't asked. In the main window a locked page still asks.
-  func testDoneInAMiniWindowSendsALockedPageOrAnAppletBack() {
+  func testDoneInAMiniWindowSendsALockedPageOrAFavoriteBack() {
     let locked = context.tabs[0].id
     context.tabs[0].isLocked = true
     context.tabs[0].isPoppedOut = true
@@ -290,10 +290,10 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertNil(env.modals.modal, "no It's pinned")
     XCTAssertFalse(context.log.contains { $0.hasPrefix("closeTab") })
 
-    let applet = TabSummary(title: "Gmail", url: URL(string: "https://mail.google.com/"), isPoppedOut: true)
-    context.applets = [applet]
-    env.markDone(.tab(applet.id), source: .app)
-    XCTAssertEqual(context.log.last, "setPoppedOut(\(applet.id),false)")
+    let favorite = TabSummary(title: "Gmail", url: URL(string: "https://mail.google.com/"), isPoppedOut: true)
+    context.favorites = [favorite]
+    env.markDone(.tab(favorite.id), source: .app)
+    XCTAssertEqual(context.log.last, "setPoppedOut(\(favorite.id),false)")
     XCTAssertFalse(context.log.contains { $0.hasPrefix("closeTab") })
 
     // In a selection, a popped-out locked page is spared where it is, as before.
@@ -829,16 +829,16 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(context.currentWorkspaceID, context.workspaces[1].id, "out of range is a no-op")
   }
 
-  func testGoToAppletNumberUsesTheCurrentWorkspacesApplets() {
-    let applets = [UUID(), UUID()]
-    context.appletIDs = applets
-    env.run(.goToApplet(1))
-    XCTAssertEqual(context.activeAppletID, applets[1])
-    env.run(.goToApplet(0))
-    XCTAssertEqual(context.activeAppletID, applets[0])
-    env.run(.goToApplet(5))
-    XCTAssertEqual(context.activeAppletID, applets[0], "out of range is a no-op")
-    XCTAssertNil(CommandRegistry.standard[.goToApplet(BrowserLibrary.maxApplets)], "one per place")
+  func testGoToFavoriteNumberUsesTheCurrentWorkspacesFavorites() {
+    let favorites = [UUID(), UUID()]
+    context.favoriteIDs = favorites
+    env.run(.goToFavorite(1))
+    XCTAssertEqual(context.activeFavoriteID, favorites[1])
+    env.run(.goToFavorite(0))
+    XCTAssertEqual(context.activeFavoriteID, favorites[0])
+    env.run(.goToFavorite(5))
+    XCTAssertEqual(context.activeFavoriteID, favorites[0], "out of range is a no-op")
+    XCTAssertNil(CommandRegistry.standard[.goToFavorite(BrowserLibrary.maxFavorites)], "one per place")
   }
 
   func testMuteAllPagesPlayingAudio() {

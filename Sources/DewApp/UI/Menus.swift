@@ -220,8 +220,8 @@ enum TabRowMenu {
       // Not an agent thread's chat: it stays in the hub (`DewPage.canPopOut`).
       items.append(.button("Open in mini-window", systemImage: "pip", enabled: DewPage.canPopOut(tab.url)) { app.effects.openMiniWindows(for: [tab]) })
     }
-    if !isSelectMode, app.actions.editsApplets(in: workspace) {
-      items.append(.button("Add to Favorites", systemImage: "star", enabled: app.actions.canPinAsApplet(tab)) { app.actions.pinAsApplet(tab) })
+    if !isSelectMode, app.actions.editsFavorites(in: workspace) {
+      items.append(.button("Add to Favorites", systemImage: "star", enabled: app.actions.canMakeFavorite(tab)) { app.actions.makeFavorite(tab) })
     }
     // Not across the private browsing boundary (`BrowserActions.canMove`). Junk drawer takes pages too (pages without a
     // home yet), not the tour's Playground; the tour's practice pages stay in the Playground.

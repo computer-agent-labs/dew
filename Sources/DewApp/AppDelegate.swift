@@ -1707,7 +1707,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     extensions.focusPage = { [weak self] page in self?.appState?.runtime.focusPage(page) }
     // A workspace title row's buttons show the action state (setIcon, badges) of the page that workspace shows: in the
-    // window that shows it (each has its own open applet and right panel), its focused pane's page; never a
+    // window that shows it (each has its own open favorite and right panel), its focused pane's page; never a
     // mini-window's. A workspace no window shows: its focused pane's page.
     extensions.rowBrowser = { [weak self] workspaceID in
       guard let services = self?.services, let workspace = services.library.workspace(withID: workspaceID) else { return nil }

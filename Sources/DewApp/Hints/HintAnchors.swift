@@ -110,7 +110,7 @@ enum HintAnchors {
       key = Self.key(id)
     }
     // A part of the sidebar is the one in the sidebar that shows: the workspace swipe keeps the neighbouring
-    // workspaces' columns laid out beside it, out of sight but inside the window (their applets' box was ringed over the
+    // workspaces' columns laid out beside it, out of sight but inside the window (their favorites' box was ringed over the
     // page).
     let column: NSRect? = switch id {
     case .sidebarLocked, .sidebarPages, .sidebarSide: visibleFrame(.sidebarParts, in: window)

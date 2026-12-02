@@ -1,31 +1,31 @@
 import Foundation
 
-/// One tile of the applet picker: a catalog app, one of the user's most-visited sites, or a typed address.
-public struct AppletChoice: Identifiable, Hashable, Sendable {
+/// One tile of the favorite picker: a catalog app, one of the user's most-visited sites, or a typed address.
+public struct FavoriteChoice: Identifiable, Hashable, Sendable {
   public enum Kind: Hashable, Sendable { case app, site, address }
   public var id: String
   public var name: String
   public var url: URL
   public var kind: Kind
-  public var isPinned: Bool
+  public var isFavorite: Bool
   public var faviconURL: URL?
 
-  public init(id: String, name: String, url: URL, kind: Kind, isPinned: Bool, faviconURL: URL? = nil) {
-    self.id = id; self.name = name; self.url = url; self.kind = kind; self.isPinned = isPinned; self.faviconURL = faviconURL
+  public init(id: String, name: String, url: URL, kind: Kind, isFavorite: Bool, faviconURL: URL? = nil) {
+    self.id = id; self.name = name; self.url = url; self.kind = kind; self.isFavorite = isFavorite; self.faviconURL = faviconURL
   }
 }
 
-public struct AppletPickerSection: Identifiable, Hashable, Sendable {
-  public enum Kind: Hashable, Sendable { case mostVisited, category(AppletCatalog.Category), address, results }
+public struct FavoritePickerSection: Identifiable, Hashable, Sendable {
+  public enum Kind: Hashable, Sendable { case mostVisited, category(FavoriteCatalog.Category), address, results }
   public var kind: Kind
   public var title: String
-  public var choices: [AppletChoice]
+  public var choices: [FavoriteChoice]
   public var id: String { title }
 }
 
-/// What the applet picker lists: the user's most-visited sites first, then the built-in
+/// What the favorite picker lists: the user's most-visited sites first, then the built-in
 /// catalog by category; typing filters the catalog and the user's sites, and a typed address can be pinned as it is.
-public enum AppletPicker {
+public enum FavoritePicker {
   /// One row of tiles.
   public static let mostVisitedLimit = 6
   /// The picker's height (header + scrolling grid), for centring it.
@@ -35,55 +35,55 @@ public enum AppletPicker {
   public static let searchedSitesLimit = 30
 
   /// The picker's sections for `query` (empty → most visited + every category).
-  public static func sections(query: String, history: [HistoryEntry], pinnedURLs: [URL], now: Date = Date()) -> [AppletPickerSection] {
-    sections(query: query, visited: mostVisited(history: history, pinnedURLs: pinnedURLs, limit: searchedSitesLimit, now: now), pinnedURLs: pinnedURLs)
+  public static func sections(query: String, history: [HistoryEntry], favoriteURLs: [URL], now: Date = Date()) -> [FavoritePickerSection] {
+    sections(query: query, visited: mostVisited(history: history, favoriteURLs: favoriteURLs, limit: searchedSitesLimit, now: now), favoriteURLs: favoriteURLs)
   }
 
   /// The picker's sections for `query`, from the user's sites already ranked (`mostVisited(limit: searchedSitesLimit)`).
-  public static func sections(query: String, visited: [AppletChoice], pinnedURLs: [URL]) -> [AppletPickerSection] {
+  public static func sections(query: String, visited: [FavoriteChoice], favoriteURLs: [URL]) -> [FavoritePickerSection] {
     // Ranking is cached by the view, but pinning can change while the picker is alive.
     let visited = visited.map { original in
       var choice = original
-      choice.isPinned = pinnedURLs.contains { page($0, isFor: choice) }
+      choice.isFavorite = favoriteURLs.contains { page($0, isFor: choice) }
       return choice
     }
     let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else {
-      var sections: [AppletPickerSection] = []
+      var sections: [FavoritePickerSection] = []
       let top = Array(visited.prefix(mostVisitedLimit))
-      if !top.isEmpty { sections.append(AppletPickerSection(kind: .mostVisited, title: "Your most visited", choices: top)) }
-      for category in AppletCatalog.Category.allCases {
-        let apps = AppletCatalog.all.filter { $0.category == category }.map { choice(for: $0, pinnedURLs: pinnedURLs) }
-        sections.append(AppletPickerSection(kind: .category(category), title: category.title, choices: apps))
+      if !top.isEmpty { sections.append(FavoritePickerSection(kind: .mostVisited, title: "Your most visited", choices: top)) }
+      for category in FavoriteCatalog.Category.allCases {
+        let apps = FavoriteCatalog.all.filter { $0.category == category }.map { choice(for: $0, favoriteURLs: favoriteURLs) }
+        sections.append(FavoritePickerSection(kind: .category(category), title: category.title, choices: apps))
       }
       return sections
     }
-    var sections: [AppletPickerSection] = []
+    var sections: [FavoritePickerSection] = []
     if let url = addressURL(for: text) {
-      let address = AppletChoice(id: "address:\(url.absoluteString)", name: displayAddress(url), url: url, kind: .address,
-                                 isPinned: pinnedURLs.contains { sameAddress($0, url) })
-      sections.append(AppletPickerSection(kind: .address, title: "Web address", choices: [address]))
+      let address = FavoriteChoice(id: "address:\(url.absoluteString)", name: displayAddress(url), url: url, kind: .address,
+                                 isFavorite: favoriteURLs.contains { sameAddress($0, url) })
+      sections.append(FavoritePickerSection(kind: .address, title: "Web address", choices: [address]))
     }
     let lower = text.lowercased()
     // A typed address also offers the app it belongs to (linear.app/northwind → Linear).
-    let addressApp = addressURL(for: text).flatMap(AppletCatalog.app(for:))?.id
-    let apps = AppletCatalog.all.compactMap { app -> (Int, AppletChoice)? in
+    let addressApp = addressURL(for: text).flatMap(FavoriteCatalog.app(for:))?.id
+    let apps = FavoriteCatalog.all.compactMap { app -> (Int, FavoriteChoice)? in
       let rank = app.id == addressApp ? 0 : matchRank(name: app.name, hosts: app.hosts, keywords: app.keywords, query: lower)
-      return rank.map { ($0, choice(for: app, pinnedURLs: pinnedURLs)) }
+      return rank.map { ($0, choice(for: app, favoriteURLs: favoriteURLs)) }
     }
-    let sites = visited.filter { $0.kind == .site }.compactMap { site -> (Int, AppletChoice)? in
-      matchRank(name: site.name, hosts: [AppletCatalog.normalizedHost(site.url.host()) ?? ""], keywords: [], query: lower).map { ($0, site) }
+    let sites = visited.filter { $0.kind == .site }.compactMap { site -> (Int, FavoriteChoice)? in
+      matchRank(name: site.name, hosts: [FavoriteCatalog.normalizedHost(site.url.host()) ?? ""], keywords: [], query: lower).map { ($0, site) }
     }
     // Stable: catalog order within a rank, the user's sites after the apps of the same rank.
     let ranked = (apps + sites).enumerated().sorted { a, b in a.element.0 != b.element.0 ? a.element.0 < b.element.0 : a.offset < b.offset }
     let results = ranked.map(\.element.1)
-    if !results.isEmpty { sections.append(AppletPickerSection(kind: .results, title: "Apps", choices: results)) }
+    if !results.isEmpty { sections.append(FavoritePickerSection(kind: .results, title: "Apps", choices: results)) }
     return sections
   }
 
   /// The user's most-visited sites, ranked like the command bar's inline completion (time-decayed visit score, sub-pages
   /// at 10 %); search result pages don't count. A site that is a catalog app shows as that app.
-  public static func mostVisited(history: [HistoryEntry], pinnedURLs: [URL], limit: Int = mostVisitedLimit, now: Date = Date()) -> [AppletChoice] {
+  public static func mostVisited(history: [HistoryEntry], favoriteURLs: [URL], limit: Int = mostVisitedLimit, now: Date = Date()) -> [FavoriteChoice] {
     let web = history.filter { entry in
       ["http", "https"].contains(entry.url.scheme?.lowercased() ?? "") && SearchTerms.extract(from: entry.url) == nil
         && !(entry.url.host()?.isIPAddress ?? true) && entry.url.host()?.lowercased() != "localhost"
@@ -94,27 +94,27 @@ public enum AppletPicker {
     var rootByHost: [String: HistoryEntry] = [:]
     var faviconByHost: [String: URL] = [:]
     for entry in web {
-      guard let host = AppletCatalog.normalizedHost(entry.url.host()) else { continue }
+      guard let host = FavoriteCatalog.normalizedHost(entry.url.host()) else { continue }
       if faviconByHost[host] == nil, let favicon = entry.faviconURL { faviconByHost[host] = favicon }
       if firstByHost[host] == nil { firstByHost[host] = entry }
       if rootByHost[host] == nil, entry.url.path.isEmpty || entry.url.path == "/" { rootByHost[host] = entry }
     }
     var seen: Set<String> = []
-    var result: [AppletChoice] = []
+    var result: [FavoriteChoice] = []
     for host in hosts {
       guard result.count < limit else { break }
-      let normalized = AppletCatalog.normalizedHost(host) ?? host
-      if let app = AppletCatalog.app(forHost: normalized) {
+      let normalized = FavoriteCatalog.normalizedHost(host) ?? host
+      if let app = FavoriteCatalog.app(forHost: normalized) {
         guard seen.insert("app:\(app.id)").inserted else { continue }
-        result.append(choice(for: app, pinnedURLs: pinnedURLs))
+        result.append(choice(for: app, favoriteURLs: favoriteURLs))
       } else {
         guard seen.insert("site:\(normalized)").inserted else { continue }
         let root = rootByHost[normalized]
         let scheme = (root ?? firstByHost[normalized])?.url.scheme ?? "https"
         guard let url = URL(string: "\(scheme)://\(host)/") else { continue }
         let title = root.map { $0.overriddenTitle ?? $0.lastVisitTitle }.flatMap { $0.isEmpty ? nil : $0 } ?? normalized
-        result.append(AppletChoice(id: "site:\(normalized)", name: title, url: url, kind: .site,
-                                   isPinned: pinnedURLs.contains { AppletCatalog.normalizedHost($0.host()) == normalized },
+        result.append(FavoriteChoice(id: "site:\(normalized)", name: title, url: url, kind: .site,
+                                   isFavorite: favoriteURLs.contains { FavoriteCatalog.normalizedHost($0.host()) == normalized },
                                    faviconURL: faviconByHost[normalized]))
       }
     }
@@ -137,18 +137,18 @@ public enum AppletPicker {
 
   /// Whether a page at `url` is `choice` (the picker then pins that page instead of a new one): the same catalog app, the
   /// same site, or the same address.
-  public static func page(_ url: URL?, isFor choice: AppletChoice) -> Bool {
+  public static func page(_ url: URL?, isFor choice: FavoriteChoice) -> Bool {
     guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return false }
     switch choice.kind {
-    case .app: return AppletCatalog.app(for: url).map { "app:\($0.id)" } == choice.id
-    case .site: return AppletCatalog.normalizedHost(url.host()) == AppletCatalog.normalizedHost(choice.url.host())
+    case .app: return FavoriteCatalog.app(for: url).map { "app:\($0.id)" } == choice.id
+    case .site: return FavoriteCatalog.normalizedHost(url.host()) == FavoriteCatalog.normalizedHost(choice.url.host())
     case .address: return sameAddress(url, choice.url)
     }
   }
 
-  static func choice(for app: AppletCatalog.App, pinnedURLs: [URL]) -> AppletChoice {
-    AppletChoice(id: "app:\(app.id)", name: app.name, url: app.url, kind: .app,
-                 isPinned: pinnedURLs.contains { AppletCatalog.app(for: $0)?.id == app.id })
+  static func choice(for app: FavoriteCatalog.App, favoriteURLs: [URL]) -> FavoriteChoice {
+    FavoriteChoice(id: "app:\(app.id)", name: app.name, url: app.url, kind: .app,
+                 isFavorite: favoriteURLs.contains { FavoriteCatalog.app(for: $0)?.id == app.id })
   }
 
   /// "linear.app/northwind" for https://linear.app/northwind (scheme and a lone trailing slash dropped).
@@ -163,7 +163,7 @@ public enum AppletPicker {
     func key(_ url: URL) -> String {
       var path = url.path
       if path.hasSuffix("/") { path.removeLast() }
-      return "\(AppletCatalog.normalizedHost(url.host()) ?? "")\(path)?\(url.query ?? "")"
+      return "\(FavoriteCatalog.normalizedHost(url.host()) ?? "")\(path)?\(url.query ?? "")"
     }
     return key(a) == key(b)
   }
@@ -180,7 +180,7 @@ public enum AppletPicker {
   }
 }
 
-extension AppletCatalog {
+extension FavoriteCatalog {
   /// Apps sharing a host (Google Docs / Sheets / Slides) are told apart by their path.
   private static let sharedHosts: Set<String> = {
     var counts: [String: Int] = [:]

@@ -595,7 +595,7 @@ extension Commands {
                    keywords: "mini window mini-window close", priority: .low, fixedShortcut: env.shortcuts.hintShortcut(for: .doneMainPage))
       }) { inv in
         guard let tabID = inv.env.poppedOutActiveTab else { return }
-        // As D there: an applet or a locked page goes back to the main window instead.
+        // As D there: a favorite or a locked page goes back to the main window instead.
         inv.env.markDone(.tab(tabID), source: .commandLine)
       },
 
@@ -678,7 +678,7 @@ public extension CommandEnvironment {
   /// (`Timing.newPageAfterNamingKeepsOpen`).
   func newPageAfterNamingWorkspace() {
     // A ⌘T pressed before this ran already opened it: left open (toggling would close it). Anything else opened meanwhile
-    // (the click that kept the name, on Add applets): left in front.
+    // (the click that kept the name, on Add favorites): left in front.
     guard modals.modal == nil else { return }
     newPageCommand(inSide: false)
     if case .lazySearch? = modals.modal { openedAfterNaming = (ProcessInfo.processInfo.systemUptime, modals.modalID) }

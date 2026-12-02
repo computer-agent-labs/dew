@@ -640,7 +640,7 @@ public enum MagicGlass {
              dark: background.darken(by: darkPillStep).saturate(by: richer ? darkRicher : 0).opacity(darkPillOpacity))
   }
 
-  /// The selected workspace tile (and the open applet) over `background`: a touch deeper than the pill.
+  /// The selected workspace tile (and the open favorite) over `background`: a touch deeper than the pill.
   public static func tileSelection(on background: NSColor, richer: Bool = true) -> NSColor {
     .dynamic(light: NSColor.black.opacity(lightTile),
              dark: background.darken(by: darkTileStep).saturate(by: richer ? darkRicher : 0).opacity(darkTileOpacity))

@@ -1,7 +1,7 @@
 import Foundation
 
-/// Zen's sidebar → workspaces and applets, one to one: each space becomes a workspace with its name and icon, its
-/// pinned tabs locked and its other tabs after them; essentials become applets; folders keep their path (the top one a
+/// Zen's sidebar → workspaces and favorites, one to one: each space becomes a workspace with its name and icon, its
+/// pinned tabs locked and its other tabs after them; essentials become favorites; folders keep their path (the top one a
 /// folder, the ones in it dividers); the last tab of a split view goes to the side.
 ///
 /// Zen (1.18+) keeps its sidebar in `<profile>/zen-sessions.jsonlz4` (`ZenSessionManager.sys.mjs`): `spaces` (`uuid`,
@@ -89,7 +89,7 @@ public enum ZenSessionParser {
     }
 
     var tabsBySpace: [String: [ImportedSessionTab]] = [:]
-    var applets: [ImportedSessionTab] = []
+    var favorites: [ImportedSessionTab] = []
     let firstSpaceID = rawSpaces.first?["uuid"] as? String ?? ""
     let spaceIDs = Set(rawSpaces.compactMap { $0["uuid"] as? String })
     var seen = Set<String>()
@@ -106,7 +106,7 @@ public enum ZenSessionParser {
       let title = (entries[index]["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
       let label = (tab["zenStaticLabel"] as? String).flatMap { $0.isEmpty || $0 == title ? nil : $0 }
       if tab["zenEssential"] as? Bool == true {
-        applets.append(ImportedSessionTab(url: url, title: title, overriddenTitle: label, locked: true))
+        favorites.append(ImportedSessionTab(url: url, title: title, overriddenTitle: label, locked: true))
         continue
       }
       let groupID = tab["groupId"] as? String
@@ -128,7 +128,7 @@ public enum ZenSessionParser {
       workspaces.append(ImportedSessionWorkspace(title: name, icon: icon(space["icon"] as? String) ?? "\(min(index + 1, 50)).circle.fill",
                                                  tabs: tabs.filter(\.locked) + tabs.filter { !$0.locked }))
     }
-    return ImportedSidebar(workspaces: workspaces, applets: applets)
+    return ImportedSidebar(workspaces: workspaces, favorites: favorites)
   }
 
   /// An emoji as is; Zen's own icons (`chrome://browser/skin/zen-icons/selectable/<name>.svg`) as the closest SF Symbol.

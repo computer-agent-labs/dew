@@ -306,9 +306,9 @@ extension UISuites {
       for id in [short["s1"], short["s2"]] { if let tab = adapter.tab(id) { app.actions.toggleTabInSideView(tab) } }
       try await ctx.waitUntil("two side pages", timeout: 3) { order(short.ws, .side).count == 2 }
       await ctx.sleep(0.4)
-      if let title = E2EViewFrames.frame("sidebar.workspaceTitle", in: w), let applets = app.sidebar.dropFrames.applets {
+      if let title = E2EViewFrames.frame("sidebar.workspaceTitle", in: w), let favorites = app.sidebar.dropFrames.favorites {
         let rows = (0..<list.rows.count).compactMap { i in list.rowRectInWindow(i).map { "\(list.rows[i].debugID.prefix(12)) \($0.minY)–\($0.maxY)" } }
-        ctx.log("spacing: window \(w.contentView?.bounds.height ?? 0); applets \(applets.minY)–\(applets.maxY) (top-left); title \(title.minY)–\(title.maxY); rows (bottom-left) \(rows.joined(separator: ", "))")
+        ctx.log("spacing: window \(w.contentView?.bounds.height ?? 0); applets \(favorites.minY)–\(favorites.maxY) (top-left); title \(title.minY)–\(title.maxY); rows (bottom-left) \(rows.joined(separator: ", "))")
       }
       ctx.capture(w, "label-spacing")
 

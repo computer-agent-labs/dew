@@ -34,9 +34,9 @@ public struct AppAction: Hashable, Sendable {
 
 /// What the bar knows of one web app, so it can go to a place in it and act there (Slack's workspace, a DM or a
 /// channel): how to read a place from a page of it (its address and title), its own search, and its actions. Apps of
-/// the applet catalog without one get the generic reading: every page of the app, by its title.
+/// the favorite catalog without one get the generic reading: every page of the app, by its title.
 public struct AppScope: Sendable {
-  /// `AppletCatalog.App.id` (its lowercased name).
+  /// `FavoriteCatalog.App.id` (its lowercased name).
   public let appID: String
   /// Kinds of places in the order they're listed ("Workspace", "Channel", "DM").
   public let kinds: [String]
@@ -72,7 +72,7 @@ public enum AppScopes {
     }
   }
 
-  public static func app(id: String) -> AppletCatalog.App? { AppletCatalog.appByID[id] }
+  public static func app(id: String) -> FavoriteCatalog.App? { FavoriteCatalog.appByID[id] }
 
   /// Whether `url` belongs to a web app with a dedicated registered `AppScope` (Slack, Notion, GitHub, Linear, …).
   public static func hasRegisteredScope(for url: URL?) -> Bool {
@@ -82,8 +82,8 @@ public enum AppScopes {
 
   /// The catalog app a page belongs to (its host, without "www."; a subdomain of an app's host counts, as Slack's
   /// `northwind.slack.com`).
-  public static func app(for url: URL?) -> AppletCatalog.App? {
-    guard let host = AppletCatalog.normalizedHost(url?.host()) else { return nil }
+  public static func app(for url: URL?) -> FavoriteCatalog.App? {
+    guard let host = FavoriteCatalog.normalizedHost(url?.host()) else { return nil }
     // Docs, Sheets and Slides share one host: the path says which.
     if host == "docs.google.com", let path = url?.path {
       if path.hasPrefix("/spreadsheets") { return app(id: "google sheets") }
@@ -101,17 +101,17 @@ public enum AppScopes {
   }
 
   /// The catalog app a bare domain/host belongs to (without constructing a `URL` for each domain).
-  public static func app(forHost rawHost: String?) -> AppletCatalog.App? {
-    guard let host = AppletCatalog.normalizedHost(rawHost) else { return nil }
+  public static func app(forHost rawHost: String?) -> FavoriteCatalog.App? {
+    guard let host = FavoriteCatalog.normalizedHost(rawHost) else { return nil }
     return app(forNormalizedHost: host)
   }
 
-  static func app(forNormalizedHost host: String) -> AppletCatalog.App? {
-    if let app = AppletCatalog.appByHost[host] { return app }
+  static func app(forNormalizedHost host: String) -> FavoriteCatalog.App? {
+    if let app = FavoriteCatalog.appByHost[host] { return app }
     var parts = host.split(separator: ".")
     while parts.count > 2 {
       parts.removeFirst()
-      if let app = AppletCatalog.appByHost[parts.joined(separator: ".")] { return app }
+      if let app = FavoriteCatalog.appByHost[parts.joined(separator: ".")] { return app }
     }
     return nil
   }

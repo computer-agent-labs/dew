@@ -115,9 +115,9 @@ final class DiaTabsReaderTests: XCTestCase {
     try makeProfile()
     let sidebar = try DiaTabsReader.sidebar(profile: profile, safeStorageKey: ChromiumCookieDecryptor(password: BrowserImportFixtureHome.password).key)
 
-    XCTAssertEqual(sidebar.applets.map(\.url.absoluteString), ["https://pin.example/", "https://pin2.example/"], "pins, a new-tab page left out")
-    XCTAssertEqual(sidebar.applets.map(\.overriddenTitle), ["Renamed", nil], "a renamed pin keeps its name")
-    XCTAssertEqual(sidebar.applets.map(\.title), ["Pin", "Pin2"])
+    XCTAssertEqual(sidebar.favorites.map(\.url.absoluteString), ["https://pin.example/", "https://pin2.example/"], "pins, a new-tab page left out")
+    XCTAssertEqual(sidebar.favorites.map(\.overriddenTitle), ["Renamed", nil], "a renamed pin keeps its name")
+    XCTAssertEqual(sidebar.favorites.map(\.title), ["Pin", "Pin2"])
 
     XCTAssertEqual(sidebar.workspaces.map(\.title), ["Dia window 1", "Dia window 2"], "a closed window and one of new-tab pages only stay behind")
     XCTAssertEqual(sidebar.workspaces.map(\.icon), ["1.circle.fill", "2.circle.fill"])
@@ -207,7 +207,7 @@ final class DiaTabsReaderTests: XCTestCase {
     let payload = importer.read(browser: .dia, profile: nil, types: [.session, .bookmarks, .history], now: now)
     XCTAssertEqual(payload.succeeded, [.session, .bookmarks, .history], "\(payload.failures)")
     XCTAssertEqual(payload.session.map(\.title), ["Dia window 1", "Dia window 2"])
-    XCTAssertEqual(payload.applets.count, 2)
+    XCTAssertEqual(payload.favorites.count, 2)
     XCTAssertEqual(payload.bookmarks?.count, 1)
     XCTAssertEqual(keys.count, 1, "the tabs asked the Keychain once")
     XCTAssertEqual(BrowserImporter.readOrder(for: .dia), [.bookmarks, .history, .extensions, .session, .cookies, .passwords],

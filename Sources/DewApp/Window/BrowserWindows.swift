@@ -6,11 +6,11 @@ import DewCore
 /// `AppState` over the shared `AppServices`, so there is one copy of every workspace and page: what one window changes
 /// is changed for all of them, and a closed window leaves nothing to merge.
 ///
-/// - The active window is the one last made key. The library's current workspace and open applet are its own
+/// - The active window is the one last made key. The library's current workspace and open favorite are its own
 ///   (`activate`); commands, the command bar, extension popups and model side effects act on it.
 /// - A workspace shows in one window at a time: a switch to one another window shows brings that window forward
 ///   (`BrowserLibrary.windowStateDidChange`); next / previous and the automatic switches skip them
-///   (`BrowserLibrary.visibleWorkspacesInThisWindow`). An applet shows in one window too: opening it in one takes it
+///   (`BrowserLibrary.visibleWorkspacesInThisWindow`). A favorite shows in one window too: opening it in one takes it
 ///   out of another.
 /// - Model and engine side effects (`ActionEffects`, `TabRuntimeHost`) go to the active window, a page's questions to
 ///   the window that shows the page.
@@ -29,7 +29,7 @@ final class BrowserWindows {
   private var entries: [Entry] = []
   /// The window last made key (it stays while it closes, until another one is active).
   private(set) weak var active: AppState?
-  /// Set while `activate` gives the library the active window's workspace and applet (not a switch to follow).
+  /// Set while `activate` gives the library the active window's workspace and favorite (not a switch to follow).
   private var applyingActiveWindow = false
   /// The app is quitting (`prepareForQuit`): windows closing now keep the saved windows and their workspaces as they are.
   private(set) var quitting = false
@@ -254,7 +254,7 @@ final class BrowserWindows {
 
   // MARK: The active window
 
-  /// `app`'s window became key: it is the active window. The library takes its workspace and applet (no switch: nothing
+  /// `app`'s window became key: it is the active window. The library takes its workspace and favorite (no switch: nothing
   /// is left behind in the window before), the command system acts on it, and what hung from the previous one closes.
   func activate(_ app: AppState) {
     guard active !== app, !app.isClosed, entries.contains(where: { $0.app === app }) else { return }
@@ -272,7 +272,7 @@ final class BrowserWindows {
     app.isActiveWindow = true
     applyingActiveWindow = true
     updateOtherWindowsWorkspaces()
-    if library.activeApplet !== app.activeApplet { library.activeApplet = app.activeApplet }
+    if library.activeFavorite !== app.activeFavorite { library.activeFavorite = app.activeFavorite }
     if library.currentWorkspace !== app.currentWorkspace { library.currentWorkspace = app.currentWorkspace }
     applyingActiveWindow = false
     // Every window's workspace counts as current for notifications.
@@ -343,7 +343,7 @@ final class BrowserWindows {
     NSApp.windows.contains { ($0 is MainWindow || $0 is MiniWindow || $0 is HTMLFullscreenWindow) && $0.isVisible && !$0.isMiniaturized }
   }
 
-  /// The library's current workspace or applet changed (a switch, a page opened, an applet left…): the active window
+  /// The library's current workspace or favorite changed (a switch, a page opened, a favorite left…): the active window
   /// shows it — or, when another window shows that workspace, that window comes forward with it and the active one keeps
   /// its own.
   private func libraryWindowStateDidChange() {
@@ -354,12 +354,12 @@ final class BrowserWindows {
       return
     }
     if active.shownWorkspace !== library.currentWorkspace { active.shownWorkspace = library.currentWorkspace }
-    guard active.activeApplet !== library.activeApplet else { return }
-    active.activeApplet = library.activeApplet
-    guard let applet = library.activeApplet else { return }
+    guard active.activeFavorite !== library.activeFavorite else { return }
+    active.activeFavorite = library.activeFavorite
+    guard let favorite = library.activeFavorite else { return }
     // Its page can be in one window only: another window showing it goes back to its workspace's page.
-    for entry in entries where entry.app !== active && entry.app.activeApplet === applet {
-      entry.app.activeApplet = nil
+    for entry in entries where entry.app !== active && entry.app.activeFavorite === favorite {
+      entry.app.activeFavorite = nil
       entry.app.refreshDisplayedTabs(immediately: true)
     }
   }
@@ -373,12 +373,12 @@ final class BrowserWindows {
 
   // MARK: Workspaces going away
 
-  /// Re-checks the windows whenever workspaces or applets come and go (`validateWindows`).
+  /// Re-checks the windows whenever workspaces or favorites come and go (`validateWindows`).
   private func observeLibrary() {
     withObservationTracking {
       _ = library.workspaces
       _ = library.archivedWorkspaces
-      _ = library.appletSets
+      _ = library.favoriteSets
     } onChange: { [weak self] in
       Task { @MainActor [weak self] in
         self?.validateWindows()
@@ -389,14 +389,14 @@ final class BrowserWindows {
 
   /// A window whose workspace was archived or deleted (from another window, by cloud sync…) shows the first workspace
   /// no window shows, else Quick when no window shows it, else it closes (no throwaway workspace is
-  /// made for it); in another window than the active one (whose applet the actions keep), an applet that left its set
+  /// made for it); in another window than the active one (whose favorite the actions keep), a favorite that left its set
   /// closes.
   private func validateWindows() {
     for entry in entries where !entry.app.isClosed {
       let app = entry.app
       var changed = false
-      if app !== active, let applet = app.activeApplet, !applet.isApplet || applet.appletScope != app.currentWorkspace?.appletScope {
-        app.activeApplet = nil
+      if app !== active, let favorite = app.activeFavorite, !favorite.isFavorite || favorite.favoriteScope != app.currentWorkspace?.favoriteScope {
+        app.activeFavorite = nil
         changed = true
       }
       if let workspace = app.currentWorkspace, !library.workspaces.contains(workspace) {
@@ -407,7 +407,7 @@ final class BrowserWindows {
           } else {
             // (Dew's doing, not the person's: nothing for Tips to count.)
             let made = services.actions.hints.automated { services.actions.createUntitledWorkspace(goTo: app === active, editTitle: false) }
-            if app !== active { app.shownWorkspace = made; app.activeApplet = nil; updateOtherWindowsWorkspaces() }
+            if app !== active { app.shownWorkspace = made; app.activeFavorite = nil; updateOtherWindowsWorkspaces() }
             app.refreshDisplayedTabs(immediately: true)
           }
           continue
@@ -416,7 +416,7 @@ final class BrowserWindows {
           services.actions.goToWorkspace(replacement, userInitiated: false)
         } else {
           app.shownWorkspace = replacement
-          app.activeApplet = nil
+          app.activeFavorite = nil
           updateOtherWindowsWorkspaces()
         }
         changed = true
@@ -639,10 +639,10 @@ final class BrowserWindows {
     (active ?? entries.last?.app ?? lastClosed ?? detached).effects
   }
 
-  /// The window that shows `tab` (its workspace, or the applet open in it), else the active one.
+  /// The window that shows `tab` (its workspace, or the favorite open in it), else the active one.
   private func effects(for tab: BrowserTab?) -> AppEffects {
     guard let tab else { return activeEffects }
-    if let shown = entries.first(where: { $0.app.activeApplet === tab })?.app ?? tab.workspace.flatMap(window(showing:)) {
+    if let shown = entries.first(where: { $0.app.activeFavorite === tab })?.app ?? tab.workspace.flatMap(window(showing:)) {
       return shown.effects
     }
     return activeEffects
@@ -676,7 +676,7 @@ extension BrowserWindows: ActionEffects {
   func dismissModal() { activeEffects.dismissModal() }
   func unload(_ tab: BrowserTab) { activeEffects.unload(tab) }
   func workspaceProfileDidChange(_ workspace: Workspace) {
-    // Another window showing it closes an applet of its old profile's set.
+    // Another window showing it closes a favorite of its old profile's set.
     validateWindows()
     effects(showing: workspace).workspaceProfileDidChange(workspace)
   }

@@ -4,7 +4,7 @@
 import AppKit
 import DewCore
 
-/// The selected page's pill is embossed like an applet tile (`EmbossedEdges`): a thin light inside its top edge, a
+/// The selected page's pill is embossed like a favorite tile (`EmbossedEdges`): a thin light inside its top edge, a
 /// soft shadow past its bottom and
 /// right edges and none above it. The shadow isn't cut off by the row (`NSTableRowView` clips) or by the list's scroll
 /// view (it has room on its sides). Each check compares the same pixels with the page selected and with another page

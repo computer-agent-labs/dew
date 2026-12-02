@@ -8,7 +8,7 @@ import DewCore
 /// own filtering moves the words' edges by a level. Read once (macOS 26.6.2, 1x), and copied here:
 /// - **The picture:** an alpha-only bitmap of the glyphs, filled in the colour's grey at the colour's alpha (so primary at
 ///   38 % stores 0.85 × 0.38), the line's top at the picture's top (its baseline `height − ascent` from the bottom),
-///   glyph origin 0, subpixel positioning and quantisation on. Byte for byte SwiftUI's (0 of 1,168 for "Add applets"
+///   glyph origin 0, subpixel positioning and quantisation on. Byte for byte SwiftUI's (0 of 1,168 for "Add favorites"
 ///   13 pt). Core Animation tints it with the colour at full alpha; here the tint is baked into premultiplied BGRA, which
 ///   composites the same. Core Text rounds the baseline up to a whole device pixel (the same on
 ///   macOS 26 and 27), so the ½ pt this once added didn't show at 1x but put the words a device pixel high at 2x.
@@ -17,8 +17,8 @@ import DewCore
 ///   box), linear filters, not opaque.
 ///
 /// Measured against SwiftUI's bouncy `Text`: 1 px of 30,488 over 7 cases (13/11 pt, 38/60/100 %, secondary)
-/// in light and dark; the app's labels were 1,317. Only `DEW_RENDER=public` (`RenderPath`) uses it: the applets box's
-/// hint (`Applets.AddBox`) and the top bar's title (13 pt medium, 0 px against SwiftUI's for three titles,
+/// in light and dark; the app's labels were 1,317. Only `DEW_RENDER=public` (`RenderPath`) uses it: the favorites box's
+/// hint (`Favorites.AddBox`) and the top bar's title (13 pt medium, 0 px against SwiftUI's for three titles,
 /// its group's 80 % as the layer's own opacity or its parent's).
 @MainActor
 final class RestScaledWords {

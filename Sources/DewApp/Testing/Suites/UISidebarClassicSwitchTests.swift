@@ -42,7 +42,7 @@ extension UISuites {
       let firstTab = try ctx.unwrap(UUID(uuidString: firstLocked).flatMap(app.findTab), "first page")
       app.actions.goToTab(firstTab)
       try await ctx.waitUntil("the first locked page is the active row", timeout: 3) {
-        firstTab.isActiveInTabList(appletOpen: false)
+        firstTab.isActiveInTabList(favoriteOpen: false)
       }
       let lockID = "tabRow.lock.\(firstLocked)"
       await E2EInput.hover(to: NSPoint(x: w.frame.width * 0.6, y: w.frame.height * 0.5), in: w)

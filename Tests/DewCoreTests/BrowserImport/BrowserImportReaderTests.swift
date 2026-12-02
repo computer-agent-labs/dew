@@ -176,7 +176,7 @@ final class BrowserImportReaderTests: XCTestCase {
   /// Ardia's profiles are Arc's spaces: those on the imported folder become workspaces (name, emoji), pinned rows and
   /// pinned groups locked (a group in a group by its path), open groups folders (an unnamed one "Group 1", for Dew Agent to
   /// name), the last pane of a split to the side, pins at their pinned address with their custom names. Top Apps tiles
-  /// are applets, once each across the profiles sharing them, a tile folder's flattened; a profile on the same data
+  /// are favorites, once each across the profiles sharing them, a tile folder's flattened; a profile on the same data
   /// with Top Apps of its own gets them as locked pages in a "More favorites" folder at its top. A profile with no window
   /// brings its parked pins. Another folder's profile, a blank tab and a private profile stay out. The profile picker
   /// shows Ardia's names, the summary Ardia's words.
@@ -187,9 +187,9 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(payload.succeeded, [.session], "\(payload.failures)")
     XCTAssertEqual(payload.session.map(\.title), ["Personal", "Side project", "Travel"])
     XCTAssertEqual(payload.session.map(\.icon), ["🏠", "🌱", "3.circle.fill"], "an icon that's neither emoji nor symbol is numbered")
-    XCTAssertEqual(payload.applets.map(\.url.host), ["github.com", "mail.example.com", "calendar.example.com"],
+    XCTAssertEqual(payload.favorites.map(\.url.host), ["github.com", "mail.example.com", "calendar.example.com"],
                    "Side project's mirrors count once; Travel's own Top Apps aren't applets")
-    XCTAssertTrue(payload.applets.allSatisfy { $0.folders.isEmpty && $0.locked })
+    XCTAssertTrue(payload.favorites.allSatisfy { $0.folders.isEmpty && $0.locked })
 
     let personal = payload.session[0].tabs
     XCTAssertEqual(personal.map { $0.url.absoluteString }, [
@@ -203,7 +203,7 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(personal[0].overriddenTitle, "Hacker News")
     XCTAssertNil(personal[0].title, "the pin had moved on to a thread: not its title at the pin's address")
     XCTAssertEqual(personal[1].title, "Swift docs")
-    XCTAssertEqual(payload.applets[1].title, "Mail", "a pin still at its address keeps its title")
+    XCTAssertEqual(payload.favorites[1].title, "Mail", "a pin still at its address keeps its title")
     XCTAssertEqual(payload.session[1].tabs.map { "\($0.url.host ?? "") \($0.locked)" }, ["video.example.com true", "encyclopedia.example.com false"])
     XCTAssertEqual(payload.session[2].tabs.map { "\($0.url.host ?? "") \($0.folders)" },
                    ["weather.example.com [\"More favorites\"]", "maps.example.com []", "trip.example.com [\"Trips\"]"],
@@ -216,7 +216,7 @@ final class BrowserImportReaderTests: XCTestCase {
     let other = importer().read(browser: .ardia, profile: work, types: [.session], now: now)
     XCTAssertEqual(other.session.map(\.title), ["Work"])
     XCTAssertEqual(other.session.first?.tabs.map(\.url.host), ["figma.example.com", "notion.example.com"])
-    XCTAssertEqual(other.applets.map(\.url.host), ["linear.example.com"])
+    XCTAssertEqual(other.favorites.map(\.url.host), ["linear.example.com"])
   }
 
   private func assertChromiumCookies(browser: ImportBrowser, file: StaticString = #filePath, line: UInt = #line) throws {
@@ -342,7 +342,7 @@ final class BrowserImportReaderTests: XCTestCase {
   // MARK: Arc
 
   /// Arc one to one: each space a workspace (name, icon), pinned tabs locked, Today tabs after them, favorites as
-  /// applets (not a "Favorites (Arc)" workspace), folders as paths, the last tab of a split view to the side.
+  /// favorites (not a "Favorites (Arc)" workspace), folders as paths, the last tab of a split view to the side.
   func testArcSpacesFavoritesFoldersAndSplitViews() throws {
     try fixture.makeArc()
     let payload = importer().read(browser: .arc, profile: nil, types: [.session], now: now)
@@ -350,9 +350,9 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(payload.session.map(\.title), ["Work", "Empty"], "an empty space still lands")
     XCTAssertEqual(payload.session.map(\.icon), ["💼", "🏠"], "emoji_v2, else the emoji's code point")
 
-    XCTAssertEqual(payload.applets.map(\.url.absoluteString), ["https://calendar.example.com/", "https://mail.example.com/"])
-    XCTAssertEqual(payload.applets.map(\.overriddenTitle), [nil, "Mail"])
-    XCTAssertTrue(payload.applets.allSatisfy { $0.folders.isEmpty && !$0.displayInSideView })
+    XCTAssertEqual(payload.favorites.map(\.url.absoluteString), ["https://calendar.example.com/", "https://mail.example.com/"])
+    XCTAssertEqual(payload.favorites.map(\.overriddenTitle), [nil, "Mail"])
+    XCTAssertTrue(payload.favorites.allSatisfy { $0.folders.isEmpty && !$0.displayInSideView })
 
     let work = payload.session[0].tabs
     XCTAssertEqual(work.map(\.url.absoluteString), ["https://docs.example.com/roadmap", "https://docs.example.com/old", "https://left.example.com/",
@@ -371,7 +371,7 @@ final class BrowserImportReaderTests: XCTestCase {
     let sidebar = try XCTUnwrap(ArcSidebarParser.sidebar(from: data, profileDirectoryName: "Profile 1"))
     XCTAssertEqual(sidebar.workspaces.map(\.title), ["Other profile"])
     XCTAssertEqual(sidebar.workspaces.first?.icon, "1.circle.fill")
-    XCTAssertTrue(sidebar.applets.isEmpty, "favorites are per profile")
+    XCTAssertTrue(sidebar.favorites.isEmpty, "favorites are per profile")
   }
 
   /// A damaged sidebar: items that list themselves or one above them, an item under two parents and an odd integer
@@ -416,7 +416,7 @@ final class BrowserImportReaderTests: XCTestCase {
     ]]]]
     let sidebar = try XCTUnwrap(ArcSidebarParser.sidebar(from: JSONSerialization.data(withJSONObject: json), profileDirectoryName: "Default"))
     XCTAssertEqual(sidebar.workspaces.first?.tabs.map(\.url.absoluteString), ["https://a.example.com/"])
-    XCTAssertEqual(sidebar.applets.map(\.url.absoluteString), ["https://mail.example.com/"])
+    XCTAssertEqual(sidebar.favorites.map(\.url.absoluteString), ["https://mail.example.com/"])
   }
 
   func testArcScanSummary() throws {
@@ -428,7 +428,7 @@ final class BrowserImportReaderTests: XCTestCase {
 
   // MARK: Zen
 
-  /// Zen one to one: spaces in their order with names and icons, essentials → applets, pinned → locked (first), folders
+  /// Zen one to one: spaces in their order with names and icons, essentials → favorites, pinned → locked (first), folders
   /// as paths, the second tab of a split to the side; empty tabs and `about:` pages skipped.
   func testZenSpacesEssentialsPinnedFoldersAndSplits() throws {
     try fixture.makeZen()
@@ -437,8 +437,8 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(payload.succeeded, [.session], "\(payload.failures)")
     XCTAssertEqual(payload.session.map(\.title), ["Work", "Personal"], "by position")
     XCTAssertEqual(payload.session.map(\.icon), ["💼", "heart.fill"], "Zen's own icons map to SF Symbols")
-    XCTAssertEqual(payload.applets.map(\.url.host), ["mail.example.com", "calendar.example.com"])
-    XCTAssertEqual(payload.applets.map(\.overriddenTitle), [nil, "Cal"])
+    XCTAssertEqual(payload.favorites.map(\.url.host), ["mail.example.com", "calendar.example.com"])
+    XCTAssertEqual(payload.favorites.map(\.overriddenTitle), [nil, "Cal"])
 
     let work = payload.session[0].tabs
     XCTAssertEqual(work.map { $0.url.host ?? "" }, ["docs.example.com", "docs.example.com", "linear.example.com", "left.example.com", "right.example.com"])
@@ -455,7 +455,7 @@ final class BrowserImportReaderTests: XCTestCase {
     try fixture.makeZen(sidebarFile: false)
     let payload = importer().read(browser: .zen, profile: nil, types: [.session], now: now)
     XCTAssertEqual(payload.session.map(\.title), ["Work", "Personal"], "\(payload.failures)")
-    XCTAssertEqual(payload.applets.count, 2)
+    XCTAssertEqual(payload.favorites.count, 2)
   }
 
   // MARK: Orion

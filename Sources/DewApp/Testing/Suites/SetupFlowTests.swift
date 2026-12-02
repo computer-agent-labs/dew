@@ -121,7 +121,7 @@ extension DewAccountSuites {
       var newKeyboard = CommandSettings()
       newKeyboard.searchFromAnyApp = false
       app.commandSystem?.env.settings.restore(newKeyboard)
-      let appletsBefore = app.library.applets(for: app.currentWorkspace).count
+      let favoritesBefore = app.library.favorites(for: app.currentWorkspace).count
       let frame = w.frame
       let dock = RecordingDock()
       let keychain = E2EScriptedKeychain(answers: [FixtureChromeHome.safeStoragePassword])
@@ -185,9 +185,9 @@ extension DewAccountSuites {
       ctx.expectEqual(keychain.asked, 1, "the Keychain asked once")
       ctx.expect(flow.problem == nil, "nothing left out", flow.problem?.message ?? "")
       _ = try await ctx.visibleControl("setup.importItem.favorites", in: w, "Applets, landed")
-      let applets = summary.applets
-      // Pick your apps comes only when no applets came over and the profile has none (a real profile may be full).
-      let showsApps = applets == 0 && appletsBefore == 0
+      let favorites = summary.favorites
+      // Pick your apps comes only when no favorites came over and the profile has none (a real profile may be full).
+      let showsApps = favorites == 0 && favoritesBefore == 0
       ctx.expectEqual(setup.model.stepCount, Self.dots(setup, apps: showsApps), "Pick your apps comes only when no applets came over")
       ctx.expect(setup.previewSpec.checkBadges && !setup.previewSpec.highlights.isEmpty && setup.previewSpec.page == .newPage,
                  "the preview shows the user's library, its rings and badges green")
@@ -622,29 +622,29 @@ extension DewAccountSuites {
       ctx.expectEqual(setup.model.stepCount, Self.dots(setup, apps: true), "no import: Pick your apps is on the path")
       ctx.expectEqual(setup.model.step, 2, "Pick your apps is the second step")
       ctx.expect(setup.importSummary == nil && app.library.workspaces.allSatisfy { workspace in restore.workspaces.contains { $0 === workspace } }, "nothing was imported")
-      // The preview zooms in on the applets as the page comes.
+      // The preview zooms in on the favorites as the page comes.
       try await Task.sleep(for: .milliseconds(400))
       ctx.capture(w, "setup-apps")
-      guard let scope = app.currentWorkspace?.editableAppletScope else {
+      guard let scope = app.currentWorkspace?.editableFavoriteScope else {
         try ctx.skip("this profile's current workspace is private: nothing to pick")
       }
       // A full set (a real profile's): two places made on the clone for the picks, put back afterwards.
-      let set = app.library.applets(in: scope)
-      let freed = setup.appletPlaces >= 2 ? [] : Array(set.suffix(2 - setup.appletPlaces).reversed())
+      let set = app.library.favorites(in: scope)
+      let freed = setup.favoritePlaces >= 2 ? [] : Array(set.suffix(2 - setup.favoritePlaces).reversed())
       let freedAt = freed.map { tab in set.firstIndex { $0 === tab } ?? set.count }
-      for tab in freed { app.library.removeApplet(tab) }
+      for tab in freed { app.library.removeFavorite(tab) }
       ctx.onCleanup {
         // The picks off first (this runs before the restore), then the freed ones back in their places.
-        for tab in app.library.applets(in: scope) where !set.contains(where: { $0 === tab }) { app.library.removeApplet(tab) }
-        for (tab, index) in zip(freed, freedAt).reversed() { app.library.insertApplet(tab, in: scope, at: index) }
+        for tab in app.library.favorites(in: scope) where !set.contains(where: { $0 === tab }) { app.library.removeFavorite(tab) }
+        for (tab, index) in zip(freed, freedAt).reversed() { app.library.insertFavorite(tab, in: scope, at: index) }
       }
-      try ctx.require(setup.appletPlaces >= 2, "two places for the picks", "\(setup.appletPlaces)")
-      let before = Set(app.library.applets(for: app.currentWorkspace).map(\.id))
-      let active = app.library.activeApplet
+      try ctx.require(setup.favoritePlaces >= 2, "two places for the picks", "\(setup.favoritePlaces)")
+      let before = Set(app.library.favorites(for: app.currentWorkspace).map(\.id))
+      let active = app.library.activeFavorite
       try await Self.click("setup.app.github", "GitHub", in: w, ctx)
       try await Self.click("setup.app.linear", "Linear", in: w, ctx)
       ctx.expectEqual(setup.pickedApps, ["github", "linear"], "two picks, in order")
-      ctx.expectEqual(Array(setup.previewSpec.applets.compactMap { $0 }.suffix(2)), [.asset("github"), .asset("linear")],
+      ctx.expectEqual(Array(setup.previewSpec.favorites.compactMap { $0 }.suffix(2)), [.asset("github"), .asset("linear")],
                       "the picks land in the preview's applets")
       // The picks on the zoomed preview's tiles, in each look, then Light again.
       for look in [ColorSchemeSetting.light, .dark] {
@@ -656,10 +656,10 @@ extension DewAccountSuites {
       try await Self.click("setup.primary", "Continue", in: w, ctx)
       _ = try await ctx.visibleControl("setup.page.look", in: w, "Look")
       @MainActor func added() -> [String] {
-        app.library.applets(for: app.currentWorkspace).filter { !before.contains($0.id) }.compactMap { $0.url?.host() }
+        app.library.favorites(for: app.currentWorkspace).filter { !before.contains($0.id) }.compactMap { $0.url?.host() }
       }
       ctx.expectEqual(Set(added()), ["github.com", "linear.app"], "the picks became applets")
-      ctx.expect(app.library.activeApplet === active, "they weren't opened")
+      ctx.expect(app.library.activeFavorite === active, "they weren't opened")
       try await Self.click("setup.back", "Back", in: w, ctx)
       _ = try await ctx.visibleControl("setup.page.apps", in: w, "Pick your apps again")
       try await Self.click("setup.app.linear", "Linear", in: w, ctx)
@@ -691,22 +691,22 @@ extension DewAccountSuites {
       try await Self.waitForSetupCard(w, app, ctx)
       try await Self.click("setup.startFresh", "Start fresh", in: w, ctx)
       _ = try await ctx.visibleControl("setup.page.apps", in: w, "Pick your apps")
-      guard let scope = app.currentWorkspace?.editableAppletScope else {
+      guard let scope = app.currentWorkspace?.editableFavoriteScope else {
         try ctx.skip("this profile's current workspace is private: nothing to pick")
       }
-      // Four places for the picks (a profile with more applets: some taken off on the clone, put back afterwards).
-      let set = app.library.applets(in: scope)
-      let freed = setup.appletPlaces >= 4 ? [] : Array(set.suffix(4 - setup.appletPlaces).reversed())
+      // Four places for the picks (a profile with more favorites: some taken off on the clone, put back afterwards).
+      let set = app.library.favorites(in: scope)
+      let freed = setup.favoritePlaces >= 4 ? [] : Array(set.suffix(4 - setup.favoritePlaces).reversed())
       let freedAt = freed.map { tab in set.firstIndex { $0 === tab } ?? set.count }
-      for tab in freed { app.library.removeApplet(tab) }
+      for tab in freed { app.library.removeFavorite(tab) }
       ctx.onCleanup {
-        for tab in app.library.applets(in: scope) where !set.contains(where: { $0 === tab }) { app.library.removeApplet(tab) }
-        for (tab, index) in zip(freed, freedAt).reversed() { app.library.insertApplet(tab, in: scope, at: index) }
+        for tab in app.library.favorites(in: scope) where !set.contains(where: { $0 === tab }) { app.library.removeFavorite(tab) }
+        for (tab, index) in zip(freed, freedAt).reversed() { app.library.insertFavorite(tab, in: scope, at: index) }
       }
-      try ctx.require(setup.appletPlaces >= 4, "four places for the picks", "\(setup.appletPlaces)")
-      let places = setup.appletPlaces
-      let first = BrowserLibrary.maxApplets - places
-      // The preview zooms in on the applets as the page comes.
+      try ctx.require(setup.favoritePlaces >= 4, "four places for the picks", "\(setup.favoritePlaces)")
+      let places = setup.favoritePlaces
+      let first = BrowserLibrary.maxFavorites - places
+      // The preview zooms in on the favorites as the page comes.
       try await ctx.waitUntil("the applets' places on the preview", timeout: 3) { E2EViewFrames.frame("setup.slot.5", in: w) != nil }
       try await Task.sleep(for: .milliseconds(400))
       let film = E2EVideoRecorder.isRequested
@@ -730,7 +730,7 @@ extension DewAccountSuites {
         // The tile's copy settles (into its place, or back) before the next.
         try await Task.sleep(for: .milliseconds(350))
       }
-      @MainActor func shown() -> [SetupPreviewSpec.Icon?] { Array(setup.previewSpec.applets.dropFirst(first)) }
+      @MainActor func shown() -> [SetupPreviewSpec.Icon?] { Array(setup.previewSpec.favorites.dropFirst(first)) }
       /// The dragged copy fills place `slot` (its frame the place's, within 2 pt).
       @MainActor func copyFills(_ slot: Int, _ what: String) {
         let copy = E2EViewFrames.frame("setup.appDrag", in: w), place = E2EViewFrames.frame("setup.slot.\(slot)", in: w)
@@ -770,7 +770,7 @@ extension DewAccountSuites {
       }
       ctx.expectEqual(setup.pickedApps, ["linear", "github"], "Linear in GitHub's place, GitHub after it")
       // Notion onto the last place: after the picks (no gap), the first free place.
-      try await drag("notion", toSlot: BrowserLibrary.maxApplets - 1) {
+      try await drag("notion", toSlot: BrowserLibrary.maxFavorites - 1) {
         ctx.expectEqual(setup.previewSpec.dropSlot, first + 2, "over the last place: it lands after the picks")
         copyFills(first + 2, "over the last place: the copy fills the place it lands in, not the one under the pointer")
       }
@@ -847,7 +847,7 @@ extension DewAccountSuites {
       _ = try await film?.finish()
       let before = Set(set.map(\.id))
       @MainActor func added() -> [String] {
-        app.library.applets(in: scope).filter { !before.contains($0.id) }.compactMap { $0.url?.host() }
+        app.library.favorites(in: scope).filter { !before.contains($0.id) }.compactMap { $0.url?.host() }
       }
       // Return mid-drag: Pin 2 pages goes on (the step's key), and the drag ends with its page: its copy goes, nothing
       // stays lit, and letting go on the next page drops nothing.
@@ -1245,13 +1245,13 @@ extension DewAccountSuites {
         backend.account.logOut()
         await Self.waitForWindowToSettle(w, ctx)
       }
-      guard let scope = app.currentWorkspace?.editableAppletScope else {
+      guard let scope = app.currentWorkspace?.editableFavoriteScope else {
         try ctx.skip("this profile's current workspace is private: nothing to pick")
       }
-      let set = app.library.applets(in: scope)
-      ctx.onCleanup { for tab in app.library.applets(in: scope) where !set.contains(where: { $0 === tab }) { app.library.removeApplet(tab) } }
+      let set = app.library.favorites(in: scope)
+      ctx.onCleanup { for tab in app.library.favorites(in: scope) where !set.contains(where: { $0 === tab }) { app.library.removeFavorite(tab) } }
       @MainActor func hosts() -> [String] {
-        app.library.applets(in: scope).filter { tab in !set.contains { $0 === tab } }.compactMap { $0.url?.host() }
+        app.library.favorites(in: scope).filter { tab in !set.contains { $0 === tab } }.compactMap { $0.url?.host() }
       }
       // The first run of setup: Start fresh, GitHub picked and added, then the app quits (a new setup stands in for the
       // relaunch: it starts over on the browsers page, knowing nothing of its picks).
@@ -1263,8 +1263,8 @@ extension DewAccountSuites {
       try await Self.waitForSetupCard(w, app, ctx)
       try await Self.click("setup.startFresh", "Start fresh", in: w, ctx)
       _ = try await ctx.visibleControl("setup.page.apps", in: w, "Pick your apps")
-      try ctx.require(first.appletPlaces >= 2, "two places for the picks", "\(first.appletPlaces)")
-      let places = first.appletPlaces
+      try ctx.require(first.favoritePlaces >= 2, "two places for the picks", "\(first.favoritePlaces)")
+      let places = first.favoritePlaces
       try await Self.click("setup.app.github", "GitHub", in: w, ctx)
       try await Self.click("setup.primary", "Add 1 app", in: w, ctx)
       _ = try await ctx.visibleControl("setup.page.look", in: w, "Look")
@@ -1277,7 +1277,7 @@ extension DewAccountSuites {
       try await Self.click("setup.startFresh", "Start fresh again", in: w, ctx)
       _ = try await ctx.visibleControl("setup.page.apps", in: w, "Pick your apps again")
       ctx.expectEqual(again.pickedApps, ["github"], "GitHub, already an applet, shows picked")
-      ctx.expectEqual(again.appletPlaces, places, "the places count it as setup's, as before")
+      ctx.expectEqual(again.favoritePlaces, places, "the places count it as setup's, as before")
       ctx.capture(w, "setup-apps-again")
       // Picking it again does nothing new; Linear joins it; Continue adds Linear only.
       try await Self.click("setup.app.linear", "Linear", in: w, ctx)
@@ -1367,7 +1367,7 @@ extension DewAccountSuites {
         backend.account.logOut()
         await Self.waitForWindowToSettle(w, ctx)
       }
-      guard app.library.applets(for: app.currentWorkspace).isEmpty else {
+      guard app.library.favorites(for: app.currentWorkspace).isEmpty else {
         try ctx.skip("this profile has applets: Pick your apps isn't on an import's path")
       }
       let first = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
@@ -1538,7 +1538,7 @@ extension DewAccountSuites {
       }
       let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
       setup.allowsDockChange = false
-      let appletsBefore = app.library.applets(for: app.currentWorkspace).count
+      let favoritesBefore = app.library.favorites(for: app.currentWorkspace).count
       importer.treatsFixtureHomeAsProtected = true
       importer.openSystemSettings = { opened.append($0) }
       // The user closes the folder panel without Authorize.
@@ -1588,7 +1588,7 @@ extension DewAccountSuites {
       NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
       try await ctx.waitUntil("imported once the switch is on", timeout: 30) { setup.model.importStage == .done && flow.stage != .importing }
       ctx.expect((flow.summary?.historyItems ?? 0) > 0, "history came in")
-      ctx.expectEqual(setup.model.stepCount, Self.dots(setup, apps: appletsBefore == 0), "Chrome brings no applets: Pick your apps unless the profile has some")
+      ctx.expectEqual(setup.model.stepCount, Self.dots(setup, apps: favoritesBefore == 0), "Chrome brings no applets: Pick your apps unless the profile has some")
     }
 
     // Back from a wait went straight back to it (the page followed the flow every 150 ms), and a wait

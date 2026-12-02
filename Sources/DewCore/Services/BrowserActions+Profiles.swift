@@ -47,25 +47,25 @@ extension BrowserActions {
     library.defaultProfileID = id
   }
 
-  /// Where a deleted profile's workspaces and applets go: the default profile, Personal when it's the one deleted.
+  /// Where a deleted profile's workspaces and favorites go: the default profile, Personal when it's the one deleted.
   public func profileTakingOver(from id: UUID) -> BrowserProfile {
     library.defaultProfileID == id ? library.personalProfile : library.defaultProfile
   }
 
   /// Deletes a profile (never Personal; Preferences › Profiles asks first, it can't be undone). Its workspaces, open and
   /// archived (and incognito ones, whose profile it was for later), move to `profileTakingOver(from:)`, their open pages
-  /// with them, and so do its applets, as many as that set has room for. Then its data is deleted (cookies and cache at
+  /// with them, and so do its favorites, as many as that set has room for. Then its data is deleted (cookies and cache at
   /// once, the rest of its folder at the next launch, `BrowserEngine.deleteProfileData`).
   public func deleteProfile(_ id: UUID) {
     guard id != BrowserProfile.personalID, let profile = library.profile(withID: id) else { return }
     let target = profileTakingOver(from: id)
     for ws in library.workspaces(onProfile: id) { setProfile(target.id, for: ws) }
-    let targetScope = AppletScope(profileID: target.id)
-    for tab in library.applets(in: .profile(id)) {
-      if library.activeApplet === tab { leaveApplet() }
+    let targetScope = FavoriteScope(profileID: target.id)
+    for tab in library.favorites(in: .profile(id)) {
+      if library.activeFavorite === tab { leaveFavorite() }
       fx.unload(tab)
-      library.removeApplet(tab)
-      if library.applets(in: targetScope).count < BrowserLibrary.maxApplets { library.insertApplet(tab, in: targetScope) }
+      library.removeFavorite(tab)
+      if library.favorites(in: targetScope).count < BrowserLibrary.maxFavorites { library.insertFavorite(tab, in: targetScope) }
     }
     library.removeProfile(id)
     // Threads started on it keep their pages in Agents, now without sign-ins, as a missing profile would block browsing

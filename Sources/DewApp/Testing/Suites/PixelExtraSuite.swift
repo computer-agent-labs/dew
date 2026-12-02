@@ -11,7 +11,7 @@ import DewCore
 /// is a "missing" row in the diff.
 ///
 /// Names: `pixel/extra/<surface>/<state>/<look>`, except the rows that belong to an area's own list, which keep that
-/// area's names: the folder and applet result rows (`pixel/modals/results/…`), the Magic theme rows
+/// area's names: the folder and favorite result rows (`pixel/modals/results/…`), the Magic theme rows
 /// (`pixel/sidebar-column/<surface>/<state>/magic-night`). The first-launch intro isn't here: automation's switches
 /// turn it off, so it's captured by the app's own `--intro-frames` launch switch.
 final class PixelExtraSuites: E2ESuiteProvider {
@@ -255,9 +255,9 @@ enum PixelExtra {
       px.app.colorScheme = .light
     }
 
-    // A folder's result row (its name typed, in ⌘T's bar) and an applet's (its title typed, in ⌥⌘N's
-    // bar, where applets are offered), light and dark, as `pixel/modals/results/{folder,applet}/<look>`. The folder is in
-    // "Pixel Two" (never shown), the applet in "Pixel" (the current workspace: ⌥⌘N offers its applets), at a fixed address.
+    // A folder's result row (its name typed, in ⌘T's bar) and a favorite's (its title typed, in ⌥⌘N's
+    // bar, where favorites are offered), light and dark, as `pixel/modals/results/{folder,applet}/<look>`. The folder is in
+    // "Pixel Two" (never shown), the favorite in "Pixel" (the current workspace: ⌥⌘N offers its favorites), at a fixed address.
     s.test("extra: modals folder and applet rows", timeout: 300, requires: [.shellDriver, .commandDriver, .captures, .realEngine]) { ctx in
       let p = try await PixelModals(ctx)
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -265,9 +265,9 @@ enum PixelExtra {
       let folder = try ctx.unwrap(app.actions.createFolder(in: other, name: "Reading list"), "a folder")
       let inFolder = ["notes", "roadmap"].compactMap { name in p.pages[name].flatMap { id in other.tabs.first { $0.id == id } } }
       app.actions.move(inFolder, into: folder)
-      let applet = try ctx.unwrap(app.actions.addApplet(url: URL(string: "https://example.com/pixel/calendar")!, title: "Pixel Calendar", open: false),
+      let favorite = try ctx.unwrap(app.actions.addFavorite(url: URL(string: "https://example.com/pixel/calendar")!, title: "Pixel Calendar", open: false),
                                   "an applet")
-      ctx.onLateCleanup { app.library.removeApplet(applet) }
+      ctx.onLateCleanup { app.library.removeFavorite(favorite) }
       await ctx.sleep(0.8)
       try await p.eachLook {
         p.env.modals.present(.lazySearch(LazySearchRequest()))
@@ -277,7 +277,7 @@ enum PixelExtra {
         p.env.modals.dismiss()
         await ctx.sleep(0.4)
       }
-      // ⌥⌘N's bar (applets are offered only there), in a pass of its own: right after ⌘T's bar closed, its field never
+      // ⌥⌘N's bar (favorites are offered only there), in a pass of its own: right after ⌘T's bar closed, its field never
       // took the keys (the window itself stayed first responder).
       try await p.eachLook {
         // Its own floating panel at the screen's top right (QuickSearchPanel), opened as ⌥⌘N does (the mini-window suite's
@@ -422,8 +422,8 @@ enum PixelExtra {
       px.save("section-headers", "main-side", "magic-night")
     }
 
-    // Three surfaces no other pixel test reaches: the hovered link's pill over the page, ⌥⌘N's panel (the applet test's
-    // capture sits behind its applet), and the cheat sheet scrolled into its list (its section titles move with it).
+    // Three surfaces no other pixel test reaches: the hovered link's pill over the page, ⌥⌘N's panel (the favorite test's
+    // capture sits behind its favorite), and the cheat sheet scrolled into its list (its section titles move with it).
     s.test("extra: the link pill, the Quick Search panel and the cheat sheet scrolled", timeout: 180,
            requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
       let (d, w) = try await ctx.shell()
@@ -443,7 +443,7 @@ enum PixelExtra {
       tab.liveState.hoveredLinkURL = nil
       await ctx.sleep(0.4)
 
-      // ⌥⌘N's panel, as the applet test opens it, a query typed, its caret hidden.
+      // ⌥⌘N's panel, as the favorite test opens it, a query typed, its caret hidden.
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       ctx.onCleanup { delegate.quickSearch.hide() }
       delegate.showQuickSearch()

@@ -244,9 +244,9 @@ public final class Preferences {
   public var preferHardwareVideoOnYouTube: Bool {
     didSet { defaults.set(preferHardwareVideoOnYouTube, forKey: Keys.preferHardwareVideoOnYouTube) }
   }
-  /// Preferences › External links "Peek links from applets" / "… from locked pages" (default on): a link
-  /// an applet or a locked page opens as a new page shows in Peek over it instead (`TabRuntime.opensInPeek`).
-  public var peekAppletLinks: Bool { didSet { defaults.set(peekAppletLinks, forKey: Keys.peekAppletLinks) } }
+  /// Preferences › External links "Peek links from favorites" / "… from locked pages" (default on): a link
+  /// a favorite or a locked page opens as a new page shows in Peek over it instead (`TabRuntime.opensInPeek`).
+  public var peekFavoriteLinks: Bool { didSet { defaults.set(peekFavoriteLinks, forKey: Keys.peekFavoriteLinks) } }
   public var peekLockedPageLinks: Bool { didSet { defaults.set(peekLockedPageLinks, forKey: Keys.peekLockedPageLinks) } }
   /// Settings › Pages and Links "Show the project behind local pages": on a page served from
   /// this Mac, Dew reads which process and folder serve it. On by default; off, nothing is read and what was kept goes.
@@ -336,7 +336,7 @@ public final class Preferences {
     sidebarPlacement = defaults.string(forKey: Keys.sidebarPlacement).flatMap(SidebarPlacement.init(rawValue:)) ?? .left
     preferHardwareVideoOnYouTube = defaults.object(forKey: Keys.preferHardwareVideoOnYouTube) as? Bool ?? true
     playProtectedVideoWithWebKit = defaults.object(forKey: Keys.playProtectedVideoWithWebKit) as? Bool ?? true
-    peekAppletLinks = defaults.object(forKey: Keys.peekAppletLinks) as? Bool ?? true
+    peekFavoriteLinks = defaults.object(forKey: Keys.peekFavoriteLinks) as? Bool ?? true
     peekLockedPageLinks = defaults.object(forKey: Keys.peekLockedPageLinks) as? Bool ?? true
     localProjects = defaults.object(forKey: Keys.localProjects) as? Bool ?? true
     localProjectsKeepServers = defaults.object(forKey: Keys.localProjectsKeepServers) as? Bool ?? false
@@ -384,7 +384,7 @@ public final class Preferences {
     case .preferHardwareVideoOnYouTube: return preferHardwareVideoOnYouTube
     case .preloadTopSites: return preloadTopSites
     case .playProtectedVideoWithWebKit: return playProtectedVideoWithWebKit
-    case .peekAppletLinks: return peekAppletLinks
+    case .peekFavoriteLinks: return peekFavoriteLinks
     case .peekLockedPageLinks: return peekLockedPageLinks
     case .localProjects: return localProjects
     case .localProjectsKeepServers: return localProjectsKeepServers
@@ -417,7 +417,7 @@ public final class Preferences {
     case .preferHardwareVideoOnYouTube: preferHardwareVideoOnYouTube = value
     case .preloadTopSites: preloadTopSites = value
     case .playProtectedVideoWithWebKit: playProtectedVideoWithWebKit = value
-    case .peekAppletLinks: peekAppletLinks = value
+    case .peekFavoriteLinks: peekFavoriteLinks = value
     case .peekLockedPageLinks: peekLockedPageLinks = value
     case .localProjects: localProjects = value
     case .localProjectsKeepServers: localProjectsKeepServers = value
@@ -500,7 +500,7 @@ public final class Preferences {
     public static let preferHardwareVideoOnYouTube = "preferHardwareVideoOnYouTube"
     public static let preloadTopSites = "preloadTopSites"
     public static let playProtectedVideoWithWebKit = "playProtectedVideoWithWebKit"
-    public static let peekAppletLinks = "peekAppletLinks"
+    public static let peekFavoriteLinks = "peekAppletLinks"
     public static let peekLockedPageLinks = "peekLockedPageLinks"
     public static let localProjects = "localProjects"
     public static let localProjectsKeepServers = "localProjectsKeepServers"

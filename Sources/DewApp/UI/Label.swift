@@ -460,7 +460,7 @@ final class WrapLabel: NSTextField {
 
 /// A label's element to VoiceOver. AppKit reads an NSTextField through its cell (the control is ignored, its cell
 /// stands in its place), so what was set on the label alone never reached VoiceOver: the axdump suite's md walk
-/// listed texts set out of the tree (the applets box's lines, Clear's word, Settings' tab names, the workspace title's
+/// listed texts set out of the tree (the favorites box's lines, Clear's word, Settings' tab names, the workspace title's
 /// name) and read Settings' group headings as plain texts. `Label` and `WrapLabel` pass their settings on to it, and it
 /// leaves the tree while its label isn't drawn.
 final class LabelCell: NSTextFieldCell {

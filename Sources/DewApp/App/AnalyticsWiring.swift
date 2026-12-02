@@ -47,7 +47,7 @@ extension AppDelegate {
     who.pages = pages.count
     who.lockedPages = pages.filter(\.locked).count
     who.folders = workspaces.reduce(0) { $0 + $1.folders.count }
-    who.applets = app.library.allApplets.count
+    who.favorites = app.library.allFavorites.count
     who.extensions = app.extensions?.model.installed.count ?? 0
     who.tweaks = app.library.tweaks.count
     who.profiles = app.library.profiles.count

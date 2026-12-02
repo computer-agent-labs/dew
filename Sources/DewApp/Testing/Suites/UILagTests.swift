@@ -329,7 +329,7 @@ extension UISuites {
     // A new workspace named, Return, then Lazy Search right away: the letters typed showed up late. Each key goes
     // to whichever window is key as it's pressed, as the keyboard's do; each round times every letter from its press
     // to Lazy Search's field showing it. ⌘L's rounds are logged, not checked: with no page address to edit (a new
-    // workspace, an applet) ⌘L opens nothing.
+    // workspace, a favorite) ⌘L opens nothing.
     s.test("lag: Lazy Search shows each letter at once right after a new workspace is named (⌘L, ⌘T)", timeout: 180,
            requires: shell.union([.foreground])) { ctx in
       let (_, w) = try await ctx.shell()

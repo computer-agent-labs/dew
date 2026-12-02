@@ -64,9 +64,9 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertEqual(store.shortcuts(for: .nextPage), [Shortcut(.downArrow), Shortcut("j")])
     XCTAssertEqual(store.shortcuts(for: .goToWorkspace(0)), [Shortcut("1", .command)])
     XCTAssertEqual(store.shortcuts(for: .goToWorkspace(8)), [Shortcut("9", .command)])
-    XCTAssertEqual(store.shortcuts(for: .goToApplet(0)), [Shortcut("1", .option)])
-    XCTAssertEqual(store.shortcuts(for: .goToApplet(5)), [Shortcut("6", .option)])
-    XCTAssertEqual(store.shortcuts(for: .goToApplet(6)), [], "six applets at most")
+    XCTAssertEqual(store.shortcuts(for: .goToFavorite(0)), [Shortcut("1", .option)])
+    XCTAssertEqual(store.shortcuts(for: .goToFavorite(5)), [Shortcut("6", .option)])
+    XCTAssertEqual(store.shortcuts(for: .goToFavorite(6)), [], "six applets at most")
     XCTAssertEqual(store.shortcuts(for: .reloadPage), [Shortcut("r", .command)])
     XCTAssertEqual(store.shortcuts(for: .toggleLeftPanel), [Shortcut(.leftArrow, .command)])
     XCTAssertEqual(store.shortcuts(for: .windowFullscreen), [Shortcut("f", [.command, .control])])
@@ -383,7 +383,7 @@ final class ShortcutStoreTests: XCTestCase {
     let (store, persistence) = makeStore(settings)
     let unlocked: [CommandID] = [
       .newPage, .newPageInSide, .goToWorkspace(0), .goToPage(0), .moveWorkspaceUp, .moveWorkspaceDown,
-      .zoomTextIn, .zoomTextOut, .windowFullscreen, .toggleFocus, .goToApplet(0), .closePeek, .keepPopupAsPage, .newFolder,
+      .zoomTextIn, .zoomTextOut, .windowFullscreen, .toggleFocus, .goToFavorite(0), .closePeek, .keepPopupAsPage, .newFolder,
     ]
     for id in unlocked {
       XCTAssertTrue(store.remappableIDs.contains(id), "\(id.rawValue) should be remappable")
@@ -392,11 +392,11 @@ final class ShortcutStoreTests: XCTestCase {
     store.setShortcuts([custom], for: .newPage)
     store.setShortcuts([Shortcut("8", [.control, .option, .shift])], for: .toggleFocus)
     store.setShortcuts([Shortcut("7", [.control, .option, .shift])], for: .closePeek)
-    store.setShortcuts([Shortcut("6", [.control, .option, .shift])], for: .goToApplet(0))
+    store.setShortcuts([Shortcut("6", [.control, .option, .shift])], for: .goToFavorite(0))
     XCTAssertEqual(store.shortcuts(for: .newPage), [custom])
     XCTAssertEqual(store.appMapping[.toggleFocus], [Shortcut("8", [.control, .option, .shift])])
     XCTAssertEqual(store.popupMapping[.closePeek], [Shortcut("7", [.control, .option, .shift])])
-    XCTAssertEqual(store.shortcuts(for: .goToApplet(0)), [Shortcut("6", [.control, .option, .shift])])
+    XCTAssertEqual(store.shortcuts(for: .goToFavorite(0)), [Shortcut("6", [.control, .option, .shift])])
     XCTAssertEqual(store.remappedCount, 4)
 
     let reloaded = ShortcutStore(settings: CommandSettingsStore(persistence: persistence), remappableOrder: CommandRegistry.standard.remappableOrder)

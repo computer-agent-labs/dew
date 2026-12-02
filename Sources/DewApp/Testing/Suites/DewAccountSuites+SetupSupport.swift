@@ -21,7 +21,7 @@ extension DewAccountSuites {
     let aiEnabled: Bool?
     let autoSync: AutoSyncOptions?
     let workspace: Workspace?
-    let applets: Set<UUID>
+    let favorites: Set<UUID>
     let workspaces: [Workspace]
     let historyURLs: Set<String>
 
@@ -36,7 +36,7 @@ extension DewAccountSuites {
       aiEnabled = app.backend?.ai.enabled
       autoSync = app.backend?.sync?.autoSync
       workspace = app.currentWorkspace
-      applets = Set(app.library.allApplets.map(\.id))
+      favorites = Set(app.library.allFavorites.map(\.id))
       workspaces = app.library.workspaces
       historyURLs = Set(app.historyIndex.entries.map(\.url.absoluteString))
     }
@@ -52,7 +52,7 @@ extension DewAccountSuites {
       if let aiEnabled { app.backend?.ai.enabled = aiEnabled }
       // The Sync step's choice, applied on its Continue.
       if let autoSync, let sync = app.backend?.sync, sync.autoSync != autoSync { sync.setAutoSync(autoSync, showNotification: false) }
-      for tab in app.library.allApplets where !applets.contains(tab.id) { app.library.removeApplet(tab) }
+      for tab in app.library.allFavorites where !favorites.contains(tab.id) { app.library.removeFavorite(tab) }
       // An import into a library of one empty Home takes the Home away: it comes back where it was.
       for (index, kept) in workspaces.enumerated() where !app.library.workspaces.contains(where: { $0 === kept }) {
         app.library.insertIntoWorkspaces(kept, at: min(index, app.library.workspaces.count))

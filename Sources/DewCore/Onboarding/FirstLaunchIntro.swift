@@ -139,13 +139,13 @@ public enum IntroPart: Hashable, Sendable {
   case button(Int, filled: Bool)
   case footer
   /// The app preview, as glass, and in it: its stoplights, its toolbar's icons, a workspace, the "+" under them, an
-  /// applet, the workspace's title, a sidebar row (`folder`: a folder with its card) and the page.
+  /// favorite, the workspace's title, a sidebar row (`folder`: a folder with its card) and the page.
   case preview
   case previewStoplights
   case previewToolbar
   case workspace(Int)
   case workspacePlus
-  case applet(Int)
+  case favorite(Int)
   case previewTitle
   case row(Int, folder: Bool)
   case page
@@ -194,8 +194,8 @@ public extension IntroTiming {
       return reveal(t, rail + Double(i) * 0.06, dur: 0.4, dy: 0, scale: 0.5, blur: 2, back: true)
     case .workspacePlus:
       return reveal(t, rail + 0.18, dur: 0.4, dy: 0, scale: 0.5, blur: 2, back: true)
-    case .applet(let i):
-      return reveal(t, applets + Double(i) * 0.05, dur: 0.42, dy: 0, scale: 0.6, blur: 3, back: true)
+    case .favorite(let i):
+      return reveal(t, favorites + Double(i) * 0.05, dur: 0.42, dy: 0, scale: 0.6, blur: 3, back: true)
     case .previewTitle:
       return reveal(t, title, dy: 6, blur: 3)
     case let .row(i, folder):
@@ -362,8 +362,8 @@ public extension IntroTiming {
   /// Ripple time when the ripple's overlay shows nothing more (its sheet gone).
   var rippleEnd: Double { rippleFadeStart < 0 ? glassStart + glassDur : rippleFadeStart + rippleFadeDur }
 
-  /// Sign-in time when every part is in place: the card is at rest. `rows`, `applets` and `workspaces`: the preview's.
-  func settled(rows: Int = 9, applets appletCount: Int = 6, workspaces: Int = 3) -> Double {
+  /// Sign-in time when every part is in place: the card is at rest. `rows`, `favorites` and `workspaces`: the preview's.
+  func settled(rows: Int = 9, favorites favoriteCount: Int = 6, workspaces: Int = 3) -> Double {
     let ripple = [rippleEnd, sunGlowDark >= 0 && sunGlowEndDark >= 0 ? max(sunGlowEnd, sunGlowEndDark) : sunGlowEnd,
                   sweepStart >= 0 ? sweepStart + sweepDur : glassStart + glassDur * 1.6,
                   inkStartT >= 0 ? inkStartT + inkDurT : glassStart + glassDur, glassStart + darkTintDur,
@@ -375,7 +375,7 @@ public extension IntroTiming {
       lights >= 0 ? lights + footerDur : buttons + 0.45,
       window + max(windowDur, windowOpacityDur, windowBlurDur), window + 0.2 + 0.45,
       rail + Double(max(0, workspaces - 1)) * 0.06 + 0.4, rail + 0.18 + 0.4,
-      self.applets + Double(max(0, appletCount - 1)) * 0.05 + 0.42, title + 0.45,
+      self.favorites + Double(max(0, favoriteCount - 1)) * 0.05 + 0.42, title + 0.45,
       rowStart + Double(max(0, rows - 1)) * rowStep + 0.5, page + pageDur,
     ]
     return (sign + ripple).max() ?? end

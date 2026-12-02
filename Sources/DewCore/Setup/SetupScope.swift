@@ -6,11 +6,11 @@ import Foundation
 ///
 /// In: every open workspace but private (incognito) ones, Dew's own (Junk drawer, Agents, the Playground) and the "+"
 /// placeholder; their Main pages (not in the split screen, not New Pages), each with its subpages; their
-/// folders; the applet sets they show; the link rules. The planner sees every page in, and the plan can place any of
+/// folders; the favorite sets they show; the link rules. The planner sees every page in, and the plan can place any of
 /// them.
 ///
 /// Ids: `w` a workspace, `f` a folder, `p` a page (a top-level one; its subpages go with it), `g` a site's loose pages in
-/// one workspace (3 or more: a short way to name them all, `SetupScope.Group`), `a` an applet, `s` a set of applets. They
+/// one workspace (3 or more: a short way to name them all, `SetupScope.Group`), `a` a favorite, `s` a set of favorites. They
 /// hold for one setup: `resolve` finds the same objects again when the plan comes back, and a page closed meanwhile is
 /// simply gone.
 ///
@@ -65,20 +65,20 @@ public struct SetupScope {
     public let pages: [String]
   }
 
-  public struct AppletSet {
+  public struct FavoriteSet {
     public let id: String
-    public let scope: AppletScope
+    public let scope: FavoriteScope
     /// Its profile's name ("Personal" for the shared set).
     public let name: String
-    public let applets: [String]
+    public let favorites: [String]
   }
 
-  public struct AppletEntry {
+  public struct FavoriteEntry {
     public let id: String
     public let tab: BrowserTab
     public let setID: String
     public let host: String
-    /// An applet an earlier setup in this chat made from a bookmark: shown by its saved title and site only.
+    /// A favorite an earlier setup in this chat made from a bookmark: shown by its saved title and site only.
     public let isCopy: Bool
 
     @MainActor public var title: String { isCopy ? SetupScope.safeTitle(tab.overriddenTitle ?? tab.title, host: host) : tab.titleForTabRow }
@@ -113,7 +113,7 @@ public struct SetupScope {
     public let host: String
     /// Its saved title, any address in it cut to its site; its site when it has none (`SetupScope.safeTitle`).
     public let title: String
-    /// The page or applet already open at its address (`p…`, `a…`), if any.
+    /// The page or favorite already open at its address (`p…`, `a…`), if any.
     public let openAs: String?
   }
 
@@ -122,11 +122,11 @@ public struct SetupScope {
   /// Every page in, workspace by workspace, as they show.
   public internal(set) var pages: [PageEntry] = []
   public internal(set) var groups: [Group] = []
-  public internal(set) var appletSets: [AppletSet] = []
-  public internal(set) var applets: [AppletEntry] = []
+  public internal(set) var favoriteSets: [FavoriteSet] = []
+  public internal(set) var favorites: [FavoriteEntry] = []
   /// The link rules there are (the plan's rules are new ones; a rule for the same text replaces it).
   public internal(set) var linkRules: [LinkRule] = []
-  /// Sites the person has: their pages', applets' and the `extraHosts` given (history, bookmarks). An applet or a rule
+  /// Sites the person has: their pages', favorites' and the `extraHosts` given (history, bookmarks). A favorite or a rule
   /// setup makes must be one of these, so no address comes from the plan alone (a page title asking for one included).
   public internal(set) var knownHosts: Set<String> = []
   /// Shelves and their folders, and their bookmarks, in tree order (empty when the run reads no bookmarks).
@@ -141,7 +141,7 @@ public struct SetupScope {
   private var folderIndex: [String: Int] = [:]
   private var pageIndex: [String: Int] = [:]
   private var groupIndex: [String: Int] = [:]
-  private var appletIndex: [String: Int] = [:]
+  private var favoriteIndex: [String: Int] = [:]
   private var setIndex: [String: Int] = [:]
   private var bookmarkIndex: [String: Int] = [:]
   private var bookmarkFolderIndex: [String: Int] = [:]
@@ -160,7 +160,7 @@ public struct SetupScope {
 
   /// `sources`: where workspaces came from, by id (`ImportSources`); `extraHosts`: sites from the person's history,
   /// already as `host(of:)` gives them (the bookmarks' join them here); `readsBookmarks`: off for a run that only has room
-  /// for the pages; `copies`: pages and applets earlier setups in this chat made from bookmarks.
+  /// for the pages; `copies`: pages and favorites earlier setups in this chat made from bookmarks.
   public init(library: BrowserLibrary, sources: [UUID: String] = [:], extraHosts: Set<String> = [], readsBookmarks: Bool = true,
               copies: Set<UUID> = []) {
     self.copies = copies
@@ -212,27 +212,27 @@ public struct SetupScope {
         groups.append(Group(id: "g\(n.g)", workspaceID: wid, host: host, pages: ids))
       }
     }
-    // The sets of applets these workspaces show, Personal's first.
-    var scopes: [AppletScope] = []
+    // The sets of favorites these workspaces show, Personal's first.
+    var scopes: [FavoriteScope] = []
     for ws in inWorkspaces {
-      if let scope = ws.editableAppletScope, !scopes.contains(scope) { scopes.append(scope) }
+      if let scope = ws.editableFavoriteScope, !scopes.contains(scope) { scopes.append(scope) }
     }
     scopes.sort { ($0 == .shared ? 0 : 1) < ($1 == .shared ? 0 : 1) }
     var a = 0
     for (i, scope) in scopes.enumerated() {
       let sid = "s\(i + 1)"
       var ids: [String] = []
-      for tab in library.applets(in: scope) {
+      for tab in library.favorites(in: scope) {
         a += 1
         let host = Self.host(of: tab.url)
-        appletIndex["a\(a)"] = applets.count
-        applets.append(AppletEntry(id: "a\(a)", tab: tab, setID: sid, host: host, isCopy: copies.contains(tab.id)))
+        favoriteIndex["a\(a)"] = favorites.count
+        favorites.append(FavoriteEntry(id: "a\(a)", tab: tab, setID: sid, host: host, isCopy: copies.contains(tab.id)))
         if !host.isEmpty { knownHosts.insert(host) }
         ids.append("a\(a)")
       }
-      setIndex[sid] = appletSets.count
+      setIndex[sid] = favoriteSets.count
       let name = library.profile(withID: scope.profileID)?.name ?? BrowserProfile.personalName
-      appletSets.append(AppletSet(id: sid, scope: scope, name: name, applets: ids))
+      favoriteSets.append(FavoriteSet(id: sid, scope: scope, name: name, favorites: ids))
     }
     linkRules = library.linkRules
     knownHosts.formUnion(extraHosts.map(Self.normalizedHost).filter { !$0.isEmpty })
@@ -268,10 +268,10 @@ public struct SetupScope {
 
   private mutating func readBookmarks(_ library: BrowserLibrary) {
     let tree = library.shelfTree
-    // Pages and applets open now, by Shelves' address: a bookmark open already says where.
+    // Pages and favorites open now, by Shelves' address: a bookmark open already says where.
     var open: [String: String] = [:]
     for entry in pages { if let url = entry.page.url, open[ShelfItem.addressKey(url)] == nil { open[ShelfItem.addressKey(url)] = entry.id } }
-    for entry in applets { if let url = entry.tab.url, open[ShelfItem.addressKey(url)] == nil { open[ShelfItem.addressKey(url)] = entry.id } }
+    for entry in favorites { if let url = entry.tab.url, open[ShelfItem.addressKey(url)] == nil { open[ShelfItem.addressKey(url)] = entry.id } }
     /// Bookmarks setup could read in a folder past the caps.
     func countReadable(_ id: String, depth: Int) -> Int {
       guard depth < ShelfItem.maxDepth else { return 0 }
@@ -353,8 +353,8 @@ public struct SetupScope {
 
   // MARK: Looking up
 
-  /// What each of its ids stands for, by things' own ids (workspaces', folders', pages', applets', bookmarks'; a group by
-  /// its workspace, site and pages; an applet set by its scope). Two scopes with the same table name everything the same
+  /// What each of its ids stands for, by things' own ids (workspaces', folders', pages', favorites', bookmarks'; a group by
+  /// its workspace, site and pages; a favorite set by its scope). Two scopes with the same table name everything the same
   /// way, so a plan made on one means the same on the other (`SetupKept`: a plan kept across a quit).
   @MainActor public var names: [String: String] {
     var out: [String: String] = [:]
@@ -362,8 +362,8 @@ public struct SetupScope {
     for f in folders { out[f.id] = f.folder.id.uuidString }
     for p in pages { out[p.id] = p.page.id.uuidString }
     for g in groups { out[g.id] = "\(g.workspaceID)|\(g.host)|" + g.pages.joined(separator: ",") }
-    for s in appletSets { out[s.id] = "\(s.scope)" }
-    for a in applets { out[a.id] = a.tab.id.uuidString }
+    for s in favoriteSets { out[s.id] = "\(s.scope)" }
+    for a in favorites { out[a.id] = a.tab.id.uuidString }
     for f in bookmarkFolders { out[f.id] = f.item.id }
     for b in bookmarks { out[b.id] = b.item.id }
     return out
@@ -373,8 +373,8 @@ public struct SetupScope {
   public func folder(_ id: String) -> FolderEntry? { folderIndex[id].map { folders[$0] } }
   public func page(_ id: String) -> PageEntry? { pageIndex[id].map { pages[$0] } }
   public func group(_ id: String) -> Group? { groupIndex[id].map { groups[$0] } }
-  public func applet(_ id: String) -> AppletEntry? { appletIndex[id].map { applets[$0] } }
-  public func appletSet(_ id: String) -> AppletSet? { setIndex[id].map { appletSets[$0] } }
+  public func favorite(_ id: String) -> FavoriteEntry? { favoriteIndex[id].map { favorites[$0] } }
+  public func favoriteSet(_ id: String) -> FavoriteSet? { setIndex[id].map { favoriteSets[$0] } }
   public func bookmark(_ id: String) -> Bookmark? { bookmarkIndex[id].map { bookmarks[$0] } }
   public func bookmarkFolder(_ id: String) -> BookmarkFolder? { bookmarkFolderIndex[id].map { bookmarkFolders[$0] } }
 

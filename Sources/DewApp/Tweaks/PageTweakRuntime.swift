@@ -73,14 +73,14 @@ final class PageTweakRuntime {
 
   // MARK: Plans
 
-  /// A page by its id: a workspace's (a link's mini-window page's too: it lives in its workspace), an applet, or one with
+  /// A page by its id: a workspace's (a link's mini-window page's too: it lives in its workspace), a favorite, or one with
   /// no workspace while it has a browser (a popup adopted before it's placed).
   private func page(_ id: UUID) -> BrowserTab? { runtime?.anyTab(withID: id) }
 
   /// A page's plan now: its site's and workspace's active page tweaks, none on a private page.
   func plan(for id: UUID) -> (json: String, tweaks: Set<UUID>) {
     guard let library, let runtime, let tab = page(id) else { return ("[]", []) }
-    // Dew Agent's rule too (`dewAgentIsOff`): an incognito page, and an applet while an incognito workspace is in front.
+    // Dew Agent's rule too (`dewAgentIsOff`): an incognito page, and a favorite while an incognito workspace is in front.
     let isPrivate = runtime.dewAgentIsOff(on: tab) || tab.workspace?.isPrivate == true
     let plan = PageTweakPlan.plan(library.activeTweaks, host: SiteMatching.host(of: tab.url), workspaceID: tab.workspace?.id,
                                   isPrivate: isPrivate)

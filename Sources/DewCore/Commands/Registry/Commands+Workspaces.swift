@@ -125,7 +125,7 @@ extension Commands {
         inv.env.confirmClearWorkspace(workspace)
       },
 
-      // Set Up with Dew: the whole browser laid out (workspaces, folders, applets, links from other apps), checked on a
+      // Set Up with Dew: the whole browser laid out (workspaces, folders, favorites, links from other apps), checked on a
       // preview and applied once.
       CommandDefinition(.setUpWithDew, fixedRow: {
         CommandRow(title: "Set Up with Dew", subtitle: "organise your workspaces, folders and favorites", icon: .symbol("sparkles.rectangle.stack"),

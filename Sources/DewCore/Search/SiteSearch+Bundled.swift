@@ -64,7 +64,7 @@ extension SiteSearch {
   /// "www."-less, lowercased host of an address or a host.
   static func host(_ addressOrHost: String) -> String? {
     let host = addressOrHost.contains("://") ? URL(string: addressOrHost.replacingOccurrences(of: "[searchTerms]", with: "x"))?.host() : addressOrHost
-    return AppletCatalog.normalizedHost(host)
+    return FavoriteCatalog.normalizedHost(host)
   }
 
   /// Each built-in one by the hosts it searches: its search address's host, and its other hosts. A search engine wins its

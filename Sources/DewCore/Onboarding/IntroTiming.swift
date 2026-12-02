@@ -149,9 +149,9 @@ public struct IntroTiming: Sendable, Equatable {
   public var windowBlurDur = 0.0
   public var windowDx = 40.0
   public var windowScale = 0.96
-  /// Its workspaces and applets pop, its title and rows cascade in, and the page lands last.
+  /// Its workspaces and favorites pop, its title and rows cascade in, and the page lands last.
   public var rail = 3.7
-  public var applets = 3.75
+  public var favorites = 3.75
   public var title = 3.95
   public var rowStart = 4.01
   public var rowStep = 0.04
@@ -205,7 +205,7 @@ public struct IntroTiming: Sendable, Equatable {
       "buttonBlur": \.buttonBlur, "buttonBlurDur": \.buttonBlurDur, "buttonRise": \.buttonRise, "footer": \.footer,
       "footerDur": \.footerDur, "lights": \.lights, "window": \.window, "windowDur": \.windowDur,
       "windowOpacityDur": \.windowOpacityDur, "windowBlur": \.windowBlur, "windowBlurDur": \.windowBlurDur,
-      "windowDx": \.windowDx, "windowScale": \.windowScale, "rail": \.rail, "applets": \.applets, "title": \.title,
+      "windowDx": \.windowDx, "windowScale": \.windowScale, "rail": \.rail, "applets": \.favorites, "title": \.title,
       "rowStart": \.rowStart, "rowStep": \.rowStep, "page": \.page, "pageDur": \.pageDur, "pageBlur": \.pageBlur,
       "end": \.end, "holdAt": \.holdAt, "nameByRing": \.nameByRing, "sunGlowX": \.sunGlowX, "sunGlowY": \.sunGlowY, "welcome": \.welcome, "welcomeDur": \.welcomeDur, "welcomeOut": \.welcomeOut,
       "dewType": \.dewType, "dewPerChar": \.dewPerChar, "lift": \.lift, "liftDur": \.liftDur,

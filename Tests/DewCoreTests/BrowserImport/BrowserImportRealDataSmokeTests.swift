@@ -28,7 +28,7 @@ final class BrowserImportRealDataSmokeTests: XCTestCase {
           [browser-import-smoke] \(browser.rawValue) profile#\(index)/\(profiles.count) scan[\(counts)] \
           visits=\(payload.history.count) bookmarks=\(payload.bookmarks?.importableCount ?? 0) \
           workspaces=\(payload.session.count) tabs=\(payload.session.reduce(0) { $0 + $1.tabs.count }) \
-          locked=\(payload.session.reduce(0) { $0 + $1.tabs.filter(\.locked).count }) applets=\(payload.applets.count) \
+          locked=\(payload.session.reduce(0) { $0 + $1.tabs.filter(\.locked).count }) applets=\(payload.favorites.count) \
           extensions=\(payload.extensions.count) failures=\(failures) \
           \(String(format: "%.2fs", Date().timeIntervalSince(started)))
           """)
@@ -54,8 +54,8 @@ final class BrowserImportRealDataSmokeTests: XCTestCase {
       let dividers = Set(tabs.filter { $0.folders.count > 1 }.map { $0.folders.prefix(2).joined(separator: "/") }).count
       let failures = payload.failures.map { "\($0.key.rawValue): \(Self.kind($0.value))" }.sorted()
       print("""
-        [dia-check] profile#\(index + 1)/\(profiles.count)\(profile.isDefault ? " (default)" : "") applets=\(payload.applets.count) \
-        renamedApplets=\(payload.applets.filter { $0.overriddenTitle != nil }.count) workspaces=\(payload.session.count) \
+        [dia-check] profile#\(index + 1)/\(profiles.count)\(profile.isDefault ? " (default)" : "") applets=\(payload.favorites.count) \
+        renamedApplets=\(payload.favorites.filter { $0.overriddenTitle != nil }.count) workspaces=\(payload.session.count) \
         tabsPerWorkspace=\(payload.session.map(\.tabs.count)) folders=\(folders) dividers=\(dividers) \
         unnamedFolders=\(Set(tabs.filter(\.folderIsUnnamed).compactMap(\.folders.first)).count) \
         sidePages=\(tabs.filter(\.displayInSideView).count) renamedTabs=\(tabs.filter { $0.overriddenTitle != nil }.count) \

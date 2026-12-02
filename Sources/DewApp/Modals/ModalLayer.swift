@@ -559,7 +559,7 @@ final class ModalLayer: NSView {
     // A skinny card may widen to hold its buttons' row or its title (`ModalButtonRow`): the card's own width, no
     // wider than the layer less 20 pt each side (a mini-window's page: `ModalCardWidth.room`).
     PromptCard.fitAll(in: content, room: bounds.width - 40)
-    let width = (content as? PromptCard)?.cardWidth ?? (wide ? WideDialog.width : content is AppletPickerView ? AppletPickerView.width
+    let width = (content as? PromptCard)?.cardWidth ?? (wide ? WideDialog.width : content is FavoritePickerView ? FavoritePickerView.width
       : content is PreferencesView || content is SizedModal || content is SyncBrowserModalView ? content.fittingSize.width
       : dimensions.width.map { min($0, bounds.width) } ?? 480)
     let height: CGFloat
@@ -577,7 +577,7 @@ final class ModalLayer: NSView {
       (content as? MoveLinkRulesModal)?.maxHeight = offered
       (content as? any WideModal)?.maxHeight = offered
       height = content.fittingSize.height
-    } else if content is ModalSearchList || content is RenameTabModal || content is AppletPickerView || content is PreferencesView
+    } else if content is ModalSearchList || content is RenameTabModal || content is FavoritePickerView || content is PreferencesView
                 || content is SizedModal {
       // The sign-in card gets the window's height less its top (the padding over it), and fits its texts to that.
       if let signIn = content as? SignInModal {

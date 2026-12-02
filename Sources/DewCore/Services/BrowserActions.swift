@@ -206,13 +206,13 @@ public final class BrowserActions {
     let previous = library.currentWorkspace
     guard previous !== workspace else { return }
     // Shown in another window: that window comes forward with it (`BrowserLibrary.windowStateDidChange`), and the one
-    // the switch came from keeps its workspace and applet as they are.
+    // the switch came from keeps its workspace and favorite as they are.
     let leavesPrevious = !library.isShownInOtherWindow(workspace)
     // To Quick from what this window showed: closing Quick's last page comes back here (`leaveEmptiedQuick`).
     if leavesPrevious, workspace.isQuick, let previous {
-      workspace.liveState.cameFrom = .init(workspace: previous, applet: library.activeApplet)
+      workspace.liveState.cameFrom = .init(workspace: previous, favorite: library.activeFavorite)
     }
-    if leavesPrevious { library.activeApplet = nil }
+    if leavesPrevious { library.activeFavorite = nil }
     library.currentWorkspace = workspace
     voluntaryChange = true
     if !steppingLastAccessed { workspace.liveState.lastAccessed = Date() }
@@ -283,7 +283,7 @@ public final class BrowserActions {
   }
 
   /// Quick's last page closed while this window shows it: Quick "closes", it stays in the bottom bar,
-  /// grayed, and the window goes back to where it was before Quick, that workspace with its page and the applet open over
+  /// grayed, and the window goes back to where it was before Quick, that workspace with its page and the favorite open over
   /// it. Gone, archived or shown in another window since: the workspace used last in this window. Undo of the close
   /// brings the page back in Quick and goes there again. Organize's closes leave Quick shown (`keepsQuickShown`).
   public func leaveEmptiedQuick(_ quick: Workspace) {
@@ -306,14 +306,14 @@ public final class BrowserActions {
   // MARK: - Navigation between tabs
 
   public func goToTab(_ tab: BrowserTab, userInitiated: Bool = true) {
-    if tab.isApplet { goToApplet(tab); return }
+    if tab.isFavorite { goToFavorite(tab); return }
     guard let workspace = tab.workspace else { return }
     // Shown in another window: it comes forward first, so the page (and a split screen it opens) shows there.
     if library.isShownInOtherWindow(workspace) { goToWorkspace(workspace, userInitiated: false) }
     // A fresh New Page brought forward (⌘T finding one that isn't shown): it goes back here if it leaves unused.
     if tab.isFreshNewPage { rememberShownBefore(tab, in: workspace, inSide: tab.displayInSideView) }
-    if !tab.displayInSideView, library.activeApplet != nil, workspace === library.currentWorkspace {
-      endAppletForMainPage(in: workspace)
+    if !tab.displayInSideView, library.activeFavorite != nil, workspace === library.currentWorkspace {
+      endFavoriteForMainPage(in: workspace)
       if tab.isPrimary {
         workspace.liveState.focusedOn = .primary
         fx.didActivate(tab)
@@ -383,7 +383,7 @@ public final class BrowserActions {
       newIndex = 0
     }
     let destination = tabList[newIndex]
-    if primary && userInitiated { endAppletForMainPage(in: workspace) }
+    if primary && userInitiated { endFavoriteForMainPage(in: workspace) }
     if primary { setPrimary(destination, in: workspace) } else { setSecondary(destination, in: workspace) }
   }
 
@@ -404,7 +404,7 @@ public final class BrowserActions {
       newIndex = tabList.count - 1
     }
     let destination = tabList[newIndex]
-    if primary && userInitiated { endAppletForMainPage(in: workspace) }
+    if primary && userInitiated { endFavoriteForMainPage(in: workspace) }
     if primary { setPrimary(destination, in: workspace) } else { setSecondary(destination, in: workspace) }
   }
 
@@ -541,7 +541,7 @@ public final class BrowserActions {
     // An unused New Page goes back to what its pane showed before it; what it kept is read before the pane changes
     // (the page taking the pane prunes the New Page left behind).
     let unusedNewPage = action == .remove && tab.isFreshNewPage
-    let appletBefore = unusedNewPage ? tab.liveState.appletBeforeNewPage : nil
+    let favoriteBefore = unusedNewPage ? tab.liveState.favoriteBeforeNewPage : nil
     let focusBefore = unusedNewPage ? tab.liveState.focusBeforeNewPage : nil
     // Given up during a ⌥[ walk: going back to what was shown isn't a use of it either. Nothing is stamped, so the
     // walk goes on from where it was (⌥] forward again), whichever pane the New Page was in.
@@ -595,7 +595,7 @@ public final class BrowserActions {
         if panelBefore == nil, !panelTakenSince, workspace === library.currentWorkspace { fx.setSplitScreen(open: false) }
       }
     }
-    if unusedNewPage { restoreView(applet: appletBefore, focus: focusBefore, after: tab, in: workspace) }
+    if unusedNewPage { restoreView(favorite: favoriteBefore, focus: focusBefore, after: tab, in: workspace) }
     // A Side New Page took the right panel from Dew Agent, Downloads or nothing (the panel hidden): given up, the panel is
     // as it was, not left on the split screen (or closed, when no Side page was there to show).
     if let panelBefore { fx.restoreRightPanel(panelBefore) }
@@ -605,11 +605,11 @@ public final class BrowserActions {
   // MARK: - Back from a New Page
 
   /// A New Page is about to take its pane (⌘T, the New Page button, a folder's New Page, a fresh one brought forward):
-  /// it keeps what the window shows now, the pane's page, the applet open over it and the pane with the keyboard, for
+  /// it keeps what the window shows now, the pane's page, the favorite open over it and the pane with the keyboard, for
   /// when it leaves unused. One that is the shown page already (⌘T again on it) keeps what it has.
   func rememberShownBefore(_ newPage: BrowserTab, in workspace: Workspace, inSide: Bool) {
     let shown = inSide ? workspace.secondaryTab : workspace.primaryTab
-    let applet = !inSide && workspace === library.currentWorkspace ? library.activeApplet : nil
+    let favorite = !inSide && workspace === library.currentWorkspace ? library.activeFavorite : nil
     // Still the Side page but out of view (the split closed, Dew Agent, Downloads or an extension's own view in its place),
     // brought back: it takes the panel from what shows now (nil for an extension's view, as on the first time), and
     // gives that back.
@@ -617,14 +617,14 @@ public final class BrowserActions {
        fx.rightPanelShown != RightPanelShown(showing: true, view: .sideWebView) {
       newPage.liveState.panelBeforeNewPage = fx.rightPanelShown
     }
-    guard shown !== newPage || applet != nil else { return }
+    guard shown !== newPage || favorite != nil else { return }
     if shown !== newPage {
       newPage.liveState.shownBeforeNewPage = shown
       newPage.liveState.focusBeforeNewPage = workspace.liveState.focusedOn
       // The right panel is the window's: only the workspace it shows can say what the Side New Page takes it from.
       newPage.liveState.panelBeforeNewPage = inSide && workspace === library.currentWorkspace ? fx.rightPanelShown : nil
     }
-    newPage.liveState.appletBeforeNewPage = applet
+    newPage.liveState.favoriteBeforeNewPage = favorite
   }
 
   /// The page a shown, unused New Page goes back to as it leaves (Esc on its command bar, Mark as done, its window
@@ -644,13 +644,13 @@ public final class BrowserActions {
       .max { $0.lastAccessed! < $1.lastAccessed! }
   }
 
-  /// The rest of what an unused New Page left: the applet that was open over the Main pane, if it's still one of this
+  /// The rest of what an unused New Page left: the favorite that was open over the Main pane, if it's still one of this
   /// workspace's and the window still shows the workspace (with or without a page under it), and the pane that had the
   /// keyboard, while it still shows a page. Never switches workspace.
-  private func restoreView(applet: BrowserTab?, focus: FocusedPane?, after newPage: BrowserTab, in workspace: Workspace) {
-    if let applet, applet.isApplet, !newPage.displayInSideView, workspace === library.currentWorkspace,
-       workspace.appletScope == applet.appletScope {
-      goToApplet(applet)
+  private func restoreView(favorite: BrowserTab?, focus: FocusedPane?, after newPage: BrowserTab, in workspace: Workspace) {
+    if let favorite, favorite.isFavorite, !newPage.displayInSideView, workspace === library.currentWorkspace,
+       workspace.favoriteScope == favorite.favoriteScope {
+      goToFavorite(favorite)
     }
     switch focus {
     case .primary?: workspace.liveState.focusedOn = .primary
@@ -666,7 +666,7 @@ public final class BrowserActions {
                         parent: BrowserTab? = nil, overriddenTitle: String? = nil, belowTab: BrowserTab? = nil,
                         placement: CreateTabUseCase.Placement = .nextToOpener, title: String = "") -> BrowserTab? {
     guard let workspace = workspace ?? library.currentWorkspace else { return nil }
-    // Only a page of this workspace can be the parent (an applet opening a page, a popup it opened popped out: none).
+    // Only a page of this workspace can be the parent (a favorite opening a page, a popup it opened popped out: none).
     let parent = parent?.workspace === workspace ? parent : nil
     let newTab = CreateTabUseCase().execute(.init(
       workspace: workspace, url: url, title: title, overriddenTitle: overriddenTitle, displayInSideView: displayInSideView,
@@ -713,7 +713,7 @@ public final class BrowserActions {
     if switchToTab {
       if library.isShownInOtherWindow(workspace) { goToWorkspace(workspace, userInitiated: false) }
       if !displayInSideView {
-        endAppletForMainPage(in: workspace)
+        endFavoriteForMainPage(in: workspace)
         setPrimary(newTab, in: workspace)
         workspace.liveState.focusedOn = .primary
       } else {
@@ -750,7 +750,7 @@ public final class BrowserActions {
       if inSide {
         setSecondary(tab, in: workspace); fx.setSplitScreen(open: true)
       } else {
-        endAppletForMainPage(in: workspace)
+        endFavoriteForMainPage(in: workspace)
         setPrimary(tab, in: workspace)
       }
       workspace.liveState.focusedOn = inSide ? .secondary : .primary
@@ -854,7 +854,7 @@ public final class BrowserActions {
       // Quick tip: closing an active short-lived web page in a regular workspace (`wasActive` skips sweeping away
       // background rows via ✓, `!stackUndo` skips subsequent tabs in a multi-select bulk Done, and Clear passes
       // `userInitiated: false`).
-      if wasActive, !stackUndo, !tab.isPlaygroundPractice, !tab.isNewPage, !tab.isApplet, !tab.locked,
+      if wasActive, !stackUndo, !tab.isPlaygroundPractice, !tab.isNewPage, !tab.isFavorite, !tab.locked,
          !workspace.isPrivate, !workspace.isBuiltIn,
          let scheme = tab.url?.scheme?.lowercased(), scheme == "http" || scheme == "https",
          clock().timeIntervalSince(tab.createdAt) <= 180 {
@@ -1847,24 +1847,24 @@ public final class BrowserActions {
     let quick = ensureQuick()
     let source = library.currentWorkspace
     if source === quick { hints.signal(.quickOpened) }
-    let applet = library.activeApplet
+    let favorite = library.activeFavorite
     // Q again in Quick on Q's New Page, still unused: Esc still goes back to where the first Q was pressed.
     let waiting = quick.tabs.first { $0.isFreshNewPage && $0.liveState.quickSource != nil }
     let waitingSource = waiting?.liveState.quickSource
     if source !== quick { goToWorkspace(quick) }
     guard let page = newPage(inSide: false, in: quick, openCommandBar: false) else { return nil }
     page.liveState.quickSource = source === quick ? (page === waiting ? waitingSource : nil)
-      : source.map { TabLiveState.QuickSource(workspace: $0, applet: applet) }
+      : source.map { TabLiveState.QuickSource(workspace: $0, favorite: favorite) }
     return page
   }
 
   /// Esc on Q's New Page: back to the workspace Q was pressed in (its window comes forward when another one shows it),
-  /// and the applet that was open over it (as Esc on ⌘T's New Page).
+  /// and the favorite that was open over it (as Esc on ⌘T's New Page).
   private func returnFromQuick(to source: TabLiveState.QuickSource) {
     guard let workspace = source.workspace, workspace.archivedTimestamp == nil, library.workspaces.contains(workspace) else { return }
     goToWorkspace(workspace, userInitiated: false)
-    if let applet = source.applet, applet.isApplet, library.currentWorkspace === workspace, workspace.appletScope == applet.appletScope {
-      goToApplet(applet)
+    if let favorite = source.favorite, favorite.isFavorite, library.currentWorkspace === workspace, workspace.favoriteScope == favorite.favoriteScope {
+      goToFavorite(favorite)
     }
   }
 
@@ -1972,8 +1972,8 @@ public final class BrowserActions {
   /// another profile moves its pages too.
   private func workspaceProfileChanged(_ ws: Workspace, from profileBefore: ProfileKind?, parent parentBefore: String?) {
     guard ws.persistentProfile != profileBefore || (ws.isPrivate && ws.privateParentID != parentBefore) else { return }
-    // The workspace shows another set of applets: an open one gives the main pane back to its page.
-    if ws === library.currentWorkspace, library.activeApplet != nil, library.activeApplet?.appletScope != ws.appletScope { leaveApplet() }
+    // The workspace shows another set of favorites: an open one gives the main pane back to its page.
+    if ws === library.currentWorkspace, library.activeFavorite != nil, library.activeFavorite?.favoriteScope != ws.favoriteScope { leaveFavorite() }
     fx.workspaceProfileDidChange(ws)
     // Its threads' pages in Agents follow it into incognito (private handling wins); their profile otherwise stays
     // the one they were started on.
@@ -1981,7 +1981,7 @@ public final class BrowserActions {
        let hub = library.workspaces.first(where: \.isAgents) {
       fx.workspaceProfileDidChange(hub)
     }
-    unloadUnshownApplets()
+    unloadUnshownFavorites()
     // A profile's sites from before rules waited for a workspace: they're its rules now (as when one is made on it).
     library.adoptLegacyLinkRules()
     offerLinkRuleMoveIfAny(to: ws)
@@ -2025,7 +2025,7 @@ public final class BrowserActions {
     if library.currentWorkspace === ws, let fallback = WorkspaceArchivalUseCase.fallbackCurrentWorkspace(in: library),
        !library.isShownInOtherWindow(fallback) { switchWorkspace(to: fallback) }
     WorkspaceArchivalUseCase.archive(ws, in: library)
-    unloadUnshownApplets()
+    unloadUnshownFavorites()
     // The whole workspace, its pages as they were.
     fx.registerUndo(title: "Workspace archived", menuName: "Archive Workspace", stack: false, scope: .orderOf([ws]), undo: { [weak self] in
       guard let self, ws.archivedTimestamp != nil else { return }
@@ -2061,7 +2061,7 @@ public final class BrowserActions {
       library.currentWorkspace = library.workspaces.first { !library.isShownInOtherWindow($0) } ?? library.workspaces.first
     }
     forgetClosedPages(of: ws)
-    unloadUnshownApplets()
+    unloadUnshownFavorites()
     guard undoable, let originalIndex else { return }
     // The whole workspace, its pages as they were.
     fx.registerUndo(title: "Workspace deleted", menuName: "Delete Workspace", stack: false, scope: .orderOf([ws]), undo: { [weak self] in

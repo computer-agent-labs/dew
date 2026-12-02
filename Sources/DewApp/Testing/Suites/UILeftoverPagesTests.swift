@@ -296,42 +296,42 @@ extension UISuites {
       ctx.expect(ctx.children(d, ws, of: page).isEmpty, "no page added")
       ctx.capture(w, "sign-in-in-place")
 
-      // 4. The same "Log in" in an applet (a Grafana login link in Slack): the applet stays on its site, and the
+      // 4. The same "Log in" in a favorite (a Grafana login link in Slack): the favorite stays on its site, and the
       // signed-in app opens as a page of its own.
       try await ctx.loadFixture(b, "/popup/leftover.html")
       tab.locked = false
-      let appletLinksOn = app.preferences.peekAppletLinks
-      app.preferences.peekAppletLinks = true
-      UISuites.isolatePrivateAppletFixtures(ctx, app)
-      let applets = Set(app.library.allApplets.map(\.id))
+      let favoriteLinksOn = app.preferences.peekFavoriteLinks
+      app.preferences.peekFavoriteLinks = true
+      UISuites.isolatePrivateFavoriteFixtures(ctx, app)
+      let favorites = Set(app.library.allFavorites.map(\.id))
       let home = try ctx.unwrap(tab.workspace, "the page's workspace")
       ctx.onCleanup {
-        app.preferences.peekAppletLinks = appletLinksOn
-        if tab.isApplet { app.actions.unpinApplet(tab, into: home) }
-        UISuites.removeApplets(app, except: applets)
+        app.preferences.peekFavoriteLinks = favoriteLinksOn
+        if tab.isFavorite { app.actions.unfavorite(tab, into: home) }
+        UISuites.removeFavorites(app, except: favorites)
       }
-      try ctx.require(app.actions.pinAsApplet(tab), "the page pinned as an applet",
-                      "\(app.actions.appletPlacesLeft) applet places left")
-      app.actions.goToApplet(tab)
+      try ctx.require(app.actions.makeFavorite(tab), "the page pinned as an applet",
+                      "\(app.actions.favoritePlacesLeft) applet places left")
+      app.actions.goToFavorite(tab)
       try await Task.sleep(for: .milliseconds(400))
       _ = try await ctx.js(b, "document.getElementById('open-app-sign-in').click(), true", userGesture: true)
       try await ctx.waitUntil("the app's sign-in shows in Peek over the applet", timeout: 5) { peek() != nil }
-      let appletSignIn = try ctx.unwrap(peek(), "applet's sign-in Peek")
-      ctx.expect(app.runtime.isPeek(appletSignIn), "Peek")
-      try await ctx.waitForJS(appletSignIn, "location.pathname === '/popup/signin/app-login.html' && window.__ready === true", timeout: 10)
+      let favoriteSignIn = try ctx.unwrap(peek(), "applet's sign-in Peek")
+      ctx.expect(app.runtime.isPeek(favoriteSignIn), "Peek")
+      try await ctx.waitForJS(favoriteSignIn, "location.pathname === '/popup/signin/app-login.html' && window.__ready === true", timeout: 10)
       try await Task.sleep(for: .milliseconds(400))
-      await E2EInput.click(at: try await ctx.windowPoint(for: "#log-in", handle: appletSignIn), in: w)
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#log-in", handle: favoriteSignIn), in: w)
       try await ctx.waitUntil("signed in, the Peek is gone", timeout: LeftoverPages.signInGrace + 6) { peek() == nil }
       @MainActor func appPage() -> BrowserTab? {
-        app.library.workspaces.flatMap(\.tabs).first { $0.url?.path == "/popup/app-home.html" && !$0.isApplet }
+        app.library.workspaces.flatMap(\.tabs).first { $0.url?.path == "/popup/app-home.html" && !$0.isFavorite }
       }
       try await ctx.waitUntil("the signed-in app, a page of its own", timeout: 5) { appPage() != nil }
       let signedInPage = try ctx.unwrap(appPage(), "signed-in page")
-      ctx.expect(app.runtime.browser(for: signedInPage) === appletSignIn, "with the Peek's browser")
-      try await ctx.waitForJS(appletSignIn, "window.__signedIn === true", timeout: 5)
+      ctx.expect(app.runtime.browser(for: signedInPage) === favoriteSignIn, "with the Peek's browser")
+      try await ctx.waitForJS(favoriteSignIn, "window.__signedIn === true", timeout: 5)
       ctx.expect(ctx.isDisplayed(d, w, signedInPage.id.uuidString), "and shown")
-      let appletPath = try await ctx.js(b, "location.pathname").string
-      ctx.expectEqual(appletPath, "/popup/leftover.html", "the applet stays on its site")
+      let favoritePath = try await ctx.js(b, "location.pathname").string
+      ctx.expectEqual(favoritePath, "/popup/leftover.html", "the applet stays on its site")
       ctx.capture(w, "sign-in-applet-page")
     }
   }

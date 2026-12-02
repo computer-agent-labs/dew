@@ -282,7 +282,7 @@ public final class TabRuntime {
   /// Pages whose next child was opened by a click of the person's (`willOpen`'s `userGesture`, read once by
   /// `didOpenChild`): Tips count a link opened as a page of its own from here, with nothing watching the page.
   private var clickedOpens: Set<BrowserID> = []
-  /// The sign-in pop-ups a locked page's or an applet's link opened (an identity provider's page, `/auth/google`):
+  /// The sign-in pop-ups a locked page's or a favorite's link opened (an identity provider's page, `/auth/google`):
   /// followed as a Peek is, signed in, they close and their page is signed in.
   private var signInLinkPopups: Set<BrowserID> = []
   /// Peeks a link opened that haven't shown a page yet: one opened to sign in (at a sign-in link, or blank) and sent on
@@ -444,7 +444,7 @@ public final class TabRuntime {
   /// A tab's browser by its id.
   public func browser(forTabID id: UUID) -> (any BrowserHandle)? { browsers[id] }
 
-  /// The browser whose view is `view` or holds it, of a page of an open workspace or an applet
+  /// The browser whose view is `view` or holds it, of a page of an open workspace or a favorite
   /// (`BrowserLibrary.tab(withID:)`); the innermost one, should page views ever hold each other. Only the pages that have a
   /// browser now are looked at, not every page of every workspace: a key read while a view of Dew's own has the keyboard
   /// (Lazy Search's field, a rename) asks this, twice a key, and with thousands of pages the walk took ~1 ms each time.
@@ -709,7 +709,7 @@ public final class TabRuntime {
     library.tab(withID: id) ?? pendingTabs[id]
   }
 
-  /// A page by its id: a workspace's or an applet, or one that belongs to none while it has a browser (a link's
+  /// A page by its id: a workspace's or a favorite, or one that belongs to none while it has a browser (a link's
   /// mini-window, a popup kept as a page).
   public func anyTab(withID id: UUID) -> BrowserTab? { findTab(id) }
   /// Tabs not (yet/any more) in a workspace list but still owning a browser (popup adoption, limbo).
@@ -1100,16 +1100,16 @@ public final class TabRuntime {
     tab.isPrivatePage || browsers[tab.id]?.profile.isIncognito == true || library.agentThreadSourceIsPrivate(tab)
   }
 
-  /// Dew Agent is off on `tab`: a private page, or a shared applet while a private workspace is current
-  /// (it shows the shared set there; the applet itself isn't private).
+  /// Dew Agent is off on `tab`: a private page, or a shared favorite while a private workspace is current
+  /// (it shows the shared set there; the favorite itself isn't private).
   public func dewAgentIsOff(on tab: BrowserTab) -> Bool {
-    isPrivate(tab) || (tab.isApplet && library.currentWorkspace?.isPrivate == true)
+    isPrivate(tab) || (tab.isFavorite && library.currentWorkspace?.isPrivate == true)
   }
 
   /// The Chromium profile a page's browser belongs in now: its workspace's (`Workspace.profileKind(forPage:)`: a
   /// private workspace gives each page an off-the-record context of its own).
   public func expectedProfile(for tab: BrowserTab) -> ProfileKind {
-    if tab.isApplet, let scope = tab.appletScope { return scope.engineProfile }
+    if tab.isFavorite, let scope = tab.favoriteScope { return scope.engineProfile }
     return tab.workspace?.profileKind(forPage: tab.id) ?? .shared
   }
 
@@ -1373,7 +1373,7 @@ public final class TabRuntime {
   /// whatever the passes' rules say (E2E: a page's comeback). False when it's shown, loading or can't be freed in place.
   @discardableResult
   public func freeHiddenPage(_ tab: BrowserTab) -> Bool {
-    guard browsers[tab.id] != nil, !visibleTabIDs.contains(tab.id), !tab.isApplet else { return false }
+    guard browsers[tab.id] != nil, !visibleTabIDs.contains(tab.id), !tab.isFavorite else { return false }
     return free(tab, orClose: true)
   }
 
@@ -1653,11 +1653,11 @@ public final class TabRuntime {
     popup.close(force: false)
   }
 
-  /// "Send to side" / "Pop-out to mini-window": reuse the popup's browser as a real tab (an applet's goes where its links
+  /// "Send to side" / "Pop-out to mini-window": reuse the popup's browser as a real tab (a favorite's goes where its links
   /// do, `destination(forPagesOf:)`, signed in). Sent to the side, it's Side's page, in the split screen (that workspace
   /// is switched to). Anything else never changes what the main window shows ("Pop out" leaves the
   /// opener shown, an OAuth opener in Side among them): its panes, split screen and focus stay, and the page shows only
-  /// in its mini-window. Keep as page and an applet's sign-in show it themselves (`goToTab`). A subpage (`parent`, when
+  /// in its mini-window. Keep as page and a favorite's sign-in show it themselves (`goToTab`). A subpage (`parent`, when
   /// it's a page of that workspace) goes in its parent's section, as its page's links do: a popup popped out from a Side
   /// page is a Side subpage, as one from a Main page is a Main one (rule: a subpage sits right after its parent,
   /// in the same section and folder). A kept Peek the same way.
@@ -1763,7 +1763,7 @@ public final class TabRuntime {
   }
 
   /// A link the page of `browser` opens in a new page shows in Peek instead: a ⌘⌥-click on any page (Chromium 154 opens
-  /// it in split view, `.newWindow` here, where it went before Peek; ⇧-click still does); a link an applet or a locked
+  /// it in split view, `.newWindow` here, where it went before Peek; ⇧-click still does); a link a favorite or a locked
   /// page opens in a new page (target=_blank,
   /// `window.open`), each unless switched off in Preferences › External links. ⌘-click (or ⌘⇧-click) opens a page, on
   /// purpose. Not from a popup. A mini-window's page Peeks too, in its mini-window; its other new
@@ -1777,13 +1777,13 @@ public final class TabRuntime {
       return modifiers == [.command, .option]
     case .newForegroundTab:
       guard !modifiers.contains(.command) else { return false }
-      return source.isApplet ? preferences.peekAppletLinks : source.locked && preferences.peekLockedPageLinks
+      return source.isFavorite ? preferences.peekFavoriteLinks : source.locked && preferences.peekLockedPageLinks
     default:
       return false
     }
   }
 
-  /// A plain click on a link to another site in an applet or a locked page shows it in Peek instead of leaving the
+  /// A plain click on a link to another site in a favorite or a locked page shows it in Peek instead of leaving the
   /// page. A link on the same site, a form, a script's navigation without a click, a modifier key held and a sign-in
   /// page (the site's own login, often on another domain) navigate normally; so do the off switches. In a mini-window
   /// too, its Peek shown there. A click through the site's own redirect (a search engine's or a forum's link tracker,
@@ -1791,7 +1791,7 @@ public final class TabRuntime {
   /// with the page as shown.
   private func peeksLinkClick(_ request: NavigationRequest, in browser: any BrowserHandle, source: BrowserTab) -> Bool {
     guard request.userGesture, request.transition == "link", !source.liveState.pendingDeletion,
-          source.isApplet ? preferences.peekAppletLinks : source.locked && preferences.peekLockedPageLinks,
+          source.isFavorite ? preferences.peekFavoriteLinks : source.locked && preferences.peekLockedPageLinks,
           // Pointer action: link-peek
           linkClickModifiers().intersection([.command, .option, .shift, .control]).isEmpty,
           let from = SiteMatching.host(of: browser.state.url ?? source.url), let to = SiteMatching.host(of: request.url),
@@ -1846,7 +1846,7 @@ public final class TabRuntime {
   /// opens it (making it took ~22 ms on an M2 before the card's first frame, 2.24), and its page loads from there.
   /// `pageEngine`: Chromium, unless the caller routed it (`openLinkInNewPage`).
   private func showInPeek(_ url: URL, over source: BrowserTab, signIn: LeftoverPages.SignInTrail? = nil, pageEngine: PageEngine = .chromium) {
-    guard !source.liveState.pendingDeletion, source.workspace != nil || source.isApplet else { return }
+    guard !source.liveState.pendingDeletion, source.workspace != nil || source.isFavorite else { return }
     let handle = engine.createBrowser(BrowserConfig(initialURL: nil, profile: expectedProfile(for: source),
                                                     createsAfterCommit: !Self.peekOpensOld, engine: pageEngine))
     handle.load(url)
@@ -1857,7 +1857,7 @@ public final class TabRuntime {
   }
 
   /// Keep as a page (⌥→, ⌘O in Classic): the Peek becomes a subpage of the page it was opened from, and is shown
-  /// (an applet's: a page where its links go, `destination(forPagesOf:)`, as before Peek).
+  /// (a favorite's: a page where its links go, `destination(forPagesOf:)`, as before Peek).
   @discardableResult
   public func keepPeek(_ popup: any BrowserHandle) -> BrowserTab? {
     let source = popupSource(of: popup)
@@ -1865,7 +1865,7 @@ public final class TabRuntime {
     let id = registeredID(of: popup)
     signInCloses.removeValue(forKey: id)?.cancel()
     signInTrails[id] = nil
-    guard let tab = adoptPopup(popup, inSide: false, asChildOf: source?.isApplet == true ? nil : source) else { return nil }
+    guard let tab = adoptPopup(popup, inSide: false, asChildOf: source?.isFavorite == true ? nil : source) else { return nil }
     tab.liveState.opener = source
     actions.goToTab(tab, userInitiated: false)
     didOpenPage(tab, from: source, foreground: true)
@@ -1902,7 +1902,7 @@ public final class TabRuntime {
   // MARK: Suspension
 
   /// Frees pages that are hidden and either idle > 12 h or not among the 10 most recently accessed: in place when the
-  /// engine can, keeping their history (`discard`), else by closing their browser. Applets keep theirs (they run like
+  /// engine can, keeping their history (`discard`), else by closing their browser. Favorites keep theirs (they run like
   /// desktop apps).
   public func runSuspensionPass(now: Date = Date()) {
     // The list may have changed since (a page moved, closed or opened next to the one on screen, the page locked).
@@ -1919,7 +1919,7 @@ public final class TabRuntime {
   /// Read-only policy snapshot for diagnostics; it contains identities and protection flags, never page content. Pages
   /// already freed in place aren't candidates.
   public var suspensionCandidates: [SuspensionPolicy.Candidate] {
-    browsers.keys.compactMap(findTab).filter { !$0.isApplet && !$0.liveState.isDiscarded }.map(candidate(for:))
+    browsers.keys.compactMap(findTab).filter { !$0.isFavorite && !$0.liveState.isDiscarded }.map(candidate(for:))
   }
 
   /// The screen share `tab` runs changed: its row and the shared page's row show it (`TabLiveState.screenShare`,
@@ -1978,7 +1978,7 @@ public final class TabRuntime {
   /// The page sharing another page that could share `tab` instead (Chrome's "Share this tab instead"): `tab` is a live
   /// Chromium page that isn't in a share, of the same kind of profile, and the share's page allows switching.
   public func shareInsteadOwner(for tab: BrowserTab) -> BrowserTab? {
-    guard tab.liveState.screenShare == nil, tab.liveState.sharedBy == nil, !tab.isApplet, !BrowserTab.isInternal(tab.url),
+    guard tab.liveState.screenShare == nil, tab.liveState.sharedBy == nil, !tab.isFavorite, !BrowserTab.isInternal(tab.url),
           let handle = browser(for: tab), handle.pageEngine == .chromium, !handle.state.isDiscarded else { return nil }
     let askingIsPrivate = isPrivate(tab)
     return browsers.keys.lazy.compactMap(findTab).first {
@@ -2176,7 +2176,7 @@ public final class TabRuntime {
     var wanted: [BrowserTab] = []
     guard let workspace = library.currentWorkspace else { return (ids, wanted) }
     for shown in [workspace.primaryTab, workspace.secondaryTab].compactMap({ $0 }) where visibleTabIDs.contains(shown.id) {
-      guard let after = actions.pageAfterClosing(shown), !visibleTabIDs.contains(after.id), !after.isApplet else { continue }
+      guard let after = actions.pageAfterClosing(shown), !visibleTabIDs.contains(after.id), !after.isFavorite else { continue }
       ids.insert(after.id)
       // The page on screen loads first; its own end of load asks again.
       guard !shown.liveState.loadState.isLoading else { continue }
@@ -2387,7 +2387,7 @@ public final class TabRuntime {
   /// The last pass that freed pages, or found it needed to (counts and sizes only).
   public private(set) var lastPressureRelief: PressureRelief.Result?
 
-  /// The renderer processes each loaded page (applets included) lives in. All pages are asked at once (each answers
+  /// The renderer processes each loaded page (favorites included) lives in. All pages are asked at once (each answers
   /// within half a second).
   /// Pages with a running browser (the flight recorder's "loaded").
   public var loadedPageCount: Int { browsers.count }
@@ -2425,7 +2425,7 @@ public final class TabRuntime {
     let renderers = census.renderers
     let now = Date()
     return browsers.keys.compactMap(findTab).compactMap { tab -> PressureRelief.Page? in
-      guard !tab.isApplet, !tab.liveState.pendingDeletion, !tab.liveState.isDiscarded,
+      guard !tab.isFavorite, !tab.liveState.pendingDeletion, !tab.liveState.isDiscarded,
             SuspensionPolicy.pressureKeepReason(candidate(for: tab)) == nil else { return nil }
       if level != .critical, now.timeIntervalSince(hiddenSince[tab.id] ?? now) < pressureMinimumHidden { return nil }
       let own = (pids[tab.id] ?? []).filter { users[$0] == 1 && renderers[$0] != nil }
@@ -2436,7 +2436,7 @@ public final class TabRuntime {
 
   /// Frees hidden pages until the app is under `budget`'s target (`PressureRelief`): the ones whose own renderers hold
   /// the most first, one per run-loop turn, each checked again right before it's freed (in place when the engine can,
-  /// `discard`, else its browser closes). Applets stay.
+  /// `discard`, else its browser closes). Favorites stay.
   @discardableResult
   public func relieveMemoryPressure(_ level: PressureRelief.Level, census: ProcessCensus,
                                     budget: UInt64 = PressureRelief.budgetBytes) async -> PressureRelief.Result {
@@ -2468,8 +2468,8 @@ public final class TabRuntime {
     result.candidates = pages.count
     let byID = Dictionary(uniqueKeysWithValues: pages.map { ($0.id, $0) })
     for id in PressureRelief.pagesToFree(pages, excessBytes: excess) {
-      // Checked again after the previous page's turn: shown, an applet, deleted, kept for a reason, or shown moments ago.
-      guard let tab = findTab(id), browsers[id] != nil, !tab.isApplet, !tab.liveState.pendingDeletion, !tab.liveState.isDiscarded,
+      // Checked again after the previous page's turn: shown, a favorite, deleted, kept for a reason, or shown moments ago.
+      guard let tab = findTab(id), browsers[id] != nil, !tab.isFavorite, !tab.liveState.pendingDeletion, !tab.liveState.isDiscarded,
             SuspensionPolicy.pressureKeepReason(candidate(for: tab)) == nil,
             level == .critical || Date().timeIntervalSince(hiddenSince[id] ?? Date()) >= pressureMinimumHidden else { continue }
       free(tab, orClose: true)
@@ -3586,7 +3586,7 @@ public final class TabRuntime {
       let sameSite = SiteMatching.host(of: browser.state.url ?? source.url).flatMap { from in
         SiteMatching.host(of: url).map { SiteMatching.sameSite(from, $0) } } ?? false
       if sameSite, LeftoverPages.isSignInLink(url), !LeftoverPages.startsProviderSignIn(url) {
-        // A locked page's or an applet's own sign-in on its own site (Slack's, Gmail's "Add another account"): signed in
+        // A locked page's or a favorite's own sign-in on its own site (Slack's, Gmail's "Add another account"): signed in
         // in place, as a plain click to it is, and the site sends the page back to its app.
         navigate(source, to: url)
         return .handled
@@ -3601,22 +3601,22 @@ public final class TabRuntime {
     }
   }
 
-  /// Where the pages `source` opens go: an applet's to `BrowserActions.workspace(forLinksOf:)` (its profile's, never a
+  /// Where the pages `source` opens go: a favorite's to `BrowserActions.workspace(forLinksOf:)` (its profile's, never a
   /// private one: signed in, as an installed web app's links open in a normal window); else its own workspace, else the
-  /// current one. Nil: nowhere (an applet whose set no workspace takes).
+  /// current one. Nil: nowhere (a favorite whose set no workspace takes).
   func destination(forPagesOf source: BrowserTab?) -> Workspace? {
-    if let source, source.isApplet { return actions.workspace(forLinksOf: source) }
+    if let source, source.isFavorite { return actions.workspace(forLinksOf: source) }
     return source?.workspace ?? library.currentWorkspace
   }
 
-  /// A new page landed in another workspace than the current one (an applet's from a private workspace, a mini-window
+  /// A new page landed in another workspace than the current one (a favorite's from a private workspace, a mini-window
   /// page's of its own workspace): switched to there when `foreground` (once it has its browser: `openChildTab`); an
-  /// applet's opened in the background is said in a toast.
+  /// favorite's opened in the background is said in a toast.
   func didOpenPage(_ tab: BrowserTab, from source: BrowserTab?, foreground: Bool) {
     guard let workspace = tab.workspace, workspace !== library.currentWorkspace else { return }
     if foreground {
       actions.goToTab(tab, userInitiated: false)
-    } else if source?.isApplet == true {
+    } else if source?.isFavorite == true {
       actions.fx.present(toast: .init(title: "Opened in \(workspace.titleWithIcon())", icon: "arrow.up.right.square", primary: true,
                                       showsUndo: false))
     }
@@ -3655,7 +3655,7 @@ public final class TabRuntime {
       followSignIn(child, openedBy: source, isPopup: false, followsOwnSite: true)
       presentPeek(child, for: source)
       openingPeeks.insert(registeredID(of: child))
-      // ⌘⌥-click (an applet's or a locked page's own Peeks come as `.newForegroundTab`).
+      // ⌘⌥-click (a favorite's or a locked page's own Peeks come as `.newForegroundTab`).
       if clicked, disposition == .newWindow || disposition == .newBackgroundTab { actions.hints.signal(.peekOpened) }
       return
     }
@@ -3704,9 +3704,9 @@ public final class TabRuntime {
   @discardableResult
   private func openChildTab(_ child: (any BrowserHandle)?, from source: BrowserTab?, url: URL, foreground: Bool) -> Bool {
     guard let workspace = destination(forPagesOf: source) else { child?.close(force: true); return false }
-    // An applet's links open as top-level pages (`destination(forPagesOf:)`), not as its subpages (it belongs to no
+    // A favorite's links open as top-level pages (`destination(forPagesOf:)`), not as its subpages (it belongs to no
     // workspace).
-    let parent = source?.isApplet == true ? nil : source
+    let parent = source?.isFavorite == true ? nil : source
     // Another workspace is switched to only once the page has Chrome's child: a switch shows its page at once, which
     // would give it a browser of its own first.
     if let tab = actions.createTab(in: workspace, url: url, switchToTab: foreground && workspace === library.currentWorkspace,
@@ -3821,7 +3821,7 @@ public final class TabRuntime {
         self.openChildTab(pending, from: source, url: url, foreground: true)
       } else if let workspace = self.destination(forPagesOf: source),
                 let tab = self.actions.createTab(in: workspace, url: url, switchToTab: true, displayInSideView: source.displayInSideView,
-                                                 parent: source.isApplet ? nil : source) {
+                                                 parent: source.isFavorite ? nil : source) {
         self.actions.goToTab(tab, userInitiated: false)
       }
     }
@@ -4396,8 +4396,8 @@ public final class TabRuntime {
 
   fileprivate func focusChanged(_ browser: any BrowserHandle, _ focused: Bool) {
     guard focused, let tab = tab(for: browser) else { return }
-    if tab === library.activeApplet {
-      // The open applet is the main pane's page.
+    if tab === library.activeFavorite {
+      // The open favorite is the main pane's page.
       library.currentWorkspace?.liveState.focusedOn = .primary
       return
     }
@@ -4442,7 +4442,7 @@ public final class TabRuntime {
     // page: never a private page, it's the extension's own tab, and the extension reaches it by its id (Dashlane's
     // security check: `tabs.sendMessage` to the tab it created), which an off-the-record copy wouldn't have. It goes,
     // with Chrome's browser, to the workspace on its profile used last, else (the shared profile) Quick, as Chrome opens
-    // a tab of an extension not allowed in Incognito in a normal window, and as a shared applet's links do
+    // a tab of an extension not allowed in Incognito in a normal window, and as a shared favorite's links do
     // (`BrowserActions.workspace(forLinksOf:)`). Only with no such workspace (a separate profile none is on), or on an
     // engine without the patch, does it load its URL off the record there (`adopt`).
     var workspace = library.currentWorkspace
@@ -4472,7 +4472,7 @@ public final class TabRuntime {
       workspace = library.workspaceToOpen(onEngineProfile: browser.profile) ?? (browser.profile == .shared ? actions.ensureQuick() : workspace)
     }
     // Nor in the Agents hub, which holds agents' chats and their pages: the workspace on its profile used last, else
-    // Quick, as a shared applet's links go.
+    // Quick, as a shared favorite's links go.
     if let current = workspace, current.isAgents {
       workspace = library.workspaceToOpen(onEngineProfile: browser.profile) ?? actions.ensureQuick()
     }
@@ -4541,7 +4541,7 @@ public final class TabRuntime {
       actions.fx.present(toast: ActionToast(title: title, icon: icon))
       return
     }
-    guard let tab = tab(for: browser), !tab.liveState.pendingDeletion, !tab.locked, !tab.isApplet,
+    guard let tab = tab(for: browser), !tab.liveState.pendingDeletion, !tab.locked, !tab.isFavorite,
           !tab.liveState.keptAfterAppHandoff, leavingPages.insert(registeredID(of: browser)).inserted else { return }
     let current = browser.state.url
     Task { @MainActor [weak self, weak tab, weak browser] in
@@ -4668,10 +4668,10 @@ public final class TabRuntime {
   private func moveSignInPage(_ browser: any BrowserHandle, into source: BrowserTab) -> Bool {
     guard !source.liveState.pendingDeletion, source.liveState.miniWindowID == nil,
           browser.profile.isSameJar(as: expectedProfile(for: source)), let before = browsers[source.id]?.state.url ?? source.url else { return false }
-    // An applet only ever takes a page of its own site (a Twitter applet's Vercel sign-in
+    // A favorite only ever takes a page of its own site (a Twitter favorite's Vercel sign-in
     // never turns it into Vercel; that one becomes a page of its own, `closeSignedInPage`). A safety net here: the
-    // callers send an applet's sign-in that ended on another site elsewhere first.
-    if source.isApplet {
+    // callers send a favorite's sign-in that ended on another site elsewhere first.
+    if source.isFavorite {
       guard let from = SiteMatching.host(of: browsers[source.id]?.state.url ?? source.url), let to = SiteMatching.host(of: browser.state.url),
             SiteMatching.sameSite(from, to) else { return false }
     }
@@ -4708,10 +4708,10 @@ public final class TabRuntime {
       signInTrails[id] = nil
       let toast = ActionToast(title: "Signed in", subtitle: SiteMatching.host(of: signedIn) ?? source.titleForTabRow,
                               icon: "person.crop.circle.badge.checkmark", sentiment: .positive)
-      // An applet stays on its own site (a Grafana login link in Slack never turns Slack
-      // into Grafana): the signed-in app becomes a page of its own, where the applet's links go, with the Peek's browser.
-      let appletSite = SiteMatching.host(of: browsers[source.id]?.state.url ?? source.url)
-      if source.isApplet, let to = SiteMatching.host(of: signedIn), !(appletSite.map { SiteMatching.sameSite($0, to) } ?? false) {
+      // A favorite stays on its own site (a Grafana login link in Slack never turns Slack
+      // into Grafana): the signed-in app becomes a page of its own, where the favorite's links go, with the Peek's browser.
+      let favoriteSite = SiteMatching.host(of: browsers[source.id]?.state.url ?? source.url)
+      if source.isFavorite, let to = SiteMatching.host(of: signedIn), !(favoriteSite.map { SiteMatching.sameSite($0, to) } ?? false) {
         host?.popupDidClose(browser)
         guard let tab = adoptPopup(browser, inSide: false, asChildOf: nil) else { return }
         tab.liveState.opener = source
@@ -4745,7 +4745,7 @@ public final class TabRuntime {
       return
     }
     // The page the sign-in started from must still be there: else the signed-in page is the only one left.
-    guard let tab = tab(for: browser), !tab.liveState.pendingDeletion, !tab.locked, !tab.isApplet,
+    guard let tab = tab(for: browser), !tab.liveState.pendingDeletion, !tab.locked, !tab.isFavorite,
           let opener = tab.liveState.opener, opener.workspace != nil, !opener.liveState.pendingDeletion else { return }
     signInTrails[id] = nil
     closeLeftover(tab, returningTo: opener, toast: ActionToast(title: "Signed in", subtitle: "Back to \(opener.titleForTabRow)",

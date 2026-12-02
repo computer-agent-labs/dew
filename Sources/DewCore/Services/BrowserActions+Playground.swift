@@ -188,7 +188,7 @@ extension BrowserActions {
       if library.currentWorkspace === playground {
         library.currentWorkspace = library.workspaces.first { !library.isShownInOtherWindow($0) } ?? library.workspaces.first
       }
-      unloadUnshownApplets()
+      unloadUnshownFavorites()
       return true
     }
   }

@@ -1201,7 +1201,7 @@ final class RootView: NSView {
     // DisplayedTabsTriggers.
     observations.append(StateObservation(read: {
       _ = app.currentWorkspace?.primaryTab?.id
-      _ = app.activeApplet?.id
+      _ = app.activeFavorite?.id
     }, changed: { _ in
       if app.displayedPrimaryTab !== app.mainPaneTab { app.refreshDisplayedTabs() }
     }))

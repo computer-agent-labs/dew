@@ -424,16 +424,16 @@ extension UISuites {
       ctx.expect(!second.focus.overrideMode, "released in the second window")
     }
 
-    // An applet open in one window lit its tile in every window showing its set, and
+    // A favorite open in one window lit its tile in every window showing its set, and
     // stayed open there when its workspace went to another profile from another window.
     s.test("windows: an applet open in another window is lit there only, and closes there when its workspace changes profile",
            timeout: 60, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let windows = try ctx.unwrap(first.services.windows, "windows")
-      Self.isolatePrivateAppletFixtures(ctx, first)
-      let before = Set(first.library.allApplets.map(\.id))
-      ctx.onCleanup { Self.removeApplets(first, except: before) }
+      Self.isolatePrivateFavoriteFixtures(ctx, first)
+      let before = Set(first.library.allFavorites.map(\.id))
+      ctx.onCleanup { Self.removeFavorites(first, except: before) }
       let a = try await ctx.workspace(d, "Applet A", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
       let y = try await ctx.workspace(d, "Applet Y", tree: [("y", [])], urls: [try ctx.fixture("/nav/b.html")])
       let workspaceY = try ctx.unwrap(first.library.workspaces.first { $0.id.uuidString == y.ws }, "workspace Y")
@@ -448,26 +448,26 @@ extension UISuites {
       try await ctx.env.ensureForeground(w2)
       await d.e2eSelectWorkspace(id: y.ws)
       try await ctx.waitUntil("the second window shows Y", timeout: 10) { ctx.isDisplayed(d, w2, y["y"]) }
-      try ctx.require(second.actions.appletPlacesLeft >= 1, "a free applet place")
-      let applet = try ctx.unwrap(second.actions.addApplet(url: try ctx.fixture("/tab", ["n": "91"])), "applet")
+      try ctx.require(second.actions.favoritePlacesLeft >= 1, "a free applet place")
+      let favorite = try ctx.unwrap(second.actions.addFavorite(url: try ctx.fixture("/tab", ["n": "91"])), "applet")
       try await ctx.waitUntil("the applet opens in the second window", timeout: 10) {
-        second.activeApplet === applet && ctx.isDisplayed(d, w2, applet.id.uuidString)
+        second.activeFavorite === favorite && ctx.isDisplayed(d, w2, favorite.id.uuidString)
       }
-      ctx.expect(first.activeApplet == nil, "not open in the first window")
+      ctx.expect(first.activeFavorite == nil, "not open in the first window")
       // A and Y show the same set: its tile isn't lit in the first window's sidebar (checked by eye), though the library's
-      // open applet, the active window's, is this one.
+      // open favorite, the active window's, is this one.
       await ctx.sleep(0.3)
       ctx.capture(w, "windows-applet-tile-first-not-lit")
 
       try await ctx.env.ensureForeground(w)
       try await ctx.waitUntil("the first window is active", timeout: 3) { windows.active === first }
-      ctx.expect(second.activeApplet === applet && first.activeApplet == nil, "still open in the second window only")
+      ctx.expect(second.activeFavorite === favorite && first.activeFavorite == nil, "still open in the second window only")
 
-      // From the first window, Y goes to another profile: the applet isn't in Y's set any more.
+      // From the first window, Y goes to another profile: the favorite isn't in Y's set any more.
       let profile = first.actions.createProfile(name: "E2E Windows \(Int.random(in: 1000...9999))")
       ctx.onCleanup { first.actions.deleteProfile(profile.id) }
       first.actions.setProfile(profile.id, for: workspaceY)
-      try await ctx.waitUntil("the second window's applet closes", timeout: 5) { second.activeApplet == nil }
+      try await ctx.waitUntil("the second window's applet closes", timeout: 5) { second.activeFavorite == nil }
       // Not the active window: its page's view, not the active tab.
       try await ctx.waitUntil("Y's page shows there again", timeout: 10) {
         d.e2eBrowser(tabID: y["y"]).map { $0.view.window === w2 && !$0.view.isHiddenOrHasHiddenAncestor } ?? false

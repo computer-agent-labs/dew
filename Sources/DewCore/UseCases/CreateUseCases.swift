@@ -1,6 +1,6 @@
 import Foundation
 
-/// New-tab setup and positioning. Tabs are plain in-memory objects (no repository).
+/// New-tab setup and positioning (tabs are plain in-memory objects).
 @MainActor
 public struct CreateTabUseCase {
   public init() {}

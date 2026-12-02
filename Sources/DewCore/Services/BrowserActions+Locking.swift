@@ -139,7 +139,7 @@ extension BrowserActions {
     var workspaces: [Workspace] = []
     for tab in changing { if let ws = tab.workspace, !workspaces.contains(ws) { workspaces.append(ws) } }
     let snapshots = workspaces.map(LockSnapshot.init)
-    // (Applets and pages out of any list only take the lock.)
+    // (Favorites and pages out of any list only take the lock.)
     let loose = changing.filter { $0.workspace == nil }
     for tab in loose {
       applyLock(locked, to: tab)

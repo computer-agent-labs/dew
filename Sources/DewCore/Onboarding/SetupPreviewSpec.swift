@@ -32,12 +32,12 @@ public struct SetupPreviewSpec: Equatable, Sendable {
   /// An accent ring around a part of the app a step sets up, with a badge matching its row on the left.
   public enum Highlight: Hashable, Sendable {
     /// `count`: the workspace tiles it holds (not the rail's "+").
-    case applets, workspaces(count: Int), locked(rows: Int), folder(at: Int, pages: Int)
+    case favorites, workspaces(count: Int), locked(rows: Int), folder(at: Int, pages: Int)
 
     /// The row's symbol, on the badge.
     public var badge: String {
       switch self {
-      case .applets: return "star.fill"
+      case .favorites: return "star.fill"
       case .workspaces: return "square.stack.3d.up.fill"
       case .locked: return "dew.pin.fill"
       case .folder: return "folder.fill"
@@ -50,7 +50,7 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     public var rect: CGRect { rect(row: false) }
 
     /// Where it is with the workspace row (`SetupPreviewSpec.workspaceRow`): the sidebar's parts 52 pt to the left and
-    /// as much wider (no column), 2 pt lower (the applets no longer centre on a tile), the workspaces' ring round the
+    /// as much wider (no column), 2 pt lower (the favorites no longer centre on a tile), the workspaces' ring round the
     /// title, where the row drops from.
     /// `lineRoom`: what the Locked section's line takes above it (`SetupPreviewSpec.lineRoom(for:)`).
     public func rect(row: Bool, lineRoom: CGFloat = 0) -> CGRect {
@@ -64,7 +64,7 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     private var columnRect: CGRect {
       switch self {
       // Its top a little under the toolbar's icons, so its badge clears them.
-      case .applets: return CGRect(x: 58, y: 44, width: 254, height: 99)
+      case .favorites: return CGRect(x: 58, y: 44, width: 254, height: 99)
       case let .workspaces(count):
         let tiles = CGFloat(max(1, count))
         return CGRect(x: 4, y: 44, width: 48, height: tiles * 38 + (tiles - 1) * 6 + 10)
@@ -74,15 +74,15 @@ public struct SetupPreviewSpec: Equatable, Sendable {
       }
     }
 
-    /// The badge's centre, on its own ring's line: the applets' on the top edge, the workspaces' hanging from the rail's
+    /// The badge's centre, on its own ring's line: the favorites' on the top edge, the workspaces' hanging from the rail's
     /// foot (in the "+"'s place), the rest on their left edge, level with the ring's middle. With the workspace row the
-    /// sidebar reaches the window's edge, so the badges other than the applets' sit on the ring's right edge instead.
+    /// sidebar reaches the window's edge, so the badges other than the favorites' sit on the ring's right edge instead.
     public var badgeCenter: CGPoint { badgeCenter(row: false) }
 
     public func badgeCenter(row: Bool, lineRoom: CGFloat = 0) -> CGPoint {
       let rect = rect(row: row, lineRoom: lineRoom)
       switch self {
-      case .applets: return CGPoint(x: rect.midX, y: rect.minY)
+      case .favorites: return CGPoint(x: rect.midX, y: rect.minY)
       case _ where row: return CGPoint(x: rect.maxX, y: rect.midY)
       case .workspaces: return CGPoint(x: rect.midX, y: rect.maxY + 13)
       default: return CGPoint(x: rect.minX - 8, y: rect.midY)
@@ -135,8 +135,8 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     return CGRect(x: (windowSize.width - width) / 2, y: top, width: width, height: 0)
   }
 
-  /// Six applet places; nil: an empty place.
-  public var applets: [Icon?]
+  /// Six favorite places; nil: an empty place.
+  public var favorites: [Icon?]
   /// The workspaces' column, top to bottom (an emoji or an SF Symbol), the first one lit.
   public var workspaces: [String]
   /// The current workspace's title and icon.
@@ -149,9 +149,9 @@ public struct SetupPreviewSpec: Equatable, Sendable {
   public var badges = false
   /// The rings and badges in green (it landed), keeping their symbols.
   public var checkBadges = false
-  /// Empty applet places show a "+" in their well (a free spot, waiting for a pick).
+  /// Empty favorite places show a "+" in their well (a free spot, waiting for a pick).
   public var dashedEmpty = false
-  /// The applet place an app tile dragged over the preview lands in (Pick your apps): its app drawn there faded, the
+  /// The favorite place an app tile dragged over the preview lands in (Pick your apps): its app drawn there faded, the
   /// picks after it moved along to make room (`SetupPickDrop`). Nil: no drag over a place that takes it.
   public var dropSlot: Int?
   /// The sidebar with the workspace row (Classic sidebar off, as a new account's app is): no workspace column, the
@@ -199,14 +199,14 @@ public struct SetupPreviewSpec: Equatable, Sendable {
   public var customTheme: CustomTheme?
   /// A glass note over the top of the page ("Imported from Arc").
   public var toast: String?
-  /// The part of the window the preview fills its frame with, larger (Pick your apps: the applets); nil: the whole window.
+  /// The part of the window the preview fills its frame with, larger (Pick your apps: the favorites); nil: the whole window.
   /// The frame keeps its place and size.
   public var focus: CGRect?
 
-  /// Pick your apps' `focus`: the sidebar's top, the applets across most of it, with the stoplights over them and the
+  /// Pick your apps' `focus`: the sidebar's top, the favorites across most of it, with the stoplights over them and the
   /// workspace's title and first pages under them, the page's left edge beside them; the window's proportions, so it fills
   /// the frame.
-  public static let appletsFocus = CGRect(x: 0, y: 0, width: 372, height: 372 * windowSize.height / windowSize.width)
+  public static let favoritesFocus = CGRect(x: 0, y: 0, width: 372, height: 372 * windowSize.height / windowSize.width)
 
   /// The ad blocker is on: the article's spam ad is gone (`Page.adDemo`).
   public var adBlocked = false
@@ -215,8 +215,8 @@ public struct SetupPreviewSpec: Equatable, Sendable {
   /// The New Page row's key, as keycaps (Browse in peace: the shortcut mode picked); nil: none shown.
   public var newPageKeys: [String]?
 
-  public init(applets: [Icon?], workspaces: [String], title: String, titleIcon: String?, items: [Item], page: Page) {
-    self.applets = applets
+  public init(favorites: [Icon?], workspaces: [String], title: String, titleIcon: String?, items: [Item], page: Page) {
+    self.favorites = favorites
     self.workspaces = workspaces
     self.title = title
     self.titleIcon = titleIcon
@@ -226,7 +226,7 @@ public struct SetupPreviewSpec: Equatable, Sendable {
 
   // MARK: The example profile
 
-  /// The sign-in's example profile: six applets, three locked pages, a folder of a trip, a subpage, Airbnb's page. New Page
+  /// The sign-in's example profile: six favorites, three locked pages, a folder of a trip, a subpage, Airbnb's page. New Page
   /// right under the locked pages with the Locked section on, last with Classic sidebar on (as the list shows it).
   @MainActor public static var example: SetupPreviewSpec {
     guard !LockedSection.isEnabled else { return lockedSectionExample }
@@ -237,7 +237,7 @@ public struct SetupPreviewSpec: Equatable, Sendable {
   }
 
   private static let lockedSectionExample = SetupPreviewSpec(
-    applets: ["gmail", "calendar", "slack", "notion", "figma", "spotify"].map { .asset($0) },
+    favorites: ["gmail", "calendar", "slack", "notion", "figma", "spotify"].map { .asset($0) },
     workspaces: ["🏠", "💼", "📚"],
     title: "Home",
     titleIcon: "🏠",
@@ -262,16 +262,16 @@ public struct SetupPreviewSpec: Equatable, Sendable {
   // MARK: The user's library
 
   /// The user's library as the preview shows it: the current workspace's pages (its folders, locked pages and subpages),
-  /// its applets, the workspaces' icons, and Dew's new page in the page area.
-  /// `excludingApplets`: applets left out (Pick your apps' own, shown as picks instead).
+  /// its favorites, the workspaces' icons, and Dew's new page in the page area.
+  /// `excludingFavorites`: favorites left out (Pick your apps' own, shown as picks instead).
   @MainActor
-  public static func library(_ library: BrowserLibrary, excludingApplets excluded: Set<UUID> = []) -> SetupPreviewSpec {
+  public static func library(_ library: BrowserLibrary, excludingFavorites excluded: Set<UUID> = []) -> SetupPreviewSpec {
     let current = library.currentWorkspace ?? library.workspaces.first { !$0.isSpecial && $0.archivedTimestamp == nil }
     let shown = library.workspaces.filter { !$0.isSpecial && $0.archivedTimestamp == nil }
     // The current one first (it's the lit tile), then the others in order: at most the column's four.
     let ordered = (current.map { [$0] } ?? []) + shown.filter { $0 !== current }
     let workspaces = ordered.prefix(4).map { workspaceIcon($0) }
-    let applets = library.applets(for: current).filter { !excluded.contains($0.id) }.prefix(BrowserLibrary.maxApplets)
+    let favorites = library.favorites(for: current).filter { !excluded.contains($0.id) }.prefix(BrowserLibrary.maxFavorites)
       .map { Icon?.some(icon(of: $0)) }
     // The Locked section (locked pages and locked folders), New Page, then the rest, as the list shows them
     // (`LockedSection`).
@@ -293,7 +293,7 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     // What fits above the window's bottom edge (the rows start at 200 of 860, 40 each; a folder's card adds a little).
     // (With Classic sidebar on, as before the Locked section: the list's own order, New Page last.)
     let items = LockedSection.isEnabled ? fitting(locked + [.newPage] + rest, height: 640) : fitting(locked + rest, height: 600) + [.newPage]
-    return SetupPreviewSpec(applets: applets + Array(repeating: nil, count: max(0, BrowserLibrary.maxApplets - applets.count)),
+    return SetupPreviewSpec(favorites: favorites + Array(repeating: nil, count: max(0, BrowserLibrary.maxFavorites - favorites.count)),
                             workspaces: workspaces.isEmpty ? ["🏠"] : Array(workspaces),
                             title: current?.displayTitle ?? "Home",
                             titleIcon: current.map { workspaceIcon($0) },
@@ -364,12 +364,12 @@ public struct SetupPreviewSpec: Equatable, Sendable {
 
   // MARK: What a step marks
 
-  /// Rings (with badges) around where `targets` land in this spec: the workspaces, the applets, the locked pages at the
+  /// Rings (with badges) around where `targets` land in this spec: the workspaces, the favorites, the locked pages at the
   /// top of the list, the first folder.
   public func highlights(for targets: Set<SetupImportTarget>) -> [Highlight] {
     var out: [Highlight] = []
     if targets.contains(.workspaces) { out.append(.workspaces(count: workspaces.count)) }
-    if targets.contains(.applets) { out.append(.applets) }
+    if targets.contains(.favorites) { out.append(.favorites) }
     if targets.contains(.lockedPages) {
       let locked = items.prefix { if case .page(_, _, true, _, _) = $0 { return true } else { return false } }.count
       if locked > 0 { out.append(.locked(rows: locked)) }
@@ -401,25 +401,25 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     return spec
   }
 
-  /// The applets with `picks` filling the empty places after the ones already there (Pick your apps).
-  public func withApplets(adding picks: [Icon]) -> SetupPreviewSpec {
+  /// The favorites with `picks` filling the empty places after the ones already there (Pick your apps).
+  public func withFavorites(adding picks: [Icon]) -> SetupPreviewSpec {
     var spec = self
-    let existing = applets.compactMap { $0 }
-    let all = (existing + picks).prefix(BrowserLibrary.maxApplets).map { Icon?.some($0) }
-    spec.applets = all + Array(repeating: nil, count: max(0, BrowserLibrary.maxApplets - all.count))
+    let existing = favorites.compactMap { $0 }
+    let all = (existing + picks).prefix(BrowserLibrary.maxFavorites).map { Icon?.some($0) }
+    spec.favorites = all + Array(repeating: nil, count: max(0, BrowserLibrary.maxFavorites - all.count))
     return spec
   }
 }
 
-/// Pick your apps: an app tile dropped on one of the preview's six applet places. The places hold the applets already
+/// Pick your apps: an app tile dropped on one of the preview's six favorite places. The places hold the favorites already
 /// there (not setup's), then the picks in order, then the free ones. Dropped on a pick's place, the app goes there and
 /// the picks from it on move along one; on a free place, it goes after the last pick (the sidebar has no gaps), the
-/// first free place. A pick already made moves to where it's dropped. Refused (nil): a place holding an applet that was
+/// first free place. A pick already made moves to where it's dropped. Refused (nil): a place holding a favorite that was
 /// there before setup, a place outside the six, or a new pick with no place left.
 public enum SetupPickDrop {
   /// The picks with `id` dropped on `slot`, and the place it lands in; `places` is how many places the picks have.
   public static func place(_ id: String, onSlot slot: Int, picks: [String], places: Int,
-                           slots: Int = BrowserLibrary.maxApplets) -> (picks: [String], slot: Int)? {
+                           slots: Int = BrowserLibrary.maxFavorites) -> (picks: [String], slot: Int)? {
     let existing = max(0, slots - places)
     guard slot >= existing, slot < slots else { return nil }
     var rest = picks.filter { $0 != id }

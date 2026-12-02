@@ -309,7 +309,7 @@ final class QuickWorkspaceTests: XCTestCase {
     }
   }
 
-  /// Whatever way a page comes in (an Undo, an unpinned applet, another Mac), it lets go; Quick's own repair takes what's
+  /// Whatever way a page comes in (an Undo, an unpinned favorite, another Mac), it lets go; Quick's own repair takes what's
   /// left (a Mac on a build from before Quick), recorded so the other Macs get it.
   func testAPageComingIntoQuickAnyWayLetsGoAndTheRepairGetsRecorded() {
     let quick = actions.ensureQuick()

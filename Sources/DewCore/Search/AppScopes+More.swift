@@ -1,7 +1,7 @@
 import Foundation
 
 extension AppScopes {
-  /// Developer, AI, social, media, money and reading apps of the applet catalog: each one's places, search and actions (`AppScope`).
+  /// Developer, AI, social, media, money and reading apps of the favorite catalog: each one's places, search and actions (`AppScope`).
   static let moreScopes: [AppScope] = [
     gitlab, vercel, netlify, cloudflare, supabase, sentry, postman, replit, stackOverflow, aws,
     chatGPT, claude, gemini, perplexity, grok, copilot, leChat, v0, lovable,
@@ -22,7 +22,7 @@ extension AppScopes {
   }
 
   /// The address's host, lowercased, without "www.".
-  static func site(_ url: URL) -> String { AppletCatalog.normalizedHost(url.host()) ?? "" }
+  static func site(_ url: URL) -> String { FavoriteCatalog.normalizedHost(url.host()) ?? "" }
 
   /// The path's parts, decoded ("/r/swift/" → ["r", "swift"]).
   static func segments(_ url: URL) -> [String] {
@@ -1174,7 +1174,7 @@ extension AppScopes {
     switch path[1] {
     case "subscription":
       // "feed/https://example.com/rss": the feed's site.
-      let source = after(path[2], "feed/").flatMap { URL(string: $0)?.host() }.flatMap { AppletCatalog.normalizedHost($0) }
+      let source = after(path[2], "feed/").flatMap { URL(string: $0)?.host() }.flatMap { FavoriteCatalog.normalizedHost($0) }
       return found("Feed", titled ?? source ?? "", nil, canonical(url))
     case "collection": return path.contains("category") ? found("Folder", titled ?? label ?? "", nil, canonical(url)) : nil
     case "board": return path.contains("tag") ? found("Board", titled ?? label ?? "", nil, canonical(url)) : nil

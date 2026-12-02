@@ -929,8 +929,8 @@ enum ListModals {
     switch modal {
     case .renameTab(let tabID):
       return RenameTabModal(env: env, app: app, tabID: tabID)
-    case .appletPicker:
-      return AppletPickerView(env: env, app: app)
+    case .favoritePicker:
+      return FavoritePickerView(env: env, app: app)
     case .spinner(let reason):
       return Spinner(app: app, reason: reason)
     case .accountPreferences(let category):

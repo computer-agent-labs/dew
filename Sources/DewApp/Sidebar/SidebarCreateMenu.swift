@@ -5,7 +5,7 @@ import DewCore
 // `SidebarCreateMenu`): the E2E suite (UISidebarCreateMenuTests.swift) drives them by these names.
 
 /// The sidebar's "+" in its bottom-right corner, with the workspace row on (Classic sidebar off):
-/// a click opens the create menu above it (new workspaces, a folder, a page, an applet) and the "+" tilts
+/// a click opens the create menu above it (new workspaces, a folder, a page, a favorite) and the "+" tilts
 /// into a "×" while it's open; a click on the "×", Esc or a click elsewhere closes it. A page dragged onto it starts a
 /// new workspace with that page, as the row's "+" did (`TabDropResolver.dropOnNewWorkspaceButton`). The column (Classic
 /// sidebar on) keeps its own "+" and has no corner button.
@@ -436,13 +436,13 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
 
 /// The create menu: rows of an icon, the name and the shortcut at the end, in groups split by hairlines, on the
 /// popover's fill, 300 pt wide, its rows 6 pt in. The pointer or ↑ ↓ pick a row (on primary at 8 %, easing over 0.1 s),
-/// a click or Return / Space run it, Esc closes. Disabled rows (no folder in Shared with me, no applet place left) are at
+/// a click or Return / Space run it, Esc closes. Disabled rows (no folder in Agents, no favorite place left) are at
 /// 40 %, skipped and never run.
 @MainActor
 final class SidebarCreateMenu: NSView {
   enum Item: CaseIterable, Hashable, Sendable {
     // No "New Quick Workspace": Quick is one inbox, Q or its tile.
-    case workspace, incognitoWorkspace, folder, page, applet
+    case workspace, incognitoWorkspace, folder, page, favorite
 
     var command: CommandID {
       switch self {
@@ -450,7 +450,7 @@ final class SidebarCreateMenu: NSView {
       case .incognitoWorkspace: .createPrivateWorkspace
       case .folder: .newFolder
       case .page: .newPage
-      case .applet: .addApplet
+      case .favorite: .addFavorite
       }
     }
 
@@ -464,7 +464,7 @@ final class SidebarCreateMenu: NSView {
       // With pages selected, a new folder takes them (`AppState.newFolder`): it says so.
       case .folder: app.currentWorkspace?.isSelectMode == true ? "New Folder with Selected Pages" : "New Folder"
       case .page: isNewChat(in: app) ? "New Chat" : "New Page"
-      case .applet: "Add Favorite"
+      case .favorite: "Add Favorite"
       }
     }
 
@@ -484,7 +484,7 @@ final class SidebarCreateMenu: NSView {
     @MainActor func isEnabled(in app: AppState) -> Bool {
       switch self {
       case .folder: app.canMakeNewFolder
-      case .applet: app.editsApplets && app.appletPlacesLeft > 0
+      case .favorite: app.editsFavorites && app.favoritePlacesLeft > 0
       default: true
       }
     }
@@ -496,7 +496,7 @@ final class SidebarCreateMenu: NSView {
       case .workspace: "plus.square.on.square"
       case .folder: "folder.badge.plus"
       case .page: "plus.square"
-      case .applet: "square.grid.3x2"
+      case .favorite: "square.grid.3x2"
       }
     }
 

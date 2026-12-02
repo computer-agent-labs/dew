@@ -6,7 +6,7 @@ import DewCore
 
 /// One drop target at a time, and what it shows is where the page goes: a page let go over a shown target drops there.
 /// A section's New Page button is the top of its section;
-/// a workspace tile, the applets, the split screen or an empty section's drop area is lit with no slot in the list; over
+/// a workspace tile, the favorites, the split screen or an empty section's drop area is lit with no slot in the list; over
 /// no target the page is back in its place and a release does nothing.
 extension UISuites {
   func addDragOvershootTests(_ s: E2ESuite) {

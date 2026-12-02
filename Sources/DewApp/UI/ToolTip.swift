@@ -33,7 +33,7 @@ final class ToolTip: NSResponder {
   var kind: DewToolTipKind
   var layer: DewToolTipLayer
   /// The layer it shows on: a `.base` one whose control sits in a modal layer (the command modals', the shell's) is on
-  /// `.modal`. Otherwise the shared `ToolTipGate` hides it as a window control covered by that modal (the applet
+  /// `.modal`. Otherwise the shared `ToolTipGate` hides it as a window control covered by that modal (the favorite
   /// picker's, the import options', ...).
   private var shownLayer: DewToolTipLayer {
     guard layer == .base else { return layer }
@@ -139,7 +139,7 @@ final class ToolTip: NSResponder {
     }
     state.pointerIsOver = { [weak self] in self?.pointerIsOnHost ?? false }
     observe()
-    // Hidden under a still pointer (the applets' column no longer fits): no exit comes (`dewToolTipsHidden`). Only as it
+    // Hidden under a still pointer (the favorites' column no longer fits): no exit comes (`dewToolTipsHidden`). Only as it
     // becomes hidden (`onChange`): KVO tells every set, and a dismiss resets the shared timing.
     hiddenObservation = host.observe(\.isHidden, options: [.old, .new]) { [weak self] _, change in
       guard change.oldValue == false, change.newValue == true else { return }
@@ -296,7 +296,7 @@ final class ToolTip: NSResponder {
   func dismiss() { state.dismiss() }
 
   /// A one-text tooltip's text reads something its observation can't see change (its owner's plain property, such as
-  /// the applets box's workspace): its calls this when it changed, and the help is written again and the text
+  /// the favorites box's workspace): its calls this when it changed, and the help is written again and the text
   /// observed again with what it reads now. Without it, the box's help kept the text it had before it had a workspace.
   func textChanged() {
     observe()

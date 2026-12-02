@@ -4,9 +4,9 @@
 import AppKit
 import DewCore
 
-/// Page icons across a relaunch (after a restart an applet's icon, such as Slack's, shows before it's opened). Phase 1
+/// Page icons across a relaunch (after a restart a favorite's icon, such as Slack's, shows before it's opened). Phase 1
 /// (persist-write) loads a page that draws its icon (a `data:`
-/// URL, as Slack does) and pins it as an applet, and a page whose icon only its own session can fetch (it needs the
+/// URL, as Slack does) and pins it as a favorite, and a page whose icon only its own session can fetch (it needs the
 /// page's cookie); phase 2 (persist-verify) checks that both icons are there before their pages load.
 ///
 /// Neither sends input (pages are shown through the app's actions), so both run in background mode.
@@ -20,11 +20,11 @@ extension UISuites {
                   try ctx.fixture("/favicon/page", ["mode": "drawn", "color": "7c3aed"])]
       let t = try await ctx.workspace(d, "Persist Favicons", tree: [("session", []), ("drawn", [])], urls: urls, keep: true)
       if E2EPrivacy.enabled {
-        // The copied shared applet set may already be full. Keep it intact and give only these new fixtures
-        // their own cookie/profile scope, which also provides an empty applet set across the relaunch.
+        // The copied shared favorite set may already be full. Keep it intact and give only these new fixtures
+        // their own cookie/profile scope, which also provides an empty favorite set across the relaunch.
         let workspace = try ctx.unwrap(UUID(uuidString: t.ws).flatMap(app.library.workspace(withID:)), "fixture workspace")
         app.actions.editWorkspace(workspace, ownProfile: true, userInitiated: false)
-        ctx.expect(app.library.applets(for: workspace).isEmpty, "the fixture has its own empty applet set")
+        ctx.expect(app.library.favorites(for: workspace).isEmpty, "the fixture has its own empty applet set")
       }
       let session = try ctx.unwrap(UUID(uuidString: t["session"]).flatMap(app.library.tab(withID:)), "session page")
       let drawn = try ctx.unwrap(UUID(uuidString: t["drawn"]).flatMap(app.library.tab(withID:)), "drawn page")
@@ -33,9 +33,9 @@ extension UISuites {
       try await ctx.waitUntil("the engine gives the icon the page drew (a data: URL)", timeout: 10) {
         drawn.liveState.faviconImage != nil && drawn.faviconURL?.scheme == "data"
       }
-      try ctx.require(app.actions.pinAsApplet(drawn), "pinned as an applet, like Slack")
+      try ctx.require(app.actions.makeFavorite(drawn), "pinned as an applet, like Slack")
       if E2EPrivacy.enabled {
-        ctx.expectEqual(drawn.appletScope, .profile(try ctx.unwrap(UUID(uuidString: t.ws), "fixture workspace ID")),
+        ctx.expectEqual(drawn.favoriteScope, .profile(try ctx.unwrap(UUID(uuidString: t.ws), "fixture workspace ID")),
                         "the fixture applet does not change the copied shared set")
       }
 
@@ -45,7 +45,7 @@ extension UISuites {
       }
       let icon = try ctx.unwrap(session.faviconURL, "icon URL")
       try await ctx.waitUntil("kept in the disk cache", timeout: 5) { FaviconLoader.shared.diskCache?.load(icon) != nil }
-      ctx.expect(drawn.isApplet && app.library.activeApplet == nil, "the applet is pinned and not open (nothing loads it at the next launch)")
+      ctx.expect(drawn.isFavorite && app.library.activeFavorite == nil, "the applet is pinned and not open (nothing loads it at the next launch)")
       try ctx.persistExpected(["faviconSessionPage": t["session"], "faviconSessionIcon": icon.absoluteString,
                                "faviconDrawnApplet": t["drawn"], "faviconWorkspace": t.ws])
     }
@@ -60,7 +60,7 @@ extension UISuites {
       let sessionID = try ctx.unwrap(exp["faviconSessionPage"].flatMap(UUID.init(uuidString:)), "phase-1 record (did persist-write run on this profile?)")
       let session = try ctx.unwrap(app.library.tab(withID: sessionID), "session page")
       let icon = try ctx.unwrap(exp["faviconSessionIcon"].flatMap(URL.init(string:)), "icon URL")
-      let applet = try ctx.unwrap(exp["faviconDrawnApplet"].flatMap(UUID.init(uuidString:)).flatMap(app.library.tab(withID:)), "applet")
+      let favorite = try ctx.unwrap(exp["faviconDrawnApplet"].flatMap(UUID.init(uuidString:)).flatMap(app.library.tab(withID:)), "applet")
 
       // The icon that needs the page's cookie: the page isn't loaded and the network can't give the icon.
       ctx.expect(!session.liveState.hasBrowser, "the page isn't loaded")
@@ -72,9 +72,9 @@ extension UISuites {
       let iconPixel = entry.image.flatMap(Self.centrePixel)
       ctx.expect(iconPixel?.close(to: .init(hex: "16a34a"), tolerance: 24) == true, "the page's own icon", "\(String(describing: iconPixel))")
 
-      // The applet that draws its icon (a data: URL): its tile shows it at once, without loading the applet.
-      ctx.expect(applet.isApplet && !applet.liveState.hasBrowser, "the applet is pinned and not loaded")
-      let index = try ctx.unwrap(app.library.applets(in: .shared).firstIndex(of: applet), "its place in the shared set")
+      // The favorite that draws its icon (a data: URL): its tile shows it at once, without loading the favorite.
+      ctx.expect(favorite.isFavorite && !favorite.liveState.hasBrowser, "the applet is pinned and not loaded")
+      let index = try ctx.unwrap(app.library.favorites(in: .shared).firstIndex(of: favorite), "its place in the shared set")
       let shown = await ctx.poll(timeout: 2) { E2EViewFrames.frame("applets.tile.\(index)", in: w) != nil }
       if !shown, let ws = exp["faviconWorkspace"], let current = d.e2eCurrentWorkspaceID() {
         // A workspace that shows the shared set; the restored one is back for the next test (it checks it).
@@ -88,7 +88,7 @@ extension UISuites {
                                      scale: CGFloat(image.width) / w.frame.width)
         return tilePixel?.close(to: .init(hex: "7c3aed"), tolerance: 24) == true
       }
-      ctx.expect(!applet.liveState.hasBrowser, "…and the applet still isn't loaded", "tile centre \(String(describing: tilePixel))")
+      ctx.expect(!favorite.liveState.hasBrowser, "…and the applet still isn't loaded", "tile centre \(String(describing: tilePixel))")
       ctx.capture(w, "favicons-after-relaunch")
     }
   }

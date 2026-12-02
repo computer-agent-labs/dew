@@ -49,7 +49,7 @@ enum SetupImport {
     return browser.bundleIdentifiers.lazy.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }.first
   }
 
-  /// What the picked browser brings, in the picture's order (applets, workspaces, locked pages, folders), then what has
+  /// What the picked browser brings, in the picture's order (favorites, workspaces, locked pages, folders), then what has
   /// no place in it. Counts are the scan's before the import and the result's after it.
   static func rows(_ flow: ImportFlow) -> [SetupImportRow] {
     guard let browser = flow.browser else { return [] }
@@ -63,12 +63,12 @@ enum SetupImport {
         let sidebar = flow.scan?.spaces
         let tabs = sidebar?.workspaces.flatMap(\.tabs) ?? []
         // The browser's own words (Ardia's profiles and Top Apps, Dia's pins, windows and tab groups), with what they land
-        // as in Dew. Dia has no pinned rows (its pins are the applets), so no locked pages row.
+        // as in Dew. Dia has no pinned rows (its pins are the favorites), so no locked pages row.
         let favorites = switch browser { case .zen: "Essentials"; case .ardia: "Top Apps"; case .dia: "Pins"; default: "Favorites" }
         let spaces = switch browser { case .ardia: "Profiles"; case .dia: "Windows"; default: "Spaces" }
         rows += [
           SetupImportRow(id: "favorites", types: [.session], symbol: browser == .dia ? "pin.fill" : "star.fill", title: favorites, landsAs: "Favorites",
-                         count: landed(summary?.applets ?? 0, .session) ?? sidebar.map { format($0.applets.count) }, target: .applets),
+                         count: landed(summary?.favorites ?? 0, .session) ?? sidebar.map { format($0.favorites.count) }, target: .favorites),
           SetupImportRow(id: "spaces", types: [.session], symbol: "square.stack.3d.up.fill", title: spaces, landsAs: "Workspaces",
                          count: landed(summary?.workspaces ?? 0, .session) ?? sidebar.map { format($0.workspaces.count) }, target: .workspaces),
           SetupImportRow(id: "pinned", types: [.session], symbol: "dew.pin.fill", title: "Pinned tabs", landsAs: "Pinned pages",

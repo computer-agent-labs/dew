@@ -91,7 +91,7 @@ extension UISuites {
 
     // Found (with a screenshot): at launch, and going to some workspaces, the list stopped halfway
     // down the sidebar with the New Page row pinned under it and nothing below. The list had grown in one step (the
-    // window coming up at its size, a workspace without applets after one with them), and the pin was read again
+    // window coming up at its size, a workspace without favorites after one with them), and the pin was read again
     // against the part's previous height, so it stayed where it was until the list was scrolled. The
     // button is on the bottom edge only under a Locked section longer than the list.
     s.test("sidebar: under a long Locked section the New Page button sits on the bottom edge, and keeps to it as the list grows or shrinks",
@@ -99,8 +99,8 @@ extension UISuites {
       let (d, w) = try await ctx.shell()
       await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      // A private workspace shows the shared set's applets: a real profile's copy has some.
-      Self.isolatePrivateAppletFixtures(ctx, app)
+      // A private workspace shows the shared set's favorites: a real profile's copy has some.
+      Self.isolatePrivateFavoriteFixtures(ctx, app)
       /// Locks the first 36 of the workspace's 40 pages: a Locked section longer than the list.
       @MainActor func lockMost(_ tree: E2ETree) throws {
         for id in tree.order.prefix(36) {
@@ -144,23 +144,23 @@ extension UISuites {
         ctx.expect(settled, "\(label): on the list's new bottom edge, the pages ending at its top", state())
       }
 
-      // The same growth from a workspace switch: a private workspace shows no applets, so its list starts higher up.
+      // The same growth from a workspace switch: a private workspace shows no favorites, so its list starts higher up.
       let shared = try await ctx.workspace(d, "Long applets", tree: (1...40).map { ("\($0)", []) })
       try lockMost(shared)
       let ws = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
       ws.isPrivate = true
       defer { ws.isPrivate = false }
-      for (label, tree, applets) in [("without applets", t, false), ("with applets", shared, true), ("without applets again", t, false)] {
+      for (label, tree, favorites) in [("without applets", t, false), ("with applets", shared, true), ("without applets again", t, false)] {
         let before = container.bounds.height
         await d.e2eSelectWorkspace(id: tree.ws)
         // The first page active: the list at its top, so nothing scrolls it to the active page.
         await d.e2eSelectTab(id: tree.order[0])
-        try await ctx.waitUntil("\(label): current, the applets \(applets ? "shown" : "gone")", timeout: 3) {
-          d.e2eCurrentWorkspaceID() == tree.ws && (app.sidebar.dropFrames.applets != nil) == applets
+        try await ctx.waitUntil("\(label): current, the applets \(favorites ? "shown" : "gone")", timeout: 3) {
+          d.e2eCurrentWorkspaceID() == tree.ws && (app.sidebar.dropFrames.favorites != nil) == favorites
         }
         // Read once the list has its new height: before it, the old pin still matches the old one.
-        try await ctx.waitUntil("\(label): the list is \(applets ? "shorter" : "taller")", timeout: 3) {
-          applets ? container.bounds.height < before - 1 : container.bounds.height > before + 1
+        try await ctx.waitUntil("\(label): the list is \(favorites ? "shorter" : "taller")", timeout: 3) {
+          favorites ? container.bounds.height < before - 1 : container.bounds.height > before + 1
         }
         let settled = await ctx.poll(timeout: 1) { onBottomEdge() }
         ctx.expect(settled, "\(label): on the list's bottom edge, the pages ending at its top", state())

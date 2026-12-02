@@ -7,7 +7,7 @@ import DewCore
 /// Dogfood follow-ups (part of the `cmd` suite): an address with
 /// a port goes to it (one whose host doesn't resolve shows the error card; a host Chromium refuses is searched), the list
 /// stays inside the panel, and
-/// Duplicate page on an applet makes a page. Typed through the field editor and run as commands, so background mode
+/// Duplicate page on a favorite makes a page. Typed through the field editor and run as commands, so background mode
 /// runs them.
 extension CommandTrackSuites {
   static func commandBarDogfoodTests(_ s: E2ESuite) {
@@ -133,23 +133,23 @@ extension CommandTrackSuites {
       let (d, _, _) = try await ctx.commandTrackShell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
-      UISuites.isolatePrivateAppletFixtures(ctx, app)
-      let before = Set(app.library.allApplets.map(\.id))
-      ctx.onCleanup { UISuites.removeApplets(app, except: before) }
+      UISuites.isolatePrivateFavoriteFixtures(ctx, app)
+      let before = Set(app.library.allFavorites.map(\.id))
+      ctx.onCleanup { UISuites.removeFavorites(app, except: before) }
       let tree = try await ctx.workspace(d, "Duplicate applet", tree: [("page", [])])
       let workspace = try ctx.unwrap(UUID(uuidString: tree.ws).flatMap(app.library.workspace(withID:)), "workspace")
-      try ctx.require(app.actions.appletPlacesLeft >= 1, "a free applet place")
+      try ctx.require(app.actions.favoritePlacesLeft >= 1, "a free applet place")
       let url = try ctx.fixture("/tab", ["n": "applet"])
-      let applet = try ctx.unwrap(app.actions.addApplet(url: url), "applet")
-      try await ctx.waitUntil("the applet shows", timeout: 5) { d.e2eActiveTabID() == applet.id.uuidString }
+      let favorite = try ctx.unwrap(app.actions.addFavorite(url: url), "applet")
+      try await ctx.waitUntil("the applet shows", timeout: 5) { d.e2eActiveTabID() == favorite.id.uuidString }
       let pagesBefore = workspace.tabs.map(\.id)
 
       system.env.run(.duplicateMainPage)
       try await ctx.waitUntil("a copy in the workspace", timeout: 3) { workspace.tabs.count == pagesBefore.count + 1 }
       let copy = try ctx.unwrap(workspace.tabs.first { !pagesBefore.contains($0.id) }, "the copy")
       ctx.expectEqual(copy.url, url, "the applet's address")
-      ctx.expect(!copy.isApplet, "a page, not another applet")
-      ctx.expect(applet.isApplet, "the applet stays")
+      ctx.expect(!copy.isFavorite, "a page, not another applet")
+      ctx.expect(favorite.isFavorite, "the applet stays")
       ctx.log("copy at \(workspace.tabs.firstIndex(of: copy) ?? -1) of \(workspace.tabs.count)")
     }
   }

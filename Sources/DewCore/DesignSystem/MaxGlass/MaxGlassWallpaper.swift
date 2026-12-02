@@ -2422,7 +2422,7 @@ public final class MaxGlassWallpaperView: NSView {
 /// hidden and not faded out. Otherwise it hides itself (`isShowing` false) and the surface keeps its own live glass:
 /// `canShow` is what the owner's clear glass asks too, so the two never disagree. The pictures are kept at their place
 /// in the window: synced when they change (`picturesDidChange`), on
-/// layout, and whenever this view or any view above it moves or resizes while active (a row moved by the applets above it
+/// layout, and whenever this view or any view above it moves or resizes while active (a row moved by the favorites above it
 /// without a resize, a sidebar that slides); each sync writes only what changed.
 /// Cut by its owner: `shape` (the surface's outline, top-left coordinates like the owner's) and `hole` (a part left
 /// uncovered, as the row's drip leaves the title icon's circle).

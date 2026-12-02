@@ -481,7 +481,7 @@ final class LeftoverPagesTests: XCTestCase {
   }
 
   func testALockedPagesSignInLinkOnItsOwnSiteOpensInThePage() async throws {
-    // Slack's applet: its "Sign in" (target=_blank) is slack.com's own sign-in, which sends the page back to the app.
+    // Slack's favorite: its "Sign in" (target=_blank) is slack.com's own sign-in, which sends the page back to the app.
     let source = await lockedTab("https://app.test/")
     mock(source).simulateWindowOpen(url: URL(string: "https://app.test/login")!, disposition: .newForegroundTab)
     await settle()

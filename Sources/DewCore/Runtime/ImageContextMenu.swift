@@ -21,13 +21,13 @@ extension TabRuntime {
 
   /// The image items `tab` shows: none for an image no page can open (`data:`, `blob:`); the workspace icon and the
   /// profile photo only for a web image on a page that isn't private (both send its URL out: the icon loader, the
-  /// account). The workspace icon only on a page of a workspace whose icon may be changed (not an applet's, not Quick's
+  /// account). The workspace icon only on a page of a workspace whose icon may be changed (not a favorite's, not Quick's
   /// or a shared one's viewer: `isSpecial`), the profile photo only while `profilePhoto` says it's available (an account is signed in).
   func imageMenuItems(in tab: BrowserTab, context: ContextMenuContext) -> [ContextMenuAction] {
     guard TabRuntime.opensAsPage(context.imageURL) else { return [] }
     var uses: [ImageMenuItem] = []
     if ["http", "https"].contains(context.imageURL?.scheme?.lowercased() ?? ""), !isPrivate(tab) {
-      if !tab.isApplet, let workspace = tab.workspace, !workspace.isSpecial { uses.append(.workspaceIcon) }
+      if !tab.isFavorite, let workspace = tab.workspace, !workspace.isSpecial { uses.append(.workspaceIcon) }
       if profilePhoto?.isAvailable() == true { uses.append(.profilePhoto) }
     }
     let opens = OpenAs.items(prefix: "image", noun: "Image")

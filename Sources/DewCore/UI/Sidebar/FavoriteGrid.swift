@@ -1,14 +1,14 @@
 import CoreGraphics
 
-/// The applets' grid above the pages (`AppletsSectionView`): places (the applets, then a "+" while their last row has a
+/// The favorites' grid above the pages (`FavoritesSectionView`): places (the favorites, then a "+" while their last row has a
 /// free place: `places`) in rows of three, row by row. Four places share one row of four instead of three and one on a
 /// row of its own, while each tile stays at least as wide as it is tall; a narrower sidebar keeps
 /// three and one. Five or six go back to rows of three. The outer tiles sit on a selected page's edges: `width` is the
-/// grid's, and the tiles share what's left after the 8 pt gaps (`columnSpacing`). One applet spans two columns, the "+"
+/// grid's, and the tiles share what's left after the 8 pt gaps (`columnSpacing`). One favorite spans two columns, the "+"
 /// the third (`columnRange`).
 /// A resize drag past the narrowest sidebar (letting go there hides it) hides the columns that no longer fit and the rest
 /// grow to fill the row (`shownColumns`).
-public enum AppletGrid {
+public enum FavoriteGrid {
   public static let tileHeight: CGFloat = 42
   /// Between the rows: the same 8 pt as between the columns.
   public static let rowSpacing: CGFloat = 8
@@ -49,21 +49,21 @@ public enum AppletGrid {
     return CGFloat(rows) * tileHeight + CGFloat(rows - 1) * rowSpacing
   }
 
-  /// The places of `applets` applets: one more after them for the "+" while their last row has a free place (five have
+  /// The places of `favorites` favorites: one more after them for the "+" while their last row has a free place (five have
   /// it), not when it would start a row or turn three into a row of four
   /// (empty while a page or a tile is dragged, so the tiles keep their places). `fitsFour`: `fitsFourInARow` for the
   /// grid's width, so four in a row of four have none.
-  public static func places(applets: Int, fitsFour: Bool) -> Int {
-    guard applets < BrowserLibrary.maxApplets, applets % 3 != 0, !(applets == 4 && fitsFour) else { return applets }
-    return applets + 1
+  public static func places(favorites: Int, fitsFour: Bool) -> Int {
+    guard favorites < BrowserLibrary.maxFavorites, favorites % 3 != 0, !(favorites == 4 && fitsFour) else { return favorites }
+    return favorites + 1
   }
 
-  public static func places(applets: Int, width: CGFloat) -> Int {
-    places(applets: applets, fitsFour: fitsFourInARow(width: width))
+  public static func places(favorites: Int, width: CGFloat) -> Int {
+    places(favorites: favorites, fitsFour: fitsFourInARow(width: width))
   }
 
-  /// The columns `place` takes: one each, row by row. When the places don't fill the first row (one applet and the
-  /// "+"), the first grows over the free columns, so the last stays at the row's end (a lone applet takes two columns).
+  /// The columns `place` takes: one each, row by row. When the places don't fill the first row (one favorite and the
+  /// "+"), the first grows over the free columns, so the last stays at the row's end (a lone favorite takes two columns).
   public static func columnRange(place: Int, places: Int, columns: Int) -> Range<Int> {
     let free = max(0, columns - places)
     guard place > 0 else { return 0..<(1 + free) }

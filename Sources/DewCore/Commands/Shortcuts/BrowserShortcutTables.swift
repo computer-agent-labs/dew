@@ -255,7 +255,7 @@ public extension BrowserShortcutTable {
       row("Tidy Tabs", "opt+cmd+k", command(.tidyWorkspace), source: 4),
       row("Tab Search", "cmd+shift+a", command(.showAllWorkspaces), source: 4),
       row("Find in Page", "cmd+f", command(.findText), source: 6),
-      row("Pin tabs to Favorites", "cmd+shift+d", command(.pinPageAsApplet), source: 5),
+      row("Pin tabs to Favorites", "cmd+shift+d", command(.addPageToFavorites), source: 5),
       row("New group with selected tabs", "ctrl+cmd+n", command(.newFolder), source: 5),
       row("Switch profiles", (1...9).map { "ctrl+\($0)" }, .none, source: 5),
       row("Open the command bar to Chat", "ctrl+cmd+return", .none, source: 5),

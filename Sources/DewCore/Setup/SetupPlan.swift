@@ -12,7 +12,7 @@ import Foundation
 ///    {"new": "n1", "title": "Recipes", "icon": "🍳", "items": ["g11"]}],
 ///  "order": ["w1", "n1"],
 ///  "titles": {"p3": "Standup"},
-///  "applets": [{"set": "s1", "items": ["a1", "p8", "host:calendar.google.com"], "why": "…"}],
+///  "favorites": [{"set": "s1", "items": ["a1", "p8", "host:calendar.google.com"], "why": "…"}],
 ///  "rules": [{"contains": "linear.app", "to": "w1"}],
 ///  "archive": ["w4"]}
 /// ```
@@ -21,7 +21,7 @@ import Foundation
 /// (but loses those placed elsewhere).
 ///
 /// Bookmarks (`b…`, a shelf's or folder's `bf…` for its own bookmarks) go where pages do, in `locked`, `items`, a
-/// folder's `pages` and an applet set's `items`: each becomes a new page (an applet) copied from it, and Shelves stay as
+/// folder's `pages` and a favorite set's `items`: each becomes a new page (a favorite) copied from it, and Shelves stay as
 /// they are. `{"folder": "bf3"}` is a new folder named as the bookmark folder (unless `title` says), holding its
 /// bookmarks.
 public struct SetupPlan: Codable, Equatable, Sendable {
@@ -92,9 +92,9 @@ public struct SetupPlan: Codable, Equatable, Sendable {
     public init(name: String, pages: [String]) { self.name = name; self.pages = pages }
   }
 
-  /// A set's applets as they should be, in order: applets it keeps (`a…`), pages that become applets (`p…`), bookmarks
-  /// (`b…`, copied), and sites (`host:<site>`, one of the person's). `why` says why, above all when it replaces applets.
-  public struct AppletPlan: Codable, Equatable, Sendable {
+  /// A set's favorites as they should be, in order: favorites it keeps (`a…`), pages that become favorites (`p…`), bookmarks
+  /// (`b…`, copied), and sites (`host:<site>`, one of the person's). `why` says why, above all when it replaces favorites.
+  public struct FavoritePlan: Codable, Equatable, Sendable {
     public var set: String
     public var items: [String]
     public var why: String?
@@ -114,19 +114,19 @@ public struct SetupPlan: Codable, Equatable, Sendable {
   public var order: [String]?
   /// New names for pages (`p…`), ones the person hasn't renamed.
   public var titles: [String: String]?
-  public var applets: [AppletPlan]?
+  public var favorites: [FavoritePlan]?
   public var rules: [RulePlan]?
   /// Workspaces the plan leaves empty, to archive.
   public var archive: [String]?
 
   public init(workspaces: [WorkspacePlan] = [], order: [String]? = nil, titles: [String: String]? = nil,
-              applets: [AppletPlan]? = nil, rules: [RulePlan]? = nil, archive: [String]? = nil) {
-    self.workspaces = workspaces; self.order = order; self.titles = titles; self.applets = applets; self.rules = rules; self.archive = archive
+              favorites: [FavoritePlan]? = nil, rules: [RulePlan]? = nil, archive: [String]? = nil) {
+    self.workspaces = workspaces; self.order = order; self.titles = titles; self.favorites = favorites; self.rules = rules; self.archive = archive
   }
 
   private enum CodingKeys: String, CodingKey {
     case workspaces, order, titles, rules, archive
-    case applets = "applets"  // the key a plan's JSON uses
+    case favorites = "applets"  // the key a plan's JSON uses
   }
 
   public init(from decoder: any Decoder) throws {
@@ -134,7 +134,7 @@ public struct SetupPlan: Codable, Equatable, Sendable {
     workspaces = try c.decodeIfPresent([WorkspacePlan].self, forKey: .workspaces) ?? []
     order = try c.decodeIfPresent([String].self, forKey: .order)
     titles = try c.decodeIfPresent([String: String].self, forKey: .titles)
-    applets = try c.decodeIfPresent([AppletPlan].self, forKey: .applets)
+    favorites = try c.decodeIfPresent([FavoritePlan].self, forKey: .favorites)
     rules = try c.decodeIfPresent([RulePlan].self, forKey: .rules)
     archive = try c.decodeIfPresent([String].self, forKey: .archive)
   }

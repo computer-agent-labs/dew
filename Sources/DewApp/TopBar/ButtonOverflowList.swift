@@ -4,7 +4,7 @@ import DewCore
 /// The hover look on "Your buttons"' rows, cards and Space comes when the pointer moves onto the view, never when the
 /// view arrives or moves under a pointer at rest. AppKit sends a tracking area's `mouseEntered` as the area is
 /// installed under a resting pointer (the panel's first result filled as the panel opened over a pointer left there).
-/// Such an enter waits for the first move inside, as `AppletPickerView`'s resting pointer does.
+/// Such an enter waits for the first move inside, as `FavoritePickerView`'s resting pointer does.
 @MainActor
 struct HoverAfterMove {
   /// Where the pointer was on screen when the view last arrived in its window or moved in it.

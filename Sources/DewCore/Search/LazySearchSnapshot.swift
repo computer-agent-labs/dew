@@ -105,8 +105,8 @@ public struct LazySearchSnapshot: Sendable {
       tokens = SearchTokens(title.lowercased())
     }
   }
-  /// The current workspace's applets, in the tiles' order: ⌥⌘N's bar offers them (`LazySearchAction.applet`).
-  public var applets: [TabSummary] = []
+  /// The current workspace's favorites, in the tiles' order: ⌥⌘N's bar offers them (`LazySearchAction.favorite`).
+  public var favorites: [TabSummary] = []
   /// Agents driving Dew lately (`CommandEnvironment.lazySearchAgents`): asking first, then at work.
   public var agents: [LazySearchAgent] = []
   /// Something was copied in the last 5 minutes (text or a link) and not pasted with the bar yet: Paste and Go's row.
@@ -432,7 +432,7 @@ public struct LazySearchSnapshot: Sendable {
     snapshot.currencyRates = env.backend?.currencyRates.rates
     snapshot.askDewOn = env.backend?.ai.isOn(.chat) ?? true
     snapshot.reports = cache.reportSummaries(env.backend?.reports.reports ?? [])
-    snapshot.applets = ctx.appletIDs.compactMap { ctx.tab($0) }
+    snapshot.favorites = ctx.favoriteIDs.compactMap { ctx.tab($0) }
     // An agent on a page this bar doesn't list (a private page, from a normal workspace) says neither the page nor its
     // question: either could tell what's on it.
     // (Found in the lists, not `tabByID`: that would work the page indexes out before the card.)

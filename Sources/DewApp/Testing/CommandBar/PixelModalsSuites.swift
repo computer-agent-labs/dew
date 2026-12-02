@@ -408,7 +408,7 @@ final class PixelModals {
     await close()
     env.lazySearchAgents = before
     // An app's scope: YouTube (a catalogue app; its places come from the synthetic history when it has them).
-    if let app = AppletCatalog.all.first(where: { $0.id == "youtube" }) ?? AppletCatalog.all.first {
+    if let app = FavoriteCatalog.all.first(where: { $0.id == "youtube" }) ?? FavoriteCatalog.all.first {
       try await openBar(LazySearchRequest())
       try await bar.type(String(app.name.lowercased().prefix(3))); await shot("app-scope", "row")
       bar.model?.enterMode(.filter(.app(id: app.id, name: app.name))); await shot("app-scope", "scope")
@@ -502,7 +502,7 @@ final class PixelModals {
       ("extension-launcher", "rest", .extensionLauncher),
       ("auto-sync-preferences", "rest", .autoSyncPreferences),
       ("website-settings", "rest", .preferencesList),
-      ("applet-picker", "rest", .appletPicker),
+      ("applet-picker", "rest", .favoritePicker),
       ("archived-workspaces", "empty", .archivedWorkspaces),
       ("report", "problem", .report(ReportRequest(kind: .problem))),
       ("report", "idea", .report(ReportRequest(kind: .idea))),

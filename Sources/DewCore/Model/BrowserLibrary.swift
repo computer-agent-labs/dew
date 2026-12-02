@@ -152,15 +152,15 @@ public final class BrowserLibrary {
   /// ("Your buttons", `ButtonLayout.removeCommand`).
   @ObservationIgnored public var tweakRemoved: [@MainActor (UUID) -> Void] = []
 
-  /// Applets: up to `maxApplets` pages pinned above a workspace's pages, one set per
-  /// `AppletScope` (Personal's, the shared set, and each other profile's). Ordered; each applet belongs to no workspace
-  /// (`BrowserTab.appletLibrary`).
-  public private(set) var appletSets: [AppletScope: [BrowserTab]] = [:]
-  public nonisolated static let maxApplets = 6
-  /// The applet shown in the main pane instead of the current workspace's main page (not persisted; a workspace
+  /// Favorites: up to `maxFavorites` pages pinned above a workspace's pages, one set per
+  /// `FavoriteScope` (Personal's, the shared set, and each other profile's). Ordered; each favorite belongs to no workspace
+  /// (`BrowserTab.favoriteLibrary`).
+  public private(set) var favoriteSets: [FavoriteScope: [BrowserTab]] = [:]
+  public nonisolated static let maxFavorites = 6
+  /// The favorite shown in the main pane instead of the current workspace's main page (not persisted; a workspace
   /// switch or going to a page ends it). The active browser window's.
-  public var activeApplet: BrowserTab? {
-    didSet { if oldValue !== activeApplet { windowStateDidChange?() } }
+  public var activeFavorite: BrowserTab? {
+    didSet { if oldValue !== activeFavorite { windowStateDidChange?() } }
   }
 
   /// More browser windows: the workspaces the windows other than the active one show. A workspace
@@ -168,7 +168,7 @@ public final class BrowserLibrary {
   /// and the active window keeps what it shows. Set by the app; empty with one window.
   public var otherWindowsWorkspaces: [Workspace] = []
 
-  /// `currentWorkspace` or `activeApplet` changed: the app keeps the active window's own copy of them, or brings forward
+  /// `currentWorkspace` or `activeFavorite` changed: the app keeps the active window's own copy of them, or brings forward
   /// the window that shows the new current workspace.
   @ObservationIgnored public var windowStateDidChange: (@MainActor () -> Void)?
 
@@ -336,66 +336,66 @@ public final class BrowserLibrary {
     changeLog.touchLinkRule(id)
   }
 
-  /// Another Mac's place for an applet in its set (live sync).
-  func setAppletOrder(_ tab: BrowserTab, sortKey: Double) {
-    guard let scope = tab.appletScope, var set = appletSets[scope], tab.sortKey != sortKey else { return }
+  /// Another Mac's place for a favorite in its set (live sync).
+  func setFavoriteOrder(_ tab: BrowserTab, sortKey: Double) {
+    guard let scope = tab.favoriteScope, var set = favoriteSets[scope], tab.sortKey != sortKey else { return }
     tab.sortKey = sortKey
     set.sort { ($0.sortKey, $0.id.uuidString) < ($1.sortKey, $1.id.uuidString) }
-    appletSets[scope] = set
-    changeLog.touchApplet(tab)
+    favoriteSets[scope] = set
+    changeLog.touchFavorite(tab)
   }
 
-  // MARK: Applets
+  // MARK: Favorites
 
-  public func applets(in scope: AppletScope) -> [BrowserTab] { appletSets[scope] ?? [] }
+  public func favorites(in scope: FavoriteScope) -> [BrowserTab] { favoriteSets[scope] ?? [] }
 
-  /// The applets `workspace` shows (the shared set's for a private one).
-  public func applets(for workspace: Workspace?) -> [BrowserTab] {
-    workspace.map { applets(in: $0.appletScope) } ?? []
+  /// The favorites `workspace` shows (the shared set's for a private one).
+  public func favorites(for workspace: Workspace?) -> [BrowserTab] {
+    workspace.map { favorites(in: $0.favoriteScope) } ?? []
   }
 
-  /// Every applet of every set.
-  public var allApplets: [BrowserTab] { appletSets.values.flatMap { $0 } }
+  /// Every favorite of every set.
+  public var allFavorites: [BrowserTab] { favoriteSets.values.flatMap { $0 } }
 
-  /// Inserts `tab` (out of any workspace) into `scope`'s set at `index` (clamped). No-op when full or already an applet.
-  public func insertApplet(_ tab: BrowserTab, in scope: AppletScope, at index: Int? = nil) {
-    var set = applets(in: scope)
-    guard set.count < Self.maxApplets, !tab.isApplet, tab.workspace == nil else { return }
+  /// Inserts `tab` (out of any workspace) into `scope`'s set at `index` (clamped). No-op when full or already a favorite.
+  public func insertFavorite(_ tab: BrowserTab, in scope: FavoriteScope, at index: Int? = nil) {
+    var set = favorites(in: scope)
+    guard set.count < Self.maxFavorites, !tab.isFavorite, tab.workspace == nil else { return }
     let i = min(max(0, index ?? set.count), set.count)
     set.insert(tab, at: i)
-    appletSets[scope] = set
-    tab.appletScope = scope
-    tab.appletLibrary = self
-    placeApplet(at: i, in: scope)
-    changeLog.touchApplet(tab)
+    favoriteSets[scope] = set
+    tab.favoriteScope = scope
+    tab.favoriteLibrary = self
+    placeFavorite(at: i, in: scope)
+    changeLog.touchFavorite(tab)
   }
 
-  /// Moves an applet to `index` (clamped) of its own set; the others shift along.
-  public func moveApplet(_ tab: BrowserTab, to index: Int) {
-    guard let scope = tab.appletScope, var set = appletSets[scope], let from = set.firstIndex(of: tab) else { return }
+  /// Moves a favorite to `index` (clamped) of its own set; the others shift along.
+  public func moveFavorite(_ tab: BrowserTab, to index: Int) {
+    guard let scope = tab.favoriteScope, var set = favoriteSets[scope], let from = set.firstIndex(of: tab) else { return }
     let to = min(max(0, index), set.count - 1)
     guard to != from else { return }
     set.remove(at: from)
     set.insert(tab, at: to)
-    appletSets[scope] = set
-    placeApplet(at: to, in: scope)
-    changeLog.touchApplet(tab)
+    favoriteSets[scope] = set
+    placeFavorite(at: to, in: scope)
+    changeLog.touchFavorite(tab)
   }
 
-  public func removeApplet(_ tab: BrowserTab) {
-    guard let scope = tab.appletScope, var set = appletSets[scope], let i = set.firstIndex(of: tab) else { return }
-    changeLog.touchApplet(tab)
+  public func removeFavorite(_ tab: BrowserTab) {
+    guard let scope = tab.favoriteScope, var set = favoriteSets[scope], let i = set.firstIndex(of: tab) else { return }
+    changeLog.touchFavorite(tab)
     set.remove(at: i)
-    appletSets[scope] = set.isEmpty ? nil : set
-    tab.appletLibrary = nil
-    tab.appletScope = nil
-    if activeApplet === tab { activeApplet = nil }
+    favoriteSets[scope] = set.isEmpty ? nil : set
+    tab.favoriteLibrary = nil
+    tab.favoriteScope = nil
+    if activeFavorite === tab { activeFavorite = nil }
   }
 
-  /// The applet at `index` of `scope`'s set gets a place between its neighbours (all of them new places when there's no
+  /// The favorite at `index` of `scope`'s set gets a place between its neighbours (all of them new places when there's no
   /// room left between them).
-  private func placeApplet(at index: Int, in scope: AppletScope) {
-    let set = applets(in: scope)
+  private func placeFavorite(at index: Int, in scope: FavoriteScope) {
+    let set = favorites(in: scope)
     let lower = index > 0 ? set[index - 1].sortKey : nil
     let upper = index + 1 < set.count ? set[index + 1].sortKey : nil
     if let key = SortKey.between(lower, upper) {
@@ -403,21 +403,21 @@ public final class BrowserLibrary {
     } else {
       for (tab, key) in zip(set, SortKey.spaced(count: set.count)) {
         tab.sortKey = key
-        changeLog.touchApplet(tab)
+        changeLog.touchFavorite(tab)
       }
     }
   }
 
-  /// Restores the applets without recording changes (session restore).
-  public func restoreApplets(_ sets: [AppletScope: [BrowserTab]]) {
-    for tab in allApplets { tab.appletLibrary = nil; tab.appletScope = nil }
-    appletSets = [:]
+  /// Restores the favorites without recording changes (session restore).
+  public func restoreFavorites(_ sets: [FavoriteScope: [BrowserTab]]) {
+    for tab in allFavorites { tab.favoriteLibrary = nil; tab.favoriteScope = nil }
+    favoriteSets = [:]
     for (scope, tabs) in sets where !tabs.isEmpty {
-      let kept = Array(tabs.prefix(Self.maxApplets))
-      appletSets[scope] = kept
-      for tab in kept { tab.appletScope = scope; tab.appletLibrary = self }
+      let kept = Array(tabs.prefix(Self.maxFavorites))
+      favoriteSets[scope] = kept
+      for tab in kept { tab.favoriteScope = scope; tab.favoriteLibrary = self }
     }
-    if let active = activeApplet, !active.isApplet { activeApplet = nil }
+    if let active = activeFavorite, !active.isFavorite { activeFavorite = nil }
   }
 
   // MARK: Profiles
@@ -806,19 +806,19 @@ public final class BrowserLibrary {
     workspaces.first { $0.id == id } ?? archivedWorkspaces.first { $0.id == id }
   }
 
-  /// A page of a workspace, or an applet. The last page found for an id is remembered and checked before it is given
-  /// again (still in an open workspace, or still an applet), so a lookup doesn't walk every page of every workspace: on
+  /// A page of a workspace, or a favorite. The last page found for an id is remembered and checked before it is given
+  /// again (still in an open workspace, or still a favorite), so a lookup doesn't walk every page of every workspace: on
   /// a large profile (thousands of pages) command rows, ⌘T and the panes call this many times a frame.
   public func tab(withID id: UUID) -> BrowserTab? {
     if let t = tabLookup[id]?.tab, t.id == id {
       if let ws = t.workspace {
         if workspaces.contains(where: { $0 === ws }) { return t }
-      } else if let scope = t.appletScope, appletSets[scope]?.contains(where: { $0 === t }) == true {
+      } else if let scope = t.favoriteScope, favoriteSets[scope]?.contains(where: { $0 === t }) == true {
         return t
       }
     }
     for ws in workspaces { if let t = ws.tabs.first(where: { $0.id == id }) { return remember(t) } }
-    for set in appletSets.values { if let t = set.first(where: { $0.id == id }) { return remember(t) } }
+    for set in favoriteSets.values { if let t = set.first(where: { $0.id == id }) { return remember(t) } }
     return nil
   }
 

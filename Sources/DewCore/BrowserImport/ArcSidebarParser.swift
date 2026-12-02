@@ -1,9 +1,9 @@
 import AppKit
 import Foundation
 
-/// Arc's `StorableSidebar.json` → workspaces and applets, one to
+/// Arc's `StorableSidebar.json` → workspaces and favorites, one to
 /// one: each space becomes a workspace with its name and icon, its pinned tabs locked and its unpinned ("Today") tabs
-/// after them; the profile's Favorites become applets; folders keep their path (`BrowserImportApplier` makes the top
+/// after them; the profile's Favorites become favorites; folders keep their path (`BrowserImportApplier` makes the top
 /// one a folder and the ones in it dividers); the last tab of a split view goes to the side; easels become their share
 /// URL.
 ///
@@ -38,8 +38,8 @@ public enum ArcSidebarParser {
     for index in stride(from: 0, to: topApps.count - 1, by: 2) where profileName(topApps[index]) == profileDirectoryName {
       favoritesID = topApps[index + 1] as? String
     }
-    // Favorites are applets: one page each, never in a folder or to the side.
-    let applets = favoritesID.flatMap { items[$0] }.map { favorites in
+    // Favorites are favorites: one page each, never in a folder or to the side.
+    let favorites = favoritesID.flatMap { items[$0] }.map { favorites in
       tabs(favorites, items: items, locked: true, folders: []).map { tab -> ImportedSessionTab in
         var tab = tab
         tab.folders = []
@@ -69,13 +69,13 @@ public enum ArcSidebarParser {
       workspaces.append(ImportedSessionWorkspace(title: title ?? "Arc Space \(spaceIndex)", icon: icon(space) ?? "\(min(spaceIndex, 50)).circle.fill",
                                                  tabs: pinned + unpinned))
     }
-    return ImportedSidebar(workspaces: workspaces, applets: applets)
+    return ImportedSidebar(workspaces: workspaces, favorites: favorites)
   }
 
   /// Counts for the summary ("3 spaces · 48 pinned · 6 favorites").
   public static func counts(from data: Data, profileDirectoryName: String) -> (spaces: Int, pinned: Int, favorites: Int)? {
     guard let sidebar = sidebar(from: data, profileDirectoryName: profileDirectoryName) else { return nil }
-    return (sidebar.workspaces.count, sidebar.workspaces.reduce(0) { $0 + $1.tabs.filter(\.locked).count }, sidebar.applets.count)
+    return (sidebar.workspaces.count, sidebar.workspaces.reduce(0) { $0 + $1.tabs.filter(\.locked).count }, sidebar.favorites.count)
   }
 
   /// `{"default": {}}` → "Default"; `{"custom": {"_0": {"directoryBasename": "Profile 1"}}}` → "Profile 1".

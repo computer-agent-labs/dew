@@ -303,7 +303,7 @@ enum UIScenarios {
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps, setupardia, setupdia, setupprofiles, setupblocker,
       solid, preferences, floatingopen, focusopen, floatingopendark, peekframes, slideframes, bigswitch, nowplaying, nowplayingdark, extghost,
       extghostback, extghostfloat, extghostinstall, extghostswitch, commandlocked, commandlockedside, commandpin, toastpinned,
-      appletsempty, appletsone, appletstwo, appletsthree, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
+      appletsempty, appletsone, appletstwo, appletsthree, favorites, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
       appletnumbers, appletreorder, appletsfive, appletdropthree, appletdropone, appletdropempty, appletsfournarrow, sidebarresizing, appletsemptyresizing, appletcolumnframes,
       appletsprivate, appletsprivateopen, appletsprivateempty,
       wsextensions, whatsnew, whatsnewearlier, whatsnewlong, whatsnewlongend, whatsnewcode, whatsnewcodedark, updateready, updatereadyanim, updatereadywide, updatereadynarrow, updatereadydark, updatereadylight, updatereadymagicdark, updaterestarting, updatedownloading, updatedownloadingdark, updatecouldntdownload, updatecouldntdownloaddark, updatechecking, updatecheckingdark, updateuptodate, updateuptodatedark, updatecouldntcheck, updatecouldntcheckdark, privatews, privatesearch, privatewsdark, privatethemed, privatesplit, privatenewpage, privateleft, privatefloating,
@@ -1721,9 +1721,9 @@ enum UIScenarios {
         withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
         try? await Task.sleep(for: .milliseconds(400))
       case .peekframes:
-        // The floating sidebar coming out and going back with applets, captured on every frame it can
+        // The floating sidebar coming out and going back with favorites, captured on every frame it can
         // (`peekframes-in-f<NN>.png`, `peekframes-out-f<NN>.png`, times in `peekframes.txt`).
-        DemoContent.seedApplets(app: app, count: 4)
+        DemoContent.seedFavorites(app: app, count: 4)
         app.layout.toggleLeftPanel(focusMode: false)
         try? await Task.sleep(for: .milliseconds(900))
         var log = ""
@@ -1838,7 +1838,7 @@ enum UIScenarios {
         withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
         try? await Task.sleep(for: .milliseconds(400))
       case .appletsempty:
-        DemoContent.clearApplets(app: app)
+        DemoContent.clearFavorites(app: app)
       case .wsrowrest, .wsrowrestdark, .wsrowbubble, .wsrow, .wsrowdark, .wsrowcmd, .wsrowcmddark, .wsrowhidden, .wsrownarrow,
            .wsrowtwo, .wsrowmany, .wsrowclip, .wsrowclipdark, .swipechain:
         // The workspace row (Settings › Advanced › Experimental): the sidebar of `sidebarall` without the
@@ -1856,7 +1856,7 @@ enum UIScenarios {
         // Junk drawer holds loose pages and links from other apps: one page so its icon is lit in the bottom bar.
         let quick = app.actions.ensureQuick()
         if quick.tabs.isEmpty { _ = app.actions.createTab(in: quick, url: URL(string: "https://docs.example.com/shared/roadmap")!) }
-        DemoContent.seedApplets(app: app, count: 6)
+        DemoContent.seedFavorites(app: app, count: 6)
         if let ws { DemoContent.seedFolder(app: app, in: ws) }
         if self == .wsrowmany || self == .wsrowtwo || self == .swipechain {
           let icons = ["📚", "🏠", "✈️", "🎧", "🧪", "🛒", "🎮", "📈", "🌱", "🧘", "🍳", "📷", "🎨", "🧭", "🎲", "🪴"]
@@ -1934,14 +1934,14 @@ enum UIScenarios {
         }
         try? await Task.sleep(for: .milliseconds(600))
       case .sidebarall, .sidebaralldark, .sidebarhover, .sidebarhoverdark:
-        // Every part of the sidebar at once: applets, the title, pages with subpages, a
+        // Every part of the sidebar at once: favorites, the title, pages with subpages, a
         // locked page, a folder with a loose page and a divider, the Side section and the footer; `…hover` with a row
         // hovered (✓ and ⋯) and two pages selected.
         if self == .sidebaralldark || self == .sidebarhoverdark {
           app.preferences.colorScheme = .dark
           app.updatePalette()
         }
-        DemoContent.seedApplets(app: app, count: 6)
+        DemoContent.seedFavorites(app: app, count: 6)
         if let ws { DemoContent.seedFolder(app: app, in: ws) }
         if self == .sidebarhover || self == .sidebarhoverdark, let ws {
           let roots = ws.primaryTabs.filter { $0.parent == nil }
@@ -1956,7 +1956,7 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(900))
       case .toolbarrow, .toolbarrowdark, .toolbarrowplain, .toolbarrowext, .toolbarrowextdark, .toolbarrownarrow:
         // The top of the sidebar: the top bar's left segment, the
-        // applets, the title row, the actions row under it (Tidy's broom, Clear) and the first pages. `toolbarrow(dark)`
+        // favorites, the title row, the actions row under it (Tidy's broom, Clear) and the first pages. `toolbarrow(dark)`
         // with the demo's Side pages (a split screen: the Main label under the title); `plain` without them (no label);
         // `ext(dark)` plain with the enabled extensions pinned on the row; `narrow` that at the narrowest sidebar.
         // The Mac's own appearance either way, so the light states stay light on a Mac set to dark.
@@ -1966,7 +1966,7 @@ enum UIScenarios {
           app.preferences.colorScheme = .dark
         }
         app.updatePalette()
-        DemoContent.seedApplets(app: app, count: 6)
+        DemoContent.seedFavorites(app: app, count: 6)
         if self != .toolbarrow && self != .toolbarrowdark, let ws {
           UIScenarios.sideTabsMoved = ws.secondaryTabs
           for tab in UIScenarios.sideTabsMoved { tab.displayInSideView = false }
@@ -2055,38 +2055,38 @@ enum UIScenarios {
         }
         try? await Task.sleep(for: .milliseconds(1000))
       case .wsextensions:
-        // The workspace title row with the applets above it and the mock engine's enabled extensions pinned at its end.
-        DemoContent.seedApplets(app: app, count: 6)
+        // The workspace title row with the favorites above it and the mock engine's enabled extensions pinned at its end.
+        DemoContent.seedFavorites(app: app, count: 6)
         if let ws, let model = app.extensions?.model {
           for info in model.installed where info.isEnabled && !model.isPinned(info.id, in: ws.id) {
             model.setPinned(info.id, in: ws.id, pinned: true)
             UIScenarios.pinnedByScenario.append(info.id)
           }
         }
-      case .applets:
-        DemoContent.seedApplets(app: app, count: 6)
+      case .favorites:
+        DemoContent.seedFavorites(app: app, count: 6)
       case .appletopen:
-        DemoContent.seedApplets(app: app, count: 6)
-        if let slack = app.library.applets(for: app.currentWorkspace).first(where: { $0.url?.host() == "app.slack.com" }) {
-          app.actions.goToApplet(slack)
+        DemoContent.seedFavorites(app: app, count: 6)
+        if let slack = app.library.favorites(for: app.currentWorkspace).first(where: { $0.url?.host() == "app.slack.com" }) {
+          app.actions.goToFavorite(slack)
         }
       case .appletsone, .appletstwo, .appletsthree:
-        // One applet over two columns and the "+" at the row's end; two and the "+" fill the row; three fill it alone.
-        DemoContent.seedApplets(app: app, count: [.appletsone: 1, .appletstwo: 2][self] ?? 3)
+        // One favorite over two columns and the "+" at the row's end; two and the "+" fill the row; three fill it alone.
+        DemoContent.seedFavorites(app: app, count: [.appletsone: 1, .appletstwo: 2][self] ?? 3)
       case .appletsfour:
-        DemoContent.seedApplets(app: app, count: 4)
+        DemoContent.seedFavorites(app: app, count: 4)
       case .appletsfive:
-        DemoContent.seedApplets(app: app, count: 5)
+        DemoContent.seedFavorites(app: app, count: 5)
       case .appletsfournarrow:
         // The narrowest sidebar: four tiles don't fit in a row there, so three and one.
         UIScenarios.sidebarWidthBefore = app.layout.leftPanelWidth
         app.layout.leftPanelWidth = LayoutState.minLeftPanelWidth
-        DemoContent.seedApplets(app: app, count: 4)
+        DemoContent.seedFavorites(app: app, count: 4)
       case .sidebarresizing:
-        // The sidebar dragged narrower than its narrowest (letting go would hide it), as in the report: the applet
+        // The sidebar dragged narrower than its narrowest (letting go would hide it), as in the report: the favorite
         // columns that no longer fit hide and the rest grow to fill the row; the top bar's clean-up and Lazy Search
         // hide, the stoplights and the toggle push the page's row along (`sidebarresizing-w<width>.png` on the way down).
-        DemoContent.seedApplets(app: app, count: 6)
+        DemoContent.seedFavorites(app: app, count: 6)
         for width: CGFloat in [210, 200, 175, 152, 125, 100, 60, 20] {
           app.sidebar.liveResizeWidth = width
           try? await Task.sleep(for: .milliseconds(400))
@@ -2096,7 +2096,7 @@ enum UIScenarios {
       case .appletcolumnframes:
         // A resize drag crossing the narrowest sidebar and back, captured on every frame it can: the last column goes and
         // comes back at once, and the others grow and shrink with it (`appletcolumnframes-<hide|show>-f<NN>.png`).
-        DemoContent.seedApplets(app: app, count: 6)
+        DemoContent.seedFavorites(app: app, count: 6)
         app.sidebar.liveResizeWidth = Metrics.sidebarMinWidth + 1
         try? await Task.sleep(for: .milliseconds(500))
         for (phase, width) in [("hide", Metrics.sidebarMinWidth - 1), ("show", Metrics.sidebarMinWidth + 1)] {
@@ -2108,24 +2108,24 @@ enum UIScenarios {
           try? await Task.sleep(for: .milliseconds(400))
         }
       case .appletsemptyresizing:
-        // The same with no applet: "Add applets +" keeps only its "+".
-        DemoContent.clearApplets(app: app)
+        // The same with no favorite: "Add favorites +" keeps only its "+".
+        DemoContent.clearFavorites(app: app)
         app.sidebar.liveResizeWidth = 152
       case .appletnumbers:
-        // ⌥ held: the applets' ⌥ numbers (the places ⌥ + their number would open now), Slack open.
-        DemoContent.seedApplets(app: app, count: 6)
-        if let slack = app.library.applets(for: app.currentWorkspace).first(where: { $0.url?.host() == "app.slack.com" }) {
-          app.actions.goToApplet(slack)
+        // ⌥ held: the favorites' ⌥ numbers (the places ⌥ + their number would open now), Slack open.
+        DemoContent.seedFavorites(app: app, count: 6)
+        if let slack = app.library.favorites(for: app.currentWorkspace).first(where: { $0.url?.host() == "app.slack.com" }) {
+          app.actions.goToFavorite(slack)
         }
-        if let env = app.commandSystem?.env { env.keyboard.appletBadgePlaces = env.appletShortcutPlaces() }
+        if let env = app.commandSystem?.env { env.keyboard.favoriteBadgePlaces = env.favoriteShortcutPlaces() }
       case .appletreorder:
-        // The first applet dragged over the third's place (not released): the tiles in the order it would make.
-        DemoContent.seedApplets(app: app, count: 6)
+        // The first favorite dragged over the third's place (not released): the tiles in the order it would make.
+        DemoContent.seedFavorites(app: app, count: 6)
         try? await Task.sleep(for: .milliseconds(300))
-        let tiles = app.library.applets(for: app.currentWorkspace)
-        guard tiles.count > 2, let section = app.sidebar.dropFrames.applets, let content = window.contentView else { return }
-        let frame = AppletGrid.frames(places: tiles.count, width: section.width)[2].offsetBy(dx: section.minX, dy: section.minY)
-        app.dragController.beginAppletDrag(tiles[0])
+        let tiles = app.library.favorites(for: app.currentWorkspace)
+        guard tiles.count > 2, let section = app.sidebar.dropFrames.favorites, let content = window.contentView else { return }
+        let frame = FavoriteGrid.frames(places: tiles.count, width: section.width)[2].offsetBy(dx: section.minX, dy: section.minY)
+        app.dragController.beginFavoriteDrag(tiles[0])
         let point = NSPoint(x: frame.midX, y: content.bounds.height - frame.midY)
         if let e = NSEvent.mouseEvent(with: .leftMouseDragged, location: point, modifierFlags: [], timestamp: 0,
                                       windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1) {
@@ -2182,18 +2182,18 @@ enum UIScenarios {
         }
         try? await Task.sleep(for: .milliseconds(600))
       case .appletpicker, .appletpickertyped:
-        DemoContent.seedApplets(app: app, count: 4)
-        app.commandSystem?.env.modals.present(.appletPicker)
+        DemoContent.seedFavorites(app: app, count: 4)
+        app.commandSystem?.env.modals.present(.favoritePicker)
         try? await Task.sleep(for: .milliseconds(500))
         if self == .appletpickertyped { for character in "lin" { UIScenarios.postKey(String(character), window: window) } }
         try? await Task.sleep(for: .milliseconds(800))  // favicons
       case .appletdrop, .appletdropthree, .appletdropone, .appletdropempty:
-        // A page dragged over the applets (not released): the outline around the whole set lights up as the drop target
-        // (with one, the "+"'s place kept empty inside it); with none, the "Add applets" box.
+        // A page dragged over the favorites (not released): the outline around the whole set lights up as the drop target
+        // (with one, the "+"'s place kept empty inside it); with none, the "Add favorites" box.
         let counts: [Scenario: Int] = [.appletdropthree: 3, .appletdropone: 1, .appletdropempty: 0]
-        if counts[self] == 0 { DemoContent.clearApplets(app: app) } else { DemoContent.seedApplets(app: app, count: counts[self] ?? 4) }
+        if counts[self] == 0 { DemoContent.clearFavorites(app: app) } else { DemoContent.seedFavorites(app: app, count: counts[self] ?? 4) }
         try? await Task.sleep(for: .milliseconds(300))
-        guard let ws, ws.primaryTabs.count > 2, let frame = app.sidebar.dropFrames.applets, let content = window.contentView else { return }
+        guard let ws, ws.primaryTabs.count > 2, let frame = app.sidebar.dropFrames.favorites, let content = window.contentView else { return }
         app.dragController.beginTabDrag(ws.primaryTabs[2])
         let point = NSPoint(x: frame.midX, y: content.bounds.height - frame.midY)
         if let e = NSEvent.mouseEvent(with: .leftMouseDragged, location: point, modifierFlags: [], timestamp: 0,
@@ -2201,37 +2201,37 @@ enum UIScenarios {
           app.dragController.handleDragged(e)
         }
       case .appletsdark:
-        DemoContent.seedApplets(app: app, count: 6)
-        if let slack = app.library.applets(for: app.currentWorkspace).first(where: { $0.url?.host() == "app.slack.com" }) {
-          app.actions.goToApplet(slack)
+        DemoContent.seedFavorites(app: app, count: 6)
+        if let slack = app.library.favorites(for: app.currentWorkspace).first(where: { $0.url?.host() == "app.slack.com" }) {
+          app.actions.goToFavorite(slack)
         }
         app.preferences.colorScheme = .dark
         app.updatePalette()
       case .appletsownprofile:
         // A workspace with its own profile: its own (empty) set, not the shared six.
-        DemoContent.seedApplets(app: app, count: 6)
+        DemoContent.seedFavorites(app: app, count: 6)
         let separate = app.actions.createWorkspace(title: "Separate", icon: "🔐", ownProfile: true, goTo: true)
         _ = app.actions.createTab(in: separate, url: URL(string: "https://github.com/dewbrowser")!, switchToTab: true, title: "dewbrowser · GitHub")
       case .appletsprivate, .appletsprivateopen, .appletsprivateempty:
         // An incognito workspace shows the shared set, only to open: two tiles and no "+" in its
-        // place; `appletsprivateopen` with the first open (no incognito tag: it's the shared applet); `appletsprivateempty`
-        // with no applet: nothing above the title.
-        DemoContent.seedApplets(app: app, count: self == .appletsprivateempty ? 0 : 2)
+        // place; `appletsprivateopen` with the first open (no incognito tag: it's the shared favorite); `appletsprivateempty`
+        // with no favorite: nothing above the title.
+        DemoContent.seedFavorites(app: app, count: self == .appletsprivateempty ? 0 : 2)
         let ws = app.actions.createPrivateWorkspace()
         if let t = app.actions.createTab(in: ws, url: URL(string: "https://news.ycombinator.com/")!, switchToTab: true) {
           app.runtime.ensureBrowser(for: t)
         }
-        if self == .appletsprivateopen, let first = app.library.applets(for: ws).first { app.actions.goToApplet(first) }
+        if self == .appletsprivateopen, let first = app.library.favorites(for: ws).first { app.actions.goToFavorite(first) }
         try? await Task.sleep(for: .milliseconds(600))
       case .longlistupdate, .longlistupdatedark:
-        // The densest bottom of the sidebar: applets, a list too long for the window (its New Page row pinned on the
+        // The densest bottom of the sidebar: favorites, a list too long for the window (its New Page row pinned on the
         // bottom edge), three side pages, and the update card waiting above the footer.
         guard let ws else { break }
         if self == .longlistupdatedark {
           app.preferences.colorScheme = .dark
           app.updatePalette()
         }
-        DemoContent.seedApplets(app: app, count: 6)
+        DemoContent.seedFavorites(app: app, count: 6)
         DemoContent.seedLongList(app: app, in: ws, sidePages: 3)
         app.readyUpdateVersion = "0.0.4"
         app.refreshDisplayedTabs(immediately: true)
@@ -2451,7 +2451,7 @@ enum UIScenarios {
         }
         for ws in app.library.workspaces { ws.showBadge = false }
         if let ws = app.currentWorkspace { DemoContent.clearFolder(app: app, in: ws) }
-        DemoContent.clearApplets(app: app)
+        DemoContent.clearFavorites(app: app)
         app.toasts.clearAll()
         app.preferences.colorScheme = .magic
         NSApp.appearance = nil
@@ -2462,14 +2462,14 @@ enum UIScenarios {
           ws.liveState.selection = []
           DemoContent.clearFolder(app: app, in: ws)
         }
-        DemoContent.clearApplets(app: app)
+        DemoContent.clearFavorites(app: app)
         app.toasts.clearAll()
         if self == .sidebaralldark || self == .sidebarhoverdark {
           app.preferences.colorScheme = .magic
           app.updatePalette()
         }
       case .toolbarrow, .toolbarrowdark, .toolbarrowplain, .toolbarrowext, .toolbarrowextdark, .toolbarrownarrow:
-        DemoContent.clearApplets(app: app)
+        DemoContent.clearFavorites(app: app)
         for tab in UIScenarios.sideTabsMoved { tab.displayInSideView = true }
         UIScenarios.sideTabsMoved = []
         if let ws = app.currentWorkspace, let model = app.extensions?.model {
@@ -2516,7 +2516,7 @@ enum UIScenarios {
         app.toasts.post(app.focus.toggleFocusMode())
       case .peekframes:
         app.layout.toggleLeftPanel(focusMode: false)
-        DemoContent.clearApplets(app: app)
+        DemoContent.clearFavorites(app: app)
       case .extghost:
         app.extensions?.model.newlyInstalledID = nil
       case .extghostback, .extghostfloat, .extghostinstall, .extghostswitch:
@@ -2713,20 +2713,20 @@ enum UIScenarios {
       case .lockedurl:
         app.commandSystem?.env.modals.dismiss()
         if let t = app.currentWorkspace?.primaryTab { t.locked = false }
-      case .applets, .appletopen, .appletsfour, .appletsempty, .appletsone, .appletstwo, .appletsthree:
-        DemoContent.clearApplets(app: app)
+      case .favorites, .appletopen, .appletsfour, .appletsempty, .appletsone, .appletstwo, .appletsthree:
+        DemoContent.clearFavorites(app: app)
       case .appletnumbers:
-        app.commandSystem?.env.keyboard.appletBadgePlaces = []
-        DemoContent.clearApplets(app: app)
+        app.commandSystem?.env.keyboard.favoriteBadgePlaces = []
+        DemoContent.clearFavorites(app: app)
       case .appletreorder:
         app.dragController.finish()
-        DemoContent.clearApplets(app: app)
+        DemoContent.clearFavorites(app: app)
       case .wsextensions:
         if let ws = app.currentWorkspace, let model = app.extensions?.model {
           for id in UIScenarios.pinnedByScenario { model.setPinned(id, in: ws.id, pinned: false) }
         }
         UIScenarios.pinnedByScenario = []
-        DemoContent.clearApplets(app: app)
+        DemoContent.clearFavorites(app: app)
       case .wsoverviewend:
         app.commandSystem?.env.modals.dismiss()
         if let home = app.library.workspaces.first { app.actions.goToWorkspace(home) }
@@ -2749,33 +2749,33 @@ enum UIScenarios {
         app.updatePalette()
       case .appletpicker, .appletpickertyped:
         app.commandSystem?.env.modals.dismiss()
-        DemoContent.clearApplets(app: app)
+        DemoContent.clearFavorites(app: app)
       case .appletdrop, .appletdropthree, .appletdropone, .appletdropempty:
         app.dragController.finish()
-        DemoContent.clearApplets(app: app)
+        DemoContent.clearFavorites(app: app)
       case .appletsfive:
-        DemoContent.clearApplets(app: app)
+        DemoContent.clearFavorites(app: app)
       case .sidebarresizing, .appletsemptyresizing, .appletcolumnframes:
         app.sidebar.liveResizeWidth = nil
-        DemoContent.clearApplets(app: app)
+        DemoContent.clearFavorites(app: app)
       case .appletsfournarrow:
         if let width = UIScenarios.sidebarWidthBefore { app.layout.leftPanelWidth = width }
         UIScenarios.sidebarWidthBefore = nil
-        DemoContent.clearApplets(app: app)
+        DemoContent.clearFavorites(app: app)
       case .appletsdark:
         app.preferences.colorScheme = .magic
         app.updatePalette()
-        DemoContent.clearApplets(app: app)
+        DemoContent.clearFavorites(app: app)
       case .appletsownprofile:
         if let ws = app.currentWorkspace, ws.title == "Separate" { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
-        DemoContent.clearApplets(app: app)
+        DemoContent.clearFavorites(app: app)
       case .appletsprivate, .appletsprivateopen, .appletsprivateempty:
         for ws in app.library.workspaces where ws.isPrivate { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
-        DemoContent.clearApplets(app: app)
+        DemoContent.clearFavorites(app: app)
       case .longlistupdate, .longlistupdatedark:
         app.readyUpdateVersion = nil
         DemoContent.clearLongList(app: app)
-        DemoContent.clearApplets(app: app)
+        DemoContent.clearFavorites(app: app)
         if self == .longlistupdatedark {
           app.preferences.colorScheme = .magic
           app.updatePalette()
@@ -2959,24 +2959,24 @@ enum DemoContent {
     app.library.clearUnsorted()
   }
 
-  /// The applets of the reference: Instagram, Google, Slack, Figma, Threads, Discord.
-  static let appletURLs = ["https://www.instagram.com", "https://www.google.com", "https://app.slack.com/client",
+  /// The favorites of the reference: Instagram, Google, Slack, Figma, Threads, Discord.
+  static let favoriteURLs = ["https://www.instagram.com", "https://www.google.com", "https://app.slack.com/client",
                            "https://www.figma.com/files", "https://www.threads.com", "https://discord.com/app"]
 
-  /// Exactly the first `count` demo applets (Slack and Figma loaded).
-  static func seedApplets(app: AppState, count: Int) {
-    clearApplets(app: app)
-    for url in appletURLs.prefix(count) {
-      guard let tab = app.actions.addApplet(url: URL(string: url)!, open: false) else { continue }
+  /// Exactly the first `count` demo favorites (Slack and Figma loaded, like the design's fixture).
+  static func seedFavorites(app: AppState, count: Int) {
+    clearFavorites(app: app)
+    for url in favoriteURLs.prefix(count) {
+      guard let tab = app.actions.addFavorite(url: URL(string: url)!, open: false) else { continue }
       if ["app.slack.com", "www.figma.com"].contains(tab.url?.host() ?? "") { app.runtime.ensureBrowser(for: tab, startsHidden: true) }
     }
     app.refreshDisplayedTabs(immediately: true)
   }
 
-  static func clearApplets(app: AppState) {
-    for tab in app.library.allApplets {
+  static func clearFavorites(app: AppState) {
+    for tab in app.library.allFavorites {
       app.effects.unload(tab)
-      app.library.removeApplet(tab)
+      app.library.removeFavorite(tab)
     }
   }
 

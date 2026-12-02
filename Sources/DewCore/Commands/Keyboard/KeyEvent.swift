@@ -66,7 +66,7 @@ public struct ShortcutKeyCharacters: Sendable, Equatable {
   /// Korean…) always the ⌘ table, which is Latin, so single keys and ⌥ / ⌃ shortcuts work there too.
   public var label: Character?
   /// A digit-row key whose digit needs ⇧ (French AZERTY's & é " ' (…, Czech's + ě š…): that digit, for ⌥ / ⇧ / ⌃
-  /// shortcuts on digits (⌥1–⌥6 applets).
+  /// shortcuts on digits (⌥1–⌥6 favorites).
   public var digit: Character?
   /// The number-row key's digit by key code (US 1…0), on every layout but Dvorak – Left / Right Hand, whose number rows
   /// are rearranged: ⌘ alone + that key is ⌘ + the digit, whatever it types (Chrome's `cr_firesForKeyEquivalentEvent`;

@@ -34,8 +34,8 @@ final class LiveSyncStateTests: XCTestCase {
     mac.library.addProfile(profile)
     let mail = Fixture.workspace("Mail", in: mac.library)
     mail.profileID = profile.id
-    mac.library.insertApplet(BrowserTab(url: URL(string: "https://calendar.example")!, title: "Calendar"), in: .shared)
-    mac.library.insertApplet(BrowserTab(url: URL(string: "https://linear.app")!, title: "Linear"), in: .shared)
+    mac.library.insertFavorite(BrowserTab(url: URL(string: "https://calendar.example")!, title: "Calendar"), in: .shared)
+    mac.library.insertFavorite(BrowserTab(url: URL(string: "https://linear.app")!, title: "Linear"), in: .shared)
     let site = PagePreference(host: "news.example")
     site.zoomFactor = 1.25
     site.camera = .deny
@@ -79,7 +79,7 @@ final class LiveSyncStateTests: XCTestCase {
     XCTAssertEqual(b.page("Other")?.membership?.dividerID, folder.dividers[0].id)
     XCTAssertEqual(b.library.profile(withID: profile.id)?.name, "Client")
     XCTAssertEqual(b.workspace("Mail")?.profileID, profile.id)
-    XCTAssertEqual(b.library.applets(in: .shared).map(\.title), ["Calendar", "Linear"])
+    XCTAssertEqual(b.library.favorites(in: .shared).map(\.title), ["Calendar", "Linear"])
     let site = try XCTUnwrap(b.library.pagePreferences.first { $0.host == "news.example" })
     XCTAssertEqual(site.zoomFactor, 1.25)
     XCTAssertEqual(site.camera, .deny)

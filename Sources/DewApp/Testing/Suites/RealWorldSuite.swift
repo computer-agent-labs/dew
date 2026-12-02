@@ -447,7 +447,7 @@ final class RealWorldSuites: E2ESuiteProvider {
         ctx.metric("rw.workspace_tiles_clipped_in_window", Double(hiddenInWindow), unit: "count")
         ctx.metric("rw.live_browsers_max_during_switching", Double(maxLive), unit: "count")
         ctx.expect(warm.count >= 95, "≥95 of 100 workspace switches displayed", "\(warm.count)")
-        // Protected pages and applets may legitimately exceed the ten recent unprotected pages.
+        // Protected pages and favorites may legitimately exceed the ten recent unprotected pages.
         let before = d.e2eLiveBrowserCount() ?? -1
         if let app = (d as? E2EShellAdapter)?.app {
           await Self.checkSuspension(ctx, app, prefix: "rw.suspension")

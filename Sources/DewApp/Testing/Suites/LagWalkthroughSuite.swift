@@ -9,7 +9,7 @@ import DewCore
 /// dragged and the window live-resized, in 1 window and then with 4 open (the other 3 on the profile's own workspaces).
 /// Each action's frames are captured back to back as the window server shows them (`E2EScreenSampler`); a few mid-action
 /// frames and the settled one are kept. The actions run on fixture pages the walkthrough opens itself, and every shot has
-/// the docked sidebar's band painted over (its tiles and applets are the profile's): nothing of the profile's own is kept.
+/// the docked sidebar's band painted over (its tiles and favorites are the profile's): nothing of the profile's own is kept.
 final class LagWalkthroughSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("lag-walkthrough", explicitOnly: true) { s in

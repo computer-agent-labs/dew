@@ -39,18 +39,18 @@ extension OnboardingSystem {
         spec.checkBadges = true
       }
     case .apps:
-      // The applets there before setup, then the picks as they'll land.
-      if let app { spec = SetupPreviewSpec.library(app.library, excludingApplets: Set(addedApplets.values)) }
+      // The favorites there before setup, then the picks as they'll land.
+      if let app { spec = SetupPreviewSpec.library(app.library, excludingFavorites: Set(addedFavorites.values)) }
       // A tile dragged over a place that takes it: the picks as they'd be after the drop, its place drawn faded.
       let shown = shownPicks
       let picks = shown.picks.compactMap { id in Self.appChoices.first { $0.id == id } }
-      spec = spec.withApplets(adding: picks.map { .asset($0.icon) })
+      spec = spec.withFavorites(adding: picks.map { .asset($0.icon) })
       spec.dropSlot = shown.dropSlot
       spec.dashedEmpty = true
-      // The page quieter, so the applets read first.
+      // The page quieter, so the favorites read first.
       spec.pageVeil = 0.2
-      // Zoomed in on the applets, no ring round them: the frame stays, the sidebar's top fills it.
-      spec.focus = SetupPreviewSpec.appletsFocus
+      // Zoomed in on the favorites, no ring round them: the frame stays, the sidebar's top fills it.
+      spec.focus = SetupPreviewSpec.favoritesFocus
     case .browsing:
       // The made-up article with its spam ad, which the ad blocker pops.
       spec = spec.showingArticle(title: PreviewAdPage.pageTitle, icon: .asset("crumb"))
@@ -360,10 +360,10 @@ final class SetupView: NSView {
     pageTag?.frame = bounds
   }
 
-  // MARK: Dragging an app onto the applets (Pick your apps)
+  // MARK: Dragging an app onto the favorites (Pick your apps)
 
   /// An app tile being dragged: a copy of it (`SetupPickCopy`), the tile itself faded to 35 % meanwhile, as a dragged
-  /// applet's place is (`Applets`). Under the pointer the copy is the tile; over the place it would land in, it leaves the
+  /// favorite's place is (`Favorites`). Under the pointer the copy is the tile; over the place it would land in, it leaves the
   /// pointer and grows to fill that place as the preview's pinned page, going from place to place as the landing
   /// moves, and back under the pointer off
   /// the places.
@@ -398,7 +398,7 @@ final class SetupView: NSView {
   fileprivate func movePickDrag(to windowPoint: NSPoint, from tile: SetupAppTile) {
     guard var drag = pickDragging, drag.tile === tile else { return }
     let point = convert(windowPoint, from: nil)
-    system.dragPick(.init(id: drag.tile.choice.id, slot: appletPlace(at: point)))
+    system.dragPick(.init(id: drag.tile.choice.id, slot: favoritePlace(at: point)))
     let landing = system.shownPicks.dropSlot
     let atPointer = CGRect(origin: CGPoint(x: point.x - drag.grab.x, y: point.y - drag.grab.y), size: drag.tileSize)
     let animation = AnimationPolicy.app(OnboardingSystem.pickMotion)
@@ -408,7 +408,7 @@ final class SetupView: NSView {
       LayerMotion.set(drag.copy, frame: atPointer, animation: nil)
       drag.copy.fade(to: landing == nil ? 1 : 0, animation: animation)
     } else if landing != drag.filled {
-      if let landing, let place = placeFrame(landing), let scale = preview?.appletScale {
+      if let landing, let place = placeFrame(landing), let scale = preview?.favoriteScale {
         drag.copy.fill(frame: place, scale: scale, animation: animation)
       } else {
         drag.copy.showTile(frame: atPointer, animation: animation)
@@ -427,16 +427,16 @@ final class SetupView: NSView {
   /// preview's pinned page comes in under it), else nothing changes and the copy goes back to its tile.
   fileprivate func endPickDrag(at windowPoint: NSPoint, from tile: SetupAppTile) {
     guard let drag = pickDragging, drag.tile === tile else { return }
-    let landed = system.dropPick(drag.tile.choice.id, onSlot: appletPlace(at: convert(windowPoint, from: nil)))
+    let landed = system.dropPick(drag.tile.choice.id, onSlot: favoritePlace(at: convert(windowPoint, from: nil)))
     finishPickDrag(landedIn: landed, animated: true)
   }
 
-  /// The applet place under `point` (this view's points): anywhere over the grid, 4 pt round it included, the nearest
+  /// The favorite place under `point` (this view's points): anywhere over the grid, 4 pt round it included, the nearest
   /// place, so a gap between two (8 pt at the window's size, wider as the preview zooms) never reads as none; nil: off
   /// the grid, or no preview.
-  private func appletPlace(at point: CGPoint) -> Int? {
+  private func favoritePlace(at point: CGPoint) -> Int? {
     guard let preview, !showsWelcome else { return nil }
-    let frames = preview.appletPlaceFrames.map { convert($0, from: preview) }
+    let frames = preview.favoritePlaceFrames.map { convert($0, from: preview) }
     guard let grid = frames.dropFirst().reduce(frames.first, { $0?.union($1) }),
           grid.insetBy(dx: -4, dy: -4).contains(point) else { return nil }
     func distance(_ r: CGRect) -> CGFloat {
@@ -445,10 +445,10 @@ final class SetupView: NSView {
     return frames.indices.min { distance(frames[$0]) < distance(frames[$1]) }
   }
 
-  /// Applet place `slot`'s frame in this view's points.
+  /// Favorite place `slot`'s frame in this view's points.
   private func placeFrame(_ slot: Int) -> CGRect? {
     guard let preview, !showsWelcome else { return nil }
-    let frames = preview.appletPlaceFrames
+    let frames = preview.favoritePlaceFrames
     return frames.indices.contains(slot) ? convert(frames[slot], from: preview) : nil
   }
 
@@ -467,7 +467,7 @@ final class SetupView: NSView {
       // Picked: the copy fills its place (it already does, unless the drop came before the move to it) and fades as the
       // pinned page comes in under it. Under Reduce Motion it just fades where it is.
       tile.alphaValue = 1
-      if !Motion.reduceMotion, let slot, let place = placeFrame(slot), let scale = preview?.appletScale {
+      if !Motion.reduceMotion, let slot, let place = placeFrame(slot), let scale = preview?.favoriteScale {
         copy.fill(frame: place, scale: scale, animation: animation)
       }
       copy.fade(to: 0, animation: animation)
@@ -1329,7 +1329,7 @@ fileprivate final class SetupImportItem: SetupButton {
 
 // MARK: - Pick your apps
 
-/// Pick your apps (SetupPages.swift's `PickAppsColumn`): popular apps of the applet catalog as 70 × 66 tiles, four to a
+/// Pick your apps (SetupPages.swift's `PickAppsColumn`): popular apps of the favorite catalog as 70 × 66 tiles, four to a
 /// row 10 apart, each its logo on a white 28 pt tile and its name; picked, raised with the ring and a tick; under them
 /// how many are picked and how many places are left. Add them, or Not now.
 @MainActor
@@ -1355,7 +1355,7 @@ private final class PickAppsColumn: SetupPageColumn {
   override func readState() {
     super.readState()
     _ = system.pickedApps
-    _ = system.appletPlaces
+    _ = system.favoritePlaces
     _ = system.newPickCount
   }
 
@@ -1369,7 +1369,7 @@ private final class PickAppsColumn: SetupPageColumn {
 
   private var countText: String {
     let picked = system.pickedApps.count
-    let places = system.appletPlaces
+    let places = system.favoritePlaces
     if picked == 0 { return places == 0 ? "No room for more favorites" : "Pick up to \(places)" }
     return "\(picked) of \(places) picked"
   }
@@ -1430,9 +1430,9 @@ private final class SetupAppsGrid: SetupBox {
 /// An app tile being dragged (`SetupView`'s `PickDragging`): as the tile, its card (white 55 % light, 8 % dark, a hairline,
 /// r12) with the logo on its white 28 pt plate and its name, and the sidebar drag card's soft shadow (`DragPreview`); filling
 /// a pinned page place, the preview's pinned page there at the preview's scale: the light chip (white 42 % light, 6 % dark)
-/// in the applets' emboss, the logo 18 pt in window points, on a small white plate in dark when it's a dark mark
-/// (`PreviewWindow.applets`, `PreviewFavicon`). Its frame and every part move together on the change's curve (design rule M6), the
-/// tile's parts fading out as the pinned page's fade in. Never hit, not for VoiceOver.
+/// in the favorites' emboss, the logo 18 pt in window points, on a small white plate in dark when it's a dark mark
+/// (`PreviewWindow.favorites`, `PreviewFavicon`). Its frame and every part move together on the change's curve
+/// (design rule M6), the tile's parts fading out as the pinned page's fade in. Never hit, not for VoiceOver.
 @MainActor
 private final class SetupPickCopy: NSView {
   let choice: OnboardingSystem.AppChoice
@@ -1528,7 +1528,7 @@ private final class SetupPickCopy: NSView {
     layer.shadowColor = NSColor.labelColor.cgColor(in: appearance)
     card.backgroundColor = SetupSelectableCard.plainFill(dark: dark).cgColor
     card.borderColor = SetupSelectableCard.hairline(dark: dark).cgColor
-    chipFill.backgroundColor = PreviewAppletEmboss.fill(dark: dark).cgColor
+    chipFill.backgroundColor = PreviewFavoriteEmboss.fill(dark: dark).cgColor
     iconPicture.contents = NSImage(named: "signin-fav-\(choice.icon)")?
       .layerContents(forContentsScale: (window?.backingScaleFactor ?? 2) * max(1, s) * 1.5)
     CATransaction.commit()
@@ -1576,7 +1576,7 @@ private final class SetupPickCopy: NSView {
     if let label = nameLabel.layer { show(label, !filled) }
   }
 
-  /// The applets' emboss pictures (`Emboss`, as `PreviewAppletEmboss` draws them) for a place of `size` at `scale`.
+  /// The favorites' emboss pictures (`Emboss`, as `PreviewFavoriteEmboss` draws them) for a place of `size` at `scale`.
   private func drawEmboss(size: CGSize, scale: CGFloat, dark: Bool) {
     let ink = (window?.backingScaleFactor ?? 2) * scale
     let points = CGSize(width: size.width / scale, height: size.height / scale)
@@ -1598,7 +1598,7 @@ private final class SetupAppTile: SetupButton {
   let choice: OnboardingSystem.AppChoice
   var on = false { didSet { if on != oldValue { apply() } } }
   /// Where the button went down (window points), and whether the press has become a drag: moved 10 pt, as a pinned
-  /// page is picked up in the sidebar (`Applets`), it's dragged onto the preview's applet places (`SetupView`) and
+  /// page is picked up in the sidebar (`Favorites`), it's dragged onto the preview's favorite places (`SetupView`) and
   /// isn't a click. The setup it was picked up in, kept: a step moved on mid-drag takes the tile out of it.
   private var pressPoint: NSPoint?
   private var dragging = false

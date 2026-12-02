@@ -134,7 +134,7 @@ enum MemoryPressureE2E {
     if !running.isEmpty, let page = app.library.tab(withID: top.id) {
       // Still running: another loaded page of its site may hold it (a worker of the site). Freeing those must let it go.
       let site = { (tab: BrowserTab) -> String? in tab.url?.host()?.split(separator: ".").suffix(2).joined(separator: ".") }
-      let sameSite = (app.library.workspaces.flatMap(\.tabs) + app.library.allApplets)
+      let sameSite = (app.library.workspaces.flatMap(\.tabs) + app.library.allFavorites)
         .filter { $0.isLoaded && site($0) != nil && site($0) == site(page) }
       ctx.metric("pressure.top_stragglers_same_site_loaded_pages", Double(sameSite.count), unit: "count")
       for tab in sameSite { runtime.unload(tab) }

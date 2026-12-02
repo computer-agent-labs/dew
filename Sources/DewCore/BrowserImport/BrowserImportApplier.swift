@@ -10,16 +10,16 @@ import GRDB
 ///   workspace;
 /// - open tabs → one workspace per window / Arc or Zen space (pinned → locked pages, folders → folders, the folders in
 ///   them → dividers, split views → side pages);
-/// - Arc favorites / Zen essentials → applets (the shared set; what doesn't fit goes in a "More favorites" folder of the
+/// - Arc favorites / Zen essentials → favorites (the shared set; what doesn't fit goes in a "More favorites" folder of the
 ///   first new workspace, locked);
 /// - cookies → `cookieSink` (the engine's `setCookies`) with every attribute, in batches;
 /// - passwords → `passwordSink` (Dew Keychain).
 /// - each page's site icon, read from the browser's own icon store (`ImportedPageIcons`): its `faviconURL` (open
-///   pages, applets, the Favorites workspace, history items) and the icon's image in `iconStore`, so it shows before
+///   pages, favorites, the Favorites workspace, history items) and the icon's image in `iconStore`, so it shows before
 ///   the page is visited and offline. Shelf pages have no icon of their own: they show their site's.
 /// Where one source profile's import lands (several profiles of a browser imported at once): Personal (the browser's
 /// last-used profile, or the only one), or a Dew profile named after the source profile —
-/// found by name on a re-import, else made — whose cookies, applets and workspaces are its own. History, bookmarks and
+/// found by name on a re-import, else made — whose cookies, favorites and workspaces are its own. History, bookmarks and
 /// passwords are shared (bookmarks on the same shelves).
 public struct BrowserImportTarget: Sendable, Equatable {
   /// The source profile's name; nil: Personal.
@@ -55,7 +55,7 @@ public struct BrowserImportApplier {
                     passwordSink: (([ImportedPassword]) async -> Int)? = nil) async throws -> BrowserImportSummary {
     // A Dew profile is made only for a source profile that brings something of its own (windows or spaces, a bookmarks
     // bar, favorites, cookies): one with only history or bookmarks shares those and makes none.
-    let ownsSomething = !payload.session.isEmpty || !payload.applets.isEmpty || !payload.cookies.isEmpty
+    let ownsSomething = !payload.session.isEmpty || !payload.favorites.isEmpty || !payload.cookies.isEmpty
       || !(payload.bookmarks?.bar.isEmpty ?? true)
     let profile = target.profileName == nil || ownsSomething ? dewProfile(for: target, browser: payload.browser) : nil
     var summary = BrowserImportSummary(browser: payload.browser)
@@ -108,14 +108,14 @@ public struct BrowserImportApplier {
     // The bar's workspace was "Favorites" (and "Favorites (profile)") before Favorites named the tiles: an import from then
     // counts as this one.
     created.removeAll { isAlreadyImported($0, alsoNamed: $0 === bar ? Self.earlierBarTitle($0.title) : nil) }
-    // Favorites past the applet places that an earlier import already made pinned pages (its "More favorites" folder)
+    // Favorites past the favorite places that an earlier import already made pinned pages (its "More favorites" folder)
     // don't come in again: with every space already imported, they'd make a new "More favorites" workspace each time.
     // Only the target profile's workspaces: another profile's favorites go in its own "More favorites" folder.
     let targetProfileID = profile.flatMap { $0.isPersonal ? nil : $0.id }
     let lockedPages = Set(library.workspacesArray.filter { $0.profileID == targetProfileID }.flatMap(\.tabs).filter(\.locked)
       .compactMap { ($0.lockedURL ?? $0.url).map(Self.pageKey) })
-    let appletScope: AppletScope = profile.map { $0.isPersonal ? .shared : .profile($0.id) } ?? .shared
-    let overflow = addApplets(payload.applets, in: appletScope, icons: icons, summary: &summary).filter { !lockedPages.contains(Self.pageKey($0.url)) }
+    let favoriteScope: FavoriteScope = profile.map { $0.isPersonal ? .shared : .profile($0.id) } ?? .shared
+    let overflow = addFavorites(payload.favorites, in: favoriteScope, icons: icons, summary: &summary).filter { !lockedPages.contains(Self.pageKey($0.url)) }
     if !overflow.isEmpty {
       let favoritesTitle = profile.map { $0.isPersonal ? "More favorites" : "More favorites (\($0.name))" } ?? "More favorites"
       let folderTarget = created.first { !payload.session.isEmpty && $0 !== bar && $0.title != favoritesTitle } ?? {
@@ -157,7 +157,7 @@ public struct BrowserImportApplier {
     return summary
   }
 
-  // MARK: Applets
+  // MARK: Favorites
 
   /// The name a source profile's Dew profile has: its own, or "<Name> (<Browser>)" when that's Personal's (or what
   /// Personal was renamed to; case aside), so a profile named "Personal" never becomes "Personal 2", "Personal 3"… on
@@ -191,27 +191,27 @@ public struct BrowserImportApplier {
     return profile
   }
 
-  /// Arc favorites / Zen essentials into the applets of `scope` (pages already there are skipped); returns the ones
+  /// Arc favorites / Zen essentials into the favorites of `scope` (pages already there are skipped); returns the ones
   /// that didn't fit.
-  func addApplets(_ sources: [ImportedSessionTab], in scope: AppletScope = .shared, icons: ImportedPageIcons = ImportedPageIcons(),
+  func addFavorites(_ sources: [ImportedSessionTab], in scope: FavoriteScope = .shared, icons: ImportedPageIcons = ImportedPageIcons(),
                   summary: inout BrowserImportSummary) -> [ImportedSessionTab] {
     var overflow: [ImportedSessionTab] = []
-    var known = Set(library.applets(in: scope).compactMap { $0.url.map(Self.pageKey) })
+    var known = Set(library.favorites(in: scope).compactMap { $0.url.map(Self.pageKey) })
     for source in sources where known.insert(Self.pageKey(source.url)).inserted {
-      guard library.applets(in: scope).count < BrowserLibrary.maxApplets else {
+      guard library.favorites(in: scope).count < BrowserLibrary.maxFavorites else {
         overflow.append(source)
         continue
       }
       let tab = BrowserTab(url: source.url, title: source.title ?? "")
       tab.overriddenTitle = source.overriddenTitle
       tab.faviconURL = icons.iconURL(for: source.url)
-      library.insertApplet(tab, in: scope)
-      summary.applets += 1
+      library.insertFavorite(tab, in: scope)
+      summary.favorites += 1
     }
     return overflow
   }
 
-  /// Favorites past the applet places: pinned pages in a "More favorites" folder (not "Favorites": that's the tiles) at the top of `workspace`.
+  /// Favorites past the favorite places: pinned pages in a "More favorites" folder (not "Favorites": that's the tiles) at the top of `workspace`.
   func addFavoritesFolder(_ sources: [ImportedSessionTab], to workspace: Workspace, icons: ImportedPageIcons = ImportedPageIcons()) {
     let folder = PageFolder(name: "More favorites", icon: "star.fill")
     workspace.insertFolder(folder)

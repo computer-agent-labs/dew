@@ -3,7 +3,7 @@ import DewCore
 
 /// Settings › Profiles (Profiles/ProfilesPreferencesView.swift, in AppKit): a grey note, then the profiles (390 pt) beside
 /// every workspace with its profile, 24 pt apart, each list a 180 pt card that scrolls; then what a profile keeps apart.
-/// A profile's row: its badge (26 pt), name (medium, "Default" chip) over how many workspaces and applets (caption,
+/// A profile's row: its badge (26 pt), name (medium, "Default" chip) over how many workspaces and favorites (caption,
 /// grey), up to four of its workspaces' icons and its ⋯ menu (rename, colour, use for new workspaces, delete). A double
 /// click on the name renames it in place.
 ///
@@ -90,7 +90,7 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
       _ = ws.workspaceIcon
       _ = library.profile(of: ws)
     }
-    for p in library.profiles { _ = library.applets(in: AppletScope(profileID: p.id)).count }
+    for p in library.profiles { _ = library.favorites(in: FavoriteScope(profileID: p.id)).count }
   }
 
   // MARK: Rows
@@ -131,10 +131,10 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
   }
 
   private func summary(_ workspaces: [Workspace], profile: BrowserProfile) -> String {
-    let applets = library.applets(in: AppletScope(profileID: profile.id)).count
+    let favorites = library.favorites(in: FavoriteScope(profileID: profile.id)).count
     let w = workspaces.count
     var parts = [workspaces.isEmpty ? "No workspaces" : "\(w) \(w == 1 ? "workspace" : "workspaces")"]
-    if applets > 0 { parts.append("\(applets) \(applets == 1 ? "favorite" : "favorites")") }
+    if favorites > 0 { parts.append("\(favorites) \(favorites == 1 ? "favorite" : "favorites")") }
     return parts.joined(separator: " · ")
   }
 
@@ -222,11 +222,11 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
     let target = actions.profileTakingOver(from: profile.id)
     let count = library.workspaces(onProfile: profile.id).filter { !$0.isPrivate }.count
     let moves = count == 0 ? "" : "Its \(count) \(count == 1 ? "workspace" : "workspaces") \(count == 1 ? "moves" : "move") to **\(target.name)**. "
-    let applets = library.applets(in: .profile(profile.id)).isEmpty ? "" : "Its favorites go there too, as many as fit. "
+    let favorites = library.favorites(in: .profile(profile.id)).isEmpty ? "" : "Its favorites go there too, as many as fit. "
     let id = profile.id
     let modals = env.modals
     let title = "Delete “\(profile.name)”?"
-    let message = "\(moves)\(applets)You'll be signed out of every site you signed in to in this profile, and its cookies and site data are deleted. This can't be undone."
+    let message = "\(moves)\(favorites)You'll be signed out of every site you signed in to in this profile, and its cookies and site data are deleted. This can't be undone."
     // Over Settings, which stays on Profiles (it closed, and both buttons opened it again).
     if let sheets = PreferencesView.sheets(for: env) {
       sheets.ask("deleteProfile", SensitiveOperation(title: title, message: message, icon: .symbol("person.crop.circle.badge.xmark"), buttons: [
@@ -237,7 +237,7 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
     }
     modals.present(.modalAlert(ModalContent(
       title: "Delete “\(profile.name)”?", icon: .symbol("person.crop.circle.badge.xmark"),
-      text: "\(moves)\(applets)You'll be signed out of every site you signed in to in this profile, and its cookies and site data are deleted. This can't be undone.",
+      text: "\(moves)\(favorites)You'll be signed out of every site you signed in to in this profile, and its cookies and site data are deleted. This can't be undone.",
       buttons: [
         ModalButton(title: "Delete Profile", style: .mildDanger, shortcutEnabled: false) {
           actions.deleteProfile(id)

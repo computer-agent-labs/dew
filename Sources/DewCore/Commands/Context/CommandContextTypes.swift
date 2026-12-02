@@ -366,8 +366,8 @@ public enum AppPreference: String, Sendable, CaseIterable {
   case preloadTopSites
   /// Experimental "Play protected video with WebKit" (`WebKitRouting`): pages on the DRM list open in a WebKit page.
   case playProtectedVideoWithWebKit
-  /// Preferences › External links: links applets and locked pages open as new pages show in Peek.
-  case peekAppletLinks = "peekAppletLinks"  // its synced field
+  /// Preferences › External links: links favorites and locked pages open as new pages show in Peek.
+  case peekFavoriteLinks = "peekAppletLinks"  // its synced field
   case peekLockedPageLinks
   /// Settings › Pages and Links "Show the project behind local pages" (`LocalProjects`).
   case localProjects

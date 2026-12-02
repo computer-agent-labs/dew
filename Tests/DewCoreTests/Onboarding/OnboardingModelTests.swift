@@ -10,7 +10,7 @@ final class OnboardingModelTests: XCTestCase {
     XCTAssertEqual(model.importStage, .pick)
   }
 
-  /// Arc / Zen: the import brings applets, so Pick your apps is off the path: ten steps (Pick your icon after the look,
+  /// Arc / Zen: the import brings favorites, so Pick your apps is off the path: ten steps (Pick your icon after the look,
   /// Search your way, Browse in peace, AI, Connect your agents, Sync).
   func testArcPathHasTenSteps() async {
     let model = OnboardingModel()
@@ -62,7 +62,25 @@ final class OnboardingModelTests: XCTestCase {
     XCTAssertEqual(model.step, 10)
   }
 
-  /// Start fresh (or a browser that brings no applets): Pick your apps second, eleven steps.
+  /// A build without AI or Dew's server leaves those pages out (`leftOut`): Browse in peace goes on to the default
+  /// browser and back, and the dots count only what's on the path.
+  func testLeftOutPagesAreOffThePath() async {
+    let model = OnboardingModel()
+    model.showsApps = false
+    model.leftOut = { [.ai, .agents, .sync] }
+    XCTAssertEqual(model.path, [.importData, .look, .appIcon, .basics, .browsing, .defaultBrowser, .welcome])
+    XCTAssertEqual(model.stepCount, 7)
+    model.go(to: .sync)
+    XCTAssertEqual(model.page, .importData, "a page left out can't be gone to")
+    model.go(to: .browsing)
+    await model.next()
+    XCTAssertEqual(model.page, .defaultBrowser, "past the pages left out")
+    XCTAssertEqual(model.step, 6)
+    model.back()
+    XCTAssertEqual(model.page, .browsing, "and back over them")
+  }
+
+  /// Start fresh (or a browser that brings no favorites): Pick your apps second, eleven steps.
   func testFreshPathHasElevenSteps() async {
     let model = OnboardingModel()
     model.showsApps = true

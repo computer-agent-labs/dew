@@ -424,8 +424,8 @@ public struct ChangeBatch: Sendable, Equatable {
   public var deleteFolderIds: [String] = []
   public var upsertDividers: [DividerRecord] = []
   public var deleteDividerIds: [String] = []
-  public var upsertApplets: [AppletRecord] = []
-  public var deleteAppletIds: [String] = []
+  public var upsertFavorites: [FavoriteRecord] = []
+  public var deleteFavoriteIds: [String] = []
   public var upsertProfiles: [ProfileRecord] = []
   public var deleteProfileIds: [String] = []
   public var deletedProfiles: [DeletedProfileRecord] = []
@@ -451,7 +451,7 @@ public struct ChangeBatch: Sendable, Equatable {
   public var live: LiveStateWrites?
 
   public struct LibraryRows: Sendable, Equatable {
-    public var applets: [AppletRecord]
+    public var favorites: [FavoriteRecord]
     public var profiles: [ProfileRecord]
     public var deletedProfiles: [DeletedProfileRecord]
     public var sites: [SiteRecord]
@@ -461,7 +461,7 @@ public struct ChangeBatch: Sendable, Equatable {
     public var settings: [SettingRecord]
 
     public func replace(_ db: Database) throws {
-      _ = try AppletRecord.deleteAll(db)
+      _ = try FavoriteRecord.deleteAll(db)
       _ = try ProfileRecord.deleteAll(db)
       _ = try DeletedProfileRecord.deleteAll(db)
       _ = try SiteRecord.deleteAll(db)
@@ -469,7 +469,7 @@ public struct ChangeBatch: Sendable, Equatable {
       _ = try TweakRecord.deleteAll(db)
       _ = try DrawnSymbolRecord.deleteAll(db)
       _ = try SettingRecord.deleteAll(db)
-      for row in applets { try row.insert(db) }
+      for row in favorites { try row.insert(db) }
       for row in profiles { try row.insert(db) }
       for row in deletedProfiles { try row.insert(db) }
       for row in sites { try row.insert(db) }
@@ -490,7 +490,7 @@ public struct ChangeBatch: Sendable, Equatable {
     for id in deleteTabIds { _ = try TabRecord.deleteOne(db, key: id) }
     for id in deleteFolderIds { _ = try FolderRecord.deleteOne(db, key: id) }
     for id in deleteDividerIds { _ = try DividerRecord.deleteOne(db, key: id) }
-    for id in deleteAppletIds { _ = try AppletRecord.deleteOne(db, key: id) }
+    for id in deleteFavoriteIds { _ = try FavoriteRecord.deleteOne(db, key: id) }
     for id in deleteProfileIds { _ = try ProfileRecord.deleteOne(db, key: id) }
     for host in deleteSiteHosts { _ = try SiteRecord.deleteOne(db, key: host) }
     for id in deleteLinkRuleIds { _ = try LinkRuleRecord.deleteOne(db, key: id) }
@@ -507,7 +507,7 @@ public struct ChangeBatch: Sendable, Equatable {
     for tab in upsertTabs { try tab.upsert(db) }
     for folder in upsertFolders { try folder.upsert(db) }
     for divider in upsertDividers { try divider.upsert(db) }
-    for applet in upsertApplets { try applet.upsert(db) }
+    for favorite in upsertFavorites { try favorite.upsert(db) }
     for profile in upsertProfiles { try profile.upsert(db) }
     for profile in deletedProfiles { try profile.upsert(db) }
     for site in upsertSites { try site.upsert(db) }
@@ -542,12 +542,12 @@ public enum AppStateKey {
   public static let didShelveTags = "didShelveTags"
 }
 
-/// An applet (`BrowserLibrary.applets(in:)`): applets belong to no workspace, so they have no `tab` row. In its set's
+/// A favorite (`BrowserLibrary.favorites(in:)`): favorites belong to no workspace, so they have no `tab` row. In its set's
 /// order (`sortKey`).
-public struct AppletRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
+public struct FavoriteRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
   public static let databaseTableName = "applet"
   public var id: String
-  /// `AppletScope.storageKey`: nil for the shared set, else the id of the profile whose set it is in.
+  /// `FavoriteScope.storageKey`: nil for the shared set, else the id of the profile whose set it is in.
   public var scope: String?
   public var sortKey: Double
   public var url: String?
@@ -556,7 +556,7 @@ public struct AppletRecord: Codable, Sendable, Equatable, FetchableRecord, Persi
   public var faviconURL: String?
   public var lastAccessed: Date?
   public var createdAt: Date
-  /// `AppletOrigin`: the workspace it was pinned from and the page it followed there; a subpage's parent and the subpage
+  /// `FavoriteOrigin`: the workspace it was pinned from and the page it followed there; a subpage's parent and the subpage
   /// it followed.
   public var originWorkspaceId: String?
   public var originPreviousTabId: String?

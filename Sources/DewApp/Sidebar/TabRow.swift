@@ -55,7 +55,7 @@ final class TabRow: NSView {
   /// reuse keeps the one it was shown with, so a switch doesn't draw its row again. Nil outside the list's cells and
   /// with `DEW_ROWS_AFTER_SWITCH_OLD=1`: the row reads the window's.
   private var cellCurrent: RowCellCurrentWorkspace?
-  /// The window's inputs as the list watches them once for all its rows (`RowInputs`: the applet and split, the
+  /// The window's inputs as the list watches them once for all its rows (`RowInputs`: the favorite and split, the
   /// palette, the preferences, the rename, the drag, Clean up's hover): the row tracks two to four properties of it, not
   /// about 16 on six objects. Nil outside the list's cells and with `DEW_ROW_INPUTS_EACH=1`: the row reads the window's.
   private var inputs: RowInputs?
@@ -1181,7 +1181,7 @@ final class TabRow: NSView {
   /// read only this (TabRow's inputs, worked out as it uses them). The loading's progress is apart (`fillProgress`):
   /// only whether it has loaded at all is here.
   private struct Shown: Equatable {
-    var pill = TabRowPill(isActive: false, isPrimary: false, isSecondary: false, inCurrentWorkspace: false, appletOpen: false,
+    var pill = TabRowPill(isActive: false, isPrimary: false, isSecondary: false, inCurrentWorkspace: false, favoriteOpen: false,
                           sideShown: false, hovered: false, isDragPlaceholder: false)
     /// The list has the row under the pointer and nothing is dragged (`hovered`).
     var hovered = false
@@ -1309,24 +1309,24 @@ final class TabRow: NSView {
       // on the workspace.
       let space = inputs?.space(for: workspace)
       if RowSpace.off {
-        let appletOpen = row.appletOpen
+        let favoriteOpen = row.favoriteOpen
         pill = TabRowPill(tab: tab, inCurrentWorkspace: row.inCurrentWorkspace,
-                          appletOpen: !preview && row.windowAppletOpen,
+                          favoriteOpen: !preview && row.windowFavoriteOpen,
                           sideShown: preview ? tab.workspace?.secondaryTab != nil : row.windowSplitShowsSide, hovered: hovered,
                           isDragPlaceholder: dragged)
-        activeInList = tab.isActiveInTabList(appletOpen: appletOpen)
+        activeInList = tab.isActiveInTabList(favoriteOpen: favoriteOpen)
       } else {
-        // `TabRowPill(tab:…)` and `isActiveInTabList`, worked out once with the same answers, reading less: the applet
+        // `TabRowPill(tab:…)` and `isActiveInTabList`, worked out once with the same answers, reading less: the favorite
         // only for a row of the current workspace, the focused pane only for a page in a pane (`activeInList`).
         let inCurrent = row.inCurrentWorkspace
-        let applet = inCurrent && !preview && row.windowAppletOpen
+        let favorite = inCurrent && !preview && row.windowFavoriteOpen
         let isPrimary = tab.isPrimary, isSecondary = tab.isSecondary
-        let active = TabRow.activeInList(tab, isPrimary: isPrimary, isSecondary: isSecondary, appletOpen: applet, space: space)
+        let active = TabRow.activeInList(tab, isPrimary: isPrimary, isSecondary: isSecondary, favoriteOpen: favorite, space: space)
         // `TabRowPill(tab:…)`'s pair rule: a main page with a side page attached is one row for both, active while either
         // is, so the side page in front keeps the row's pill as it is (never the other pane's grey).
         let pillActive = active || (isPrimary && TabRow.pairSideHasKeys(tab, space: space))
         pill = TabRowPill(isActive: pillActive, isPrimary: isPrimary, isSecondary: isSecondary, inCurrentWorkspace: inCurrent,
-                          appletOpen: applet,
+                          favoriteOpen: favorite,
                           sideShown: preview ? tab.workspace?.secondaryTab != nil : row.windowSplitShowsSide, hovered: hovered,
                           isDragPlaceholder: dragged, agentsHub: workspace?.isAgents == true)
         activeInList = active
@@ -1454,17 +1454,17 @@ final class TabRow: NSView {
     }
   }
 
-  /// `BrowserTab.isActiveInTabList(appletOpen:)`, the same answer, reading the workspace's focused pane only for a page in
+  /// `BrowserTab.isActiveInTabList(favoriteOpen:)`, the same answer, reading the workspace's focused pane only for a page in
   /// a pane: for any other page it's false whichever pane has the keyboard, so a write of the focused pane (⌘T and
   /// a page shown write it as it already is) doesn't wake every row. `isPrimary` / `isSecondary` read the workspace's
   /// pane pages only for the page in them (`primaryOf`). The focused pane from `space` (written only when it changes),
   /// else the workspace's.
-  private static func activeInList(_ tab: BrowserTab, isPrimary: Bool, isSecondary: Bool, appletOpen: Bool,
+  private static func activeInList(_ tab: BrowserTab, isPrimary: Bool, isSecondary: Bool, favoriteOpen: Bool,
                                    space: RowSpace?) -> Bool {
     guard isPrimary || isSecondary else { return false }
     let focusSecondary = space?.focusSecondary ?? (tab.workspace?.liveState.focusedOn == .secondary)
     if focusSecondary { return isSecondary }
-    return !appletOpen && isPrimary
+    return !favoriteOpen && isPrimary
   }
 
   /// The pane with the keyboard is the side one and its page is the one attached to `tab` (a main page in its pane):
@@ -1532,11 +1532,11 @@ final class TabRow: NSView {
 
   // MARK: State (TabRow's)
 
-  private var appletOpen: Bool { !isPreview && windowAppletOpen && inCurrentWorkspace }
-  /// The window's applet and split, from the list's `inputs` (`RowInputs.pane`), else the window's.
-  private var windowAppletOpen: Bool {
+  private var favoriteOpen: Bool { !isPreview && windowFavoriteOpen && inCurrentWorkspace }
+  /// The window's favorite and split, from the list's `inputs` (`RowInputs.pane`), else the window's.
+  private var windowFavoriteOpen: Bool {
     inputs?.refreshIfStale()
-    return inputs?.pane.appletOpen ?? (app.activeApplet != nil)
+    return inputs?.pane.favoriteOpen ?? (app.activeFavorite != nil)
   }
   private var windowSplitShowsSide: Bool {
     inputs?.refreshIfStale()
@@ -1551,7 +1551,7 @@ final class TabRow: NSView {
     return tab.workspace === app.currentWorkspace
   }
   private var isHighlighted: Bool {
-    (tab.isPrimary && !appletOpen) || (tab.isSecondary && (isPreview ? tab.workspace?.secondaryTab != nil : windowSplitShowsSide))
+    (tab.isPrimary && !favoriteOpen) || (tab.isSecondary && (isPreview ? tab.workspace?.secondaryTab != nil : windowSplitShowsSide))
   }
 
   /// A swipe neighbour's preview row (`\.sidebarPreview`): drawn as it will look once its workspace is current.
@@ -2877,7 +2877,7 @@ final class TabRow: NSView {
     return (super.accessibilityChildren() ?? []).filter { child in !label.contains { AccessibilityFixes.stands(child, for: $0) } }
   }
   override func accessibilityPerformPress() -> Bool {
-    app.clickTabRow(tab, appletOpen: appletOpen)
+    app.clickTabRow(tab, favoriteOpen: favoriteOpen)
     return true
   }
   /// A hub chat with pages: Show pages or Hide pages, as a VoiceOver action.
@@ -2913,7 +2913,7 @@ final class TabRow: NSView {
     guard FullKeyboardAccess.shared.isOn, !event.isARepeat,
           event.modifierFlags.intersection([.command, .option, .control]).isEmpty, event.charactersIgnoringModifiers == " ",
           renameField == nil else { return super.keyDown(with: event) }
-    app.clickTabRow(tab, appletOpen: appletOpen)
+    app.clickTabRow(tab, favoriteOpen: favoriteOpen)
   }
 
   /// VoiceOver's "show menu": its context menu.
@@ -2927,7 +2927,7 @@ final class TabRow: NSView {
 
   // MARK: Click
 
-  // Pointer action: page-drag, page-drag-pair, page-drag-to-workspace, page-drag-lock, page-drag-split, page-drag-applets, page-drag-new-workspace, page-drag-out
+  // Pointer action: page-drag, page-drag-pair, page-drag-to-workspace, page-drag-lock, page-drag-split, page-drag-favorites, page-drag-new-workspace, page-drag-out
   override func mouseDragged(with event: NSEvent) {
     // 10 pt from where it went down: the page is picked up (`tabDragSource`); the drag controller takes it from there.
     guard let start = mouseDownPoint, !app.sidebar.isDragging, renameField == nil else { return }
@@ -2944,7 +2944,7 @@ final class TabRow: NSView {
   /// (`allowsWindowActivationEvents`). That press drags too: the page row drags from it with another of Dew's windows
   /// key and with Dew behind another app (`ui-sidebar-activation`), as its folder row does (`FolderRows`).
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-  // Pointer action: page-drag, page-drag-pair, page-drag-to-workspace, page-drag-lock, page-drag-split, page-drag-applets, page-drag-new-workspace, page-drag-out
+  // Pointer action: page-drag, page-drag-pair, page-drag-to-workspace, page-drag-lock, page-drag-split, page-drag-favorites, page-drag-new-workspace, page-drag-out
   override func mouseDown(with event: NSEvent) {
     mouseDownPoint = convert(event.locationInWindow, from: nil)
     press(true)
@@ -2967,7 +2967,7 @@ final class TabRow: NSView {
     let half: PairShown.Half = pairHalves && lastPill.map({ point.x >= $0.midX }) == true ? .side : .main
     let bothHere = pairClickEnded(on: half, page: tab.id, clicks: event.clickCount) && half == .main
     // Every click of a double-click is a click, each on its release.
-    app.clickTabRow(tab, appletOpen: appletOpen)
+    app.clickTabRow(tab, favoriteOpen: favoriteOpen)
     // A double click renames, not in select mode, as its second click is let go, after that click's own click, not on
     // its second press: there the title hid and the field came in under the pointer before the release, and a second
     // press that moves 10 pt couldn't pick the page up. A third click lands on the field, or on a row already renaming.

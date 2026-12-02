@@ -96,7 +96,7 @@ extension UISuites {
         let ws = try ctx.unwrap(UUID(uuidString: page.ws).flatMap { app.library.workspace(withID: $0) }, "workspace")
         let tab = try ctx.unwrap(UUID(uuidString: page["a"]).flatMap { app.library.tab(withID: $0) }, "tab")
         // Shown first, then moved: the page goes to the profile at once (a click after the move could miss its row, as the
-        // sidebar loses the shared applets above it).
+        // sidebar loses the shared favorites above it).
         try await ctx.clickRow(d, w, page["a"])
         app.actions.setProfile(profile.id, for: ws)
         let started = Date()
@@ -178,9 +178,9 @@ extension UISuites {
       let others = library.profiles.filter { !$0.isPersonal }
       ctx.log("profiles: \(library.profiles.count), \(others.count) besides Personal; workspaces: \(all.count), \(all.filter { $0.profileID != nil }.count) on those")
       ctx.expectEqual(all.filter { library.profile(withID: $0.profileID) == nil }.count, 0, "every workspace's profile is listed")
-      let orphanSets = library.appletSets.keys.filter { $0 != .shared && library.profile(withID: $0.profileID) == nil }
+      let orphanSets = library.favoriteSets.keys.filter { $0 != .shared && library.profile(withID: $0.profileID) == nil }
       ctx.expectEqual(orphanSets.count, 0, "every applet set is the shared one or a listed profile's")
-      ctx.log("applets: \(library.allApplets.count) in \(library.appletSets.count) sets")
+      ctx.log("applets: \(library.allFavorites.count) in \(library.favoriteSets.count) sets")
       // Logins: each profile with workspaces is the Chromium profile they had (SigmaOS's Separate Profiles filled its folder), so
       // its cookie store is there. On disk only: this test app can't read the copy's cookies (encrypted with the real
       // app's Keychain key).
@@ -188,7 +188,7 @@ extension UISuites {
         let workspaces = library.workspaces(onProfile: profile.id).count
         let store = try ctx.unwrap(Self.profileFolder(profile.id), "the profile's folder").appendingPathComponent("Cookies")
         let size = (try? FileManager.default.attributesOfItem(atPath: store.path)[.size] as? Int) ?? 0
-        ctx.log("profile \(i + 1): \(workspaces) workspaces, \(library.applets(in: .profile(profile.id)).count) applets, cookie store \(size) bytes")
+        ctx.log("profile \(i + 1): \(workspaces) workspaces, \(library.favorites(in: .profile(profile.id)).count) applets, cookie store \(size) bytes")
         ctx.expect(workspaces == 0 || size > 0, "a profile's workspaces find its cookie store", "profile \(i + 1)")
       }
 

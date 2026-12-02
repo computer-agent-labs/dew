@@ -109,7 +109,7 @@ enum PageIconReader {
       guard result.count < maxPages, let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
       if seen.insert(BrowserImportApplier.pageKey(url)).inserted { result.append(url) }
     }
-    for tab in payload.applets { add(tab.url) }
+    for tab in payload.favorites { add(tab.url) }
     for workspace in payload.session { for tab in workspace.tabs { add(tab.url) } }
     if let bookmarks = payload.bookmarks {
       for node in bookmarks.bar + bookmarks.other + bookmarks.readingList {

@@ -82,7 +82,7 @@ extension Commands {
         inv.withSelectionTarget(.primaryTab) { target in inv.modals.present(.workspaceMoveView(target), keyboardShortcut: inv.keyboardShortcut) }
       },
 
-      // In a mini-window (an applet popped out, a link's page): that window's page, not the main pane's behind it.
+      // In a mini-window (a favorite popped out, a link's page): that window's page, not the main pane's behind it.
       CommandDefinition(.togglePipInMainPage, row: { env in
         CommandRow(title: "Toggle Picture in Picture", icon: .symbol("pip.enter"), disabled: env.context.miniWindowOrPrimaryTabID == nil,
                    category: .pages, keywords: "tab pip video picture-in-picture", priority: .medium)
@@ -193,11 +193,11 @@ public extension CommandEnvironment {
       }
       context.selectedTabIDs = []
     case .tab(let id):
-      // Done on a mini-window's applet or locked page isn't marked as done, nor asked about: it goes back to the main
+      // Done on a mini-window's favorite or locked page isn't marked as done, nor asked about: it goes back to the main
       // window, as its close light and ⌥O take it. Not for a
       // selection: a locked page in it is spared, where it is. Nor a link's preview of a page that was already open
       // where the link went (a page put in Junk drawer by hand, perhaps): it isn't the link's to close.
-      if let tab = context.tab(id), tab.isPoppedOut, tab.isLocked || context.isApplet(id) || context.previewsAlreadyOpenPage(id) {
+      if let tab = context.tab(id), tab.isPoppedOut, tab.isLocked || context.isFavorite(id) || context.previewsAlreadyOpenPage(id) {
         context.setPoppedOut(id, false)
         return
       }
@@ -207,8 +207,8 @@ public extension CommandEnvironment {
 
   func markDone(tabID: UUID, source: ActionOrigin, stackUndo: Bool, showLockWarning: Bool) {
     guard let tab = context.tab(tabID) else { return }
-    // An applet isn't marked as done: the app leaves it (locked or not), and it stays pinned.
-    guard tab.isLocked, !context.isApplet(tabID) else {
+    // A favorite isn't marked as done: the app leaves it (locked or not), and it stays pinned.
+    guard tab.isLocked, !context.isFavorite(tabID) else {
       context.closeTab(tabID, source: source, stackUndo: stackUndo, userInitiated: true, canUndo: true)
       return
     }

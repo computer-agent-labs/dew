@@ -26,10 +26,10 @@ public final class KeyboardModeState {
   public internal(set) var modifierLockGestureCount = 0
   @ObservationIgnored public internal(set) var lastLockGestureModifiers: ShortcutModifiers = []
 
-  /// The applet places (0-based) whose ⌥ number badges are on screen (⌥ held alone 0.8 s; set by the shell from
-  /// `CommandEnvironment.appletShortcutPlaces`). While they show, ⌥ + a shown number opens that applet, also from a
+  /// The favorite places (0-based) whose ⌥ number badges are on screen (⌥ held alone 0.8 s; set by the shell from
+  /// `CommandEnvironment.favoriteShortcutPlaces`). While they show, ⌥ + a shown number opens that favorite, also from a
   /// page's text field.
-  public var appletBadgePlaces: Set<Int> = []
+  public var favoriteBadgePlaces: Set<Int> = []
 
   /// Shortcut being recorded in the remap UI (`nil` shortcut = add a new one).
   public var recording: (id: CommandID, shortcut: Shortcut?)? = nil {

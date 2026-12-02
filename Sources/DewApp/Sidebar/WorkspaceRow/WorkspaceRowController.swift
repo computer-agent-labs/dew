@@ -374,7 +374,7 @@ final class WorkspaceRowController {
     let frame = CGRect(x: title.minX, y: top, width: title.width, height: height)
     if frame != rowFrame {
       rowFrame = frame
-      // Moved under a row that's out (a switch changed the applets' height), or taller or shorter: at once.
+      // Moved under a row that's out (a switch changed the favorites' height), or taller or shorter: at once.
       if state.isVisible { view?.layoutMovedWhileOpen() }
     }
   }
@@ -693,7 +693,7 @@ final class WorkspaceRowController {
       if state.isVisible, !state.has(.workspaceDrag) { state.add(.workspaceDrag); apply() }
       return
     }
-    guard let session = app.sidebar.tabDrag, !session.movesGroup, app.sidebar.appletDrag == nil,
+    guard let session = app.sidebar.tabDrag, !session.movesGroup, app.sidebar.favoriteDrag == nil,
           state.suppressions.isEmpty, let p = sidebarPoint(windowTopLeft: point) else {
       // No longer a page that opens the row: a pending open is dropped.
       dragDwell?.cancel(); dragDwell = nil
@@ -707,7 +707,7 @@ final class WorkspaceRowController {
         guard let self else { return }
         self.dragDwell = nil
         // Still a page that can go to another workspace, still on the title (its last place in the drag).
-        guard let session = self.app.sidebar.tabDrag, !session.movesGroup, self.app.sidebar.appletDrag == nil,
+        guard let session = self.app.sidebar.tabDrag, !session.movesGroup, self.app.sidebar.favoriteDrag == nil,
               let last = self.lastDragPoint, self.identityFrame.contains(last) || self.iconFrame.contains(last) else { return }
         self.sampleSuppressions()
         guard self.state.suppressions.isEmpty else { return }

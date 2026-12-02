@@ -139,7 +139,7 @@ public enum DewSettings {
     .bool("third-party-cookies", section: "Websites", title: "Third-party cookies", .allowThirdPartyCookies),
     .bool("sign-in-prompts", section: "Websites", title: "Sign-in prompts", .allowSignInPrompts,
           keywords: "fedcm one tap google sign in with"),
-    .bool("peek-applet-links", section: "Websites", title: "Peek links from favorites", .peekAppletLinks),
+    .bool("peek-applet-links", section: "Websites", title: "Peek links from favorites", .peekFavoriteLinks),
     .bool("peek-locked-page-links", section: "Websites", title: "Peek links from pinned pages", .peekLockedPageLinks),
     .bool("local-projects", section: "Websites", title: "Show the project behind local pages", .localProjects,
           keywords: "localhost dev server folder project port"),

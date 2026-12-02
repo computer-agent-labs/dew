@@ -13,8 +13,8 @@ public enum TabDropResolver {
     case sectionChanged
     case movedToWorkspace
     case createdWorkspace
-    case pinnedAsApplet
-    case unpinnedApplet
+    case madeFavorite
+    case unfavorited
     case splitScreenToggled
     case attached
     /// Held on a page's row: a folder of them was made there (its rename starts), or they went into its folder.
@@ -391,31 +391,31 @@ public enum TabDropResolver {
     return .movedToWorkspace
   }
 
-  /// Drop on the applets: pins the dragged page (its subpages stay in the workspace).
+  /// Drop on the favorites: pins the dragged page (its subpages stay in the workspace).
   @discardableResult
-  public static func dropOnApplets(session: TabDragSession, actions: BrowserActions) -> Outcome {
+  public static func dropOnFavorites(session: TabDragSession, actions: BrowserActions) -> Outcome {
     guard let tab = session.draggingTab else { return .cancelled }
     tab.workspace?.liveState.selection = []
-    return actions.pinAsApplet(tab) ? .pinnedAsApplet : .cancelled
+    return actions.makeFavorite(tab) ? .madeFavorite : .cancelled
   }
 
-  /// An applet dragged off the tiles and released over `workspace`'s pages: it's unpinned where it was dropped — next to
+  /// A favorite dragged off the tiles and released over `workspace`'s pages: it's unpinned where it was dropped — next to
   /// the slot's page, a subpage when indented, in that page's section; on an empty section, in that section — not where
   /// it was before it was pinned (Unpin in the tile's menu does that). A workspace that can't take it
-  /// (`BrowserActions.canUnpinApplet`), or no place in it, leaves it pinned.
+  /// (`BrowserActions.canUnfavorite`), or no place in it, leaves it pinned.
   @discardableResult
-  public static func dropAppletOnList(_ session: TabDragSession, in workspace: Workspace, actions: BrowserActions) -> Outcome {
-    guard let tab = session.draggingTab, actions.canUnpinApplet(tab, into: workspace) else { return .cancelled }
+  public static func dropFavoriteOnList(_ session: TabDragSession, in workspace: Workspace, actions: BrowserActions) -> Outcome {
+    guard let tab = session.draggingTab, actions.canUnfavorite(tab, into: workspace) else { return .cancelled }
     var section: TabListSection?
     switch session.hoveredTarget {
     case .emptyArea(let s)?: section = s
-    case .workspace?, .newWorkspaceButton?, .splitScreen?, .pairWithMain?, .applets?: return .cancelled
+    case .workspace?, .newWorkspaceButton?, .splitScreen?, .pairWithMain?, .favorites?: return .cancelled
     case .folder(let id)?:
       guard let folder = workspace.folder(withID: id) else { return .cancelled }
-      actions.unpinApplet(tab, into: workspace)
-      guard !tab.isApplet else { return .cancelled }
+      actions.unfavorite(tab, into: workspace)
+      guard !tab.isFavorite else { return .cancelled }
       actions.move([tab], into: folder, divider: nil)
-      return .unpinnedApplet
+      return .unfavorited
     case .createPage?, .lockedSection?, nil: break
     }
     let slot = session.draggedPosition.flatMap { $0.tab.workspace === workspace ? $0 : nil }
@@ -429,8 +429,8 @@ public enum TabDropResolver {
       }
     }
     guard section != nil || slot != nil else { return .cancelled }
-    actions.unpinApplet(tab, into: workspace)
-    guard !tab.isApplet else { return .cancelled }
+    actions.unfavorite(tab, into: workspace)
+    guard !tab.isFavorite else { return .cancelled }
     if let section {
       if section == .side && !tab.displayInSideView { actions.toggleTabInSideView(tab) }
       // Main's drop area is under the hairline.
@@ -446,7 +446,7 @@ public enum TabDropResolver {
       settleLock(of: tab, at: slot, actions: actions)
       FolderLayout.normalize(workspace)
     }
-    return .unpinnedApplet
+    return .unfavorited
   }
 
   /// Drop on the "+" workspace button: a new workspace holding the roots (and their children), named for them
@@ -529,19 +529,19 @@ public enum TabDropResolver {
   }
 }
 
-/// Applet tile drag, to reorder the applets: the dragged tile takes the place under the
+/// Favorite tile drag, to reorder the favorites: the dragged tile takes the place under the
 /// pointer and the others shift along the grid (row by row); its set is reordered on drop. The tiles render
 /// `projected(_:)`, so the place under the pointer stays the dragged tile's while it rests there.
 @MainActor
 @Observable
-public final class AppletDragSession {
-  public let draggingApplet: BrowserTab
+public final class FavoriteDragSession {
+  public let draggingFavorite: BrowserTab
   /// The dragged tile's place in the projected set (0-based).
   public private(set) var targetIndex: Int
 
-  public init?(draggingApplet tab: BrowserTab) {
-    guard let scope = tab.appletScope, let index = tab.appletLibrary?.applets(in: scope).firstIndex(of: tab) else { return nil }
-    draggingApplet = tab
+  public init?(draggingFavorite tab: BrowserTab) {
+    guard let scope = tab.favoriteScope, let index = tab.favoriteLibrary?.favorites(in: scope).firstIndex(of: tab) else { return nil }
+    draggingFavorite = tab
     targetIndex = index
   }
 
@@ -553,16 +553,16 @@ public final class AppletDragSession {
     return true
   }
 
-  /// `applets` (the dragged tile's set) with the dragged tile at its target place.
-  public func projected(_ applets: [BrowserTab]) -> [BrowserTab] {
-    guard applets.contains(draggingApplet) else { return applets }
-    var out = applets.filter { $0 !== draggingApplet }
-    out.insert(draggingApplet, at: min(targetIndex, out.count))
+  /// `favorites` (the dragged tile's set) with the dragged tile at its target place.
+  public func projected(_ favorites: [BrowserTab]) -> [BrowserTab] {
+    guard favorites.contains(draggingFavorite) else { return favorites }
+    var out = favorites.filter { $0 !== draggingFavorite }
+    out.insert(draggingFavorite, at: min(targetIndex, out.count))
     return out
   }
 
   public func drop(in library: BrowserLibrary) {
-    library.moveApplet(draggingApplet, to: targetIndex)
+    library.moveFavorite(draggingFavorite, to: targetIndex)
   }
 }
 

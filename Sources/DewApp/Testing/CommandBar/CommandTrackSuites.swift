@@ -2359,7 +2359,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let originalLocator = importer.locator
         let originalOpener = importer.openSystemSettings
         let originalAuthorize = importer.authorizeFolder
-        let appletsBefore = app.library.applets(in: .shared)
+        let favoritesBefore = app.library.favorites(in: .shared)
         var opened: [URL] = []
         var asked: [URL] = []
         importer.locator = BrowserImportLocator(homeDirectory: home)
@@ -2375,7 +2375,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           for folder in [arcData, arcApp, ardiaData] {
             try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
           }
-          for applet in app.library.applets(in: .shared) where !appletsBefore.contains(where: { $0 === applet }) { app.library.removeApplet(applet) }
+          for favorite in app.library.favorites(in: .shared) where !favoritesBefore.contains(where: { $0 === favorite }) { app.library.removeFavorite(favorite) }
           importer.dismiss()
           importer.locator = originalLocator
           importer.openSystemSettings = originalOpener
@@ -2715,7 +2715,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           flow.selectedTypes = [.bookmarks]
           importer.startImport(flow)
           try await ctx.waitUntil("the panel is up", timeout: 5) { flow.access == .authorizingFolder }
-          system.env.modals.present(.appletPicker)
+          system.env.modals.present(.favoritePicker)
           // What the import view's onDisappear calls (on a test Mac it didn't run after the swap, nor after a plain
           // dismiss, so the spec doesn't rely on it).
           importer.importViewDidClose(flow)
@@ -2978,18 +2978,18 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app")
         let home = try FixtureSidebarHomes.make()
         let originalLocator = importer.locator
-        let appletsBefore = app.library.applets(in: .shared)
+        let favoritesBefore = app.library.favorites(in: .shared)
         ctx.givingBackEmptyHome(app: app)
         importer.locator = BrowserImportLocator(homeDirectory: home)
         ctx.onCleanup {
-          for applet in app.library.applets(in: .shared) where !appletsBefore.contains(where: { $0 === applet }) { app.library.removeApplet(applet) }
+          for favorite in app.library.favorites(in: .shared) where !favoritesBefore.contains(where: { $0 === favorite }) { app.library.removeFavorite(favorite) }
           importer.dismiss()
           importer.locator = originalLocator
           try? FileManager.default.removeItem(at: home)
         }
         for browser in [ImportBrowser.arc, .zen] {
           try await ctx.step("import \(browser.displayName)'s sidebar") {
-            let free = BrowserLibrary.maxApplets - app.library.applets(in: .shared).count
+            let free = BrowserLibrary.maxFavorites - app.library.favorites(in: .shared).count
             importer.presentImport(browser: browser)
             try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
             let flow = try ctx.unwrap(importer.currentFlow, "import flow")
@@ -3005,7 +3005,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
             let summary = try ctx.unwrap(flow.summary, "summary")
             ctx.expectEqual(summary.workspaces, 1, "the space → a workspace")
             ctx.expectEqual(summary.lockedPages, 2 + max(0, 2 - free), "pinned → locked pages (+ favorites past the applet places)")
-            ctx.expectEqual(summary.applets, min(2, free), "favorites → applets")
+            ctx.expectEqual(summary.favorites, min(2, free), "favorites → applets")
             let title = browser == .arc ? "Arc Work" : "Zen Work"
             let workspace = try ctx.unwrap(app.library.workspaces.first { $0.title == title }, "\(title) workspace")
             ctx.expectEqual(workspace.icon, "💼", "the space's icon")

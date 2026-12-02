@@ -65,18 +65,18 @@ public struct SetupChange {
     public var pages: [BrowserTab] { locked + entries.flatMap(\.pages) }
   }
 
-  public enum AppletItem {
-    /// An applet it already has.
+  public enum FavoriteItem {
+    /// A favorite it already has.
     case keep(BrowserTab)
-    /// A page that becomes an applet (it leaves its workspace).
+    /// A page that becomes a favorite (it leaves its workspace).
     case page(BrowserTab)
-    /// A site the person has, opened as a new applet.
+    /// A site the person has, opened as a new favorite.
     case site(host: String, url: URL)
-    /// A bookmark, copied as a new applet (its tab, made on Apply; `SetupChange.made`).
+    /// A bookmark, copied as a new favorite (its tab, made on Apply; `SetupChange.made`).
     case bookmark(BrowserTab)
   }
 
-  /// A page setup makes from a bookmark (`b…`): a new tab, unloaded, that Apply puts in its workspace (or applet set).
+  /// A page setup makes from a bookmark (`b…`): a new tab, unloaded, that Apply puts in its workspace (or favorite set).
   /// The bookmark stays on Shelves as it is.
   public struct MadePage {
     public let tab: BrowserTab
@@ -86,12 +86,12 @@ public struct SetupChange {
     public let ref: String
   }
 
-  public struct AppletSetTarget {
-    public let scope: AppletScope
+  public struct FavoriteSetTarget {
+    public let scope: FavoriteScope
     /// Its profile's name.
     public let name: String
-    public let items: [AppletItem]
-    /// Applets it has that the plan leaves out: they go back to their workspace as pages (never closed).
+    public let items: [FavoriteItem]
+    /// Favorites it has that the plan leaves out: they go back to their workspace as pages (never closed).
     public let removed: [BrowserTab]
     public let why: String?
   }
@@ -108,12 +108,12 @@ public struct SetupChange {
   /// Every workspace setup can see, top to bottom, as they will be (`w…` / `n…`).
   public internal(set) var order: [String] = []
   public internal(set) var titles: [(page: BrowserTab, title: String)] = []
-  public internal(set) var applets: [AppletSetTarget] = []
+  public internal(set) var favorites: [FavoriteSetTarget] = []
   public internal(set) var rules: [RuleTarget] = []
   public internal(set) var archive: [Workspace] = []
   /// What Dew changed in the plan rather than refuse it ("Clients had 2 pages: kept them loose"), for the planner.
   public internal(set) var notes: [String] = []
-  /// The pages and applets it makes from bookmarks.
+  /// The pages and favorites it makes from bookmarks.
   public internal(set) var made: [MadePage] = []
 
   /// Whether `tab` is one setup makes from a bookmark.
@@ -125,13 +125,13 @@ public struct SetupChange {
   /// Workspaces made.
   public var newWorkspaces: Int { workspaces.filter(\.isNew).count }
 
-  /// Pages it makes from bookmarks in workspaces (not applets): counted apart from moves.
+  /// Pages it makes from bookmarks in workspaces (not favorites): counted apart from moves.
   public var newPages: Int {
     let made = Set(self.made.map { ObjectIdentifier($0.tab) })
     return workspaces.reduce(0) { $0 + $1.pages.filter { made.contains(ObjectIdentifier($0)) }.count }
   }
 
-  /// Pages that end up in another workspace than now (applets made from pages included).
+  /// Pages that end up in another workspace than now (favorites made from pages included).
   public var movedPages: Int {
     var moved = 0
     for target in workspaces {
@@ -140,7 +140,7 @@ public struct SetupChange {
         return ws.id != target.id
       }.count
     }
-    return moved + applets.flatMap(\.items).filter { if case .page = $0 { true } else { false } }.count
+    return moved + favorites.flatMap(\.items).filter { if case .page = $0 { true } else { false } }.count
   }
 
   /// Folders it makes, or moves to another workspace.
@@ -154,12 +154,12 @@ public struct SetupChange {
     }
   }
 
-  /// Applets it adds (pages and sites).
-  public var addedApplets: Int {
-    applets.flatMap(\.items).filter { if case .keep = $0 { false } else { true } }.count
+  /// Favorites it adds (pages and sites).
+  public var addedFavorites: Int {
+    favorites.flatMap(\.items).filter { if case .keep = $0 { false } else { true } }.count
   }
 
   public var isEmpty: Bool {
-    workspaces.isEmpty && titles.isEmpty && applets.isEmpty && rules.isEmpty && archive.isEmpty
+    workspaces.isEmpty && titles.isEmpty && favorites.isEmpty && rules.isEmpty && archive.isEmpty
   }
 }

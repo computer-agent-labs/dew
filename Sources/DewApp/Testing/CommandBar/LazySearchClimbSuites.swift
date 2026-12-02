@@ -40,7 +40,7 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
           // Posted events: give the queue a moment before checking.
           await ctx.sleep(0.2)
           ctx.expect(!env.recentPages.isOpen, "Escape cancels before Control is released")
-          let order = RecentPagesSwitcher.ordered(tabs: env.context.tabs, applets: env.context.appletIDs.compactMap(env.context.tab),
+          let order = RecentPagesSwitcher.ordered(tabs: env.context.tabs, favorites: env.context.favoriteIDs.compactMap(env.context.tab),
             workspaces: env.context.workspaces,
             currentWorkspaceID: env.context.currentWorkspaceID, activeTabID: env.context.activeTabID)
           let expected = order.count > 1 ? order[1].id : order.first?.id
@@ -502,7 +502,7 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
         }
 
         try await ctx.step("app scopes: places found per app") {
-          for app in AppletCatalog.all {
+          for app in FavoriteCatalog.all {
             let places = AppScopes.places(appID: app.id, history: snapshot.history, tabs: snapshot.tabs, limit: 500)
             guard !places.isEmpty else { continue }
             report.appPlaces[app.id] = Dictionary(grouping: places, by: \.kind).mapValues(\.count)
@@ -631,9 +631,9 @@ final class LazySearchClimbBar {
   }
 
   /// Slack if the profile has places in it, else the catalog app with the most.
-  static func appWithPlaces(_ snapshot: LazySearchSnapshot) -> AppletCatalog.App? {
-    var best: (app: AppletCatalog.App, count: Int)?
-    for app in AppletCatalog.all {
+  static func appWithPlaces(_ snapshot: LazySearchSnapshot) -> FavoriteCatalog.App? {
+    var best: (app: FavoriteCatalog.App, count: Int)?
+    for app in FavoriteCatalog.all {
       let count = AppScopes.places(appID: app.id, history: snapshot.history, tabs: snapshot.tabs).count
       if app.id == "slack", count >= 3 { return app }
       if count > (best?.count ?? 2) { best = (app, count) }
@@ -714,7 +714,7 @@ struct LazySearchClimbReport: Codable {
       case .reword: kind = "reword"; target = "reword"
       case .omnibox: kind = "extension"; target = "extension:\(option.title)"
       case .ask: kind = "ask"; target = "ask"
-      case .applet(let id): kind = "applet"; target = "tab:\(id.uuidString)"
+      case .favorite(let id): kind = "applet"; target = "tab:\(id.uuidString)"
       case .folder(let id): kind = "folder"; target = "folder:\(id.uuidString)"
       case .setUpHindsight: kind = "hindsight"; target = "hindsight"
       case .enterMode(let mode):

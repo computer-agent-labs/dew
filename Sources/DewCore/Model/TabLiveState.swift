@@ -236,20 +236,20 @@ public final class TabLiveState {
   /// The tab was opened by another tab (window.open/_blank): "back" closes it and returns to the opener.
   public weak var opener: BrowserTab?
   /// What its pane showed when this New Page took it (⌘T, the New Page button, a folder's New Page): the page, the
-  /// applet open over it, and the pane that had the keyboard. Esc on its command bar, or anything else that takes the
+  /// favorite open over it, and the pane that had the keyboard. Esc on its command bar, or anything else that takes the
   /// unused New Page away while it's shown, goes back there, not to the next page of the list
   /// (`BrowserActions.goToSubsequentTabAfterRemoving`).
   public weak var shownBeforeNewPage: BrowserTab?
   /// Where Q was pressed, for the New Page it opened in Quick (`BrowserActions.openQuick`): Esc on it goes back there,
-  /// its workspace (and window) and the applet open over it. Only that page has one, and only while it's unused: a New
+  /// its workspace (and window) and the favorite open over it. Only that page has one, and only while it's unused: a New
   /// Page made in Quick any other way has none.
   public struct QuickSource {
     public weak var workspace: Workspace?
-    public weak var applet: BrowserTab?
-    public init(workspace: Workspace?, applet: BrowserTab?) { self.workspace = workspace; self.applet = applet }
+    public weak var favorite: BrowserTab?
+    public init(workspace: Workspace?, favorite: BrowserTab?) { self.workspace = workspace; self.favorite = favorite }
   }
   @ObservationIgnored public var quickSource: QuickSource?
-  public weak var appletBeforeNewPage: BrowserTab?
+  public weak var favoriteBeforeNewPage: BrowserTab?
   public var focusBeforeNewPage: FocusedPane?
   /// A Side New Page: what the window's right panel showed when it took it (Dew Agent, Downloads, hidden…).
   public var panelBeforeNewPage: RightPanelShown?

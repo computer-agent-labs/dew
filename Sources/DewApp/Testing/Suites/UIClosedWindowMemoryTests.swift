@@ -56,9 +56,9 @@ enum ClosedWindowMemory {
     return out
   }
 
-  /// Every loaded page's and applet's renderer processes.
+  /// Every loaded page's and favorite's renderer processes.
   static func liveRendererPIDs(_ app: AppState) async -> Set<Int32> {
-    let tabs = (app.library.workspaces + app.library.archivedWorkspaces).flatMap(\.tabs) + app.library.allApplets
+    let tabs = (app.library.workspaces + app.library.archivedWorkspaces).flatMap(\.tabs) + app.library.allFavorites
     return await rendererPIDs(app, tabs).values.reduce(into: Set<Int32>()) { $0.formUnion($1) }
   }
 
@@ -295,7 +295,7 @@ enum ClosedWindowMemory {
       // Freeing that site's other pages must let it go; otherwise it's a leak.
       let siteOf = { (tab: BrowserTab) -> String? in tab.url?.host()?.split(separator: ".").suffix(2).joined(separator: ".") }
       let stragglerSites = Set(closedPages.filter { (pidsBefore[$0.id] ?? []).contains(where: running.contains) }.compactMap(siteOf))
-      let loaded = (app.library.workspaces.flatMap(\.tabs) + app.library.allApplets).filter(\.isLoaded)
+      let loaded = (app.library.workspaces.flatMap(\.tabs) + app.library.allFavorites).filter(\.isLoaded)
       let sameSite = loaded.filter { siteOf($0).map(stragglerSites.contains) ?? false }
       ctx.metric("after.stragglers", Double(running.count), unit: "count")
       ctx.metric("after.stragglers_same_site_loaded_pages", Double(sameSite.count), unit: "count")

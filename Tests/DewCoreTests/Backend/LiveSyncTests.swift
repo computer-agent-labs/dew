@@ -366,8 +366,8 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     a.library.addProfile(profile)
     let mail = Fixture.workspace("Mail", in: a.library)
     mail.profileID = profile.id
-    let applet = BrowserTab(url: URL(string: "https://calendar.example")!, title: "Calendar")
-    a.library.insertApplet(applet, in: .shared)
+    let favorite = BrowserTab(url: URL(string: "https://calendar.example")!, title: "Calendar")
+    a.library.insertFavorite(favorite, in: .shared)
     let site = PagePreference(host: "www.news.example")
     site.zoomFactor = 1.25
     a.library.addPagePreference(site)
@@ -390,7 +390,7 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     XCTAssertEqual(b.page("Other")?.membership, FolderMembership(folderID: folder.id, dividerID: divider.id))
     XCTAssertEqual(b.library.profile(withID: profile.id)?.name, "Client")
     XCTAssertEqual(b.workspace("Mail")?.profileID, profile.id)
-    XCTAssertEqual(b.library.applets(in: .shared).map(\.title), ["Calendar"])
+    XCTAssertEqual(b.library.favorites(in: .shared).map(\.title), ["Calendar"])
     XCTAssertEqual(b.library.pagePreferences.first { $0.host == "news.example" }?.zoomFactor, 1.25)
     XCTAssertEqual(b.library.linkRules.map(\.text), ["github.com"])
     XCTAssertFalse(a.live.state.hasPending)

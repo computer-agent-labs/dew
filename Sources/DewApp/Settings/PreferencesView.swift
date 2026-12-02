@@ -1124,7 +1124,7 @@ enum GeneralPreferences {
                            control: .toggle(id: "Preview URL", disabled: false, disabledValue: false, get: { ctx.boolPreference(.showLinksOnHover) },
                                             set: { ctx.setBoolPreference(.showLinksOnHover, $0) })),
           Settings.Row(title: "Peek links from favorites", subtitle: "Links to other sites show over the favorite. ⌘-click opens them as a page.",
-                           control: pref(.peekAppletLinks)),
+                           control: pref(.peekFavoriteLinks)),
           Settings.Row(title: "Peek links from pinned pages", subtitle: "Links to other sites show over the pinned page. ⌘-click opens them as a page.",
                            control: pref(.peekLockedPageLinks)),
         ]),

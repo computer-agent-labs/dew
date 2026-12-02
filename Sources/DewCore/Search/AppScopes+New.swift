@@ -16,7 +16,7 @@ extension AppScopes {
     AppScope(appID, kinds: ["Chat"], search: search, actions: [AppAction("New chat", newChat, symbol: "square.and.pencil")]) { url, title in
       let path = segments(url)
       let name = appNames.reduce(plain(title)) { cleanTitle($0, appName: $1) }
-      guard site(url) == AppletCatalog.normalizedHost(host), let marker = path.firstIndex(where: markers.contains), path.count > marker + 1,
+      guard site(url) == FavoriteCatalog.normalizedHost(host), let marker = path.firstIndex(where: markers.contains), path.count > marker + 1,
             !name.isEmpty, !appNames.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) else { return nil }
       return found("Chat", name, nil, address(host, Array(path.prefix(marker + 2))))
     }

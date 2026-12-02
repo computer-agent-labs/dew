@@ -264,7 +264,7 @@ final class NowPlayingCard: NSView {
     let dark = ColorMath.isDark(appearance)
     let shown = self.shown
     let radius = Metrics.tabRowCornerRadius
-    // `EmbossedCardBackground`: the frame's glass in the card's corners, else the applet tiles' light chip; embossed.
+    // `EmbossedCardBackground`: the frame's glass in the card's corners, else the favorite tiles' light chip; embossed.
     if shown.glassFrame {
       let view = glass ?? {
         let view = GlassView()

@@ -1,9 +1,9 @@
 import AppKit
 import DewCore
 
-/// The previews a dragged workspace tile and a dragged applet hang from the cursor with, for the drag panel
+/// The previews a dragged workspace tile and a dragged favorite hang from the cursor with, for the drag panel
 /// (`DragPreviewPanel.show`): each is the panel's whole size with its tile placed in it: the workspace tile at the top,
-/// centred across; the applet's, its panel's own size, filling it.
+/// centred across; the favorite's, its panel's own size, filling it.
 @MainActor
 enum Group2DragPreviews {
   struct Preview {
@@ -18,17 +18,17 @@ enum Group2DragPreviews {
     return Preview(view: WorkspaceDragPreview(app: app, workspace: workspace, panel: size), size: size, cursorOffsetFromTop: 18)
   }
 
-  /// An applet: its tile as wide as it is in the grid, 20 pt down, the panel 40 pt larger each way for its shadow.
-  static func applet(_ tab: BrowserTab, app: AppState) -> Preview {
-    let applets = tab.appletScope.map { app.library.applets(in: $0) } ?? []
-    let place = applets.firstIndex(of: tab) ?? 0
-    let width = app.sidebar.dropFrames.applets.map { section -> CGFloat in
-      let places = AppletGrid.places(applets: applets.count, width: section.width)
-      return AppletGrid.frames(places: places, width: section.width).dropFirst(place).first?.width ?? 72
+  /// A favorite: its tile as wide as it is in the grid, 20 pt down, the panel 40 pt larger each way for its shadow.
+  static func favorite(_ tab: BrowserTab, app: AppState) -> Preview {
+    let favorites = tab.favoriteScope.map { app.library.favorites(in: $0) } ?? []
+    let place = favorites.firstIndex(of: tab) ?? 0
+    let width = app.sidebar.dropFrames.favorites.map { section -> CGFloat in
+      let places = FavoriteGrid.places(favorites: favorites.count, width: section.width)
+      return FavoriteGrid.frames(places: places, width: section.width).dropFirst(place).first?.width ?? 72
     } ?? 72
-    let size = CGSize(width: width + 40, height: AppletGrid.tileHeight + 40)
-    return Preview(view: AppletDragPreview(app: app, tab: tab, width: width, panel: size), size: size,
-                   cursorOffsetFromTop: 20 + AppletGrid.tileHeight / 2)
+    let size = CGSize(width: width + 40, height: FavoriteGrid.tileHeight + 40)
+    return Preview(view: FavoriteDragPreview(app: app, tab: tab, width: width, panel: size), size: size,
+                   cursorOffsetFromTop: 20 + FavoriteGrid.tileHeight / 2)
   }
 }
 
@@ -151,26 +151,26 @@ final class WorkspaceDragPreview: NSView {
   }
 }
 
-/// `AppletDragPreviewView`: the applet's favicon (18 pt, r3.8) on its tile's surface (a light chip, white at 42 % / 6 %
-/// dark, the applets' tint at 14 %, in the applets' emboss), as wide as in the grid, 20 pt down.
+/// `FavoriteDragPreviewView`: the favorite's favicon (18 pt, r3.8) on its tile's surface (a light chip, white at 42 % / 6 %
+/// dark, the favorites' tint at 14 %, in the favorites' emboss), as wide as in the grid, 20 pt down.
 @MainActor
-final class AppletDragPreview: NSView {
+final class FavoriteDragPreview: NSView {
   private let app: AppState
   private let tileFrame: CGRect
   private let chip = StillShapeLayer()
   private let tint = StillShapeLayer()
   private let emboss = Emboss()
   private let favicon: Favicon
-  /// `appletTint`'s accent, kept from its observation: `layout()` reads only this.
+  /// `favoriteTint`'s accent, kept from its observation: `layout()` reads only this.
   private var accent = NSColor.clear
   private var observation: StateObservation?
 
   init(app: AppState, tab: BrowserTab, width: CGFloat, panel: CGSize) {
     self.app = app
     // The content (the tile 20 pt down) centred in the panel.
-    let content = CGSize(width: width, height: AppletGrid.tileHeight + 20)
+    let content = CGSize(width: width, height: FavoriteGrid.tileHeight + 20)
     let origin = CGPoint(x: (panel.width - content.width) / 2, y: (panel.height - content.height) / 2)
-    tileFrame = CGRect(x: origin.x, y: origin.y + 20, width: width, height: AppletGrid.tileHeight)
+    tileFrame = CGRect(x: origin.x, y: origin.y + 20, width: width, height: FavoriteGrid.tileHeight)
     favicon = Favicon(app: app)
     super.init(frame: CGRect(origin: .zero, size: panel))
     wantsLayer = true
@@ -207,7 +207,7 @@ final class AppletDragPreview: NSView {
     chip.fillColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.42).cgColor
     tint.frame = bounds
     tint.path = path
-    // `appletTint`: the accent in Magic, else Main's colour (the accent).
+    // `favoriteTint`: the accent in Magic, else Main's colour (the accent).
     tint.fillColor = accent.opacity(0.14).cgColor(in: appearance)
     emboss.update(rect: tileFrame, cornerRadius: radius, dark: dark, isOn: true)
     favicon.frame = CGRect(x: tileFrame.midX - 9, y: tileFrame.midY - 9, width: 18, height: 18)

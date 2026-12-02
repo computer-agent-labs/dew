@@ -130,7 +130,7 @@ final class ScriptWindow: NSObject {
     }
   }
 
-  /// 1-based, among `tabs`; 0 when the main page isn't one of them (a New Page in the command bar, an applet).
+  /// 1-based, among `tabs`; 0 when the main page isn't one of them (a New Page in the command bar, a favorite).
   @objc var activeTabIndex: Int {
     get {
       guard let id = state?.primaryTabID, let index = tabs.firstIndex(where: { $0.id == id }) else { return 0 }

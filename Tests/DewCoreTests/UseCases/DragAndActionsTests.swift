@@ -79,7 +79,7 @@ final class TabDragRulesTests: XCTestCase {
     let one = Fixture.workspace("One", in: library)
     let a = tab("a"); let b = tab("b"); tab("c")
     let s = TabDragSession(draggingTab: ws.tabs[2])
-    for target in [SidebarDropTarget.workspace(one.id), .newWorkspaceButton, .applets, .emptyArea(.side), .splitScreen(toSide: true)] {
+    for target in [SidebarDropTarget.workspace(one.id), .newWorkspaceButton, .favorites, .emptyArea(.side), .splitScreen(toSide: true)] {
       s.updateVertical(over: a, fractionY: 0.2)
       XCTAssertEqual(s.draggedPosition, DropSlot(tab: a, above: true))
       XCTAssertNil(s.hoveredTarget, "the slot is the target")
@@ -1495,31 +1495,31 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertTrue(effects.undoStack.isEmpty, "cancelling Q creates no undo entries")
   }
 
-  /// Q from an applet, cancelled: the applet is open again over its workspace, not the page under it.
-  func testCancelledQReturnsToTheAppletItWasPressedOn() {
+  /// Q from a favorite, cancelled: the favorite is open again over its workspace, not the page under it.
+  func testCancelledQReturnsToTheFavoriteItWasPressedOn() {
     let a = tab("a")
     actions.goToTab(a)
-    let applet = actions.addApplet(url: URL(string: "https://linear.app")!, open: true)!
-    XCTAssertTrue(library.activeApplet === applet)
+    let favorite = actions.addFavorite(url: URL(string: "https://linear.app")!, open: true)!
+    XCTAssertTrue(library.activeFavorite === favorite)
     let fresh = actions.openQuick()!
-    XCTAssertNil(library.activeApplet)
+    XCTAssertNil(library.activeFavorite)
     actions.discardNewPage(fresh)
     XCTAssertTrue(library.currentWorkspace === ws)
-    XCTAssertTrue(library.activeApplet === applet)
+    XCTAssertTrue(library.activeFavorite === favorite)
     XCTAssertTrue(ws.primaryTab === a, "the page under it is as it was")
   }
 
-  /// From a page: no applet opens on the way back.
-  func testCancelledQPressedOnAPageOpensNoApplet() {
+  /// From a page: no favorite opens on the way back.
+  func testCancelledQPressedOnAPageOpensNoFavorite() {
     let a = tab("a")
-    let applet = actions.addApplet(url: URL(string: "https://linear.app")!, open: true)!
+    let favorite = actions.addFavorite(url: URL(string: "https://linear.app")!, open: true)!
     actions.goToTab(a)
-    XCTAssertNil(library.activeApplet)
+    XCTAssertNil(library.activeFavorite)
     let fresh = actions.openQuick()!
     actions.discardNewPage(fresh)
     XCTAssertTrue(library.currentWorkspace === ws)
-    XCTAssertNil(library.activeApplet)
-    XCTAssertTrue(applet.isApplet)
+    XCTAssertNil(library.activeFavorite)
+    XCTAssertTrue(favorite.isFavorite)
   }
 
   /// ⌥J ×3, a second apart, then ⌘Z: back where the run started, in one step. A pause past the window starts another.

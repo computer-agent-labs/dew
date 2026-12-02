@@ -1427,7 +1427,7 @@ final class ImportFlow {
     for scan in scans { combined.counts.merge(scan.counts, uniquingKeysWith: +) }
     let sidebars = scans.compactMap(\.spaces)
     if !sidebars.isEmpty {
-      combined.spaces = ImportedSidebar(workspaces: sidebars.flatMap(\.workspaces), applets: sidebars.flatMap(\.applets))
+      combined.spaces = ImportedSidebar(workspaces: sidebars.flatMap(\.workspaces), favorites: sidebars.flatMap(\.favorites))
     }
     scan = combined
     for index in kinds.indices { kinds[index].count = combined.counts[kinds[index].type] ?? uncounted(kinds[index].type) }
@@ -1635,7 +1635,7 @@ extension BrowserImportSummary {
     result.lockedPages += other.lockedPages
     result.folders += other.folders
     result.sidePages += other.sidePages
-    result.applets += other.applets
+    result.favorites += other.favorites
     result.cookies += other.cookies
     result.passwords += other.passwords
     result.extensions = ImportedExtension.merging(result.extensions, other.extensions)

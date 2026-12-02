@@ -678,7 +678,7 @@ final class HintPresenter {
     guard let broom = HintAnchors.visibleFrame(.tidyBroom, in: window), let height = window.contentView?.bounds.height else { return nil }
     let actions = CGRect(x: broom.minX, y: height - broom.maxY, width: broom.width, height: broom.height)
     let titleTop = actions.minY - Sidebar.titleToActions - Metrics.tabPillHeight
-    let bands = [titleTop - Sidebar.appletsToTitle / 2 + 5.5, actions.maxY + Sidebar.actionsToFirstPage / 2]
+    let bands = [titleTop - Sidebar.favoritesToTitle / 2 + 5.5, actions.maxY + Sidebar.actionsToFirstPage / 2]
     if nearest { return bands.min { abs($0 - rail.midY) < abs($1 - rail.midY) } }
     return bands.first { $0 >= rail.minY + 16 && $0 <= rail.maxY - 16 }
   }

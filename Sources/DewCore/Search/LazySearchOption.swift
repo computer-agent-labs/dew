@@ -6,8 +6,8 @@ public enum LazySearchAction: Equatable, Sendable {
   case historyItem(url: URL, openTabID: UUID?, pendingDeletion: Bool)
   case tab(id: UUID, pendingDeletion: Bool)
   case workspace(UUID)
-  /// An applet of the current workspace's set, offered in ⌥⌘N's bar: shown in a mini-window, as an open page is.
-  case applet(UUID)
+  /// A favorite of the current workspace's set, offered in ⌥⌘N's bar: shown in a mini-window, as an open page is.
+  case favorite(UUID)
   /// A sidebar folder: opens it.
   case folder(UUID)
   case goTo(String)
@@ -45,7 +45,7 @@ public enum LazySearchAction: Equatable, Sendable {
   case answerAgent(id: String, done: Bool, reply: String?)
   /// One agent's scope: stops it (its commands refused) or lets it go on.
   case stopAgent(id: String, stop: Bool)
-  /// A row of a web app's scope (`AppScopes`: a place, its search, an action): opened in the app's applet in this
+  /// A row of a web app's scope (`AppScopes`: a place, its search, an action): opened in the app's favorite in this
   /// workspace, else a new page; a place already open in a page here jumps to it (`LazySearchModel.appTarget`).
   case openInApp(url: URL, appID: String)
   /// The suggestion Dew offers (`Suggestions`): takes it.
@@ -59,7 +59,7 @@ public enum LazySearchAction: Equatable, Sendable {
     case .historyItem(_, let tabID, let pending): return tabID == nil ? "Go" : pending ? "Open" : "Jump"
     case .tab: return "Jump"
     case .workspace: return "Jump"
-    case .applet: return "Jump"
+    case .favorite: return "Jump"
     case .folder: return "Open"
     case .goTo: return "Go"
     case .search: return "Search"
@@ -89,7 +89,7 @@ public enum LazySearchAction: Equatable, Sendable {
     case .historyItem: return "historyItem"
     case .tab: return "tab"
     case .workspace: return "workspace"
-    case .applet: return "applet"
+    case .favorite: return "applet"
     case .folder: return "folder"
     case .goTo: return "goTo"
     case .search: return "search"
@@ -231,10 +231,10 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
     }
   }
 
-  /// The web app this row's page belongs to (the applet catalog's), whose places Tab lists.
-  public var appScope: AppletCatalog.App? {
+  /// The web app this row's page belongs to (the favorite catalog's), whose places Tab lists.
+  public var appScope: FavoriteCatalog.App? {
     switch action {
-    case .historyItem, .historyVisit, .tab, .goTo, .applet: return AppScopes.app(for: url)
+    case .historyItem, .historyVisit, .tab, .goTo, .favorite: return AppScopes.app(for: url)
     default: return nil
     }
   }
@@ -258,7 +258,7 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
     // No Replace in History: ⇧ opens in Split Screen, else a new page.
     case .historyVisit: return [.side]
     case .historyItem, .tab, .search, .goTo, .omnibox, .pasteAndGo, .openInApp: return .all
-    case .workspace, .applet, .folder, .setUpHindsight, .copyAnswer, .setting, .askHelp, .report, .ask, .enterMode, .settings,
+    case .workspace, .favorite, .folder, .setUpHindsight, .copyAnswer, .setting, .askHelp, .report, .ask, .enterMode, .settings,
          .answerAgent, .stopAgent, .suggestion: return []
     case .command, .reword, .askDew: return [.side]
     case .optionFilter(let filter): return filter == .ai ? [] : [.side]

@@ -18,7 +18,7 @@ public enum OnboardingImportStage: String, Sendable {
   case pick, profiles, what, importing, done
 }
 
-/// The setup's pages and where it is among them. The path skips Pick your apps when the import brought applets (Arc's
+/// The setup's pages and where it is among them. The path skips Pick your apps when the import brought favorites (Arc's
 /// favorites, Zen's essentials), so the step dots count 10 there and 11 when apps show. Continue runs the page's gate (the
 /// default-browser prompt) and moves on; back is the header's chevron; the last page completes.
 @MainActor
@@ -30,7 +30,7 @@ public final class OnboardingModel {
   public var importStage: OnboardingImportStage = .pick {
     didSet { if importStage != .pick { isBack = false } }
   }
-  /// Pick your apps is on the path: the import didn't bring applets, or there was no import ("Start fresh").
+  /// Pick your apps is on the path: the import didn't bring favorites, or there was no import ("Start fresh").
   public var showsApps = true
   /// The short setup of an account set up on another Mac with a synced library: the default browser and the welcome
   /// (its library, look and basics arrive by sync). Set before the first page moves (`takeShortPath`).

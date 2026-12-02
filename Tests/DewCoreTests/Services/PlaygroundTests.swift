@@ -229,7 +229,7 @@ final class PlaygroundTests: XCTestCase {
     rig.actions.moveTab(practice, to: rig.home)
     XCTAssertTrue(practice.workspace === playground, "a move is refused")
     XCTAssertNil(rig.actions.duplicateTab(practice, in: rig.home), "and so is a copy elsewhere")
-    XCTAssertFalse(rig.actions.canPinAsApplet(practice), "nor an applet")
+    XCTAssertFalse(rig.actions.canMakeFavorite(practice), "nor an applet")
     XCTAssertEqual(rig.home.tabs.map(\.title), ["A"])
     XCTAssertTrue(rig.effects.undos.isEmpty && rig.effects.toasts.isEmpty)
     // A page of the person's own moves as ever; so does a practice page they took somewhere else.

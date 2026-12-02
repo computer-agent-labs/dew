@@ -26,7 +26,7 @@ final class ProfilesTests: XCTestCase {
     XCTAssertEqual(library.defaultProfileID, BrowserProfile.personalID)
     XCTAssertNil(home.profileID)
     XCTAssertEqual(home.persistentProfile, .shared)
-    XCTAssertEqual(home.appletScope, .shared)
+    XCTAssertEqual(home.favoriteScope, .shared)
   }
 
   func testSeparateProfilesGivesAWorkspaceAProfileOfItsOwnNamedAfterIt() {
@@ -58,15 +58,15 @@ final class ProfilesTests: XCTestCase {
     XCTAssertEqual(library.profileListedWorkspaces(onProfile: BrowserProfile.personalID), [home])
   }
 
-  func testWorkspacesOnOneProfileShareItsCookiesAndApplets() {
+  func testWorkspacesOnOneProfileShareItsCookiesAndFavorites() {
     let work = actions.createProfile(name: "Work")
     let a = Fixture.workspace("A", in: library), b = Fixture.workspace("B", in: library)
     actions.setProfile(work.id, for: a)
     actions.setProfile(work.id, for: b)
     XCTAssertEqual(a.persistentProfile, .isolated(id: work.id.uuidString))
     XCTAssertEqual(a.persistentProfile, b.persistentProfile)
-    XCTAssertEqual(a.appletScope, .profile(work.id))
-    XCTAssertEqual(a.appletScope, b.appletScope)
+    XCTAssertEqual(a.favoriteScope, .profile(work.id))
+    XCTAssertEqual(a.favoriteScope, b.favoriteScope)
     XCTAssertEqual(library.workspaces(onProfile: work.id), [a, b])
     XCTAssertEqual(library.workspaces(onProfile: BrowserProfile.personalID), [home])
     XCTAssertEqual(effects.profileChanges, [a, b], "their open pages move to the profile")
@@ -107,7 +107,7 @@ final class ProfilesTests: XCTestCase {
     actions.setProfile(work.id, for: home)
     actions.editWorkspace(home, isPrivate: true, userInitiated: false)
     XCTAssertNil(home.persistentProfile)
-    XCTAssertEqual(home.appletScope, .shared)
+    XCTAssertEqual(home.favoriteScope, .shared)
     XCTAssertEqual(home.profileID, work.id)
     actions.editWorkspace(home, ownProfile: false, userInitiated: false)
     XCTAssertEqual(home.profileID, work.id, "Separate Profiles is ignored while incognito")
@@ -125,17 +125,17 @@ final class ProfilesTests: XCTestCase {
     XCTAssertEqual(home.profileID, second.id)
   }
 
-  func testLinksOfAPersonalAppletOpenOnPersonalWhateverTheDefault() throws {
+  func testLinksOfAPersonalFavoriteOpenOnPersonalWhateverTheDefault() throws {
     let work = actions.createProfile(name: "Work")
     actions.setDefaultProfile(work.id)
     actions.setProfile(work.id, for: home)
-    let applet = BrowserTab(url: URL(string: "https://mail.example")!, title: "Mail")
-    library.insertApplet(applet, in: .shared)
-    let ws = try XCTUnwrap(actions.workspace(forLinksOf: applet), "no workspace on Personal: Quick")
+    let favorite = BrowserTab(url: URL(string: "https://mail.example")!, title: "Mail")
+    library.insertFavorite(favorite, in: .shared)
+    let ws = try XCTUnwrap(actions.workspace(forLinksOf: favorite), "no workspace on Personal: Quick")
     XCTAssertTrue(ws.isQuick, "pages without a home go to Quick")
     XCTAssertNil(ws.profileID, "on the applet's profile, not the default")
-    XCTAssertEqual(ws.appletScope, .shared)
-    XCTAssertTrue(actions.workspace(forLinksOf: applet) === ws, "the same Quick each time, not a new workspace")
+    XCTAssertEqual(ws.favoriteScope, .shared)
+    XCTAssertTrue(actions.workspace(forLinksOf: favorite) === ws, "the same Quick each time, not a new workspace")
     XCTAssertEqual(library.workspaces.filter(\.isQuick).count, 1)
   }
 
@@ -154,7 +154,7 @@ final class ProfilesTests: XCTestCase {
     XCTAssertEqual(library.profile(withID: work.id)?.color, .pink)
   }
 
-  func testDeletingAProfileMovesItsWorkspacesAndAppletsAndDeletesItsData() {
+  func testDeletingAProfileMovesItsWorkspacesAndFavoritesAndDeletesItsData() {
     let work = actions.createProfile(name: "Work")
     let side = actions.createProfile(name: "Side")
     actions.setDefaultProfile(side.id)
@@ -163,23 +163,23 @@ final class ProfilesTests: XCTestCase {
     actions.setProfile(work.id, for: b)
     library.archiveForTest(b)
     library.currentWorkspace = a
-    let mail = actions.addApplet(url: URL(string: "https://mail.example")!, open: true)
-    XCTAssertEqual(mail?.appletScope, .profile(work.id))
-    XCTAssertTrue(library.activeApplet === mail)
+    let mail = actions.addFavorite(url: URL(string: "https://mail.example")!, open: true)
+    XCTAssertEqual(mail?.favoriteScope, .profile(work.id))
+    XCTAssertTrue(library.activeFavorite === mail)
 
     actions.deleteProfile(work.id)
     XCTAssertNil(library.profile(withID: work.id))
     XCTAssertEqual(a.profileID, side.id, "to the default profile")
     XCTAssertEqual(b.profileID, side.id, "archived ones too")
-    XCTAssertEqual(library.applets(in: .profile(side.id)).map { $0.url?.host() }, ["mail.example"])
-    XCTAssertNil(library.activeApplet, "the open applet closed")
+    XCTAssertEqual(library.favorites(in: .profile(side.id)).map { $0.url?.host() }, ["mail.example"])
+    XCTAssertNil(library.activeFavorite, "the open applet closed")
     XCTAssertTrue(effects.unloaded.contains { $0 === mail })
     XCTAssertEqual(effects.deletedProfileData, [.isolated(id: work.id.uuidString)])
 
     actions.deleteProfile(side.id)
     XCTAssertEqual(library.defaultProfileID, BrowserProfile.personalID, "the default was deleted: Personal")
     XCTAssertNil(a.profileID, "to Personal, as the default was the one deleted")
-    XCTAssertEqual(library.applets(in: .shared).map { $0.url?.host() }, ["mail.example"])
+    XCTAssertEqual(library.favorites(in: .shared).map { $0.url?.host() }, ["mail.example"])
   }
 
   /// A deleted profile never comes back: a workspace on it (deleted before it, back from an undo) goes to the default.
@@ -247,7 +247,7 @@ final class ProfilesTests: XCTestCase {
     let work = actions.createProfile(name: "Work", color: .purple)
     actions.setDefaultProfile(work.id)
     actions.setProfile(work.id, for: home)
-    library.insertApplet(BrowserTab(url: URL(string: "https://mail.example")!, title: "Mail"), in: .profile(work.id))
+    library.insertFavorite(BrowserTab(url: URL(string: "https://mail.example")!, title: "Mail"), in: .profile(work.id))
     let gone = actions.createProfile(name: "Gone")
     actions.deleteProfile(gone.id)
     store.flushSynchronously()
@@ -257,7 +257,7 @@ final class ProfilesTests: XCTestCase {
     XCTAssertEqual(loaded.deletedProfileIDs, [gone.id])
     XCTAssertEqual(loaded.defaultProfileID, work.id)
     XCTAssertEqual(loaded.workspace(withID: home.id)?.profileID, work.id)
-    XCTAssertEqual(loaded.applets(in: .profile(work.id)).map(\.title), ["Mail"])
+    XCTAssertEqual(loaded.favorites(in: .profile(work.id)).map(\.title), ["Mail"])
     XCTAssertTrue(loaded.changeLog.isEmpty)
   }
 }

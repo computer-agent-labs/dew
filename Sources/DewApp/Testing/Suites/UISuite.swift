@@ -1285,7 +1285,7 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Folders and dividers of Main pages (UISidebarFolderTests.swift)
       addSidebarFolderTests(s)
 
-      // MARK: The selected page is embossed like an applet tile (UISidebarEmbossTests.swift)
+      // MARK: The selected page is embossed like a favorite tile (UISidebarEmbossTests.swift)
       addSidebarEmbossTests(s)
 
       // MARK: Leaving focus mode resizes the page with its card (UIFocusModeResizeTests.swift)
@@ -1423,8 +1423,8 @@ final class UISuites: E2ESuiteProvider {
       addToolTipTests(s)
       // MARK: A page's preview card beside the sidebar (UIPageHoverCardTests.swift)
       addPageHoverCardTests(s)
-      // MARK: Applets (pinned pages above every shared-profile workspace's pages)
-      addAppletsTests(s)
+      // MARK: Favorites (pinned pages above every shared-profile workspace's pages)
+      addFavoritesTests(s)
       // MARK: More windows on one session (UIWindowsTests.swift)
       addWindowsTests(s)
       // MARK: DevTools docked beside its page (UIDevToolsDockTests.swift)
@@ -1462,7 +1462,7 @@ final class UISuites: E2ESuiteProvider {
   private func persistWrite() -> E2ESuite {
     E2ESuite("persist-write", explicitOnly: true) { s in
       s.summary = "Relaunch phase 1: build a tree (workspaces, sub-pages, side page, drag, close), record it, quit."
-      // First: the tree recorded next includes its workspace (not the page it pins as an applet).
+      // First: the tree recorded next includes its workspace (not the page it pins as a favorite).
       addFaviconPersistWriteTest(s)
       // Also before the tree: it includes the saved profile's workspace (UIProfilePersistTests.swift).
       addProfilePersistWriteTest(s)

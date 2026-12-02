@@ -10,7 +10,7 @@ final class DewStorageMigrationTests: XCTestCase {
   private let homeA = UUID(), homeB = UUID(), homeB1 = UUID(), workA = UUID(), sharedPage = UUID(), secretA = UUID()
   private let folder = UUID(), divider1 = UUID(), divider2 = UUID()
   private let workProfile = UUID(), goneProfile = UUID()
-  private let applet1 = UUID(), applet2 = UUID(), applet3 = UUID(), oldApplet = UUID()
+  private let applet1 = UUID(), applet2 = UUID(), applet3 = UUID(), oldFavorite = UUID()
   private let rule1 = UUID(), rule2 = UUID()
   private let created = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
@@ -75,7 +75,7 @@ final class DewStorageMigrationTests: XCTestCase {
           {"id":"\(applet2.uuidString)","url":"https://mail.example","title":"Mail","createdAt":\(t),"scope":"\(workProfile.uuidString)",\
           "originWorkspaceId":"\(work.uuidString)","originPreviousTabId":"\(workA.uuidString)"},\
           {"id":"\(applet3.uuidString)","url":"https://cal.example","title":"Cal","createdAt":\(t)},\
-          {"id":"\(oldApplet.uuidString)","url":"https://gone.example","title":"Gone","createdAt":\(t),"scope":"\(goneProfile.uuidString)"}]
+          {"id":"\(oldFavorite.uuidString)","url":"https://gone.example","title":"Gone","createdAt":\(t),"scope":"\(goneProfile.uuidString)"}]
           """),
         ("linkRules", """
           [{"id":"\(rule1.uuidString)","match":"exactly","text":"github.com/org","workspaceID":"\(work.uuidString)"},\
@@ -150,14 +150,14 @@ final class DewStorageMigrationTests: XCTestCase {
     XCTAssertEqual(library.deletedProfileIDs, [goneProfile])
     XCTAssertEqual(library.defaultProfileID, workProfile)
 
-    // Applets in their sets and order; a gone profile's set is dropped.
-    XCTAssertEqual(library.applets(in: .shared).map(\.id), [applet1, applet3])
-    XCTAssertEqual(library.applets(in: .profile(workProfile)).map(\.id), [applet2])
-    XCTAssertTrue(library.applets(in: .profile(goneProfile)).isEmpty)
-    let linear = library.applets(in: .shared)[0]
+    // Favorites in their sets and order; a gone profile's set is dropped.
+    XCTAssertEqual(library.favorites(in: .shared).map(\.id), [applet1, applet3])
+    XCTAssertEqual(library.favorites(in: .profile(workProfile)).map(\.id), [applet2])
+    XCTAssertTrue(library.favorites(in: .profile(goneProfile)).isEmpty)
+    let linear = library.favorites(in: .shared)[0]
     XCTAssertTrue(linear.locked)
     XCTAssertEqual(linear.lockedURL?.absoluteString, "https://linear.app/team")
-    XCTAssertEqual(library.applets(in: .profile(workProfile))[0].appletOrigin?.previousTabID, workA)
+    XCTAssertEqual(library.favorites(in: .profile(workProfile))[0].favoriteOrigin?.previousTabID, workA)
 
     // Rules in order (one without an id gets one, one without a match is "contains"), then a site's "Add to workspace"
     // and the profile's sites as rules (loading adopts them, as before).
@@ -225,18 +225,18 @@ final class DewStorageMigrationTests: XCTestCase {
     XCTAssertEqual(again.linkRules.map(\.sortKey), again.linkRules.map(\.sortKey).sorted())
     XCTAssertEqual(again.workspaces.map(\.id), library.workspaces.map(\.id))
     XCTAssertEqual(again.workspace(withID: home)?.folders.first?.dividers.map(\.id), [divider1, divider2])
-    XCTAssertEqual(again.applets(in: .shared).map(\.id), [applet1, applet3])
+    XCTAssertEqual(again.favorites(in: .shared).map(\.id), [applet1, applet3])
     XCTAssertEqual(again.pagePreferences.compactMap(\.host).sorted(), ["github.com", "news.example"])
   }
 
-  /// Applets stored before sets existed have no scope: the shared set.
-  func testAppletsWithoutASetAreTheSharedSet() throws {
+  /// Favorites stored before sets existed have no scope: the shared set.
+  func testFavoritesWithoutASetAreTheSharedSet() throws {
     let queue = try DatabaseQueue()
     try AppDatabase.migrator.migrate(queue, upTo: "v4-page-folders")
     let json = #"[{"id":"A1B2C3D4-0000-4000-8000-0000000000AA","url":"https://linear.app","title":"Linear","createdAt":0}]"#
     try queue.write { db in try db.execute(sql: "INSERT INTO appState (key, value) VALUES ('applets', ?)", arguments: [json]) }
     let loaded = try SessionStore.loadLibrary(from: try AppDatabase(queue))
-    XCTAssertEqual(loaded.applets(in: .shared).map(\.title), ["Linear"])
+    XCTAssertEqual(loaded.favorites(in: .shared).map(\.title), ["Linear"])
   }
 
   /// Unreadable JSON is skipped, as loading skipped it: the rest still moves.
@@ -255,7 +255,7 @@ final class DewStorageMigrationTests: XCTestCase {
     let loaded = try SessionStore.loadLibrary(from: try AppDatabase(queue))
     XCTAssertEqual(loaded.workspaces.map(\.title), ["W"])
     XCTAssertEqual(loaded.profiles.map(\.id), [BrowserProfile.personalID])
-    XCTAssertTrue(loaded.allApplets.isEmpty)
+    XCTAssertTrue(loaded.allFavorites.isEmpty)
   }
 }
 
@@ -345,17 +345,17 @@ final class ItemRowWritesTests: XCTestCase {
     XCTAssertEqual(batch().deleteFolderIds, [folder.id.uuidString])
   }
 
-  func testAppletsKeepTheirPlacesInTheirSet() throws {
+  func testFavoritesKeepTheirPlacesInTheirSet() throws {
     _ = ws
     let db = try AppDatabase.inMemory()
     let store = SessionStore(database: db, library: library)
     let tabs = (0..<3).map { BrowserTab(url: URL(string: "https://\($0).example"), title: "\($0)") }
-    for tab in tabs { library.insertApplet(tab, in: .shared) }
+    for tab in tabs { library.insertFavorite(tab, in: .shared) }
     store.flushSynchronously()
-    library.moveApplet(tabs[2], to: 0)
-    XCTAssertEqual(library.changeLog.pending.applets.count, 1, "only the moved one")
+    library.moveFavorite(tabs[2], to: 0)
+    XCTAssertEqual(library.changeLog.pending.favorites.count, 1, "only the moved one")
     store.flushSynchronously()
-    XCTAssertEqual(try SessionStore.loadLibrary(from: db).applets(in: .shared).map(\.title), ["2", "0", "1"])
+    XCTAssertEqual(try SessionStore.loadLibrary(from: db).favorites(in: .shared).map(\.title), ["2", "0", "1"])
   }
 }
 
@@ -440,25 +440,25 @@ final class ItemRowEdgeTests: XCTestCase {
       try LinkRuleRecord(id: UUID().uuidString, sortKey: 2, match: "contains", text: "A.example", workspaceId: ws.uuidString).insert(db)
       try LinkRuleRecord(id: UUID().uuidString, sortKey: 3, match: "contains", text: " ", workspaceId: ws.uuidString).insert(db)
       for i in 0..<8 {
-        try AppletRecord(id: UUID().uuidString, sortKey: Double(i), url: "https://\(i).example", title: "\(i)", createdAt: Date()).insert(db)
+        try FavoriteRecord(id: UUID().uuidString, sortKey: Double(i), url: "https://\(i).example", title: "\(i)", createdAt: Date()).insert(db)
       }
-      try AppletRecord(id: UUID().uuidString, scope: gone.uuidString, url: "https://gone.example", title: "Gone", createdAt: Date()).insert(db)
+      try FavoriteRecord(id: UUID().uuidString, scope: gone.uuidString, url: "https://gone.example", title: "Gone", createdAt: Date()).insert(db)
     }
     let loaded = try SessionStore.loadLibrary(from: db)
     XCTAssertEqual(try db.writer.read { try LinkRuleRecord.fetchCount($0) }, 3, "loading only reads")
     try SessionStore.deleteRowsLeftOut(by: loaded, in: db)
     XCTAssertEqual(loaded.linkRules.map(\.text), ["a.example"])
-    XCTAssertEqual(loaded.allApplets.count, 6)
-    let left = try db.writer.read { db in (try LinkRuleRecord.fetchCount(db), try AppletRecord.fetchCount(db)) }
+    XCTAssertEqual(loaded.allFavorites.count, 6)
+    let left = try db.writer.read { db in (try LinkRuleRecord.fetchCount(db), try FavoriteRecord.fetchCount(db)) }
     XCTAssertEqual(left.0, 1, "the repeated and the empty rule are gone from disk")
     XCTAssertEqual(left.1, 6, "the applets past six and the gone profile's")
   }
 
   // More edge-case probes of the item tables.
 
-  /// An applet id written in lowercase in the old JSON: valid and shown, so kept, with its row's id written as saving
+  /// A favorite id written in lowercase in the old JSON: valid and shown, so kept, with its row's id written as saving
   /// writes it.
-  func testALowercaseAppletIDFromTheOldJSONSurvivesTwoLaunches() throws {
+  func testALowercaseFavoriteIDFromTheOldJSONSurvivesTwoLaunches() throws {
     let queue = try DatabaseQueue()
     try AppDatabase.migrator.migrate(queue, upTo: "v4-page-folders")
     let id = UUID()
@@ -466,9 +466,9 @@ final class ItemRowEdgeTests: XCTestCase {
     try queue.write { db in try db.execute(sql: "INSERT INTO appState (key, value) VALUES ('applets', ?)", arguments: [json]) }
     let database = try AppDatabase(queue)
     let first = try SessionStore.loadLibrary(from: database)
-    XCTAssertEqual(first.applets(in: .shared).map(\.title), ["Linear"], "first launch")
+    XCTAssertEqual(first.favorites(in: .shared).map(\.title), ["Linear"], "first launch")
     try SessionStore.deleteRowsLeftOut(by: first, in: database)
-    XCTAssertEqual(try SessionStore.loadLibrary(from: database).applets(in: .shared).map(\.title), ["Linear"], "second launch")
+    XCTAssertEqual(try SessionStore.loadLibrary(from: database).favorites(in: .shared).map(\.title), ["Linear"], "second launch")
     XCTAssertEqual(try database.writer.read { try String.fetchAll($0, sql: "SELECT id FROM applet") }, [id.uuidString])
   }
 
@@ -495,15 +495,15 @@ final class ItemRowEdgeTests: XCTestCase {
   /// already canonical, unique, and kept, and still deletes/canonicalizes rows whenever any row is left out or lowercase.
   func testDeleteRowsLeftOutWithPrefetchedRowsCleansDirtyTablesAndSkipsCleanTables() throws {
     let db = try AppDatabase.inMemory()
-    let ws = UUID(), lowerRule = UUID(), extraRule = UUID(), lowerApplet = UUID(), goneProfile = UUID(), orphanApplet = UUID()
+    let ws = UUID(), lowerRule = UUID(), extraRule = UUID(), lowerFavorite = UUID(), goneProfile = UUID(), orphanFavorite = UUID()
     try db.writer.write { db in
       try WorkspaceRecord(id: ws.uuidString, sortKey: 0, title: "W", isPrivate: false, autoClosing: false, showBadge: false,
                           createdAt: Date()).insert(db)
       try LinkRuleRecord(id: lowerRule.uuidString.lowercased(), sortKey: 1, match: "contains", text: "a.example", workspaceId: ws.uuidString).insert(db)
       try LinkRuleRecord(id: extraRule.uuidString, sortKey: 2, match: "contains", text: "A.example", workspaceId: ws.uuidString).insert(db)
-      try AppletRecord(id: lowerApplet.uuidString.lowercased(), scope: AppletScope.shared.storageKey, sortKey: 1,
+      try FavoriteRecord(id: lowerFavorite.uuidString.lowercased(), scope: FavoriteScope.shared.storageKey, sortKey: 1,
                        url: "https://linear.app", title: "Linear", createdAt: Date(), locked: false).insert(db)
-      try AppletRecord(id: orphanApplet.uuidString, scope: AppletScope.profile(goneProfile).storageKey, sortKey: 1,
+      try FavoriteRecord(id: orphanFavorite.uuidString, scope: FavoriteScope.profile(goneProfile).storageKey, sortKey: 1,
                        url: "https://gone.example", title: "Gone", createdAt: Date(), locked: false).insert(db)
       try AppStateRecord(key: AppStateKey.didMigrateLockedSection, value: "1").insert(db)
     }
@@ -515,7 +515,7 @@ final class ItemRowEdgeTests: XCTestCase {
     try SessionStore.deleteRowsLeftOut(by: loaded, in: db, rows: dirtyRows)
     XCTAssertEqual(try db.writer.read { try String.fetchAll($0, sql: "SELECT id FROM linkRule") }, [lowerRule.uuidString],
                    "prefetched dirty rules still trigger canonicalization and deletion")
-    XCTAssertEqual(try db.writer.read { try String.fetchAll($0, sql: "SELECT id FROM applet") }, [lowerApplet.uuidString],
+    XCTAssertEqual(try db.writer.read { try String.fetchAll($0, sql: "SELECT id FROM applet") }, [lowerFavorite.uuidString],
                    "prefetched dirty applets still trigger canonicalization and deletion")
 
     // On the next launch all rows are clean. Prove the clean fast path skips opening a SQLite write transaction by

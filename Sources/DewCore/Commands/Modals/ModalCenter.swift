@@ -210,7 +210,7 @@ public enum ModalLayout {
     case .none, .extensionPopup, .spinner, .accountPreferences, .sensitiveOperation, .modalAlert, .workspaceOverview: return (nil, nil)
     case .archivedWorkspaces, .shelves: return (840, nil)
     case .report, .reports: return (590, nil)
-    case .appletPicker: return (740, nil)
+    case .favoritePicker: return (740, nil)
     case .syncBrowserView: return (432, nil)
     case .signIn: return (signInSize.width, nil)
     default: return (548, nil)
@@ -229,7 +229,7 @@ public enum ModalLayout {
     case .archivedWorkspaces, .shelves: return max(0, height - 700) / 2
     case .workspaceOverview: return WorkspaceOverviewLayout.margin
     case .report, .reports: return max(40, height * 0.15)
-    case .appletPicker: return max(0, height - AppletPicker.modalHeight - 48) / 2
+    case .favoritePicker: return max(0, height - FavoritePicker.modalHeight - 48) / 2
     // Centred under the top bar (about 44 pt, added after), so its fixed height fits a short window.
     case .signIn: return max(0, (height - signInSize.height) / 2 - 22)
     case .none, .extensionPopup: return 0

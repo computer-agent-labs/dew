@@ -74,28 +74,28 @@ final class MultipleWindowsTests: XCTestCase {
     XCTAssertEqual(undo(), [], "an empty stack ends it")
   }
 
-  func testTheAppHearsOfEveryChangeOfTheCurrentWorkspaceAndApplet() {
+  func testTheAppHearsOfEveryChangeOfTheCurrentWorkspaceAndFavorite() {
     var changes = 0
     library.windowStateDidChange = { changes += 1 }
     library.currentWorkspace = c
     XCTAssertEqual(changes, 1)
     library.currentWorkspace = c
     XCTAssertEqual(changes, 1, "the same workspace again is no change")
-    let applet = BrowserTab(url: URL(string: "https://mail.example/"), title: "Mail")
-    library.insertApplet(applet, in: .shared)
-    library.activeApplet = applet
+    let favorite = BrowserTab(url: URL(string: "https://mail.example/"), title: "Mail")
+    library.insertFavorite(favorite, in: .shared)
+    library.activeFavorite = favorite
     XCTAssertEqual(changes, 2)
-    library.activeApplet = applet
+    library.activeFavorite = favorite
     XCTAssertEqual(changes, 2)
   }
 
   /// Picking B in A's window: B's window comes forward (the app's part); A's window still shows A, so nothing is left
-  /// behind there as a switch away would (its fresh New Page, its open applet).
+  /// behind there as a switch away would (its fresh New Page, its open favorite).
   func testASwitchToAnotherWindowsWorkspaceLeavesThisWindowsWorkspaceAsItIs() {
     let page = actions.newPage(openCommandBar: false)!
-    let applet = BrowserTab(url: URL(string: "https://mail.example/"), title: "Mail")
-    library.insertApplet(applet, in: .shared)
-    actions.goToApplet(applet)
+    let favorite = BrowserTab(url: URL(string: "https://mail.example/"), title: "Mail")
+    library.insertFavorite(favorite, in: .shared)
+    actions.goToFavorite(favorite)
     var switched: [Workspace?] = []
     let library = self.library!
     library.windowStateDidChange = { [weak library] in switched.append(library?.currentWorkspace) }
@@ -104,7 +104,7 @@ final class MultipleWindowsTests: XCTestCase {
     XCTAssertEqual(switched.count, 1)
     XCTAssertTrue(switched.first! === b)
     XCTAssertTrue(a.tabs.contains(page), "A's fresh New Page stays: its window still shows it")
-    XCTAssertTrue(library.activeApplet === applet, "the applet isn't closed by the switch (the app gives each window its own)")
+    XCTAssertTrue(library.activeFavorite === favorite, "the applet isn't closed by the switch (the app gives each window its own)")
     XCTAssertNil(effects.splitScreenOpen, "B's window comes forward with its split screen as it was")
   }
 

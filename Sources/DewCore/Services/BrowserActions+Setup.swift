@@ -6,14 +6,14 @@ import Foundation
 /// saved, and synced, as one batch of changes.
 extension BrowserActions {
   /// Makes the whole change. The order keeps a half-done state sensible for another Mac that syncs in the middle: new
-  /// workspaces, applets, pages and folders, names, rules, then archive and order.
+  /// workspaces, favorites, pages and folders, names, rules, then archive and order.
   @discardableResult
   public func applySetup(_ change: SetupChange, scope: SetupScope, now: Date = Date()) -> SetupRecord {
     var record = SetupRecord(date: now)
     record.order = library.workspaces.filter(SetupScope.isIn).map(\.id)
     // Pages made from bookmarks: put in unloaded, and never the page shown.
     let made = Set(change.made.map { ObjectIdentifier($0.tab) })
-    let shownBefore = library.activeApplet == nil ? library.currentWorkspace?.activeTab : nil
+    let shownBefore = library.activeFavorite == nil ? library.currentWorkspace?.activeTab : nil
     var touched: [Workspace] = []
     func touch(_ ws: Workspace?) { if let ws, !touched.contains(ws) { touched.append(ws) } }
     var noted = Set<UUID>()
@@ -37,15 +37,15 @@ extension BrowserActions {
       record.made.append(id)
     }
 
-    // Applets: those leaving go back to a workspace as pages first (never closed), then the new ones.
-    for set in change.applets {
-      var setRecord = SetupRecord.AppletSetChange(scope: set.scope.storageKey, before: library.applets(in: set.scope).map(\.id),
+    // Favorites: those leaving go back to a workspace as pages first (never closed), then the new ones.
+    for set in change.favorites {
+      var setRecord = SetupRecord.FavoriteSetChange(scope: set.scope.storageKey, before: library.favorites(in: set.scope).map(\.id),
                                                   fromPages: [], made: [], removed: [])
-      for tab in set.removed where tab.isApplet {
-        guard let destination = setupAppletDestination(for: tab, scope: set.scope, change: change, resolved: resolved) else { continue }
-        if library.activeApplet === tab { library.activeApplet = nil }
-        library.removeApplet(tab)
-        tab.appletOrigin = nil
+      for tab in set.removed where tab.isFavorite {
+        guard let destination = setupFavoriteDestination(for: tab, scope: set.scope, change: change, resolved: resolved) else { continue }
+        if library.activeFavorite === tab { library.activeFavorite = nil }
+        library.removeFavorite(tab)
+        tab.favoriteOrigin = nil
         destination.insertIntoTabs(tab, at: destination.tabs.count)
         if destination.primaryTab == nil { destination.primaryTab = tab }
         setRecord.removed.append(tab.id)
@@ -60,26 +60,26 @@ extension BrowserActions {
         case .page(let page):
           let source = page.workspace
           noteBefore(page)
-          if pinAsApplet(page) {
+          if makeFavorite(page) {
             setRecord.fromPages.append(page.id)
             wanted.append(page)
             touch(source)
           }
         case .site(let host, let url):
-          guard library.applets(in: set.scope).count < BrowserLibrary.maxApplets else { continue }
+          guard library.favorites(in: set.scope).count < BrowserLibrary.maxFavorites else { continue }
           let tab = BrowserTab(url: url, title: host)
-          library.insertApplet(tab, in: set.scope)
+          library.insertFavorite(tab, in: set.scope)
           setRecord.made.append(tab.id)
           wanted.append(tab)
         case .bookmark(let tab):
-          guard library.applets(in: set.scope).count < BrowserLibrary.maxApplets, tab.workspace == nil, !tab.isApplet else { continue }
-          library.insertApplet(tab, in: set.scope)
+          guard library.favorites(in: set.scope).count < BrowserLibrary.maxFavorites, tab.workspace == nil, !tab.isFavorite else { continue }
+          library.insertFavorite(tab, in: set.scope)
           setRecord.made.append(tab.id)
           wanted.append(tab)
         }
       }
-      for (i, tab) in wanted.enumerated() where tab.appletScope == set.scope { library.moveApplet(tab, to: i) }
-      record.applets.append(setRecord)
+      for (i, tab) in wanted.enumerated() where tab.favoriteScope == set.scope { library.moveFavorite(tab, to: i) }
+      record.favorites.append(setRecord)
     }
 
     // Names and icons.
@@ -184,7 +184,7 @@ extension BrowserActions {
     }
     if !madePages.isEmpty { record.madePages = madePages }
     record.movedPages = record.after.filter { after in record.pages.first { $0.page == after.page }?.workspace != after.workspace }.count
-      + record.applets.reduce(0) { $0 + $1.fromPages.count }
+      + record.favorites.reduce(0) { $0 + $1.fromPages.count }
 
     // Archive the workspaces left empty. The one shown goes to another, never to a copy of a bookmark there.
     for ws in change.archive where library.workspaces.contains(ws) {
@@ -216,15 +216,15 @@ extension BrowserActions {
     // Tidy up every workspace touched: folders together, no page naming a folder that left, a page on screen.
     for ws in touched { settleAfterSetup(ws, avoiding: made) }
     record.workspacesTouched = touched.filter { library.workspaces.contains($0) }.count
-    unloadUnshownApplets()
+    unloadUnshownFavorites()
     // The page that was on screen, wherever it went (a new workspace, say): still on screen.
     if let shownBefore, let ws = shownBefore.workspace, ws !== library.currentWorkspace {
       goToTab(shownBefore, userInitiated: false)
     }
-    // When setup's applets were last shown as it finished: opening one later is the person's.
-    for set in record.applets {
+    // When setup's favorites were last shown as it finished: opening one later is the person's.
+    for set in record.favorites {
       for id in set.made + set.fromPages {
-        if let seen = library.tab(withID: id)?.lastAccessed { record.appletsSeen[id] = seen }
+        if let seen = library.tab(withID: id)?.lastAccessed { record.favoritesSeen[id] = seen }
       }
     }
     return record
@@ -234,7 +234,7 @@ extension BrowserActions {
   /// `isDue`: the setup hasn't been put back another way since (the chat's Put it back), so ⌘Z doesn't undo it twice.
   public func registerSetupUndo(_ record: SetupRecord, isDue: @escaping @MainActor () -> Bool = { true },
                                 didUndo: @escaping @MainActor () -> Void = {}) {
-    // Unknown: setup's undo reaches workspaces, applets and pages it made or moved.
+    // Unknown: setup's undo reaches workspaces, favorites and pages it made or moved.
     fx.registerUndo(title: "Setup", menuName: "Setup", stack: false, scope: .unknown, undo: { [weak self] in
       guard isDue() else { return }
       self?.undoSetup(record)
@@ -246,7 +246,7 @@ extension BrowserActions {
   public func undoSetup(_ record: SetupRecord) {
     var touched: [Workspace] = []
     func touch(_ ws: Workspace?) { if let ws, !touched.contains(ws) { touched.append(ws) } }
-    let shownBefore = library.activeApplet == nil ? library.currentWorkspace?.activeTab : nil
+    let shownBefore = library.activeFavorite == nil ? library.currentWorkspace?.activeTab : nil
 
     // Rules: setup's go; ones they replaced come back.
     for id in record.rulesAdded {
@@ -278,57 +278,57 @@ extension BrowserActions {
       page.overriddenTitle = title.title
     }
 
-    // Applets: setup's go, the pages they were go back, the ones they replaced come back. One the person opened since is
+    // Favorites: setup's go, the pages they were go back, the ones they replaced come back. One the person opened since is
     // theirs, and stays; so is a replaced one they locked or filed since.
     let beforeByPage = Dictionary(record.pages.map { ($0.page, $0) }, uniquingKeysWith: { a, _ in a })
     func usedSince(_ tab: BrowserTab) -> Bool {
       guard let last = tab.lastAccessed else { return false }
-      return last > max(record.date, record.appletsSeen[tab.id] ?? record.date).addingTimeInterval(5)
+      return last > max(record.date, record.favoritesSeen[tab.id] ?? record.date).addingTimeInterval(5)
     }
     var returning: [BrowserTab] = []
     var destinations: [UUID: Workspace] = [:]
-    for set in record.applets {
-      guard let scope = AppletScope(storageKey: set.scope) else { continue }
+    for set in record.favorites {
+      guard let scope = FavoriteScope(storageKey: set.scope) else { continue }
       for id in set.made {
-        guard let tab = library.tab(withID: id), tab.isApplet, !usedSince(tab) else { continue }
-        if library.activeApplet === tab { library.activeApplet = nil }
-        library.removeApplet(tab)
+        guard let tab = library.tab(withID: id), tab.isFavorite, !usedSince(tab) else { continue }
+        if library.activeFavorite === tab { library.activeFavorite = nil }
+        library.removeFavorite(tab)
         fx.unload(tab)
       }
       for id in set.fromPages {
-        guard let tab = library.tab(withID: id), tab.isApplet, tab.appletScope == scope, !usedSince(tab) else { continue }
+        guard let tab = library.tab(withID: id), tab.isFavorite, tab.favoriteScope == scope, !usedSince(tab) else { continue }
         // Where it goes back to, found before it leaves its set: its workspace, else another that shows this set; with
-        // none, it stays an applet rather than be lost.
+        // none, it stays a favorite rather than be lost.
         func fits(_ ws: Workspace?) -> Workspace? {
-          guard let ws, library.workspaces.contains(ws), SetupScope.isIn(ws), ws.editableAppletScope == scope else { return nil }
+          guard let ws, library.workspaces.contains(ws), SetupScope.isIn(ws), ws.editableFavoriteScope == scope else { return nil }
           return ws
         }
         guard let destination = fits(beforeByPage[id].flatMap { library.workspace(withID: $0.workspace) })
                 ?? library.workspaces.lazy.compactMap(fits).first else { continue }
-        if library.activeApplet === tab { library.activeApplet = nil }
-        library.removeApplet(tab)
-        tab.appletOrigin = nil
+        if library.activeFavorite === tab { library.activeFavorite = nil }
+        library.removeFavorite(tab)
+        tab.favoriteOrigin = nil
         returning.append(tab)
         destinations[tab.id] = destination
       }
       for id in set.removed {
-        guard let tab = library.tab(withID: id), !tab.isApplet, !tab.locked, tab.folderID == nil, let ws = tab.workspace,
+        guard let tab = library.tab(withID: id), !tab.isFavorite, !tab.locked, tab.folderID == nil, let ws = tab.workspace,
               set.removedTo[id].map({ $0 == ws.id }) ?? true,
-              ws.editableAppletScope == scope, library.applets(in: scope).count < BrowserLibrary.maxApplets else { continue }
+              ws.editableFavoriteScope == scope, library.favorites(in: scope).count < BrowserLibrary.maxFavorites else { continue }
         touch(ws)
         if ws.primaryTab === tab { ws.primaryTab = nil }
         for child in tab.childTabs where child.parent === tab { child.parent = nil }
         tab.setMembership(nil)
         ws.removeFromTabs(tab)
-        library.insertApplet(tab, in: scope)
+        library.insertFavorite(tab, in: scope)
       }
       // Their order as before, for those there.
-      let before = set.before.compactMap { id in library.applets(in: scope).first { $0.id == id } }
-      for (i, tab) in before.enumerated() { library.moveApplet(tab, to: i) }
+      let before = set.before.compactMap { id in library.favorites(in: scope).first { $0.id == id } }
+      for (i, tab) in before.enumerated() { library.moveFavorite(tab, to: i) }
     }
 
     // Pages setup made from bookmarks go, while untouched: where it put them, as it left them, never opened (no
-    // grace, unlike applets), with no subpages. One the person opened, moved, renamed or locked since is theirs.
+    // grace, unlike favorites), with no subpages. One the person opened, moved, renamed or locked since is theirs.
     for made in record.madePages ?? [] {
       guard let tab = library.tab(withID: made.page), let ws = tab.workspace, ws.id == made.workspace, tab.parent == nil,
             tab.folderID == made.folder, tab.dividerID == made.divider, tab.locked == made.locked, tab.url == made.url,
@@ -452,7 +452,7 @@ extension BrowserActions {
     }
 
     for ws in touched where library.workspaces.contains(ws) { settleAfterSetup(ws) }
-    unloadUnshownApplets()
+    unloadUnshownFavorites()
     if let shownBefore, let ws = shownBefore.workspace, ws !== library.currentWorkspace {
       goToTab(shownBefore, userInitiated: false)
     }
@@ -511,7 +511,7 @@ extension BrowserActions {
     } else if ws.primaryTab == nil {
       ws.primaryTab = ws.primaryTabs.first { !$0.liveState.pendingDeletion && !made.contains(ObjectIdentifier($0)) }
     }
-    if ws === library.currentWorkspace, library.activeApplet == nil, let active = ws.activeTab { fx.didActivate(active) }
+    if ws === library.currentWorkspace, library.activeFavorite == nil, let active = ws.activeTab { fx.didActivate(active) }
   }
 
   /// `ws`'s page to show isn't a copy of a bookmark (`made`): the one it shows, else another page, else, when it has only
@@ -530,16 +530,16 @@ extension BrowserActions {
     ws.primaryTab = page
   }
 
-  /// Where an applet setup replaces goes as a page: back where it was pinned from, while that workspace is setup's and
+  /// Where a favorite setup replaces goes as a page: back where it was pinned from, while that workspace is setup's and
   /// shows its set; else the first workspace of the plan, then of the library, that does.
-  private func setupAppletDestination(for tab: BrowserTab, scope: AppletScope, change: SetupChange,
+  private func setupFavoriteDestination(for tab: BrowserTab, scope: FavoriteScope, change: SetupChange,
                                       resolved: [String: Workspace]) -> Workspace? {
     func fits(_ ws: Workspace?) -> Workspace? {
-      guard let ws, ws.editableAppletScope == scope, SetupScope.isIn(ws), library.workspaces.contains(ws),
+      guard let ws, ws.editableFavoriteScope == scope, SetupScope.isIn(ws), library.workspaces.contains(ws),
             !change.archive.contains(ws) else { return nil }
       return ws
     }
-    if let origin = tab.appletOrigin, let ws = fits(library.workspace(withID: origin.workspaceID)) { return ws }
+    if let origin = tab.favoriteOrigin, let ws = fits(library.workspace(withID: origin.workspaceID)) { return ws }
     for target in change.workspaces { if let ws = fits(resolved[target.key]) { return ws } }
     return library.workspaces.lazy.compactMap(fits).first
   }

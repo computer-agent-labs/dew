@@ -42,7 +42,7 @@ enum E2EPrivacy {
     for ws in library.workspaces + library.archivedWorkspaces {
       add(ws.title)
     }
-    for tab in (library.workspaces + library.archivedWorkspaces).flatMap(\.tabs) + library.allApplets {
+    for tab in (library.workspaces + library.archivedWorkspaces).flatMap(\.tabs) + library.allFavorites {
         add(tab.title)
         add(tab.overriddenTitle)
         for url in [tab.url, tab.faviconURL].compactMap({ $0 }) {

@@ -23,13 +23,13 @@ public struct LiveSyncApplySummary: Sendable, Equatable {
 
 /// Applies the server's records to the live model, through the model's
 /// own API, so every change is recorded and saved like an edit. Collections go in the order records point at each other:
-/// profiles, workspaces, folders, dividers, applets that went, pages, applets, sites, rules, settings. (History and
+/// profiles, workspaces, folders, dividers, favorites that went, pages, favorites, sites, rules, settings. (History and
 /// cookies aren't the model's: `LiveSyncService` takes them.)
 @MainActor
 public struct LiveSyncApplier {
   public let sources: LiveSyncSources
   public var library: BrowserLibrary { sources.library }
-  /// Before pages or applets leave the model (the app unloads them).
+  /// Before pages or favorites leave the model (the app unloads them).
   public var willRemoveTabs: ([BrowserTab]) -> Void = { _ in }
   /// Before workspaces leave the model (the app moves its windows off them).
   public var willRemoveWorkspaces: ([Workspace]) -> Void = { _ in }
@@ -64,9 +64,9 @@ public struct LiveSyncApplier {
     run.workspaces()
     run.folders()
     run.dividers()
-    run.removeApplets()
+    run.removeFavorites()
     run.pages()
-    run.applets()
+    run.favorites()
     run.sites()
     run.rules()
     run.tweaks()
@@ -123,7 +123,7 @@ public struct LiveSyncApplier {
 
     var allWorkspaces: [Workspace] { library.workspaces + library.archivedWorkspaces.filter { !library.workspaces.contains($0) } }
 
-    /// A page of a workspace (not an applet) with this id.
+    /// A page of a workspace (not a favorite) with this id.
     func page(_ id: UUID) -> BrowserTab? {
       guard let tab = pageIndex[id], let ws = tab.workspace, library.contains(ws) else { return nil }
       return tab
@@ -350,11 +350,11 @@ public struct LiveSyncApplier {
 
     // MARK: Pages
 
-    mutating func removeApplets() {
-      let gone = deletes(LiveSyncRecords.applet).compactMap { key in UUID(uuidString: key.id).flatMap { id in library.allApplets.first { $0.id == id } } }
+    mutating func removeFavorites() {
+      let gone = deletes(LiveSyncRecords.favorite).compactMap { key in UUID(uuidString: key.id).flatMap { id in library.allFavorites.first { $0.id == id } } }
       guard !gone.isEmpty else { return }
       applier.willRemoveTabs(gone)
-      for tab in gone { library.removeApplet(tab); summary.deleted += 1 }
+      for tab in gone { library.removeFavorite(tab); summary.deleted += 1 }
     }
 
     mutating func pages() {
@@ -387,8 +387,8 @@ public struct LiveSyncApplier {
         guard let ws = (f["workspace"]?.uuid).flatMap(library.workspace(withID:)) ?? tab?.workspace,
               !isKept(ws) else { fail(key); continue }
         if tab == nil {
-          // The same id as an applet here: that applet's own record says where it goes.
-          guard !library.allApplets.contains(where: { $0.id == id }) else { fail(key); continue }
+          // The same id as a favorite here: that favorite's own record says where it goes.
+          guard !library.allFavorites.contains(where: { $0.id == id }) else { fail(key); continue }
           tab = BrowserTab(id: id, url: f["url"]?.url ?? BrowserTab.newPageURL)
           summary.created += 1
         } else {
@@ -455,48 +455,48 @@ public struct LiveSyncApplier {
       if let v = f["favicon"], v.url != tab.faviconURL { if loaded { decline(key, "favicon") } else { tab.faviconURL = v.url } }
     }
 
-    // MARK: Applets
+    // MARK: Favorites
 
-    mutating func applets() {
-      for (key, f) in upserts(LiveSyncRecords.applet) {
+    mutating func favorites() {
+      for (key, f) in upserts(LiveSyncRecords.favorite) {
         guard let id = UUID(uuidString: key.id) else { fail(key); continue }
-        let scope: AppletScope
+        let scope: FavoriteScope
         if let v = f["scope"], v != .null {
           guard let pid = v.uuid, library.profiles.contains(where: { $0.id == pid }) else { fail(key); continue }
-          scope = AppletScope(profileID: pid)
+          scope = FavoriteScope(profileID: pid)
         } else {
-          scope = library.allApplets.first { $0.id == id }?.appletScope ?? .shared
+          scope = library.allFavorites.first { $0.id == id }?.favoriteScope ?? .shared
         }
-        var tab = library.allApplets.first { $0.id == id }
+        var tab = library.allFavorites.first { $0.id == id }
         if tab == nil {
-          guard page(id) == nil, library.applets(in: scope).count < BrowserLibrary.maxApplets else { fail(key); continue }
+          guard page(id) == nil, library.favorites(in: scope).count < BrowserLibrary.maxFavorites else { fail(key); continue }
           let made = BrowserTab(id: id, url: f["url"]?.url)
-          library.insertApplet(made, in: scope)
+          library.insertFavorite(made, in: scope)
           tab = made
           summary.created += 1
         } else {
           summary.changed += 1
-          if tab!.appletScope != scope {
-            guard library.applets(in: scope).count < BrowserLibrary.maxApplets else { fail(key); continue }
-            library.removeApplet(tab!)
-            library.insertApplet(tab!, in: scope)
+          if tab!.favoriteScope != scope {
+            guard library.favorites(in: scope).count < BrowserLibrary.maxFavorites else { fail(key); continue }
+            library.removeFavorite(tab!)
+            library.insertFavorite(tab!, in: scope)
           }
         }
-        let applet = tab!
-        setAmbient(key, applet, f)
-        if let v = f["overriddenTitle"] { applet.overriddenTitle = v.string }
-        if let v = f["locked"]?.bool { applet.locked = v }
-        if let v = f["lockedUrl"] { applet.lockedURL = v.url }
+        let favorite = tab!
+        setAmbient(key, favorite, f)
+        if let v = f["overriddenTitle"] { favorite.overriddenTitle = v.string }
+        if let v = f["locked"]?.bool { favorite.locked = v }
+        if let v = f["lockedUrl"] { favorite.lockedURL = v.url }
         if ["originWorkspace", "originPreviousTab", "originParentTab", "originPreviousSibling"].contains(where: { f[$0] != nil }) {
-          let origin = applet.appletOrigin
+          let origin = favorite.favoriteOrigin
           let workspace = f["originWorkspace"].map(\.uuid) ?? origin?.workspaceID
-          applet.appletOrigin = workspace.map {
-            AppletOrigin(workspaceID: $0, previousTabID: f["originPreviousTab"].map(\.uuid) ?? origin?.previousTabID,
+          favorite.favoriteOrigin = workspace.map {
+            FavoriteOrigin(workspaceID: $0, previousTabID: f["originPreviousTab"].map(\.uuid) ?? origin?.previousTabID,
                          parentTabID: f["originParentTab"].map(\.uuid) ?? origin?.parentTabID,
                          previousSiblingID: f["originPreviousSibling"].map(\.uuid) ?? origin?.previousSiblingID)
           }
         }
-        if let order = f["order"]?.number { library.setAppletOrder(applet, sortKey: order) }
+        if let order = f["order"]?.number { library.setFavoriteOrder(favorite, sortKey: order) }
       }
     }
 

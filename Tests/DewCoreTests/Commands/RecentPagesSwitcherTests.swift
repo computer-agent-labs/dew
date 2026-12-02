@@ -27,25 +27,25 @@ final class RecentPagesSwitcherTests: XCTestCase {
     let page = TabSummary(workspaceID: workspace, title: "Page", lastAccessed: Date(timeIntervalSince1970: 10))
     let pinned = TabSummary(title: "Pinned", lastAccessed: Date(timeIntervalSince1970: 20))
     let closing = TabSummary(title: "Closing", lastAccessed: Date(timeIntervalSince1970: 30), isPendingDeletion: true)
-    let ordered = RecentPagesSwitcher.ordered(tabs: [page], applets: [pinned, closing], workspaces: context.workspaces,
+    let ordered = RecentPagesSwitcher.ordered(tabs: [page], favorites: [pinned, closing], workspaces: context.workspaces,
                                               currentWorkspaceID: workspace, activeTabID: nil)
     XCTAssertEqual(ordered.map(\.id), [pinned.id, page.id])
 
-    context.applets = [pinned]
-    context.appletIDs = [pinned.id]
+    context.favorites = [pinned]
+    context.favoriteIDs = [pinned.id]
     let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
     env.cycleRecentPages(backwards: false, keyboardShortcut: true)
     let index = env.recentPages.pages.firstIndex { $0.id == pinned.id }
     XCTAssertNotNil(index, "the pinned page is in the switcher")
     env.commitRecentPage(index: index)
-    XCTAssertEqual(context.activeAppletID, pinned.id)
+    XCTAssertEqual(context.activeFavoriteID, pinned.id)
     XCTAssertFalse(context.log.contains { $0.hasPrefix("goToTab") })
 
     // Unpinned while the switcher was held: nothing opens.
     let before = context.log.count
     env.cycleRecentPages(backwards: false, keyboardShortcut: true)
     let again = env.recentPages.pages.firstIndex { $0.id == pinned.id }
-    context.appletIDs = []
+    context.favoriteIDs = []
     env.commitRecentPage(index: again)
     XCTAssertFalse(context.log.dropFirst(before).contains { $0.hasPrefix("goToApplet") || $0.hasPrefix("goToTab") })
   }

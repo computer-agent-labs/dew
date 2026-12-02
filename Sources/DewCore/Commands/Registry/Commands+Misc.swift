@@ -531,8 +531,8 @@ extension Commands {
                                          icon: "plus.magnifyingglass", category: .webNavigation, keywords: "text font size bigger larger"))
     entries.append(ShortcutSettingsEntry(id: .zoomTextOut, title: "Zoom text out", subtitle: nil,
                                          icon: "minus.magnifyingglass", category: .webNavigation, keywords: "text font size smaller"))
-    for index in 0..<BrowserLibrary.maxApplets {
-      entries.append(ShortcutSettingsEntry(id: .goToApplet(index), title: "Go to favorite \(index + 1)", subtitle: nil,
+    for index in 0..<BrowserLibrary.maxFavorites {
+      entries.append(ShortcutSettingsEntry(id: .goToFavorite(index), title: "Go to favorite \(index + 1)", subtitle: nil,
                                            icon: "star", category: .pages, keywords: "favorite favourite star applet app dock \(index + 1)"))
     }
     entries.append(ShortcutSettingsEntry(id: .closePeek, title: "Close Peek or pop-up", subtitle: "while previewing a link or sign-in pop-up",
@@ -581,7 +581,7 @@ extension Commands {
         if let target { inv.context.goToTab(target) }
       })
     }
-    list += goToApplets
+    list += goToFavorites
     list += [
       CommandDefinition(.newPageInSide) { inv in inv.env.newPageCommand(inSide: true) },
       CommandDefinition(.toggleLockPage) { inv in

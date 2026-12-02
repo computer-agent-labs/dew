@@ -47,7 +47,7 @@ struct LazySearchOptionsBuilder {
     var score: Int
     var kind: Kind
     var option: LazySearchOption
-    enum Kind: String { case goTo, applet, page, command, workspace, folder, agent, mode }
+    enum Kind: String { case goTo, favorite, page, command, workspace, folder, agent, mode }
   }
 
   private func typedSections() -> [LazySearchSection] {
@@ -70,10 +70,10 @@ struct LazySearchOptionsBuilder {
         if score > 0 { scored.append(Scored(score: score, kind: .workspace, option: workspaceOption(workspace, section: "Workspaces"))) }
       }
     }
-    // ⌥⌘N's bar: the current workspace's applets by name or site (picked, the applet itself pops out, not a copy).
-    for applet in matchingApplets() {
-      let named = applet.rowTitle.lowercased().hasPrefix(text.lowercased().trimmingCharacters(in: .whitespaces))
-      scored.append(Scored(score: named ? 905 : 760, kind: .applet, option: appletOption(applet)))
+    // ⌥⌘N's bar: the current workspace's favorites by name or site (picked, the favorite itself pops out, not a copy).
+    for favorite in matchingFavorites() {
+      let named = favorite.rowTitle.lowercased().hasPrefix(text.lowercased().trimmingCharacters(in: .whitespaces))
+      scored.append(Scored(score: named ? 905 : 760, kind: .favorite, option: favoriteOption(favorite)))
     }
     if !walkthroughPages {
       for folder in matchingFolders() {
@@ -94,7 +94,7 @@ struct LazySearchOptionsBuilder {
     let typedWords = max(1, text.split(whereSeparator: SearchTokens.isSeparator).count)
     let named = scored.filter { item in
       switch item.kind {
-      case .workspace, .agent, .applet: return item.score >= 900
+      case .workspace, .agent, .favorite: return item.score >= 900
       case .command: return item.score >= 877 && item.option.title.split(whereSeparator: SearchTokens.isSeparator).count <= typedWords + 1
       default: return false
       }
@@ -102,9 +102,9 @@ struct LazySearchOptionsBuilder {
     // A site you visit a lot, completing in grey (Go to, top 40), isn't overtaken by an open page of another site whose
     // title only starts alike ("ama" → amazon.com, not an open "Amazing…" page). An open page of that site, or one
     // named by its own site, still is.
-    let familiarSite = scored.first { $0.kind == .goTo && $0.score >= 920 }?.option.url?.host().flatMap { AppletCatalog.normalizedHost($0) }
+    let familiarSite = scored.first { $0.kind == .goTo && $0.score >= 920 }?.option.url?.host().flatMap { FavoriteCatalog.normalizedHost($0) }
     scored += pages.map { page in
-      let otherSite = familiarSite.map { site in AppletCatalog.normalizedHost(page.hit.url.host()) != site && !page.bySite } ?? false
+      let otherSite = familiarSite.map { site in FavoriteCatalog.normalizedHost(page.hit.url.host()) != site && !page.bySite } ?? false
       var score = page.switchTo && named == nil && !otherSite ? max(page.score, LazySearchScoring.switchToOpenPage) : page.score
       // …and stays under it, however exactly its title says the word ("Research notes" under the Research workspace).
       if let named { score = min(score, named - 1) }
@@ -189,7 +189,7 @@ struct LazySearchOptionsBuilder {
       // Named groups, ordered by their best row. (Commands keep the row a command named outright had above Search: "shortcuts"
       // still lists Site Search settings after the cheat sheet and the rest.)
       let groups: [(Scored.Kind, String, Int)] = [
-        (.applet, "Favorites", 3), (.page, "Pages", 4), (.agent, "Agents", 3), (.command, "Commands", 4),
+        (.favorite, "Favorites", 3), (.page, "Pages", 4), (.agent, "Agents", 3), (.command, "Commands", 4),
         (.workspace, "Workspaces", 2), (.folder, "Folders", 3),
       ]
       var byTitle: [String: (best: Int, rows: [LazySearchOption])] = [:]
@@ -197,9 +197,9 @@ struct LazySearchOptionsBuilder {
       // Two pages of a site at most, so "youtube" doesn't list a wall of identical "(208) YouTube" rows. The page
       // to jump to on top is one of them.
       var perSite: [String: Int] = [:]
-      for jump in jumps { if let host = AppletCatalog.normalizedHost(jump.url?.host()) { perSite[host, default: 0] += 1 } }
+      for jump in jumps { if let host = FavoriteCatalog.normalizedHost(jump.url?.host()) { perSite[host, default: 0] += 1 } }
       let pageRows = rest.filter { item in
-        guard item.kind == .page, let host = AppletCatalog.normalizedHost(item.option.url?.host()) else { return true }
+        guard item.kind == .page, let host = FavoriteCatalog.normalizedHost(item.option.url?.host()) else { return true }
         perSite[host, default: 0] += 1
         return perSite[host]! <= 2
       }
@@ -413,7 +413,7 @@ struct LazySearchOptionsBuilder {
   private func scoredCommands() -> [(command: LazySearchSnapshot.CommandRowSnapshot, score: Int)] {
     let query = LazySearchScoring.Query(text)
     return snapshot.commands.compactMap { command in
-      // A command that can't run here isn't offered while typing (a dimmed "Pin page as applet" reads as broken); ⌘K's
+      // A command that can't run here isn't offered while typing (a dimmed "Pin page as favorite" reads as broken); ⌘K's
       // full list still shows it.
       guard !command.row.disabled else { return nil }
       let score = LazySearchScoring.commandScore(
@@ -569,9 +569,9 @@ struct LazySearchOptionsBuilder {
         add("ask", "Ask Dew", "about this page", .custom("dew.sparkle.filled"), tint: .dewAgent, mode: .filter(.askDew),
             keywords: LazySearchModel.askModeKeywords, names: LazySearchModel.askModeNames, namedFrom: 4)
       }
-      // Web apps you've been to (the applet catalog's), by name: their places, search and actions ("Slack ⇥").
+      // Web apps you've been to (the favorite catalog's), by name: their places, search and actions ("Slack ⇥").
       if typed.count >= 3 {
-        for app in AppletCatalog.all where app.name.lowercased().hasPrefix(typed) || app.keywords.contains(typed) {
+        for app in FavoriteCatalog.all where app.name.lowercased().hasPrefix(typed) || app.keywords.contains(typed) {
           guard model.visitedAppIDs.contains(app.id) else { continue }
           let scope = AppScopes.scope(for: app.id)
           let what = scope.kinds == ["Page"] ? "pages you've been to" : scope.kinds.map(Self.plural).joined(separator: ", ")
@@ -631,8 +631,8 @@ struct LazySearchOptionsBuilder {
   // MARK: One web app
 
   /// One app's scope ("Slack ›"): the places you've been in it, grouped by kind (each row says its kind), its own search
-  /// for what's typed, and its actions. Picked, a row opens in the app's applet here, else a new page; a place already
-  /// open in a page here jumps to it (`openInApp`). "· open": open in the applet or a page of the bar's workspace.
+  /// for what's typed, and its actions. Picked, a row opens in the app's favorite here, else a new page; a place already
+  /// open in a page here jumps to it (`openInApp`). "· open": open in the favorite or a page of the bar's workspace.
   private func appScopeSections(_ appID: String, name: String) -> [LazySearchSection] {
     let scope = AppScopes.scope(for: appID)
     let places = model.appPlaces(appID)
@@ -795,7 +795,7 @@ struct LazySearchOptionsBuilder {
   private func jumpOption(to goTo: String) -> LazySearchOption? {
     // Where Go to goes ("example.com:443/app" is http there). A folder on the Mac has no site.
     guard URL.isWebsite(goTo), let target = SearchNavigation.url(for: goTo, engine: snapshot.searchEngine, forceSearch: false),
-          let site = AppletCatalog.normalizedHost(target.host()) else { return nil }
+          let site = FavoriteCatalog.normalizedHost(target.host()) else { return nil }
     // A port given only when it isn't the scheme's own (80, 443).
     func port(_ url: URL) -> Int? {
       guard let port = url.port else { return nil }
@@ -808,7 +808,7 @@ struct LazySearchOptionsBuilder {
     let typedSearch = LazySearchScoring.isSearchResultsPage(target)
     // The same address: the site in any case, its path, query and fragment as written, a "/" at the end or not.
     func key(_ url: URL) -> String {
-      var rest = (AppletCatalog.normalizedHost(url.host()) ?? "") + url.path
+      var rest = (FavoriteCatalog.normalizedHost(url.host()) ?? "") + url.path
       while rest.hasSuffix("/") { rest.removeLast() }
       return rest + (url.query.map { "?" + $0 } ?? "") + (url.fragment.map { "#" + $0 } ?? "")
     }
@@ -816,9 +816,9 @@ struct LazySearchOptionsBuilder {
     var best: (hit: LazySearchSnapshot.TopHit, rank: (Int, Int, Date))?
     for candidate in snapshot.tabCandidates {
       // (The site first: most open pages aren't of it.)
-      guard AppletCatalog.normalizedHost(candidate.url?.host()) == site, let hit = snapshot.topHit(forKey: candidate.key),
+      guard FavoriteCatalog.normalizedHost(candidate.url?.host()) == site, let hit = snapshot.topHit(forKey: candidate.key),
             let tab = hit.tab, canJump(to: tab),
-            AppletCatalog.normalizedHost(hit.url.host()) == site, port(hit.url) == targetPort else { continue }
+            FavoriteCatalog.normalizedHost(hit.url.host()) == site, port(hit.url) == targetPort else { continue }
       if let typedPath, !hit.url.path.lowercased().hasPrefix(typedPath) { continue }
       // A search's results only as typed: "google.com/search?q=dogs" isn't the cats results open.
       if LazySearchScoring.isSearchResultsPage(hit.url), !typedSearch || key(hit.url) != exact { continue }
@@ -1082,20 +1082,20 @@ struct LazySearchOptionsBuilder {
       subtitle: "– \(count > 0 ? "\(count) open" : "Zero") page".pluralize(count: count), icon: workspace.iconSpec)
   }
 
-  /// ⌥⌘N's bar only (the main window shows the applets' tiles): up to 3 of the current workspace's applets matching
+  /// ⌥⌘N's bar only (the main window shows the favorites' tiles): up to 3 of the current workspace's favorites matching
   /// what's typed, by name or site.
-  private func matchingApplets() -> [TabSummary] {
+  private func matchingFavorites() -> [TabSummary] {
     let query = text.lowercased().trimmingCharacters(in: .whitespaces)
     guard model.opensInMiniWindow, !query.isEmpty else { return [] }
-    return Array(snapshot.applets.filter { applet in
-      applet.rowTitle.lowercased().contains(query) || (applet.url?.host()?.lowercased().contains(query) ?? false)
+    return Array(snapshot.favorites.filter { favorite in
+      favorite.rowTitle.lowercased().contains(query) || (favorite.url?.host()?.lowercased().contains(query) ?? false)
     }.prefix(3))
   }
 
-  private func appletOption(_ applet: TabSummary) -> LazySearchOption {
+  private func favoriteOption(_ favorite: TabSummary) -> LazySearchOption {
     LazySearchOption(
-      id: "Favorites|applet:\(applet.id.uuidString)", action: .applet(applet.id), title: applet.rowTitle, subtitle: "– Favorite",
-      icon: Self.pageIcon(favicon: applet.faviconURL, page: applet.url, isPrivate: applet.isPrivate), url: applet.url)
+      id: "Favorites|applet:\(favorite.id.uuidString)", action: .favorite(favorite.id), title: favorite.rowTitle, subtitle: "– Favorite",
+      icon: Self.pageIcon(favicon: favorite.faviconURL, page: favorite.url, isPrivate: favorite.isPrivate), url: favorite.url)
   }
 
   private func activeMediaSection(excluding shown: Set<UUID> = [], withMute: Bool = true) -> LazySearchSection? {

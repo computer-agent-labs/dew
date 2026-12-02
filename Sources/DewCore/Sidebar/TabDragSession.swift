@@ -45,8 +45,8 @@ public enum SidebarDropTarget: Hashable {
   case splitScreen(toSide: Bool)
   /// Hover mode's drop area over the main page: the dragged page pairs with it, as its side page (`BrowserActions.attach`).
   case pairWithMain
-  /// The applets section: pins the dragged page.
-  case applets
+  /// The favorites section: pins the dragged page.
+  case favorites
   /// An open folder without pages ("Drop pages here", also when there's no page to place a slot by): the pages go in.
   case folder(UUID)
   /// Main's "Drop here to lock" area and the hairline's row under it: the end of the Locked section
@@ -436,10 +436,10 @@ public final class TabDragSession {
     hoveredTarget = .lockedSection
   }
 
-  /// Pointer on a drop target that isn't a slot in the list (workspace tile, "+", split screen, applets, a section's
+  /// Pointer on a drop target that isn't a slot in the list (workspace tile, "+", split screen, favorites, a section's
   /// empty area). One target at a time, and a release drops the page on the target shown: the list shows no slot
   /// meanwhile, the page in its place. Returns true when a haptic
-  /// `.alignment` should fire: each workspace tile the page moves onto, the "+" below them, the applets and an empty
+  /// `.alignment` should fire: each workspace tile the page moves onto, the "+" below them, the favorites and an empty
   /// area tick like a new slot in the list. The gap between two tiles is
   /// no target, so the next tile ticks again.
   @discardableResult
@@ -449,7 +449,7 @@ public final class TabDragSession {
     clearAttach()
     if draggedPosition != nil { draggedPosition = nil }
     switch target {
-    case .workspace, .newWorkspaceButton, .applets, .emptyArea, .folder: return true
+    case .workspace, .newWorkspaceButton, .favorites, .emptyArea, .folder: return true
     case .splitScreen, .pairWithMain, .createPage, .lockedSection: return false
     }
   }

@@ -4,35 +4,35 @@
 import AppKit
 import DewCore
 
-/// Applets: pages pinned above a workspace's pages, one set
-/// for the workspaces on the shared profile and one per workspace with its own profile, one live page per applet.
+/// Favorites: pages pinned above a workspace's pages, one set
+/// for the workspaces on the shared profile and one per workspace with its own profile, one live page per favorite.
 extension UISuites {
-  func addAppletsTests(_ s: E2ESuite) {
+  func addFavoritesTests(_ s: E2ESuite) {
     let shell: Set<E2ERequirement> = [.shellDriver, .fixtures]
 
     s.test("applets: pinning the shown page keeps it on screen as a tile; its tile shows it in every shared-profile workspace, a page, ⌘W or ⌘D goes back; Unpin puts it back where it was; saved",
            requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      Self.isolatePrivateAppletFixtures(ctx, app)
-      let before = Set(app.library.allApplets.map(\.id))
-      ctx.onCleanup { Self.removeApplets(app, except: before) }
+      Self.isolatePrivateFavoriteFixtures(ctx, app)
+      let before = Set(app.library.allFavorites.map(\.id))
+      ctx.onCleanup { Self.removeFavorites(app, except: before) }
       let tree = try await ctx.workspace(d, "Applets", tree: [("a", []), ("b", []), ("c", [])])
-      try ctx.require(app.actions.appletPlacesLeft >= 1, "a free place in the shared set", "\(app.library.applets(in: .shared).count) applets")
+      try ctx.require(app.actions.favoritePlacesLeft >= 1, "a free place in the shared set", "\(app.library.favorites(in: .shared).count) applets")
       let a = try ctx.unwrap(tree.byName["a"], "a"), b = try ctx.unwrap(tree.byName["b"], "b")
       let originalOrder = ctx.order(d, tree.ws)
       try await ctx.clickRow(d, w, b)
       let browser = try await ctx.readyBrowser(d, w, b)
       let page = try ctx.unwrap(UUID(uuidString: b).flatMap(app.library.tab(withID:)), "page b")
 
-      // Pin (the command; the page menu's "Pin as Applet" runs the same action).
-      try ctx.unwrap(E2ECommandDriver.system?.env, "command system").run(.pinPageAsApplet)
-      try await ctx.waitUntil("b is an applet", timeout: 3) { page.isApplet }
+      // Pin (the command; the page menu's "Pin as Favorite" runs the same action).
+      try ctx.unwrap(E2ECommandDriver.system?.env, "command system").run(.addPageToFavorites)
+      try await ctx.waitUntil("b is an applet", timeout: 3) { page.isFavorite }
       ctx.expectEqual(ctx.order(d, tree.ws), originalOrder.filter { $0 != b }, "b left its workspace's list")
       ctx.expect(d.e2eBrowser(tabID: b) === browser, "the same live page (no reload)")
       ctx.expect(ctx.isDisplayed(d, w, b), "still on screen, now as the open applet")
       @MainActor func tile() -> NSRect? {
-        app.library.applets(in: .shared).firstIndex(of: page).flatMap { E2EViewFrames.frame("applets.tile.\($0)", in: w) }
+        app.library.favorites(in: .shared).firstIndex(of: page).flatMap { E2EViewFrames.frame("applets.tile.\($0)", in: w) }
       }
       try await ctx.waitUntil("its tile is above the pages", timeout: 3) { tile() != nil }
       let firstRow = try ctx.unwrap(await ctx.rowFrame(d, a), "row a")
@@ -42,28 +42,28 @@ extension UISuites {
 
       try await ctx.clickRow(d, w, a)
       try await ctx.waitUntil("a page click shows the page", timeout: 5) { ctx.isDisplayed(d, w, a) }
-      ctx.expect(app.library.activeApplet == nil, "the applet closed")
+      ctx.expect(app.library.activeFavorite == nil, "the applet closed")
       ctx.expect(page.liveState.hasBrowser, "…and keeps running")
 
       await E2EInput.click(at: NSPoint(x: tileFrame.midX, y: tileFrame.midY), in: w)
       try await ctx.waitUntil("its tile shows the applet", timeout: 5) { ctx.isDisplayed(d, w, b) }
       await E2EInput.press("w", modifiers: .command, in: w)
       try await ctx.waitUntil("⌘W closes the applet: back to the page shown before it", timeout: 5) { ctx.isDisplayed(d, w, a) }
-      ctx.expect(page.isApplet, "still pinned after ⌘W")
+      ctx.expect(page.isFavorite, "still pinned after ⌘W")
       await E2EInput.click(at: NSPoint(x: tileFrame.midX, y: tileFrame.midY), in: w)
       try await ctx.waitUntil("its tile shows the applet again", timeout: 5) { ctx.isDisplayed(d, w, b) }
       await E2EInput.press("d", modifiers: .command, in: w)
       try await ctx.waitUntil("⌘D closes it the same way", timeout: 5) { ctx.isDisplayed(d, w, a) }
-      ctx.expect(page.isApplet && page.liveState.hasBrowser, "still pinned and running after ⌘D")
+      ctx.expect(page.isFavorite && page.liveState.hasBrowser, "still pinned and running after ⌘D")
       ctx.expectEqual(ctx.order(d, tree.ws), originalOrder.filter { $0 != b }, "nothing was marked as done")
-      // The page that was shown before the applet: clicking its row goes back to it (found 09-30: the click was
-      // taken as "focus the shown page" and the applet stayed).
+      // The page that was shown before the favorite: clicking its row goes back to it (found 09-30: the click was
+      // taken as "focus the shown page" and the favorite stayed).
       await E2EInput.click(at: NSPoint(x: tileFrame.midX, y: tileFrame.midY), in: w)
       try await ctx.waitUntil("the applet shows", timeout: 5) { ctx.isDisplayed(d, w, b) }
       ctx.expect(app.library.tab(withID: UUID(uuidString: a)!)?.isPrimary == true, "a is still the page underneath")
       try await ctx.clickRow(d, w, a)
       try await ctx.waitUntil("clicking that page's row goes back to it", timeout: 5) { ctx.isDisplayed(d, w, a) }
-      ctx.expect(app.library.activeApplet == nil, "the applet closed")
+      ctx.expect(app.library.activeFavorite == nil, "the applet closed")
 
       // Another workspace on the shared profile: the same tile, the same live page.
       let other = try await ctx.workspace(d, "Applets other", tree: [("o", [])])
@@ -74,8 +74,8 @@ extension UISuites {
       ctx.expect(d.e2eBrowser(tabID: b) === browser, "one live page for every workspace")
 
       // Unpin from the other workspace: b goes back to its own workspace, between a and c.
-      app.actions.unpinApplet(page)
-      try await ctx.waitUntil("b is a page again", timeout: 3) { !page.isApplet }
+      app.actions.unfavorite(page)
+      try await ctx.waitUntil("b is a page again", timeout: 3) { !page.isFavorite }
       ctx.expectEqual(ctx.order(d, tree.ws), originalOrder, "back where it was")
       ctx.expect(!ctx.order(d, other.ws).contains(b), "not in the workspace it was unpinned from")
       ctx.expect(d.e2eBrowser(tabID: b) === browser, "still the same live page")
@@ -85,12 +85,12 @@ extension UISuites {
       await d.e2eSelectWorkspace(id: tree.ws)
       try await ctx.waitUntil("back in the first workspace", timeout: 3) { d.e2eCurrentWorkspaceID() == tree.ws }
       app.actions.goToTab(page)
-      try ctx.unwrap(E2ECommandDriver.system?.env, "command system").run(.pinPageAsApplet)
-      try await ctx.waitUntil("pinned again", timeout: 3) { page.isApplet }
+      try ctx.unwrap(E2ECommandDriver.system?.env, "command system").run(.addPageToFavorites)
+      try await ctx.waitUntil("pinned again", timeout: 3) { page.isFavorite }
       await app.session.waitForWrites()
       let disk = try SessionStore.loadLibrary(from: app.database)
-      ctx.expectEqual(disk.applets(in: .shared).map(\.id), app.library.applets(in: .shared).map(\.id), "the shared set as stored")
-      ctx.expectEqual(disk.applets(in: .shared).first { $0.id == page.id }?.appletOrigin?.workspaceID.uuidString, tree.ws, "with where it came from")
+      ctx.expectEqual(disk.favorites(in: .shared).map(\.id), app.library.favorites(in: .shared).map(\.id), "the shared set as stored")
+      ctx.expectEqual(disk.favorites(in: .shared).first { $0.id == page.id }?.favoriteOrigin?.workspaceID.uuidString, tree.ws, "with where it came from")
       ctx.expect(disk.workspaces.allSatisfy { !$0.tabs.contains { $0.id == page.id } }, "no stored page row for an applet")
     }
 
@@ -100,30 +100,30 @@ extension UISuites {
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      Self.isolatePrivateAppletFixtures(ctx, app)
-      let before = Set(app.library.allApplets.map(\.id))
-      ctx.onCleanup { Self.removeApplets(app, except: before) }
+      Self.isolatePrivateFavoriteFixtures(ctx, app)
+      let before = Set(app.library.allFavorites.map(\.id))
+      ctx.onCleanup { Self.removeFavorites(app, except: before) }
       let tree = try await ctx.workspace(d, "Applet keys", tree: [("a", [])])
-      try ctx.require(app.actions.appletPlacesLeft >= 2, "two free applet places", "\(app.library.applets(for: app.currentWorkspace).count) applets")
+      try ctx.require(app.actions.favoritePlacesLeft >= 2, "two free applet places", "\(app.library.favorites(for: app.currentWorkspace).count) applets")
       let a = try ctx.unwrap(tree.byName["a"], "a")
       app.actions.goToTab(try ctx.unwrap(UUID(uuidString: a).flatMap(app.library.tab(withID:)), "page a"))
       try await ctx.waitUntil("a is shown", timeout: 10) { ctx.isDisplayed(d, w, a) }
-      let one = try ctx.unwrap(app.actions.addApplet(url: try ctx.fixture("/tab", ["n": "71"]), open: false), "applet one")
-      let two = try ctx.unwrap(app.actions.addApplet(url: try ctx.fixture("/tab", ["n": "72"]), open: false), "applet two")
+      let one = try ctx.unwrap(app.actions.addFavorite(url: try ctx.fixture("/tab", ["n": "71"]), open: false), "applet one")
+      let two = try ctx.unwrap(app.actions.addFavorite(url: try ctx.fixture("/tab", ["n": "72"]), open: false), "applet two")
       ctx.expect(ctx.isDisplayed(d, w, a), "added without opening")
       @MainActor func number(_ tab: BrowserTab) throws -> Character {
-        Character("\(try ctx.unwrap(app.library.applets(for: app.currentWorkspace).firstIndex(of: tab), "its place") + 1)")
+        Character("\(try ctx.unwrap(app.library.favorites(for: app.currentWorkspace).firstIndex(of: tab), "its place") + 1)")
       }
       try await ctx.waitUntil("a tile at each one's place", timeout: 3) {
         [one, two].allSatisfy { tab in
-          app.library.applets(for: app.currentWorkspace).firstIndex(of: tab).flatMap { E2EViewFrames.frame("applets.tile.\($0)", in: w) } != nil
+          app.library.favorites(for: app.currentWorkspace).firstIndex(of: tab).flatMap { E2EViewFrames.frame("applets.tile.\($0)", in: w) } != nil
         }
       }
 
       let twoKey = try number(two), oneKey = try number(one)
       await E2EInput.press(twoKey, modifiers: .option, in: w)
       try await ctx.waitUntil("⌥\(twoKey) from a page opens the applet at that place", timeout: 10) { ctx.isDisplayed(d, w, two.id.uuidString) }
-      ctx.expect(app.library.activeApplet === two, "it's the open applet")
+      ctx.expect(app.library.activeFavorite === two, "it's the open applet")
       ctx.expect(app.library.tab(withID: UUID(uuidString: a)!)?.isPrimary == true, "a waits underneath")
       _ = ctx.capture(w, "applets-option-number")
       await E2EInput.press(oneKey, modifiers: .option, in: w)
@@ -132,15 +132,15 @@ extension UISuites {
       await E2EInput.settle(0.3)
       ctx.expect(ctx.isDisplayed(d, w, one.id.uuidString), "⌥\(oneKey) again keeps it open, like a click on its tile")
 
-      let count = app.library.applets(for: app.currentWorkspace).count
-      if count < BrowserLibrary.maxApplets {
+      let count = app.library.favorites(for: app.currentWorkspace).count
+      if count < BrowserLibrary.maxFavorites {
         await E2EInput.press(Character("\(count + 1)"), modifiers: .option, in: w)
         await E2EInput.settle(0.3)
-        ctx.expect(app.library.activeApplet === one && ctx.isDisplayed(d, w, one.id.uuidString), "⌥\(count + 1): no applet there, nothing happens")
+        ctx.expect(app.library.activeFavorite === one && ctx.isDisplayed(d, w, one.id.uuidString), "⌥\(count + 1): no applet there, nothing happens")
       }
       await E2EInput.press("d", modifiers: .command, in: w)
       try await ctx.waitUntil("⌘D still goes back to the page", timeout: 5) { ctx.isDisplayed(d, w, a) }
-      ctx.expect(one.isApplet && two.isApplet, "both still pinned")
+      ctx.expect(one.isFavorite && two.isFavorite, "both still pinned")
     }
 
     // Posted modifier and key events, no clicks: it doesn't need the app in front.
@@ -148,24 +148,24 @@ extension UISuites {
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      Self.isolatePrivateAppletFixtures(ctx, app)
-      let before = Set(app.library.allApplets.map(\.id))
+      Self.isolatePrivateFavoriteFixtures(ctx, app)
+      let before = Set(app.library.allFavorites.map(\.id))
       ctx.onCleanup {
         E2EInput.modifierTransitions(.option, down: false, in: w)
-        Self.removeApplets(app, except: before)
+        Self.removeFavorites(app, except: before)
       }
       let tree = try await ctx.workspace(d, "Applet numbers", tree: [("a", [])])
-      try ctx.require(app.actions.appletPlacesLeft >= 2, "two free applet places", "\(app.library.applets(for: app.currentWorkspace).count) applets")
+      try ctx.require(app.actions.favoritePlacesLeft >= 2, "two free applet places", "\(app.library.favorites(for: app.currentWorkspace).count) applets")
       let a = try ctx.unwrap(tree.byName["a"], "a")
       app.actions.goToTab(try ctx.unwrap(UUID(uuidString: a).flatMap(app.library.tab(withID:)), "page a"))
       try await ctx.waitUntil("a is shown", timeout: 10) { ctx.isDisplayed(d, w, a) }
-      let one = try ctx.unwrap(app.actions.addApplet(url: try ctx.fixture("/tab", ["n": "81"]), open: false), "applet one")
-      _ = try ctx.unwrap(app.actions.addApplet(url: try ctx.fixture("/tab", ["n": "82"]), open: false), "applet two")
-      let count = app.library.applets(for: app.currentWorkspace).count
+      let one = try ctx.unwrap(app.actions.addFavorite(url: try ctx.fixture("/tab", ["n": "81"]), open: false), "applet one")
+      _ = try ctx.unwrap(app.actions.addFavorite(url: try ctx.fixture("/tab", ["n": "82"]), open: false), "applet two")
+      let count = app.library.favorites(for: app.currentWorkspace).count
       try await ctx.waitUntil("every applet has its tile", timeout: 3) {
         (0..<count).allSatisfy { E2EViewFrames.frame("applets.tile.\($0)", in: w) != nil }
       }
-      @MainActor func badges() -> [Int] { (1...BrowserLibrary.maxApplets).filter { E2EViewFrames.frame("applets.number.\($0)", in: w) != nil } }
+      @MainActor func badges() -> [Int] { (1...BrowserLibrary.maxFavorites).filter { E2EViewFrames.frame("applets.number.\($0)", in: w) != nil } }
       ctx.expectEqual(badges(), [], "no numbers before ⌥ is held")
 
       E2EInput.modifierTransitions(.option, down: true, in: w)
@@ -180,8 +180,8 @@ extension UISuites {
       }
       _ = ctx.capture(w, "applets-option-numbers")
 
-      // ⌥ still held: a number key opens that applet and the numbers stay on screen.
-      let place = try ctx.unwrap(app.library.applets(for: app.currentWorkspace).firstIndex(of: one), "its place") + 1
+      // ⌥ still held: a number key opens that favorite and the numbers stay on screen.
+      let place = try ctx.unwrap(app.library.favorites(for: app.currentWorkspace).firstIndex(of: one), "its place") + 1
       let key = try ctx.unwrap(E2EInput.Key.character(Character("\(place)")), "key")
       for type in [NSEvent.EventType.keyDown, .keyUp] {
         if let e = E2EInput.keyEvent(type, key: key, modifiers: .option, in: w) { E2EInput.dispatch(e) }
@@ -197,32 +197,32 @@ extension UISuites {
       E2EInput.modifierTransitions([.option, .shift], down: false, in: w)
     }
 
-    // Found (10-01): on an applet whose text field has focus (a chat app), holding ⌥ showed no numbers. Posted
+    // Found (10-01): on a favorite whose text field has focus (a chat app), holding ⌥ showed no numbers. Posted
     // events, no clicks. In background mode there's no key window, so the badges' own focus check sees none (the unit
     // tests cover it); the keys go through the pipeline with the main window's real focus.
     s.test("applets: on an applet with its text field focused, a quick ⌥ + number types; holding ⌥ shows the numbers and ⌥ + a number then opens that applet",
            requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      Self.isolatePrivateAppletFixtures(ctx, app)
-      let before = Set(app.library.allApplets.map(\.id))
+      Self.isolatePrivateFavoriteFixtures(ctx, app)
+      let before = Set(app.library.allFavorites.map(\.id))
       ctx.onCleanup {
         E2EInput.modifierTransitions(.option, down: false, in: w)
-        Self.removeApplets(app, except: before)
+        Self.removeFavorites(app, except: before)
       }
       let tree = try await ctx.workspace(d, "Applet chat", tree: [("a", [])])
-      try ctx.require(app.actions.appletPlacesLeft >= 2, "two free applet places", "\(app.library.applets(for: app.currentWorkspace).count) applets")
+      try ctx.require(app.actions.favoritePlacesLeft >= 2, "two free applet places", "\(app.library.favorites(for: app.currentWorkspace).count) applets")
       let a = try ctx.unwrap(tree.byName["a"], "a")
       app.actions.goToTab(try ctx.unwrap(UUID(uuidString: a).flatMap(app.library.tab(withID:)), "page a"))
       try await ctx.waitUntil("a is shown", timeout: 10) { ctx.isDisplayed(d, w, a) }
-      let other = try ctx.unwrap(app.actions.addApplet(url: try ctx.fixture("/tab", ["n": "91"]), open: false), "other applet")
-      let chat = try ctx.unwrap(app.actions.addApplet(url: try ctx.fixture("/focus/editable.html"), open: false), "chat applet")
+      let other = try ctx.unwrap(app.actions.addFavorite(url: try ctx.fixture("/tab", ["n": "91"]), open: false), "other applet")
+      let chat = try ctx.unwrap(app.actions.addFavorite(url: try ctx.fixture("/focus/editable.html"), open: false), "chat applet")
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
-      @MainActor func badges() -> [Int] { (1...BrowserLibrary.maxApplets).filter { E2EViewFrames.frame("applets.number.\($0)", in: w) != nil } }
-      let place = try ctx.unwrap(app.library.applets(for: app.currentWorkspace).firstIndex(of: other), "its place") + 1
+      @MainActor func badges() -> [Int] { (1...BrowserLibrary.maxFavorites).filter { E2EViewFrames.frame("applets.number.\($0)", in: w) != nil } }
+      let place = try ctx.unwrap(app.library.favorites(for: app.currentWorkspace).firstIndex(of: other), "its place") + 1
       let key = try ctx.unwrap(E2EInput.Key.character(Character("\(place)")), "key")
 
-      app.actions.goToApplet(chat)
+      app.actions.goToFavorite(chat)
       try await ctx.waitUntil("the chat applet is shown", timeout: 10) { ctx.isDisplayed(d, w, chat.id.uuidString) }
       let br = try ctx.unwrap(d.e2eBrowser(tabID: chat.id.uuidString), "its browser")
       try await ctx.waitUntil("its page loaded", timeout: 10) { !br.state.isLoading }
@@ -248,25 +248,25 @@ extension UISuites {
       ctx.expectEqual(await typed(), value, "nothing typed into the chat's field")
       E2EInput.modifierTransitions(.option, down: false, in: w)
       try await ctx.waitUntil("⌥ let go: the numbers go", timeout: 2) { badges().isEmpty }
-      ctx.expect(system.env.keyboard.appletBadgePlaces.isEmpty, "and ⌥ + a number types again")
+      ctx.expect(system.env.keyboard.favoriteBadgePlaces.isEmpty, "and ⌥ + a number types again")
     }
 
     s.test("applets: dragging an applet's tile onto another's place reorders the set (stored); released away from the applets and the pages, it goes back",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      Self.isolatePrivateAppletFixtures(ctx, app)
-      let before = Set(app.library.allApplets.map(\.id))
+      Self.isolatePrivateFavoriteFixtures(ctx, app)
+      let before = Set(app.library.allFavorites.map(\.id))
       ctx.onCleanup {
         app.dragController.finish()
-        Self.removeApplets(app, except: before)
+        Self.removeFavorites(app, except: before)
       }
       _ = try await ctx.workspace(d, "Applet order", tree: [("a", [])])
-      try ctx.require(app.actions.appletPlacesLeft >= 3, "three free applet places", "\(app.library.applets(for: app.currentWorkspace).count) applets")
+      try ctx.require(app.actions.favoritePlacesLeft >= 3, "three free applet places", "\(app.library.favorites(for: app.currentWorkspace).count) applets")
       let added = try (0..<3).map { n in
-        try ctx.unwrap(app.actions.addApplet(url: try ctx.fixture("/tab", ["n": "\(95 + n)"]), open: false), "applet \(n)")
+        try ctx.unwrap(app.actions.addFavorite(url: try ctx.fixture("/tab", ["n": "\(95 + n)"]), open: false), "applet \(n)")
       }
-      @MainActor func order() -> [UUID] { app.library.applets(for: app.currentWorkspace).map(\.id) }
+      @MainActor func order() -> [UUID] { app.library.favorites(for: app.currentWorkspace).map(\.id) }
       @MainActor func tile(_ tab: BrowserTab) -> NSRect? {
         order().firstIndex(of: tab.id).flatMap { E2EViewFrames.frame("applets.tile.\($0)", in: w) }
       }
@@ -279,30 +279,30 @@ extension UISuites {
 
       let g = await E2EDragGesture.begin(at: NSPoint(x: from.midX, y: from.midY), in: w)
       await g.move(to: NSPoint(x: from.midX + 12, y: from.midY), duration: 0.06)
-      try await ctx.waitUntil("an applet drag started", timeout: 2) { app.sidebar.appletDrag != nil }
+      try await ctx.waitUntil("an applet drag started", timeout: 2) { app.sidebar.favoriteDrag != nil }
       await g.move(to: NSPoint(x: to.midX, y: to.midY), duration: 0.3)
       await g.hover(0.15)
-      ctx.expectEqual(app.sidebar.appletDrag?.projected(app.library.applets(for: app.currentWorkspace)).map(\.id), expected,
+      ctx.expectEqual(app.sidebar.favoriteDrag?.projected(app.library.favorites(for: app.currentWorkspace)).map(\.id), expected,
                       "the tiles show the new order while it's dragged")
       ctx.expectEqual(order(), start, "nothing moves before the drop")
       ctx.expect(E2EViewFrames.frame("applets.slot.0", in: w) == nil, "no \"+\" while an applet is dragged")
       _ = ctx.capture(w, "applets-reorder-drag")
       await g.release()
-      try await ctx.waitUntil("dropped: the set in the new order", timeout: 3) { app.sidebar.appletDrag == nil && order() == expected }
+      try await ctx.waitUntil("dropped: the set in the new order", timeout: 3) { app.sidebar.favoriteDrag == nil && order() == expected }
       await app.session.waitForWrites()
-      ctx.expectEqual(try SessionStore.loadLibrary(from: app.database).applets(in: .shared).map(\.id), expected, "stored in that order")
+      ctx.expectEqual(try SessionStore.loadLibrary(from: app.database).favorites(in: .shared).map(\.id), expected, "stored in that order")
 
-      // Released away from the applets and the pages (over the page on screen): the tile goes back. (Over the pages it'd be
+      // Released away from the favorites and the pages (over the page on screen): the tile goes back. (Over the pages it'd be
       // unpinned there: see "dragged off the tiles onto the pages".)
       let moved = order()
       let other = try ctx.unwrap(tile(added[1]), "second tile")
       let g2 = await E2EDragGesture.begin(at: NSPoint(x: other.midX, y: other.midY), in: w)
       await g2.move(to: NSPoint(x: other.midX + 12, y: other.midY), duration: 0.06)
-      try await ctx.waitUntil("another applet drag started", timeout: 2) { app.sidebar.appletDrag != nil }
+      try await ctx.waitUntil("another applet drag started", timeout: 2) { app.sidebar.favoriteDrag != nil }
       let content = try ctx.unwrap(w.contentView?.bounds, "window")
       await g2.move(to: NSPoint(x: content.width * 0.65, y: other.minY - 160), duration: 0.3)
       await g2.release()
-      try await ctx.waitUntil("the drag ended", timeout: 3) { app.sidebar.appletDrag == nil }
+      try await ctx.waitUntil("the drag ended", timeout: 3) { app.sidebar.favoriteDrag == nil }
       ctx.expectEqual(order(), moved, "released over the page on screen: nothing moved, still pinned")
     }
 
@@ -310,24 +310,24 @@ extension UISuites {
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      Self.isolatePrivateAppletFixtures(ctx, app)
-      let before = Set(app.library.allApplets.map(\.id))
+      Self.isolatePrivateFavoriteFixtures(ctx, app)
+      let before = Set(app.library.allFavorites.map(\.id))
       ctx.onCleanup {
         app.dragController.finish()
-        Self.removeApplets(app, except: before)
+        Self.removeFavorites(app, except: before)
       }
       let tree = try await ctx.workspace(d, "Applet unpin drag", tree: [("a", []), ("b", []), ("c", [])])
-      try ctx.require(app.actions.appletPlacesLeft >= 1, "a free applet place", "\(app.library.applets(for: app.currentWorkspace).count) applets")
+      try ctx.require(app.actions.favoritePlacesLeft >= 1, "a free applet place", "\(app.library.favorites(for: app.currentWorkspace).count) applets")
       let a = try ctx.unwrap(tree.byName["a"], "a")
       let page = try ctx.unwrap(UUID(uuidString: a).flatMap(app.library.tab(withID:)), "page a")
-      let pinnedFrom = ctx.order(d, tree.ws)
-      ctx.expect(app.actions.pinAsApplet(page), "a pinned")
+      let favoritedFrom = ctx.order(d, tree.ws)
+      ctx.expect(app.actions.makeFavorite(page), "a pinned")
       let rest = ctx.order(d, tree.ws)
       // Aim below the last page, or above the first when a was last (so the drop isn't where it came from).
-      let aimBelow = pinnedFrom.last != a
+      let aimBelow = favoritedFrom.last != a
       let target = try ctx.unwrap(aimBelow ? rest.last : rest.first, "a page to drop next to")
       @MainActor func tile() -> NSRect? {
-        app.library.applets(for: app.currentWorkspace).firstIndex(of: page).flatMap { E2EViewFrames.frame("applets.tile.\($0)", in: w) }
+        app.library.favorites(for: app.currentWorkspace).firstIndex(of: page).flatMap { E2EViewFrames.frame("applets.tile.\($0)", in: w) }
       }
       try await ctx.waitUntil("its tile shows", timeout: 3) { tile() != nil }
       await E2EInput.settle(0.4)   // the tile's appearance animates
@@ -336,7 +336,7 @@ extension UISuites {
       // Off the tiles, over that page: the list makes room for it there.
       let g = await E2EDragGesture.begin(at: NSPoint(x: from.midX, y: from.midY), in: w)
       await g.move(to: NSPoint(x: from.midX + 12, y: from.midY), duration: 0.06)
-      try await ctx.waitUntil("an applet drag started", timeout: 2) { app.sidebar.appletDrag != nil }
+      try await ctx.waitUntil("an applet drag started", timeout: 2) { app.sidebar.favoriteDrag != nil }
       for _ in 0..<2 {   // the rows move when the list makes room: aim again
         let row = try ctx.unwrap(await ctx.rowFrame(d, target), "target row")
         await g.move(to: NSPoint(x: row.minX + row.width * 0.3, y: row.minY + row.height * (aimBelow ? 0.25 : 0.75)), duration: 0.25)
@@ -344,25 +344,25 @@ extension UISuites {
       }
       let slot = try ctx.unwrap(app.sidebar.tabDrag?.draggedPosition, "a place in the list while it's off the tiles")
       ctx.expectEqual(slot.tab.id.uuidString, target, "next to the page under the pointer")
-      ctx.expect(page.isApplet, "still pinned before the drop")
+      ctx.expect(page.isFavorite, "still pinned before the drop")
       var expected = rest
       let at = try ctx.unwrap(expected.firstIndex(of: slot.tab.id.uuidString), "slot in the list")
       expected.insert(a, at: slot.above ? at : at + 1)
-      ctx.expect(expected != pinnedFrom, "a place other than where it came from", "\(expected) vs \(pinnedFrom)")
+      ctx.expect(expected != favoritedFrom, "a place other than where it came from", "\(expected) vs \(favoritedFrom)")
       _ = ctx.capture(w, "applets-unpin-drag")
       await g.release()
-      try await ctx.waitUntil("dropped: a page again", timeout: 3) { !page.isApplet && app.sidebar.appletDrag == nil }
+      try await ctx.waitUntil("dropped: a page again", timeout: 3) { !page.isFavorite && app.sidebar.favoriteDrag == nil }
       ctx.expectEqual(ctx.order(d, tree.ws), expected, "where it was dropped, not where it came from (Unpin in its menu does that)")
       ctx.checkTree(d, "after unpinning by drag")
 
       // Pinned again, dragged off the tiles and back onto them: it stays pinned.
-      ctx.expect(app.actions.pinAsApplet(page), "a pinned again")
+      ctx.expect(app.actions.makeFavorite(page), "a pinned again")
       try await ctx.waitUntil("its tile shows again", timeout: 3) { tile() != nil }
       await E2EInput.settle(0.4)
       let again = try ctx.unwrap(tile(), "tile")
       let g2 = await E2EDragGesture.begin(at: NSPoint(x: again.midX, y: again.midY), in: w)
       await g2.move(to: NSPoint(x: again.midX + 12, y: again.midY), duration: 0.06)
-      try await ctx.waitUntil("another applet drag started", timeout: 2) { app.sidebar.appletDrag != nil }
+      try await ctx.waitUntil("another applet drag started", timeout: 2) { app.sidebar.favoriteDrag != nil }
       let row = try ctx.unwrap(await ctx.rowFrame(d, try ctx.unwrap(rest.first, "a page")), "a page's row")
       await g2.move(to: NSPoint(x: row.midX, y: row.midY), duration: 0.25)
       await g2.hover(0.15)
@@ -371,8 +371,8 @@ extension UISuites {
       await g2.hover(0.15)
       ctx.expect(app.sidebar.tabDrag == nil, "back over the tiles: no place in the list")
       await g2.release()
-      try await ctx.waitUntil("the drag ended", timeout: 3) { app.sidebar.appletDrag == nil }
-      ctx.expect(page.isApplet, "still pinned")
+      try await ctx.waitUntil("the drag ended", timeout: 3) { app.sidebar.favoriteDrag == nil }
+      ctx.expect(page.isFavorite, "still pinned")
       ctx.expect(!ctx.order(d, tree.ws).contains(a), "not in the list")
     }
 
@@ -381,11 +381,11 @@ extension UISuites {
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      Self.isolatePrivateAppletFixtures(ctx, app)
-      let before = Set(app.library.allApplets.map(\.id))
-      ctx.onCleanup { Self.removeApplets(app, except: before) }
+      Self.isolatePrivateFavoriteFixtures(ctx, app)
+      let before = Set(app.library.allFavorites.map(\.id))
+      ctx.onCleanup { Self.removeFavorites(app, except: before) }
       let tree = try await ctx.workspace(d, "Applet subpage", tree: [("a", []), ("b", ["b1", "b2", "b3"]), ("c", [])])
-      try ctx.require(app.actions.appletPlacesLeft >= 1, "a free place in the shared set", "\(app.library.applets(in: .shared).count) applets")
+      try ctx.require(app.actions.favoritePlacesLeft >= 1, "a free place in the shared set", "\(app.library.favorites(in: .shared).count) applets")
       let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
       let a = try ctx.unwrap(tree.byName["a"], "a"), b = try ctx.unwrap(tree.byName["b"], "b")
       let b1 = try ctx.unwrap(tree.byName["b1"], "b1"), b2 = try ctx.unwrap(tree.byName["b2"], "b2"), b3 = try ctx.unwrap(tree.byName["b3"], "b3")
@@ -393,17 +393,17 @@ extension UISuites {
       @MainActor func page(_ id: String) throws -> BrowserTab { try ctx.unwrap(UUID(uuidString: id).flatMap(app.library.tab(withID:)), "page") }
       let pageB = try page(b), pageB2 = try page(b2)
 
-      // The shown subpage, pinned (the command), then unpinned (the command on the open applet).
+      // The shown subpage, pinned (the command), then unpinned (the command on the open favorite).
       app.actions.goToTab(pageB2)
       try await ctx.waitUntil("b2 is shown", timeout: 10) { ctx.isDisplayed(d, w, b2) }
       let browser = d.e2eBrowser(tabID: b2)
-      env.run(.pinPageAsApplet)
-      try await ctx.waitUntil("b2 is an applet", timeout: 3) { pageB2.isApplet }
+      env.run(.addPageToFavorites)
+      try await ctx.waitUntil("b2 is an applet", timeout: 3) { pageB2.isFavorite }
       ctx.expectEqual(ctx.children(d, tree.ws, of: b), [b1, b3], "b2 left b's subpages")
       ctx.expect(ctx.isDisplayed(d, w, b2), "still on screen, as the open applet")
       app.actions.toggleCollapse(pageB)
-      env.run(.unpinApplet)
-      try await ctx.waitUntil("b2 is a page again", timeout: 3) { !pageB2.isApplet }
+      env.run(.unfavorite)
+      try await ctx.waitUntil("b2 is a page again", timeout: 3) { !pageB2.isFavorite }
       ctx.expectEqual(ctx.order(d, tree.ws), tree.order, "back between b1 and b3")
       ctx.expectEqual(ctx.children(d, tree.ws, of: b), [b1, b2, b3], "a subpage of b again")
       ctx.expect(!pageB.collapseChildren, "its collapsed parent opened to show it")
@@ -415,12 +415,12 @@ extension UISuites {
 
       // Its parent closed meanwhile (with its other subpages): it goes where the family was, as a page.
       app.actions.goToTab(try page(a))
-      ctx.expect(app.actions.pinAsApplet(pageB2), "b2 pinned again")
+      ctx.expect(app.actions.makeFavorite(pageB2), "b2 pinned again")
       await d.e2eCloseTab(id: b)
       let family: Set = [b, b1, b2, b3]
       ctx.expectEqual(ctx.order(d, tree.ws), tree.order.filter { !family.contains($0) }, "b closed with b1 and b3")
-      app.actions.unpinApplet(pageB2)
-      try await ctx.waitUntil("b2 is a page again", timeout: 3) { !pageB2.isApplet }
+      app.actions.unfavorite(pageB2)
+      try await ctx.waitUntil("b2 is a page again", timeout: 3) { !pageB2.isFavorite }
       ctx.expectEqual(ctx.order(d, tree.ws), tree.order.compactMap { $0 == b ? b2 : family.contains($0) ? nil : $0 }, "where b was")
       ctx.expect(pageB2.parent == nil, "a top-level page")
       ctx.checkTree(d, "after unpinning a subpage whose parent is gone")
@@ -431,45 +431,45 @@ extension UISuites {
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      Self.isolatePrivateAppletFixtures(ctx, app)
-      let before = Set(app.library.allApplets.map(\.id))
-      ctx.onCleanup { Self.removeApplets(app, except: before) }
+      Self.isolatePrivateFavoriteFixtures(ctx, app)
+      let before = Set(app.library.allFavorites.map(\.id))
+      ctx.onCleanup { Self.removeFavorites(app, except: before) }
       let shared = try await ctx.workspace(d, "Applets shared", tree: [("s", [])])
-      try ctx.require(app.actions.appletPlacesLeft >= 1, "a free place in the shared set", "\(app.library.applets(in: .shared).count) applets")
+      try ctx.require(app.actions.favoritePlacesLeft >= 1, "a free place in the shared set", "\(app.library.favorites(in: .shared).count) applets")
       let sharedPage = try ctx.unwrap(shared.byName["s"].flatMap(UUID.init(uuidString:)).flatMap(app.library.tab(withID:)), "page s")
-      ctx.expect(app.actions.pinAsApplet(sharedPage), "a shared applet")
+      ctx.expect(app.actions.makeFavorite(sharedPage), "a shared applet")
 
       let own = try await ctx.workspace(d, "Applets own profile", tree: [("p", []), ("q", [])])
       let ownWorkspace = try ctx.unwrap(UUID(uuidString: own.ws).flatMap(app.library.workspace(withID:)), "workspace")
       app.actions.editWorkspace(ownWorkspace, ownProfile: true, userInitiated: false)
       try await ctx.waitUntil("its own, empty set: \"Add applets +\"", timeout: 3) { E2EViewFrames.frame("applets.add", in: w) != nil }
-      ctx.expect(app.library.applets(for: ownWorkspace).isEmpty, "none of the shared applets")
+      ctx.expect(app.library.favorites(for: ownWorkspace).isEmpty, "none of the shared applets")
       let p = try ctx.unwrap(own.byName["p"], "p")
       try await ctx.clickRow(d, w, p)
       _ = try await ctx.readyBrowser(d, w, p)
-      try ctx.unwrap(E2ECommandDriver.system?.env, "command system").run(.pinPageAsApplet)
+      try ctx.unwrap(E2ECommandDriver.system?.env, "command system").run(.addPageToFavorites)
       let ownPage = try ctx.unwrap(UUID(uuidString: p).flatMap(app.library.tab(withID:)), "page p")
-      try await ctx.waitUntil("p is this workspace's applet", timeout: 3) { ownPage.isApplet }
-      ctx.expectEqual(ownPage.appletScope, .profile(ownWorkspace.id), "in the workspace's own set")
+      try await ctx.waitUntil("p is this workspace's applet", timeout: 3) { ownPage.isFavorite }
+      ctx.expectEqual(ownPage.favoriteScope, .profile(ownWorkspace.id), "in the workspace's own set")
       ctx.expectEqual(d.e2eBrowser(tabID: p)?.profile, .isolated(id: own.ws), "in the workspace's own profile")
       try await ctx.waitUntil("its tile shows", timeout: 3) { E2EViewFrames.frame("applets.tile.0", in: w) != nil }
       _ = ctx.capture(w, "applets-own-profile")
 
       await d.e2eSelectWorkspace(id: shared.ws)
       try await ctx.waitUntil("the shared workspace is current", timeout: 3) { d.e2eCurrentWorkspaceID() == shared.ws }
-      ctx.expect(!app.library.applets(for: app.currentWorkspace).contains(ownPage), "the own-profile applet isn't in the shared set")
-      ctx.expect(app.library.applets(for: app.currentWorkspace).contains(sharedPage), "the shared applet is")
+      ctx.expect(!app.library.favorites(for: app.currentWorkspace).contains(ownPage), "the own-profile applet isn't in the shared set")
+      ctx.expect(app.library.favorites(for: app.currentWorkspace).contains(sharedPage), "the shared applet is")
     }
 
     s.test("applets: dragging a page onto the applets pins it, on the empty set's box, then over a tile (one drop zone around the set, no \"+\", while it's dragged)",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      Self.isolatePrivateAppletFixtures(ctx, app)
-      let before = Set(app.library.allApplets.map(\.id))
-      ctx.onCleanup { Self.removeApplets(app, except: before) }
+      Self.isolatePrivateFavoriteFixtures(ctx, app)
+      let before = Set(app.library.allFavorites.map(\.id))
+      ctx.onCleanup { Self.removeFavorites(app, except: before) }
       let tree = try await ctx.workspace(d, "Applet drop", tree: [("a", []), ("b", [])])
-      try ctx.require(app.actions.appletPlacesLeft >= 2, "two free applet places", "\(app.library.applets(for: app.currentWorkspace).count) applets")
+      try ctx.require(app.actions.favoritePlacesLeft >= 2, "two free applet places", "\(app.library.favorites(for: app.currentWorkspace).count) applets")
       let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")
 
       /// Drags page `name` from its row to the middle of `target()`, which shows once the drag has started, and drops it.
@@ -496,23 +496,23 @@ extension UISuites {
                    String(describing: d.e2eDragProjection()))
         _ = ctx.capture(w, "applets-drop-target-\(name)")
         await gesture.release()
-        try await ctx.waitUntil("\(name) is an applet", timeout: 3) { page.isApplet }
+        try await ctx.waitUntil("\(name) is an applet", timeout: 3) { page.isFavorite }
         ctx.expect(!ctx.order(d, tree.ws).contains(id), "\(name) left its workspace's list")
       }
 
-      // No applet (the private copy's set is emptied): the "Add applets +" box is where the page is dropped.
-      if app.library.applets(for: app.currentWorkspace).isEmpty {
+      // No favorite (the private copy's set is emptied): the "Add favorites +" box is where the page is dropped.
+      if app.library.favorites(for: app.currentWorkspace).isEmpty {
         try await drop("a", onto: { E2EViewFrames.frame("applets.add", in: w) }, "the empty set's box")
       } else {
         ctx.log("the set isn't empty (not a private copy): a is pinned from the menu instead of onto the empty box")
         let a = try ctx.unwrap(tree.byName["a"].flatMap(UUID.init(uuidString:)).flatMap(app.library.tab(withID:)), "page a")
-        ctx.expect(app.actions.pinAsApplet(a), "a pinned")
+        ctx.expect(app.actions.makeFavorite(a), "a pinned")
       }
       try await ctx.waitUntil("a tile shows", timeout: 3) { E2EViewFrames.frame("applets.tile.0", in: w) != nil }
-      if app.library.applets(for: app.currentWorkspace).count == 1 {
+      if app.library.favorites(for: app.currentWorkspace).count == 1 {
         ctx.expect(E2EViewFrames.frame("applets.slot.0", in: w) != nil, "one applet: the \"+\" at the row's end")
       }
-      // Applets: one drop zone around the whole set, so the page drops onto a tile too.
+      // Favorites: one drop zone around the whole set, so the page drops onto a tile too.
       try await drop("b", onto: {
         E2EViewFrames.frame("applets.dropZone", in: w).flatMap { _ in E2EViewFrames.frame("applets.tile.0", in: w) }
       }, "the drop zone around the set")
@@ -523,14 +523,14 @@ extension UISuites {
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      Self.isolatePrivateAppletFixtures(ctx, app)
-      let before = Set(app.library.allApplets.map(\.id))
+      Self.isolatePrivateFavoriteFixtures(ctx, app)
+      let before = Set(app.library.allFavorites.map(\.id))
       ctx.onCleanup {
         E2ECommandDriver.system?.env.modals.dismiss()
-        Self.removeApplets(app, except: before)
+        Self.removeFavorites(app, except: before)
       }
       let tree = try await ctx.workspace(d, "Applet picker", tree: [("a", []), ("keep", [])])
-      try ctx.require(app.actions.appletPlacesLeft >= 2, "two free applet places", "\(app.library.applets(for: app.currentWorkspace).count) applets")
+      try ctx.require(app.actions.favoritePlacesLeft >= 2, "two free applet places", "\(app.library.favorites(for: app.currentWorkspace).count) applets")
       let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
       let a = try ctx.unwrap(tree.byName["a"], "a"), keep = try ctx.unwrap(tree.byName["keep"], "keep")
       try await ctx.clickRow(d, w, keep)
@@ -539,9 +539,9 @@ extension UISuites {
         if let plus = E2EViewFrames.frame("applets.add", in: w) ?? E2EViewFrames.frame("applets.slot.0", in: w) {
           await E2EInput.click(at: NSPoint(x: plus.midX, y: plus.midY), in: w)   // "+" (first row only)
         } else {
-          env.run(.addApplet)                                                     // three or more: "Add applet"
+          env.run(.addFavorite)                                                     // three or more: "Add favorite"
         }
-        try await ctx.waitUntil("the picker opens", timeout: 3) { env.modals.modal == .appletPicker }
+        try await ctx.waitUntil("the picker opens", timeout: 3) { env.modals.modal == .favoritePicker }
         do { try await ctx.waitUntil("the picker search field owns keyboard input", timeout: 3) {
           @MainActor func isEditingSearch(_ view: NSView) -> Bool {
             if let field = view as? NavigableNSTextField,
@@ -579,11 +579,11 @@ extension UISuites {
       }
       await E2EInput.press(.returnKey, in: w)
       let aPage = try ctx.unwrap(UUID(uuidString: a).flatMap(app.library.tab(withID:)), "page a")
-      try await ctx.waitUntil("the open page a is the applet", timeout: 5) { env.modals.modal == nil && aPage.isApplet }
+      try await ctx.waitUntil("the open page a is the applet", timeout: 5) { env.modals.modal == nil && aPage.isFavorite }
       ctx.expectEqual(ctx.order(d, tree.ws), [keep], "a left the list (no duplicate)")
       try await ctx.waitUntil("it opens", timeout: 10) { ctx.isDisplayed(d, w, a) }
 
-      // A new address: a new applet.
+      // A new address: a new favorite.
       try await openPicker()
       let url = try ctx.fixture("/tab", ["n": "picked"])
       await E2EInput.type(url.absoluteString, in: w)
@@ -591,12 +591,12 @@ extension UISuites {
       _ = ctx.capture(w, "applets-picker-address")
       await E2EInput.press(.returnKey, in: w)
       try await ctx.waitUntil("a new applet at the address", timeout: 5) {
-        env.modals.modal == nil && app.library.applets(for: app.currentWorkspace).contains { $0.url == url }
+        env.modals.modal == nil && app.library.favorites(for: app.currentWorkspace).contains { $0.url == url }
       }
-      let picked = try ctx.unwrap(app.library.applets(for: app.currentWorkspace).first { $0.url == url }, "picked applet")
+      let picked = try ctx.unwrap(app.library.favorites(for: app.currentWorkspace).first { $0.url == url }, "picked applet")
       try await ctx.waitUntil("it opens at once", timeout: 10) { ctx.isDisplayed(d, w, picked.id.uuidString) }
 
-      if app.actions.appletPlacesLeft > 0 {
+      if app.actions.favoritePlacesLeft > 0 {
         try await openPicker()
         await E2EInput.press(.escape, in: w)
         try await ctx.waitUntil("Esc closes it", timeout: 3) { env.modals.modal == nil }
@@ -608,24 +608,24 @@ extension UISuites {
   /// inside the disposable private copy, then restore the copied sets in order, with the same page IDs.
   /// Never touches the source profile, and never treats a full legitimate set as a product failure.
   @MainActor
-  static func isolatePrivateAppletFixtures(_ ctx: E2EContext, _ app: AppState) {
+  static func isolatePrivateFavoriteFixtures(_ ctx: E2EContext, _ app: AppState) {
     guard E2EPrivacy.enabled else { return }
-    let original = app.library.allApplets.compactMap { tab in tab.appletScope.map { (tab, $0) } }
+    let original = app.library.allFavorites.compactMap { tab in tab.favoriteScope.map { (tab, $0) } }
     guard !original.isEmpty else { return }
-    let active = app.library.activeApplet
+    let active = app.library.activeFavorite
     for (tab, _) in original {
       app.effects.unload(tab)
-      app.library.removeApplet(tab)
+      app.library.removeFavorite(tab)
     }
     ctx.onCleanup {
-      Self.removeApplets(app, except: [])
-      for (tab, scope) in original { app.library.insertApplet(tab, in: scope) }
-      app.library.activeApplet = active
+      Self.removeFavorites(app, except: [])
+      for (tab, scope) in original { app.library.insertFavorite(tab, in: scope) }
+      app.library.activeFavorite = active
       await app.session.waitForWrites()
       let expected = Dictionary(grouping: original, by: { $0.1 }).mapValues { $0.map { $0.0.id } }
-      ctx.expect(expected.allSatisfy { scope, ids in app.library.applets(in: scope).map(\.id) == ids },
+      ctx.expect(expected.allSatisfy { scope, ids in app.library.favorites(in: scope).map(\.id) == ids },
                  "copied applet sets restored with the same IDs and order")
-      ctx.expect(app.library.allApplets.count == original.count, "copied applet count restored")
+      ctx.expect(app.library.allFavorites.count == original.count, "copied applet count restored")
     }
     ctx.log("private fixture setup: temporarily detached \(original.count) copied applets; cleanup restores them")
   }

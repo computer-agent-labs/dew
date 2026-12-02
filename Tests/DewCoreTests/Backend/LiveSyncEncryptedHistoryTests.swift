@@ -108,7 +108,7 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     folder.insertDivider(divider, at: 0)
     tab.setMembership(FolderMembership(folderID: folder.id, dividerID: divider.id))
     a.library.addProfile(BrowserProfile(name: "Client", color: .green))
-    a.library.insertApplet(BrowserTab(url: URL(string: "https://calendar.example")!, title: "Calendar"), in: .shared)
+    a.library.insertFavorite(BrowserTab(url: URL(string: "https://calendar.example")!, title: "Calendar"), in: .shared)
     let site = PagePreference(host: "news.example")
     site.zoomFactor = 1.25
     a.library.addPagePreference(site)
@@ -138,7 +138,7 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
       LiveSyncRecords.commandSettingsRecord(a.shortcuts.settings.settings)
     let built = Set(all.keys.map(\.collection))
     for collection in [LiveSyncRecords.workspace, LiveSyncRecords.page, LiveSyncRecords.folder, LiveSyncRecords.divider, LiveSyncRecords.profile,
-                       LiveSyncRecords.applet, LiveSyncRecords.site, LiveSyncRecords.rule, LiveSyncRecords.tweak, LiveSyncRecords.settings,
+                       LiveSyncRecords.favorite, LiveSyncRecords.site, LiveSyncRecords.rule, LiveSyncRecords.tweak, LiveSyncRecords.settings,
                        LiveSyncRecords.tweakSettings, LiveSyncRecords.bookmark, LiveSyncRecords.commandSettings, LiveSyncRecords.agentThread,
                        LiveSyncRecords.agentEvent, LiveSyncRecords.webext, LiveSyncRecords.extDefaults, LiveSyncRecords.symbol] {
       XCTAssertTrue(built.contains(collection), "a \(collection) record was built")

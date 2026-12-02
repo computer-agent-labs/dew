@@ -829,10 +829,10 @@ final class MiniWindowHeader: NSView {
     pill = TitlePill(app: app, side: false)
     actions = MiniWindowActions(app: app, tab: tab, state: state, workspaceList: workspaceList)
     super.init(frame: .zero)
-    // Done hovered strikes the title through (not on a locked page or an applet, which go back instead).
+    // Done hovered strikes the title through (not on a locked page or a favorite, which go back instead).
     actions.onDoneHover = { [weak self] on in
       guard let self else { return }
-      self.pill.strikethrough = on && !self.tab.locked && !self.tab.isApplet
+      self.pill.strikethrough = on && !self.tab.locked && !self.tab.isFavorite
     }
     wantsLayer = true
     chrome.alwaysShowTopBar = true
@@ -1005,7 +1005,7 @@ final class MiniWindowActions: NSView {
       guard let self else { return }
       // A link's preview of a page that was already open where the link went (in Junk drawer, a page put there by hand
       // perhaps) isn't the link's to close: Done brings it back, as for a locked page.
-      if self.tab.locked || self.tab.isApplet || self.app.effects.miniWindows.showsAlreadyOpenPage(self.tab) {
+      if self.tab.locked || self.tab.isFavorite || self.app.effects.miniWindows.showsAlreadyOpenPage(self.tab) {
         self.app.effects.returnFromMiniWindow(self.tab)
       } else {
         self.app.markDoneByPointer([self.tab])
@@ -1054,7 +1054,7 @@ final class MiniWindowActions: NSView {
       ToolTip(on: done, app: app) { [weak self] in
         guard let self else { return [] }
         if self.tab.locked { return [DewToolTip("Pinned: back to the main window", shortcut: self.app.keycaps(.doneMainPage))] }
-        let back = self.tab.isApplet || self.app.effects.miniWindows.showsAlreadyOpenPage(self.tab)
+        let back = self.tab.isFavorite || self.app.effects.miniWindows.showsAlreadyOpenPage(self.tab)
         return [DewToolTip(back ? "Done: back to the main window" : "Mark as done", shortcut: self.app.keycaps(.doneMainPage))]
       },
       ToolTip(on: popIn, app: app) { [weak self] in

@@ -271,7 +271,7 @@ extension UISuites {
       ctx.expectEqual(await framed.result("ownPaused"), .bool(false), "the page's own tone wasn't paused: the button went to one frame")
     }
 
-    // Spotify sometimes got no player card: an applet popped out plays in a mini-window, which hid the card even
+    // Spotify sometimes got no player card: a favorite popped out plays in a mini-window, which hid the card even
     // behind the browser window or in the Dock.
     s.test("now playing: a page playing in a mini-window gets no card while that window shows; in the Dock it does, and the card's page button brings the mini-window back",
            requires: web) { ctx in
@@ -407,8 +407,8 @@ extension UISuites {
       ctx.expect(!p.tab.liveState.isInPictureInPicture, "nothing opened it again")
     }
 
-    // Picture in Picture from applets and from full screen. The command (its
-    // shortcut) from a page's full-screen video window, then from a mini-window (an applet popped out), whose page isn't
+    // Picture in Picture from favorites and from full screen. The command (its
+    // shortcut) from a page's full-screen video window, then from a mini-window (a favorite popped out), whose page isn't
     // the main pane's.
     s.test("now playing: Picture in Picture from a page's full screen leaves it and floats over every Space; from a mini-window it's for the mini-window's page",
            requires: web.union([.foreground])) { ctx in

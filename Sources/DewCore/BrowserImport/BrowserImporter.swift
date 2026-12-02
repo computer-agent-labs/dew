@@ -211,21 +211,21 @@ public struct BrowserImporter: Sendable {
             throw BrowserImportError.unreadable("Unrecognized Arc sidebar file")
           }
           payload.session = sidebar.workspaces
-          payload.applets = sidebar.applets
+          payload.favorites = sidebar.favorites
         } else if browser == .ardia {
           let data = try ImportFileAccess.readData(locator.ardiaSessionFile)
           guard let sidebar = ArdiaSessionParser.sidebar(from: data, profileDirectoryName: profile.directory.lastPathComponent) else {
             throw BrowserImportError.unreadable("Unrecognized Ardia session file")
           }
           payload.session = sidebar.workspaces
-          payload.applets = sidebar.applets
+          payload.favorites = sidebar.favorites
         } else if browser == .dia {
           // Dia's tabs.db is encrypted with a key from its "Safe Storage" item: the Keychain is asked only once it's there.
           let database = DiaTabsReader.tabsDatabase(profile: profile.directory)
           guard FileManager.default.fileExists(atPath: database.path) else { throw ImportFileAccess.missingFileError(database) }
           let sidebar = try DiaTabsReader.sidebar(profile: profile.directory, safeStorageKey: try keys().key)
           payload.session = sidebar.workspaces
-          payload.applets = sidebar.applets
+          payload.favorites = sidebar.favorites
         } else {
           guard let file = ChromeSessionParser.latestSessionFile(profile: profile.directory) else {
             throw BrowserImportError.notFound(profile.directory.appendingPathComponent("Sessions").path)
@@ -246,7 +246,7 @@ public struct BrowserImporter: Sendable {
       case .session:
         if browser == .zen, let sidebar = try ZenSessionParser.sidebar(profile: profile.directory) {
           payload.session = sidebar.workspaces
-          payload.applets = sidebar.applets
+          payload.favorites = sidebar.favorites
           return
         }
         guard let file = FirefoxImportReader.sessionFile(profile: profile.directory) else {
@@ -383,12 +383,12 @@ public struct BrowserImporter: Sendable {
       guard let sidebar = ArcSidebarParser.sidebar(from: try ImportFileAccess.readData(locator.arcSidebarFile),
                                                   profileDirectoryName: directory.lastPathComponent) else { return nil }
       scan.spaces = sidebar
-      return sidebar.workspaces.reduce(sidebar.applets.count) { $0 + $1.tabs.count }
+      return sidebar.workspaces.reduce(sidebar.favorites.count) { $0 + $1.tabs.count }
     case (.chromium, .session) where browser == .ardia:
       guard let sidebar = ArdiaSessionParser.sidebar(from: try ImportFileAccess.readData(locator.ardiaSessionFile),
                                                      profileDirectoryName: directory.lastPathComponent) else { return nil }
       scan.spaces = sidebar
-      return sidebar.workspaces.reduce(sidebar.applets.count) { $0 + $1.tabs.count }
+      return sidebar.workspaces.reduce(sidebar.favorites.count) { $0 + $1.tabs.count }
     // Dia's tabs.db needs the Keychain, which a count never asks: its Chromium session file (written unencrypted as well)
     // counts the open tabs, its pins included; the import reads tabs.db. A profile with tabs.db and no such file counts 1.
     case (.chromium, .session) where browser == .dia:
@@ -404,7 +404,7 @@ public struct BrowserImporter: Sendable {
     case (.firefox, .session) where browser == .zen:
       if let sidebar = try ZenSessionParser.sidebar(profile: directory) {
         scan.spaces = sidebar
-        return sidebar.workspaces.reduce(sidebar.applets.count) { $0 + $1.tabs.count }
+        return sidebar.workspaces.reduce(sidebar.favorites.count) { $0 + $1.tabs.count }
       }
       fallthrough
     case (.firefox, .session):
@@ -470,13 +470,13 @@ public struct BrowserImportScan: Sendable, Equatable {
     if let spaces, browser.importsSpaces {
       let pinned = spaces.workspaces.reduce(0) { $0 + $1.tabs.filter(\.locked).count }
       func count(_ n: Int, _ singular: String, _ plural: String) -> String { "\(n) \(n == 1 ? singular : plural)" }
-      let applets: (String, String) = switch browser {
+      let favorites: (String, String) = switch browser {
       case .zen: ("essential", "essentials")
       case .ardia: ("top app", "top apps")
       default: ("favorite", "favorites")
       }
       return [browser == .ardia ? count(spaces.workspaces.count, "profile", "profiles") : count(spaces.workspaces.count, "space", "spaces"),
-              "\(pinned) pinned", count(spaces.applets.count, applets.0, applets.1)]
+              "\(pinned) pinned", count(spaces.favorites.count, favorites.0, favorites.1)]
         .joined(separator: " · ")
     }
     var parts: [String] = []
@@ -494,7 +494,7 @@ extension BrowserImportPayload {
     switch type {
     case .history: return history.count
     case .bookmarks: return bookmarks?.importableCount ?? 0
-    case .session: return session.reduce(applets.count) { $0 + $1.tabs.count }
+    case .session: return session.reduce(favorites.count) { $0 + $1.tabs.count }
     case .cookies: return cookies.count
     case .passwords: return passwords.count
     case .extensions: return extensions.count

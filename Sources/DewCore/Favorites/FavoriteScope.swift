@@ -1,15 +1,15 @@
 import Foundation
 
-/// Which set of applets a workspace shows (by profile): the workspaces on a profile
+/// Which set of favorites a workspace shows (by profile): the workspaces on a profile
 /// share its set, signed in with that profile's cookies — Personal's (the shared set) or another profile's own. A private
-/// workspace shows the shared set, only to open (`Workspace.editableAppletScope`).
-public enum AppletScope: Hashable, Sendable {
+/// workspace shows the shared set, only to open (`Workspace.editableFavoriteScope`).
+public enum FavoriteScope: Hashable, Sendable {
   case shared
-  /// The applets of the profile with this id (`BrowserProfile`, never Personal), loaded in it. A profile adopted from a
+  /// The favorites of the profile with this id (`BrowserProfile`, never Personal), loaded in it. A profile adopted from a
   /// workspace with Separate Profiles has that workspace's id, so its set kept its key.
   case profile(UUID)
 
-  /// The Chromium profile the scope's applets load in.
+  /// The Chromium profile the scope's favorites load in.
   public var engineProfile: ProfileKind {
     switch self {
     case .shared: return .shared
@@ -31,7 +31,7 @@ public enum AppletScope: Hashable, Sendable {
     self = .profile(profileID)
   }
 
-  /// As stored (`AppletRecord.scope`): nil for the shared set, else the profile's id.
+  /// As stored (`FavoriteRecord.scope`): nil for the shared set, else the profile's id.
   public var storageKey: String? {
     switch self {
     case .shared: return nil
@@ -47,7 +47,7 @@ public enum AppletScope: Hashable, Sendable {
 }
 
 /// Where a pinned page was in its workspace, so unpinning puts it back there; a subpage goes back under its parent.
-public struct AppletOrigin: Hashable, Sendable {
+public struct FavoriteOrigin: Hashable, Sendable {
   public var workspaceID: UUID
   /// The top-level page before it, or before its parent for a subpage (nil: it, or its parent, was first). A subpage
   /// pinned before 2026-10-01 has its parent here.
@@ -66,14 +66,14 @@ public struct AppletOrigin: Hashable, Sendable {
 }
 
 extension Workspace {
-  /// The applets this workspace shows: its profile's. A private workspace shows the shared set, the default profile's.
-  public var appletScope: AppletScope {
-    isPrivate ? .shared : AppletScope(profileID: profileID)
+  /// The favorites this workspace shows: its profile's. A private workspace shows the shared set, the default profile's.
+  public var favoriteScope: FavoriteScope {
+    isPrivate ? .shared : FavoriteScope(profileID: profileID)
   }
 
-  /// The set this workspace's pages are pinned into, its applets added to and unpinned into: none for a private one
-  /// (nothing it opens is kept; an applet unpinned there would take the shared profile's page into it).
-  public var editableAppletScope: AppletScope? {
-    isPrivate ? nil : appletScope
+  /// The set this workspace's pages are pinned into, its favorites added to and unpinned into: none for a private one
+  /// (nothing it opens is kept; a favorite unpinned there would take the shared profile's page into it).
+  public var editableFavoriteScope: FavoriteScope? {
+    isPrivate ? nil : favoriteScope
   }
 }

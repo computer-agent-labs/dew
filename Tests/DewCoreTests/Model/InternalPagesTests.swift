@@ -82,8 +82,8 @@ final class InternalPagesTests: XCTestCase {
     XCTAssertEqual(urls, ["dew://newpage", "sigmaos://open", "https://example.com/"])
   }
 
-  /// Applets got a table of their own after `v5-dew-pages`: `v7-dew-pages` converts theirs.
-  func testStoredAppletsAreConvertedAtLaunch() throws {
+  /// Favorites got a table of their own after `v5-dew-pages`: `v7-dew-pages` converts theirs.
+  func testStoredFavoritesAreConvertedAtLaunch() throws {
     let queue = try DatabaseQueue()
     try AppDatabase.migrator.migrate(queue, upTo: "v6-live-sync")
     try queue.write { db in

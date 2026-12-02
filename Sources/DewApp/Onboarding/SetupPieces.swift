@@ -1337,7 +1337,7 @@ final class SetupSlot: SetupBox {
 
 // MARK: - Cards, rows and controls
 
-/// The selected page's and the applet tiles' raised fill (Account/SignInAppPreview.swift's `PreviewEmbossed`): the shape
+/// The selected page's and the favorite tiles' raised fill (Account/SignInAppPreview.swift's `PreviewEmbossed`): the shape
 /// in `fill`, light just inside its top edge (a 1 pt line, white at 55 % fading out by the middle), a shadow past its
 /// bottom and right edges (black 14 %, r1.5, 0.5 right and 1 down). Layers of their own, added to a host layer.
 @MainActor

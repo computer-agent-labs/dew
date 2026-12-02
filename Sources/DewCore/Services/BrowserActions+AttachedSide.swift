@@ -14,7 +14,7 @@ extension BrowserActions {
     // (Not an unused New Page: the page it joins taking its pane would prune it on the way, and one with a pair would go
     // with the next page shown.)
     guard let workspace = page.workspace, main.workspace === workspace, !workspace.isAgents, page !== main,
-          !page.isApplet, !main.isApplet, !main.displayInSideView, !page.isFreshNewPage, !main.isFreshNewPage
+          !page.isFavorite, !main.isFavorite, !main.displayInSideView, !page.isFreshNewPage, !main.isFreshNewPage
     else { return false }
     let single = page.parent == nil && !page.childTabs.contains { !$0.liveState.pendingDeletion }
     let hasOwnSide = !page.displayInSideView && workspace.attachedSide(of: page) != nil

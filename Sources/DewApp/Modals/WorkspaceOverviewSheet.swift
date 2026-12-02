@@ -549,7 +549,7 @@ final class WorkspaceOverviewSheet: NSView {
     }
     let field = navigable.field
     let fh = field.intrinsicContentSize.height
-    // By its alignment rect, as the applet picker's field is placed.
+    // By its alignment rect, as the favorite picker's field is placed.
     field.frame = field.frame(forAlignmentRect: CGRect(x: fx, y: box.midY - fh / 2, width: max(0, box.maxX - 12 - fx), height: fh))
     // The strip: the rest, its cards 28 pt in, 14 apart, 6 pt from its top and 24 from its bottom.
     let stripRect = CGRect(x: 0, y: Self.headerHeight, width: bounds.width, height: max(0, bounds.height - Self.headerHeight))

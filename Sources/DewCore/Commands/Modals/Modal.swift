@@ -318,8 +318,8 @@ public enum Modal: Equatable {
   case deleteWorkspace(DeleteWorkspaceSelection)
   /// Sign in to Dew (email link, Apple or Google).
   case signIn
-  /// "Add an applet": the user's most-visited sites and the built-in web apps (`AppletPicker`).
-  case appletPicker
+  /// "Add a favorite": the user's most-visited sites and the built-in web apps (`FavoritePicker`).
+  case favoritePicker
   /// The group move: the "always open in" rules of the other workspaces on this one's profile, to tick and move here
   /// (`BrowserActions.linkRuleGroups(movableTo:)`).
   case moveLinkRules(workspaceID: UUID)
@@ -338,7 +338,7 @@ public enum Modal: Equatable {
          (.changeSearchEngine, .changeSearchEngine), (.editCustomSearchEngine, .editCustomSearchEngine),
          (.clearTabs, .clearTabs), (.addNewCreditCard, .addNewCreditCard), (.extensionLauncher, .extensionLauncher), (.profileView, .profileView),
          (.askForName, .askForName), (.quitting, .quitting), (.archivedWorkspaces, .archivedWorkspaces), (.shelves, .shelves),
-         (.workspaceOverview, .workspaceOverview), (.signIn, .signIn), (.appletPicker, .appletPicker), (.organizeQuick, .organizeQuick):
+         (.workspaceOverview, .workspaceOverview), (.signIn, .signIn), (.favoritePicker, .favoritePicker), (.organizeQuick, .organizeQuick):
       return true
     case let (.lazySearch(a), .lazySearch(b)): return a == b
     case let (.workspaceMoveView(a), .workspaceMoveView(b)): return a == b
@@ -420,7 +420,7 @@ public enum Modal: Equatable {
     case .shelfPicker: return "Pick a shelf"
     case .deleteWorkspace: return "Delete workspace"
     case .signIn: return "Sign in"
-    case .appletPicker: return "Add a favorite"
+    case .favoritePicker: return "Add a favorite"
     case .report(let request): return request.kind == .idea ? "Suggest an idea" : "Report a problem"
     case .reports: return "Your reports"
     }

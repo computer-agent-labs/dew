@@ -3,13 +3,13 @@ import os
 import XCTest
 @testable import DewCore
 
-/// A page row's pill and emboss (`TabRowPill`; selected pages embossed like the applet tiles).
+/// A page row's pill and emboss (`TabRowPill`; selected pages embossed like the favorite tiles).
 @MainActor
 final class TabRowPillTests: XCTestCase {
   private func pill(active: Bool = false, primary: Bool = false, secondary: Bool = false, current: Bool = true,
-                    appletOpen: Bool = false, sideShown: Bool = false, hovered: Bool = false, placeholder: Bool = false,
+                    favoriteOpen: Bool = false, sideShown: Bool = false, hovered: Bool = false, placeholder: Bool = false,
                     agentsHub: Bool = false) -> TabRowPill {
-    TabRowPill(isActive: active, isPrimary: primary, isSecondary: secondary, inCurrentWorkspace: current, appletOpen: appletOpen,
+    TabRowPill(isActive: active, isPrimary: primary, isSecondary: secondary, inCurrentWorkspace: current, favoriteOpen: favoriteOpen,
                sideShown: sideShown, hovered: hovered, isDragPlaceholder: placeholder, agentsHub: agentsHub)
   }
 
@@ -50,8 +50,8 @@ final class TabRowPillTests: XCTestCase {
     XCTAssertEqual(pill(secondary: true, sideShown: false), TabRowPill(fill: .grey, isEmbossed: false))
   }
 
-  func testTheMainPageUnderAnOpenAppletShowsNothing() {
-    XCTAssertEqual(pill(primary: true, appletOpen: true), TabRowPill(fill: .none, isEmbossed: false))
+  func testTheMainPageUnderAnOpenFavoriteShowsNothing() {
+    XCTAssertEqual(pill(primary: true, favoriteOpen: true), TabRowPill(fill: .none, isEmbossed: false))
   }
 
   func testTheDragPlaceholderIsTintedAndFlat() {
@@ -70,17 +70,17 @@ final class TabRowPillTests: XCTestCase {
   func testTheSplitScreenStateIsOnlyReadForTheSidePage() {
     var reads = 0
     func shown() -> Bool { reads += 1; return true }
-    _ = TabRowPill(isActive: false, isPrimary: false, isSecondary: false, inCurrentWorkspace: true, appletOpen: false,
+    _ = TabRowPill(isActive: false, isPrimary: false, isSecondary: false, inCurrentWorkspace: true, favoriteOpen: false,
                    sideShown: shown(), hovered: false, isDragPlaceholder: false)
-    _ = TabRowPill(isActive: true, isPrimary: true, isSecondary: false, inCurrentWorkspace: true, appletOpen: false,
+    _ = TabRowPill(isActive: true, isPrimary: true, isSecondary: false, inCurrentWorkspace: true, favoriteOpen: false,
                    sideShown: shown(), hovered: false, isDragPlaceholder: false)
     XCTAssertEqual(reads, 0)
-    _ = TabRowPill(isActive: false, isPrimary: false, isSecondary: true, inCurrentWorkspace: true, appletOpen: false,
+    _ = TabRowPill(isActive: false, isPrimary: false, isSecondary: true, inCurrentWorkspace: true, favoriteOpen: false,
                    sideShown: shown(), hovered: false, isDragPlaceholder: false)
     XCTAssertEqual(reads, 1)
   }
 
-  func testInactiveRowDoesNotObserveFocusedOnAppletOrCurrentWorkspace() {
+  func testInactiveRowDoesNotObserveFocusedOnFavoriteOrCurrentWorkspace() {
     let library = Fixture.library()
     let ws = Fixture.workspace("W", in: library)
     library.currentWorkspace = ws
@@ -92,13 +92,13 @@ final class TabRowPillTests: XCTestCase {
     ws.secondaryTab = side
 
     var currentReads = 0
-    var appletReads = 0
+    var favoriteReads = 0
     var sideReads = 0
     let focusedChanged = OSAllocatedUnfairLock(initialState: false)
     withObservationTracking {
-      _ = inactive.isActiveInTabList(appletOpen: { appletReads += 1; return false }())
+      _ = inactive.isActiveInTabList(favoriteOpen: { favoriteReads += 1; return false }())
       _ = TabRowPill(tab: inactive, inCurrentWorkspace: { currentReads += 1; return true }(),
-                     appletOpen: { appletReads += 1; return false }(),
+                     favoriteOpen: { favoriteReads += 1; return false }(),
                      sideShown: { sideReads += 1; return true }(),
                      hovered: false, isDragPlaceholder: false)
     } onChange: {
@@ -106,12 +106,12 @@ final class TabRowPillTests: XCTestCase {
     }
     ws.liveState.focusedOn = .secondary
     XCTAssertEqual(currentReads, 0)
-    XCTAssertEqual(appletReads, 0)
+    XCTAssertEqual(favoriteReads, 0)
     XCTAssertEqual(sideReads, 0)
     XCTAssertFalse(focusedChanged.withLock { $0 }, "inactive row must not observe workspace.liveState.focusedOn")
   }
 
-  /// From the model: the main and side pages, focus, an open applet, another workspace.
+  /// From the model: the main and side pages, focus, an open favorite, another workspace.
   func testFromTheModel() {
     let library = Fixture.library()
     let ws = Fixture.workspace("W", in: library)
@@ -144,7 +144,7 @@ final class TabRowPillTests: XCTestCase {
     side.attachedToID = nil
 
     ws.liveState.focusedOn = .primary
-    library.activeApplet = Fixture.tab("https://applet.com", in: other)
+    library.activeFavorite = Fixture.tab("https://applet.com", in: other)
     XCTAssertEqual(of(main), TabRowPill(fill: .none, isEmbossed: false))
     XCTAssertEqual(of(side), TabRowPill(fill: .grey, isEmbossed: true))
   }

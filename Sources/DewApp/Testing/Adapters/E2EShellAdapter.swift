@@ -282,7 +282,7 @@ final class E2EShellAdapter: E2EShellDriving {
     case .emptyArea: return "emptyArea"
     case .createPage: return "createPage"
     case .lockedSection: return "lockedSection"
-    case .applets: return "applets"
+    case .favorites: return "applets"
     case .folder: return "folder"
     }
   }

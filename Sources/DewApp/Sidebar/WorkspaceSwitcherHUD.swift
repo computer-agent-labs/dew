@@ -4,8 +4,8 @@ import DewCore
 /// Holding ⌘ alone for 0.8 s shows workspace number badges (`TimestampedModifierFlags`); when the sidebar is hidden the
 /// floating workspace switcher HUD appears instead. A workspace switch while the sidebar is hidden flashes the HUD
 /// (0.1 s → hidden after 0.6 s).
-/// Holding ⌥ alone for 0.8 s shows number badges on the applets that ⌥ + their number opens
-/// (`CommandEnvironment.appletShortcutPlaces`, kept in `KeyboardModeState.appletBadgePlaces`, which also lets ⌥ + a
+/// Holding ⌥ alone for 0.8 s shows number badges on the favorites that ⌥ + their number opens
+/// (`CommandEnvironment.favoriteShortcutPlaces`, kept in `KeyboardModeState.favoriteBadgePlaces`, which also lets ⌥ + a
 /// shown number through from a page's text field). Badges stay through key presses while their modifier is still held
 /// alone (⌘1, ⌘2… or ⌥1, ⌥2… with the numbers on screen), and go when the app stops being active (a release it
 /// can't see).
@@ -31,9 +31,9 @@ final class CommandHoldMonitor {
 
   init(app: AppState) { self.app = app }
 
-  private var appletBadges: Set<Int> {
-    get { app.commandSystem?.env.keyboard.appletBadgePlaces ?? [] }
-    set { if appletBadges != newValue { app.commandSystem?.env.keyboard.appletBadgePlaces = newValue } }
+  private var favoriteBadges: Set<Int> {
+    get { app.commandSystem?.env.keyboard.favoriteBadgePlaces ?? [] }
+    set { if favoriteBadges != newValue { app.commandSystem?.env.keyboard.favoriteBadgePlaces = newValue } }
   }
 
   func install() {
@@ -66,7 +66,7 @@ final class CommandHoldMonitor {
     commandBlockedUntilRelease = false
     // Not a key-up (the window or the setting changed): no hand-over to the pointer.
     hideWorkspaceNumbers(released: false)
-    appletBadges = []
+    favoriteBadges = []
   }
 
   /// The single modifier (⌘ in Modern, ⌃ in Classic) that jumps to workspaces by number; nil if none use ⌘/⌃ + digit.
@@ -112,7 +112,7 @@ final class CommandHoldMonitor {
   }
 
   private func handle(_ event: NSEvent) {
-    // More windows: the active one shows the badges (the applet badges are the command system's, shared).
+    // More windows: the active one shows the badges (the favorite badges are the command system's, shared).
     guard app.isActiveWindow else { return }
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .function, .numericPad])
     lastFlags = flags
@@ -121,7 +121,7 @@ final class CommandHoldMonitor {
     // A key without the workspace modifier (typing) while nothing is timed, blocked or shown: what the steps below do for
     // it comes down to ending a hold that isn't there. `DEW_KEY_PATH_FULL=1`: every step, as before.
     if !KeyPathSwitch.full, event.type == .keyDown, !hasWsFlag, holdTask == nil, !commandBlockedUntilRelease,
-       !app.sidebar.showWorkspaceNumbers, appletBadges.isEmpty {
+       !app.sidebar.showWorkspaceNumbers, favoriteBadges.isEmpty {
       holdGeneration += 1
       return
     }
@@ -139,7 +139,7 @@ final class CommandHoldMonitor {
     }
     if !hasWsFlag { commandBlockedUntilRelease = false }
     if app.sidebar.showWorkspaceNumbers && flags != wsFlag { hideWorkspaceNumbers(released: !hasWsFlag) }
-    if flags != .option { appletBadges = [] }
+    if flags != .option { favoriteBadges = [] }
     let isWorkspaceHold = wsFlag != nil && flags == wsFlag
     let isHoldTrigger = isWorkspaceHold || flags == .option
     if event.type == .keyDown || !isHoldTrigger || (holdTask != nil && holdFlags != flags) {
@@ -148,7 +148,7 @@ final class CommandHoldMonitor {
       holdGeneration += 1
       if event.type == .keyDown || !isHoldTrigger { return }
     }
-    let shown = isWorkspaceHold ? app.sidebar.showWorkspaceNumbers : !appletBadges.isEmpty
+    let shown = isWorkspaceHold ? app.sidebar.showWorkspaceNumbers : !favoriteBadges.isEmpty
     guard holdTask == nil, !shown, !(isWorkspaceHold && commandBlockedUntilRelease) else { return }
     // Workspace row: not with a mouse button down (a drag, a click being made).
     if rowMode, isWorkspaceHold, NSEvent.pressedMouseButtons != 0 || app.sidebar.isDragging { return }
@@ -163,7 +163,7 @@ final class CommandHoldMonitor {
         self.app.sidebar.showWorkspaceNumbers = true
         if self.rowMode { self.app.workspaceRow.commandHoldBegan() }
       } else {
-        self.appletBadges = self.app.commandSystem?.env.appletShortcutPlaces() ?? []
+        self.favoriteBadges = self.app.commandSystem?.env.favoriteShortcutPlaces() ?? []
       }
     }
   }

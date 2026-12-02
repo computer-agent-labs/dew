@@ -594,7 +594,7 @@ final class WorkspaceRowTitle: NSView {
 
   override func setFrameOrigin(_ newOrigin: NSPoint) {
     super.setFrameOrigin(newOrigin)
-    // Moved without resizing (the applets above changed): the controller hears the new place.
+    // Moved without resizing (the favorites above changed): the controller hears the new place.
     needsLayout = true
     resnapIcon()
   }

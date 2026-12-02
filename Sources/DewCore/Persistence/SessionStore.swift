@@ -349,11 +349,11 @@ public final class SessionStore {
       batch.libraryRows = libraryRows(library)
       return batch
     }
-    for tab in drained.applets {
-      if tab.isApplet, let scope = tab.appletScope {
-        batch.upsertApplets.append(appletRecord(for: tab, in: scope))
+    for tab in drained.favorites {
+      if tab.isFavorite, let scope = tab.favoriteScope {
+        batch.upsertFavorites.append(favoriteRecord(for: tab, in: scope))
       } else {
-        batch.deleteAppletIds.append(tab.id.uuidString)
+        batch.deleteFavoriteIds.append(tab.id.uuidString)
       }
     }
     for id in drained.profiles {
@@ -400,7 +400,7 @@ public final class SessionStore {
   /// Every row the library holds besides the workspaces' (a whole library written again, `ModelChangeLog.touchLibrary`).
   static func libraryRows(_ library: BrowserLibrary) -> ChangeBatch.LibraryRows {
     ChangeBatch.LibraryRows(
-      applets: library.appletSets.flatMap { scope, tabs in tabs.map { appletRecord(for: $0, in: scope) } },
+      favorites: library.favoriteSets.flatMap { scope, tabs in tabs.map { favoriteRecord(for: $0, in: scope) } },
       profiles: library.profiles.map(record(for:)),
       deletedProfiles: library.deletedProfileIDs.map { DeletedProfileRecord(id: $0.uuidString) },
       sites: siteRecords(library.pagePreferences, default: library.defaultPagePreference),
@@ -433,14 +433,14 @@ public final class SessionStore {
     return SettingRecord(key: key, value: value)
   }
 
-  static func appletRecord(for tab: BrowserTab, in scope: AppletScope) -> AppletRecord {
-    AppletRecord(id: tab.id.uuidString, scope: scope.storageKey, sortKey: tab.sortKey, url: tab.url?.absoluteString, title: tab.title,
+  static func favoriteRecord(for tab: BrowserTab, in scope: FavoriteScope) -> FavoriteRecord {
+    FavoriteRecord(id: tab.id.uuidString, scope: scope.storageKey, sortKey: tab.sortKey, url: tab.url?.absoluteString, title: tab.title,
                  overriddenTitle: tab.overriddenTitle, faviconURL: tab.faviconURL?.absoluteString, lastAccessed: tab.lastAccessed,
-                 createdAt: tab.createdAt, originWorkspaceId: tab.appletOrigin?.workspaceID.uuidString,
-                 originPreviousTabId: tab.appletOrigin?.previousTabID?.uuidString,
-                 originParentTabId: tab.appletOrigin?.parentTabID?.uuidString,
-                 originPreviousSiblingId: tab.appletOrigin?.previousSiblingID?.uuidString, locked: tab.locked,
-                 lockedURL: tab.lockedURL?.absoluteString, dewAgentReport: tab.liveState.pageReport?.persistenceJSON(),
+                 createdAt: tab.createdAt, originWorkspaceId: tab.favoriteOrigin?.workspaceID.uuidString,
+                 originPreviousTabId: tab.favoriteOrigin?.previousTabID?.uuidString,
+                 originParentTabId: tab.favoriteOrigin?.parentTabID?.uuidString,
+                 originPreviousSiblingId: tab.favoriteOrigin?.previousSiblingID?.uuidString, locked: tab.locked,
+                 lockedURL: tab.lockedURL?.absoluteString, dewAgentReport: tab.liveState.savedReportJSON,
                  overriddenTitleAddress: tab.overriddenTitleAddress, overriddenTitleFromVisit: tab.overriddenTitleFromVisit)
   }
 
@@ -652,7 +652,7 @@ public final class SessionStore {
     var tabs: [TabRecord]
     var folders: [FolderRecord]
     var dividers: [DividerRecord]
-    var applets: [AppletRecord]
+    var favorites: [FavoriteRecord]
     var profiles: [ProfileRecord]
     var deletedProfiles: [DeletedProfileRecord]
     var sites: [SiteRecord]
@@ -674,7 +674,7 @@ public final class SessionStore {
                             tabs: try readable(TabRecord.order(Column("workspaceId"), Column("sortKey")), db, skipped: &skipped),
                             folders: try readable(FolderRecord.order(Column("workspaceId"), Column("sortKey")), db, skipped: &skipped),
                             dividers: try readable(DividerRecord.order(Column("folderId"), Column("sortKey")), db, skipped: &skipped),
-                            applets: try readable(AppletRecord.order(Column("scope"), Column("sortKey")), db, skipped: &skipped),
+                            favorites: try readable(FavoriteRecord.order(Column("scope"), Column("sortKey")), db, skipped: &skipped),
                             profiles: try readable(ProfileRecord.order(Column("sortKey")), db, skipped: &skipped),
                             deletedProfiles: try readable(DeletedProfileRecord.all(), db, skipped: &skipped),
                             sites: try readable(SiteRecord.all(), db, skipped: &skipped),
@@ -780,8 +780,8 @@ public final class SessionStore {
       var folders: [PreparedFolder]
     }
 
-    struct PreparedApplet: Sendable {
-      var scope: AppletScope
+    struct PreparedFavorite: Sendable {
+      var scope: FavoriteScope
       var id: UUID
       var storedURL: URL?
       var title: String?
@@ -795,7 +795,7 @@ public final class SessionStore {
       var lockedURL: URL?
       var dewAgentReport: String?
       var sortKey: Double
-      var origin: AppletOrigin?
+      var origin: FavoriteOrigin?
     }
 
     var workspaces: [PreparedWorkspace]
@@ -809,7 +809,7 @@ public final class SessionStore {
     var linkPreviewMode: LinkPreviewMode?
     var tweaksOff: Bool
     var savedFolderKeys: [UUID: Double]
-    var applets: [PreparedApplet]
+    var favorites: [PreparedFavorite]
     var linkRules: [LinkRule]
     var tweaks: [Tweak]
     var drawnSymbols: [DrawnSymbol]
@@ -822,7 +822,7 @@ public final class SessionStore {
     var appState: [String: String?]
     var skipped: Int
     var linkRuleIDs: [String]
-    var appletIDs: [String]
+    var favoriteIDs: [String]
     var profileIDs: [String]
     var tweakIDs: [String]
     var drawnSymbolIDs: [String]
@@ -845,7 +845,7 @@ public final class SessionStore {
       var preparedWorkspaces: [PreparedWorkspace] = []
       preparedWorkspaces.reserveCapacity(rows.workspaces.count)
       var pageIDs = Set<UUID>()
-      let needsPageIDs = !rows.applets.isEmpty
+      let needsPageIDs = !rows.favorites.isEmpty
       if needsPageIDs { pageIDs.reserveCapacity(rows.tabs.count) }
 
       for r in rows.workspaces {
@@ -915,19 +915,19 @@ public final class SessionStore {
         if let id = UUID(uuidString: d.id), savedKeys[id] == nil { savedKeys[id] = d.sortKey }
       }
 
-      var seenApplets = pageIDs
-      var preparedApplets: [PreparedApplet] = []
-      if !rows.applets.isEmpty {
-        preparedApplets.reserveCapacity(rows.applets.count)
-        for r in rows.applets {
-          guard let scope = AppletScope(storageKey: r.scope), let id = UUID(uuidString: r.id),
-                seenApplets.insert(id).inserted else { continue }
+      var seenFavorites = pageIDs
+      var preparedFavorites: [PreparedFavorite] = []
+      if !rows.favorites.isEmpty {
+        preparedFavorites.reserveCapacity(rows.favorites.count)
+        for r in rows.favorites {
+          guard let scope = FavoriteScope(storageKey: r.scope), let id = UUID(uuidString: r.id),
+                seenFavorites.insert(id).inserted else { continue }
           let origin = r.originWorkspaceId.flatMap(UUID.init(uuidString:)).map {
-            AppletOrigin(workspaceID: $0, previousTabID: r.originPreviousTabId.flatMap(UUID.init(uuidString:)),
+            FavoriteOrigin(workspaceID: $0, previousTabID: r.originPreviousTabId.flatMap(UUID.init(uuidString:)),
                          parentTabID: r.originParentTabId.flatMap(UUID.init(uuidString:)),
                          previousSiblingID: r.originPreviousSiblingId.flatMap(UUID.init(uuidString:)))
           }
-          preparedApplets.append(PreparedApplet(
+          preparedFavorites.append(PreparedFavorite(
             scope: scope, id: id, storedURL: BrowserTab.storedURL(r.url.flatMap(URL.init(string:))),
             title: r.title, overriddenTitle: r.overriddenTitle,
             overriddenTitleAddress: r.overriddenTitleAddress, overriddenTitleFromVisit: r.overriddenTitleFromVisit,
@@ -952,7 +952,7 @@ public final class SessionStore {
       self.linkPreviewMode = setting(SettingKey.linkPreviewMode, as: String.self).flatMap(LinkPreviewMode.init(rawValue:))
       self.tweaksOff = setting(SettingKey.tweaksOff, as: Bool.self) ?? false
       self.savedFolderKeys = savedKeys
-      self.applets = preparedApplets
+      self.favorites = preparedFavorites
       self.linkRules = rows.linkRules.compactMap(SessionStore.linkRule(from:))
       self.tweaks = rows.tweaks.compactMap(SessionStore.tweak(from:))
       self.drawnSymbols = rows.drawnSymbols.compactMap(SessionStore.drawnSymbol(from:))
@@ -964,7 +964,7 @@ public final class SessionStore {
       self.appState = state
       self.skipped = rows.skipped
       self.linkRuleIDs = rows.linkRules.map(\.id)
-      self.appletIDs = rows.applets.map(\.id)
+      self.favoriteIDs = rows.favorites.map(\.id)
       self.profileIDs = rows.profiles.map(\.id)
       self.tweakIDs = rows.tweaks.map(\.id)
       self.drawnSymbolIDs = rows.drawnSymbols.map(\.id)
@@ -1093,10 +1093,10 @@ public final class SessionStore {
     library.changeLog.withoutRecording {
       if let defaultPref { library.defaultPagePreference = defaultPref }
       library.globalPinnedExtensionIds = prepared.globalPinnedExtensionIds
-      if !prepared.applets.isEmpty {
+      if !prepared.favorites.isEmpty {
         let owners = Set(library.profiles.map(\.id))
-        var sets: [AppletScope: [BrowserTab]] = [:]
-        for a in prepared.applets {
+        var sets: [FavoriteScope: [BrowserTab]] = [:]
+        for a in prepared.favorites {
           if case .profile(let owner) = a.scope, !owners.contains(owner) { continue }
           let tab = BrowserTab(restoring: a.id, storedURL: a.storedURL, title: a.title, createdAt: a.createdAt)
           if let overriddenTitle = a.overriddenTitle { tab.overriddenTitle = overriddenTitle }
@@ -1111,10 +1111,10 @@ public final class SessionStore {
           if let lockedURL = a.lockedURL { tab.lockedURL = lockedURL }
           if let report = a.dewAgentReport { Self.restoreReport(report, on: tab) }
           tab.sortKey = a.sortKey
-          if let origin = a.origin { tab.appletOrigin = origin }
+          if let origin = a.origin { tab.favoriteOrigin = origin }
           sets[a.scope, default: []].append(tab)
         }
-        library.restoreApplets(sets)
+        library.restoreFavorites(sets)
       }
       library.restoreLinkRules(prepared.linkRules, previewMode: prepared.linkPreviewMode)
       library.restoreTweaks(prepared.tweaks, off: prepared.tweaksOff)
@@ -1257,18 +1257,18 @@ public final class SessionStore {
     return true
   }
 
-  /// After loading (`loadLibrary` only reads): the rule, applet and profile rows it left out (a repeated or empty rule,
-  /// an applet past six, of a profile that's gone or also a page, a deleted or repeated profile, an unreadable id) are
+  /// After loading (`loadLibrary` only reads): the rule, favorite and profile rows it left out (a repeated or empty rule,
+  /// a favorite past six, of a profile that's gone or also a page, a deleted or repeated profile, an unreadable id) are
   /// deleted, since rows are written item by item and nothing else would ever delete them. A kept row whose id isn't
   /// written the way saving writes it (lowercase) gets that id, so saving it updates that row rather than adding one.
   /// When `rows` came from `readLibraryRows` right before `loadLibrary` and already prove every row in all four tables
   /// is canonical, unique, and kept (with zero skipped rows), skips opening a SQLite write transaction at launch.
   public static func deleteRowsLeftOut(by library: BrowserLibrary, in database: AppDatabase, rows early: LibraryRows? = nil) throws {
-    let kept = (rules: Set(library.linkRules.map(\.id)), applets: Set(library.allApplets.map(\.id)), profiles: Set(library.profiles.map(\.id)),
+    let kept = (rules: Set(library.linkRules.map(\.id)), favorites: Set(library.allFavorites.map(\.id)), profiles: Set(library.profiles.map(\.id)),
                 tweaks: Set(library.tweaks.map(\.id)), drawnSymbols: Set(library.drawnSymbols.map(\.id)))
     if let early, early.prepared.skipped == 0,
        tableIsAlreadyTidy(early.prepared.linkRuleIDs, keeping: kept.rules),
-       tableIsAlreadyTidy(early.prepared.appletIDs, keeping: kept.applets),
+       tableIsAlreadyTidy(early.prepared.favoriteIDs, keeping: kept.favorites),
        tableIsAlreadyTidy(early.prepared.profileIDs, keeping: kept.profiles),
        tableIsAlreadyTidy(early.prepared.tweakIDs, keeping: kept.tweaks),
        tableIsAlreadyTidy(early.prepared.drawnSymbolIDs, keeping: kept.drawnSymbols) {
@@ -1289,7 +1289,7 @@ public final class SessionStore {
         }
       }
       try tidy(LinkRuleRecord.databaseTableName, keeping: kept.rules)
-      try tidy(AppletRecord.databaseTableName, keeping: kept.applets)
+      try tidy(FavoriteRecord.databaseTableName, keeping: kept.favorites)
       try tidy(ProfileRecord.databaseTableName, keeping: kept.profiles)
       try tidy(TweakRecord.databaseTableName, keeping: kept.tweaks)
       try tidy(DrawnSymbolRecord.databaseTableName, keeping: kept.drawnSymbols)

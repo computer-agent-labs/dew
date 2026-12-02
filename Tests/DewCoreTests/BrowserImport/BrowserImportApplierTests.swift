@@ -182,16 +182,16 @@ final class BrowserImportApplierTests: XCTestCase {
     XCTAssertEqual(BrowserImportSummary.combined([first, third])?.failures[.passwords], .notFound("Login Data"))
   }
 
-  /// A second Arc profile's favorites past the applet places go in its own Favorites folder, even when Personal already
+  /// A second Arc profile's favorites past the favorite places go in its own Favorites folder, even when Personal already
   /// has the same pages locked (its own import).
   func testAnotherProfilesExtraFavoritesArentTakenForPersonals() async throws {
     try fixture.makeArc()
     let library = BrowserLibrary()
-    for index in 0..<BrowserLibrary.maxApplets {
-      library.insertApplet(BrowserTab(url: URL(string: "https://app\(index).example.com/")!, title: "App"), in: .shared)
+    for index in 0..<BrowserLibrary.maxFavorites {
+      library.insertFavorite(BrowserTab(url: URL(string: "https://app\(index).example.com/")!, title: "App"), in: .shared)
     }
     var payload = read(.arc, [.session])
-    payload.applets += (0..<BrowserLibrary.maxApplets).map { ImportedSessionTab(url: URL(string: "https://work\($0).example.com/")!, locked: true) }
+    payload.favorites += (0..<BrowserLibrary.maxFavorites).map { ImportedSessionTab(url: URL(string: "https://work\($0).example.com/")!, locked: true) }
     let applier = BrowserImportApplier(library: library, database: try AppDatabase.inMemory())
     _ = try await applier.apply(payload)
     XCTAssertTrue(library.workspaces.contains { $0.folders.contains { $0.name == "More favorites" } }, "Personal's extra favorites")
@@ -199,9 +199,9 @@ final class BrowserImportApplierTests: XCTestCase {
     let work = try XCTUnwrap(library.profiles.first { $0.name == "Work" })
     let workPages = library.workspaces.filter { $0.profileID == work.id }.flatMap(\.tabs)
       .filter { FolderLayout.folder(of: $0)?.name == "More favorites" }.compactMap { $0.url?.host }
-    // Its first six favorites are its applets; the last two, locked in Personal's folder too, go in its own.
+    // Its first six favorites are its favorites; the last two, locked in Personal's folder too, go in its own.
     XCTAssertEqual(Set(workPages), ["work4.example.com", "work5.example.com"], "\(workPages)")
-    XCTAssertEqual(library.applets(in: .profile(work.id)).count, BrowserLibrary.maxApplets)
+    XCTAssertEqual(library.favorites(in: .profile(work.id)).count, BrowserLibrary.maxFavorites)
   }
 
   /// A source profile named like Dew's Personal (not the browser's default) lands in "Personal (Chrome)", found again by
@@ -228,16 +228,16 @@ final class BrowserImportApplierTests: XCTestCase {
                    "Work (Chrome) (Chrome)", "Personal renamed to the fixed name itself: still one fixed name")
   }
 
-  /// Arc favorites of another profile are that Dew profile's applets.
-  func testAnotherProfilesFavoritesAreItsApplets() async throws {
+  /// Arc favorites of another profile are that Dew profile's favorites.
+  func testAnotherProfilesFavoritesAreItsFavorites() async throws {
     try fixture.makeArc()
     let library = BrowserLibrary()
     let summary = try await BrowserImportApplier(library: library, database: try AppDatabase.inMemory())
       .apply(read(.arc, [.session]), into: BrowserImportTarget(profileName: "Work"))
     let work = try XCTUnwrap(library.profiles.first { $0.name == "Work" })
-    XCTAssertEqual(summary.applets, 2)
-    XCTAssertEqual(library.applets(in: .profile(work.id)).count, 2)
-    XCTAssertTrue(library.applets(in: .shared).isEmpty)
+    XCTAssertEqual(summary.favorites, 2)
+    XCTAssertEqual(library.favorites(in: .profile(work.id)).count, 2)
+    XCTAssertTrue(library.favorites(in: .shared).isEmpty)
     XCTAssertEqual(library.workspaces.map { $0.title ?? "" }, ["Work", "Empty"], "Arc's spaces keep their names")
     XCTAssertTrue(library.workspaces.allSatisfy { $0.profileID == work.id })
   }
@@ -339,28 +339,28 @@ final class BrowserImportApplierTests: XCTestCase {
     XCTAssertTrue(work.tabs[3].displayInSideView)
     XCTAssertTrue(work.secondaryTab === work.tabs[3])
     XCTAssertTrue(work.primaryTab === work.tabs[0])
-    // Favorites → the shared applets.
-    XCTAssertEqual(library.applets(in: .shared).compactMap { $0.url?.host }, ["calendar.example.com", "mail.example.com"])
-    XCTAssertEqual(library.applets(in: .shared).last?.overriddenTitle, "Mail")
-    XCTAssertEqual(summary.applets, 2)
+    // Favorites → the shared favorites.
+    XCTAssertEqual(library.favorites(in: .shared).compactMap { $0.url?.host }, ["calendar.example.com", "mail.example.com"])
+    XCTAssertEqual(library.favorites(in: .shared).last?.overriddenTitle, "Mail")
+    XCTAssertEqual(summary.favorites, 2)
     XCTAssertEqual(summary.lockedPages, 2)
     XCTAssertEqual(summary.sidePages, 1)
     XCTAssertEqual(summary.folders, 1)
   }
 
-  /// Applets already there stay; a favorite already an applet isn't added twice; what doesn't fit (6 places) goes in a
+  /// Favorites already there stay; a favorite already a favorite isn't added twice; what doesn't fit (6 places) goes in a
   /// "More favorites" folder at the top of the first new workspace, locked.
-  func testFavoritesPastTheAppletPlacesGoInAFavoritesFolder() async throws {
+  func testFavoritesPastTheFavoritePlacesGoInAFavoritesFolder() async throws {
     try fixture.makeArc()
     let library = BrowserLibrary()
-    library.insertApplet(BrowserTab(url: URL(string: "https://mail.example.com/")!, title: "Mail"), in: .shared)
-    for index in 0..<4 { library.insertApplet(BrowserTab(url: URL(string: "https://app\(index).example.com/")!, title: "App"), in: .shared) }
+    library.insertFavorite(BrowserTab(url: URL(string: "https://mail.example.com/")!, title: "Mail"), in: .shared)
+    for index in 0..<4 { library.insertFavorite(BrowserTab(url: URL(string: "https://app\(index).example.com/")!, title: "App"), in: .shared) }
     var payload = read(.arc, [.session])
-    payload.applets.append(ImportedSessionTab(url: URL(string: "https://extra.example.com/")!, title: "Extra", locked: true))
+    payload.favorites.append(ImportedSessionTab(url: URL(string: "https://extra.example.com/")!, title: "Extra", locked: true))
     let summary = try await BrowserImportApplier(library: library, database: try AppDatabase.inMemory()).apply(payload)
-    XCTAssertEqual(library.applets(in: .shared).count, BrowserLibrary.maxApplets)
-    XCTAssertEqual(library.applets(in: .shared).last?.url?.host, "calendar.example.com")
-    XCTAssertEqual(summary.applets, 1, "mail.example.com was already an applet")
+    XCTAssertEqual(library.favorites(in: .shared).count, BrowserLibrary.maxFavorites)
+    XCTAssertEqual(library.favorites(in: .shared).last?.url?.host, "calendar.example.com")
+    XCTAssertEqual(summary.favorites, 1, "mail.example.com was already an applet")
     let work = try XCTUnwrap(library.workspaces.first { $0.title == "Work" })
     let favorites = try XCTUnwrap(work.folders.first { $0.name == "More favorites" })
     XCTAssertEqual(work.tabs.first?.url?.host, "extra.example.com")
@@ -376,7 +376,7 @@ final class BrowserImportApplierTests: XCTestCase {
     XCTAssertEqual(library.workspaces.flatMap(\.tabs).filter { $0.url?.host == "extra.example.com" }.count, 1)
   }
 
-  /// Zen one to one: spaces → workspaces (names, icons), essentials → applets, pinned → locked pages, folders → folders
+  /// Zen one to one: spaces → workspaces (names, icons), essentials → favorites, pinned → locked pages, folders → folders
   /// (a sub-folder → a divider), a split → a side page.
   func testZenLandsOneToOne() async throws {
     try fixture.makeZen()
@@ -384,13 +384,13 @@ final class BrowserImportApplierTests: XCTestCase {
     let summary = try await BrowserImportApplier(library: library, database: try AppDatabase.inMemory()).apply(read(.zen, [.session]))
     XCTAssertEqual(library.workspaces.map { $0.title ?? "" }, ["Work", "Personal"])
     XCTAssertEqual(library.workspaces.map(\.icon), ["💼", "heart.fill"])
-    XCTAssertEqual(library.applets(in: .shared).compactMap { $0.url?.host }, ["mail.example.com", "calendar.example.com"])
+    XCTAssertEqual(library.favorites(in: .shared).compactMap { $0.url?.host }, ["mail.example.com", "calendar.example.com"])
     let work = library.workspaces[0]
     XCTAssertEqual(work.tabs.map(\.locked), [true, true, true, false, false])
     XCTAssertEqual(work.folders.map(\.name), ["Projects"])
     XCTAssertEqual(work.folders.first?.dividers.map(\.name), ["Archive"])
     XCTAssertTrue(work.secondaryTab?.url?.host == "right.example.com")
-    XCTAssertEqual(summary.applets, 2)
+    XCTAssertEqual(summary.favorites, 2)
     XCTAssertEqual(summary.lockedPages, 4)
     XCTAssertEqual(summary.workspaces, 2)
   }

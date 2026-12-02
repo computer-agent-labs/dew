@@ -49,16 +49,16 @@ public struct SetupRecord: Codable, Equatable, Sendable {
     public var newTitle: String
   }
 
-  public struct AppletSetChange: Codable, Equatable, Sendable {
-    /// `AppletScope.storageKey`.
+  public struct FavoriteSetChange: Codable, Equatable, Sendable {
+    /// `FavoriteScope.storageKey`.
     public var scope: String?
-    /// Its applets before, in order.
+    /// Its favorites before, in order.
     public var before: [UUID]
-    /// Pages that became applets (where they were is in `pages`).
+    /// Pages that became favorites (where they were is in `pages`).
     public var fromPages: [UUID]
-    /// Applets setup made for a site.
+    /// Favorites setup made for a site.
     public var made: [UUID]
-    /// Applets that went back to a workspace as pages.
+    /// Favorites that went back to a workspace as pages.
     public var removed: [UUID]
     /// Where each of those went (page → workspace): one the person moved since is theirs, and stays a page.
     public var removedTo: [UUID: UUID] = [:]
@@ -91,13 +91,13 @@ public struct SetupRecord: Codable, Equatable, Sendable {
   public var madeFolders: [UUID] = []
   public var madeDividers: [UUID] = []
   public var titles: [PageTitle] = []
-  public var applets: [AppletSetChange] = []
+  public var favorites: [FavoriteSetChange] = []
   public var rulesAdded: [UUID] = []
   /// The rules setup saved, as saved: one the person changed since is theirs, and stays.
   public var rulesMade: [LinkRule] = []
-  /// Each applet setup made (from a page or a site), when it was last shown as setup finished: Undo leaves one the person
+  /// Each favorite setup made (from a page or a site), when it was last shown as setup finished: Undo leaves one the person
   /// has opened since, and showing it then (the page on screen at Apply) isn't opening it.
-  public var appletsSeen: [UUID: Date] = [:]
+  public var favoritesSeen: [UUID: Date] = [:]
   /// Rules a new one replaced (the same text), as they were.
   public var rulesReplaced: [LinkRule] = []
   /// Pages made from bookmarks (nil in a record from before setup read bookmarks).
@@ -112,9 +112,9 @@ public struct SetupRecord: Codable, Equatable, Sendable {
   // The keys `setup-undo.json` is saved with, kept when a property's name changes.
   private enum CodingKeys: String, CodingKey {
     case id, date, order, orderAfter, pages, after, names, made, archived, folders, madeFolders, madeDividers, titles
-    case applets = "applets"
+    case favorites = "applets"
     case rulesAdded, rulesMade
-    case appletsSeen = "appletsSeen"
+    case favoritesSeen = "appletsSeen"
     case rulesReplaced, madePages, movedPages, workspacesTouched
   }
 }

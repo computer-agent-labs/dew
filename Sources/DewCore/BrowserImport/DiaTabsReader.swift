@@ -3,7 +3,7 @@ import Foundation
 import GRDB
 
 /// Dia's tabs, from each profile's `tabs.db`: its pins (the `favorites` node) become
-/// applets, each open window a workspace ("Dia window N") with its tabs in Dia's order, its tab groups folders (a group in
+/// favorites, each open window a workspace ("Dia window N") with its tabs in Dia's order, its tab groups folders (a group in
 /// a group: a divider in that folder), the second pane of a split view the side page, and a tab's own name its title.
 /// New-tab pages, closed windows (rows marked deleted), live folders, meeting groups and Dia's assistant rows stay behind.
 ///
@@ -165,8 +165,8 @@ public enum DiaTabsReader {
     }
 
     let roots = children[nil] ?? []
-    // Pins are applets: one page each, never in a folder or to the side.
-    let applets = roots.filter { $0.kind == "favorites" }.flatMap { favorites in
+    // Pins are favorites: one page each, never in a folder or to the side.
+    let favorites = roots.filter { $0.kind == "favorites" }.flatMap { favorites in
       (children[favorites.id] ?? []).filter { $0.kind == "tab" }.compactMap { tabs($0, locked: true, folders: [], unnamed: false).first }
     }
     var workspaces: [ImportedSessionWorkspace] = []
@@ -176,6 +176,6 @@ public enum DiaTabsReader {
       let number = workspaces.count + 1
       workspaces.append(ImportedSessionWorkspace(title: "Dia window \(number)", icon: "\(min(number, 50)).circle.fill", tabs: pages))
     }
-    return ImportedSidebar(workspaces: workspaces, applets: applets)
+    return ImportedSidebar(workspaces: workspaces, favorites: favorites)
   }
 }

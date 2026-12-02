@@ -219,28 +219,28 @@ public protocol CommandContext: AnyObject {
   /// ⌥⌘N's bar, floating alone (`searchFromAnyApp` run from inside Dew: its command-bar row, or its keys over a mini-window).
   func showQuickSearch()
 
-  // MARK: - Applets (pages pinned above every shared-profile workspace's pages)
-  /// The current workspace's applets can be added and unpinned (any workspace but a private one, which only opens the
+  // MARK: - Favorites (pages pinned above every shared-profile workspace's pages)
+  /// The current workspace's favorites can be added and unpinned (any workspace but a private one, which only opens the
   /// shared set's; its own set when it has its own profile).
-  var editsApplets: Bool { get }
+  var editsFavorites: Bool { get }
   /// Free places in the current workspace's set.
-  var appletPlacesLeft: Int { get }
-  /// The current workspace's applets' URLs, in order.
-  var appletURLs: [URL] { get }
-  /// The current workspace's applets' ids, in order (the tiles' order).
-  var appletIDs: [UUID] { get }
-  /// Opens an applet in the main pane, like a click on its tile.
-  func goToApplet(_ tabID: UUID)
-  func isApplet(_ tabID: UUID) -> Bool
+  var favoritePlacesLeft: Int { get }
+  /// The current workspace's favorites' URLs, in order.
+  var favoriteURLs: [URL] { get }
+  /// The current workspace's favorites' ids, in order (the tiles' order).
+  var favoriteIDs: [UUID] { get }
+  /// Opens a favorite in the main pane, like a click on its tile.
+  func goToFavorite(_ tabID: UUID)
+  func isFavorite(_ tabID: UUID) -> Bool
   /// A link's mini-window shows the page it found already open where the link went (`MiniWindowState.alreadyOpen`).
   func previewsAlreadyOpenPage(_ tabID: UUID) -> Bool
-  func canPinAsApplet(_ tabID: UUID) -> Bool
-  func pinAsApplet(_ tabID: UUID)
-  func unpinApplet(_ tabID: UUID)
-  /// Pins the picker's choice (a matching open page, else a new applet) and opens it.
-  func addApplet(_ choice: AppletChoice)
+  func canMakeFavorite(_ tabID: UUID) -> Bool
+  func makeFavorite(_ tabID: UUID)
+  func unfavorite(_ tabID: UUID)
+  /// Pins the picker's choice (a matching open page, else a new favorite) and opens it.
+  func addFavorite(_ choice: FavoriteChoice)
   /// History, best first, for the picker's "Your most visited".
-  var appletPickerHistory: [HistoryEntry] { get }
+  var favoritePickerHistory: [HistoryEntry] { get }
   /// "Customize Buttons": the top bar and the title bar turn editable in place ("Your buttons").
   func customizeButtons()
   /// App-level undo stack (reopen closed tabs, undo moves…).
@@ -615,18 +615,18 @@ public extension CommandContext {
 }
 
 public extension CommandContext {
-  var editsApplets: Bool { false }
-  var appletPlacesLeft: Int { 0 }
-  var appletURLs: [URL] { [] }
-  var appletIDs: [UUID] { [] }
-  func goToApplet(_ tabID: UUID) {}
-  func isApplet(_ tabID: UUID) -> Bool { false }
+  var editsFavorites: Bool { false }
+  var favoritePlacesLeft: Int { 0 }
+  var favoriteURLs: [URL] { [] }
+  var favoriteIDs: [UUID] { [] }
+  func goToFavorite(_ tabID: UUID) {}
+  func isFavorite(_ tabID: UUID) -> Bool { false }
   func previewsAlreadyOpenPage(_ tabID: UUID) -> Bool { false }
-  func canPinAsApplet(_ tabID: UUID) -> Bool { false }
-  func pinAsApplet(_ tabID: UUID) {}
-  func unpinApplet(_ tabID: UUID) {}
-  func addApplet(_ choice: AppletChoice) {}
-  var appletPickerHistory: [HistoryEntry] { [] }
+  func canMakeFavorite(_ tabID: UUID) -> Bool { false }
+  func makeFavorite(_ tabID: UUID) {}
+  func unfavorite(_ tabID: UUID) {}
+  func addFavorite(_ choice: FavoriteChoice) {}
+  var favoritePickerHistory: [HistoryEntry] { [] }
   func customizeButtons() {}
 }
 

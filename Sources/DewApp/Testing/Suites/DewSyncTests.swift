@@ -267,13 +267,13 @@ final class DewSyncSuites: E2ESuiteProvider {
           if let savedWorkspace, app.library.contains(savedWorkspace) { app.actions.goToWorkspace(savedWorkspace, userInitiated: false) }
           app.actions.deleteProfile(profileID)
         }
-        let applet = try ctx.unwrap(app.actions.addApplet(url: urlC, title: "Profile sync applet"), "the shared applet")
+        let favorite = try ctx.unwrap(app.actions.addFavorite(url: urlC, title: "Profile sync applet"), "the shared applet")
         ctx.onCleanup {
-          if app.library.activeApplet === applet { app.actions.leaveApplet() }
-          app.runtime.unload(applet)
-          app.library.removeApplet(applet)
+          if app.library.activeFavorite === favorite { app.actions.leaveFavorite() }
+          app.runtime.unload(favorite)
+          app.library.removeFavorite(favorite)
         }
-        try await ctx.waitUntil("the shared applet is showing", timeout: 5) { app.displayedPrimaryTab === applet }
+        try await ctx.waitUntil("the shared applet is showing", timeout: 5) { app.displayedPrimaryTab === favorite }
         let profileAt = (Date().timeIntervalSince1970 + 1) * 1000
         _ = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "other-mac", "changes": [
           ["collection": "profile", "id": profileID.uuidString, "create": true, "set": set(["name": "Reading Profile"])],
@@ -283,7 +283,7 @@ final class DewSyncSuites: E2ESuiteProvider {
         try await ctx.waitUntil("the other workspace changes profiles", timeout: 10) {
           app.library.workspace(withID: otherWS)?.profileID == profileID && !live.isSyncing
         }
-        ctx.expect(app.library.activeApplet === applet && app.displayedPrimaryTab === applet, "a matching active applet stays open")
+        ctx.expect(app.library.activeFavorite === favorite && app.displayedPrimaryTab === favorite, "a matching active applet stays open")
         _ = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "other-mac", "changes": [
           ["collection": "workspace", "id": otherWS.uuidString, "set": set(["profile": NSNull()], at: profileAt + 1)],
           ["collection": "workspace", "id": ws.id.uuidString, "set": set(["profile": profileID.uuidString], at: profileAt + 1)],
@@ -292,8 +292,8 @@ final class DewSyncSuites: E2ESuiteProvider {
           ws.profileID == profileID && app.displayedPrimaryTab === a
             && app.runtime.browser(for: a)?.profile == .isolated(id: profileID.uuidString)
         }
-        ctx.expect(app.library.activeApplet == nil && app.activeApplet == nil, "the out-of-scope active applet is left")
-        ctx.expect(applet.isApplet && app.runtime.browser(for: applet)?.profile == .shared,
+        ctx.expect(app.library.activeFavorite == nil && app.activeFavorite == nil, "the out-of-scope active applet is left")
+        ctx.expect(favorite.isFavorite && app.runtime.browser(for: favorite)?.profile == .shared,
                    "another workspace still uses the shared applet; it stays pinned and loaded")
 
         // The other Mac closes page B: it goes here.

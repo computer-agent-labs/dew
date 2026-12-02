@@ -11,7 +11,7 @@ import DewCore
 /// the placement it had on screen (a docked column slides out as the column), and sits past the window's left edge, its
 /// shadow too; a placement change while hidden doesn't animate.
 ///
-/// Built so far: the docked column and the floating panel, the workspace column's tiles, the applets, the workspace's
+/// Built so far: the docked column and the floating panel, the workspace column's tiles, the favorites, the workspace's
 /// title and actions row, the page list, the floating panel's header, the player card, the update card and the crash
 /// note. The page column lists the current workspace.
 @MainActor
@@ -36,7 +36,7 @@ final class Sidebar: NSView {
   /// rings them, top to bottom.
   private let hintParts = HintAnchorSpot()
   private var lockedObservation: StateObservation?
-  private let applets: Applets
+  private let favorites: Favorites
   private var observation: StateObservation?
   private var cardObservation: StateObservation?
   private var workspaceID: UUID?
@@ -84,7 +84,7 @@ final class Sidebar: NSView {
   private var layoutMotion: Animation?
   /// Dragged narrower than its narrowest (its divider, down to nothing): what doesn't fit is cut at the column's edge on
   /// the page's side (the mask; the left one with the sidebar on the right), kept through the slide away when let go
-  /// there, until it's shown again. Only that edge: the applets reach above the column, which stays as it is.
+  /// there, until it's shown again. Only that edge: the favorites reach above the column, which stays as it is.
   private var clipsNarrow = false
   private let narrowMask: CALayer = {
     let mask = CALayer()
@@ -230,7 +230,7 @@ final class Sidebar: NSView {
     workspaceTitle = WorkspaceTitle(app: app)
     workspaceColumn = WorkspaceColumn(app: app)
     actionsRow = WorkspaceActions(app: app)
-    applets = Applets(app: app)
+    favorites = Favorites(app: app)
     panelBackground = FloatingPanel(app: app)
     panelHeader = PanelHeader(app: app)
     controller.table = table
@@ -244,7 +244,7 @@ final class Sidebar: NSView {
     addSubview(panelShadow)
     addSubview(panelBackground)
     addSubview(workspaceColumn)
-    addSubview(applets)
+    addSubview(favorites)
     addSubview(hintParts)
     HintAnchors.tag(hintParts, .sidebarParts)
     addSubview(workspaceTitle)
@@ -259,7 +259,7 @@ final class Sidebar: NSView {
     observation = StateObservation(value: { [weak self] in self?.readListed() ?? Listed() }, changed: { [weak self] _ in
       self?.updateWorkspace()
     })
-    // What the layout places (the row, the applets' room, the fixed Tidy and Clear row and the room under the title, which
+    // What the layout places (the row, the favorites' room, the fixed Tidy and Clear row and the room under the title, which
     // follow the Locked section's setting and what's in the list), read here and kept: `layout()` reads only `shown`.
     shown = readShown()
     lockedObservation = StateObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] _ in
@@ -335,10 +335,10 @@ final class Sidebar: NSView {
   static let titleToActions: CGFloat = 21 - 22 / 2
   /// SidebarView's `titleToFirstPage`: the title's pill 10 pt above a first locked page's (33 pt icon to icon).
   static let titleToFirstPage: CGFloat = 10
-  /// SidebarView's `appletsToTitle` and `actionsToFirstPage`: the gaps Tips' line from the workspaces crosses the sidebar
-  /// in (`HintPresenter.clearHeight`). The applets 23 pt above the title's pill, so its icon is 33 pt under the pinned
+  /// SidebarView's `favoritesToTitle` and `actionsToFirstPage`: the gaps Tips' line from the workspaces crosses the sidebar
+  /// in (`HintPresenter.clearHeight`). The favorites 23 pt above the title's pill, so its icon is 33 pt under the pinned
   /// pages, as far as from the line or the first locked page's icon under it.
-  static let appletsToTitle: CGFloat = 23
+  static let favoritesToTitle: CGFloat = 23
   static let actionsToFirstPage: CGFloat = 8
   /// SidebarView's `rowTopExtra`: with the workspace row on, the column 3 pt lower under the top bar (the buttons about
   /// half as far from the pinned pages as the title is).
@@ -378,9 +378,9 @@ final class Sidebar: NSView {
   private struct Shown: Equatable {
     var rowOn = false
     var rowFrame = CGRect.zero
-    /// The applets show, and how many there are (their grid's height).
-    var showsApplets = false
-    var appletCount = 0
+    /// The favorites show, and how many there are (their grid's height).
+    var showsFavorites = false
+    var favoriteCount = 0
     /// The Locked section (Classic sidebar off), and then the room under the title to the list.
     var lockedSection = false
     var titleToList: CGFloat = 10  // `titleToActions`
@@ -398,11 +398,11 @@ final class Sidebar: NSView {
     let locked = app.preferences.lockedSectionEnabled || workspace?.isAgents == true
     var shown = Shown(rowOn: app.workspaceRow.isOn, rowFrame: app.workspaceRow.rowFrame, lockedSection: locked)
     shown.fullScreen = app.isFullScreen
-    if let workspace, app.actions.showsApplets(in: workspace) {
-      shown.appletCount = app.library.applets(for: workspace).count
+    if let workspace, app.actions.showsFavorites(in: workspace) {
+      shown.favoriteCount = app.library.favorites(for: workspace).count
       // "Add favorites" hidden (`ButtonLayout.Part.addFavorites`): with none, nothing shows there (a page's
       // menu still pins it).
-      shown.showsApplets = shown.appletCount > 0 || !app.preferences.buttonLayout.hides(.addFavorites)
+      shown.showsFavorites = shown.favoriteCount > 0 || !app.preferences.buttonLayout.hides(.addFavorites)
     }
     // (What `titleToList` reads matters only with the Locked section, so it's read only then.)
     if locked { shown.titleToList = workspace.map { Self.titleToList(of: $0) } ?? Self.titleToActions }
@@ -420,7 +420,7 @@ final class Sidebar: NSView {
         // (`rowsTakeCurrentWorkspace`; `Listed.current` wakes this).
         controller.rowsTakeCurrentWorkspace(app.currentWorkspace)
       }
-      applets.show(workspace)
+      favorites.show(workspace)
       // Its line: another workspace's while it's listed (nil is the current one's).
       actionsRow.workspace = workspace === app.currentWorkspace ? nil : workspace
     }
@@ -464,14 +464,14 @@ final class Sidebar: NSView {
   /// Off (the default): it leaves the window while the row is on and comes back when the row is turned off.
   static let workspaceColumnKept = ProcessInfo.processInfo.environment["DEW_WS_COLUMN_KEPT"] == "1"
 
-  /// The workspace row option: on, the column's views (applets to the list, and the update card) move into the swipe view's
+  /// The workspace row option: on, the column's views (favorites to the list, and the update card) move into the swipe view's
   /// live column and the row's title takes the workspace title's place, the row lying over the column; off, back here.
   /// The workspace column leaves the window while the row is on (`workspaceColumnKept`).
   private func syncRow() {
     let on = app.workspaceRow.isOn
     guard on != (swipeView != nil) else { return }
     let row: WorkspaceRowController = app.workspaceRow
-    let column: [NSView] = [applets, actionsRow, list] + (updateCard.map { [$0] } ?? [])
+    let column: [NSView] = [favorites, actionsRow, list] + (updateCard.map { [$0] } ?? [])
     if on {
       // The column's title leaves below: its settings popover closes first, quietly, or AppKit's close for the move would
       // cancel a new workspace still being named; the row's title shows them again (`anchorWillLeave`).
@@ -572,7 +572,7 @@ final class Sidebar: NSView {
       LayerMotion.set(self, frame: CGRect(x: hiddenX, y: frame.minY, width: frame.width, height: frame.height), animation: nil)
     }
     move(to: CGRect(x: x, y: frame.minY, width: frame.width, height: frame.height), shown: shown, animation: slide)
-    // Below the narrowest width the parts at their fixed sizes don't fit: the workspace row's corners, the applets and
+    // Below the narrowest width the parts at their fixed sizes don't fit: the workspace row's corners, the favorites and
     // the title would stick out of the narrow column over the page while dragging it shut.
     if shown { clipsNarrow = placement == .docked && frame.width < Metrics.sidebarMinWidth }
     if clipsNarrow {
@@ -653,9 +653,9 @@ final class Sidebar: NSView {
     reportDropFrames()
   }
 
-  /// A slide lays nothing out inside: the applets' and the pinned "+"'s drop frames follow the sidebar here.
+  /// A slide lays nothing out inside: the favorites' and the pinned "+"'s drop frames follow the sidebar here.
   private func reportDropFrames() {
-    applets.reportDropFrame()
+    favorites.reportDropFrame()
     pinnedPlus?.reportDropFrameSoon()
   }
 
@@ -1122,7 +1122,7 @@ final class Sidebar: NSView {
     return bounds.contains(pointer)
   }
 
-  // SidebarView's `onHover` and its frame (2 pt taller at the top: the applets reach above it).
+  // SidebarView's `onHover` and its frame (2 pt taller at the top: the favorites reach above it).
   // One area for the sidebar's life (`.inVisibleRect` follows its size by itself): an area made again on a resize was
   // never entered (the pointer was already on it), so the pointer leaving sent no exit and `hoveringLeftPanel` stayed
   // on (as the player card's did).
@@ -1206,18 +1206,18 @@ final class Sidebar: NSView {
     let partsEnd = nowPlaying.map { cardFrame($0).minY - 8 } ?? slotBottom(c)
     hintParts.frame = CGRect(x: left, y: top, width: columnWidth, height: max(0, partsEnd - top))
     hintParts.isHidden = !hasWorkspace
-    // TabColumnView: the applets (when shown) and 23 pt, the title (36), then with Classic sidebar on 10 pt, the actions row
+    // TabColumnView: the favorites (when shown) and 23 pt, the title (36), then with Classic sidebar on 10 pt, the actions row
     // (22) and 8 − 2 pt to the list (its rows' pills are 2 pt inside them); with the Locked section, `titleToList` to the
     // list.
-    if shown.showsApplets {
+    if shown.showsFavorites {
       // Centred on the first workspace tile (42 pt to its 38: 2 pt above the tile's top), 23 pt above the title.
-      applets.isHidden = false
-      y += row ? 0 : (Metrics.workspaceTileSize - AppletGrid.tileHeight) / 2
-      let h = Applets.height(width: columnWidth, count: shown.appletCount)
-      LayerMotion.set(applets, frame: CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: h), animation: layoutMotion)
-      y += h + Self.appletsToTitle
+      favorites.isHidden = false
+      y += row ? 0 : (Metrics.workspaceTileSize - FavoriteGrid.tileHeight) / 2
+      let h = Favorites.height(width: columnWidth, count: shown.favoriteCount)
+      LayerMotion.set(favorites, frame: CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: h), animation: layoutMotion)
+      y += h + Self.favoritesToTitle
     } else {
-      applets.isHidden = true
+      favorites.isHidden = true
       if !row { y += (Metrics.workspaceTileSize - Metrics.tabPillHeight) / 2 }
     }
     LayerMotion.set(workspaceTitle, frame: CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: Metrics.tabPillHeight),

@@ -17,9 +17,9 @@ private final class Moves { var worst: CGFloat = 0; var samples = 0; var parts: 
 /// panel shows over it 4 pt in from the window's edges, a click on the panel stays in it, and the page beside it still
 /// takes clicks. The page is the red fixture (a red band at its top), read under the panel and beside it.
 ///
-/// Everything in the sidebar moves with it (the applets mustn't land in place before the panel slides in, as when the
-/// sidebar was rebuilt on each peek and the applets' lazy grid skipped its insertion transition): with two
-/// applets, the applets and the workspace title keep their place in the panel on every frame of the reveal. Hidden,
+/// Everything in the sidebar moves with it (the favorites mustn't land in place before the panel slides in, as when the
+/// sidebar was rebuilt on each peek and the favorites' lazy grid skipped its insertion transition): with two
+/// favorites, the favorites and the workspace title keep their place in the panel on every frame of the reveal. Hidden,
 /// the panel is past the window's left edge (it stays mounted). Hiding a docked sidebar slides the column out as it is,
 /// never turning into the panel's size on the way.
 extension UISuites {
@@ -37,11 +37,11 @@ extension UISuites {
       try await ctx.clickRow(d, w, tabID)
       try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
       let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "browser")
-      // Tiles in the applets' grid (removed afterwards; never ones that were there before).
-      let appletsBefore = Set(app.library.allApplets.map(\.id))
-      ctx.onCleanup { UISuites.removeApplets(app, except: appletsBefore) }
-      for path in ["/theme/green.html", "/theme/blue.html"] where app.actions.appletPlacesLeft >= 1 {
-        _ = app.actions.addApplet(url: try ctx.fixture(path), open: false)
+      // Tiles in the favorites' grid (removed afterwards; never ones that were there before).
+      let favoritesBefore = Set(app.library.allFavorites.map(\.id))
+      ctx.onCleanup { UISuites.removeFavorites(app, except: favoritesBefore) }
+      for path in ["/theme/green.html", "/theme/blue.html"] where app.actions.favoritePlacesLeft >= 1 {
+        _ = app.actions.addFavorite(url: try ctx.fixture(path), open: false)
       }
       try await ctx.waitUntil("an applet tile shows", timeout: 3) { E2EViewFrames.frame("applets.tile.0", in: w) != nil }
       let (floating, shown) = (layout.leftPanelFloatingEnabled, layout.showLeftPanel)
@@ -109,7 +109,7 @@ extension UISuites {
         ctx.expect(try band(before, x: under, "hidden").close(to: red, tolerance: 40), "\(mode): hidden, the page's red band shows at the left")
 
         // Reveal, sampling on every run-loop turn: the page's card (a shove would move it on some frame), and where the
-        // applets and the workspace title are in the sidebar once it has the panel's size (a sidebar hidden from docked
+        // favorites and the workspace title are in the sidebar once it has the panel's size (a sidebar hidden from docked
         // swaps to it at the start, off screen); anything that doesn't move with it shows up as a change.
         let moves = Moves()
         let cardView = try ctx.unwrap(browser.view.superview, "page container")

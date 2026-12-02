@@ -120,14 +120,14 @@ public extension AnalyticsEvent {
   /// A link opened in Peek, over its page.
   static let peekOpened = AnalyticsEvent("peek_opened")
 
-  /// An applet was added to the tiles: a page pinned there ("page"), or a new one from the picker ("new").
-  static func appletAdded(from: String) -> AnalyticsEvent { AnalyticsEvent("applet_added", ["from": .string(from)]) }
+  /// A favorite was added to the tiles: a page pinned there ("page"), or a new one from the picker ("new").
+  static func favoriteAdded(from: String) -> AnalyticsEvent { AnalyticsEvent("applet_added", ["from": .string(from)]) }
 
-  /// An applet was unpinned (it is a page again).
-  static let appletRemoved = AnalyticsEvent("applet_removed")
+  /// A favorite was unpinned (it is a page again).
+  static let favoriteRemoved = AnalyticsEvent("applet_removed")
 
-  /// An applet was opened: who uses them, not each click.
-  static let appletOpened = AnalyticsEvent("applet_opened", oncePerDay: "applet_opened")
+  /// A favorite was opened: who uses them, not each click.
+  static let favoriteOpened = AnalyticsEvent("applet_opened", oncePerDay: "applet_opened")
 
   static func folderCreated(divider: Bool) -> AnalyticsEvent {
     AnalyticsEvent("folder_created", ["kind": divider ? "divider" : "folder"])
@@ -207,7 +207,7 @@ public struct AnalyticsWho: Sendable, Equatable {
   public var pages = 0
   public var lockedPages = 0
   public var folders = 0
-  public var applets = 0
+  public var favorites = 0
   public var extensions = 0
   public var tweaks = 0
   public var profiles = 0
@@ -232,7 +232,7 @@ public struct AnalyticsWho: Sendable, Equatable {
 
   var properties: [String: AnalyticsValue] {
     ["workspaces": .int(workspaces), "pages": .int(pages), "locked_pages": .int(lockedPages),
-     "folders": .int(folders), "applets": .int(applets), "extensions": .int(extensions), "tweaks": .int(tweaks), "profiles": .int(profiles),
+     "folders": .int(folders), "applets": .int(favorites), "extensions": .int(extensions), "tweaks": .int(tweaks), "profiles": .int(profiles),
      "remapped_shortcuts": .int(remappedShortcuts), "default_browser": .bool(isDefaultBrowser),
      "search_engine": .string(searchEngine), "theme": .string(theme),
      "shortcut_style": .string(shortcutStyle), "high_refresh_rate": .string(highRefreshRate), "link_previews": .string(linkPreviews),
@@ -315,7 +315,7 @@ public extension LazySearchAction {
     case .historyVisit, .historyItem: return "history"
     case .tab: return "page"
     case .workspace: return "workspace"
-    case .applet: return "applet"
+    case .favorite: return "applet"
     case .folder: return "folder"
     case .goTo: return "address"
     case .search: return "search"

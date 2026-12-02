@@ -4,7 +4,7 @@
 import AppKit
 import DewCore
 
-/// Peek: a link a locked page (or an applet) opens in a new page, or a plain click there to another
+/// Peek: a link a locked page (or a favorite) opens in a new page, or a plain click there to another
 /// site (straight or through the site's own redirect), shows over it instead, in a card with its buttons in a column on its right; so does a ⌘⌥-click on any page. Every way out, with real clicks and keys:
 /// Esc, D (Modern) and ⌘W (Classic) close it and Undo brings it back; a click beside it closes it; ⌥→ (⌘O in
 /// Classic) keeps it as a subpage; its split-screen button sends it to the side. ⌘-click and the off switch open a
@@ -576,7 +576,7 @@ extension UISuites {
       await ctx.sleep(1.0)
       ctx.capture(w, "peek-popup-over-peek")
       // The page's row clicked meanwhile: its Peek isn't brought back over the pop-up.
-      app.clickTabRow(tab, appletOpen: false)
+      app.clickTabRow(tab, favoriteOpen: false)
       if case .popup(let top, _)? = app.modals.current { ctx.expect(top === first, "1: after a click on the page's row, the pop-up still tops the Peek") } else { ctx.expect(false, "1: after a click on the page's row, the pop-up still tops the Peek") }
 
       // 1b. A click beside the Peek asks "Close pop-up?": over the Peek and the pop-up, both still drawn under it. Cancel

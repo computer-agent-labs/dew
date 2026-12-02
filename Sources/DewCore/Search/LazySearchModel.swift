@@ -127,7 +127,7 @@ public final class LazySearchModel {
     }
     var seenHosts = Set<String>()
     for tab in snapshot.tabs {
-      guard let url = tab.url, let host = AppletCatalog.normalizedHost(url.host()) else { continue }
+      guard let url = tab.url, let host = FavoriteCatalog.normalizedHost(url.host()) else { continue }
       if !AppScopes.usesPath(forNormalizedHost: host) {
         guard seenHosts.insert(host).inserted else { continue }
         if let app = AppScopes.app(forNormalizedHost: host) { ids.insert(app.id) }
@@ -135,7 +135,7 @@ public final class LazySearchModel {
         ids.insert(app.id)
       }
     }
-    for tab in snapshot.applets { if let app = AppScopes.app(for: tab.url) { ids.insert(app.id) } }
+    for tab in snapshot.favorites { if let app = AppScopes.app(for: tab.url) { ids.insert(app.id) } }
     visitedAppsCache = ids
     return ids
   }
@@ -149,17 +149,17 @@ public final class LazySearchModel {
     return env.syntheticHistory.isEmpty ? live : live + env.syntheticHistory
   }
 
-  /// Current open tabs and applets for App Scopes: when live history refreshed (or the bar opened with
-  /// `historyBehind`), read live tabs/applets too so a tab whose title was captured stale mid-`pushState` reflects
+  /// Current open tabs and favorites for App Scopes: when live history refreshed (or the bar opened with
+  /// `historyBehind`), read live tabs/favorites too so a tab whose title was captured stale mid-`pushState` reflects
   /// its updated title instead of hiding the newly titled channel under the previous channel's name.
-  private var appTabsAndApplets: (tabs: [TabSummary], applets: [TabSummary]) {
-    guard snapshot.historyBehind || usesLiveAppHistory else { return (snapshot.tabs, snapshot.applets) }
+  private var appTabsAndFavorites: (tabs: [TabSummary], favorites: [TabSummary]) {
+    guard snapshot.historyBehind || usesLiveAppHistory else { return (snapshot.tabs, snapshot.favorites) }
     let liveTabs = LazySearchSnapshot.excludingPrivate(
       workspaces: env.context.workspaces, currentWorkspaceID: env.context.currentWorkspaceID,
       tabs: env.context.tabs, recentlyClosedTabs: []
     ).tabs
-    let liveApplets = env.context.appletIDs.compactMap { env.context.tab($0) }
-    return (liveTabs, liveApplets)
+    let liveFavorites = env.context.favoriteIDs.compactMap { env.context.tab($0) }
+    return (liveTabs, liveFavorites)
   }
 
   /// Live history changed while the bar is open (e.g. a delayed SPA title reached `HistoryIndex`): refresh any active
@@ -188,11 +188,11 @@ public final class LazySearchModel {
   /// The places in a web app you've been, most used first (its scope's rows).
   public func appPlaces(_ appID: String) -> [AppPlace] {
     if let cached = appPlacesCache[appID] { return cached }
-    let (tabs, applets) = appTabsAndApplets
-    // Open ("· open"): in the applet or a live page of this workspace, where a row can go (`appTarget`); pages elsewhere
+    let (tabs, favorites) = appTabsAndFavorites
+    // Open ("· open"): in the favorite or a live page of this workspace, where a row can go (`appTarget`); pages elsewhere
     // still name places, as history does.
-    let places = AppScopes.places(appID: appID, history: appHistory, tabs: tabs + applets) { tab in
-      self.reusesApplet && self.isLive(tab) && (applets.contains { $0.id == tab.id }
+    let places = AppScopes.places(appID: appID, history: appHistory, tabs: tabs + favorites) { tab in
+      self.reusesFavorite && self.isLive(tab) && (favorites.contains { $0.id == tab.id }
         || (self.reusesPages && tab.workspaceID == self.snapshot.currentWorkspaceID))
     }
     appPlacesCache[appID] = places
@@ -952,15 +952,15 @@ public final class LazySearchModel {
       env.lazySearchAnswerAgent?(id, done, reply)
 
     case let .openInApp(url, appID):
-      // In the app's applet here (Slack's DM in the Slack applet), or a place already open in a page here as it is,
+      // In the app's favorite here (Slack's DM in the Slack favorite), or a place already open in a page here as it is,
       // else a new page (`appTarget`). An ordinary page of the app is never loaded over: "twitter" ⇥ and a name never
       // takes the X page you're reading. ⌘, ⌥ and ⇧ open it as any address would. Checked
       // again on the live page: one closed or moved since the bar opened gets a new page instead.
       if !duplicate, !here, !side, let target = appTarget(option), let page = ctx.tab(target.tab.id), isLive(page),
-         target.isApplet ? ctx.appletIDs.contains(page.id) && AppScopes.app(for: page.url)?.id == appID
+         target.isFavorite ? ctx.favoriteIDs.contains(page.id) && AppScopes.app(for: page.url)?.id == appID
            : page.workspaceID == snapshot.currentWorkspaceID && appPage(page, isAt: url, appID: appID) {
         ctx.goToTab(page.id)
-        if target.isApplet, loads(option, in: page) { ctx.navigate(tabID: page.id, to: url) }
+        if target.isFavorite, loads(option, in: page) { ctx.navigate(tabID: page.id, to: url) }
       } else {
         open(url.absoluteString, engine: snapshot.searchEngine, forceSearch: false, here: here && !duplicate, side: side)
       }
@@ -1024,7 +1024,7 @@ public final class LazySearchModel {
       ctx.goToWorkspace(id)
       finish()
 
-    case .applet(let id):
+    case .favorite(let id):
       // Popped out, as any open page picked there: ⌥O brings it back to the main window.
       ctx.openInMiniWindow(tabID: id)
       finish()
@@ -1088,21 +1088,21 @@ public final class LazySearchModel {
     }
   }
 
-  /// True when submitting `option` jumps to an existing applet or live page instead of creating a new tab.
+  /// True when submitting `option` jumps to an existing favorite or live page instead of creating a new tab.
   public func reusesExistingAppTarget(_ option: LazySearchOption) -> Bool {
     appTarget(option) != nil
   }
 
-  /// Where a row of an app's scope opens with no modifier, for Enter and its action text (`verb(for:)`): the app's applet
+  /// Where a row of an app's scope opens with no modifier, for Enter and its action text (`verb(for:)`): the app's favorite
   /// in the window's workspace; with none, a place already open in a live page of it, the most recently used. Nil: a new
   /// page in the bar's workspace. A search or an action never jumps to a page, and nothing switches workspace to reuse
-  /// one: a bar opening into another workspace (⌘L in a mini-window) uses the window's applet, never a page
+  /// one: a bar opening into another workspace (⌘L in a mini-window) uses the window's favorite, never a page
   /// (`docs/lazy-search-rules.md`).
-  private func appTarget(_ option: LazySearchOption) -> (tab: TabSummary, isApplet: Bool)? {
-    guard case let .openInApp(url, appID) = option.action, reusesApplet else { return nil }
-    let (tabs, applets) = appTabsAndApplets
-    if let applet = applets.first(where: { isLive($0) && AppScopes.app(for: $0.url)?.id == appID }) {
-      return (applet, true)
+  private func appTarget(_ option: LazySearchOption) -> (tab: TabSummary, isFavorite: Bool)? {
+    guard case let .openInApp(url, appID) = option.action, reusesFavorite else { return nil }
+    let (tabs, favorites) = appTabsAndFavorites
+    if let favorite = favorites.first(where: { isLive($0) && AppScopes.app(for: $0.url)?.id == appID }) {
+      return (favorite, true)
     }
     guard option.isAppPlace, reusesPages else { return nil }
     let page = tabs.filter { isLive($0) && $0.workspaceID == snapshot.currentWorkspaceID && appPage($0, isAt: url, appID: appID) }
@@ -1110,11 +1110,11 @@ public final class LazySearchModel {
     return page.map { ($0, false) }
   }
 
-  /// Whether a row loads its address in the app's applet: a search or an action always does; a place not when the
-  /// applet already shows it.
-  private func loads(_ option: LazySearchOption, in applet: TabSummary) -> Bool {
+  /// Whether a row loads its address in the app's favorite: a search or an action always does; a place not when the
+  /// favorite already shows it.
+  private func loads(_ option: LazySearchOption, in favorite: TabSummary) -> Bool {
     guard case let .openInApp(url, appID) = option.action, option.isAppPlace else { return true }
-    return !appPage(applet, isAt: url, appID: appID)
+    return !appPage(favorite, isAt: url, appID: appID)
   }
 
   /// A page shows the place at `url`: that very address (the whole of it: a Gmail thread or a Telegram chat differs only
@@ -1125,11 +1125,11 @@ public final class LazySearchModel {
       || AppScopes.places(appID: appID, history: [], tabs: [tab]).contains { $0.url.absoluteString == url.absoluteString }
   }
 
-  /// The bar may reuse the app's applet (`snapshot.applets`: the window's workspace's): not privately or into a
+  /// The bar may reuse the app's favorite (`snapshot.favorites`: the window's workspace's): not privately or into a
   /// mini-window (those open a row as any address).
-  private var reusesApplet: Bool { !opensInMiniWindow && !isPrivate }
+  private var reusesFavorite: Bool { !opensInMiniWindow && !isPrivate }
   /// …and a page of it: only when it opens into the workspace in front (going to one elsewhere would switch the window).
-  private var reusesPages: Bool { reusesApplet && destinationWorkspaceID == snapshot.currentWorkspaceID }
+  private var reusesPages: Bool { reusesFavorite && destinationWorkspaceID == snapshot.currentWorkspaceID }
 
   /// Not a page being closed.
   private func isLive(_ tab: TabSummary) -> Bool { !tab.isPendingDeletion && !snapshot.pendingTabIDs.contains(tab.id) }
@@ -1211,7 +1211,7 @@ public final class LazySearchModel {
       if modifiers.contains(.here) { return nil }
       if modifiers == .side { return Self.openInSidePageText }
       guard modifiers.isEmpty, let target = appTarget(option) else { return "Open" }
-      return target.isApplet && loads(option, in: target.tab) ? "Open" : "Jump"
+      return target.isFavorite && loads(option, in: target.tab) ? "Open" : "Jump"
     }
     return option.verb ?? option.action.verb
   }
@@ -1678,7 +1678,7 @@ private extension LazySearchAction {
   /// Opens or shows a page: what ⌥⌘N's bar lists (`LazySearchModel.opensInMiniWindow`).
   var opensPage: Bool {
     switch self {
-    case .historyVisit, .historyItem, .tab, .applet, .goTo, .search, .openInApp, .pasteAndGo: return true
+    case .historyVisit, .historyItem, .tab, .favorite, .goTo, .search, .openInApp, .pasteAndGo: return true
     default: return false
     }
   }
@@ -1695,7 +1695,7 @@ extension LazySearchModel {
   /// else the next row. Tab only ever acts on the highlighted row: another row's Site Search further down never takes
   /// it, so Tab still completes a typed address.
   /// Where Tab goes from a row, nil when nowhere: a mode row opens its mode; an agent's row, its reply scope ("Claude
-  /// Code ›"); a page of a web app (an applet, an open page, one from history, Go to), that app's places and own search
+  /// Code ›"); a page of a web app (a favorite, an open page, one from history, Go to), that app's places and own search
   /// ("Slack ›", "YouTube ›"); a page of a site with a search of its own (a built-in or your keyword, or one learned
   /// from your history), Site Search there. Any other website has no search of its own: Tab completes its address,
   /// since Site Search is for sites that have one, not the engine on every site. On the empty bar only a mode row: Tab
@@ -1742,7 +1742,7 @@ extension LazySearchModel {
     // A keyword of the shipped list ("ebay", "nyt"): only when Tab has nothing to complete, so a word that's also a
     // site's keyword never takes completing an address away.
     // A visited web app's name ("slack"): yields to a non-app website's grey completion ("slackware.org"), never to a
-    // search suggestion ("slack download") when Search is highlighted (e.g. while already on Slack or with a Slack applet).
+    // search suggestion ("slack download") when Search is highlighted (e.g. while already on Slack or with a Slack favorite).
     if let mode = keyword {
       if Self.isAppMode(mode), case .filter(.app(let id, _)) = mode {
         let completesOtherSite = selectedOption?.url.map { AppScopes.app(for: $0)?.id != id } ?? false
@@ -1885,11 +1885,11 @@ extension LazySearchModel {
   }
 
   /// The actually-visited catalog app whose name (or "twitter" for X) is typed in full: `"slack"` + ⇥ enters Slack's
-  /// scope even when Slack is the front page or pinned as an applet (so no Slack page row leads the list). Checks real
-  /// history and open tabs/applets (not `LazySearchRanking.defaultDomains`) so an unvisited app never claims Tab.
-  private func visitedApp(forKeyword keyword: String) -> AppletCatalog.App? {
+  /// scope even when Slack is the front page or pinned as a favorite (so no Slack page row leads the list). Checks real
+  /// history and open tabs/favorites (not `LazySearchRanking.defaultDomains`) so an unvisited app never claims Tab.
+  private func visitedApp(forKeyword keyword: String) -> FavoriteCatalog.App? {
     guard keyword.count >= 2,
-          let app = AppletCatalog.all.first(where: { $0.id == keyword || ($0.id == "x" && keyword == "twitter") }) else {
+          let app = FavoriteCatalog.all.first(where: { $0.id == keyword || ($0.id == "x" && keyword == "twitter") }) else {
       return nil
     }
     return isAppActuallyVisited(app.id) ? app : nil
@@ -1897,8 +1897,8 @@ extension LazySearchModel {
 
   private func isAppActuallyVisited(_ appID: String) -> Bool {
     if let cached = actuallyVisitedAppCache[appID] { return cached }
-    let (tabs, applets) = appTabsAndApplets
-    let visited = (tabs + applets).contains { AppScopes.app(for: $0.url)?.id == appID }
+    let (tabs, favorites) = appTabsAndFavorites
+    let visited = (tabs + favorites).contains { AppScopes.app(for: $0.url)?.id == appID }
       || appHistory.contains { AppScopes.app(for: $0.url)?.id == appID }
     actuallyVisitedAppCache[appID] = visited
     return visited
@@ -2016,7 +2016,7 @@ extension LazySearchModel {
     // too.
     let count = env.context.undoChangeCount
     env.context.closeTab(id, source: .app, stackUndo: count == undoCountAfterLastClose, userInitiated: true, canUndo: true)
-    // Only a close that registered its Undo can be stacked onto (an applet is left, not closed).
+    // Only a close that registered its Undo can be stacked onto (a favorite is left, not closed).
     let after = env.context.undoChangeCount
     undoCountAfterLastClose = after > count ? after : nil
     refreshSnapshot()

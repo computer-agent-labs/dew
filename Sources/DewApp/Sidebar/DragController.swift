@@ -84,7 +84,7 @@ final class DragController {
   }
 
   /// A folder picked up by its row: its pages (if any) move together, the folder with them, in this list only
-  /// (no workspace tile, split screen, applets or mini-windows).
+  /// (no workspace tile, split screen, favorites or mini-windows).
   func beginFolderDrag(_ folder: PageFolder) {
     // A thread's folder in Agents isn't moved by hand: the sections follow the threads.
     guard !app.sidebar.isDragging, folder.workspace === app.currentWorkspace, folder.workspace?.isAgents != true else { return }
@@ -125,12 +125,12 @@ final class DragController {
     if let event = NSApp.currentEvent, event.type == .leftMouseDragged { handleDragged(event) }
   }
 
-  /// An applet tile to another place of its set.
-  func beginAppletDrag(_ tab: BrowserTab) {
-    guard !app.sidebar.isDragging, let window, let session = AppletDragSession(draggingApplet: tab) else { return }
-    app.sidebar.appletDrag = session
+  /// A favorite tile to another place of its set.
+  func beginFavoriteDrag(_ tab: BrowserTab) {
+    guard !app.sidebar.isDragging, let window, let session = FavoriteDragSession(draggingFavorite: tab) else { return }
+    app.sidebar.favoriteDrag = session
     app.layout.isDraggingSidebarItem = true
-    showPanel(for: .applet(tab), in: window)
+    showPanel(for: .favorite(tab), in: window)
     installMonitor()
     if let event = NSApp.currentEvent, event.type == .leftMouseDragged { handleDragged(event) }
   }
@@ -221,8 +221,8 @@ final class DragController {
       row.dragMoved(to: point)
       if row.isInteractive { row.view?.autoscroll(atWindowTopLeft: point) }
     }
-    if let session = app.sidebar.appletDrag {
-      trackAppletDrag(session, at: point, outside: outside)
+    if let session = app.sidebar.favoriteDrag {
+      trackFavoriteDrag(session, at: point, outside: outside)
     } else if let session = app.sidebar.tabDrag {
       trackTabDrag(session, at: point, outside: outside, otherTargets: !session.movesGroup)
     } else if let session = app.sidebar.workspaceDrag {
@@ -245,7 +245,7 @@ final class DragController {
   }
 
   /// A page over the list (slot and indent, "New Page", empty sections, headers) or, with `otherTargets`, over a
-  /// workspace tile, the "+", the split screen or the applets. One target at a time, and what it shows is what a release
+  /// workspace tile, the "+", the split screen or the favorites. One target at a time, and what it shows is what a release
   /// does: a slot in the list, or one lit target with no slot; over no target, neither (the page back
   /// in its place) and a release does nothing.
   private func trackTabDrag(_ session: TabDragSession, at point: CGPoint, outside: Bool, otherTargets: Bool) {
@@ -273,7 +273,7 @@ final class DragController {
       highlightTile(nil)
       return
     }
-    let listTakesIt = !overRow && (app.sidebar.appletDrag != nil || session.workspace === app.currentWorkspace)
+    let listTakesIt = !overRow && (app.sidebar.favoriteDrag != nil || session.workspace === app.currentWorkspace)
     updateEdgeScroll(at: point, overList: listTakesIt)
     // On the empty Side section's label (Main's end): the Side section keeps looking empty and stays where it is.
     let keptEmpty: TabListSection? = listTakesIt && tabList?.isOnEmptySideLabel(point) == true ? .side : nil
@@ -465,27 +465,27 @@ final class DragController {
     }
   }
 
-  /// An applet tile: over the applets it moves between places; off them it's being unpinned
-  /// by drag, and the list shows where it would land, as for a page (`unpinPreview`, a page drag of the applet); back
-  /// over the applets, or outside the window, it's a move between places again.
-  private func trackAppletDrag(_ session: AppletDragSession, at point: CGPoint, outside: Bool) {
-    let tab = session.draggingApplet
-    let section = app.sidebar.dropFrames.applets
-    let overApplets = section?.contains(point) == true
+  /// A favorite tile: over the favorites it moves between places; off them it's being unpinned
+  /// by drag, and the list shows where it would land, as for a page (`unpinPreview`, a page drag of the favorite); back
+  /// over the favorites, or outside the window, it's a move between places again.
+  private func trackFavoriteDrag(_ session: FavoriteDragSession, at point: CGPoint, outside: Bool) {
+    let tab = session.draggingFavorite
+    let section = app.sidebar.dropFrames.favorites
+    let overFavorites = section?.contains(point) == true
     // Over the pages (once there, until it's back over the tiles or out of the window): the list shows where it would
     // land, only in the current workspace's list when that can take it (shows its set, editable).
-    if !overApplets, !outside, app.sidebar.tabDrag != nil || tabListHit(point) != nil,
-       let ws = app.currentWorkspace, app.actions.canUnpinApplet(tab, into: ws) {
+    if !overFavorites, !outside, app.sidebar.tabDrag != nil || tabListHit(point) != nil,
+       let ws = app.currentWorkspace, app.actions.canUnfavorite(tab, into: ws) {
       trackTabDrag(app.sidebar.tabDrag ?? attachTabDrag(tab), at: point, outside: false, otherTargets: false)
       return
     }
-    if overApplets || outside { endUnpinPreview() }
+    if overFavorites || outside { endUnfavoritePreview() }
     updateEdgeScroll(at: point, overList: false)
     // The place under the pointer from the grid's geometry (the places don't move while the tiles change order; the
     // gaps between tiles leave it where it is; so does the "+"'s place, kept empty meanwhile).
-    let count = tab.appletScope.map { app.library.applets(in: $0).count } ?? 0
-    if let section, let place = AppletGrid.place(at: CGPoint(x: point.x - section.minX, y: point.y - section.minY),
-                                                 places: AppletGrid.places(applets: count, width: section.width),
+    let count = tab.favoriteScope.map { app.library.favorites(in: $0).count } ?? 0
+    if let section, let place = FavoriteGrid.place(at: CGPoint(x: point.x - section.minX, y: point.y - section.minY),
+                                                 places: FavoriteGrid.places(favorites: count, width: section.width),
                                                  width: section.width),
        place < count, session.update(overPlace: place) {
       performHaptic()
@@ -502,7 +502,7 @@ final class DragController {
     return session.leavesFolder
   }
 
-  /// A page drag of `tab` (the list shows its projection): a page picked up, or an applet off the tiles, which is
+  /// A page drag of `tab` (the list shows its projection): a page picked up, or a favorite off the tiles, which is
   /// unpinned where it's dropped.
   private func attachTabDrag(_ tab: BrowserTab) -> TabDragSession {
     let session = TabDragSession(draggingTab: tab)
@@ -563,9 +563,9 @@ final class DragController {
     if app.sidebar.tabDrag != nil { app.sidebar.tabDrag = nil }
   }
 
-  /// Back over the tiles (or out of the window): the applet's page drag ends, the list closes the gap.
-  private func endUnpinPreview() {
-    guard app.sidebar.appletDrag != nil, app.sidebar.tabDrag != nil else { return }
+  /// Back over the tiles (or out of the window): the favorite's page drag ends, the list closes the gap.
+  private func endUnfavoritePreview() {
+    guard app.sidebar.favoriteDrag != nil, app.sidebar.tabDrag != nil else { return }
     detachTabDrag()
     highlightTile(nil)
   }
@@ -712,7 +712,7 @@ final class DragController {
   /// A workspace tile across the private browsing boundary is no target for the page (`BrowserActions.canMove`).
   private func acceptsDrop(of tab: BrowserTab, on target: SidebarDropTarget) -> Bool {
     guard case .workspace(let id) = target, let workspace = app.library.workspace(withID: id) else {
-      // From Agents, only out to another workspace: its split screen and applets take no page by drag.
+      // From Agents, only out to another workspace: its split screen and favorites take no page by drag.
       return tab.workspace?.isAgents != true
     }
     // Agents holds threads' pages: another workspace's page isn't dropped into it.
@@ -816,11 +816,10 @@ final class DragController {
     }
     if let f = frames.visibleNewWorkspaceButton, f.contains(point) { return .newWorkspaceButton }
     // Only into the set the tiles show (the current workspace's): a page of a workspace with another set would be pinned
-    // where it can't be seen. Never from a private workspace, which shows
-    // the shared set only to open.
-    if let f = frames.applets, f.contains(point), let tab = app.sidebar.tabDrag?.draggingTab, app.actions.canPinAsApplet(tab),
-       let scope = app.currentWorkspace?.editableAppletScope, tab.workspace?.editableAppletScope == scope {
-      return .applets
+    // where it can't be seen. Never from a private workspace, which shows the shared set only to open.
+    if let f = frames.favorites, f.contains(point), let tab = app.sidebar.tabDrag?.draggingTab, app.actions.canMakeFavorite(tab),
+       let scope = app.currentWorkspace?.editableFavoriteScope, tab.workspace?.editableFavoriteScope == scope {
+      return .favorites
     }
     // Any tile but the dragged page's own workspace.
     let source = app.sidebar.tabDrag?.workspace ?? app.currentWorkspace
@@ -831,7 +830,7 @@ final class DragController {
     }
     // The other pane's card, with the split screen open (picked up by its title or its row): the main card sends a side
     // page to Main (⇧←), the side card a main page to the split screen (⇧→). Last, so the floating sidebar's tiles, "+"
-    // and applets over a card stay theirs.
+    // and favorites over a card stay theirs.
     if let tab = app.sidebar.tabDrag?.draggingTab, Self.otherPaneTakes(tab, app: app) {
       if tab.displayInSideView, let f = frames.mainCard, f.contains(point) { return .splitScreen(toSide: false) }
       // A side page picked out of its pair: the side card keeps it there, unpaired.
@@ -861,7 +860,7 @@ final class DragController {
   /// and isn't attached to it already, over hover mode's drop area or with the split screen open on a page or its home.
   static func pairTakes(_ tab: BrowserTab, app: AppState) -> Bool {
     guard let session = app.sidebar.tabDrag, session.draggingTab === tab, !session.movesGroup, session.roots.count == 1,
-          app.sidebar.appletDrag == nil, let workspace = tab.workspace, workspace === app.currentWorkspace, !workspace.isAgents,
+          app.sidebar.favoriteDrag == nil, let workspace = tab.workspace, workspace === app.currentWorkspace, !workspace.isAgents,
           let main = app.mainPaneTab, main.workspace === workspace, main !== tab, workspace.attachedMain(of: tab) !== main
     else { return false }
     // With the split screen open the main card takes a side page to Main (`otherPaneTakes`): only a main page attaches there.
@@ -889,14 +888,14 @@ final class DragController {
     if event.window != nil { handleDragged(event) }
     let state = signposter.beginInterval("dropCommit")
     defer { signposter.endInterval("dropCommit", state) }
-    if let session = app.sidebar.appletDrag {
+    if let session = app.sidebar.favoriteDrag {
       if let list = app.sidebar.tabDrag {
         // Released on a place in the list: unpinned there (anywhere else it stays pinned, in its place).
         if let ws = app.currentWorkspace, list.hoveredTarget != nil || list.draggedPosition != nil {
-          TabDropResolver.dropAppletOnList(list, in: ws, actions: app.actions)
+          TabDropResolver.dropFavoriteOnList(list, in: ws, actions: app.actions)
         }
-      } else if let point = topLeftPoint(event), app.sidebar.dropFrames.applets?.contains(point) == true {
-        // Released over the applets: the set takes the shown order; anywhere else the tile goes back.
+      } else if let point = topLeftPoint(event), app.sidebar.dropFrames.favorites?.contains(point) == true {
+        // Released over the favorites: the set takes the shown order; anywhere else the tile goes back.
         session.drop(in: app.library)
       }
     } else if let session = app.sidebar.tabDrag {
@@ -916,7 +915,7 @@ final class DragController {
             TabDropResolver.dropOnWorkspace(ws, session: session, actions: actions)
           }
         case .newWorkspaceButton: TabDropResolver.dropOnNewWorkspaceButton(session: session, actions: actions)
-        case .applets: TabDropResolver.dropOnApplets(session: session, actions: actions)
+        case .favorites: TabDropResolver.dropOnFavorites(session: session, actions: actions)
         case .splitScreen(let toSide):
           session.openedSplitScreenForDrag = false
           TabDropResolver.dropOnSplitScreen(session: session, actions: actions, toSide: toSide)
@@ -1041,7 +1040,7 @@ final class DragController {
     if app.sidebar.addressDragTabID != nil { app.sidebar.addressDragTabID = nil }
     detachTabDrag()
     if app.sidebar.workspaceDrag != nil { app.sidebar.workspaceDrag = nil }
-    if app.sidebar.appletDrag != nil { app.sidebar.appletDrag = nil }
+    if app.sidebar.favoriteDrag != nil { app.sidebar.favoriteDrag = nil }
     if app.layout.isDraggingSidebarItem { app.layout.isDraggingSidebarItem = false }
     app.refreshDisplayedTabs()
     // The list's rows for the drop (or the cancel) don't wait for a frame: they come before the run loop goes on.
@@ -1055,7 +1054,7 @@ final class DragController {
     /// A folder or divider: its row's icon (a folder's open or closed, as it is) and name.
     case folder(TabDragSession, title: String, icon: String?, fallback: String, open: Bool)
     case workspace(Workspace)
-    case applet(BrowserTab)
+    case favorite(BrowserTab)
   }
 
   // MARK: Test / E2E hooks

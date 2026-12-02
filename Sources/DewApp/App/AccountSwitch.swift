@@ -191,7 +191,7 @@ extension AppDelegate {
     // Caches of the last data's pages and history.
     FaviconLoader.shared.forgetAll()
     AppExtras.core?.forgetCaches()
-    AppletPickerSites.forget()
+    FavoritePickerSites.forget()
     return letGo
   }
 }

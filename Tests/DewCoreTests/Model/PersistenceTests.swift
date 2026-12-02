@@ -174,10 +174,10 @@ final class SessionStoreTests: XCTestCase {
   }
 
   /// A saved report this build can't show (no Dew Agent, or one it can't read) is kept and written back as it was: a
-  /// launch and a later save of its page don't erase it, on a page or an applet.
+  /// launch and a later save of its page don't erase it, on a page or a favorite.
   func testAReportThisBuildCantShowIsKeptAcrossSaves() async throws {
     let db = try AppDatabase.inMemory()
-    let ws = UUID(), page = UUID(), applet = UUID()
+    let ws = UUID(), page = UUID(), favorite = UUID()
     let report = #"["a report in a form this build can't read"]"#
     try await db.writer.write { db in
       try WorkspaceRecord(id: ws.uuidString, sortKey: 0, title: "W", icon: "🧳", iconURL: nil, isPrivate: false, autoClosing: false,
@@ -186,7 +186,7 @@ final class SessionStoreTests: XCTestCase {
       try TabRecord(id: page.uuidString, workspaceId: ws.uuidString, sortKey: 0, parentId: nil, url: "https://a.com/", title: "A",
                     overriddenTitle: nil, faviconURL: nil, displayInSideView: false, locked: false, lockedURL: nil, collapseChildren: false,
                     lastAccessed: nil, createdAt: Date(), dewAgentReport: report, folderId: nil).insert(db)
-      try AppletRecord(id: applet.uuidString, url: "https://b.com/", title: "B", createdAt: Date(), dewAgentReport: report).insert(db)
+      try FavoriteRecord(id: favorite.uuidString, url: "https://b.com/", title: "B", createdAt: Date(), dewAgentReport: report).insert(db)
     }
     let library = try SessionStore.loadLibrary(from: db)
     let tab = try XCTUnwrap(library.workspace(withID: ws)?.tabs.first)
@@ -195,17 +195,17 @@ final class SessionStoreTests: XCTestCase {
     let store = SessionStore(database: db, library: library)
     store.startAutosave()
     tab.title = "A again"  // the page's row is written again
-    library.applets(in: .shared).first?.title = "B again"
+    library.favorites(in: .shared).first?.title = "B again"
     await store.waitForWrites()
     try await db.writer.read { db in
       XCTAssertEqual(try String.fetchOne(db, sql: "SELECT title FROM tab WHERE id = ?", arguments: [page.uuidString]), "A again", "rewritten")
       XCTAssertEqual(try String.fetchOne(db, sql: "SELECT dewAgentReport FROM tab WHERE id = ?", arguments: [page.uuidString]), report)
-      XCTAssertEqual(try String.fetchOne(db, sql: "SELECT dewAgentReport FROM applet WHERE id = ?", arguments: [applet.uuidString]), report)
+      XCTAssertEqual(try String.fetchOne(db, sql: "SELECT dewAgentReport FROM favorite WHERE id = ?", arguments: [favorite.uuidString]), report)
     }
   }
 
   /// A visit's name is saved as one (`v17-tab-title-from-visit`): a relaunch on its page shows it, a relaunch on another
-  /// page doesn't (an applet's too); a name the person gave shows on any page.
+  /// page doesn't (a favorite's too); a name the person gave shows on any page.
   func testAVisitsNameShowsAfterARelaunchOnlyOnItsPage() async throws {
     let (store, library, db) = try makeStore()
     let ws = Fixture.workspace("W", in: library)
@@ -217,9 +217,9 @@ final class SessionStoreTests: XCTestCase {
     for tab in [onIt, leftIt] { tab.takeVisitName("My page", for: kept) }
     named.overriddenTitle = "Mine"
     named.overriddenTitleAddress = ShelfItem.addressKey(kept)
-    let applet = BrowserTab(url: kept, title: "Page")
-    applet.takeVisitName("My page", for: kept)
-    library.insertApplet(applet, in: .shared)
+    let favorite = BrowserTab(url: kept, title: "Page")
+    favorite.takeVisitName("My page", for: kept)
+    library.insertFavorite(favorite, in: .shared)
     await store.waitForWrites()
     // Moved on before the quit, the record kept in an older state: what a crash or a stale row could leave.
     try await db.writer.write { db in
@@ -231,7 +231,7 @@ final class SessionStoreTests: XCTestCase {
     XCTAssertEqual(tabs.map(\.titleForTabRow), ["My page", "Page", "Mine"])
     XCTAssertEqual(tabs[0].overriddenTitleFromVisit, true)
     XCTAssertNil(tabs[1].overriddenTitleAddress)
-    XCTAssertNil(restored.applets(in: .shared).first?.overriddenTitle)
+    XCTAssertNil(restored.favorites(in: .shared).first?.overriddenTitle)
   }
 
   /// `v17-tab-title-from-visit` marks a name as a visit's only where the tab recorded the page it was given on and that

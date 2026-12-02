@@ -3,7 +3,7 @@ import AppKit
 import DewCore
 import QuartzCore
 
-/// The emboss on applet tiles and the selected pages' pills (Embossed.swift's `EmbossedEdges`, on Core Animation): a very
+/// The emboss on favorite tiles and the selected pages' pills (Embossed.swift's `EmbossedEdges`, on Core Animation): a very
 /// soft shadow outside the shape only (black 11.5 % light / 45 % dark, blur 1.5, 0.75 right and 1.25 down, cut out by
 /// the shape), and a thin light inside the edge from the bottom-right corner up the right side and along the top to the
 /// top-left corner (0.75 pt, white at 55 % light / 20 % dark at its peak, the same stops along the diagonal), 1.2 pt

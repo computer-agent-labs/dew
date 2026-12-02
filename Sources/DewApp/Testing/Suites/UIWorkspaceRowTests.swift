@@ -221,7 +221,7 @@ extension UISuites {
     }
 
     // report (30 Nov): the sidebar's edge dragged shut, its parts (the row's corner buttons at the bottom, the
-    // applets, the title) kept their sizes and showed past the narrow column over the page, down to the window's edge.
+    // favorites, the title) kept their sizes and showed past the narrow column over the page, down to the window's edge.
     // Past the column's edge only the page shows: the window's pixels there match the page's further along the same line.
     s.test("workspace row: the sidebar dragged narrower than its narrowest shows nothing past its edge, its corner buttons too",
            requires: shell.union([.captures])) { ctx in

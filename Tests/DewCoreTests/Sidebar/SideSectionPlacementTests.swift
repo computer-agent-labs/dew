@@ -150,7 +150,7 @@ final class SideSectionPlacementTests: XCTestCase {
   }
 
   /// The one place it goes below the mark with more pages than fit: a window so short that the mark is within Main's
-  /// first two rows (the 400 pt minimum window with three applet rows puts the list's top at 247 pt and the mark 33 pt
+  /// first two rows (the 400 pt minimum window with three favorite rows puts the list's top at 247 pt and the mark 33 pt
   /// under it). Main keeps its two rows rather than shrinking to a sliver, or to nothing once the mark is above the
   /// list.
   func testTheMarkWithinMainsFirstTwoRowsKeepsThem() {

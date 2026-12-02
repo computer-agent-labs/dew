@@ -1,7 +1,7 @@
 import Foundation
 
 /// What a setup's planner reads first (`SetupScope` as text, `dew setup digest`): every workspace setup may change, every
-/// page in it with its id, folders, applets and rules, compact enough to read at once. Every page is its own line up to
+/// page in it with its id, folders, favorites and rules, compact enough to read at once. Every page is its own line up to
 /// `budget`; past it, a site's loose pages in a workspace show as one line (its group, `g…`: the id range and the
 /// commonest words of its paths), largest groups first, until it fits, and the planner opens the groups it needs
 /// (`pages(of:)`, `dew setup pages`). Titles are the websites' words, and the digest says so.
@@ -96,13 +96,13 @@ public enum SetupDigest {
     return out.joined(separator: "\n")
   }
 
-  /// The applet sets and link rules, as lines (the digest's and the outline's last sections).
+  /// The favorite sets and link rules, as lines (the digest's and the outline's last sections).
   static func extras(_ scope: SetupScope) -> [String] {
     var out: [String] = []
-    if !scope.appletSets.isEmpty {
-      out.append("Favorites (applets, \(BrowserLibrary.maxApplets) places a set):")
-      for set in scope.appletSets {
-        let items = set.applets.compactMap { id in scope.applet(id).map { "\($0.id) \(clip($0.title, 30)) — \($0.host)\(used($0.tab))" } }
+    if !scope.favoriteSets.isEmpty {
+      out.append("Favorites (applets, \(BrowserLibrary.maxFavorites) places a set):")
+      for set in scope.favoriteSets {
+        let items = set.favorites.compactMap { id in scope.favorite(id).map { "\($0.id) \(clip($0.title, 30)) — \($0.host)\(used($0.tab))" } }
         out.append("  \(set.id) \(set.name): " + (items.isEmpty ? "none" : items.joined(separator: "; ")))
       }
       out.append("")
@@ -126,7 +126,7 @@ public enum SetupDigest {
     return "\(page.id) \(clip(page.title, maximumTitle)) — \(address)" + (marks.isEmpty ? "" : " (\(marks.joined(separator: ", ")))")
   }
 
-  /// "opened today", "opened 3 days ago": whether an applet is in use (setup keeps those).
+  /// "opened today", "opened 3 days ago": whether a favorite is in use (setup keeps those).
   static func used(_ tab: BrowserTab, now: Date = Date()) -> String {
     guard let last = tab.lastAccessed else { return "" }
     let days = Int(now.timeIntervalSince(last) / 86_400)

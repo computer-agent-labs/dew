@@ -92,12 +92,12 @@ final class SplitDropTarget: NSView {
     return Shown(hovered: app.sidebar.tabDrag?.hoveredTarget == slot.target, accentAlt: tint, label: label)
   }
 
-  /// `PaneDropTarget`'s `if`: a page of the other pane dragged (no applet), and that pane's card takes it; the pair's:
+  /// `PaneDropTarget`'s `if`: a page of the other pane dragged (no favorite), and that pane's card takes it; the pair's:
   /// `DragController.pairTakes`.
   private func readWanted() -> Bool {
     if slot == .pairCard { return app.sidebar.tabDrag?.draggingTab.map { DragController.pairTakes($0, app: app) } ?? false }
     // A side page picked out of its pair: the side card takes it too, to stay there unpaired.
-    guard let tab = app.sidebar.tabDrag?.draggingTab, app.sidebar.appletDrag == nil,
+    guard let tab = app.sidebar.tabDrag?.draggingTab, app.sidebar.favoriteDrag == nil,
           tab.displayInSideView != slot.toSide || (slot == .sideCard && tab.attachedToID != nil) else { return false }
     return DragController.otherPaneTakes(tab, app: app)
   }

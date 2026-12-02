@@ -1,6 +1,6 @@
 import Foundation
 
-/// Ardia's own `session.json` (beside its engine's `Chromium` folder) → workspaces and applets, as Arc's sidebar is read
+/// Ardia's own `session.json` (beside its engine's `Chromium` folder) → workspaces and favorites, as Arc's sidebar is read
 /// (`ArcSidebarParser`). Ardia keeps its tabs there, not in Chromium's sessions (its engine's `SessionService` tracks
 /// none of its windows).
 ///
@@ -9,11 +9,11 @@ import Foundation
 /// share one, as Ardia's import of Arc's spaces makes). So the profiles whose folder is the one being imported become
 /// workspaces, in Ardia's order: pinned rows → locked pages, pinned groups → locked folders (a group in a group a
 /// divider, by its path), open tabs → pages, open groups → folders, the last pane of a split view → the side page.
-/// Top Apps tiles (Arc's favorites) → applets: those of the profile that owns the folder and of the profiles sharing
+/// Top Apps tiles (Arc's favorites) → favorites: those of the profile that owns the folder and of the profiles sharing
 /// Top Apps with it (Ardia mirrors them into each, `pinKey` naming the original), once each; a tile folder's tiles
-/// are applets in its place (Dew's applets have no folders). Another profile on that data keeps Top Apps of its own:
-/// Dew has one set of applets per profile, so those come as pinned pages in a "More favorites" folder at the top of its
-/// workspace, as favorites past the applet places do. A profile with no open
+/// are favorites in its place (Dew's favorites have no folders). Another profile on that data keeps Top Apps of its own:
+/// Dew has one set of favorites per profile, so those come as pinned pages in a "More favorites" folder at the top of its
+/// workspace, as favorites past the favorite places do. A profile with no open
 /// window keeps its pins in `parkedPins`: they come over the same way.
 ///
 /// Read loosely (unknown fields ignored, rows Ardia itself would drop skipped) so a newer Ardia still imports.
@@ -93,7 +93,7 @@ public enum ArdiaSessionParser {
     guard let document = Document(data) else { return nil }
     let root = document.root
     let wanted = document.profiles(in: profileDirectoryName)
-    guard !wanted.isEmpty else { return ImportedSidebar(workspaces: [], applets: []) }
+    guard !wanted.isEmpty else { return ImportedSidebar(workspaces: [], favorites: []) }
 
     var groups: [String: [String: Any]] = [:]
     for case let group as [String: Any] in root["groups"] as? [Any] ?? [] {
@@ -156,12 +156,12 @@ public enum ArdiaSessionParser {
     func sharesOwnersTopApps(_ profileID: String) -> Bool {
       profileID == owner || (ownerShares && document.profiles[profileID]?["shareTopApps"] as? Bool == true)
     }
-    var appletKeys = Set<String>()
-    var applets: [ImportedSessionTab] = []
+    var favoriteKeys = Set<String>()
+    var favorites: [ImportedSessionTab] = []
     for profileID in wanted where sharesOwnersTopApps(profileID) {
       for item in entries[profileID] ?? [] where item.pin == "tile" {
-        guard appletKeys.insert(item.key).inserted, let tab = sessionTab(item, folders: []) else { continue }
-        applets.append(tab)
+        guard favoriteKeys.insert(item.key).inserted, let tab = sessionTab(item, folders: []) else { continue }
+        favorites.append(tab)
       }
     }
 
@@ -190,7 +190,7 @@ public enum ArdiaSessionParser {
       workspaces.append(ImportedSessionWorkspace(title: document.name(profileID) ?? "Ardia profile \(index + 1)",
                                                  icon: icon ?? "\(min(index + 1, 50)).circle.fill", tabs: pinned + open))
     }
-    return ImportedSidebar(workspaces: workspaces, applets: applets)
+    return ImportedSidebar(workspaces: workspaces, favorites: favorites)
   }
 
   private static func entry(_ tab: [String: Any], id: String, profileID: String, groupID: String?, side: Bool = false) -> Entry {

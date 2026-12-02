@@ -162,7 +162,7 @@ final class LiveSyncJoinTests: XCTestCase {
     let secret = Fixture.workspace("Secret", in: b.library)
     secret.isPrivate = true
     Fixture.tab("https://secret.example", title: "Secret page", in: secret)
-    b.library.insertApplet(BrowserTab(url: URL(string: "https://b-only.example")!, title: "B's applet"), in: .shared)
+    b.library.insertFavorite(BrowserTab(url: URL(string: "https://b-only.example")!, title: "B's applet"), in: .shared)
     let profile = BrowserProfile(name: "B's profile", color: .green)
     b.library.addProfile(profile)
     let rule = LinkRule(text: "side.example", workspaceID: side.id)
@@ -195,7 +195,7 @@ final class LiveSyncJoinTests: XCTestCase {
     XCTAssertNil(b.library.workspace(withID: home.id))
     XCTAssertNil(b.library.workspace(withID: side.id))
     XCTAssertNil(b.page("Only on B"))
-    XCTAssertTrue(b.library.applets(in: .shared).isEmpty, "B's applet went")
+    XCTAssertTrue(b.library.favorites(in: .shared).isEmpty, "B's applet went")
     XCTAssertTrue(b.library.currentWorkspace === b.library.workspace(withID: work.id), "the account's first workspace shows")
     XCTAssertNotNil(b.library.workspace(withID: secret.id), "the private workspace stays")
     XCTAssertEqual(b.library.workspace(withID: secret.id)?.tabs.count, 1)

@@ -847,7 +847,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     let windows = app.services.windows!
     guard windows.active?.isClosed == false else { return returnFromMiniWindow(tab) }
     let target = tab.workspace.flatMap(windows.window(showing:)) ?? app.activeApp
-    // The page comes back into a pane of that window by its own pane rules (an applet over the main page, Dew Agent in the
+    // The page comes back into a pane of that window by its own pane rules (a favorite over the main page, Dew Agent in the
     // side pane): its questions stay with it, shown there, not answered as at a pane leave.
     miniWindows.close(tabID: tab.id, handingPromptsTo: target.modals, showingPage: target.panesWouldShow(tab))
   }
@@ -977,7 +977,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   /// A Peek's page went full screen: it's kept as a proper subpage, as a ⌘-click makes one and as Keep as page does, a
-  /// subpage of the page it was opened from (an applet's: a page where its links go), and its full screen shows as that
+  /// subpage of the page it was opened from (a favorite's: a page where its links go), and its full screen shows as that
   /// page's. A Peek in a mini-window does what ⌘-click's "Open subpage?" Yes does there, without asking: the
   /// mini-window folds back into the main window, the subpage opens there, and it goes full screen from there.
   func peekWentFullScreen(_ popup: any BrowserHandle, from source: BrowserTab) {
@@ -1133,7 +1133,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// A screen share's picker (`MediaCaptureRequest.screenShare`): the open Chromium pages that can be shown, the asking
   /// page's workspace first, in the sidebar's order. Only live pages (a freed or unloaded one would have to load first),
   /// in the asking page's kind of profile (a private page shares private pages, a regular one regular pages), not
-  /// Dew's own pages nor applets.
+  /// Dew's own pages nor favorites.
   func screenSharePicker(for request: any MediaCaptureRequest, askedBy tab: BrowserTab?) -> ScreenSharePicker? {
     guard let options = request.screenShare else { return nil }
     let runtime = app.runtime
@@ -1142,7 +1142,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     let ordered = ((tab?.workspace?.tabs ?? []) + app.library.allTabs).filter { seen.insert($0.id).inserted }
     let pages = ordered.compactMap { page -> ScreenSharePicker.Page? in
       guard let handle = runtime.browser(for: page), handle.pageEngine == .chromium, !handle.state.isDiscarded,
-            !page.isApplet, runtime.isPrivate(page) == askingIsPrivate,
+            !page.isFavorite, runtime.isPrivate(page) == askingIsPrivate,
             page.id == tab?.id || !BrowserTab.isInternal(page.url) else { return nil }
       return ScreenSharePicker.Page(id: page.id, browser: handle.id, title: page.titleForTabRow, host: PromptCopy.host(page.url),
                                     isAskingPage: page.id == tab?.id)

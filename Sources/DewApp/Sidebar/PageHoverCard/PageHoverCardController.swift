@@ -8,7 +8,7 @@ import ImageIO
 ///
 /// The sidebar list drives it from its hover samples (`TabListController.reconcileHover`), which already follow the real
 /// pointer through scrolling, rows changing, the sidebar sliding and windows covering it. The pinned pages' tiles drive
-/// one of their own (`Applets`): a tile's card comes out level with the tile, as a row's does. It goes when the pointer leaves
+/// one of their own (`Favorites`): a tile's card comes out level with the tile, as a row's does. It goes when the pointer leaves
 /// the page rows or goes onto a row's button (whose tooltip has that place), on a click, a key or a scroll (and that row
 /// gets no card again until the pointer has left it), when a modal, a folder's peek or a drag comes, when Dew isn't the
 /// app in front, when its window moves, and by itself after ten seconds.

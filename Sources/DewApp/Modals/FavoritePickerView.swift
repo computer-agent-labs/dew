@@ -1,14 +1,14 @@
 import AppKit
 import DewCore
 
-/// "Add a pinned page" (Modals/Screens/AppletPickerModalView.swift's `AppletPickerModalView`, in AppKit), 740 pt on the panel
+/// "Add a pinned page" (Modals/Screens/FavoritePickerModalView.swift's `FavoritePickerModalView`, in AppKit), 740 pt on the panel
 /// glass (r18, the outline): the title ("Add a pinned page", title bold, the grid glyph in the accent), how many places are
 /// left, the search field (38 pt, r10, primary 3.5 % / 5 % with a 0.5 pt edge), then the user's most-visited sites and
 /// the web apps by category as tiles (six across, 84 pt, 10 apart; the favicon 28 pt over the name, 12 pt), or "Pin
 /// <address>" for a typed address. Typing filters; ↑/↓ move by row, ⇥ by tile, ⏎ or a click pins, ⎋ closes. A pinned app
 /// is dimmed with a check and can't be picked; the highlight is the accent at 25 %.
 @MainActor
-final class AppletPickerView: NSView {
+final class FavoritePickerView: NSView {
   private let env: CommandEnvironment
   private let app: AppState
   private var text = ""
@@ -18,7 +18,7 @@ final class AppletPickerView: NSView {
   /// once it has moved from there, so a resting pointer doesn't take the highlight from the first result
   /// (`RestingPointer`, as the command bar's and the list modals' rows).
   private var restingPointer = RestingPointer()
-  private let visited: [AppletChoice]
+  private let visited: [FavoriteChoice]
   private let glass: PanelGlass
   private let outline = StillShapeLayer()
   private let titleIcon = StillLayer()
@@ -36,19 +36,19 @@ final class AppletPickerView: NSView {
   /// The accent, apart from what builds the tiles (`recolour`).
   private var accentObservation: StateObservation?
   /// What `layout()` shows, as `rebuild()` last read it: the sections, the places left, the accent.
-  private var shownSections: [AppletPickerSection] = []
+  private var shownSections: [FavoritePickerSection] = []
   private var accent: NSColor = .accentMain
 
   static let width: CGFloat = 740
   static let columns = 6
   static let tileHeight: CGFloat = 84
   static let gridSpacing: CGFloat = 10
-  static let bodyHeight: CGFloat = AppletPicker.modalHeight - 170
+  static let bodyHeight: CGFloat = FavoritePicker.modalHeight - 170
 
   init(env: CommandEnvironment, app: AppState) {
     self.env = env
     self.app = app
-    visited = AppletPickerSites.ranked(history: env.context.appletPickerHistory, pinnedURLs: env.context.appletURLs)
+    visited = FavoritePickerSites.ranked(history: env.context.favoritePickerHistory, favoriteURLs: env.context.favoriteURLs)
     glass = PanelGlass(app: app)
     super.init(frame: .zero)
     wantsLayer = true
@@ -88,8 +88,8 @@ final class AppletPickerView: NSView {
     observation = StateObservation(value: { [weak self] () -> Reads in
       var r = Reads()
       guard let self else { return r }
-      r.add(self.env.context.appletPlacesLeft)
-      r.add(self.env.context.appletURLs)
+      r.add(self.env.context.favoritePlacesLeft)
+      r.add(self.env.context.favoriteURLs)
       return r
     }, changed: { [weak self] _ in self?.rebuild() })
     accentObservation = StateObservation(value: { [weak app] in app?.palette.accent }, changed: { [weak self] _ in self?.recolour() })
@@ -131,8 +131,8 @@ final class AppletPickerView: NSView {
   override var isFlipped: Bool { true }
   override var fittingSize: NSSize { NSSize(width: Self.width, height: headerHeight + Self.bodyHeight) }
 
-  private var sections: [AppletPickerSection] {
-    AppletPicker.sections(query: text, visited: visited, pinnedURLs: env.context.appletURLs)
+  private var sections: [FavoritePickerSection] {
+    FavoritePicker.sections(query: text, visited: visited, favoriteURLs: env.context.favoriteURLs)
   }
 
   private func config() -> NavigableField.Config {
@@ -152,15 +152,15 @@ final class AppletPickerView: NSView {
     }, cancel: { [weak self] in self?.env.modals.dismiss() })
   }
 
-  private func firstPickable(_ flat: [AppletChoice]) -> Int { flat.firstIndex { !$0.isPinned } ?? 0 }
+  private func firstPickable(_ flat: [FavoriteChoice]) -> Int { flat.firstIndex { !$0.isFavorite } ?? 0 }
 
   private func choose(_ index: Int) {
     let flat = sections.flatMap(\.choices)
     guard flat.indices.contains(index) else { return }
     let choice = flat[index]
-    guard !choice.isPinned, env.context.appletPlacesLeft > 0 else { return }
+    guard !choice.isFavorite, env.context.favoritePlacesLeft > 0 else { return }
     env.modals.dismiss()
-    env.context.addApplet(choice)
+    env.context.addFavorite(choice)
   }
 
   private func hover(_ index: Int) {
@@ -202,7 +202,7 @@ final class AppletPickerView: NSView {
   }
 
   /// The tile above / below `index` (same column, clamped to the neighbouring section's last row).
-  static func verticalMove(from index: Int, down: Bool, sections: [AppletPickerSection]) -> Int {
+  static func verticalMove(from index: Int, down: Bool, sections: [FavoritePickerSection]) -> Int {
     var rows: [[Int]] = []
     var offset = 0
     for section in sections {
@@ -225,7 +225,7 @@ final class AppletPickerView: NSView {
     accent = app.palette.accent
     let sections = self.sections
     shownSections = sections
-    let left = env.context.appletPlacesLeft
+    let left = env.context.favoritePlacesLeft
     subtitle.stringValue = "\(left) \(left == 1 ? "place" : "places") left. Pick a site, or type any address."
     drawTitle()
     let flat = sections.flatMap(\.choices)
@@ -297,7 +297,7 @@ final class AppletPickerView: NSView {
     let fx = glassGlyph.frame.maxX + 9
     let fh = navigable.field.intrinsicContentSize.height
     // By its alignment rect: its cell's own inset falls outside it. Its origin on a whole pixel, a half
-    // going down (parity check, 27 Nov: on a half point at 1x, its field editor grew a point each way and drew the
+    // going down (checked 27 Nov: on a half point at 1x, its field editor grew a point each way and drew the
     // words 2 px above the reference capture's).
     navigable.field.frame = navigable.field.frame(forAlignmentRect: CGRect(x: Pixel.round(fx, scale: scale), y: Pixel.round(box.midY - fh / 2, scale: scale),
                                                                            width: box.maxX - 12 - fx, height: fh))
@@ -348,13 +348,13 @@ final class AppletPickerView: NSView {
     var onHover: (() -> Void)?
     var onClick: (() -> Void)?
     private let app: AppState
-    let choice: AppletChoice
+    let choice: FavoriteChoice
     private let address: Bool
     private let shape = StillShapeLayer()
     private let favicon = StillLayer()
     private let name = Label(labelWithString: "")
     private let pin = Label(labelWithString: "")
-    private let pinBox = StillShapeLayer()
+    private let favoriteBox = StillShapeLayer()
     private let check = StillLayer()
     private var highlighted = false
     private var tracking: NSTrackingArea?
@@ -365,20 +365,20 @@ final class AppletPickerView: NSView {
     var accent: NSColor { didSet { if accent != oldValue { needsLayout = true } } }
     private var faviconImage: NSImage?
 
-    init(app: AppState, choice: AppletChoice, address: Bool, accent: NSColor) {
+    init(app: AppState, choice: FavoriteChoice, address: Bool, accent: NSColor) {
       self.app = app
       self.choice = choice
       self.address = address
       self.accent = accent
       super.init(frame: .zero)
       wantsLayer = true
-      for l in [shape, pinBox] as [CAShapeLayer] { l.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "backgroundColor": NSNull()]; layer?.addSublayer(l) }
+      for l in [shape, favoriteBox] as [CAShapeLayer] { l.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "backgroundColor": NSNull()]; layer?.addSublayer(l) }
       shape.fillColor = nil
       for l in [favicon, check] { l.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull()]; layer?.addSublayer(l) }
       name.lineBreakMode = address ? .byTruncatingMiddle : .byTruncatingTail
       name.maximumNumberOfLines = 1
       addSubview(name)
-      pin.font = .systemFont(ofSize: address && choice.isPinned ? 12.5 : 11.5)
+      pin.font = .systemFont(ofSize: address && choice.isFavorite ? 12.5 : 11.5)
       pin.textColor = .secondaryLabelColor
       if address { addSubview(pin) }
       setAccessibilityRole(.button)
@@ -386,7 +386,7 @@ final class AppletPickerView: NSView {
       setAccessibilityLabel(choice.name)
       ViewAnchors.tag(self, "appletPicker.\(choice.id)")
       if !address {
-        tip = ToolTip(on: self, app: app, text: { [choice] in choice.isPinned ? "\(choice.name) is already a favorite" : choice.url.host() ?? choice.name })
+        tip = ToolTip(on: self, app: app, text: { [choice] in choice.isFavorite ? "\(choice.name) is already a favorite" : choice.url.host() ?? choice.name })
       }
       // Only its URLs (Sendable) go into the closure.
       let faviconURL = self.choice.faviconURL, pageURL = self.choice.url
@@ -433,7 +433,7 @@ final class AppletPickerView: NSView {
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
       let dark = ColorMath.isDark(appearance)
-      let lit = highlighted && !choice.isPinned
+      let lit = highlighted && !choice.isFavorite
       // The tile's fill: the layer's own background in Core Animation's continuous corner (Shapes.fill); its
       // strokeBorder stays on the path.
       Shapes.fill(shape, bounds, radius: 12)
@@ -445,19 +445,19 @@ final class AppletPickerView: NSView {
         let text = NSMutableAttributedString(string: "Add ", attributes: [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.labelColor])
         text.append(NSAttributedString(string: choice.name, attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: NSColor.labelColor]))
         name.attributedStringValue = text
-        pin.stringValue = choice.isPinned ? "Already a favorite" : "Add ↩"
+        pin.stringValue = choice.isFavorite ? "Already a favorite" : "Add ↩"
         let ps = pin.intrinsicContentSize
-        let pinFrame = CGRect(x: bounds.width - 14 - (ps.width - 4) - (choice.isPinned ? 0 : 12), y: (bounds.height - ps.height - 4) / 2,
-                              width: ps.width - 4 + (choice.isPinned ? 0 : 12), height: ps.height + 4)
-        pin.frame = CGRect(x: pinFrame.minX + (choice.isPinned ? 0 : 6) - 2, y: pinFrame.minY + 2, width: ps.width, height: ps.height)
-        pinBox.isHidden = choice.isPinned
-        pinBox.frame = bounds
-        pinBox.path = Shapes.continuous(pinFrame.insetBy(dx: 0.25, dy: 0.25), radius: 5)
-        pinBox.fillColor = nil
-        pinBox.strokeColor = NSColor.secondaryLabelColor.opacity(0.5).cgColor(in: appearance)
-        pinBox.lineWidth = 0.5
+        let favoriteFrame = CGRect(x: bounds.width - 14 - (ps.width - 4) - (choice.isFavorite ? 0 : 12), y: (bounds.height - ps.height - 4) / 2,
+                              width: ps.width - 4 + (choice.isFavorite ? 0 : 12), height: ps.height + 4)
+        pin.frame = CGRect(x: favoriteFrame.minX + (choice.isFavorite ? 0 : 6) - 2, y: favoriteFrame.minY + 2, width: ps.width, height: ps.height)
+        favoriteBox.isHidden = choice.isFavorite
+        favoriteBox.frame = bounds
+        favoriteBox.path = Shapes.continuous(favoriteFrame.insetBy(dx: 0.25, dy: 0.25), radius: 5)
+        favoriteBox.fillColor = nil
+        favoriteBox.strokeColor = NSColor.secondaryLabelColor.opacity(0.5).cgColor(in: appearance)
+        favoriteBox.lineWidth = 0.5
         let ns = name.intrinsicContentSize
-        name.frame = CGRect(x: 14 + 24 + 12 - 2, y: (bounds.height - ns.height) / 2, width: max(0, min(ns.width, pinFrame.minX - 8 - 50 + 4)), height: ns.height)
+        name.frame = CGRect(x: 14 + 24 + 12 - 2, y: (bounds.height - ns.height) / 2, width: max(0, min(ns.width, favoriteFrame.minX - 8 - 50 + 4)), height: ns.height)
         check.isHidden = true
         return
       }
@@ -477,11 +477,11 @@ final class AppletPickerView: NSView {
       drawFavicon(size: 28, at: CGPoint(x: (bounds.width - 28) / 2, y: top), appearance: appearance, scale: scale)
       let nameWidth = min(ns.width, bounds.width - 12 + 4)
       name.frame = CGRect(x: (bounds.width - nameWidth) / 2, y: top + 28 + 9, width: nameWidth, height: ns.height)
-      for view in [name] as [NSView] { view.alphaValue = choice.isPinned ? 0.45 : 1 }
-      favicon.opacity = choice.isPinned ? 0.45 : 1
+      for view in [name] as [NSView] { view.alphaValue = choice.isFavorite ? 0.45 : 1 }
+      favicon.opacity = choice.isFavorite ? 0.45 : 1
       // A pinned app's check: 7.5 pt heavy, readable on the accent circle (14 pt), 7 pt in.
-      check.isHidden = !choice.isPinned
-      if choice.isPinned {
+      check.isHidden = !choice.isFavorite
+      if choice.isFavorite {
         // The accent circle, the check (through `SymbolImages`) centred on it.
         let size: CGFloat = 14
         check.frame = CGRect(x: bounds.width - 7 - size, y: 7, width: size, height: size)
@@ -498,15 +498,15 @@ final class AppletPickerView: NSView {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
-      // Pointer action: none — highlights the applet
+      // Pointer action: none — highlights the favorite
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
-    // Pointer action: none — highlights the applet
+    // Pointer action: none — highlights the favorite
     override func mouseEntered(with event: NSEvent) { onHover?() }
-    // Pointer action: none — highlights the applet
+    // Pointer action: none — highlights the favorite
     override func mouseMoved(with event: NSEvent) { onHover?() }
     // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}

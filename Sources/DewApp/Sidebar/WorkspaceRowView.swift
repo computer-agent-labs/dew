@@ -301,7 +301,7 @@ final class WorkspaceRowView: NSView {
     WorkspaceGridPlan(planIDs.regular, across: WorkspaceGridPlan.across(width: bounds.width), list: planIDs.list)
   }
 
-  // The row moved (its applets above grew, the swipe docked): its tiles keep their frames, so their glyphs snap again.
+  // The row moved (its favorites above grew, the swipe docked): its tiles keep their frames, so their glyphs snap again.
   override var frame: NSRect {
     didSet { if frame.origin != oldValue.origin { resnapTiles() } }
   }

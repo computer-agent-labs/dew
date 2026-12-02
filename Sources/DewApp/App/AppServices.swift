@@ -814,7 +814,7 @@ final class AppServices {
     if AgentHub.isAgentPage(tab), !windows.open.contains(where: { $0.panesWouldShow(tab) }) {
       return AgentHub.hiddenPageSize
     }
-    let hosting = windows.open.first { $0.activeApplet === tab }
+    let hosting = windows.open.first { $0.activeFavorite === tab }
       ?? tab.workspace.flatMap(windows.window(showing:))
       ?? windows.active
     if let app = hosting {

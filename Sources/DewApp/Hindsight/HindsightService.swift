@@ -613,7 +613,7 @@ final class HindsightService: HindsightControlling {
     guard let store, !inFlight.contains(due.tabID), let tab = services.library.tab(withID: due.tabID), tab.url == due.url,
           heldBack[due.tabID] != due.url else { return }
     let started = Date()
-    // Private pages, incognito workspaces, and a shared applet while a private workspace is current (`dewAgentIsOff`).
+    // Private pages, incognito workspaces, and a shared favorite while a private workspace is current (`dewAgentIsOff`).
     let skip = HindsightRules.skip(url: tab.url, settings: preferences.settings, isPrivate: services.runtime.dewAgentIsOff(on: tab) || tab.isPrivatePage,
                                    agent: isAgentPage(tab))
     if let skip { return note(Cost(milliseconds: 0, characters: 0, kept: nil, skipped: skip)) }

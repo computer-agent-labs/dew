@@ -180,8 +180,8 @@ final class AppState {
   /// have buttons there already. Only a change of what this window shows counts, not another window becoming active. A
   /// new window starts with the workspace it was opened from (`startHistory(from:)`). In memory only.
   private(set) var leftWorkspaceIDs: [UUID] = []
-  /// The applet this window shows in its main pane (the active window's is the library's `activeApplet`).
-  var activeApplet: BrowserTab?
+  /// The favorite this window shows in its main pane (the active window's is the library's `activeFavorite`).
+  var activeFavorite: BrowserTab?
   /// The browser window the user works in now (the last one made key): commands, the command bar, extension popups
   /// and model side effects are its.
   var isActiveWindow = false
@@ -285,9 +285,9 @@ final class AppState {
   @ObservationIgnored private var focusWhenKey = false
 
   /// - Parameters:
-  ///   - workspace: what the window shows; `activeApplet` the applet open in it.
+  ///   - workspace: what the window shows; `activeFavorite` the favorite open in it.
   ///   - windowID: the window's saved id, whose layout it opens with (a new one: none saved, the defaults).
-  init(services: AppServices, workspace: Workspace?, activeApplet: BrowserTab? = nil, windowID: UUID = UUID()) {
+  init(services: AppServices, workspace: Workspace?, activeFavorite: BrowserTab? = nil, windowID: UUID = UUID()) {
     self.services = services
     self.windowID = windowID
     let layoutStore = ShellLayoutStore(defaults: services.defaults, windowID: windowID)
@@ -306,7 +306,7 @@ final class AppState {
     sidebar = SidebarUIState()
     buttonEditing.owner = self
     shownWorkspace = workspace
-    self.activeApplet = activeApplet
+    self.activeFavorite = activeFavorite
 
     toasts.onPost = { [weak self] in self?.ensureOverlayLayer?(.toast) }
     // A corner card (a page's permission, an agent's box) shows in the corner layer, not the modal layer.
@@ -464,9 +464,9 @@ final class AppState {
     return mainPaneTab
   }
 
-  /// The page of the main pane: the open applet, else the current workspace's main page.
+  /// The page of the main pane: the open favorite, else the current workspace's main page.
   var mainPaneTab: BrowserTab? {
-    if let applet = activeApplet, applet.appletScope != nil, applet.appletScope == currentWorkspace?.appletScope { return applet }
+    if let favorite = activeFavorite, favorite.favoriteScope != nil, favorite.favoriteScope == currentWorkspace?.favoriteScope { return favorite }
     return currentWorkspace?.primaryTab
   }
 
@@ -477,7 +477,7 @@ final class AppState {
     rightPanel.showing && !rightPanel.showHover && rightPanel.sideViewType == .sideWebView && currentWorkspace?.secondaryTab != nil
   }
 
-  /// A pane of this window draws `tab` by its own rules (`refreshDisplayedTabs`): the main pane (an applet over it wins),
+  /// A pane of this window draws `tab` by its own rules (`refreshDisplayedTabs`): the main pane (a favorite over it wins),
   /// or the side pane while the split screen shows a page (not Dew Agent or another panel). A mini-window's page handed back
   /// keeps its questions only where it will show.
   func panesWouldShow(_ tab: BrowserTab) -> Bool {
@@ -1159,7 +1159,7 @@ final class AppState {
     case .enableNudges, .reduceHints:
       hints?.settingsChanged()
     case .showLinksOnHover, .enableAutomaticPageSuspension, .pagePreviews,
-         .showUrlInTitleBar, .onlyColorLoadedTabIcons, .peekAppletLinks,
+         .showUrlInTitleBar, .onlyColorLoadedTabIcons, .peekFavoriteLinks,
          .peekLockedPageLinks, .suggestions, .automaticPageWidthFit, .localProjectsKeepServers:
       break
     case .localProjects:
@@ -1194,11 +1194,11 @@ final class AppState {
       workspace.tabs.filter { $0.liveState.hasBrowser }.map {
         WebNotificationMuting.Page(tabID: $0.id, inCurrentWorkspace: shown.contains { $0 === workspace })
       }
-    } + library.allApplets.filter { $0.liveState.hasBrowser }.map { applet in
-      // The shared applets belong to every workspace on the shared profile (never muted as "another workspace's"); a
-      // workspace's own applets belong to it.
-      WebNotificationMuting.Page(tabID: applet.id,
-                                 inCurrentWorkspace: applet.appletScope == .shared || shown.contains { $0.appletScope == applet.appletScope })
+    } + library.allFavorites.filter { $0.liveState.hasBrowser }.map { favorite in
+      // The shared favorites belong to every workspace on the shared profile (never muted as "another workspace's"); a
+      // workspace's own favorites belong to it.
+      WebNotificationMuting.Page(tabID: favorite.id,
+                                 inCurrentWorkspace: favorite.favoriteScope == .shared || shown.contains { $0.favoriteScope == favorite.favoriteScope })
     }
     for update in notificationMuting.updates(for: pages, setting: preferences.notificationSetting) {
       guard let tab = library.tab(withID: update.tabID), let browser = runtime.browser(for: tab) else { continue }
@@ -1314,8 +1314,8 @@ final class SidebarUIState {
   @ObservationIgnored var actionsButtonsWidth: CGFloat = 0
   var tabDrag: TabDragSession?
   var workspaceDrag: WorkspaceDragSession?
-  /// An applet tile being dragged to another place.
-  var appletDrag: AppletDragSession?
+  /// A favorite tile being dragged to another place.
+  var favoriteDrag: FavoriteDragSession?
   /// Holding ⌘ for 0.8 s shows workspace number badges.
   var showWorkspaceNumbers = false
   /// Workspace switched while the sidebar is hidden → the switcher HUD flashes.
@@ -1323,7 +1323,7 @@ final class SidebarUIState {
   @ObservationIgnored var flashTask: Task<Void, Never>?
   /// Live width while the resize divider is dragged (nil otherwise).
   var liveResizeWidth: CGFloat?
-  var isDragging: Bool { tabDrag != nil || workspaceDrag != nil || appletDrag != nil }
+  var isDragging: Bool { tabDrag != nil || workspaceDrag != nil || favoriteDrag != nil }
   /// Frames (window top-left coordinates) of non-list drop targets, registered by their views.
   @ObservationIgnored var dropFrames = SidebarDropFrames()
   /// The workspace column's drop targets (tiles, "+", its visible part) follow layout and scroll: only during a drag,
@@ -1361,8 +1361,8 @@ struct SidebarDropFrames {
   /// (`PaneDropTarget`): a release there sends the page across.
   var mainCard: CGRect?
   var sideCard: CGRect?
-  /// The applets section (current workspace's column).
-  var applets: CGRect?
+  /// The favorites section (current workspace's column).
+  var favorites: CGRect?
 
   /// The part of a tile that is on screen (nil when scrolled out of the column).
   func visibleWorkspaceFrame(_ id: UUID) -> CGRect? {

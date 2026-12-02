@@ -283,9 +283,9 @@ final class PageComebackTests: XCTestCase {
 
   /// A pinned page shown keeps a picture too: its tile's preview card shows it.
   func testAPinnedPageGetsAPicture() async {
-    let pinned = actions.addApplet(url: URL(string: "https://pinned.test/")!, open: true)!
+    let pinned = actions.addFavorite(url: URL(string: "https://pinned.test/")!, open: true)!
     runtime.ensureBrowser(for: pinned)
-    XCTAssertTrue(pinned.isApplet)
+    XCTAssertTrue(pinned.isFavorite)
     await showAndCapture(pinned)
     XCTAssertEqual(mock(pinned).pictureCaptures, 1)
     XCTAssertTrue(comebacks.pictures.picture(for: pinned.id)?.isOf(pinned.url) == true)

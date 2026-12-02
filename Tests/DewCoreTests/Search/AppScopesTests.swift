@@ -70,7 +70,7 @@ final class AppScopesTests: XCTestCase {
   }
 
   func testEveryCatalogAppHasAWorkingScope() {
-    for app in AppletCatalog.all {
+    for app in FavoriteCatalog.all {
       let scope = AppScopes.scope(for: app.id)
       XCTAssertEqual(scope.appID, app.id)
       XCTAssertFalse(scope.kinds.isEmpty, app.name)
@@ -87,12 +87,12 @@ final class AppScopesTests: XCTestCase {
     return (env, model)
   }
 
-  /// An applet of the current workspace (shown, it stays there).
-  private func applet(_ context: PreviewCommandContext, _ title: String, _ url: String) -> TabSummary {
-    let applet = TabSummary(workspaceID: context.currentWorkspaceID, title: title, url: URL(string: url), lastAccessed: Date())
-    context.applets.append(applet)
-    context.appletIDs.append(applet.id)
-    return applet
+  /// A favorite of the current workspace (shown, it stays there).
+  private func favorite(_ context: PreviewCommandContext, _ title: String, _ url: String) -> TabSummary {
+    let favorite = TabSummary(workspaceID: context.currentWorkspaceID, title: title, url: URL(string: url), lastAccessed: Date())
+    context.favorites.append(favorite)
+    context.favoriteIDs.append(favorite.id)
+    return favorite
   }
 
   /// In the bar: "slack" offers Slack's scope; Tab on a Slack page enters it. An ordinary Slack page is never loaded
@@ -114,15 +114,15 @@ final class AppScopesTests: XCTestCase {
     XCTAssertTrue(context.log.contains { $0.hasPrefix("createTab(https://app.slack.com/client/T01ABC/D03JANE") }, "\(context.log.suffix(3))")
   }
 
-  /// Where each row of an app's scope opens (`docs/lazy-search-rules.md`): the app's applet here,
+  /// Where each row of an app's scope opens (`docs/lazy-search-rules.md`): the app's favorite here,
   /// else a new page here; only a place already open in a page here jumps to it, as it is. Nothing switches workspace,
   /// and an ordinary page of the app is never loaded over (a row of X's scope never takes the X page being read).
   func testWhereAnAppsRowsOpen() {
-    enum Open { case applet, page, elsewhere, nothing }
+    enum Open { case favorite, page, elsewhere, nothing }
     enum Row: String { case place, search, action }
     // (The open page is the profile's Media tab: a place is matched by the app's reading, not the whole address.)
     let expected: [(Open, Row, String, String)] = [
-      (.applet, .place, "applet+load", "Open"), (.applet, .search, "applet+load", "Open"), (.applet, .action, "applet+load", "Open"),
+      (.favorite, .place, "applet+load", "Open"), (.favorite, .search, "applet+load", "Open"), (.favorite, .action, "applet+load", "Open"),
       (.page, .place, "jump", "Jump"), (.page, .search, "new", "Open"), (.page, .action, "new", "Open"),
       (.elsewhere, .place, "new", "Open"), (.elsewhere, .search, "new", "Open"), (.elsewhere, .action, "new", "Open"),
       (.nothing, .place, "new", "Open"), (.nothing, .search, "new", "Open"), (.nothing, .action, "new", "Open"),
@@ -133,10 +133,10 @@ final class AppScopesTests: XCTestCase {
       let work = context.workspaces[0], personal = context.workspaces[1]
       context.history.append(entry("https://x.com/alexrivera", "Alex Rivera (@alexrivera) / X"))
       let profile = "Alex Rivera (@alexrivera) / X", media = "https://x.com/alexrivera/media"
-      var xApplet: TabSummary?
+      var xFavorite: TabSummary?
       var xPage: TabSummary?
       switch open {
-      case .applet: xApplet = applet(context, "Home / X", "https://x.com/home")
+      case .favorite: xFavorite = favorite(context, "Home / X", "https://x.com/home")
       case .page: xPage = TabSummary(workspaceID: work.id, title: profile, url: URL(string: media), lastAccessed: Date())
       case .elsewhere: xPage = TabSummary(workspaceID: personal.id, title: profile, url: URL(string: media), lastAccessed: Date())
       case .nothing: break
@@ -160,8 +160,8 @@ final class AppScopesTests: XCTestCase {
       let log = context.log.suffix(4)
       switch outcome {
       case "applet+load":
-        XCTAssertTrue(context.log.contains("goToTab(\(xApplet!.id))"), "\(label): the applet shown: \(log)")
-        XCTAssertTrue(context.log.contains("navigate(\(xApplet!.id),\(address))"), "\(label): loaded in it: \(log)")
+        XCTAssertTrue(context.log.contains("goToTab(\(xFavorite!.id))"), "\(label): the applet shown: \(log)")
+        XCTAssertTrue(context.log.contains("navigate(\(xFavorite!.id),\(address))"), "\(label): loaded in it: \(log)")
         XCTAssertEqual(context.tabs.count, pagesBefore, "\(label): no new page")
       case "jump":
         XCTAssertTrue(context.log.contains("goToTab(\(xPage!.id))"), "\(label): \(log)")
@@ -175,9 +175,9 @@ final class AppScopesTests: XCTestCase {
     }
   }
 
-  /// The cases next to the table: an applet already at the place; an applet beside an ordinary page of the same place;
+  /// The cases next to the table: a favorite already at the place; a favorite beside an ordinary page of the same place;
   /// a page being closed; an action sharing a place's address; ⌥ and ⇧; a bar opening into another workspace; a page
-  /// with no title yet; an action in an applet at its address; an applet unpinned while the bar is open.
+  /// with no title yet; an action in a favorite at its address; a favorite unpinned while the bar is open.
   func testAnAppsRowsAroundTheTable() {
     let profile = "Alex Rivera (@alexrivera) / X"
     func place(_ model: LazySearchModel) -> Int? {
@@ -185,9 +185,9 @@ final class AppScopesTests: XCTestCase {
       return model.flatOptions.firstIndex { $0.isAppPlace && $0.title == "Alex Rivera" }
     }
 
-    // The applet already shows the place: shown as it is.
+    // The favorite already shows the place: shown as it is.
     var context = PreviewCommandContext.sample()
-    let shown = applet(context, profile, "https://x.com/alexrivera/media")
+    let shown = favorite(context, profile, "https://x.com/alexrivera/media")
     var (env, model) = bar(context, "x", "X")
     var index = place(model)!
     model.highlightedIndex = index
@@ -196,9 +196,9 @@ final class AppScopesTests: XCTestCase {
     XCTAssertTrue(context.log.contains("goToTab(\(shown.id))"), "\(context.log.suffix(3))")
     XCTAssertFalse(context.log.contains { $0.hasPrefix("navigate(") || $0.hasPrefix("createTab(") }, "\(context.log.suffix(3))")
 
-    // Slack's applet here and an ordinary page of the same DM: the applet takes it.
+    // Slack's favorite here and an ordinary page of the same DM: the favorite takes it.
     context = PreviewCommandContext.sample()
-    let slack = applet(context, "general (Channel) - Northwind Labs - Slack",
+    let slack = favorite(context, "general (Channel) - Northwind Labs - Slack",
                        "https://app.slack.com/client/T01ABC/C02GEN")
     let dm = TabSummary(workspaceID: context.workspaces[0].id, title: "Jane Doe (DM) - Northwind Labs - Slack",
                         url: URL(string: "https://app.slack.com/client/T01ABC/D03JANE"), lastAccessed: Date())
@@ -247,22 +247,22 @@ final class AppScopesTests: XCTestCase {
     XCTAssertTrue(context.log.contains("navigate(\(context.primaryTabID!),https://x.com/alexrivera)"), "\(context.log.suffix(3))")
     XCTAssertFalse(context.log.contains("goToTab(\(open.id))"))
 
-    // A bar opening into workspace B while the window shows A (⌘L in a mini-window, Replace off): the window's applet
+    // A bar opening into workspace B while the window shows A (⌘L in a mini-window, Replace off): the window's favorite
     // takes it, not the place open in B (going there would switch the window).
     context = PreviewCommandContext.sample()
     let work = context.workspaces[0], personal = context.workspaces[1]
-    let aApplet = applet(context, "Home / X", "https://x.com/home")
+    let aFavorite = favorite(context, "Home / X", "https://x.com/home")
     let inB = TabSummary(workspaceID: personal.id, title: profile, url: URL(string: "https://x.com/alexrivera"), lastAccessed: Date())
     context.tabs.append(inB)
     (env, model) = bar(context, "x", "X", LazySearchRequest(workspaceID: personal.id))
     index = place(model)!
     XCTAssertFalse(model.flatOptions[index].subtitle?.contains("open") == true, "not open where it can go")
     model.choose(at: index)
-    XCTAssertTrue(context.log.contains("goToTab(\(aApplet.id))"), "\(context.log.suffix(3))")
-    XCTAssertTrue(context.log.contains("navigate(\(aApplet.id),https://x.com/alexrivera)"), "\(context.log.suffix(3))")
+    XCTAssertTrue(context.log.contains("goToTab(\(aFavorite.id))"), "\(context.log.suffix(3))")
+    XCTAssertTrue(context.log.contains("navigate(\(aFavorite.id),https://x.com/alexrivera)"), "\(context.log.suffix(3))")
     XCTAssertEqual(context.currentWorkspaceID, work.id, "no workspace switch")
     XCTAssertFalse(context.log.contains { $0.hasPrefix("createTab(") || $0.contains("\(inB.id)") }, "\(context.log.suffix(3))")
-    // With no applet there: a new page in B, the place open in B not jumped to.
+    // With no favorite there: a new page in B, the place open in B not jumped to.
     context = PreviewCommandContext.sample()
     let onlyInB = TabSummary(workspaceID: context.workspaces[1].id, title: profile, url: URL(string: "https://x.com/alexrivera"), lastAccessed: Date())
     context.tabs.append(onlyInB)
@@ -284,9 +284,9 @@ final class AppScopesTests: XCTestCase {
     XCTAssertTrue(context.log.contains("goToTab(\(loading.id))"), "\(context.log.suffix(3))")
     XCTAssertFalse(context.log.contains { $0.hasPrefix("createTab(") }, "\(context.log.suffix(3))")
 
-    // An action in the applet already at its address loads it (it's not a place shown as it is), and says "Open".
+    // An action in the favorite already at its address loads it (it's not a place shown as it is), and says "Open".
     context = PreviewCommandContext.sample()
-    let youTube = applet(context, "Watch later - YouTube", "https://www.youtube.com/playlist?list=WL")
+    let youTube = favorite(context, "Watch later - YouTube", "https://www.youtube.com/playlist?list=WL")
     (env, model) = bar(context, "youtube", "YouTube")
     model.searchText = "watch later"
     index = model.flatOptions.firstIndex { $0.id.hasPrefix("Action|") && $0.title == "Watch later" }!
@@ -295,25 +295,25 @@ final class AppScopesTests: XCTestCase {
     model.choose(at: index)
     XCTAssertTrue(context.log.contains("navigate(\(youTube.id),https://www.youtube.com/playlist?list=WL)"), "\(context.log.suffix(3))")
 
-    // The applet unpinned while the bar is open: the ordinary page it became isn't loaded over.
+    // The favorite unpinned while the bar is open: the ordinary page it became isn't loaded over.
     context = PreviewCommandContext.sample()
-    let unpinned = applet(context, "Home / X", "https://x.com/home")
+    let unpinned = favorite(context, "Home / X", "https://x.com/home")
     context.history.append(entry("https://x.com/alexrivera", profile))
     (env, model) = bar(context, "x", "X")
     index = place(model)!
-    context.appletIDs.removeAll()
+    context.favoriteIDs.removeAll()
     model.choose(at: index)
     XCTAssertFalse(context.log.contains { $0.contains("\(unpinned.id)") }, "\(context.log.suffix(3))")
     XCTAssertTrue(context.log.contains { $0.hasPrefix("createTab(https://x.com/alexrivera") }, "\(context.log.suffix(3))")
   }
 
-  /// "slack" + Tab enters Slack's scope even when Slack is already the front page or pinned as an applet (so no Slack
+  /// "slack" + Tab enters Slack's scope even when Slack is already the front page or pinned as a favorite (so no Slack
   /// page leads), and even when Google search suggestions arrive for "slack". Inside Slack's scope: earlier words match
   /// by prefix ("north roadmap" finds #roadmap in Northwind), Slack App DMs (`(App)`) are classified as App and rank
   /// below a matching Channel, and placeholder "Slack" titles on channel URLs are ignored.
   func testSlackTabEntryPrefixMatchingAndChannelOverApp() async {
     let context = PreviewCommandContext.sample()
-    let slackApplet = applet(context, "general (Channel) - Northwind - Slack", "https://app.slack.com/client/T01NORTH/C01GEN")
+    let slackFavorite = favorite(context, "general (Channel) - Northwind - Slack", "https://app.slack.com/client/T01NORTH/C01GEN")
     // A higher-scored App DM and a lower-scored Channel both matching "north roadmap", plus an unloaded "Slack" title.
     context.history.append(entry("https://app.slack.com/client/T01NORTH/D09APP", "Roadmap (App) - Northwind - Slack", score: 900))
     context.history.append(entry("https://app.slack.com/client/T01NORTH/C02ROAD", "roadmap (Channel) - Northwind - Slack", score: 200))
@@ -334,7 +334,7 @@ final class AppScopesTests: XCTestCase {
     XCTAssertTrue(model.ghostText.completion.isEmpty)
     XCTAssertEqual(model.flatOptions.first { $0.id == "Search|query" }?.action, .search(query: "slack"))
 
-    // With Slack only as an applet (not in snapshot.tabs), row 0 is Search "slack" — Tab still enters Slack scope, also
+    // With Slack only as a favorite (not in snapshot.tabs), row 0 is Search "slack" — Tab still enters Slack scope, also
     // with a suggestion in the field.
     model.setAutocompleteSuggestion("slack download")
     XCTAssertEqual(model.tabTarget?.mode, .filter(.app(id: "slack", name: "Slack")))
@@ -349,10 +349,10 @@ final class AppScopesTests: XCTestCase {
     XCTAssertTrue(model.sections.contains { $0.title == "App" && $0.options.first?.title == "Roadmap" })
     XCTAssertFalse(model.appPlaces("slack").contains { $0.name == "Slack" }, "placeholder title ignored")
 
-    // Pressing Enter navigates the Slack applet directly to the #roadmap channel, not the App DM.
+    // Pressing Enter navigates the Slack favorite directly to the #roadmap channel, not the App DM.
     model.choose(at: 0)
-    XCTAssertTrue(context.log.contains("goToTab(\(slackApplet.id))"), "\(context.log.suffix(3))")
-    XCTAssertTrue(context.log.contains("navigate(\(slackApplet.id),https://app.slack.com/client/T01NORTH/C02ROAD)"),
+    XCTAssertTrue(context.log.contains("goToTab(\(slackFavorite.id))"), "\(context.log.suffix(3))")
+    XCTAssertTrue(context.log.contains("navigate(\(slackFavorite.id),https://app.slack.com/client/T01NORTH/C02ROAD)"),
                   "\(context.log.suffix(3))")
 
     // Also works when Slack is the front ordinary tab (capped below leadThreshold so Search is row 0).
@@ -426,11 +426,11 @@ final class AppScopesTests: XCTestCase {
       XCTFail("expected slack.com row")
     }
 
-    // When Slack Scope opens while a tab/applet is already at #roadmap's URL with stale #general title (mid-pushState)
+    // When Slack Scope opens while a tab/favorite is already at #roadmap's URL with stale #general title (mid-pushState)
     // and BEFORE the delayed title reaches HistoryIndex, the live refresh updates BOTH the tab title and history so
     // #roadmap appears immediately, AND preserves the user's highlighted row by ID when another row inserts above it.
     let liveContext = PreviewCommandContext.sample()
-    let liveApplet = applet(liveContext, "general (Channel) - Northwind - Slack", "https://app.slack.com/client/T01NORTH/C02ROAD")
+    let liveFavorite = favorite(liveContext, "general (Channel) - Northwind - Slack", "https://app.slack.com/client/T01NORTH/C02ROAD")
     liveContext.history.append(entry("https://app.slack.com/client/T01NORTH/C01GEN", "general (Channel) - Northwind - Slack", score: 200))
     let liveEnv = CommandEnvironment(context: liveContext, settingsPersistence: InMemorySettingsPersistence())
     let liveModel = LazySearchModel(env: liveEnv, request: LazySearchRequest(), suggestionsClient: NoSuggestionsClient())
@@ -438,8 +438,8 @@ final class AppScopesTests: XCTestCase {
     XCTAssertTrue(liveModel.handleTab())
     liveModel.searchText = "north roadmap"
     XCTAssertNotEqual(liveModel.flatOptions.first?.title, "roadmap")
-    if let i = liveContext.applets.firstIndex(where: { $0.id == liveApplet.id }) {
-      liveContext.applets[i].title = "roadmap (Channel) - Northwind - Slack"
+    if let i = liveContext.favorites.firstIndex(where: { $0.id == liveFavorite.id }) {
+      liveContext.favorites[i].title = "roadmap (Channel) - Northwind - Slack"
     }
     liveContext.history.append(entry("https://app.slack.com/client/T01NORTH/C02ROAD", "roadmap (Channel) - Northwind - Slack", score: 100))
     liveModel.refreshAppScopesFromLiveHistory()
@@ -480,7 +480,7 @@ final class AppScopesTests: XCTestCase {
     // When the bar opens on an older indexed history snapshot (`historyBehind == true`), Slack's scope still reads
     // current history so a channel visited a moment earlier is found instead of falling through to Google.
     let behindContext = PreviewCommandContext.sample()
-    _ = applet(behindContext, "general (Channel) - Northwind - Slack", "https://app.slack.com/client/T01NORTH/C01GEN")
+    _ = favorite(behindContext, "general (Channel) - Northwind - Slack", "https://app.slack.com/client/T01NORTH/C01GEN")
     behindContext.history.append(entry("https://app.slack.com/client/T01NORTH/C01GEN", "general (Channel) - Northwind - Slack", score: 200))
     let behindEnv = CommandEnvironment(context: behindContext, settingsPersistence: InMemorySettingsPersistence())
     let prevFlag = LazySearchSnapshot.opensOnIndexedHistory

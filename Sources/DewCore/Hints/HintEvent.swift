@@ -52,7 +52,7 @@ public enum HintSignal: String, Codable, Sendable, CaseIterable {
   /// A link the person clicked opened as a page of its own (⌘-click, a link that opens a new page). The engine says
   /// so as it makes the page: nothing watches the page for it.
   case linkOpenedPage
-  /// A link opened over its page with ⌘⌥-click (not the Peeks an applet or a locked page open by themselves).
+  /// A link opened over its page with ⌘⌥-click (not the Peeks a favorite or a locked page open by themselves).
   case peekOpened
   /// A page in front began playing video with sound.
   case videoStarted
@@ -233,11 +233,11 @@ public enum HintAnchorID: String, Codable, Sendable, CaseIterable {
   /// The bottom bar's first workspace button, back to the workspace this window showed before
   /// (`SidebarBottomWorkspaceButton.isRecent`): the tour's Workspaces step points at it for the way back.
   case recentWorkspaceButton
-  /// The sidebar's parts, top to bottom (applets, the workspace's name, the page list): the tour's sidebar step rings
+  /// The sidebar's parts, top to bottom (favorites, the workspace's name, the page list): the tour's sidebar step rings
   /// them all.
   case sidebarParts
   /// Each part of the sidebar on its own, for the sidebar step that circles the sections one at a time as the person
-  /// clicks through: "Drop here to lock", the page list's drop area and the Side one. (Not the applets: setup's "Pick
+  /// clicks through: "Drop here to lock", the page list's drop area and the Side one. (Not the favorites: setup's "Pick
   /// your apps" teaches them.)
   case sidebarLocked, sidebarPages, sidebarSide
   /// The exact control a tour step asks for, circled: the ✓ on the practice page's row, and the tile of the workspace

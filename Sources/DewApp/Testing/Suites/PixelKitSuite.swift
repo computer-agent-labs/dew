@@ -5,7 +5,7 @@ import AppKit
 import DewCore
 
 /// Pixel sweep, area "kit": extensions, passwords and autofill,
-/// downloads, applets and the shared kit (popovers, tooltips, key caps, buttons, Settings controls, glass edges, the
+/// downloads, favorites and the shared kit (popovers, tooltips, key caps, buttons, Settings controls, glass edges, the
 /// palette in every theme), each state captured as `pixel/kit/<surface>/<state>/<appearance>[-<theme>]` so two runs can
 /// be compared pixel for pixel. The states come from the app's own dev scenarios (`UIScenarios`) or the same model
 /// calls, on the mock engine with the stand-in desktop under the glass. The captures are the result: nothing here reads

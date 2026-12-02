@@ -5,7 +5,7 @@ import DewCore
 /// The setup after sign-in, in the sign-in's card: bring your things over from
 /// another browser, pick your apps (only when the import brought none), the look, the basics, the default browser and
 /// the welcome card. `SetupView` draws it; this holds where it is and drives what each page sets: the import (an inline
-/// `ImportFlow` run by `ImportSystem`), the applets, the colour scheme, the search engine, the password manager and ad
+/// `ImportFlow` run by `ImportSystem`), the favorites, the colour scheme, the search engine, the password manager and ad
 /// blocker, Dew Agent, the shortcut mode, the default browser and the Dock.
 @MainActor
 @Observable
@@ -20,7 +20,7 @@ final class OnboardingSystem {
   @ObservationIgnored let importer: ImportSystem?
   /// The import pages' flow (inline: no modal, no alerts; problems shown on the page).
   let importFlow: ImportFlow?
-  /// The window setup runs in: its library (the preview, the applets).
+  /// The window setup runs in: its library (the preview, the favorites).
   @ObservationIgnored weak var app: AppState?
 
   // MARK: Import
@@ -39,7 +39,7 @@ final class OnboardingSystem {
 
   // MARK: Apps
 
-  /// Pick your apps' tiles: popular apps of the applet catalog, with their bundled icons.
+  /// Pick your apps' tiles: popular apps of the favorite catalog, with their bundled icons.
   struct AppChoice: Identifiable, Hashable {
     let id: String
     let name: String
@@ -55,9 +55,9 @@ final class OnboardingSystem {
     AppChoice(id: "youtube", name: "YouTube", icon: "youtube"), AppChoice(id: "discord", name: "Discord", icon: "discord"),
   ]
 
-  /// Picked tiles, in the order they show in the applets: the order picked, or where each was dropped on the preview.
+  /// Picked tiles, in the order they show in the favorites: the order picked, or where each was dropped on the preview.
   private(set) var pickedApps: [String] = []
-  /// An app tile dragged over the preview's applet places: the app, and the place under the pointer (nil: none).
+  /// An app tile dragged over the preview's favorite places: the app, and the place under the pointer (nil: none).
   struct PickDrag: Equatable {
     var id: String
     var slot: Int?
@@ -70,8 +70,8 @@ final class OnboardingSystem {
   /// The tiles whose pinned pages this setup added itself (not ones it found already pinned, `adoptAppsAlreadyAdded`):
   /// the only ones a drag's order moves.
   @ObservationIgnored private var addedThisSetup: Set<String> = []
-  /// The applets setup added, by tile: going back and unpicking one takes it off again.
-  @ObservationIgnored var addedApplets: [String: UUID] = [:]
+  /// The favorites setup added, by tile: going back and unpicking one takes it off again.
+  @ObservationIgnored var addedFavorites: [String: UUID] = [:]
 
   // MARK: Agents
 
@@ -413,19 +413,19 @@ final class OnboardingSystem {
     model.complete(skipped: true)
   }
 
-  /// Pick your apps comes when the import brings no applets: the browser picked doesn't (anything but Arc or Zen), the
+  /// Pick your apps comes when the import brings no favorites: the browser picked doesn't (anything but Arc or Zen), the
   /// import didn't, or there's no import.
   private func updatePath() {
     if startedFresh { model.showsApps = true; return }
-    if let summary = importSummary { model.showsApps = summary.applets == 0 && libraryAppletCount == 0; return }
+    if let summary = importSummary { model.showsApps = summary.favorites == 0 && libraryFavoriteCount == 0; return }
     // Before a relaunch: what it brought is in the library now.
     // Before a relaunch: the path as it was (the library now holds the apps setup added, which mustn't take Pick your
     // apps away), else what it brought.
-    if importLanded { model.showsApps = keptShowsApps ?? (libraryAppletCount == 0); return }
+    if importLanded { model.showsApps = keptShowsApps ?? (libraryFavoriteCount == 0); return }
     model.showsApps = !(importFlow?.browser?.importsSidebar ?? false)
   }
 
-  private var libraryAppletCount: Int { app.map { $0.library.applets(for: $0.library.currentWorkspace).count } ?? 0 }
+  private var libraryFavoriteCount: Int { app.map { $0.library.favorites(for: $0.library.currentWorkspace).count } ?? 0 }
 
   // MARK: Import
 
@@ -672,17 +672,17 @@ final class OnboardingSystem {
 
   // MARK: Apps
 
-  /// Places left for picks: six less the applets already there (not counting setup's own picks).
-  var appletPlaces: Int {
-    let setupAdded = Set(addedApplets.values)
-    let existing = app.map { $0.library.applets(for: $0.library.currentWorkspace).filter { !setupAdded.contains($0.id) }.count } ?? 0
-    return max(0, BrowserLibrary.maxApplets - existing)
+  /// Places left for picks: six less the favorites already there (not counting setup's own picks).
+  var favoritePlaces: Int {
+    let setupAdded = Set(addedFavorites.values)
+    let existing = app.map { $0.library.favorites(for: $0.library.currentWorkspace).filter { !setupAdded.contains($0.id) }.count } ?? 0
+    return max(0, BrowserLibrary.maxFavorites - existing)
   }
 
   func togglePick(_ id: String) {
     if let index = pickedApps.firstIndex(of: id) {
       pickedApps.remove(at: index)
-    } else if pickedApps.count < appletPlaces {
+    } else if pickedApps.count < favoritePlaces {
       pickedApps.append(id)
     }
   }
@@ -701,7 +701,7 @@ final class OnboardingSystem {
   /// `SetupPickDrop` places it, with the same limit as a click. The place it landed in; nil: refused, nothing changes.
   @discardableResult
   func dropPick(_ id: String, onSlot slot: Int?) -> Int? {
-    let placed = slot.flatMap { SetupPickDrop.place(id, onSlot: $0, picks: pickedApps, places: appletPlaces) }
+    let placed = slot.flatMap { SetupPickDrop.place(id, onSlot: $0, picks: pickedApps, places: favoritePlaces) }
     if let placed, placed.picks != pickedApps, placed.picks != pickedApps + [id] { picksReordered = true }
     withAppAnimation(Self.pickMotion) {
       pickDrag = nil
@@ -714,59 +714,59 @@ final class OnboardingSystem {
   /// place it would land in.
   var shownPicks: (picks: [String], dropSlot: Int?) {
     guard let drag = pickDrag, let slot = drag.slot,
-          let placed = SetupPickDrop.place(drag.id, onSlot: slot, picks: pickedApps, places: appletPlaces) else { return (pickedApps, nil) }
+          let placed = SetupPickDrop.place(drag.id, onSlot: slot, picks: pickedApps, places: favoritePlaces) else { return (pickedApps, nil) }
     return (placed.picks, placed.slot)
   }
 
-  /// Continue on Pick your apps: the picks become applets (not opened), and the ones unpicked since go. After a drag
+  /// Continue on Pick your apps: the picks become favorites (not opened), and the ones unpicked since go. After a drag
   /// changed the picks' order, the pinned pages this setup added follow it, after the rest; pages that were pinned before
   /// (a relaunch's, found by `adoptAppsAlreadyAdded`) never move.
   private func applyPickedApps() {
     guard let app else { return }
-    for (id, tabID) in addedApplets where !pickedApps.contains(id) {
-      if let tab = app.library.allApplets.first(where: { $0.id == tabID }) { app.library.removeApplet(tab) }
-      addedApplets[id] = nil
+    for (id, tabID) in addedFavorites where !pickedApps.contains(id) {
+      if let tab = app.library.allFavorites.first(where: { $0.id == tabID }) { app.library.removeFavorite(tab) }
+      addedFavorites[id] = nil
       addedThisSetup.remove(id)
     }
-    for id in pickedApps where addedApplets[id] == nil {
-      guard let catalog = AppletCatalog.all.first(where: { $0.id == id }) else { continue }
-      if let tab = app.actions.addApplet(url: catalog.url, title: catalog.name, open: false) {
-        addedApplets[id] = tab.id
+    for id in pickedApps where addedFavorites[id] == nil {
+      guard let catalog = FavoriteCatalog.all.first(where: { $0.id == id }) else { continue }
+      if let tab = app.actions.addFavorite(url: catalog.url, title: catalog.name, open: false) {
+        addedFavorites[id] = tab.id
         addedThisSetup.insert(id)
       }
     }
     guard picksReordered else { return }
-    let set = app.library.applets(for: app.library.currentWorkspace)
-    let ours = pickedApps.filter(addedThisSetup.contains).compactMap { id in addedApplets[id].flatMap { tabID in set.first { $0.id == tabID } } }
+    let set = app.library.favorites(for: app.library.currentWorkspace)
+    let ours = pickedApps.filter(addedThisSetup.contains).compactMap { id in addedFavorites[id].flatMap { tabID in set.first { $0.id == tabID } } }
     let others = set.filter { tab in !ours.contains { $0 === tab } }
     // Only when they're out of order: a move is a change to sync.
     guard set.map(\.id) != (others + ours).map(\.id) else { return }
     // Each to the end in turn (they're the set's last, added after the rest): the others keep their places.
-    for tab in ours { app.library.moveApplet(tab, to: set.count - 1) }
+    for tab in ours { app.library.moveFavorite(tab, to: set.count - 1) }
   }
 
-  /// The tiles' apps already among the applets that setup isn't keeping track of: added before a relaunch (setup starts
+  /// The tiles' apps already among the favorites that setup isn't keeping track of: added before a relaunch (setup starts
   /// over, its picks stay in the sidebar). They show picked and count as setup's, so picking one again doesn't add it a
   /// second time, and unpicking it takes it off as it would have before the relaunch.
   private func adoptAppsAlreadyAdded() {
     guard let app else { return }
-    let tracked = Set(addedApplets.values)
-    for applet in app.library.applets(for: app.library.currentWorkspace) where !tracked.contains(applet.id) {
-      guard let host = AppletCatalog.normalizedHost(applet.url?.host()),
+    let tracked = Set(addedFavorites.values)
+    for favorite in app.library.favorites(for: app.library.currentWorkspace) where !tracked.contains(favorite.id) {
+      guard let host = FavoriteCatalog.normalizedHost(favorite.url?.host()),
             let choice = Self.appChoices.first(where: { choice in
-              addedApplets[choice.id] == nil && AppletCatalog.all.first { $0.id == choice.id }?.hosts.contains(host) == true
+              addedFavorites[choice.id] == nil && FavoriteCatalog.all.first { $0.id == choice.id }?.hosts.contains(host) == true
             }) else { continue }
-      addedApplets[choice.id] = applet.id
+      addedFavorites[choice.id] = favorite.id
       if !pickedApps.contains(choice.id) { pickedApps.append(choice.id) }
     }
   }
 
-  /// Picks Continue will add (not already applets): what its "Add N apps" counts.
-  var newPickCount: Int { pickedApps.filter { addedApplets[$0] == nil }.count }
+  /// Picks Continue will add (not already favorites): what its "Add N apps" counts.
+  var newPickCount: Int { pickedApps.filter { addedFavorites[$0] == nil }.count }
 
   /// "Skip for now".
   func skipApps() {
-    pickedApps = Array(addedApplets.keys)
+    pickedApps = Array(addedFavorites.keys)
     model.advance()
   }
 

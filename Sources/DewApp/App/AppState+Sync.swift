@@ -43,10 +43,10 @@ extension AppState {
       guard let self else { return }
       for id in ids {
         if let workspace = self.library.workspace(withID: id) {
-          // As for a local profile edit: the active window leaves an applet from its old set. Other windows are
-          // checked by BrowserWindows, and an applet whose scope still matches stays open.
-          if workspace === self.library.currentWorkspace, let applet = self.library.activeApplet,
-             applet.appletScope != workspace.appletScope { self.actions.leaveApplet() }
+          // As for a local profile edit: the active window leaves a favorite from its old set. Other windows are
+          // checked by BrowserWindows, and a favorite whose scope still matches stays open.
+          if workspace === self.library.currentWorkspace, let favorite = self.library.activeFavorite,
+             favorite.favoriteScope != workspace.favoriteScope { self.actions.leaveFavorite() }
           self.services.windows.workspaceProfileDidChange(workspace)
         }
       }
@@ -123,7 +123,7 @@ extension AppState {
     library.republish(summary.republish)
     _ = actions.ensureWorkspaceExists()
     for profile in summary.deletedProfiles { effects.deleteProfileData(profile.engineProfile) }
-    actions.unloadUnshownApplets()
+    actions.unloadUnshownFavorites()
     // A Mac on a build from before the Locked section may have locked a subpage where it is: it goes above the hairline.
     // (Folders are left as they come: theirs and their pages' changes can be in separate batches.)
     if !summary.isEmpty { actions.repairLockedSections() }

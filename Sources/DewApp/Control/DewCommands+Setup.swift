@@ -28,7 +28,7 @@ extension DewCommands {
         throw Failure("the plan was refused:\n" + failure.description)
       case .success(let change):
         let counts: [String: Any] = ["newWorkspaces": change.newWorkspaces, "movedPages": change.movedPages, "folders": change.folders,
-                                     "applets": change.addedApplets, "rules": change.rules.count, "archived": change.archive.count,
+                                     "applets": change.addedFavorites, "rules": change.rules.count, "archived": change.archive.count,
                                      "notes": change.notes]
         let summary = change.headline
         guard verb == "apply" else { return Output("ok: " + summary, data: counts) }

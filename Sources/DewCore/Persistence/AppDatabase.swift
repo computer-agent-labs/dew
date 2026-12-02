@@ -5,7 +5,7 @@ import GRDB
 ///
 /// Since v5 (`DewStorageMigration`) every kind of item has its own table, one row per item: workspaces and their pages
 /// (fractional `sortKey` ordering, one-level `parentId`), folders and their dividers, profiles (and the deleted ones'
-/// ids), applets, site settings by host, "always open in" rules and the library's settings. Plus this Mac's own state
+/// ids), favorites, site settings by host, "always open in" rules and the library's settings. Plus this Mac's own state
 /// (`appState`), history items/visits with an FTS5 index on (title, url), tags on history items, Shelves (`bookmark`) and
 /// agents' threads (`agentThread`).
 public struct AppDatabase: Sendable {
@@ -168,7 +168,7 @@ public struct AppDatabase: Sendable {
       }
     }
     // Stored `sigma://` addresses (SigmaOS's own pages) become Dew's `dew://`; `sigmaos://`, SigmaOS's link scheme, is
-    // left as it is. Applets are kept in `appState` as JSON: `BrowserTab` reads theirs as `dew://` when they load.
+    // left as it is. Favorites are kept in `appState` as JSON: `BrowserTab` reads theirs as `dew://` when they load.
     m.registerMigration("v5-dew-pages") { db in
       try db.execute(sql: "UPDATE tab SET url = 'dew' || substr(url, 6) WHERE url LIKE 'sigma:%'")
     }
@@ -190,7 +190,7 @@ public struct AppDatabase: Sendable {
       try db.alter(table: "historyVisit") { t in t.add(column: "synced", .boolean).notNull().defaults(to: false) }
       try db.create(index: "historyVisit_on_synced", on: "historyVisit", columns: ["synced", "visitedAt"])
     }
-    // Live sync sends pages' and applets' addresses as stored: applets have a table of their own since `v5-dew-storage`
+    // Live sync sends pages' and favorites' addresses as stored: favorites have a table of their own since `v5-dew-storage`
     // (after `v5-dew-pages`), and a page it brought over can still have SigmaOS's `sigma://`.
     m.registerMigration("v7-dew-pages") { db in
       for table in ["tab", "applet"] {
@@ -277,8 +277,8 @@ public struct AppDatabase: Sendable {
     m.registerMigration("v16-bookmark-sync", foreignKeyChecks: .immediate) { db in
       try applyLearnedRecords(db, keys: bookmarkRecordKeys)
     }
-    // Where a page's or applet's given name came from (`BrowserTab.overriddenTitleFromVisit`): a visit's shows only on its
-    // page. Applets keep the page their name was given for too. Names visits left for a recorded page are marked as such.
+    // Where a page's or favorite's given name came from (`BrowserTab.overriddenTitleFromVisit`): a visit's shows only on its
+    // page. Favorites keep the page their name was given for too. Names visits left for a recorded page are marked as such.
     m.registerMigration("v17-tab-title-from-visit", foreignKeyChecks: .immediate) { db in
       try db.alter(table: "tab") { t in t.add(column: "overriddenTitleFromVisit", .boolean).notNull().defaults(to: false) }
       try db.alter(table: "applet") { t in
@@ -490,7 +490,7 @@ public struct AppDatabase: Sendable {
       kept[title, default: []].insert(ShelfItem.addressKey(url))
     }
     guard !kept.isEmpty else { return }
-    // Pages only: applets had no address recorded before this migration.
+    // Pages only: favorites had no address recorded before this migration.
     let sql = "SELECT id, overriddenTitle, overriddenTitleAddress FROM tab WHERE overriddenTitle IS NOT NULL AND overriddenTitleAddress IS NOT NULL"
     for row in try Row.fetchAll(db, sql: sql) {
       guard let id: String = row["id"], let name: String = row["overriddenTitle"], let page: String = row["overriddenTitleAddress"],

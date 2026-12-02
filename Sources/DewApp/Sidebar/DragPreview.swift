@@ -23,8 +23,8 @@ extension DragController {
     case .workspace(let workspace):
       let preview = Group2DragPreviews.workspace(workspace, app: app)
       panel.show(preview.view, size: preview.size, cursorOffsetFromTop: preview.cursorOffsetFromTop)
-    case .applet(let tab):
-      let preview = Group2DragPreviews.applet(tab, app: app)
+    case .favorite(let tab):
+      let preview = Group2DragPreviews.favorite(tab, app: app)
       panel.show(preview.view, size: preview.size, cursorOffsetFromTop: preview.cursorOffsetFromTop)
     }
     panel.orderFront(nil)

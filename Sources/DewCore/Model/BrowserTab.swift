@@ -172,16 +172,16 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   /// Includes pending-deletion children (callers filter).
   public private(set) var children: [BrowserTab] = []
 
-  /// Owner workspace; nil while the tab is out of any list (pending deletion / popup / being moved, or an applet).
+  /// Owner workspace; nil while the tab is out of any list (pending deletion / popup / being moved, or a favorite).
   public internal(set) weak var workspace: Workspace?
 
-  /// Set while the page is an applet (`BrowserLibrary.applets(in:)`): it then belongs to no workspace.
-  public internal(set) weak var appletLibrary: BrowserLibrary?
-  public var isApplet: Bool { appletLibrary != nil }
-  /// The set of applets it is in (meaningful while `isApplet`).
-  public internal(set) var appletScope: AppletScope?
-  /// Where the page was before it was pinned (unpinning puts it back); nil for an applet that was never a page.
-  public var appletOrigin: AppletOrigin? { didSet { if oldValue != appletOrigin { touch() } } }
+  /// Set while the page is a favorite (`BrowserLibrary.favorites(in:)`): it then belongs to no workspace.
+  public internal(set) weak var favoriteLibrary: BrowserLibrary?
+  public var isFavorite: Bool { favoriteLibrary != nil }
+  /// The set of favorites it is in (meaningful while `isFavorite`).
+  public internal(set) var favoriteScope: FavoriteScope?
+  /// Where the page was before it was pinned (unpinning puts it back); nil for a favorite that was never a page.
+  public var favoriteOrigin: FavoriteOrigin? { didSet { if oldValue != favoriteOrigin { touch() } } }
 
   /// Fractional position inside `workspace.tabs` (persisted). Maintained by `Workspace`.
   @ObservationIgnored public internal(set) var sortKey: Double = 0
@@ -218,7 +218,7 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
     if let workspace {
       workspace.library?.changeLog.touch(self)
     } else {
-      appletLibrary?.changeLog.touchApplet(self)
+      favoriteLibrary?.changeLog.touchFavorite(self)
     }
   }
 
@@ -257,24 +257,24 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   /// `DEW_COMMAND_CLOSE_OLD=1` (read at launch; E2E flips it to compare both in one app): `isPrimary` / `isSecondary`
   /// read the workspace's pane pages every time.
   public static var readsPaneSlotsEachTime = ProcessInfo.processInfo.environment["DEW_COMMAND_CLOSE_OLD"] == "1"
-  /// Not while an applet is shown in its (current) workspace's main pane: the main page is then only pseudo-active.
+  /// Not while a favorite is shown in its (current) workspace's main pane: the main page is then only pseudo-active.
   public var isActiveInTabList: Bool {
     let library = workspace?.library
-    return isActiveInTabList(appletOpen: library?.activeApplet != nil && library?.currentWorkspace === workspace)
+    return isActiveInTabList(favoriteOpen: library?.activeFavorite != nil && library?.currentWorkspace === workspace)
   }
 
-  /// `isActiveInTabList` in the window that shows the page's workspace (more windows: each has its own open applet).
-  /// Checks `primaryOf`/`secondaryOf` first so inactive rows don't observe `workspace.liveState.focusedOn` or `appletOpen`
-  /// on split-screen focus or applet changes.
-  public func isActiveInTabList(appletOpen: @autoclosure () -> Bool) -> Bool {
+  /// `isActiveInTabList` in the window that shows the page's workspace (more windows: each has its own open favorite).
+  /// Checks `primaryOf`/`secondaryOf` first so inactive rows don't observe `workspace.liveState.focusedOn` or `favoriteOpen`
+  /// on split-screen focus or favorite changes.
+  public func isActiveInTabList(favoriteOpen: @autoclosure () -> Bool) -> Bool {
     if !Self.readsPaneSlotsEachTime, primaryOf == 0, secondaryOf == 0 { return false }
     if workspace?.liveState.focusedOn == .secondary { return isSecondary }
-    if appletOpen() { return false }
+    if favoriteOpen() { return false }
     return isPrimary
   }
   public var isPrivate: Bool { workspace?.isPrivate ?? true }
   /// In a private workspace: the page leaves nothing on disk (history, icons). Unlike `isPrivate`, a page without a
-  /// workspace (an applet, a popup) isn't.
+  /// workspace (a favorite, a popup) isn't.
   public var isInPrivateWorkspace: Bool { workspace?.isPrivate == true }
   /// The private workspace the page is in, or was in when it last left a list. A closed page (or one being moved) has no
   /// `workspace`, so `isInPrivateWorkspace` is false for it; this keeps it private (Recent Pages, reopening it).

@@ -130,7 +130,7 @@ enum ViewCounts {
     case is DividerRow: "DividerRow"
     case is WorkspaceTitle: "WorkspaceTitle"
     case is WorkspaceActions: "WorkspaceActions"
-    case is Applets: "Applets"
+    case is Favorites: "Applets"
     case is WorkspaceColumn: "WorkspaceColumn"
     case is WorkspaceColumn.Tile: "WorkspaceTile"
     case is WorkspaceRowView: "WorkspaceRow"

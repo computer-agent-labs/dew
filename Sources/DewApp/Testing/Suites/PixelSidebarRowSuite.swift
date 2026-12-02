@@ -217,7 +217,7 @@ enum PixelSidebarRow {
 
   /// The column as people have it, with pinned, locked and unlocked pages: six pinned pages, two locked pages above
   /// the hairline and four under it; then none locked, the hairline right under the title. The title's icon is as far
-  /// from the pinned pages as from the first locked page's icon or the hairline (`TabColumnView.appletsToTitle` 23,
+  /// from the pinned pages as from the first locked page's icon or the hairline (`TabColumnView.favoritesToTitle` 23,
   /// `titleToFirstPage` 10, `titleToActions` 10: 33 pt as you see them), and its name starts where the pages' names do
   /// (`WorkspaceRowTitle.nameGap`).
   static func spacing(_ ctx: E2EContext) async throws {
@@ -225,9 +225,9 @@ enum PixelSidebarRow {
     let app = rig.app
     var pinned: [BrowserTab] = []
     for name in ["Mail", "Calendar", "Docs", "Music", "Maps", "Notes"] {
-      if let tab = app.actions.addApplet(url: try ctx.fixture("/tab", ["n": name]), title: name, open: false) { pinned.append(tab) }
+      if let tab = app.actions.addFavorite(url: try ctx.fixture("/tab", ["n": name]), title: name, open: false) { pinned.append(tab) }
     }
-    ctx.onCleanup { for tab in pinned where tab.isApplet { app.actions.unpinApplet(tab) } }
+    ctx.onCleanup { for tab in pinned where tab.isFavorite { app.actions.unfavorite(tab) } }
     try ctx.require(pinned.count == 6, "six pinned pages", "\(pinned.count)")
     // Two pages locked: they go above the hairline (`toggleLock` moves them), the other four stay under it.
     let locked = Array(rig.pages[1...2])
@@ -253,9 +253,9 @@ enum PixelSidebarRow {
     ctx.log("spacing: title \(title) first locked \(firstLocked) applets \(String(describing: frame(rig, "applets")))")
     ctx.expect(abs(title.minY - firstLocked.maxY - 10) < 1,
                "10 pt from the title's pill to the first locked page's", "\(title.minY - firstLocked.maxY)")
-    if let applets = frame(rig, "applets") {
-      ctx.expect(abs(applets.minY - title.maxY - 23) < 1, "23 pt from the applets to the title's pill",
-                 "\(applets.minY - title.maxY)")
+    if let favorites = frame(rig, "applets") {
+      ctx.expect(abs(favorites.minY - title.maxY - 23) < 1, "23 pt from the applets to the title's pill",
+                 "\(favorites.minY - title.maxY)")
     }
     if let name = frame(rig, "workspaceRow.titleText") {
       // A page's name: its pill's 5 pt, the 25 pt icon column, 5 pt.

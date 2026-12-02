@@ -247,7 +247,7 @@ extension LiveSyncService {
       for ws in workspaces { for f in ws.folders { if let d = f.divider(withID: id) { return d } } }
       return nil
     }
-    let pageIDs = Set((workspaces.flatMap(\.tabs) + library.allApplets).map(\.id))
+    let pageIDs = Set((workspaces.flatMap(\.tabs) + library.allFavorites).map(\.id))
     var added = 0
 
     for r in records where r.collection == LiveSyncRecords.folder {

@@ -3,7 +3,7 @@ import DewCore
 import Observation
 import ObjectiveC
 
-/// The window-wide inputs every page row reads (`TabRow.Shown`): the applet and the split, the palette, the
+/// The window-wide inputs every page row reads (`TabRow.Shown`): the favorite and the split, the palette, the
 /// preferences the row goes by, the rename, Dew Agent's rename marks, keyboard navigation, the drag and Clean up's hover.
 /// Watched once per window here, written only when they change, and handed to the list's page rows through their
 /// content (`RowContent.inputs`), as the list hands them the current workspace (`RowCellCurrentWorkspace`).
@@ -44,9 +44,9 @@ final class RowInputs {
     var neutralPage: NSColor?
   }
 
-  /// The applet and the split (the pill, the shown page, the load fill).
+  /// The favorite and the split (the pill, the shown page, the load fill).
   struct Pane: Equatable {
-    var appletOpen = false
+    var favoriteOpen = false
     var splitShowsSide = false
   }
 
@@ -198,7 +198,7 @@ final class RowInputs {
     common.keyboardNavigation = FullKeyboardAccess.shared.isOn
     let palette = PaletteColors(accent: appPalette.accent, accentAlt: appPalette.accentAlt, neutralPage: appPalette.neutralSelection?.page)
     let frameHighlight = appPalette.frameHighlight
-    let pane = Pane(appletOpen: app.activeApplet != nil, splitShowsSide: app.splitScreenShowsSideTab)
+    let pane = Pane(favoriteOpen: app.activeFavorite != nil, splitShowsSide: app.splitScreenShowsSideTab)
     let session = app.sidebar.tabDrag
     let drag = session.map {
       Drag(lit: $0.showsSlot, held: $0.draggedPosition != nil && $0.holdsRow, subTab: $0.draggedIsSubTab)

@@ -54,7 +54,7 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
       if isPrivate { library?.agentSourceTurnedPrivate(id) }
     }
   }
-  /// The profile (`BrowserProfile`) its pages and applets use: nil for Personal, the shared one. Kept while the workspace
+  /// The profile (`BrowserProfile`) its pages and favorites use: nil for Personal, the shared one. Kept while the workspace
   /// is incognito, for when it isn't any more. A profile the library doesn't know yet is added to it, named after the
   /// workspace (`BrowserLibrary.adoptProfiles`).
   public var profileID: UUID? = nil {
@@ -175,10 +175,10 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
     scheduleFolderNormalize()
   }
 
-  /// Inserts (or moves, if already present) `tab` at `index` (clamped to `0...count`). An applet stops being one (e.g. the
+  /// Inserts (or moves, if already present) `tab` at `index` (clamped to `0...count`). A favorite stops being one (e.g. the
   /// undo of a move or of Mark as done after the page was pinned).
   public func insertIntoTabs(_ tab: BrowserTab, at index: Int) {
-    if tab.isApplet { tab.appletLibrary?.removeApplet(tab) }
+    if tab.isFavorite { tab.favoriteLibrary?.removeFavorite(tab) }
     if isQuick { Self.settleIntoQuick(tab) }
     if let existing = tabs.firstIndex(of: tab) { tabs.remove(at: existing) }
     if let other = tab.workspace, other !== self { other.removeFromTabs(tab) }
@@ -292,7 +292,7 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
 
   @ObservationIgnored private var folderNormalizeScheduled = false
 
-  /// After pages moved or left (by any means: an undo, an unpinned applet, a page back from the split screen, a page
+  /// After pages moved or left (by any means: an undo, an unpinned favorite, a page back from the split screen, a page
   /// closed), each folder's pages are put together again and its anchor follows, and the Locked section's pages come
   /// first (`LockedSection`), once the current turn is over (`FolderLayout.normalize`). The rows group them anyway.
   func scheduleFolderNormalize() {
@@ -511,7 +511,7 @@ public final class WorkspaceLiveState {
   /// kept.
   public var archivedThreadsOpen = false
   /// The sidebar shows this workspace's parts alone, empty, each as its drop area with a line saying what it's for
-  /// (the tour's sidebar step, `TourStep.sidebar`): applets, Locked, the pages, Side.
+  /// (the tour's sidebar step, `TourStep.sidebar`): favorites, Locked, the pages, Side.
   public var showsSections = false
   /// Multi-select (ordered). Non-empty = select mode.
   public var selection: [BrowserTab] = []
@@ -549,7 +549,7 @@ public final class WorkspaceLiveState {
   /// The Agents hub only: when a window last stopped showing it (`BrowserActions.windowDidLeave`). Not saved: after a
   /// launch, the first time into the hub counts as back after a while (`AgentHub.wantsNewChat`).
   @ObservationIgnored public var hubLeftAt: Date?
-  /// Quick only: the workspace this window showed before it went to Quick, and the applet open over it. Closing Quick's
+  /// Quick only: the workspace this window showed before it went to Quick, and the favorite open over it. Closing Quick's
   /// last page goes back there, as if Quick had closed (`BrowserActions.leaveEmptiedQuick`).
   @ObservationIgnored public var cameFrom: TabLiveState.QuickSource?
   /// A dragged page hovers this workspace's tile (drop target highlight). Per workspace, so a drag start / drop
@@ -560,7 +560,7 @@ public final class WorkspaceLiveState {
 
 extension Workspace {
   /// Nothing in Quick is locked (it has no Locked section): a page
-  /// coming in, by any way (a move, a drop, an unpinned applet, an Undo, another Mac), lets go of its lock. A move into
+  /// coming in, by any way (a move, a drop, an unpinned favorite, an Undo, another Mac), lets go of its lock. A move into
   /// Quick keeps what it had for its Undo (`BrowserActions.moveTab`). Whatever `LockedSection.isEnabled` is.
   static func settleIntoQuick(_ tab: BrowserTab) {
     if tab.locked { tab.locked = false }

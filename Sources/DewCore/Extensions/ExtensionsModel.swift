@@ -599,7 +599,7 @@ public final class ExtensionsModel {
   }
 
   /// Ids a profile other than Personal should have (`BrowserProfile`): global ∪ the scope of each of its workspaces; the
-  /// global ones alone for a profile no workspace is on (its applets).
+  /// global ones alone for a profile no workspace is on (its favorites).
   public func isolatedProfileExtensionIDs(forWorkspaces workspaces: [UUID]) -> Set<String> {
     let scopes: [UUID?] = workspaces.isEmpty ? [nil] : workspaces
     return Set(installed.map(\.id).filter { id in scopes.contains { isActive(id, in: $0) } })

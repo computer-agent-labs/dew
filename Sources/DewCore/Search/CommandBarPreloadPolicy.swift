@@ -132,7 +132,7 @@ public enum CommandBarPreloadPolicy {
       rawURL = url
       fromHistory = true
     case .openInApp(let url, _):
-      // Skip when Enter reuses an existing applet or already-open tab instead of creating a new tab.
+      // Skip when Enter reuses an existing favorite or already-open tab instead of creating a new tab.
       guard !model.reusesExistingAppTarget(option) else { return nil }
       rawURL = url
       fromHistory = true

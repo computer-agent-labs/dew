@@ -74,7 +74,7 @@ public struct LegacyImportService {
       return summary
     }
 
-    let existingTabIDs = Set(library.allTabs.map(\.id) + library.archivedWorkspaces.flatMap(\.tabs).map(\.id) + library.allApplets.map(\.id))
+    let existingTabIDs = Set(library.allTabs.map(\.id) + library.archivedWorkspaces.flatMap(\.tabs).map(\.id) + library.allFavorites.map(\.id))
     // Where SigmaOS's Shared with me went: Junk drawer, or the id an incognito one got (for the window it was left on).
     var sharedWithMeWentTo = Workspace.quickWorkspaceId
     for lw in snapshot.workspaces {

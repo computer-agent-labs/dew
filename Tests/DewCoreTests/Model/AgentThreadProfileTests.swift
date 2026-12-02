@@ -87,7 +87,7 @@ final class AgentThreadProfileTests: XCTestCase {
     XCTAssertFalse(actions.canMove(page, to: personal))
     XCTAssertTrue(actions.canMove(page, to: hub))
     XCTAssertEqual(WorkspaceOverview.verdict(moving: page, to: personal, in: library), .incognitoBoundary)
-    XCTAssertFalse(actions.canPinAsApplet(page), "its address doesn't go into the applet set")
+    XCTAssertFalse(actions.canMakeFavorite(page), "its address doesn't go into the applet set")
     // Private for Dew Agent and the runtime (history, icons) though it isn't loaded.
     let runtime = TabRuntime(engine: MockBrowserEngine(loadDuration: .zero), library: library, actions: actions,
                              preferences: actions.preferences, history: nil)
@@ -108,12 +108,12 @@ final class AgentThreadProfileTests: XCTestCase {
     XCTAssertNotNil(library.agentThread(thread.id)?.archivedAt, "still archived")
   }
 
-  /// Clean up in Agents (⌘K) and Pin as Applet leave a thread's chat where it is: its row would go from the hub with
+  /// Clean up in Agents (⌘K) and Pin as Favorite leave a thread's chat where it is: its row would go from the hub with
   /// its thread still kept.
   func testCleanUpAndPinLeaveAThreadsChat() throws {
     let (thread, page) = try threadWithPage(from: work, url: "https://docs.example")
     let chat = try XCTUnwrap(thread.tabID.flatMap(library.tab(withID:)))
-    XCTAssertFalse(actions.canPinAsApplet(chat))
+    XCTAssertFalse(actions.canMakeFavorite(chat))
     XCTAssertEqual(LockedSection.clearTargets(in: hub).map(\.id), [page.id], "its pages only")
     actions.clearWorkspace(hub)
     XCTAssertTrue(chat.workspace === hub)

@@ -1,11 +1,11 @@
 import AppKit
 import DewCore
 
-/// The applets above the workspace's title: the set's tiles laid out by `AppletGrid` (rows of three, four sharing one
+/// The favorites above the workspace's title: the set's tiles laid out by `FavoriteGrid` (rows of three, four sharing one
 /// row while they fit, columns that no longer fit hidden), then the "+" place while the last row has room; with no
-/// applet, the dashed "Add favorites +" box. A tile: the page's favicon (18 pt, r3.8) on a light chip (white 42 %
-/// light / 6 % dark) with the rows' emboss, the open applet's tint at 28 % (14 % hovered), easing over 0.1 s. A click
-/// opens the applet; a right-click its menu.
+/// favorite, the dashed "Add favorites +" box. A tile: the page's favicon (18 pt, r3.8) on a light chip (white 42 %
+/// light / 6 % dark) with the rows' emboss, the open favorite's tint at 28 % (14 % hovered), easing over 0.1 s. A click
+/// opens the favorite; a right-click its menu.
 ///
 /// ⌥ held, the current set's tiles show their number; a click bounces a tile (0.95, the add box 0.98).
 ///
@@ -15,7 +15,7 @@ import DewCore
 /// A tile dragged 10 pt is picked up (its place faded to 35 % as the set makes room, on fastSnap); a page dragged over
 /// the set is pinned there (one outline around it, lit while it's over it).
 @MainActor
-final class Applets: NSView {
+final class Favorites: NSView {
   private let app: AppState
   private var workspace: Workspace?
   private var tiles: [UUID: Tile] = [:]
@@ -29,9 +29,9 @@ final class Applets: NSView {
   private var wasDragging = false
   /// The tiles' order last laid out: a change moves them on fastSnap.
   private var lastOrder: [UUID] = []
-  /// `.e2eFrame("applets.dropZone")`: the outline's place while a page that this set can take is dragged and it has room.
+  /// `.e2eFrame("favorites.dropZone")`: the outline's place while a page that this set can take is dragged and it has room.
   private let dropZone = ClickThroughView()
-  /// The drop frame last handed to the drag controller (`dropFrames.applets`), so it's written only when it moves.
+  /// The drop frame last handed to the drag controller (`dropFrames.favorites`), so it's written only when it moves.
   private var reportedDropFrame: CGRect?
   /// The preview card of the page whose tile the pointer rests on (its own: the list's follows the list's rows). Made
   /// on the first hover.
@@ -53,19 +53,19 @@ final class Applets: NSView {
     dropZone.isHidden = true
     addSubview(dropZone)
     ViewAnchors.tag(dropZone, "applets.dropZone")
-    ViewAnchors.anchor(self, "applets")  // the applets section's UI anchor
+    ViewAnchors.anchor(self, "applets")  // the favorites section's UI anchor
     slot.action = { [weak self] in self?.openPicker() }
     addBox.action = { [weak self] in self?.openPicker() }
     slotTip = ToolTip(on: slot, app: app, text: { "Add a favorite" })
     addTip = ToolTip(on: addBox, app: app, text: { [weak self] in
-      self?.workspace?.appletScope != .shared ? "Favorites for this workspace (it has its own profile, so its own favorites)"
+      self?.workspace?.favoriteScope != .shared ? "Favorites for this workspace (it has its own profile, so its own favorites)"
         : "Your favorite sites, one click away"
     })
     ViewAnchors.tag(self, "applets")
     observe()
   }
 
-  /// What the set shows, read here and kept: `layout()` (and the tiles') read only `shown` and `applets`.
+  /// What the set shows, read here and kept: `layout()` (and the tiles') read only `shown` and `favorites`.
   private func observe() {
     observation?.cancel()
     take()
@@ -77,11 +77,11 @@ final class Applets: NSView {
 
   private func take() {
     shown = readShown()
-    guard let workspace else { applets = []; return }
+    guard let workspace else { favorites = []; return }
     // While a tile of this set is dragged, the set as it would be with the tile at its place.
-    applets = app.sidebar.appletDrag.map { $0.projected(app.library.applets(for: workspace)) } ?? app.library.applets(for: workspace)
+    favorites = app.sidebar.favoriteDrag.map { $0.projected(app.library.favorites(for: workspace)) } ?? app.library.favorites(for: workspace)
     // Their tiles made here, not in layout (a tile reads its page's title as it's made).
-    for tab in applets where tiles[tab.id] == nil {
+    for tab in favorites where tiles[tab.id] == nil {
       let tile = Tile(app: app, tab: tab, workspace: workspace)
       tile.hoverChanged = { [weak self, weak tile] inside in
         guard let self, let tile else { return }
@@ -93,7 +93,7 @@ final class Applets: NSView {
     }
   }
 
-  /// AppletsSectionView's inputs, worked out as it uses them.
+  /// FavoritesSectionView's inputs, worked out as it uses them.
   private struct Shown: Equatable {
     var workspace: UUID?
     /// The set's tiles in order (the projected order while one of them is dragged).
@@ -103,13 +103,13 @@ final class Applets: NSView {
     /// A page being dragged that this set can take (none in a private workspace: it only opens the shared set).
     var dragging = false
     var sidebarDragging = false
-    var editsApplets = false
+    var editsFavorites = false
     /// The person hid "Add favorites" (`ButtonLayout.Part.addFavorites`): no Add box, no "+" after the tiles.
     var hidesAdd = false
     /// ⌥-hold's numbered places (the current workspace's set only).
     var numbered: [Int] = []
-    /// The open applet's tile, when it's this window's current workspace's.
-    var activeApplet: UUID?
+    /// The open favorite's tile, when it's this window's current workspace's.
+    var activeFavorite: UUID?
     var accent = NSColor.clear
     /// Plain glass for the selection (`Palette.plainGlassSelection`): the open tile's (`neutralSelection.tile`) and
     /// hover's glass (`frameHighlight`).
@@ -117,7 +117,7 @@ final class Applets: NSView {
   }
 
   private var shown = Shown()
-  private var applets: [BrowserTab] = []
+  private var favorites: [BrowserTab] = []
 
   private func readShown() -> Shown {
     var shown = Shown()
@@ -128,24 +128,24 @@ final class Applets: NSView {
     shown.sidebarDragging = app.sidebar.isDragging
     guard let workspace else { return shown }
     shown.workspace = workspace.id
-    let set = app.library.applets(for: workspace)
-    shown.order = (app.sidebar.appletDrag.map { $0.projected(set) } ?? set).map(\.id)
-    shown.placeholder = app.sidebar.appletDrag?.draggingApplet.id
-    shown.isDropTarget = app.sidebar.tabDrag?.hoveredTarget == .applets
+    let set = app.library.favorites(for: workspace)
+    shown.order = (app.sidebar.favoriteDrag.map { $0.projected(set) } ?? set).map(\.id)
+    shown.placeholder = app.sidebar.favoriteDrag?.draggingFavorite.id
+    shown.isDropTarget = app.sidebar.tabDrag?.hoveredTarget == .favorites
     shown.dragging = app.sidebar.tabDrag.flatMap { session in
       session.draggingTab.map { tab in
-        workspace.editableAppletScope.map { tab.workspace?.editableAppletScope == $0 } == true && app.actions.canPinAsApplet(tab)
+        workspace.editableFavoriteScope.map { tab.workspace?.editableFavoriteScope == $0 } == true && app.actions.canMakeFavorite(tab)
       }
     } ?? false
-    shown.editsApplets = app.actions.editsApplets(in: workspace)
+    shown.editsFavorites = app.actions.editsFavorites(in: workspace)
     shown.hidesAdd = app.preferences.buttonLayout.hides(.addFavorites)
-    let badged = app.commandSystem?.env.keyboard.appletBadgePlaces ?? []
-    shown.numbered = workspace.appletScope == app.currentWorkspace?.appletScope ? Array(badged).sorted() : []
-    shown.activeApplet = workspace === app.currentWorkspace ? app.activeApplet?.id : nil
+    let badged = app.commandSystem?.env.keyboard.favoriteBadgePlaces ?? []
+    shown.numbered = workspace.favoriteScope == app.currentWorkspace?.favoriteScope ? Array(badged).sorted() : []
+    shown.activeFavorite = workspace === app.currentWorkspace ? app.activeFavorite?.id : nil
     return shown
   }
 
-  /// The drag controller's target (`dropFrames.applets`): the section's frame in the window's top-left coordinates,
+  /// The drag controller's target (`dropFrames.favorites`): the section's frame in the window's top-left coordinates,
   /// while it's shown in a window; nil once it's gone. Its column calls it as it moves (a slide or a scroll lays
   /// nothing out). Written on the next main-queue turn, after the root's layout pass that moves the sidebar (a write
   /// there reads the drop frames too, as `SplitDropTarget.appear` says); only when the frame changed, and only the
@@ -164,7 +164,7 @@ final class Applets: NSView {
       MainActor.assumeIsolated {
         // A newer frame is on its way.
         if let self, self.reportedDropFrame != frame { return }
-        if app.sidebar.dropFrames.applets != frame { app.sidebar.dropFrames.applets = frame }
+        if app.sidebar.dropFrames.favorites != frame { app.sidebar.dropFrames.favorites = frame }
       }
     }
   }
@@ -218,7 +218,7 @@ final class Applets: NSView {
     self.workspace = workspace
     hoveredTile = nil
     if reportedTile { reportHover() }
-    // The box's tooltip and VoiceOver help name the workspace's applet set: set before it had one, it said "for this
+    // The box's tooltip and VoiceOver help name the workspace's favorite set: set before it had one, it said "for this
     // workspace (it has its own profile…)" in every workspace (axdump with the grant; today: "above your
     // pages, in every workspace" for one on the shared profile).
     addTip?.textChanged()
@@ -229,19 +229,19 @@ final class Applets: NSView {
   /// The grid's height at `width`.
   func height(width: CGFloat) -> CGFloat {
     guard let workspace else { return 0 }
-    return Self.height(width: width, count: app.library.applets(for: workspace).count)
+    return Self.height(width: width, count: app.library.favorites(for: workspace).count)
   }
 
-  /// The grid's height for `count` applets at `width` (the one "+" tile with none).
+  /// The grid's height for `count` favorites at `width` (the one "+" tile with none).
   static func height(width: CGFloat, count: Int) -> CGFloat {
-    if count == 0 { return AppletGrid.tileHeight }
-    let places = AppletGrid.places(applets: count, fitsFour: AppletGrid.fitsFourInARow(width: width))
-    return AppletGrid.height(places: places, width: width)
+    if count == 0 { return FavoriteGrid.tileHeight }
+    let places = FavoriteGrid.places(favorites: count, fitsFour: FavoriteGrid.fitsFourInARow(width: width))
+    return FavoriteGrid.height(places: places, width: width)
   }
 
   private func openPicker() {
-    guard let workspace, app.actions.appletPlacesLeft(in: workspace) > 0 else { return }
-    app.commandSystem?.env.modals.present(.appletPicker)
+    guard let workspace, app.actions.favoritePlacesLeft(in: workspace) > 0 else { return }
+    app.commandSystem?.env.modals.present(.favoritePicker)
   }
 
   override func layout() {
@@ -251,31 +251,31 @@ final class Applets: NSView {
     let shown = self.shown
     guard workspace != nil, shown.workspace != nil else { return }
     reportDropFrame()
-    let applets = self.applets
+    let favorites = self.favorites
     let isDropTarget = shown.isDropTarget
     let dragging = shown.dragging
-    let room = applets.count < BrowserLibrary.maxApplets
+    let room = favorites.count < BrowserLibrary.maxFavorites
     let order = shown.order
     let reorder = order != lastOrder && !lastOrder.isEmpty ? AnimationPolicy.app(.fastSnap) : nil
     lastOrder = order
     let numbered = shown.numbered
     let width = bounds.width
-    addBox.isHidden = !applets.isEmpty
+    addBox.isHidden = !favorites.isEmpty
     // The drop outline fades in and out over 0.12 s.
-    let showsOutline = dragging && (applets.isEmpty || room)
+    let showsOutline = dragging && (favorites.isEmpty || room)
     if showsOutline != wasDragging {
       wasDragging = showsOutline
       LayerMotion.set(dropOutline.layer, "opacity", to: showsOutline ? 1 : 0, animation: AnimationPolicy.app(.easeInOut(duration: 0.12)))
     }
-    // The `applets.dropZone` frame is the outline around a set with room (not the empty set's add box).
-    dropZone.isHidden = !(dragging && room && !applets.isEmpty)
+    // The `favorites.dropZone` frame is the outline around a set with room (not the empty set's add box).
+    dropZone.isHidden = !(dragging && room && !favorites.isEmpty)
     dropZone.frame = bounds.insetBy(dx: -3, dy: -3)
-    if applets.isEmpty {
+    if favorites.isEmpty {
       for tile in tiles.values { tile.removeFromSuperview() }
       tiles = [:]
       if reportedTile { reportHover() }
       slot.isHidden = true
-      addBox.frame = CGRect(x: 0, y: 0, width: width, height: AppletGrid.tileHeight)
+      addBox.frame = CGRect(x: 0, y: 0, width: width, height: FavoriteGrid.tileHeight)
       addBox.dragging = dragging
       addBox.isDropTarget = isDropTarget
       addBox.needsLayout = true
@@ -284,34 +284,34 @@ final class Applets: NSView {
     }
     dropOutline.update(bounds.insetBy(dx: -3, dy: -3), in: bounds, color: shown.accent, lit: isDropTarget,
                        cornerRadius: Metrics.tabRowCornerRadius + 3, appearance: effectiveAppearance)
-    let fitsFour = AppletGrid.fitsFourInARow(width: width)
-    let places = AppletGrid.places(applets: applets.count, fitsFour: fitsFour)
-    let showPlus = places > applets.count && !shown.sidebarDragging && shown.editsApplets && !shown.hidesAdd
-    let shownColumns = AppletGrid.shownColumns(width: width)
-    let frames = AppletGrid.frames(places: places, width: width, shownColumns: shownColumns)
+    let fitsFour = FavoriteGrid.fitsFourInARow(width: width)
+    let places = FavoriteGrid.places(favorites: favorites.count, fitsFour: fitsFour)
+    let showPlus = places > favorites.count && !shown.sidebarDragging && shown.editsFavorites && !shown.hidesAdd
+    let shownColumns = FavoriteGrid.shownColumns(width: width)
+    let frames = FavoriteGrid.frames(places: places, width: width, shownColumns: shownColumns)
     var seen = Set<UUID>()
-    for (index, tab) in applets.enumerated() {
+    for (index, tab) in favorites.enumerated() {
       guard let tile = tiles[tab.id] else { continue }
       seen.insert(tab.id)
-      let placeShown = AppletGrid.isShown(place: index, places: places, shownColumns: shownColumns)
+      let placeShown = FavoriteGrid.isShown(place: index, places: places, shownColumns: shownColumns)
       tile.isHidden = !placeShown
       if index < frames.count { LayerMotion.set(tile, frame: frames[index], animation: reorder) }
       tile.isPlaceholder = shown.placeholder == tab.id
       ViewAnchors.tag(tile, placeShown ? "applets.tile.\(index)" : "applets.tile.\(index).hidden")
       // A hidden tile has no badge (nor its E2E frame).
       tile.number = placeShown && numbered.contains(index) ? index + 1 : nil
-      tile.look = Tile.Look(active: shown.activeApplet == tab.id, dragging: shown.sidebarDragging, accent: shown.accent, plain: shown.plain)
+      tile.look = Tile.Look(active: shown.activeFavorite == tab.id, dragging: shown.sidebarDragging, accent: shown.accent, plain: shown.plain)
       tile.needsLayout = true
     }
     for (id, tile) in tiles where !seen.contains(id) { tile.removeFromSuperview(); tiles[id] = nil }
     // A tile moved, went or was hidden under a still pointer: its card follows it, or goes.
     if reportedTile { reportHover() }
-    slot.isHidden = !(showPlus && AppletGrid.isShown(place: applets.count, places: places, shownColumns: shownColumns))
-    if applets.count < frames.count { slot.frame = frames[applets.count] }
+    slot.isHidden = !(showPlus && FavoriteGrid.isShown(place: favorites.count, places: places, shownColumns: shownColumns))
+    if favorites.count < frames.count { slot.frame = frames[favorites.count] }
     slot.needsLayout = true
   }
 
-  /// One applet's tile.
+  /// One favorite's tile.
   final class Tile: NSView {
     /// Enabled to an assistive app (`NSView`'s own answer reads as dimmed); it's never disabled.
     override func isAccessibilityEnabled() -> Bool { true }
@@ -330,7 +330,7 @@ final class Applets: NSView {
     var number: Int?
     /// The pointer came onto the tile (true) or left it: its set shows the page's card.
     var hoverChanged: ((Bool) -> Void)?
-    /// What its set kept for it: the open applet's, a drag going on (no hover), the tint's colour.
+    /// What its set kept for it: the open favorite's, a drag going on (no hover), the tint's colour.
     struct Look: Equatable {
       var active = false
       var dragging = false
@@ -347,7 +347,7 @@ final class Applets: NSView {
     /// This tile is being dragged: its place shows it faded.
     var isPlaceholder = false { didSet { if isPlaceholder != oldValue { alphaValue = isPlaceholder ? 0.35 : 1 } } }
     private var mouseDownPoint: CGPoint?
-    /// Lit (hovered or the open applet) and a drag on, as last laid out: only a change of these eases the tint.
+    /// Lit (hovered or the open favorite) and a drag on, as last laid out: only a change of these eases the tint.
     private var shownLit: (lit: Bool, dragging: Bool)?
 
     init(app: AppState, tab: BrowserTab, workspace: Workspace) {
@@ -396,7 +396,7 @@ final class Applets: NSView {
       chip.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.42).cgColor
       Shapes.fill(tint, bounds, radius: radius)
       let lit: CGFloat = look.active ? 0.28 : (hovered && !look.dragging ? 0.14 : 0)
-      // `appletTint`: the accent in Magic, else Main's colour (the accent). Eased on `value: hovered || active` (and
+      // `favoriteTint`: the accent in Magic, else Main's colour (the accent). Eased on `value: hovered || active` (and
       // the drag's own change, as before); a theme switch or a new accent gives the new colour at once.
       let now = (lit: hovered || look.active, dragging: look.dragging)
       let eases = shownLit.map { $0.lit != now.lit || $0.dragging != now.dragging } ?? false
@@ -439,14 +439,14 @@ final class Applets: NSView {
       activatingPress = ActivatingPress.isActivating(in: window) ? event?.eventNumber : nil
       return true
     }
-    // Pointer action: applet-drag
+    // Pointer action: favorite-drag
     override func mouseDown(with event: NSEvent) {
       mouseDownPoint = convert(event.locationInWindow, from: nil)
       dragBlocked = activatingPress != nil && activatingPress == event.eventNumber  // only that press
       activatingPress = nil
       press.down(self)
     }
-    // Pointer action: applet-drag
+    // Pointer action: favorite-drag
     override func mouseDragged(with event: NSEvent) {
       press.dragged(event, in: self)
       guard !dragBlocked, let start = mouseDownPoint, !app.sidebar.isDragging else { return }
@@ -454,21 +454,21 @@ final class Applets: NSView {
       if hypot(at.x - start.x, at.y - start.y) >= 10 {
         mouseDownPoint = nil
         press.up(self)
-        app.dragController.beginAppletDrag(tab)
+        app.dragController.beginFavoriteDrag(tab)
       }
     }
-    // Pointer action: applet-drag
+    // Pointer action: favorite-drag
     override func mouseUp(with event: NSEvent) {
       press.up(self)
       guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-      app.actions.goToApplet(tab)
+      app.actions.goToFavorite(tab)
     }
 
-    // Pointer action: applet-menu
+    // Pointer action: favorite-menu
     override func menu(for event: NSEvent) -> NSMenu? {
       var items: [DewMenuItem] = []
-      if app.actions.editsApplets(in: workspace) {
-        items.append(.button("Remove from Favorites", systemImage: "star.slash") { [app, tab, workspace] in app.actions.unpinApplet(tab, otherwise: workspace) })
+      if app.actions.editsFavorites(in: workspace) {
+        items.append(.button("Remove from Favorites", systemImage: "star.slash") { [app, tab, workspace] in app.actions.unfavorite(tab, otherwise: workspace) })
       }
       items.append(.button("Reload", systemImage: "arrow.clockwise", enabled: tab.liveState.hasBrowser) { [app, tab] in app.runtime.reload(tab) })
       items.append(.button("Free (unload)", systemImage: "bolt.fill", enabled: tab.liveState.hasBrowser) { [app, tab] in app.effects.unload(tab) })
@@ -482,7 +482,7 @@ final class Applets: NSView {
     }
   }
 
-  /// The dashed outline (`AppletDashedShape`): primary at 20 %, 1 pt, 3 on 3 off; solid at 32 % while hovered.
+  /// The dashed outline (`FavoriteDashedShape`): primary at 20 %, 1 pt, 3 on 3 off; solid at 32 % while hovered.
   class Dashed: NSView {
     /// Enabled to an assistive app (`NSView`'s own answer reads as dimmed); it's never disabled.
     override func isAccessibilityEnabled() -> Bool { true }
@@ -566,7 +566,7 @@ final class Applets: NSView {
     }
   }
 
-  /// A free place (`AppletSlot`): "+", 13 pt, primary at 28 % (50 % hovered).
+  /// A free place (`FavoriteSlot`): "+", 13 pt, primary at 28 % (50 % hovered).
   final class Slot: Dashed {
     private let plus = StillLayer()
 
@@ -591,7 +591,7 @@ final class Applets: NSView {
     }
   }
 
-  /// No applet yet (`AppletAddBox`): "Add favorites +" over "or drag a page here to add it" (11 pt), the second line
+  /// No favorite yet (`FavoriteAddBox`): "Add favorites +" over "or drag a page here to add it" (11 pt), the second line
   /// shortened, then gone, then only the "+", as it narrows; primary at 38 % (60 % hovered).
   final class AddBox: Dashed {
     /// A page this set can take is being dragged: the drop outline in the dashed box's place (the set's own layer draws it).

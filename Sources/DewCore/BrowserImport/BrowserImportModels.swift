@@ -176,10 +176,10 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
   }
 
   /// Arc, Zen and Ardia: spaces (Ardia's profiles) become workspaces one to one (pinned → locked pages, favorites /
-  /// essentials / Top Apps → applets).
+  /// essentials / Top Apps → favorites).
   public var importsSpaces: Bool { self == .arc || self == .zen || self == .ardia }
 
-  /// Its tabs come from a sidebar with applets (Arc's, Zen's and Ardia's spaces, Dia's pins and windows: `ImportedSidebar`),
+  /// Its tabs come from a sidebar with favorites (Arc's, Zen's and Ardia's spaces, Dia's pins and windows: `ImportedSidebar`),
   /// not Chromium's or Firefox's windows. Dia's windows are named like other browsers' ("Dia window N").
   public var importsSidebar: Bool { importsSpaces || self == .dia }
 
@@ -408,13 +408,13 @@ public struct ImportedSessionWorkspace: Sendable, Equatable {
   }
 }
 
-/// Arc's or Zen's sidebar: its spaces, and the favorites / essentials shown above every space (Dew's applets).
+/// Arc's or Zen's sidebar: its spaces, and the favorites / essentials shown above every space (Dew's favorites).
 public struct ImportedSidebar: Sendable, Equatable {
   public var workspaces: [ImportedSessionWorkspace]
-  public var applets: [ImportedSessionTab]
-  public init(workspaces: [ImportedSessionWorkspace], applets: [ImportedSessionTab]) {
+  public var favorites: [ImportedSessionTab]
+  public init(workspaces: [ImportedSessionWorkspace], favorites: [ImportedSessionTab]) {
     self.workspaces = workspaces
-    self.applets = applets
+    self.favorites = favorites
   }
 }
 
@@ -498,8 +498,8 @@ public struct BrowserImportPayload: Sendable {
   public var history: [ImportedVisit] = []
   public var bookmarks: ImportedBookmarks?
   public var session: [ImportedSessionWorkspace] = []
-  /// Arc favorites / Zen essentials (applets).
-  public var applets: [ImportedSessionTab] = []
+  /// Arc favorites / Zen essentials (favorites).
+  public var favorites: [ImportedSessionTab] = []
   public var cookies: [LegacyCookie] = []
   public var passwords: [ImportedPassword] = []
   public var extensions: [ImportedExtension] = []
@@ -540,7 +540,7 @@ public struct BrowserImportSummary: Sendable, Equatable {
   public var lockedPages = 0
   public var folders = 0
   public var sidePages = 0
-  public var applets = 0
+  public var favorites = 0
   public var cookies = 0
   public var passwords = 0
   public var extensions: [ImportedExtension] = []
@@ -573,7 +573,7 @@ public struct BrowserImportSummary: Sendable, Equatable {
       result.lockedPages += part.lockedPages
       result.folders += part.folders
       result.sidePages += part.sidePages
-      result.applets += part.applets
+      result.favorites += part.favorites
       result.cookies += part.cookies
       result.passwords += part.passwords
       result.extensions = ImportedExtension.merging(result.extensions, part.extensions)
@@ -606,7 +606,7 @@ public struct BrowserImportSummary: Sendable, Equatable {
     return [
       count(workspaces, "workspace", "workspaces"),
       count(lockedPages, "pinned page", "pinned pages"),
-      count(applets, "favorite", "favorites"),
+      count(favorites, "favorite", "favorites"),
       count(historyItems, "history item", "history items"),
       count(bookmarks, "bookmark", "bookmarks"),
       count(shelves, "new shelf", "new shelves"),

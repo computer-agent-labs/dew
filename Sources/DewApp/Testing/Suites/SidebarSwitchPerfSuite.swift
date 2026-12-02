@@ -84,16 +84,16 @@ final class SidebarSwitchPerfSuites: E2ESuiteProvider {
           await ctx.sleep(1)
         }
 
-        // Lists of different heights: the big workspace with applets above its pages, a private one without (it shows
+        // Lists of different heights: the big workspace with favorites above its pages, a private one without (it shows
         // only the shared set's). Where the list stops after each switch must be where main's stops.
         app.preferences.enableWorkspaceRow = true
         app.workspaceRowSettingChanged()
         app.actions.goToWorkspace(big)
-        DemoContent.seedApplets(app: app, count: 4)
+        DemoContent.seedFavorites(app: app, count: 4)
         let bare = app.actions.createWorkspace(title: "Switch 72 private", icon: "", tabs: pages(72, "bare"), isPrivate: true,
                                                goTo: false)
         ctx.onCleanup {
-          DemoContent.clearApplets(app: app)
+          DemoContent.clearFavorites(app: app)
           app.deleteWorkspace(bare.id, undoable: false)
         }
         app.actions.goToWorkspace(bare)

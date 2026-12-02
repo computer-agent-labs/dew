@@ -93,10 +93,10 @@ public final class PreviewCommandContext: CommandContext {
   public var boolPreferences: [AppPreference: Bool] = [.enableAutoHideTopbar: true, .enableAnimations: true, .enableNudges: true]
   public var websiteData: [WebsiteDataRecord] = []
   public var images: [URL: NSImage] = [:]
-  public var appletIDs: [UUID] = []
-  /// Summaries of applets (`tab(_:)` finds them; they're not among `tabs`, as in the app).
-  public var applets: [TabSummary] = []
-  public private(set) var activeAppletID: UUID?
+  public var favoriteIDs: [UUID] = []
+  /// Summaries of favorites (`tab(_:)` finds them; they're not among `tabs`, as in the app).
+  public var favorites: [TabSummary] = []
+  public private(set) var activeFavoriteID: UUID?
 
   /// Every action, e.g. `"closeTab(<id>)"`, `"toast:Link copied"`.
   public private(set) var log: [String] = []
@@ -146,7 +146,7 @@ public final class PreviewCommandContext: CommandContext {
   // MARK: State
 
   public func tab(_ id: UUID) -> TabSummary? {
-    tabs.first { $0.id == id } ?? recentlyClosedTabs.first { $0.id == id } ?? applets.first { $0.id == id }
+    tabs.first { $0.id == id } ?? recentlyClosedTabs.first { $0.id == id } ?? favorites.first { $0.id == id }
   }
 
   public func historyEntries() -> [HistoryEntry] { sortedHistory }
@@ -312,14 +312,14 @@ public final class PreviewCommandContext: CommandContext {
     return acceptsDewAgentQuestions
   }
   public func changeSettingFromSearch(key: String, to value: String) { record("changeSettingFromSearch(\(key),\(value))") }
-  public func isApplet(_ tabID: UUID) -> Bool { applets.contains { $0.id == tabID } || pinnedApplets.contains(tabID) }
-  /// Pages that can be pinned as applets (tests), and those pinned since.
-  public var pinnable: Set<UUID> = []
-  public private(set) var pinnedApplets: [UUID] = []
-  public func canPinAsApplet(_ tabID: UUID) -> Bool { pinnable.contains(tabID) && !isApplet(tabID) }
-  public func pinAsApplet(_ tabID: UUID) { pinnedApplets.append(tabID); record("pinAsApplet(\(tabID))") }
-  public func unpinApplet(_ tabID: UUID) { pinnedApplets.removeAll { $0 == tabID }; record("unpinApplet(\(tabID))") }
-  public func goToApplet(_ tabID: UUID) { activeAppletID = tabID; record("goToApplet(\(tabID))") }
+  public func isFavorite(_ tabID: UUID) -> Bool { favorites.contains { $0.id == tabID } || madeFavorites.contains(tabID) }
+  /// Pages that can be pinned as favorites (tests), and those pinned since.
+  public var favoritable: Set<UUID> = []
+  public private(set) var madeFavorites: [UUID] = []
+  public func canMakeFavorite(_ tabID: UUID) -> Bool { favoritable.contains(tabID) && !isFavorite(tabID) }
+  public func makeFavorite(_ tabID: UUID) { madeFavorites.append(tabID); record("pinAsApplet(\(tabID))") }
+  public func unfavorite(_ tabID: UUID) { madeFavorites.removeAll { $0 == tabID }; record("unpinApplet(\(tabID))") }
+  public func goToFavorite(_ tabID: UUID) { activeFavoriteID = tabID; record("goToApplet(\(tabID))") }
   public func goToNextWorkspace() { record("goToNextWorkspace") }
   public func goToPreviousWorkspace() { record("goToPreviousWorkspace") }
   public func goToLastAccessedWorkspace() { record("goToLastAccessedWorkspace") }

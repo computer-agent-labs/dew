@@ -98,7 +98,7 @@ final class TabListNSTableView: NSTableView {
 /// 5 pt, so above the pinned row too, and the row itself only where it hangs past its part's
 /// bottom edge.
 /// It reaches `bleed` past the tab column on both sides (`TabColumnView`), with the rows inset back to the column's edges
-/// (the scroll views' content insets): a selected page's emboss shadow shows beyond its pill's right edge, as an applet
+/// (the scroll views' content insets): a selected page's emboss shadow shows beyond its pill's right edge, as a favorite
 /// tile's does, instead of being cut off by the scroll view.
 final class TabListContainerView: NSView {
   /// The room on each side, `EmbossedEdges.shadowReach`.
@@ -466,7 +466,7 @@ final class TabListContainerView: NSView {
 
   /// The parts take the new size first: the controller reads the pins against their heights. Read against the old
   /// ones, a pin that came out the same stayed where it was, and a list that grew in one step (at launch, or a workspace
-  /// without applets after one with them) stopped at its old bottom edge with the New Page row under it.
+  /// without favorites after one with them) stopped at its old bottom edge with the New Page row under it.
   override func resizeSubviews(withOldSize oldSize: NSSize) {
     let launchTally = LaunchTally.begin()
     defer { LaunchTally.end("tabList.containerResize", launchTally) }
@@ -872,7 +872,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     // The rows in view are made once, where the list ends up: at the active page. Scrolled there a turn later, the
     // rows where the last workspace was scrolled to were made and laid out first (and, a shorter list clamping that
     // place, the rows at its end too), then the rows around the active page again. The tables hold their rows until
-    // the list's next layout pass, when it has the new workspace's height (its applets, its title's room), and it's
+    // the list's next layout pass, when it has the new workspace's height (its favorites, its title's room), and it's
     // scrolled there then (`finishSwitchScroll`).
     let held = SidebarSwitchFixes.scrollsFirst ? tables.compactMap { $0 as? TabListNSTableView } : []
     for table in held { table.holdsContent = true }
@@ -4102,7 +4102,7 @@ private final class UnclippedRowView: NSTableRowView {
 extension TabListController {
   /// Two fingers sideways switched workspace (`WorkspaceRowController`): the new pages come in 24 pt from the side the
   /// next workspace is on (+1 the right), crossfading from the old ones, 180 ms (the list's own layer
-  /// gets a CA fade and a small translation, nothing is laid out again; the title, applets and row stay still). Reduce
+  /// gets a CA fade and a small translation, nothing is laid out again; the title, favorites and row stay still). Reduce
   /// Motion: the fade only. Animations off: nothing.
   func slideIn(from step: Int) {
     guard AnimationPolicy.app.enabled, let layer = container?.layer else { return }

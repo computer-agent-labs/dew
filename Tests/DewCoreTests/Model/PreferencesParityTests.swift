@@ -83,7 +83,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertTrue(prefs.preferHardwareVideoOnYouTube, "on by default")
     XCTAssertTrue(prefs.preloadTopSites, "preload top sites while typing is on by default")
     XCTAssertTrue(prefs.playProtectedVideoWithWebKit, "WebKit routing is on by default")
-    XCTAssertTrue(prefs.peekAppletLinks, "Peek is on by default")
+    XCTAssertTrue(prefs.peekFavoriteLinks, "Peek is on by default")
     XCTAssertTrue(prefs.peekLockedPageLinks)
     XCTAssertTrue(prefs.localProjects, "local pages' projects are on until turned off")
     XCTAssertFalse(prefs.localProjectsKeepServers, "dev servers Dew started stop when it quits")
@@ -114,7 +114,7 @@ final class PreferencesParityTests: XCTestCase {
       .preferHardwareVideoOnYouTube: K.preferHardwareVideoOnYouTube,
       .preloadTopSites: K.preloadTopSites,
       .playProtectedVideoWithWebKit: K.playProtectedVideoWithWebKit,
-      .peekAppletLinks: K.peekAppletLinks, .peekLockedPageLinks: K.peekLockedPageLinks, .localProjects: K.localProjects,
+      .peekFavoriteLinks: K.peekFavoriteLinks, .peekLockedPageLinks: K.peekLockedPageLinks, .localProjects: K.localProjects,
       .localProjectsKeepServers: K.localProjectsKeepServers,
       .allowCommandLineControl: K.allowCommandLineControl, .suggestions: K.suggestions, .shareUsageStats: K.shareUsageStats,
       .developerMode: K.developerMode,

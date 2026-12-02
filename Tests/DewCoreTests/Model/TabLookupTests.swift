@@ -2,7 +2,7 @@ import XCTest
 @testable import DewCore
 
 /// `BrowserLibrary.tab(withID:)` remembers the page it found; what it gives must always be what a walk of every workspace
-/// (then the applets) would give.
+/// (then the favorites) would give.
 @MainActor
 final class TabLookupTests: XCTestCase {
   private var library: BrowserLibrary!
@@ -17,7 +17,7 @@ final class TabLookupTests: XCTestCase {
 
   private func walk(_ id: UUID) -> BrowserTab? {
     for w in library.workspaces { if let t = w.tabs.first(where: { $0.id == id }) { return t } }
-    for set in library.appletSets.values { if let t = set.first(where: { $0.id == id }) { return t } }
+    for set in library.favoriteSets.values { if let t = set.first(where: { $0.id == id }) { return t } }
     return nil
   }
 
@@ -52,12 +52,12 @@ final class TabLookupTests: XCTestCase {
     XCTAssertNil(walk(a.id))
   }
 
-  func testAnAppletIsFoundAndAnUnpinnedOneWhereItWent() {
+  func testAFavoriteIsFoundAndAnUnfavoritedOneWhereItWent() {
     let a = Fixture.tab("https://a.com", title: "a", in: ws)
     ws.removeFromTabs(a)
-    library.insertApplet(a, in: .shared)
+    library.insertFavorite(a, in: .shared)
     XCTAssertTrue(library.tab(withID: a.id) === a)
-    library.removeApplet(a)
+    library.removeFavorite(a)
     other.addToTabs(a)
     XCTAssertTrue(library.tab(withID: a.id) === a)
     XCTAssertTrue(walk(a.id) === a)

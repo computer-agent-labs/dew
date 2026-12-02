@@ -177,7 +177,7 @@ final class FirstLaunchIntroTests: XCTestCase {
 
   func testRevealsRunFromHiddenToInPlace() {
     let parts: [IntroPart] = [.button(0, filled: false), .button(3, filled: true), .footer, .preview, .previewStoplights,
-                              .previewToolbar, .workspace(2), .workspacePlus, .applet(5), .previewTitle,
+                              .previewToolbar, .workspace(2), .workspacePlus, .favorite(5), .previewTitle,
                               .row(3, folder: true), .row(8, folder: false), .page]
     let settled = timing.settled() + 1e-6
     for part in parts {

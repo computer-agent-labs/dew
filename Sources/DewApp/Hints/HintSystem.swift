@@ -1055,12 +1055,12 @@ final class HintSystem {
     if presentation.hint == .dewWay, env?.shortcuts.mappingMode != .modern {
       return send(.notPresented(token: token))
     }
-    // Pop-out: verify a visible foreground pane (active applet or primary tab, or visible side tab) is still playing
+    // Pop-out: verify a visible foreground pane (active favorite or primary tab, or visible side tab) is still playing
     // audible video and not fullscreen, and match its pane's shortcut.
     var effectiveCommand = presentation.command ?? definition.command
     if presentation.hint == .popOut {
       guard app.htmlFullscreenWindows.isEmpty else { return send(.notPresented(token: token)) }
-      let primary = app.library.activeApplet ?? app.currentWorkspace?.primaryTab
+      let primary = app.library.activeFavorite ?? app.currentWorkspace?.primaryTab
       let secondary = app.splitScreenShowsSideTab ? app.currentWorkspace?.secondaryTab : nil
       let isPlaying: (BrowserTab?) -> Bool = { tab in
         guard let live = tab?.liveState else { return false }

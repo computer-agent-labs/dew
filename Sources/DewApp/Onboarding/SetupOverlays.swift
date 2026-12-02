@@ -9,7 +9,7 @@ import QuartzCore
 
 /// The app, small and real, in one look (SetupPreviewOverlays.swift's `SetupLookThumbnail`, in AppKit; Look's tiles, and
 /// Settings › General › Theme's): the preview at about a quarter of its size (0.29 at 130 pt), its sidebar (what the
-/// look changes) with its applets and title, the page's top and its search bar; no rows, so nothing is cut in half. A
+/// look changes) with its favorites and title, the page's top and its search bar; no rows, so nothing is cut in half. A
 /// 130 × 69 window (the height follows the width) with r6 continuous corners, on white 96.5 % (15 % dark) or the Custom
 /// theme's own frame, the look's tint over it, a 1 pt edge (black 10 % / white 14 %) and a soft shadow (black 10 %, r3,
 /// 1 down). System: split down the sidebar's middle (35 %), light on the left, dark on the right. The window is the app

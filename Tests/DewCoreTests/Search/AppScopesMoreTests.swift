@@ -519,8 +519,8 @@ final class AppScopesMoreTests: XCTestCase {
   /// Every app of the six categories has its own scope (GitHub's is with the first four), each for a catalog app, with
   /// a search that takes what's typed and a few actions.
   func testEveryAppOfTheSixCategoriesHasItsOwnScope() {
-    let categories: Set<AppletCatalog.Category> = [.developer, .ai, .social, .media, .money, .reading]
-    let apps = AppletCatalog.all.filter { categories.contains($0.category) && $0.id != "github" }
+    let categories: Set<FavoriteCatalog.Category> = [.developer, .ai, .social, .media, .money, .reading]
+    let apps = FavoriteCatalog.all.filter { categories.contains($0.category) && $0.id != "github" }
     XCTAssertEqual(Set(AppScopes.moreScopes.map(\.appID)), Set(apps.map(\.id)))
     XCTAssertEqual(AppScopes.moreScopes.count, apps.count, "one scope an app")
     for scope in AppScopes.moreScopes {

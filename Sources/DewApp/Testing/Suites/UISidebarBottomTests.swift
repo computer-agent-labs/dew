@@ -9,7 +9,7 @@ import DewCore
 /// sheet and feedback. What's last in the page column ends level with the workspace column's last tile (All
 /// workspaces, under Quick and Agents): a pinned New Page row, Main's or the split screen's, or the update
 /// card, which pushes the list up. The workspace title is above the first page (at a page row's size, more space to
-/// the applets and the first page than between pages, the pinned extensions at its right end); a click on it opens
+/// the favorites and the first page than between pages, the pinned extensions at its right end); a click on it opens
 /// Workspace Settings, where the name and icon are edited.
 extension UISuites {
   func addSidebarBottomTests(_ s: E2ESuite) {
@@ -336,8 +336,8 @@ extension UISuites {
       let (d, w) = try await ctx.shell()
       await ctx.classicSidebarOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      // A private workspace shows the shared set's applets: a real profile's copy has some.
-      Self.isolatePrivateAppletFixtures(ctx, app)
+      // A private workspace shows the shared set's favorites: a real profile's copy has some.
+      Self.isolatePrivateFavoriteFixtures(ctx, app)
       let tree = try await ctx.workspace(d, "Title", tree: [("a", []), ("b", [])])
       let ws = try ctx.unwrap(UUID(uuidString: tree.ws).flatMap { app.library.workspace(withID: $0) }, "workspace")
       // The list's order (new pages go on top).
@@ -346,13 +346,13 @@ extension UISuites {
       let first = order[0], second = order[1]
       try await ctx.env.ensureForeground(w)
       @MainActor func title() -> NSRect? { E2EViewFrames.frame("sidebar.workspaceTitle", in: w) }
-      @MainActor func applets() -> NSRect? { E2EViewFrames.frame("applets", in: w) }
+      @MainActor func favorites() -> NSRect? { E2EViewFrames.frame("applets", in: w) }
       @MainActor func actions() -> NSRect? { E2EViewFrames.frame("sidebar.workspaceActions", in: w) }
       try await ctx.waitUntil("the title, the actions row and the applets are on screen", timeout: 3) {
-        title() != nil && actions() != nil && applets() != nil
+        title() != nil && actions() != nil && favorites() != nil
       }
       // Window coordinates (y up). Rows are 40 pt with the 36 pt pill in the middle.
-      let t = try ctx.unwrap(title(), "title"), ap = try ctx.unwrap(applets(), "applets"), row = try ctx.unwrap(actions(), "actions row")
+      let t = try ctx.unwrap(title(), "title"), ap = try ctx.unwrap(favorites(), "applets"), row = try ctx.unwrap(actions(), "actions row")
       let pill1 = try ctx.unwrap(await ctx.rowFrame(d, first), "first row").insetBy(dx: 0, dy: 2)
       let pill2 = try ctx.unwrap(await ctx.rowFrame(d, second), "second row").insetBy(dx: 0, dy: 2)
       ctx.log("applets \(ap) title \(t) actions \(row) first \(pill1) second \(pill2)")
@@ -366,10 +366,10 @@ extension UISuites {
       ctx.expect(abs(pill1.minY - pill2.maxY - 4) < 1, "pages stay 4 pt apart", "\(pill1.minY - pill2.maxY)")
       _ = ctx.capture(w, "workspace-title-applets")
 
-      // A private workspace has no applets: the title is at the top, centred on the first workspace tile like the
-      // applets, with the actions row between it and the first page.
+      // A private workspace has no favorites: the title is at the top, centred on the first workspace tile like the
+      // favorites, with the actions row between it and the first page.
       app.actions.editWorkspace(ws, isPrivate: true, userInitiated: false)
-      try await ctx.waitUntil("no applets in the private workspace", timeout: 3) { applets() == nil && title() != nil }
+      try await ctx.waitUntil("no applets in the private workspace", timeout: 3) { favorites() == nil && title() != nil }
       try await ctx.waitUntil("the title moved up", timeout: 3) { (title()?.maxY ?? 0) > t.maxY + 1 }
       let tp = try ctx.unwrap(title(), "title"), pillP = try ctx.unwrap(await ctx.rowFrame(d, first), "first row").insetBy(dx: 0, dy: 2)
       ctx.log("private: title \(tp) first \(pillP)")

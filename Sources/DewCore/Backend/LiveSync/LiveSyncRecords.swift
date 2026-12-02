@@ -39,7 +39,7 @@ public enum LiveSyncRecords {
   public nonisolated static let folder = "folder"
   public nonisolated static let divider = "divider"
   public nonisolated static let profile = "profile"
-  public nonisolated static let applet = "applet"
+  public nonisolated static let favorite = "applet"
   public nonisolated static let site = "site"
   public nonisolated static let rule = "rule"
   /// A tweak (`Tweak`).
@@ -84,7 +84,7 @@ public enum LiveSyncRecords {
     folder: ["name", "icon"],
     divider: ["name", "icon"],
     page: ["url", "title", "overriddenTitle", "favicon", "lockedUrl"],
-    applet: ["url", "title", "overriddenTitle", "favicon", "lockedUrl"],
+    favorite: ["url", "title", "overriddenTitle", "favicon", "lockedUrl"],
     site: ["camera", "microphone", "location", "notifications", "autoPlay", "adBlock", "popOuts", "zoom", "userAgent", "openIn"],
     rule: ["match", "text"],
     tweak: ["recipe", "versions", "source"],
@@ -120,7 +120,7 @@ public enum LiveSyncRecords {
     folder: ["workspace", "collapsed", "before", "after", "locked"],
     divider: ["folder", "order", "collapsed", "before", "after"],
     page: ["workspace", "parent", "order", "side", "locked", "collapsed", "snooze", "attachedTo", "folder", "divider"],
-    applet: ["scope", "order", "locked", "originWorkspace", "originPreviousTab", "originParentTab", "originPreviousSibling"],
+    favorite: ["scope", "order", "locked", "originWorkspace", "originPreviousTab", "originParentTab", "originPreviousSibling"],
     site: [],
     rule: ["workspace", "order"],
     tweak: ["on", "version", "created", "updated", "order"],
@@ -164,13 +164,13 @@ public enum LiveSyncRecords {
   /// before the workspaces: after "Reset account", the other Macs wait for the account's workspaces before they join, so
   /// by then every bookmark row is there to meet theirs (`LiveSyncService.meetShelves`).
   /// Agents' threads go after everything else of the library, a thread's retirement before it, and its events after it.
-  public nonisolated static let collections = [profile, bookmark, shelvesMet, workspace, folder, divider, page, applet, site, rule, tweak, tweakSettings,
+  public nonisolated static let collections = [profile, bookmark, shelvesMet, workspace, folder, divider, page, favorite, site, rule, tweak, tweakSettings,
                                                symbol, settings, commandSettings, remap, tips, webext, extDefaults, agentRetired, agentThread, agentEvent,
                                                visit, historyClear, cookies]
   /// The collections made from the library and the settings (a whole library's records cover these).
   /// Agents' threads are (a thread here no more is one that went), not their events nor retirements (a join or a trim
   /// never takes those for deleted).
-  public nonisolated static let structure: Set<String> = [profile, bookmark, workspace, folder, divider, page, applet, site, rule, tweak, tweakSettings,
+  public nonisolated static let structure: Set<String> = [profile, bookmark, workspace, folder, divider, page, favorite, site, rule, tweak, tweakSettings,
                                                           symbol, settings, commandSettings, remap, agentThread]
 
   /// The default site row's id, and the settings records'.
@@ -193,7 +193,7 @@ public enum LiveSyncRecords {
 
   public nonisolated static func isAmbient(_ key: LiveRecordKey, field: String) -> Bool {
     switch key.collection {
-    case page, applet: ambientFields.contains(field)
+    case page, favorite: ambientFields.contains(field)
     // Where an empty folder or divider shows: tidying keeps it up to date on each Mac (`FolderLayout.normalize`), so it
     // rides along with the next push.
     case folder, divider: field == "before" || field == "after"
@@ -220,8 +220,8 @@ public enum LiveSyncRecords {
     for ws in touched { out[LiveRecordKey(workspace, ws.id.uuidString)] = .some(workspaceRecord(ws, in: library)) }
     for f in drained.folders { out[LiveRecordKey(folder, f.id.uuidString)] = .some(folderRecord(f, in: library)) }
     for d in drained.dividers { out[LiveRecordKey(divider, d.id.uuidString)] = .some(dividerRecord(d, in: library)) }
-    // (A page unpinned into a workspace has its page record above: its applet record goes.)
-    for tab in drained.applets { out[LiveRecordKey(applet, tab.id.uuidString)] = .some(appletRecord(tab)) }
+    // (A page unpinned into a workspace has its page record above: its favorite record goes.)
+    for tab in drained.favorites { out[LiveRecordKey(favorite, tab.id.uuidString)] = .some(favoriteRecord(tab)) }
     for id in drained.profiles { out[LiveRecordKey(profile, id.uuidString)] = .some(library.profiles.first { $0.id == id }.map(profileRecord)) }
     for row in drained.sites {
       if row === library.defaultPagePreference {
@@ -265,7 +265,7 @@ public enum LiveSyncRecords {
       }
     }
     for p in library.profiles { out[LiveRecordKey(profile, p.id.uuidString)] = profileRecord(p) }
-    for tab in library.allApplets { if let r = appletRecord(tab) { out[LiveRecordKey(applet, tab.id.uuidString)] = r } }
+    for tab in library.allFavorites { if let r = favoriteRecord(tab) { out[LiveRecordKey(favorite, tab.id.uuidString)] = r } }
     for row in library.pagePreferences { if let id = siteID(row.host) { out[LiveRecordKey(site, id)] = siteFields(row) } }
     out[LiveRecordKey(site, defaultSiteID)] = siteFields(library.defaultPagePreference)
     for r in library.linkRules { if let fields = ruleRecord(r, in: library) { out[LiveRecordKey(rule, r.id.uuidString)] = fields } }
@@ -303,7 +303,7 @@ public enum LiveSyncRecords {
     case divider:
       return id.flatMap { id in all.lazy.flatMap(\.folders).compactMap { $0.divider(withID: id) }.first }.flatMap { dividerRecord($0, in: library) }
     case profile: return library.profiles.first { $0.id == id }.map(profileRecord)
-    case applet: return library.allApplets.first { $0.id == id }.flatMap(appletRecord)
+    case favorite: return library.allFavorites.first { $0.id == id }.flatMap(favoriteRecord)
     case site:
       if key.id == defaultSiteID { return siteFields(library.defaultPagePreference) }
       return library.pagePreferences.first { siteID($0.host) == key.id }.map(siteFields)
@@ -445,9 +445,9 @@ public enum LiveSyncRecords {
     ["name": .string(p.name), "color": .string(p.color.rawValue), "order": .number(p.isPersonal ? 0 : p.sortKey)]
   }
 
-  static func appletRecord(_ tab: BrowserTab) -> LiveFields? {
-    guard tab.isApplet, let scope = tab.appletScope, let url = urlString(tab.url) else { return nil }
-    let origin = tab.appletOrigin
+  static func favoriteRecord(_ tab: BrowserTab) -> LiveFields? {
+    guard tab.isFavorite, let scope = tab.favoriteScope, let url = urlString(tab.url) else { return nil }
+    let origin = tab.favoriteOrigin
     return [
       "scope": LiveValue(scope.storageKey),
       "order": .number(tab.sortKey),

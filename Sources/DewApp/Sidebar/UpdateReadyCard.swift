@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// The sidebar cards' look (Rows/Embossed.swift's `EmbossedCardBackground`): the frame's glass in the pills' corners
-/// (the incognito frame's fill in a private window), else the applet tiles' light chip (white 6 % dark / 42 % light);
+/// (the incognito frame's fill in a private window), else the favorite tiles' light chip (white 6 % dark / 42 % light);
 /// embossed. Over the new page's frosted picture (`OverFrostedPicture`: the Agents hub's pages, a Dew Agent chat's tab)
 /// it's white glass a step off the page instead (`EmbossedCardBackground.frostedWhite`), on glass
 /// that draws no second backdrop over the blur under it (`overFrostedUnderlay`).

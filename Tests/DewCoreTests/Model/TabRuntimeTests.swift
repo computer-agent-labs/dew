@@ -89,9 +89,9 @@ final class TabRuntimeTests: XCTestCase {
   }
 
   /// A key read while a view of Dew's own has the keyboard asks which page holds the responder
-  /// (`AppState.browserHandle(containing:)`), among the pages with a browser: a page of an open workspace or an applet,
+  /// (`AppState.browserHandle(containing:)`), among the pages with a browser: a page of an open workspace or a favorite,
   /// never a page of an archived workspace.
-  func testPageBrowserContainingAViewFindsPagesOfOpenWorkspacesAndApplets() {
+  func testPageBrowserContainingAViewFindsPagesOfOpenWorkspacesAndFavorites() {
     let page = openTab("https://a.example/")
     let inside = NSView()
     mock(page).view.addSubview(inside)
@@ -99,10 +99,10 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(runtime.pageBrowser(containing: mock(page).view) as? MockBrowserHandle === mock(page), "the page's own view")
     XCTAssertNil(runtime.pageBrowser(containing: NSView()), "a view in no page")
 
-    let applet = BrowserTab(url: URL(string: "https://mail.example/")!, title: "Mail")
-    library.insertApplet(applet, in: .shared)
-    runtime.ensureBrowser(for: applet)
-    XCTAssertTrue(runtime.pageBrowser(containing: mock(applet).view) as? MockBrowserHandle === mock(applet), "an applet")
+    let favorite = BrowserTab(url: URL(string: "https://mail.example/")!, title: "Mail")
+    library.insertFavorite(favorite, in: .shared)
+    runtime.ensureBrowser(for: favorite)
+    XCTAssertTrue(runtime.pageBrowser(containing: mock(favorite).view) as? MockBrowserHandle === mock(favorite), "an applet")
 
     let other = Workspace(title: "Later")
     library.addToWorkspaces(other)

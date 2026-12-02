@@ -186,16 +186,16 @@ public final class KeyEventPipeline {
       return .passThrough
     }
 
-    // 6b. The applets' ⌥ number badges are on screen (⌥ held alone 0.8 s): ⌥ + a shown number opens that applet, also
+    // 6b. The favorites' ⌥ number badges are on screen (⌥ held alone 0.8 s): ⌥ + a shown number opens that favorite, also
     // from a page's text field, where a quick ⌥ + number types its character. The state is checked
     // again: a native field, a modal, a popup or a mini-window can have come up while ⌥ was held, or the sidebar gone.
-    if flags == .option, !keyboard.appletBadgePlaces.isEmpty, env.appletShortcutsAllowed(snapshot),
-       let place = keyboard.appletBadgePlaces.first(where: { place in
-         guard let shortcut = env.shortcuts.appMapping[.goToApplet(place)]?.first,
+    if flags == .option, !keyboard.favoriteBadgePlaces.isEmpty, env.favoriteShortcutsAllowed(snapshot),
+       let place = keyboard.favoriteBadgePlaces.first(where: { place in
+         guard let shortcut = env.shortcuts.appMapping[.goToFavorite(place)]?.first,
                shortcut.modifiers == .option else { return false }
          return shortcut.key.character == keys.label || shortcut.key.character == keys.digit
        }) {
-      env.run(.goToApplet(place), keyboardShortcut: true, eventCharacters: event.characters)
+      env.run(.goToFavorite(place), keyboardShortcut: true, eventCharacters: event.characters)
       return consumed(event)
     }
 

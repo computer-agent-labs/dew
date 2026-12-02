@@ -212,18 +212,18 @@ extension UISuites {
       let wasOn = app.preferences.pagePreviews
       app.preferences.pagePreviews = true
       ctx.onCleanup { app.preferences.pagePreviews = wasOn }
-      UISuites.isolatePrivateAppletFixtures(ctx, app)
-      let before = Set(app.library.allApplets.map(\.id))
-      ctx.onCleanup { UISuites.removeApplets(app, except: before) }
+      UISuites.isolatePrivateFavoriteFixtures(ctx, app)
+      let before = Set(app.library.allFavorites.map(\.id))
+      ctx.onCleanup { UISuites.removeFavorites(app, except: before) }
       let t = try await ctx.workspace(d, "Pinned previews", tree: [("a", []), ("p", [])],
                                       urls: [try ctx.fixture("/theme", ["title": "A page"]), try ctx.fixture("/theme", ["title": "Pinned page"])])
-      try ctx.require(app.actions.appletPlacesLeft >= 1, "a free place in the shared set", "\(app.library.applets(in: .shared).count) applets")
+      try ctx.require(app.actions.favoritePlacesLeft >= 1, "a free place in the shared set", "\(app.library.favorites(in: .shared).count) applets")
       let a = try ctx.unwrap(t["a"], "row a"), p = try ctx.unwrap(t["p"], "row p")
       try await ctx.clickRow(d, w, p)
       try await ctx.waitUntil("the page has its title", timeout: 10) { ctx.tab(d, p)?.title == "Pinned page" }
       let page = try ctx.unwrap(UUID(uuidString: p).flatMap(app.library.tab(withID:)), "page p")
-      try ctx.unwrap(E2ECommandDriver.system?.env, "command system").run(.pinPageAsApplet)
-      try await ctx.waitUntil("p is pinned", timeout: 3) { page.isApplet }
+      try ctx.unwrap(E2ECommandDriver.system?.env, "command system").run(.addPageToFavorites)
+      try await ctx.waitUntil("p is pinned", timeout: 3) { page.isFavorite }
       // Shown as the open pinned page: Dew keeps a picture of it once it has settled for a second.
       try await ctx.waitUntil("Dew has kept a picture of the pinned page", timeout: 10) {
         app.runtime.comebacks.pictures.picture(for: page.id)?.isOf(page.url) == true
@@ -236,7 +236,7 @@ extension UISuites {
       await UISuites.keepOffScreenEdges(w, ctx)
 
       @MainActor func tile() -> NSRect? {
-        app.library.applets(in: .shared).firstIndex(of: page).flatMap { E2EViewFrames.frame("applets.tile.\($0)", in: w) }
+        app.library.favorites(in: .shared).firstIndex(of: page).flatMap { E2EViewFrames.frame("applets.tile.\($0)", in: w) }
       }
       @MainActor func card() -> PageHoverCardWindow? {
         w.childWindows?.compactMap { $0 as? PageHoverCardWindow }.first { $0.isVisible && $0.alphaValue > 0.9 && $0.tabID != nil }

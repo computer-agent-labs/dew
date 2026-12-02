@@ -14,7 +14,7 @@ final class AppScopesBatch3Tests: XCTestCase {
                  "Kaggle", "Bolt", "Mastodon", "Strava", "Tumblr", "Letterboxd", "Quora", "Plex", "Vimeo", "Bandcamp", "Google Photos",
                  "Robinhood", "Revolut", "TradingView", "Polymarket", "Goodreads", "Zotero"]
     for name in names {
-      XCTAssertNotNil(AppletCatalog.all.first { $0.name == name }, name)
+      XCTAssertNotNil(FavoriteCatalog.all.first { $0.name == name }, name)
       XCTAssertTrue(AppScopes.batch3Scopes.contains { $0.appID == name.lowercased() }, "\(name) has its own scope")
     }
     XCTAssertEqual(AppScopes.batch3Scopes.count, names.count)

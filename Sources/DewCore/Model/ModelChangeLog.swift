@@ -29,7 +29,7 @@ public final class ModelChangeLog {
   public func touch(_ workspace: Workspace) { record { $0.workspacesByObject[ObjectIdentifier(workspace)] = workspace } }
   public func touch(_ folder: PageFolder) { record { $0.foldersByObject[ObjectIdentifier(folder)] = folder } }
   public func touch(_ divider: PageDivider) { record { $0.dividersByObject[ObjectIdentifier(divider)] = divider } }
-  public func touchApplet(_ tab: BrowserTab) { record { $0.appletsByObject[ObjectIdentifier(tab)] = tab } }
+  public func touchFavorite(_ tab: BrowserTab) { record { $0.favoritesByObject[ObjectIdentifier(tab)] = tab } }
   public func touchProfile(_ id: UUID) { record { $0.profiles.insert(id) } }
   public func touch(_ site: PagePreference) { record { $0.sitesByObject[ObjectIdentifier(site)] = site } }
   public func removeSite(key: String) { record { $0.removedSites.insert(key) } }
@@ -55,8 +55,8 @@ public final class ModelChangeLog {
     var workspacesByObject: [ObjectIdentifier: Workspace] = [:]
     var foldersByObject: [ObjectIdentifier: PageFolder] = [:]
     var dividersByObject: [ObjectIdentifier: PageDivider] = [:]
-    /// Pages that are, or were, applets.
-    var appletsByObject: [ObjectIdentifier: BrowserTab] = [:]
+    /// Pages that are, or were, favorites.
+    var favoritesByObject: [ObjectIdentifier: BrowserTab] = [:]
     public internal(set) var profiles: Set<UUID> = []
     var sitesByObject: [ObjectIdentifier: PagePreference] = [:]
     /// The keys of site rows taken out (`SiteRecord.key(for:)`).
@@ -82,11 +82,11 @@ public final class ModelChangeLog {
     public var workspaces: [Workspace] { Array(workspacesByObject.values) }
     public var folders: [PageFolder] { Array(foldersByObject.values) }
     public var dividers: [PageDivider] { Array(dividersByObject.values) }
-    public var applets: [BrowserTab] { Array(appletsByObject.values) }
+    public var favorites: [BrowserTab] { Array(favoritesByObject.values) }
     public var sites: [PagePreference] { Array(sitesByObject.values) }
 
     public var isEmpty: Bool {
-      tabsByObject.isEmpty && workspacesByObject.isEmpty && foldersByObject.isEmpty && dividersByObject.isEmpty && appletsByObject.isEmpty
+      tabsByObject.isEmpty && workspacesByObject.isEmpty && foldersByObject.isEmpty && dividersByObject.isEmpty && favoritesByObject.isEmpty
         && profiles.isEmpty && sitesByObject.isEmpty && removedSites.isEmpty && linkRules.isEmpty && tweaks.isEmpty && drawnSymbols.isEmpty && bookmarks.isEmpty
         && agentThreads.isEmpty && agentThreadEvents.isEmpty && settings.isEmpty && !currentWorkspace && !library
     }
@@ -97,7 +97,7 @@ public final class ModelChangeLog {
       workspacesByObject.merge(other.workspacesByObject) { mine, _ in mine }
       foldersByObject.merge(other.foldersByObject) { mine, _ in mine }
       dividersByObject.merge(other.dividersByObject) { mine, _ in mine }
-      appletsByObject.merge(other.appletsByObject) { mine, _ in mine }
+      favoritesByObject.merge(other.favoritesByObject) { mine, _ in mine }
       profiles.formUnion(other.profiles)
       sitesByObject.merge(other.sitesByObject) { mine, _ in mine }
       removedSites.formUnion(other.removedSites)

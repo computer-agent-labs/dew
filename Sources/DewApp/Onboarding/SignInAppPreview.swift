@@ -110,14 +110,14 @@ class SetupAppPreview: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   override func accessibilityChildren() -> [Any]? { [] }
 
-  /// The six applet places as drawn, in this view's points (Pick your apps' drop targets), where the zoom ends.
-  var appletPlaceFrames: [CGRect] {
+  /// The six favorite places as drawn, in this view's points (Pick your apps' drop targets), where the zoom ends.
+  var favoritePlaceFrames: [CGRect] {
     layoutSubtreeIfNeeded()
-    return (0..<BrowserLibrary.maxApplets).map { windowView.convert(windowView.appletPlaceFrame($0), to: self) }
+    return (0..<BrowserLibrary.maxFavorites).map { windowView.convert(windowView.favoritePlaceFrame($0), to: self) }
   }
 
   /// The window's points to this view's, where the zoom ends: a pinned page drawn over a place at its size.
-  var appletScale: CGFloat {
+  var favoriteScale: CGFloat {
     layoutSubtreeIfNeeded()
     return windowView.scale
   }
@@ -305,8 +305,8 @@ enum PreviewShadow {
 // MARK: - The window
 
 /// The app window at its real size, as `spec` says: the title bar's row (the app's own stoplights, the sidebar toggle,
-/// clean-up, Lazy Search), the workspaces (38 pt tiles 44 apart, the current one lit, then "+"), the applets (two rows
-/// of three, `AppletGrid`; an empty place a carved well, or a "+" waiting for a pick), the workspace's title and pages
+/// clean-up, Lazy Search), the workspaces (38 pt tiles 44 apart, the current one lit, then "+"), the favorites (two rows
+/// of three, `FavoriteGrid`; an empty place a carved well, or a "+" waiting for a pick), the workspace's title and pages
 /// (folders among them, on their carved cards), the page card (its top bar and the site's picture, or Dew's new page,
 /// nothing on it), then what a step marks on it: Lazy Search over the window, a glass toast ("Imported from Arc"), the
 /// rings and their badges, macOS's default-browser prompt; while the real prompt is up, the window blurred under the
@@ -349,7 +349,7 @@ final class PreviewWindow: NSView {
   /// The sidebar's page column: the window's default sidebar less the workspace column and its margins.
   static let columnWidth: CGFloat = 247
   /// The workspace row (`SetupPreviewSpec.workspaceRow`): no column, so the sidebar's parts start 52 pt further left and
-  /// are as much wider, and 2 pt lower (`TabColumnView`: the applets don't centre on the first tile).
+  /// are as much wider, and 2 pt lower (`TabColumnView`: the favorites don't centre on the first tile).
   private var row: Bool { spec.workspaceRow }
   private var dx: CGFloat { row ? -SetupPreviewSpec.workspaceColumnRoom : 0 }
   private var dy: CGFloat { row ? 2 : 0 }
@@ -376,8 +376,8 @@ final class PreviewWindow: NSView {
   private var blurred = false
   private var blurScale: CGFloat = 0
   private var ghosts: [PreviewGhost] = []
-  /// Probes over the applet places while they wait for picks (`setup.slot.<n>`, E2E only), never hit.
-  private let slotProbes = (0..<BrowserLibrary.maxApplets).map { _ in PreviewFlipped() }
+  /// Probes over the favorite places while they wait for picks (`setup.slot.<n>`, E2E only), never hit.
+  private let slotProbes = (0..<BrowserLibrary.maxFavorites).map { _ in PreviewFlipped() }
 
   private let layers = PreviewLayers()
   private var targets: [(part: IntroPart, layer: CALayer)] = []
@@ -550,26 +550,26 @@ final class PreviewWindow: NSView {
     max(1, ((window?.backingScaleFactor ?? 2) * scale * 4).rounded(.up) / 4)
   }
 
-  /// Applet place `index`'s frame in this view's points: two rows of three (`AppletGrid`), as `applets` draws them.
-  func appletPlaceFrame(_ index: Int) -> CGRect {
-    let r = appletPlace(index)
+  /// Favorite place `index`'s frame in this view's points: two rows of three (`FavoriteGrid`), as `favorites` draws them.
+  func favoritePlaceFrame(_ index: Int) -> CGRect {
+    let r = favoritePlace(index)
     return CGRect(x: r.minX * scale, y: r.minY * scale, width: r.width * scale, height: r.height * scale)
   }
 
-  /// Applet place `index` in window points.
-  private func appletPlace(_ index: Int) -> CGRect {
-    let width = AppletGrid.tileWidth(columns: 3, width: columnWidth)
-    let spacing = AppletGrid.columnSpacing(columns: 3)
-    let height = AppletGrid.tileHeight
+  /// Favorite place `index` in window points.
+  private func favoritePlace(_ index: Int) -> CGRect {
+    let width = FavoriteGrid.tileWidth(columns: 3, width: columnWidth)
+    let spacing = FavoriteGrid.columnSpacing(columns: 3)
+    let height = FavoriteGrid.tileHeight
     let row = index / 3, column = index % 3
-    return CGRect(x: 60 + dx + CGFloat(column) * (width + spacing), y: 47.5 + dy + CGFloat(row) * (height + AppletGrid.rowSpacing),
+    return CGRect(x: 60 + dx + CGFloat(column) * (width + spacing), y: 47.5 + dy + CGFloat(row) * (height + FavoriteGrid.rowSpacing),
                   width: width, height: height)
   }
 
   private func placeSlotProbes() {
     for (index, probe) in slotProbes.enumerated() {
       probe.isHidden = !spec.dashedEmpty
-      if spec.dashedEmpty { probe.frame = appletPlaceFrame(index) }
+      if spec.dashedEmpty { probe.frame = favoritePlaceFrame(index) }
     }
   }
 
@@ -618,7 +618,7 @@ final class PreviewWindow: NSView {
     targets = []
     titleBar(d, t)
     if row { sidebarFoot(d, t) } else { workspaces(d, t) }
-    applets(d, t)
+    favorites(d, t)
     title(d, t)
     pages(d, t)
     page(d, t)
@@ -760,28 +760,28 @@ final class PreviewWindow: NSView {
     d.ink("foot.plus", d.symbol("plus", size: 15, weight: .medium, color: t.muted), in: g, center: CGPoint(x: frame.width - cell / 2, y: cell / 2))
   }
 
-  /// The applets: two rows of three tiles (`AppletGrid`); an empty place is a carved well, or a "+" waiting for a pick.
+  /// The favorites: two rows of three tiles (`FavoriteGrid`); an empty place is a carved well, or a "+" waiting for a pick.
   /// Where a tile dragged over them would land (`spec.dropSlot`), the lit drop outline 3 pt out (`DropOutline`: 2 pt dashed
   /// `[4, 6]`, round caps, a 12 % fill) in the setup's accent, the one a picked tile's ring has, moving from place to place
   /// with the drag; the place itself is left clear for the dragged copy, which fills it (`SetupPickCopy`), and its pinned
   /// page comes in as the copy fades on the drop. Under Reduce Motion the copy only fades, and the place shows its pinned
   /// page at once.
-  private func applets(_ d: PreviewDraw, _ t: PreviewTheme) {
+  private func favorites(_ d: PreviewDraw, _ t: PreviewTheme) {
     let root = base.content
     let radius = Metrics.tabRowCornerRadius
     for index in 0..<6 {
-      let frame = appletPlace(index)
+      let frame = favoritePlace(index)
       let width = frame.width, height = frame.height
       let key = "applet.\(index)"
       let g = d.group(key, in: root, frame: frame)
-      targets.append((part: .applet(index), layer: g))
+      targets.append((part: .favorite(index), layer: g))
       let local = CGRect(origin: .zero, size: frame.size)
-      let icon = spec.applets.indices.contains(index) ? spec.applets[index] : nil
+      let icon = spec.favorites.indices.contains(index) ? spec.favorites[index] : nil
       if let icon {
         // The app's own tile: the light chip over the sidebar's glass (white 6 % dark, 42 % light),
-        // in the applets' emboss (`Emboss`'s pictures).
+        // in the favorites' emboss (`Emboss`'s pictures).
         let chip = d.group("\(key).chip", in: g, frame: local, opacity: spec.dropSlot == index && !Motion.reduceMotion ? 0 : 1)
-        PreviewAppletEmboss.draw("\(key).tile", in: chip, frame: local, fill: PreviewAppletEmboss.fill(dark: t.dark), d: d)
+        PreviewFavoriteEmboss.draw("\(key).tile", in: chip, frame: local, fill: PreviewFavoriteEmboss.fill(dark: t.dark), d: d)
         PreviewFavicon.draw("\(key).icon", icon, size: 18, in: chip, origin: CGPoint(x: (width - 18) / 2, y: (height - 18) / 2), d: d)
       } else {
         PreviewCarvedCard.draw("\(key).well", in: g, frame: local, fill: t.folderCard, cornerRadius: radius, d: d)
@@ -792,7 +792,7 @@ final class PreviewWindow: NSView {
       }
     }
     if let slot = spec.dropSlot, (0..<6).contains(slot) {
-      let frame = appletPlace(slot).insetBy(dx: -3, dy: -3)
+      let frame = favoritePlace(slot).insetBy(dx: -3, dy: -3)
       let local = CGRect(origin: .zero, size: frame.size)
       let accent = SetupColors.accent
       // Keyed by place under Reduce Motion: it fades from place to place instead of moving (design rule M7).
@@ -1308,7 +1308,7 @@ final class PreviewWindow: NSView {
 private extension SetupPreviewSpec {
   /// Every icon it shows (to follow the favicons' cache).
   var allIcons: [Icon] {
-    var icons = applets.compactMap { $0 }
+    var icons = favorites.compactMap { $0 }
     func add(_ item: Item) {
       switch item {
       case .page(let icon, _, _, _, _): icons.append(icon)
@@ -1459,7 +1459,7 @@ struct PreviewIcons: Equatable {
   }
 }
 
-/// The selected page and the applet tiles (SignInAppPreview.swift's `PreviewEmbossed`): the fill, light just inside the
+/// The selected page and the favorite tiles (SignInAppPreview.swift's `PreviewEmbossed`): the fill, light just inside the
 /// top edge (white 55 % fading out by the middle, 1 pt), a shadow past the bottom and right edges (black 14 %, r1.5,
 /// 0.5 right and 1 down).
 @MainActor
@@ -1481,14 +1481,14 @@ enum PreviewEmbossed {
   }
 }
 
-/// An applet tile's chip in the applets' emboss (SignInAppPreview.swift's `.fill(…).embossed()`, Embossed.swift's
+/// A favorite tile's chip in the favorites' emboss (SignInAppPreview.swift's `.fill(…).embossed()`, Embossed.swift's
 /// `EmbossedEdges`): the shadow outside the shape only (black 11.5 % light / 45 % dark, blur 1.5, 0.75 right and 1.25
 /// down), the fill, and the light inside the edge, the shadow and the light as `Emboss`'s baked pictures at the
 /// picture's ink scale. A layer shadow under the translucent chip (42 % white) showed through it, greyer on screen than
 /// in the theme cards' stills (`render(in:)` blurs a shadow in device pixels, unscaled), so their live copy and still
 /// parted (19–20 % of Light's, Magic's and Personal's pixels).
 @MainActor
-enum PreviewAppletEmboss {
+enum PreviewFavoriteEmboss {
   /// The chip's light fill over the sidebar's glass: white 42 % light, 6 % dark.
   static func fill(dark: Bool) -> NSColor { NSColor.white.withAlphaComponent(dark ? 0.06 : 0.42) }
 
