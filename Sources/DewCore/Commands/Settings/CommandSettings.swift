@@ -36,6 +36,9 @@ public struct CommandSettings: Codable, Equatable, Sendable {
   public var untouched = true
   /// Lazy Search's own Site Search keywords: keyword → search address with `[searchTerms]` or `%s` ("yt" then Tab).
   public var siteSearchShortcuts: [String: String] = [:]
+  /// Dew's own Site Search keywords (`SiteSearch.builtIn`) turned off in Settings › General › Site Search: each does
+  /// nothing in Lazy Search until it's turned on again. A keyword that isn't a built-in one is kept and ignored.
+  public var siteSearchOff: Set<String> = []
   /// The commands (New Window, New Workspace) whose keys this Mac saved since ⌥⌘N became Search from anywhere's inside
   /// Dew and ⌘N New Window's in Modern: read as saved. Otherwise a saved New Window ⌥⌘N is Modern's earlier default
   /// and reads as ⌘N, and a saved New Workspace ⌘N is Modern's earlier alias and reads as gone
@@ -105,7 +108,7 @@ public struct CommandSettings: Codable, Equatable, Sendable {
     case shortcutMappingMode, enableSingleKeyShortcuts, mergeEnterAndExitFocusMode, shortcutPreference, shortcutPreferenceSetByHand
     case overrideModifier
     case blockAccidentalQuitProtection, preferredSearchEngine, allowBlurBehindModals, expertMode
-    case remappedCommands, shortcutsDisabledToastDay, searchFromAnyApp, untouched, siteSearchShortcuts
+    case remappedCommands, shortcutsDisabledToastDay, searchFromAnyApp, untouched, siteSearchShortcuts, siteSearchOff
     case pageKeptShortcutToastDay, pageKeptShortcutToastKeys, keysSavedSinceAnywhere
   }
 
@@ -134,6 +137,7 @@ public struct CommandSettings: Codable, Equatable, Sendable {
     // included), so it's untouched while what syncs is still a new profile's.
     untouched = (try? c.decodeIfPresent(Bool.self, forKey: .untouched)) ?? sameForAccount(as: d)
     siteSearchShortcuts = (try? c.decodeIfPresent([String: String].self, forKey: .siteSearchShortcuts)) ?? d.siteSearchShortcuts
+    siteSearchOff = (try? c.decodeIfPresent(Set<String>.self, forKey: .siteSearchOff)) ?? d.siteSearchOff
     keysSavedSinceAnywhere = (try? c.decodeIfPresent(Set<String>.self, forKey: .keysSavedSinceAnywhere)) ?? []
   }
 }

@@ -4,9 +4,11 @@ import DewCore
 /// Settings › General › Site Search: "‹ General", 8 pt, then the page (`SettingsPage`, the fixed page height, its last
 /// 24 pt fading). "Your keywords": the person's own, each edited in place (its keyword, its address, saved on ↩ or when
 /// the field loses focus; ✕ removes it), then a row that adds one; its footer. "Built in": a field that finds a
-/// built-in keyword by name or keyword, and its footer; then the built-in keywords it finds, read-only, in groups
-/// ("Popular", then `SiteSearch.categories`: `SiteSearch.settingsGroups`), each at 50 % when one of theirs replaces it,
-/// which both rows say. The keyword column is 92 pt in both, so names and addresses line up.
+/// built-in keyword by name or keyword (and "Turn all on" after it while any is turned off), and its footer; then the
+/// built-in keywords it finds, in groups ("Popular", then `SiteSearch.categories`: `SiteSearch.settingsGroups`), each
+/// with a switch that turns it off or on (`CommandSettings.siteSearchOff`). One turned off, or replaced by one of theirs
+/// (which both rows say, and which has no switch), is in the secondary ink. The keyword column is 92 pt in both, so names
+/// and addresses line up.
 ///
 /// In a sheet over Settings (`back` nil: sub-views are sheets) it's laid out as a sheet instead (`SheetBody`): your
 /// keywords, scrolling past 150 pt, the add row and the footer; then "Built in" as one card filling the rest of the
@@ -34,6 +36,16 @@ final class SiteSearchPreferences: NSView {
   /// "Find a site or keyword" (`find`): what the built-in list is narrowed to.
   private let findRow = FindRow()
   private var find = ""
+  /// "Turn all on", after the find field while any built-in keyword is turned off: every one on again (the person's own
+  /// keywords stay as they are).
+  private let turnAllOn = RowButton.make(title: "Turn all on", id: "preferences.button.siteSearch.turnAllOn")
+
+  /// What the sheet shows, read together so a change to any of them shows it again.
+  private struct SheetState: Equatable {
+    var custom: [String: String]
+    var off: Set<String>
+    var accent: NSColor
+  }
   private var reloadQueued = false
 
   /// `back` nil: in a sheet over Settings, where the sheet's subtitle says how to use a keyword.
@@ -43,20 +55,25 @@ final class SiteSearchPreferences: NSView {
     backLink = back.map { BackLink(title: "General", id: "preferences.siteSearch.back", action: $0) }
     addRow = AddRow(app: app, settings: env.settings)
     super.init(frame: .zero)
+    let settings = env.settings
+    turnAllOn.action = { settings.settings.siteSearchOff = [] }
     if let backLink { addSubview(backLink) }
     if back == nil {
-      let sheet = SheetBody(app: app, addRow: addRow)
+      let sheet = SheetBody(app: app, addRow: addRow, turnAllOn: turnAllOn)
       self.sheet = sheet
       addSubview(sheet)
       sheet.find.changed = { [weak self, weak sheet] in if let sheet { self?.found(sheet.find.text) } }
-      sheetObservation = StateObservation(value: { [weak env] in env?.settings.settings.siteSearchShortcuts ?? [:] },
-                                         changed: { [weak self] _ in self?.showSheet() })
+      sheetObservation = StateObservation(value: { [weak env, weak app] in
+        SheetState(custom: env?.settings.settings.siteSearchShortcuts ?? [:], off: env?.settings.settings.siteSearchOff ?? [],
+                   accent: app?.palette.accent ?? .clear)
+      }, changed: { [weak self] _ in self?.showSheet() })
       showSheet()
     } else {
       let page = SettingsPage(app: app, id: "siteSearch") { [weak self] in self?.groups() ?? [] }
       self.page = page
       addSubview(page)
       findRow.edited = { [weak self] text in self?.found(text) }
+      findRow.turnAllOn = turnAllOn
     }
     addRow.sizeChanged = { [weak self, weak addRow] in if let addRow { self?.relayout(from: addRow) } }
   }
@@ -111,14 +128,11 @@ final class SiteSearchPreferences: NSView {
     // Rows no longer the sheet's (removed, or replaced by a saved change): a blur pending in one of them saves nothing.
     for (key, row) in keywordRows where !keep.contains(key) { row.dropped = true }
     keywordRows = keywordRows.filter { keep.contains($0.key) }
+    let off = env.settings.settings.siteSearchOff, accent = app.palette.accent
     let groups: [(title: String, rows: [BuiltInRow])] = SiteSearch.settingsGroups(matching: find).map { group in
-      (group.title, group.sites.map { site in
-        let row = builtInRows[site.keyword] ?? BuiltInRow(app: app, site: site)
-        row.replaced = custom[site.keyword] != nil
-        builtInRows[site.keyword] = row
-        return row
-      })
+      (group.title, group.sites.map { site in builtInRow(site, custom: custom, off: off, accent: accent) })
     }
+    turnAllOn.isHidden = SiteSearchKeywords.turnedOff(env.settings.settings).isEmpty
     sheet.show(own: own, builtIn: groups)
   }
 
@@ -145,16 +159,25 @@ final class SiteSearchPreferences: NSView {
       Settings.Group(title: "Built in", footer: "Search engines and popular sites with a search of their own.",
                          rows: [Settings.Row(title: "Find", custom: { _ in (findRow, findRow.height) })]),
     ]
+    let off = env.settings.settings.siteSearchOff, accent = app.palette.accent
+    findRow.showsTurnAllOn = !SiteSearchKeywords.turnedOff(env.settings.settings).isEmpty
     for group in SiteSearch.settingsGroups(matching: find) {
       groups.append(Settings.Group(title: group.title, rows: group.sites.map { site in
-        let replaced = custom[site.keyword] != nil
-        let row = builtInRows[site.keyword] ?? BuiltInRow(app: app, site: site)
-        row.replaced = replaced
-        builtInRows[site.keyword] = row
-        return Settings.Row(title: site.keyword, subtitle: replaced ? "replaced" : nil, custom: { width in (row, row.height(width: width)) })
+        let row = builtInRow(site, custom: custom, off: off, accent: accent)
+        let state = row.replaced ? "replaced" : off.contains(site.keyword) ? "off" : nil
+        return Settings.Row(title: site.keyword, subtitle: state, custom: { width in (row, row.height(width: width)) })
       }))
     }
     return groups
+  }
+
+  /// A built-in keyword's row, kept by its keyword, as the settings have it now.
+  private func builtInRow(_ site: SiteSearch, custom: [String: String], off: Set<String>, accent: NSColor) -> BuiltInRow {
+    let row = builtInRows[site.keyword] ?? BuiltInRow(app: app, site: site, settings: env.settings)
+    row.accent = accent
+    row.show(replaced: custom[site.keyword] != nil, off: off.contains(site.keyword))
+    builtInRows[site.keyword] = row
+    return row
   }
 
   override func layout() {
@@ -181,6 +204,7 @@ final class SiteSearchPreferences: NSView {
 
     let find: PrefSearchField
     private let addRow: AddRow
+    private let turnAllOn: RowButton
     private let ownLabel = Label(labelWithString: "Your keywords")
     private let ownCard = Card()
     private let ownScroll = NSScrollView()
@@ -199,8 +223,9 @@ final class SiteSearchPreferences: NSView {
     private var groupLabels: [String: Label] = [:]
     private var builtInHairlines: [CALayer] = []
 
-    init(app: AppState, addRow: AddRow) {
+    init(app: AppState, addRow: AddRow, turnAllOn: RowButton) {
       self.addRow = addRow
+      self.turnAllOn = turnAllOn
       find = PrefSearchField(app: app, placeholder: "Find a site or keyword")
       super.init(frame: .zero)
       for label in [ownLabel, builtInLabel] {
@@ -230,6 +255,7 @@ final class SiteSearchPreferences: NSView {
       find.compact = true
       find.identify("preferences.siteSearch.find")
       builtInCard.addSubview(find)
+      builtInCard.addSubview(turnAllOn)
       builtInCard.layer?.addSublayer(findHairline)
       builtInScroll.documentView = builtInColumn
       builtInColumn.wantsLayer = true
@@ -350,8 +376,15 @@ final class SiteSearchPreferences: NSView {
       let cardHeight = max(0, bounds.height - y)
       builtInCard.frame = CGRect(x: 0, y: y, width: width, height: cardHeight)
       // The find field with the row padding (14 × 10 pt, 24 pt high: a 44 pt row), a hairline under it.
+      // "Turn all on" after it, 8 pt away, while any built-in keyword is off.
       let fs = find.fittingSize
-      find.frame = CGRect(x: 14, y: 10, width: max(0, width - 28), height: fs.height)
+      var findEnd = width - 14
+      if !turnAllOn.isHidden {
+        let b = turnAllOn.size
+        turnAllOn.frame = CGRect(x: width - 14 - b.width, y: 10 + (fs.height - b.height) / 2, width: b.width, height: b.height)
+        findEnd = turnAllOn.frame.minX - 8
+      }
+      find.frame = CGRect(x: 14, y: 10, width: max(0, findEnd - 14), height: fs.height)
       let top = SiteSearchPreferences.rowHeight(fs.height)
       Self.hairline(findHairline, y: top, width: width, appearance: appearance)
       let scrollTop = top + 1
@@ -474,7 +507,7 @@ final class SiteSearchPreferences: NSView {
     private func showNote() {
       if let problem {
         note.show(problem.message, isProblem: true, id: "preferences.siteSearch.problem.\(entry.keyword)")
-      } else if let builtIn = SiteSearchKeywords.replacedBuiltIn(entry.keyword) {
+      } else if let builtIn = SiteSearchKeywords.replacedBuiltIn(entry.keyword), !settings.settings.siteSearchOff.contains(builtIn.keyword) {
         note.show("Replaces the built-in \(builtIn.name) keyword.", isProblem: false, id: "preferences.siteSearch.replaces.\(entry.keyword)")
       } else {
         note.hide()
@@ -517,11 +550,24 @@ final class SiteSearchPreferences: NSView {
   }
 
   /// "Built in"'s row (`SiteSearchField(text: $find, …).settingsRowPadding()`): one field across the card, finding as it's
-  /// typed in; ↩ and leaving it do nothing.
+  /// typed in; ↩ and leaving it do nothing. While any built-in keyword is off, "Turn all on" after it, 8 pt away.
   final class FindRow: NSView {
     private let field = Field(placeholder: "Find a site or keyword", label: "Find a built-in keyword", id: "preferences.siteSearch.find",
                               commitsOnBlur: false)
     var edited: ((String) -> Void)?
+    var turnAllOn: RowButton? {
+      didSet {
+        oldValue?.removeFromSuperview()
+        if let turnAllOn { addSubview(turnAllOn) }
+        showTurnAllOn()
+      }
+    }
+    var showsTurnAllOn = false { didSet { if showsTurnAllOn != oldValue { showTurnAllOn() } } }
+
+    private func showTurnAllOn() {
+      turnAllOn?.isHidden = !showsTurnAllOn
+      needsLayout = true
+    }
 
     override init(frame: NSRect) {
       super.init(frame: frame)
@@ -542,8 +588,64 @@ final class SiteSearchPreferences: NSView {
     override func layout() {
       super.layout()
       let inner = bounds.insetBy(dx: 14, dy: 10)
-      field.frame = CGRect(x: inner.minX, y: inner.minY, width: inner.width, height: 24)
+      var end = inner.maxX
+      if let turnAllOn, !turnAllOn.isHidden {
+        let b = turnAllOn.size
+        turnAllOn.frame = CGRect(x: inner.maxX - b.width, y: inner.minY + (24 - b.height) / 2, width: b.width, height: b.height)
+        end = turnAllOn.frame.minX - 8
+      }
+      field.frame = CGRect(x: inner.minX, y: inner.minY, width: max(0, end - inner.minX), height: 24)
     }
+  }
+
+  /// A row's button (`SettingsButton`, `.simple(.secondary, slim: true)`): its title in 13 pt, the secondary colour at
+  /// 30 %, 20 % hovered; disabled at half opacity with no hover fill and no press. "Add" and "Turn all on".
+  final class RowButton: StandardButton {
+    private let label = Label(labelWithString: "")
+
+    static func make(title: String, id: String) -> RowButton {
+      let button = RowButton()
+      button.label.font = Settings.titleFont
+      button.label.stringValue = title
+      button.content.addSubview(button.label)
+      button.color = NSColor.secondaryLabelColor.opacity(0.3)
+      button.hoveredColor = NSColor.secondaryLabelColor.opacity(0.2)
+      button.setAccessibilityLabel(title)
+      button.setAccessibilityIdentifier(id)
+      ViewAnchors.tag(button, id)
+      return button
+    }
+
+    /// `.disabled(!enabled)`: at half opacity (`StandardButtonStyle.disabledOpacity`), no hover fill, no press.
+    func enable(_ enabled: Bool) {
+      alphaValue = enabled ? 1 : 0.5
+      scaleAmount = enabled ? 0.97 : nil
+      animatesHover = enabled
+      hoveredColor = NSColor.secondaryLabelColor.opacity(enabled ? 0.2 : 0.3)
+      setAccessibilityEnabled(enabled)
+      isEnabled = enabled
+    }
+
+    /// The label's 4 pt each side, then the style's 10 × 2 pt (slim).
+    var size: CGSize {
+      let s = label.intrinsicContentSize
+      return CGSize(width: ceil(s.width - 4) + 8 + 20, height: ceil(s.height) + 4)
+    }
+
+    override func layout() {
+      super.layout()
+      let s = label.intrinsicContentSize
+      label.frame = CGRect(x: (bounds.width - s.width) / 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+    }
+
+    /// The first click into a window that isn't key (or with Dew behind) presses it.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    // Pointer action: none — a button
+    override func mouseDown(with event: NSEvent) { if isEnabled { super.mouseDown(with: event) } }
+    // Pointer action: none — a button
+    override func mouseDragged(with event: NSEvent) { if isEnabled { super.mouseDragged(with: event) } }
+    // Pointer action: none — a button
+    override func mouseUp(with event: NSEvent) { if isEnabled { super.mouseUp(with: event) } }
   }
 
   /// The row that adds one: the keyword and address fields and "Add" (greyed until both are filled); a keyword that
@@ -553,30 +655,20 @@ final class SiteSearchPreferences: NSView {
     private let keyword = Field(placeholder: "Keyword", label: "New keyword", id: "preferences.siteSearch.new.keyword", commitsOnBlur: false)
     private let address = Field(placeholder: SiteSearchPreferences.addressPlaceholder, label: "New keyword's address",
                                 id: "preferences.siteSearch.new.address", commitsOnBlur: false)
-    private let add: AddButton
-    private let addLabel = Label(labelWithString: "Add")
+    private let add = RowButton.make(title: "Add", id: "preferences.button.siteSearch.add")
     private let note = Note()
     private var problem: SiteSearchKeywords.Problem?
     var sizeChanged: (() -> Void)?
 
     init(app: AppState, settings: CommandSettingsStore) {
       self.settings = settings
-      add = AddButton()
       super.init(frame: .zero)
       for field in [keyword, address] {
         field.commit = { [weak self, weak field] in self?.add(from: field) }
         field.edited = { [weak self] in self?.edited() }
         addSubview(field)
       }
-      addLabel.font = Settings.titleFont
-      add.content.addSubview(addLabel)
-      // `SettingsButton`: `.simple(.secondary, slim: true)`, the colour at 30 %, 20 % hovered.
-      add.color = NSColor.secondaryLabelColor.opacity(0.3)
-      add.hoveredColor = NSColor.secondaryLabelColor.opacity(0.2)
       add.action = { [weak self] in self?.add(from: nil) }
-      add.setAccessibilityLabel("Add")
-      add.setAccessibilityIdentifier("preferences.button.siteSearch.add")
-      ViewAnchors.tag(add, "preferences.button.siteSearch.add")
       addSubview(add)
       addSubview(note)
       note.hide()
@@ -592,16 +684,8 @@ final class SiteSearchPreferences: NSView {
       !keyword.value.trimmingCharacters(in: .whitespaces).isEmpty && !address.value.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
-    /// `.disabled(!canAdd)`: at half opacity (`StandardButtonStyle.disabledOpacity`), no hover fill, no press.
-    private func refreshButton() {
-      let enabled = canAdd
-      add.alphaValue = enabled ? 1 : 0.5
-      add.scaleAmount = enabled ? 0.97 : nil
-      add.animatesHover = enabled
-      add.hoveredColor = NSColor.secondaryLabelColor.opacity(enabled ? 0.2 : 0.3)
-      add.setAccessibilityEnabled(enabled)
-      add.isEnabled = enabled
-    }
+    /// Greyed until both fields are filled.
+    private func refreshButton() { add.enable(canAdd) }
 
     /// `.onChange(of: keyword / address) { problem = nil }`.
     private func edited() {
@@ -632,24 +716,6 @@ final class SiteSearchPreferences: NSView {
       }
     }
 
-    /// "Add": disabled, a click does nothing to it (no pressed fill).
-    final class AddButton: StandardButton {
-      /// The first click into a window that isn't key (or with Dew behind) presses it.
-      override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-      // Pointer action: none — a button
-      override func mouseDown(with event: NSEvent) { if isEnabled { super.mouseDown(with: event) } }
-      // Pointer action: none — a button
-      override func mouseDragged(with event: NSEvent) { if isEnabled { super.mouseDragged(with: event) } }
-      // Pointer action: none — a button
-      override func mouseUp(with event: NSEvent) { if isEnabled { super.mouseUp(with: event) } }
-    }
-
-    private var buttonSize: CGSize {
-      let s = addLabel.intrinsicContentSize
-      // The label's 4 pt each side, then the style's 10 × 2 pt (slim).
-      return CGSize(width: ceil(s.width - 4) + 8 + 20, height: ceil(s.height) + 4)
-    }
-
     func height(width: CGFloat) -> CGFloat {
       SiteSearchPreferences.rowHeight(24 + (note.isHidden ? 0 : 5 + note.height(width: width - 28)))
     }
@@ -657,13 +723,11 @@ final class SiteSearchPreferences: NSView {
     override func layout() {
       super.layout()
       let inner = bounds.insetBy(dx: 14, dy: 10)
-      let b = buttonSize
+      let b = add.size
       keyword.frame = CGRect(x: inner.minX, y: inner.minY, width: SiteSearchPreferences.keywordWidth, height: 24)
       let addressX = keyword.frame.maxX + 8
       address.frame = CGRect(x: addressX, y: inner.minY, width: max(0, inner.maxX - b.width - 8 - addressX), height: 24)
       add.frame = CGRect(x: inner.maxX - b.width, y: inner.minY + (24 - b.height) / 2, width: b.width, height: b.height)
-      let s = addLabel.intrinsicContentSize
-      addLabel.frame = CGRect(x: (b.width - s.width) / 2, y: (b.height - s.height) / 2, width: s.width, height: s.height)
       if !note.isHidden {
         note.frame = CGRect(x: inner.minX, y: inner.minY + 24 + 5, width: inner.width, height: note.height(width: inner.width))
       }
@@ -671,17 +735,27 @@ final class SiteSearchPreferences: NSView {
   }
 
   /// A built-in keyword: its chip (92 pt column), then 8 + 8 pt, its site's name and, replaced, "Replaced by your “yt”
-  /// keyword." (the row at 50 %).
+  /// keyword."; at the trailing edge, 8 pt after the text, Settings' switch (`SettingsSwitch`), on while the keyword
+  /// works. Turned off or replaced, the chip's keyword and the name are in the secondary ink; replaced, there's no switch
+  /// (theirs decides what the keyword does).
   final class BuiltInRow: NSView {
     private let site: SiteSearch
+    private let settings: CommandSettingsStore
     private let chip = StillLayer()
     private let chipLabel = Label(labelWithString: "")
     private let title = Label(labelWithString: "")
     private let subtitle = WrapLabel(wrappingLabelWithString: "")
-    var replaced = false { didSet { if replaced != oldValue { update() } } }
+    private let toggle = SettingsSwitch()
+    private(set) var replaced = false
+    private(set) var off = false
+    /// The page's accent, for the switch (set before the row is first laid out, and again when it changes).
+    var accent: NSColor = .controlAccentColor {
+      didSet { if accent != oldValue { SettingsSwitch.tint(accent, toggle) } }
+    }
 
-    init(app: AppState, site: SiteSearch) {
+    init(app: AppState, site: SiteSearch, settings: CommandSettingsStore) {
       self.site = site
+      self.settings = settings
       super.init(frame: .zero)
       wantsLayer = true
       layer?.addSublayer(chip)
@@ -693,6 +767,20 @@ final class SiteSearchPreferences: NSView {
       addSubview(title)
       subtitle.font = Settings.subtitleFont
       addSubview(subtitle)
+      toggle.controlSize = .small
+      SettingsSwitch.tint(accent, toggle)
+      let keyword = site.keyword
+      let target = SettingsRowView.ActionTarget { [weak toggle] in
+        guard let toggle else { return }
+        settings.settings.setBuiltInSiteSearch(keyword: keyword, on: toggle.state == .on)
+      }
+      toggle.target = target
+      toggle.action = #selector(SettingsRowView.ActionTarget.run)
+      objc_setAssociatedObject(toggle, "dew.action", target, .OBJC_ASSOCIATION_RETAIN)
+      toggle.setAccessibilityLabel("\(site.keyword), \(site.name)")
+      AccessibilityFixes.setIdentifier("preferences.siteSearch.builtIn.\(site.keyword).switch", on: toggle)
+      ViewAnchors.tag(toggle, "preferences.siteSearch.builtIn.\(site.keyword).switch")
+      addSubview(toggle)
       setAccessibilityElement(true)
       setAccessibilityRole(.group)
       setAccessibilityIdentifier("preferences.siteSearch.builtIn.\(site.keyword)")
@@ -705,18 +793,31 @@ final class SiteSearchPreferences: NSView {
 
     override var isFlipped: Bool { true }
 
+    func show(replaced: Bool, off: Bool) {
+      guard replaced != self.replaced || off != self.off else { return }
+      self.replaced = replaced
+      self.off = off
+      update()
+    }
+
     private func update() {
       subtitle.stringValue = replaced ? "Replaced by your “\(site.keyword)” keyword." : ""
       subtitle.isHidden = !replaced
-      alphaValue = replaced ? 0.5 : 1
+      toggle.isHidden = replaced
+      toggle.state = off ? .off : .on
       setAccessibilityLabel(([site.keyword, site.name] + (replaced ? [subtitle.stringValue] : [])).joined(separator: ", "))
       needsLayout = true
     }
 
     private var textX: CGFloat { 14 + SiteSearchPreferences.keywordWidth + 8 + 8 }
 
+    /// Where the text ends: 8 pt before the switch, or the row's padding when there's none.
+    private func textEnd(_ width: CGFloat) -> CGFloat {
+      width - 14 - (toggle.isHidden ? 0 : toggle.intrinsicContentSize.width + 8)
+    }
+
     private func subtitleHeight(_ width: CGFloat) -> CGFloat {
-      subtitle.isHidden ? 0 : ceil(subtitle.sizeThatFits(NSSize(width: max(0, width - textX - 8 - 14) + 4, height: .greatestFiniteMagnitude)).height)
+      subtitle.isHidden ? 0 : ceil(subtitle.sizeThatFits(NSSize(width: max(0, textEnd(width) - textX) + 4, height: .greatestFiniteMagnitude)).height)
     }
 
     func height(width: CGFloat) -> CGFloat {
@@ -728,20 +829,24 @@ final class SiteSearchPreferences: NSView {
       super.layout()
       let appearance = effectiveAppearance
       let inner = bounds.insetBy(dx: 14, dy: 10)
+      let ink = replaced || off ? Settings.secondaryText : NSColor.labelColor
       // The chip: 12 pt monospaced medium, 8 pt each side, 24 pt high, primary 7 % (r6), at the column's leading edge.
       let c = chipLabel.intrinsicContentSize
       let chipRect = CGRect(x: inner.minX, y: (bounds.height - 24) / 2, width: ceil(c.width - 4) + 16, height: 24)
       Shapes.fill(chip, chipRect, radius: 6)
       chip.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
-      chipLabel.textColor = .labelColor
+      chipLabel.textColor = ink
       chipLabel.frame = CGRect(x: chipRect.minX + 8 - 2, y: chipRect.midY - c.height / 2, width: c.width, height: c.height)
+      // The switch, centred on the row.
+      let sw = toggle.intrinsicContentSize
+      toggle.frame = CGRect(x: inner.maxX - sw.width, y: (bounds.height - sw.height) / 2, width: sw.width, height: sw.height)
       // `SettingsRowText`: the title, and 3 pt under it the subtitle (grey).
       let t = title.intrinsicContentSize
       let sh = subtitleHeight(bounds.width)
       let textHeight = ceil(t.height) + (subtitle.isHidden ? 0 : 3 + sh)
       var y = (bounds.height - textHeight) / 2
-      let textWidth = max(0, inner.maxX - 8 - textX)
-      title.textColor = .labelColor
+      let textWidth = max(0, textEnd(bounds.width) - textX)
+      title.textColor = ink
       title.frame = CGRect(x: textX - 2, y: y, width: min(t.width, textWidth + 4), height: ceil(t.height))
       y += ceil(t.height) + 3
       if !subtitle.isHidden {

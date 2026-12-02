@@ -160,6 +160,15 @@ with `[searchTerms]` or `%s`). A keyword is 2 or more letters or digits, its add
 placeholder; one named as a built-in keyword replaces it. Only Tab (or its row)
 enters it: "yt music" stays a search.
 
+**Turning a built-in one off** (2026-12-01). Each Built in row in Settings › General › Site Search has a switch; off,
+the keyword is saved in `siteSearchOff` in `commands.json` and Dew's Site Search for that site is gone: the keyword
+does nothing on Tab (a grey completion gets Tab instead), "Search <site>" leaves the top rows by keyword and by name,
+the site's page rows offer no Site Search (Tab completes their address), and the site's search learned from history
+doesn't stand in for it. Its keyword stays out of learned ones. A web app's own scope (YouTube, GitHub) isn't Site
+Search and stays. One of yours with the same name works whether Dew's is on or off, and removing yours leaves Dew's as
+it was. "Turn all on", after the Built in find field while any is off, turns every one on again (yours stay). Search
+results pages of a turned-off site still count as search pages for preloading (`builtInSearchTemplates`).
+
 **Every website.** Tab on any website's page row searches that site (`SiteSearch+Sites.swift`), with, best first: a
 built-in or your keyword for it; the site's own search, learned from your history (a page address with a search
 parameter, as `www.discogs.com/search?q=…`, so a site is added once you've searched there; its

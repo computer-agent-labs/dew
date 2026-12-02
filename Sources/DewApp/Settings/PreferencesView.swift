@@ -851,10 +851,11 @@ final class PreferencesView: NSView {
 /// downloads, quitting, hints), Search (the engines, Site Search, the blur) and Look (the theme, animations, the top bar).
 @MainActor
 enum GeneralPreferences {
-  /// `GeneralPreferencesView.siteSearchValue`: beside Site Search's chevron, how many keywords are the person's own;
-  /// nothing while there are only the built-in ones.
-  static func siteSearchValue(_ own: Int) -> String? {
-    own == 0 ? nil : "\(own) of your own"
+  /// `GeneralPreferencesView.siteSearchValue`: beside Site Search's chevron, how many keywords are the person's own and
+  /// how many built-in ones are turned off ("2 of your own, 1 off"); nothing while neither.
+  static func siteSearchValue(_ own: Int, off: Int) -> String? {
+    let parts = (own == 0 ? [] : ["\(own) of your own"]) + (off == 0 ? [] : ["\(off) off"])
+    return parts.isEmpty ? nil : parts.joined(separator: ", ")
   }
 
   /// Basics' "Nightly updates" (`GeneralPreferencesView`): only in builds that carry a beta feed
@@ -942,7 +943,8 @@ enum GeneralPreferences {
             pick: { settings.settings.preferredSearchEngine = engines[$0] })),
           // `SettingsLinkRow`: on to Site Search, its own keywords' count beside the chevron.
           Settings.Row(title: "Site Search", subtitle: "Type a keyword, then Tab, to search one site: “yt” for YouTube.",
-                           control: .link(value: siteSearchValue(settings.settings.siteSearchShortcuts.count), id: "general.siteSearch") {
+                           control: .link(value: siteSearchValue(settings.settings.siteSearchShortcuts.count,
+                                                           off: SiteSearchKeywords.turnedOff(settings.settings).count), id: "general.siteSearch") {
                              navigate(.siteSearch)
                            }),
           Settings.Row(title: "Blur behind Lazy Search", subtitle: "Softens the page behind it, so you can focus on the search.",

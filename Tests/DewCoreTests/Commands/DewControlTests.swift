@@ -225,6 +225,24 @@ final class DewControlTests: XCTestCase {
     XCTAssertEqual(env.settings.settings.siteSearchShortcuts, [:])
   }
 
+  /// `dew settings` turns Dew's own keywords off and on (`site-search-built-in`): its list is the ones turned off, and an
+  /// item with no value is on.
+  func testBuiltInSiteSearchKeywordsTurnOffAndOn() throws {
+    let (env, _) = environment()
+    XCTAssertEqual(try DewSettings.setItem("site-search-built-in", "YT", to: "off", env: env), "off")
+    XCTAssertEqual(try DewSettings.setItem("site-search-built-in", "gh", to: "false", env: env), "off")
+    XCTAssertEqual(env.settings.settings.siteSearchOff, ["yt", "gh"])
+    XCTAssertEqual(DewSettings.setting("site-search-built-in")?.list?.items(env).map(\.name), ["yt", "gh"], "in Settings' order")
+    XCTAssertEqual(try DewSettings.item("site-search-built-in", "gh", env: env), "off")
+    XCTAssertEqual(try DewSettings.setItem("site-search-built-in", "gh", to: "on", env: env), "", "on: no longer in the list")
+    XCTAssertEqual(try DewSettings.setItem("site-search-built-in", "yt", to: "", env: env), "")
+    XCTAssertEqual(env.settings.settings.siteSearchOff, [])
+    XCTAssertThrowsError(try DewSettings.setItem("site-search-built-in", "hn", to: "off", env: env)) { error in
+      XCTAssertEqual(error as? DewSettingError, .invalidItem(key: "site-search-built-in", item: "hn", reason: "Dew has no built-in keyword hn."))
+    }
+    XCTAssertThrowsError(try DewSettings.setItem("site-search-built-in", "gh", to: "sometimes", env: env))
+  }
+
   // MARK: What a page or workspace named on the command line means
 
   private let home = UUID(uuidString: "A1B2C3D4-0000-4000-8000-000000000001")!

@@ -394,6 +394,48 @@ extension UISuites {
     // Settings › AI's rows and sheets: the AI settings' tests.
     s.addTests(at: "settings.ai")
 
+    // Settings › General › Site Search: a Built in row's switch turns Dew's own keyword off and on, and "Turn all on"
+    // (shown only while one is off) turns every one back on, leaving the person's own keywords alone.
+    s.test("settings: Site Search's Built in switches turn a keyword off; Turn all on puts them all back", requires: shell) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let saved = (env.settings.settings.siteSearchShortcuts, env.settings.settings.siteSearchOff)
+      ctx.onCleanup {
+        env.modals.dismiss()
+        env.settings.settings.siteSearchShortcuts = saved.0
+        env.settings.settings.siteSearchOff = saved.1
+      }
+      env.settings.settings.siteSearchShortcuts = ["hn": "https://hn.algolia.com/?q=%s"]
+      env.settings.settings.siteSearchOff = []
+      env.modals.present(.accountPreferences(.siteSearch))
+      let list = "preferences.siteSearch.list"
+      let turnAllOn = "preferences.button.siteSearch.turnAllOn"
+      _ = try await ctx.visibleControl("preferences.siteSearch.builtIn.gh", in: w, "GitHub's row", scrollingIn: list)
+      ctx.expect(E2EViewFrames.frame(turnAllOn, in: w) == nil, "no Turn all on while every one is on")
+      for keyword in ["gh", "rd"] {
+        let f = try await ctx.visibleControl("preferences.siteSearch.builtIn.\(keyword).switch", in: w, "\(keyword)'s switch",
+                                             scrollingIn: list)
+        await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
+        try await ctx.waitUntil("\(keyword) off", timeout: 2) { env.settings.settings.siteSearchOff.contains(keyword) }
+      }
+      ctx.expectEqual(env.settings.settings.siteSearchOff, ["gh", "rd"], "both off")
+      ctx.expect(SiteSearch.match("gh", custom: env.settings.settings.siteSearchShortcuts,
+                                  off: env.settings.settings.siteSearchOff) == nil, "gh matches nothing")
+      await ctx.sleep(0.5)  // the switches' knobs settle
+      ctx.capture(w, "settings-site-search/gh-rd-off")
+      // On again with its own switch.
+      let rd = try await ctx.visibleControl("preferences.siteSearch.builtIn.rd.switch", in: w, "rd's switch", scrollingIn: list)
+      await E2EInput.click(at: NSPoint(x: rd.midX, y: rd.midY), in: w)
+      try await ctx.waitUntil("rd on again", timeout: 2) { env.settings.settings.siteSearchOff == ["gh"] }
+      let all = try await ctx.visibleControl(turnAllOn, in: w, "Turn all on", scrollingIn: list)
+      await E2EInput.click(at: NSPoint(x: all.midX, y: all.midY), in: w)
+      try await ctx.waitUntil("all on", timeout: 2) { env.settings.settings.siteSearchOff.isEmpty }
+      try await ctx.waitUntil("Turn all on gone", timeout: 2) { E2EViewFrames.frame(turnAllOn, in: w) == nil }
+      ctx.expectEqual(env.settings.settings.siteSearchShortcuts, ["hn": "https://hn.algolia.com/?q=%s"], "yours untouched")
+      ctx.capture(w, "settings-site-search/all-on")
+    }
+
     // Settings › Advanced "High refresh rate" (`HighRefreshRate`): a menu of Off, Always and When plugged in, When plugged
     // in on a Mac that never chose. A pick that changes the rate switches open pages at once on an
     // engine with Chromium patch 0027 and asks for a restart without it, as the switch did.

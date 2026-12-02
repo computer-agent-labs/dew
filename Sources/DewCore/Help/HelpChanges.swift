@@ -50,6 +50,7 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
   /// The line for Dew Agent (the changes it lists, and a setting change's result), which proposes the old value to undo it: the
   /// person's text whole, quoted and labelled (`quoted`).
   public var fullLine: String {
+    if let item, isOnOff { return "\(title) built-in \(item): \(from.isEmpty ? "on" : from) → \(to.isEmpty ? "on" : to)" }
     if let item { return "\(title) \(item): \(from.isEmpty ? "none of theirs" : from) → \(to.isEmpty ? "removed" : to)" }
     return isPersonsText ? "\(section) › \(title): \(Self.quoted(from)) → \(Self.quoted(to))" : "\(section) › \(title): \(Self.word(from)) → \(Self.word(to))"
   }
@@ -62,6 +63,10 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
   /// The setting as the person reads it, a list's item by name ("Site Search › yt"): in a toast that says what changed.
   public var shownName: String { item.map { "\(title) › \($0)" } ?? title }
 
+  /// One of Dew's own items turned off or on (`DewSettingList.noValue`: `site-search-built-in`), not one of the person's
+  /// with a value of its own: the card shows no value under it.
+  public var isOnOff: Bool { item != nil && key == DewSettings.builtInSiteSearchKey }
+
   /// A list item's value in words: the site a Site Search keyword searches (`DewSettings.itemWord`).
   public func itemWord(_ value: String) -> String { DewSettings.itemWord(value, key: key, item: item ?? "") }
 
@@ -69,14 +74,16 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
   /// keywords" (`past`: "Added…", the toast's). Nil for any other card.
   public static func itemSummary(_ changes: [HelpSettingChange], past: Bool = false) -> String? {
     guard let first = changes.first, let names = DewSettings.itemNames[first.key], let verb = itemVerb(changes) else { return nil }
-    let said = past ? ["Add": "Added", "Remove": "Removed"][verb] ?? "Changed" : verb
+    let said = past ? ["Add": "Added", "Remove": "Removed", "Turn off": "Turned off", "Turn on": "Turned on"][verb] ?? "Changed" : verb
     return changes.count == 1 ? "\(said) a \(first.title) \(names.one)" : "\(said) \(changes.count) \(first.title) \(names.many)"
   }
 
-  /// The card's main button for one list's items alone: Add, Remove, or Change for a change or a mix. Nil for any other.
+  /// The card's main button for one list's items alone: Add, Remove, or Change for a change or a mix; Dew's own turned
+  /// Turn off or Turn on. Nil for any other.
   public static func itemVerb(_ changes: [HelpSettingChange]) -> String? {
     guard let first = changes.first, changes.allSatisfy({ $0.key == first.key && $0.item != nil }) else { return nil }
     let kinds = Set(changes.compactMap(\.itemChange))
+    if first.isOnOff { return kinds == [.add] ? "Turn off" : kinds == [.remove] ? "Turn on" : "Change" }
     return kinds == [.add] ? "Add" : kinds == [.remove] ? "Remove" : "Change"
   }
 

@@ -1123,11 +1123,12 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(400))
       case .prefssitesearch, .prefssitesearchdark:
         // Settings › General › Site Search in the Light (or Dark) theme, with two keywords of the person's own: one new,
-        // one that replaces a built-in keyword.
+        // one that replaces a built-in keyword; and Dew's own "maps" turned off.
         app.preferences.colorScheme = self == .prefssitesearchdark ? .dark : .light
         app.updatePalette()
         if let env = app.commandSystem?.env {
           env.settings.settings.siteSearchShortcuts = ["hn": "https://hn.algolia.com/?q=%s", "yt": "https://music.youtube.com/search?q=%s"]
+          env.settings.settings.siteSearchOff = ["maps"]
           env.modals.present(.accountPreferences(.siteSearch))
         }
         try? await Task.sleep(for: .milliseconds(500))

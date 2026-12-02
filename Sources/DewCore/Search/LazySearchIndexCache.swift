@@ -184,8 +184,8 @@ public final class LazySearchIndexCache {
 
   private var siteIndexHistory = ArrayIdentity<HistoryEntry>()
   private var siteIndexValue: SiteSearch.SiteIndex?
-  private var learnedSitesCache: (history: ArrayIdentity<HistoryEntry>, customKeys: Set<String>, sites: [SiteSearch])?
-  private var modeSitesCache: (history: ArrayIdentity<HistoryEntry>, custom: [String: String], entries: [(site: SiteSearch, lowerName: String)])?
+  private var learnedSitesCache: (history: ArrayIdentity<HistoryEntry>, customKeys: Set<String>, off: Set<String>, sites: [SiteSearch])?
+  private var modeSitesCache: (history: ArrayIdentity<HistoryEntry>, custom: [String: String], off: Set<String>, entries: [(site: SiteSearch, lowerName: String)])?
 
   /// Sites' names and searches (`SiteSearch.SiteIndex`) for `history`, when built for it already (`prewarmIndexes`).
   public func siteIndex(for history: [HistoryEntry]) -> SiteSearch.SiteIndex? {
@@ -194,41 +194,42 @@ public final class LazySearchIndexCache {
 
   /// Sites learned from `history`, cached across presentations while `history` and custom shortcut keys stay unchanged.
   func learnedSiteSearches(for history: [HistoryEntry], siteIndex: @autoclosure () -> SiteSearch.SiteIndex,
-                           customShortcuts: [String: String], useCache: Bool = true) -> [SiteSearch] {
+                           customShortcuts: [String: String], off: Set<String> = [], useCache: Bool = true) -> [SiteSearch] {
     let customKeys = Set(customShortcuts.keys)
     let matchesPrewarmed = useCache && siteIndexValue != nil && siteIndexHistory.matches(history)
     if matchesPrewarmed, let cached = learnedSitesCache,
-       cached.history.matches(history), cached.customKeys == customKeys {
+       cached.history.matches(history), cached.customKeys == customKeys, cached.off == off {
       return cached.sites
     }
+    // Every built-in keyword stays taken, a turned-off one too: it does nothing, never another site's search.
     let taken = Set(SiteSearch.builtIn.map(\.keyword)).union(customKeys)
     let resolvedIndex = (matchesPrewarmed ? siteIndexValue : nil) ?? siteIndex()
-    let sites = resolvedIndex.learned(taken: taken)
-    if matchesPrewarmed { learnedSitesCache = (ArrayIdentity(history), customKeys, sites) }
+    let sites = resolvedIndex.learned(taken: taken, off: off)
+    if matchesPrewarmed { learnedSitesCache = (ArrayIdentity(history), customKeys, off, sites) }
     return sites
   }
 
   /// Merged built-in, custom, and learned Site Searches with pre-lowercased names, cached across presentations while
   /// `history` and custom shortcuts stay unchanged.
   func modeSiteSearches(for history: [HistoryEntry], siteIndex: @autoclosure () -> SiteSearch.SiteIndex,
-                        customShortcuts: [String: String], useCache: Bool = true) -> [(site: SiteSearch, lowerName: String)] {
+                        customShortcuts: [String: String], off: Set<String> = [], useCache: Bool = true) -> [(site: SiteSearch, lowerName: String)] {
     let matchesPrewarmed = useCache && siteIndexValue != nil && siteIndexHistory.matches(history)
     if matchesPrewarmed, let cached = modeSitesCache,
-       cached.history.matches(history), cached.custom == customShortcuts {
+       cached.history.matches(history), cached.custom == customShortcuts, cached.off == off {
       return cached.entries
     }
-    var sites = SiteSearch.builtIn.filter { customShortcuts[$0.keyword] == nil }
+    var sites = SiteSearch.builtIn.filter { customShortcuts[$0.keyword] == nil && !off.contains($0.keyword) }
     sites += customShortcuts.keys.sorted().compactMap { SiteSearch.match($0, custom: customShortcuts) }
     var keywords = Set(sites.map(\.keyword))
     var names = Set(sites.map { $0.name.lowercased() })
-    for learned in learnedSiteSearches(for: history, siteIndex: siteIndex(), customShortcuts: customShortcuts, useCache: useCache) {
+    for learned in learnedSiteSearches(for: history, siteIndex: siteIndex(), customShortcuts: customShortcuts, off: off, useCache: useCache) {
       if !keywords.contains(learned.keyword) && names.insert(learned.name.lowercased()).inserted {
         keywords.insert(learned.keyword)
         sites.append(learned)
       }
     }
     let entries = sites.map { ($0, $0.name.lowercased()) }
-    if matchesPrewarmed { modeSitesCache = (ArrayIdentity(history), customShortcuts, entries) }
+    if matchesPrewarmed { modeSitesCache = (ArrayIdentity(history), customShortcuts, off, entries) }
     return entries
   }
 

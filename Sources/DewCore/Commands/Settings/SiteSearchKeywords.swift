@@ -88,6 +88,11 @@ public enum SiteSearchKeywords {
     return SiteSearch.builtIn.first { $0.keyword == keyword }
   }
 
+  /// Dew's own keywords turned off, in Settings' order.
+  public static func turnedOff(_ settings: CommandSettings) -> [SiteSearch] {
+    settings.siteSearchOff.isEmpty ? [] : SiteSearch.builtIn.filter { settings.siteSearchOff.contains($0.keyword) }
+  }
+
   /// The site an address searches, named as Lazy Search's chip names it.
   public static func siteName(_ address: String) -> String {
     SearchEngine.custom(address).name
@@ -106,9 +111,16 @@ extension CommandSettings {
     return nil
   }
 
-  /// Removes one of the person's keywords; a built-in one it replaced works again.
+  /// Removes one of the person's keywords; a built-in one it replaced works again, unless it's turned off.
   public mutating func removeSiteSearch(keyword: String) {
     siteSearchShortcuts[keyword] = nil
+  }
+
+  /// Turns one of Dew's own keywords off or on again (Settings' Built in switch). A keyword that isn't one does nothing.
+  public mutating func setBuiltInSiteSearch(keyword: String, on: Bool) {
+    let keyword = SiteSearchKeywords.normalizedKeyword(keyword)
+    guard SiteSearchKeywords.replacedBuiltIn(keyword) != nil else { return }
+    if on { siteSearchOff.remove(keyword) } else { siteSearchOff.insert(keyword) }
   }
 }
 

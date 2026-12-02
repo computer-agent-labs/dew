@@ -107,10 +107,10 @@ public final class LazySearchModel {
   @ObservationIgnored private var actuallyVisitedAppCache: [String: Bool] = [:]
   /// Set when live history changes while the bar is open (e.g. a delayed SPA title just wrote to `HistoryIndex`).
   @ObservationIgnored private var usesLiveAppHistory = false
-  @ObservationIgnored private var learnedSiteSearchesCache: (customKeys: Set<String>, sites: [SiteSearch])?
+  @ObservationIgnored private var learnedSiteSearchesCache: (customKeys: Set<String>, off: Set<String>, sites: [SiteSearch])?
   @ObservationIgnored private var siteIndexCache: SiteSearch.SiteIndex?
   @ObservationIgnored private var siteSearchByHost: [String: SiteSearch?] = [:]
-  @ObservationIgnored private var modeSiteSearchesCache: (custom: [String: String], entries: [(site: SiteSearch, lowerName: String)])?
+  @ObservationIgnored private var modeSiteSearchesCache: (custom: [String: String], off: Set<String>, entries: [(site: SiteSearch, lowerName: String)])?
 
   /// The web apps of the catalog you've been to (their hosts or a team's subdomain, as acme.slack.com), once a
   /// presentation: their rows are offered by name.
@@ -178,11 +178,11 @@ public final class LazySearchModel {
   /// Merged built-in, custom, and learned Site Searches with pre-lowercased names, cached across presentations while
   /// history and custom shortcuts stay unchanged.
   var modeSiteSearches: [(site: SiteSearch, lowerName: String)] {
-    let custom = env.settings.settings.siteSearchShortcuts
-    if let cached = modeSiteSearchesCache, cached.custom == custom { return cached.entries }
+    let custom = env.settings.settings.siteSearchShortcuts, off = env.settings.settings.siteSearchOff
+    if let cached = modeSiteSearchesCache, cached.custom == custom, cached.off == off { return cached.entries }
     let entries = env.lazySearchCache.modeSiteSearches(for: snapshot.history, siteIndex: self.siteIndex,
-                                                       customShortcuts: custom, useCache: canUseCachedSiteSearch)
-    modeSiteSearchesCache = (custom, entries)
+                                                       customShortcuts: custom, off: off, useCache: canUseCachedSiteSearch)
+    modeSiteSearchesCache = (custom, off, entries)
     return entries
   }
   /// The places in a web app you've been, most used first (its scope's rows).
@@ -1832,7 +1832,7 @@ extension LazySearchModel {
     }
     guard let url = option.url, ["http", "https"].contains(url.scheme ?? ""), let host = url.host()?.lowercased(), host.contains(".") else { return nil }
     if let cached = siteSearchByHost[host] { return cached }
-    let custom = env.settings.settings.siteSearchShortcuts
+    let custom = env.settings.settings.siteSearchShortcuts, off = env.settings.settings.siteSearchOff
     // Yours first, then a built-in one for this very host, then one learned on it, then a built-in one for the site
     // the host is part of (en.wikipedia.org). Yours takes a built-in's place only when it searches that same site:
     // your "wiki" for wiki.acme.com never shows on Wikipedia's pages.
@@ -1841,22 +1841,28 @@ extension LazySearchModel {
             SiteSearch.builtIn(forHost: SiteSearch.host(yours.engine.searchURLTemplate) ?? "") == builtIn else { return builtIn }
       return yours
     }
+    // A built-in one turned off is no search for its site, unless yours takes its place.
+    func usable(_ builtIn: SiteSearch) -> SiteSearch? {
+      let site = yoursInstead(builtIn)
+      return site == builtIn && off.contains(builtIn.keyword) ? nil : site
+    }
     let site = custom.keys.sorted().compactMap { SiteSearch.match($0, custom: custom) }.first { SiteSearch.host($0.engine.searchURLTemplate) == SiteSearch.host(host) }
-      ?? SiteSearch.builtIn(forHost: host, exactly: true).map(yoursInstead)
+      ?? SiteSearch.builtIn(forHost: host, exactly: true).flatMap(usable)
       ?? learnedSiteSearches.first { URL(string: $0.engine.searchURLTemplate)?.host()?.lowercased() == host }
-      ?? SiteSearch.builtIn(forHost: host).map(yoursInstead)
+      ?? SiteSearch.builtIn(forHost: host).flatMap(usable)
     siteSearchByHost[host] = .some(site)
     return site
   }
 
-  /// Sites you've searched on (`SiteSearch.learned`), once a presentation; none whose keyword is yours.
+  /// Sites you've searched on (`SiteSearch.learned`), once a presentation; none whose keyword is yours, none on a site
+  /// whose built-in keyword is turned off.
   public var learnedSiteSearches: [SiteSearch] {
     let custom = env.settings.settings.siteSearchShortcuts
-    let customKeys = Set(custom.keys)
-    if let cached = learnedSiteSearchesCache, cached.customKeys == customKeys { return cached.sites }
+    let customKeys = Set(custom.keys), off = env.settings.settings.siteSearchOff
+    if let cached = learnedSiteSearchesCache, cached.customKeys == customKeys, cached.off == off { return cached.sites }
     let learned = env.lazySearchCache.learnedSiteSearches(for: snapshot.history, siteIndex: self.siteIndex,
-                                                          customShortcuts: custom, useCache: canUseCachedSiteSearch)
-    learnedSiteSearchesCache = (customKeys, learned)
+                                                          customShortcuts: custom, off: off, useCache: canUseCachedSiteSearch)
+    learnedSiteSearchesCache = (customKeys, off, learned)
     return learned
   }
 
@@ -1916,7 +1922,9 @@ extension LazySearchModel {
     // ★ Bookmarks: on this Mac only, so in private browsing too (as Commands).
     if ["*", "#", "bookmarks", "shelves"].contains(keyword), env.context.shelfLibrary != nil { return .filter(.bookmarks(scopeID: nil, path: nil)) }
     guard !isPrivate else { return nil }
-    if let site = SiteSearch.match(keyword, custom: env.settings.settings.siteSearchShortcuts) { return .site(site) }
+    if let site = SiteSearch.match(keyword, custom: env.settings.settings.siteSearchShortcuts, off: env.settings.settings.siteSearchOff) {
+      return .site(site)
+    }
     if let app = visitedApp(forKeyword: keyword) { return .filter(.app(id: app.id, name: app.name)) }
     if let site = learnedSiteSearches.first(where: { $0.keyword == keyword }) { return .site(site) }
     if ["agents", "agent"].contains(keyword) { return .filter(.agents) }
@@ -2091,7 +2099,9 @@ public struct SiteSearch: Equatable, Hashable, Sendable {
     SiteSearch(keyword: "mail", name: "Gmail", engine: .gmail),
   ]
 
-  public static func match(_ typed: String, custom: [String: String]) -> SiteSearch? {
+  /// The Site Search a keyword names: yours first, then Dew's own unless it's turned off (`off`,
+  /// `CommandSettings.siteSearchOff`).
+  public static func match(_ typed: String, custom: [String: String], off: Set<String> = []) -> SiteSearch? {
     let keyword = typed.lowercased().trimmingCharacters(in: .whitespaces)
     guard !keyword.isEmpty, !keyword.contains(" ") else { return nil }
     if let template = custom[keyword] {
@@ -2099,6 +2109,7 @@ public struct SiteSearch: Equatable, Hashable, Sendable {
       let engine = SearchEngine.custom(normalized)
       return SiteSearch(keyword: keyword, name: engine.name, engine: engine)
     }
+    guard !off.contains(keyword) else { return nil }
     return builtIn.first { $0.keyword == keyword }
   }
 }

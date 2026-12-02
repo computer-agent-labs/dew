@@ -83,6 +83,40 @@ final class SiteSearchKeywordsTests: XCTestCase {
     XCTAssertEqual(SiteSearch.match("yt", custom: settings.siteSearchShortcuts)?.engine, .youtube, "removed, the built-in one works again")
   }
 
+  /// A built-in keyword turned off (Settings' Built in switch) matches nothing until it's on again. One of theirs with the
+  /// same name works either way, and removing theirs leaves Dew's as it was: still off.
+  func testABuiltInKeywordTurnedOffMatchesNothingUntilItsOnAgain() {
+    var settings = CommandSettings()
+    settings.setBuiltInSiteSearch(keyword: " GH ", on: false)
+    settings.setBuiltInSiteSearch(keyword: "hn", on: false)
+    XCTAssertEqual(settings.siteSearchOff, ["gh"], "only Dew's own turn off")
+    XCTAssertEqual(Keywords.turnedOff(settings).map(\.name), ["GitHub"])
+    XCTAssertNil(SiteSearch.match("gh", custom: settings.siteSearchShortcuts, off: settings.siteSearchOff))
+    XCTAssertEqual(SiteSearch.match("yt", custom: settings.siteSearchShortcuts, off: settings.siteSearchOff)?.name, "YouTube", "the rest stay on")
+
+    XCTAssertNil(settings.setSiteSearch(keyword: "gh", address: "https://gitlab.com/search?search=%s"))
+    XCTAssertEqual(SiteSearch.match("gh", custom: settings.siteSearchShortcuts, off: settings.siteSearchOff)?.engine.searchURLTemplate,
+                   "https://gitlab.com/search?search=[searchTerms]", "theirs works while Dew's is off")
+    settings.removeSiteSearch(keyword: "gh")
+    XCTAssertNil(SiteSearch.match("gh", custom: settings.siteSearchShortcuts, off: settings.siteSearchOff), "Dew's comes back as it was left: off")
+
+    settings.setBuiltInSiteSearch(keyword: "gh", on: true)
+    XCTAssertEqual(settings.siteSearchOff, [])
+    XCTAssertEqual(SiteSearch.match("gh", custom: settings.siteSearchShortcuts, off: settings.siteSearchOff)?.name, "GitHub")
+  }
+
+  /// Turned off keywords are saved in `commands.json`; a file from before they existed reads with all of them on.
+  func testTurnedOffKeywordsAreSavedAndAnOlderFileHasNone() throws {
+    let persistence = InMemorySettingsPersistence()
+    let store = CommandSettingsStore(persistence: persistence)
+    store.settings.setBuiltInSiteSearch(keyword: "gh", on: false)
+    XCTAssertEqual(persistence.load()?.siteSearchOff, ["gh"])
+    XCTAssertEqual(CommandSettingsStore(persistence: persistence).settings.siteSearchOff, ["gh"], "read back by a new launch")
+    let older = try JSONDecoder().decode(CommandSettings.self, from: Data(#"{"siteSearchShortcuts":{"hn":"https://hn.algolia.com/?q=%s"}}"#.utf8))
+    XCTAssertEqual(older.siteSearchOff, [])
+    XCTAssertEqual(older.siteSearchShortcuts, ["hn": "https://hn.algolia.com/?q=%s"])
+  }
+
   func testAddingEditingAndRemoving() {
     var settings = CommandSettings()
     XCTAssertNil(settings.setSiteSearch(keyword: " HN ", address: "hn.algolia.com/?q=%s"))

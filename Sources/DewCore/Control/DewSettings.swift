@@ -83,6 +83,9 @@ public struct DewSettingList {
   public let builtIn: @Sendable (_ name: String) -> String?
   /// Whether `value` for `name` is what Dew's own item already does, so one of the person's would change nothing.
   public let isBuiltIn: @Sendable (_ name: String, _ value: String) -> Bool
+  /// A list of Dew's own items the person turns off (`site-search-built-in`): an item with no value is on, and reads as
+  /// this word ("on"); the list's items are the ones turned off. Nil for a list of the person's own items.
+  public var noValue: String? = nil
 }
 
 public enum DewSettingError: Error, Equatable, CustomStringConvertible {
@@ -189,6 +192,7 @@ public enum DewSettings {
                get: { $0.settings.settings.preferredSearchEngine.rawValue },
                set: { env, value in env.settings.settings.preferredSearchEngine = try searchEngine(from: value) }),
     siteSearch,
+    builtInSiteSearch,
     DewSetting("translation-language", section: "AI", title: "Translate pages to (a language name, like French)", kind: .text,
                get: { $0.context.preferredLanguage },
                set: { env, value in
@@ -347,16 +351,57 @@ public enum DewSettings {
     return setting
   }
 
+  nonisolated public static let builtInSiteSearchKey = "site-search-built-in"
+
+  /// Settings › General › Site Search's Built in switches (`CommandSettings.siteSearchOff`): Dew's own keywords, each on
+  /// until the person turns it off. A list (`Kind.list`) of the ones turned off, each "off"; an item with no value is on
+  /// (`noValue`), so turning one back on is removing it from the list. Changed as the page's switch does it
+  /// (`setBuiltInSiteSearch`).
+  static var builtInSiteSearch: DewSetting {
+    let key = builtInSiteSearchKey
+    var setting = DewSetting(key, section: "General", title: "Site Search", kind: .list,
+                             keywords: "built in built-in keyword keywords turn off on remove disable default reset",
+                             get: { env in SiteSearchKeywords.turnedOff(env.settings.settings).map(\.keyword).joined(separator: ", ") },
+                             set: { _, _ in throw DewSettingError.invalidValue(key: key, value: "", expected: builtInSiteSearchExpected) })
+    setting.list = DewSettingList(
+      one: "keyword", many: "keywords", page: .siteSearch,
+      items: { env in SiteSearchKeywords.turnedOff(env.settings.settings).map { ($0.keyword, "off") } },
+      check: { name, value in
+        let keyword = SiteSearchKeywords.normalizedKeyword(name)
+        guard SiteSearchKeywords.replacedBuiltIn(keyword) != nil else {
+          throw DewSettingError.invalidItem(key: key, item: name, reason: "Dew has no built-in keyword \(keyword).")
+        }
+        let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.isEmpty || parseBool(value) != nil else {
+          throw DewSettingError.invalidItem(key: key, item: name, reason: "It's on or off.")
+        }
+        return (keyword, value.isEmpty || parseBool(value) == true ? "" : "off")
+      },
+      set: { env, name, value in env.settings.settings.setBuiltInSiteSearch(keyword: name, on: value.isEmpty) },
+      builtIn: { _ in nil },
+      isBuiltIn: { _, _ in false },
+      noValue: "on")
+    return setting
+  }
+
+  nonisolated static let builtInSiteSearchExpected = "a built-in keyword and on or off, as dew settings set site-search-built-in <keyword> off"
+
   nonisolated static let siteSearchExpected = "a keyword and its address, as dew settings set site-search <keyword> <address with %s>"
 
   /// A list setting's item and its value as a card, the chat's Undo list and Help read them (`HelpSettingChange`): what a
   /// Site Search keyword searches ("GitHub"; "YouTube (built in)" with none of theirs).
+  /// A built-in one by its site while it's on ("YouTube"), "off" once it's turned off.
   nonisolated public static func itemWord(_ value: String, key: String, item: String) -> String {
-    key == "site-search" ? SiteSearchKeywords.word(value, keyword: item) : HelpSettingChange.word(value)
+    switch key {
+    case "site-search": return SiteSearchKeywords.word(value, keyword: item)
+    case builtInSiteSearchKey: return value.isEmpty ? SiteSearchKeywords.replacedBuiltIn(item)?.name ?? "on" : value
+    default: return HelpSettingChange.word(value)
+    }
   }
 
   /// What a list setting's item is called, one and more ("keyword", "keywords"), for its card's title.
-  nonisolated public static let itemNames: [String: (one: String, many: String)] = ["site-search": ("keyword", "keywords")]
+  nonisolated public static let itemNames: [String: (one: String, many: String)] = ["site-search": ("keyword", "keywords"),
+                                                                                      builtInSiteSearchKey: ("keyword", "keywords")]
 
   /// Why Nightly updates can't change in a copy without a beta feed (a local or test build).
   static let nightlyUnavailable = "this copy of Dew doesn't update itself."
@@ -439,7 +484,7 @@ public enum DewSettings {
     "shortcut-mapping", "single-key-shortcuts", "shortcut-conflicts", "override-modifier", "same-key-for-focus-mode",
     "quit-protection", "expert-mode", "blur-behind-search",
     "unload-unused-pages", "fade-unloaded-icons", "high-refresh-rate", "hardware-video-on-youtube",
-    "tidy-instructions", "site-search",
+    "tidy-instructions", "site-search", "site-search-built-in",
   ]
 
   public static func helpAccess(_ key: String) -> HelpAccess { helpCardKeys.contains(key) ? .card : .showOnly }
@@ -644,7 +689,7 @@ public enum DewSettings {
     return (setting, list)
   }
 
-  public static func parseBool(_ value: String) -> Bool? {
+  nonisolated public static func parseBool(_ value: String) -> Bool? {
     switch value.lowercased() {
     case "true", "on", "yes", "1", "enable", "enabled": return true
     case "false", "off", "no", "0", "disable", "disabled": return false

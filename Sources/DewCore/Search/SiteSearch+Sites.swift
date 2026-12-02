@@ -47,7 +47,8 @@ extension SiteSearch {
 
     /// The sites you've searched on and their search addresses, most used first: one per site, each keyword once (a
     /// second site of the same name gets its address's: "docs" for docs.alpha.com, "docsbeta" for docs.beta.com).
-    public func learned(taken: Set<String>) -> [SiteSearch] {
+    /// None on a site whose built-in keyword is turned off (`off`): off, Dew offers no search for it unless it's yours.
+    public func learned(taken: Set<String>, off: Set<String> = []) -> [SiteSearch] {
       var taken = taken
       struct Site { let host: String; let uses: [String: Double]; let total: Double }
       var sites: [Site] = []
@@ -59,6 +60,7 @@ extension SiteSearch {
       var out: [SiteSearch] = []
       for site in sites {
         let host = site.host
+        if !off.isEmpty, let builtIn = SiteSearch.builtIn(forHost: host), off.contains(builtIn.keyword) { continue }
         // The most used address; on a tie, the first in order.
         let byUse: [(key: String, value: Double)] = site.uses.sorted { (a, b) -> Bool in a.value != b.value ? a.value > b.value : a.key < b.key }
         guard let best = byUse.first?.key else { continue }

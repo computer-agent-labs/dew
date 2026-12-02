@@ -113,6 +113,43 @@ final class SiteSearchBundledTests: XCTestCase {
     XCTAssertEqual(model.siteSearch(forPage: row)?.name, "Wikipedia")
   }
 
+  /// A built-in keyword turned off is gone from Lazy Search: Tab on it does nothing, its site's row doesn't show, its
+  /// pages offer no Site Search, and the site's search learned from history doesn't stand in for it. Its keyword stays
+  /// out of learned ones. Yours for the site still works; on again, it's all back.
+  func testABuiltInKeywordTurnedOffIsGoneFromLazySearch() throws {
+    context.history.append(HistoryEntry(url: URL(string: "https://developer.mozilla.org/en-US/search?q=fetch")!,
+                                        lastVisitTitle: "Search | MDN Web Docs", visitScore: 900, lastVisit: Date()))
+    context.history.append(HistoryEntry(url: URL(string: "https://developer.mozilla.org/en-US/docs/Web/API/fetch")!,
+                                        lastVisitTitle: "fetch() | MDN Web Docs", visitScore: 900, lastVisit: Date()))
+    env.settings.settings.setBuiltInSiteSearch(keyword: "mdn", on: false)
+    let model = makeModel()
+    model.searchText = "mdn"
+    XCTAssertNil(model.mode(forKeyword: "mdn"))
+    XCTAssertFalse(model.flatOptions.contains { $0.title == "Search MDN Web Docs" })
+    XCTAssertFalse(model.handleTab())
+    XCTAssertNil(model.siteSearch)
+    XCTAssertFalse(model.learnedSiteSearches.contains { $0.engine.searchURLTemplate.contains("developer.mozilla.org") },
+                   "its site's learned search doesn't stand in for it")
+    model.searchText = "fetch"
+    let page = try XCTUnwrap(model.flatOptions.first { $0.url?.host() == "developer.mozilla.org" })
+    XCTAssertNil(model.siteSearch(forPage: page), "its pages offer no Site Search")
+    XCTAssertTrue(SiteSearch.SiteIndex(history: context.history).learned(taken: Set(SiteSearch.builtIn.map(\.keyword))).allSatisfy { $0.keyword != "mdn" })
+
+    // Yours for it works while Dew's is off.
+    env.settings.settings.siteSearchShortcuts = ["mdn": "https://developer.mozilla.org/en-US/search?q=%s&locale=fr"]
+    XCTAssertEqual(makeModel().mode(forKeyword: "mdn"), .site(try XCTUnwrap(SiteSearch.match("mdn", custom: env.settings.settings.siteSearchShortcuts))))
+    env.settings.settings.siteSearchShortcuts = [:]
+
+    // On again: back, in the same presentation too.
+    env.settings.settings.setBuiltInSiteSearch(keyword: "mdn", on: true)
+    model.searchText = "mdn"
+    XCTAssertEqual(model.mode(forKeyword: "mdn"), .site(try XCTUnwrap(SiteSearch.match("mdn", custom: [:]))))
+    XCTAssertTrue(model.flatOptions.contains { $0.title == "Search MDN Web Docs" })
+    let fresh = makeModel()
+    fresh.searchText = "fetch"
+    XCTAssertEqual(fresh.siteSearch(forPage: try XCTUnwrap(fresh.flatOptions.first { $0.url?.host() == "developer.mozilla.org" }))?.name, "MDN Web Docs")
+  }
+
   /// A search learned from history is weak like a shipped one: its keyword is often a word ("docs").
   func testALearnedSearchIsWeak() {
     let learned = SiteSearch.learned(from: [HistoryEntry(url: URL(string: "https://docs.alpha.example/search?q=a")!, lastVisitTitle: "A", visitScore: 500)])

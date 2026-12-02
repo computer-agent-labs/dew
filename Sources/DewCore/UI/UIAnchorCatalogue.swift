@@ -187,6 +187,7 @@ extension UIAnchors {
     "theme-colors": "Settings › General › Theme › Personal, in the picker Personal opens",
     // A page of its own, its row Settings' search already has (`SettingsSearch.rows`, preferences.find.site-search).
     "site-search": "Settings › General › Site Search",
+    "site-search-built-in": "Settings › General › Site Search, under Built in",
   ]
 
   /// Controls in a sheet over Settings, and the row on the page whose button opens that sheet (Auto mode's Configure).

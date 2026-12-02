@@ -693,7 +693,7 @@ extension DewCommands {
     Command(name: "run", usage: "run <command id or title> [--tab <page> | --workspace <ws>]", summary: "Runs a command, as picking it in the command bar does; on a named page or workspace (for the commands that take one) instead of what's in front.") { dew, args in try await dew.asAgentInput { try await dew.runCommand(args) } },
     Command(name: "press", usage: "press <keys>", summary: "Does what a shortcut does in Dew (cmd+t, shift+cmd+n, D…); keys Dew doesn't use go to the page.") { dew, args in try await dew.asAgentInput { try await dew.press(args) } },
     Command(name: "settings", usage: "settings [<search>] | get <key> [<item>] | set <key> [<item>] <value> | remove <key> <item> | open [<section>]",
-            summary: "Lists, reads and changes settings, or opens the Settings window. A list (site-search: your Site Search keywords) changes an item at a time: set site-search <keyword> <address with %s>, remove site-search <keyword>.") { dew, args in try dew.settings(args) },
+            summary: "Lists, reads and changes settings, or opens the Settings window. A list (site-search: your Site Search keywords) changes an item at a time: set site-search <keyword> <address with %s>, remove site-search <keyword>; set site-search-built-in <keyword> off|on turns one of Dew's own off or on.") { dew, args in try dew.settings(args) },
     Command(name: "shortcuts", usage: "shortcuts [<search>] | set <command> <keys>… | add <command> <keys> | remove <command> <keys> | reset [<command> | --all] | like <browser> [--dry-run]",
             summary: "Lists and changes keyboard shortcuts.") { dew, args in try dew.shortcuts(args) },
     Command(name: "buttons", usage: "buttons [list] | add <command> [--in top|pill|sidebar|sidebar-bottom|sidebar-actions|page-row] [--after <button>] | hide <button> [--in …] | show <button> [--in …] [--after …] | move <button> --in … [--after <button>] | reset | icon <button> <SF Symbol name, emoji, custom:<id> or default> | reset-icons",
@@ -1438,12 +1438,17 @@ extension DewCommands {
       if let list = setting.list {
         // One item's value, or every item on a line of its own.
         if let name = args.positionals.dropFirst(2).first {
-          let value = try listing { try DewSettings.item(setting.key, name, env: env) }
+          var value = try listing { try DewSettings.item(setting.key, name, env: env) }
+          // Dew's own (site-search-built-in): any of them, on ("") unless it's turned off.
+          if let on = list.noValue, value.isEmpty {
+            _ = try listing { try list.check(name, "") }
+            value = on
+          }
           guard !value.isEmpty else { throw Failure("no \(list.one) \"\(name)\" of yours in \(setting.key)") }
           return Output(value, data: ["key": setting.key, "item": name, "value": value])
         }
         let items = list.items(env)
-        return Output(items.isEmpty ? "no \(list.many) of yours" : Self.table(items.map { [$0.name, $0.value] }).trimmingCharacters(in: .newlines),
+        return Output(items.isEmpty ? list.noValue.map { "all \($0)" } ?? "no \(list.many) of yours" : Self.table(items.map { [$0.name, $0.value] }).trimmingCharacters(in: .newlines),
                       data: ["key": setting.key, "items": items.map { ["item": $0.name, "value": $0.value] }])
       }
       let value = setting.get(env)
@@ -1457,9 +1462,11 @@ extension DewCommands {
           throw Failure(removing ? "usage: dew settings remove \(setting.key) <\(list.one)>" : "usage: dew settings set \(setting.key) <\(list.one)> <value>", code: 2)
         }
         let had = try listing { try DewSettings.item(setting.key, rest[1], env: env) }
-        if removing, had.isEmpty { throw Failure("no \(list.one) \"\(rest[1])\" of yours in \(setting.key)") }
+        // Removing one of Dew's own from the turned-off list turns it back on, already on or not.
+        if removing, had.isEmpty, list.noValue == nil { throw Failure("no \(list.one) \"\(rest[1])\" of yours in \(setting.key)") }
         let value = try listing { try DewSettings.setItem(setting.key, rest[1], to: removing ? "" : rest.dropFirst(2).joined(separator: " "), env: env) }
-        return Output(removing ? "removed \(rest[1]) from \(setting.key)" : "\(setting.key) \(rest[1]) = \(value)",
+        let shown = value.isEmpty ? list.noValue ?? value : value
+        return Output(removing && list.noValue == nil ? "removed \(rest[1]) from \(setting.key)" : "\(setting.key) \(rest[1]) = \(shown)",
                       data: ["key": setting.key, "item": rest[1], "value": value])
       }
       guard verb == "set" else { throw Failure("dew settings remove takes a list setting (site-search) and its item", code: 2) }
@@ -1493,7 +1500,8 @@ extension DewCommands {
         case .text: kind = "text"
         case .list: kind = "list"
         }
-        rows.append([setting.key, Self.clip(Self.displayValue(value, setting.kind), 40), setting.title])
+        let shown = value.isEmpty ? setting.list?.noValue.map { "all \($0)" } : nil
+        rows.append([setting.key, Self.clip(shown ?? Self.displayValue(value, setting.kind), 40), setting.title])
         data.append(["key": setting.key, "value": value, "section": setting.section, "title": setting.title, "values": kind])
       }
       return Output(Self.table(rows).trimmingCharacters(in: .newlines), data: data)
