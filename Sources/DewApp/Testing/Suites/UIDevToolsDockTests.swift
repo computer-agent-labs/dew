@@ -313,6 +313,8 @@ extension UISuites {
       let resolver = try ctx.unwrap(app.commandSystem?.resolver, "the key resolver")
       let (_, tab, mini) = try await ctx.externalMiniWindow(d, "/tab")
       let lb = try ctx.unwrap(d.e2eBrowser(tabID: tab.id.uuidString), "the link's page")
+      // The mini-window shows before its page has loaded: its body is there once the page says it's ready.
+      try await ctx.waitForJS(lb, "window.__ready === true", timeout: 15)
       try await ctx.env.ensureForeground(mini)
       ctx.onCleanup { try? await ctx.env.ensureForeground(w) }
       _ = try await ctx.js(lb, "document.body.insertAdjacentHTML('afterbegin', '<input id=\"dewtype\" style=\"font-size:20px\">'), 1")
