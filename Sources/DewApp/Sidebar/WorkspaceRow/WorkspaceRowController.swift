@@ -363,7 +363,7 @@ final class WorkspaceRowController {
   }
 
   /// Under the title's pill, as tall as its tiles' rows (`WorkspaceGridPlan`). In a short window it ends at the column's
-  /// end (one tile tall at least), and its rows scroll inside (`WorkspaceRowView` scrolls the plan's content in the
+  /// end (a cell's height at least), and its rows scroll inside (`WorkspaceRowView` scrolls the plan's content in the
   /// height it gets): the list's six lines are taller than the grid's three rows (at the smallest window the
   /// last lines hung past the window's bottom, out of reach; a row and a peek as the least reached into the player card).
   private func refreshRowFrame() {
