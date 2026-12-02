@@ -100,7 +100,7 @@ extension UISuites {
       "frame \(NSStringFromRect(m.frame)) start \(m.startPoint.y) end \(m.endPoint.y) stops \((m.locations ?? []).map { String(format: "%.3f", $0.doubleValue) }.joined(separator: ","))"
     } ?? "none"
     ctx.log("\(what): list \(NSStringFromRect(container.frame)) scroll \(NSStringFromRect(scroll.frame)) offset \(scroll.contentView.bounds.minY), " +
-            "label \(container.main.label.map { "\($0.top)/\($0.height)" } ?? "nil"), pin \(container.pin.map { "\($0.top)/\($0.height)" } ?? "nil"), " +
+            "label \(container.main.label.map { "\($0.top)/\($0.height)" } ?? "nil"), pin \(container.sticky.map { "\($0.top)/\($0.height)" } ?? "nil"), " +
             "layer flipped \(scroll.layer?.contentsAreFlipped() ?? false) geometryFlipped \(scroll.layer?.isGeometryFlipped ?? false), mask \(maskInfo)")
   }
 }

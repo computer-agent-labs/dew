@@ -298,7 +298,7 @@ extension TabListController {
     return content
   }
 
-  /// "Drop here to lock" held in Main's stuck header while it's revealed (`pinnedDrop`); nothing without a workspace.
+  /// "Drop here to lock" held in Main's stuck header while it's revealed (`stickyDrop`); nothing without a workspace.
   func makeStuckDropCopy() -> RowContent {
     guard let workspace else { return RowContent(app: app, kind: .pinDropArea(taken: true, workspace: nil)) }
     var content = RowContent(app: app, kind: .pinDropArea(taken: false, workspace: workspace))

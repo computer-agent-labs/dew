@@ -659,7 +659,7 @@ public enum StickyCreatePageRow {
   ///     is scrolled out at the bottom, negative when it's scrolled past at the top).
   ///   - height: the row's.
   ///   - viewport: the part's visible height.
-  public static func pinnedTop(naturalTop: CGFloat, height: CGFloat, viewport: CGFloat) -> CGFloat? {
+  public static func stickyTop(naturalTop: CGFloat, height: CGFloat, viewport: CGFloat) -> CGFloat? {
     let bottom = viewport - height
     // The whole row is in view (or scrolled past at the top), or the part is too short to give it a place.
     guard bottom > 0, naturalTop > bottom + 0.5 else { return nil }
@@ -685,7 +685,7 @@ public enum StickyCreatePageRow {
 
   /// Where the New Page row's top goes on the bottom edge, never above its section's first row (`contentTop`), or nil
   /// while it's in its place (main's rule before the Pinned section).
-  public static func pinnedTop(naturalTop: CGFloat, contentTop: CGFloat, height: CGFloat, viewport: CGFloat) -> CGFloat? {
+  public static func stickyTop(naturalTop: CGFloat, contentTop: CGFloat, height: CGFloat, viewport: CGFloat) -> CGFloat? {
     let bottom = viewport - height
     // The whole row is in view (or scrolled past at the top), or the list is too short to give it a place.
     guard bottom > 0, naturalTop > bottom + 0.5 else { return nil }
@@ -701,7 +701,7 @@ public enum StickyCreatePageRow {
 public enum StickySectionHeader {
   /// The label shown on the part's top edge: header row `index`, its top from that edge (negative while the next label
   /// pushes it out).
-  public struct Pin: Equatable, Sendable {
+  public struct StickyPlace: Equatable, Sendable {
     public var index: Int
     public var top: CGFloat
     public init(index: Int, top: CGFloat) {
@@ -710,16 +710,16 @@ public enum StickySectionHeader {
     }
   }
 
-  /// The label to pin, or nil while the top section's label is in its place (or there's none).
+  /// The label to sticky, or nil while the top section's label is in its place (or there's none).
   /// - Parameters:
   ///   - headers: the part's header rows, top to bottom: their index and their top in the part's rows.
   ///   - height: a header row's height.
   ///   - offset: how far the part is scrolled (the rows' y on its top edge).
-  public static func pin(headers: [(index: Int, top: CGFloat)], height: CGFloat, offset: CGFloat) -> Pin? {
+  public static func sticky(headers: [(index: Int, top: CGFloat)], height: CGFloat, offset: CGFloat) -> StickyPlace? {
     // The last label whose row has gone past the top edge: its section is the one at the top.
     guard let current = headers.last(where: { $0.top < offset - 0.5 }) else { return nil }
     let next = headers.first { $0.top > current.top }
     let top = next.map { min(0, $0.top - offset - height) } ?? 0
-    return top > -height ? Pin(index: current.index, top: top) : nil
+    return top > -height ? StickyPlace(index: current.index, top: top) : nil
   }
 }

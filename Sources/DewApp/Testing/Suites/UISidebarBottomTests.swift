@@ -190,12 +190,12 @@ extension UISuites {
       @MainActor func tile() -> NSRect? { E2EViewFrames.frame("sidebar.allWorkspaces", in: w) }
       /// A part's pinned row's pill (36 pt, 2 pt inside its 40 pt row), window coordinates.
       @MainActor func pill(_ part: TabListContainerView.Part) -> NSRect? {
-        guard let pin = part.pin else { return nil }
-        let row = NSRect(x: 0, y: part.frame.minY + pin.top, width: container.bounds.width, height: pin.height)
+        guard let sticky = part.sticky else { return nil }
+        let row = NSRect(x: 0, y: part.frame.minY + sticky.top, width: container.bounds.width, height: sticky.height)
         return container.convert(row, to: nil).insetBy(dx: 0, dy: (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2)
       }
 
-      try await ctx.waitUntil("Main's New Page row pinned", timeout: 3) { container.pin?.section == .main && tile() != nil }
+      try await ctx.waitUntil("Main's New Page row pinned", timeout: 3) { container.sticky?.section == .main && tile() != nil }
       let tileFrame = try ctx.unwrap(tile(), "the column's last tile"), mainPill = try ctx.unwrap(pill(container.main), "pinned pill")
       ctx.log("All workspaces \(tileFrame), pinned New Page pill \(mainPill)")
       ctx.expect(abs(mainPill.minY - tileFrame.minY) < 0.5, "the pinned New Page pill ends level with the tile",

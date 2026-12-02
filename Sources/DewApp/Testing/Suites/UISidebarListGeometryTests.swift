@@ -535,7 +535,7 @@ extension UISuites {
         if abs(cell.frame.minY) > 0.5 { wrong.append("row \(i) (\(name)): cell at \(cell.frame.minY) in its row") }
       }
     }
-    if !list.stickyMatchesFreshReading() { wrong.append("stuck or pinned copy not a fresh reading's (label \(container.main.label.map { "\($0.top)/\($0.height)" } ?? "nil"), pin \(container.pin.map { "\($0.top)/\($0.height)" } ?? "nil"))") }
+    if !list.stickyMatchesFreshReading() { wrong.append("stuck or pinned copy not a fresh reading's (label \(container.main.label.map { "\($0.top)/\($0.height)" } ?? "nil"), pin \(container.sticky.map { "\($0.top)/\($0.height)" } ?? "nil"))") }
     wrong += list.rowsMismatchFreshReading()
     // (A list with no height shows nothing: its mask isn't read, as the self-check doesn't.)
     if let label = container.main.label, !container.scroll.isHidden, container.scroll.bounds.height >= 1 {

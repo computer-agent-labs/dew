@@ -33,7 +33,7 @@ extension UISuites {
                       "the hairline, then the New Page button")
       ctx.expectEqual(list.rows.dropFirst(2).first?.tab?.id.uuidString, o[0], "the first page right under it")
       try await ctx.waitUntil("the button in its own place, in view", timeout: 3) {
-        container.pin == nil && container.main.label == nil && createRow().map { table.visibleRect.contains($0) } == true
+        container.sticky == nil && container.main.label == nil && createRow().map { table.visibleRect.contains($0) } == true
       }
 
       // Wheel down the list: the hairline and the button scroll past the top edge and their copy sticks there.
@@ -45,7 +45,7 @@ extension UISuites {
       let label = try ctx.unwrap(container.main.label, "the stuck button")
       // The hairline's row is the list's first (no pinned pages): its top-of-list height.
       ctx.expectEqual(label.height, WorkspaceActionsRow.rowHeight(atTop: true) + Metrics.tabRowPitch, "the hairline's row and a page row")
-      ctx.expect(container.pin == nil, "not on the bottom edge too")
+      ctx.expect(container.sticky == nil, "not on the bottom edge too")
       let stuck = container.convert(NSRect(x: 0, y: label.top, width: container.bounds.width, height: label.height), to: nil)
       // On the button: the unit's lower row.
       let point = NSPoint(x: stuck.minX + 70, y: stuck.minY + Metrics.tabRowPitch / 2)
@@ -91,7 +91,7 @@ extension UISuites {
 
     // Found (with a screenshot): at launch, and going to some workspaces, the list stopped halfway
     // down the sidebar with the New Page row pinned under it and nothing below. The list had grown in one step (the
-    // window coming up at its size, a workspace without favorites after one with them), and the pin was read again
+    // window coming up at its size, a workspace without favorites after one with them), and the sticky was read again
     // against the part's previous height, so it stayed where it was until the list was scrolled. The
     // button is on the bottom edge only under a Pinned section longer than the list.
     s.test("sidebar: under a long Locked section the New Page button sits on the bottom edge, and keeps to it as the list grows or shrinks",
@@ -119,19 +119,19 @@ extension UISuites {
       ctx.expectEqual(list.rows.firstIndex { $0.debugID == "actions" }, 36, "the hairline under the Locked section")
       ctx.expectEqual(list.rows.firstIndex { $0.debugID == "create.main" }, 37, "then the New Page button")
       await d.e2eSelectTab(id: t.order[0])
-      try await ctx.waitUntil("the New Page button on the bottom edge", timeout: 3) { container.pin?.section == .main }
+      try await ctx.waitUntil("the New Page button on the bottom edge", timeout: 3) { container.sticky?.section == .main }
       let frame = w.frame
       defer { w.setFrame(frame, display: true) }
       @MainActor func onBottomEdge() -> Bool {
-        guard let pin = container.pin else { return false }
-        return abs(pin.top - (container.bounds.height - pin.height)) < 0.5 && abs(container.scroll.frame.height - pin.top) < 0.5
+        guard let sticky = container.sticky else { return false }
+        return abs(sticky.top - (container.bounds.height - sticky.height)) < 0.5 && abs(container.scroll.frame.height - sticky.top) < 0.5
       }
       @MainActor func state() -> String {
-        "list \(container.bounds.height) pt, pinned at \(container.pin.map { "\($0.top)" } ?? "nil"), pages to \(container.scroll.frame.height)"
+        "list \(container.bounds.height) pt, pinned at \(container.sticky.map { "\($0.top)" } ?? "nil"), pages to \(container.scroll.frame.height)"
       }
       for (label, dh) in [("shorter", -200.0), ("taller again", 200.0)] {
-        // Each step from a right pin: a wrong one left by the step before would be corrected by this one.
-        list.updatePinnedRow()
+        // Each step from a right sticky: a wrong one left by the step before would be corrected by this one.
+        list.updateStickyRow()
         try ctx.require(onBottomEdge(), "\(label): on the bottom edge before", state())
         let before = container.bounds.height
         var f = w.frame
@@ -139,7 +139,7 @@ extension UISuites {
         f.origin.y -= dh
         w.setFrame(f, display: true)
         try await ctx.waitUntil("the list is \(label)", timeout: 3) { abs(container.bounds.height - (before + dh)) < 1 }
-        // Nothing scrolls the list here: a stale pin stays put.
+        // Nothing scrolls the list here: a stale sticky stays put.
         let settled = await ctx.poll(timeout: 1) { onBottomEdge() }
         ctx.expect(settled, "\(label): on the list's new bottom edge, the pages ending at its top", state())
       }
@@ -158,7 +158,7 @@ extension UISuites {
         try await ctx.waitUntil("\(label): current, the applets \(favorites ? "shown" : "gone")", timeout: 3) {
           d.e2eCurrentWorkspaceID() == tree.ws && (app.sidebar.dropFrames.favorites != nil) == favorites
         }
-        // Read once the list has its new height: before it, the old pin still matches the old one.
+        // Read once the list has its new height: before it, the old sticky still matches the old one.
         try await ctx.waitUntil("\(label): the list is \(favorites ? "shorter" : "taller")", timeout: 3) {
           favorites ? container.bounds.height < before - 1 : container.bounds.height > before + 1
         }
@@ -171,15 +171,15 @@ extension UISuites {
       await d.e2eSelectWorkspace(id: shared.ws)
       await d.e2eSelectTab(id: shared.order[0])
       try await ctx.waitUntil("back on the bottom edge", timeout: 3) { onBottomEdge() }
-      let pin = try ctx.unwrap(container.pin, "pin")
-      let copy = container.convert(NSRect(x: 0, y: pin.top, width: container.bounds.width, height: pin.height), to: nil)
+      let sticky = try ctx.unwrap(container.sticky, "pin")
+      let copy = container.convert(NSRect(x: 0, y: sticky.top, width: container.bounds.width, height: sticky.height), to: nil)
       // (On the button: the copy's lower row, under the hairline's.)
       await E2EInput.click(at: NSPoint(x: copy.minX + 70, y: copy.minY + Metrics.tabRowPitch / 2), in: w)
       try await ctx.waitUntil("a New Page was opened", timeout: 3) { ctx.order(d, shared.ws).count == shared.order.count + 1 }
       let added = try ctx.unwrap(ctx.order(d, shared.ws).first { !shared.order.contains($0) }, "new page")
       ctx.expectEqual(ctx.order(d, shared.ws).firstIndex(of: added), 36, "right after the Locked section, before the unlocked pages")
       try await ctx.waitUntil("the list scrolled to it: the button in its own place above it", timeout: 3) {
-        container.pin == nil && d.e2eSidebarRowFrame(tabID: added) != nil
+        container.sticky == nil && d.e2eSidebarRowFrame(tabID: added) != nil
       }
       if let c = E2EDrivers.commands, c.e2eIsCommandBarOpen {
         await E2EInput.press(.escape, in: w)

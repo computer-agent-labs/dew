@@ -134,21 +134,21 @@ final class StickyCreatePageRowTests: XCTestCase {
 
   // MARK: Where the copy sits on the bottom edge (40 pt row, 400 pt part)
 
-  private func pinned(_ naturalTop: CGFloat, viewport: CGFloat = 400) -> CGFloat? {
-    StickyCreatePageRow.pinnedTop(naturalTop: naturalTop, height: 40, viewport: viewport)
+  private func sticky(_ naturalTop: CGFloat, viewport: CGFloat = 400) -> CGFloat? {
+    StickyCreatePageRow.stickyTop(naturalTop: naturalTop, height: 40, viewport: viewport)
   }
 
   func testInViewOrScrolledPastItIsNotPinnedOnTheBottomEdge() {
-    XCTAssertNil(pinned(300), "above the bottom edge")
-    XCTAssertNil(pinned(360), "exactly on the bottom edge")
-    XCTAssertNil(pinned(360.4), "within half a point")
-    XCTAssertNil(pinned(-100), "scrolled past at the top: the top edge's copy (StickySectionHeader)")
+    XCTAssertNil(sticky(300), "above the bottom edge")
+    XCTAssertNil(sticky(360), "exactly on the bottom edge")
+    XCTAssertNil(sticky(360.4), "within half a point")
+    XCTAssertNil(sticky(-100), "scrolled past at the top: the top edge's copy (StickySectionHeader)")
   }
 
   func testBelowTheBottomEdgeItsCopySitsThere() {
-    XCTAssertEqual(pinned(361), 360, "cut by a point")
-    XCTAssertEqual(pinned(5000), 360, "far below, under a long Locked section")
-    XCTAssertNil(pinned(500, viewport: 40), "no room above the row")
+    XCTAssertEqual(sticky(361), 360, "cut by a point")
+    XCTAssertEqual(sticky(5000), 360, "far below, under a long Locked section")
+    XCTAssertNil(sticky(500, viewport: 40), "no room above the row")
   }
 
   /// Scrolling a list of 20 pinned pages and 30 others through a 500 pt part, a point at a time: the hairline and the
@@ -167,8 +167,8 @@ final class StickyCreatePageRowTests: XCTestCase {
     var previous: CGFloat?
     for offset in stride(from: CGFloat(0), through: tops.last! - viewport, by: 1) {
       let natural = tops[anchor.row] - offset
-      let bottom = StickyCreatePageRow.pinnedTop(naturalTop: natural, height: 74, viewport: viewport)
-      let top = StickySectionHeader.pin(headers: [(index: anchor.row, top: tops[anchor.row])], height: 74, offset: offset)
+      let bottom = StickyCreatePageRow.stickyTop(naturalTop: natural, height: 74, viewport: viewport)
+      let top = StickySectionHeader.sticky(headers: [(index: anchor.row, top: tops[anchor.row])], height: 74, offset: offset)
       XCTAssertFalse(bottom != nil && top != nil, "one copy at a time, offset \(offset)")
       let shown = bottom ?? top?.top ?? natural
       XCTAssertGreaterThanOrEqual(shown, 0, "in view, offset \(offset)")

@@ -229,11 +229,11 @@ extension UISuites {
       // On the list's bottom edge, not stopped at the mark: a row or more under it (the sidebar people have keeps its bottom
       // bar under the list, so the edge is higher than the workspace column's).
       ctx.expect((sideTopInWindow() ?? 0) > mark + Metrics.tabRowPitch, "well under the mark")
-      ctx.expect(container.side.pin == nil && container.side.label == nil, "every row in its place: New Side Page isn't pinned")
+      ctx.expect(container.side.sticky == nil && container.side.label == nil, "every row in its place: New Side Page isn't pinned")
       ctx.expect(mainHeight() > container.main.frame.height, "Main runs past it")
       // Main's New Page button is the first row under its hairline, in view at the list's top: no copy
       // on Main's bottom edge above the Side section.
-      ctx.expect(container.pin == nil && container.main.label == nil, "Main's New Page button in its own place, at the top")
+      ctx.expect(container.sticky == nil && container.main.label == nil, "Main's New Page button in its own place, at the top")
       ctx.expectEqual(Array(list.rows.prefix(3).map(\.debugID)), ["header.main", "actions", "create.main"],
                       "Main's label, the hairline, then New Main Page")
       ctx.expect(mainOrder.last.map { d.e2eSidebarRowFrame(tabID: $0) == nil } == true, "Main's last page is out of sight")
@@ -248,7 +248,7 @@ extension UISuites {
       try await ctx.waitUntil("the Side section on the mark", timeout: 3) { sideTopInWindow().map { abs($0 - mark) < 1 } == true }
       ctx.log("long, 8 side pages: Side at \(sideTopInWindow() ?? -1) pt, \(sideHeight()) pt of rows in a \(container.side.frame.height) pt part")
       ctx.expect(sideHeight() > container.side.frame.height, "its pages run past the bottom: it scrolls on its own")
-      ctx.expect(container.side.pin == nil, "New Side Page is at the Side part's top, not on its bottom edge")
+      ctx.expect(container.side.sticky == nil, "New Side Page is at the Side part's top, not on its bottom edge")
 
       // Scrolling Main leaves the Side section where it is.
       let mainPoint = container.convert(NSPoint(x: container.bounds.midX, y: container.main.frame.midY), to: nil)

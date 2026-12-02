@@ -104,7 +104,7 @@ final class TabListContainerView: NSView {
   /// The room on each side, `EmbossedEdges.shadowReach`.
   static let bleed = EmbossMetrics.shadowReach
 
-  struct Pin: Equatable {
+  struct StickyPlace: Equatable {
     var section: TabListSection
     /// From the top edge of the part it's pinned in (the list's for the Main part).
     var top: CGFloat
@@ -115,7 +115,7 @@ final class TabListContainerView: NSView {
     var titleHeight: CGFloat = 0
     /// Height of the solid "Drop here to lock" box when revealed inside the stuck header (0 when collapsed).
     var dropHeight: CGFloat = 0
-    /// Vertical push-down applied to `pinnedLabel` and `scroll` (`height - baseHeight`, 0 when collapsed).
+    /// Vertical push-down applied to `stickyLabel` and `scroll` (`height - baseHeight`, 0 when collapsed).
     var revealShift: CGFloat { baseHeight.map { max(0, height - $0) } ?? 0 }
   }
 
@@ -133,7 +133,7 @@ final class TabListContainerView: NSView {
     layer.add(slide, forKey: key)
   }
 
-  /// Flipped clip host for `pinnedDrop` so the solid drop box emerges strictly below `pinnedTitle` (works in both Dew and DewApp).
+  /// Flipped clip host for `stickyDrop` so the solid drop box emerges strictly below `stickyTitle` (works in both Dew and DewApp).
   fileprivate final class PinDropClipView: NSView {
     override var isFlipped: Bool { true }
   }
@@ -142,17 +142,17 @@ final class TabListContainerView: NSView {
   /// on its top edge (`StickySectionHeader`).
   @MainActor final class Part {
     let scroll: NSScrollView
-    fileprivate let pinnedRow = RowHost()
-    /// Clipped box right under `pinnedTitle` (or at y = 0 without a title) hosting the solid `pinnedDrop` view.
-    fileprivate let pinnedDropClip = PinDropClipView()
-    fileprivate let pinnedDrop = RowHost()
-    fileprivate let pinnedLabel = RowHost()
-    /// Stationary "Main" title above `pinnedDropClip` so the drop box glides cleanly out from underneath "Main".
-    fileprivate let pinnedTitle = RowHost()
+    fileprivate let stickyRow = RowHost()
+    /// Clipped box right under `stickyTitle` (or at y = 0 without a title) hosting the solid `stickyDrop` view.
+    fileprivate let stickyDropClip = PinDropClipView()
+    fileprivate let stickyDrop = RowHost()
+    fileprivate let stickyLabel = RowHost()
+    /// Stationary "Main" title above `stickyDropClip` so the drop box glides cleanly out from underneath "Main".
+    fileprivate let stickyTitle = RowHost()
     fileprivate let pagesFade = CAGradientLayer()
-    fileprivate let pinnedRowFade = CAGradientLayer()
+    fileprivate let stickyRowFade = CAGradientLayer()
     fileprivate var labelCollapseWork: DispatchWorkItem?
-    /// Vertical push-down currently applied to `scroll` while `pinnedDropClip` is expanded so scrolled pages glide down
+    /// Vertical push-down currently applied to `scroll` while `stickyDropClip` is expanded so scrolled pages glide down
     /// and up together with the hairline instead of being covered.
     fileprivate(set) var scrollShift: CGFloat = 0 {
       // The pages it pushes under the part's bottom edge can scroll back up into view: as much room under the list's
@@ -175,15 +175,15 @@ final class TabListContainerView: NSView {
     fileprivate var pushClamp: CGFloat = 0
     /// `scrollShift` as drawn now, with its glide (`setLabel`).
     var shownScrollShift: CGFloat { scrollShift + TabListContainerView.slideOffset(of: scroll.layer, key: "dew.lockDrop.scroll") }
-    fileprivate(set) var pin: Pin?
+    fileprivate(set) var sticky: StickyPlace?
     /// The section label stuck on the part's top edge (`top` negative while the next one pushes it out).
-    fileprivate(set) var label: Pin?
+    fileprivate(set) var label: StickyPlace?
     /// The part's frame in the list.
     fileprivate(set) var frame: NSRect = .zero
 
     /// Read-only layers for E2E mid-flight verification of the stuck lock-drop glide.
     var pinDropLayers: (drop: CALayer?, clip: CALayer?, label: CALayer?, titleMinY: CGFloat?) {
-      (pinnedDrop.layer, pinnedDropClip.layer, pinnedLabel.layer, pinnedTitle.isHidden ? nil : pinnedTitle.frame.minY)
+      (stickyDrop.layer, stickyDropClip.layer, stickyLabel.layer, stickyTitle.isHidden ? nil : stickyTitle.frame.minY)
     }
 
     fileprivate init(scroll: NSScrollView) { self.scroll = scroll }
@@ -196,7 +196,7 @@ final class TabListContainerView: NSView {
   /// The Main part's scroll view.
   var scroll: NSScrollView { main.scroll }
   /// The Main part's pinned row.
-  var pin: Pin? { main.pin }
+  var sticky: StickyPlace? { main.sticky }
   /// The Side part's top edge from the list's, nil while there's no Side section (`main` takes the whole list).
   private(set) var sideTop: CGFloat?
   /// Called when the list's size changes (the controller places the Side section and re-reads the pins).
@@ -210,18 +210,18 @@ final class TabListContainerView: NSView {
     for part in [main, side] {
       part.scroll.wantsLayer = true
       addSubview(part.scroll)
-      part.pinnedRow.prepare()
-      part.pinnedRow.wantsLayer = true
-      part.pinnedRow.isHidden = true
-      addSubview(part.pinnedRow)
-      part.pinnedDropClip.wantsLayer = true
-      part.pinnedDropClip.clipsToBounds = true
-      part.pinnedDropClip.isHidden = true
-      part.pinnedDrop.prepare()
-      part.pinnedDrop.wantsLayer = true
-      part.pinnedDropClip.addSubview(part.pinnedDrop)
-      addSubview(part.pinnedDropClip)
-      for copy in [part.pinnedLabel, part.pinnedTitle] {
+      part.stickyRow.prepare()
+      part.stickyRow.wantsLayer = true
+      part.stickyRow.isHidden = true
+      addSubview(part.stickyRow)
+      part.stickyDropClip.wantsLayer = true
+      part.stickyDropClip.clipsToBounds = true
+      part.stickyDropClip.isHidden = true
+      part.stickyDrop.prepare()
+      part.stickyDrop.wantsLayer = true
+      part.stickyDropClip.addSubview(part.stickyDrop)
+      addSubview(part.stickyDropClip)
+      for copy in [part.stickyLabel, part.stickyTitle] {
         copy.prepare()
         copy.wantsLayer = true
         copy.isHidden = true
@@ -245,24 +245,24 @@ final class TabListContainerView: NSView {
 
   /// `content` makes the copy's view for a section; it's made again each time a row pins, so the copy never starts out
   /// hovered.
-  func setPin(_ new: Pin?, in part: Part, content: (TabListSection) -> RowContent) {
-    guard new != part.pin else { return }
+  func setSticky(_ new: StickyPlace?, in part: Part, content: (TabListSection) -> RowContent) {
+    guard new != part.sticky else { return }
     // A new identity: a copy hidden while hovered would otherwise come back hovered.
-    if let new, new.section != part.pin?.section || new.height != part.pin?.height {
-      part.pinnedRow.setFresh(content(new.section))
+    if let new, new.section != part.sticky?.section || new.height != part.sticky?.height {
+      part.stickyRow.setFresh(content(new.section))
     }
-    part.pin = new
+    part.sticky = new
     // A slide still in flight went to the old place: the row is in its new one at once, unless a row change slides it
-    // there from where it was drawn (`slidePinnedRows`).
-    part.pinnedRow.layer?.removeAnimation(forKey: "dew.slide")
+    // there from where it was drawn (`slideStickyRows`).
+    part.stickyRow.layer?.removeAnimation(forKey: "dew.slide")
     place()
   }
 
   /// Sticks a copy of a section's label on `part`'s top edge, or takes it away. When only the lock-drop reveal changes
   /// on an already-stuck Main unit (same `section`, `baseHeight`, and `titleHeight`), runs one synchronous Core
-  /// Animation glide (`pinDropGlide`) on `pinnedDrop`, `pinnedLabel`, and `scroll` in a single `CATransaction`,
+  /// Animation glide (`pinDropGlide`) on `stickyDrop`, `stickyLabel`, and `scroll` in a single `CATransaction`,
   /// identical to the unscrolled table glide.
-  func setLabel(_ new: Pin?, in part: Part, animated: Bool = false,
+  func setLabel(_ new: StickyPlace?, in part: Part, animated: Bool = false,
                 titleContent: (() -> RowContent)? = nil,
                 dropContent: (() -> RowContent)? = nil,
                 content: (TabListSection) -> RowContent) {
@@ -276,22 +276,22 @@ final class TabListContainerView: NSView {
     let unitHeightChanged = old.map { ($0.height - $0.titleHeight - $0.dropHeight) != (new.map { $0.height - $0.titleHeight - $0.dropHeight } ?? 0) } ?? true
     if let new, !inPlaceResize || unitHeightChanged {
       if !inPlaceResize || new.section != old?.section || unitHeightChanged {
-        part.pinnedLabel.setFresh(content(new.section))
+        part.stickyLabel.setFresh(content(new.section))
       }
     }
     if let new, new.titleHeight > 0, let titleContent {
       if !inPlaceResize || old?.titleHeight != new.titleHeight || old?.section != new.section {
-        part.pinnedTitle.setFresh(titleContent())
+        part.stickyTitle.setFresh(titleContent())
       }
     } else if new == nil || new?.titleHeight == 0 {
-      part.pinnedTitle.clear()
+      part.stickyTitle.clear()
     }
     if let new, new.dropHeight > 0, let dropContent {
       if old?.dropHeight != new.dropHeight || !inPlaceResize {
-        part.pinnedDrop.setFresh(dropContent())
+        part.stickyDrop.setFresh(dropContent())
       }
     } else if !inPlaceResize {
-      part.pinnedDrop.clear()
+      part.stickyDrop.clear()
     }
     part.label = new
     if inPlaceResize, animated, !part.scroll.isHidden, let old, let new {
@@ -299,7 +299,7 @@ final class TabListContainerView: NSView {
       let w = max(0, frame.width - 2 * Self.bleed)
       let oldShift = part.scrollShift + Self.slideOffset(of: part.scroll.layer, key: "dew.lockDrop.scroll")
       let newShift = new.revealShift
-      let scrollHeight = part.pin.map { max(0, $0.top) } ?? frame.height
+      let scrollHeight = part.sticky.map { max(0, $0.top) } ?? frame.height
       let unitH = max(0, new.height - new.titleHeight - new.dropHeight)
       let titleH = new.titleHeight
       let duration = Motion.duration(0.22)
@@ -308,39 +308,39 @@ final class TabListContainerView: NSView {
       CATransaction.setDisableActions(true)
       // Stationary "Main" title on top.
       if titleH > 0 {
-        part.pinnedTitle.frame = NSRect(x: Self.bleed, y: frame.minY + new.top, width: w, height: titleH)
-        part.pinnedTitle.isHidden = false
+        part.stickyTitle.frame = NSRect(x: Self.bleed, y: frame.minY + new.top, width: w, height: titleH)
+        part.stickyTitle.isHidden = false
       } else {
-        part.pinnedTitle.isHidden = true
+        part.stickyTitle.isHidden = true
       }
       // Solid drop box inside its clip right under "Main" / workspace title.
       if new.dropHeight > 0 {
         // Expanding: glide solid drop box DOWN from -dropHeight (or current mid-collapse y) -> 0.
-        let startY: CGFloat = part.pinnedDropClip.isHidden
+        let startY: CGFloat = part.stickyDropClip.isHidden
           ? -new.dropHeight
-          : part.pinnedDrop.frame.minY + Self.slideOffset(of: part.pinnedDrop.layer, key: "dew.lockDrop.slide")
-        part.pinnedDropClip.frame = NSRect(x: Self.bleed, y: frame.minY + new.top + titleH, width: w, height: new.dropHeight)
-        part.pinnedDropClip.isHidden = false
-        part.pinnedDrop.frame = NSRect(x: 0, y: 0, width: w, height: new.dropHeight)
-        part.pinnedDrop.layoutSubtreeIfNeeded()
-        if let dropLayer = part.pinnedDrop.layer {
+          : part.stickyDrop.frame.minY + Self.slideOffset(of: part.stickyDrop.layer, key: "dew.lockDrop.slide")
+        part.stickyDropClip.frame = NSRect(x: Self.bleed, y: frame.minY + new.top + titleH, width: w, height: new.dropHeight)
+        part.stickyDropClip.isHidden = false
+        part.stickyDrop.frame = NSRect(x: 0, y: 0, width: w, height: new.dropHeight)
+        part.stickyDrop.layoutSubtreeIfNeeded()
+        if let dropLayer = part.stickyDrop.layer {
           Self.pinDropGlide(dropLayer, from: startY)
         }
       } else if old.dropHeight > 0 {
         // Collapsing: keep clip visible and glide solid drop box UP from 0 -> -old.dropHeight, then hide.
-        part.pinnedDropClip.frame = NSRect(x: Self.bleed, y: frame.minY + new.top + titleH, width: w, height: old.dropHeight)
-        part.pinnedDropClip.isHidden = false
-        let curDropOffset = Self.slideOffset(of: part.pinnedDrop.layer, key: "dew.lockDrop.slide")
-        part.pinnedDrop.frame = NSRect(x: 0, y: -old.dropHeight, width: w, height: old.dropHeight)
-        if let dropLayer = part.pinnedDrop.layer {
+        part.stickyDropClip.frame = NSRect(x: Self.bleed, y: frame.minY + new.top + titleH, width: w, height: old.dropHeight)
+        part.stickyDropClip.isHidden = false
+        let curDropOffset = Self.slideOffset(of: part.stickyDrop.layer, key: "dew.lockDrop.slide")
+        part.stickyDrop.frame = NSRect(x: 0, y: -old.dropHeight, width: w, height: old.dropHeight)
+        if let dropLayer = part.stickyDrop.layer {
           Self.pinDropGlide(dropLayer, from: old.dropHeight + curDropOffset)
         }
         let work = DispatchWorkItem { [weak part] in
           MainActor.assumeIsolated {
             guard let part, part.label == new else { return }
             part.labelCollapseWork = nil
-            part.pinnedDropClip.isHidden = true
-            part.pinnedDrop.clear()
+            part.stickyDropClip.isHidden = true
+            part.stickyDrop.clear()
           }
         }
         part.labelCollapseWork = work
@@ -348,9 +348,9 @@ final class TabListContainerView: NSView {
       }
       // Anchored unit (hairline + New Page) glides in 100% lockstep with `scroll` via bottom-aligned travel `oldShift - newShift`.
       let labelY = frame.minY + new.top + titleH + new.dropHeight
-      part.pinnedLabel.frame = NSRect(x: Self.bleed, y: labelY, width: w, height: unitH)
-      part.pinnedLabel.isHidden = false
-      if let labelLayer = part.pinnedLabel.layer {
+      part.stickyLabel.frame = NSRect(x: Self.bleed, y: labelY, width: w, height: unitH)
+      part.stickyLabel.isHidden = false
+      if let labelLayer = part.stickyLabel.layer {
         Self.pinDropGlide(labelLayer, from: oldShift - newShift, key: "dew.lockDrop.label")
       }
       // Scrolled pages glide down/up in the exact same CATransaction.
@@ -368,8 +368,8 @@ final class TabListContainerView: NSView {
     place()
   }
 
-  /// Takes the copies away: they're made again for the rows that stick or pin next (`setPin`, `setLabel`). A copy
-  /// holds the workspace it was made for (its line's Tidy and Clear), and another workspace's list can pin or stick
+  /// Takes the copies away: they're made again for the rows that stick or sticky next (`setSticky`, `setLabel`). A copy
+  /// holds the workspace it was made for (its line's Tidy and Clear), and another workspace's list can sticky or stick
   /// its unit in the same place at the same height, which would keep the copy: Clear on it would close the pages of
   /// the workspace shown before.
   func dropCopies() {
@@ -378,13 +378,13 @@ final class TabListContainerView: NSView {
       part.labelCollapseWork = nil
       part.scrollShift = 0
       part.scroll.layer?.removeAnimation(forKey: "dew.lockDrop.scroll")
-      part.pinnedLabel.layer?.removeAnimation(forKey: "dew.lockDrop.label")
-      part.pinnedDrop.layer?.removeAnimation(forKey: "dew.lockDrop.slide")
-      part.pinnedDrop.clear()
-      part.pinnedTitle.clear()
-      part.pin = nil
+      part.stickyLabel.layer?.removeAnimation(forKey: "dew.lockDrop.label")
+      part.stickyDrop.layer?.removeAnimation(forKey: "dew.lockDrop.slide")
+      part.stickyDrop.clear()
+      part.stickyTitle.clear()
+      part.sticky = nil
       part.label = nil
-      part.pinnedRow.layer?.removeAnimation(forKey: "dew.slide")
+      part.stickyRow.layer?.removeAnimation(forKey: "dew.slide")
     }
     place()
   }
@@ -397,7 +397,7 @@ final class TabListContainerView: NSView {
   func pagesArea(of scroll: NSScrollView) -> NSRect? {
     guard let part = [main, side].first(where: { $0.scroll === scroll }), !scroll.isHidden else { return nil }
     let hidden = min(labelBottom(in: part), part.frame.height)
-    let visibleHeight = part.pin.map { max(0, $0.top) } ?? part.frame.height
+    let visibleHeight = part.sticky.map { max(0, $0.top) } ?? part.frame.height
     let area = NSRect(x: part.frame.minX, y: part.frame.minY + (isFlipped ? hidden : 0), width: part.frame.width,
                       height: max(0, visibleHeight - hidden))
     return convert(area, to: nil)
@@ -411,8 +411,8 @@ final class TabListContainerView: NSView {
     let from = sideTop.map { $0 + Self.slideOffset(of: side.scroll.layer) }
     sideTop = top
     place()
-    // The pinned row moves with the part (a row change slides it from where it was drawn, `slidePinnedRows`).
-    for layer in [side.scroll.layer, side.pinnedRow.layer] { layer?.removeAnimation(forKey: "dew.slide") }
+    // The pinned row moves with the part (a row change slides it from where it was drawn, `slideStickyRows`).
+    for layer in [side.scroll.layer, side.stickyRow.layer] { layer?.removeAnimation(forKey: "dew.slide") }
     guard animated, let from, let top, abs(from - top) > 0.5, let layer = side.scroll.layer else { return }
     Self.slide(layer, by: from - top, smoothPinDrop: smoothPinDrop)
   }
@@ -420,13 +420,13 @@ final class TabListContainerView: NSView {
   /// Ends the slides still in flight (the Side part's and the pinned rows'): a row change without animation (another
   /// workspace, a drop) puts everything in its place at once, even where that place didn't change.
   func endSlides() {
-    for layer in [side.scroll.layer, main.pinnedRow.layer, side.pinnedRow.layer] { layer?.removeAnimation(forKey: "dew.slide") }
+    for layer in [side.scroll.layer, main.stickyRow.layer, side.stickyRow.layer] { layer?.removeAnimation(forKey: "dew.slide") }
   }
 
   /// Where the parts' pinned New Page rows are drawn, Main's then the Side section's (top edges in the list, with any
-  /// slide still in flight; nil where nothing is pinned): read before a row change for `slidePinnedRows(from:)`.
-  var pinnedRowTops: [CGFloat?] {
-    [main, side].map { $0.pinnedRow.isHidden ? nil : $0.pinnedRow.frame.minY + Self.slideOffset(of: $0.pinnedRow.layer) }
+  /// slide still in flight; nil where nothing is pinned): read before a row change for `slideStickyRows(from:)`.
+  var stickyRowTops: [CGFloat?] {
+    [main, side].map { $0.stickyRow.isHidden ? nil : $0.stickyRow.frame.minY + Self.slideOffset(of: $0.stickyRow.layer) }
   }
 
   /// How far a slide still in flight draws `layer` from its place, 0 without one.
@@ -435,22 +435,22 @@ final class TabListContainerView: NSView {
     return shown.position.y - layer.position.y
   }
 
-  /// Slides each pinned row from where it was before a row change (`pinnedRowTops`) to its place now, with the rows (the
+  /// Slides each pinned row from where it was before a row change (`stickyRowTops`) to its place now, with the rows (the
   /// tables' 0.1 s ease-in-out, or 0.22 s ease-out during a lock-drop reveal). Each by its own move, not the Side part's:
   /// Main's sits on Main's bottom edge, right above the Side section, and the Side section's stays where its part's edge is
   /// as the part moves.
-  func slidePinnedRows(from oldTops: [CGFloat?], smoothPinDrop: Bool = false) {
+  func slideStickyRows(from oldTops: [CGFloat?], smoothPinDrop: Bool = false) {
     for (part, oldTop) in zip([main, side], oldTops) {
-      guard let oldTop, let pin = part.pin, !part.pinnedRow.isHidden, let layer = part.pinnedRow.layer else { continue }
-      let dy = oldTop - part.pinnedRow.frame.minY
+      guard let oldTop, let sticky = part.sticky, !part.stickyRow.isHidden, let layer = part.stickyRow.layer else { continue }
+      let dy = oldTop - part.stickyRow.frame.minY
       guard abs(dy) > 0.5 else { continue }
       Self.slide(layer, by: dy, smoothPinDrop: smoothPinDrop)
-      lastPinnedRowSlides[pin.section] = dy
+      lastStickyRowSlides[sticky.section] = dy
     }
   }
 
   /// The last slide of each section's pinned row (its start offset in points; tests check them load-independently).
-  private(set) var lastPinnedRowSlides: [TabListSection: CGFloat] = [:]
+  private(set) var lastStickyRowSlides: [TabListSection: CGFloat] = [:]
 
   /// Draws `layer` `dy` points from its place (where it was), then slides it into its place.
   private static func slide(_ layer: CALayer, by dy: CGFloat, smoothPinDrop: Bool = false) {
@@ -465,7 +465,7 @@ final class TabListContainerView: NSView {
   }
 
   /// The parts take the new size first: the controller reads the pins against their heights. Read against the old
-  /// ones, a pin that came out the same stayed where it was, and a list that grew in one step (at launch, or a workspace
+  /// ones, a sticky that came out the same stayed where it was, and a list that grew in one step (at launch, or a workspace
   /// without favorites after one with them) stopped at its old bottom edge with the New Page row under it.
   override func resizeSubviews(withOldSize oldSize: NSSize) {
     let launchTally = LaunchTally.begin()
@@ -518,22 +518,22 @@ final class TabListContainerView: NSView {
     part.scrollShift = shift
     if shiftChanged {
       part.scroll.layer?.removeAnimation(forKey: "dew.lockDrop.scroll")
-      part.pinnedLabel.layer?.removeAnimation(forKey: "dew.lockDrop.label")
-      part.pinnedDrop.layer?.removeAnimation(forKey: "dew.lockDrop.slide")
+      part.stickyLabel.layer?.removeAnimation(forKey: "dew.lockDrop.label")
+      part.stickyDrop.layer?.removeAnimation(forKey: "dew.lockDrop.slide")
     }
     let scrollHeight: CGFloat
-    if let pin = part.pin, !part.scroll.isHidden {
-      scrollHeight = max(0, pin.top)
+    if let sticky = part.sticky, !part.scroll.isHidden {
+      scrollHeight = max(0, sticky.top)
       part.scroll.frame = NSRect(x: 0, y: frame.minY + shift, width: frame.width, height: scrollHeight)
-      part.pinnedRow.frame = NSRect(x: Self.bleed, y: frame.minY + pin.top, width: w, height: pin.height)
-      part.pinnedRow.isHidden = false
+      part.stickyRow.frame = NSRect(x: Self.bleed, y: frame.minY + sticky.top, width: w, height: sticky.height)
+      part.stickyRow.isHidden = false
       // Partly below the part's bottom edge (a part shorter than the row): it fades out there like a page.
-      Self.fade(part.pinnedRow, with: part.pinnedRowFade,
-                above: pin.top + pin.height > frame.height + 0.5 ? frame.height - pin.top : nil)
+      Self.fade(part.stickyRow, with: part.stickyRowFade,
+                above: sticky.top + sticky.height > frame.height + 0.5 ? frame.height - sticky.top : nil)
     } else {
       scrollHeight = frame.height
       part.scroll.frame = NSRect(x: 0, y: frame.minY + shift, width: frame.width, height: scrollHeight)
-      part.pinnedRow.isHidden = true
+      part.stickyRow.isHidden = true
     }
     // The stuck label over the scroll view's top: stationary title ("Main"), clipped drop box, and anchored unit.
     if let label = part.label, !part.scroll.isHidden {
@@ -541,26 +541,26 @@ final class TabListContainerView: NSView {
       let dropH = label.dropHeight
       let unitH = max(0, label.height - titleH - dropH)
       if titleH > 0 {
-        part.pinnedTitle.frame = NSRect(x: Self.bleed, y: frame.minY + label.top, width: w, height: titleH)
-        part.pinnedTitle.isHidden = false
+        part.stickyTitle.frame = NSRect(x: Self.bleed, y: frame.minY + label.top, width: w, height: titleH)
+        part.stickyTitle.isHidden = false
       } else {
-        part.pinnedTitle.isHidden = true
+        part.stickyTitle.isHidden = true
       }
       if dropH > 0 {
-        part.pinnedDropClip.frame = NSRect(x: Self.bleed, y: frame.minY + label.top + titleH, width: w, height: dropH)
-        part.pinnedDrop.frame = NSRect(x: 0, y: 0, width: w, height: dropH)
-        part.pinnedDropClip.isHidden = false
+        part.stickyDropClip.frame = NSRect(x: Self.bleed, y: frame.minY + label.top + titleH, width: w, height: dropH)
+        part.stickyDrop.frame = NSRect(x: 0, y: 0, width: w, height: dropH)
+        part.stickyDropClip.isHidden = false
       } else if part.labelCollapseWork == nil {
-        part.pinnedDropClip.isHidden = true
+        part.stickyDropClip.isHidden = true
       }
-      part.pinnedLabel.frame = NSRect(x: Self.bleed, y: frame.minY + label.top + titleH + dropH, width: w, height: unitH)
-      part.pinnedLabel.isHidden = false
+      part.stickyLabel.frame = NSRect(x: Self.bleed, y: frame.minY + label.top + titleH + dropH, width: w, height: unitH)
+      part.stickyLabel.isHidden = false
     } else {
-      part.pinnedTitle.isHidden = true
-      part.pinnedDropClip.isHidden = true
-      part.pinnedLabel.isHidden = true
+      part.stickyTitle.isHidden = true
+      part.stickyDropClip.isHidden = true
+      part.stickyLabel.isHidden = true
     }
-    let topMask = part.pinnedLabel.isHidden ? 0 : max(0, labelBottom(in: part) - shift)
+    let topMask = part.stickyLabel.isHidden ? 0 : max(0, labelBottom(in: part) - shift)
     Self.fade(part.scroll, with: part.pagesFade, below: topMask, above: max(0, scrollHeight - shift), clearTail: shift > 0.5)
   }
 
@@ -624,7 +624,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       }
       container.onResize = { [weak self] in
         self?.placeSideSection(animated: false)
-        self?.updatePinnedRow()
+        self?.updateStickyRow()
         self?.scheduleHoverReconcile()
         self?.keepFrontInView()
       }
@@ -1126,13 +1126,13 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     builtDuringDrag = dragging
     if dragJustEnded { dropPassAfterRelease = CACurrentMediaTime() - app.dragController.releaseTime }
     let update: RowUpdate = !animated ? (switchingSidebars ? .keep : .reload) : dragJustEnded ? .snap : .animated
-    let pinnedRowTops = container?.pinnedRowTops
+    let stickyRowTops = container?.stickyRowTops
     let pinDropOnly = apply(newRows, update: update)
     let animate = update == .animated && app.preferences.enableAnimations
     if !animate { container?.endSlides() }
     placeSideSection(animated: animate, smoothPinDrop: pinDropOnly)
-    updatePinnedRow()
-    if animate, let pinnedRowTops { container?.slidePinnedRows(from: pinnedRowTops, smoothPinDrop: pinDropOnly) }
+    updateStickyRow()
+    if animate, let stickyRowTops { container?.slideStickyRows(from: stickyRowTops, smoothPinDrop: pinDropOnly) }
     // "Drop here to lock" stuck on Main's top edge came in with the drag, or went with it, and moved Main's pages
     // (`TabListContainerView.setLabel`): from where they were drawn, mid-glide too.
     if let pickedUp { shiftForDragStart(pickedUp, shownBefore: shownBefore, animated: animate) }
@@ -1740,7 +1740,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     case .layout(let table, let removals, let insertions, let fadeIn, let fadeOut, let origins, let newRows):
       if animate, !fadeOut.isEmpty { startFadeOutGhosts(at: fadeOut, in: table) }
       // On lock-drop collapse, snapshot the outgoing drop pill before AppKit removes its row so it smoothly glides
-      // back up under the workspace title / "Main" label — identical to the scrolled `pinnedDrop` collapse.
+      // back up under the workspace title / "Main" label — identical to the scrolled `stickyDrop` collapse.
       var collapseSnapshot: (image: CGImage, frame: NSRect, opacity: Float, offset: CGFloat, scale: CGFloat)?
       if smoothPinDrop, animate, removals.count == 1, let removedIdx = removals.first,
          let rowView = table.rowView(atRow: removedIdx, makeIfNecessary: false),
@@ -2081,7 +2081,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   func dragScrollParts() -> [DragEdgeScroll.Part]? {
     guard let container, let table, let sideTable, let content = container.window?.contentView else { return nil }
     return [(0, container.main, table), (1, container.side, sideTable)].compactMap { id, part, table in
-      let visibleHeight = part.pin.map { max(0, $0.top) } ?? part.frame.height
+      let visibleHeight = part.sticky.map { max(0, $0.top) } ?? part.frame.height
       guard !part.scroll.isHidden, visibleHeight > 0 else { return nil }
       // Use the stationary part bounds (not `part.scroll.frame`, which shifts down during stuck lock-drop reveal).
       let top = content.bounds.height - container.convert(NSPoint(x: 0, y: part.frame.minY), to: nil).y
@@ -2426,7 +2426,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     let labelRoom = stuckRoom(over: row, in: table)
     // The offsets that show the row: its top right under the label, its bottom right above the pinned row.
     let top = rect.minY - labelRoom
-    let bottom = rect.maxY - (part.frame.height - part.scrollShift - pinnedRowHeight(under: i))
+    let bottom = rect.maxY - (part.frame.height - part.scrollShift - stickyRowHeight(under: i))
     var y: CGFloat
     if visible.contains(rect), rect.minY >= visible.minY + labelRoom - 0.5 {
       guard fromTop else { return nil }
@@ -2612,7 +2612,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
   /// Whether the pointer at `point` (window coordinates) should reveal or keep open "Drop here to lock" above the
   /// hairline divider, when nothing is pinned yet — both when unscrolled (in `table`) and when scrolled (in the stuck
-  /// `container.main.pinnedLabel` copy).
+  /// `container.main.stickyLabel` copy).
   /// - Collapsed: hovering the hairline (left of Tidy and Clear, measured live) or the "Main" header right above it
   ///   arms the reveal; Tidy and Clear never shift away from the pointer.
   /// - Revealed: stays open over the revealed drop area, the whole hairline row (so moving to Tidy/Clear never yanks
@@ -2626,8 +2626,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     let buttonsKeepOut: CGFloat = app.sidebar.actionsButtonsWidth > 0
       ? app.sidebar.actionsButtonsWidth + Metrics.tabContentInset + 4 : 90
 
-    // Scrolled: the visible hairline is the stuck copy (`container.main.pinnedLabel`), outside `table`.
-    if let label = container.main.label, label.section == .main, !container.main.pinnedLabel.isHidden, stuckTitleAlone.main == nil {
+    // Scrolled: the visible hairline is the stuck copy (`container.main.stickyLabel`), outside `table`.
+    if let label = container.main.label, label.section == .main, !container.main.stickyLabel.isHidden, stuckTitleAlone.main == nil {
       let cPt = container.convert(point, from: nil)
       let lblFrame = NSRect(x: TabListContainerView.bleed, y: container.main.frame.minY + label.top,
                             width: max(0, container.main.frame.width - 2 * TabListContainerView.bleed), height: label.height)
@@ -2650,7 +2650,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         }
         overPill = !inHeader
       }
-      guard uncovered || isFrontmostViews([container.main.pinnedLabel, container.main.pinnedDropClip, container.main.pinnedTitle],
+      guard uncovered || isFrontmostViews([container.main.stickyLabel, container.main.stickyDropClip, container.main.stickyTitle],
                                           at: point, in: window) else { return (.none, false) }
       return (.stuckLabel, overPill)
     }
@@ -2892,11 +2892,11 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     stickyAnchors = anchors
     return table === sideTable ? anchors.side : anchors.main
   }
-  private var updatingPin = false
+  private var updatingSticky = false
 
   @objc private func listScrolled(_ note: Notification) {
     // A scroll step that crosses no edge where the pinned row or a stuck label would change keeps them as they are.
-    if SidebarDragFixes.stuckLabelsEveryStep || !stickyHolds() { updatePinnedRow() } else { SidebarCellCounters.stickySkips += 1 }
+    if SidebarDragFixes.stuckLabelsEveryStep || !stickyHolds() { updateStickyRow() } else { SidebarCellCounters.stickySkips += 1 }
     scheduleHoverReconcile()
     app.dragController.listScrolledUnderDrag()
   }
@@ -2905,7 +2905,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   private var rowsVersion = 0
 
   /// What a part's pinned row and stuck label are read from, besides its scroll offset: equal inputs and an offset in the
-  /// same `StickyOffsetRange` give the same pin and label.
+  /// same `StickyOffsetRange` give the same sticky and label.
   private struct StickyInputs: Equatable {
     var rowsVersion: Int
     var container: ObjectIdentifier
@@ -2935,16 +2935,16 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     guard let container else { return false }
     let part = table === sideTable ? container.side : container.main
     guard !part.scroll.isHidden else { return false }
-    let height = part.pin.map { max(0, $0.top) } ?? part.frame.height
+    let height = part.sticky.map { max(0, $0.top) } ?? part.frame.height
     let visible = NSRect(x: part.frame.minX, y: part.frame.minY, width: part.frame.width, height: height)
     return visible.contains(container.convert(windowPoint, from: nil))
   }
 
-  /// When the pointer is over Main's stuck "Drop here to lock" or hairline inside `container.main.pinnedLabel` during
+  /// When the pointer is over Main's stuck "Drop here to lock" or hairline inside `container.main.stickyLabel` during
   /// a drag, returns `.pinDropArea` so dragging onto the stuck header lights up the target and locks the page.
   func stuckLabelHit(at windowPoint: NSPoint, in table: NSTableView) -> SidebarRow? {
     guard table === self.table, let container, let label = container.main.label,
-          label.section == .main, !container.main.pinnedLabel.isHidden, stuckTitleAlone.main == nil,
+          label.section == .main, !container.main.stickyLabel.isHidden, stuckTitleAlone.main == nil,
           showsDragPinDropInStuckLabel else { return nil }
     let cPt = container.convert(windowPoint, from: nil)
     let lblFrame = NSRect(x: TabListContainerView.bleed, y: container.main.frame.minY + label.top,
@@ -2967,42 +2967,42 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   }
 
   /// Each part's last reading of its pinned row and of its stuck label: their inputs, and the offsets they hold for.
-  private var stickyReadings: [ObjectIdentifier: (pin: (StickyInputs, StickyOffsetRange)?, label: (StickyInputs, StickyOffsetRange)?)] = [:]
+  private var stickyReadings: [ObjectIdentifier: (sticky: (StickyInputs, StickyOffsetRange)?, label: (StickyInputs, StickyOffsetRange)?)] = [:]
 
   /// Whether every part's pinned row and stuck label, read again now, would come out as they are: their inputs are the
   /// same and each part's offset is still where they were read for (`SidebarDragFixes.stuckLabelsEveryStep` reads them
   /// on every scroll step, as before).
   private func stickyHolds() -> Bool {
-    guard !updatingPin, let container else { return false }
+    guard !updatingSticky, let container else { return false }
     for (part, table) in [(container.main, table), (container.side, sideTable)] {
       guard let table else { continue }
-      guard let reading = stickyReadings[ObjectIdentifier(table)], let pin = reading.pin, let label = reading.label else { return false }
+      guard let reading = stickyReadings[ObjectIdentifier(table)], let sticky = reading.sticky, let label = reading.label else { return false }
       let now = stickyInputs(part, table, in: container)
       let offset = part.scroll.contentView.bounds.minY
-      guard pin.0 == now, label.0 == now, pin.1.holds(offset), label.1.holds(offset) else { return false }
+      guard sticky.0 == now, label.0 == now, sticky.1.holds(offset), label.1.holds(offset) else { return false }
     }
     return true
   }
 
   /// Pins a copy of the New Page row on its part's bottom edge while the row is below it (a long Pinned section above
-  /// it), or unpins it (no pin while a page is dragged: the list keeps all of its rows as drop places, and the row is a
+  /// it), or unpins it (no sticky while a page is dragged: the list keeps all of its rows as drop places, and the row is a
   /// drop target in its own place). Scrolled past the top edge, the row sticks there (`updateStuckLabels`).
-  func updatePinnedRow() {
-    guard !updatingPin, let container else { return }
-    updatingPin = true
-    defer { updatingPin = false }
+  func updateStickyRow() {
+    guard !updatingSticky, let container else { return }
+    updatingSticky = true
+    defer { updatingSticky = false }
     SidebarCellCounters.stickyUpdates += 1
     for (part, table) in [(container.main, table), (container.side, sideTable)] {
       guard let table else { continue }
       let clip = part.scroll.contentView
-      // Resizing the scroll view can move its scroll offset (at the end of the list): read the pin again.
+      // Resizing the scroll view can move its scroll offset (at the end of the list): read the sticky again.
       for _ in 0..<3 {
         let inputs = stickyInputs(part, table, in: container)
         var range = StickyOffsetRange(offset: clip.bounds.minY)
-        let pin = part.scroll.isHidden ? nil : pinnedRow(in: table, viewport: part.frame.height, offset: clip.bounds.minY, range: &range)
-        stickyReadings[ObjectIdentifier(table), default: (nil, nil)].pin = (inputs, range)
-        guard pin != part.pin else { break }
-        container.setPin(pin, in: part) { section in anchoredCopy(of: section, in: table) }
+        let sticky = part.scroll.isHidden ? nil : stickyRow(in: table, viewport: part.frame.height, offset: clip.bounds.minY, range: &range)
+        stickyReadings[ObjectIdentifier(table), default: (nil, nil)].sticky = (inputs, range)
+        guard sticky != part.sticky else { break }
+        container.setSticky(sticky, in: part) { section in anchoredCopy(of: section, in: table) }
       }
     }
     updateStuckLabels()
@@ -3038,8 +3038,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       guard let table else { continue }
       let offset = part.scroll.contentView.bounds.minY
       var range = StickyOffsetRange(offset: offset)
-      let pin = part.scroll.isHidden ? nil : pinnedRow(in: table, viewport: part.frame.height, offset: offset, range: &range)
-      guard pin == part.pin, stuckLabel(in: part, table: table, range: &range).label == part.label else { return false }
+      let sticky = part.scroll.isHidden ? nil : stickyRow(in: table, viewport: part.frame.height, offset: offset, range: &range)
+      guard sticky == part.sticky, stuckLabel(in: part, table: table, range: &range).label == part.label else { return false }
     }
     return true
   }
@@ -3157,8 +3157,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// The label stuck on `part`'s top edge at its scroll offset now, and the title row stuck there with it (alone, or
   /// with its anchored unit under it). `range` is narrowed to the offsets where it stays the same.
   private func stuckLabel(in part: TabListContainerView.Part, table: NSTableView, range: inout StickyOffsetRange)
-    -> (label: TabListContainerView.Pin?, stuckTitle: (row: Int, unit: Bool)?) {
-    var label: TabListContainerView.Pin?
+    -> (label: TabListContainerView.StickyPlace?, stuckTitle: (row: Int, unit: Bool)?) {
+    var label: TabListContainerView.StickyPlace?
     // The title stuck, alone or with the unit under it.
     var stuckTitle: (row: Int, unit: Bool)?
     if !part.scroll.isHidden, numberOfRows(in: table) == table.numberOfRows, let title = titleRow(in: table),
@@ -3182,17 +3182,17 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     } else if !part.scroll.isHidden, numberOfRows(in: table) == table.numberOfRows {
       let headers = headers(in: table).map { (index: $0, top: table.rect(ofRow: $0).minY) }
       let height = stuckLabelHeight(in: table)
-      // `StickySectionHeader.pin` compares the offset with each label's top (+ 0.5), and pushes the stuck one out once
+      // `StickySectionHeader.sticky` compares the offset with each label's top (+ 0.5), and pushes the stuck one out once
       // the next comes within its height.
       for header in headers { range.edge(header.top + 0.5); range.edge(header.top); range.edge(header.top - height) }
-      if let pin = StickySectionHeader.pin(headers: headers, height: height, offset: part.scroll.contentView.bounds.minY) {
-        if pin.top != 0 { range.moving() }
-        switch row(pin.index, in: table)?.kind {
+      if let sticky = StickySectionHeader.sticky(headers: headers, height: height, offset: part.scroll.contentView.bounds.minY) {
+        if sticky.top != 0 { range.moving() }
+        switch row(sticky.index, in: table)?.kind {
         case .header(let section)?, .createPage(let section?)?:
-          label = .init(section: section, top: pin.top, height: height)
+          label = .init(section: section, top: sticky.top, height: height)
         case .actions?:
           let metrics = stuckPinDropMetrics(in: table, anchor: anchors(in: table).first { $0.section == .main })
-          label = .init(section: .main, top: pin.top, height: height + metrics.extra,
+          label = .init(section: .main, top: sticky.top, height: height + metrics.extra,
                         baseHeight: height, titleHeight: 0, dropHeight: metrics.dropHeight)
         default: break
         }
@@ -3213,10 +3213,10 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     return part.scroll.contentView.bounds.minY + max(0, container.labelBottom(in: part) - part.scrollShift)
   }
 
-  /// `range` is narrowed to the offsets where the pin stays the same (`StickyCreatePageRow.pinnedTop` compares the
-  /// offset with these edges; with Classic sidebar on, a pin held under its section's first row moves with the list).
-  private func pinnedRow(in table: NSTableView, viewport: CGFloat, offset: CGFloat,
-                         range: inout StickyOffsetRange) -> TabListContainerView.Pin? {
+  /// `range` is narrowed to the offsets where the sticky stays the same (`StickyCreatePageRow.stickyTop` compares the
+  /// offset with these edges; with Classic sidebar on, a sticky held under its section's first row moves with the list).
+  private func stickyRow(in table: NSTableView, viewport: CGFloat, offset: CGFloat,
+                         range: inout StickyOffsetRange) -> TabListContainerView.StickyPlace? {
     guard app.sidebar.tabDrag == nil, numberOfRows(in: table) == table.numberOfRows else { return nil }
     if !PinnedSection.isEnabled {
       // Classic sidebar, as before the Pinned section: not a hidden button's (its list holds a fresh New Page), and
@@ -3228,7 +3228,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         let contentTop = table.rect(ofRow: content).minY
         let bottom = viewport - rect.height
         for edge in [rect.minY - bottom - 0.5, contentTop - bottom, contentTop - viewport + 0.5, rect.minY - viewport] { range.edge(edge) }
-        if let top = StickyCreatePageRow.pinnedTop(naturalTop: rect.minY - offset, contentTop: contentTop - offset,
+        if let top = StickyCreatePageRow.stickyTop(naturalTop: rect.minY - offset, contentTop: contentTop - offset,
                                                    height: rect.height, viewport: viewport) {
           if offset < contentTop - bottom { range.moving() }
           return .init(section: anchor.section, top: top, height: rect.height)
@@ -3240,7 +3240,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       let top = table.rect(ofRow: anchor.row).minY
       let height = unitHeight(of: anchor, in: table)
       range.edge(top - (viewport - height) - 0.5)
-      if let pinned = StickyCreatePageRow.pinnedTop(naturalTop: top - offset, height: height, viewport: viewport) {
+      if let pinned = StickyCreatePageRow.stickyTop(naturalTop: top - offset, height: height, viewport: viewport) {
         return .init(section: anchor.section, top: pinned, height: height)
       }
     }
@@ -3249,7 +3249,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
   /// The height of the anchored unit that pins on the part's bottom edge while row `i` of `rows` sits there (0 for the
   /// rows under it, and while a page is dragged): the rows above the line, the Pinned section's.
-  private func pinnedRowHeight(under i: Int) -> CGFloat {
+  private func stickyRowHeight(under i: Int) -> CGFloat {
     guard app.sidebar.tabDrag == nil, let (table, row) = place(ofRow: i), numberOfRows(in: table) == table.numberOfRows else { return 0 }
     guard let anchor = anchors(in: table).first(where: { row < $0.row }) else { return 0 }
     if !PinnedSection.isEnabled {
@@ -3273,7 +3273,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         MainActor.assumeIsolated {
           guard let self, self.generation == gen else { return }
           self.trackNewPageButtons()
-          self.updatePinnedRow()
+          self.updateStickyRow()
         }
       }
     }
@@ -3293,7 +3293,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// or after it, as the turns fell: after it, the new row was in the list but not drawn until a frame later (1 in 3).
   func layOutForNewPage() {
     if let workspace { sectionsWithNewPageButton = Self.sectionsWithNewPageButton(in: workspace) }
-    updatePinnedRow()
+    updateStickyRow()
     container?.layoutSubtreeIfNeeded()
   }
 
@@ -3606,7 +3606,7 @@ struct SidebarSwitchRows: Equatable {
 /// The scroll offsets around a part's offset for which its pinned row or stuck label, read at that offset, comes out the
 /// same: every comparison of the offset made reading it narrows the range to its own side of the compared edge (both
 /// ends open: on an edge, it may go either way), and a reading that moves with the offset (a label pushed out by the
-/// next, a pin held under its section's first row) holds for no other offset, but still for its own: a part that hasn't
+/// next, a sticky held under its section's first row) holds for no other offset, but still for its own: a part that hasn't
 /// scrolled since (the Side part while Main scrolls) keeps what it read.
 struct StickyOffsetRange: Equatable {
   let offset: CGFloat
@@ -3962,7 +3962,7 @@ final class RowFieldsFrameGate: NSObject {
   /// inside a row found uncovered reuses its answer).
   static var hoverMoveSamples = 0
   static var hoverWindowQueries = 0
-  /// Readings of the pinned row and the stuck labels (`TabListController.updatePinnedRow`), and scroll steps that kept
+  /// Readings of the pinned row and the stuck labels (`TabListController.updateStickyRow`), and scroll steps that kept
   /// them without one (no edge crossed, `stickyHolds`).
   static var stickyUpdates = 0
   static var stickySkips = 0

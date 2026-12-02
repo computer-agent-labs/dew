@@ -2260,7 +2260,7 @@ enum UIScenarios {
         if self == .longlistdrag || self == .longlistdragempty {
           // Held over the 4th page: its slot in Main, and the Side section on the bottom edge.
           UIScenarios.holdDrag(app: app, window: window, in: ws)
-        } else if self == .longlistfade, let active = ws.activeTab.flatMap({ list.rowIndex(ofTab: $0.id) }), let pin = container.pin {
+        } else if self == .longlistfade, let active = ws.activeTab.flatMap({ list.rowIndex(ofTab: $0.id) }), let pin = container.sticky {
           // The selected page straddles the pinned row's top edge: its pill fades out over the last 5 pt above it.
           table.scroll(NSPoint(x: 0, y: table.rect(ofRow: active).midY - pin.top))
         } else if self == .longlistfresh {
@@ -3080,7 +3080,7 @@ enum DemoContent {
   /// The list's geometry for the long-list scenarios: `/tmp/dew-ui-longlist.txt`.
   static func logLongList(app: AppState, scenario: String) {
     guard let list = app.dragController.tabList, let container = list.container, let table = list.table else { return }
-    let pin = container.pin.map { "\($0.section.rawValue) top \($0.top) height \($0.height)" } ?? "none"
+    let pin = container.sticky.map { "\($0.section.rawValue) top \($0.top) height \($0.height)" } ?? "none"
     let visible = table.rows(in: table.visibleRect)
     let views = container.subviews.map { "\(type(of: $0)) \($0.frame)\($0.isHidden ? " hidden" : "")" }.joined(separator: "; ")
     let layer = container.scroll.layer
