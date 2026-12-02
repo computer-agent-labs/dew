@@ -159,6 +159,9 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
       return AppIconChoice(rawValue: value)?.title ?? word(value)
     case "theme":
       return ColorSchemeSetting(rawValue: value)?.title ?? word(value)
+    case "search-engine":
+      // Kagi and Brave Search are saved as their addresses.
+      return SearchEngine(rawValue: value).displayTitle
     case "theme-colors":
       guard let theme = try? JSONDecoder().decode(CustomTheme.self, from: Data(value.utf8)) else { return word(value) }
       return theme.summary

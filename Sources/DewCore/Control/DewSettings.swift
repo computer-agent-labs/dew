@@ -440,14 +440,14 @@ public enum DewSettings {
     }
   }
 
-  /// A built-in engine by name, or a web address with `%s` where the words go, saved so (`[searchTerms]`, which Dew
-  /// wrote before, means the same), and an address ending in `=` gets it added. (Settings adds it to any query, but `?q=x`
-  /// would search for `x` and the terms run together.) `SearchEngine(rawValue:)` takes any text as a template, and a
-  /// search with that one goes nowhere.
+  /// A built-in engine by name (its saved one, or the one Dew shows: "Kagi", "Brave Search"), or a web address with `%s`
+  /// where the words go, saved so (`[searchTerms]`, which Dew wrote before, means the same), and an address ending in `=`
+  /// gets it added. (Settings adds it to any query, but `?q=x` would search for `x` and the terms run together.)
+  /// `SearchEngine(rawValue:)` takes any text as a template, and a search with that one goes nowhere.
   static func searchEngine(from text: String) throws -> SearchEngine {
     let builtIn = SearchEngine.allCases.first { engine in
       if case .custom = engine { return false }
-      return engine.rawValue.caseInsensitiveCompare(text) == .orderedSame
+      return engine.rawValue.caseInsensitiveCompare(text) == .orderedSame || engine.name.caseInsensitiveCompare(text) == .orderedSame
     }
     if let builtIn { return builtIn }
     let placeholder = SearchEngine.placeholder
@@ -458,7 +458,8 @@ public enum DewSettings {
           url.host != nil else { throw invalid }
     if !template.contains(placeholder), template.hasSuffix("=") { template += placeholder }
     guard template.contains(placeholder) else { throw invalid }
-    return .custom(template)
+    // A built-in engine's own address (Kagi's, with `%s`) is that engine, as it is once loaded again.
+    return SearchEngine(rawValue: template)
   }
 
   /// What Dew Agent's Help may do with a setting. Enforced by Dew Agent's own code, never left to the model.
@@ -557,7 +558,8 @@ public enum DewSettings {
     case "search-engine":
       guard let engine = try? searchEngine(from: value) else { return nil }
       if case .custom = engine { return nil }
-      return value
+      // As it's saved, so "Kagi" asked for when Kagi is the engine is no change.
+      return engine.rawValue
     case "downloads-folder":
       if value == "ask" { return value }
       let given = URL(fileURLWithPath: (value as NSString).expandingTildeInPath).standardizedFileURL.resolvingSymlinksInPath().path

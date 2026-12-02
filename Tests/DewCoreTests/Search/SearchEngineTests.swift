@@ -4,8 +4,8 @@ import XCTest
 /// Search engines, plus the suggestion client.
 final class SearchEngineTests: XCTestCase {
   func testRawValueRoundTrip() {
-    let known: [SearchEngine] = [.google, .chatGPT, .perplexity, .duckDuckGo, .brave, .ecosia, .bing, .youtube, .googleImages, .googleMaps, .wikipedia,
-                                 .amazon, .twitter, .gmail, .exa]
+    let known: [SearchEngine] = [.google, .chatGPT, .perplexity, .duckDuckGo, .brave, .kagi, .ecosia, .bing, .youtube, .googleImages, .googleMaps,
+                                 .wikipedia, .amazon, .twitter, .gmail, .exa]
     for engine in known { XCTAssertEqual(SearchEngine(rawValue: engine.rawValue), engine) }
     for custom in ["https://example.com/search?q=%s", "https://example.com/search?q=[searchTerms]"] {
       XCTAssertEqual(SearchEngine(rawValue: SearchEngine.custom(custom).rawValue), .custom(custom), "saved as it was: \(custom)")
@@ -16,6 +16,12 @@ final class SearchEngineTests: XCTestCase {
     XCTAssertEqual(SearchEngine.brave.rawValue, "https://search.brave.com/search?q=[searchTerms]")
     XCTAssertEqual(SearchEngine.custom(SearchEngine.brave.rawValue).searchURL(for: "a b"), SearchEngine.brave.searchURL(for: "a b"))
     XCTAssertEqual(SearchEngine(rawValue: "https://search.brave.com/search?q=[searchTerms]"), .brave)
+    // Kagi the same way; a custom Kagi engine saved before, in either way Dew wrote it, becomes Kagi.
+    XCTAssertEqual(SearchEngine.kagi.rawValue, "https://kagi.com/search?q=[searchTerms]")
+    XCTAssertEqual(SearchEngine.custom(SearchEngine.kagi.rawValue).searchURL(for: "a b"), SearchEngine.kagi.searchURL(for: "a b"))
+    for saved in ["https://kagi.com/search?q=[searchTerms]", "https://kagi.com/search?q=%s"] {
+      XCTAssertEqual(SearchEngine(rawValue: saved), .kagi, saved)
+    }
   }
 
   func testCustomEngineNames() {
@@ -33,7 +39,7 @@ final class SearchEngineTests: XCTestCase {
   }
 
   func testDefaultEligibility() {
-    for engine in [SearchEngine.google, .chatGPT, .perplexity, .duckDuckGo, .brave, .ecosia, .bing] {
+    for engine in [SearchEngine.google, .chatGPT, .perplexity, .duckDuckGo, .brave, .kagi, .ecosia, .bing] {
       XCTAssertTrue(engine.usableAsDefault)
       XCTAssertTrue(engine.usableAsInitialDefault)
     }
@@ -49,9 +55,9 @@ final class SearchEngineTests: XCTestCase {
   func testSettingsChoicesIncludeTheEngineInUse() {
     let initial = SearchEngine.allCases.filter(\.usableAsInitialDefault)
     XCTAssertEqual(SearchEngine.settingsChoices(current: .google), initial)
-    let kagi = SearchEngine.custom("https://kagi.com/search?q=[searchTerms]")
-    XCTAssertEqual(SearchEngine.settingsChoices(current: kagi), initial + [kagi])
-    XCTAssertEqual(kagi.displayTitle, "Kagi (custom)")
+    let startpage = SearchEngine.custom("https://www.startpage.com/do/search?q=%s")
+    XCTAssertEqual(SearchEngine.settingsChoices(current: startpage), initial + [startpage])
+    XCTAssertEqual(startpage.displayTitle, "Startpage (custom)")
   }
 
   /// "Edit custom search engine": an address as typed becomes the template, saved and shown with `%s` (Chrome's way)

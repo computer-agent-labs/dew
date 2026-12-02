@@ -8,12 +8,14 @@ public enum SearchEngine: RawRepresentable, CaseIterable, Codable, Sendable, Has
   /// Brave Search. Kept by its template, as a custom engine is (`braveTemplate`), so a Mac on an older Dew that syncs
   /// this choice reads it as a working custom engine rather than an unknown name.
   case brave
+  /// Kagi. Kept by its template too (`kagiTemplate`), for the same reason.
+  case kagi
   case youtube, googleImages, googleMaps, wikipedia, amazon, twitter, gmail
   case exa
   case custom(String)
 
   public static var allCases: [SearchEngine] {
-    [.google, .chatGPT, .perplexity, .duckDuckGo, .brave, .ecosia, .bing, .youtube, .googleImages, .googleMaps, .wikipedia, .amazon, .twitter, .gmail, .exa, .custom("")]
+    [.google, .chatGPT, .perplexity, .duckDuckGo, .brave, .kagi, .ecosia, .bing, .youtube, .googleImages, .googleMaps, .wikipedia, .amazon, .twitter, .gmail, .exa, .custom("")]
   }
 
   public init(rawValue: String) {
@@ -33,6 +35,8 @@ public enum SearchEngine: RawRepresentable, CaseIterable, Codable, Sendable, Has
     case "perplexity": self = .perplexity
     case "exa": self = .exa
     case Self.braveTemplate: self = .brave
+    // Kagi set up before as a custom engine (saved with `%s`) becomes Kagi.
+    case Self.kagiTemplate, "https://kagi.com/search?q=%s": self = .kagi
     default: self = .custom(rawValue)
     }
   }
@@ -54,6 +58,7 @@ public enum SearchEngine: RawRepresentable, CaseIterable, Codable, Sendable, Has
     case .gmail: return "gmail"
     case .exa: return "exa"
     case .brave: return Self.braveTemplate
+    case .kagi: return Self.kagiTemplate
     // Saved before `%s` was read (as `…q=%s[searchTerms]`): searched for "%s" and the words. Kept as `%s`.
     case .custom(let template): return template.replacingOccurrences(of: Self.placeholder + Self.legacyPlaceholder, with: Self.placeholder)
     }
@@ -66,6 +71,8 @@ public enum SearchEngine: RawRepresentable, CaseIterable, Codable, Sendable, Has
 
   /// Brave Search's address (Chromium's own entry for it, `prepopulated_engines.json`), which is also its saved value.
   static let braveTemplate = "https://search.brave.com/search?q=[searchTerms]"
+  /// The search address Kagi gives for adding it to a browser, which is also its saved value.
+  static let kagiTemplate = "https://kagi.com/search?q=[searchTerms]"
 
   /// The engines setup offers, two to a row (Brave Search instead of Ecosia, which stays in Settings).
   public static let setupChoices: [SearchEngine] = [.google, .chatGPT, .perplexity, .duckDuckGo, .brave, .bing]
@@ -82,7 +89,7 @@ public enum SearchEngine: RawRepresentable, CaseIterable, Codable, Sendable, Has
   /// Engines offered in "Change search engine".
   public var usableAsDefault: Bool {
     switch self {
-    case .google, .chatGPT, .perplexity, .duckDuckGo, .brave, .ecosia, .bing, .custom: return true
+    case .google, .chatGPT, .perplexity, .duckDuckGo, .brave, .kagi, .ecosia, .bing, .custom: return true
     default: return false
     }
   }
@@ -104,6 +111,7 @@ public enum SearchEngine: RawRepresentable, CaseIterable, Codable, Sendable, Has
     case .googleImages: return "Google Images"
     case .googleMaps: return "Google Maps"
     case .brave: return "Brave Search"
+    case .kagi: return "Kagi"
     case .custom: return URL(string: searchURLTemplate)?.websiteName?.capitalizingFirstLetter() ?? "Custom"
     default: return rawValue.capitalizingFirstLetter()
     }
@@ -130,6 +138,7 @@ public enum SearchEngine: RawRepresentable, CaseIterable, Codable, Sendable, Has
     case .gmail: return "https://mail.google.com/mail/u/1/#search/[searchTerms]"
     case .exa: return "https://www.exa.ai/search?q=[searchTerms]"
     case .brave: return Self.braveTemplate
+    case .kagi: return Self.kagiTemplate
     case .custom: return rawValue.replacingOccurrences(of: Self.placeholder, with: Self.legacyPlaceholder)
     }
   }

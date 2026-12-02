@@ -1136,7 +1136,7 @@ enum UIScenarios {
         // Settings › General with a custom search engine (picked in "Change search engine"), or Settings › AI with a
         // language typed in the translator: each menu shows the one in use.
         if let env = app.commandSystem?.env {
-          env.settings.settings.preferredSearchEngine = .custom("https://kagi.com/search?q=[searchTerms]")
+          env.settings.settings.preferredSearchEngine = .custom("https://www.startpage.com/do/search?q=%s")
           app.preferences.preferredLanguage = "Klingon"
           env.modals.present(.accountPreferences(self == .prefscustomengine ? .general : .dewAgent))
         }

@@ -196,6 +196,8 @@ final class DewControlTests: XCTestCase {
   func testSearchEngineMustBeAnEngineOrATemplate() throws {
     let (env, _) = environment()
     XCTAssertEqual(try DewSettings.set("search-engine", to: "Google", env: env), "google", "a name in any case")
+    XCTAssertEqual(try DewSettings.set("search-engine", to: "kagi", env: env), SearchEngine.kagi.rawValue, "the name Dew shows, for one saved as its address")
+    XCTAssertEqual(try DewSettings.set("search-engine", to: "https://kagi.com/search?q=%s", env: env), SearchEngine.kagi.rawValue, "Kagi's own address is Kagi")
     let template = "https://example.com/s?q=%s"
     XCTAssertEqual(try DewSettings.set("search-engine", to: template, env: env), template, "saved with %s, as other browsers write it")
     XCTAssertEqual(try DewSettings.set("search-engine", to: "https://example.com/s?q=", env: env), template, "added after a trailing =")

@@ -985,7 +985,7 @@ enum ListModals {
         }
         return [ModalOption(title: url.websiteName?.capitalizingFirstLetter() ?? "Custom Engine", subtitle: query,
                                 icon: .favicon(page: url, fallback: "globe")) {
-          env.settings.settings.preferredSearchEngine = .custom(query)
+          env.settings.settings.preferredSearchEngine = SearchEngine(rawValue: query)
         }]
       }, nil)
     case .changePreferredColorScheme:
