@@ -2169,10 +2169,8 @@ extension E2EContext {
   func probeExtension() async throws -> ExtensionInfo {
     await engine.extensions.refresh()
     if let e = engine.extensions.installed.first(where: { $0.name == "Dew E2E Probe" }) { return e }
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent()
-    let path = root.appendingPathComponent("Tests/Fixtures/extension/probe")
-    let id = try await engine.extensions.loadUnpacked(at: path)
+    // From the checkout the app runs from: an app built on another Mac and copied here has no build tree beside it.
+    let id = try await engine.extensions.loadUnpacked(at: try checkoutFile("Tests/Fixtures/extension/probe"))
     await engine.extensions.refresh()
     return try unwrap(engine.extensions.installed.first { $0.id == id }, "probe extension loaded (\(id))")
   }
