@@ -404,6 +404,10 @@ public enum DewSettings {
     "preferences.find.import-sigmaos": "the account is the person's",
     "preferences.find.restore-version": "it replaces the sidebar and Shelves",
     "preferences.find.delete-account": "the account is the person's",
+    // Plan & usage: money, the person's.
+    "preferences.find.buy-credits": "it charges the person's card",
+    "preferences.find.auto-top-up": "it charges the person's card on its own",
+    "preferences.find.manage-billing": "the card, invoices and plan are the person's",
   ]
 
   /// Whether a card may set `key` to `value` (already checked: `check`). Two take only safe values from a card: the
