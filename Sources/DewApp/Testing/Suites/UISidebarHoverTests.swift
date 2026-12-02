@@ -274,6 +274,60 @@ extension UISuites {
       ctx.checkTree(d, "after toggling the lock at every edge")
     }
 
+    // A pinned page's ✓ or its menu's Mark as done marks it done at once, without "It's pinned"; Undo brings
+    // it back pinned.
+    s.test("sidebar: a pinned row's ✓ and its menu's Mark as done mark it done without asking", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      await ctx.pinnedSectionOn()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let ids = try await ctx.workspace(d, "Pinned done", tree: [("a", []), ("b", []), ("c", [])])
+      let a = try ctx.unwrap(UUID(uuidString: ids["a"]).flatMap(app.findTab), "page a")
+      let b = try ctx.unwrap(UUID(uuidString: ids["b"]).flatMap(app.findTab), "page b")
+      app.actions.pinTabs([a, b], pinned: true)
+      try await ctx.env.ensureForeground(w)
+
+      // The rows settle in the Pinned section first (pinning moves them and draws the hairline).
+      try await ctx.waitUntil("a and b in the Pinned section", timeout: 3) { PinnedSection.contains(a) && PinnedSection.contains(b) }
+      await ctx.sleep(0.6)
+
+      // The ✓ on a hovered pinned row.
+      var doneFrame: NSRect?
+      for attempt in 0..<3 where doneFrame == nil {
+        let row = try ctx.unwrap(await ctx.rowFrame(d, ids["a"]), "a's row")
+        await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
+        for _ in 0..<20 where doneFrame == nil {
+          await ctx.sleep(0.1)
+          doneFrame = E2EViewFrames.frame("tabRow.done.\(ids["a"])", in: w)
+        }
+        if doneFrame == nil {
+          ctx.log("attempt \(attempt): row \(row), a's hover \(a.liveState.sidebarHover), its pin shown "
+                  + "\(E2EViewFrames.frame("tabRow.lock.\(ids["a"])", in: w) != nil), ⋯ shown \(E2EViewFrames.frame("tabRow.options.\(ids["a"])", in: w) != nil)")
+          ctx.capture(w, "pinned-row-no-done-\(attempt)")
+        }
+      }
+      try ctx.require(doneFrame != nil, "a pinned row shows its ✓")
+      await ctx.sleep(0.4)   // the hover animations
+      let done = try ctx.unwrap(E2EViewFrames.frame("tabRow.done.\(ids["a"])", in: w) ?? doneFrame, "a's ✓")
+      await E2EInput.hover(to: NSPoint(x: done.midX, y: done.midY), in: w)
+      ctx.capture(w, "pinned-row-done-hovered")
+      await E2EInput.click(at: NSPoint(x: done.midX, y: done.midY), in: w)
+      try await ctx.waitUntil("✓ marks the pinned page done", timeout: 2) { a.liveState.pendingDeletion }
+      await ctx.sleep(0.3)
+      ctx.expect(app.modals.current == nil, "no \"It's pinned\"", "\(app.modals.current.map(\.id) ?? "")")
+      ctx.capture(w, "pinned-row-done-clicked")
+      app.undo()
+      try await ctx.waitUntil("Undo brings it back", timeout: 2) { !a.liveState.pendingDeletion && a.workspace != nil }
+      ctx.expect(a.pinned, "back pinned")
+
+      // Mark as done from its menu.
+      let item = try ctx.unwrap(TabRowMenu.items(for: b, app: app).first { $0.title == "Mark as done" }, "Mark as done item")
+      if case .action(let action) = item.kind { action() }
+      try await ctx.waitUntil("the menu's Mark as done marks the pinned page done", timeout: 2) { b.liveState.pendingDeletion }
+      await ctx.sleep(0.3)
+      ctx.expect(app.modals.current == nil, "no \"It's pinned\" from the menu", "\(app.modals.current.map(\.id) ?? "")")
+      ctx.checkTree(d, "after marking pinned pages done")
+    }
+
     // Found (with the old Auto-order pinned pages setting): unlocking a subpage whose siblings were all pinned sent
     // it to the end of the list, where it showed as a subpage of the last page. With the Pinned section a
     // subpage of a pinned page keeps its place whatever its own lock: it stays under its page, above the hairline.
