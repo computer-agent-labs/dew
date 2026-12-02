@@ -480,6 +480,10 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     extensionsController.coreDidChange()
   }
 
+  func engine(_ engine: DewEngineCore, passwordSavingControllersDidChange extensionIDs: Set<String>) {
+    extensionsController.passwordSavingControllersDidChange(extensionIDs)
+  }
+
   func engine(_ engine: DewEngineCore, isolatedProfileDidLoad profileID: String) {
     extensionsController.isolatedProfileDidLoad(profileID)
   }

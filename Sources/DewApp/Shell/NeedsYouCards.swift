@@ -564,15 +564,20 @@ enum CornerCards {
     // Encrypted sync's cards (another device's key request, this Mac's own ask): their line and digits are drawn with
     // their answers (`NeedsYouKeyAnswers`), and there's nowhere else to go.
     let key = entry.kind == .keyRequest || entry.kind == .keyAsk
+    // An extension asking to be the default password manager: its line, then Not now and Use; nowhere else to go.
+    let passwords = entry.kind == .passwordDefault
     let here = needsYou.answersInCard(entry)
     let below = NeedsYouBelow(app: app, entry: entry, host: host, need: split || t3 ? entry.need : nil, quiet: t3, here: here)
     // A T3 Code thread's card has one button, Open T3: no Go to it.
-    let arrow = here && !t3 && !key ? NeedsYouGoToArrow(app: app, id: "needsYou.goTo.\(entry.id)") { [weak needsYou] in needsYou?.goTo(entry) } : nil
-    let card = CornerCard(app: app, id: entry.id, icon: .symbol(key ? "lock.fill" : "hand.raised.fill"), title: entry.title, titleLines: key ? 2 : 1,
+    let arrow = here && !t3 && !key && !passwords ? NeedsYouGoToArrow(app: app, id: "needsYou.goTo.\(entry.id)") { [weak needsYou] in needsYou?.goTo(entry) } : nil
+    let card = CornerCard(app: app, id: entry.id, icon: .symbol(key ? "lock.fill" : passwords ? "key.fill" : "hand.raised.fill"), title: entry.title,
+                              titleLines: key || passwords ? 2 : 1,
                               body: key ? nil : t3 ? entry.task ?? "" : split ? "\(entry.task ?? ""):" : entry.line, bodyLines: split ? 1 : here ? 3 : 2,
                               closeID: "needsYou.dismiss.\(entry.id)", below: below, accessory: arrow) { [weak needsYou] in
       guard let needsYou, !AgentInput.refuse(NeedsYou.onlyYouAnswer) else { return }
-      if let modal = needsYou.heldModal(entry) {
+      if passwords {
+        needsYou.answerPasswordDefault(entry, use: false, in: host)
+      } else if let modal = needsYou.heldModal(entry) {
         // An answer: not in the guard after the card came up.
         guard needsYou.answerable(entry, in: host) else { return }
         needsYou.answeredInCard(modal)
@@ -751,6 +756,18 @@ final class NeedsYouBelow: NSView, CornerPart {
     if let part = AppExtras.needsYouAgents?.cardContent(app: app, entry: entry, host: host) { return part }
     if entry.kind == .keyRequest || entry.kind == .keyAsk {
       return NeedsYouKeyAnswers.make(app: app, entry: entry, host: host)
+    }
+    if entry.kind == .passwordDefault, let name = app.services.extensions?.passwordDefaultAskName {
+      // Not now, then Use <name>: as the install's question, the main one on the right.
+      typealias Text = ExtensionsSystem.PasswordDefaultAskText
+      return CornerButtonRow(app: app, buttons: [
+        PromptCard.Button(title: Text.notNow, role: .cancelAction, testID: "needsYou.passwordDefault.notNow", shortcutEnabled: false) { [weak needsYou] in
+          needsYou?.answerPasswordDefault(entry, use: false, in: host)
+        },
+        PromptCard.Button(title: Text.use(name), role: .mainAction, testID: "needsYou.passwordDefault.use", shortcutEnabled: false) { [weak needsYou] in
+          needsYou?.answerPasswordDefault(entry, use: true, in: host)
+        },
+      ])
     }
     return nil
   }

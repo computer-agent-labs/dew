@@ -230,6 +230,7 @@ final class AccountScopedExtensions: ExtensionsController {
     wrapped.onActionChange = nil
     wrapped.onSidePanelRequest = nil
     wrapped.onSidePanelOptionsChange = nil
+    wrapped.onPasswordSavingControllersChange = nil
   }
 
   private func open() throws {
@@ -253,6 +254,11 @@ final class AccountScopedExtensions: ExtensionsController {
   var onExtensionPrompt: (@MainActor (any ExtensionPromptRequest) -> Void)? {
     get { isOpen ? wrapped.onExtensionPrompt : nil }
     set { if isOpen { wrapped.onExtensionPrompt = newValue } }
+  }
+  var passwordSavingControllers: Set<String> { isOpen ? wrapped.passwordSavingControllers : [] }
+  var onPasswordSavingControllersChange: (@MainActor () -> Void)? {
+    get { isOpen ? wrapped.onPasswordSavingControllersChange : nil }
+    set { if isOpen { wrapped.onPasswordSavingControllersChange = newValue } }
   }
   var onPopupRequest: (@MainActor (String, any BrowserHandle, @escaping @MainActor () async -> (any BrowserHandle)?) -> Bool)? {
     get { isOpen ? wrapped.onPopupRequest : nil }

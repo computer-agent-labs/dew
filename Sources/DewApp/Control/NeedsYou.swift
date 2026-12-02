@@ -42,6 +42,9 @@ final class NeedsYou {
     /// This Mac asking the account's other devices for its key: the digits to compare, how the request ended, Ask again
     /// and Other ways (the recovery code page, which says the same: the card goes while it shows).
     case keyAsk
+    /// An extension that turned the browser's own password saving off, asked about once as the default password manager
+    /// (`PasswordDefaultAsk`): Not now and Use <name>, answered on its card only.
+    case passwordDefault
   }
 
   /// One card.
@@ -348,6 +351,13 @@ final class NeedsYou {
                          heading: KeyRequestCardText.title(approval)),
                    Reach(isOnScreen: { false }, goTo: {})))
     }
+    if let extensions = services.extensions, let id = extensions.passwordDefaultAsking, let name = extensions.passwordDefaultAskName {
+      typealias Text = ExtensionsSystem.PasswordDefaultAskText
+      let entryID = Self.passwordDefaultID(id)
+      asks.append((Entry(id: entryID, kind: .passwordDefault, created: seen(entryID), agent: "Dew", need: Text.line(name),
+                         heading: Text.title(name)),
+                   Reach(isOnScreen: { false }, goTo: {})))
+    }
     if let ask = app.keyAskShown {
       let id = Self.keyAskID(ask)
       var need = KeyAskText.line(ask)
@@ -372,6 +382,18 @@ final class NeedsYou {
     case .limited: "keyAsk.limited"
     case .failed: "keyAsk.failed"
     }
+  }
+
+  static func passwordDefaultID(_ extensionID: String) -> String { "passwordDefault.\(extensionID)" }
+
+  /// Not now (its ✕ too) or Use on an extension's password-manager card: the person's, out of the guard, still the
+  /// extension the card asks about.
+  func answerPasswordDefault(_ entry: Entry, use: Bool, in host: Host) {
+    guard mayAnswer(entry, in: host), let extensions = services?.extensions, let id = extensions.passwordDefaultAsking,
+          entry.id == Self.passwordDefaultID(id) else { return }
+    extensions.answerPasswordDefaultAsk(id, use: use)
+    keysBack(from: host, now: true)
+    refreshSoon()
   }
 
   /// A key request's card: the asking device and the request's commitment, so a ✕ is for that request only.
@@ -793,6 +815,7 @@ final class NeedsYou {
       if let approval = app.keyRequestShown { ids.append(Self.keyRequestID(approval)) }
       if let ask = app.keyAskShown { ids.append("\(Self.keyAskID(ask)).\(DewCommands.showsRecoveryCode(app))") }
     }
+    if let id = services?.extensions?.passwordDefaultAsking { ids.append(Self.passwordDefaultID(id)) }
     return ids
   }
 
@@ -917,7 +940,7 @@ extension NeedsYou {
   /// notice go there. A T3 Code thread's card has only its Open T3 here, and no Go to it.
   func answersInCard(_ entry: Entry) -> Bool {
     if heldModal(entry) != nil || agentAsk(entry) != nil { return true }
-    if entry.kind == .t3Box || entry.kind == .keyRequest || entry.kind == .keyAsk { return true }
+    if entry.kind == .t3Box || entry.kind == .keyRequest || entry.kind == .keyAsk || entry.kind == .passwordDefault { return true }
     if entry.kind == .askHuman { return pageAskAnswersInCard(entry) }
     return AppExtras.needsYouAgents?.answersInCard(entry, needsYou: self) ?? false
   }

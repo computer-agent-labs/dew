@@ -77,6 +77,11 @@ final class ExtensionsSystem {
   var defaultInstallers: [String: DefaultExtensionInstaller] = [:]
   /// Dew installs picked defaults' extensions by itself (off under automation: an E2E run turns it on for its spec).
   @ObservationIgnored var installsDefaultExtensions = true
+  /// The extension the needs-you card asks about making the default password manager (`PasswordDefaultAsk`), until
+  /// it's answered or no longer applies.
+  var passwordDefaultAsking: String?
+  /// When each install's question asked about a password manager this launch (`PasswordDefaultAsk.installWindow`).
+  @ObservationIgnored var passwordInstallAskedAt: [String: Date] = [:]
   /// Dew's own ad blocker was asked for while an import's uBlock Origin Lite was on its way in: it installs if that copy
   /// doesn't come (`importedAdBlockerDidNotLand`).
   @ObservationIgnored var dewAdBlockerWaitsForImport = false
@@ -231,6 +236,7 @@ final class ExtensionsSystem {
     sidePanels.system = self
     controller.onSidePanelRequest = { [weak self] request in self?.sidePanels.handle(request) }
     controller.onSidePanelOptionsChange = { [weak self] id, tab in self?.sidePanels.optionsDidChange(id, tab: tab) }
+    controller.onPasswordSavingControllersChange = { [weak self] in self?.passwordDefaultMayAsk() }
     // Every profile but Personal is its own Chromium profile (keyed by the profile's id): the engine installs the
     // extensions active in its workspaces (global ∪ each workspace's scope) into it and keeps it in sync.
     controller.isolatedProfileExtensions = { [weak self] profileID in
@@ -429,6 +435,7 @@ final class ExtensionsSystem {
     announceNewPermissions()
     sidePanels.extensionsDidChange()
     activateDefaultsEverywhere()
+    defer { passwordDefaultMayAsk() }
     guard let id = model.newlyInstalledID, id != previousNew else { return }
     handleNewlyInstalledDefaultCandidate(id)
     // Its greyed icon in the title pill greets it: the top bar shows for that (the icon lets go once it's answered or gone).

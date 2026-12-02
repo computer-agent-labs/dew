@@ -1408,6 +1408,15 @@ public enum ExtensionSidePanelLookup: Sendable, Equatable {
   /// Re-applies `isolatedProfileExtensions` to the loaded isolated profiles (scope / install changes).
   func isolatedProfileExtensionsDidChange()
 
+  // MARK: The browser's own password saving
+
+  /// Extensions that turned the browser's own password saving off and hold it so
+  /// (`chrome.privacy.services.passwordSavingEnabled` set to false: a password manager making itself the default), in
+  /// any loaded profile but a private page's.
+  var passwordSavingControllers: Set<String> { get }
+  /// Called on main when `passwordSavingControllers` changed.
+  var onPasswordSavingControllersChange: (@MainActor () -> Void)? { get set }
+
   // MARK: Side panels (`chrome.sidePanel`; the app shows them)
 
   /// The engine hands extension side panels to the app (`onSidePanelRequest`); false: they don't show at all.

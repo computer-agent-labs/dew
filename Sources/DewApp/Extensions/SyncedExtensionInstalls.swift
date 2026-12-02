@@ -37,9 +37,14 @@ extension ExtensionsSystem {
   }
 
   /// Another Mac's default password manager / ad blocker, picked here as Settings picks it: one not installed waits for
-  /// its install (Dew Keychain keeps filling until then); None turns the blocker off as Settings' None does.
+  /// its install (Dew Keychain keeps filling until then); None turns the blocker off as Settings' None does. Dew Keychain
+  /// picked there answers asking about the extensions holding saving off here, as Settings' pick does
+  /// (`setDefaultPasswordManager`), and a card already showing is worked out again.
   func takeSyncedDefault(_ id: String, kind: ExtensionDefaultKind) {
+    guard kind == .passwordManager else { return pickDefault(id, kind: kind, install: .now(announce: false)) }
+    if id == ExtensionDefaults.builtIn { model.notePasswordDefaultAsked(controller.passwordSavingControllers) }
     pickDefault(id, kind: kind, install: .now(announce: false))
+    passwordDefaultMayAsk()
   }
 
   /// Live sync's first sync for this account here is through (`LiveSyncService.onExtensionsJoined`): Dew's own ad blocker

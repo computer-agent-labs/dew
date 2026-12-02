@@ -1729,6 +1729,50 @@ extension SelfTestRunner {
     EngineHarness.fixturesRoot(harness.options).deletingLastPathComponent().appendingPathComponent("extension/probe")
   }
 
+  /// An extension turning the browser's own password saving off (`chrome.privacy`, the fixture does it each time it
+  /// starts) is the one the engine reports holding it, in the profile and in `passwordSavingControllers`, with a change
+  /// heard; disabled or uninstalled, none is, and Dew's own value (off) is back and Dew's to set again.
+  func passwordSavingControllerChecks() async {
+    let ext = engine.extensions
+    let url = EngineHarness.fixturesRoot(harness.options).deletingLastPathComponent().appendingPathComponent("extension/password-default")
+    var heard = 0
+    ext.onPasswordSavingControllersChange = { heard += 1 }
+    defer { ext.onPasswordSavingControllersChange = nil }
+    func controller() -> String { DewEngineBootstrap.passwordSavingController(engine, profile: .shared) ?? "none" }
+    func saving() -> String {
+      DewEngineBootstrap.chromiumUIPreferences(engine, profile: .shared)["credentials_enable_service"].map { $0.map(String.init) ?? "unregistered" } ?? "missing"
+    }
+    let before = controller()
+    var id: String?
+    do { id = try await ext.loadUnpacked(at: url) } catch { notes.append("password-default loadUnpacked: \(error)") }
+    guard let id else {
+      check("password-saving-controller-reported", false, "fixture not loaded")
+      return
+    }
+    let reported = await waitUntil(8) { ext.passwordSavingControllers == [id] && controller() == id }
+    check("password-saving-controller-reported", before == "none" && reported && heard >= 1 && saving() == "false",
+          "before=\(before) id=\(id) profile=\(controller()) controllers=\(ext.passwordSavingControllers.sorted()) heard=\(heard) saving=\(saving())")
+    try? await ext.setEnabled(id, enabled: false)
+    let released = await waitUntil(8) { ext.passwordSavingControllers.isEmpty && controller() == "none" }
+    // Dew's own value again, now Dew's to set: a direct write is answered with off.
+    let wrote = DewEngineBootstrap.setChromiumPreference(engine, "credentials_enable_service", true, profile: .shared, exempt: false)
+    let back = await waitUntil(3) { saving() == "false" }
+    check("password-saving-controller-released-on-disable", released && wrote && back,
+          "profile=\(controller()) controllers=\(ext.passwordSavingControllers.sorted()) wrote=\(wrote) back to off=\(back)")
+    try? await ext.setEnabled(id, enabled: true)
+    let again = await waitUntil(8) { ext.passwordSavingControllers == [id] }
+    check("password-saving-controller-reported-on-enable", again, "controllers=\(ext.passwordSavingControllers.sorted())")
+    guard DewEngineBootstrap.asksExtensionPrompts else {
+      try? await ext.setEnabled(id, enabled: false)
+      envBlocked("password-saving-controller-released-on-uninstall", "engine without patch 0032: Chrome's own dialog asks to remove it")
+      return
+    }
+    try? await ext.uninstall(id)
+    let gone = await waitUntil(8) { ext.passwordSavingControllers.isEmpty && controller() == "none" && saving() == "false" }
+    check("password-saving-controller-released-on-uninstall", gone,
+          "profile=\(controller()) controllers=\(ext.passwordSavingControllers.sorted()) saving=\(saving())")
+  }
+
   /// Asks the probe's service worker (via its content script) for tabs.query results, from inside `tab`.
   func probeFromPage(_ h: any BrowserHandle) async -> [String: Any]? {
     _ = await eval(h, "document.documentElement.removeAttribute('data-dewprobe-probe'); window.postMessage({type: 'dewprobe-request', what: 'probe'}, '*'); true")
@@ -1857,6 +1901,7 @@ extension SelfTestRunner {
           "id=\(probeID ?? "nil") installed=\(ext.installed.map { "\($0.name)@\($0.version) en=\($0.isEnabled)" })")
     check("extension-icon-and-popup", (info?.iconPNG?.count ?? 0) > 100 && info?.hasPopup == true, "icon=\(info?.iconPNG?.count ?? 0) bytes hasPopup=\(String(describing: info?.hasPopup))")
     check("on-change-fired", changes >= 1, "changes=\(changes)")
+    await passwordSavingControllerChecks()
     guard let probeID else { return }
 
     // dew://extensions is Chromium's extension management page: loaded as chrome://extensions, reported as Dew's.

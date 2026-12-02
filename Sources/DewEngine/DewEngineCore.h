@@ -61,6 +61,8 @@ NS_SWIFT_UI_ACTOR
 /// in front of the window Chrome takes as current. Return NO to refuse (the call fails, as Chrome's does for a window
 /// that isn't in front). YES: call `open` once, later; it opens the popup page as `openHostedExtensionPopup` does,
 /// without running the action (no activeTab), and passes it (or nil and an error) to its completion.
+/// The extensions holding Chrome's password saving off (`passwordSavingControllers`) changed.
+- (void)engine:(DewEngineCore*)engine passwordSavingControllersDidChange:(NSSet<NSString*>*)extensionIDs;
 - (BOOL)engine:(DewEngineCore*)engine
     extensionPopupRequest:(NSString*)identifier
                    forTab:(DewBrowser*)tab
@@ -384,6 +386,12 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly, copy) NSArray<DewExtensionInfo*>* installedExtensions;
 /// The last listing succeeded (`installedExtensions` is Chrome's list, not empty for want of one).
 @property(nonatomic, readonly) BOOL installedExtensionsListed;
+/// The extensions that turned Chrome's password saving off (`chrome.privacy.services.passwordSavingEnabled` set to
+/// false) and hold it so, in any loaded profile but a private page's: the shared profile, an account's, a separate-cookies
+/// workspace's. Changes reach the delegate (`engine:passwordSavingControllersDidChange:`).
+@property(nonatomic, readonly) NSSet<NSString*>* passwordSavingControllers;
+/// Tests: the extension holding Chrome's password saving off in one loaded profile, nil if none (or not loaded).
+- (nullable NSString*)passwordSavingControllerForProfile:(DewProfileKind)kind profileID:(nullable NSString*)profileID;
 /// Starts the (lazy) extension management page and publishes the installed list (engineExtensionsDidChange).
 - (void)warmUpExtensions;
 - (void)refreshExtensionsWithCompletion:(void (^)(void))completion;

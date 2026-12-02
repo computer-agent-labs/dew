@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "Test Vault Password Manager & Digital Wallet",
+  "version": "1.0",
+  "description": "Stands in for a password manager Dew's list doesn't name making itself the default: turns the browser's own password saving off (chrome.privacy). No key: its id is its folder's.",
+  "icons": { "128": "icon.png" },
+  "permissions": ["privacy"],
+  "background": { "service_worker": "background.js" }
+}

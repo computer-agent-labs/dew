@@ -15,6 +15,8 @@ final class CEFExtensionsController: ExtensionsController {
   var onPopupRequest: (@MainActor (String, any BrowserHandle, @escaping @MainActor () async -> (any BrowserHandle)?) -> Bool)?
   var onSidePanelRequest: (@MainActor (ExtensionSidePanelRequest) -> Void)?
   var onSidePanelOptionsChange: (@MainActor (_ extensionID: String, _ tab: (any BrowserHandle)?) -> Void)?
+  private(set) var passwordSavingControllers: Set<String> = []
+  var onPasswordSavingControllersChange: (@MainActor () -> Void)?
 
   init(engine: CEFBrowserEngine) {
     self.engine = engine
@@ -33,6 +35,12 @@ final class CEFExtensionsController: ExtensionsController {
     isInstalledListCurrent = core.installedExtensionsListed
     onChange?()
     scheduleIsolatedSync()  // installs / uninstalls reach the isolated profiles even without a scope change
+  }
+
+  func passwordSavingControllersDidChange(_ ids: Set<String>) {
+    guard ids != passwordSavingControllers else { return }
+    passwordSavingControllers = ids
+    onPasswordSavingControllersChange?()
   }
 
   /// Another account's profiles: nothing listed or synced for the last one's stays, and the new one's list is read.

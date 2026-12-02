@@ -883,6 +883,21 @@ public final class ExtensionsModel {
 
   public func dismissNewExtension() { newlyInstalledID = nil }
 
+  /// Dew asked about making these the default password manager (`ExtensionSettings.passwordDefaultAsked`).
+  public func notePasswordDefaultAsked(_ ids: some Sequence<String>) {
+    let new = ids.filter { !settings.passwordDefaultAsked.contains($0) }
+    guard !new.isEmpty else { return }
+    settings.passwordDefaultAsked += new
+    save()
+  }
+
+  /// Tests: Dew hasn't asked about `id` (`notePasswordDefaultAsked`).
+  public func forgetPasswordDefaultAsked(_ id: String) {
+    guard settings.passwordDefaultAsked.contains(id) else { return }
+    settings.passwordDefaultAsked.removeAll { $0 == id }
+    save()
+  }
+
 
   /// Sets the value as it is; picks go through `pickDefault`.
   public func setDefaultPasswordManager(_ value: String) {

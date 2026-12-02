@@ -99,6 +99,11 @@ public extension ExtensionPromptRequest {
 
 public extension ExtensionsController {
   var isInstalledListCurrent: Bool { true }
+  var passwordSavingControllers: Set<String> { [] }
+  var onPasswordSavingControllersChange: (@MainActor () -> Void)? {
+    get { nil }
+    set {}
+  }
   func installFromWebStore(_ id: String, manifest: String, name: String) async -> (installed: Bool, result: String) {
     (false, "unsupported")
   }

@@ -457,7 +457,6 @@ final class PasswordsSystem {
     guard let browser = browserForTab(tabID) else { return }
     await browser.installPasswordScript(PasswordsPageScript.userScript)
   }
-
 }
 
 // MARK: - Authentication

@@ -1356,6 +1356,8 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   BOOL _switchForcedWindowClose;
   NSArray<DewExtensionInfo*>* _extensions;
   NSMutableDictionary<NSString*, DewPrefRegistrations*>* _chromiumUIWatches;  // readiness key → UI pref observers
+  NSSet<NSString*>* _passwordSavingControllers;  // `-checkPasswordSavingControllers`
+  BOOL _passwordSavingCheckPending;
   NSMutableArray<DewBrowser*>* _pendingUnparentedBrowsers;
   // FedCM's IdP pop-up Chromium is opening (`noteFedCmPopupURL:opener:`): its origin, the asking page, and when.
   NSURL* _fedcmPopupURL;
@@ -2169,6 +2171,71 @@ static void ApplyChromiumUIOff(CefRefPtr<CefRequestContext> context) {
   }
 }
 
+// The extension that holds Chrome's password saving off in `context` (`chrome.privacy.services.passwordSavingEnabled`
+// set to false: a password manager's "make it the default" setting, or one that does it at every start), or nil.
+// Chromium keeps each extension's value in its entry of the profile's `extensions.settings` pref, under the scope it was
+// set for ("preferences", or "regular_only_preferences"); the pref is then not settable. Of several enabled ones, the
+// newest install wins, as in Chromium's ExtensionPrefValueMap. A private page's own profile is never asked.
+static NSString* PasswordSavingController(CefRefPtr<CefRequestContext> context) {
+  static const char* const kPref = "credentials_enable_service";
+  static const char* const kSettings = "extensions.settings";
+  if (!context || !context->HasPreference(kPref) || context->CanSetPreference(kPref) || !context->HasPreference(kSettings)) {
+    return nil;
+  }
+  CefRefPtr<CefValue> value = context->GetPreference(kPref);
+  if (!value || value->GetType() != VTYPE_BOOL || value->GetBool()) {
+    return nil;
+  }
+  CefRefPtr<CefValue> settingsValue = context->GetPreference(kSettings);
+  CefRefPtr<CefDictionaryValue> settings = settingsValue && settingsValue->GetType() == VTYPE_DICTIONARY
+                                               ? settingsValue->GetDictionary()
+                                               : nullptr;
+  if (!settings) {
+    return nil;
+  }
+  auto stamp = [](CefRefPtr<CefDictionaryValue> entry) -> long long {
+    for (const char* key : {"last_update_time", "install_time"}) {
+      if (entry->GetType(key) == VTYPE_STRING) {
+        return atoll(entry->GetString(key).ToString().c_str());
+      }
+    }
+    return 0;
+  };
+  auto disabled = [](CefRefPtr<CefDictionaryValue> entry) {
+    switch (entry->GetType("disable_reasons")) {
+      case VTYPE_LIST:
+        return entry->GetList("disable_reasons")->GetSize() > 0;
+      case VTYPE_INT:
+        return entry->GetInt("disable_reasons") != 0;
+      default:
+        return entry->GetType("state") == VTYPE_INT && entry->GetInt("state") == 0;  // older Chromium: 0 = disabled
+    }
+  };
+  NSString* winner = nil;
+  long long winnerStamp = -1;
+  CefDictionaryValue::KeyList ids;
+  settings->GetKeys(ids);
+  for (const auto& identifier : ids) {
+    CefRefPtr<CefDictionaryValue> entry = settings->GetType(identifier) == VTYPE_DICTIONARY ? settings->GetDictionary(identifier) : nullptr;
+    if (!entry || disabled(entry)) {
+      continue;
+    }
+    bool holdsOff = false;
+    for (const char* scope : {"preferences", "regular_only_preferences"}) {
+      CefRefPtr<CefDictionaryValue> prefs = entry->GetType(scope) == VTYPE_DICTIONARY ? entry->GetDictionary(scope) : nullptr;
+      if (prefs && prefs->GetType(kPref) == VTYPE_BOOL && !prefs->GetBool(kPref)) {
+        holdsOff = true;
+      }
+    }
+    const long long at = holdsOff ? stamp(entry) : -1;
+    if (holdsOff && at >= winnerStamp) {
+      winner = dew::ToNS(identifier.ToString());
+      winnerStamp = at;
+    }
+  }
+  return winner;
+}
+
 // A value of one of these prefs changing (an extension that controlled it uninstalled or disabled, a policy gone,
 // anything writing it) is answered with Dew's own again, on the next turn: setting a preference from inside its change
 // notification aborts Chromium. Without it, uninstalling a password manager that had turned Chrome's saving off through
@@ -2185,6 +2252,7 @@ class ChromiumUIObserver : public CefPreferenceObserver {
     dispatch_async(dispatch_get_main_queue(), ^{
       g_chromiumUIReapplyPending = NO;
       [[DewEngineCore current] applyChromiumUIOffToLoadedProfiles];
+      [[DewEngineCore current] checkPasswordSavingControllers];
     });
   }
 
@@ -2290,6 +2358,49 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
   }];
 }
 
+- (NSSet<NSString*>*)passwordSavingControllers {
+  return _passwordSavingControllers ?: [NSSet set];
+}
+
+/// The extensions holding Chrome's password saving off in the loaded profiles (`PasswordSavingController`), worked out
+/// again when one of the watched prefs changes and when a profile's watch starts or ends; the delegate hears a change.
+- (void)checkPasswordSavingControllers {
+  if (_shutDown) {
+    return;
+  }
+  NSMutableSet<NSString*>* ids = [NSMutableSet set];
+  [self forEachLoadedProfile:^(CefRefPtr<CefRequestContext> context, BOOL incognito) {
+    if (NSString* identifier = incognito ? nil : PasswordSavingController(context)) {
+      [ids addObject:identifier];
+    }
+  }];
+  if ([ids isEqualToSet:self.passwordSavingControllers]) {
+    return;
+  }
+  _passwordSavingControllers = [ids copy];
+  dew::Log("password saving held off by %lu extension(s)", (unsigned long)ids.count);
+  id<DewEngineDelegate> delegate = self.delegate;
+  if ([delegate respondsToSelector:@selector(engine:passwordSavingControllersDidChange:)]) {
+    [delegate engine:self passwordSavingControllersDidChange:_passwordSavingControllers];
+  }
+}
+
+- (void)schedulePasswordSavingCheck {
+  if (_passwordSavingCheckPending) {
+    return;
+  }
+  _passwordSavingCheckPending = YES;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    self->_passwordSavingCheckPending = NO;
+    [self checkPasswordSavingControllers];
+  });
+}
+
+- (nullable NSString*)passwordSavingControllerForProfile:(DewProfileKind)kind profileID:(nullable NSString*)profileID {
+  return kind == DewProfileKindIncognito ? nil
+                                        : PasswordSavingController([self existingRequestContextForKind:kind profileID:profileID]);
+}
+
 /// Watches the Chromium UI prefs of a loaded profile (`key`: its readiness key, "global" for Chromium's global
 /// profile); the registrations go with the profile (`-forgetChromiumUIWatch:`), before its context is let go.
 - (void)watchChromiumUIOf:(CefRefPtr<CefRequestContext>)context key:(NSString*)key {
@@ -2307,6 +2418,7 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
     }
   }
   _chromiumUIWatches[key] = regs;
+  [self schedulePasswordSavingCheck];
 }
 
 - (void)forgetChromiumUIWatch:(nullable NSString*)key {
@@ -2315,6 +2427,7 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
   } else {
     [_chromiumUIWatches removeAllObjects];
   }
+  [self schedulePasswordSavingCheck];
 }
 
 - (void)forgetChromiumUIWatchesExceptGlobal {

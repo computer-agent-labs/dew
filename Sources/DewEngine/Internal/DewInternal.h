@@ -497,6 +497,8 @@ void DewForgetProfileExtensionStates(void);
 - (void)shutdownFinish;
 /// Dew's values of the Chromium UI prefs again, in every loaded profile (their observers call it).
 - (void)applyChromiumUIOffToLoadedProfiles;
+/// Works out `passwordSavingControllers` again (the Chromium UI prefs' observers call it).
+- (void)checkPasswordSavingControllers;
 @property(nonatomic, readonly) DewEngineSettings* settings;
 - (CefRefPtr<CefRequestContext>)requestContextForKind:(DewProfileKind)kind profileID:(nullable NSString*)profileID;
 /// Like -requestContextForKind:profileID: but never creates an incognito context (nullptr when it has no browser):

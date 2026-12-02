@@ -229,6 +229,14 @@ public enum DewEngineBootstrap {
     return e.core.setChromiumPreferenceForTesting(name, value: value, profile: kind, profileID: id, exempt: exempt)
   }
 
+  /// Tests: the extension holding the browser's own password saving off in one loaded profile (nil: none, or the
+  /// profile isn't loaded).
+  @MainActor public static func passwordSavingController(_ engine: any BrowserEngine, profile: ProfileKind) -> String? {
+    guard let e = engine.underlying as? CEFBrowserEngine else { return nil }
+    let (kind, id) = CEFBrowserEngine.coreProfile(profile)
+    return e.core.passwordSavingController(forProfile: kind, profileID: id)
+  }
+
   /// Tests: a switch on the browser process's Chromium command line (nil: absent, "": no value).
   @MainActor public static func chromiumSwitch(_ name: String) -> String? { DewEngineCore.chromiumSwitchValue(name) }
 

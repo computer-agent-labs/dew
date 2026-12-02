@@ -4,12 +4,23 @@ import DewCore
 extension ExtensionsSystem: ExtensionDefaultsProviding {
   // MARK: Choices
 
-  /// Dew Keychain, the known password-manager extensions (installed or in the Web Store), "No password manager".
+  /// Dew Keychain, the known password-manager extensions (installed or in the Web Store), the default when it's another
+  /// installed extension (one that asked to replace Dew Keychain, `PasswordDefaultAsk`), "No password manager".
   var passwordManagerChoices: [ExtensionDefaultChoice] {
     [ExtensionDefaultChoice(id: ExtensionDefaults.builtIn, title: "Dew Keychain", subtitle: "Dew default", icon: .symbol("key.icloud.fill"),
                             help: "Dew uses Apple’s iCloud Keychain to safely store passwords across your devices.")]
       + ExtensionDefaults.passwordManagers.map(choice)
+      + [otherPasswordManagerChoice].compactMap { $0 }
       + [ExtensionDefaultChoice(id: ExtensionDefaults.off, title: "No password manager", icon: .symbol("viewfinder"))]
+  }
+
+  /// The default password manager when it's an installed extension Dew's list doesn't name: its own icon and name.
+  private var otherPasswordManagerChoice: ExtensionDefaultChoice? {
+    let id = currentPasswordManager
+    guard id != ExtensionDefaults.builtIn, id != ExtensionDefaults.off, !ExtensionDefaults.isPasswordManager(id),
+          let info = model.info(id) else { return nil }
+    let icon: IconSpec = iconFileURL(id).map { .image($0, fallback: "puzzlepiece.extension.fill") } ?? .symbol("puzzlepiece.extension.fill")
+    return ExtensionDefaultChoice(id: id, title: info.name, icon: icon)
   }
 
   /// Dew's ad blocker, uBlock Origin Lite (its id once Dew installed it as the pick, "dew" until then), the other known
@@ -47,7 +58,13 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
   /// Extension choices are activated everywhere and pinned. One not installed yet
   /// installs in the background, with no store page (`DefaultExtensionInstalls`), and becomes the default once it's in;
   /// until then the default stays as it was (Dew Keychain keeps filling).
-  func setDefaultPasswordManager(_ id: String) { pickDefault(id, kind: .passwordManager, install: .now(announce: true)) }
+  /// Dew Keychain picked again while an extension still holds the browser's password saving off: that's the answer to
+  /// asking about it (`PasswordDefaultAsk`).
+  func setDefaultPasswordManager(_ id: String) {
+    if id == ExtensionDefaults.builtIn { model.notePasswordDefaultAsked(controller.passwordSavingControllers) }
+    pickDefault(id, kind: .passwordManager, install: .now(announce: true))
+    passwordDefaultMayAsk()
+  }
 
   func setDefaultAdBlocker(_ id: String) { pickDefault(id, kind: .adBlocker, install: .now(announce: true)) }
 
@@ -114,6 +131,7 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
     let isPasswordManager = ExtensionDefaults.isPasswordManager(id) && currentPasswordManager == ExtensionDefaults.builtIn
     let isAdBlocker = ExtensionDefaults.isAdBlocker(id) && currentAdBlocker == ExtensionDefaults.builtIn
     guard isPasswordManager || isAdBlocker else { return }
+    if isPasswordManager { passwordInstallAskedAt[id] = Date() }
     model.dismissNewExtension()
     env.modals.present(.sensitiveOperation(SensitiveOperation(
       title: "Set \(info.name) as your default \(isPasswordManager ? "password manager" : "ad blocker")?",

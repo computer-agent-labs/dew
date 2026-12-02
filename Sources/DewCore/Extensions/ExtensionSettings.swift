@@ -39,12 +39,17 @@ public struct ExtensionSettings: Codable, Equatable, Sendable {
   /// Extensions the person lets agents debug (`AgentDebugExtensions`): their own menu's Let agents debug. This Mac's own,
   /// not synced (unpacked extensions aren't).
   public var agentDebugIDs: [String] = []
+  /// Extensions Dew has asked about making the default password manager after they turned the browser's own password
+  /// saving off (`PasswordDefaultAsk`): either answer, or their install's question when they did it as they came in.
+  /// Never asked again. This Mac's own, not synced.
+  public var passwordDefaultAsked: [String] = []
 
   public init() {}
 
   enum CodingKeys: String, CodingKey {
     case globalActiveIDs, globalPinnedIDs, workspaceActiveIDs, workspacePinnedIDs, defaultPasswordManager, defaultAdBlocker
     case knownIDs, pendingDefaults, account, removedHere, pendingUninstalls, pinStamps, agentDebugIDs
+    case passwordDefaultAsked
   }
 
   public init(from decoder: any Decoder) throws {
@@ -62,6 +67,7 @@ public struct ExtensionSettings: Codable, Equatable, Sendable {
     pendingUninstalls = (try? c.decodeIfPresent([String].self, forKey: .pendingUninstalls)) ?? []
     pinStamps = (try? c.decodeIfPresent([String: Int].self, forKey: .pinStamps)) ?? [:]
     agentDebugIDs = (try? c.decodeIfPresent([String].self, forKey: .agentDebugIDs)) ?? []
+    passwordDefaultAsked = (try? c.decodeIfPresent([String].self, forKey: .passwordDefaultAsked)) ?? []
   }
 }
 
