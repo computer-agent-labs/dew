@@ -182,6 +182,8 @@ public enum SettingsSearch {
                         keywords: "ai credits automatic refill"),
     SettingsSearchEntry(anchor: "preferences.find.manage-billing", label: "Manage billing", tab: .planAndUsage, group: "Billing",
                         subtitle: "Card, invoices and tax id.", keywords: "subscription payment receipt invoice cancel plan"),
+    SettingsSearchEntry(anchor: "preferences.find.reset-account", label: "Reset account", tab: .account,
+                        subtitle: "Delete what's synced from Dew's server. Every Mac joins again, and what's on your Macs stays."),
     SettingsSearchEntry(anchor: "preferences.find.delete-account", label: "Delete account", tab: .account,
                         subtitle: "Delete your Dew account and everything synced with it from Dew's servers. Your workspaces and pages on this Mac stay."),
   ]
@@ -252,14 +254,15 @@ public enum SettingsSearch {
     return out
   }
 
-  /// Whether the page shows `entry`'s row now, for a row only some states show: Sign in to Dew while signed out, Delete
-  /// account and Restore a previous version while signed in, Bring over your SigmaOS data while signed in with some to bring.
+  /// Whether the page shows `entry`'s row now, for a row only some states show: Sign in to Dew while signed out, Reset
+  /// account, Delete account and Restore a previous version while signed in, Bring over your SigmaOS data while signed
+  /// in with some to bring.
   /// The rest always show (or show their switch).
   public static func shownNow(_ entry: SettingsSearchEntry, env: CommandEnvironment) -> Bool {
     let signedIn = env.backend.map { $0.account.isSignedIn && $0.account.profile != nil } ?? false
     switch entry.anchor {
     case "preferences.find.sign-in": return !signedIn
-    case "preferences.find.delete-account", "preferences.find.restore-version": return signedIn
+    case "preferences.find.reset-account", "preferences.find.delete-account", "preferences.find.restore-version": return signedIn
     case "preferences.find.import-sigmaos": return signedIn && env.backend.map(SigmaOSOffer.hasSomethingToBringOver) == true
     case "preferences.find.reset-buttons": return !env.context.buttonLayout.placesAreStandard
     case "preferences.find.reset-icons": return !env.context.buttonLayout.icons.isEmpty

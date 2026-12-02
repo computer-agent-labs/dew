@@ -532,6 +532,7 @@ public enum DewSettings {
     "preferences.find.sign-in": "the account is the person's",
     "preferences.find.import-sigmaos": "the account is the person's",
     "preferences.find.restore-version": "it replaces the sidebar and Shelves",
+    "preferences.find.reset-account": "the account is the person's",
     "preferences.find.delete-account": "the account is the person's",
     // Plan & usage: money, the person's.
     "preferences.find.buy-credits": "it charges the person's card",
