@@ -9,15 +9,24 @@ extension AppState {
     guard let backend, let modals = commandSystem?.env.modals, !requiresSignIn, onboarding == nil, modals.modal == nil, !isAnyModalShowing, !cards.anyShownInWindow else { return }
     guard SigmaOSOffer.shouldOffer(backend, defaults: defaults) else { return }
     SigmaOSOffer.markShown(defaults: defaults)
-    modals.present(.sensitiveOperation(SensitiveOperation(
-      title: SigmaOSOffer.title, message: SigmaOSOffer.message(backend), icon: .symbol("square.and.arrow.down.on.square.fill"),
-      buttons: [
-        ModalButton(title: "Bring it over", style: .mainAction) {
-          modals.dismiss()
-          Task { await backend.bringOverSigmaOS() }
-        },
-        ModalButton(title: "Not now", style: .cancelAction) { modals.dismiss() },
-      ])))
+    // Count this Mac's SigmaOS logins first (off the main actor, no Touch ID), so the offer names saved passwords only
+    // when there are some. The rest of the data comes over either way, so the offer still shows at 0 or unknown; only
+    // the passwords clause, and the password bring-over itself, wait on the count.
+    Task { @MainActor [weak self] in
+      guard let self, let backend = self.backend, let modals = self.commandSystem?.env.modals else { return }
+      await SigmaOSPasswordImportFlow.refreshPasswordCount(backend)
+      let hasPasswords = (backend.sigmaOSPasswordCount ?? 0) > 0
+      modals.present(.sensitiveOperation(SensitiveOperation(
+        title: SigmaOSOffer.title, message: SigmaOSOffer.message(backend, hasPasswords: hasPasswords),
+        icon: .symbol("square.and.arrow.down.on.square.fill"),
+        buttons: [
+          ModalButton(title: "Bring it over", style: .mainAction) {
+            modals.dismiss()
+            Task { await backend.bringOverSigmaOS() }
+          },
+          ModalButton(title: "Not now", style: .cancelAction) { modals.dismiss() },
+        ])))
+    }
   }
 
   func showSigmaOSProgress(_ shown: Bool) {

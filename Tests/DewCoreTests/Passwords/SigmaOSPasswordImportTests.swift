@@ -22,6 +22,21 @@ final class SigmaOSPasswordImportTests: XCTestCase {
     XCTAssertEqual(try SigmaOSPasswordImport.rows(fromHelperPayload: payload(#"{"logins":[]}"#)).count, 0)
   }
 
+  func testCountReplyIsParsed() throws {
+    // count > 0: the import sheet offers the SigmaOS source and the data offer names saved passwords.
+    XCTAssertEqual(try SigmaOSPasswordImport.count(fromHelperPayload: payload(#"{"count":36}"#)), 36)
+    // count 0: none on this Mac — the source is hidden and the offer names no passwords. Not an error.
+    XCTAssertEqual(try SigmaOSPasswordImport.count(fromHelperPayload: payload(#"{"count":0}"#)), 0)
+    // A negative count is never sent, but is clamped rather than trusted.
+    XCTAssertEqual(try SigmaOSPasswordImport.count(fromHelperPayload: payload(#"{"count":-1}"#)), 0)
+  }
+
+  func testMalformedCountReplyThrows() {
+    // A reply that isn't the count shape is a failure (the caller treats a thrown/nil count as unknown, not as 0).
+    XCTAssertThrowsError(try SigmaOSPasswordImport.count(fromHelperPayload: payload(#"{"logins":[]}"#)))
+    XCTAssertThrowsError(try SigmaOSPasswordImport.count(fromHelperPayload: payload("not json")))
+  }
+
   func testTheHelperRequirementPinsSigmaOSTeamAndBundleId() {
     let req = SigmaOSPasswordImport.helperRequirement
     XCTAssertTrue(req.contains(#"identifier "com.sigmaos.passwords-export""#), req)

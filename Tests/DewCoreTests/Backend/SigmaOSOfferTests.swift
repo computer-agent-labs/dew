@@ -83,7 +83,13 @@ final class SigmaOSOfferTests: XCTestCase {
     XCTAssertTrue(SigmaOSOffer.shouldOffer(b, defaults: defaults))
   }
 
-  // MARK: Without SigmaOS on this Mac
-
+  func testOfferNamesSavedPasswordsOnlyWhenThereAreSome() {
+    // Proven, nowhere named: signed-in sites always; saved passwords only with a count above 0.
+    // SigmaOS on this Mac: same, named for the local Mac.
+    XCTAssertEqual(SigmaOSOffer.localMessage(hasPasswords: true),
+                   "Your workspaces, pages, history, signed-in sites and saved passwords from SigmaOS on this Mac.")
+    XCTAssertEqual(SigmaOSOffer.localMessage(hasPasswords: false),
+                   "Your workspaces, pages, history and signed-in sites from SigmaOS on this Mac.")
+  }
 
 }

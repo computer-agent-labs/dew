@@ -236,7 +236,10 @@ final class PasswordsSystem {
       credentialsFillPage = popupPages[tabID] != nil ? tabID : nil
       env.modals.present(.viewCredentials(host: "", username: typed.isEmpty ? nil : typed, action: fillAction(for: tabID)), keyboardShortcut: false)
     case .importPasswords:
-      env.modals.present(.importView(.passwords), keyboardShortcut: false)
+      Task { @MainActor [weak self] in
+        guard let self else { return }
+        await SigmaOSPasswordImportFlow.presentImportSheet(env: self.env)
+      }
     }
   }
 

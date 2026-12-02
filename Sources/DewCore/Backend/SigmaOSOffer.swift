@@ -9,10 +9,24 @@ public enum SigmaOSOffer {
   /// Set once the offer was shown on this profile (whatever the answer), in the open account's settings.
   public static let shownDefaultsKey = "sigmaOSOffer.shown"
   public static let title = "Bring over your SigmaOS data?"
-  static let localMessage = "Your workspaces, pages, history, signed-in sites and saved passwords from SigmaOS on this Mac."
-  /// Also Settings › Account's row.
-  public static func message(_ backend: DewBackend) -> String {
-    localMessage
+
+  /// With SigmaOS on this Mac. `hasPasswords`: the keychain helper counted at least one SigmaOS login on this Mac, so
+  /// the message names saved passwords; when it's 0 or unknown they're left out (the rest still comes over).
+  static func localMessage(hasPasswords: Bool) -> String {
+    var items = ["workspaces", "pages", "history", "signed-in sites"]
+    if hasPasswords { items.append("saved passwords") }
+    return "Your " + list(items) + " from SigmaOS on this Mac."
+  }
+
+  /// Also Settings › Account's row. `hasPasswords`: see `localMessage`.
+  public static func message(_ backend: DewBackend, hasPasswords: Bool) -> String {
+    localMessage(hasPasswords: hasPasswords)
+  }
+
+  /// "a", "a and b", "a, b and c" — a plain English list with "and" before the last.
+  private static func list(_ items: [String]) -> String {
+    guard let last = items.last else { return "" }
+    return items.count == 1 ? last : items.dropLast().joined(separator: ", ") + " and " + last
   }
 
   /// Something of SigmaOS on this Mac hasn't come over: its data into this profile, or the account's half

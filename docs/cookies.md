@@ -174,18 +174,28 @@ socket (`SigmaOSPasswordImporter`, parsed in `DewCore`'s `SigmaOSPasswordImport`
 other's signature on the live socket before a credential moves: the helper admits only its verified caller, and Dew
 admits only the helper it launched.
 
+The helper has two read commands over that same verified socket: `serve` sends the logins, and `count` sends only how
+many SigmaOS logins exist — metadata (`kSecReturnAttributes`, never `kSecReturnData`), no secret read. Dew uses `count`
+with no Touch ID to decide whether to show the SigmaOS source in the password import sheet and whether the "Bring over
+your SigmaOS data?" offer names saved passwords: both only when the count is above 0. A count that can't be taken is
+treated as unknown — the source stays hidden and passwords go unmentioned, with no error for a background check. The
+count is taken off the main thread just before the sheet or the offer shows, never at startup.
+
 - **What's pinned.** The helper answers exactly one caller — identifier `com.dewbrowser.macos`, a Developer ID
   signature, Dew's release team (both the Developer ID intermediate and leaf markers, not just the team OU). There is no
-  dev/debug clause. The helper is signed by SigmaOS, and the signed `.app` is committed as it is,
-  never re-signed; a timestamped signature keeps validating
-  after the certificate expires. The flip side is a hard constraint: any change to Dew's bundle id or signing team
-  breaks SigmaOS password import, since the helper's trust in its caller is fixed
-  when SigmaOS signs it, and a build signed by anyone else never gets it.
-- **Verified.** Dew's import code — the helper launch, the signature checks and the keychain-group read, plus the
-  wrong-caller deny — ran against the committed helper in a production-identity stub on macOS 15, 26 and 27; the import
-  sheet and its Touch ID gate are covered by unit tests. And one notarization of a `KCPV2SWSWP` Dew that nests the
-  `R4ZAXU7N3C` helper was accepted by Apple (stapled, `spctl` accepted), confirming the nested Developer ID code passes
-  notarization.
+  dev/debug clause. The helper is signed by SigmaOS, and Dew embeds that signed build as it is, never re-signed; a timestamped
+  signature keeps validating after the certificate expires. A
+  tree without the signed helper (the published one) builds without it and never offers SigmaOS passwords: the count
+  comes back unknown and is treated as none, so setup counts no SigmaOS passwords, and the import sheet and the SigmaOS
+  offer don't mention them. The flip side is a hard constraint: any change to Dew's bundle id or signing team breaks
+  SigmaOS password import, since the helper's trust in its caller is fixed when SigmaOS signs it, and a build signed by anyone else never
+  gets it.
+- **Verified.** Dew's import code — the helper launch, the signature checks, the keychain-group read and the metadata
+  count, plus the wrong-caller deny on both — ran against the signed helper in a stand-in with Dew's release identity
+  on macOS 15, 26 and 27: the count returned the right number, no secret, and refused a non-Dew caller. The import
+  sheet, its Touch ID gate and the count parser are covered by unit tests. And a Dew release that nests the helper was
+  notarized (stapled, `spctl` accepted), confirming the nested Developer ID code passes notarization; a helper with the count command,
+  signed by SigmaOS the same way, keeps that shape, so no new submission.
 
 ## How it was verified
 

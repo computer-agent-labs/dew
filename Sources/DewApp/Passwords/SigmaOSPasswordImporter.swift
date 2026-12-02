@@ -25,12 +25,34 @@ enum SigmaOSPasswordImporter {
     await Task.detached(priority: .userInitiated) { run() }.value
   }
 
+  /// Asks the helper how many SigmaOS logins exist, reading no secrets. Off the main actor; nil means the count is
+  /// unknown — the helper couldn't run, be trusted or reply, or the keychain query failed. A Mac with none answers 0.
+  /// Dew asks for no Touch ID for this: it is metadata only, used to decide whether to offer the import at all.
+  static func count() async -> Int? {
+    await Task.detached(priority: .userInitiated) {
+      guard let payload = runHelper(subcommand: "count") else { return nil }
+      return try? SigmaOSPasswordImport.count(fromHelperPayload: payload)
+    }.value
+  }
+
   // MARK: - Implementation
 
   private static func run() -> Outcome {
-    guard let helper = helperURL() else { return Outcome(failed: true) }
-    guard signatureIsTrusted(helper) else { return Outcome(failed: true) }
-    guard let executable = executableURL(in: helper) else { return Outcome(failed: true) }
+    guard let payload = runHelper(subcommand: "serve") else { return Outcome(failed: true) }
+    guard let rows = try? SigmaOSPasswordImport.rows(fromHelperPayload: payload) else {
+      return Outcome(failed: true)
+    }
+    return Outcome(rows: rows)
+  }
+
+  /// Finds the helper inside Dew, checks its signature, launches it with just the socket path and the given subcommand
+  /// (`serve` or `count`), and returns the one length-prefixed JSON blob it sends back over the verified socket. Nil on
+  /// any failure (not found, untrusted, couldn't launch, no reply). The blocking socket work runs on the calling thread,
+  /// which is always off the main actor (see `bringOver`/`count`).
+  private static func runHelper(subcommand: String) -> Data? {
+    guard let helper = helperURL() else { return nil }
+    guard signatureIsTrusted(helper) else { return nil }
+    guard let executable = executableURL(in: helper) else { return nil }
 
     // A private, user-only directory for the socket (the per-user temp dir is already 0700). Keep the path short — a
     // unix socket path has a hard length limit.
@@ -40,25 +62,22 @@ enum SigmaOSPasswordImporter {
                                              attributes: [.posixPermissions: 0o700])
     let socketPath = dir.appendingPathComponent("s.sock").path
     defer { try? FileManager.default.removeItem(at: dir) }
-    guard socketPath.utf8.count < 104 else { return Outcome(failed: true) }
+    guard socketPath.utf8.count < 104 else { return nil }
 
     let process = Process()
     process.executableURL = executable
-    process.arguments = ["serve", socketPath]
+    process.arguments = [subcommand, socketPath]
     // The helper writes only counts and status to stderr; keep it out of Dew's own output.
     process.standardOutput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice
-    do { try process.run() } catch { return Outcome(failed: true) }
+    do { try process.run() } catch { return nil }
     defer { if process.isRunning { process.terminate() } }
 
     guard let payload = readPayload(socketPath: socketPath, expectedPID: process.processIdentifier) else {
-      return Outcome(failed: true)
+      return nil
     }
     process.waitUntilExit()
-    guard let rows = try? SigmaOSPasswordImport.rows(fromHelperPayload: payload) else {
-      return Outcome(failed: true)
-    }
-    return Outcome(rows: rows)
+    return payload
   }
 
   /// `Dew.app/Contents/Library/PasswordsExport.app`.

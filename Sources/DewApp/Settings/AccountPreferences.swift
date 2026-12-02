@@ -77,7 +77,11 @@ enum AccountPreferences {
     ])]
     if SigmaOSOffer.hasSomethingToBringOver(backend) {
       groups.append(Settings.Group(title: nil, footer: nil, rows: [
-        Settings.Row(title: "Bring over your SigmaOS data", subtitle: SigmaOSOffer.message(backend),
+        // Names saved passwords only when the helper has already counted some on this Mac (warmed by the offer or the
+        // import sheet); until then it under-promises rather than name passwords that might not be here. "Bring over"
+        // still brings them, re-counting as it goes.
+        Settings.Row(title: "Bring over your SigmaOS data",
+                         subtitle: SigmaOSOffer.message(backend, hasPasswords: (backend.sigmaOSPasswordCount ?? 0) > 0),
                          control: .button(title: "Bring over", prominent: false, id: "account.importSigmaOS") {
                            Task { await backend.bringOverSigmaOS() }
                          }, controlFrameID: "account.importSigmaOS"),

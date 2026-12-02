@@ -39,6 +39,11 @@ public final class DewBackend {
   /// "Bring over your SigmaOS data?" may be offered (the question, Settings › Account's row).
   /// The app turns it off for dev copies and test runs (`LaunchOptions.offersSigmaOSData`); tests of the offer turn it on.
   @ObservationIgnored public var offersSigmaOSData = true
+  /// How many SigmaOS logins this Mac has, as the keychain helper last counted them (`SigmaOSPasswordImporter.count`,
+  /// no secrets read): nil until counted, or when the count couldn't be taken (treated as unknown). The import sheet
+  /// offers the SigmaOS source, and the data offer names saved passwords, only when this is above 0. Counted lazily
+  /// just before the sheet or the offer shows, never at startup; a dev copy or test run sets it from a scenario.
+  @ObservationIgnored public var sigmaOSPasswordCount: Int?
   /// This profile already has SigmaOS's local data (an earlier "Import from SigmaOS"), from the app.
   @ObservationIgnored public var sigmaOSDataImported: () -> Bool = { false }
   /// That import also read SigmaOS's login stores (an import macOS kept them from didn't), from the app.

@@ -20,6 +20,36 @@ enum SigmaOSPasswordImportFlow {
     await run(app: app, presentation: .modal(env))
   }
 
+  /// Opens the password import sheet, having first refreshed the SigmaOS login count so the sheet shows the SigmaOS
+  /// source only when there are some. The one place the command and Settings open the sheet, so the count is always
+  /// fresh when it renders.
+  static func presentImportSheet(env: CommandEnvironment) async {
+    await refreshPasswordCount(env.backend)
+    env.modals.present(.importView(.passwords), keyboardShortcut: false)
+  }
+
+  /// Counts this Mac's SigmaOS logins (off the main actor, no Touch ID — metadata only) and caches it on the backend,
+  /// for the import sheet and the data offer to gate on. Production only: a dev copy or test run (`isDevOrTestLaunch`)
+  /// keeps whatever count its scenario set, and never reads the real keychain. Capped at a few seconds so a stuck
+  /// helper can't hold the sheet or the offer from opening — a timeout leaves the count unknown.
+  static func refreshPasswordCount(_ backend: DewBackend?) async {
+    guard let backend, backend.offersSigmaOSData,
+          (NSApp.delegate as? AppDelegate)?.options.isDevOrTestLaunch == false else { return }
+    backend.sigmaOSPasswordCount = await countWithinCap()
+  }
+
+  /// Races the helper count against a short cap. The cap wins → nil (unknown); the detached count work, if still going,
+  /// finishes on its own and its value is simply dropped.
+  private static func countWithinCap() async -> Int? {
+    await withTaskGroup(of: Int?.self) { group in
+      group.addTask { await SigmaOSPasswordImporter.count() }
+      group.addTask { try? await Task.sleep(for: .seconds(3)); return nil }
+      let first = await group.next() ?? nil
+      group.cancelAll()
+      return first
+    }
+  }
+
   private enum Presentation { case toast, modal(CommandEnvironment) }
 
   private static func run(app: AppState, presentation: Presentation) async {
@@ -28,6 +58,24 @@ enum SigmaOSPasswordImportFlow {
     // "Bring over your SigmaOS data?" offer out of them (`LaunchOptions.offersSigmaOSData`, i.e. `!isDevOrTestLaunch`),
     // so even an E2E, engine or mock-backend run of a production-signed build won't read it.
     guard (NSApp.delegate as? AppDelegate)?.options.isDevOrTestLaunch == false else { return }
+    // Count first, no Touch ID: the offer and the import sheet both refresh the cached count just before they lead here,
+    // so read that; fall back to a fresh count only if nothing set it. nil means unknown (the helper couldn't count) —
+    // treat it like none and never prompt on a guess.
+    let count: Int?
+    if let cached = app.backend?.sigmaOSPasswordCount {
+      count = cached
+    } else {
+      count = await SigmaOSPasswordImporter.count()
+    }
+    guard let count, count > 0 else {
+      // None, or unknown: the auto path (the offer's "Bring it over") leaves no trace — no Touch ID, no toast. The
+      // import sheet's own tap only appears when there were some, but should the count have fallen to 0 since it opened,
+      // answer with the calm "nothing here" summary rather than a silent no-op.
+      if case .modal = presentation {
+        present(SigmaOSPasswordImport.summary(found: 0, saved: 0, kept: 0, failed: 0), app: app, presentation: presentation)
+      }
+      return
+    }
     // One Touch ID sheet before the helper runs, the same gate Dew uses to reveal or export a password. Cancelling backs
     // out: nothing is read.
     guard await passwords.authenticate(reason: "bring your SigmaOS passwords into Dew") else { return }

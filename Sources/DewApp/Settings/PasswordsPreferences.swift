@@ -263,7 +263,12 @@ final class PasswordManager: NSView {
       addSubview(button)
     }
     toolbar[0].action = { [weak self] in self?.startNew() }
-    toolbar[1].action = { [weak self] in self?.system.env.modals.present(.importView(.passwords), keyboardShortcut: false) }
+    toolbar[1].action = { [weak self] in
+      Task { @MainActor in
+        guard let env = self?.system.env else { return }
+        await SigmaOSPasswordImportFlow.presentImportSheet(env: env)
+      }
+    }
     toolbar[2].action = { [weak self] in self?.system.exportPasswords() }
     card.wantsLayer = true
     card.layer?.cornerRadius = 10

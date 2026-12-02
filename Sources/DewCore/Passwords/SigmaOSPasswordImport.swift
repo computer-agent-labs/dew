@@ -35,6 +35,13 @@ public enum SigmaOSPasswordImport {
   }
 
   private struct Payload: Decodable { let logins: [HelperLogin] }
+  private struct CountPayload: Decodable { let count: Int }
+
+  /// The helper's count reply (`{"count": N}`) as a number. Used to decide whether to offer the SigmaOS import at all,
+  /// without reading any password. Throws on a malformed reply; a negative count (never sent) is clamped to 0.
+  public static func count(fromHelperPayload data: Data) throws -> Int {
+    max(0, try JSONDecoder().decode(CountPayload.self, from: data).count)
+  }
 
   /// The helper's JSON reply (`{"logins": [...]}`) as import rows. A login with no host or no password is dropped (the
   /// same shape the CSV path keeps).

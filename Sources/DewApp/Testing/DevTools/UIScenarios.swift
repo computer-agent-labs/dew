@@ -312,7 +312,7 @@ enum UIScenarios {
   }
 
   enum Scenario: String, CaseIterable {
-    case main, themed, hover, split, floating, drag, error, popup, popupdark, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, savefailed, savefaileddark, sigmaospwfail, sigmaospwfailmodal, sigmaospwnone, sigmaosoffer, sigmaosbringover, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
+    case main, themed, hover, split, floating, drag, error, popup, popupdark, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, savefailed, savefaileddark, sigmaospwfail, sigmaospwfailmodal, sigmaospwnone, sigmaosoffer, sigmaosofferzero, sigmaosbringover, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
       keycapscheatsheetdark, keycapscommands, keycapscommandsdark, anywhereclash, anywhereclashdark, anywhererefused, anywhererefuseddark, find, newpage, dark, confirm, downloads, flaggeddownload, quitdownloads, extensions, extensionsempty, extensionsscroll, extensionswide, extensionsnopm, miniwindow, minilinktip,
       wsicon, wssettings, wssettingsunlisted, wssettingsnoneon, wsrename, wsiconanim, rename, rowiconframes, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps, setupardia, setupdia, setupprofiles, setupblocker,
@@ -335,7 +335,7 @@ enum UIScenarios {
       wsrowrest, wsrowrestdark, wsrowbubble, wsrow, wsrowdark, wsrowcmd, wsrowcmddark, wsrowhidden, wsrownarrow, wsrowtwo, wsrowmany,
       wsrowclip, wsrowclipdark,
       peek, wshud, sitesettings, importsheet, importsheetmany, importsheetshort, importoptions, importoptionsdark, importoptionschrome, importempty, importpasswords, importpasswordsdark,
-      importpasswordschrome, importpasswordschromedark, importpasswordssigmaos, importpasswordssigmaosdark, renamemodal, listmodal, lockedurl,
+      importpasswordschrome, importpasswordschromedark, importpasswordssigmaos, importpasswordssigmaosdark, importpasswordssigmaoszero, renamemodal, listmodal, lockedurl,
       guidedrop, guidelow, guidescreen, guideswitch, guidemic, guidefolders, guidefoldersindew, guidefoldersclosed, guidegranted, guidelater,
       guideindew, guiderelaunch, guideclosed, guidedark, signin, signindark, dewmark, dewmarkdark, dewmarkoverview, dewmarkoverviewdark, dewmarklive, dewmarkloading, dewmarksearch, dewmarksearchdark,
       guideopening, guideopeningdark, folderguide, folderguidefirst, folderguidesecond, folderguidelow, sigmaosfolder,
@@ -695,15 +695,18 @@ enum UIScenarios {
         app.toasts.post(Toast(id: "ui.toast.sigmaospw.none", title: none.title, text: none.text,
                               icon: "key", iconColorRole: .accentAlt, sticky: true))
         try? await Task.sleep(for: .milliseconds(600))
-      case .sigmaosoffer:
+      case .sigmaosoffer, .sigmaosofferzero:
         // "Bring over your SigmaOS data?" (`AppState.offerSigmaOSDataIfNeeded`), the migration offer new users meet once
-        // their account is in. Its message (`SigmaOSOffer.message`) now names signed-in sites and saved passwords. Light.
+        // their account is in. With SigmaOS logins counted on this Mac (`sigmaosoffer`) the message names saved passwords;
+        // with none (`sigmaosofferzero`) it names only the rest, and the password bring-over is skipped. Light.
         app.preferences.colorScheme = .light
         app.updatePalette()
         app.backend?.offersSigmaOSData = true
+        let hasPasswords = self == .sigmaosoffer
+        app.backend?.sigmaOSPasswordCount = hasPasswords ? 36 : 0
         if let backend = app.backend {
           app.commandSystem?.env.modals.present(.sensitiveOperation(SensitiveOperation(
-            title: SigmaOSOffer.title, message: SigmaOSOffer.message(backend),
+            title: SigmaOSOffer.title, message: SigmaOSOffer.message(backend, hasPasswords: hasPasswords),
             icon: .symbol("square.and.arrow.down.on.square.fill"),
             buttons: [ModalButton(title: "Bring it over", style: .mainAction) {},
                       ModalButton(title: "Not now", style: .cancelAction) {}])))
@@ -1773,9 +1776,10 @@ enum UIScenarios {
         importer.currentFlow?.selectedTypes = []
       case .renamemodal:
         if let t = ws?.primaryTab { app.commandSystem?.env.modals.present(.renameTab(tabID: t.id)) }
-      case .importpasswords, .importpasswordsdark, .importpasswordschrome, .importpasswordschromedark, .importpasswordssigmaos, .importpasswordssigmaosdark:
+      case .importpasswords, .importpasswordsdark, .importpasswordschrome, .importpasswordschromedark, .importpasswordssigmaos, .importpasswordssigmaosdark, .importpasswordssigmaoszero:
         // "Import your passwords into Dew!" on its Safari & Passwords app tab, its Chrome tab, or its SigmaOS tab (the
-        // one-click "Bring passwords from SigmaOS"); light, and `…dark`.
+        // one-click "Bring passwords from SigmaOS"); light, and `…dark`. `…sigmaoszero` opens on Safari with no SigmaOS
+        // count, to show the SigmaOS source absent from the row.
         let dark = self == .importpasswordsdark || self == .importpasswordschromedark || self == .importpasswordssigmaosdark
         app.preferences.colorScheme = dark ? .dark : .light
         app.updatePalette()
@@ -1784,8 +1788,16 @@ enum UIScenarios {
         case .importpasswordssigmaos, .importpasswordssigmaosdark: .sigmaos
         default: .safari
         }
-        // The SigmaOS source only shows in a run that may touch SigmaOS data; turn that on for the capture.
-        if self == .importpasswordssigmaos || self == .importpasswordssigmaosdark { app.backend?.offersSigmaOSData = true }
+        // The SigmaOS source shows only in a run that may touch SigmaOS data AND when the helper counted some on this
+        // Mac; set both for the capture. `…sigmaoszero` sets the count to 0, so the source stays hidden.
+        if self == .importpasswordssigmaos || self == .importpasswordssigmaosdark {
+          app.backend?.offersSigmaOSData = true
+          app.backend?.sigmaOSPasswordCount = 36
+        }
+        if self == .importpasswordssigmaoszero {
+          app.backend?.offersSigmaOSData = true
+          app.backend?.sigmaOSPasswordCount = 0
+        }
         app.commandSystem?.env.modals.present(.importView(.passwords), keyboardShortcut: false)
       case .floatingopen, .floatingopendark:
         // The floating sidebar, revealed as a panel over the page (as by the left-edge hover, which would hide it again).
@@ -2664,11 +2676,12 @@ enum UIScenarios {
           app.preferences.colorScheme = .magic
           app.updatePalette()
         }
-      case .sigmaospwfail, .sigmaospwfailmodal, .sigmaospwnone, .sigmaosoffer, .sigmaosbringover:
+      case .sigmaospwfail, .sigmaospwfailmodal, .sigmaospwnone, .sigmaosoffer, .sigmaosofferzero, .sigmaosbringover:
         // Clear the summary toasts and dismiss any modal so neither leaks into the next scene's capture.
         app.toasts.clearAll()
         app.commandSystem?.env.modals.dismiss()
-        if self == .sigmaosoffer || self == .sigmaosbringover {
+        app.backend?.sigmaOSPasswordCount = nil
+        if self == .sigmaosoffer || self == .sigmaosofferzero || self == .sigmaosbringover {
           app.preferences.colorScheme = .magic
           app.updatePalette()
         }
@@ -2767,9 +2780,10 @@ enum UIScenarios {
         app.updatePalette()
       case .listmodal:
         app.commandSystem?.env.modals.dismiss()
-      case .importpasswords, .importpasswordsdark, .importpasswordschrome, .importpasswordschromedark, .importpasswordssigmaos, .importpasswordssigmaosdark:
+      case .importpasswords, .importpasswordsdark, .importpasswordschrome, .importpasswordschromedark, .importpasswordssigmaos, .importpasswordssigmaosdark, .importpasswordssigmaoszero:
         app.commandSystem?.env.modals.dismiss()
         ImportPasswordsView.scenarioSource = nil
+        app.backend?.sigmaOSPasswordCount = nil
         app.preferences.colorScheme = .magic
         app.updatePalette()
       case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfpickerdark, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead, .shelvesexportcommand, .shelvesexported, .shelfrename, .shelfrenameedit, .shelfnameedit, .newshelfedit:
