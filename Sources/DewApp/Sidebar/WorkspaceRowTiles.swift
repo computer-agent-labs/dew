@@ -663,7 +663,8 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
     content.opacity = isDragPlaceholder ? 0.4 : 1
     layoutRing(appearance: appearance)
     // Its number, not the tile's own: only once the row is open and still, only on a tile wholly in view; at 80 %, 6 pt
-    // right and 5 down from its cell's corner.
+    // right and 5 down from its cell's corner. The list's at the icon's bottom-left instead, as far out,
+    // clear of the name after the icon.
     let showsNumber = shown.settledIdle && shown.showNumbers && (place.map { shown.fullyVisible.contains($0) } ?? true)
     badge.isHidden = !(showsNumber && number != nil)
     if showsNumber, let number {
@@ -673,7 +674,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
       t = CATransform3DScale(t, 0.8, 0.8, 1)
       t = CATransform3DTranslate(t, -size.width / 2, -size.height / 2, 0)
       badge.layer?.sublayerTransform = t
-      badge.frame.origin.x += 6
+      if shown.list { badge.frame.origin.x = box.minX - 5 } else { badge.frame.origin.x += 6 }
       badge.frame.origin.y += 5
       // On the window's pixels (the tile sits at a fraction of a point; measured 19 Nov: the numbers were half a
       // pixel left and up of the reference).

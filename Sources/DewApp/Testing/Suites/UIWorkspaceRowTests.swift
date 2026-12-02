@@ -1163,6 +1163,63 @@ extension UISuites {
       try await ctx.waitUntil("the row closes", timeout: 4) { !row.isVisible }
     }
 
+    // The list with ⌘ held: each line's number at its icon's bottom-left, clear of the name. Captured light and dark.
+    s.test("workspace row list: with ⌘ held each line's number sits at its icon's bottom-left, clear of the name",
+           requires: shell.union([.foreground])) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
+      let row = try ctx.unwrap(app.workspaceRow, "row controller")
+      let layout = WorkspaceRowLayout.shared
+      let wasList = layout.isList
+      layout.isList = true
+      row.planChanged()
+      ctx.onCleanup { layout.isList = wasList; row.planChanged() }
+      let (scheme, appearance) = (app.preferences.colorScheme, NSApp.appearance)
+      ctx.onCleanup { app.preferences.colorScheme = scheme; NSApp.appearance = appearance }
+      ctx.onCleanup { E2EInput.modifierTransitions(.command, down: false, in: w) }
+      let start = try ctx.unwrap(app.currentWorkspace, "a current workspace")
+      ctx.onCleanup { app.actions.goToWorkspace(start) }
+      let named: [(String, String)] = [("Home", "🏠"), ("Gaming rush", "🎮"), ("Reading", "📖"), ("Day starter", "☀️"),
+                                       ("Side projects", "🔥"), ("Garden", "🌿")]
+      for (i, (title, icon)) in named.enumerated() {
+        let made = try await ctx.workspace(d, "Badge \(i)", tree: [("b\(i)", [])])
+        ctx.onCleanup { await d.e2eDeleteWorkspace(id: made.ws) }
+        let ws = try ctx.unwrap(WorkspaceRowSlots.regular(app).first { $0.id.uuidString == made.ws }, "workspace \(title)")
+        app.actions.editWorkspace(ws, title: title, icon: icon)
+      }
+      let home = try ctx.unwrap(WorkspaceRowSlots.regular(app).first { $0.title == "Home" }, "Home")
+      await d.e2eSelectWorkspace(id: home.id.uuidString)
+      try await ctx.waitUntil("on Home", timeout: 3) { app.currentWorkspace === home }
+      await ctx.sleep(0.4)
+      for look in ["light", "dark"] {
+        app.preferences.colorScheme = look == "dark" ? .dark : .light
+        NSApp.appearance = NSAppearance(named: look == "dark" ? .darkAqua : .aqua)
+        await ctx.sleep(0.4)
+        E2EInput.modifierTransitions(.command, down: true, in: w)
+        try await ctx.waitUntil("⌘ held (\(look)): the row out and numbered", timeout: 4) {
+          row.isSettledIdle && app.sidebar.showWorkspaceNumbers
+        }
+        await ctx.sleep(0.5)
+        let view = try ctx.unwrap(row.view, "the row's view")
+        @MainActor func tiles(_ v: NSView) -> [WorkspaceRowTile] { v.subviews.flatMap { ($0 as? WorkspaceRowTile).map { [$0] } ?? tiles($0) } }
+        var checked = 0
+        for tile in tiles(view) where tile.number != nil && !tile.inBottomBar {
+          guard let badge = tile.subviews.compactMap({ $0 as? NumberBadge }).first, !badge.isHidden else { continue }
+          let box = tile.iconBox
+          ctx.expect(badge.frame.midX < box.midX && badge.frame.maxX <= box.maxX,
+                     "\(look): \(tile.workspace.displayTitle)'s number at its icon's left", "\(badge.frame) on \(box)")
+          checked += 1
+        }
+        ctx.expect(checked >= 5, "\(look): five numbered lines or more", "\(checked)")
+        _ = ctx.capture(w, "workspace-row-list-numbers-\(look)")
+        E2EInput.modifierTransitions(.command, down: false, in: w)
+        try await ctx.waitUntil("let go (\(look)): the row and its numbers go", timeout: 3) {
+          !row.isVisible && !app.sidebar.showWorkspaceNumbers
+        }
+      }
+    }
+
     // The adaptive grid. Opened by the icon's own action, not a hover, so it runs with another app
     // in front.
     s.test("workspace row grid: many workspaces fill balanced rows 12 pt in from every side (no Junk drawer or Agent hub, no +: they're in the bottom bar), the current one's row scrolls into view",
