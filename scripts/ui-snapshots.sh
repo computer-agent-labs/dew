@@ -5,10 +5,17 @@
 # as the other launchers do: after a run that didn't quit cleanly macOS asks whether to reopen the windows, and that
 # alert held the next run up until its 3 minutes were over.
 # Usage: scripts/ui-snapshots.sh <scenarios|all> [snapshot-dir] [extra app args...]
+# A relative snapshot-dir is taken from the caller's folder: the app, opened through LaunchServices, has a folder of its
+# own and would write a relative path somewhere else. Exits 1 when the run captured no PNG, and 2 for a snapshot-dir
+# that is /, the home folder, or the caller's folder or one above it (the folder is emptied first).
 set -u
 ROOT=${0:A:h:h}
 SCEN=${1:-all}
-OUT=${2:-/tmp/dew-ui-snapshots}
+OUT=${2:-/tmp/dew-ui-snapshots}; OUT=${OUT:A}
+if [[ "$OUT" == / || "$OUT" == "${HOME:A}" || "${PWD:A}/" == "$OUT"/* ]]; then
+  print -u2 -- "ui-snapshots: refusing snapshot-dir $OUT: it is /, the home folder, or this folder or one above it, and it gets emptied"
+  exit 2
+fi
 (( $# >= 2 )) && shift 2 || shift $#
 # A run on another Mac names its app in DEW_APP.
 APP=${APP:-${DEW_APP:-$ROOT/build/DerivedData/Build/Products/Debug/Dew.app}}
@@ -28,4 +35,8 @@ ls '$OUT'
 INNER
 chmod +x /tmp/dew-ui-run-$$.sh
 "$ROOT/scripts/with-gui-lock.sh" /tmp/dew-ui-run-$$.sh 2>/dev/null
+rc=$?
 rm -f /tmp/dew-ui-run-$$.sh
+(( rc )) && exit $rc
+shots=("$OUT"/**/*.png(N))
+(( ${#shots} )) || { print -u2 -- "ui-snapshots: no PNG captured in $OUT (scenarios: $SCEN, app: $APP)"; exit 1 }
