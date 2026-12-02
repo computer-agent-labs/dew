@@ -66,7 +66,8 @@ public enum LazySearchSettings {
   }
 
   private static let indexedSettings: [IndexedSetting] = DewSettings.all.enumerated().compactMap { order, setting in
-    guard setting.key != "theme-colors" else { return nil }
+    // A list (Site Search's keywords) has its own command, Site Search settings, and no value to switch to.
+    guard setting.key != "theme-colors", setting.list == nil else { return nil }
     var values: [String] = []
     if case .choice(let choices) = setting.kind { values = choices }
     let keyWords = setting.key.replacingOccurrences(of: "-", with: " ")
@@ -120,7 +121,7 @@ public enum LazySearchSettings {
           target = named
           verb = "Switch to \(word.prefix(1).uppercased() + word.dropFirst())"
         }
-      case .text:
+      case .text, .list:
         break
       }
       // Changed from the bar only where Help's cards may change it, to a value a card may set; else Settings opens there.

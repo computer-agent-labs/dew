@@ -241,6 +241,18 @@ extension UISuites {
       let set = await dew("settings", "set", "reduce-hints", hints ? "off" : "on")
       ctx.expect(set.status == 0 && app.preferences.reduceHints == !hints, "dew settings set changes the preference", set.stderr)
       ctx.expectEqual(await dew("settings", "set", "reduce-hints", "maybe").status, 2, "a bad value is refused")
+      // Site Search's keywords: a list, a keyword at a time, through the page's own store and checks.
+      let keywords = env.settings.settings.siteSearchShortcuts
+      ctx.onCleanup { env.settings.settings.siteSearchShortcuts = keywords }
+      ctx.expectEqual(await dew("settings", "set", "site-search", "HN", "hn.algolia.com/?q=%s").status, 0, "dew settings set site-search")
+      ctx.expectEqual(env.settings.settings.siteSearchShortcuts["hn"], "https://hn.algolia.com/?q=%s", "kept as the page keeps it")
+      let got = await dew("settings", "get", "site-search", "hn").stdout
+      ctx.expectEqual((try? JSONSerialization.jsonObject(with: Data(got.utf8)) as? [String: Any])?["value"] as? String,
+                      "https://hn.algolia.com/?q=%s", "dew settings get site-search hn")
+      let refused = await dew("settings", "set", "site-search", "hn", "https://hn.algolia.com/")
+      ctx.expect(refused.status == 2 && refused.stderr.contains("Put %s in the address"), "the page's words", refused.stderr)
+      ctx.expectEqual(await dew("settings", "remove", "site-search", "hn").status, 0, "dew settings remove site-search")
+      ctx.expectEqual(env.settings.settings.siteSearchShortcuts["hn"], nil, "removed")
 
       let before = env.shortcuts.shortcuts(for: .goToQuick)
       ctx.onCleanup { env.shortcuts.setShortcuts(before, for: .goToQuick) }

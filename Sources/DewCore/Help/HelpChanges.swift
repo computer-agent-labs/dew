@@ -3,18 +3,20 @@ import Foundation
 // What Dew Agent's Help changes for the person: settings and shortcuts, always on a card
 // the person answers (never auto mode: these are floors), each change kept in a small local list so it can be undone.
 
-/// A setting Dew Agent proposes to change: where it is, and from what to what.
+/// A setting Dew Agent proposes to change: where it is, and from what to what. For a list setting, `item` is the one it
+/// changes (a Site Search keyword), and `from` and `to` its value ("" for none: added, or removed).
 public struct HelpSettingChange: Codable, Equatable, Sendable {
   public var key: String
   public var section: String
   public var title: String
+  public var item: String?
   public var from: String
   public var to: String
-  public init(key: String, section: String, title: String, from: String, to: String) {
-    self.key = key; self.section = section; self.title = title; self.from = from; self.to = to
+  public init(key: String, section: String, title: String, item: String? = nil, from: String, to: String) {
+    self.key = key; self.section = section; self.title = title; self.item = item; self.from = from; self.to = to
   }
 
-  enum CodingKeys: String, CodingKey { case key, section, title, from, to }
+  enum CodingKeys: String, CodingKey { case key, section, title, item, from, to }
 
   /// Choice values renamed since a change was saved, by setting key: a change saved before reads as the current choice,
   /// so its line says what Settings says and its Undo finds the setting as the card left it (the shortcut style's old
@@ -29,6 +31,7 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
     key = try c.decode(String.self, forKey: .key)
     section = try c.decode(String.self, forKey: .section)
     title = try c.decode(String.self, forKey: .title)
+    item = try c.decodeIfPresent(String.self, forKey: .item)
     let renamed = Self.renamedValues[key] ?? [:]
     from = try c.decode(String.self, forKey: .from)
     to = try c.decode(String.self, forKey: .to)
@@ -39,6 +42,7 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
   /// "Websites › Preview URL on hover: Off → On"; the person's text cut short ("Keep GitHub and Linear together. Gro…"),
   /// and a value that could be long (a folder), but not the theme's colours in words, which the card shows whole.
   public var line: String {
+    if let item { return "\(title) › \(item): \(Self.short(itemWord(from))) → \(Self.short(itemWord(to)))" }
     if isPersonsText { return "\(section) › \(title): \(Self.short(from, text: true)) → \(Self.short(to, text: true))" }
     let shown: (String) -> String = key == "theme-colors" ? { Self.word($0, key: "theme-colors") } : { Self.short(Self.word($0, key: self.key)) }
     return "\(section) › \(title): \(shown(from)) → \(shown(to))"
@@ -46,13 +50,42 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
   /// The line for Dew Agent (the changes it lists, and a setting change's result), which proposes the old value to undo it: the
   /// person's text whole, quoted and labelled (`quoted`).
   public var fullLine: String {
-    isPersonsText ? "\(section) › \(title): \(Self.quoted(from)) → \(Self.quoted(to))" : "\(section) › \(title): \(Self.word(from)) → \(Self.word(to))"
+    if let item { return "\(title) \(item): \(from.isEmpty ? "none of theirs" : from) → \(to.isEmpty ? "removed" : to)" }
+    return isPersonsText ? "\(section) › \(title): \(Self.quoted(from)) → \(Self.quoted(to))" : "\(section) › \(title): \(Self.word(from)) → \(Self.word(to))"
   }
 
   /// The settings whose value is text the person wrote (Tidy's instructions), not a switch or a choice: the card shows
   /// it whole on lines of its own, and Dew Agent gets it quoted and labelled. Each with what the card says for no text.
   public static let personsTextKeys: [String: String] = ["tidy-instructions": "Nothing: Tidy sorts its own way"]
   public var isPersonsText: Bool { Self.personsTextKeys[key] != nil }
+
+  /// The setting as the person reads it, a list's item by name ("Site Search › yt"): in a toast that says what changed.
+  public var shownName: String { item.map { "\(title) › \($0)" } ?? title }
+
+  /// A list item's value in words: the site a Site Search keyword searches (`DewSettings.itemWord`).
+  public func itemWord(_ value: String) -> String { DewSettings.itemWord(value, key: key, item: item ?? "") }
+
+  /// A card of one list's items alone, by what it does to them: "Add a Site Search keyword", "Change 2 Site Search
+  /// keywords" (`past`: "Added…", the toast's). Nil for any other card.
+  public static func itemSummary(_ changes: [HelpSettingChange], past: Bool = false) -> String? {
+    guard let first = changes.first, let names = DewSettings.itemNames[first.key], let verb = itemVerb(changes) else { return nil }
+    let said = past ? ["Add": "Added", "Remove": "Removed"][verb] ?? "Changed" : verb
+    return changes.count == 1 ? "\(said) a \(first.title) \(names.one)" : "\(said) \(changes.count) \(first.title) \(names.many)"
+  }
+
+  /// The card's main button for one list's items alone: Add, Remove, or Change for a change or a mix. Nil for any other.
+  public static func itemVerb(_ changes: [HelpSettingChange]) -> String? {
+    guard let first = changes.first, changes.allSatisfy({ $0.key == first.key && $0.item != nil }) else { return nil }
+    let kinds = Set(changes.compactMap(\.itemChange))
+    return kinds == [.add] ? "Add" : kinds == [.remove] ? "Remove" : "Change"
+  }
+
+  /// What a list item's change does: added (none of theirs before), removed, or changed.
+  public enum ItemChange: Sendable { case add, change, remove }
+  public var itemChange: ItemChange? {
+    guard item != nil else { return nil }
+    return from.isEmpty ? .add : to.isEmpty ? .remove : .change
+  }
   /// The card's words for the person's text: itself, or what no text means for this setting.
   public static func shownText(_ value: String, key: String) -> String { value.isEmpty ? personsTextKeys[key] ?? "Nothing" : value }
 
@@ -82,12 +115,21 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
       }
       return "\(colours.section) › Personal theme: \(names(colours.from)) → \(names(colours.to))"
     }
-    return "\(changes.count) settings: " + changes.map(\.title).joined(separator: ", ")
+    if let first = changes.first, first.item != nil, changes.allSatisfy({ $0.key == first.key && $0.item != nil }) {
+      let names = DewSettings.itemNames[first.key]?.many ?? "items"
+      return "\(first.title): \(changes.count) \(names), " + changes.compactMap(\.item).joined(separator: ", ")
+    }
+    return "\(changes.count) settings: " + changes.map { change in change.item.map { "\(change.title) \($0)" } ?? change.title }.joined(separator: ", ")
   }
 
   /// Puts the setting back as it was before the card, while it's still what the card set (a value changed since is the
   /// person's to keep); true when it's back. Already back counts as done.
   @MainActor public func restore(env: CommandEnvironment) -> Bool {
+    if let item {
+      guard let now = try? DewSettings.item(key, item, env: env) else { return false }
+      if now == from { return true }
+      return now == to && (try? DewSettings.setItem(key, item, to: from, env: env)) != nil
+    }
     let now = DewSettings.setting(key).map { HelpCatalogue.current($0, env) }
     if now == from { return true }
     return now == to && (try? DewSettings.set(key, to: from, env: env)) != nil

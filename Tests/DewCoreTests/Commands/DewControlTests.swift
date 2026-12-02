@@ -208,6 +208,23 @@ final class DewControlTests: XCTestCase {
     XCTAssertEqual(env.settings.settings.preferredSearchEngine.rawValue, template, "a refused value changes nothing")
   }
 
+  /// `dew settings` changes Site Search's keywords one at a time (`set site-search <keyword> <address>`, `remove`), as
+  /// Settings › Site Search does: its checks and its words, and the store it saves. A list has no whole value to set.
+  func testSiteSearchKeywordsAreAListChangedAnItemAtATime() throws {
+    let (env, _) = environment()
+    XCTAssertEqual(try DewSettings.setItem("site-search", " HN ", to: "hn.algolia.com/?q=%s", env: env), "https://hn.algolia.com/?q=%s")
+    XCTAssertEqual(env.settings.settings.siteSearchShortcuts, ["hn": "https://hn.algolia.com/?q=%s"])
+    XCTAssertEqual(try DewSettings.item("site-search", "HN", env: env), "https://hn.algolia.com/?q=%s")
+    XCTAssertEqual(DewSettings.setting("site-search")?.get(env), "hn")
+    XCTAssertThrowsError(try DewSettings.setItem("site-search", "hn", to: "https://hn.algolia.com/", env: env)) { error in
+      XCTAssertEqual(error as? DewSettingError, .invalidItem(key: "site-search", item: "hn", reason: SiteSearchKeywords.Problem.addressWithoutSearchTerms.message))
+    }
+    XCTAssertThrowsError(try DewSettings.set("site-search", to: "hn", env: env), "a list has no whole value")
+    XCTAssertThrowsError(try DewSettings.setItem("theme", "x", to: "dark", env: env), "only a list has items")
+    XCTAssertEqual(try DewSettings.setItem("site-search", "hn", to: "", env: env), "", "nothing removes it")
+    XCTAssertEqual(env.settings.settings.siteSearchShortcuts, [:])
+  }
+
   // MARK: What a page or workspace named on the command line means
 
   private let home = UUID(uuidString: "A1B2C3D4-0000-4000-8000-000000000001")!

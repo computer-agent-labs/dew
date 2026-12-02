@@ -185,6 +185,8 @@ extension UIAnchors {
   public static let settingsWithoutAnchor: [String: String] = [
     "reduce-hints": "nowhere in the Settings window (Settings › General › Tips and shortcut hints is another switch)",
     "theme-colors": "Settings › General › Theme › Personal, in the picker Personal opens",
+    // A page of its own, its row Settings' search already has (`SettingsSearch.rows`, preferences.find.site-search).
+    "site-search": "Settings › General › Site Search",
   ]
 
   /// Controls in a sheet over Settings, and the row on the page whose button opens that sheet (Auto mode's Configure).

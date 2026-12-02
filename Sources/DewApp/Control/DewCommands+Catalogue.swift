@@ -15,7 +15,7 @@ extension DewCommands {
   /// work, a workspace gone with its pages), and acting in Dew's own UI, where Settings and every button are. Archiving a
   /// workspace stays: it comes back. Reading the UI's state stays.
   static let personOnlyVerbs: [String: [String]] = [
-    "settings": ["set"], "shortcuts": ["set", "add", "remove", "reset"], "workspaces": ["delete"], "setup": ["apply", "undo"],
+    "settings": ["set", "remove"], "shortcuts": ["set", "add", "remove", "reset"], "workspaces": ["delete"], "setup": ["apply", "undo"],
     "ui": ["click", "press", "pick", "type", "key"], "dialog": ["button"],
     "buttons": ["add", "hide", "remove", "show", "move", "reset", "icon", "reset-icons"],
   ]

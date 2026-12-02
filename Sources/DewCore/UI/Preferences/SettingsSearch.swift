@@ -105,12 +105,13 @@ public enum SettingsSearch {
     "command-line": Extra(group: "Agents", keywords: "dew command cli mcp claude codex"),
   ]
 
-  /// Rows with no `dew settings` key, tagged `preferences.find.<id>`, in page order per tab.
+  /// Rows with no `dew settings` key, tagged `preferences.find.<id>`, in page order per tab; and Site Search's, a page
+  /// of its own whose list is the `site-search` key.
   static let rows: [SettingsSearchEntry] = [
     SettingsSearchEntry(anchor: "preferences.find.default-browser", label: "Default browser", tab: .general, group: "Basics"),
     SettingsSearchEntry(anchor: "preferences.find.site-search", label: "Site Search", tab: .general, group: "Search",
                         subtitle: "Type a keyword, then Tab, to search one site: “yt” for YouTube.", keywords: "keywords shortcuts",
-                        opens: .siteSearch),
+                        settingKey: "site-search", opens: .siteSearch),
     SettingsSearchEntry(anchor: "preferences.find.buttons", label: "Buttons", tab: .general, group: "Look",
                         subtitle: "Add your own, hide some, or move them.", keywords: "toolbar customize"),
     SettingsSearchEntry(anchor: "preferences.find.auto-mode", label: "Auto mode", tab: .dewAgent, group: AIFeature.Group.dewAgent.rawValue,
@@ -381,7 +382,7 @@ public enum SettingsSearch {
       // High refresh rate's menu may ask to restart, and the app icon's row is pictures: their rows.
       default: return nil
       }
-    case .text: return nil
+    case .text, .list: return nil
     }
   }
 

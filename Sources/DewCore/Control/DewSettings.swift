@@ -9,6 +9,9 @@ public struct DewSetting {
     case bool
     case choice([String])
     case text
+    /// The person's own named items, each with a value (Site Search's keywords and their addresses): read whole, changed
+    /// one item at a time (`DewSetting.list`, `DewSettings.setItem`).
+    case list
   }
 
   public let key: String
@@ -31,6 +34,8 @@ public struct DewSetting {
   /// A choice's other spellings, lowercased, and the choice each stands for (`DewSettings.check`): a name the choice had
   /// before, which people, Dew Agent and scripts may still use. Never listed or shown; the value set is the choice's own.
   public var choiceAliases: [String: String] = [:]
+  /// A list setting's items and how one changes (`Kind.list`).
+  public var list: DewSettingList?
 
   init(_ key: String, section: String, title: String, kind: Kind, keywords: String = "",
        get: @escaping @MainActor (CommandEnvironment) -> String, set: @escaping @MainActor (CommandEnvironment, String) throws -> Void) {
@@ -57,17 +62,43 @@ public struct DewSetting {
   }
 }
 
+/// A list setting's items (`DewSetting.Kind.list`): the person's own, by name, each with a value, changed one at a time
+/// through the same path as the setting's own page in Settings, so its checks, storage and notifications are the page's.
+@MainActor
+public struct DewSettingList {
+  /// What one item is called ("keyword"), and more than one.
+  public let one: String
+  public let many: String
+  /// The Settings page the list is on (Help's Show me where opens it).
+  public let page: PreferencesCategory
+  /// The person's items as the page lists them.
+  public let items: @MainActor (CommandEnvironment) -> [(name: String, value: String)]
+  /// An item's name and value as they'd be kept, or why not (`DewSettingError.invalidItem`, in the page's own words).
+  /// An empty value (removing it) checks only the name.
+  public let check: @Sendable (_ name: String, _ value: String) throws -> (name: String, value: String)
+  /// Adds the item or changes its value (both as `check` gave them); an empty value removes it.
+  public let set: @MainActor (CommandEnvironment, _ name: String, _ value: String) -> Void
+  /// Dew's own item of that name, which one of the person's replaces and which stays when theirs goes: its words
+  /// ("YouTube"), nil when there's none.
+  public let builtIn: @Sendable (_ name: String) -> String?
+  /// Whether `value` for `name` is what Dew's own item already does, so one of the person's would change nothing.
+  public let isBuiltIn: @Sendable (_ name: String, _ value: String) -> Bool
+}
+
 public enum DewSettingError: Error, Equatable, CustomStringConvertible {
   case unknownKey(String)
   case invalidValue(key: String, value: String, expected: String)
   /// Can't change now (`reason` says why and what to do).
   case unavailable(key: String, reason: String)
+  /// A list setting's item can't be kept: `reason` in its Settings page's words.
+  case invalidItem(key: String, item: String, reason: String)
 
   public var description: String {
     switch self {
     case .unknownKey(let key): return "no setting \"\(key)\" (dew settings lists them)"
     case .invalidValue(let key, let value, let expected): return "\(key) can't be \"\(value)\": expected \(expected)"
     case .unavailable(let key, let reason): return "\(key) can't change now: \(reason)"
+    case .invalidItem(let key, let item, let reason): return "\(key) \"\(item)\": \(reason)"
     }
   }
 }
@@ -157,6 +188,7 @@ public enum DewSettings {
                kind: .text,
                get: { $0.settings.settings.preferredSearchEngine.rawValue },
                set: { env, value in env.settings.settings.preferredSearchEngine = try searchEngine(from: value) }),
+    siteSearch,
     DewSetting("translation-language", section: "AI", title: "Translate pages to (a language name, like French)", kind: .text,
                get: { $0.context.preferredLanguage },
                set: { env, value in
@@ -282,6 +314,50 @@ public enum DewSettings {
     return setting
   }
 
+  /// Settings › General › Site Search's own keywords (`CommandSettings.siteSearchShortcuts`): a keyword typed in the
+  /// address bar, then Tab, searches its site. A list (`Kind.list`): each keyword added, changed or removed as the page
+  /// does it (`setSiteSearch`, `removeSiteSearch` on the command settings store, which saves them and tells the page and
+  /// Lazy Search), with the page's checks and words (`SiteSearchKeywords.problem`). Dew's own keywords aren't the
+  /// person's: one of theirs with the same name replaces it, and removing theirs brings it back. This Mac's own: live
+  /// sync's command settings record doesn't carry them (`LiveCommandSettings.commandSettingsRecord`), so not
+  /// `inCommandSettings` and no "Also on your other Macs." on its card (`syncs`).
+  static var siteSearch: DewSetting {
+    var setting = DewSetting("site-search", section: "General", title: "Site Search", kind: .list,
+                             keywords: "keyword keywords search a site address bar bang",
+                             get: { env in SiteSearchKeywords.entries(env.settings.settings.siteSearchShortcuts).map(\.keyword).joined(separator: ", ") },
+                             set: { _, _ in throw DewSettingError.invalidValue(key: "site-search", value: "", expected: siteSearchExpected) })
+    setting.list = DewSettingList(
+      one: "keyword", many: "keywords", page: .siteSearch,
+      items: { env in SiteSearchKeywords.entries(env.settings.settings.siteSearchShortcuts).map { ($0.keyword, $0.address) } },
+      check: { name, value in
+        let keyword = SiteSearchKeywords.normalizedKeyword(name)
+        let address = SiteSearchKeywords.normalizedAddress(value)
+        // Its own keyword is never taken: setting one by name adds it or changes its address, as the page's row does.
+        if let problem = SiteSearchKeywords.problem(keyword: keyword, address: address.isEmpty ? "https://example.com/?q=%s" : address,
+                                                    in: [:], replacing: keyword) {
+          throw DewSettingError.invalidItem(key: "site-search", item: name, reason: problem.message)
+        }
+        return (keyword, address)
+      },
+      set: { env, name, value in
+        if value.isEmpty { env.settings.settings.removeSiteSearch(keyword: name) } else { env.settings.settings.setSiteSearch(keyword: name, address: value, replacing: name) }
+      },
+      builtIn: { SiteSearchKeywords.replacedBuiltIn($0)?.name },
+      isBuiltIn: { SiteSearchKeywords.isBuiltIn($0, address: $1) })
+    return setting
+  }
+
+  nonisolated static let siteSearchExpected = "a keyword and its address, as dew settings set site-search <keyword> <address with %s>"
+
+  /// A list setting's item and its value as a card, the chat's Undo list and Help read them (`HelpSettingChange`): what a
+  /// Site Search keyword searches ("GitHub"; "YouTube (built in)" with none of theirs).
+  nonisolated public static func itemWord(_ value: String, key: String, item: String) -> String {
+    key == "site-search" ? SiteSearchKeywords.word(value, keyword: item) : HelpSettingChange.word(value)
+  }
+
+  /// What a list setting's item is called, one and more ("keyword", "keywords"), for its card's title.
+  nonisolated public static let itemNames: [String: (one: String, many: String)] = ["site-search": ("keyword", "keywords")]
+
   /// Why Nightly updates can't change in a copy without a beta feed (a local or test build).
   static let nightlyUnavailable = "this copy of Dew doesn't update itself."
 
@@ -353,7 +429,8 @@ public enum DewSettings {
   /// Focus mode, the cheat sheet's Expert Mode). Never cookies, notifications from pages, AI's switches, agents' access
   /// (`command-line`), sync or anything else a page's injected text would want changed.
   /// The one AI setting a card may change is Tidy's instructions: it sends nothing new anywhere and
-  /// only shapes how Tidy sorts, within Tidy's own rules.
+  /// only shapes how Tidy sorts, within Tidy's own rules. Site Search's keywords take cards too: a keyword only
+  /// searches when the person types it, and the card shows the address it would search.
   public static let helpCardKeys: Set<String> = [
     "theme", "theme-colors", "app-icon", "animations", "always-show-top-bar", "sidebar-position", "url-in-title-bar",
     "reduce-hints", "tips", "page-previews", "suggestions", "locked-pages-first", "downloads-folder", "nightly-updates",
@@ -362,7 +439,7 @@ public enum DewSettings {
     "shortcut-mapping", "single-key-shortcuts", "shortcut-conflicts", "override-modifier", "same-key-for-focus-mode",
     "quit-protection", "expert-mode", "blur-behind-search",
     "unload-unused-pages", "fade-unloaded-icons", "high-refresh-rate", "hardware-video-on-youtube",
-    "tidy-instructions",
+    "tidy-instructions", "site-search",
   ]
 
   public static func helpAccess(_ key: String) -> HelpAccess { helpCardKeys.contains(key) ? .card : .showOnly }
@@ -374,8 +451,7 @@ public enum DewSettings {
     // Done another way.
     "preferences.find.default-browser": "macOS asks the person; the Set as default browser command asks it",
     "preferences.find.buttons": "Dew Agent's buttons tool changes them",
-    // Lists and pictures, not a switch or a choice: each its own decision.
-    "preferences.find.site-search": "a list of the person's keywords, on its own page",
+    // Lists, not a switch or a choice: each its own decision (Site Search's keywords are `site-search`, a list setting).
     "preferences.waypoints": "a list of rules, on its own page",
     "preferences.find.never-translate": "a list the translator's Don't show for… adds to",
     // Privacy and security: which apps skip the mini-window, what blocks trackers, what websites keep.
@@ -525,6 +601,8 @@ public enum DewSettings {
         throw DewSettingError.invalidValue(key: setting.key, value: value, expected: choices.joined(separator: ", "))
       }
       normalized = match
+    case .list:
+      throw DewSettingError.invalidValue(key: setting.key, value: value, expected: "an item and its value: dew settings set \(setting.key) <item> <value>")
     case .text:
       if let clean = setting.clean {
         normalized = try clean(value)
@@ -534,6 +612,36 @@ public enum DewSettings {
       normalized = value
     }
     return (setting, normalized)
+  }
+
+  // MARK: List settings
+
+  /// A list setting's item's value now ("" when the person has none of that name).
+  public static func item(_ key: String, _ name: String, env: CommandEnvironment) throws -> String {
+    let (_, list) = try listSetting(key)
+    let wanted = (try? list.check(name, "").name) ?? name
+    return list.items(env).first { $0.name == wanted }?.value ?? ""
+  }
+
+  /// Adds a list setting's item or changes its value, through the path its Settings page takes; an empty value removes
+  /// it. Returns its value now.
+  @discardableResult
+  public static func setItem(_ key: String, _ name: String, to value: String, env: CommandEnvironment) throws -> String {
+    let (setting, list) = try listSetting(key)
+    if isHidden(setting.key, env: env) {
+      throw DewSettingError.unavailable(key: setting.key, reason: unavailableReason(setting.key, env: env) ?? "it's only for the accounts trying it.")
+    }
+    let (kept, keptValue) = try list.check(name, value.trimmingCharacters(in: .whitespacesAndNewlines))
+    list.set(env, kept, keptValue)
+    return try item(setting.key, kept, env: env)
+  }
+
+  static func listSetting(_ key: String) throws -> (DewSetting, DewSettingList) {
+    guard let setting = setting(key) else { throw DewSettingError.unknownKey(key) }
+    guard let list = setting.list else {
+      throw DewSettingError.invalidValue(key: setting.key, value: key, expected: "a list setting (this one takes a value: dew settings set \(setting.key) <value>)")
+    }
+    return (setting, list)
   }
 
   public static func parseBool(_ value: String) -> Bool? {
