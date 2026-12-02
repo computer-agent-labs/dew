@@ -306,4 +306,21 @@ feature default and touches neither os_crypt, the cookie store's code nor profil
   the selection view's .cc and .h, the helper's .h and .cc, `cef/BUILD.gn`. No CEF API change. Release engines have it
   from `4C4C4427` on.
 
+0063 joined the 158 release engine (2026-12-02): engine
+`4C4C44EA-5555-3144-A132-F7FB87833F9A` (`cef_binary_158.0.3+g8c29be2+chromium-158.0.8127.18_macosarm64_codecs_patched_official`),
+the same CEF and Chromium as above, built `--official` with every patch here applied in name order. It changes no
+feature default and touches neither os_crypt, the cookie store's code nor profile storage.
+
+- `0063-chrome-made-tabs-after-global-release.patch` (a tab Chrome makes itself after an in-place account switch; after
+  0048 and 0019, which touch the same file elsewhere). For a Browser Chrome makes itself (an extension's
+  `chrome.tabs.create`, an extension window), CEF's `ChromeBrowserDelegate::SetAsDelegate` has no request context of
+  its own and falls back to the global one, which 0048 sets to null on every in-place account switch
+  (`DewEngineCore.letGoOfAccountProfile`). `CreateBrowserHost` then read that null context's browser context and crashed the
+  app (`chrome_browser_delegate.cc`, at 0x8): an extension opening its welcome page after a sign-in to another
+  account or a Log out, say. A null context now counts as one that doesn't match, so the Browser's own profile's
+  context is taken, as it already was for a context of another profile. Export
+  `dew_chrome_made_browsers_after_global_release_v1` (1), read as `DewEngineCore.chromeMadeTabsSurviveAccountSwitch` by the
+  account-switch E2E (`account-data`), which skips its extension-tab step without it. One file, no CEF API change. Release engines have it
+  from `4C4C44EA` on.
+
 Each patch is a unified diff relative to `chromium/src` (CEF's own files under `cef/`), applied with `git apply -p1`.

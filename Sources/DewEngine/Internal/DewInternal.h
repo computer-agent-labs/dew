@@ -240,7 +240,7 @@ bool NativeMediaHookExported();
 // initializing an unused Default profile.
 bool ReleaseGlobalRequestContextSupported();
 bool ReleaseGlobalRequestContext();
-// Chromium patch 0063 (docs/engine-cef-patches/pending/0063-chrome-made-tabs-after-global-release.patch): a Browser
+// Chromium patch 0063 (docs/engine-cef-patches/0063-chrome-made-tabs-after-global-release.patch): a Browser
 // Chrome makes itself (an extension's chrome.tabs.create) after 0048 released the global context takes its profile's
 // context. Without it such a Browser crashes the app after an in-place account switch.
 bool ChromeMadeBrowsersAfterGlobalReleaseSupported();
