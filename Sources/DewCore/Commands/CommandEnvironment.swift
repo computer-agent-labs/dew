@@ -240,10 +240,7 @@ public final class CommandEnvironment {
     guard allowsBrowserCommands() || [.showEmojiPicker, .windowFullscreen].contains(id) else { return }
     lastExecutedCommandID = id
     noteRun(id, source: source ?? (keyboardShortcut ? .shortcut : .button))
-    guard let definition = definition(id) else {
-      if let classic = DefaultShortcuts.classic.first(where: { $0.trapID == id }) { runClassicTrap(classic) }
-      return
-    }
+    guard let definition = definition(id) else { return }
     // Nobody listening (tests, Tips off for this launch), or not the person (a script, the `dew` tool): nothing to note.
     let listening = hints.sink != nil && !hints.isAutomated
     let via = via ?? (keyboardShortcut ? .key : .other)
@@ -297,8 +294,7 @@ public final class CommandEnvironment {
   }
 
   public func isLayerBehind(_ id: CommandID) -> Bool {
-    if registry[id]?.layerBehind == true { return true }
-    return DefaultShortcuts.classicTrapIDs.contains(id)
+    registry[id]?.layerBehind == true
   }
 
   /// Row for a command (nil when it has none or is inactive).
@@ -468,7 +464,7 @@ public final class CommandEnvironment {
   /// The app's say: false during onboarding and the tour, which keep the floating bar.
   public var embeddedNewPageSearchAllowed: () -> Bool = { true }
 
-  /// A Lazy Search over the page is up (Space's, ⇧⌘T's, ⌘K's, ⌘L's, an incognito New Page's): not the New Page's own
+  /// A Lazy Search over the page is up (Space's, ⌘J's, ⌘K's, ⌘L's, an incognito New Page's): not the New Page's own
   /// search, which stays under such a bar. The keys that open a bar close only this one.
   public var floatingLazySearchShown: Bool { modals.modal?.isLazySearch == true && !isNewPageSearchSession(modals.modal) }
 
@@ -533,6 +529,17 @@ public final class CommandEnvironment {
     guard let page = inSide ? context.secondaryTabID : context.primaryTabID else { return nil }
     let request = LazySearchRequest(modifiers: inSide ? .side : nil, createLastTab: true, newPageID: page)
     return showsOwnSearch(request, page: page) ? request : nil
+  }
+
+  /// Lazy Search's own ⌘ keys (⌘J in both styles) pressed while a Lazy Search bar has the keyboard
+  /// (`KeyEventPipeline`): they close the plain one, and make any other (history, commands, the Side Page's, a page's
+  /// address) the plain one.
+  public func toggleQuickSearch(keyboardShortcut: Bool = true) {
+    if case .lazySearch(let request)? = modals.modal, request.isPlain, floatingLazySearchShown {
+      modals.dismissCancelled()
+    } else {
+      presentLazySearch(keyboardShortcut: keyboardShortcut)
+    }
   }
 
   public func presentLazySearch(inSide: Bool = false, createLastTab: Bool = false, keyboardShortcut: Bool = false) {
@@ -616,30 +623,6 @@ public final class CommandEnvironment {
     hints.report(.shortcutChance(command, classic: true))
   }
 
-  /// Modern-mode "About Shortcuts" teaching alert for an unmapped classic shortcut.
-  func runClassicTrap(_ classic: ClassicShortcut) {
-    guard strictMappingState(focusSnapshot) == .app, currentShortcutMode == .preferDew else { return }
-    guard let suggested = shortcuts.displayShortcut(for: classic.mappedCommand ?? classic.command) else { return }
-    modals.present(.modalAlert(ModalContent(
-      title: "About Shortcuts",
-      icon: .shortcuts(shortcuts.keycaps(for: classic.shortcut), changedTo: suggested.strings),
-      text: "We designed Dew's shortcut system to be **easy** to learn, match your **intentions**, and make you feel **fast**.\n\n If you prefer, you can also enable Classic shortcuts!",
-      buttons: [
-        ModalButton(title: "Stick to Dew shortcuts", style: .mainAction) { [weak self] in
-          guard let self else { return }
-          self.modals.dismiss()
-          if self.context.chrome.sideView != .cheatSheet || !self.context.chrome.rightPanelShowing {
-            self.context.toggleSideView(.cheatSheet)
-          }
-        },
-        ModalButton(title: "Allow Classic shortcuts", style: .cancelAction, shortcutEnabled: false) { [weak self] in
-          guard let self else { return }
-          self.setMappingMode(.classic)
-          self.modals.dismiss()
-        },
-      ]), large: false))
-  }
-
   /// Change the default mapping. Switching to Modern forces single-key shortcuts on; switching to Classic turns
   /// single-key shortcuts off by default (opt-in in Settings › Shortcuts). Switching style also moves "When shortcuts
   /// clash" to the new style's default, unless it was picked by hand.
@@ -663,7 +646,7 @@ extension CommandEnvironment: ModalCenterDelegate {
   public func modalCenterLazySearchClickOut(keyboardShortcut: Bool) {
     // Remove the fresh new pages (no undo); Q's goes back to where Q was pressed (`BrowserActions.discardNewPage`); leave an
     // empty incognito workspace that closes. The New Page's own Esc gives up only its pane's page; a bar over a New
-    // Page that showed its own search (Space, ⇧⌘T) leaves it and its search as they are; a New Page with only the
+    // Page that showed its own search (Space, ⌘J) leaves it and its search as they are; a New Page with only the
     // floating bar (Quick's, incognito's, onboarding's, the tour's) goes, as before.
     var panes = [context.primaryTabID, context.secondaryTabID].filter { $0.map { !ownSearch.pages.contains($0) } ?? false }
     if isEmbeddedNewPageSearch(modals.modal), case .lazySearch(let request)? = modals.modal {

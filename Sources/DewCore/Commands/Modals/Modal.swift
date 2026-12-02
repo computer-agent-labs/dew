@@ -117,6 +117,12 @@ public struct LazySearchRequest: Equatable, Sendable {
     self.text = text; self.filter = filter; self.modifiers = modifiers; self.createLastTab = createLastTab; self.isPrivate = isPrivate
     self.tabID = tabID; self.workspaceID = workspaceID; self.opensInMiniWindow = opensInMiniWindow; self.newPageID = newPageID
   }
+
+  /// Lazy Search as its own keys open it over the page you're on (`CommandEnvironment.presentLazySearch`): no filter
+  /// (history, commands), not the Side Page's, not a page's address, a New Page's or another app's bar.
+  public var isPlain: Bool {
+    filter == nil && modifiers?.contains(.side) != true && !createLastTab && tabID == nil && !opensInMiniWindow && newPageID == nil
+  }
 }
 
 public enum SpinnerReason: String, Sendable {

@@ -11,7 +11,7 @@ public enum SearchFromAnyAppPress: Equatable, Sendable {
 }
 
 /// Shortcut mappings: defaults (Modern/Classic), per-command remaps (persisted by command id), keyboard-layout
-/// conversion and the classic-shortcut traps. Old `Shortcuts` enum, minus globals.
+/// conversion.
 @MainActor
 @Observable
 public final class ShortcutStore {
@@ -30,7 +30,7 @@ public final class ShortcutStore {
 
   /// Default mapping with remaps applied; remapped commands are removed and re-appended (they move to the end).
   public private(set) var standardMapping: ShortcutMapping = ShortcutMapping()
-  /// Standard mapping converted through the keyboard-layout table, plus the classic traps. What the dispatcher uses.
+  /// Standard mapping converted through the keyboard-layout table. What the dispatcher uses.
   public private(set) var appMapping: ShortcutMapping = ShortcutMapping()
   /// Layout table in effect (`nil` → physical US/ABC positions are matched).
   public private(set) var layoutTable: KeyboardLayoutTable?
@@ -307,7 +307,7 @@ public final class ShortcutStore {
   }
 
   /// Pop-out mini-window mapping: the mini-window commands of the app mapping (remaps applied and converted through the
-  /// keyboard layout like in the main window; the classic traps aren't among them).
+  /// keyboard layout like in the main window).
   public var miniWindowMapping: ShortcutMapping {
     appMapping.filter { DefaultShortcuts.miniWindowCommands.contains($0.id) }
   }
@@ -323,7 +323,7 @@ public final class ShortcutStore {
   /// The Modern-mode classic alias entry matching a shortcut (for the "Next time, try the Dew way!" nudge).
   public func modernClassicAlias(for shortcut: Shortcut) -> ClassicShortcut? {
     guard mappingMode == .modern else { return nil }
-    return DefaultShortcuts.classic.first { $0.shortcut == shortcut && $0.availableInModernMapping }
+    return DefaultShortcuts.classic.first { $0.shortcut == shortcut }
   }
 
   // MARK: Remapping
@@ -405,9 +405,7 @@ public final class ShortcutStore {
   private func persistRemap(_ shortcuts: [Shortcut], for id: CommandID) {
     var next = settings.settings
     next.remappedCommands[id.rawValue] = shortcuts
-    if Self.keysSavedSinceAnywhereIDs.contains(id) {
-      next.keysSavedSinceAnywhere.insert(id.rawValue)
-    }
+    if Self.keysSavedSinceAnywhereIDs.contains(id) { next.keysSavedSinceAnywhere.insert(id.rawValue) }
     settings.settings = next
     rebuild()
   }
@@ -435,50 +433,27 @@ public final class ShortcutStore {
     // below, so ⌘N is New Window's. Once this Dew saves New Workspace's keys (`keysSavedSinceAnywhere`), a ⌘N recorded
     // there is theirs. Classic's New Window always had ⌘N, so a ⌘N saved on New Workspace there was chosen.
     let commandShiftT = Shortcut("t", [.command, .shift])
-    // ⇧⌘T is the quick search's in both styles: a remap of Lazy Search saved before (by a Dew that didn't record it in
-    // `keysSavedSinceAnywhere`) doesn't list it, and reads with it added, unless the person put ⇧⌘T on another command
-    // (Undo's and Reopen closed page's lists saved before, from when it was theirs, aside, below). Once this Dew saves Lazy
-    // Search's keys, they read as saved: ⇧⌘T taken away stays away.
+    // ⌘J is the quick search's in both styles (`DefaultShortcuts.quickSearchKey`). A remap of Lazy Search saved by a Dew
+    // that didn't record it (`keysSavedSinceAnywhere`) lists neither ⌘J nor ⇧⌘T, and reads with ⌘J added; one saved
+    // while ⇧⌘T was the quick search's lists ⇧⌘T, and reads with ⌘J in its place. Not when another command's saved keys
+    // have ⌘J. Once this Dew saves Lazy Search's keys without ⇧⌘T, they read as saved: ⌘J taken away stays away.
     let quickSearchID = CommandID.lazySearch.rawValue
     let oldHolders = Set([CommandID.undoLastAction.rawValue, CommandID.reopenClosedPage.rawValue].filter { !savedSinceAnywhere.contains($0) })
     func holdsCommandShiftT(_ list: [Shortcut]) -> Bool { list.contains { Shortcut($0.key, $0.modifiers) == commandShiftT } }
-    if !savedSinceAnywhere.contains(quickSearchID), let saved = remaps[quickSearchID], !holdsCommandShiftT(saved),
-       mapping[.lazySearch].map(holdsCommandShiftT) == true,
-       !remaps.contains(where: { $0.key != quickSearchID && !oldHolders.contains($0.key) && holdsCommandShiftT($0.value) }) {
-      remaps[quickSearchID] = saved + [commandShiftT]
+    let commandJ = DefaultShortcuts.quickSearchKey
+    func holdsCommandJ(_ list: [Shortcut]) -> Bool { list.contains { Shortcut($0.key, $0.modifiers) == commandJ } }
+    if var saved = remaps[quickSearchID], !holdsCommandJ(saved),
+       !remaps.contains(where: { $0.key != quickSearchID && holdsCommandJ($0.value) }) {
+      if !savedSinceAnywhere.contains(quickSearchID) {
+        remaps[quickSearchID] = saved + [commandJ]
+      } else if let index = saved.firstIndex(where: { Shortcut($0.key, $0.modifiers) == commandShiftT }) {
+        saved[index] = commandJ
+        remaps[quickSearchID] = saved
+      }
     }
-    let quickSearch = remaps[quickSearchID] ?? mapping[.lazySearch] ?? []
-    let quickSearchHoldsCommandShiftT = holdsCommandShiftT(quickSearch)
     let newWorkspace = CommandID.createWorkspace.rawValue
     if mappingMode == .modern, !savedSinceAnywhere.contains(newWorkspace), let saved = remaps[newWorkspace] {
       remaps[newWorkspace] = saved.filter { Shortcut($0.key, $0.modifiers) != commandN }
-    }
-    for id in remappableOrder + extraRemappableOrder {
-      guard let shortcuts = remaps[id.rawValue] else { continue }
-      // Remaps aren't saved with dispatch flags, and one recorded in the other mapping holds that mapping's: a default
-      // shortcut the remap keeps gets this mapping's flags (Chrome's order in Classic, Modern's layer-behind
-      // aliases), any other shortcut none.
-      let defaults = mapping[id] ?? []
-      // ⇧⌘T was Undo's in Classic, then Reopen closed page's, and is the quick search's now in both styles: a remap of
-      // Undo or Reopen closed page saved before lists it. While the quick search holds it (its own keys not remapped
-      // without it), neither holds it or shows it as its hint. Once this Dew saves their keys, they read as saved: a ⇧⌘T
-      // recorded there now is theirs, a clash shown like any other.
-      var kept = shortcuts
-      if oldHolders.contains(id.rawValue), quickSearchHoldsCommandShiftT {
-        kept.removeAll { Shortcut($0.key, $0.modifiers) == commandShiftT }
-      }
-      // ⌥⌘N was Modern's New Window until Search from anywhere took it inside Dew too and New Window moved to ⌘N: a
-      // remap of New Window saved before lists it. While Search from anywhere keeps ⌥⌘N, that ⌥⌘N reads
-      // as ⌘N, unless the person put ⌘N on another command (then it's dropped). Not a clash they never made. Once this
-      // Dew saves New Window's keys (`keysSavedSinceAnywhere`), they read as saved: ⌥⌘N recorded now clashes.
-      if id == .newWindow, !savedSinceAnywhere.contains(id.rawValue),
-         remaps[CommandID.searchFromAnyApp.rawValue] == nil, mapping[.searchFromAnyApp]?.contains(optionN) == true,
-         let index = kept.firstIndex(of: optionN) {
-        let elsewhere = remaps.contains { $0.key != id.rawValue && $0.value.contains(commandN) }
-        if elsewhere || kept.contains(commandN) { kept.remove(at: index) } else { kept[index] = commandN }
-      }
-      mapping.remove(id)
-      mapping.set(kept.map { shortcut in defaults.first { $0 == shortcut } ?? Shortcut(shortcut.key, shortcut.modifiers) }, for: id)
     }
     // Defaults added after people had remapped (`DefaultShortcuts.givingWayToRemaps`: `b` and ⌘S for Save page) give way
     // to a key the person added to another command: a new Dew never takes a key they already use. Only keys they added,
@@ -497,12 +472,54 @@ public final class ShortcutStore {
       let own = builtIn[id] ?? []
       for shortcut in shortcuts where !own.contains(shortcut) { added.insert(Shortcut(shortcut.key, shortcut.modifiers)) }
     }
+    // Single new keys that give way the same way (`DefaultShortcuts.keysGivingWayToRemaps`), on commands not remapped.
+    let keysGivingWay = DefaultShortcuts.keysGivingWayToRemaps(mappingMode).filter {
+      remaps[$0.command.rawValue] == nil && added.contains($0.shortcut)
+    }
+    // Reopen closed page holds ⇧⌘T unless its ⇧⌘T gave way (Modern, to a ⇧⌘T an older Undo list has: Undo keeps it).
+    let reopenGaveWay = keysGivingWay.contains { $0.command == .reopenClosedPage }
+    let reopenHoldsCommandShiftT = remaps[CommandID.reopenClosedPage.rawValue].map(holdsCommandShiftT)
+      ?? (!reopenGaveWay && holdsCommandShiftT(mapping[.reopenClosedPage] ?? []))
+    let quickSearch = remaps[quickSearchID] ?? mapping[.lazySearch] ?? []
+    let quickSearchHoldsCommandShiftT = holdsCommandShiftT(quickSearch)
+    for id in remappableOrder + extraRemappableOrder {
+      guard let shortcuts = remaps[id.rawValue] else { continue }
+      // Remaps aren't saved with dispatch flags, and one recorded in the other mapping holds that mapping's: a default
+      // shortcut the remap keeps gets this mapping's flags (Chrome's order in Classic, Modern's layer-behind
+      // aliases), any other shortcut none.
+      let defaults = mapping[id] ?? []
+      // ⇧⌘T was Undo's in Classic, then Reopen closed page's, then the quick search's for a while, and is Reopen closed
+      // page's again. A remap of Undo or Reopen closed page saved before lists it. While the quick search holds it (keys
+      // saved with it, read as saved), neither holds it or shows it as its hint; while Reopen closed page does, Undo
+      // doesn't. Once this Dew saves their keys, they read as saved: a ⇧⌘T recorded there now is theirs, a clash
+      // shown like any other.
+      var kept = shortcuts
+      if oldHolders.contains(id.rawValue), quickSearchHoldsCommandShiftT || (id == .undoLastAction && reopenHoldsCommandShiftT) {
+        kept.removeAll { Shortcut($0.key, $0.modifiers) == commandShiftT }
+      }
+      // ⌥⌘N was Modern's New Window until Search from anywhere took it inside Dew too and New Window moved to ⌘N: a
+      // remap of New Window saved before lists it. While Search from anywhere keeps ⌥⌘N, that ⌥⌘N reads
+      // as ⌘N, unless the person put ⌘N on another command (then it's dropped). Not a clash they never made. Once this
+      // Dew saves New Window's keys (`keysSavedSinceAnywhere`), they read as saved: ⌥⌘N recorded now clashes.
+      if id == .newWindow, !savedSinceAnywhere.contains(id.rawValue),
+         remaps[CommandID.searchFromAnyApp.rawValue] == nil, mapping[.searchFromAnyApp]?.contains(optionN) == true,
+         let index = kept.firstIndex(of: optionN) {
+        let elsewhere = remaps.contains { $0.key != id.rawValue && $0.value.contains(commandN) }
+        if elsewhere || kept.contains(commandN) { kept.remove(at: index) } else { kept[index] = commandN }
+      }
+      mapping.remove(id)
+      mapping.set(kept.map { shortcut in defaults.first { $0 == shortcut } ?? Shortcut(shortcut.key, shortcut.modifiers) }, for: id)
+    }
     if !added.isEmpty {
       for id in givingWay where remaps[id.rawValue] == nil {
         guard let shortcuts = mapping[id] else { continue }
         let kept = shortcuts.filter { !added.contains($0) }
         if kept.count != shortcuts.count { mapping.set(kept, for: id) }
       }
+    }
+    for (id, key) in keysGivingWay {
+      guard let shortcuts = mapping[id] else { continue }
+      mapping.set(shortcuts.filter { Shortcut($0.key, $0.modifiers) != key }, for: id)
     }
     let remappedIDs = Set(remaps.keys.map { CommandID($0) })
     standardMapping = DefaultShortcuts.yieldingLast(mapping, except: remappedIDs)
@@ -516,9 +533,6 @@ public final class ShortcutStore {
     }
     if let table = layoutTable {
       app = app.mapShortcuts { table.convert($0) }
-    }
-    for classic in DefaultShortcuts.classic {
-      app.add(ShortcutMapping.Entry(id: classic.trapID, shortcuts: [classic.shortcut], classicTrap: classic))
     }
     appMapping = app
     revision += 1

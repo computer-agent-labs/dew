@@ -304,7 +304,9 @@ extension Commands {
         CommandRow(title: "Lazy Search", subtitle: "search your pages or jump to an existing one", icon: .symbol("magnifyingglass"),
                    category: .lazySearch, keywords: "go to page", priority: .medium)
       }) { inv in
-        if inv.env.floatingLazySearchShown { inv.modals.dismissCancelled() } else { inv.env.presentLazySearch(keyboardShortcut: inv.keyboardShortcut) }
+        // Over its own plain bar it closes it; over any other Lazy Search (history, commands, the Side Page's, a page's
+        // address) it opens the plain one instead, as its ⌘ key does from the field (`toggleQuickSearch`).
+        inv.env.toggleQuickSearch(keyboardShortcut: inv.keyboardShortcut)
       },
 
       CommandDefinition(.editMainPageLink, row: { env in
@@ -416,8 +418,8 @@ extension Commands {
       }) { inv in inv.context.undo() },
 
       // Reopens the page closed last, deliberately not Undo: after a page was marked as done and another moved, Undo
-      // takes the move back and the page stays closed. Undo (⌘Z / z) takes back the last action of any kind. No key by
-      // default: ⇧⌘T is the quick search's (`DefaultShortcuts.classic`).
+      // takes the move back and the page stays closed. Undo (⌘Z / z) takes back the last action of any kind. ⇧⌘T in
+      // both styles, before the page, as in Chrome (`DefaultShortcuts`).
       CommandDefinition(.reopenClosedPage, row: { _ in
         CommandRow(title: "Reopen closed page", icon: .symbol("arrow.uturn.backward.square"), category: .navigation,
                    keywords: "reopen last closed tab restore", priority: .medium)

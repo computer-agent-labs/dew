@@ -1536,10 +1536,11 @@ extension CommandTrackSuites {
       }
     }
 
-    // The keys for the two searches: ⇧⌘T opens the floating bar over the page you're on in both styles, also while one
-    // of the page's fields has the keyboard; ⌘T opens a New Page with its own search; in Modern, Space opens the
-    // floating bar too.
-    s.test("command bar: ⇧⌘T opens the quick search over the page in Classic and Modern, ⌘T the New Page's own search, Space the quick search in Modern",
+    // The keys for the two searches: ⌘J opens the floating bar over the page you're on in both styles, also while one of
+    // the page's fields has the keyboard (the field has it first, and passes it on), and closes it again;
+    // ⌘T opens a New Page with its own search; in Modern, Space opens the floating bar too. ⇧⌘T reopens a closed page in
+    // both, as in Chrome.
+    s.test("command bar: ⌘J opens the quick search over the page and closes it again in Classic and Modern, ⌘T the New Page's own search, Space the quick search in Modern",
            timeout: 120, requires: web.union([.foreground])) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
       let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
@@ -1585,10 +1586,10 @@ extension CommandTrackSuites {
         await ctx.sleep(0.2)
       }
 
-      /// With the caret in the New Page's own field (the page's own keys, as a page's field passes them on): ⇧⌘T the quick
-      /// search over it (its words back after), ⌘L the field itself, its text selected, ⌘T with text kept, ⌘W done with
-      /// the New Page and its search.
-      @MainActor func keysInTheNewPagesField(_ what: String) async throws {
+      /// With the caret in the New Page's own field (the page's own keys, as a page's field passes them on): the quick
+      /// search's key the quick search over it (its words back after), ⌘L the field itself, its text selected, ⌘T with text
+      /// kept, ⌘W done with the New Page and its search.
+      @MainActor func keysInTheNewPagesField(_ what: String, quick: (Character, NSEvent.ModifierFlags)) async throws {
         await E2EInput.press("t", modifiers: .command, in: w)
         try await ctx.waitUntil("\(what): the New Page's own search", timeout: 3) { env.isEmbeddedNewPageSearch(env.modals.modal) }
         let newPage = app.focusedTab?.id
@@ -1596,9 +1597,9 @@ extension CommandTrackSuites {
         await E2EInput.type("git", in: w)
         let typed = await ctx.poll(timeout: 2) { c.e2eCommandBarText == "git" }
         ctx.expect(typed, "\(what): typed into the New Page's own field", c.e2eCommandBarText)
-        await E2EInput.press("t", modifiers: [.command, .shift], in: w)
-        let quick = await ctx.poll(timeout: 2) { env.floatingLazySearchShown }
-        ctx.expect(quick, "\(what): ⇧⌘T in the New Page's field: the quick search over it", env.modals.modal?.screenName ?? "none")
+        await E2EInput.press(quick.0, modifiers: quick.1, in: w)
+        let shown = await ctx.poll(timeout: 2) { env.floatingLazySearchShown }
+        ctx.expect(shown, "\(what): the quick search's key in the New Page's field: the quick search over it", env.modals.modal?.screenName ?? "none")
         await E2EInput.press(.escape, in: w)
         let back = await ctx.poll(timeout: 3) { env.isEmbeddedNewPageSearch(env.modals.modal) && c.e2eCommandBarText == "git" }
         ctx.expect(back, "\(what): its own search back, with its words", c.e2eCommandBarText)
@@ -1628,21 +1629,32 @@ extension CommandTrackSuites {
         await ctx.sleep(0.3)
         await d.e2eSelectTab(id: pageID)
         try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
+        let quick: (Character, NSEvent.ModifierFlags) = ("j", .command)
+        let name = "⌘J"
         ctx.expectEqual(env.shortcuts.hintShortcut(for: .lazySearch),
-                        mode == .classic ? Shortcut("t", [.command, .shift]) : Shortcut(.space), "\(mode): the quick search's key shown")
-        ctx.expect(env.shortcuts.hintShortcut(for: .reopenClosedPage) == nil, "\(mode): Reopen closed page has no key")
+                        mode == .classic ? Shortcut("j", .command) : Shortcut(.space), "\(mode): the quick search's key shown")
+        ctx.expectEqual(env.shortcuts.hintShortcut(for: .reopenClosedPage), Shortcut("t", [.command, .shift]),
+                        "\(mode): Reopen closed page's key, Chrome's ⇧⌘T")
         // Over the loaded page, the page not typing.
         w.makeFirstResponder(nil)
         await ctx.sleep(0.2)
-        await E2EInput.press("t", modifiers: [.command, .shift], in: w)
-        try await expectQuickSearch("\(mode) ⇧⌘T over the page")
+        await E2EInput.press(quick.0, modifiers: quick.1, in: w)
+        try await expectQuickSearch("\(mode) \(name) over the page")
+        // Pressed again with the bar's field typing: it closes, the page as it was.
+        await E2EInput.press(quick.0, modifiers: quick.1, in: w)
+        try await ctx.waitUntil("\(mode) \(name): a bar opens", timeout: 3) { c.e2eIsCommandBarOpen }
+        await ctx.sleep(0.3)
+        await E2EInput.press(quick.0, modifiers: quick.1, in: w)
+        try await ctx.waitUntil("\(mode) \(name) again: the bar closes", timeout: 3) { !c.e2eIsCommandBarOpen }
+        ctx.expect(app.focusedTab?.id.uuidString == pageID, "\(mode) \(name) again: the page is still there")
+        await ctx.sleep(0.2)
         // While a field of the page has the keyboard.
         _ = try await ctx.waitForJS(b, "(() => { const f = document.querySelector('input, textarea') || document.body.appendChild(document.createElement('input')); f.focus(); return document.activeElement === f })()", timeout: 5)
         await ctx.sleep(0.3)
-        await E2EInput.press("t", modifiers: [.command, .shift], in: w)
-        try await expectQuickSearch("\(mode) ⇧⌘T while the page's field is typed in")
+        await E2EInput.press(quick.0, modifiers: quick.1, in: w)
+        try await expectQuickSearch("\(mode) \(name) while the page's field is typed in")
         try await expectNewPage("\(mode)")
-        try await keysInTheNewPagesField("\(mode)")
+        try await keysInTheNewPagesField("\(mode)", quick: quick)
         if mode == .modern {
           // Space types into a page's field: the page's field let go of first.
           _ = try await ctx.waitForJS(b, "(document.activeElement && document.activeElement.blur(), true)", timeout: 5)

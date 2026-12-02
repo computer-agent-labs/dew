@@ -68,6 +68,19 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(fake.opened, 1, "opens their page")
   }
 
+  /// Commands that are gone, by what they were, with the keys they had that now bind nothing. A saved remap, shortcut or
+  /// menu item naming one finds nothing and does nothing (here, and `ShortcutStoreTests` for remaps).
+  static let droppedCommands: [(feature: String, ids: [String], freedKeys: [Shortcut])] = [
+    ("the workspace template gallery", ["openWorkspaceTemplateGallery", "shareToWorkspaceTemplateGallery"], []),
+    ("Insert mode", ["enterInsertMode", "enterInsertModeInSideView", "exitInsertMode"], []),
+    ("Bookface", ["openBookfacePage"], [Shortcut("y")]),
+    ("tags, which Shelves replace", ["assignTag", "assignTagSide", "toggleTagsManager", "chooseEditTag", "removeAllTags"],
+     [Shortcut("t"), Shortcut("t", .shift), Shortcut("t", .option)]),
+    ("Send page", ["shareMainPage", "shareSidePage", "shareTabSystem", "shareSideTabSystem"], []),
+    ("Invite a friend", ["creditSection"], []),
+    ("Import contacts", ["importContacts"], []),
+  ]
+
   func testDroppedCommandsDoNothing() {
     for raw in ["openWorkspaceTemplateGallery", "shareToWorkspaceTemplateGallery"] {
       let id = CommandID(raw)
@@ -713,7 +726,7 @@ final class CommandRegistryTests: XCTestCase {
     context.newPage(inSide: false)
     XCTAssertFalse(env.restoreEmbeddedNewPageSearch(), "a New Page no own search showed on")
     XCTAssertNil(env.modals.modal)
-    // A Side New Page's search under ⇧⌘T's bar, which closes with the keyboard in neither pane: back in Side.
+    // A Side New Page's search under ⌘J's bar, which closes with the keyboard in neither pane: back in Side.
     context.tabs.append(TabSummary(workspaceID: context.currentWorkspaceID, title: "Docs", url: URL(string: "https://docs.dev"),
                                    isInSideView: true))
     _ = openPageSearch()
@@ -799,7 +812,6 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertTrue(env.isGlobal(.toggleLeftPanel))
     XCTAssertFalse(env.isGlobal(.doneMainPage))
     XCTAssertTrue(env.isLayerBehind(.reloadPage))
-    XCTAssertTrue(env.isLayerBehind(CommandID("shift command t")))
   }
 
   func testToggleLeftPanelRules() {
@@ -855,30 +867,40 @@ final class CommandRegistryTests: XCTestCase {
                   "its side-page twin, with ⇧ and a subtitle saying so")
   }
 
-  func testClassicTrapShowsAboutShortcuts() {
-    context.focusedArea = .app
-    env.run(CommandID("shift command ]"))
-    guard case .modalAlert(let content, _) = env.modals.modal else { return XCTFail("expected About Shortcuts") }
-    XCTAssertEqual(content.icon, .shortcuts(["shift", "command", "]"], changedTo: env.shortcuts.keycaps(for: .nextPage)))
-    XCTAssertEqual(content.buttons.count, 2, "stick to Dew's, or allow Classic")
-    content.buttons[1].action()
-    XCTAssertEqual(env.shortcuts.mappingMode, .classic)
-    XCTAssertEqual(env.shortcuts.shortcuts(for: .undoLastAction).count, 2)
-    XCTAssertEqual(env.shortcuts.shortcuts(for: .nextPageInActive).first, Shortcut("]", [.command, .shift]))
-  }
-
-  /// ⇧⌘T is the quick search over the page you're on in both styles (not a trap, not a New Page): the floating bar.
-  func testShiftCommandTIsTheQuickSearchInBothStyles() {
-    for mode in [ShortcutMappingMode.classic, .modern] {
+  /// The quick search over the page you're on (not a trap, not a New Page), the floating bar: ⌘J in both styles.
+  /// Classic's ⇧⌘T reopens a closed page as Chrome's does.
+  func testTheQuickSearchIsCommandJInBothStyles() {
+    for (mode, shortcut) in [(ShortcutMappingMode.modern, Shortcut("j", .command)), (.classic, Shortcut("j", .command))] {
       env.setMappingMode(mode)
       context.focusedArea = .app
-      let shortcut = Shortcut("t", [.command, .shift])
       let id = env.shortcuts.appMapping.pairs.first { $0.shortcut == shortcut }?.id
       XCTAssertEqual(id, .lazySearch, "\(mode)")
       env.run(.lazySearch, keyboardShortcut: true)
       XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest()), "\(mode): the floating bar over the page")
       XCTAssertTrue(env.floatingLazySearchShown, "\(mode)")
       env.modals.dismiss()
+    }
+    XCTAssertEqual(env.shortcuts.appMapping.pairs.first { $0.shortcut == Shortcut("t", [.command, .shift]) }?.id, .reopenClosedPage, "Classic")
+  }
+
+  /// Lazy Search's own ⌘ keys over an open bar (`toggleQuickSearch`): the plain one closes; any other (history,
+  /// commands, the Side Page's, a page's address) becomes the plain one.
+  func testTheQuickSearchsKeysCloseThePlainBarAndSwitchAnyOther() {
+    env.toggleQuickSearch()
+    XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest()), "nothing open: the plain bar")
+    env.toggleQuickSearch()
+    XCTAssertNil(env.modals.modal, "the plain bar closes")
+    for other in [LazySearchRequest(filter: .history), LazySearchRequest(filter: .command), LazySearchRequest(modifiers: .side),
+                  LazySearchRequest(text: "example.com", tabID: UUID())] {
+      env.modals.present(.lazySearch(other))
+      env.toggleQuickSearch()
+      XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest()), "\(other): becomes the plain bar")
+      // The command does the same as its key from the field.
+      env.modals.present(.lazySearch(other))
+      env.run(.lazySearch, keyboardShortcut: true)
+      XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest()), "\(other): the command opens the plain bar too")
+      env.run(.lazySearch, keyboardShortcut: true)
+      XCTAssertNil(env.modals.modal, "\(other): and closes it")
     }
   }
 

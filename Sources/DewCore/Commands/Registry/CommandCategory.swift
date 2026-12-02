@@ -61,8 +61,6 @@ public enum IconSpec: Hashable, Sendable {
   case favicon(page: URL, fallback: String)
   /// A remote image (favicon URL, extension icon…), falling back to an SF symbol.
   case image(URL, fallback: String)
-  /// Keycaps, optionally "old → new" (About Shortcuts alert).
-  case shortcuts([String], changedTo: [String]?)
   /// One of Dew's own workspaces (Agent hub, Junk drawer): its tile's glyph at rest, so a list of
   /// workspaces shows the same icon as the sidebar, not the workspace's stored symbol (the Dew Agent sparkle on Agents). By
   /// its `SpecialWorkspaceGlyph` raw value: that type is SwiftUI-side, which the AppKit app's core leaves out.
@@ -76,7 +74,6 @@ public enum IconSpec: Hashable, Sendable {
     switch self {
     case .symbol(let s), .custom(let s), .asset(let s): return s
     case .favicon(let url, _), .image(let url, _): return url.absoluteString
-    case let .shortcuts(keys, changedTo): return keys.joined(separator: "+") + (changedTo.map { " -> " + $0.joined(separator: "+") } ?? "")
     case .workspaceGlyph(let glyph): return glyph
     case .drawn(let id): return "custom:\(id)"
     }
@@ -85,7 +82,7 @@ public enum IconSpec: Hashable, Sendable {
   /// Symbol-like icons are drawn as glyphs (no corner radius), images get radius 3.
   public var isIconLike: Bool {
     switch self {
-    case .symbol, .custom, .shortcuts, .workspaceGlyph, .drawn: return true
+    case .symbol, .custom, .workspaceGlyph, .drawn: return true
     case .favicon, .image, .asset: return false
     }
   }

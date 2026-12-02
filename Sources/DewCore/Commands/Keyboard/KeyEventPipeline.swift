@@ -277,6 +277,16 @@ public final class KeyEventPipeline {
       }
     }
 
+    // 9a''. A Lazy Search bar's field: Lazy Search's own keys with ⌘ (⌘J in both styles) close the plain bar,
+    // and make any other (history, commands, the Side Page's, a page's address) the plain one: a native field's keys go
+    // on to the menus, and no menu item has them. Only keys with ⌘: Space and / type in the field. Not ⌥⌘N's bar over
+    // another app, nor a New Page's own search (its keys run on its page, 9a'). Held, they act once.
+    if case .textField(true, _) = snapshot.responder, env.floatingLazySearchShown, env.modals.modal?.isQuickSearch != true,
+       flags.contains(.command), isShortcut(event, keys: keys, of: .lazySearch) {
+      if !event.isARepeat { env.toggleQuickSearch() }
+      return consumed(event)
+    }
+
     // 9. Lazy Search field: only ⌥A (voice) and Space on an empty field (closes it) are shortcuts.
     var overrideMapping: ShortcutMappingState?
     if case .textField(true, let isEmpty) = snapshot.responder {
@@ -286,6 +296,12 @@ public final class KeyEventPipeline {
       let space = env.isEmbeddedNewPageSearch(env.modals.modal) ? []
         : env.shortcuts.shortcuts(for: .lazySearch).filter { !env.shortcuts.isDisabled($0) && $0 == Shortcut(.space) }
       guard voice.contains(eventShortcut) || (isEmpty && space.contains(eventShortcut)) else { return .passThrough }
+      // Space on an empty field closes whichever bar is up (history, commands too), not only the plain one the command
+      // toggles: the ⌘ key's switch to the plain bar (9a'') is that key's alone.
+      if isEmpty, space.contains(eventShortcut), env.floatingLazySearchShown {
+        if !event.isARepeat { env.modals.dismissCancelled() }
+        return consumed(event)
+      }
       overrideMapping = env.guaranteedMappingState(snapshot)
     }
 

@@ -469,13 +469,6 @@ final class PixelModals {
                                                   deny: ModalButton(title: "Don't share", style: .cancelAction, action: noop)))
     await shot("confirm", "display-capture")
     await present(.clearTabs); await shot("confirm", "clear-tabs")
-    // "About Shortcuts" (`CommandEnvironment.runClassicTrap`, Modern mode's alert for a Classic key): its picture of keys.
-    await present(.modalAlert(ModalContent(
-      title: "About Shortcuts", icon: .shortcuts(["command", "shift", "C"], changedTo: ["command", "L"]),
-      text: "We designed Dew's shortcut system to be **easy** to learn, match your **intentions**, and make you feel **fast**.\n\n If you prefer, you can also enable Classic shortcuts!",
-      buttons: [ModalButton(title: "Stick to Dew shortcuts", style: .mainAction, action: noop),
-                ModalButton(title: "Allow Classic shortcuts", style: .cancelAction, shortcutEnabled: false, action: noop)]), large: false))
-    await shot("alert", "about-shortcuts")
     await close()
   }
 

@@ -212,7 +212,7 @@ enum AccessibilityFixes {
         // Its name, as the person sees it on the card ("Teapot").
         element.setAccessibilityRole(.image)
         element.setAccessibilityLabel(DrawnSymbol.id(from: id).flatMap { DrawnSymbolCatalog.symbol($0)?.name })
-      case .shortcuts, .workspaceGlyph:   // (a workspace's glyph is decor, hidden as SwiftUI's `IconGlyph` hides it)
+      case .workspaceGlyph:   // (a workspace's glyph is decor, hidden as SwiftUI's `IconGlyph` hides it)
         return nil
       }
     }

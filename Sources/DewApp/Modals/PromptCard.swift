@@ -221,7 +221,7 @@ final class PromptCard: NSView {
     // Read from the left, it widens to keep its title on one line too, its icon before it.
     if !fillsWidth, let title, !title.isEmpty {
       let one = ceil(NSAttributedString(string: title, attributes: [.font: NSFont.boldSystemFont(ofSize: 22)]).size().width)
-      let needed = one + 40 + (iconSpec != nil && !Self.isKeysPicture(iconSpec) ? Self.inlineIconRoom : 0) + 2
+      let needed = one + 40 + (iconSpec != nil ? Self.inlineIconRoom : 0) + 2
       cardWidth = max(cardWidth, min(ModalButtonRow.widestCard, needed))
     }
     widenedWidth = cardWidth
@@ -436,13 +436,7 @@ final class PromptCard: NSView {
   /// full width, not centred.
   private var leading: Bool { !fillsWidth }
   /// Read from the left, the icon sits before the title on its row, not above it.
-  private var inlineIcon: Bool { leading && iconSpec != nil && !Self.isKeysPicture(iconSpec) }
-  /// "About Shortcuts"' picture of keys (`.shortcuts`) is wider than an icon: on its own row over the title, from the left,
-  /// never in the 30 pt box before it.
-  private static func isKeysPicture(_ icon: IconSpec?) -> Bool {
-    if case .shortcuts = icon { return true }
-    return false
-  }
+  private var inlineIcon: Bool { leading && iconSpec != nil }
   /// The icon's 30 pt and the 10 pt after it, before an inline title.
   private static let inlineIconRoom: CGFloat = 40
 
@@ -680,10 +674,7 @@ final class PromptCard: NSView {
         icon.frame = CGRect(x: box.midX - s.width / 2, y: box.midY - s.height / 2, width: s.width, height: s.height)
       } else if let drawn = drawnIcon, let glyph = drawn.glyph {
         glyph.apply(to: icon)
-        // The keys picture's first key face at the title's 20 pt (its bitmap starts the glass key's shadow margin before it).
-        icon.frame = Self.isKeysPicture(iconSpec) && leading
-          ? CGRect(origin: CGPoint(x: 20 - Emboss.reach, y: box.minY + drawn.frame.minY), size: drawn.frame.size)
-          : drawn.frame.offsetBy(dx: box.minX, dy: box.minY)
+        icon.frame = drawn.frame.offsetBy(dx: box.minX, dy: box.minY)
       }
       if iconFlipped { icon.setAffineTransform(CGAffineTransform(scaleX: -1, y: 1)) }
       if !inlineIcon { y += 10 + 30 }

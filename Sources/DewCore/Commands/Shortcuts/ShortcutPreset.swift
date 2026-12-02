@@ -127,11 +127,14 @@ public enum ShortcutPreset {
     func touch(_ id: CommandID) { if !touched.contains(id) { touched.append(id) } }
 
     // Keys an older Dew saved for these commands are read through rules that look at other commands' keys (New Window's
-    // ⌥⌘N reads as ⌘N while Search from anywhere keeps ⌥⌘N; Lazy Search's list gets ⇧⌘T added while no other command
-    // has it). Saved again first, as they read now and marked as this Dew's, so moving a key below can't change how they
-    // read. All read before any is saved: saving one changes how the others read.
-    let older = ShortcutStore.keysSavedSinceAnywhereIDs.filter {
-      start.remappedCommands[$0.rawValue] != nil && !start.keysSavedSinceAnywhere.contains($0.rawValue)
+    // ⌥⌘N reads as ⌘N while Search from anywhere keeps ⌥⌘N; Lazy Search's list gets ⌘J, or ⌘J for ⇧⌘T, while no other
+    // command has ⌘J). Saved again first, as they read now and marked as this Dew's, so moving a key below can't change
+    // how they read: an older Dew's, or any whose reading isn't its list. All read before any is saved: saving one
+    // changes how the others read.
+    func plain(_ list: [Shortcut]) -> [Shortcut] { list.map { Shortcut($0.key, $0.modifiers) } }
+    let older = ShortcutStore.keysSavedSinceAnywhereIDs.filter { id in
+      guard let saved = start.remappedCommands[id.rawValue] else { return false }
+      return !start.keysSavedSinceAnywhere.contains(id.rawValue) || plain(copy.shortcuts(for: id)) != plain(saved)
     }.sorted { $0.rawValue < $1.rawValue }
     for (id, reads) in older.map({ ($0, copy.shortcuts(for: $0)) }) {
       copy.setShortcuts(reads, for: id)

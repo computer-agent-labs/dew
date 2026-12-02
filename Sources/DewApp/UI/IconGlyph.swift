@@ -62,8 +62,6 @@ enum IconGlyph {
     case .asset(let name):
       guard let image = NSImage(named: name) else { return nil }
       return fitted(image, in: CGSize(width: style.size, height: style.height), tint: nil, appearance: appearance, scale: scale)
-    case .shortcuts(let keys, let changedTo):
-      return shortcuts(keys, changedTo: changedTo, style, appearance: appearance, scale: scale)
     case .workspaceGlyph(let id):
       guard let glyph = SpecialWorkspaceGlyph(rawValue: id) else { return nil }
       return workspaceGlyph(glyph, style, appearance: appearance, scale: scale)
@@ -292,76 +290,6 @@ enum IconGlyph {
   }
 
   /// A loaded image `.fill`ed into the box, clipped to it and its corners.
-  /// "About Shortcuts"' picture: the tips' glass keys (`HintGlassKey`) two thirds of the box, 4 pt apart, and with
-  /// `changedTo` "is now" (rounded semibold, half a key, secondary, 4 pt either side) then the new keys. The row (the keys'
-  /// side under them included) centred on the box, at its own width.
-  private static func shortcuts(_ keys: [String], changedTo: [String]?, _ style: Style, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
-    let keySize = (style.size * (2 / 3)).rounded()
-    let more = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-    func caps(_ tokens: [String]) -> [Keycap.Drawn] {
-      // The glass keys (design rule K16: never the accent), in macOS's order (⌥⌘←).
-      ShortcutModifiers.menuOrdered(tokens).compactMap {
-        HintGlassKey.drawn($0, height: keySize, more: more, appearance: appearance, scale: scale)
-      }
-    }
-    let before = caps(keys), after = changedTo.map(caps) ?? []
-    var label: NSAttributedString?
-    if changedTo != nil {
-      let base = NSFont.systemFont(ofSize: keySize * 0.5, weight: .semibold)
-      let font = base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: keySize * 0.5) } ?? base
-      var color = NSColor.secondaryLabelColor
-      appearance.performAsCurrentDrawingAppearance { color = NSColor.secondaryLabelColor.usingColorSpace(.extendedSRGB) ?? color }
-      label = NSAttributedString(string: "is now", attributes: [.font: font, .foregroundColor: color])
-    }
-    // The row's items: keys, the label with its 4 pt padding, keys; 4 pt between each.
-    var widths: [CGFloat] = before.map(\.layout.width)
-    if let label { widths.append(ceil(label.size().width) + 8) }
-    widths += after.map(\.layout.width)
-    guard !widths.isEmpty else { return nil }
-    let rowWidth = widths.reduce(0, +) + CGFloat(widths.count - 1) * 4
-    let capHeight = (before + after).map(\.layout.height).max() ?? keySize
-    let box = CGSize(width: style.size, height: style.height)
-    // Laid out as a row (points from the box's top left, y down): the row, the keys' side under them included, centred
-    // on the box, each key's face at the row's top, every origin on a pixel (a half going right and down). Each key's
-    // picture at its own pixels: squeezed into its layout box on a canvas of a fractional height, the caps came out a
-    // pixel low and shaded differently (captures of the editor showed it).
-    let rowHeight = capHeight + HintGlassKey.travel
-    let row = CGPoint(x: (box.width - rowWidth) / 2, y: (box.height - rowHeight) / 2)
-    enum Item { case cap(Keycap.Drawn), label(NSAttributedString) }
-    var items: [(item: Item, rect: CGRect)] = []
-    var x: CGFloat = 0
-    func place(_ cap: Keycap.Drawn) {
-      let at = CGPoint(x: halfUp(row.x + x, scale: scale), y: halfUp(row.y + (capHeight - cap.layout.height) / 2, scale: scale))
-      items.append((.cap(cap), CGRect(x: at.x - cap.margin, y: at.y - cap.margin, width: CGFloat(cap.image.width) / scale,
-                                      height: CGFloat(cap.image.height) / scale)))
-      x += cap.layout.width + 4
-    }
-    before.forEach(place)
-    if let label {
-      let s = label.size()
-      items.append((.label(label), CGRect(x: halfUp(row.x + x + 4, scale: scale), y: halfUp(row.y + (rowHeight - s.height) / 2, scale: scale),
-                                          width: s.width, height: s.height)))
-      x += ceil(s.width) + 8 + 4
-    }
-    after.forEach(place)
-    let bounds = items.map(\.rect).reduce(items[0].rect) { $0.union($1) }
-    // On whole pixels, so nothing in it is resampled.
-    let frame = CGRect(x: (bounds.minX * scale).rounded(.down) / scale, y: (bounds.minY * scale).rounded(.down) / scale,
-                       width: 0, height: 0)
-    let size = CGSize(width: ((bounds.maxX - frame.minX) * scale).rounded(.up) / scale, height: ((bounds.maxY - frame.minY) * scale).rounded(.up) / scale)
-    return render(size, box: size, appearance: appearance, scale: scale) { rect in
-      guard let context = NSGraphicsContext.current?.cgContext else { return }
-      for (item, r) in items {
-        // The picture's y runs up.
-        let at = CGRect(x: rect.minX + r.minX - frame.minX, y: rect.maxY - (r.minY - frame.minY) - r.height, width: r.width, height: r.height)
-        switch item {
-        case .cap(let cap): context.draw(cap.image, in: at)
-        case .label(let label): label.draw(at: at.origin)
-        }
-      }
-    }.map { Drawn(image: $0.image, frame: CGRect(origin: frame.origin, size: size), scale: scale) }
-  }
-
   /// `plateOn`: a page's site icon (`.favicon`), which may get `FaviconPlate` on that appearance: a black (or white)
   /// see-through icon on a surface of its own lightness sits on a faint plate 1.5 pt bigger (white at 80 % under a dark
   /// icon, black at 70 % under a light one), its corners 1.5 pt rounder.

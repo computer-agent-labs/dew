@@ -785,11 +785,16 @@ final class KeyEventPipelineTests: XCTestCase {
 
   // MARK: Lazy Search field
 
+  /// Space on an empty field closes whichever Lazy Search bar is up: the plain one, and history's, commands' and the Side
+  /// Page's too (the ⌘ key turns those into the plain bar; Space doesn't).
   func testSpaceOnEmptyCommandBarFieldClosesIt() {
-    env.run(.lazySearch)
     let emptyField = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: true, isEmpty: true))
-    XCTAssertEqual(pipeline.handleKeyDown(down(" "), snapshot: emptyField), .consume)
-    XCTAssertNil(env.modals.modal)
+    for request in [LazySearchRequest(), LazySearchRequest(filter: .history), LazySearchRequest(filter: .command),
+                    LazySearchRequest(modifiers: .side)] {
+      env.modals.present(.lazySearch(request))
+      XCTAssertEqual(pipeline.handleKeyDown(down(" "), snapshot: emptyField), .consume, "\(request)")
+      XCTAssertNil(env.modals.modal, "\(request): closed")
+    }
   }
 
   func testTypingInCommandBarFieldPassesThrough() {
@@ -1103,12 +1108,19 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(events, [.command(.newPage, via: .other)])
   }
 
-  func testUnmappedClassicShortcutShowsAboutShortcuts() {
-    let nextTab = down("]", [.command, .shift])
-    XCTAssertEqual(pipeline.handleKeyDown(nextTab, snapshot: page), .passThrough)
-    XCTAssertTrue(pipeline.handleUnconsumedKeyDown(nextTab, snapshot: page))
-    guard case .modalAlert(let content, _) = env.modals.modal else { return XCTFail() }
-    XCTAssertEqual(content.title, "About Shortcuts")
+  /// Modern runs Chrome's ⇧⌘T, ⇧⌘] and ⇧⌘[ as Classic does, before the page, also while one of its fields is typed in.
+  func testModernRunsChromesTabKeysBeforeThePage() {
+    let cases: [(key: Character, ran: String)] = [("]", "goToNextTab(primary:true)"), ("[", "goToPreviousTab(primary:true)"),
+                                                  ("t", "reopenClosedPage")]
+    for snapshot in [page, typingInPage] {
+      for c in cases {
+        let name = "\(c.key), typing: \(snapshot.editableFocused)"
+        let before = context.log.filter { $0 == c.ran }.count
+        XCTAssertEqual(pipeline.handleKeyDown(down(c.key, [.command, .shift]), snapshot: snapshot), .consume, name)
+        XCTAssertEqual(context.log.filter { $0 == c.ran }.count, before + 1, name)
+        XCTAssertNil(env.modals.modal, "\(name): no alert")
+      }
+    }
   }
 
   // MARK: Classic follows Chrome's order
@@ -1135,6 +1147,7 @@ final class KeyEventPipelineTests: XCTestCase {
       ("w", [.command, .shift], { $0 == "closeWindow" }),
       ("n", .command, { $0 == "openNewWindow" }),
       ("n", [.command, .shift], { $0 == "openNewPrivateWindow" }),
+      ("t", [.command, .shift], { $0 == "reopenClosedPage" }),
     ]
     for snapshot in [page, typingInPage] {
       for c in cases {
@@ -1146,13 +1159,27 @@ final class KeyEventPipelineTests: XCTestCase {
         env.modals.dismiss()
       }
     }
-    // ⇧⌘T: the quick search over the page, before it, also while one of its fields is typed in.
-    for snapshot in [page, typingInPage] {
-      reset()
-      XCTAssertEqual(press("t", [.command, .shift], snapshot).down, .consume, "⇧⌘T, typing: \(snapshot.editableFocused)")
-      XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest()), "the floating bar over the page")
-      env.modals.dismiss()
+    // ⌘J: the quick search over the page, ordered as Dew's own keys are, by When shortcuts clash: Dew first under Always
+    // Dew and Dew (not in Focus), the page first under Always the website and in a page's field whatever the setting; a
+    // page that passes it on gets the floating bar.
+    for preference in ShortcutModePreference.allCases {
+      env.setShortcutPreference(preference)
+      for snapshot in [page, typingInPage] {
+        reset()
+        let commandJ = down("j", .command)
+        let name = "⌘J, \(preference), typing: \(snapshot.editableFocused)"
+        if !snapshot.editableFocused && preference != .preferWebsite {
+          XCTAssertEqual(pipeline.handleKeyDown(commandJ, snapshot: snapshot), .consume, "\(name): Dew first")
+        } else {
+          XCTAssertEqual(pipeline.handleKeyDown(commandJ, snapshot: snapshot), .passThrough, "\(name): the page first")
+          XCTAssertNil(env.modals.modal, "\(name): nothing yet")
+          XCTAssertTrue(pipeline.handleUnconsumedKeyDown(commandJ, snapshot: snapshot), "\(name): passed on")
+        }
+        XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest()), "\(name): the floating bar over the page")
+        env.modals.dismiss()
+      }
     }
+    env.setShortcutPreference(.preferWebsite)
     reset()
     // ⌃Tab / ⌃⇧Tab open the recent pages switcher, before the page, also while typing.
     XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: 48, characters: "\t", flags: [.control, .shift]), snapshot: typingInPage), .consume, "⌃⇧Tab")
@@ -1686,6 +1713,27 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertFalse(context.log.contains("newPage(side:false)"))
   }
 
+  /// A Lazy Search bar's field: the quick search's own ⌘ key (⌘J in both styles) closes the plain bar, and
+  /// makes another (history) the plain one; held, it acts once. Space and / type in the field.
+  func testTheQuickSearchsKeyClosesItsBarFromItsField() {
+    let field = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: true, isEmpty: false))
+    for (mode, key) in [(ShortcutMappingMode.classic, (Character("j"), NSEvent.ModifierFlags.command)), (.modern, ("j", .command))] {
+      env.setMappingMode(mode)
+      env.modals.present(.lazySearch(LazySearchRequest()))
+      XCTAssertEqual(press(key.0, key.1, field).down, .consume, "\(mode)")
+      XCTAssertNil(env.modals.modal, "\(mode): the plain bar closes")
+      env.modals.present(.lazySearch(LazySearchRequest(filter: .history)))
+      XCTAssertEqual(press(key.0, key.1, field).down, .consume, "\(mode): over history")
+      XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest()), "\(mode): history becomes the plain bar")
+      XCTAssertEqual(pipeline.handleKeyDown(down(key.0, key.1, repeat: true), snapshot: field), .consume, "\(mode): held")
+      XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest()), "\(mode): a repeat changes nothing")
+      XCTAssertEqual(press(" ", [], field).down, .passThrough, "\(mode): Space types in the field")
+      XCTAssertEqual(press("/", [], field).down, .passThrough, "\(mode): / types in the field")
+      XCTAssertNotNil(env.modals.modal, "\(mode): still open")
+      env.modals.dismiss()
+    }
+  }
+
   /// The New Page's own field is its page's: ⌘T, ⇧⌘T, ⌘L and ⌘W with the caret in it run Dew's shortcuts, in both
   /// styles, as a page's field passes them on (⌘L: the field is the page's address field, its text selected); the Edit
   /// menu's keys stay the field's (a floating bar's field keeps all, above). The Side Page's New Page's field acts on that
@@ -1700,7 +1748,7 @@ final class KeyEventPipelineTests: XCTestCase {
       let model = LazySearchModel(env: env, request: request)
       env.currentLazySearchModel = { model }
       XCTAssertEqual(press("a", .command, field).down, .passThrough, "\(mode): ⌘A selects the field's text")
-      XCTAssertEqual(press("t", [.command, .shift], field).down, .consume, "\(mode): ⇧⌘T")
+      XCTAssertEqual(press("j", .command, field).down, .consume, "\(mode): the quick search's key")
       XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest()), "\(mode): the quick search over the New Page")
       env.modals.dismiss()
       XCTAssertTrue(env.restoreEmbeddedNewPageSearch())

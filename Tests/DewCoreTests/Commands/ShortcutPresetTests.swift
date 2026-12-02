@@ -81,8 +81,7 @@ final class ShortcutPresetTests: XCTestCase {
     XCTAssertEqual(spaces.from, CommandID.previousPageInActive.rawValue, "Chrome's previous tab in Classic")
     XCTAssertFalse(plan.keys.contains { $0.keys == "cmd+s" }, "Classic's ⌘S already shows the sidebar")
     XCTAssertEqual(plan.yours, ["Clear unpinned tabs (⇧⌘K)"], "Clean up workspace is a command only the person gives keys")
-    let reopen = try XCTUnwrap(plan.keys.first { $0.keys == DewKeys.parse("cmd+shift+t")!.dewDescription })
-    XCTAssertEqual(reopen.from, CommandID.lazySearch.rawValue, "Arc's ⇧⌘T reopens; Dew's quick search had it")
+    XCTAssertFalse(plan.keys.contains { $0.keys == DewKeys.parse("cmd+shift+t")!.dewDescription }, "Classic's ⇧⌘T already reopens a page")
     let text = plan.text(applied: false)
     XCTAssertTrue(text.contains("Shortcut style: Modern → Classic"), text)
     XCTAssertTrue(text.contains("⌘D (cmd+d) → "), text)
@@ -163,14 +162,15 @@ final class ShortcutPresetTests: XCTestCase {
     XCTAssertEqual(env.shortcuts.shortcuts(for: .newWindow), [Shortcut("n", .command), mine])
   }
 
-  /// Lazy Search's keys saved by an older Dew don't list ⇧⌘T, which reads as added today. Firefox's ⌘K saves its keys
-  /// anew; Undo puts the older list back as an older Dew's, so ⇧⌘T is the quick search's again.
+  /// Lazy Search's keys saved by an older Dew don't list ⌘J, which reads as added today. Firefox's ⌘K saves its keys
+  /// anew and its ⌘J (Downloads) takes the quick search's; Undo puts the older list back as an older Dew's, so ⌘J is the
+  /// quick search's again.
   func testUndoGivesTheQuickSearchItsKeyBack() {
     var settings = CommandSettings()
     settings.remappedCommands[CommandID.lazySearch.rawValue] = [Shortcut(.space), Shortcut("/")]
     let env = makeEnv(settings)
     let quick = env.shortcuts.shortcuts(for: .lazySearch)
-    XCTAssertTrue(quick.contains(Shortcut("t", [.command, .shift])), "read with ⇧⌘T today")
+    XCTAssertTrue(quick.contains(Shortcut("j", .command)), "read with ⌘J today")
     let before = env.settings.settings
     let plan = ShortcutPreset.plan(.firefox, env: env)
     ShortcutPreset.apply(plan, env: env)
@@ -178,11 +178,11 @@ final class ShortcutPresetTests: XCTestCase {
     XCTAssertTrue(ShortcutPreset.undo(ShortcutPresetChange(plan: plan), env: env).isEmpty)
     XCTAssertEqual(env.settings.settings.remappedCommands, before.remappedCommands)
     XCTAssertEqual(env.settings.settings.keysSavedSinceAnywhere, before.keysSavedSinceAnywhere)
-    XCTAssertEqual(env.shortcuts.shortcuts(for: .lazySearch), quick, "⇧⌘T the quick search's again")
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .lazySearch), quick, "⌘J the quick search's again")
   }
 
-  /// Reopen closed page's keys saved by an older Dew list ⇧⌘T, the quick search's now: Arc, then Undo, gives both their
-  /// keys back as they read before.
+  /// Reopen closed page's keys saved by an older Dew list ⇧⌘T: Arc, then Undo, gives it and the quick search their keys
+  /// back as they read before.
   func testArcUndoKeepsReopensKeysSavedByAnOlderDew() {
     var settings = CommandSettings()
     settings.switchMappingMode(to: .classic)
@@ -197,6 +197,25 @@ final class ShortcutPresetTests: XCTestCase {
     XCTAssertTrue(ShortcutPreset.undo(ShortcutPresetChange(plan: plan), env: env).isEmpty)
     XCTAssertEqual(env.shortcuts.shortcuts(for: .lazySearch), quick)
     XCTAssertEqual(env.shortcuts.shortcuts(for: .reopenClosedPage), reopen)
+  }
+
+  // MARK: Firefox
+
+  /// Firefox's ⌘J opens Downloads: from Classic it takes ⌘J from the quick search, and the card says so.
+  func testFirefoxTakesCommandJFromTheQuickSearch() throws {
+    var settings = CommandSettings()
+    settings.switchMappingMode(to: .classic)
+    let env = makeEnv(settings)
+    let plan = ShortcutPreset.plan(.firefox, env: env)
+    let downloads = try XCTUnwrap(plan.keys.first { $0.keys == DewKeys.parse("cmd+j")!.dewDescription })
+    XCTAssertEqual(downloads.command, CommandID.toggleDownloadsManager.rawValue)
+    XCTAssertEqual(downloads.from, CommandID.lazySearch.rawValue, "Classic's quick search is ⌘J")
+    XCTAssertEqual(downloads.glyphs, "⌘J")
+    ShortcutPreset.apply(plan, env: env)
+    XCTAssertFalse(env.shortcuts.shortcuts(for: .lazySearch).contains(Shortcut("j", .command)), "⌘J left the quick search")
+    XCTAssertTrue(ShortcutPreset.undo(ShortcutPresetChange(plan: plan), env: env).isEmpty)
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .lazySearch).last, Shortcut("j", .command), "and came back")
+    XCTAssertEqual(env.settings.settings.keysSavedSinceAnywhere, [], "no mark left behind")
   }
 
   // MARK: Chrome

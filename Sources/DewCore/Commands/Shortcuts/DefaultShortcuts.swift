@@ -5,10 +5,8 @@ public struct ShortcutMapping: Equatable, Sendable {
   public struct Entry: Equatable, Sendable {
     public var id: CommandID
     public var shortcuts: [Shortcut]
-    /// Synthetic "classic trap" entry (Modern mode teaching alert), with the classic mapping it traps.
-    public var classicTrap: ClassicShortcut?
-    public init(id: CommandID, shortcuts: [Shortcut], classicTrap: ClassicShortcut? = nil) {
-      self.id = id; self.shortcuts = shortcuts; self.classicTrap = classicTrap
+    public init(id: CommandID, shortcuts: [Shortcut]) {
+      self.id = id; self.shortcuts = shortcuts
     }
   }
 
@@ -71,17 +69,10 @@ public struct ShortcutMapping: Equatable, Sendable {
   public static func == (lhs: Self, rhs: Self) -> Bool { lhs.entries == rhs.entries }
 }
 
-/// A browser-classic shortcut.
+/// A browser-classic shortcut: the key and the Dew command that does its job.
 public struct ClassicShortcut: Equatable, Sendable {
   public let shortcut: Shortcut
   public let command: CommandID
-  /// Dew command whose shortcut is suggested instead.
-  public let mappedCommand: CommandID?
-  public let prompt: String
-  public let availableInModernMapping: Bool
-
-  /// Synthetic trap id: the shortcut's tokens joined with spaces (e.g. `"shift command t"`).
-  public var trapID: CommandID { CommandID(shortcut.strings.joined(separator: " ")) }
 }
 
 /// How Chrome orders one of its shortcuts against the page (`BrowserCommandController::IsReservedCommandOrKey`,
@@ -102,28 +93,27 @@ public struct ChromeShortcut: Sendable {
 }
 
 public enum DefaultShortcuts {
-  /// The classic shortcuts' trap commands (`ClassicShortcut.trapID`), built once: looked up for every key a page is
-  /// sent (`CommandEnvironment.isLayerBehind`).
-  public static let classicTrapIDs: Set<CommandID> = Set(classic.map(\.trapID))
-
+  /// The browsers' keys Dew has in both styles, on the commands that do the same jobs: Classic's are its own keys (with
+  /// Chrome's order against the page, `chrome`); Modern has them too, after the page but for `modernReserved`.
   public static let classic: [ClassicShortcut] = [
     // ⇧⌘N: a new incognito workspace in both mappings.
-    .init(shortcut: Shortcut("n", [.command, .shift]), command: .createPrivateWorkspace, mappedCommand: nil, prompt: "Incognito?", availableInModernMapping: true),
-    .init(shortcut: Shortcut("t", .command), command: .newPage, mappedCommand: nil, prompt: "New page?", availableInModernMapping: true),
-    .init(shortcut: Shortcut("w", .command), command: .doneActivePage, mappedCommand: nil, prompt: "Done with this page?", availableInModernMapping: true),
-    // ⇧⌘T: the quick search over the page you're on, in both styles (one meaning per key). Undo (⌘Z, z) takes a close
-    // back, and Reopen closed page keeps its row with no key.
-    .init(shortcut: Shortcut("t", [.command, .shift]), command: .lazySearch, mappedCommand: nil, prompt: "Quick search?", availableInModernMapping: true),
-    .init(shortcut: Shortcut("l", .command), command: .editActivePageLink, mappedCommand: nil, prompt: "Edit URL?", availableInModernMapping: true),
-    .init(shortcut: Shortcut(.tab, .control), command: .recentPageNext, mappedCommand: .recentPageNext, prompt: "Recent pages?", availableInModernMapping: true),
-    .init(shortcut: Shortcut("]", [.command, .shift]), command: .nextPageInActive, mappedCommand: .nextPage, prompt: "Next tab?", availableInModernMapping: false),
-    .init(shortcut: Shortcut(.tab, [.control, .shift]), command: .recentPagePrevious, mappedCommand: .recentPagePrevious, prompt: "Recent pages?", availableInModernMapping: true),
-    .init(shortcut: Shortcut("[", [.command, .shift]), command: .previousPageInActive, mappedCommand: .previousPage, prompt: "Previous tab?", availableInModernMapping: false),
-    .init(shortcut: Shortcut("]", .command), command: .goForwardInActive, mappedCommand: nil, prompt: "Navigate forward?", availableInModernMapping: true),
-    .init(shortcut: Shortcut("[", .command), command: .goBackInActive, mappedCommand: nil, prompt: "Navigate back?", availableInModernMapping: true),
-    .init(shortcut: Shortcut("z", .command), command: .undoLastAction, mappedCommand: nil, prompt: "Undo last action?", availableInModernMapping: true),
-    .init(shortcut: Shortcut(">", .shift), command: .makeSubpage, mappedCommand: nil, prompt: "Make subpage?", availableInModernMapping: true),
-    .init(shortcut: Shortcut("<", .shift), command: .removeSubpage, mappedCommand: nil, prompt: "Remove subpage?", availableInModernMapping: true),
+    .init(shortcut: Shortcut("n", [.command, .shift]), command: .createPrivateWorkspace),
+    .init(shortcut: Shortcut("t", .command), command: .newPage),
+    .init(shortcut: Shortcut("w", .command), command: .doneActivePage),
+    // ⇧⌘T reopens the page closed last, not Undo (which takes back whatever was done last). The quick search's ⌘ key is ⌘J
+    // (`quickSearchKey`).
+    .init(shortcut: Shortcut("t", [.command, .shift]), command: .reopenClosedPage),
+    .init(shortcut: Shortcut("l", .command), command: .editActivePageLink),
+    .init(shortcut: Shortcut(.tab, .control), command: .recentPageNext),
+    // Chrome's next and previous tab, in the active pane's sidebar order.
+    .init(shortcut: Shortcut("]", [.command, .shift]), command: .nextPageInActive),
+    .init(shortcut: Shortcut(.tab, [.control, .shift]), command: .recentPagePrevious),
+    .init(shortcut: Shortcut("[", [.command, .shift]), command: .previousPageInActive),
+    .init(shortcut: Shortcut("]", .command), command: .goForwardInActive),
+    .init(shortcut: Shortcut("[", .command), command: .goBackInActive),
+    .init(shortcut: Shortcut("z", .command), command: .undoLastAction),
+    .init(shortcut: Shortcut(">", .shift), command: .makeSubpage),
+    .init(shortcut: Shortcut("<", .shift), command: .removeSubpage),
   ]
 
   /// Underlying default mapping in dispatch-priority order.
@@ -140,6 +130,9 @@ public enum DefaultShortcuts {
       (.editSidePageLink, Shortcut(.space, [.option, .shift])),
 
       (.lazySearchCommands, Shortcut("k", .command)),
+      // The quick search over the page you're on (`quickSearchKey`): no order of its own, so "When shortcuts clash"
+      // decides who gets it, as for Dew's other keys.
+      (.lazySearch, Shortcut("j", .command)),
       (.pasteLinkAsNewPage, Shortcut("v", [.command, .option])),
       (.lazySearchHistory, Shortcut("y", .command)),
       (.toggleLeftPanel, Shortcut(.leftArrow, .command)),
@@ -273,6 +266,9 @@ public enum DefaultShortcuts {
       (.editSidePageLink, Shortcut(.space, [.option, .shift])),
 
       (.lazySearchCommands, Shortcut("k", .command)),
+      // The quick search over the page you're on (`quickSearchKey`): no order of its own, so "When shortcuts clash"
+      // decides who gets it, as for Dew's other keys. Chrome's ⇧⌘T reopens a closed page here.
+      (.lazySearch, Shortcut("j", .command)),
       (.pasteLinkAsNewPage, Shortcut("v", [.command, .option])),
       (.lazySearchHistory, Shortcut("y", .command)),
       // Sidebar & universal split-view toggle (frees ⌘← / ⌘→ for Chrome Back / Forward).
@@ -440,8 +436,7 @@ public enum DefaultShortcuts {
     .init(shortcut: Shortcut("n", [.command, .shift]), command: .newPrivateWindow, priority: .reserved),
     .init(shortcut: Shortcut("w", .command), command: .doneActivePage, priority: .reserved),
     .init(shortcut: Shortcut("w", [.command, .shift]), command: .closeWindow, priority: .reserved),
-    // Chrome's ⇧⌘T reopens a tab; Dew's is the quick search over the page (`classic`), before the page as Chrome has it.
-    .init(shortcut: Shortcut("t", [.command, .shift]), command: .lazySearch, priority: .reserved),
+    .init(shortcut: Shortcut("t", [.command, .shift]), command: .reopenClosedPage, priority: .reserved),
     .init(shortcut: Shortcut(.tab, .control), command: .recentPageNext, priority: .reserved),
     .init(shortcut: Shortcut("]", [.command, .shift]), command: .nextPageInActive, priority: .reserved),
     .init(shortcut: Shortcut(.rightArrow, [.command, .option]), command: .nextPageInActive, priority: .reserved),
@@ -512,16 +507,17 @@ public enum DefaultShortcuts {
     return ordered
   }
 
-  /// These run before the page: ⌘T for immediate typing, ⇧⌘T's quick search also while a page's field has the keyboard, and
-  /// the recent-page switcher in both mappings. The page must not take Tab while Control is held.
+  /// Of the classic aliases Modern has, these run before the page: ⌘T for immediate typing, the recent-page switcher
+  /// (the page must not take Tab while Control is held), and ⇧⌘T, ⇧⌘] and ⇧⌘[ as Chrome and Classic reserve them.
   public static let modernReserved: [(shortcut: Shortcut, command: CommandID)] = [(Shortcut("t", .command), .newPage),
-    (Shortcut("t", [.command, .shift]), .lazySearch),
-    (Shortcut(.tab, .control), .recentPageNext), (Shortcut(.tab, [.control, .shift]), .recentPagePrevious)]
+    (Shortcut(.tab, .control), .recentPageNext), (Shortcut(.tab, [.control, .shift]), .recentPagePrevious),
+    (Shortcut("t", [.command, .shift]), .reopenClosedPage), (Shortcut("]", [.command, .shift]), .nextPageInActive),
+    (Shortcut("[", [.command, .shift]), .previousPageInActive)]
 
-  /// Modern: underlying + classic aliases available in Modern, as layer-behind shortcuts (but `modernReserved`).
+  /// Modern: underlying + the classic aliases, as layer-behind shortcuts (but `modernReserved`).
   public static let modern: ShortcutMapping = {
     var mapping = underlying
-    for classic in DefaultShortcuts.classic where classic.availableInModernMapping {
+    for classic in DefaultShortcuts.classic {
       var shortcut = classic.shortcut
       if modernReserved.contains(where: { $0.command == classic.command && $0.shortcut == shortcut }) {
         shortcut.reserved = true
@@ -532,6 +528,10 @@ public enum DefaultShortcuts {
     }
     return mapping
   }()
+
+  /// The quick search's ⌘ key in both styles (Space and / are its others), ordered against the page by "When shortcuts
+  /// clash": ⇧⌘T reopens a closed page in Classic, as in Chrome.
+  public static let quickSearchKey = Shortcut("j", .command)
 
   /// Classic: `classicStylePairs` + Chrome's shortcuts in Chrome's order (`chromeOrdered`).
   public static let classicStyle: ShortcutMapping = {
@@ -567,6 +567,17 @@ public enum DefaultShortcuts {
   /// took ⌘N, which only New Workspace's classic alias had held: a key someone put there keeps it.
   public static func givingWayToRemaps(_ mode: ShortcutMappingMode) -> [CommandID] {
     mode == .modern ? [.savePage, .saveSidePage, .showShelves, .newWindow] : [.savePage, .saveSidePage, .showShelves]
+  }
+
+  /// Single default keys that came after people had remapped theirs, on commands whose other keys were already there: the
+  /// key gives way as `givingWayToRemaps`' do (to the same key the person added to another command), the command's other
+  /// keys stay, and keys put on the command itself still take others' places. The quick search's ⌘J in both styles;
+  /// Modern's ⇧⌘T, ⇧⌘] and ⇧⌘[, which were its teaching alert's, behind the person's keys.
+  public static func keysGivingWayToRemaps(_ mode: ShortcutMappingMode) -> [(command: CommandID, shortcut: Shortcut)] {
+    let quickSearch: [(command: CommandID, shortcut: Shortcut)] = [(.lazySearch, quickSearchKey)]
+    guard mode == .modern else { return quickSearch }
+    return quickSearch + [(.reopenClosedPage, Shortcut("t", [.command, .shift])), (.nextPageInActive, Shortcut("]", [.command, .shift])),
+                          (.previousPageInActive, Shortcut("[", [.command, .shift]))]
   }
 
   /// Mini-window (pop-out) subset of the standard mapping, plus the browser-classic aliases of its page commands

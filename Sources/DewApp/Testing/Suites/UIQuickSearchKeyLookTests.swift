@@ -59,6 +59,12 @@ extension UISuites {
         try await ctx.waitUntil("the cheat sheet opened", timeout: 3) { panel.showing && panel.sideViewType == .cheatSheet }
         await ctx.sleep(1.0)
         _ = ctx.capture(w, "quick-search-key-cheatsheet" + suffix)
+        // Searched for Reopen closed page (set on the sheet's model, as a test may).
+        let sheet = try ctx.unwrap(app.keptCheatSheet, "the cheat sheet")
+        sheet.model.searchText = "reopen"
+        await ctx.sleep(0.8)
+        _ = ctx.capture(w, "quick-search-key-cheatsheet-reopen" + suffix)
+        sheet.model.searchText = ""
         env.run(.toggleCheatSheet)
         try await ctx.waitUntil("the cheat sheet closed", timeout: 3) { !panel.showing }
         await ctx.sleep(0.6)

@@ -26,6 +26,9 @@ final class ShortcutHintTests: XCTestCase {
     XCTAssertEqual(store.keycaps(for: .editMainPageLink), ["option", "space"])
     XCTAssertEqual(store.keycaps(for: .createWorkspace), ["w"], "Dew's own key before the ⌘N alias")
     XCTAssertEqual(store.keycaps(for: .undoLastAction), ["z"])
+    XCTAssertEqual(store.keycaps(for: .reopenClosedPage), ["shift", "command", "t"], "⇧⌘T reopens a page, as in Classic")
+    XCTAssertEqual(store.keycaps(for: .nextPageInActive), ["shift", "command", "]"])
+    XCTAssertEqual(store.keycaps(for: .previousPageInActive), ["shift", "command", "["])
     XCTAssertEqual(store.keycaps(for: .lazySearch), ["space"])
     XCTAssertEqual(store.keycaps(for: .newPage), ["command", "t"])
     XCTAssertEqual(store.keycaps(for: .reloadPage), ["command", "r"])
@@ -47,9 +50,9 @@ final class ShortcutHintTests: XCTestCase {
     XCTAssertEqual(store.keycaps(for: .newPrivateWindow), ["shift", "command", "n"])
     XCTAssertEqual(store.keycaps(for: .createWorkspace), ["command", "control", "n"])
     XCTAssertEqual(store.keycaps(for: .createPrivateWorkspace), ["shift", "command", "control", "n"])
-    XCTAssertEqual(store.keycaps(for: .undoLastAction), ["command", "z"], "⌘Z (⇧⌘T is the quick search's)")
-    XCTAssertEqual(store.keycaps(for: .lazySearch), ["shift", "command", "t"], "Classic's quick search is ⇧⌘T")
-    XCTAssertEqual(store.keycaps(for: .reopenClosedPage), [], "no key: Undo takes a close back")
+    XCTAssertEqual(store.keycaps(for: .undoLastAction), ["command", "z"], "⌘Z (⇧⌘T reopens a page)")
+    XCTAssertEqual(store.keycaps(for: .lazySearch), ["command", "j"], "Classic's quick search is ⌘J")
+    XCTAssertEqual(store.keycaps(for: .reopenClosedPage), ["shift", "command", "t"], "⇧⌘T reopens a page, as in Chrome")
     XCTAssertEqual(store.keycaps(for: .lazySearchHistory), ["command", "y"])
     XCTAssertEqual(store.keycaps(for: .newPage), ["command", "t"])
     XCTAssertEqual(store.keycaps(for: .newPageInSide), ["command", "option", "t"])
@@ -69,7 +72,7 @@ final class ShortcutHintTests: XCTestCase {
   func testClassicWithoutSingleKeysShowsNoneForSingleKeyCommands() {
     let store = makeStore(.classic, singleKeys: false)
     XCTAssertEqual(store.keycaps(for: .selectMainPage), [], "X is off: no hint")
-    XCTAssertEqual(store.keycaps(for: .lazySearch), ["shift", "command", "t"], "Space and / are off; ⇧⌘T is shown")
+    XCTAssertEqual(store.keycaps(for: .lazySearch), ["command", "j"], "Space and / are off; ⌘J is shown")
     XCTAssertEqual(store.keycaps(for: .goBackInSideView), [], "⇧[ counts as a single key")
     XCTAssertEqual(store.keycaps(for: .focusMode), ["shift", "command", "f"])
     XCTAssertEqual(store.keycaps(for: .copyLinkMainPage), ["shift", "command", "c"])
@@ -102,7 +105,7 @@ final class ShortcutHintTests: XCTestCase {
                    "fn + ↓ is Page Down, which Dew reads as ↓")
     XCTAssertNil(store.offReason(Shortcut(.rightArrow, .option), for: .makeSubpage), "⌥ keys run after the page")
     // A modified key the command has is the one shown.
-    XCTAssertEqual(store.keycaps(for: .lazySearch), ["shift", "command", "t"], "Space and / are off; ⇧⌘T is shown")
+    XCTAssertEqual(store.keycaps(for: .lazySearch), ["command", "j"], "Space and / are off; ⌘J is shown")
     XCTAssertEqual(store.keycaps(for: .newPage), ["command", "t"])
     XCTAssertEqual(store.keycaps(for: .doneMainPage), ["command", "w"])
     XCTAssertEqual(store.displayShortcut(for: .previousWorkspace), Shortcut(.upArrow, [.command, .control]))
@@ -251,7 +254,7 @@ final class ShortcutHintTests: XCTestCase {
     for (command, keys) in old { XCTAssertEqual(store.keycaps(for: command), keys, "\(command)") }
     // The old table's ⌘N is New workspace's browser alias; Modern's own key is W (rows and menus showed W already).
     XCTAssertEqual(store.keycaps(for: .createWorkspace), ["w"])
-    // ⇧⌘T is the quick search's: New page in the side has no shortcut.
+    // ⇧⌘T is Reopen closed page's: New page in the side has no shortcut.
     XCTAssertEqual(store.keycaps(for: .newPageInSide), [])
   }
 
