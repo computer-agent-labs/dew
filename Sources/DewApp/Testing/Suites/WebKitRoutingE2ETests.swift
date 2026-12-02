@@ -1239,6 +1239,41 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         b.exitPictureInPicture()
         await ctx.sleep(1)
         ctx.expect(!tab.liveState.isInPictureInPicture, "nothing opened it again")
+        // A page that asks browsers not to offer it (`disablePictureInPicture`, as Netflix's player does): Dew's command
+        // still takes the video: it is the person's own command.
+        _ = try await Self.js(b, "(document.getElementById('v').disablePictureInPicture = true, true)")
+        app.commandSystem?.env.run(.togglePipInMainPage, keyboardShortcut: true)
+        try await ctx.waitUntil("a video the page marked disablePictureInPicture goes too", timeout: 8) { tab.liveState.isInPictureInPicture }
+        app.commandSystem?.env.run(.togglePipInMainPage, keyboardShortcut: true)
+        try await ctx.waitUntil("and back", timeout: 8) { !tab.liveState.isInPictureInPicture }
+      }
+
+      // FairPlay video (Netflix's kind in WebKit) in Picture in Picture, marked disablePictureInPicture as Netflix's is.
+      // Picture in Picture shows a window on every desktop: only with the app in front.
+      s.test("FairPlay: Dew's Picture in Picture takes a protected video the page marked disablePictureInPicture, and back (physical Mac)",
+             timeout: 120, requires: web.union([.foreground])) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let (tab, b) = try await Self.open(ctx, app, d, w, "/drm/fairplay.html")
+        ctx.expectEqual(b.pageEngine, .webkit, "b.pageEngine")
+        ctx.onCleanup { if tab.liveState.isInPictureInPicture { b.exitPictureInPicture() } }
+        var last: [String: Any] = [:]
+        let played = await ctx.poll(timeout: 60, interval: 0.5) {
+          last = ((try? await Self.js(b, "({stage: window.__fp && __fp.stage, spc: window.__fp && __fp.spc, t: document.getElementById('v').currentTime})")) as? [String: Any]) ?? last
+          return (last["stage"] as? String) == "licensed" && ((last["t"] as? Double) ?? 0) > 2
+        }
+        if !played, (last["spc"] as? Int ?? 0) == 0 { try ctx.skip("no FairPlay licence request on this Mac (a virtual Mac makes none): \(last)") }
+        ctx.expect(played, "licensed and playing with keys", "\(last)")
+        _ = try await Self.js(b, "(document.getElementById('v').disablePictureInPicture = true, true)")
+        app.commandSystem?.env.run(.togglePipInMainPage, keyboardShortcut: true)
+        try await ctx.waitUntil("the protected video goes to Picture in Picture", timeout: 10) { tab.liveState.isInPictureInPicture }
+        await ctx.sleep(2)
+        let t0 = (try await Self.js(b, "document.getElementById('v').currentTime") as? Double) ?? 0
+        await ctx.sleep(2)
+        let t1 = (try await Self.js(b, "document.getElementById('v').currentTime") as? Double) ?? 0
+        ctx.expect(t1 > t0 + 1, "and keeps playing there", "\(t0) → \(t1)")
+        if let screen = w.screen { _ = ctx.captureScreen(screen, "webkit-fairplay-pip") }
+        app.commandSystem?.env.run(.togglePipInMainPage, keyboardShortcut: true)
+        try await ctx.waitUntil("and back", timeout: 8) { !tab.liveState.isInPictureInPicture }
       }
 
       // The card's Picture in Picture shows a window on every desktop: only with the app in front.
