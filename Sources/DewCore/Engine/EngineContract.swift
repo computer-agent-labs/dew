@@ -994,6 +994,9 @@ public struct PageCapabilities: Sendable, Equatable {
   /// The page that asked for this browser, when the engine made it for one (FedCM's IdP sign-in pop-up, Chromium patch
   /// 0055), so the app shows it over that page. Nil for every other browser.
   var unparentedOpener: (any BrowserHandle)? { get }
+  /// For a page Chrome made by itself (`BrowserEngineDelegate.didCreateUnparentedBrowser`): the extension that opened
+  /// it, and whether the person's click asked for it. Nil when no extension is known to have.
+  var extensionOpener: ExtensionOpener? { get }
   /// The address of the frame that has the keyboard: the page's, one of its frames', or an extension's frame in it (a
   /// password manager's menu, `ExtensionFrames`). Nil when the engine can't tell.
   var focusedFrameURL: URL? { get }
@@ -1066,6 +1069,23 @@ public extension BrowserHandle {
   @discardableResult func send(_ message: Data) -> Bool
   /// Detaches: what the session turned on in the page is undone, and nothing more comes to its `receive`.
   func close()
+}
+
+/// The extension that opened a page Chrome made by itself (`BrowserHandle.extensionOpener`).
+public struct ExtensionOpener: Equatable, Sendable {
+  public var extensionID: String
+  /// The person's click asked for it (the extension's call had a user gesture: its icon, its pop-up, a menu item or
+  /// shortcut of its). Only Chromium's tag says this (patch 0060); false otherwise.
+  public var byClick: Bool
+  /// Chromium tagged the page with its extension (patch 0060). False: the engine told it from the time, as an import
+  /// installs that extension (the window around its install), and `byClick` isn't known.
+  public var isTagged: Bool
+
+  public init(extensionID: String, byClick: Bool, isTagged: Bool) {
+    self.extensionID = extensionID
+    self.byClick = byClick
+    self.isTagged = isTagged
+  }
 }
 
 @MainActor public protocol BrowserHandleDelegate: AnyObject {

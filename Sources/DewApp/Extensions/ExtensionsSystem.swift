@@ -187,6 +187,13 @@ final class ExtensionsSystem {
     iconFrames[id] = frame
   }
 
+  /// An import's extension installs this launch, by id: whether its own data came over, and when its install ended
+  /// (`ExtensionPagesAfterTour` closes, holds or shows the pages it opens by itself).
+  @ObservationIgnored var importedInstalls: [String: ChromeMadePageRules.ImportedInstall] = [:]
+  /// The person activated an extension (`togglePopup`: its button, a key or command for it). True: its pages waiting
+  /// for the tour after Set Up came instead (`ExtensionPagesAfterTour.personOpened`), and its action doesn't run.
+  @ObservationIgnored var personOpenedExtension: ((String) -> Bool)?
+
   /// Other browsers' extensions from folders that imports found, for `dew://unpacked-extensions` (`UnpackedExtensionsPage`).
   @ObservationIgnored let unpackedStore: UnpackedExtensionsStore
   var unpackedRecord: UnpackedExtensionsRecord
@@ -470,6 +477,9 @@ final class ExtensionsSystem {
   /// Close if open; else open the popup (hanging from the extension's icon in the sidebar by default;
   /// centered from a mini-window), or run the action for popup-less extensions.
   func togglePopup(_ id: String, placement override: Placement? = nil) {
+    // Its pages waiting for the tour after Set Up come instead, the first in front: this activation was for them; the
+    // next one opens its pop-up (or runs its action).
+    if personOpenedExtension?(id) == true { return }
     if popup?.extensionID == id {
       closePopup(returnToManager: popup?.placement == .side, refocusPage: true)
       return

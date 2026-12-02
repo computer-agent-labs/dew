@@ -769,6 +769,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let hints = HintSystem(services: services)
         services.hints = hints
         hints.start(setupDone: (!(self.onboarding?.needsOnboarding ?? false) && !(self.onboarding?.hasPendingWalkthrough ?? false)) || Self.isAutomatedRun, personOpenedDew: firstLaunch)
+        // Extension pages still waiting for the tour from an earlier run: on, or now that it's known to be over.
+        services.extensionPagesAfterTour.check()
         LinkClickModifiers.shared.onMouseDown = { [weak hints] event in hints?.mouseDown(event) }
         // Onboarding's Set Up with Dew kept across the quit, now that Tips knows where the tour is.
         if let app = self.appState { AppExtras.core?.tipsStarted(app) }
@@ -1604,7 +1606,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     onboarding.attach(to: app)
     self.onboarding = onboarding
     let needsOnboarding = onboarding.needsOnboarding
-    if needsOnboarding && !automatedRun { app.onboarding = onboarding }
+    if needsOnboarding && !automatedRun {
+      app.onboarding = onboarding
+      app.services.extensionPagesAfterTour.setupStarted()
+    }
+    app.services.extensionPagesAfterTour.walkthroughPending = { [weak onboarding] in onboarding?.hasPendingWalkthrough ?? false }
     // A profile past setup whose ad blocker is Dew's and not in (the first launch of this build, or a try that failed),
     // or with a pick still waiting for its install: it installs behind the window, once the engine has listed its
     // extensions. Setup installs them itself.
@@ -1733,6 +1739,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let extensions = ExtensionsSystem(commands: commands, controller: app.engine.extensions,
                                       userDataDirectory: options.dataDirectory)
     app.extensions = extensions
+    extensions.personOpenedExtension = { [weak pages = app.services.extensionPagesAfterTour] id in pages?.personOpened(id) ?? false }
     // Gmail's promo stand-in follows the ad blocker pick: at launch only the flag, as `installPasswords` sends the list
     // next (the one the early launch sent, so no second broadcast); later picks through `AppState.adBlockerChoiceChanged`.
     PageScripts.gmailPromoStandIn = GmailPromoStandIn.applies(adBlocker: extensions.model.settings.defaultAdBlocker)
@@ -2290,6 +2297,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationWillTerminate(_ notification: Notification) {
     QuitMarks.mark("app.willTerminate")
+    // However the quit came (here without `applicationShouldTerminate`'s window save too): the engine closing the pages
+    // that wait for the tour isn't them going.
+    services?.extensionPagesAfterTour?.stopSaving()
     Analytics.client?.suspend()
     Self.quitLog.notice("quit: will terminate")
     PowerOffQuit.answerHeld()

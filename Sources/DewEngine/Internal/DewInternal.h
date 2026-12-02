@@ -688,6 +688,9 @@ extern BOOL DewInternalBrowsersUseAlloy;
 @interface DewBrowser ()
 // Set by DewEngineCore as it adopts the browser (`noteFedCmPopupURL:opener:`).
 @property(nonatomic, readwrite, weak, nullable) DewBrowser* unparentedOpener;
+// Set by DewEngineCore as it delivers a browser Chromium made during an import's install window: the
+// extension it was installing, when Chromium's tag (patch 0060) is missing.
+@property(nonatomic, copy, nullable) NSString* importInstallOwner;
 /// Chromium asked for this adopted browser's contents size (`Client::OnContentsBoundsChange`): an adopted pop-up's
 /// card takes it (FedCM's 500 pt sign-in pop-up, an extension window's `window.resizeTo`), now or once its window is
 /// known, over Chrome's first layout. Ignored for any other browser (pages can't resize their tabs).

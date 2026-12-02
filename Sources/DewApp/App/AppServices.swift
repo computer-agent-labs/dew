@@ -74,6 +74,9 @@ final class AppServices {
   @ObservationIgnored private(set) var developer: DeveloperTools!
   /// Page tweaks in pages (`PageTweakRuntime`), installed once the app's own load hooks are set.
   @ObservationIgnored private(set) var pageTweaks: PageTweakRuntime!
+  /// What extensions open by themselves, and "From folders on your Mac", wait for the tour after Set Up
+  /// (`ExtensionPagesAfterTour`).
+  @ObservationIgnored private(set) var extensionPagesAfterTour: ExtensionPagesAfterTour!
   /// Suggestions: what Dew saw on this Mac, in the account's folder, never synced.
   @ObservationIgnored private(set) var suggestions: Suggestions!
   /// The downloaded update waiting for a restart ("0.0.4"): the Update ready card under the pages (`UpdateReadyCard`).
@@ -245,6 +248,12 @@ final class AppServices {
       }
     }
     AppExtras.core?.runtimeReady(self)
+    extensionPagesAfterTour = ExtensionPagesAfterTour(runtime: runtime, defaults: defaults, setupDone: onboardingCompleted)
+    // Tips start once the windows are there (nil until then: where the tour is isn't known yet).
+    extensionPagesAfterTour.tourHolds = { [weak self] in self?.hints.map(\.holdsSidebarNudges) }
+    extensionPagesAfterTour.imports = { [weak self] in self?.extensions?.importedInstalls ?? [:] }
+    extensionPagesAfterTour.folderPageWaits = { [weak self] in self?.extensions?.opensUnpackedPageAfterSetup ?? false }
+    extensionPagesAfterTour.openFolderPage = { [weak self] in self?.extensions?.openUnpackedExtensionsPageAfterSetup() }
     pageTweaks = PageTweakRuntime(services: self)
     localProjects = LocalProjects(defaults: self.machineDefaults, preferences: preferences, library: library, runtime: runtime)
     developer = DeveloperTools(services: self)

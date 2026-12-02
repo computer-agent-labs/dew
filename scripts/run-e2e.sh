@@ -179,6 +179,9 @@ phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";;": a single ";" 
       PHASES=("setup-kept-ready:1" "setup-kept-restore:0" "setup-kept-at-step:0" "setup-kept-fresh:0" "setup-kept-stopped:0")
       PHASE_EXTRA=(setup-kept-ready "--hints" setup-kept-restore "--hints" setup-kept-at-step "--hints" setup-kept-fresh "--hints"
                    setup-kept-stopped "--hints") ;;
+    extension-pages-relaunch)   # ExtensionPagesRelaunchE2ESuites, with Tips on
+      PHASES=("extension-pages-held:1" "extension-pages-back:0")
+      PHASE_EXTRA=(extension-pages-held "--hints" extension-pages-back "--hints") ;;
     *) PHASES=("$spec:1") ;;
   esac
 }

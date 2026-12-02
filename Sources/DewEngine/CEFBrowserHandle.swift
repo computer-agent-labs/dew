@@ -539,6 +539,12 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   }
 
   var unparentedOpener: (any BrowserHandle)? { core.unparentedOpener.flatMap { engine?.handle(for: $0) } }
+  var extensionOpener: ExtensionOpener? {
+    var byClick: ObjCBool = false
+    var tagged: ObjCBool = false
+    guard let id = core.extensionOpener(byClick: &byClick, tagged: &tagged) else { return nil }
+    return ExtensionOpener(extensionID: id, byClick: byClick.boolValue, isTagged: tagged.boolValue)
+  }
 
   var lastPicture: PagePicture? {
     guard let data = core.lastPictureData, let source = CGImageSourceCreateWithData(data as CFData, nil),

@@ -59,10 +59,13 @@ extension ExtensionsSystem {
   /// Opens the page (the one open in this workspace, if there is one).
   func openUnpackedExtensionsPage() { context.openDewPage(.unpackedExtensions) }
 
+  /// The page still opens once by itself (`openUnpackedExtensionsPageAfterSetup`).
+  var opensUnpackedPageAfterSetup: Bool { !unpackedRecord.openedAfterSetup && unpackedToAdd > 0 }
+
   /// Right after setup: the page opens once by itself, when an import found some not in Dew yet ("Open the page
   /// once").
   func openUnpackedExtensionsPageAfterSetup() {
-    guard !unpackedRecord.openedAfterSetup, unpackedToAdd > 0 else { return }
+    guard opensUnpackedPageAfterSetup else { return }
     unpackedRecord.openedAfterSetup = true
     unpackedStore.save(unpackedRecord)
     openUnpackedExtensionsPage()

@@ -115,6 +115,11 @@ NS_SWIFT_UI_ACTOR
 /// the app presents it over that page, not over whichever page has the focus. Nil for any other browser Chromium makes
 /// (an extension's `tabs.create` / `windows.create`).
 @property(nonatomic, readonly, weak, nullable) DewBrowser* unparentedOpener;
+/// For a browser Chromium made by itself: the extension that opened it (its `tabs.create` / `windows.create`), from
+/// Chromium's tag (patch 0060: `tagged`, and `byClick` when the person's click asked for it), else the extension an
+/// import was installing then (`-[DewEngineCore quietInstallOwningTabURL:]`). Nil when neither knows.
+- (nullable NSString*)extensionOpenerByClick:(nullable BOOL*)byClick tagged:(nullable BOOL*)tagged
+    NS_SWIFT_NAME(extensionOpener(byClick:tagged:));
 /// When YES, non-redirect http/https subframe navigations skip the delegate's `decidePolicyForURL:` bridge.
 @property(nonatomic) BOOL skipsSimpleSubframePolicy;
 /// When YES, this hidden spare is speculatively preloading a URL, so every subframe navigation bypasses

@@ -2331,6 +2331,30 @@ static NSString* DewSiteOfURL(NSURL* url) {
   return _openedForChromeNewTabPage;
 }
 
+- (nullable NSString*)extensionOpenerByClick:(nullable BOOL*)byClick tagged:(nullable BOOL*)tagged {
+  using OpenedTab = bool (*)(int browser_id, char* out, size_t out_size, bool* user_gesture);
+  static OpenedTab openedTab = reinterpret_cast<OpenedTab>(dew::EngineExport("extension_opened_tab_v1"));
+  CefRefPtr<CefBrowser> cb = self.cefBrowser;
+  char identifier[64] = {0};
+  bool gesture = false;
+  if (openedTab && cb && openedTab(cb->GetIdentifier(), identifier, sizeof identifier, &gesture)) {
+    if (byClick) {
+      *byClick = gesture;
+    }
+    if (tagged) {
+      *tagged = YES;
+    }
+    return @(identifier);
+  }
+  if (byClick) {
+    *byClick = NO;
+  }
+  if (tagged) {
+    *tagged = NO;
+  }
+  return self.importInstallOwner;
+}
+
 - (BOOL)hasForeignWindow {
   return _foreignWindow;
 }

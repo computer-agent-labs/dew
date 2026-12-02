@@ -145,6 +145,7 @@ extension ImportSystem {
     }
     installer.willInstall = { [weak extensions] ext in
       defer { note() }
+      extensions?.importedInstalls[ext.id] = .init(dataCameOver: !ext.data.isEmpty, endedAt: nil)
       return extensions?.expectImportedInstall(ext) ?? ext.isEnabled
     }
     // Its own data from the other browser goes in first, so its first run finds it.
@@ -155,6 +156,7 @@ extension ImportSystem {
       importExtensionDataLog.info("extension data \(ext.id, privacy: .public): \(line, privacy: .public)")
     }
     installer.didInstall = { [weak extensions] ext in
+      extensions?.importedInstalls[ext.id]?.endedAt = Date()
       seeder.added(ext)
       extensions?.adoptImportedDefault(ext)
       note()
@@ -162,6 +164,7 @@ extension ImportSystem {
     // Its store page opened: it lands as the import said (on, or off) whether it's late or the person adds it there,
     // announced, since that's the person's own Add. Otherwise a later install of it is an ordinary one.
     installer.didNotInstall = { [weak extensions, weak installer] ext, storePage in
+      extensions?.importedInstalls[ext.id]?.endedAt = Date()
       // Its data by why it didn't come (cut off by a quit or the account closing: kept for the resumed run).
       seeder.notAdded(ext, state: installer?.items.first { $0.id == ext.id }?.state ?? .declined)
       if storePage {

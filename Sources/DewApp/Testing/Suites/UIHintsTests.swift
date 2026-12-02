@@ -236,8 +236,6 @@ extension UISuites {
       return seen.menu
     }
 
-    // The ✓ on three rows (real hover and clicks) brings "Mark pages done faster" as a sidebar footer strip with
-    // the Done key; the window's keyboard focus is what it was, and clicking its ✓ counts as "Got it!".
     s.test("tips: the sidebar's nudges wait for the tour, not just Set Up, and show the moment it's over",
            timeout: 120, requires: [.shellDriver, .fixtures]) { ctx in
       let (_, w) = try await ctx.shell()
@@ -282,6 +280,153 @@ extension UISuites {
       }
     }
 
+    // An extension's own page (its `tabs.create`) and "From folders on your Mac" wait while the tour after Set Up runs:
+    // under its cards they were the first pages seen. Once it's over they come at once, the folder page in front.
+    s.test("tips: what extensions open by themselves and From folders on your Mac wait for the tour after Set Up, then come with the folder page in front",
+           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let (app, hints) = try tips(ctx, used: 0)
+      let pages = try ctx.unwrap(app.services.extensionPagesAfterTour, "extension pages after the tour")
+      let extensions = try ctx.unwrap(app.commandSystem?.extensions, "extensions system")
+      let probe = try await ctx.probeExtension()
+      let a = try await ctx.workspace(d, "Extension pages wait", tree: [("page", [])], urls: [try ctx.fixture("/tab", ["n": "waits"])])
+      await d.e2eSelectWorkspace(id: a.ws)
+      try await ctx.clickRow(d, w, a["page"])
+      let b = try await ctx.readyBrowser(d, w, a["page"])
+      _ = try await ctx.waitForJS(b, "document.documentElement.getAttribute('data-dewprobe') === 'cs-ran'", timeout: 15)
+
+      // An import found an extension from a folder, not in Dew: its page opens by itself after Set Up.
+      let recordBefore = extensions.unpackedRecord
+      let defaults = app.services.defaults
+      ctx.onCleanup {
+        defaults.removeObject(forKey: ExtensionPagesAfterTour.armedKey)
+        defaults.removeObject(forKey: ExtensionPagesAfterTour.savedKey)
+        app.runtime.closeHeldChromeMadeTabs { _ in true }
+        extensions.unpackedRecord = recordBefore
+        extensions.unpackedStore.save(recordBefore)
+        extensions.unpackedOffer = nil
+        for tab in app.commandSystem?.env.context.tabs ?? [] where DewPage.page(tab.url) == .unpackedExtensions {
+          app.commandSystem?.env.context.closeTab(tab.id, source: .app, stackUndo: false, userInitiated: false, canUndo: false)
+        }
+      }
+      extensions.unpackedRecord = UnpackedExtensionsRecord(entries: [.init(
+        id: String(repeating: "f", count: 32), name: "Fixture Dev Tool", folder: "/nonexistent/fixture-dev-tool", browser: "Arc",
+        manifest: nil, isEnabled: true, icon: nil)])
+      extensions.unpackedOffer = nil
+      @MainActor func folderPageTabs() -> [BrowserTab] {
+        app.library.workspaces.flatMap(\.tabs).filter { DewPage.page($0.url) == .unpackedExtensions }
+      }
+
+      // Set Up shows, then ends with the tour to come; the tour starts.
+      pages.setupStarted()
+      pages.setupEnded(tourComes: true)
+      ctx.expect(hints.setupFinished(cohort: .fresh, tour: true), "the tour starts")
+      pages.tourStartAnswered()
+      try await wait(ctx, hints, "the tour runs") { hints.isTourRunning }
+      ctx.expect(folderPageTabs().isEmpty, "no folder page as Set Up ends with a tour to come")
+
+      // A pop-up window it opens by itself (an unlock or passkey confirmation, a sign-in) never waits: the person is in
+      // the middle of something.
+      let windowURL = try ctx.fixture("/popup/child.html", ["via": "chrome-windows-create"])
+      _ = try await ctx.js(b, "(window.postMessage({type: 'dewprobe-request', what: 'open-window', url: '\(windowURL.absoluteString)'}, '*'), true)")
+      try await ctx.waitUntil("the extension's pop-up window shows during the tour", timeout: 15) { d.e2ePresentedPopupTabID() != nil }
+      ctx.expect(app.runtime.heldChromeMadeTabs.isEmpty, "not held")
+      ctx.expect(hints.isTourRunning, "the tour still runs")
+      ctx.capture(w, "extension-pages-popup-window-tour-running")
+      _ = try await ctx.js(b, "(window.postMessage({type: 'dewprobe-request', what: 'close-window'}, '*'), true)")
+      try await ctx.waitUntil("its window closed", timeout: 10) { d.e2ePresentedPopupTabID() == nil }
+
+      // The extension opens a page by itself: it waits, alive, not a page.
+      @MainActor func openByItself(_ n: String) async throws -> URL {
+        let url = try ctx.fixture("/tab", ["n": n])
+        let before = app.runtime.heldChromeMadeTabs.count
+        _ = try await ctx.js(b, "(window.postMessage({type: 'dewprobe-request', what: 'open-tab', url: '\(url.absoluteString)'}, '*'), true)")
+        try await ctx.waitUntil("the extension's page waits", timeout: 15) { app.runtime.heldChromeMadeTabs.count > before }
+        return url
+      }
+      @MainActor func isPage(_ url: URL) -> Bool { app.library.workspaces.flatMap(\.tabs).contains { $0.url == url } }
+      let target = try await openByItself("extension-welcome")
+      let opener = app.runtime.heldChromeMadeTabs.last?.browser.extensionOpener
+      if opener?.isTagged == true {
+        // Chromium's tag (patch 0060): the probe's, and no click asked for it.
+        ctx.expectEqual(opener?.extensionID, probe.id, "Chromium says which extension opened it")
+        ctx.expect(opener?.byClick == false, "and that no click asked for it")
+      } else {
+        ctx.expect(opener == nil, "no tag and no import: nothing says whose it is")
+      }
+      await ctx.sleep(0.8)
+      ctx.expect(!isPage(target), "not a page while the tour runs")
+      ctx.expect(folderPageTabs().isEmpty, "no folder page while the tour runs")
+      let front = app.mainPaneTab
+      ctx.expect(front?.url != target && front?.dewPage != .unpackedExtensions,
+                 "neither the waiting page nor the folder page in front while the tour runs")
+      ctx.expect(pages.savedPages.contains { $0.url == target }, "its address kept, for a quit")
+      ctx.capture(w, "extension-pages-held-tour-running")
+
+      var later: URL?
+      if opener?.isTagged == true {
+        // The person clicks the extension's button (pinned in the top bar): its waiting page comes instead of its
+        // pop-up, in front, though the tour runs. The next click opens the pop-up.
+        let wsID = try ctx.unwrap(UUID(uuidString: a.ws), "workspace id")
+        extensions.model.setPinned(probe.id, in: wsID, pinned: true)
+        ctx.onCleanup { extensions.model.setPinned(probe.id, in: wsID, pinned: false) }
+        @MainActor func clickButton() async throws {
+          let id = "extension.pinned.\(a.ws).\(probe.id)"
+          try await ctx.waitUntil("the extension's button in the top bar", timeout: 5) { E2EViewFrames.frame(id, in: w) != nil }
+          let button = try ctx.unwrap(E2EViewFrames.frame(id, in: w), "the extension's button")
+          await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
+        }
+        try await clickButton()
+        try await ctx.waitUntil("the extension's page comes in front once the person clicks its button", timeout: 5) {
+          app.mainPaneTab?.url == target
+        }
+        await ctx.sleep(1)
+        ctx.expect(extensions.popup == nil, "no pop-up on that click")
+        ctx.expect(app.mainPaneTab?.url == target, "and the page stays in front")
+        ctx.expect(app.runtime.heldChromeMadeTabs.isEmpty, "nothing of it waits")
+        ctx.expect(hints.isTourRunning, "the tour still runs")
+        ctx.capture(w, "extension-pages-button-brings-held-page")
+        try await clickButton()
+        try await ctx.waitUntil("the next click opens its pop-up", timeout: 10) { extensions.popup?.extensionID == probe.id }
+        extensions.closePopup()
+        // In use now: what it opens by itself later, with no click, comes at once for the rest of the tour.
+        let url = try ctx.fixture("/tab", ["n": "extension-welcome-2"])
+        _ = try await ctx.js(b, "(window.postMessage({type: 'dewprobe-request', what: 'open-tab', url: '\(url.absoluteString)'}, '*'), true)")
+        try await ctx.waitUntil("a later page from the opened extension comes at once", timeout: 10) { isPage(url) }
+        ctx.expect(app.runtime.heldChromeMadeTabs.isEmpty, "nothing of it waits")
+        ctx.expect(hints.isTourRunning, "the tour still runs")
+        later = url
+      } else {
+        // No tag (an engine before patch 0060): a page that comes within 3 s of the person opening an extension is
+        // their click's, and comes at once; the earlier one, whose extension nothing says, waits for the tour.
+        extensions.togglePopup(probe.id)
+        let clicked = try ctx.fixture("/tab", ["n": "extension-clicked"])
+        _ = try await ctx.js(b, "(window.postMessage({type: 'dewprobe-request', what: 'open-tab', url: '\(clicked.absoluteString)'}, '*'), true)")
+        try await ctx.waitUntil("a page right after the person opened the extension comes at once", timeout: 10) { isPage(clicked) }
+        ctx.expect(!isPage(target), "the earlier one still waits")
+        extensions.closePopup()
+        await ctx.sleep(0.8)
+        ctx.expect(!isPage(target), "and still waits while the tour runs")
+        ctx.expect(folderPageTabs().isEmpty, "no folder page while the tour runs")
+      }
+
+      // The tour is over: the extension's page comes behind, the folder page in front, at once.
+      hints.send(.tourSkip)
+      try await ctx.waitUntil("the folder page in front once the tour is over", timeout: 10) {
+        !hints.isTourRunning && app.currentWorkspace?.primaryTab?.dewPage == .unpackedExtensions
+      }
+      try await ctx.waitUntil("the extension's page is a page", timeout: 5) { isPage(target) }
+      if let later { ctx.expect(app.library.workspaces.flatMap(\.tabs).filter { $0.url == later }.count == 1, "the later page once") }
+      ctx.expect(app.runtime.heldChromeMadeTabs.isEmpty, "nothing waits any more")
+      ctx.expect(extensions.unpackedRecord.openedAfterSetup, "the folder page remembered as opened")
+      ctx.expect(!pages.isArmed && pages.savedPages.isEmpty, "nothing kept for later")
+      _ = try await ctx.visibleControl("unpacked.list", in: w, "the folder page's rows", timeout: 5)
+      await ctx.sleep(0.5)
+      ctx.capture(w, "extension-pages-tour-over-folder-page-in-front")
+    }
+
+    // The ✓ on three rows (real hover and clicks) brings "Mark pages done faster" as a sidebar footer strip with
+    // the Done key; the window's keyboard focus is what it was, and clicking its ✓ counts as "Got it!".
     s.test("tips: three ✓ clicks bring the Done key's hint in the sidebar footer, the keyboard stays where it was, ✓ retires it",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()

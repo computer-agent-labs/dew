@@ -4298,6 +4298,10 @@ public final class TabRuntime {
 
   fileprivate func activationRequested(_ browser: any BrowserHandle, _ reason: ActivationReason) {
     guard !quitting else { return }
+    // A held page just let go behind: Chrome's ask to bring it forward as it's shown isn't the person's.
+    let now = Date()
+    releasedBehind = releasedBehind.filter { $0.value > now }
+    if releasedBehind[registeredID(of: browser)] != nil { return }
     guard let tab = tab(for: browser) else { extensionWindowWantsFront(browser); return }
     // An extension's popup window sent to a mini-window comes forward there, not as the main window's placeholder.
     if extensionWindowPages.contains(tab.id), tab.liveState.miniWindowID != nil {
@@ -4420,7 +4424,73 @@ public final class TabRuntime {
     ws.liveState.focusedOn = tab.displayInSideView ? .secondary : .primary
   }
 
-  fileprivate func unparented(_ browser: any BrowserHandle, disposition: OpenDisposition) {
+  // MARK: Pages Chrome opens by itself, held
+
+  /// A tab Chrome made by itself, waiting: alive in the engine, not a page yet (`fateOfChromeMadeTab`; a pop-up window
+  /// never waits).
+  public struct HeldChromeMadeTab {
+    public let browser: any BrowserHandle
+    public let heldAt: Date
+  }
+
+  /// What becomes of a tab or window Chrome made by itself (an extension's `tabs.create` / `windows.create`).
+  public enum ChromeMadeTabFate: Sendable {
+    /// Shown now: a page, or a window over the page.
+    case show
+    /// Waits, alive, until let go (`releaseHeldChromeMadeTabs`).
+    case hold
+    /// Closed unseen (an imported extension's own welcome page, its data having come over).
+    case close
+  }
+
+  /// What a tab or window Chrome made by itself becomes, when nothing in Dew asked for it (unlike a page's pop-up), by
+  /// how it opens (a pop-up window, a tab). The app: `ExtensionPagesAfterTour`. nil: shown.
+  public var fateOfChromeMadeTab: (@MainActor (any BrowserHandle, OpenDisposition) -> ChromeMadeTabFate)?
+  /// One was held, or let go, closed or gone (the app saves their addresses, for a quit).
+  public var heldChromeMadeTabsChanged: (@MainActor () -> Void)?
+  /// Held, in the order they came.
+  public private(set) var heldChromeMadeTabs: [HeldChromeMadeTab] = []
+  private let heldDelegate = HeldChromeMadeTabDelegate()
+  /// Held pages let go behind, until when: Chrome made them active (an extension's `tabs.create` is active by default)
+  /// and asks to bring their window forward as they're shown, which would put them in front after all.
+  private var releasedBehind: [BrowserID: Date] = [:]
+  private static let releasedBehindAsks: TimeInterval = 3
+
+  /// Shows the held ones `which` picks, in the order they came, as pages behind; with `front`, the first is switched to.
+  /// Returns how many.
+  @discardableResult
+  public func releaseHeldChromeMadeTabs(front: Bool = false, where which: (any BrowserHandle) -> Bool = { _ in true }) -> Int {
+    let going = heldChromeMadeTabs.filter { which($0.browser) }
+    guard !going.isEmpty else { return 0 }
+    heldChromeMadeTabs.removeAll { held in going.contains { $0.browser === held.browser } }
+    for (index, held) in going.enumerated() {
+      held.browser.delegate = nil
+      let disposition: OpenDisposition = front && index == 0 ? .newForegroundTab : .newBackgroundTab
+      unparented(held.browser, disposition: disposition, mayHold: false)
+      if disposition == .newBackgroundTab {
+        releasedBehind[registeredID(of: held.browser)] = Date().addingTimeInterval(Self.releasedBehindAsks)
+      }
+    }
+    heldChromeMadeTabsChanged?()
+    return going.count
+  }
+
+  /// Closes the held ones `which` picks, unseen.
+  public func closeHeldChromeMadeTabs(where which: (any BrowserHandle) -> Bool) {
+    let going = heldChromeMadeTabs.filter { which($0.browser) }
+    guard !going.isEmpty else { return }
+    heldChromeMadeTabs.removeAll { held in going.contains { $0.browser === held.browser } }
+    for held in going { held.browser.close(force: true) }
+    heldChromeMadeTabsChanged?()
+  }
+
+  fileprivate func heldBrowserClosed(_ browser: any BrowserHandle) {
+    let count = heldChromeMadeTabs.count
+    heldChromeMadeTabs.removeAll { $0.browser === browser }
+    if heldChromeMadeTabs.count != count { heldChromeMadeTabsChanged?() }
+  }
+
+  fileprivate func unparented(_ browser: any BrowserHandle, disposition: OpenDisposition, mayHold: Bool = true) {
     // A popup window an extension opens while a popup is up (a password manager's passkey or unlock window during a
     // sign-in popup) shows over that popup, where the person is looking: as a page in the sidebar it was hidden behind
     // it. Its popup's page is the asker; the popup below comes back once the extension closes its window. The same over
@@ -4431,6 +4501,21 @@ public final class TabRuntime {
     // another window): it's that page's sign-in.
     // Over a Peek, it's the Peek's page's: it shows above the Peek, not on the page under it.
     let asker = browser.unparentedOpener.flatMap(askingTab(for:))
+    // Nothing in Dew asked for it (a page's pop-up has its asker): the app may hold it, alive, or close it unseen.
+    if mayHold, asker == nil, !browser.profile.isIncognito, let fate = fateOfChromeMadeTab {
+      switch fate(browser, disposition) {
+      case .show: break
+      case .close:
+        browser.close(force: true)
+        return
+      case .hold:
+        heldDelegate.runtime = self
+        browser.delegate = heldDelegate
+        heldChromeMadeTabs.append(HeldChromeMadeTab(browser: browser, heldAt: Date()))
+        heldChromeMadeTabsChanged?()
+        return
+      }
+    }
     let place = asker.map { (source: $0, peek: BrowserID?.none) } ?? extensionWindowPlace()
     if disposition == .newPopup, let place, mayShow(browser, over: place.source) {
       let source = place.source
@@ -4459,8 +4544,22 @@ public final class TabRuntime {
     // a tab of an extension not allowed in Incognito in a normal window, and as a shared favorite's links do
     // (`BrowserActions.workspace(forLinksOf:)`). Only with no such workspace (a separate profile none is on), or on an
     // engine without the patch, does it load its URL off the record there (`adopt`).
+    let workspace = workspaceForChromeMadePage(browser.profile, hasBrowser: true)
+    let foreground = disposition != .newBackgroundTab
+    // Another workspace is switched to only once the page has Chrome's browser (`openChildTab`).
+    let here = workspace == nil || workspace === library.currentWorkspace
+    if let tab = actions.createTab(in: workspace, url: url, switchToTab: foreground && here) {
+      adopt(browser, for: tab)
+      if foreground, !here { actions.goToTab(tab, userInitiated: false) }
+      if foreground { host?.flushDisplayedTabsImmediately() }
+    }
+  }
+
+  /// Where a page Chrome made in `profile` goes (`unparented`), or one opened again by its address
+  /// (`openChromeMadePage`, `hasBrowser` false).
+  private func workspaceForChromeMadePage(_ profile: ProfileKind, hasBrowser: Bool) -> Workspace? {
     var workspace = library.currentWorkspace
-    switch browser.profile {
+    switch profile {
     case .isolated(let id):
       let onProfile = UUID(uuidString: id).map { uuid in library.workspaces.filter { $0.profileID == uuid && !$0.isPrivate } } ?? []
       if let current = library.currentWorkspace, onProfile.contains(current) {
@@ -4482,22 +4581,28 @@ public final class TabRuntime {
     }
     // Only with Chromium patch 0052: before it, an extension allowed in incognito also opens its tabs from a private page
     // in its kept profile, and those stay private pages (off the record) as before, until the engine carries the patch.
-    if workspace?.isPrivate == true, !browser.profile.isIncognito, engine.extensionsSeePrivatePages {
-      workspace = library.workspaceToOpen(onEngineProfile: browser.profile) ?? (browser.profile == .shared ? actions.ensureQuick() : workspace)
+    // A page opened again by its address (no Chrome browser) never becomes a private page.
+    if workspace?.isPrivate == true, !profile.isIncognito, engine.extensionsSeePrivatePages || !hasBrowser {
+      workspace = library.workspaceToOpen(onEngineProfile: profile) ?? (profile == .shared || !hasBrowser ? actions.ensureQuick() : workspace)
     }
     // Nor in the Agents hub, which holds agents' chats and their pages: the workspace on its profile used last, else
     // Quick, as a shared favorite's links go.
     if let current = workspace, current.isAgents {
-      workspace = library.workspaceToOpen(onEngineProfile: browser.profile) ?? actions.ensureQuick()
+      workspace = library.workspaceToOpen(onEngineProfile: profile) ?? actions.ensureQuick()
     }
-    let foreground = disposition != .newBackgroundTab
-    // Another workspace is switched to only once the page has Chrome's browser (`openChildTab`).
+    return workspace
+  }
+
+  /// A page Chrome made that waited and whose browser went with a quit (`ExtensionPagesAfterTour`): opened again by its
+  /// address, where it would have gone (its profile's workspace; never the Agents hub or a private workspace), behind
+  /// unless `front`.
+  @discardableResult
+  public func openChromeMadePage(_ url: URL, profile: ProfileKind, front: Bool) -> BrowserTab? {
+    let workspace = workspaceForChromeMadePage(profile, hasBrowser: false)
     let here = workspace == nil || workspace === library.currentWorkspace
-    if let tab = actions.createTab(in: workspace, url: url, switchToTab: foreground && here) {
-      adopt(browser, for: tab)
-      if foreground, !here { actions.goToTab(tab, userInitiated: false) }
-      if foreground { host?.flushDisplayedTabsImmediately() }
-    }
+    guard let tab = actions.createTab(in: workspace, url: url, switchToTab: front && here) else { return nil }
+    if front, !here { actions.goToTab(tab, userInitiated: false) }
+    return tab
   }
 
   /// An extension's popup window asked for a size (`chrome.windows.create`, then `chrome.windows.update` or the page's
@@ -5199,4 +5304,17 @@ final class EngineSwitchCover: NSView {
   override func isAccessibilityElement() -> Bool { false }
   override func accessibilityChildren() -> [Any]? { [] }
   override func accessibilityHitTest(_ point: NSPoint) -> Any? { nil }
+}
+
+/// A held page's delegate (`TabRuntime.heldChromeMadeTabs`): it isn't anyone's page yet, so its asks get the safe
+/// answers (`BrowserHandleDelegate`'s defaults); closing itself (`window.close()`, the extension's `tabs.remove`) lets it go.
+@MainActor
+private final class HeldChromeMadeTabDelegate: BrowserHandleDelegate {
+  weak var runtime: TabRuntime?
+  func browserDidRequestClose(_ browser: any BrowserHandle) { browser.close(force: true) }
+  func browserDidClose(_ browser: any BrowserHandle) { runtime?.heldBrowserClosed(browser) }
+  /// Its address (kept for a quit) is known once it loads, and changes as it goes.
+  func browserDidUpdateState(_ browser: any BrowserHandle, changed: BrowserState.Fields) {
+    if changed.contains(.url) { runtime?.heldChromeMadeTabsChanged?() }
+  }
 }

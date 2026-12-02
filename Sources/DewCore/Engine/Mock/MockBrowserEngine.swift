@@ -189,9 +189,11 @@ public final class MockBrowserEngine: BrowserEngine {
   /// `opener`: the page the engine made it for (FedCM's sign-in pop-up, `BrowserHandle.unparentedOpener`).
   @discardableResult
   public func simulateUnparentedBrowser(url: URL, profile: ProfileKind = .shared, disposition: OpenDisposition = .newForegroundTab,
-                                        size: CGSize? = nil, opener: (any BrowserHandle)? = nil) -> MockBrowserHandle {
+                                        size: CGSize? = nil, opener: (any BrowserHandle)? = nil,
+                                        extensionOpener: ExtensionOpener? = nil) -> MockBrowserHandle {
     let handle = MockBrowserHandle(config: BrowserConfig(initialURL: url, profile: profile), engine: self)
     handle.unparentedOpener = opener
+    handle.extensionOpener = extensionOpener
     browsers[handle.id] = handle
     handle.start()
     if let size { handle.simulatePreferredSize(size) }
@@ -941,6 +943,7 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   /// The page's last picture (`BrowserHandle.lastPicture`), set by tests.
   public var lastPicture: PagePicture?
   public var unparentedOpener: (any BrowserHandle)?
+  public var extensionOpener: ExtensionOpener?
 
   /// The size the page asks to be shown at (an action popup's auto-resize, an extension's popup window resized).
   public func simulatePreferredSize(_ size: CGSize?) {

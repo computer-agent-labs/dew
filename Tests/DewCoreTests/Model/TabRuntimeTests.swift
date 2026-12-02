@@ -1682,6 +1682,73 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(ws.tabs[0].liveState.hasBrowser)
   }
 
+  /// While the app holds them (Set Up and the tour after it), a tab Chrome made by itself waits, alive, not a page; let
+  /// go, the held ones come as pages in the order they came, behind but for the one asked in front. One the app closes
+  /// never shows; the app is told a pop-up window from a tab; a page's pop-up (it has its asker) is never held; one
+  /// closed while held is gone; one picked out is closed.
+  func testChromeMadeTabsWaitWhileHeldThenComeInOrder() throws {
+    let page = openTab("https://a.com")
+    var holding = true
+    var changes = 0
+    runtime.fateOfChromeMadeTab = { browser, disposition in
+      browser.extensionOpener?.extensionID == "moot-at-once" ? .close : holding && disposition != .newPopup ? .hold : .show
+    }
+    runtime.heldChromeMadeTabsChanged = { changes += 1 }
+
+    let first = engine.simulateUnparentedBrowser(url: URL(string: "https://welcome.example")!)
+    let second = engine.simulateUnparentedBrowser(url: URL(string: "chrome-extension://abc/start.html")!)
+    let gone = engine.simulateUnparentedBrowser(url: URL(string: "https://gone.example")!)
+    let moot = engine.simulateUnparentedBrowser(url: URL(string: "https://moot.example")!)
+    XCTAssertEqual(ws.tabs.count, 1, "nothing becomes a page while held")
+    XCTAssertEqual(runtime.heldChromeMadeTabs.map { $0.browser.id }, [first.id, second.id, gone.id, moot.id])
+    XCTAssertGreaterThanOrEqual(changes, 4, "each hold is told")
+
+    // An imported extension's own page, its data come over: closed unseen.
+    let closed = engine.simulateUnparentedBrowser(url: URL(string: "https://closed.example")!,
+                                                  extensionOpener: ExtensionOpener(extensionID: "moot-at-once", byClick: false, isTagged: true))
+    XCTAssertTrue(closed.isClosed, "closed unseen")
+    XCTAssertFalse(runtime.heldChromeMadeTabs.contains { $0.browser === closed })
+
+    // An extension's pop-up window, nothing in Dew asking: the app is told it's a pop-up window (it shows it).
+    let window = engine.simulateUnparentedBrowser(url: URL(string: "https://unlock.example")!, disposition: .newPopup)
+    XCTAssertFalse(runtime.heldChromeMadeTabs.contains { $0.browser === window }, "its pop-up window, told apart from a tab")
+
+    // Asked for by a page (its pop-up's asker): never held.
+    let popup = engine.simulateUnparentedBrowser(url: URL(string: "https://accounts.example")!, disposition: .newPopup,
+                                                 opener: runtime.browser(for: page))
+    XCTAssertFalse(runtime.heldChromeMadeTabs.contains { $0.browser === popup })
+
+    gone.close(force: true)
+    XCTAssertFalse(runtime.heldChromeMadeTabs.contains { $0.browser === gone }, "closed while held: gone")
+    runtime.closeHeldChromeMadeTabs { $0 === moot }
+    XCTAssertFalse(runtime.heldChromeMadeTabs.contains { $0.browser === moot })
+
+    holding = false
+    XCTAssertEqual(runtime.releaseHeldChromeMadeTabs(front: true), 2)
+    XCTAssertTrue(runtime.heldChromeMadeTabs.isEmpty)
+    let hosts = ws.tabs.compactMap { $0.url?.absoluteString }
+    let welcome = try XCTUnwrap(hosts.firstIndex(of: "https://welcome.example"))
+    let start = try XCTUnwrap(hosts.firstIndex(of: "chrome-extension://abc/start.html"))
+    XCTAssertFalse(hosts.contains("https://gone.example") || hosts.contains("https://moot.example"))
+    XCTAssertTrue(runtime.browser(for: ws.tabs[welcome]) === first, "the extension's own tab, not a copy")
+    XCTAssertTrue(runtime.browser(for: ws.tabs[start]) === second)
+    XCTAssertTrue(ws.primaryTab === ws.tabs[welcome], "the first one in front, the rest behind")
+
+    // One let go behind stays there when Chrome asks to bring its window forward as it's shown.
+    holding = true
+    let behind = engine.simulateUnparentedBrowser(url: URL(string: "https://behind.example")!)
+    holding = false
+    XCTAssertEqual(runtime.releaseHeldChromeMadeTabs(), 1)
+    let behindPage = try XCTUnwrap(ws.tabs.first { $0.url?.host() == "behind.example" })
+    behind.delegate?.browser(behind, requestsActivation: .pageFocus)
+    XCTAssertTrue(ws.primaryTab === ws.tabs[welcome], "still behind")
+    XCTAssertFalse(ws.primaryTab === behindPage)
+
+    // Not held any more: straight to a page.
+    engine.simulateUnparentedBrowser(url: URL(string: "https://later.example")!)
+    XCTAssertTrue(ws.tabs.contains { $0.url?.host() == "later.example" })
+  }
+
   /// An extension's tab (`chrome.tabs.create`) while the Agents hub is current never lands in the hub, which holds
   /// agents' chats and their pages: it goes to the ordinary workspace used last, switched to unless opened in the
   /// background, else Quick, where pages without a home go.

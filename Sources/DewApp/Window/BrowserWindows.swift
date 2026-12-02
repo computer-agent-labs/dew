@@ -590,6 +590,8 @@ final class BrowserWindows {
 
   /// Quitting: the windows open now are what the next launch reopens.
   func prepareForQuit() {
+    // The engine closing the pages waiting for the tour as it shuts down isn't them going: they're kept as they are.
+    services.extensionPagesAfterTour?.stopSaving()
     for entry in entries where !entry.app.isClosed { entry.controller?.flushPendingFrameSave() }
     saveWindows()
     quitting = true

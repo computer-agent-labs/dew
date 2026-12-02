@@ -1374,12 +1374,15 @@ final class HintSystem {
   /// Returns whether the tour runs.
   @discardableResult
   func setupFinished(cohort: TourCohort, tour: Bool, dewAgentSetup: Bool = false) -> Bool {
-    guard isEnabled, let services else { return false }
-    let tours = tour && services.preferences.enableNudges
+    guard isEnabled, services != nil else { return false }
+    let tours = toursAfterSetup(tour)
     if tours { defaults.set(dewAgentSetup, forKey: Self.dewAgentSetupKey) }
     send(.setupFinished(cohort: cohort, tour: tours))
     return tours
   }
+
+  /// Whether Set Up ending with `tour` asked starts the tour (`setupFinished`): Tips working and on.
+  func toursAfterSetup(_ tour: Bool) -> Bool { isEnabled && tour && services?.preferences.enableNudges == true }
 
   /// Help › Restart walkthrough, and the Restart walkthrough command: the tour again, whatever Tips are set to.
   func restartTour(cohort: TourCohort? = nil) {

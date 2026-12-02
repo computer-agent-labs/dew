@@ -224,10 +224,11 @@ final class OnboardingSystem {
       app.backend?.account.finishedSetup()
       app.onboarding = nil
       app.refreshDisplayedTabs(immediately: true)
-      // The other browser's extensions from folders: their page, once ("Open the page once"). At once, so the window
-      // grows showing the page it lands on: opened after the growth, it took the growing page's place and the sidebar
-      // jumped to its row, for no less frame time.
-      app.commandSystem?.extensions?.openUnpackedExtensionsPageAfterSetup()
+      // The other browser's extensions from folders: their page, once ("Open the page once"), and the pages extensions
+      // opened by themselves meanwhile (`ExtensionPagesAfterTour`). With no tour to come, at once, so the window grows
+      // showing the page it lands on: opened after the growth, it took the growing page's place and the sidebar jumped
+      // to its row, for no less frame time. With one, once the tour is over: under its cards, it was the first page.
+      app.services.extensionPagesAfterTour.setupEnded(tourComes: self?.tourComesAfterSetup ?? false)
       // What else comes after setup waits for the window to stand at its frame: in the card's 0.5 s growth it took frames.
       app.afterWelcomeCardGoes { [weak app] in app?.offerSigmaOSDataIfNeeded() }
     }
@@ -355,6 +356,9 @@ final class OnboardingSystem {
     return cohort
   }
 
+  /// Set Up is ending with a tour to come (`finish`), read by `onFinished`.
+  private var tourComesAfterSetup = false
+
   private func finish() {
     cachedLaunchState = nil
     LaunchPrefetch.clearOnboardingState()
@@ -363,13 +367,17 @@ final class OnboardingSystem {
     installDewAdBlocker()
     let setsUp = offersSetup && setUpWithDew
     let broughtSpaces = currentImportBroughtSpaces ?? false
+    tourComesAfterSetup = app?.hints?.toursAfterSetup(startsWalkthroughOnCompletion) ?? false
     onFinished()
     let cohort: TourCohort = broughtSpaces ? .imported : .fresh
     let walks = startsWalkthroughOnCompletion
     guard let app else { return }
     guard setsUp, let setUpWithDew = AppExtras.onboarding?.setUpWithDew(app) else {
       // The tour once the window has grown to the browser (its card and rings in the growth's frames took them).
-      app.afterWelcomeCardGoes { [weak app] in app?.hints?.setupFinished(cohort: cohort, tour: walks, dewAgentSetup: false) }
+      app.afterWelcomeCardGoes { [weak app] in
+        app?.hints?.setupFinished(cohort: cohort, tour: walks, dewAgentSetup: false)
+        app?.services.extensionPagesAfterTour.tourStartAnswered()
+      }
       return
     }
     // The tour first, with Set Up with Dew running out of sight meanwhile, so its result is ready: its plan waits for
@@ -379,6 +387,7 @@ final class OnboardingSystem {
     app.afterWelcomeCardGoes { [weak app] in
       guard let app else { return }
       let tours = app.hints?.setupFinished(cohort: cohort, tour: walks, dewAgentSetup: true) ?? false
+      app.services.extensionPagesAfterTour.tourStartAnswered()
       setUpWithDew(app, tours)
     }
   }
@@ -387,6 +396,7 @@ final class OnboardingSystem {
   func resumeWalkthroughIfWaiting() {
     guard !needsOnboarding, hasPendingWalkthrough else { return }
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+      defer { self?.app?.services.extensionPagesAfterTour.check() }
       guard let self, let cohort = self.consumePendingWalkthroughCohort() else { return }
       guard self.app?.hints?.ledger.setupFinished != true else { return }
       self.app?.hints?.setupFinished(cohort: cohort, tour: true)

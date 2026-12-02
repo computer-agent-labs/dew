@@ -44,6 +44,10 @@ public extension BrowserHandleDelegate {
   func browser(_ browser: any BrowserHandle, didReceiveScriptMessage name: String, body: String, origin: URL?, isMainFrame: Bool) {}
 }
 
+public extension BrowserHandle {
+  var extensionOpener: ExtensionOpener? { nil }
+}
+
 public extension BrowserEngineDelegate {
   func engine(_ engine: any BrowserEngine, refusesDownloadFrom browser: BrowserID) -> Bool { false }
   func engine(_ engine: any BrowserEngine, destinationFor suggestedFilename: String, mimeType: String) -> URL? { nil }

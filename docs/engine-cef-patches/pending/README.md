@@ -20,7 +20,14 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-Waiting now: none.
+Waiting now:
+
+- `0060-extension-opened-tab-tag.patch`: `OpenTabHelper::OpenTab` (`tabs.create`) and `WindowsCreateFunction`
+  (`windows.create`) tag the new WebContents with the extension's id and the call's user gesture
+  (`extensions::DewSetExtensionOpener` / `DewGetExtensionOpener` in `open_tab_helper.{h,cc}`); one export in 0035's
+  `dew_extension_installs.cc`, `dew_extension_opened_tab_v1(browser_id, out, out_size, &user_gesture)`, reads it. No
+  CEF API change, no feature default changed, nothing stored. Without it the app tells an extension's click by the time
+  (3 s after the person opens that extension in Dew) and holds other pages until the tour is over.
 
 On 2026-12-03: 0057's update (docked DevTools' keys, right-click menu, and per-page own-window mark) and 0058 (form
 dirty cap and synthetic click fast-path) moved to the top level, with the official 158
