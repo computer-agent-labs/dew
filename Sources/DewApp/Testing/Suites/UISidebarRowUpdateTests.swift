@@ -16,6 +16,11 @@ extension UISuites {
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let count = 30
+      // The automatic suspension pass (once a minute) keeps only the 10 most recent hidden pages loaded: one landing
+      // while these load frees 20 of them before they're checked.
+      let suspends = app.runtime.preferences.enableAutomaticPageSuspension
+      app.runtime.preferences.enableAutomaticPageSuspension = false
+      ctx.onCleanup { app.runtime.preferences.enableAutomaticPageSuspension = suspends }
       // Each page sets its title six times 3 ms apart and its favicon among them (`Tests/Fixtures/tabs/row-burst.html`).
       let urls = try (1...count).map { try ctx.fixture("/tabs/row-burst.html", ["n": "\($0)"]) }
       let t = try await ctx.workspace(d, "Row burst", tree: (1...count).map { ("\($0)", []) }, urls: urls)
