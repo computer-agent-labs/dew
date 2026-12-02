@@ -13,8 +13,8 @@ import DewCore
 extension UISuites {
   func addLaunchServicesTests(_ s: E2ESuite) {
     /// The services' steps, in the order they started before.
-    var order = ["services.sync", "services.backend", "services.analytics", "services.hindsight", "services.suspension",
-                 "services.developer", "services.flightRecorder", "services.memoryWatch", "services.agentSweep", "services.connectivity",
+    var order = ["services.sync", "services.backend", "services.analytics", "services.creditWaits", "services.hindsight",
+                 "services.suspension", "services.developer", "services.flightRecorder", "services.memoryWatch", "services.agentSweep", "services.connectivity",
                  "services.historyIndex", "services.fonts", "services.crashLook",
                  "services.dockIcon", "services.missionControl"]
     if QuickSearchHotKey.isEnabled { order.append("services.quickSearchHotKey") }
