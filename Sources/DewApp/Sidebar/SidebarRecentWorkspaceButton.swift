@@ -202,6 +202,11 @@ final class SidebarRecentWorkspaceButton: NSView {
 
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+  /// Every click inside is the button's: the tile inside only draws (it takes none in the bottom bar), so the box
+  /// holding it would take the click, and AppKit would ask that box, not the button, whether a first click in a window
+  /// that isn't key goes through. It doesn't, and with Dew behind another app the click only brought the window forward.
+  override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+
   // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {
     guard let tile else { return }

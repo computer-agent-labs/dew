@@ -1372,6 +1372,17 @@ extension UISuites {
         ctx.expect(E2EViewFrames.frames("workspaceRow.tile.\(homeWS.id.uuidString)", in: w).isEmpty,
                    "recent button does not take the row tile's anchor")
         try await E2EWindowHelpers.captureBothAppearances(ctx, w, "bottom-bar-recent-workspace")
+        // Its tiles' menu on a right-click, and its name in a tooltip above while the pointer rests on it.
+        let centre = NSPoint(x: recent.midX, y: recent.midY)
+        ctx.expect(UISuites.contextMenu(at: centre, in: w).map { !$0.items.isEmpty } == true, "a right-click on it has the workspace's menu")
+        @MainActor func tooltip() -> ToolTipWindow? {
+          w.childWindows?.compactMap { $0 as? ToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
+        }
+        await E2EInput.hover(to: centre, in: w)
+        try await ctx.waitUntil("resting on it shows Back to Home", timeout: 3) {
+          tooltip()?.rows.first?.title.hasPrefix("Back to \(homeWS.displayTitle)") == true
+        }
+        await E2EInput.hover(to: NSPoint(x: w.frame.width * 0.6, y: w.frame.height * 0.5), in: w)
       }
 
       try await ctx.step("clicking the recent button goes to Home and then offers Work") {
