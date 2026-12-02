@@ -27,21 +27,31 @@ final class E2EWindowFilm: @unchecked Sendable {
   /// Clicks (window coordinates, from the bottom left) and keys, with when they happened.
   private var clicks: [(time: TimeInterval, point: NSPoint)] = []
   private var keys: [(time: TimeInterval, label: String)] = []
-  /// The window's size in points, for the frame's scale.
+  /// The filmed part's size in points, for the frame's scale, and where it is in the window (from the bottom left).
   private let size: CGSize
+  private let origin: CGPoint
   private var stopped = false
   private let finished = DispatchSemaphore(value: 0)
   private let directory: URL
   private let start: TimeInterval
 
-  /// Films `window` (and what's above it) into `directory` until `finish`, at most `seconds`.
-  @MainActor init?(window: NSWindow, directory: URL, fps: Double = 15, seconds: TimeInterval = 400) {
+  /// Films `window` (and what's above it) into `directory` until `finish`, at most `seconds`. `alone`: the window by
+  /// itself, at its backing scale, as a capture takes it: what a background run films, its window on a desktop that
+  /// isn't shown (the screen there shows the desktop picture). `part`, with `alone`: only that part of the window (its
+  /// coordinates, from the bottom left), which films far faster than the whole window, for motion that needs every frame.
+  @MainActor init?(window: NSWindow, directory: URL, fps: Double = 15, seconds: TimeInterval = 400, alone: Bool = false,
+                   part: NSRect? = nil) {
     guard Self.createImage != nil, window.windowNumber > 0, let primary = NSScreen.screens.first,
           (try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)) != nil else { return nil }
     self.directory = directory
-    size = window.frame.size
     let onScreen = window.frame
+    let part = alone ? part : nil
+    size = part?.size ?? onScreen.size
+    origin = part?.origin ?? .zero
     let region = CGRect(x: onScreen.minX, y: primary.frame.maxY - onScreen.maxY, width: onScreen.width, height: onScreen.height)
+    let aloneRegion = part.map {
+      CGRect(x: onScreen.minX + $0.minX, y: primary.frame.maxY - (onScreen.minY + $0.maxY), width: $0.width, height: $0.height)
+    } ?? .null
     let windowID = UInt32(window.windowNumber)
     let start = ProcessInfo.processInfo.systemUptime
     self.start = start
@@ -50,7 +60,9 @@ final class E2EWindowFilm: @unchecked Sendable {
       var i = 0
       while !isStopped, ProcessInfo.processInfo.systemUptime - start < seconds {
         // kCGWindowListOptionOnScreenAboveWindow | kCGWindowListOptionIncludingWindow; kCGWindowImageBoundsIgnoreFraming.
-        if let captured = Self.createImage?(region, 1 << 1 | 1 << 3, windowID, 1 << 0)?.takeRetainedValue(),
+        // Alone: kCGWindowListOptionIncludingWindow, at the best resolution (1 << 3).
+        if let captured = (alone ? Self.createImage?(aloneRegion, 1 << 3, windowID, 1 << 0 | 1 << 3)
+                                 : Self.createImage?(region, 1 << 1 | 1 << 3, windowID, 1 << 0))?.takeRetainedValue(),
            let jpeg = NSBitmapImageRep(cgImage: self.withInput(captured, at: ProcessInfo.processInfo.systemUptime))
              .representation(using: .jpeg, properties: [.compressionFactor: 0.8]) {
           let time = ProcessInfo.processInfo.systemUptime
@@ -103,7 +115,7 @@ final class E2EWindowFilm: @unchecked Sendable {
     for click in clicks {
       // A dot where it landed, and a ring spreading out from it and fading.
       let t = CGFloat((time - click.time) / Self.rippleTime)
-      let x = click.point.x * scale, y = click.point.y * scale
+      let x = (click.point.x - origin.x) * scale, y = (click.point.y - origin.y) * scale
       let dot = 6 * scale
       context.setFillColor(NSColor.systemBlue.withAlphaComponent(0.85 * (1 - t)).cgColor)
       context.fillEllipse(in: CGRect(x: x - dot, y: y - dot, width: 2 * dot, height: 2 * dot))
