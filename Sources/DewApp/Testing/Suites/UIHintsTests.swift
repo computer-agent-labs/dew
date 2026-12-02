@@ -1400,7 +1400,7 @@ extension UISuites {
               && E2EViewFrames.frame("workspaceRow.chevron", in: w) == nil
               && hints.tourCard?.hidden == false
               && hints.tourCard?.rowOpen == true
-              && (hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? "").contains("Switch between your workspaces here")
+              && (hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? "").contains(hopRowWords())
           }
           let beat2 = hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? ""
           ctx.expect(beat2.contains(Workspace.quickTitle), "Beat 2 introduces Junk drawer", beat2)
@@ -2614,7 +2614,7 @@ extension UISuites {
       try await wait(ctx, hints, "Hop's Beat 2: the card at rest on the open row", timeout: 6) {
         hints.tourCard?.rowOpen == true && atRest(.workspaceRow)
       }
-      let beat1 = "Click your workspace name", beat2 = "Switch between your workspaces here"
+      let beat1 = "Click your workspace name", beat2 = hopRowWords()
       ctx.expect(words().contains(beat2), "Hop's Beat 2: its words", words())
       let heardBefore = HintPresenter.announced.count
       try await closeWithKey("Hop's Beat 2: the sidebar closed with its key")
@@ -3385,3 +3385,7 @@ extension UISuites {
 
 /// The menu a right-click on a tip opened (`rightClickMenu`).
 @MainActor private final class TipMenuSeen { var menu: NSMenu? }
+/// Hop between them's words on the open row: the list's (the default) or the grid's (`WorkspaceRowLayout`).
+@MainActor private func hopRowWords() -> String {
+  WorkspaceRowLayout.shared.isList ? "Here are your workspaces by name" : "Switch between your workspaces here"
+}

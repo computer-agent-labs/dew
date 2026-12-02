@@ -24,8 +24,8 @@ public struct WorkspaceGridPlan: Equatable, Sendable {
   public var rows = 1
   public var allRows = 1
 
-  /// The list look (a debug variant, `WorkspaceRowLayout`): one workspace a line, its icon and then its name, the
-  /// chip as wide as the row.
+  /// The list look (the default, `WorkspaceRowLayout`): one workspace a line, its icon and then its name, the chip as
+  /// wide as the row.
   public var isList = false
 
   public var isLine: Bool { allRows == 1 && !isList }
@@ -49,10 +49,11 @@ public struct WorkspaceGridPlan: Equatable, Sendable {
   /// One line's height.
   public static let lineHeight: CGFloat = 2 * inset + rowPitch
 
-  // The list: lines 35 pt apart, their 30 pt chips 6 pt in from the panel's sides, top and bottom; six lines in view,
-  // then they scroll (the lines 10 % further apart than the first round's 32, the icons and names
-  // a little bigger, so the chips with them).
-  public static let listPitch: CGFloat = 35
+  // The list: lines 39 pt apart, their 30 pt chips 6 pt in from the panel's sides, top and bottom; six lines in view,
+  // then they scroll (the lines 10 % further apart than an earlier 32, the icons and names a little bigger, so the
+  // chips with them; then, the list the default, 10 % further apart again: 39, whole points, so every line sits on a
+  // whole point and stays sharp at 1x).
+  public static let listPitch: CGFloat = 39
   public static let listCell: CGFloat = 30
   public static let listEdge: CGFloat = 6
   public static let listMaximumRows = 6

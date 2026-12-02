@@ -50,16 +50,15 @@ enum WorkspaceRowSlots {
   }
 }
 
-/// The workspace row's look, a debug variant: the grid (the default), or one workspace a line, its icon and then its
-/// name. Switched with the default `DewWorkspaceRowLayout`
-/// (`defaults write com.dewbrowser.macos DewWorkspaceRowLayout list`, or the launch argument
-/// `-DewWorkspaceRowLayout list`); the E2E captures switch it in place, and the row, reading it in its observation,
-/// lays out again.
+/// The workspace row's look: one workspace a line, its icon and then its name (the default), or the grid of icons.
+/// The grid is kept behind the default `DewWorkspaceRowLayout` (`defaults write com.dewbrowser.macos
+/// DewWorkspaceRowLayout grid`, or the launch argument `-DewWorkspaceRowLayout grid`); the E2E tests switch it in place,
+/// and the row, reading it in its observation, lays out again.
 @MainActor @Observable final class WorkspaceRowLayout {
   static let shared = WorkspaceRowLayout()
   var isList: Bool
 
   init(defaults: UserDefaults = .standard) {
-    isList = defaults.string(forKey: "DewWorkspaceRowLayout") == "list"
+    isList = defaults.string(forKey: "DewWorkspaceRowLayout") != "grid"
   }
 }

@@ -1036,8 +1036,8 @@ extension UISuites {
       }
     }
 
-    // The list look (`WorkspaceRowLayout`, a debug variant): a workspace a line, its icon and then its name, the chips
-    // the row's width 6 pt in from every side; six lines in view, then they scroll. Captured light and dark.
+    // The list look (`WorkspaceRowLayout`, the default): a workspace a line, its icon and then its name, the chips the
+    // row's width 6 pt in from every side; six lines in view, then they scroll. Captured light and dark.
     s.test("workspace row list: a line each, icon then name, the chips the row's width 6 pt in from the sides; six in view, then they scroll",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
@@ -1114,6 +1114,7 @@ extension UISuites {
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
       let row = try ctx.unwrap(app.workspaceRow, "row controller")
+      workspaceRowGrid(ctx, row)
       let start = try ctx.unwrap(app.currentWorkspace, "a current workspace")
       // Enough for more than three rows at up to seven across.
       // Gone again afterwards: other tests list the workspaces (Lazy Search's results).
@@ -1419,6 +1420,7 @@ extension UISuites {
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
       let row = try ctx.unwrap(app.workspaceRow, "row controller")
+      workspaceRowGrid(ctx, row)
       let start = try ctx.unwrap(app.currentWorkspace, "a current workspace")
       // Enough rows that the first scrolls wholly out of view once the last is revealed (five at the row's width), gone
       // again afterwards.
@@ -1581,6 +1583,16 @@ extension UISuites {
     if let frame = E2EViewFrames.frame(id, in: window) { return (window, frame) }
   }
   return nil
+}
+
+/// The grid look, for a test of the grid (the list is the default, `WorkspaceRowLayout`): switched in place, the row's
+/// plan asked again, and the switch put back at the end.
+@MainActor func workspaceRowGrid(_ ctx: E2EContext, _ row: WorkspaceRowController) {
+  let layout = WorkspaceRowLayout.shared
+  let wasList = layout.isList
+  layout.isList = false
+  row.planChanged()
+  ctx.onCleanup { layout.isList = wasList; row.planChanged() }
 }
 
 /// The setting on, the sidebar docked and shown (restored after).
