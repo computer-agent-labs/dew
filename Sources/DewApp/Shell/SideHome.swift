@@ -672,15 +672,22 @@ final class DownloadsSide: NSView {
       height += 10
       guard apply else { return height }
       let rowMid = inner.minY + rowHeight / 2
+      let slot = CGRect(x: inner.minX, y: rowMid - 20, width: 40, height: 40)
+      let scale = window?.backingScaleFactor ?? 2
       if let path = shown.destination?.path {
         icon.image = NSWorkspace.shared.icon(forFile: path)
         icon.contentTintColor = nil
-      } else {
-        icon.image = NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: nil)
-        icon.contentTintColor = .secondaryLabelColor
+        icon.imageScaling = .scaleAxesIndependently
+        icon.frame = slot
+      } else if let arrow = SymbolImages.image("arrow.down.circle", imageHeight: 40, color: .secondaryLabelColor, appearance: appearance,
+                                               scale: scale) {
+        // The symbol at the point size whose image is the slot's 40 pt, at its own size on whole pixels: not AppKit's
+        // default-size symbol stretched to the slot.
+        icon.image = NSImage(cgImage: arrow.image, size: arrow.size)
+        icon.contentTintColor = nil
+        icon.imageScaling = .scaleNone
+        icon.frame = Pixel.centred(arrow.size, on: CGPoint(x: slot.midX, y: slot.midY), scale: scale)
       }
-      icon.imageScaling = .scaleAxesIndependently
-      icon.frame = CGRect(x: inner.minX, y: rowMid - 20, width: 40, height: 40)
       let textTop = rowMid - textHeight / 2
       name.frame = CGRect(x: textX - 2, y: textTop, width: textWidth + 4, height: ns.height)
       detail.frame = CGRect(x: textX - 2, y: textTop + ns.height, width: min(ds.width, textWidth + 4), height: ds.height)

@@ -2044,20 +2044,12 @@ final class LazySearch: NSView {
       var x: CGFloat = 16
       if let image = hatImage {
         let scale = window?.backingScaleFactor ?? 2
-        let size = image.size
-        if let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale), bitsPerSample: 8,
-                                      samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) {
-          rep.size = size
-          NSGraphicsContext.saveGraphicsState()
-          NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-          appearance.performAsCurrentDrawingAppearance {
-            Tint.draw(image, in: NSRect(origin: .zero, size: size), color: NSColor.labelColor)
-          }
-          NSGraphicsContext.restoreGraphicsState()
-          hat.contents = rep.cgImage
-          hat.contentsScale = scale
-          hat.frame = Pixel.origin(CGRect(x: x, y: (bounds.height - size.height) / 2, width: size.width, height: size.height), scale: scale)
-          x += size.width + 8
+        // `SymbolImages`' bitmap at its own size on whole pixels; the text after it spaced by the symbol's own width.
+        if let drawn = SymbolImages.image(DewSymbol.incognito.rawValue, pointSize: 13, color: NSColor.labelColor, appearance: appearance, scale: scale) {
+          drawn.apply(to: hat)
+          hat.frame = Pixel.origin(CGRect(x: x, y: (bounds.height - drawn.size.height) / 2, width: drawn.size.width, height: drawn.size.height),
+                                   scale: scale)
+          x += image.size.width + 8
         }
       }
       let ns = name.intrinsicContentSize
@@ -2217,7 +2209,9 @@ final class LazySearch: NSView {
         icon.isHidden = false
         drawn.apply(to: icon)
         icon.contentsScale = scale
-        icon.frame = drawn.frame.offsetBy(dx: x, dy: (height - boxHeight) / 2)
+        // A glyph on whole pixels (a 17 pt box in a 52 pt row starts on a half point).
+        let placed = drawn.frame.offsetBy(dx: x, dy: (height - boxHeight) / 2)
+        icon.frame = glyph.isIconLike ? Pixel.origin(placed, scale: scale) : placed
       } else {
         icon.isHidden = true
       }
@@ -2486,7 +2480,9 @@ extension LazySearch {
         icon.isHidden = false
         drawn.apply(to: icon)
         icon.contentsScale = scale
-        icon.frame = drawn.frame.offsetBy(dx: x, dy: top + (height - boxHeight) / 2)
+        // A glyph on whole pixels (a 17 pt box in a 52 pt row starts on a half point).
+        let placed = drawn.frame.offsetBy(dx: x, dy: top + (height - boxHeight) / 2)
+        icon.frame = glyph.isIconLike ? Pixel.origin(placed, scale: scale) : placed
       } else {
         icon.isHidden = true
       }
@@ -3141,7 +3137,9 @@ extension LazySearch {
           icon.isHidden = false
           drawn.apply(to: icon)
           icon.contentsScale = scale
-          icon.frame = drawn.frame.offsetBy(dx: slot.minX, dy: (height - (isIconLike ? 17 : 20)) / 2)
+          // A glyph on whole pixels.
+          let placed = drawn.frame.offsetBy(dx: slot.minX, dy: (height - (isIconLike ? 17 : 20)) / 2)
+          icon.frame = isIconLike ? Pixel.origin(placed, scale: scale) : placed
         } else {
           icon.isHidden = true
         }

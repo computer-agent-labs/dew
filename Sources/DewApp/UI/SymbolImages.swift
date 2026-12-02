@@ -38,6 +38,10 @@ enum SymbolImages {
 
   private static var cache: [Key: Rendered] = [:]
 
+  /// At most this many bitmaps kept: past it the cache starts again (a symbol is re-rendered in about half a millisecond).
+  /// A walk through every command bar row, recent pages and Lazy Search kept about 300 at 1x or 2x.
+  static let cacheLimit = 1024
+
   private struct InkKey: Hashable {
     var name: String
     var pointSize: CGFloat
@@ -90,6 +94,139 @@ enum SymbolImages {
     return out
   }
 
+  private struct FitKey: Hashable {
+    var name: String
+    var pointSize: CGFloat
+    var weight: CGFloat
+    var box: CGSize
+    var scale: CGFloat
+  }
+
+  /// Each fitted symbol's point size and its ink as drawn there (points from its image's top left, y down).
+  private static var fits: [FitKey: (pointSize: CGFloat, ink: CGRect)] = [:]
+
+  /// `name` fitted to `box` by its ink (`.resizable().aspectRatio(.fit)` on a symbol): AppKit's own bitmap at the point
+  /// size whose ink fits, never a bitmap scaled. AppKit rasterises a symbol on whole pixels of its own image and resamples
+  /// that raster when it's drawn at another size or a fraction of a pixel off, so a symbol scaled to a box came out soft
+  /// (a 1.5 pt stroke over three or four pixels at 1x).
+  /// - The point size starts at `pointSize` times the fit of its ink at `pointSize`, in quarter points, and steps down until
+  ///   the ink fits the box: the rows and columns it covers past 1/8, read at 2x even for a 1x screen (half a pixel: at 1x
+  ///   a curve's outer column is under 1/8, and a disc fitted there came out a pixel wider than its box). So 1x and 2x pick
+  ///   one point size.
+  /// - The bitmap kept is the one at `scale` (made again at 1x); `ink`, where its ink is in it to a fraction of a pixel
+  ///   (points from its top left, y down), for centring it.
+  /// - Found once per symbol, size, weight, box and scale; no bitmap but the one kept stays in the cache.
+  static func fitted(_ name: String, pointSize: CGFloat, weight: NSFont.Weight = .regular, in box: CGSize, color: NSColor,
+                     appearance: NSAppearance, scale: CGFloat) -> (rendered: Rendered, ink: CGRect)? {
+    let key = FitKey(name: name, pointSize: pointSize, weight: weight.rawValue, box: box, scale: scale)
+    if let fit = fits[key] {
+      return image(name, pointSize: fit.pointSize, weight: weight, color: color, appearance: appearance, scale: scale).map { ($0, fit.ink) }
+    }
+    guard box.width > 0, box.height > 0, pointSize > 0 else { return nil }
+    let probe = max(scale, 2)
+    // Measured in opaque black, so the size found doesn't depend on which colour asks first.
+    func measured(_ size: CGFloat, at scale: CGFloat) -> (rendered: Rendered, ink: (whole: CGRect, exact: CGRect))? {
+      render(name, pointSize: size, weight: weight, color: .black, appearance: appearance, scale: scale).flatMap { r in ink(of: r).map { (r, $0) } }
+    }
+    guard let start = measured(pointSize, at: probe)?.ink.whole, start.width > 0, start.height > 0 else { return nil }
+    var size = max(1, ((pointSize * min(box.width / start.width, box.height / start.height)) * 4).rounded(.down) / 4)
+    while let m = measured(size, at: probe) {
+      if m.ink.whole.width <= box.width + 0.001 && m.ink.whole.height <= box.height + 0.001 || size <= 1 {
+        // The bitmap at the screen's scale in the colour asked for, centred by its ink (in black at that scale: the one
+        // measured at 2x).
+        guard let exact = probe == scale ? m.ink.exact : measured(size, at: scale)?.ink.exact,
+              let shown = image(name, pointSize: size, weight: weight, color: color, appearance: appearance, scale: scale) else { return nil }
+        fits[key] = (size, exact)
+        return (shown, exact)
+      }
+      size -= 0.25
+    }
+    return nil
+  }
+
+  /// Where `rendered` has ink, in points from its top left (y down): `whole`, the rows and columns with coverage over 1/8
+  /// (the cutoff scaled by the ink's alpha, as `inkMiddle`'s); `exact`, the same with each edge moved in by how little of
+  /// its outermost row or column is covered. A soft edge row is a whole pixel of `whole`, which at 1x centred a glyph up
+  /// to a pixel off; `exact` reads a curve's tangent column as almost nothing, so a disc fitted by it came out a pixel big.
+  private static func ink(of rendered: Rendered) -> (whole: CGRect, exact: CGRect)? {
+    let image = rendered.image
+    let w = image.width, h = image.height
+    guard w > 0, h > 0 else { return nil }
+    var pixels = [UInt8](repeating: 0, count: w * h * 4)
+    let drew = pixels.withUnsafeMutableBytes { buffer -> Bool in
+      guard let context = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+      context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+      return true
+    }
+    guard drew else { return nil }
+    // Coverage 0...1 of the glyph itself: alpha over the ink's own alpha. Rows run from the picture's top.
+    let full = max(1, 255 * min(1, max(0, rendered.inkAlpha)))
+    var rows = [CGFloat](repeating: 0, count: h), columns = [CGFloat](repeating: 0, count: w)
+    for row in 0..<h {
+      for x in 0..<w {
+        let a = min(1, CGFloat(pixels[(row * w + x) * 4 + 3]) / full)
+        if a > rows[row] { rows[row] = a }
+        if a > columns[x] { columns[x] = a }
+      }
+    }
+    let cutoff: CGFloat = 1.0 / 8
+    guard let top = rows.firstIndex(where: { $0 > cutoff }), let bottom = rows.lastIndex(where: { $0 > cutoff }),
+          let left = columns.firstIndex(where: { $0 > cutoff }), let right = columns.lastIndex(where: { $0 > cutoff }) else { return nil }
+    let minX = CGFloat(left) + 1 - columns[left], maxX = CGFloat(right) + columns[right]
+    let minY = CGFloat(top) + 1 - rows[top], maxY = CGFloat(bottom) + rows[bottom]
+    let s = rendered.scale
+    return (CGRect(x: CGFloat(left) / s, y: CGFloat(top) / s, width: CGFloat(right - left + 1) / s, height: CGFloat(bottom - top + 1) / s),
+            CGRect(x: minX / s, y: minY / s, width: max(0, maxX - minX) / s, height: max(0, maxY - minY) / s))
+  }
+
+  private struct HeightKey: Hashable {
+    var name: String
+    var height: CGFloat
+    var weight: CGFloat
+  }
+
+  private static var heights: [HeightKey: CGFloat] = [:]
+
+  /// The point size at which `name`'s image is `height` tall, or the closest to it (in quarter points): for a symbol
+  /// shown at a given height (a badge, a hat), drawn at its own size rather than scaled to it. AppKit sizes a symbol's
+  /// image in whole points, so the size the image's growth predicts is checked a point either side, quarter by
+  /// quarter (one guess put a 14 pt hat at 13). Only images are made, nothing drawn; kept per symbol, height and
+  /// weight. Nil for an unknown symbol.
+  static func pointSize(_ name: String, imageHeight height: CGFloat, weight: NSFont.Weight = .regular) -> CGFloat? {
+    let key = HeightKey(name: name, height: height, weight: weight.rawValue)
+    if let known = heights[key] { return known }
+    guard height > 0, let probe = symbolImage(name, pointSize: height, weight: weight), probe.size.height > 0 else { return nil }
+    let guess = max(1, (height * height / probe.size.height * 4).rounded() / 4)
+    var best = (size: guess, off: CGFloat.infinity)
+    for step in -4...4 {
+      let size = guess + CGFloat(step) / 4
+      guard size >= 1, let image = symbolImage(name, pointSize: size, weight: weight) else { continue }
+      let off = abs(image.size.height - height)
+      // The closest height; between equals, the size nearer the guess.
+      if off < best.off - 0.001 || abs(off - best.off) <= 0.001 && abs(size - guess) < abs(best.size - guess) { best = (size, off) }
+    }
+    heights[key] = best.size
+    return best.size
+  }
+
+  /// `name` whose image is `height` tall (`pointSize(_:imageHeight:)`), as `image` draws it: a badge or a hat shown at a
+  /// height, at its own size, not a bitmap of another size scaled to it. Its size is whole pixels, about `height` tall.
+  /// For a symbol (an SF Symbol or one of Dew's symbol sets): another of Dew's images takes no point size, and comes out
+  /// at its own.
+  static func image(_ name: String, imageHeight height: CGFloat, weight: NSFont.Weight = .regular, color: NSColor,
+                    appearance: NSAppearance, scale: CGFloat) -> Rendered? {
+    pointSize(name, imageHeight: height, weight: weight).flatMap {
+      image(name, pointSize: $0, weight: weight, color: color, appearance: appearance, scale: scale)
+    }
+  }
+
+  /// The symbol (an SF Symbol, else one of Dew's own: `DewSymbol`, DewCore's catalog) at `pointSize` and `weight`.
+  private static func symbolImage(_ name: String, pointSize: CGFloat, weight: NSFont.Weight) -> NSImage? {
+    (NSImage(systemSymbolName: name, accessibilityDescription: nil) ?? DewImage.nsImage(named: name))?
+      .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight, scale: .medium))
+  }
+
   /// `name` at `pointSize` in `color`, resolved in `appearance`; nil for an unknown symbol.
   static func image(_ name: String, pointSize: CGFloat, weight: NSFont.Weight = .regular, color: NSColor,
                     appearance: NSAppearance, scale: CGFloat) -> Rendered? {
@@ -101,18 +238,39 @@ enum SymbolImages {
       guard let mark = DewMarkImage.image(points: side, appearance: appearance, scale: scale) else { return nil }
       return Rendered(image: mark, size: CGSize(width: side, height: side), scale: scale, isPicture: true)
     }
+    let key = key(name, pointSize: pointSize, weight: weight, color: color, appearance: appearance, scale: scale)
+    if let cached = cache[key] { return cached }
+    guard let rendered = render(name, pointSize: pointSize, weight: weight, color: color, appearance: appearance, scale: scale) else { return nil }
+    store(rendered, key: key)
+    return rendered
+  }
+
+  private static func key(_ name: String, pointSize: CGFloat, weight: NSFont.Weight, color: NSColor, appearance: NSAppearance,
+                          scale: CGFloat) -> Key {
+    let resolved = resolve(color, in: appearance)
+    return Key(name: name, pointSize: pointSize, weight: weight.rawValue,
+               color: "\(resolved.redComponent),\(resolved.greenComponent),\(resolved.blueComponent),\(resolved.alphaComponent)",
+               scale: scale)
+  }
+
+  private static func resolve(_ color: NSColor, in appearance: NSAppearance) -> NSColor {
     var resolved = color
     appearance.performAsCurrentDrawingAppearance { resolved = color.usingColorSpace(.extendedSRGB) ?? color }
-    let key = Key(name: name, pointSize: pointSize, weight: weight.rawValue,
-                  color: "\(resolved.redComponent),\(resolved.greenComponent),\(resolved.blueComponent),\(resolved.alphaComponent)",
-                  scale: scale)
-    if let cached = cache[key] { return cached }
+    return resolved
+  }
+
+  private static func store(_ rendered: Rendered, key: Key) {
+    if cache.count >= cacheLimit { cache.removeAll(keepingCapacity: true) }
+    cache[key] = rendered
+  }
+
+  /// `name` at `pointSize` drawn into a bitmap of its own, not kept (`image` keeps it).
+  private static func render(_ name: String, pointSize: CGFloat, weight: NSFont.Weight, color: NSColor, appearance: NSAppearance,
+                             scale: CGFloat) -> Rendered? {
+    let resolved = resolve(color, in: appearance)
     // Monochrome: one colour over the whole glyph, its cut-outs left clear (a one-colour palette painted every layer:
     // `questionmark.circle.fill` came out a plain disc with no "?").
-    let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight, scale: .medium)
-    // An SF Symbol, else one of Dew's own (`DewSymbol`, DewCore's catalog: Dew Agent's sparkle).
-    guard let symbol = (NSImage(systemSymbolName: name, accessibilityDescription: nil) ?? DewImage.nsImage(named: name))?
-      .withSymbolConfiguration(config) else { return nil }
+    guard let symbol = symbolImage(name, pointSize: pointSize, weight: weight) else { return nil }
     symbol.isTemplate = true
     let size = symbol.size
     // The bitmap is whole pixels, the symbol drawn in it at the screen's scale from its bottom left, and its size (what a
@@ -121,7 +279,8 @@ enum SymbolImages {
     // size was resampled twice.
     let pixels = CGSize(width: (size.width * scale).rounded(.up), height: (size.height * scale).rounded(.up))
     let pixelSize = CGSize(width: pixels.width / scale, height: pixels.height / scale)
-    guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(pixels.width), pixelsHigh: Int(pixels.height),
+    guard pixels.width > 0, pixels.height > 0,
+          let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(pixels.width), pixelsHigh: Int(pixels.height),
                                      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                      colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
     rep.size = pixelSize
@@ -133,9 +292,7 @@ enum SymbolImages {
     }
     NSGraphicsContext.restoreGraphicsState()
     guard let cg = rep.cgImage else { return nil }
-    let rendered = Rendered(image: cg, size: pixelSize, scale: scale, inkAlpha: resolved.alphaComponent)
-    cache[key] = rendered
-    return rendered
+    return Rendered(image: cg, size: pixelSize, scale: scale, inkAlpha: resolved.alphaComponent)
   }
 }
 

@@ -275,7 +275,9 @@ final class CheatSheet: NSView {
     let iconSize = searchIcon.image?.size ?? CGSize(width: 15, height: 15)
     let contentHeight = max(fieldHeight, iconSize.height)
     searchBox.frame = CGRect(x: inset, y: y, width: width, height: contentHeight + 16)
-    searchIcon.frame = CGRect(x: 8, y: 8 + (contentHeight - iconSize.height) / 2, width: iconSize.width, height: iconSize.height)
+    // The symbol at its own size on whole pixels (AppKit resamples a symbol drawn a fraction of a pixel off).
+    searchIcon.frame = Pixel.origin(CGRect(x: 8, y: 8 + (contentHeight - iconSize.height) / 2, width: iconSize.width, height: iconSize.height),
+                                    scale: window?.backingScaleFactor ?? 2)
     let textX = searchIcon.frame.maxX + 8
     search.frame = CGRect(x: textX, y: 8 + (contentHeight - fieldHeight) / 2, width: max(0, width - textX - 5), height: fieldHeight)
     y = searchBox.frame.maxY

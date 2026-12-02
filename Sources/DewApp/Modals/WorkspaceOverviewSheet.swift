@@ -698,7 +698,13 @@ final class WorkspaceOverviewSheet: NSView {
   }
 
   /// Dew's own symbol (`DewImage.symbol`) `height` tall at its aspect, as the sidebar's title draws the hat.
+  /// `SymbolImages`' bitmap at the point size whose image is that tall (its size whole pixels), not a bitmap of another
+  /// size scaled to it. Every caller passes a symbol set (an image that isn't one would come out at its own size); the
+  /// scaled draw below is for a name `SymbolImages` doesn't know.
   static func dewSymbol(_ symbol: DewSymbol, height: CGFloat, color: NSColor, appearance: NSAppearance, scale: CGFloat) -> (image: CGImage, size: CGSize)? {
+    if let drawn = SymbolImages.image(symbol.rawValue, imageHeight: height, color: color, appearance: appearance, scale: scale) {
+      return (drawn.image, drawn.size)
+    }
     guard let image = DewImage.nsImage(named: symbol.rawValue) else { return nil }
     let aspect = image.size.width / max(1, image.size.height)
     let size = CGSize(width: height * aspect, height: height)
@@ -721,7 +727,8 @@ final class WorkspaceOverviewSheet: NSView {
       return 0
     }
     image.apply(to: layer)
-    layer.frame = CGRect(x: x, y: midY - image.size.height / 2, width: image.size.width, height: image.size.height)
+    // On whole pixels: a symbol a fraction of a pixel off is resampled.
+    layer.frame = Pixel.origin(CGRect(x: x, y: midY - image.size.height / 2, width: image.size.width, height: image.size.height), scale: scale)
     return image.size.width
   }
 
@@ -1878,7 +1885,7 @@ extension WorkspaceOverviewSheet {
                                                                     appearance: appearance, scale: scale) {
         hat.contents = drawn.image
         hat.contentsScale = scale
-        hat.frame = CGRect(x: x, y: midY - drawn.size.height / 2, width: drawn.size.width, height: drawn.size.height)
+        hat.frame = Pixel.origin(CGRect(x: x, y: midY - drawn.size.height / 2, width: drawn.size.width, height: drawn.size.height), scale: scale)
         hat.opacity = Float(lineAlpha)
         x += drawn.size.width + 5
       }
@@ -2042,7 +2049,8 @@ extension WorkspaceOverviewSheet {
       if let drawn {
         glyph.contents = drawn.image
         glyph.contentsScale = scale
-        glyph.frame = CGRect(x: (bounds.width - drawn.size.width) / 2, y: y, width: drawn.size.width, height: drawn.size.height)
+        glyph.frame = Pixel.origin(CGRect(x: (bounds.width - drawn.size.width) / 2, y: y, width: drawn.size.width, height: drawn.size.height),
+                                   scale: scale)
         y += drawn.size.height + 2 + 5
       }
       let tw = min(ts.width, width + 4)
@@ -2432,7 +2440,7 @@ extension WorkspaceOverviewSheet {
         glyph.isHidden = false
         let w = WorkspaceOverviewSheet.place(glyph, symbol: folder.icon ?? "folder.fill", pointSize: 12, weight: .medium, color: colors.accent,
                                             x: 0, midY: midY, appearance: appearance, scale: scale)
-        glyph.frame.origin.x = box.midX - w / 2
+        glyph.frame.origin.x = Pixel.round(box.midX - w / 2, scale: scale)
       }
       let cw = count.intrinsicContentSize.width - 4
       let x = box.maxX + 8
@@ -2509,8 +2517,8 @@ extension WorkspaceOverviewSheet {
         // On the text's baseline (`HStack(alignment: .firstTextBaseline)`): its middle on the capitals' middle.
         let font = label.font ?? .systemFont(ofSize: 12, weight: .semibold)
         let baseline = midY - label.intrinsicContentSize.height / 2 + font.ascender
-        glyph.frame = CGRect(x: label.frame.maxX - 2 + 5, y: baseline - font.capHeight / 2 - image.size.height / 2, width: image.size.width,
-                             height: image.size.height)
+        glyph.frame = Pixel.origin(CGRect(x: label.frame.maxX - 2 + 5, y: baseline - font.capHeight / 2 - image.size.height / 2,
+                                          width: image.size.width, height: image.size.height), scale: image.scale)
       }
     }
   }

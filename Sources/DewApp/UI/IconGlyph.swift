@@ -165,7 +165,7 @@ enum IconGlyph {
       guard let image = NSImage.symbol(named: symbol)?.withSymbolConfiguration(config) else { return nil }
       let tint = style.color ?? .labelColor
       if style.templateRendering {
-        return fitted(image, in: box, tint: tint, appearance: appearance, scale: scale, glyph: inkBounds(image, key: "\(symbol)|\(style.fontSize)|\(style.weight.rawValue)", appearance: appearance))
+        return fittedSymbol(symbol, style, box: box, tint: tint, appearance: appearance, scale: scale)
       }
       return natural(image, box: box, tint: tint, appearance: appearance, scale: scale,
                      symbol: SymbolImages.image(symbol, pointSize: style.fontSize, weight: style.weight, color: tint, appearance: appearance, scale: scale))
@@ -180,8 +180,10 @@ enum IconGlyph {
     // size drew Settings' AI tab glyph 18 × 19 px against the reference capture's 21 × 21 at 19 pt medium; measured
     // 19 Nov).
     if let symbol = image.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: style.fontSize, weight: style.weight)) {
-      return natural(symbol, box: CGSize(width: style.size, height: style.height), tint: style.color ?? .labelColor,
-                     appearance: appearance, scale: scale)
+      // `SymbolImages`' own bitmap of it (its catalog's symbols too), drawn on whole pixels, not a tinted copy drawn again.
+      let tint = style.color ?? .labelColor
+      return natural(symbol, box: CGSize(width: style.size, height: style.height), tint: tint, appearance: appearance, scale: scale,
+                     symbol: SymbolImages.image(name, pointSize: style.fontSize, weight: style.weight, color: tint, appearance: appearance, scale: scale))
     }
     // At the font's size (the catalog's symbols are drawn as text would be), never scaled to the box.
     let height = style.fontSize * 1.2
@@ -218,25 +220,28 @@ enum IconGlyph {
     return Drawn(image: drawn.image, frame: frame, scale: scale, symbol: symbol)
   }
 
-  /// Fitted in the box, keeping its aspect. `glyph`: the part of the image that fits (a symbol's drawn bounds, in the
-  /// image's points): a resizable SF Symbol's glyph itself is fitted to the box, not its image with the padding round
-  /// it nor its alignment rect (a command row's `arrow.down.circle`, `arrow.clockwise` and `chevron.left` are each
-  /// 17 pt tall in their 20 × 17 box, measured: not 15 as the image, nor 18-20 as the alignment rect); the padding
-  /// overflows the box.
-  private static func fitted(_ image: NSImage, in box: CGSize, tint: NSColor?, appearance: NSAppearance, scale: CGFloat,
-                             glyph: CGRect? = nil) -> Drawn? {
+  /// An image (a bundled asset) fitted in the box, keeping its aspect, centred. Symbols are fitted by `fittedSymbol`.
+  private static func fitted(_ image: NSImage, in box: CGSize, tint: NSColor?, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
     let s = image.size
-    let g = glyph.flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil } ?? CGRect(origin: .zero, size: s)
     guard s.width > 0, s.height > 0 else { return nil }
-    let k = min(box.width / g.width, box.height / g.height)
-    // The whole image, placed so its glyph is centred in the box; the canvas grows evenly round the box to hold it.
-    let fit = CGRect(x: (box.width - g.width * k) / 2, y: (box.height - g.height * k) / 2, width: g.width * k, height: g.height * k)
-    let whole = CGRect(x: fit.minX - g.minX * k, y: fit.minY - g.minY * k, width: s.width * k, height: s.height * k)
+    let k = min(box.width / s.width, box.height / s.height)
+    let whole = CGRect(x: (box.width - s.width * k) / 2, y: (box.height - s.height * k) / 2, width: s.width * k, height: s.height * k)
     let dx = max(0, -whole.minX, whole.maxX - box.width), dy = max(0, -whole.minY, whole.maxY - box.height)
     let canvas = CGSize(width: box.width + 2 * ceil(dx), height: box.height + 2 * ceil(dy))
     return render(canvas, box: box, appearance: appearance, scale: scale) { rect in
       draw(image, in: whole.offsetBy(dx: rect.minX, dy: rect.minY), tint: tint)
     }
+  }
+
+  /// A symbol fitted to the box by its ink (`SymbolImages.fitted`: AppKit's bitmap at the point size that fits, never
+  /// scaled), its ink centred in the box and its origin on a pixel. The picture is the symbol's own; a glyph overflowing
+  /// the box overflows it, centred.
+  private static func fittedSymbol(_ name: String, _ style: Style, box: CGSize, tint: NSColor, appearance: NSAppearance,
+                                   scale: CGFloat) -> Drawn? {
+    guard let (symbol, ink) = SymbolImages.fitted(name, pointSize: style.fontSize, weight: style.weight, in: box, color: tint,
+                                                  appearance: appearance, scale: scale) else { return nil }
+    let at = CGPoint(x: halfUp(box.width / 2 - ink.midX, scale: scale), y: halfUp(box.height / 2 - ink.midY, scale: scale))
+    return Drawn(image: symbol.image, frame: CGRect(origin: at, size: symbol.size), scale: scale)
   }
 
   /// `value` on a pixel, a half going up (right, or down the screen), also below zero (a glyph wider than its box):

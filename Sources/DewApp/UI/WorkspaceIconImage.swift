@@ -187,15 +187,21 @@ enum WorkspaceIconImage {
         let k = target / max(1, s.width - 4)
         let fitted = CGSize(width: target, height: (s.height - 2) * k)
         let at = CGPoint(x: IconGlyph.halfUp((box - fitted.width) / 2, scale: scale), y: IconGlyph.halfUp((box - fitted.height) / 2, scale: scale))
-        // The whole image, from the box's top left (y down).
+        // Where the whole image goes, from the box's top left (y down).
         let whole = CGRect(x: at.x - 2 * k, y: at.y - k, width: s.width * k, height: s.height * k)
-        let px = { (v: CGFloat, up: Bool) in ((v * scale).rounded(up ? .up : .down)) / scale }
-        let frame = CGRect(x: min(0, px(whole.minX, false)), y: min(0, px(whole.minY, false)), width: 0, height: 0)
-        let canvas = CGSize(width: max(box, px(whole.maxX, true)) - frame.minX, height: max(box, px(whole.maxY, true)) - frame.minY)
+        // AppKit's own bitmap at the point size that makes the image that size (a symbol's image grows with its point
+        // size), in quarter points, centred where the scaled image was, on whole pixels: never a bitmap scaled to it.
+        let point = max(1, (fontSize * k * 4).rounded() / 4)
+        guard let symbol = SymbolImages.image(name, pointSize: point, weight: weight, color: ink, appearance: appearance, scale: scale) else { return nil }
+        let placed = CGRect(origin: CGPoint(x: IconGlyph.halfUp(whole.midX - symbol.size.width / 2, scale: scale),
+                                            y: IconGlyph.halfUp(whole.midY - symbol.size.height / 2, scale: scale)), size: symbol.size)
+        let frame = CGRect(x: min(0, placed.minX), y: min(0, placed.minY), width: 0, height: 0)
+        let canvas = CGSize(width: max(box, placed.maxX) - frame.minX, height: max(box, placed.maxY) - frame.minY)
         guard let drawn = render(canvas, box: canvas, appearance: appearance, scale: scale, { rect in
           // The picture's y runs up.
-          Tint.draw(image, in: CGRect(x: rect.minX + whole.minX - frame.minX, y: rect.maxY - (whole.minY - frame.minY) - whole.height,
-                                          width: whole.width, height: whole.height), color: ink)
+          NSGraphicsContext.current?.cgContext.draw(symbol.image, in: CGRect(x: rect.minX + placed.minX - frame.minX,
+                                                                              y: rect.maxY - (placed.minY - frame.minY) - placed.height,
+                                                                              width: placed.width, height: placed.height))
         }) else { return nil }
         return Drawn(image: drawn.image, frame: CGRect(origin: frame.origin, size: canvas), scale: scale)
       }
@@ -225,6 +231,20 @@ enum WorkspaceIconImage {
     case .custom(let symbol):
       guard let image = DewImage.nsImage(named: symbol.rawValue) else { return nil }
       let height = fontSize * 1.2
+      // `SymbolImages`' bitmap at the point size whose image is that tall, centred on whole pixels, not a bitmap scaled to
+      // it. (It takes any of Dew's own images: one that isn't a symbol set, as the Tidy broom's art, would come out at its
+      // own size, not the height. No workspace icon is one; the scaled draw below is for a name it doesn't know.)
+      if let drawn = SymbolImages.image(symbol.rawValue, imageHeight: height, weight: weight, color: ink, appearance: appearance, scale: scale) {
+        let at = CGPoint(x: IconGlyph.halfUp((box - drawn.size.width) / 2, scale: scale), y: IconGlyph.halfUp((box - drawn.size.height) / 2, scale: scale))
+        let frame = CGRect(x: min(0, at.x), y: min(0, at.y), width: max(box, at.x + drawn.size.width) - min(0, at.x),
+                           height: max(box, at.y + drawn.size.height) - min(0, at.y))
+        return render(frame.size, box: frame.size, appearance: appearance, scale: scale) { rect in
+          // The picture's y runs up.
+          NSGraphicsContext.current?.cgContext.draw(drawn.image, in: CGRect(x: rect.minX + at.x - frame.minX,
+                                                                           y: rect.maxY - (at.y - frame.minY) - drawn.size.height,
+                                                                           width: drawn.size.width, height: drawn.size.height))
+        }.map { Drawn(image: $0.image, frame: frame, scale: scale) }
+      }
       let size = CGSize(width: image.size.width * height / max(1, image.size.height), height: height)
       return render(CGSize(width: max(box, ceil(size.width)), height: max(box, ceil(size.height))), box: boxSize, appearance: appearance,
                     scale: scale) { rect in

@@ -608,10 +608,8 @@ enum HintGlassKey {
     let box = face.insetBy(dx: m.room, dy: m.room)
     switch KeyGlyph.face(for: key) {
     case .symbol(let symbol):
-      guard let image = symbolImage(symbol, pointSize: m.glyph, weight: .semibold) else { return }
-      let rect = CGRect(x: face.midX - image.size.width / 2, y: box.midY - image.size.height / 2, width: image.size.width,
-                        height: image.size.height)
-      HintArt.drawTinted(image, in: rect, color: ink)
+      HintArt.drawSymbol(symbol, pointSize: m.glyph, weight: .semibold, color: ink, centredOn: CGPoint(x: face.midX, y: box.midY),
+                         appearance: NSAppearance(named: dark ? .darkAqua : .aqua)!, scale: scale)
     case .text(let text):
       let font = textFont(text, m)
       let string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink])
@@ -632,15 +630,26 @@ enum HintArt {
     NSImage(cgImage: image, size: rect.size).draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
   }
 
-  /// A template symbol in `color`, upright in the current flipped context.
-  static func drawTinted(_ image: NSImage, in rect: CGRect, color: NSColor) {
-    let tinted = NSImage(size: image.size, flipped: false) { bounds in
-      image.draw(in: bounds)
-      color.set()
-      bounds.fill(using: .sourceAtop)
-      return true
-    }
-    tinted.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+  /// `name` in `color` as `SymbolImages` draws it (AppKit's bitmap at its own size), centred on `centre` on whole pixels,
+  /// upright in the current flipped context; `turned`: a quarter turn clockwise (the ⋯ upright), a turn of whole pixels.
+  /// Not a symbol tinted and then drawn again at a fraction of a pixel, which resampled it soft.
+  static func drawSymbol(_ name: String, pointSize: CGFloat, weight: NSFont.Weight, color: NSColor, centredOn centre: CGPoint,
+                         turned: Bool = false, appearance: NSAppearance, scale: CGFloat) {
+    guard let symbol = SymbolImages.image(name, pointSize: pointSize, weight: weight, color: color, appearance: appearance, scale: scale),
+          let image = turned ? quarterTurn(symbol.image) : symbol.image else { return }
+    let shown = turned ? CGSize(width: symbol.size.height, height: symbol.size.width) : symbol.size
+    drawUpright(image, in: Pixel.centred(shown, on: centre, scale: scale))
+  }
+
+  /// `image` turned a quarter clockwise, pixel for pixel.
+  private static func quarterTurn(_ image: CGImage) -> CGImage? {
+    let w = image.width, h = image.height
+    guard let context = CGContext(data: nil, width: h, height: w, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    context.translateBy(x: 0, y: CGFloat(w))
+    context.rotate(by: -.pi / 2)
+    context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+    return context.makeImage()
   }
 
   /// The shadow of `path` (top-down points in a canvas of `canvas` size) at `alpha`, moved by `offset` (to the nearest
@@ -1209,16 +1218,12 @@ final class HintCardView: NSView {
     check.frame = disc
     check.cornerRadius = 13
     check.backgroundColor = ink.mainFill.cgColor(in: appearance)
-    if let image = HintGlassKey.symbolImage("checkmark", pointSize: 12, weight: .heavy) {
-      let tinted = NSImage(size: disc.size, flipped: false) { bounds in
-        let r = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2, width: image.size.width,
-                       height: image.size.height)
-        image.draw(in: r)
-        ink.mainLabel.resolved(in: appearance).set()
-        r.fill(using: .sourceAtop)
-        return true
+    if let symbol = SymbolImages.image("checkmark", pointSize: 12, weight: .heavy, color: ink.mainLabel, appearance: appearance, scale: scale) {
+      // AppKit's bitmap at its own size, centred in the disc on whole pixels (y up here).
+      let at = CGPoint(x: Pixel.round((disc.width - symbol.size.width) / 2, scale: scale), y: Pixel.round((disc.height - symbol.size.height) / 2, scale: scale))
+      check.contents = Raster.draw(size: disc.size, scale: scale, appearance: appearance) {
+        NSGraphicsContext.current?.cgContext.draw(symbol.image, in: CGRect(origin: at, size: symbol.size))
       }
-      check.contents = tinted.layerContents(forContentsScale: scale)
       check.contentsScale = scale
       check.contentsGravity = .center
     }
@@ -1334,19 +1339,14 @@ private final class HintWordsView: NSView {
         NSGraphicsContext.current?.cgContext.setFillColor(ink.opacity(0.1).cgColor)
         NSGraphicsContext.current?.cgContext.fillPath()
         let done = name == "done"
-        if let image = HintGlassKey.symbolImage(done ? "checkmark" : "ellipsis", pointSize: size, weight: .bold) {
-          let glyph = done ? image : image.rotated(by: -90)
-          let r = CGRect(x: rect.midX - glyph.size.width / 2, y: rect.midY - glyph.size.height / 2, width: glyph.size.width, height: glyph.size.height)
-          HintArt.drawTinted(glyph, in: r, color: ink)
-        }
+        HintArt.drawSymbol(done ? "checkmark" : "ellipsis", pointSize: size, weight: .bold, color: ink, centredOn: CGPoint(x: rect.midX, y: rect.midY),
+                           turned: !done, appearance: effectiveAppearance, scale: scale)
       case .capsule(let rect, let colour):
         colour.setFill()
         NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).fill()
       case .symbol(let name, let rect, let colour, let pointSize, let weight):
-        if let image = HintGlassKey.symbolImage(name, pointSize: pointSize, weight: weight) {
-          let r = CGRect(x: rect.midX - image.size.width / 2, y: rect.midY - image.size.height / 2, width: image.size.width, height: image.size.height)
-          HintArt.drawTinted(image, in: r, color: colour)
-        }
+        HintArt.drawSymbol(name, pointSize: pointSize, weight: weight, color: colour, centredOn: CGPoint(x: rect.midX, y: rect.midY),
+                           appearance: effectiveAppearance, scale: scale)
       }
     }
   }
@@ -1410,23 +1410,6 @@ private extension HintPresenter.Content {
   var stepText: String {
     if case .tour(let model) = self { return "Step \(model.stepIndex) of \(model.stepCount)" }
     return ""
-  }
-}
-
-private extension NSImage {
-  /// The image turned by `degrees` (counterclockwise when positive) about its middle.
-  func rotated(by degrees: CGFloat) -> NSImage {
-    let turned = abs(degrees.truncatingRemainder(dividingBy: 180)) == 90
-    let out = turned ? CGSize(width: size.height, height: size.width) : size
-    return NSImage(size: out, flipped: false) { bounds in
-      let transform = NSAffineTransform()
-      transform.translateX(by: bounds.midX, yBy: bounds.midY)
-      transform.rotate(byDegrees: degrees)
-      transform.translateX(by: -self.size.width / 2, yBy: -self.size.height / 2)
-      transform.concat()
-      self.draw(in: CGRect(origin: .zero, size: self.size))
-      return true
-    }
   }
 }
 
@@ -1804,12 +1787,16 @@ final class HintStripView: NSView {
       if model.icon == "dew.tidyBroom", let broom = DewImage.nsImage(named: DewSymbol.tidyBroom.rawValue) {
         image = broom
         size = CGSize(width: 14, height: 14)
-      } else if let symbol = HintGlassKey.symbolImage(model.icon, pointSize: 12, weight: .semibold) {
-        image = symbol
+      } else if let symbol = SymbolImages.image(model.icon, pointSize: 12, weight: .semibold, color: ink.discInk, appearance: appearance,
+                                                scale: scale) {
+        // AppKit's bitmap of the symbol at its own size, shown 1:1.
+        image = nil
         size = symbol.size
+        symbol.apply(to: icon)
       } else {
         image = nil
         size = .zero
+        icon.contents = nil
       }
       if let image {
         let tinted = NSImage(size: size, flipped: false) { bounds in
@@ -1820,8 +1807,6 @@ final class HintStripView: NSView {
         }
         icon.contents = tinted.layerContents(forContentsScale: scale)
         icon.contentsScale = scale
-      } else {
-        icon.contents = nil
       }
       icon.bounds = CGRect(origin: .zero, size: size)
     }
@@ -1840,7 +1825,9 @@ final class HintStripView: NSView {
       clutter.place(CGRect(x: 0, y: (header - 14) / 2, width: 14, height: 14), color: ink.discInk, appearance: effectiveAppearance)
     } else {
       iconSize = icon.bounds.size
-      icon.frame = CGRect(x: 0, y: ((header - iconSize.height) / 2 * 2).rounded() / 2, width: iconSize.width, height: iconSize.height)
+      // On whole pixels (a half point is half a pixel at 1x).
+      icon.frame = CGRect(x: 0, y: Pixel.round((header - iconSize.height) / 2, scale: window?.backingScaleFactor ?? 2), width: iconSize.width,
+                          height: iconSize.height)
     }
     check.frame = CGRect(x: width - 22, y: 0, width: 22, height: 22)
     let titleX = iconSize.width + 6
@@ -1959,16 +1946,9 @@ final class HintStripCheck: NSView {
       wash.fillColor = palette.accent.opacity(hovering ? 0.34 : 0.22).cgColor(in: appearance)
     }
     let colour = (mastered ? ink.mainLabel : ink.discInk).resolved(in: appearance)
-    if let image = HintGlassKey.symbolImage("checkmark", pointSize: 10.5, weight: .bold) {
-      let tinted = NSImage(size: image.size, flipped: false) { bounds in
-        image.draw(in: bounds)
-        colour.set()
-        bounds.fill(using: .sourceAtop)
-        return true
-      }
-      glyph.contents = tinted.layerContents(forContentsScale: scale)
-      glyph.contentsScale = scale
-      glyph.bounds = CGRect(origin: .zero, size: image.size)
+    if let symbol = SymbolImages.image("checkmark", pointSize: 10.5, weight: .bold, color: colour, appearance: appearance, scale: scale) {
+      symbol.apply(to: glyph)
+      glyph.bounds = CGRect(origin: .zero, size: symbol.size)
     }
     needsLayout = true
   }
@@ -1982,7 +1962,9 @@ final class HintStripCheck: NSView {
     wash.path = path
     // The emboss only on the glass circle; the filled ✓ of a tip just done is flat.
     emboss.update(rect: bounds, cornerRadius: 11, dark: ColorMath.isDark(effectiveAppearance), isOn: !mastered, circle: true)
-    glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
+    // Centred on whole pixels.
+    let at = Pixel.centred(glyph.bounds.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: window?.backingScaleFactor ?? 2)
+    glyph.position = CGPoint(x: at.midX, y: at.midY)
   }
 
   override func viewDidChangeEffectiveAppearance() {

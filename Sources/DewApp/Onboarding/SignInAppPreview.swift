@@ -2098,7 +2098,7 @@ enum PreviewInk {
   /// keeps its marks. (The image's own bitmap shrunk by the layer's trilinear filter averaged thin marks away in the look
   /// thumbnails, about 10 px: Spotify's bars, ChatGPT's knot came out as plain dots.)
   static func picture(_ image: NSImage, points: CGSize, appearance: NSAppearance, scale: CGFloat) -> CGImage? {
-    Raster.draw(size: points, scale: scale, appearance: appearance) {
+    Raster.draw(size: points, scale: scale, appearance: appearance, fill: true) {
       NSGraphicsContext.current?.imageInterpolation = .high
       image.draw(in: CGRect(origin: .zero, size: points), from: .zero, operation: .sourceOver, fraction: 1)
     }

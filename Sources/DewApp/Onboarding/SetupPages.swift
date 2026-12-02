@@ -2014,10 +2014,14 @@ private final class SetupDefaultBrowserContent: SetupBox, SetupFlexible {
       // The green check at the icon's bottom right, 4 pt out.
       let config = NSImage.SymbolConfiguration(pointSize: 22, weight: .regular).applying(NSImage.SymbolConfiguration(paletteColors: [.white, .systemGreen]))
       if let symbol = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil)?.withSymbolConfiguration(config) {
-        let size = symbol.size
-        check.contents = Raster.draw(size: size, scale: scale, appearance: effectiveAppearance) { symbol.draw(in: CGRect(origin: .zero, size: size)) }
+        // Two colours (a palette), so drawn here at its own size; shown 1:1 on whole pixels (`Raster.size`, `Pixel.origin`).
+        check.contents = Raster.draw(size: symbol.size, scale: scale, appearance: effectiveAppearance) {
+          symbol.draw(in: CGRect(origin: .zero, size: symbol.size))
+        }
         check.contentsScale = scale
-        check.frame = CGRect(x: dew.frame.maxX - size.width + 4, y: dew.frame.maxY - size.height + 4, width: size.width, height: size.height)
+        let size = Raster.size(symbol.size, scale: scale)
+        check.frame = Pixel.origin(CGRect(x: dew.frame.maxX - size.width + 4, y: dew.frame.maxY - size.height + 4, width: size.width, height: size.height),
+                                   scale: scale)
       }
     }
   }

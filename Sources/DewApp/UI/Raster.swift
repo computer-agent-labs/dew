@@ -3,12 +3,27 @@ import AppKit
 /// Draws into a bitmap at the screen's scale, in an appearance (dynamic colours resolve to it), for a layer's contents.
 @MainActor
 enum Raster {
-  static func draw(size: CGSize, scale: CGFloat, appearance: NSAppearance, _ body: () -> Void) -> CGImage? {
+  /// The bitmap `draw` makes for `size`: whole pixels at `scale`, its size those pixels in points (a hair over a whole pixel
+  /// is not another one). A layer showing it is sized to this, not to `size`: a fractional size squeezed the bitmap by
+  /// under a pixel, resampling every edge in it.
+  static func size(_ size: CGSize, scale: CGFloat) -> CGSize {
+    CGSize(width: ((size.width * scale) - 0.0001).rounded(.up) / scale, height: ((size.height * scale) - 0.0001).rounded(.up) / scale)
+  }
+
+  /// `body` drawn at 1:1 in a bitmap of `size(size, scale:)` (y up from its bottom left): never stretched to fill the
+  /// whole pixels, so a fractional size leaves a sliver clear at the top and right rather than resampling the picture,
+  /// and the caller shows it at `size(size, scale:)`. `fill`: a picture (a photo, a site's icon, text in a layer sized
+  /// to `size`) stretched over the whole pixels, as a layer of `size` stretches it back: filling its edge matters more
+  /// than resampling it.
+  static func draw(size: CGSize, scale: CGFloat, appearance: NSAppearance, fill: Bool = false, _ body: () -> Void) -> CGImage? {
+    let whole = fill ? size : Self.size(size, scale: scale)
+    let pixels = fill ? CGSize(width: ceil(size.width * scale), height: ceil(size.height * scale))
+      : CGSize(width: (whole.width * scale).rounded(), height: (whole.height * scale).rounded())
     guard size.width > 0, size.height > 0,
-          let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(ceil(size.width * scale)), pixelsHigh: Int(ceil(size.height * scale)),
+          let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(pixels.width), pixelsHigh: Int(pixels.height),
                                      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
                                      bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
-    rep.size = size
+    rep.size = whole
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
     appearance.performAsCurrentDrawingAppearance { body() }

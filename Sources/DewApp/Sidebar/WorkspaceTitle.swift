@@ -208,22 +208,10 @@ final class WorkspaceTitle: NSView {
     let scale = window?.backingScaleFactor ?? 2
     hat.isHidden = !shown.isPrivate
     hatSize = .zero
-    if shown.isPrivate, let image = DewImage.nsImage(named: DewSymbol.incognito.rawValue) {
-      let aspect = image.size.width / max(1, image.size.height)
-      let size = CGSize(width: 14 * aspect, height: 14)
-      if let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale), bitsPerSample: 8,
-                                    samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) {
-        rep.size = size
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        appearance.performAsCurrentDrawingAppearance {
-          Tint.draw(image, in: NSRect(origin: .zero, size: size), color: NSColor.labelColor.opacity(0.8))
-        }
-        NSGraphicsContext.restoreGraphicsState()
-        hat.contents = rep.cgImage
-        hat.contentsScale = scale
-        hatSize = size
-      }
+    if shown.isPrivate, let drawn = SymbolImages.image(DewSymbol.incognito.rawValue, imageHeight: 14, color: NSColor.labelColor.opacity(0.8),
+                                                        appearance: appearance, scale: scale) {
+      drawn.apply(to: hat)
+      hatSize = drawn.size
     }
     // The icon (SidebarIconView: 14 pt, glyphs at their own size, wider than the box + 6 fitted, images r4), not the
     // incognito hat a second time.
@@ -261,7 +249,8 @@ final class WorkspaceTitle: NSView {
     // Incognito: the hat and glasses first, 5 pt before the name.
     var hatWidth: CGFloat = 0
     if shown.isPrivate, hatSize != .zero {
-      hat.frame = CGRect(x: Metrics.tabContentInset - 1, y: (bounds.height - hatSize.height) / 2, width: hatSize.width, height: hatSize.height)
+      hat.frame = Pixel.origin(CGRect(x: Metrics.tabContentInset - 1, y: (bounds.height - hatSize.height) / 2, width: hatSize.width,
+                                      height: hatSize.height), scale: window?.backingScaleFactor ?? 2)
       hatWidth = hatSize.width + 5
     }
     setTitle(shown.title)

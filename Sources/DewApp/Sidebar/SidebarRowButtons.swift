@@ -18,6 +18,8 @@ final class SidebarRowButton: NSView {
   private var tracking: NSTrackingArea?
   private var tip: ToolTip?
   private var drawnFor: (IconSpec, NSAppearance.Name, CGFloat)?
+  /// Where the drawn glyph goes in its box (`IconGlyph.Drawn.frame`): its ink centred, on a pixel.
+  private var glyphOffset = CGPoint.zero
   private var hovering = false { didSet { if hovering != oldValue { needsLayout = true } } }
   var icon: IconSpec { didSet { if icon != oldValue { drawnFor = nil; needsLayout = true } } }
   var action: (() -> Void)?
@@ -62,11 +64,14 @@ final class SidebarRowButton: NSView {
         drawn.apply(to: glyph)
         glyph.contentsScale = scale
         glyph.bounds = CGRect(origin: .zero, size: drawn.frame.size)
+        glyphOffset = drawn.frame.origin
       } else {
         glyph.contents = nil
       }
     }
-    glyph.position = CGPoint(x: cell.midX, y: cell.midY)
+    // The glyph's box on whole pixels, the picture where the glyph put it in the box (its ink centred, on a pixel).
+    let box = Pixel.centred(CGSize(width: side - 10, height: side - 10), on: CGPoint(x: cell.midX, y: cell.midY), scale: scale)
+    glyph.position = CGPoint(x: box.minX + glyphOffset.x + glyph.bounds.width / 2, y: box.minY + glyphOffset.y + glyph.bounds.height / 2)
     glyph.opacity = hovering ? 1 : 0.5
   }
 

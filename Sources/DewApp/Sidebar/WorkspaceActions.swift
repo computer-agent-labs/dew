@@ -354,6 +354,8 @@ final class WorkspaceActions: NSView {
     /// `icon`'s glyph.
     var icon: IconSpec? { didSet { if icon != oldValue { iconDrawnFor = nil; needsLayout = true } } }
     private var iconDrawnFor: (IconSpec, NSAppearance.Name, CGFloat)?
+    /// Where the drawn glyph goes in its 15 pt box (`IconGlyph.Drawn.frame`): its ink centred, on a pixel.
+    private var glyphOffset = CGPoint.zero
     let kind: Kind
     var action: (() -> Void)?
     var onHover: ((Bool) -> Void)?
@@ -445,11 +447,14 @@ final class WorkspaceActions: NSView {
             drawn.apply(to: glyph)
             glyph.contentsScale = scale
             glyph.bounds = CGRect(origin: .zero, size: drawn.frame.size)
+            glyphOffset = drawn.frame.origin
           } else {
             glyph.contents = nil
           }
         }
-        glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        // The 15 pt box on whole pixels, the picture where the glyph put it in the box (its ink centred, on a pixel).
+        let box = Pixel.centred(CGSize(width: 15, height: 15), on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
+        glyph.position = CGPoint(x: box.minX + glyphOffset.x + glyph.bounds.width / 2, y: box.minY + glyphOffset.y + glyph.bounds.height / 2)
         glyph.opacity = hovering ? 0.9 : 0.65
       } else {
         chip.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.08 : 0).cgColor(in: appearance)

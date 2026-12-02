@@ -658,20 +658,11 @@ final class IncognitoNewPage: NSView {
     fill.layer?.backgroundColor = InkGlass.newPage.cgColor.copy(alpha: InkGlass.newPage.cgColor.alpha * InkGlass.glassFillOpacity)
     fill.alphaValue = 1
     let scale = window?.backingScaleFactor ?? 2
-    if let base = DewImage.nsImage(named: DewSymbol.incognito.rawValue),
-       let image = base.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 194, weight: .regular)) ?? Optional(base) {
-      let size = image.size
-      if let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale), bitsPerSample: 8,
-                                    samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) {
-        rep.size = size
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        Tint.draw(image, in: NSRect(origin: .zero, size: size), color: InkGlass.text.withAlphaComponent(0.07))
-        NSGraphicsContext.restoreGraphicsState()
-        hat.contents = rep.cgImage
-        hat.contentsScale = scale
-        hat.frame = CGRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2 - 24, width: size.width, height: size.height)
-      }
+    // The hat at 194 pt: `SymbolImages`' bitmap at its own size (made once, not in every layout), centred on whole pixels.
+    if let drawn = SymbolImages.image(DewSymbol.incognito.rawValue, pointSize: 194, color: InkGlass.text.withAlphaComponent(0.07),
+                                      appearance: effectiveAppearance, scale: scale) {
+      drawn.apply(to: hat)
+      hat.frame = Pixel.centred(drawn.size, on: CGPoint(x: area.midX, y: area.midY - 24), scale: scale)
     }
     // The text sits in a frame 380 pt wide, centred in it at its own width: its longest line counted up to the next
     // whole point, on whole pixels; its lines are centred in that width. A wrapping label keeps

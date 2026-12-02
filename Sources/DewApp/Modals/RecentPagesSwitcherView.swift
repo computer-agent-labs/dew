@@ -317,7 +317,9 @@ final class RecentPagesSwitcherView: NSView {
         icon.isHidden = false
         drawn.apply(to: icon)
         icon.setAffineTransform(.identity)
-        icon.frame = drawn.frame.offsetBy(dx: box.minX, dy: box.minY)
+        // A glyph on whole pixels.
+        let placed = drawn.frame.offsetBy(dx: box.minX, dy: box.minY)
+        icon.frame = rowIcon.isIconLike ? Pixel.origin(placed, scale: drawn.scale) : placed
         if rowIcon == .symbol("safari") { icon.setAffineTransform(CGAffineTransform(rotationAngle: -.pi / 2)) }
       } else {
         icon.isHidden = true

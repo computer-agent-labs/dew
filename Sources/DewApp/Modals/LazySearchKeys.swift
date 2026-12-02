@@ -766,7 +766,7 @@ extension LazySearch {
       } else {
         star.contents = nil
       }
-      text.contents = Raster.draw(size: textSize, scale: scale, appearance: appearance) {
+      text.contents = Raster.draw(size: textSize, scale: scale, appearance: appearance, fill: true) {
         attributed.draw(in: CGRect(origin: .zero, size: textSize))  // `.byTruncatingHead` cuts it to the width
       }
       text.contentsScale = scale

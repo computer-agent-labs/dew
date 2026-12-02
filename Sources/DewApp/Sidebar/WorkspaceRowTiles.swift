@@ -741,27 +741,27 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
       dot.frame = CGRect(x: cell.maxX - 6 + 1, y: cell.minY - 1, width: 6, height: 6)
       return
     }
-    let image: (image: CGImage, size: CGSize)?
+    let image: SymbolImages.Rendered?
     let offset: CGSize
     if shown.isPrivate && !shown.incognitoIcon {
-      image = DewImage.nsImage(named: DewSymbol.incognito.rawValue).flatMap { Self.tint($0, NSColor.labelColor.opacity(0.6), pointSize: 7,
-                                                                                         appearance: appearance, scale: scale) }
+      image = SymbolImages.image(DewSymbol.incognito.rawValue, imageHeight: 7, color: NSColor.labelColor.opacity(0.6), appearance: appearance,
+                                 scale: scale)
       offset = CGSize(width: 2, height: -2)
     } else {
       return
     }
     guard let image else { return }
     corner.isHidden = false
-    corner.contents = image.image
-    corner.contentsScale = scale
-    corner.frame = CGRect(x: cell.maxX - image.size.width + offset.width, y: cell.minY + offset.height, width: image.size.width, height: image.size.height)
+    image.apply(to: corner)
+    corner.frame = Pixel.origin(CGRect(x: cell.maxX - image.size.width + offset.width, y: cell.minY + offset.height, width: image.size.width,
+                                       height: image.size.height), scale: scale)
   }
 
-  /// A template image drawn in `ink` at its point size.
+  /// A template image (not a symbol: the Tidy broom's vector art) drawn in `ink`, `pointSize` tall.
   static func tint(_ image: NSImage, _ ink: NSColor, pointSize: CGFloat, appearance: NSAppearance, scale: CGFloat) -> (image: CGImage, size: CGSize)? {
     let aspect = image.size.width / max(1, image.size.height)
     let size = CGSize(width: pointSize * aspect, height: pointSize)
-    let drawn = Raster.draw(size: size, scale: scale, appearance: appearance) {
+    let drawn = Raster.draw(size: size, scale: scale, appearance: appearance, fill: true) {
       Tint.draw(image, in: NSRect(origin: .zero, size: size), color: ink)
     }
     return drawn.map { ($0, size) }

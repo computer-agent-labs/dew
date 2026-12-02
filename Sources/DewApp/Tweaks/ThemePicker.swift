@@ -308,7 +308,8 @@ final class ThemePickerIncognitoMessage: NSView {
       CATransaction.setDisableActions(true)
       mark.contents = image.image
       mark.contentsScale = window?.backingScaleFactor ?? 2
-      mark.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: 20, width: image.size.width, height: image.size.height)
+      mark.frame = Pixel.origin(CGRect(x: (bounds.width - image.size.width) / 2, y: 20, width: image.size.width, height: image.size.height),
+                                scale: window?.backingScaleFactor ?? 2)
       CATransaction.commit()
     }
     text.textColor = .labelColor

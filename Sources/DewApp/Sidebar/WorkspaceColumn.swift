@@ -781,20 +781,20 @@ final class WorkspaceColumn: NSView {
       LayerMotion.replace(icon, "transform", to: NSValue(caTransform3D: t), animation: motion)
       guard let badge else { return }
       let ink: NSColor = hovered && !selected ? shown.accent : NSColor.labelColor.opacity(selected ? 1 : 0.5)
-      let image: CGImage?
-      let size: CGSize
+      let drawn: SymbolImages.Rendered?
       switch badge {
       case .incognito:
-        let drawn = DewImage.nsImage(named: DewSymbol.incognito.rawValue).flatMap { Self.tint($0, ink, pointSize: 9, appearance: appearance, scale: scale) }
-        image = drawn?.0
-        size = drawn?.1 ?? .zero
+        drawn = SymbolImages.image(DewSymbol.incognito.rawValue, imageHeight: 9, color: ink, appearance: appearance, scale: scale)
       }
       let box = CGRect(x: bounds.maxX - 2 - 12, y: 2, width: 12, height: 12)
+      // Centred in the box on whole pixels (the transforms below turn about its position, so it's set as one).
+      let size = drawn?.size ?? .zero
+      let origin = drawn?.origin(centredIn: box, scale: scale) ?? CGPoint(x: box.midX, y: box.midY)
       for l in [corner, cornerGlow, cornerHalo] {
-        l.contents = image
+        l.contents = drawn?.image
         l.contentsScale = scale
         l.bounds = CGRect(origin: .zero, size: size)
-        l.position = CGPoint(x: box.midX, y: box.midY)
+        l.position = CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
       }
       corner.shadowColor = shown.background.cgColor(in: appearance)
       corner.shadowOpacity = 1
@@ -819,23 +819,6 @@ final class WorkspaceColumn: NSView {
         LayerMotion.replace(l, "transform", to: NSValue(caTransform3D: m), animation: motion)
         LayerMotion.set(l, "opacity", to: alpha, animation: motion)
       }
-    }
-
-    /// A template image drawn in `ink` at its point size.
-    private static func tint(_ image: NSImage, _ ink: NSColor, pointSize: CGFloat, appearance: NSAppearance, scale: CGFloat) -> (CGImage, CGSize)? {
-      let aspect = image.size.width / max(1, image.size.height)
-      let size = CGSize(width: pointSize * aspect, height: pointSize)
-      guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),
-                                       bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
-                                       bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
-      rep.size = size
-      NSGraphicsContext.saveGraphicsState()
-      NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-      appearance.performAsCurrentDrawingAppearance {
-        Tint.draw(image, in: NSRect(origin: .zero, size: size), color: ink)
-      }
-      NSGraphicsContext.restoreGraphicsState()
-      return rep.cgImage.map { ($0, size) }
     }
 
     override func updateTrackingAreas() {

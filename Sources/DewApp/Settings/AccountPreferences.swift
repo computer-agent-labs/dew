@@ -787,8 +787,8 @@ final class AutoSyncGrid: NSView {
       switch iconSpec {
       case let .emoji(glyph):
         let string = NSAttributedString(string: glyph, attributes: [.font: NSFont.systemFont(ofSize: 28)])
-        size = string.size()
-        image = Raster.draw(size: size, scale: scale, appearance: appearance) { string.draw(at: .zero) }
+        image = Raster.draw(size: string.size(), scale: scale, appearance: appearance) { string.draw(at: .zero) }
+        size = Raster.size(string.size(), scale: scale)
       case let .image(name):
         // `IconGlyph`'s `.custom`: Dew's own symbol at the font's 28 pt, never scaled to the line, so the hat and
         // glasses come out as wide as the emoji beside them. Squeezing the symbol's whole image to 28 pt tall drew its
@@ -796,10 +796,11 @@ final class AutoSyncGrid: NSView {
         if let rendered = SymbolImages.image(name, pointSize: 28, color: NSColor.labelColor, appearance: appearance, scale: scale) {
           symbol = rendered
         } else if let ns = DewImage.nsImage(named: name) {
-          size = CGSize(width: 28 * ns.size.width / max(1, ns.size.height), height: 28)
-          image = Raster.draw(size: size, scale: scale, appearance: appearance) {
-            Tint.draw(ns, in: NSRect(origin: .zero, size: size), color: NSColor.labelColor)
+          let drawn = CGSize(width: 28 * ns.size.width / max(1, ns.size.height), height: 28)
+          image = Raster.draw(size: drawn, scale: scale, appearance: appearance) {
+            Tint.draw(ns, in: NSRect(origin: .zero, size: drawn), color: NSColor.labelColor)
           }
+          size = Raster.size(drawn, scale: scale)
         }
       }
       if let symbol {
@@ -810,7 +811,9 @@ final class AutoSyncGrid: NSView {
       } else {
         icon.contents = image
         icon.contentsScale = scale
-        icon.frame = CGRect(x: (bounds.width - size.width) / 2, y: 15 + (28 - size.height) / 2, width: size.width, height: size.height)
+        // Centred in the 28 pt line, on a pixel.
+        icon.frame = Pixel.origin(CGRect(x: (bounds.width - size.width) / 2, y: 15 + (28 - size.height) / 2, width: size.width, height: size.height),
+                                  scale: scale)
       }
       let inner = NSSize(width: bounds.width - 20 + 4, height: .greatestFiniteMagnitude)
       title.textColor = .labelColor

@@ -121,22 +121,24 @@ final class WorkspaceDragPreview: NSView {
     }
     // The badge 2 pt in from the icon box's top-right corner (12 pt box), full ink (picked); no glow (only the quick
     // workspaces' bolt glowed, and it went with them).
-    let image: (image: CGImage, size: CGSize)?
+    let image: SymbolImages.Rendered?
     let glows = false
     if palette.isPrivate {
       image = palette.incognitoIcon ? nil
-        : DewImage.nsImage(named: DewSymbol.incognito.rawValue).flatMap { WorkspaceRowTile.tint($0, .labelColor, pointSize: 9, appearance: appearance, scale: scale) }
+        : SymbolImages.image(DewSymbol.incognito.rawValue, imageHeight: 9, color: .labelColor, appearance: appearance, scale: scale)
     } else {
       image = nil
     }
     for l in [corner, cornerGlow, cornerHalo] { l.isHidden = image == nil }
     guard let image else { return }
     let box = CGRect(x: tile.maxX - 2 - 12, y: tile.minY + 2, width: 12, height: 12)
+    // Centred in the box on whole pixels.
+    let origin = image.origin(centredIn: box, scale: scale)
     for l in [corner, cornerGlow, cornerHalo] {
       l.contents = image.image
       l.contentsScale = scale
       l.bounds = CGRect(origin: .zero, size: image.size)
-      l.position = CGPoint(x: box.midX, y: box.midY)
+      l.position = CGPoint(x: origin.x + image.size.width / 2, y: origin.y + image.size.height / 2)
     }
     corner.shadowColor = palette.background.cgColor(in: appearance)
     corner.shadowOpacity = 1
