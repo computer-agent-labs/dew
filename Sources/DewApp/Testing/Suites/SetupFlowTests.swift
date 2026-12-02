@@ -418,6 +418,10 @@ extension DewAccountSuites {
         }
         ctx.expectEqual(extensions.model.pendingDefaults[.passwordManager], bitwarden, "the pick stays for the next launch's try")
         extensions.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+        // On for Bitwarden only: off before Continue, so leaving Browse in peace with the ad blocker on doesn't begin
+        // uBlock Origin Lite's install from this store, an installer the tests after this one in the launch would find.
+        extensions.installsDefaultExtensions = false
+        extensions.defaultsStore = nil
       }
       // Shortcuts: Classic first and picked, for a new profile; Modern then Classic again apply.
       ctx.expectEqual(env.settings.settings.shortcutMappingMode, .classic, "a new profile starts on Classic")
