@@ -13,31 +13,24 @@ import Security
 /// main actor.
 enum SigmaOSPasswordImporter {
   struct Outcome: Sendable {
-    /// The logins read, as import rows (empty when there were none on this Mac). Valid only when `error` is nil.
+    /// The logins read, as import rows (empty when there were none on this Mac). Meaningful only when `failed` is false.
     var rows: [PasswordCSV.Row] = []
-    /// How many usable logins the helper read on this Mac, before Dew de-duplicates.
-    var found = 0
-    /// Non-nil when the helper couldn't run or be trusted (not launched, wrong signature, no reply): a failure, distinct
-    /// from "it ran and found none" (`error == nil`, `found == 0`).
-    var error: String?
+    /// True when the helper couldn't run or be trusted (not launched, wrong signature, no reply): a failure, distinct
+    /// from "it ran and found none" (`failed == false`, `rows` empty).
+    var failed = false
   }
 
-  /// Tests inject a result here instead of launching the real helper, so an automated run never reads the Mac's real
-  /// SigmaOS keychain. The flow also refuses to run the real helper outside a production-identity Dew.
-  nonisolated(unsafe) static var testOverride: (@Sendable () async -> Outcome)?
-
-  /// Runs the helper and returns what it read. Off the main actor; never throws — a problem comes back in `Outcome.error`.
+  /// Runs the helper and returns what it read. Off the main actor; never throws — a problem comes back as `Outcome.failed`.
   static func bringOver() async -> Outcome {
-    if let testOverride { return await testOverride() }
-    return await Task.detached(priority: .userInitiated) { run() }.value
+    await Task.detached(priority: .userInitiated) { run() }.value
   }
 
   // MARK: - Implementation
 
   private static func run() -> Outcome {
-    guard let helper = helperURL() else { return Outcome(error: "The SigmaOS password helper isn't in this copy of Dew.") }
-    guard signatureIsTrusted(helper) else { return Outcome(error: "The SigmaOS password helper's signature didn't check out.") }
-    guard let executable = executableURL(in: helper) else { return Outcome(error: "The SigmaOS password helper is incomplete.") }
+    guard let helper = helperURL() else { return Outcome(failed: true) }
+    guard signatureIsTrusted(helper) else { return Outcome(failed: true) }
+    guard let executable = executableURL(in: helper) else { return Outcome(failed: true) }
 
     // A private, user-only directory for the socket (the per-user temp dir is already 0700). Keep the path short — a
     // unix socket path has a hard length limit.
@@ -47,7 +40,7 @@ enum SigmaOSPasswordImporter {
                                              attributes: [.posixPermissions: 0o700])
     let socketPath = dir.appendingPathComponent("s.sock").path
     defer { try? FileManager.default.removeItem(at: dir) }
-    guard socketPath.utf8.count < 104 else { return Outcome(error: "Couldn't set up the SigmaOS password helper.") }
+    guard socketPath.utf8.count < 104 else { return Outcome(failed: true) }
 
     let process = Process()
     process.executableURL = executable
@@ -55,17 +48,17 @@ enum SigmaOSPasswordImporter {
     // The helper writes only counts and status to stderr; keep it out of Dew's own output.
     process.standardOutput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice
-    do { try process.run() } catch { return Outcome(error: "The SigmaOS password helper wouldn't start.") }
+    do { try process.run() } catch { return Outcome(failed: true) }
     defer { if process.isRunning { process.terminate() } }
 
     guard let payload = readPayload(socketPath: socketPath, expectedPID: process.processIdentifier) else {
-      return Outcome(error: "The SigmaOS password helper didn't answer.")
+      return Outcome(failed: true)
     }
     process.waitUntilExit()
     guard let rows = try? SigmaOSPasswordImport.rows(fromHelperPayload: payload) else {
-      return Outcome(error: "Dew couldn't read the SigmaOS passwords.")
+      return Outcome(failed: true)
     }
-    return Outcome(rows: rows, found: rows.count, error: nil)
+    return Outcome(rows: rows)
   }
 
   /// `Dew.app/Contents/Library/PasswordsExport.app`.

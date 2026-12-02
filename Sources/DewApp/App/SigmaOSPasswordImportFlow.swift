@@ -26,10 +26,8 @@ enum SigmaOSPasswordImportFlow {
     guard let passwords = app.passwords else { return }
     // Dev copies and automated runs must never read the Mac's real SigmaOS keychain: the same rule that keeps the
     // "Bring over your SigmaOS data?" offer out of them (`LaunchOptions.offersSigmaOSData`, i.e. `!isDevOrTestLaunch`),
-    // so even an E2E, engine or mock-backend run of a production-signed build won't read it. Tests inject a result
-    // through `SigmaOSPasswordImporter.testOverride`.
-    guard SigmaOSPasswordImporter.testOverride != nil
-            || (NSApp.delegate as? AppDelegate)?.options.isDevOrTestLaunch == false else { return }
+    // so even an E2E, engine or mock-backend run of a production-signed build won't read it.
+    guard (NSApp.delegate as? AppDelegate)?.options.isDevOrTestLaunch == false else { return }
     // One Touch ID sheet before the helper runs, the same gate Dew uses to reveal or export a password. Cancelling backs
     // out: nothing is read.
     guard await passwords.authenticate(reason: "bring your SigmaOS passwords into Dew") else { return }
@@ -39,10 +37,11 @@ enum SigmaOSPasswordImportFlow {
     let outcome = await SigmaOSPasswordImporter.bringOver()
     app.toasts.dismiss(id: progressToastID)
 
-    if outcome.error != nil {
-      // One plain line, no "helper" jargon; the one step that fixes it (design rule K27) is the summary's "Try again" button, not a
-      // recital of the internal reason (`Outcome.error` still distinguishes a failure from "ran and found none").
-      present(SigmaOSPasswordImport.Summary(title: "Couldn't bring over your SigmaOS passwords",
+    if outcome.failed {
+      // One plain line, no "helper" jargon; the one step that fixes it (design rule K27) is the summary's "Try again"
+      // button, not a recital of the internal reason (`Outcome.failed` still distinguishes a failure from "ran and
+      // found none").
+      present(SigmaOSPasswordImport.Summary(title: "Couldn't bring over SigmaOS passwords",
                                             text: "Dew couldn't read them from this Mac just now.", kind: .failure),
               app: app, presentation: presentation)
       return
@@ -52,7 +51,7 @@ enum SigmaOSPasswordImportFlow {
     if !outcome.rows.isEmpty { result = await passwords.importLogins(outcome.rows, keepingSaved: true) }
     // The helper read its group: don't ask again on the auto path (the import sheet still runs on demand).
     await markBroughtOver(app)
-    present(SigmaOSPasswordImport.summary(found: outcome.found, saved: result.saved, kept: result.kept, failed: result.failed,
+    present(SigmaOSPasswordImport.summary(found: outcome.rows.count, saved: result.saved, kept: result.kept, failed: result.failed,
                                           reason: result.firstFailure), app: app, presentation: presentation)
   }
 

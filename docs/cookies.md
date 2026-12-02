@@ -164,6 +164,27 @@ creation) and the flags exactly as CFNetwork does (unit test compares with WebKi
   must run with the same `--use-mock-keychain` setting as that profile's normal launches: Chromium encrypts cookie
   values with the keychain-derived key, so cookies written under the other mode are unreadable later.
 
+## SigmaOS saved passwords (the signed helper)
+
+SigmaOS kept each saved login in its own keychain access group (`com.sigmaos.shared`), which only code signed by SigmaOS
+may read, so passwords can't ride the cookie/profile import above. SigmaOS lets Dew ship a helper for this, signed by
+SigmaOS: `PasswordsExport.app`, shipped inside Dew at
+`Contents/Library/PasswordsExport.app`, reads the group and hands the logins to Dew over a private, user-only unix
+socket (`SigmaOSPasswordImporter`, parsed in `DewCore`'s `SigmaOSPasswordImport`). Both ends check the
+other's signature on the live socket before a credential moves: the helper admits only its verified caller, and Dew
+admits only the helper it launched.
+
+- **What's pinned.** The helper answers exactly one caller — identifier `com.dewbrowser.macos`, a Developer ID
+  signature, Dew's release team (both the Developer ID intermediate and leaf markers, not just the team OU). There is no
+  dev/debug clause. The helper is signed by SigmaOS, and the signed `.app` is committed as it is,
+  never re-signed; a timestamped signature keeps validating
+  after the certificate expires. The flip side is a hard constraint: any change to Dew's bundle id or signing team
+  breaks SigmaOS password import, since the helper's trust in its caller is fixed
+  when SigmaOS signs it, and a build signed by anyone else never gets it.
+- **Verified.** The entitled keychain-group read, the wrong-caller deny and the end-to-end flow through Dew ran on macOS
+  15, 26 and 27; and one notarization of a `KCPV2SWSWP` Dew that nests the `R4ZAXU7N3C` helper was accepted by Apple
+  (stapled, `spctl` accepted), confirming the nested Developer ID code passes notarization.
+
 ## How it was verified
 
 - A probe app, not in this repository: a windowless, sandboxed, ad-hoc signed helper (never `open`ed, no UI). `probe

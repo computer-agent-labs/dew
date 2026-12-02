@@ -32,20 +32,18 @@ public enum SigmaOSPasswordImport {
     public let host: String
     public let username: String
     public let password: String
-    public let otpauth: String?
   }
 
   private struct Payload: Decodable { let logins: [HelperLogin] }
 
   /// The helper's JSON reply (`{"logins": [...]}`) as import rows. A login with no host or no password is dropped (the
-  /// same shape the CSV path keeps). A one-time code the helper carried comes along when it reads as a time-based code.
+  /// same shape the CSV path keeps).
   public static func rows(fromHelperPayload data: Data) throws -> [PasswordCSV.Row] {
     let payload = try JSONDecoder().decode(Payload.self, from: data)
     return payload.logins.compactMap { login in
       let host = login.host.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !host.isEmpty, !login.password.isEmpty else { return nil }
-      let code = login.otpauth.flatMap { $0.isEmpty ? nil : OneTimeCodeSeed.parse($0) }
-      return PasswordCSV.Row(host: host, username: login.username, password: login.password, oneTimeCode: code)
+      return PasswordCSV.Row(host: host, username: login.username, password: login.password)
     }
   }
 
@@ -69,24 +67,26 @@ public enum SigmaOSPasswordImport {
   /// `found`: how many logins the helper read on this Mac, before de-duplicating against Dew; `saved`/`kept`/`failed`:
   /// the import result. `reason`: why the first save failed, for the all-failed case.
   public static func summary(found: Int, saved: Int, kept: Int, failed: Int, reason: String? = nil) -> Summary {
-    func passwords(_ n: Int) -> String { "\(n) password\(n == 1 ? "" : "s")" }
-    // Nothing on this Mac: SigmaOS logins sync through iCloud Keychain, so a Mac they never reached simply has none. A
-    // calm note, never an error.
+    // Titles stay on one line in the 350 pt toast (no truncation or ellipsis, design rule W1): at 13 pt semibold the
+    // title column holds ~268 pt, so each reads "SigmaOS passwords" without the longer "bring over your … from
+    // SigmaOS". Nothing on this Mac: SigmaOS logins sync through iCloud Keychain, so a Mac they never reached simply
+    // has none. A calm note, never an error.
     if found == 0 {
-      return Summary(title: "No SigmaOS passwords found on this Mac",
+      return Summary(title: "No SigmaOS passwords on this Mac",
                      text: "They may be on the Mac where you used SigmaOS.", kind: .neutral)
     }
     // Every one was already here.
     if saved == 0, failed == 0 {
-      return Summary(title: "Your SigmaOS passwords are already in Dew", text: "", kind: .success)
+      return Summary(title: "SigmaOS passwords are already in Dew", text: "", kind: .success)
     }
     // None saved and some failed: a real failure.
     if saved == 0 {
-      return Summary(title: "Couldn't bring over your SigmaOS passwords", text: reason ?? "Dew couldn't save them.", kind: .failure)
+      return Summary(title: "Couldn't bring over SigmaOS passwords", text: reason ?? "Dew couldn't save them.", kind: .failure)
     }
     var lines: [String] = []
     if kept > 0 { lines.append("\(kept) " + (kept == 1 ? "was" : "were") + " already in Dew") }
     if failed > 0 { lines.append("\(failed) couldn't come over") }
-    return Summary(title: "Brought over \(passwords(saved)) from SigmaOS", text: lines.joined(separator: " · "), kind: .success)
+    return Summary(title: "Brought over \(saved) SigmaOS password\(saved == 1 ? "" : "s")",
+                   text: lines.joined(separator: " · "), kind: .success)
   }
 }

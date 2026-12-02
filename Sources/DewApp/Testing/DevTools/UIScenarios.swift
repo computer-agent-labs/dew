@@ -312,7 +312,7 @@ enum UIScenarios {
   }
 
   enum Scenario: String, CaseIterable {
-    case main, themed, hover, split, floating, drag, error, popup, popupdark, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, savefailed, savefaileddark, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
+    case main, themed, hover, split, floating, drag, error, popup, popupdark, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, savefailed, savefaileddark, sigmaospwfail, sigmaospwfailmodal, sigmaospwnone, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
       keycapscheatsheetdark, keycapscommands, keycapscommandsdark, anywhereclash, anywhereclashdark, anywhererefused, anywhererefuseddark, find, newpage, dark, confirm, downloads, flaggeddownload, quitdownloads, extensions, extensionsempty, extensionsscroll, extensionswide, extensionsnopm, miniwindow, minilinktip,
       wsicon, wssettings, wssettingsunlisted, wssettingsnoneon, wsrename, wsiconanim, rename, rowiconframes, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps, setupardia, setupdia, setupprofiles, setupblocker,
@@ -668,6 +668,32 @@ enum UIScenarios {
         app.toasts.post(Toast(id: "ui.toast.saveFailed.disk", title: AppServices.saveFailureToast(.diskFull).title,
                               text: AppServices.saveFailureToast(.diskFull).text, icon: "exclamationmark.triangle.fill",
                               iconColorRole: .failure, sticky: true))
+        try? await Task.sleep(for: .milliseconds(600))
+      case .sigmaospwfail:
+        // The failure toast (`SigmaOSPasswordImportFlow.present`, toast path): one plain line, no helper jargon, and
+        // the "Try again" pill that reruns the bring-over (design rule K27). Light.
+        app.isKeyWindow = true  // the toast layer is shown only while the window looks key
+        app.toasts.post(Toast(id: "ui.toast.sigmaospw.fail",
+                              title: "Couldn't bring over SigmaOS passwords",
+                              text: "Dew couldn't read them from this Mac just now.",
+                              icon: "exclamationmark.triangle.fill", iconColorRole: .failure, sticky: true,
+                              action: Toast.Action(title: "Try again", plain: true) {}))
+        try? await Task.sleep(for: .milliseconds(600))
+      case .sigmaospwfailmodal:
+        // The same failure as the import sheet's modal: "Try again" (main action) and "Done". Light.
+        app.commandSystem?.env.modals.present(.sensitiveOperation(SensitiveOperation(
+          title: "Couldn't bring over SigmaOS passwords",
+          message: "Dew couldn't read them from this Mac just now.",
+          icon: .symbol("exclamationmark.triangle.fill"),
+          buttons: [ModalButton(title: "Try again", style: .mainAction) {},
+                    ModalButton(title: "Done", style: .cancelAction) {}])))
+        try? await Task.sleep(for: .milliseconds(600))
+      case .sigmaospwnone:
+        // Nothing on this Mac (`SigmaOSPasswordImport.summary(found: 0)`): the calm neutral toast, no iCloud line. Light.
+        app.isKeyWindow = true  // the toast layer is shown only while the window looks key
+        let none = SigmaOSPasswordImport.summary(found: 0, saved: 0, kept: 0, failed: 0)
+        app.toasts.post(Toast(id: "ui.toast.sigmaospw.none", title: none.title, text: none.text,
+                              icon: "key", iconColorRole: .accentAlt, sticky: true))
         try? await Task.sleep(for: .milliseconds(600))
       case .toastkeys, .toastkeysdark:
         // Key caps in a toast's action, as `ShortcutStore.keycaps` spells them: ⌘Z, and three-key ⇧⌘K and ⌥⌘←,
@@ -2610,6 +2636,10 @@ enum UIScenarios {
           app.preferences.colorScheme = .magic
           app.updatePalette()
         }
+      case .sigmaospwfail, .sigmaospwfailmodal, .sigmaospwnone:
+        // Clear the summary toast and dismiss the failure modal so neither leaks into the next scene's capture.
+        app.toasts.clearAll()
+        app.commandSystem?.env.modals.dismiss()
       case .find:
         app.focusedTab?.liveState.isFinding = false
       case .miniwindow, .minilinktip:
