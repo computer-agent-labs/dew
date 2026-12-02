@@ -361,6 +361,9 @@ extension BrowserActions {
     if let hub { stepHubOff([id], in: hub) }
     let pages = hub.map { agentThreadPages(id, in: $0) } ?? []
     library.removeAgentThread(id, retire: retire)
+    // The copies of files the person attached in its chat go with it (archived ones stay: they can come back), and so
+    // do the copies of what the person sent an outside agent in it.
+    DewExtras.core?.removeChatFiles(id)
     keepingRecentlyClosed {
       for page in pages where page.workspace != nil && !page.liveState.pendingDeletion {
         removingTab(page, userInitiated: false, canUndo: false)

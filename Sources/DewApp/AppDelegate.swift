@@ -1831,7 +1831,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // An answer the last account's reveal was timing goes by itself here too.
     reveal.cardChanged(to: updater.cardState)
     updater.onCardState = { [weak app, weak self] state in
-      app?.services.updateCardState = state
+      app?.updateCardState = state
       self?.updateCardReveal?.cardChanged(to: state)
     }
     let machineDefaults = app.machineDefaults
@@ -1854,7 +1854,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     app.updater = updater
     if let ready {
       app.readyUpdateVersion = ready
-      app.services.updateCardState = updater.cardState
+      app.updateCardState = updater.cardState
     }
   }
 

@@ -53,6 +53,9 @@ public struct AgentThreadEvent: Identifiable, Equatable, Sendable {
   /// `sending` with this set was cut off half-way (a quit, a crash): it may have arrived, so it's `inDoubt`, never sent
   /// again. This Mac's own, never synced.
   public var dispatchedAt: Date?
+  /// The pictures and files the person sent with a reply (`AgentAttachment`), in the order they were added: kept on
+  /// this Mac only (`v29-agent-thread-attachments`), never in the synced record, so another Mac sees the words.
+  public var attachments: [AgentAttachment] = []
 
   /// A reply `dew replies` may hand the agent: the person's, in `pull`, not handed over yet.
   public var isPullable: Bool {
@@ -66,7 +69,7 @@ public struct AgentThreadEvent: Identifiable, Equatable, Sendable {
 
   public init(id: UUID = UUID(), threadID: UUID, kind: Kind, author: Author, text: String, requestID: UUID? = nil,
               createdAt: Date = Date(), claimedAt: Date? = nil, delivery: Delivery? = nil, deliveryNote: String? = nil,
-              fromMac: String? = nil, dispatchedAt: Date? = nil) {
+              fromMac: String? = nil, dispatchedAt: Date? = nil, attachments: [AgentAttachment] = []) {
     self.id = id
     self.threadID = threadID
     self.kind = kind
@@ -79,6 +82,7 @@ public struct AgentThreadEvent: Identifiable, Equatable, Sendable {
     self.deliveryNote = deliveryNote
     self.fromMac = fromMac
     self.dispatchedAt = dispatchedAt
+    self.attachments = attachments
   }
 
   /// `text` cut to `maxTextBytes` at a character's edge, with "…" when cut.

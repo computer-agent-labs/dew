@@ -233,6 +233,8 @@ public struct AgentThreadEventRecord: Codable, Sendable, Equatable, FetchableRec
   public var fromMac: String?
   /// `AgentThreadEvent.dispatchedAt` (`v24-agent-thread-sync`).
   public var dispatchedAt: Date? = nil
+  /// `AgentThreadEvent.attachments` as JSON (`v29-agent-thread-attachments`); nil without any.
+  public var attachments: String? = nil
 }
 
 /// A setting the library keeps (`SettingKey`): its value as JSON.

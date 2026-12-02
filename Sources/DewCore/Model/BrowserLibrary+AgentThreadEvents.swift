@@ -27,11 +27,11 @@ extension BrowserLibrary {
   @discardableResult
   public func addAgentThreadEvent(_ threadID: UUID, kind: AgentThreadEvent.Kind, author: AgentThreadEvent.Author, text: String,
                                   requestID: UUID? = nil, delivery: AgentThreadEvent.Delivery? = nil, id: UUID = UUID(),
-                                  now: Date = Date(), fromMac: String? = nil) -> AgentThreadEvent? {
+                                  now: Date = Date(), fromMac: String? = nil, attachments: [AgentAttachment] = []) -> AgentThreadEvent? {
     guard agentThread(threadID) != nil else { return nil }
     let event = AgentThreadEvent(id: id, threadID: threadID, kind: kind, author: author,
                                  text: author == .agent ? AgentThreadEvent.clipped(text) : text, requestID: requestID,
-                                 createdAt: now, delivery: delivery, fromMac: fromMac)
+                                 createdAt: now, delivery: delivery, fromMac: fromMac, attachments: attachments)
     agentThreadEvents[threadID, default: []].append(event)
     agentThreadEvents[threadID]?.sort(by: AgentThreadEvent.inOrder)
     changeLog.touchAgentThreadEvent(event.id)

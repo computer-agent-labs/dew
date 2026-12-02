@@ -149,21 +149,4 @@ final class AgentThreadPersistenceTests: XCTestCase {
     let made = fresh.ensureAgents()
     XCTAssertEqual(fresh.workspaces.filter(\.isAgents).map(\.id), [made.id], "made once on a first launch")
   }
-
-  // MARK: Outside agents' events
-
-
-
-
-  // MARK: Replies pushed into the agent's own chat
-
-
-
-
-
-  // MARK: Continue in Dew
-
-
-
-
 }

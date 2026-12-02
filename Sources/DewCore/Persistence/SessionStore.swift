@@ -509,7 +509,9 @@ public final class SessionStore {
     AgentThreadEventRecord(id: event.id.uuidString, threadId: event.threadID.uuidString, kind: event.kind.rawValue,
                            author: event.author.rawValue, text: event.text, requestId: event.requestID?.uuidString,
                            createdAt: event.createdAt, claimedAt: event.claimedAt, delivery: event.delivery?.rawValue,
-                           deliveryNote: event.deliveryNote, fromMac: event.fromMac, dispatchedAt: event.dispatchedAt)
+                           deliveryNote: event.deliveryNote, fromMac: event.fromMac, dispatchedAt: event.dispatchedAt,
+                           attachments: event.attachments.isEmpty ? nil
+                             : (try? JSONEncoder().encode(event.attachments)).map { String(decoding: $0, as: UTF8.self) })
   }
 
   /// An event from its row (nil when its id, thread, kind or author can't be read: a newer Dew's kind is left out).
@@ -519,7 +521,9 @@ public final class SessionStore {
     return AgentThreadEvent(id: id, threadID: thread, kind: kind, author: author, text: r.text,
                             requestID: r.requestId.flatMap(UUID.init(uuidString:)), createdAt: r.createdAt, claimedAt: r.claimedAt,
                             delivery: r.delivery.flatMap(AgentThreadEvent.Delivery.init(rawValue:)), deliveryNote: r.deliveryNote,
-                            fromMac: r.fromMac, dispatchedAt: r.dispatchedAt)
+                            fromMac: r.fromMac, dispatchedAt: r.dispatchedAt,
+                            // Attachments that can't be read (a newer Dew's) leave the reply its words.
+                            attachments: r.attachments.flatMap { try? JSONDecoder().decode([AgentAttachment].self, from: Data($0.utf8)) } ?? [])
   }
 
   /// A thread from its row (nil without a readable id). A kind or surface a newer Dew wrote reads as an outside agent's.

@@ -405,6 +405,12 @@ public struct AppDatabase: Sendable {
       }
       try applyLearnedRecords(db, keys: drawnSymbolRecordKeys)
     }
+    // The pictures and files the person sent with a reply to an outside agent (`AgentThreadEvent.attachments`), as JSON.
+    // This Mac's only, never synced.
+    m.registerMigration("v29-agent-thread-attachments", foreignKeyChecks: .immediate) { db in
+      guard try !db.columns(in: "agentThreadEvent").contains(where: { $0.name == "attachments" }) else { return }
+      try db.alter(table: "agentThreadEvent") { t in t.add(column: "attachments", .text) }
+    }
     return m
   }
 
