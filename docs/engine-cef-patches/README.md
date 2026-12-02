@@ -275,4 +275,31 @@ feature default and touches neither os_crypt, the cookie store's code nor profil
   `browser_info_manager.cc` and `devtools/devtools_window_runner.cc`. No CEF API change. Without the export the app
   turns nothing on and DevTools keeps its own window. Release engines have it from `4C4C44CD` on.
 
+0059 joined the 158 release engine (2026-12-01): engine
+`4C4C4427-5555-3144-A100-688C28D1F99A` (`cef_binary_158.0.3+g8c29be2+chromium-158.0.8127.18_macosarm64_codecs_patched_official`),
+the same CEF and Chromium as above, built `--official` with every patch here applied in name order. It changes no
+feature default and touches neither os_crypt, the cookie store's code nor profile storage.
+
+- `0059-fedcm-bubble-in-narrow-pages.patch` (FedCM's account chooser in pages narrower than it; applies after 0055,
+  sharing one file with it, `fedcm_account_selection_view_desktop.cc`). Chromium hides FedCM's bubble (375 pt) in a
+  page narrower than it plus a 40 pt margin (`FedCmAccountSelectionView::CanFitInWebContents`), with nothing to say
+  so: a side page at the side pane's usual 400 pt width, or a mini-window near its smallest, never showed the chooser,
+  and a sign-in button's request waited with nothing on screen until the page was made wider. In an embedder's window
+  (no views top-level widget, as in 0055) the fit check keeps only its height; a page at least as wide as the bubble
+  shows it whole (`AccountSelectionBubbleView::GetBubbleBounds` gives up the right margin first, from the page's left
+  edge). In a page narrower than the bubble the embedder is asked for room first (`dew_fedcm_set_room_handler_v1(int
+  (*)(int browser_id, int width))`, through `cef/libcef/browser/chrome/dew_fedcm_room.{h,cc}` for the page's CEF
+  browser id, UI thread): `width` is Chromium's own fit, the bubble and its right margin. Given (1), the bubble waits
+  hidden until the page fits (Chromium's resize hook shows it). Refused (0), it shows at once, keeping its right edge
+  at the page's and overhanging the page's left edge (a window of its own; RTL mirrors it), and the embedder is asked
+  again when the chooser is next laid out. `dew_fedcm_room_withdrawn_v1(browser_id, for_good)` takes room given back:
+  the bubble shows at once, and is asked about again unless `for_good`. The handler hears width 0 when a chooser given
+  room goes (signed in, dismissed, the page navigated or closed). Dew grows the side pane for its displayed side page
+  while the chooser waits (`fitSideCard`, as for a pop-up card) and gives the person's width back after; the page
+  leaving the side pane or the window narrowing too far withdraws it (asked again when the page is back), a divider
+  drag meanwhile for good. Export `dew_fedcm_narrow_pages_v1` (1), read as `DewEngineCore.fedcmShowsInNarrowPages` by the
+  tests; without the exports the app registers nothing and the chooser hides as before. Six files: the bubble view,
+  the selection view's .cc and .h, the helper's .h and .cc, `cef/BUILD.gn`. No CEF API change. Release engines have it
+  from `4C4C4427` on.
+
 Each patch is a unified diff relative to `chromium/src` (CEF's own files under `cef/`), applied with `git apply -p1`.

@@ -241,7 +241,7 @@ bool ReleaseGlobalRequestContext();
 bool FedCmInEmbedderSupported();
 bool FedCmEnabled();
 bool FedCmPopupOpening();
-// Chromium patch 0059 (docs/engine-cef-patches/pending/0059-fedcm-bubble-in-narrow-pages.patch, after 0055): FedCM's
+// Chromium patch 0059 (docs/engine-cef-patches/0059-fedcm-bubble-in-narrow-pages.patch, after 0055): FedCM's
 // bubble shows whole in a page narrower than it instead of hiding.
 bool FedCmNarrowPagesSupported();
 // Patch 0059's room handler: Chromium asks the page's delegate to widen the page for FedCM's chooser

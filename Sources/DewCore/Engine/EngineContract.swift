@@ -830,7 +830,7 @@ public struct PageCapabilities: Sendable, Equatable {
 
 @MainActor public protocol BrowserHandle: AnyObject {
   /// The width this page's FedCM chooser was promised can't be kept (`fedcmChooserWantsWidth`): it shows at once in the
-  /// page as it is (pending Chromium patch 0059). `forGood` (the person resized the pane): it isn't asked about again;
+  /// page as it is (Chromium patch 0059). `forGood` (the person resized the pane): it isn't asked about again;
   /// otherwise it is, when next laid out (the page back in a pane that can grow).
   func withdrawFedCmRoom(forGood: Bool)
   var id: BrowserID { get }

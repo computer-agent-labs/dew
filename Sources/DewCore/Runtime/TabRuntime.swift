@@ -167,7 +167,7 @@ public final class TabRuntime {
   /// A tab's browser actually closed/unloaded: drops caches keyed by `BrowserID` (e.g. extension action cache).
   public var onBrowserIDGone: (@MainActor (BrowserID) -> Void)?
   /// A page's FedCM chooser asks for `width` points of page (0: the one given room is gone); returns whether the app
-  /// widens it (pending Chromium patch 0059).
+  /// widens it (Chromium patch 0059).
   public var onFedCmChooserRoom: (@MainActor (UUID, CGFloat) -> Bool)?
   /// A tab's page finished loading its document (main frame, no error).
   public var onDocumentLoaded: (@MainActor (UUID) -> Void)?

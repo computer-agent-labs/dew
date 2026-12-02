@@ -78,7 +78,7 @@ NS_SWIFT_UI_ACTOR
 /// A passkey request that needs the person (Chromium patch 0029); unimplemented → cancelled.
 - (void)browser:(DewBrowser*)browser requestsPasskey:(DewPasskeyRequest*)request;
 /// FedCM's account chooser for this page doesn't fit whole in it and asks for the page to be `width` points wide
-/// (pending Chromium patch 0059). YES: the app widens it, and the chooser waits hidden until it fits; NO (or
+/// (Chromium patch 0059). YES: the app widens it, and the chooser waits hidden until it fits; NO (or
 /// unimplemented): not now, the chooser shows at once, over the page's edge (asked again when it's next laid out).
 /// `width` 0: the chooser that was given room is gone.
 - (BOOL)browser:(DewBrowser*)browser fedcmChooserWantsWidth:(CGFloat)width;

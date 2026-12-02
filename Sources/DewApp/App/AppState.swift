@@ -275,7 +275,7 @@ final class AppState {
   /// isn't widened again until the panel closes or shows another page (`fitSideCard`).
   @ObservationIgnored var agentPageFitDeclined: UUID?
   /// The side page whose FedCM account chooser this window gave room to, and the page width it asked for
-  /// (`fedcmChooserWantsRoom`, pending Chromium patch 0059).
+  /// (`fedcmChooserWantsRoom`, Chromium patch 0059).
   @ObservationIgnored var fedcmChooserRoom: (tabID: UUID, width: CGFloat)?
   /// How much narrower the side page was than the panel when last read (`AppState.sidePageInset`).
   @ObservationIgnored var sidePageInsetSeen: CGFloat?
