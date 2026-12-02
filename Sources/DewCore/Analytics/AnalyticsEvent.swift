@@ -67,5 +67,5 @@ public enum AnalyticsCommandSource: String, Sendable {
 public enum AnalyticsActor: String, Sendable {
   case person, agent
   /// Dew Agent, by the value analytics have always had for it.
-  case dewAgent = "dewAgent"
+  case dewAgent = "dew_agent"
 }
