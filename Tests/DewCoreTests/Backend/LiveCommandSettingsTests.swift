@@ -110,9 +110,14 @@ final class LiveCommandSettingsRecordsTests: XCTestCase {
     // The person's Site Search keywords, one that replaces a built-in included; Dew's own never go.
     store.settings.settings.setSiteSearch(keyword: "gh", address: "https://github.com/search?q=%s")
     store.settings.settings.setSiteSearch(keyword: "yt", address: "music.youtube.com/search?q=%s")
+    // Dew's own turned off, each a record; a keyword that isn't a built-in one (kept, ignored) never goes.
+    store.settings.settings.setBuiltInSiteSearch(keyword: "bing", on: false)
+    store.settings.settings.siteSearchOff.insert("notbuiltin")
     let records = LiveSyncRecords.commandRecords(sources)
     XCTAssertEqual(Set(records.keys), [LiveRecordKey(LiveSyncRecords.commandSettings, "all"), LiveRecordKey(LiveSyncRecords.remap, "createWorkspace"),
-                                       LiveRecordKey(LiveSyncRecords.siteSearch, "gh"), LiveRecordKey(LiveSyncRecords.siteSearch, "yt")])
+                                       LiveRecordKey(LiveSyncRecords.siteSearch, "gh"), LiveRecordKey(LiveSyncRecords.siteSearch, "yt"),
+                                       LiveRecordKey(LiveSyncRecords.siteSearchOff, "bing")])
+    XCTAssertEqual(records[LiveRecordKey(LiveSyncRecords.siteSearchOff, "bing")], ["off": .bool(true)])
     XCTAssertEqual(records[LiveRecordKey(LiveSyncRecords.siteSearch, "yt")], ["address": .string("https://music.youtube.com/search?q=%s")])
     XCTAssertNil(records[LiveRecordKey(LiveSyncRecords.commandSettings, "all")]?["siteSearch"], "not in the settings' record")
   }
@@ -126,23 +131,6 @@ final class LiveCommandSettingsRecordsTests: XCTestCase {
                               ("g", ["address": .string(address)])] as [(String, LiveFields)] {
       XCTAssertNil(LiveSyncRecords.siteSearchAddress(keyword: keyword, fields), "\(keyword) \(fields)")
     }
-  }
-
-  /// A build from before keywords synced compares the command settings' collections it knows: the account's keyword
-  /// records are never taken for ones deleted here, nor written over.
-  func testAnOlderBuildLeavesTheKeywordsAlone() {
-    var state = LiveSyncState()
-    state.commandsJoined = true
-    let keyword = LiveRecordKey(LiveSyncRecords.siteSearch, "gh")
-    _ = LiveSyncEngine.receive([LiveRow(collection: keyword.collection, id: keyword.id, seq: 1, device: "mac-a",
-                                        fields: ["address": .string("https://github.com/search?q=%s")], times: ["address": 1])], state: &state)
-    state.unapplied = []
-    var settings = CommandSettings()
-    settings.blockAccidentalQuitProtection = true
-    LiveSyncEngine.diffAll([LiveSyncRecords.commandSettingsKey: LiveSyncRecords.commandSettingsRecord(settings)],
-                           collections: [LiveSyncRecords.commandSettings, LiveSyncRecords.remap], state: &state, now: 1_800_000_000_000)
-    XCTAssertNil(state.pending[keyword.string])
-    XCTAssertEqual(Set(state.pending.keys), [LiveSyncRecords.commandSettingsKey.string])
   }
 
   func testAFileFromBeforeTheMarkIsUntouchedOnlyWithANewProfilesSettings() throws {
@@ -582,6 +570,10 @@ final class LiveCommandSettingsTwoMacsTests: XCTestCase {
 
   private func keywords(_ mac: LiveMac) -> [String: String] { mac.shortcuts.settings.settings.siteSearchShortcuts }
 
+  private func off(_ mac: LiveMac) -> Set<String> { mac.shortcuts.settings.settings.siteSearchOff }
+
+  private func turn(_ mac: LiveMac, _ keyword: String, on: Bool) { mac.shortcuts.settings.settings.setBuiltInSiteSearch(keyword: keyword, on: on) }
+
   private func add(_ mac: LiveMac, _ keyword: String, _ address: String) {
     XCTAssertNil(mac.shortcuts.settings.settings.setSiteSearch(keyword: keyword, address: address))
   }
@@ -622,23 +614,53 @@ final class LiveCommandSettingsTwoMacsTests: XCTestCase {
     XCTAssertNotNil(server.row(LiveSyncRecords.siteSearch, "gh")?.deletedAt)
     XCTAssertFalse(a.live.state.hasPending)
     XCTAssertFalse(b.live.state.hasPending)
+
+    // Built-in keywords turned off on one Mac are off on the other, and on again everywhere when turned on.
+    turn(a, "yt", on: false)
+    turn(a, "bing", on: false)
+    turn(b, "gh", on: false)
+    // A newer Dew's built-in this build doesn't have: never applied, never taken for one turned on here.
+    server.inject(LiveSyncRecords.siteSearchOff, "newerbuiltin", device: "mac-new", create: true, fields: ["off": true], at: (a.clock + 1) * 1000)
+    try await noted()
+    try await a.round()
+    try await b.round()
+    try await a.round()
+    XCTAssertEqual(off(a), ["yt", "bing", "gh"])
+    XCTAssertEqual(off(b), ["yt", "bing", "gh"])
+    b.clock += 5
+    turn(b, "bing", on: true)
+    try await noted()
+    try await b.round()
+    try await a.round()
+    XCTAssertEqual(off(a), ["yt", "gh"])
+    XCTAssertEqual(off(b), ["yt", "gh"])
+    XCTAssertNotNil(server.row(LiveSyncRecords.siteSearchOff, "bing")?.deletedAt)
+    XCTAssertNil(server.row(LiveSyncRecords.siteSearchOff, "newerbuiltin")?.deletedAt)
+    XCTAssertTrue(b.live.state.unapplied.contains(LiveRecordKey(LiveSyncRecords.siteSearchOff, "newerbuiltin").string), "waits for a build that has it")
+    XCTAssertEqual(keywords(a), after, "the keywords as they were")
   }
 
-  /// A Mac signing in with keywords of its own keeps them and takes the account's: where both have a keyword, or the
-  /// account removed it, the account's wins. Its settings and remaps are still the first Mac's, whole.
+  /// A Mac signing in with keywords and built-ins turned off of its own keeps them and takes the account's: where the
+  /// account has a record of the keyword (an address, a removal, a built-in turned on again), the account's wins. Its
+  /// settings and remaps are still the first Mac's, whole.
   func testANewMacsKeywordsJoinTheAccountsAndTheAccountsWin() async throws {
     customize(a)
     add(a, "gh", "https://github.com/search?q=%s")
     add(a, "hn", "https://hn.algolia.com/?q=%s")
     add(a, "old", "https://old.example/?q=%s")
+    turn(a, "yt", on: false)
+    turn(a, "bing", on: false)
     try await a.start()
     a.shortcuts.settings.settings.removeSiteSearch(keyword: "old")
+    turn(a, "bing", on: true)
     try await noted()
     try await a.round()
     customize(b, style: .modern, engine: .ecosia)
     add(b, "gh", "https://github.com/search?type=code&q=%s")
     add(b, "jira", "https://jira.example/search?q=%s")
     add(b, "old", "https://old.example/?q=%s")
+    turn(b, "bing", on: false)
+    turn(b, "imdb", on: false)
     b.clock += 60
     try await b.start()
     try await b.round()
@@ -646,6 +668,8 @@ final class LiveCommandSettingsTwoMacsTests: XCTestCase {
     let account = ["gh": "https://github.com/search?q=%s", "hn": "https://hn.algolia.com/?q=%s", "jira": "https://jira.example/search?q=%s"]
     XCTAssertEqual(keywords(b), account)
     XCTAssertEqual(keywords(a), account)
+    XCTAssertEqual(off(b), ["yt", "imdb"], "the account's bing, turned on again, wins; imdb joins")
+    XCTAssertEqual(off(a), ["yt", "imdb"])
     XCTAssertEqual(b.shortcuts.settings.settings.preferredSearchEngine, .duckDuckGo, "the settings are still the first Mac's")
     XCTAssertTrue(b.live.state.siteSearchJoined)
     XCTAssertFalse(b.live.state.hasPending)
@@ -658,23 +682,28 @@ final class LiveCommandSettingsTwoMacsTests: XCTestCase {
     customize(a)
     add(a, "gh", "https://github.com/search?q=%s")
     add(a, "old", "https://old.example/?q=%s")
+    turn(a, "yt", on: false)
+    turn(a, "bing", on: false)
     try await a.start()
     b.olderBuild = true
     try await b.relaunch()
     try await b.start()
     a.shortcuts.settings.settings.removeSiteSearch(keyword: "old")
     add(a, "hn", "https://hn.algolia.com/?q=%s")
+    turn(a, "bing", on: true)
     try await noted()
     try await a.round()
     try await b.round()
-    // B's own keywords, saved while its older build didn't sync them.
+    // B's own keywords and built-ins turned off, saved while its older build didn't sync them.
     add(b, "jira", "https://jira.example/search?q=%s")
     add(b, "old", "https://old.example/?q=%s")
     add(b, "gh", "https://github.com/search?type=code&q=%s")
+    turn(b, "bing", on: false)
+    turn(b, "imdb", on: false)
     let learned = try await b.database.writer.read { db in
       try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM liveRecord WHERE (\(AppDatabase.siteSearchRecordKeys)) AND unapplied = 0 AND base IS NOT NULL")
     }
-    XCTAssertEqual(learned, 3, "gh, hn and old's removal, left")
+    XCTAssertEqual(learned, 5, "gh, hn, old's removal, yt off and bing on again, left")
 
     b.olderBuild = false
     try await b.database.writer.write { try AppDatabase.applyLearnedRecords($0, keys: AppDatabase.siteSearchRecordKeys) }
@@ -684,7 +713,10 @@ final class LiveCommandSettingsTwoMacsTests: XCTestCase {
     let account = ["gh": "https://github.com/search?q=%s", "hn": "https://hn.algolia.com/?q=%s", "jira": "https://jira.example/search?q=%s"]
     XCTAssertEqual(keywords(b), account)
     XCTAssertEqual(keywords(a), account)
+    XCTAssertEqual(off(b), ["yt", "imdb"], "the account's yt off and bing on again, and B's imdb")
+    XCTAssertEqual(off(a), ["yt", "imdb"])
     XCTAssertNil(server.row(LiveSyncRecords.siteSearch, "gh")?.deletedAt, "never taken for removed here")
+    XCTAssertNil(server.row(LiveSyncRecords.siteSearchOff, "yt")?.deletedAt, "nor turned on here")
     XCTAssertTrue(b.live.state.siteSearchJoined)
   }
 

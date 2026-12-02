@@ -857,18 +857,19 @@ public final class LiveSyncService: LiveSyncTap {
     if ledger.state.hasPending { schedulePush(urgent: LiveSyncEngine.hasUrgent(ledger.state)) }
   }
 
-  /// Site Search keyword rows an earlier build took in on a sealed account (`v31-site-search-sync`) are under their
-  /// server ids, sealed: it didn't know to open them. Opened and kept under their keywords, so they apply as the account's
-  /// instead of waiting for good beside this Mac's own (a removal's tombstone, with no field to open, by this Mac's
-  /// keywords' ids; one of a keyword this Mac doesn't have goes). Without the key they wait for it.
+  /// Site Search rows (keywords, built-ins turned off) an earlier build took in on a sealed account
+  /// (`v31-site-search-sync`) are under their server ids, sealed: it didn't know to open them. Opened and kept under their
+  /// keywords, so they apply as the account's instead of waiting for good beside this Mac's own (a tombstone, with no
+  /// field to open, by this Mac's keywords' ids and the built-ins'; one of a keyword this Mac doesn't have goes). Without
+  /// the key they wait for it.
   private func reopenLearnedSiteSearch() {
     guard let ledger, let historyKey else { return }
-    let prefix = LiveSyncRecords.siteSearch + "/s/"
-    let learned = ledger.state.unapplied.filter { $0.hasPrefix(prefix) }
+    let learned = ledger.state.unapplied.filter(Self.isLearnedSiteSearch)
     guard !learned.isEmpty else { return }
     for keyword in (sources.shortcuts?.settings.settings.siteSearchShortcuts ?? [:]).keys {
       plainIDs[historyKey.opaqueID(LiveSyncRecords.siteSearch, keyword)] = keyword
     }
+    for site in SiteSearch.builtIn { plainIDs[historyKey.opaqueID(LiveSyncRecords.siteSearchOff, site.keyword)] = site.keyword }
     var moves: [(from: String, to: LiveRow?)] = []
     for k in learned.sorted() {
       guard let key = LiveRecordKey(string: k), let base = ledger.state.base[k] else { continue }
@@ -900,13 +901,17 @@ public final class LiveSyncService: LiveSyncTap {
     }
   }
 
-  /// This Mac's Site Search keywords met the account's: a sync went through with them, and every row an earlier build
-  /// took in is open (`reopenLearnedSiteSearch`; `LiveSyncState.siteSearchJoined`). Once.
+  /// A Site Search row an earlier build took in under its server id (`reopenLearnedSiteSearch`).
+  private static func isLearnedSiteSearch(_ key: String) -> Bool {
+    LiveSyncRecords.siteSearchCollections.contains { key.hasPrefix($0 + "/s/") }
+  }
+
+  /// This Mac's Site Search keywords and built-ins turned off met the account's: a sync went through with them, and every
+  /// row an earlier build took in is open (`applyUnapplied` reopened them just before; `LiveSyncState.siteSearchJoined`).
+  /// Once.
   private func noteSiteSearchJoined() {
     guard let ledger, sources.shortcuts != nil, !ledger.state.siteSearchJoined, !ledger.state.joining, lastSynced != nil,
-          lastError == nil else { return }
-    reopenLearnedSiteSearch()
-    guard !ledger.state.unapplied.contains(where: { $0.hasPrefix(LiveSyncRecords.siteSearch + "/s/") }) else { return }
+          lastError == nil, !ledger.state.unapplied.contains(where: Self.isLearnedSiteSearch) else { return }
     ledger.mutate { state -> Set<String> in
       state.siteSearchJoined = true
       return []

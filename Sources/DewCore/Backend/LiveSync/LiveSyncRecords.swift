@@ -101,6 +101,8 @@ public enum LiveSyncRecords {
     commandSettings: ["searchEngine", "researchEngine"],
     // A Site Search keyword's address (its keyword is the record's id: opaque).
     siteSearch: ["address"],
+    // A built-in keyword turned off: its one field carries the keyword (its id is opaque).
+    siteSearchOff: ["off"],
     webext: ["name"],
     extDefaults: ["passwordManager", "adBlocker"],
     agentThread: ["title", "execution", "executionMacName"],
@@ -110,7 +112,7 @@ public enum LiveSyncRecords {
   ]
   /// Collections whose ids would say something (a site's host, a visit's url-derived uuid, a cookie set's site, an
   /// extension's Web Store id): opaque on the server (`SyncKey.opaqueID`, keyed per account, so dedupe holds).
-  public nonisolated static let opaqueIDs: Set<String> = [site, visit, cookies, webext, siteSearch]
+  public nonisolated static let opaqueIDs: Set<String> = [site, visit, cookies, webext, siteSearch, siteSearchOff]
   /// The fields known to stay readable, per collection (structure: ids, order, membership, switches, times); with
   /// `sealedFields`, every field a record builder writes is classed (a test checks). `settings` and `commandsettings`
   /// keep their switches and enums readable by name.
@@ -131,6 +133,7 @@ public enum LiveSyncRecords {
     cookies: ["empty"],
     commandSettings: ["style", "singleKeys", "focusToggle", "clash", "searchFromAnyApp", "blur", "quitProtection", "expertMode"],
     siteSearch: [],
+    siteSearchOff: [],
     // Where it's on: also a `w<workspace id>` field per workspace (`readable(_:field:)`).
     webext: ["on", "pinned"],
     extDefaults: [],
@@ -168,13 +171,13 @@ public enum LiveSyncRecords {
   /// by then every bookmark row is there to meet theirs (`LiveSyncService.meetShelves`).
   /// Agents' threads go after everything else of the library, a thread's retirement before it, and its events after it.
   public nonisolated static let collections = [profile, bookmark, shelvesMet, workspace, folder, divider, page, favorite, site, rule, tweak, tweakSettings,
-                                               symbol, settings, commandSettings, remap, siteSearch, tips, webext, extDefaults, agentRetired, agentThread, agentEvent,
+                                               symbol, settings, commandSettings, remap, siteSearch, siteSearchOff, tips, webext, extDefaults, agentRetired, agentThread, agentEvent,
                                                visit, historyClear, cookies]
   /// The collections made from the library and the settings (a whole library's records cover these).
   /// Agents' threads are (a thread here no more is one that went), not their events nor retirements (a join or a trim
   /// never takes those for deleted).
   public nonisolated static let structure: Set<String> = [profile, bookmark, workspace, folder, divider, page, favorite, site, rule, tweak, tweakSettings,
-                                                          symbol, settings, commandSettings, remap, siteSearch, agentThread]
+                                                          symbol, settings, commandSettings, remap, siteSearch, siteSearchOff, agentThread]
 
   /// The default site row's id, and the settings records'.
   public nonisolated static let defaultSiteID = "default"
@@ -322,7 +325,7 @@ public enum LiveSyncRecords {
       case dewAgentID: return sources.dewAgent.map(dewAgentRecord)
       default: return nil
       }
-    case commandSettings, remap, siteSearch: return commandRecord(for: key, in: sources)
+    case commandSettings, remap, siteSearch, siteSearchOff: return commandRecord(for: key, in: sources)
     case webext, extDefaults: return extensionRecord(for: key, in: sources)
     case bookmark: return library.shelfItem(key.id).flatMap(bookmarkRecord)
     case agentThread, agentEvent, agentRetired: return agentRecord(for: key, in: sources)

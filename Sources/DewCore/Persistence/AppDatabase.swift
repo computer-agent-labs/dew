@@ -416,8 +416,9 @@ public struct AppDatabase: Sendable {
     m.registerMigration("v30-remap-saved", foreignKeyChecks: .immediate) { db in
       try applyLearnedRecords(db, keys: remapRecordKeys)
     }
-    // Site Search keywords sync (`LiveCommandSettings.swift`): rows an earlier build took in are the account's, applied
-    // with the next sync (a keyword removed on another Mac goes here too), rather than taken for ones removed here.
+    // Site Search keywords and built-ins turned off sync (`LiveCommandSettings.swift`): rows an earlier build took in are
+    // the account's, applied with the next sync (one removed on another Mac goes here too), rather than taken for ones
+    // removed here.
     m.registerMigration("v31-site-search-sync", foreignKeyChecks: .immediate) { db in
       try applyLearnedRecords(db, keys: siteSearchRecordKeys)
     }
@@ -528,8 +529,8 @@ public struct AppDatabase: Sendable {
   static let commandRecordKeys = "key = 'commandsettings/all' OR key LIKE 'remap/%'"
   /// The live-sync records `v22-extension-sync` learned: the account's extensions, and its defaults.
   static let extensionRecordKeys = "(key >= 'webext/' AND key < 'webext0') OR key = 'extdefaults/all'"
-  /// The live-sync records `v31-site-search-sync` learned: the person's Site Search keywords.
-  static let siteSearchRecordKeys = "key >= 'sitesearch/' AND key < 'sitesearch0'"
+  /// The live-sync records `v31-site-search-sync` learned: the person's Site Search keywords, and Dew's own turned off.
+  static let siteSearchRecordKeys = "(key >= 'sitesearch/' AND key < 'sitesearch0') OR (key >= 'sitesearchoff/' AND key < 'sitesearchoff0')"
   /// The live-sync records `v16-bookmark-sync` learned: Shelves' rows (a range of the key's index, as
   /// `pinnedSectionRecordsSQL`).
   static let bookmarkRecordKeys = "key >= 'bookmark/' AND key < 'bookmark0'"

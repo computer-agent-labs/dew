@@ -322,9 +322,8 @@ public enum DewSettings {
   /// address bar, then Tab, searches its site. A list (`Kind.list`): each keyword added, changed or removed as the page
   /// does it (`setSiteSearch`, `removeSiteSearch` on the command settings store, which saves them and tells the page and
   /// Lazy Search), with the page's checks and words (`SiteSearchKeywords.problem`). Dew's own keywords aren't the
-  /// person's: one of theirs with the same name replaces it, and removing theirs brings it back. This Mac's own: live
-  /// sync's command settings record doesn't carry them (`LiveCommandSettings.commandSettingsRecord`), so not
-  /// `inCommandSettings` and no "Also on your other Macs." on its card (`syncs`).
+  /// person's: one of theirs with the same name replaces it, and removing theirs brings it back. Live sync carries each
+  /// keyword as its own record (`LiveCommandSettings`'s `sitesearch`), so "Also on your other Macs." on its card.
   static var siteSearch: DewSetting {
     var setting = DewSetting("site-search", section: "General", title: "Site Search", kind: .list,
                              keywords: "keyword keywords search a site address bar bang tab",
@@ -348,6 +347,7 @@ public enum DewSettings {
       },
       builtIn: { SiteSearchKeywords.replacedBuiltIn($0)?.name },
       isBuiltIn: { SiteSearchKeywords.isBuiltIn($0, address: $1) })
+    setting.inCommandSettings = true
     return setting
   }
 
@@ -356,7 +356,8 @@ public enum DewSettings {
   /// Settings › General › Site Search's Built in switches (`CommandSettings.siteSearchOff`): Dew's own keywords, each on
   /// until the person turns it off. A list (`Kind.list`) of the ones turned off, each "off"; an item with no value is on
   /// (`noValue`), so turning one back on is removing it from the list. Changed as the page's switch does it
-  /// (`setBuiltInSiteSearch`).
+  /// (`setBuiltInSiteSearch`). Live sync carries each one turned off as its own record (`LiveCommandSettings`'s
+  /// `sitesearchoff`).
   static var builtInSiteSearch: DewSetting {
     let key = builtInSiteSearchKey
     var setting = DewSetting(key, section: "General", title: "Site Search", kind: .list,
@@ -384,6 +385,7 @@ public enum DewSettings {
       builtIn: { _ in nil },
       isBuiltIn: { _, _ in false },
       noValue: "on")
+    setting.inCommandSettings = true
     return setting
   }
 

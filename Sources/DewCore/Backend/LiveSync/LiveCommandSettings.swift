@@ -10,6 +10,9 @@ import Foundation
 ///   address in `address` (sealed, under an opaque id, on a sealed account). A record each, so two Macs adding different
 ///   keywords both keep theirs, a removal is the record's delete, and on the same keyword the later edit wins. Dew's own
 ///   keywords (`SiteSearch.builtIn`) are never records: only the person's are, one that replaces a built-in included.
+/// - `sitesearchoff/<keyword>`: one of Dew's own keywords turned off (`CommandSettings.siteSearchOff`), `off` true (sealed,
+///   under an opaque id, on a sealed account: the sealed value carries the keyword to the other Macs). Turning it on again
+///   is the record's delete. Only built-in keywords are records, sent or taken.
 ///
 /// Collections of their own, not records of `settings`: a build from before this compares `settings` as a whole and
 /// would delete a record there it doesn't make, at every start; a collection it doesn't know it leaves alone. This Mac's
@@ -24,11 +27,12 @@ import Foundation
 /// another Mac, they're applied with that Mac's remaps, and this Mac's remaps the account doesn't have go; when they're
 /// this Mac's own (`isOwn`), its remaps go up. Once met, a "Reset account" doesn't start it over.
 ///
-/// Site Search keywords meet the account's on their own (`LiveSyncState.siteSearchJoined`), and add up rather than the
-/// first Mac's winning whole: until a sync went through with them, this Mac's keywords the server has no row of go up
-/// dated `firstTime(now:)`, so the account's record of the same keyword (another Mac's address, or its removal) wins,
-/// and every keyword the account doesn't have joins it. Rows an earlier build took in and left wait to be applied
-/// (`v31-site-search-sync`), so they're never taken for keywords removed here.
+/// Site Search's keywords and the built-in ones turned off meet the account's together, on their own
+/// (`LiveSyncState.siteSearchJoined`, `isSiteSearchFirstSync`), and add up rather than the first Mac's winning whole:
+/// until a sync went through with them, this Mac's records the server has no row of go up dated `firstTime(now:)`, so
+/// the account's record of the same keyword (another Mac's address, its removal, or a built-in turned on again) wins, and
+/// every one the account doesn't have joins it. Rows an earlier build took in and left wait to be applied
+/// (`v31-site-search-sync`), so they're never taken for ones removed here.
 @MainActor
 public extension LiveSyncRecords {
   nonisolated static let commandSettings = "commandsettings"
@@ -38,15 +42,22 @@ public extension LiveSyncRecords {
   /// The change log's setting key for the command settings (`ModelChangeLog.touchSetting`).
   nonisolated static let commandsSetting = "live.commands"
   nonisolated static let siteSearch = "sitesearch"
-  nonisolated static let commandCollections: Set<String> = [commandSettings, remap, siteSearch]
+  nonisolated static let siteSearchOff = "sitesearchoff"
+  /// Site Search's lists: the person's keywords, and Dew's own turned off.
+  nonisolated static let siteSearchCollections: Set<String> = [siteSearch, siteSearchOff]
+  nonisolated static let commandCollections: Set<String> = [commandSettings, remap, siteSearch, siteSearchOff]
   /// Whether a record of these collections made here is a first sync's: until this Mac's keyboard settings met the
   /// account's (`LiveSyncState.commandsJoined`). Then the settings go up dated `firstTime(now:)` and the remaps wait.
-  /// After that a new remap is an edit like any other. A Site Search keyword's: until its keywords met the account's
-  /// (`LiveSyncState.siteSearchJoined`); it goes up dated `firstTime(now:)` then, and never waits.
+  /// After that a new remap is an edit like any other. Site Search's go by `isSiteSearchFirstSync`.
   nonisolated static func isFirstSync(_ key: LiveRecordKey, _ state: LiveSyncState) -> Bool {
-    if key.collection == siteSearch { return !state.siteSearchJoined }
+    if siteSearchCollections.contains(key.collection) { return isSiteSearchFirstSync(state) }
     return commandCollections.contains(key.collection) && !state.commandsJoined
   }
+
+  /// Site Search's join rule, for its keywords and the built-ins turned off alike: until they met the account's
+  /// (`LiveSyncState.siteSearchJoined`), one made here goes up dated `firstTime(now:)`, so the account's record of the same
+  /// keyword wins, and never waits.
+  nonisolated static func isSiteSearchFirstSync(_ state: LiveSyncState) -> Bool { !state.siteSearchJoined }
 
   nonisolated static let commandSettingsKey = LiveRecordKey(commandSettings, commandSettingsID)
 
@@ -90,6 +101,7 @@ public extension LiveSyncRecords {
     for (keyword, address) in settings.siteSearchShortcuts where syncsKeyword(keyword) {
       out[LiveRecordKey(siteSearch, keyword)] = siteSearchRecord(address)
     }
+    for keyword in settings.siteSearchOff where isBuiltInKeyword(keyword) { out[LiveRecordKey(siteSearchOff, keyword)] = siteSearchOffRecord }
     return out
   }
 
@@ -100,6 +112,7 @@ public extension LiveSyncRecords {
     case commandSettings: return key.id == commandSettingsID ? commandSettingsRecord(settings, local: store.searchFromAnyAppIsLocal) : nil
     case remap: return settings.remappedCommands[key.id].map { remapRecord($0, saved: settings.keysSavedSinceAnywhere.contains(key.id)) }
     case siteSearch: return syncsKeyword(key.id) ? settings.siteSearchShortcuts[key.id].map(siteSearchRecord) : nil
+    case siteSearchOff: return isBuiltInKeyword(key.id) && settings.siteSearchOff.contains(key.id) ? siteSearchOffRecord : nil
     default: return nil
     }
   }
@@ -113,6 +126,14 @@ public extension LiveSyncRecords {
   }
 
   nonisolated static func siteSearchRecord(_ address: String) -> LiveFields { ["address": .string(address)] }
+
+  /// A built-in keyword turned off: a record needs a field (the server takes none without), and on a sealed account its
+  /// sealed value is what carries the keyword under the opaque id.
+  nonisolated static let siteSearchOffRecord: LiveFields = ["off": .bool(true)]
+
+  /// One of Dew's own keywords, as `SiteSearch.builtIn` names it. Another (a newer Dew's built-in) is never sent from
+  /// here, and one that comes waits unapplied.
+  nonisolated static func isBuiltInKeyword(_ keyword: String) -> Bool { SiteSearchKeywords.replacedBuiltIn(keyword)?.keyword == keyword }
 
   /// A keyword record's address; nil when it isn't one Settings would save (a newer Dew's, or not readable).
   nonisolated static func siteSearchAddress(keyword: String, _ fields: LiveFields) -> String? {
@@ -268,6 +289,19 @@ extension LiveSyncApplier {
     for key in plan.deletes where key.collection == LiveSyncRecords.siteSearch {
       took = true
       if settings.siteSearchShortcuts.removeValue(forKey: key.id) != nil { changed += 1 }
+    }
+    // Built-in keywords turned off, and on again (the delete). One this build doesn't have waits, unapplied.
+    for (key, fields) in plan.upserts where key.collection == LiveSyncRecords.siteSearchOff {
+      took = true
+      guard LiveSyncRecords.isBuiltInKeyword(key.id), fields["off"]?.bool == true else {
+        failed.insert(key)
+        continue
+      }
+      if settings.siteSearchOff.insert(key.id).inserted { changed += 1 }
+    }
+    for key in plan.deletes where key.collection == LiveSyncRecords.siteSearchOff {
+      took = true
+      if settings.siteSearchOff.remove(key.id) != nil { changed += 1 }
     }
     guard took else { return (0, declined, failed) }
     // The account's now: what goes up from here is this Mac's changes to it.

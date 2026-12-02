@@ -110,6 +110,7 @@ const SEALED = {
   settings: fieldsOf('pinnedExtensions', 'customTheme', 'translationLanguage', 'notTranslated', 'tone', 'role', 'savedPrompts', 'instructions', 'tidyInstructions', 'buttons'),
   visit: {...fieldsOf('url', 'title'), opaqueIds: OPAQUE}, cookies: {...fieldsOf('cookies'), opaqueIds: OPAQUE},
   commandsettings: fieldsOf('searchEngine', 'researchEngine'), sitesearch: {...fieldsOf('address'), opaqueIds: OPAQUE},
+  sitesearchoff: {...fieldsOf('off'), opaqueIds: OPAQUE},
   webext: {...fieldsOf('name'), opaqueIds: OPAQUE},
   extdefaults: fieldsOf('passwordManager', 'adBlocker'), agentthread: fieldsOf('title', 'execution', 'executionMacName'),
   agentevent: fieldsOf('text', 'deliveryNote'), symbol: fieldsOf('name', 'svg'),

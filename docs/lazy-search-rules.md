@@ -168,7 +168,9 @@ the site's page rows offer no Site Search (Tab completes their address), and the
 doesn't stand in for it. Its keyword stays out of learned ones. A web app's own scope (YouTube, GitHub) isn't Site
 Search and stays. One of yours with the same name works whether Dew's is on or off, and removing yours leaves Dew's as
 it was. "Turn all on", after the Built in find field while any is off, turns every one on again (yours stay). Search
-results pages of a turned-off site still count as search pages for preloading (`builtInSearchTemplates`).
+results pages of a turned-off site still count as search pages for preloading (`builtInSearchTemplates`). The ones
+turned off sync with the account to your other Macs (live sync's `sitesearchoff` records): turning one off or on
+again on one Mac does it on all.
 
 **Every website.** Tab on any website's page row searches that site (`SiteSearch+Sites.swift`), with, best first: a
 built-in or your keyword for it; the site's own search, learned from your history (a page address with a search
