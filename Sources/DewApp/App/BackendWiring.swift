@@ -155,6 +155,7 @@ extension AppDelegate {
       guard let app else { return false }
       return await LegacyImportFlow.allowReadingForBringOver(app: app)
     }
+    backend.importSigmaOSPasswords = { [weak app] in if let app { await SigmaOSPasswordImportFlow.bringOverIfNeeded(app: app) } }
     backend.account.onSignInSettled = { [weak app] in app?.offerSigmaOSDataIfNeeded() }
     var askedForName = false
     backend.account.onMissingName = { [weak env] in

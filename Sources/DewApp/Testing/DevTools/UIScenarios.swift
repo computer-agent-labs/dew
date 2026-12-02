@@ -335,7 +335,7 @@ enum UIScenarios {
       wsrowrest, wsrowrestdark, wsrowbubble, wsrow, wsrowdark, wsrowcmd, wsrowcmddark, wsrowhidden, wsrownarrow, wsrowtwo, wsrowmany,
       wsrowclip, wsrowclipdark,
       peek, wshud, sitesettings, importsheet, importsheetmany, importsheetshort, importoptions, importoptionsdark, importoptionschrome, importempty, importpasswords, importpasswordsdark,
-      importpasswordschrome, importpasswordschromedark, renamemodal, listmodal, lockedurl,
+      importpasswordschrome, importpasswordschromedark, importpasswordssigmaos, importpasswordssigmaosdark, renamemodal, listmodal, lockedurl,
       guidedrop, guidelow, guidescreen, guideswitch, guidemic, guidefolders, guidefoldersindew, guidefoldersclosed, guidegranted, guidelater,
       guideindew, guiderelaunch, guideclosed, guidedark, signin, signindark, dewmark, dewmarkdark, dewmarkoverview, dewmarkoverviewdark, dewmarklive, dewmarkloading, dewmarksearch, dewmarksearchdark,
       guideopening, guideopeningdark, folderguide, folderguidefirst, folderguidesecond, folderguidelow, sigmaosfolder,
@@ -1719,12 +1719,17 @@ enum UIScenarios {
         importer.currentFlow?.selectedTypes = []
       case .renamemodal:
         if let t = ws?.primaryTab { app.commandSystem?.env.modals.present(.renameTab(tabID: t.id)) }
-      case .importpasswords, .importpasswordsdark, .importpasswordschrome, .importpasswordschromedark:
-        // "Import your passwords into Dew!" on its Safari & Passwords app tab, or on its Chrome tab; light, and `…dark`.
-        let dark = self == .importpasswordsdark || self == .importpasswordschromedark
+      case .importpasswords, .importpasswordsdark, .importpasswordschrome, .importpasswordschromedark, .importpasswordssigmaos, .importpasswordssigmaosdark:
+        // "Import your passwords into Dew!" on its Safari & Passwords app tab, its Chrome tab, or its SigmaOS tab (the
+        // one-click "Bring passwords from SigmaOS"); light, and `…dark`.
+        let dark = self == .importpasswordsdark || self == .importpasswordschromedark || self == .importpasswordssigmaosdark
         app.preferences.colorScheme = dark ? .dark : .light
         app.updatePalette()
-        ImportPasswordsView.scenarioSource = self == .importpasswordschrome || self == .importpasswordschromedark ? .chrome : .safari
+        ImportPasswordsView.scenarioSource = switch self {
+        case .importpasswordschrome, .importpasswordschromedark: .chrome
+        case .importpasswordssigmaos, .importpasswordssigmaosdark: .sigmaos
+        default: .safari
+        }
         app.commandSystem?.env.modals.present(.importView(.passwords), keyboardShortcut: false)
       case .floatingopen, .floatingopendark:
         // The floating sidebar, revealed as a panel over the page (as by the left-edge hover, which would hide it again).
@@ -2698,7 +2703,7 @@ enum UIScenarios {
         app.updatePalette()
       case .listmodal:
         app.commandSystem?.env.modals.dismiss()
-      case .importpasswords, .importpasswordsdark, .importpasswordschrome, .importpasswordschromedark:
+      case .importpasswords, .importpasswordsdark, .importpasswordschrome, .importpasswordschromedark, .importpasswordssigmaos, .importpasswordssigmaosdark:
         app.commandSystem?.env.modals.dismiss()
         ImportPasswordsView.scenarioSource = nil
         app.preferences.colorScheme = .magic

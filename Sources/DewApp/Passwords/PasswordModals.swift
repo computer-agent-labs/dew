@@ -152,7 +152,7 @@ enum ImportPasswordsView {
 /// use says so on the button for 2 s.
 @MainActor
 final class ImportPasswordsModal: SizedModal {
-  enum Source: String, CaseIterable { case chrome, safari, other }
+  enum Source: String, CaseIterable { case chrome, safari, sigmaos, other }
 
   private let app: AppState
   private let system: PasswordsSystem
@@ -174,13 +174,24 @@ final class ImportPasswordsModal: SizedModal {
       guard let self else { return }
       self.source = source
       self.content.show(source)
+      // The main action changes with the source (SigmaOS reads from this Mac; the others pick a file), so rebuild it.
+      self.host.rebuild()
       self.sizeChanged()
     }
     content.show(source)
     host = ModalCardHost(app: app, identifier: "modal.dialog", content: content) { [weak self] in
-      ModalCardHost.Spec(title: "Import your passwords into Dew!", icon: .symbol("key.fill"),
-                          buttons: [PromptCard.Button(title: self?.errorMessage ?? "Select file", role: .mainAction) { self?.chooseFile() }],
-                          keyRowAlways: false)
+      guard let self else {
+        return ModalCardHost.Spec(title: "Import your passwords into Dew!", icon: .symbol("key.fill"), buttons: [], keyRowAlways: false)
+      }
+      // SigmaOS: one tap reads straight from this Mac (Touch ID, then the helper); the others pick an exported file.
+      let button: PromptCard.Button = self.source == .sigmaos
+        ? PromptCard.Button(title: "Bring passwords from SigmaOS", role: .mainAction) { [weak self] in
+            guard let self else { return }
+            self.system.env.modals.dismiss()
+            Task { @MainActor in await SigmaOSPasswordImportFlow.bringOverFromImportSheet(app: self.app, env: self.system.env) }
+          }
+        : PromptCard.Button(title: self.errorMessage ?? "Select file", role: .mainAction) { [weak self] in self?.chooseFile() }
+      return ModalCardHost.Spec(title: "Import your passwords into Dew!", icon: .symbol("key.fill"), buttons: [button], keyRowAlways: false)
     }
     addSubview(host)
   }
@@ -214,12 +225,17 @@ final class ImportPasswordsModal: SizedModal {
       return [Step(.words("Open the **Passwords** app")),
               Step(.words("In the menu bar, choose"), .tag("File"), .tag("Export All Passwords to File")),
               comeBack]
-    case .other:
+    case .sigmaos, .other:
+      // SigmaOS reads straight from this Mac (no file); "other" is a plain file pick. Both show a line, not steps.
       return nil
     }
   }
 
   static let otherText = "Select any .csv file of passwords. For Brave, Arc, Edge, Vivaldi or Opera, follow the Chrome steps."
+  /// SigmaOS: no export, no file — the helper reads this Mac's keychain after Touch ID.
+  static let sigmaosText = "Dew reads your SigmaOS passwords straight from this Mac. You'll confirm with Touch ID. Nothing is written to a file."
+  /// The body line for a source that shows no numbered steps.
+  static func bodyText(_ source: Source) -> String { source == .sigmaos ? sigmaosText : otherText }
 
   /// A piece of a step as laid out (`ImportPasswordsView.StepBit`): a "›" after a tag that another tag follows.
   enum StepBit: Equatable {
@@ -391,7 +407,7 @@ final class ImportPasswordsModal: SizedModal {
       super.init(frame: .zero)
       addSubview(lead)
       let sources: [(Source, IconSpec, CGFloat)] = [(.chrome, chromeIcon, ImportPasswordsModal.chromeIconSize), (.safari, .symbol("apple.logo"), 23),
-                                                     (.other, .symbol("ellipsis"), 23)]
+                                                     (.sigmaos, .symbol("square.and.arrow.down.on.square.fill"), 23), (.other, .symbol("ellipsis"), 23)]
       for (source, icon, box) in sources {
         let button = SourceButton(app: app, source: source, icon: icon, box: box, cache: cache, accent: colors.accent)
         button.tap = { [weak self] in self?.pick?(source) }
@@ -423,6 +439,8 @@ final class ImportPasswordsModal: SizedModal {
         addSubview(row)
         rows.append(row)
       }
+      // No steps (SigmaOS, other): a plain line instead, its wording by source.
+      if steps == nil { other.stringValue = ImportPasswordsModal.bodyText(source) }
       other.isHidden = steps != nil
       needsLayout = true
     }
@@ -682,7 +700,11 @@ final class ImportPasswordsModal: SizedModal {
       layer?.cornerRadius = 7
       layer?.cornerCurve = .continuous
       layer?.addSublayer(glyph)
-      let name = source == .safari ? "Safari & Passwords app" : source.rawValue.capitalized
+      let name = switch source {
+      case .safari: "Safari & Passwords app"
+      case .sigmaos: "SigmaOS"
+      default: source.rawValue.capitalized
+      }
       setAccessibilityElement(true)
       setAccessibilityRole(.button)
       setAccessibilityLabel(name)

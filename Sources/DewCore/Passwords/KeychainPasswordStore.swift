@@ -13,8 +13,8 @@ import Security
 /// read with `errSecItemNotFound`, not `errSecMissingEntitlement`, so only a write would tell, and going by that would
 /// list and fill nothing at each launch until something was saved or deleted. A write that still gets
 /// `errSecMissingEntitlement` switches to the login keychain for the session, and the migration runs again there.
-/// SigmaOS's items live in SigmaOS's own access group and can't be read: users bring them over with the Passwords
-/// app's CSV export (`PasswordCSV`).
+/// SigmaOS's items live in SigmaOS's own access group, so Dew's own Keychain queries can't read them; a small
+/// helper signed by SigmaOS reads them and hands them over (`SigmaOSPasswordImport`).
 ///
 /// Each Dew account's logins are its own: with an account scope, every item
 /// carries the account in its security domain (`dew-account:<id>`, part of an internet password's unique key, so two

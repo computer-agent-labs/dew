@@ -1,9 +1,13 @@
 import Foundation
 
 /// Password CSV import / export (url, username, password columns). Reads the exports of the
-/// Passwords app / Safari ("Title,URL,Username,Password,Notes,OTPAuth" — including logins SigmaOS saved,
-/// which live there), Chrome / Edge / Brave / Arc ("name,url,username,password,note"), Firefox, 1Password and Bitwarden
-/// ("login_uri,login_username,login_password,login_totp"). Writes Chrome's format, which all of them import.
+/// Passwords app / Safari ("Title,URL,Username,Password,Notes,OTPAuth"), Chrome / Edge / Brave / Arc
+/// ("name,url,username,password,note"), Firefox, 1Password and Bitwarden ("login_uri,login_username,login_password,
+/// login_totp"). Writes Chrome's format, which all of them import.
+///
+/// SigmaOS's own saved passwords are not in any of these exports: SigmaOS kept them in its own keychain access group,
+/// which the Passwords app can't read, so they never reach its export. Those come over through a helper signed by
+/// SigmaOS instead (`SigmaOSPasswordImport`), not this file.
 ///
 /// A login's one-time code comes along when the file has one (the Passwords app's `OTPAuth`, 1Password's `OTPAuth` or
 /// `totp`, Bitwarden's `login_totp`): an `otpauth://totp` link or a setup key (`OneTimeCodeSeed.parse`). One that

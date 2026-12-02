@@ -9,7 +9,7 @@ public enum SigmaOSOffer {
   /// Set once the offer was shown on this profile (whatever the answer), in the open account's settings.
   public static let shownDefaultsKey = "sigmaOSOffer.shown"
   public static let title = "Bring over your SigmaOS data?"
-  static let localMessage = "Your workspaces, pages, history and logins from SigmaOS on this Mac."
+  static let localMessage = "Your workspaces, pages, history, signed-in sites and saved passwords from SigmaOS on this Mac."
   /// Also Settings › Account's row.
   public static func message(_ backend: DewBackend) -> String {
     localMessage

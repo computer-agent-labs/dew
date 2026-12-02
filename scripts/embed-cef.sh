@@ -73,6 +73,16 @@ if [[ -f "$PRODUCTS/dew" ]]; then
   ditto "$PRODUCTS/dew" "$APP/Contents/Helpers/dew"
   codesign --force --sign "$IDENTITY" --timestamp=none "$APP/Contents/Helpers/dew" >/dev/null
 fi
+# The passwords helper (Contents/Library/PasswordsExport.app) is a signed build that isn't part of this repository. A
+# tree without Helpers/PasswordsExport/prebuilt builds without it; one that has it embeds the signed copy unchanged
+# (never re-signed, never --deep), after checking it against its source.
+if [[ -d "$ROOT/Helpers/PasswordsExport/prebuilt/PasswordsExport.app" ]]; then
+  "$ROOT/scripts/check-passwords-helper.sh" >/dev/null
+  mkdir -p "$APP/Contents/Library"
+  rm -rf "$APP/Contents/Library/PasswordsExport.app"
+  ditto "$ROOT/Helpers/PasswordsExport/prebuilt/PasswordsExport.app" "$APP/Contents/Library/PasswordsExport.app"
+  codesign --verify --strict "$APP/Contents/Library/PasswordsExport.app" >/dev/null
+fi
 # Dew ships arm64 only (`project.yml: ARCHS = arm64`); strip unused x86_64 slices from FAT embedded frameworks.
 thin_arm64_binary() {
   local bin="$1"

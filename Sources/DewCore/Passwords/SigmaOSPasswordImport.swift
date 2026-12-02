@@ -1,0 +1,87 @@
+import Foundation
+
+/// Bringing SigmaOS's saved passwords into Dew.
+///
+/// SigmaOS kept each saved login in its own keychain access group (`com.sigmaos.shared`), which only code signed by
+/// SigmaOS may read. Dew can't reach it, and neither can the Passwords app, so SigmaOS's logins never appear in any CSV
+/// export (`PasswordCSV`). SigmaOS lets Dew ship its helper for this: a tiny app signed by SigmaOS, shipped inside Dew
+/// at `Contents/Library/PasswordsExport.app`, reads that group and hands the logins to Dew over a private socket,
+/// after checking Dew's own code signature so no one else receives them (`SigmaOSPasswordImporter`, in the app).
+///
+/// This type holds the parts of that flow that touch neither AppKit nor the socket, so they can be unit-tested: where
+/// the helper lives, how Dew pins the helper's signature before launching it, turning the helper's reply into import
+/// rows, and the summary wording.
+public enum SigmaOSPasswordImport {
+  /// The helper's bundle id and where it sits inside Dew (`Bundle.main.bundleURL` + this).
+  public static let helperBundleID = "com.sigmaos.passwords-export"
+  public static let helperRelativePath = "Contents/Library/PasswordsExport.app"
+
+  /// Dew pins the helper to SigmaOS and its bundle id before launching it, so a binary swapped in at that path can't
+  /// stand in for it. The build and release also verify the committed artifact against its source;
+  /// this is the runtime belt-and-braces.
+  public static let helperRequirement =
+    "identifier \"\(helperBundleID)\" and anchor apple generic and certificate leaf[subject.OU] = \"R4ZAXU7N3C\""
+
+  /// One login as the helper sends it. The password is a secret, held only in memory on its way into `PasswordStore`.
+  public struct HelperLogin: Decodable, Sendable {
+    public let host: String
+    public let username: String
+    public let password: String
+    public let otpauth: String?
+  }
+
+  private struct Payload: Decodable { let logins: [HelperLogin] }
+
+  /// The helper's JSON reply (`{"logins": [...]}`) as import rows. A login with no host or no password is dropped (the
+  /// same shape the CSV path keeps). A one-time code the helper carried comes along when it reads as a time-based code.
+  public static func rows(fromHelperPayload data: Data) throws -> [PasswordCSV.Row] {
+    let payload = try JSONDecoder().decode(Payload.self, from: data)
+    return payload.logins.compactMap { login in
+      let host = login.host.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !host.isEmpty, !login.password.isEmpty else { return nil }
+      let code = login.otpauth.flatMap { $0.isEmpty ? nil : OneTimeCodeSeed.parse($0) }
+      return PasswordCSV.Row(host: host, username: login.username, password: login.password, oneTimeCode: code)
+    }
+  }
+
+  /// How a summary reads: success (something came over), neutral (nothing on this Mac — not a failure), or failure.
+  public enum Kind: Equatable, Sendable { case success, neutral, failure }
+
+  /// The summary toast after an import. Its icon follows `kind` (success / neutral / failure); its count is neutral
+  /// text.
+  public struct Summary: Equatable, Sendable {
+    public var title: String
+    public var text: String
+    public var kind: Kind
+
+    public init(title: String, text: String, kind: Kind) {
+      self.title = title
+      self.text = text
+      self.kind = kind
+    }
+  }
+
+  /// `found`: how many logins the helper read on this Mac, before de-duplicating against Dew; `saved`/`kept`/`failed`:
+  /// the import result. `reason`: why the first save failed, for the all-failed case.
+  public static func summary(found: Int, saved: Int, kept: Int, failed: Int, reason: String? = nil) -> Summary {
+    func passwords(_ n: Int) -> String { "\(n) password\(n == 1 ? "" : "s")" }
+    // Nothing on this Mac: SigmaOS logins sync through iCloud Keychain, so a Mac they never reached simply has none. A
+    // calm note, never an error.
+    if found == 0 {
+      return Summary(title: "No SigmaOS passwords found on this Mac",
+                     text: "They may be on the Mac where you used SigmaOS, or in your iCloud Keychain.", kind: .neutral)
+    }
+    // Every one was already here.
+    if saved == 0, failed == 0 {
+      return Summary(title: "Your SigmaOS passwords are already in Dew", text: "", kind: .success)
+    }
+    // None saved and some failed: a real failure.
+    if saved == 0 {
+      return Summary(title: "Couldn't bring over your SigmaOS passwords", text: reason ?? "Dew couldn't save them.", kind: .failure)
+    }
+    var lines: [String] = []
+    if kept > 0 { lines.append("\(kept) " + (kept == 1 ? "was" : "were") + " already in Dew") }
+    if failed > 0 { lines.append("\(failed) couldn't come over") }
+    return Summary(title: "Brought over \(passwords(saved)) from SigmaOS", text: lines.joined(separator: " · "), kind: .success)
+  }
+}

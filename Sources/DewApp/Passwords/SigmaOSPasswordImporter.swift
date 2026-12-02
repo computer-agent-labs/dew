@@ -1,0 +1,138 @@
+import Darwin
+import DewCore
+import Foundation
+import Security
+
+/// Dew's side of the SigmaOS password import: find the helper inside Dew, check its signature, launch it, and read the
+/// SigmaOS logins it imports over a private unix socket (`SigmaOSPasswordImport` has the parts that
+/// don't touch the socket). The helper is the server — it binds the socket and accepts one caller — and Dew is the
+/// client, so the helper can read Dew's audit token and check Dew's own signature before it sends anything.
+///
+/// Nothing secret goes on the command line or in the environment: the helper is launched with only the socket path, and
+/// the passwords come back over the socket straight into memory, never a file. The blocking socket work runs off the
+/// main actor.
+enum SigmaOSPasswordImporter {
+  struct Outcome: Sendable {
+    /// The logins read, as import rows (empty when there were none on this Mac). Valid only when `error` is nil.
+    var rows: [PasswordCSV.Row] = []
+    /// How many usable logins the helper read on this Mac, before Dew de-duplicates.
+    var found = 0
+    /// Non-nil when the helper couldn't run or be trusted (not launched, wrong signature, no reply): a failure, distinct
+    /// from "it ran and found none" (`error == nil`, `found == 0`).
+    var error: String?
+  }
+
+  /// Runs the helper and returns what it read. Off the main actor; never throws — a problem comes back in `Outcome.error`.
+  static func bringOver() async -> Outcome {
+    await Task.detached(priority: .userInitiated) { run() }.value
+  }
+
+  // MARK: - Implementation
+
+  private static func run() -> Outcome {
+    guard let helper = helperURL() else { return Outcome(error: "The SigmaOS password helper isn't in this copy of Dew.") }
+    guard signatureIsTrusted(helper) else { return Outcome(error: "The SigmaOS password helper's signature didn't check out.") }
+    guard let executable = executableURL(in: helper) else { return Outcome(error: "The SigmaOS password helper is incomplete.") }
+
+    // A private, user-only directory for the socket (the per-user temp dir is already 0700). Keep the path short — a
+    // unix socket path has a hard length limit.
+    let token = String(UInt32.random(in: 0..<0xFFFF_FFFF), radix: 16)
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("dew-sigmaos-pw-\(token)", isDirectory: true)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
+                                             attributes: [.posixPermissions: 0o700])
+    let socketPath = dir.appendingPathComponent("s.sock").path
+    defer { try? FileManager.default.removeItem(at: dir) }
+    guard socketPath.utf8.count < 104 else { return Outcome(error: "Couldn't set up the SigmaOS password helper.") }
+
+    let process = Process()
+    process.executableURL = executable
+    process.arguments = ["serve", socketPath]
+    // The helper writes only counts and status to stderr; keep it out of Dew's own output.
+    process.standardOutput = FileHandle.nullDevice
+    process.standardError = FileHandle.nullDevice
+    do { try process.run() } catch { return Outcome(error: "The SigmaOS password helper wouldn't start.") }
+    defer { if process.isRunning { process.terminate() } }
+
+    guard let payload = readPayload(socketPath: socketPath) else {
+      return Outcome(error: "The SigmaOS password helper didn't answer.")
+    }
+    process.waitUntilExit()
+    guard let rows = try? SigmaOSPasswordImport.rows(fromHelperPayload: payload) else {
+      return Outcome(error: "Dew couldn't read the SigmaOS passwords.")
+    }
+    return Outcome(rows: rows, found: rows.count, error: nil)
+  }
+
+  /// `Dew.app/Contents/Library/PasswordsExport.app`.
+  private static func helperURL() -> URL? {
+    let url = Bundle.main.bundleURL.appendingPathComponent(SigmaOSPasswordImport.helperRelativePath)
+    return FileManager.default.fileExists(atPath: url.path) ? url : nil
+  }
+
+  private static func executableURL(in helper: URL) -> URL? {
+    let url = helper.appendingPathComponent("Contents/MacOS/PasswordsExport")
+    return FileManager.default.fileExists(atPath: url.path) ? url : nil
+  }
+
+  /// The helper on disk has the signature and bundle id the import expects
+  /// (`SigmaOSPasswordImport.helperRequirement`), so a binary swapped in at that path can't stand in for it. AMFI
+  /// validates the signature again on launch; this is the pre-flight.
+  private static func signatureIsTrusted(_ helper: URL) -> Bool {
+    var code: SecStaticCode?
+    guard SecStaticCodeCreateWithPath(helper as CFURL, [], &code) == errSecSuccess, let code else { return false }
+    var requirement: SecRequirement?
+    guard SecRequirementCreateWithString(SigmaOSPasswordImport.helperRequirement as CFString, [], &requirement) == errSecSuccess,
+          let requirement else { return false }
+    // No revocation flag: an offline Mac would fail that network check, and AMFI enforces revocation on the real launch.
+    return SecStaticCodeCheckValidity(code, [], requirement) == errSecSuccess
+  }
+
+  /// Connects to the helper's socket (it may still be binding, so retry briefly), reads the 8-byte big-endian length and
+  /// then that many bytes. Nil on any failure.
+  private static func readPayload(socketPath: String) -> Data? {
+    let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+    guard fd >= 0 else { return nil }
+    defer { close(fd) }
+
+    var addr = sockaddr_un()
+    addr.sun_family = sa_family_t(AF_UNIX)
+    let capacity = MemoryLayout.size(ofValue: addr.sun_path)
+    guard socketPath.utf8.count < capacity else { return nil }
+    withUnsafeMutablePointer(to: &addr.sun_path) { raw in
+      socketPath.withCString { strcpy(UnsafeMutableRawPointer(raw).assumingMemoryBound(to: CChar.self), $0) }
+    }
+    let size = socklen_t(MemoryLayout<sockaddr_un>.size)
+    // Up to ~5 s of 20 ms retries while the helper binds and starts listening.
+    var connected = false
+    for _ in 0..<250 {
+      let rc = withUnsafePointer(to: &addr) {
+        connect(fd, UnsafeRawPointer($0).assumingMemoryBound(to: sockaddr.self), size)
+      }
+      if rc == 0 { connected = true; break }
+      usleep(20_000)
+    }
+    guard connected else { return nil }
+
+    guard let header = readExactly(fd, 8) else { return nil }
+    let length = header.withUnsafeBytes { UInt64(bigEndian: $0.loadUnaligned(as: UInt64.self)) }
+    // The helper always sends at least `{"logins":[]}`; a sane ceiling refuses anything absurd (a keychain of logins is
+    // small).
+    guard length > 0, length < 64 * 1024 * 1024 else { return nil }
+    return readExactly(fd, Int(length))
+  }
+
+  private static func readExactly(_ fd: Int32, _ count: Int) -> Data? {
+    var data = Data(count: count)
+    var read = 0
+    let ok = data.withUnsafeMutableBytes { raw -> Bool in
+      let base = raw.bindMemory(to: UInt8.self).baseAddress!
+      while read < count {
+        let n = recv(fd, base + read, count - read, 0)
+        if n <= 0 { return false }
+        read += n
+      }
+      return true
+    }
+    return ok ? data : nil
+  }
+}

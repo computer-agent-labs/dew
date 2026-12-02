@@ -513,8 +513,6 @@ public struct ChangeBatch: Sendable, Equatable {
     for id in deleteAgentThreadEventIds { _ = try AgentThreadEventRecord.deleteOne(db, key: id) }
     for id in deleteAgentThreadIds {
       _ = try AgentThreadRecord.deleteOne(db, key: id)
-      // Its run's journal goes with it (`DewAgentRunJournal`).
-      for table in AgentTables.byThread { try db.execute(sql: "DELETE FROM \(table) WHERE threadId = ?", arguments: [id]) }
     }
     for ws in upsertWorkspaces { try ws.upsert(db) }
     for tab in upsertTabs { try tab.upsert(db) }
@@ -548,6 +546,10 @@ public enum AppStateKey {
   /// Set once a SigmaOS import read every login store it found (`LegacyImportFlow.importCookies`): "Bring it over"
   /// then doesn't run the data half again for the logins (`DewBackend.sigmaOSLoginsImported`).
   public static let legacyLoginsMarker = "legacyImport.loginsRead"
+  /// Set once SigmaOS's saved passwords have been brought over through its keychain helper (`SigmaOSPasswordImport`), so
+  /// "Bring it over" doesn't launch the helper and ask for Touch ID again on a later run; the import sheet's SigmaOS
+  /// source still runs it on demand.
+  public static let legacySigmaOSPasswordsMarker = "legacyImport.dewPasswordsRead"
   public static let didSeedDefaultWorkspace = "didSeedDefaultWorkspace"
   /// Set once this Mac's data has been put right for the Pinned section (`BrowserActions.repairPinnedSections`).
   public static let didMigratePinnedSection = "didMigrateLockedSection"

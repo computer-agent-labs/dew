@@ -18,13 +18,14 @@ public struct LegacyImportService {
     public var skippedExisting = 0
     public var alreadyImported = false
 
-    /// What came over, for the toast: "1 workspace, 2 pages, 3 history items and 1 login." `logins`: nil when there were none
-    /// to bring.
+    /// What came over, for the toast: "1 workspace, 2 pages, 3 history items and 1 signed-in site." `logins`: the count
+    /// of signed-in sites (the cookie import), nil when there were none to bring. Saved passwords are a separate step
+    /// with its own summary (`SigmaOSPasswordImport`), not part of this line.
     public func text(logins: Int? = nil) -> String {
       func count(_ n: Int, _ one: String, _ many: String) -> String { "\(n) " + (n == 1 ? one : many) }
       var parts = [count(workspaces + archivedWorkspaces, "workspace", "workspaces"), count(tabs, "page", "pages"),
                    count(historyItems, "history item", "history items")]
-      if let logins { parts.append(count(logins, "login", "logins")) }
+      if let logins { parts.append(count(logins, "signed-in site", "signed-in sites")) }
       return parts.dropLast().joined(separator: ", ") + " and " + parts.last! + "."
     }
   }
@@ -61,6 +62,12 @@ public struct LegacyImportService {
   /// Records that a login import read every SigmaOS login store it found (`AppStateKey.legacyLoginsMarker`).
   public static func markLoginsRead(in database: AppDatabase) async {
     try? await database.writer.write { db in try AppStateRecord(key: AppStateKey.legacyLoginsMarker, value: "1").upsert(db) }
+  }
+
+  /// Records that this profile has brought SigmaOS's saved passwords over (`AppStateKey.legacySigmaOSPasswordsMarker`), so
+  /// the auto path (riding "Bring it over") doesn't ask for Touch ID again on a later bring-over.
+  public static func markSigmaOSPasswordsBroughtOver(in database: AppDatabase) async {
+    try? await database.writer.write { db in try AppStateRecord(key: AppStateKey.legacySigmaOSPasswordsMarker, value: "1").upsert(db) }
   }
 
   /// Applies the snapshot. `force` re-imports even when this source store was imported before.
