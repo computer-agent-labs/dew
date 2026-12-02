@@ -36,6 +36,8 @@ public struct LiveMetaRecord: Codable, Sendable, Equatable, FetchableRecord, Per
   public static let webextJoined = "webextJoined"
   /// `LiveSyncState.webextUnion` ("1").
   public static let webextUnion = "webextUnion"
+  /// `LiveSyncState.siteSearchJoined` ("1").
+  public static let siteSearchJoined = "siteSearchJoined"
   /// The workspaces another Mac turned incognito, kept here unsynced (`LiveSyncState.detached`), comma-separated.
   public static let detached = "detached"
   /// `LiveSyncState.historyKeys`, as JSON (nil: nothing known).
@@ -98,6 +100,7 @@ public final class LiveSyncLedger {
       state.shelvesJoined = (meta[LiveMetaRecord.shelvesJoined] ?? nil) == "1"
       state.webextJoined = (meta[LiveMetaRecord.webextJoined] ?? nil) == "1"
       state.webextUnion = (meta[LiveMetaRecord.webextUnion] ?? nil) == "1"
+      state.siteSearchJoined = (meta[LiveMetaRecord.siteSearchJoined] ?? nil) == "1"
       state.detached = Set(((meta[LiveMetaRecord.detached] ?? nil) ?? "").split(separator: ",").map(String.init))
       let decoder = JSONDecoder()
       if let keys = (meta[LiveMetaRecord.historyKeys] ?? nil).flatMap({ try? decoder.decode(LiveSyncState.HistoryKeys.self, from: Data($0.utf8)) }) {
@@ -120,7 +123,7 @@ public final class LiveSyncLedger {
   @discardableResult
   public func mutate<T>(_ body: (inout LiveSyncState) -> (keys: Set<String>, result: T)) -> T {
     let epoch = state.epoch, cursor = state.cursor, joining = (state.joining, state.joinedFresh), detached = state.detached
-    let reset = (state.resetHere, state.afterReset), joined = (state.commandsJoined, state.shelvesJoined, state.webextJoined, state.webextUnion)
+    let reset = (state.resetHere, state.afterReset), joined = (state.commandsJoined, state.shelvesJoined, state.webextJoined, state.webextUnion, state.siteSearchJoined)
     let historyKeys = state.historyKeys
     let unapplied = state.unapplied, shown = Set(state.shown.keys)
     let (keys, result) = body(&state)
@@ -128,7 +131,7 @@ public final class LiveSyncLedger {
     dirty.formUnion(unapplied.symmetricDifference(state.unapplied))
     dirty.formUnion(shown.symmetricDifference(state.shown.keys))
     if state.epoch != epoch || state.cursor != cursor || (state.joining, state.joinedFresh) != joining || state.detached != detached
-      || state.resetHere != reset.0 || state.afterReset != reset.1 || (state.commandsJoined, state.shelvesJoined, state.webextJoined, state.webextUnion) != joined
+      || state.resetHere != reset.0 || state.afterReset != reset.1 || (state.commandsJoined, state.shelvesJoined, state.webextJoined, state.webextUnion, state.siteSearchJoined) != joined
       || state.historyKeys != historyKeys {
       metaDirty = true
     }
@@ -190,6 +193,7 @@ public final class LiveSyncLedger {
                      LiveMetaRecord(key: LiveMetaRecord.shelvesJoined, value: state.shelvesJoined ? "1" : nil),
                      LiveMetaRecord(key: LiveMetaRecord.webextJoined, value: state.webextJoined ? "1" : nil),
                      LiveMetaRecord(key: LiveMetaRecord.webextUnion, value: state.webextUnion ? "1" : nil),
+                     LiveMetaRecord(key: LiveMetaRecord.siteSearchJoined, value: state.siteSearchJoined ? "1" : nil),
                      LiveMetaRecord(key: LiveMetaRecord.historyKeys,
                                     value: state.historyKeys == LiveSyncState.HistoryKeys() ? nil : json(state.historyKeys))]
     }

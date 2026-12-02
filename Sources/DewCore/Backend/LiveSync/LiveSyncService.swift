@@ -432,6 +432,7 @@ public final class LiveSyncService: LiveSyncTap {
   /// extensions' as they're sent (`outgoingExtensions`: only an uninstall here deletes one).
   private func noteAll() {
     guard let ledger else { return }
+    reopenLearnedSiteSearch()
     let all = everything(), held = LiveSyncRecords.heldAgentRecords(sources)
     let extensions = outgoingExtensions()
     ledger.mutate { state in
@@ -850,9 +851,67 @@ public final class LiveSyncService: LiveSyncTap {
   /// The keyboard settings against the server's (a remap reverted here is a record that goes).
   private func noteCommands() {
     guard let ledger, syncsCommands else { return }
+    reopenLearnedSiteSearch()
     let commands = keepingUnknown(LiveSyncRecords.commandRecords(sources))
     ledger.mutate { LiveSyncEngine.diffAll(commands, collections: LiveSyncRecords.commandCollections, state: &$0, now: nowMS) }
     if ledger.state.hasPending { schedulePush(urgent: LiveSyncEngine.hasUrgent(ledger.state)) }
+  }
+
+  /// Site Search keyword rows an earlier build took in on a sealed account (`v31-site-search-sync`) are under their
+  /// server ids, sealed: it didn't know to open them. Opened and kept under their keywords, so they apply as the account's
+  /// instead of waiting for good beside this Mac's own (a removal's tombstone, with no field to open, by this Mac's
+  /// keywords' ids; one of a keyword this Mac doesn't have goes). Without the key they wait for it.
+  private func reopenLearnedSiteSearch() {
+    guard let ledger, let historyKey else { return }
+    let prefix = LiveSyncRecords.siteSearch + "/s/"
+    let learned = ledger.state.unapplied.filter { $0.hasPrefix(prefix) }
+    guard !learned.isEmpty else { return }
+    for keyword in (sources.shortcuts?.settings.settings.siteSearchShortcuts ?? [:]).keys {
+      plainIDs[historyKey.opaqueID(LiveSyncRecords.siteSearch, keyword)] = keyword
+    }
+    var moves: [(from: String, to: LiveRow?)] = []
+    for k in learned.sorted() {
+      guard let key = LiveRecordKey(string: k), let base = ledger.state.base[k] else { continue }
+      let row = LiveRow(collection: key.collection, id: key.id, seq: 0, device: base.device, deleted: base.isDeleted, fields: base.fields,
+                        times: base.times, deletedAt: base.deletedAt)
+      guard let opened = openIn(row), opened.id != row.id else {
+        if base.isDeleted { moves.append((k, nil)) }
+        continue
+      }
+      moves.append((k, opened))
+    }
+    guard !moves.isEmpty else { return }
+    ledger.mutate { state -> Set<String> in
+      var changed = Set<String>()
+      for (from, row) in moves {
+        state.base[from] = nil
+        state.unapplied.remove(from)
+        state.shown[from] = nil
+        changed.insert(from)
+        // A row this build took in since is newer.
+        guard let row, state.base[row.key.string] == nil else { continue }
+        let k = row.key.string
+        state.base[k] = .init(fields: row.fields, times: row.times, deletedAt: row.deleted ? (row.deletedAt ?? 0) : nil, device: row.device)
+        state.unapplied.insert(k)
+        state.shown[k] = nil
+        changed.insert(k)
+      }
+      return changed
+    }
+  }
+
+  /// This Mac's Site Search keywords met the account's: a sync went through with them, and every row an earlier build
+  /// took in is open (`reopenLearnedSiteSearch`; `LiveSyncState.siteSearchJoined`). Once.
+  private func noteSiteSearchJoined() {
+    guard let ledger, sources.shortcuts != nil, !ledger.state.siteSearchJoined, !ledger.state.joining, lastSynced != nil,
+          lastError == nil else { return }
+    reopenLearnedSiteSearch()
+    guard !ledger.state.unapplied.contains(where: { $0.hasPrefix(LiveSyncRecords.siteSearch + "/s/") }) else { return }
+    ledger.mutate { state -> Set<String> in
+      state.siteSearchJoined = true
+      return []
+    }
+    writeState()
   }
 
   /// The command settings' record with what the server's row holds that this build doesn't write
@@ -957,6 +1016,7 @@ public final class LiveSyncService: LiveSyncTap {
         // after a reset its remaps merge like any other record.
         fresh.commandsJoined = ledger.state.commandsJoined
         fresh.webextJoined = ledger.state.webextJoined
+        fresh.siteSearchJoined = ledger.state.siteSearchJoined
         // Another Mac's reset: this Mac's session doesn't go up into the emptied account; it waits for that Mac's and
         // then asks. Its own reset: it goes up again at once.
         if !ledger.state.resetHere { fresh.afterReset = nowMS }
@@ -1026,6 +1086,7 @@ public final class LiveSyncService: LiveSyncTap {
     if same() { await applyUnapplied() }
     if same() {
       noteExtensionsJoined()
+      noteSiteSearchJoined()
       sweepRetiredAgentThreads()
       await deliverRemoteAgentEvents()
     }
@@ -1180,6 +1241,7 @@ public final class LiveSyncService: LiveSyncTap {
       // Rejoining after a reset: the keyboard met this account's before (a new account's state starts without it).
       state.commandsJoined = ledger.state.commandsJoined
       state.webextJoined = ledger.state.webextJoined
+      state.siteSearchJoined = ledger.state.siteSearchJoined
       // A first join for this account here: this Mac's extensions join the account's (`LiveExtensions.swift`). (A build
       // without them, or before they're attached: `attachExtensions` marks a join still under way.)
       state.webextUnion = !state.webextJoined && sources.extensions != nil
@@ -1834,6 +1896,7 @@ public final class LiveSyncService: LiveSyncTap {
     // nothing written since, and a rename made while the push was on its way was put back.
     if !ledger.state.unapplied.isEmpty { session?.flush() }
     openLearned()
+    reopenLearnedSiteSearch()
     var summary = earlier
     summary.historyChanged = historyTaken
     historyTaken = false

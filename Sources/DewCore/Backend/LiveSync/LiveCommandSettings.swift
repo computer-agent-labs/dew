@@ -6,6 +6,10 @@ import Foundation
 /// - `remap/<command id>`: a command's own shortcuts (Preferences › Shortcuts), its whole list in one field (`keys`), so
 ///   two Macs remapping different commands both keep theirs. No record: the command's default shortcuts. A command
 ///   whose saved keys read as saved (`CommandSettings.keysSavedSinceAnywhere`) also carries them in `saved`.
+/// - `sitesearch/<keyword>`: one of the person's Site Search keywords (`CommandSettings.siteSearchShortcuts`), its
+///   address in `address` (sealed, under an opaque id, on a sealed account). A record each, so two Macs adding different
+///   keywords both keep theirs, a removal is the record's delete, and on the same keyword the later edit wins. Dew's own
+///   keywords (`SiteSearch.builtIn`) are never records: only the person's are, one that replaces a built-in included.
 ///
 /// Collections of their own, not records of `settings`: a build from before this compares `settings` as a whole and
 /// would delete a record there it doesn't make, at every start; a collection it doesn't know it leaves alone. This Mac's
@@ -19,6 +23,12 @@ import Foundation
 /// server has, and earlier the later they were first noted) and its remaps wait. When the account's settings come from
 /// another Mac, they're applied with that Mac's remaps, and this Mac's remaps the account doesn't have go; when they're
 /// this Mac's own (`isOwn`), its remaps go up. Once met, a "Reset account" doesn't start it over.
+///
+/// Site Search keywords meet the account's on their own (`LiveSyncState.siteSearchJoined`), and add up rather than the
+/// first Mac's winning whole: until a sync went through with them, this Mac's keywords the server has no row of go up
+/// dated `firstTime(now:)`, so the account's record of the same keyword (another Mac's address, or its removal) wins,
+/// and every keyword the account doesn't have joins it. Rows an earlier build took in and left wait to be applied
+/// (`v31-site-search-sync`), so they're never taken for keywords removed here.
 @MainActor
 public extension LiveSyncRecords {
   nonisolated static let commandSettings = "commandsettings"
@@ -27,12 +37,15 @@ public extension LiveSyncRecords {
   nonisolated static let commandSettingsID = "all"
   /// The change log's setting key for the command settings (`ModelChangeLog.touchSetting`).
   nonisolated static let commandsSetting = "live.commands"
-  nonisolated static let commandCollections: Set<String> = [commandSettings, remap]
+  nonisolated static let siteSearch = "sitesearch"
+  nonisolated static let commandCollections: Set<String> = [commandSettings, remap, siteSearch]
   /// Whether a record of these collections made here is a first sync's: until this Mac's keyboard settings met the
   /// account's (`LiveSyncState.commandsJoined`). Then the settings go up dated `firstTime(now:)` and the remaps wait.
-  /// After that a new remap is an edit like any other.
+  /// After that a new remap is an edit like any other. A Site Search keyword's: until its keywords met the account's
+  /// (`LiveSyncState.siteSearchJoined`); it goes up dated `firstTime(now:)` then, and never waits.
   nonisolated static func isFirstSync(_ key: LiveRecordKey, _ state: LiveSyncState) -> Bool {
-    commandCollections.contains(key.collection) && !state.commandsJoined
+    if key.collection == siteSearch { return !state.siteSearchJoined }
+    return commandCollections.contains(key.collection) && !state.commandsJoined
   }
 
   nonisolated static let commandSettingsKey = LiveRecordKey(commandSettings, commandSettingsID)
@@ -74,6 +87,9 @@ public extension LiveSyncRecords {
     for (id, shortcuts) in settings.remappedCommands {
       out[LiveRecordKey(remap, id)] = remapRecord(shortcuts, saved: settings.keysSavedSinceAnywhere.contains(id))
     }
+    for (keyword, address) in settings.siteSearchShortcuts where syncsKeyword(keyword) {
+      out[LiveRecordKey(siteSearch, keyword)] = siteSearchRecord(address)
+    }
     return out
   }
 
@@ -83,8 +99,26 @@ public extension LiveSyncRecords {
     switch key.collection {
     case commandSettings: return key.id == commandSettingsID ? commandSettingsRecord(settings, local: store.searchFromAnyAppIsLocal) : nil
     case remap: return settings.remappedCommands[key.id].map { remapRecord($0, saved: settings.keysSavedSinceAnywhere.contains(key.id)) }
+    case siteSearch: return syncsKeyword(key.id) ? settings.siteSearchShortcuts[key.id].map(siteSearchRecord) : nil
     default: return nil
     }
+  }
+
+  /// A Site Search keyword as a record id: one Settings saves (letters and digits, two or more, lowercase:
+  /// `SiteSearchKeywords.problem`). Anything else stays on this Mac: the server's ids are at most 256 characters, and a
+  /// keyword typed in Lazy Search is lowercased before it's looked up.
+  nonisolated static func syncsKeyword(_ keyword: String) -> Bool {
+    keyword.count >= 2 && keyword.count <= 64 && keyword == SiteSearchKeywords.normalizedKeyword(keyword)
+      && keyword.allSatisfy { $0.isLetter || $0.isNumber }
+  }
+
+  nonisolated static func siteSearchRecord(_ address: String) -> LiveFields { ["address": .string(address)] }
+
+  /// A keyword record's address; nil when it isn't one Settings would save (a newer Dew's, or not readable).
+  nonisolated static func siteSearchAddress(keyword: String, _ fields: LiveFields) -> String? {
+    guard syncsKeyword(keyword), let address = fields["address"]?.string,
+          SiteSearchKeywords.problem(keyword: keyword, address: address, in: [:]) == nil else { return nil }
+    return address
   }
 
   /// `local`: "Search from anywhere" left out (a dev copy's own, `CommandSettingsStore.searchFromAnyAppIsLocal`): a field
@@ -217,6 +251,23 @@ extension LiveSyncApplier {
     for key in plan.deletes where key.collection == LiveSyncRecords.remap {
       took = true
       if settings.remappedCommands.removeValue(forKey: key.id) != nil { changed += 1 }
+    }
+    // Site Search keywords, each as the account has it. One that doesn't read here (a newer Dew's address) waits,
+    // unapplied, like a remap: this Mac's own of that keyword stays meanwhile.
+    for (key, fields) in plan.upserts where key.collection == LiveSyncRecords.siteSearch {
+      took = true
+      guard let address = LiveSyncRecords.siteSearchAddress(keyword: key.id, fields) else {
+        failed.insert(key)
+        continue
+      }
+      if settings.siteSearchShortcuts[key.id] != address {
+        settings.siteSearchShortcuts[key.id] = address
+        changed += 1
+      }
+    }
+    for key in plan.deletes where key.collection == LiveSyncRecords.siteSearch {
+      took = true
+      if settings.siteSearchShortcuts.removeValue(forKey: key.id) != nil { changed += 1 }
     }
     guard took else { return (0, declined, failed) }
     // The account's now: what goes up from here is this Mac's changes to it.

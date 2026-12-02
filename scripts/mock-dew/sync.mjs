@@ -109,7 +109,8 @@ const SEALED = {
   rule: fieldsOf('match', 'text'), tweak: fieldsOf('recipe', 'versions', 'source'),
   settings: fieldsOf('pinnedExtensions', 'customTheme', 'translationLanguage', 'notTranslated', 'tone', 'role', 'savedPrompts', 'instructions', 'tidyInstructions', 'buttons'),
   visit: {...fieldsOf('url', 'title'), opaqueIds: OPAQUE}, cookies: {...fieldsOf('cookies'), opaqueIds: OPAQUE},
-  commandsettings: fieldsOf('searchEngine', 'researchEngine'), webext: {...fieldsOf('name'), opaqueIds: OPAQUE},
+  commandsettings: fieldsOf('searchEngine', 'researchEngine'), sitesearch: {...fieldsOf('address'), opaqueIds: OPAQUE},
+  webext: {...fieldsOf('name'), opaqueIds: OPAQUE},
   extdefaults: fieldsOf('passwordManager', 'adBlocker'), agentthread: fieldsOf('title', 'execution', 'executionMacName'),
   agentevent: fieldsOf('text', 'deliveryNote'), symbol: fieldsOf('name', 'svg'),
 };

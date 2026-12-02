@@ -84,6 +84,14 @@ final class LiveCommandSettingsRecordsTests: XCTestCase {
     state.commandsJoined = true
     LiveSyncEngine.diff([remap: ["keys": .array([])]], state: &state, now: now)
     XCTAssertEqual(state.pending[remap.string]?.fields["keys"]?.time, now)
+    // A Site Search keyword never waits; until the keywords met the account's it goes up older than the account's own.
+    let keyword = LiveRecordKey(LiveSyncRecords.siteSearch, "gh")
+    LiveSyncEngine.diff([keyword: LiveSyncRecords.siteSearchRecord("https://github.com/search?q=%s")], state: &state, now: now)
+    XCTAssertEqual(state.pending[keyword.string]?.fields["address"]?.time, LiveSyncRecords.firstTime(now: now))
+    state.siteSearchJoined = true
+    let hn = LiveRecordKey(LiveSyncRecords.siteSearch, "hn")
+    LiveSyncEngine.diff([hn: LiveSyncRecords.siteSearchRecord("https://hn.algolia.com/?q=%s")], state: &state, now: now)
+    XCTAssertEqual(state.pending[hn.string]?.fields["address"]?.time, now)
   }
 
   func testAnUntouchedProfileHasNoRecords() {
@@ -99,8 +107,42 @@ final class LiveCommandSettingsRecordsTests: XCTestCase {
     store.settings.settings.overrideModifier = .control
     store.setShortcuts([Shortcut("j", .command)], for: .createWorkspace)
     XCTAssertFalse(store.settings.settings.untouched)
+    // The person's Site Search keywords, one that replaces a built-in included; Dew's own never go.
+    store.settings.settings.setSiteSearch(keyword: "gh", address: "https://github.com/search?q=%s")
+    store.settings.settings.setSiteSearch(keyword: "yt", address: "music.youtube.com/search?q=%s")
     let records = LiveSyncRecords.commandRecords(sources)
-    XCTAssertEqual(Set(records.keys), [LiveRecordKey(LiveSyncRecords.commandSettings, "all"), LiveRecordKey(LiveSyncRecords.remap, "createWorkspace")])
+    XCTAssertEqual(Set(records.keys), [LiveRecordKey(LiveSyncRecords.commandSettings, "all"), LiveRecordKey(LiveSyncRecords.remap, "createWorkspace"),
+                                       LiveRecordKey(LiveSyncRecords.siteSearch, "gh"), LiveRecordKey(LiveSyncRecords.siteSearch, "yt")])
+    XCTAssertEqual(records[LiveRecordKey(LiveSyncRecords.siteSearch, "yt")], ["address": .string("https://music.youtube.com/search?q=%s")])
+    XCTAssertNil(records[LiveRecordKey(LiveSyncRecords.commandSettings, "all")]?["siteSearch"], "not in the settings' record")
+  }
+
+  /// A keyword record reads back as it went; one Settings wouldn't save (a newer Dew's, an id still opaque) doesn't.
+  func testKeywordsReadBackAsTheyWere() {
+    let address = "https://github.com/search?q=[searchTerms]"
+    XCTAssertEqual(LiveSyncRecords.siteSearchAddress(keyword: "gh", LiveSyncRecords.siteSearchRecord(address)), address)
+    for (keyword, fields) in [("gh", ["address": LiveValue.string("ftp://files.example/?q=%s")]), ("gh", ["address": .string("https://a.example/")]),
+                              ("gh", [:]), ("s/AbCdEfGhIjKlMnOp", ["address": .string(address)]), ("GH", ["address": .string(address)]),
+                              ("g", ["address": .string(address)])] as [(String, LiveFields)] {
+      XCTAssertNil(LiveSyncRecords.siteSearchAddress(keyword: keyword, fields), "\(keyword) \(fields)")
+    }
+  }
+
+  /// A build from before keywords synced compares the command settings' collections it knows: the account's keyword
+  /// records are never taken for ones deleted here, nor written over.
+  func testAnOlderBuildLeavesTheKeywordsAlone() {
+    var state = LiveSyncState()
+    state.commandsJoined = true
+    let keyword = LiveRecordKey(LiveSyncRecords.siteSearch, "gh")
+    _ = LiveSyncEngine.receive([LiveRow(collection: keyword.collection, id: keyword.id, seq: 1, device: "mac-a",
+                                        fields: ["address": .string("https://github.com/search?q=%s")], times: ["address": 1])], state: &state)
+    state.unapplied = []
+    var settings = CommandSettings()
+    settings.blockAccidentalQuitProtection = true
+    LiveSyncEngine.diffAll([LiveSyncRecords.commandSettingsKey: LiveSyncRecords.commandSettingsRecord(settings)],
+                           collections: [LiveSyncRecords.commandSettings, LiveSyncRecords.remap], state: &state, now: 1_800_000_000_000)
+    XCTAssertNil(state.pending[keyword.string])
+    XCTAssertEqual(Set(state.pending.keys), [LiveSyncRecords.commandSettingsKey.string])
   }
 
   func testAFileFromBeforeTheMarkIsUntouchedOnlyWithANewProfilesSettings() throws {
@@ -534,6 +576,116 @@ final class LiveCommandSettingsTwoMacsTests: XCTestCase {
     try await b.round()
     XCTAssertEqual(b.shortcuts.shortcuts(for: .newWindow), [optionN])
     XCTAssertFalse(b.live.state.hasPending)
+  }
+
+  // MARK: Site Search keywords
+
+  private func keywords(_ mac: LiveMac) -> [String: String] { mac.shortcuts.settings.settings.siteSearchShortcuts }
+
+  private func add(_ mac: LiveMac, _ keyword: String, _ address: String) {
+    XCTAssertNil(mac.shortcuts.settings.settings.setSiteSearch(keyword: keyword, address: address))
+  }
+
+  /// A keyword added on one Mac is on the other; keywords merge one by one, a removal goes everywhere, and on the same
+  /// keyword the later edit wins.
+  func testKeywordsGoToTheOtherMacOneByOne() async throws {
+    customize(a)
+    try await a.start()
+    try await b.start()
+    add(a, "gh", "https://github.com/search?q=%s")
+    add(b, "hn", "https://hn.algolia.com/?q=%s")
+    add(a, "mdn", "https://developer.mozilla.org/search?q=%s")
+    b.clock += 5
+    add(b, "mdn", "https://developer.mozilla.org/en-US/search?q=%s")
+    try await noted()
+    try await a.round()
+    try await b.round()
+    try await a.round()
+    let both = ["gh": "https://github.com/search?q=%s", "hn": "https://hn.algolia.com/?q=%s",
+                "mdn": "https://developer.mozilla.org/en-US/search?q=%s"]
+    XCTAssertEqual(keywords(a), both)
+    XCTAssertEqual(keywords(b), both, "B's later edit of mdn wins")
+    XCTAssertEqual(server.row(LiveSyncRecords.siteSearch, "gh")?.fields["address"] as? String, "https://github.com/search?q=%s")
+
+    // Renamed on B (its old keyword goes), removed on A.
+    b.clock += 5
+    XCTAssertNil(b.shortcuts.settings.settings.setSiteSearch(keyword: "github", address: "https://github.com/search?q=%s", replacing: "gh"))
+    a.shortcuts.settings.settings.removeSiteSearch(keyword: "hn")
+    try await noted()
+    try await a.round()
+    try await b.round()
+    try await a.round()
+    let after = ["github": "https://github.com/search?q=%s", "mdn": "https://developer.mozilla.org/en-US/search?q=%s"]
+    XCTAssertEqual(keywords(a), after)
+    XCTAssertEqual(keywords(b), after)
+    XCTAssertNotNil(server.row(LiveSyncRecords.siteSearch, "hn")?.deletedAt)
+    XCTAssertNotNil(server.row(LiveSyncRecords.siteSearch, "gh")?.deletedAt)
+    XCTAssertFalse(a.live.state.hasPending)
+    XCTAssertFalse(b.live.state.hasPending)
+  }
+
+  /// A Mac signing in with keywords of its own keeps them and takes the account's: where both have a keyword, or the
+  /// account removed it, the account's wins. Its settings and remaps are still the first Mac's, whole.
+  func testANewMacsKeywordsJoinTheAccountsAndTheAccountsWin() async throws {
+    customize(a)
+    add(a, "gh", "https://github.com/search?q=%s")
+    add(a, "hn", "https://hn.algolia.com/?q=%s")
+    add(a, "old", "https://old.example/?q=%s")
+    try await a.start()
+    a.shortcuts.settings.settings.removeSiteSearch(keyword: "old")
+    try await noted()
+    try await a.round()
+    customize(b, style: .modern, engine: .ecosia)
+    add(b, "gh", "https://github.com/search?type=code&q=%s")
+    add(b, "jira", "https://jira.example/search?q=%s")
+    add(b, "old", "https://old.example/?q=%s")
+    b.clock += 60
+    try await b.start()
+    try await b.round()
+    try await a.round()
+    let account = ["gh": "https://github.com/search?q=%s", "hn": "https://hn.algolia.com/?q=%s", "jira": "https://jira.example/search?q=%s"]
+    XCTAssertEqual(keywords(b), account)
+    XCTAssertEqual(keywords(a), account)
+    XCTAssertEqual(b.shortcuts.settings.settings.preferredSearchEngine, .duckDuckGo, "the settings are still the first Mac's")
+    XCTAssertTrue(b.live.state.siteSearchJoined)
+    XCTAssertFalse(b.live.state.hasPending)
+  }
+
+  /// A Mac on an older build takes the keyword rows in and leaves them, marked applied. When it updates,
+  /// `v31-site-search-sync` marks them unapplied: it takes the account's keywords (a removal included) instead of
+  /// deleting them as gone here, and its own extra keyword goes up. Its settings had met the account's already.
+  func testAMacThatUpdatesTakesTheAccountsKeywordsAndAddsItsOwn() async throws {
+    customize(a)
+    add(a, "gh", "https://github.com/search?q=%s")
+    add(a, "old", "https://old.example/?q=%s")
+    try await a.start()
+    b.olderBuild = true
+    try await b.relaunch()
+    try await b.start()
+    a.shortcuts.settings.settings.removeSiteSearch(keyword: "old")
+    add(a, "hn", "https://hn.algolia.com/?q=%s")
+    try await noted()
+    try await a.round()
+    try await b.round()
+    // B's own keywords, saved while its older build didn't sync them.
+    add(b, "jira", "https://jira.example/search?q=%s")
+    add(b, "old", "https://old.example/?q=%s")
+    add(b, "gh", "https://github.com/search?type=code&q=%s")
+    let learned = try await b.database.writer.read { db in
+      try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM liveRecord WHERE (\(AppDatabase.siteSearchRecordKeys)) AND unapplied = 0 AND base IS NOT NULL")
+    }
+    XCTAssertEqual(learned, 3, "gh, hn and old's removal, left")
+
+    b.olderBuild = false
+    try await b.database.writer.write { try AppDatabase.applyLearnedRecords($0, keys: AppDatabase.siteSearchRecordKeys) }
+    try await b.relaunch()
+    try await b.round()
+    try await a.round()
+    let account = ["gh": "https://github.com/search?q=%s", "hn": "https://hn.algolia.com/?q=%s", "jira": "https://jira.example/search?q=%s"]
+    XCTAssertEqual(keywords(b), account)
+    XCTAssertEqual(keywords(a), account)
+    XCTAssertNil(server.row(LiveSyncRecords.siteSearch, "gh")?.deletedAt, "never taken for removed here")
+    XCTAssertTrue(b.live.state.siteSearchJoined)
   }
 
   /// A newer Dew's value this build can't read: kept here, and not sent over the newer one.

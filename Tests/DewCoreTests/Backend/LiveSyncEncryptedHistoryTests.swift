@@ -125,6 +125,7 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     a.library.addAgentThreadEvent(thread.id, kind: .say, author: .agent, text: "Opening the form")
     // A drawn symbol (a command's drawn icon), kept.
     _ = a.library.keepDrawnSymbol(DrawnSymbol(name: "Teapot", svg: #"<svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="40" fill="none" stroke="black"/></svg>"#))
+    a.shortcuts.settings.settings.setSiteSearch(keyword: "bank", address: "https://bank.example/search?q=%s")
     var sources = LiveSyncSources(library: a.library, preferences: a.preferences, dewAgent: a.backend.dewAgentSettings, shortcuts: a.shortcuts, tips: a.tips)
     sources.deviceID = "mac-a"
     sources.deviceName = "Ada's MacBook Air"
@@ -140,7 +141,8 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     for collection in [LiveSyncRecords.workspace, LiveSyncRecords.page, LiveSyncRecords.folder, LiveSyncRecords.divider, LiveSyncRecords.profile,
                        LiveSyncRecords.favorite, LiveSyncRecords.site, LiveSyncRecords.rule, LiveSyncRecords.tweak, LiveSyncRecords.settings,
                        LiveSyncRecords.tweakSettings, LiveSyncRecords.bookmark, LiveSyncRecords.commandSettings, LiveSyncRecords.agentThread,
-                       LiveSyncRecords.agentEvent, LiveSyncRecords.webext, LiveSyncRecords.extDefaults, LiveSyncRecords.symbol] {
+                       LiveSyncRecords.agentEvent, LiveSyncRecords.webext, LiveSyncRecords.extDefaults, LiveSyncRecords.symbol,
+                       LiveSyncRecords.siteSearch] {
       XCTAssertTrue(built.contains(collection), "a \(collection) record was built")
     }
     for collection in LiveSyncRecords.collections + [LiveSyncRecords.syncKey] {
@@ -958,6 +960,60 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     XCTAssertEqual(try keysB.load(account: account)?.id, key, "kept as B's own")
     XCTAssertNotNil(b.workspace("A's"), "and reads the account")
     XCTAssertEqual(cloud.writes.count, 1, "nothing written again")
+  }
+
+  /// Site Search keywords on a sealed account: the address sealed, the keyword under an opaque id, and whole on the other
+  /// Mac. An older build kept the rows it took in under those ids, sealed (it didn't know to open them): once it updates,
+  /// they're opened and applied (a removal by this Mac's own keyword's id), not left waiting beside its own keywords.
+  func testSealedKeywordsAnOlderBuildTookInOpenOnceItUpdates() async throws {
+    let cloud = MemoryICloudKeychain()
+    withICloud(cloud)
+    a.shortcuts.settings.settings.setSiteSearch(keyword: "bank", address: "https://bank.example/search?q=%s")
+    a.shortcuts.settings.settings.setSiteSearch(keyword: "mail", address: "https://mail.example/search?q=%s")
+    try await a.start()
+    try await rounds(a)
+    XCTAssertEqual(server.rows(LiveSyncRecords.siteSearch).count, 2)
+    XCTAssertTrue(server.rows(LiveSyncRecords.siteSearch).allSatisfy { $0.id.hasPrefix("s/") && isSealed($0.fields["address"]) })
+    b.olderBuild = true
+    try await b.relaunch()
+    try await b.start()
+    try await rounds(b)
+    XCTAssertFalse(b.live.needsHistoryKey)
+    a.shortcuts.settings.settings.removeSiteSearch(keyword: "bank")
+    // Noted now, as live sync's observer does a moment later (no wait).
+    a.library.changeLog.touchSetting(LiveSyncRecords.commandsSetting)
+    try await rounds(a, 1)
+    try await rounds(b, 1)
+    // B's own, saved while its older build didn't sync them.
+    b.shortcuts.settings.settings.setSiteSearch(keyword: "bank", address: "https://bank.example/search?q=%s")
+    b.shortcuts.settings.settings.setSiteSearch(keyword: "jira", address: "https://jira.example/search?q=%s")
+    // What that build kept: the server's rows as they are.
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    let learned = try server.rows(LiveSyncRecords.siteSearch).map { row -> LiveRecordRow in
+      let base = LiveSyncState.Base(fields: row.fields.compactMapValues { ($0 as? String).map(LiveValue.string) }, times: row.times,
+                                    deletedAt: row.deletedAt, device: row.device)
+      return LiveRecordRow(key: "sitesearch/\(row.id)", base: String(decoding: try encoder.encode(base), as: UTF8.self), pending: nil, held: nil,
+                           unapplied: false, shown: nil)
+    }
+    XCTAssertEqual(learned.count, 2)
+    try await b.database.writer.write { db in
+      try db.execute(sql: "DELETE FROM liveRecord WHERE \(AppDatabase.siteSearchRecordKeys)")
+      for row in learned { try row.insert(db) }
+    }
+
+    b.olderBuild = false
+    try await b.database.writer.write { try AppDatabase.applyLearnedRecords($0, keys: AppDatabase.siteSearchRecordKeys) }
+    try await b.relaunch()
+    try await rounds(b)
+    try await rounds(a, 1)
+    let account = ["mail": "https://mail.example/search?q=%s", "jira": "https://jira.example/search?q=%s"]
+    XCTAssertEqual(b.shortcuts.settings.settings.siteSearchShortcuts, account)
+    XCTAssertEqual(a.shortcuts.settings.settings.siteSearchShortcuts, account)
+    XCTAssertTrue(b.live.state.siteSearchJoined)
+    XCTAssertFalse(b.live.state.unapplied.contains { $0.hasPrefix("sitesearch/") })
+    XCTAssertEqual(server.rows(LiveSyncRecords.siteSearch).filter { $0.deletedAt == nil }.count, 2)
+    XCTAssertTrue(server.rows(LiveSyncRecords.siteSearch).allSatisfy { $0.id.hasPrefix("s/") && ($0.deletedAt != nil || isSealed($0.fields["address"])) })
   }
 
   /// A copy that isn't the account's key heals once a Mac's key is confirmed by this launch's sync.

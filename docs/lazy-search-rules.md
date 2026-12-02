@@ -157,7 +157,8 @@ engine suggestions appear as up to two separate rows below the top rows, so the 
 overwrites the Search row or takes Tab or ⏎ from the keyword. Your own: Settings › General › Site Search (also the "Site Search settings" command) lists the built-in
 keywords and adds, edits and removes yours; they're saved as `siteSearchShortcuts` in `commands.json` (keyword → address
 with `[searchTerms]` or `%s`). A keyword is 2 or more letters or digits, its address an http(s) one with the
-placeholder; one named as a built-in keyword replaces it. Only Tab (or its row)
+placeholder; one named as a built-in keyword replaces it. Yours sync with the account to your other Macs (live sync's
+`sitesearch` records); the built-in ones never go. Only Tab (or its row)
 enters it: "yt music" stays a search.
 
 **Turning a built-in one off** (2026-12-01). Each Built in row in Settings › General › Site Search has a switch; off,
