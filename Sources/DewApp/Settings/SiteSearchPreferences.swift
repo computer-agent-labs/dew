@@ -7,16 +7,24 @@ import DewCore
 /// built-in keyword by name or keyword (and "Turn all on" after it while any is turned off), and its footer; then the
 /// built-in keywords it finds, in groups ("Popular", then `SiteSearch.categories`: `SiteSearch.settingsGroups`), each
 /// with a switch that turns it off or on (`CommandSettings.siteSearchOff`). One turned off, or replaced by one of theirs
-/// (which both rows say, and which has no switch), is in the secondary ink. The keyword column is 92 pt in both, so names
-/// and addresses line up.
+/// (which both rows say, and which has no switch), is in the secondary ink. The keyword column (`keywordWidth`) is the
+/// same in both, so names and addresses line up.
 ///
 /// In a sheet over Settings (`back` nil: sub-views are sheets) it's laid out as a sheet instead (`SheetBody`): your
 /// keywords, scrolling past 150 pt, the add row and the footer; then "Built in" as one card filling the rest of the
 /// sheet, the compact find field at its top and the groups scrolling inside it.
 @MainActor
 final class SiteSearchPreferences: NSView {
-  /// The keyword column (`SiteSearchPreferencesView.keywordWidth`).
-  static let keywordWidth: CGFloat = 76
+  /// The keyword column: as wide as the longest built-in keyword's chip, at least 76 pt, so every keyword shows whole and
+  /// its site's name starts 16 pt after it. One width for the whole list, so the names don't move as it's narrowed.
+  static let keywordWidth: CGFloat = {
+    let label = Label(labelWithString: "")
+    label.font = BuiltInRow.chipFont
+    return SiteSearch.builtIn.reduce(76) { widest, site in
+      label.stringValue = site.keyword
+      return max(widest, BuiltInRow.chipWidth(label))
+    }
+  }()
   static let addressPlaceholder = "https://example.com/search?q=%s"
 
   private let app: AppState
@@ -458,7 +466,7 @@ final class SiteSearchPreferences: NSView {
   /// `settingsRowPadding()`: 14 × 10 pt in, at least 40 pt.
   static func rowHeight(_ content: CGFloat) -> CGFloat { max(40, content + 20) }
 
-  /// One of the person's keywords (`SiteSearchKeywordRow`): its keyword (92 pt) and address fields and ✕, 8 pt apart; under
+  /// One of the person's keywords (`SiteSearchKeywordRow`): its keyword (`keywordWidth`) and address fields and ✕, 8 pt apart; under
   /// them, 5 pt down, why an edit can't be saved, or which built-in one it replaces. An edit that can't be saved stays in
   /// the fields, and what was saved keeps working until it's fixed.
   final class KeywordRow: NSView {
@@ -734,10 +742,10 @@ final class SiteSearchPreferences: NSView {
     }
   }
 
-  /// A built-in keyword: its chip (92 pt column), then 8 + 8 pt, its site's name and, replaced, "Replaced by your “yt”
-  /// keyword."; at the trailing edge, 8 pt after the text, Settings' switch (`SettingsSwitch`), on while the keyword
-  /// works. Turned off or replaced, the chip's keyword and the name are in the secondary ink; replaced, there's no switch
-  /// (theirs decides what the keyword does).
+  /// A built-in keyword: its chip (in the `keywordWidth` column), then 8 + 8 pt, its site's name and, replaced,
+  /// "Replaced by your “yt” keyword."; at the trailing edge, 8 pt after the text, Settings' switch (`SettingsSwitch`), on
+  /// while the keyword works. Turned off or replaced, the chip's keyword and the name are in the secondary ink; replaced,
+  /// there's no switch (theirs decides what the keyword does).
   final class BuiltInRow: NSView {
     private let site: SiteSearch
     private let settings: CommandSettingsStore
@@ -759,7 +767,7 @@ final class SiteSearchPreferences: NSView {
       super.init(frame: .zero)
       wantsLayer = true
       layer?.addSublayer(chip)
-      chipLabel.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
+      chipLabel.font = Self.chipFont
       chipLabel.stringValue = site.keyword
       addSubview(chipLabel)
       title.font = Settings.titleFont
@@ -809,7 +817,15 @@ final class SiteSearchPreferences: NSView {
       needsLayout = true
     }
 
+    static let chipFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .medium)
+
+    /// A chip's width: its keyword (`label`, framed 2 pt either side of its text) and 8 pt each side.
+    static func chipWidth(_ label: NSTextField) -> CGFloat { ceil(label.intrinsicContentSize.width - 4) + 16 }
+
     private var textX: CGFloat { 14 + SiteSearchPreferences.keywordWidth + 8 + 8 }
+    /// Where the chip and the name's text are (the E2E spec checks they never meet).
+    private(set) var chipFrame: CGRect = .zero
+    var nameTextMinX: CGFloat { title.frame.minX + 2 }
 
     /// Where the text ends: 8 pt before the switch, or the row's padding when there's none.
     private func textEnd(_ width: CGFloat) -> CGFloat {
@@ -832,7 +848,8 @@ final class SiteSearchPreferences: NSView {
       let ink = replaced || off ? Settings.secondaryText : NSColor.labelColor
       // The chip: 12 pt monospaced medium, 8 pt each side, 24 pt high, primary 7 % (r6), at the column's leading edge.
       let c = chipLabel.intrinsicContentSize
-      let chipRect = CGRect(x: inner.minX, y: (bounds.height - 24) / 2, width: ceil(c.width - 4) + 16, height: 24)
+      let chipRect = CGRect(x: inner.minX, y: (bounds.height - 24) / 2, width: Self.chipWidth(chipLabel), height: 24)
+      chipFrame = chipRect
       Shapes.fill(chip, chipRect, radius: 6)
       chip.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
       chipLabel.textColor = ink

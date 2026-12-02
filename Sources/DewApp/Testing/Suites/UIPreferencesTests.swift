@@ -391,6 +391,82 @@ extension UISuites {
       }
     }
 
+    // Settings › General › Site Search, as the sheet over General and as a page: every built-in keyword's chip shows whole
+    // and ends 16 pt before its site's name (a long one, "knowyourmeme", ran into "Know Your Meme"), and the names line up
+    // with the addresses of the person's keywords. Stills of the long ones, light and dark.
+    s.test("settings: Site Search's built-in keywords show whole, clear of their sites' names, as a sheet and as a page",
+           requires: shell) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let (scheme, own) = (app.preferences.colorScheme, env.settings.settings.siteSearchShortcuts)
+      defer {
+        env.modals.dismiss()
+        env.settings.settings.siteSearchShortcuts = own
+        app.preferences.colorScheme = scheme
+        app.updatePalette()
+      }
+      env.settings.settings.siteSearchShortcuts = ["hn": "https://hn.algolia.com/?q=%s"]
+      let keywords = SiteSearch.builtIn.map(\.keyword)
+      let longest = try ctx.unwrap(keywords.max { $0.count < $1.count }, "the longest built-in keyword")
+      let list = "preferences.siteSearch.list", address = "preferences.siteSearch.address.hn"
+      for layout in ["sheet", "page"] {
+        if layout == "sheet" {
+          env.modals.present(.accountPreferences(.siteSearch))
+        } else {
+          env.modals.present(.accountPreferences(.general))
+          try await ctx.waitUntil("Settings is up", timeout: 3) { PreferencesView.sheets(for: env) != nil }
+          PreferencesView.sheets(for: env)?.go(to: .siteSearch)
+        }
+        try await ctx.waitUntil("Site Search's \(layout) is up", timeout: 3) {
+          E2EViewFrames.frame(list, in: w) != nil && E2EViewFrames.frame(address, in: w) != nil
+        }
+        await ctx.sleep(0.3)
+        let field = try ctx.unwrap(E2EViewFrames.frame(address, in: w), "hn's address field")
+        // Every row, scrolled out of sight or not (a list's anchors answer only for some).
+        @MainActor func builtInRows(_ view: NSView) -> [SiteSearchPreferences.BuiltInRow] {
+          (view as? SiteSearchPreferences.BuiltInRow).map { [$0] } ?? view.subviews.flatMap { builtInRows($0) }
+        }
+        let prefix = "preferences.siteSearch.builtIn."
+        let shown = Dictionary(builtInRows(try ctx.unwrap(w.contentView?.superview, "the window's views")).compactMap { row in
+          row.accessibilityIdentifier().hasPrefix(prefix) ? (String(row.accessibilityIdentifier().dropFirst(prefix.count)), row) : nil
+        }, uniquingKeysWith: { first, _ in first })
+        var missing: [String] = [], overruns: [String] = [], unaligned: [String] = []
+        for keyword in keywords {
+          guard let row = shown[keyword] else {
+            missing.append(keyword)
+            continue
+          }
+          row.layoutSubtreeIfNeeded()
+          let chip = row.convert(row.chipFrame, to: nil), name = row.convert(NSPoint(x: row.nameTextMinX, y: 0), to: nil).x
+          if name - chip.maxX < 16 - 1 { overruns.append("\(keyword) (\(Int(name - chip.maxX)) pt)") }
+          // The address's text is 8 pt into its field.
+          if abs(name - (field.minX + 8)) > 1 { unaligned.append("\(keyword) (\(name) vs \(field.minX + 8))") }
+        }
+        ctx.expect(missing.isEmpty, "\(layout): every built-in keyword has its row (missing \(missing.prefix(5)))")
+        ctx.expect(overruns.isEmpty, "\(layout): every chip ends 16 pt before its site's name (\(overruns.count): \(overruns.prefix(8)))")
+        ctx.expect(unaligned.isEmpty, "\(layout): every name lines up with your keywords' addresses (\(unaligned.count): \(unaligned.prefix(3)))")
+        for scheme in [ColorSchemeSetting.light, .dark] {
+          app.preferences.colorScheme = scheme
+          app.updatePalette()
+          await ctx.sleep(0.4)
+          for keyword in ["knowyourmeme", longest] {
+            let id = "preferences.siteSearch.builtIn.\(keyword)"
+            _ = try await ctx.visibleControl(id, in: w, keyword, scrollingIn: list)
+            // In the middle of the list, with its neighbours.
+            if let row = E2EViewFrames.frame(id, in: w), let viewport = E2EViewFrames.scrollViewport(id, in: w) {
+              E2EInput.scroll(dy: row.midY - viewport.midY, at: NSPoint(x: viewport.midX, y: viewport.midY), in: w)
+              await ctx.sleep(0.3)
+            }
+            ctx.capture(w, "site-search-keywords-\(layout)-\(keyword)-\(scheme == .dark ? "dark" : "light")")
+          }
+        }
+        env.modals.dismiss()
+        try await ctx.waitUntil("Settings closed", timeout: 3) { E2EViewFrames.frame(list, in: w) == nil }
+        await ctx.sleep(0.3)
+      }
+    }
+
     // Settings › AI's rows and sheets: the AI settings' tests.
     s.addTests(at: "settings.ai")
 
