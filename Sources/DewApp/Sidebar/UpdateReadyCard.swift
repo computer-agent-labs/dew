@@ -30,6 +30,11 @@ final class EmbossedCard: NSView {
   /// Off for buttons (Dew Agent's prompt suggestions and option chips, a mini-window's header buttons, the restart circle):
   /// they keep the frame's fill; only cards step up (`EmbossedCardBackground.stepsUp`).
   var stepsUp = true { didSet { if stepsUp != oldValue { needsLayout = true } } }
+  /// Live glass wherever it lies: its own backdrop frosts what's under it, over the frosted picture too (where a card
+  /// otherwise draws its fill alone on the page's blur), over the frame, and where the frame isn't glass (full screen,
+  /// macOS 15, a solid frame), where a card is otherwise a see-through chip. For a control that floats over a chat's
+  /// words ("Jump to the latest"): the words under it blur instead of showing through. Off: as before.
+  var liveGlass = false { didSet { if liveGlass != oldValue { sync(shown) } } }
   /// On another card (the composer's agent squircle, in its box): over a frosted picture it draws its emboss alone, the
   /// card under it being its surface, never a second fill stacked on it (`EmbossedCardBackground(onCard:)`).
   var onCard = false { didSet { if onCard != oldValue { sync(shown) } } }
@@ -197,7 +202,7 @@ final class EmbossedCard: NSView {
   private func sync(_ new: Shown) {
     shown = new
     let frosted = frostedLook
-    if new.glassFrame, !(frosted && onCard) {
+    if new.glassFrame || liveGlass, !(frosted && onCard) {
       let view: GlassView
       if let made = glass {
         view = made
@@ -209,8 +214,8 @@ final class EmbossedCard: NSView {
       }
       // On the frame: clear over wallpaper glass (`maxGlassOverDesktop`); over the frosted picture: its fill alone on the
       // page's blur (`maxGlassOverFrostedUnderlay`).
-      view.overDesktop = !frosted && !overPage
-      view.overFrostedUnderlay = frosted || pageGlass != nil
+      view.overDesktop = !frosted && !overPage && !liveGlass
+      view.overFrostedUnderlay = (frosted || pageGlass != nil) && !liveGlass
     } else {
       glass?.removeFromSuperview()
       glass = nil
