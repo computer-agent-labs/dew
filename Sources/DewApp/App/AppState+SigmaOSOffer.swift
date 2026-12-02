@@ -8,13 +8,19 @@ extension AppState {
   func offerSigmaOSDataIfNeeded() {
     guard let backend, let modals = commandSystem?.env.modals, !requiresSignIn, onboarding == nil, modals.modal == nil, !isAnyModalShowing, !cards.anyShownInWindow else { return }
     guard SigmaOSOffer.shouldOffer(backend, defaults: defaults) else { return }
-    SigmaOSOffer.markShown(defaults: defaults)
     // Count this Mac's SigmaOS logins first (off the main actor, no Touch ID), so the offer names saved passwords only
     // when there are some. The rest of the data comes over either way, so the offer still shows at 0 or unknown; only
     // the passwords clause, and the password bring-over itself, wait on the count.
     Task { @MainActor [weak self] in
       guard let self, let backend = self.backend, let modals = self.commandSystem?.env.modals else { return }
       await SigmaOSPasswordImportFlow.refreshPasswordCount(backend)
+      // The count was async: re-check that nothing else opened meanwhile and we're still in a state to offer, then mark
+      // the one-time offer shown only as it actually appears. Marking it before the await (or presenting without this
+      // re-check) could burn the offer — a dropped `commandSystem` or a modal that arrived during the count would leave
+      // it marked shown but never seen, or stack it on another dialog. Unmarked, it simply offers again next moment.
+      guard !self.requiresSignIn, self.onboarding == nil, modals.modal == nil, !self.isAnyModalShowing,
+            !self.cards.anyShownInWindow else { return }
+      SigmaOSOffer.markShown(defaults: self.defaults)
       let hasPasswords = (backend.sigmaOSPasswordCount ?? 0) > 0
       modals.present(.sensitiveOperation(SensitiveOperation(
         title: SigmaOSOffer.title, message: SigmaOSOffer.message(backend, hasPasswords: hasPasswords),

@@ -37,6 +37,39 @@ final class SigmaOSPasswordImportTests: XCTestCase {
     XCTAssertThrowsError(try SigmaOSPasswordImport.count(fromHelperPayload: payload("not json")))
   }
 
+  // MARK: - countWithinCap (the gate behind the import sheet and the data offer)
+
+  func testCountWithinCapReturnsTheCountWhenItBeatsTheDeadline() async {
+    // The count answers before the cap: its value comes through. The deadline is held open (its sleep never completes)
+    // so the race is decided by the count alone — no real wait.
+    let heldDeadline = ManualGate()
+    let count = await SigmaOSPasswordImport.countWithinCap(seconds: 5, sleep: { _ in await heldDeadline.wait() },
+                                                           fetch: { 7 })
+    XCTAssertEqual(count, 7)
+    await heldDeadline.open()  // let the parked deadline task end
+  }
+
+  func testCountWithinCapReturnsNilWhenTheCountStallsPastTheCap() async {
+    // A stuck helper must not hold the sheet or offer: when the count doesn't answer by the cap, the gate comes back
+    // nil (unknown). The deadline fires at once (injected sleep returns immediately) while the count is parked, so this
+    // asserts the bound with no real wait — the earlier task-group version never cut the wait short here.
+    let stalledCount = ManualGate()
+    let count = await SigmaOSPasswordImport.countWithinCap(seconds: 5, sleep: { _ in },
+                                                           fetch: { await stalledCount.wait(); return 99 })
+    XCTAssertNil(count)
+    await stalledCount.open()  // release the abandoned count; its late 99 is dropped
+  }
+
+  func testCountWithinCapTreatsAnUnknownCountAsNil() async {
+    // The helper couldn't run, be trusted or reply (fetch nil): unknown, not 0 — so the UI neither offers passwords nor
+    // claims there are none. The deadline is held open, proving the nil is the count's answer, not the cap firing.
+    let heldDeadline = ManualGate()
+    let count = await SigmaOSPasswordImport.countWithinCap(seconds: 5, sleep: { _ in await heldDeadline.wait() },
+                                                           fetch: { nil })
+    XCTAssertNil(count)
+    await heldDeadline.open()
+  }
+
   func testTheHelperRequirementPinsSigmaOSTeamAndBundleId() {
     let req = SigmaOSPasswordImport.helperRequirement
     XCTAssertTrue(req.contains(#"identifier "com.sigmaos.passwords-export""#), req)
@@ -81,5 +114,22 @@ final class SigmaOSPasswordImportTests: XCTestCase {
     XCTAssertEqual(s.title, "Couldn't bring over SigmaOS passwords")
     XCTAssertEqual(s.text, "Keychain error")
     XCTAssertEqual(s.kind, .failure)
+  }
+}
+
+/// A one-shot async gate: `wait()` suspends until `open()` (and returns at once after). Lets a test park one side of the
+/// count-vs-deadline race so the other side decides the outcome, with no real wait.
+private actor ManualGate {
+  private var isOpen = false
+  private var waiters: [CheckedContinuation<Void, Never>] = []
+  func wait() async {
+    if isOpen { return }
+    await withCheckedContinuation { waiters.append($0) }
+  }
+  func open() {
+    isOpen = true
+    let pending = waiters
+    waiters.removeAll()
+    for w in pending { w.resume() }
   }
 }

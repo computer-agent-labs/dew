@@ -43,6 +43,22 @@ public enum SigmaOSPasswordImport {
     max(0, try JSONDecoder().decode(CountPayload.self, from: data).count)
   }
 
+  /// The SigmaOS login count used to gate the import UI, bounded so a stuck helper can never hold the password import
+  /// sheet (which serves every source) or the "Bring over your SigmaOS data?" offer from opening. `fetch` — the helper
+  /// count — runs in a task that is NOT awaited past `seconds` (`withDeadline`), so a count stuck in a blocking socket
+  /// read can't hold the caller; past the deadline the answer is nil (unknown). The abandoned fetch tears itself down
+  /// on its own: the helper read has its own short socket timeouts and its launcher kills the helper. A nil straight
+  /// from `fetch` (the helper couldn't run, be trusted or reply) is unknown too, so both collapse to nil here.
+  ///
+  /// `seconds` is a backstop above the helper read's own ~3 s bound, so in normal use the real count wins and this cap
+  /// fires only if the OS ignores the socket timeouts. `sleep` is injectable so tests drive the deadline with a
+  /// controlled completion and no real wait.
+  public static func countWithinCap(seconds: TimeInterval = 5,
+                                    sleep: @escaping @Sendable (TimeInterval) async -> Void = Deadline.realSleep,
+                                    fetch: @escaping @Sendable () async -> Int?) async -> Int? {
+    await Deadline.run(seconds, sleep: sleep) { await fetch() } ?? nil
+  }
+
   /// The helper's JSON reply (`{"logins": [...]}`) as import rows. A login with no host or no password is dropped (the
   /// same shape the CSV path keeps).
   public static func rows(fromHelperPayload data: Data) throws -> [PasswordCSV.Row] {

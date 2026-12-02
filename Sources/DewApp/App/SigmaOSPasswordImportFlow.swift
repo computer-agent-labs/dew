@@ -35,19 +35,7 @@ enum SigmaOSPasswordImportFlow {
   static func refreshPasswordCount(_ backend: DewBackend?) async {
     guard let backend, backend.offersSigmaOSData,
           (NSApp.delegate as? AppDelegate)?.options.isDevOrTestLaunch == false else { return }
-    backend.sigmaOSPasswordCount = await countWithinCap()
-  }
-
-  /// Races the helper count against a short cap. The cap wins → nil (unknown); the detached count work, if still going,
-  /// finishes on its own and its value is simply dropped.
-  private static func countWithinCap() async -> Int? {
-    await withTaskGroup(of: Int?.self) { group in
-      group.addTask { await SigmaOSPasswordImporter.count() }
-      group.addTask { try? await Task.sleep(for: .seconds(3)); return nil }
-      let first = await group.next() ?? nil
-      group.cancelAll()
-      return first
-    }
+    backend.sigmaOSPasswordCount = await SigmaOSPasswordImport.countWithinCap { await SigmaOSPasswordImporter.count() }
   }
 
   private enum Presentation { case toast, modal(CommandEnvironment) }
@@ -58,15 +46,12 @@ enum SigmaOSPasswordImportFlow {
     // "Bring over your SigmaOS data?" offer out of them (`LaunchOptions.offersSigmaOSData`, i.e. `!isDevOrTestLaunch`),
     // so even an E2E, engine or mock-backend run of a production-signed build won't read it.
     guard (NSApp.delegate as? AppDelegate)?.options.isDevOrTestLaunch == false else { return }
-    // Count first, no Touch ID: the offer and the import sheet both refresh the cached count just before they lead here,
-    // so read that; fall back to a fresh count only if nothing set it. nil means unknown (the helper couldn't count) —
-    // treat it like none and never prompt on a guess.
-    let count: Int?
-    if let cached = app.backend?.sigmaOSPasswordCount {
-      count = cached
-    } else {
-      count = await SigmaOSPasswordImporter.count()
-    }
+    // Count fresh here, never a cached value: an earlier offer or sheet may have saved 0 while iCloud Keychain was still
+    // syncing on a new Mac, and a later "Bring over" or Settings › Account import in the same session must not silently
+    // skip passwords off that stale 0. Still off the main actor, still no Touch ID, still bounded (`countWithinCap`) so a
+    // stuck helper can't hold the Touch ID prompt from appearing. nil means unknown — treat it like none, never prompt
+    // on a guess.
+    let count = await SigmaOSPasswordImport.countWithinCap { await SigmaOSPasswordImporter.count() }
     guard let count, count > 0 else {
       // None, or unknown: the auto path (the offer's "Bring it over") leaves no trace — no Touch ID, no toast. The
       // import sheet's own tap only appears when there were some, but should the count have fallen to 0 since it opened,

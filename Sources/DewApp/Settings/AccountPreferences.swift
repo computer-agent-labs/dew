@@ -77,9 +77,10 @@ enum AccountPreferences {
     ])]
     if SigmaOSOffer.hasSomethingToBringOver(backend) {
       groups.append(Settings.Group(title: nil, footer: nil, rows: [
-        // Names saved passwords only when the helper has already counted some on this Mac (warmed by the offer or the
-        // import sheet); until then it under-promises rather than name passwords that might not be here. "Bring over"
-        // still brings them, re-counting as it goes.
+        // The subtitle names saved passwords only when the helper has already counted some on this Mac (warmed by the
+        // offer or the import sheet); until then it under-promises rather than name passwords that might not be here.
+        // "Bring over" itself counts fresh at the moment it runs, so it brings whatever is actually there even when this
+        // warm count is a stale 0 (e.g. iCloud Keychain was still syncing when the warm count ran).
         Settings.Row(title: "Bring over your SigmaOS data",
                          subtitle: SigmaOSOffer.message(backend, hasPasswords: (backend.sigmaOSPasswordCount ?? 0) > 0),
                          control: .button(title: "Bring over", prominent: false, id: "account.importSigmaOS") {

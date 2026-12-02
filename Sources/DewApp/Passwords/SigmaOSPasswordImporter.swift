@@ -27,18 +27,27 @@ enum SigmaOSPasswordImporter {
 
   /// Asks the helper how many SigmaOS logins exist, reading no secrets. Off the main actor; nil means the count is
   /// unknown — the helper couldn't run, be trusted or reply, or the keychain query failed. A Mac with none answers 0.
-  /// Dew asks for no Touch ID for this: it is metadata only, used to decide whether to offer the import at all.
+  /// Dew asks for no Touch ID for this: it is metadata only, used to decide whether to offer the import at all. Bounded
+  /// tightly (`countWait`) so a stuck helper can't hold the import sheet or the data offer from opening.
   static func count() async -> Int? {
     await Task.detached(priority: .userInitiated) {
-      guard let payload = runHelper(subcommand: "count") else { return nil }
+      guard let payload = runHelper(subcommand: "count", wait: countWait) else { return nil }
       return try? SigmaOSPasswordImport.count(fromHelperPayload: payload)
     }.value
   }
 
   // MARK: - Implementation
 
+  /// How long the client waits on the helper's socket, per subcommand. `count` is a quick metadata read that gates UI,
+  /// so it must not hold the sheet or offer: ~1 s to connect and 2 s to receive, then the caller gives up and
+  /// `runHelper`'s `defer` kills the helper. `serve` reads and de-duplicates every login behind a Touch ID the user
+  /// just granted, so it is given room: ~5 s to connect and 30 s to receive.
+  private struct SocketWait { let connectAttempts: Int; let recvSeconds: Int32 }
+  private static let serveWait = SocketWait(connectAttempts: 250, recvSeconds: 30)
+  private static let countWait = SocketWait(connectAttempts: 50, recvSeconds: 2)
+
   private static func run() -> Outcome {
-    guard let payload = runHelper(subcommand: "serve") else { return Outcome(failed: true) }
+    guard let payload = runHelper(subcommand: "serve", wait: serveWait) else { return Outcome(failed: true) }
     guard let rows = try? SigmaOSPasswordImport.rows(fromHelperPayload: payload) else {
       return Outcome(failed: true)
     }
@@ -49,7 +58,7 @@ enum SigmaOSPasswordImporter {
   /// (`serve` or `count`), and returns the one length-prefixed JSON blob it sends back over the verified socket. Nil on
   /// any failure (not found, untrusted, couldn't launch, no reply). The blocking socket work runs on the calling thread,
   /// which is always off the main actor (see `bringOver`/`count`).
-  private static func runHelper(subcommand: String) -> Data? {
+  private static func runHelper(subcommand: String, wait: SocketWait) -> Data? {
     guard let helper = helperURL() else { return nil }
     guard signatureIsTrusted(helper) else { return nil }
     guard let executable = executableURL(in: helper) else { return nil }
@@ -73,7 +82,7 @@ enum SigmaOSPasswordImporter {
     do { try process.run() } catch { return nil }
     defer { if process.isRunning { process.terminate() } }
 
-    guard let payload = readPayload(socketPath: socketPath, expectedPID: process.processIdentifier) else {
+    guard let payload = readPayload(socketPath: socketPath, expectedPID: process.processIdentifier, wait: wait) else {
       return nil
     }
     process.waitUntilExit()
@@ -132,7 +141,7 @@ enum SigmaOSPasswordImporter {
 
   /// Connects to the helper's socket (it may still be binding, so retry briefly), verifies the peer is the helper we
   /// launched, reads the 8-byte big-endian length and then that many bytes. Nil on any failure.
-  private static func readPayload(socketPath: String, expectedPID: pid_t) -> Data? {
+  private static func readPayload(socketPath: String, expectedPID: pid_t, wait: SocketWait) -> Data? {
     let fd = socket(AF_UNIX, SOCK_STREAM, 0)
     guard fd >= 0 else { return nil }
     defer { close(fd) }
@@ -145,9 +154,9 @@ enum SigmaOSPasswordImporter {
       socketPath.withCString { strcpy(UnsafeMutableRawPointer(raw).assumingMemoryBound(to: CChar.self), $0) }
     }
     let size = socklen_t(MemoryLayout<sockaddr_un>.size)
-    // Up to ~5 s of 20 ms retries while the helper binds and starts listening.
+    // 20 ms retries while the helper binds and starts listening, for `wait.connectAttempts` tries (serve ~5 s, count ~1 s).
     var connected = false
-    for _ in 0..<250 {
+    for _ in 0..<wait.connectAttempts {
       let rc = withUnsafePointer(to: &addr) {
         connect(fd, UnsafeRawPointer($0).assumingMemoryBound(to: sockaddr.self), size)
       }
@@ -156,8 +165,9 @@ enum SigmaOSPasswordImporter {
     }
     guard connected else { return nil }
 
-    // A stuck helper must not hang Dew forever: time out recv (SO_RCVTIMEO works for recv, unlike accept()).
-    var rcvTimeout = timeval(tv_sec: 30, tv_usec: 0)
+    // A stuck helper must not hang Dew: time out recv (SO_RCVTIMEO works for recv, unlike accept()). Short for the count
+    // (`countWait`, 2 s) so it never holds the import sheet or offer; roomier for the full read (`serveWait`, 30 s).
+    var rcvTimeout = timeval(tv_sec: __darwin_time_t(wait.recvSeconds), tv_usec: 0)
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &rcvTimeout, socklen_t(MemoryLayout<timeval>.size))
     // Trust the peer only once: it is the process we launched and its running code is the pinned helper.
     guard peerIsTrustedHelper(fd, expectedPID: expectedPID) else { return nil }
