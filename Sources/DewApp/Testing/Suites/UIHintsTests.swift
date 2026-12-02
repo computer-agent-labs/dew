@@ -2835,7 +2835,7 @@ extension UISuites {
       ctx.expect(!saidThere.contains("This is \(Workspace.quickTitle)") && hints.tourCard?.title != Workspace.quickTitle,
                  "it doesn't say they're in Junk drawer", saidThere)
       ctx.expect(hints.tourCard?.demo == true, "its button is still Hop back (Next took them away)")
-      let back = try ctx.unwrap(E2EViewFrames.tagged("sidebar.bottomWorkspace.recent", in: w)?.view.superview as? SidebarBottomWorkspaceButton,
+      let back = try ctx.unwrap(E2EViewFrames.tagged("sidebar.bottomWorkspace.recent", in: w)?.view.superview as? SidebarRecentWorkspaceButton,
                                 "the Back to button")
       ctx.expect(back.workspace === home, "the button there is Back to the starting workspace")
       await hold(3.5)

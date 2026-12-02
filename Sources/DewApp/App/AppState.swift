@@ -365,7 +365,7 @@ final class AppState {
   /// The bottom bar's recent workspace (left of Junk drawer, with the workspace row on): the workspace this window showed
   /// last that is still open, isn't Dew's own or the tour's Playground and isn't the one it shows. One another window
   /// shows counts too: a click brings that window forward, as its tile in the row does. Nil before
-  /// this window has left one or was opened from one (its button hides).
+  /// this window has left one or was opened from one (its button stays, disabled).
   var recentWorkspace: Workspace? {
     let current = currentWorkspace
     for id in leftWorkspaceIDs where id != current?.id {
@@ -1354,7 +1354,7 @@ struct SidebarDropFrames {
   /// The special workspaces' buttons in the sidebar's bottom bar with the workspace row on (Junk drawer, Agent hub,
   /// `SidebarBottomWorkspaceButton`): their own, as the row resets `workspaces` whenever its tiles move or it closes.
   var bottomBarWorkspaces: [UUID: CGRect] = [:]
-  /// The bottom bar's recent-workspace button (`AppState.recentWorkspace`): its workspace and frame. Pages dropped on it
+  /// The bottom bar's recent-workspace button (`AppState.recentWorkspace`), while it has one: its workspace and frame. Pages dropped on it
   /// go there (`pageDropWorkspace(at:)`); a workspace dragged over it isn't reordered there (its tile is in the row).
   var recentWorkspace: RecentWorkspaceFrame?
   /// Visible part of the scrolling workspace column.

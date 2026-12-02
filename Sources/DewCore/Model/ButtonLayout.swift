@@ -69,7 +69,7 @@ public struct ButtonLayout: Hashable, Sendable {
     case sidebarToggle
     case lazySearch
     /// The sidebar's bottom row: All workspaces (its left corner), the recent workspace (the way back to the last one,
-    /// `AppState.recentWorkspace`, while there is one), Dew's own workspaces (in `Workspace.specialRank`'s order) and New
+    /// `AppState.recentWorkspace`, disabled while there's none), Dew's own workspaces (in `Workspace.specialRank`'s order) and New
     /// (its right corner, the create menu).
     case allWorkspaces, recentWorkspace, junkDrawer, agentHub, create
     /// The row above the pages.
@@ -163,7 +163,7 @@ public struct ButtonLayout: Hashable, Sendable {
       case .allWorkspaces: return .symbol("square.grid.2x2")
       case .junkDrawer: return .symbol("tray")
       case .agentHub: return .symbol("bubble.left.and.bubble.right")
-      case .recentWorkspace: return .symbol("arrow.uturn.backward")
+      case .recentWorkspace: return .symbol("rectangle.stack")
       case .create: return .symbol("plus")
       case .tidy: return .symbol("wand.and.stars")
       case .clear: return .symbol("tornado")

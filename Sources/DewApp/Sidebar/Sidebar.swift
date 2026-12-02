@@ -205,9 +205,12 @@ final class Sidebar: NSView {
   /// on; shown while there's a workspace.
   private var cornerAllWorkspaces: AllWorkspacesButton?
   private var cornerCreate: SidebarCreateButton?
-  /// The recent workspace and Dew's own between the two corners, as one centred group (`SidebarBottomWorkspaceButton`):
-  /// the recent one comes and goes.
+  /// Dew's own workspaces between the two corners (`SidebarBottomWorkspaceButton`), in one centred group after the recent
+  /// workspace's button.
   private var bottomWorkspaces: [SidebarBottomWorkspaceButton] = []
+  /// The way back to the last workspace (`SidebarRecentWorkspaceButton`): always there with the corners, disabled while
+  /// there's none.
+  private var recentButton: SidebarRecentWorkspaceButton?
   private var bottomObservation: StateObservation?
   /// The bottom row as the person set it (`ButtonLayout.Place.sidebarBottom`): which of Dew's own show, in what order,
   /// and the person's own buttons between the corners (`SidebarBottomButtons`); with the workspace column, the person's
@@ -498,6 +501,9 @@ final class Sidebar: NSView {
       addSubview(create, positioned: .below, relativeTo: panelHeader)
       cornerAllWorkspaces = all
       cornerCreate = create
+      let recent = SidebarRecentWorkspaceButton(app: app)
+      addSubview(recent, positioned: .below, relativeTo: panelHeader)
+      recentButton = recent
       bottomObservation = StateObservation(value: { [weak self] in self?.readBottomWorkspaces() ?? [] }, changed: { [weak self] _ in
         self?.syncBottomWorkspaces()
       })
@@ -517,6 +523,9 @@ final class Sidebar: NSView {
       cornerCreate?.removeFromSuperview()
       cornerAllWorkspaces = nil
       cornerCreate = nil
+      recentButton?.stop()
+      recentButton?.removeFromSuperview()
+      recentButton = nil
       bottomObservation?.cancel()
       bottomObservation = nil
       for button in bottomWorkspaces { button.stop(); button.removeFromSuperview() }
@@ -637,6 +646,7 @@ final class Sidebar: NSView {
     if !shown {
       cornerCreate?.resetHover()
       cornerAllWorkspaces?.resetHover()
+      recentButton?.resetHover()
       for button in bottomWorkspaces { button.resetHover() }
       bottomButtons?.resetHover()
     }
@@ -948,31 +958,25 @@ final class Sidebar: NSView {
     /// Agents: an agent waits on the person, or a chat works (its label says them).
     var needsYou = false
     var working = false
-    /// The recent workspace's button (`AppState.recentWorkspace`), first in the group.
-    var recent = false
   }
 
-  /// What the group shows, left to right: the workspace this window showed before (when there is one), then Dew's
-  /// own.
-  private func bottomGroup() -> [(workspace: Workspace, recent: Bool)] {
-    (app.recentWorkspace.map { [($0, true)] } ?? []) + WorkspaceRowSlots.special(app).map { ($0, false) }
-  }
+  /// Dew's own workspaces in the group, left to right (the recent workspace's button is `recentButton`, always there).
+  private func bottomGroup() -> [Workspace] { WorkspaceRowSlots.special(app) }
 
   private func readBottomWorkspaces() -> [BottomWorkspace] {
-    bottomGroup().map { ws, recent in
+    bottomGroup().map { ws in
       BottomWorkspace(id: ws.id, title: ws.displayTitle, badge: ws.showBadge, current: ws === app.currentWorkspace,
-                      needsYou: ws.agentsNeedYou, working: ws.isAgents && !ws.isGrayedOut, recent: recent)
+                      needsYou: ws.agentsNeedYou, working: ws.isAgents && !ws.isGrayedOut)
     }
   }
 
-  /// One button per workspace of the group, kept by id (and whether it's the recent one), in their order.
+  /// One button per workspace of the group, kept by id, in their order.
   private func syncBottomWorkspaces() {
-    struct Key: Hashable { var id: UUID; var recent: Bool }
-    var old = Dictionary(bottomWorkspaces.map { (Key(id: $0.workspace.id, recent: $0.isRecent), $0) }, uniquingKeysWith: { first, _ in first })
+    var old = Dictionary(bottomWorkspaces.map { ($0.workspace.id, $0) }, uniquingKeysWith: { first, _ in first })
     var next: [SidebarBottomWorkspaceButton] = []
-    for (workspace, recent) in bottomGroup() {
-      let button = old.removeValue(forKey: Key(id: workspace.id, recent: recent)) ?? {
-        let made = SidebarBottomWorkspaceButton(app: app, workspace: workspace, recent: recent)
+    for workspace in bottomGroup() {
+      let button = old.removeValue(forKey: workspace.id) ?? {
+        let made = SidebarBottomWorkspaceButton(app: app, workspace: workspace)
         addSubview(made, positioned: .below, relativeTo: panelHeader)
         return made
       }()
@@ -1022,12 +1026,12 @@ final class Sidebar: NSView {
       switch item {
       case .builtIn(.allWorkspaces), .builtIn(.create): continue
       case .builtIn(.recentWorkspace):
-        // The way back to the last workspace (`AppState.recentWorkspace`), while there is one.
-        guard corners, let button = bottomWorkspaces.first(where: \.isRecent) else { continue }
+        // The way back to the last workspace (`AppState.recentWorkspace`): always in its place, disabled while there's none.
+        guard corners, let button = recentButton else { continue }
         shownWorkspaces.insert(ObjectIdentifier(button))
         group.append((item, button))
       case .builtIn(let b) where b.specialRank != nil:
-        guard corners, let button = bottomWorkspaces.first(where: { !$0.isRecent && $0.workspace.specialRank == b.specialRank }) else { continue }
+        guard corners, let button = bottomWorkspaces.first(where: { $0.workspace.specialRank == b.specialRank }) else { continue }
         shownWorkspaces.insert(ObjectIdentifier(button))
         group.append((item, button))
       case .space:
@@ -1037,6 +1041,7 @@ final class Sidebar: NSView {
       }
     }
     for button in bottomWorkspaces where !shownWorkspaces.contains(ObjectIdentifier(button)) { button.isHidden = true }
+    if let recentButton, !shownWorkspaces.contains(ObjectIdentifier(recentButton)) { recentButton.isHidden = true }
     guard showsBottomRow else {
       bottomButtons.hideAll()
       return
@@ -1059,16 +1064,21 @@ final class Sidebar: NSView {
       group.remove(at: last)
       group = trimmed(group)
     }
+    // Still more than fit (Dew's own never fold): the spaces give up their room first.
+    if group.count + (folded.isEmpty ? 0 : 1) > fits { group.removeAll { $0.view == nil } }
     bottomButtons.setFolded(folded)
     let count = CGFloat(group.count + (folded.isEmpty ? 0 : 1))
-    let span = count * side + max(0, count - 1) * 4
+    // Dew's own never fold: at the narrowest sidebar they and the "…" step closer (their 28 pt tiles still apart) so the
+    // group stays between the corners.
+    let step = count > 1 ? min(side + 4, (room - side) / (count - 1)) : side + 4
+    let span = side + max(0, count - 1) * step
     var x = left + side + (room - span) / 2
     for entry in group {
       if let view = entry.view {
         view.isHidden = false
         LayerMotion.set(view, frame: CGRect(x: x, y: y, width: side, height: side), animation: layoutMotion)
       }
-      x += side + 4
+      x += step
     }
     bottomButtons.more.isHidden = folded.isEmpty
     if !folded.isEmpty {

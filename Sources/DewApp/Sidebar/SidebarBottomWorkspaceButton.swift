@@ -1,10 +1,9 @@
 import AppKit
 import DewCore
 
-/// A workspace in the sidebar's bottom bar with the workspace row on, between All workspaces and the "+": Dew's own (Junk
-/// drawer, Agent hub; not in the row), and first the one this window showed before (`isRecent`,
-/// `AppState.recentWorkspace`). (Sidebar/SidebarView.swift's
-/// `SidebarBottomWorkspaceButton`, in AppKit.) The
+/// One of Dew's own workspaces in the sidebar's bottom bar with the workspace row on, between All workspaces and the "+"
+/// (Junk drawer, Agent hub; not in the row), after the way back to the last workspace (`SidebarRecentWorkspaceButton`).
+/// (Sidebar/SidebarView.swift's `SidebarBottomWorkspaceButton`, in AppKit.) The
 /// row's tile at the row's size (`WorkspaceRowTile` drawn as `WorkspaceRowIcon`, 28 pt), centred in a cell the corner
 /// buttons' size (`SidebarCornerButton.cell`) so the bar keeps one line. A click goes to it, a page dropped on it moves
 /// there (its frame is `SidebarDropFrames.bottomBarWorkspaces`), it has the tiles' menu, its name and ⌘ number in a
@@ -12,9 +11,6 @@ import DewCore
 @MainActor
 final class SidebarBottomWorkspaceButton: NSView {
   let workspace: Workspace
-  /// The recent workspace's button: "Back to <workspace>", its own anchors and drop frame
-  /// (`SidebarDropFrames.recentWorkspace`), none of the row tile's.
-  let isRecent: Bool
   private let app: AppState
   /// The tile's own box (`sidebar.bottomWorkspace.tile.<id>`): the row's 28 pt cell.
   private let tileBox = NSView()
@@ -26,11 +22,10 @@ final class SidebarBottomWorkspaceButton: NSView {
   private var registered: CGRect?
   private var registerQueued = false
 
-  init(app: AppState, workspace: Workspace, recent: Bool = false) {
+  init(app: AppState, workspace: Workspace) {
     self.app = app
     self.workspace = workspace
-    isRecent = recent
-    tile = WorkspaceRowTile(app: app, controller: app.workspaceRow, workspace: workspace, rowAnchors: !recent)
+    tile = WorkspaceRowTile(app: app, controller: app.workspaceRow, workspace: workspace)
     super.init(frame: .zero)
     wantsLayer = true
     tile.inBottomBar = true
@@ -45,15 +40,11 @@ final class SidebarBottomWorkspaceButton: NSView {
       let number = WorkspaceRowSlots.numbers(self.app)[self.workspace.id]
       return [DewToolTip(self.name, shortcut: number.map { self.app.keycaps(.goToWorkspace($0 - 1)) } ?? [])]
     }
-    let tag = recent ? "recent" : workspace.id.uuidString
-    ViewAnchors.tag(self, "sidebar.bottomWorkspace.\(tag)")
-    ViewAnchors.tag(tileBox, "sidebar.bottomWorkspace.tile.\(tag)")
-    if recent { setAccessibilityIdentifier("sidebar.bottomWorkspace.recent") }
+    ViewAnchors.tag(self, "sidebar.bottomWorkspace.\(workspace.id.uuidString)")
+    ViewAnchors.tag(tileBox, "sidebar.bottomWorkspace.tile.\(workspace.id.uuidString)")
     // Junk drawer's and the Agents hub's tips point at their buttons (`.hintAnchor(.quickButton, when: workspace.isQuick)`,
-    // `.agentsHubButton` alike); the tile inside keeps its own tag (the tour's). The recent one is the tour's way back.
-    if recent {
-      HintAnchors.tag(self, .recentWorkspaceButton)
-    } else if let id = HintAnchorID.specialButton(of: workspace) {
+    // `.agentsHubButton` alike); the tile inside keeps its own tag (the tour's).
+    if let id = HintAnchorID.specialButton(of: workspace) {
       HintAnchors.tag(self, id)
     }
     refreshAccessibility()
@@ -75,8 +66,8 @@ final class SidebarBottomWorkspaceButton: NSView {
 
   /// Its name and what its tile's mark says (`SidebarBottomWorkspaceButton.accessibilityLabel`): Agents' ✋ (an agent
   /// waits on the person) or its working state, else unread; and whether it's the current workspace.
-  /// Its tooltip and label: the workspace's name, or "Back to <workspace>" for the recent one.
-  private var name: String { isRecent ? "Back to \(workspace.displayTitle)" : workspace.displayTitle }
+  /// Its tooltip and label: the workspace's name.
+  private var name: String { workspace.displayTitle }
 
   func refreshAccessibility() {
     var parts = [name]
@@ -132,12 +123,8 @@ final class SidebarBottomWorkspaceButton: NSView {
     if inside { activate() }
   }
 
-  // Quick's is Q (`AppState.pickWorkspace`). The recent one goes only while it still may (its button
-  // is redrawn when that changes).
-  private func activate() {
-    if isRecent, app.recentWorkspace !== workspace { return }
-    app.pickWorkspace(workspace)
-  }
+  // Quick's is Q (`AppState.pickWorkspace`).
+  private func activate() { app.pickWorkspace(workspace) }
 
   override func accessibilityPerformPress() -> Bool {
     activate()
@@ -149,7 +136,7 @@ final class SidebarBottomWorkspaceButton: NSView {
     Menus.menu(WorkspaceMenu.items(for: workspace, app: app))
   }
 
-  // MARK: Its drop frame (`SidebarDropFrames.bottomBarWorkspaces`, or `recentWorkspace` for the recent one; window top-left)
+  // MARK: Its drop frame (`SidebarDropFrames.bottomBarWorkspaces`; window top-left)
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
@@ -182,22 +169,13 @@ final class SidebarBottomWorkspaceButton: NSView {
     let frame = CGRect(x: w.minX, y: content.bounds.height - w.maxY, width: w.width, height: w.height)
     guard frame != registered else { return }
     registered = frame
-    if isRecent {
-      app.sidebar.dropFrames.recentWorkspace = RecentWorkspaceFrame(id: workspace.id, frame: frame)
-    } else {
-      app.sidebar.dropFrames.bottomBarWorkspaces[workspace.id] = frame
-    }
+    app.sidebar.dropFrames.bottomBarWorkspaces[workspace.id] = frame
   }
 
   private func unregister() {
     guard registered != nil else { return }
     registered = nil
-    if isRecent {
-      // Only its own: a newer recent button may have registered already.
-      if app.sidebar.dropFrames.recentWorkspace?.id == workspace.id { app.sidebar.dropFrames.recentWorkspace = nil }
-    } else {
-      app.sidebar.dropFrames.bottomBarWorkspaces[workspace.id] = nil
-    }
+    app.sidebar.dropFrames.bottomBarWorkspaces[workspace.id] = nil
   }
 
   override var isHidden: Bool {

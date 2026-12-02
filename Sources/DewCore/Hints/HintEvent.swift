@@ -231,7 +231,7 @@ public enum HintAnchorID: String, Codable, Sendable, CaseIterable {
   /// The "+ New chat" row inside the Agents hub sidebar.
   case agentsNewChatButton
   /// The bottom bar's first workspace button, back to the workspace this window showed before
-  /// (`SidebarBottomWorkspaceButton.isRecent`): the tour's Workspaces step points at it for the way back.
+  /// (`SidebarRecentWorkspaceButton`): the tour's Workspaces step points at it for the way back.
   case recentWorkspaceButton
   /// The sidebar's parts, top to bottom (favorites, the workspace's name, the page list): the tour's sidebar step rings
   /// them all.

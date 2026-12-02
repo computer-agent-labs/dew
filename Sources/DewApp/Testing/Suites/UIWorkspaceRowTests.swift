@@ -1342,8 +1342,8 @@ extension UISuites {
         if let start, app.library.workspaces.contains(start) { app.actions.goToWorkspace(start, userInitiated: false) }
       }
 
-      @MainActor func recentButton(in window: NSWindow) -> SidebarBottomWorkspaceButton? {
-        E2EViewFrames.tagged("sidebar.bottomWorkspace.recent", in: window)?.view.superview as? SidebarBottomWorkspaceButton
+      @MainActor func recentButton(in window: NSWindow) -> SidebarRecentWorkspaceButton? {
+        E2EViewFrames.tagged("sidebar.bottomWorkspace.recent", in: window)?.view.superview as? SidebarRecentWorkspaceButton
       }
 
       try await ctx.step("Home → Work puts Back to Home first in the bottom bar, before Junk drawer and Agent hub") {
@@ -1365,13 +1365,13 @@ extension UISuites {
         ctx.expect(abs(recent.midY - quickFrame.midY) < 0.5 && abs(quickFrame.midY - agentsFrame.midY) < 0.5, "bottom bar buttons share one line")
         ctx.expect(recent.contains(NSPoint(x: recentTile.midX, y: recentTile.midY)), "recent tile sits inside its button")
         let button = try ctx.unwrap(recentButton(in: w), "recent button view")
-        ctx.expect(button.isRecent && button.workspace === homeWS, "recent button targets Home")
+        ctx.expect(button.isEnabled && button.workspace === homeWS, "recent button targets Home")
         ctx.expectEqual(button.accessibilityIdentifier(), "sidebar.bottomWorkspace.recent", "recent button accessibility identifier")
         ctx.expect(button.accessibilityLabel()?.hasPrefix("Back to \(homeWS.displayTitle)") == true,
                    "recent button is labelled Back to Home", button.accessibilityLabel())
         ctx.expect(E2EViewFrames.frames("workspaceRow.tile.\(homeWS.id.uuidString)", in: w).isEmpty,
                    "recent button does not take the row tile's anchor")
-        _ = ctx.capture(w, "bottom-bar-recent-workspace")
+        try await E2EWindowHelpers.captureBothAppearances(ctx, w, "bottom-bar-recent-workspace")
       }
 
       try await ctx.step("clicking the recent button goes to Home and then offers Work") {
@@ -1464,7 +1464,7 @@ extension UISuites {
 
       // A new window starts with the workspace it was opened from, and a workspace another window
       // shows is offered too, its click bringing that window forward (vice versa from the new window).
-      try await ctx.step("a window opened from none (as a restored one) has no recent button until it switches") {
+      try await ctx.step("a window opened from none (as a restored one) shows the recent button disabled until it switches") {
         let bareFrame = NSRect(x: w.frame.minX + 60, y: w.frame.minY + 30, width: max(900, w.frame.width), height: max(640, w.frame.height))
         let bare = windows.openWindow(showing: extraWS, frame: bareFrame)
         let wb = try ctx.unwrap(bare.window, "opener-less window")
@@ -1474,9 +1474,13 @@ extension UISuites {
           E2EViewFrames.frame("sidebar.bottomWorkspace.\(quick.id.uuidString)", in: wb) != nil
         }
         ctx.expect(bare.leftWorkspaceIDs.isEmpty && bare.recentWorkspace == nil, "a window opened from none has no recent workspace")
-        ctx.expect(E2EViewFrames.frame("sidebar.bottomWorkspace.recent", in: wb) == nil, "no recent button in it")
-        ctx.expect(E2EViewFrames.frame("sidebar.bottomWorkspace.tile.recent", in: wb) == nil, "no recent tile in it")
+        let placeholder = try ctx.unwrap(recentButton(in: wb), "the recent button keeps its place")
+        ctx.expect(!placeholder.isEnabled && placeholder.workspace == nil && !placeholder.isAccessibilityEnabled(),
+                   "it is disabled with nowhere to go back to")
+        ctx.expectEqual(placeholder.accessibilityLabel(), "No recent workspaces", "it says there's none")
+        ctx.expect(!placeholder.accessibilityPerformPress() && bare.currentWorkspace === extraWS, "pressing it does nothing")
         ctx.expect(bare.sidebar.dropFrames.recentWorkspace == nil, "no recent drop frame in it")
+        try await E2EWindowHelpers.captureBothAppearances(ctx, wb, "bottom-bar-recent-workspace-disabled")
         wb.close()
         w.makeKeyAndOrderFront(nil)
         try await ctx.waitUntil("it closed and the first window is active again", timeout: 4) { bare.isClosed && app.isActiveWindow }

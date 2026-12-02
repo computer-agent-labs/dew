@@ -1738,9 +1738,27 @@ extension UISuites {
         _ = await commands.handle(DewRequest(argv: ["buttons", "add"] + words + ["--in", "sidebar-bottom"], cwd: NSTemporaryDirectory(),
                                              json: false, client: nil))
       }
+      // A space after the recent workspace's button too: at the narrowest it gives up its room before the tiles do.
+      let bottomItems = app.preferences.buttonLayout.items(.sidebarBottom)
+      if let i = bottomItems.firstIndex(of: .builtIn(.recentWorkspace)), i + 1 < bottomItems.count {
+        ctx.expect(app.preferences.buttonLayout.place(.newSpace, in: .sidebarBottom, before: bottomItems[i + 1]) == nil, "a space placed")
+      }
       app.layout.leftPanelWidth = LayoutState.minLeftPanelWidth
       try await ctx.waitUntil("the \u{2026} at the narrowest", timeout: 3) { frame("sidebar.bottom.more") != nil }
+      await ctx.sleep(0.4)
+      let tiles = E2EViewFrames.ids(prefix: "sidebar.bottomWorkspace.tile.", in: w).compactMap { frame($0) }.sorted { $0.minX < $1.minX }
+      ctx.expect(tiles.count == 3 && zip(tiles, tiles.dropFirst()).allSatisfy { $1.minX >= $0.maxX - 0.5 },
+                 "the narrowest row's workspace tiles apart", "\(tiles)")
+      // The recent workspace, Dew's own and the "…" all between the corners (closer together, as they don't fit at rest).
+      let leftCorner = try ctx.unwrap(frame("sidebar.allWorkspaces"), "All workspaces at the narrowest")
+      let rightCorner = try ctx.unwrap(frame("sidebar.create"), "New at the narrowest")
+      let narrowRow = [recentID, "sidebar.bottom.more"].compactMap { frame($0) }
+      ctx.expect(narrowRow.count == 2 && narrowRow.allSatisfy { $0.minX >= leftCorner.maxX - 0.5 && $0.maxX <= rightCorner.minX + 0.5 },
+                 "the narrowest row between the corners", "\(narrowRow) \(leftCorner) \(rightCorner)")
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "sidebar-rows-narrow")
+      if let space = app.preferences.buttonLayout.items(.sidebarBottom).first(where: \.isSpace) {
+        app.preferences.buttonLayout.remove(space, from: .sidebarBottom)
+      }
       app.layout.leftPanelWidth = 300
       try await ctx.waitUntil("room again: no \u{2026}", timeout: 3) { frame("sidebar.bottom.more") == nil }
 

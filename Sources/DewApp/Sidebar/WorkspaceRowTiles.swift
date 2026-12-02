@@ -350,7 +350,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
   /// Open in another window: the tile pressed into the glass, over the chip and under the icon.
   private let glass = PressedInGlass()
 
-  /// - Parameter rowAnchors: false for the bottom bar's recent-workspace button (`SidebarBottomWorkspaceButton`), whose
+  /// - Parameter rowAnchors: false for the bottom bar's recent-workspace button (`SidebarRecentWorkspaceButton`), whose
   ///   workspace also has a tile in the row: it takes neither that tile's anchor and accessibility id nor the tour's.
   init(app: AppState, controller: WorkspaceRowController, workspace: Workspace, rowAnchors: Bool = true) {
     self.workspace = workspace

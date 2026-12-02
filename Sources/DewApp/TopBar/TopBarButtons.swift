@@ -12,8 +12,8 @@ enum BarButtons {
     switch b {
     case .downloads: return app.downloads.hasDownloads
     // The sidebar's bottom row is there with the workspace row; Dew's own workspaces while they are.
-    case .allWorkspaces, .create: return app.workspaceRow.isOn
-    case .recentWorkspace: return app.workspaceRow.isOn && app.recentWorkspace != nil
+    // The recent workspace's too, disabled while there's none to go back to.
+    case .allWorkspaces, .create, .recentWorkspace: return app.workspaceRow.isOn
     case .junkDrawer, .agentHub:
       return app.workspaceRow.isOn && WorkspaceRowSlots.special(app).contains { $0.specialRank == b.specialRank }
     // As the broom shows (`WorkspaceActions`).
