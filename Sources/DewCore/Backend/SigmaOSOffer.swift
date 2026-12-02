@@ -23,6 +23,19 @@ public enum SigmaOSOffer {
     localMessage(hasPasswords: hasPasswords)
   }
 
+  /// The migration offer dialog ("Bring over your SigmaOS data?"), built in one place for the real offer
+  /// (`AppState.offerSigmaOSDataIfNeeded`) and its scenarios (`UIScenarios`), so their title, message, icon and buttons
+  /// can't drift. `bringOver`/`notNow` are the two buttons' actions (no-ops in a static scenario).
+  public static func offerDialog(_ backend: DewBackend, hasPasswords: Bool,
+                                 bringOver: @escaping @MainActor () -> Void,
+                                 notNow: @escaping @MainActor () -> Void) -> SensitiveOperation {
+    SensitiveOperation(
+      title: title, message: message(backend, hasPasswords: hasPasswords),
+      icon: .symbol("square.and.arrow.down.on.square.fill"),
+      buttons: [ModalButton(title: "Bring it over", style: .mainAction, action: bringOver),
+                ModalButton(title: "Not now", style: .cancelAction, action: notNow)])
+  }
+
   /// "a", "a and b", "a, b and c" — a plain English list with "and" before the last.
   private static func list(_ items: [String]) -> String {
     guard let last = items.last else { return "" }

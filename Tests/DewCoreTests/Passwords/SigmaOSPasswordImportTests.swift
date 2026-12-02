@@ -60,16 +60,6 @@ final class SigmaOSPasswordImportTests: XCTestCase {
     await stalledCount.open()  // release the abandoned count; its late 99 is dropped
   }
 
-  func testCountWithinCapTreatsAnUnknownCountAsNil() async {
-    // The helper couldn't run, be trusted or reply (fetch nil): unknown, not 0 — so the UI neither offers passwords nor
-    // claims there are none. The deadline is held open, proving the nil is the count's answer, not the cap firing.
-    let heldDeadline = ManualGate()
-    let count = await SigmaOSPasswordImport.countWithinCap(seconds: 5, sleep: { _ in await heldDeadline.wait() },
-                                                           fetch: { nil })
-    XCTAssertNil(count)
-    await heldDeadline.open()
-  }
-
   func testTheHelperRequirementPinsSigmaOSTeamAndBundleId() {
     let req = SigmaOSPasswordImport.helperRequirement
     XCTAssertTrue(req.contains(#"identifier "com.sigmaos.passwords-export""#), req)

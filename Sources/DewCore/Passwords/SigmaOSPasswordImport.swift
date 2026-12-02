@@ -50,10 +50,10 @@ public enum SigmaOSPasswordImport {
   /// on its own: the helper read has its own short socket timeouts and its launcher kills the helper. A nil straight
   /// from `fetch` (the helper couldn't run, be trusted or reply) is unknown too, so both collapse to nil here.
   ///
-  /// `seconds` is a backstop above the helper read's own ~3 s bound, so in normal use the real count wins and this cap
-  /// fires only if the OS ignores the socket timeouts. `sleep` is injectable so tests drive the deadline with a
-  /// controlled completion and no real wait.
-  public static func countWithinCap(seconds: TimeInterval = 5,
+  /// `seconds` is a backstop above the helper read's own ~5 s bound (~3 s to connect, then a 2 s receive timeout), so in
+  /// normal use the real count wins and this cap fires only if the OS ignores the socket timeouts. `sleep` is injectable
+  /// so tests drive the deadline with a controlled completion and no real wait.
+  public static func countWithinCap(seconds: TimeInterval = 7,
                                     sleep: @escaping @Sendable (TimeInterval) async -> Void = Deadline.realSleep,
                                     fetch: @escaping @Sendable () async -> Int?) async -> Int? {
     await Deadline.run(seconds, sleep: sleep) { await fetch() } ?? nil
@@ -86,6 +86,12 @@ public enum SigmaOSPasswordImport {
       self.kind = kind
     }
   }
+
+  /// The read-failure summary: Dew's helper couldn't run, be trusted or reply, so nothing came over — distinct from the
+  /// save-failure `summary(saved: 0, failed:)` returns. Shown by the flow (`SigmaOSPasswordImportFlow`) and mirrored in
+  /// its scenarios, from one place so the title and line can't drift between them.
+  public static let readFailure = Summary(title: "Couldn't bring over SigmaOS passwords",
+                                          text: "Dew couldn't read them from this Mac just now.", kind: .failure)
 
   /// `found`: how many logins the helper read on this Mac, before de-duplicating against Dew; `saved`/`kept`/`failed`:
   /// the import result. `reason`: why the first save failed, for the all-failed case.

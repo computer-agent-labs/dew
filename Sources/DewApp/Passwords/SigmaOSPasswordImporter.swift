@@ -39,12 +39,15 @@ enum SigmaOSPasswordImporter {
   // MARK: - Implementation
 
   /// How long the client waits on the helper's socket, per subcommand. `count` is a quick metadata read that gates UI,
-  /// so it must not hold the sheet or offer: ~1 s to connect and 2 s to receive, then the caller gives up and
-  /// `runHelper`'s `defer` kills the helper. `serve` reads and de-duplicates every login behind a Touch ID the user
-  /// just granted, so it is given room: ~5 s to connect and 30 s to receive.
+  /// so it must not hold the sheet or offer: ~3 s to connect and 2 s to receive, then the caller gives up and
+  /// `runHelper`'s `defer` kills the helper. A healthy cold start connects in ~50 ms (two 20 ms tries), measured on
+  /// fresh macOS 15/26 VMs; the ~3 s window is headroom for a real Mac's first exec after an install or update, where
+  /// syspolicyd's assessment and a quarantine ticket check can take over a second on a slow or offline Mac — more than
+  /// the SIP-off VMs can show. `serve` reads and de-duplicates every login behind a Touch ID the user just granted, so
+  /// it is given room: ~5 s to connect and 30 s to receive.
   private struct SocketWait { let connectAttempts: Int; let recvSeconds: Int32 }
   private static let serveWait = SocketWait(connectAttempts: 250, recvSeconds: 30)
-  private static let countWait = SocketWait(connectAttempts: 50, recvSeconds: 2)
+  private static let countWait = SocketWait(connectAttempts: 150, recvSeconds: 2)
 
   private static func run() -> Outcome {
     guard let payload = runHelper(subcommand: "serve", wait: serveWait) else { return Outcome(failed: true) }
@@ -154,7 +157,7 @@ enum SigmaOSPasswordImporter {
       socketPath.withCString { strcpy(UnsafeMutableRawPointer(raw).assumingMemoryBound(to: CChar.self), $0) }
     }
     let size = socklen_t(MemoryLayout<sockaddr_un>.size)
-    // 20 ms retries while the helper binds and starts listening, for `wait.connectAttempts` tries (serve ~5 s, count ~1 s).
+    // 20 ms retries while the helper binds and starts listening, for `wait.connectAttempts` tries (serve ~5 s, count ~3 s).
     var connected = false
     for _ in 0..<wait.connectAttempts {
       let rc = withUnsafePointer(to: &addr) {

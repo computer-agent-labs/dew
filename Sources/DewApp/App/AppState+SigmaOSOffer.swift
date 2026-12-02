@@ -22,16 +22,13 @@ extension AppState {
             !self.cards.anyShownInWindow else { return }
       SigmaOSOffer.markShown(defaults: self.defaults)
       let hasPasswords = (backend.sigmaOSPasswordCount ?? 0) > 0
-      modals.present(.sensitiveOperation(SensitiveOperation(
-        title: SigmaOSOffer.title, message: SigmaOSOffer.message(backend, hasPasswords: hasPasswords),
-        icon: .symbol("square.and.arrow.down.on.square.fill"),
-        buttons: [
-          ModalButton(title: "Bring it over", style: .mainAction) {
-            modals.dismiss()
-            Task { await backend.bringOverSigmaOS() }
-          },
-          ModalButton(title: "Not now", style: .cancelAction) { modals.dismiss() },
-        ])))
+      modals.present(.sensitiveOperation(SigmaOSOffer.offerDialog(
+        backend, hasPasswords: hasPasswords,
+        bringOver: {
+          modals.dismiss()
+          Task { await backend.bringOverSigmaOS() }
+        },
+        notNow: { modals.dismiss() })))
     }
   }
 

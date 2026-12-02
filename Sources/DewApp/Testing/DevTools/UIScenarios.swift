@@ -674,16 +674,16 @@ enum UIScenarios {
         // the "Try again" pill that reruns the bring-over (design rule K27). Light.
         app.isKeyWindow = true  // the toast layer is shown only while the window looks key
         app.toasts.post(Toast(id: "ui.toast.sigmaospw.fail",
-                              title: "Couldn't bring over SigmaOS passwords",
-                              text: "Dew couldn't read them from this Mac just now.",
+                              title: SigmaOSPasswordImport.readFailure.title,
+                              text: SigmaOSPasswordImport.readFailure.text,
                               icon: "exclamationmark.triangle.fill", iconColorRole: .failure, sticky: true,
                               action: Toast.Action(title: "Try again", plain: true) {}))
         try? await Task.sleep(for: .milliseconds(600))
       case .sigmaospwfailmodal:
         // The same failure as the import sheet's modal: "Try again" (main action) and "Done". Light.
         app.commandSystem?.env.modals.present(.sensitiveOperation(SensitiveOperation(
-          title: "Couldn't bring over SigmaOS passwords",
-          message: "Dew couldn't read them from this Mac just now.",
+          title: SigmaOSPasswordImport.readFailure.title,
+          message: SigmaOSPasswordImport.readFailure.text,
           icon: .symbol("exclamationmark.triangle.fill"),
           buttons: [ModalButton(title: "Try again", style: .mainAction) {},
                     ModalButton(title: "Done", style: .cancelAction) {}])))
@@ -703,13 +703,9 @@ enum UIScenarios {
         app.updatePalette()
         app.backend?.offersSigmaOSData = true
         let hasPasswords = self == .sigmaosoffer
-        app.backend?.sigmaOSPasswordCount = hasPasswords ? 36 : 0
         if let backend = app.backend {
-          app.commandSystem?.env.modals.present(.sensitiveOperation(SensitiveOperation(
-            title: SigmaOSOffer.title, message: SigmaOSOffer.message(backend, hasPasswords: hasPasswords),
-            icon: .symbol("square.and.arrow.down.on.square.fill"),
-            buttons: [ModalButton(title: "Bring it over", style: .mainAction) {},
-                      ModalButton(title: "Not now", style: .cancelAction) {}])))
+          app.commandSystem?.env.modals.present(.sensitiveOperation(
+            SigmaOSOffer.offerDialog(backend, hasPasswords: hasPasswords, bringOver: {}, notNow: {})))
         }
         try? await Task.sleep(for: .milliseconds(600))
       case .sigmaosbringover:

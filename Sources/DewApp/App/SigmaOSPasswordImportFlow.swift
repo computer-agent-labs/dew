@@ -74,9 +74,7 @@ enum SigmaOSPasswordImportFlow {
       // One plain line, no "helper" jargon; the one step that fixes it (design rule K27) is the summary's "Try again"
       // button, not a recital of the internal reason (`Outcome.failed` still distinguishes a failure from "ran and
       // found none").
-      present(SigmaOSPasswordImport.Summary(title: "Couldn't bring over SigmaOS passwords",
-                                            text: "Dew couldn't read them from this Mac just now.", kind: .failure),
-              app: app, presentation: presentation)
+      present(SigmaOSPasswordImport.readFailure, app: app, presentation: presentation)
       return
     }
 
