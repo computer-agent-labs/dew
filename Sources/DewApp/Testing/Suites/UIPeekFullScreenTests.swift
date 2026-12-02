@@ -20,10 +20,10 @@ extension UISuites {
       try await ctx.clickRow(d, w, tabID)
       let b = try await ctx.readyBrowser(d, w, tabID, fixtureReady: false)
       let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
-      let peekLinks = app.preferences.peekLockedPageLinks
-      tab.locked = true
-      tab.lockedURL = tab.url
-      app.preferences.peekLockedPageLinks = true
+      let peekLinks = app.preferences.peekPinnedPageLinks
+      tab.pinned = true
+      tab.pinnedURL = tab.url
+      app.preferences.peekPinnedPageLinks = true
       @MainActor func peek() -> (any BrowserHandle)? {
         guard case .popup(let handle, _)? = app.cards.top, app.runtime.isPeek(handle) else { return nil }
         return handle
@@ -31,11 +31,11 @@ extension UISuites {
       ctx.onCleanup {
         if let handle = peek() { app.runtime.closePopup(handle); app.cards.topList.dismissPopup(browserID: handle.id) }
         for page in app.library.allTabs where page.liveState.isFullscreen { app.runtime.browser(for: page)?.exitFullscreen() }
-        tab.locked = false
-        app.preferences.peekLockedPageLinks = peekLinks
+        tab.pinned = false
+        app.preferences.peekPinnedPageLinks = peekLinks
       }
 
-      // A link on a locked page shows in Peek.
+      // A link on a pinned page shows in Peek.
       let video = try ctx.fixture("/media/fullscreen.html")
       _ = try await ctx.js(b, "(a => { a.href = '\(video.absoluteString)'; return 1 })(document.getElementById('blank'))")
       _ = try await ctx.js(b, "document.getElementById('blank').click(), 1", userGesture: true)
@@ -98,16 +98,16 @@ extension UISuites {
       try await ctx.clickRow(d, w, tabID)
       let b = try await ctx.readyBrowser(d, w, tabID, fixtureReady: false)
       let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
-      let peekLinks = app.preferences.peekLockedPageLinks
-      tab.locked = true
-      tab.lockedURL = tab.url
-      app.preferences.peekLockedPageLinks = true
+      let peekLinks = app.preferences.peekPinnedPageLinks
+      tab.pinned = true
+      tab.pinnedURL = tab.url
+      app.preferences.peekPinnedPageLinks = true
       let pagesBefore = Set(app.library.allTabs.map(\.id))
       ctx.onCleanup {
         for page in app.library.allTabs where page.liveState.isFullscreen { app.runtime.browser(for: page)?.exitFullscreen() }
         app.effects.miniWindows.close(tabID: tab.id)
-        tab.locked = false
-        app.preferences.peekLockedPageLinks = peekLinks
+        tab.pinned = false
+        app.preferences.peekPinnedPageLinks = peekLinks
       }
       // The main window shows another page meanwhile.
       try await ctx.clickRow(d, w, try ctx.unwrap(ids["other"], "other"))
@@ -180,10 +180,10 @@ extension UISuites {
       try await ctx.clickRow(d, w, tabID)
       let b = try await ctx.readyBrowser(d, w, tabID, fixtureReady: false)
       let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
-      let peekLinks = app.preferences.peekLockedPageLinks
-      tab.locked = true
-      tab.lockedURL = tab.url
-      app.preferences.peekLockedPageLinks = true
+      let peekLinks = app.preferences.peekPinnedPageLinks
+      tab.pinned = true
+      tab.pinnedURL = tab.url
+      app.preferences.peekPinnedPageLinks = true
       let pagesBefore = Set(app.library.allTabs.map(\.id))
       ctx.onCleanup {
         if let list = app.effects.miniWindows.modals(for: tab.id) {
@@ -195,8 +195,8 @@ extension UISuites {
             for case .popup(let h, _) in list.stack.reversed() { app.runtime.closePopup(h); list.dismissPopup(browserID: h.id) }
           }
         }
-        tab.locked = false
-        app.preferences.peekLockedPageLinks = peekLinks
+        tab.pinned = false
+        app.preferences.peekPinnedPageLinks = peekLinks
         await d.e2eDeleteWorkspace(id: ids.ws)
       }
       try await ctx.clickRow(d, w, try ctx.unwrap(ids["other"], "other"))

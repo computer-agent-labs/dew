@@ -294,7 +294,7 @@ extension ArchivedWorkspaces {
 /// incognito one), then the card, 20 pt in: its title (title 2 medium, primary at 80 %, struck through while the trash
 /// is hovered) and its icon on a 28 pt chip (the accent's complement at 15 %, r10); its pages (Main, then Side, each
 /// with its label when both are there), 36 pt rows of the icon and the title (secondary at 80 %), a sub-page 14 pt in,
-/// a lock for a locked one, under a 40 pt fade of the card's colour; Revive (the accent desaturated, the accent
+/// a pin for a pinned one, under a 40 pt fade of the card's colour; Revive (the accent desaturated, the accent
 /// hovered, its word coming in after a second on the card) and the trash (secondary at 30 %, the alert red hovered). At
 /// rest what's on the card is at 70 % and nearly grey (saturation 0.2) over the card's colour, all of it 2 % darker;
 /// hovered it lifts 2 pt with a soft shadow, at full colour and opacity, the 2 % back while Revive is hovered. No Core
@@ -718,12 +718,12 @@ final class ArchivedWorkspaceCard: NSView {
   }
 
   /// A page: its icon (15 pt, r3.2; an incognito workspace's from this Mac only), 10 pt, its title (secondary at 80 %,
-  /// struck through while the trash is hovered), a lock for a locked one; 14 pt in for a sub-page.
+  /// struck through while the trash is hovered), a pin for a pinned one; 14 pt in for a sub-page.
   final class PageRow: NSView {
     private let tab: TabSummary
     private let cache: CommandImageCache?
     private let icon = StillLayer()
-    private let lock = StillLayer()
+    private let pin = StillLayer()
     private let title = Label(labelWithString: "")
     var struck = false { didSet { if struck != oldValue { setTitle() } } }
     init(tab: TabSummary, cache: CommandImageCache?) {
@@ -731,7 +731,7 @@ final class ArchivedWorkspaceCard: NSView {
       self.cache = cache
       super.init(frame: .zero)
       wantsLayer = true
-      for l in [icon, lock] { l.actions = ["contents": NSNull(), "frame": NSNull()]; layer?.addSublayer(l) }
+      for l in [icon, pin] { l.actions = ["contents": NSNull(), "frame": NSNull()]; layer?.addSublayer(l) }
       title.lineBreakMode = .byTruncatingTail
       title.wantsLayer = true
       setTitle()
@@ -757,10 +757,10 @@ final class ArchivedWorkspaceCard: NSView {
         icon.frame = drawn.frame.offsetBy(dx: x0, dy: (bounds.height - 15) / 2)
       }
       var right = bounds.width
-      lock.isHidden = !tab.isLocked
-      if tab.isLocked, let image = SymbolImages.image("dew.pin.fill", pointSize: 11, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
-        image.apply(to: lock)
-        lock.frame = CGRect(x: right - image.size.width, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
+      pin.isHidden = !tab.isPinned
+      if tab.isPinned, let image = SymbolImages.image("dew.pin.fill", pointSize: 11, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+        image.apply(to: pin)
+        pin.frame = CGRect(x: right - image.size.width, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
         right -= image.size.width + 10
       }
       let s = title.intrinsicContentSize

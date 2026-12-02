@@ -174,15 +174,15 @@ enum DewStorageMigration {
     var originPreviousTabId: String?
     var originParentTabId: String?
     var originPreviousSiblingId: String?
-    var locked: Bool?
-    var lockedURL: String?
+    var pinned: Bool?
+    var pinnedURL: String?
     var dewAgentReport: String?
 
     // The keys in the old applets JSON: a property renamed in code keeps its key.
     enum CodingKeys: String, CodingKey {
       case id, scope, url, title, overriddenTitle, faviconURL, lastAccessed, createdAt, originWorkspaceId, originPreviousTabId, originParentTabId, originPreviousSiblingId, dewAgentReport
-      case locked = "locked"
-      case lockedURL = "lockedURL"
+      case pinned = "locked"
+      case pinnedURL = "lockedURL"
     }
   }
 
@@ -225,8 +225,8 @@ enum DewStorageMigration {
                                       "overriddenTitle": a.overriddenTitle, "faviconURL": a.faviconURL, "lastAccessed": a.lastAccessed,
                                       "createdAt": a.createdAt, "originWorkspaceId": a.originWorkspaceId,
                                       "originPreviousTabId": a.originPreviousTabId, "originParentTabId": a.originParentTabId,
-                                      "originPreviousSiblingId": a.originPreviousSiblingId, "locked": a.locked ?? false,
-                                      "lockedURL": a.lockedURL, "dewAgentReport": a.dewAgentReport])
+                                      "originPreviousSiblingId": a.originPreviousSiblingId, "locked": a.pinned ?? false,
+                                      "lockedURL": a.pinnedURL, "dewAgentReport": a.dewAgentReport])
     }
 
     var ruleIDs = Set<String>()
@@ -306,7 +306,7 @@ enum DewStorageMigration {
   // MARK: Rows
 
   /// A row with this migration's columns, in SQL. The app's records (`FavoriteRecord`, `FolderRecord`, …) gain columns that
-  /// their tables get in later migrations (`v10`'s `folder.locked`, `v17`'s favorite names), and a record's `insert` would
+  /// their tables get in later migrations (`v10`'s `folder.pinned`, `v17`'s favorite names), and a record's `insert` would
   /// write them here, before they exist: the migration, and the launch, would fail on any database it moves.
   private static func insert(_ db: Database, into table: String, _ values: KeyValuePairs<String, (any DatabaseValueConvertible)?>) throws {
     let columns = values.map { $0.key.quotedDatabaseIdentifier }.joined(separator: ", ")

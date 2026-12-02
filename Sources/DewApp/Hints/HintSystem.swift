@@ -552,7 +552,7 @@ final class HintSystem {
   }
 
   private func handle(_ event: HintEvent) {
-    checkLockCard()
+    checkPinCard()
     // The controls' places are only looked up when a hint could show: most events are just counted.
     let atStake = hasStake
     let context = makeContext(anchors: atStake)
@@ -712,8 +712,8 @@ final class HintSystem {
       if regular { context.flags.insert(.regularWorkspace) }
       if workspace.isAgents { context.flags.insert(.inAgentsHub) }
       context.stats[.pagesInWorkspace] = workspace.tabs.count
-      context.stats[.clearablePagesInWorkspace] = workspace.tabs.reduce(0) { $0 + (LockedSection.isClearTarget($1) ? 1 : 0) }
-      if let active = workspace.primaryTab, !active.displayInSideView, LockedSection.isClearTarget(active) {
+      context.stats[.clearablePagesInWorkspace] = workspace.tabs.reduce(0) { $0 + (PinnedSection.isClearTarget($1) ? 1 : 0) }
+      if let active = workspace.primaryTab, !active.displayInSideView, PinnedSection.isClearTarget(active) {
         context.flags.insert(.activePageClearable)
       }
       // "Too many pages" is the list no longer fitting the sidebar, whatever their number; then, the most loose
@@ -759,7 +759,7 @@ final class HintSystem {
   /// The loose top-level Main pages of the site with the most such pages in `workspace`.
   private static func topLooseSitePages(in workspace: Workspace) -> [BrowserTab] {
     var byHost: [String: [BrowserTab]] = [:]
-    for tab in workspace.tabs where !tab.locked && tab.folderID == nil && tab.parent == nil && !tab.displayInSideView {
+    for tab in workspace.tabs where !tab.pinned && tab.folderID == nil && tab.parent == nil && !tab.displayInSideView {
       if let host = tab.url?.host, !host.isEmpty { byHost[host, default: []].append(tab) }
     }
     return byHost.values.max(by: { $0.count < $1.count }) ?? []
@@ -881,7 +881,7 @@ final class HintSystem {
         refreshTour()
       }
     }
-    checkLockCard()
+    checkPinCard()
     if let compact {
       let owner = compact.app
       if owner == nil || owner?.isClosed == true || owner !== keyApp || owner?.layout.showLeftPanel != true
@@ -935,11 +935,11 @@ final class HintSystem {
 
   /// The Folder card points at a specific row ("this page"): if the page or workspace moved on, withdraw as
   /// nobody's choice rather than pointing at the wrong page.
-  private func checkLockCard() {
+  private func checkPinCard() {
     guard let card, !card.mastered, card.hint == .folder else { return }
     let ws = services?.windows.open.first { $0.window?.windowNumber == card.windowNumber }?.currentWorkspace
     let stillValid = ws?.id == folderCardWorkspace
-      && ws?.tabs.contains(where: { $0.id == folderCardPage && !$0.locked && $0.folderID == nil }) == true
+      && ws?.tabs.contains(where: { $0.id == folderCardPage && !$0.pinned && $0.folderID == nil }) == true
     if !stillValid { cardEnded(token: card.token, .withdrawn, visibleFor: 0) }
   }
 
@@ -1098,7 +1098,7 @@ final class HintSystem {
       let icon = HintCatalogue.sanitizedIcon(rawIcon, fallback: definition.copy.icon)
       presentCompact(token: token, hint: presentation.hint, icon: icon, title: wording.title, text: wording.text, keys: wording.keys, in: app)
     case .card:
-      if presentation.hint == .markDone, let active = app.currentWorkspace?.primaryTab, !active.locked {
+      if presentation.hint == .markDone, let active = app.currentWorkspace?.primaryTab, !active.pinned {
         cardDoneRow = active.id
         setRowTargets(for: app, window)
       } else {
@@ -1637,8 +1637,8 @@ final class HintSystem {
       notePracticeToast()
       stepDone(.done, said: result(of: .done), performed: false)
     case .sidebar:
-      // Walks through Locked pages → Pages → Side one section at a time in the person's own workspace.
-      if HintLook.sidebarOneAtATime, tour.sidebarPart + 1 < TourStep.sidebarParts(locked: LockedSection.isEnabled) {
+      // Walks through Pinned pages → Pages → Side one section at a time in the person's own workspace.
+      if HintLook.sidebarOneAtATime, tour.sidebarPart + 1 < TourStep.sidebarParts(pinned: PinnedSection.isEnabled) {
         self.tour?.sidebarPart += 1
         refreshTour()
       } else {
@@ -2379,7 +2379,7 @@ final class HintSystem {
   private func tourCopy(_ step: TourStep, cohort: TourCohort, app: AppState?) -> TourCopy {
     let copy: TourCopy
     if step == .sidebar, HintLook.sidebarOneAtATime {
-      copy = TourScript.sidebarPart(scenarioSidebarPart ?? tour?.sidebarPart ?? 0, locked: LockedSection.isEnabled)
+      copy = TourScript.sidebarPart(scenarioSidebarPart ?? tour?.sidebarPart ?? 0, pinned: PinnedSection.isEnabled)
     } else {
       // Set Up with Dew's card names what it would sort, as it is now, and asks for a new chat when Dew Agent shows one
       // with something in it.
@@ -2545,9 +2545,9 @@ final class HintSystem {
     }
     guard !targets.isEmpty else { return false }
     for tab in targets {
-      guard tab.isPlaygroundPractice, !tab.displayInSideView, LockedSection.isClearTarget(tab) else { return false }
+      guard tab.isPlaygroundPractice, !tab.displayInSideView, PinnedSection.isClearTarget(tab) else { return false }
       let genuineSubpages = TabRemovalUseCase.orderedChildren(of: tab, in: stage).contains { child in
-        !child.isPlaygroundPractice && child.displayInSideView == tab.displayInSideView && !child.locked
+        !child.isPlaygroundPractice && child.displayInSideView == tab.displayInSideView && !child.pinned
       }
       if genuineSubpages { return false }
     }
@@ -2685,8 +2685,8 @@ final class HintSystem {
     switch anchor {
     case .practiceDoneButton:
       let page = HintAnchors.targets[window.windowNumber]?[.practiceDoneButton]
-      let locked = app?.currentWorkspace?.tabs.first { $0.id == page }?.locked == true
-      return locked ? .playgroundPageRow : anchor
+      let pinned = app?.currentWorkspace?.tabs.first { $0.id == page }?.pinned == true
+      return pinned ? .playgroundPageRow : anchor
     case .homeWorkspaceTile:
       return HintAnchors.visibleFrame(.homeWorkspaceTile, in: window) == nil ? .workspaceRow : anchor
     default:
@@ -2736,7 +2736,7 @@ final class HintSystem {
     let shownKeys = text.contains("{keys}") ? keys : []
     let shownKeys2 = text.contains("{keys2}") ? keys2 : []
     let steps = tourSteps(including: step)
-    let parts = HintLook.sidebarOneAtATime && steps.contains(.sidebar) ? TourStep.sidebarParts(locked: LockedSection.isEnabled) : 1
+    let parts = HintLook.sidebarOneAtATime && steps.contains(.sidebar) ? TourStep.sidebarParts(pinned: PinnedSection.isEnabled) : 1
     let part = min(scenarioSidebarPart ?? tour?.sidebarPart ?? 0, parts - 1)
     let position = steps.firstIndex(of: step).map { $0 + 1 } ?? 0
     let afterSidebar = steps.firstIndex(of: .sidebar).map { position > $0 + 1 } ?? false
@@ -2925,7 +2925,7 @@ final class HintSystem {
     if let model {
       if model.hint == .markDone,
          let targetApp = services?.windows.open.first(where: { $0.window?.windowNumber == model.windowNumber }),
-         let active = targetApp.currentWorkspace?.primaryTab, !active.locked {
+         let active = targetApp.currentWorkspace?.primaryTab, !active.pinned {
         cardDoneRow = active.id
       } else {
         cardDoneRow = nil

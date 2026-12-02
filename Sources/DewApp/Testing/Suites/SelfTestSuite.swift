@@ -449,7 +449,7 @@ final class SelfTestSuites: E2ESuiteProvider {
         }
         let good = E2EWorkspaceSnapshot(id: "w", title: "W", tabs: [t("a"), t("b", "a"), t("c", "a"), t("d"), t("s", nil, .side)], primaryTabID: "a", secondaryTabID: "s")
         ctx.expect(E2ETabInvariants.check([good]).isEmpty, "valid tree passes", "\(E2ETabInvariants.check([good]))")
-        func lockedTab(_ id: String, locked: Bool) -> E2ETabSnapshot { var x = t(id); x.isLocked = locked; return x }
+        func pinnedTab(_ id: String, pinned: Bool) -> E2ETabSnapshot { var x = t(id); x.isPinned = pinned; return x }
         var special = E2EWorkspaceSnapshot(id: "s", title: "S", isSpecial: true, tabs: [], index: 0)
         special.index = 0
         var regularAfter = E2EWorkspaceSnapshot(id: "r", title: "R", tabs: [t("r1")])
@@ -463,11 +463,11 @@ final class SelfTestSuites: E2ESuiteProvider {
           ("6-first-not-subpage", [E2EWorkspaceSnapshot(id: "w", title: "W", tabs: [t("b", "z"), t("z")])], E2ETreeContext()),
           ("7-primary", [E2EWorkspaceSnapshot(id: "w", title: "W", tabs: [t("a"), t("s", nil, .side)], primaryTabID: "s")], E2ETreeContext()),
           ("8-pending-deletion", [pending], E2ETreeContext()),
-          ("9-locked-order", [E2EWorkspaceSnapshot(id: "w", title: "W", tabs: [lockedTab("a", locked: false), lockedTab("b", locked: true)])],
-           E2ETreeContext(renderedTabRows: nil, renderedWorkspaceID: nil, checksLockedSection: true)),
+          ("9-locked-order", [E2EWorkspaceSnapshot(id: "w", title: "W", tabs: [pinnedTab("a", pinned: false), pinnedTab("b", pinned: true)])],
+           E2ETreeContext(renderedTabRows: nil, renderedWorkspaceID: nil, checksPinnedSection: true)),
           ("10-special-last", [special, regularAfter], E2ETreeContext()),
           ("1-order", [E2EWorkspaceSnapshot(id: "w", title: "W", tabs: [t("a"), t("b")])],
-           E2ETreeContext(renderedTabRows: ["b", "a"], renderedWorkspaceID: "w", checksLockedSection: false)),
+           E2ETreeContext(renderedTabRows: ["b", "a"], renderedWorkspaceID: "w", checksPinnedSection: false)),
         ]
         for (rule, wss, c) in cases {
           let v = E2ETabInvariants.check(wss, context: c)

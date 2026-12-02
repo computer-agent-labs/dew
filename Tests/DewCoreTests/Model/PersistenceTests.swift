@@ -99,8 +99,8 @@ final class SessionStoreTests: XCTestCase {
     let a1 = Fixture.tab("https://a.com/1", in: work, parent: a)
     let b = Fixture.tab("https://b.com", in: work)
     b.displayInSideView = true
-    b.locked = true
-    b.lockedURL = URL(string: "https://b.com")
+    b.pinned = true
+    b.pinnedURL = URL(string: "https://b.com")
     b.attachedToID = a1.id
     work.primaryTab = a1
     work.secondaryTab = b
@@ -124,7 +124,7 @@ final class SessionStoreTests: XCTestCase {
     XCTAssertEqual(rw.primaryTab?.id, a1.id)
     XCTAssertEqual(rw.secondaryTab?.id, b.id)
     XCTAssertTrue(rw.tabs[2].displayInSideView)
-    XCTAssertTrue(rw.tabs[2].locked)
+    XCTAssertTrue(rw.tabs[2].pinned)
     XCTAssertEqual(rw.attachedSide(of: rw.tabs[1])?.id, b.id, "the side page stays attached to its main page")
     let rh = try XCTUnwrap(restored.workspace(withID: home.id))
     XCTAssertEqual(rh.persistentProfile, .isolated(id: home.id.uuidString))
@@ -184,7 +184,7 @@ final class SessionStoreTests: XCTestCase {
                           archivedAt: nil, showBadge: false, pinnedExtensionIds: nil, activeExtensionIds: nil, primaryTabId: nil,
                           secondaryTabId: nil, createdAt: Date()).insert(db)
       try TabRecord(id: page.uuidString, workspaceId: ws.uuidString, sortKey: 0, parentId: nil, url: "https://a.com/", title: "A",
-                    overriddenTitle: nil, faviconURL: nil, displayInSideView: false, locked: false, lockedURL: nil, collapseChildren: false,
+                    overriddenTitle: nil, faviconURL: nil, displayInSideView: false, pinned: false, pinnedURL: nil, collapseChildren: false,
                     lastAccessed: nil, createdAt: Date(), dewAgentReport: report, folderId: nil).insert(db)
       try FavoriteRecord(id: favorite.uuidString, url: "https://b.com/", title: "B", createdAt: Date(), dewAgentReport: report).insert(db)
     }
@@ -273,42 +273,42 @@ final class SessionStoreTests: XCTestCase {
   /// Side by its side and its order, its snoozed subpage still under it, expired snoozes too. A woken page whose folder's
   /// lock changed while it slept leaves that folder (wake's rule); one whose lock matches, and a page that wasn't
   /// snoozed, keep theirs. The column stays (an earlier build opened on this data still writes it). Loaded with the
-  /// Locked section on, the locked ones go to its top, as after a wake; with Classic sidebar on, the order is as saved.
+  /// Pinned section on, the pinned ones go to its top, as after a wake; with Classic sidebar on, the order is as saved.
   func testTheMigrationWakesEverySnoozedPageWhereAWakePutIt() throws {
     let w = "11111111-1111-1111-1111-111111111111"
     let ids = (1...8).map { String(format: "22222222-2222-2222-2222-%012d", $0) }
-    let (plain, sleeper, sub, side, expired, leaves, stays, lockedLoose) = (ids[0], ids[1], ids[2], ids[3], ids[4], ids[5], ids[6], ids[7])
-    let unlockedFolder = "AAAAAAAA-0000-0000-0000-000000000001", lockedFolder = "AAAAAAAA-0000-0000-0000-000000000002"
-    let lockedSection = LockedSection.isEnabled
-    defer { LockedSection.isEnabled = lockedSection }
-    let expectedMain = [true: [stays, lockedLoose, plain, sleeper, sub, expired, leaves],
-                        false: [plain, sleeper, sub, expired, leaves, stays, lockedLoose]]
+    let (plain, sleeper, sub, side, expired, leaves, stays, pinnedLoose) = (ids[0], ids[1], ids[2], ids[3], ids[4], ids[5], ids[6], ids[7])
+    let unpinnedFolder = "AAAAAAAA-0000-0000-0000-000000000001", pinnedFolder = "AAAAAAAA-0000-0000-0000-000000000002"
+    let pinnedSection = PinnedSection.isEnabled
+    defer { PinnedSection.isEnabled = pinnedSection }
+    let expectedMain = [true: [stays, pinnedLoose, plain, sleeper, sub, expired, leaves],
+                        false: [plain, sleeper, sub, expired, leaves, stays, pinnedLoose]]
     for enabled in [true, false] {
-      LockedSection.isEnabled = enabled
+      PinnedSection.isEnabled = enabled
       let queue = try DatabaseQueue()
       try AppDatabase.migrator.migrate(queue, upTo: "v20-agent-thread-used-at")
       try queue.write { db in
         try db.execute(sql: "INSERT INTO workspace (id, title, sortKey, createdAt) VALUES (?, 'W', 0, '2026-01-01')", arguments: [w])
-        for (id, locked) in [(unlockedFolder, false), (lockedFolder, true)] {
-          try db.execute(sql: "INSERT INTO folder (id, workspaceId, sortKey, name, locked) VALUES (?, ?, 0, 'F', ?)", arguments: [id, w, locked])
+        for (id, pinned) in [(unpinnedFolder, false), (pinnedFolder, true)] {
+          try db.execute(sql: "INSERT INTO folder (id, workspaceId, sortKey, name, locked) VALUES (?, ?, 0, 'F', ?)", arguments: [id, w, pinned])
         }
         let later = "2099-01-01 00:00:00.000", earlier = "2020-01-01 00:00:00.000"
-        // (id, sortKey, parent, side, locked, snoozed until, folder)
+        // (id, sortKey, parent, side, pinned, snoozed until, folder)
         let rows: [(String, Double, String?, Bool, Bool, String?, String?)] = [
-          (plain, 0, nil, false, true, nil, unlockedFolder),      // not snoozed: keeps its folder, though its lock differs
+          (plain, 0, nil, false, true, nil, unpinnedFolder),      // not snoozed: keeps its folder, though its lock differs
           (sleeper, 1, nil, false, false, later, nil),
           (sub, 2, sleeper, false, false, later, nil),
           (side, 3, nil, true, false, later, nil),
           (expired, 4, nil, false, false, earlier, nil),
-          (leaves, 5, nil, false, false, later, lockedFolder),    // its folder was locked while it slept
-          (stays, 6, nil, false, true, later, lockedFolder),
-          (lockedLoose, 7, nil, false, true, later, nil),         // locked, in no folder
+          (leaves, 5, nil, false, false, later, pinnedFolder),    // its folder was pinned while it slept
+          (stays, 6, nil, false, true, later, pinnedFolder),
+          (pinnedLoose, 7, nil, false, true, later, nil),         // pinned, in no folder
         ]
-        for (id, sortKey, parent, isSide, locked, snooze, folder) in rows {
+        for (id, sortKey, parent, isSide, pinned, snooze, folder) in rows {
           try db.execute(sql: """
             INSERT INTO tab (id, workspaceId, sortKey, parentId, url, displayInSideView, locked, collapseChildren, snoozeDate,
                              folderId, createdAt) VALUES (?, ?, ?, ?, 'https://a.example', ?, ?, 0, ?, ?, '2026-01-01')
-            """, arguments: [id, w, sortKey, parent, isSide, locked, snooze, folder])
+            """, arguments: [id, w, sortKey, parent, isSide, pinned, snooze, folder])
         }
       }
       try AppDatabase.migrator.migrate(queue, upTo: "v21-snooze-retired")
@@ -321,9 +321,9 @@ final class SessionStoreTests: XCTestCase {
         let folders = Dictionary(uniqueKeysWithValues: try Row.fetchAll(db, sql: "SELECT id, folderId FROM tab").map { row in
           (row["id"] as String, row["folderId"] as String?)
         })
-        XCTAssertEqual(folders[plain], unlockedFolder, "a page that wasn't snoozed keeps its folder")
+        XCTAssertEqual(folders[plain], unpinnedFolder, "a page that wasn't snoozed keeps its folder")
         XCTAssertNil(folders[leaves] ?? nil, "a woken page leaves a folder whose lock changed while it slept")
-        XCTAssertEqual(folders[stays], lockedFolder, "a woken page whose lock matches its folder's stays in it")
+        XCTAssertEqual(folders[stays], pinnedFolder, "a woken page whose lock matches its folder's stays in it")
       }
       let ws = try XCTUnwrap(try SessionStore.loadLibrary(from: database).workspace(withID: UUID(uuidString: w)!))
       XCTAssertEqual(ws.primaryTabs.map(\.id.uuidString), expectedMain[enabled], "back in Main, Locked section \(enabled ? "on" : "off")")

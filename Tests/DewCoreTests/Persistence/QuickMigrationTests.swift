@@ -30,17 +30,17 @@ final class QuickMigrationTests: XCTestCase {
                             activeExtensionIds: nil, primaryTabId: primary?.uuidString, secondaryTabId: nil, createdAt: Date()).insert(db)
       }
       func tab(_ id: UUID, in workspace: UUID, _ url: String, sortKey: Double, parent: UUID? = nil, side: Bool = false,
-               locked: Bool = false, folder: UUID? = nil, dewAgentReport: String? = nil) throws {
+               pinned: Bool = false, folder: UUID? = nil, dewAgentReport: String? = nil) throws {
         try TabRecord(id: id.uuidString, workspaceId: workspace.uuidString, sortKey: sortKey, parentId: parent?.uuidString, url: url,
-                      title: nil, overriddenTitle: nil, faviconURL: nil, displayInSideView: side, locked: locked,
-                      lockedURL: locked ? url : nil, collapseChildren: false, lastAccessed: nil, createdAt: Date(),
+                      title: nil, overriddenTitle: nil, faviconURL: nil, displayInSideView: side, pinned: pinned,
+                      pinnedURL: pinned ? url : nil, collapseChildren: false, lastAccessed: nil, createdAt: Date(),
                       dewAgentReport: dewAgentReport, folderId: folder?.uuidString).insert(db)
       }
       try workspace(home, "Home", sortKey: 0, autoClosing: false)
-      // A quick workspace that was used: a locked page with a subpage, a page in a folder, a Side page, another page.
+      // A quick workspace that was used: a pinned page with a subpage, a page in a folder, a Side page, another page.
       try workspace(trip, "Rebel Rhythm", sortKey: 1, autoClosing: true, primary: tripPage)
       try FolderRecord(id: folder.uuidString, workspaceId: trip.uuidString, sortKey: 1, name: "Lisbon").insert(db)
-      try tab(tripPage, in: trip, "https://lisbon.example/hotel", sortKey: 0, locked: true)
+      try tab(tripPage, in: trip, "https://lisbon.example/hotel", sortKey: 0, pinned: true)
       try tab(tripSub, in: trip, "https://lisbon.example/hotel/rooms", sortKey: 1, parent: tripPage)
       try tab(filed, in: trip, "https://lisbon.example/tram", sortKey: 2, folder: folder)
       try tab(tripSide, in: trip, "https://lisbon.example/map", sortKey: 3, side: true)
@@ -85,7 +85,7 @@ final class QuickMigrationTests: XCTestCase {
     XCTAssertEqual(ws.folders.map(\.name), ["Lisbon"])
     XCTAssertEqual(ws.tabs.first { $0.id == filed }?.folderID, folder)
     let hotel = try XCTUnwrap(ws.tabs.first { $0.id == tripPage })
-    XCTAssertTrue(hotel.locked, "locks stay: it isn't Quick")
+    XCTAssertTrue(hotel.pinned, "locks stay: it isn't Quick")
     XCTAssertEqual(ws.tabs.first { $0.id == tripSub }?.parent?.id, tripPage)
     XCTAssertEqual(ws.tabs.first { $0.id == tripSide }?.displayInSideView, true)
     XCTAssertTrue(ws.primaryTab?.id == tripPage)
@@ -166,8 +166,8 @@ final class QuickMigrationTests: XCTestCase {
       legacy.insertFolder(folder)
       main.setMembership(FolderMembership(folderID: folder.id))
       child.setMembership(main.membership)
-      main.locked = true
-      main.lockedURL = main.url
+      main.pinned = true
+      main.pinnedURL = main.url
     }
     legacy.primaryTab = main
     legacy.secondaryTab = savedSide ? side : nil
@@ -200,8 +200,8 @@ final class QuickMigrationTests: XCTestCase {
       let main = try XCTUnwrap(quick.tabs.first { $0.id == old.main.id }, example.name)
       XCTAssertEqual(quick.tabs.first { $0.id == old.child.id }?.parent?.id, main.id, example.name)
       XCTAssertEqual(quick.attachedSide(of: main)?.id, old.side.id, example.name)
-      XCTAssertFalse(main.locked, example.name)
-      XCTAssertNil(main.lockedURL, example.name)
+      XCTAssertFalse(main.pinned, example.name)
+      XCTAssertNil(main.pinnedURL, example.name)
       XCTAssertNil(main.membership, example.name)
       XCTAssertNil(first.workspace(withID: old.legacy.id), example.name)
       XCTAssertNil(first.legacyExternalLinksPrivateID, example.name)
@@ -258,7 +258,7 @@ final class QuickMigrationTests: XCTestCase {
                       autoClosing: autoClosing, isArchived: false, archivedTimestamp: nil, showBadge: false,
                       pinnedExtensionIDs: [], activeExtensionIDs: [], primaryTabID: nil, secondaryTabID: nil, isSharedWithMe: false,
                       tabs: [LegacyTab(id: UUID(), url: url, title: nil, overriddenTitle: nil, faviconURL: nil, displayInSideView: false,
-                                       isShared: false, locked: false, lockedURL: nil, collapseChildren: false,
+                                       isShared: false, pinned: false, pinnedURL: nil, collapseChildren: false,
                                        parentID: nil, list: .primary)])
     }
     let used = workspace("Rebel Rhythm", autoClosing: true, url: "https://lisbon.example")

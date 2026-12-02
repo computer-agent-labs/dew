@@ -157,8 +157,8 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
 
   public var tabsArray: [BrowserTab] { tabs }
 
-  /// The main (or side) list holds a fresh New Page: its "New Page" button is hidden then
-  /// (with Classic sidebar on, as before the Locked section).
+  /// The main (or side) list holds a fresh New Page: its "New Page" button is hidden then (with
+  /// Classic sidebar on, as before the Pinned section).
   public func holdsFreshNewPage(inSide: Bool) -> Bool {
     (inSide ? secondaryTabs : primaryTabs).contains(where: \.isFreshNewPage)
   }
@@ -276,7 +276,7 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
 
   public func insertFolder(_ folder: PageFolder) {
     guard !folders.contains(folder) else { return }
-    if isQuick, folder.isLocked { folder.isLocked = false }
+    if isQuick, folder.isPinned { folder.isPinned = false }
     folder.sortKey = (folders.last?.sortKey ?? 0) + 1
     folders.append(folder)
     folder.workspace = self
@@ -293,11 +293,11 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   @ObservationIgnored private var folderNormalizeScheduled = false
 
   /// After pages moved or left (by any means: an undo, an unpinned favorite, a page back from the split screen, a page
-  /// closed), each folder's pages are put together again and its anchor follows, and the Locked section's pages come
-  /// first (`LockedSection`), once the current turn is over (`FolderLayout.normalize`). The rows group them anyway.
+  /// closed), each folder's pages are put together again and its anchor follows, and the Pinned section's pages come
+  /// first (`PinnedSection`), once the current turn is over (`FolderLayout.normalize`). The rows group them anyway.
   func scheduleFolderNormalize() {
-    // (With Classic sidebar on, as before the Locked section: only a workspace with folders.)
-    guard !folderNormalizeScheduled, LockedSection.isEnabled || !folders.isEmpty else { return }
+    // (With Classic sidebar on, as before the Pinned section: only a workspace with folders.)
+    guard !folderNormalizeScheduled, PinnedSection.isEnabled || !folders.isEmpty else { return }
     folderNormalizeScheduled = true
     DispatchQueue.main.async { [weak self] in
       MainActor.assumeIsolated {
@@ -511,7 +511,7 @@ public final class WorkspaceLiveState {
   /// kept.
   public var archivedThreadsOpen = false
   /// The sidebar shows this workspace's parts alone, empty, each as its drop area with a line saying what it's for
-  /// (the tour's sidebar step, `TourStep.sidebar`): favorites, Locked, the pages, Side.
+  /// (the tour's sidebar step, `TourStep.sidebar`): favorites, Pinned, the pages, Side.
   public var showsSections = false
   /// Multi-select (ordered). Non-empty = select mode.
   public var selection: [BrowserTab] = []
@@ -559,26 +559,26 @@ public final class WorkspaceLiveState {
 }
 
 extension Workspace {
-  /// Nothing in Quick is locked (it has no Locked section): a page
+  /// Nothing in Quick is pinned (it has no Pinned section): a page
   /// coming in, by any way (a move, a drop, an unpinned favorite, an Undo, another Mac), lets go of its lock. A move into
-  /// Quick keeps what it had for its Undo (`BrowserActions.moveTab`). Whatever `LockedSection.isEnabled` is.
+  /// Quick keeps what it had for its Undo (`BrowserActions.moveTab`). Whatever `PinnedSection.isEnabled` is.
   static func settleIntoQuick(_ tab: BrowserTab) {
-    if tab.locked { tab.locked = false }
-    if tab.lockedURL != nil { tab.lockedURL = nil }
+    if tab.pinned { tab.pinned = false }
+    if tab.pinnedURL != nil { tab.pinnedURL = nil }
   }
 
-  /// Quick's own repair, at load and after another Mac's changes: anything locked there lets go (a Mac on a build from
+  /// Quick's own repair, at load and after another Mac's changes: anything pinned there lets go (a Mac on a build from
   /// before Quick may send one). Recorded, so the other Macs get it too. True when something changed.
   @discardableResult
   public func settleQuick() -> Bool {
     guard isQuick else { return false }
     var changed = false
-    for tab in tabs where tab.locked || tab.lockedURL != nil {
+    for tab in tabs where tab.pinned || tab.pinnedURL != nil {
       Self.settleIntoQuick(tab)
       changed = true
     }
-    for folder in folders where folder.isLocked {
-      folder.isLocked = false
+    for folder in folders where folder.isPinned {
+      folder.isPinned = false
       changed = true
     }
     return changed

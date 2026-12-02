@@ -37,7 +37,7 @@ private struct OverviewMotion {
 /// The Workspaces sheet's speed beside Lazy Search's: its open and close, and scrolling the strip left and right.
 ///
 /// One launch, one throwaway profile seeded to a large profile's size with `perf-rw-seed`'s rules (`RealWorldSuites.seedPages`):
-/// 21 workspaces, 1,714 pages (the largest 300; subpages, locked and Side pages, folders and a divider, one
+/// 21 workspaces, 1,714 pages (the largest 300; subpages, pinned and Side pages, folders and a divider, one
 /// incognito workspace; titles of real length; `perf-rw-seed`'s public addresses on about 75 hosts, never loaded, so
 /// a globe until a row's site icon has been fetched; the test waits for them before the rounds and records how many
 /// rows show one). Measured as the window server shows the window (`E2EScreenSampler`, captures from a
@@ -759,7 +759,7 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
       sizes.append(counts.tabs - before)
       ids.append(workspace.id)
       if size >= 40 {
-        let main = workspace.tabs.filter { $0.parent == nil && !$0.locked && !$0.displayInSideView }
+        let main = workspace.tabs.filter { $0.parent == nil && !$0.pinned && !$0.displayInSideView }
         for (f, name) in ["Reading", "Projects"].enumerated() {
           let pages = Array(main.dropFirst(4 + f * 8).prefix(8))
           guard pages.count == 8, let folder = app.actions.createFolder(in: workspace, name: name) else { continue }

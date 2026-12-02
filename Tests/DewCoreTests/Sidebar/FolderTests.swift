@@ -654,11 +654,11 @@ final class FolderLayoutTests: XCTestCase {
     _ = (a, c)
   }
 
-  func testMarkingAFolderAsDoneKeepsLockedPagesAndTheFolder() throws {
+  func testMarkingAFolderAsDoneKeepsPinnedPagesAndTheFolder() throws {
     let a = tab("a"); let b = tab("b")
     let f = folder("F")
     put(a, in: f); put(b, in: f)
-    b.locked = true
+    b.pinned = true
     actions.markFolderAsDone(f)
     XCTAssertEqual(ws.folders, [f])
     XCTAssertEqual(shown, ["[F]", "b"])
@@ -1280,7 +1280,7 @@ final class FolderLayoutTests: XCTestCase {
     // Right above the other folder.
     let s = TabDragSession(draggingFolder: e)
     s.updateOverFolder(g, fractionY: 0.2)
-    XCTAssertEqual(s.draggedPosition, DropSlot(tab: x, above: true, membership: nil, locked: false))
+    XCTAssertEqual(s.draggedPosition, DropSlot(tab: x, above: true, membership: nil, pinned: false))
     XCTAssertEqual(rows(s), ["a", "[E]", "[G]", "x", "y"], "its row where it lands")
     TabDropResolver.dropOnList(s, actions: actions)
     XCTAssertEqual(shown, ["a", "[E]", "[G]", "x", "y"])
@@ -1849,19 +1849,19 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertEqual(FolderLayout.pages(in: work).map(\.title), ["c", "a", "b"])
   }
 
-  /// A locked page in a folder under the hairline (data from before the Locked section, or a Mac on an earlier build),
+  /// A pinned page in a folder under the hairline (data from before the Pinned section, or a Mac on an earlier build),
   /// back from the split screen with its pin (⇧→ then ⇧←: the trip gives back the pin the split screen took): it shows
-  /// on its lock's side, above the hairline, out of that folder (`LockedSection`).
-  func testALockedPageBackFromTheSplitScreenLeavesAFolderUnderTheHairline() {
+  /// on its lock's side, above the hairline, out of that folder (`PinnedSection`).
+  func testAPinnedPageBackFromTheSplitScreenLeavesAFolderUnderTheHairline() {
     let mail = tab("mail"); let docs = tab("docs"); let notes = tab("notes")
-    docs.locked = true
+    docs.pinned = true
     let home = folder("Home"); let work = folder("Work")
     put(mail, in: home); put(docs, in: work); put(notes, in: work)
     FolderLayout.normalize(ws)
     actions.toggleTabInSideView(docs, roundTrip: true)
-    XCTAssertFalse(docs.locked, "nothing is pinned in the split screen")
+    XCTAssertFalse(docs.pinned, "nothing is pinned in the split screen")
     actions.toggleTabInSideView(docs, roundTrip: true)
-    XCTAssertTrue(docs.locked)
+    XCTAssertTrue(docs.pinned)
     XCTAssertNil(docs.membership)
     XCTAssertEqual(shown, ["docs", "[Home]", "mail", "[Work]", "notes"])
   }
@@ -1935,11 +1935,11 @@ final class FolderLayoutTests: XCTestCase {
     await fulfillment(of: [done], timeout: 1)
   }
 
-  func testMarkingAFolderAsDoneClosesALockedPagesUnlockedSubpages() throws {
+  func testMarkingAFolderAsDoneClosesAPinnedPagesUnpinnedSubpages() throws {
     let a = tab("a"); let a1 = tab("a1", parent: a)
     let f = folder("F")
     put(a, in: f)
-    a.locked = true
+    a.pinned = true
     actions.requestMarkFolderAsDone(f)
     XCTAssertEqual(effects.confirmations.last?.title, "Mark 1 page as done?")
     try XCTUnwrap(effects.confirmations.last?.buttons.first { $0.style == .main }).action()

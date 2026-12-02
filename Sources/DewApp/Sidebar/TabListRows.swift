@@ -17,11 +17,11 @@ struct RowContent {
     case folderDropArea(PageFolder, card: SidebarRow.CardEdges)
     /// A section's anchored unit stuck or pinned on its part's edge (`makeAnchoredCopy`).
     case anchored(TabListSection, titleAtTop: Bool?, unit: Bool, line: Bool, lineAtTop: Bool, workspace: Workspace?)
-    /// The Locked section's end: its Tidy and Clear line (`WorkspaceActionsRow` in the list).
+    /// The Pinned section's end: its Tidy and Clear line (`WorkspaceActionsRow` in the list).
     case actions(Workspace, atTop: Bool)
     /// "Drop here to lock"; `taken`: only its room past a page's row, drawn empty (the page's row took its place).
     /// `workspace`: the list's (`LockDropAreaCell(workspace:)`).
-    case lockDropArea(taken: Bool, workspace: Workspace?)
+    case pinDropArea(taken: Bool, workspace: Workspace?)
     /// The Agents hub's New chat and a section's label.
     case newChat
     /// "Agents at work", above New chat.
@@ -127,10 +127,10 @@ struct RowContent {
         return row
       }
       return ActionsListRow(app: app, workspace: workspace, atTop: atTop)
-    case let .lockDropArea(taken, workspace):
+    case let .pinDropArea(taken, workspace):
       // Taken: the room left by the page's row, which took its place (`if !taken { LockDropAreaCell(workspace:) }`).
       if taken { return current.flatMap { type(of: $0) == NSView.self ? $0 : nil } ?? NSView() }
-      let area = (current as? LockDropArea) ?? LockDropArea(app: app)
+      let area = (current as? PinDropArea) ?? PinDropArea(app: app)
       area.workspace = workspace
       area.appeared()
       return area
@@ -142,7 +142,7 @@ struct RowContent {
       Stub.notBuilt(what)
       return current.flatMap { $0 is TabRow || $0 is CardedTabRow || $0 is FolderRow || $0 is SectionLabel || $0 is CreatePageRow
         || $0 is DividerRow || $0 is CardedFolderRow || $0 is EmptyDropArea || $0 is FolderDropArea
-        || $0 is ActionsListRow || $0 is LockDropArea || AppExtras.sidebar?.isHubRow($0) == true ? nil : $0 } ?? NSView()
+        || $0 is ActionsListRow || $0 is PinDropArea || AppExtras.sidebar?.isHubRow($0) == true ? nil : $0 } ?? NSView()
     }
   }
 }
@@ -300,8 +300,8 @@ extension TabListController {
 
   /// "Drop here to lock" held in Main's stuck header while it's revealed (`pinnedDrop`); nothing without a workspace.
   func makeStuckDropCopy() -> RowContent {
-    guard let workspace else { return RowContent(app: app, kind: .lockDropArea(taken: true, workspace: nil)) }
-    var content = RowContent(app: app, kind: .lockDropArea(taken: false, workspace: workspace))
+    guard let workspace else { return RowContent(app: app, kind: .pinDropArea(taken: true, workspace: nil)) }
+    var content = RowContent(app: app, kind: .pinDropArea(taken: false, workspace: workspace))
     content.accessibilityHidden = true
     return content
   }
@@ -331,7 +331,7 @@ extension TabListController {
       // (Nothing without the list's workspace.)
       guard let workspace else { return RowContent(app: app, kind: .notBuilt("the Tidy and Clear line without a workspace")) }
       return RowContent(app: app, kind: .actions(workspace, atTop: atTop))
-    case .lockDropArea(let taken): return RowContent(app: app, kind: .lockDropArea(taken: taken, workspace: workspace))
+    case .pinDropArea(let taken): return RowContent(app: app, kind: .pinDropArea(taken: taken, workspace: workspace))
     case .createPage(let section): return RowContent(app: app, kind: .createPage(section))
     case .emptyDropArea(let section): return RowContent(app: app, kind: .emptyDropArea(section))
     case .folder(let folder): return RowContent(app: app, kind: .folder(folder, card: row.card))
@@ -350,7 +350,7 @@ extension TabListController {
 final class AnchoredCopy: NSView {
   private let app: AppState
   private var title: SectionLabel?
-  /// Main's Tidy and Clear line, or Side's line over its locked pages.
+  /// Main's Tidy and Clear line, or Side's line over its pinned pages.
   private var lineView: NSView?
   private var create: CreatePageRow?
   private var titleAtTop: Bool?

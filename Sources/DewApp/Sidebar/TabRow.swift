@@ -10,7 +10,7 @@ import DewCore
 ///
 /// The row at rest and hovered, the click, rename (with Dew's suggestion), the context menu, the sub-page indicator,
 /// the faded icon of a page that isn't loaded, the drag. Hovered: ✓ (Mark as done; its hover strikes the title through
-/// and previews the sub-pages'), and after 0.3 s ⋯ (the page's menu) and the lock (always on a locked page but one
+/// and previews the sub-pages'), and after 0.3 s ⋯ (the page's menu) and the pin (always on a pinned page but one
 /// above its list's line, where it comes with the pointer; at half on a row that isn't active); a sound's speaker and a
 /// popped-out page's way back after them. A middle click closes it.
 ///
@@ -18,7 +18,7 @@ import DewCore
 /// back up. The shown page's fill grows with its loading ((x² + 0.3) / 1.3, from 23 %).
 ///
 /// The icon slot: select mode's box; a page with sub-pages' caret (always while they're hidden, else hovered); hovered
-/// on a locked page that moved, the way back; on the grip, its dots; a report's emoji; the favicon. A page whose
+/// on a pinned page that moved, the way back; on the grip, its dots; a report's emoji; the favicon. A page whose
 /// sub-pages are hidden says how many after its title.
 ///
 /// Renaming, Save (or Cancel while nothing changed) at the end. On the active row, resting on a page without its own
@@ -26,7 +26,7 @@ import DewCore
 ///
 /// The slot's faces change as a card turning (`PivotY`): the face before turns away about its vertical middle, then the
 /// next turns in (select mode's box the other way, as the rename's and the grip's faces); the caret just comes and
-/// goes. The pin cross-fades between its outline and filled faces and stands up as it's pinned (`LockToggle`).
+/// goes. The pin cross-fades between its outline and filled faces and stands up as it's pinned (`PinToggle`).
 @MainActor
 final class TabRow: NSView {
   /// The pointing hand (`Pointer`).
@@ -85,14 +85,14 @@ final class TabRow: NSView {
   private var renameText = ""
   /// `SubTabIndicator`: a sub-page's L of 2 pt dots in the 25 pt slot before its pill.
   private let subTabDots = StillShapeLayer()
-  /// `LockToggle` on a locked page (closed, filled): bold 13 pt, primary at 60 %, the box at 85 %, half that on a row
+  /// `PinToggle` on a pinned page (closed, filled): bold 13 pt, primary at 60 %, the box at 85 %, half that on a row
   /// that isn't active.
-  private let lock = StillLayer()
-  // MARK: The hover's actions (`TabRow.actions`): ⋯, the lock, ✓, the speaker, the way back from a mini-window.
+  private let pin = StillLayer()
+  // MARK: The hover's actions (`TabRow.actions`): ⋯, the pin, ✓, the speaker, the way back from a mini-window.
   // Each is made the first time it shows, with its tooltip, and kept from then on (hidden once gone), so
   // hovering in and out makes nothing again. `DEW_ROW_CONTROLS_EAGER=1`: all made with the row, as before.
   private var moreButton: TabActionButton?
-  private var lockButton: LockToggle?
+  private var pinButton: PinToggle?
   private var doneButton: TabActionButton?
   private var audioButton: TabActionButton?
   /// The screen share's mark, which stops it, or "Share this page instead" under the pointer (`ScreenShareRowButtons`).
@@ -100,11 +100,11 @@ final class TabRow: NSView {
   private var miniButton: TabActionButton?
   private var actionTips: [ToolTip] = []
   private var titleTip: ToolTip?
-  /// `isLongHovered`: 0.3 s into the hover (⋯ and the lock come).
+  /// `isLongHovered`: 0.3 s into the hover (⋯ and the pin come).
   private var isLongHovered = false
   private var longHoverWork: DispatchWorkItem?
   private var hoveringDone = false
-  private var lockHovered = false
+  private var pinHovered = false
   private var miniHovered = false
   private var shareHovered = false
   private var shownActions: [ObjectIdentifier: Bool] = [:]
@@ -228,8 +228,8 @@ final class TabRow: NSView {
     addSubview(title)
     subTabDots.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull(), "opacity": NSNull()]
     layer?.addSublayer(subTabDots)
-    lock.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "opacity": NSNull()]
-    layer?.addSublayer(lock)
+    pin.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "opacity": NSNull()]
+    layer?.addSublayer(pin)
     favicon.wantsLayer = true
     favicon.countsRenders = true
     // A draw-only row's favicon reads its page as it's given it, and observes only while the row does.
@@ -289,12 +289,12 @@ final class TabRow: NSView {
   // MARK: Controls made on first need
 
   /// The hover's actions, in the order they sit at the pill's end.
-  private enum Action: CaseIterable { case more, lock, done, audio, share, mini }
+  private enum Action: CaseIterable { case more, pin, done, audio, share, mini }
 
   private func action(_ kind: Action) -> TabActionButton? {
     switch kind {
     case .more: return moreButton
-    case .lock: return lockButton
+    case .pin: return pinButton
     case .done: return doneButton
     case .audio: return audioButton
     case .share: return shareButton
@@ -338,21 +338,21 @@ final class TabRow: NSView {
       }
       // `.opensMenu`: with Dew in the background `dew ui click` lists the menu and `dew ui pick` runs an item.
       button.opensMenu { [weak self] in self.map { TabRowMenu.items(for: $0.tab, app: $0.app) } ?? [] }
-    case .lock:
-      let lock = LockToggle(drawOnly: drawOnly)
-      button = lock
-      lockButton = lock
-      lock.setAccessibilityIdentifier("tabRow.lock")
-      lock.action = { [weak self] in
+    case .pin:
+      let pin = PinToggle(drawOnly: drawOnly)
+      button = pin
+      pinButton = pin
+      pin.setAccessibilityIdentifier("tabRow.lock")
+      pin.action = { [weak self] in
         guard let self else { return }
-        // `hovered = false`: the lock shows its rest until the pointer leaves it and comes back.
-        self.lockButton?.resetHover()
-        self.lockHovered = false
-        self.app.actions.toggleLock(self.tab)
+        // `hovered = false`: the pin shows its rest until the pointer leaves it and comes back.
+        self.pinButton?.resetHover()
+        self.pinHovered = false
+        self.app.actions.togglePin(self.tab)
       }
-      lock.onHover = { [weak self] on in self?.lockHovered = on; self?.needsLayout = true }
-      tip = { [unowned lock, unowned self] in
-        ToolTip(on: lock, app: self.app, side: .trailing) { [weak self] in [DewToolTip(self?.tab.locked == true ? "Unpin page" : "Pin page")] }
+      pin.onHover = { [weak self] on in self?.pinHovered = on; self?.needsLayout = true }
+      tip = { [unowned pin, unowned self] in
+        ToolTip(on: pin, app: self.app, side: .trailing) { [weak self] in [DewToolTip(self?.tab.pinned == true ? "Unpin page" : "Pin page")] }
       }
     case .done:
       button = TabActionButton(symbol: "checkmark", drawOnly: drawOnly)
@@ -425,7 +425,7 @@ final class TabRow: NSView {
     if actionsAnchored {
       switch kind {
       case .more: anchorAction(button, "options", shows: true)
-      case .lock: anchorAction(button, "lock", shows: true)
+      case .pin: anchorAction(button, "lock", shows: true)
       case .done: anchorAction(button, "done", shows: true)
       case .audio, .share, .mini: break
       }
@@ -462,7 +462,7 @@ final class TabRow: NSView {
     return button
   }
 
-  /// The slot's way back to the locked page (hovered on a locked page that moved), made the first time it shows.
+  /// The slot's way back to the pinned page (hovered on a pinned page that moved), made the first time it shows.
   private func makeBack() -> TabActionButton {
     if let backButton { return backButton }
     let button = TabActionButton(symbol: "arrow.left", drawOnly: drawOnly)
@@ -470,7 +470,7 @@ final class TabRow: NSView {
     button.isHidden = true
     button.action = { [weak self] in
       guard let self else { return }
-      if let url = self.app.actions.resetToLockedURL(self.tab) { self.app.runtime.navigate(self.tab, to: url) }
+      if let url = self.app.actions.resetToPinnedURL(self.tab) { self.app.runtime.navigate(self.tab, to: url) }
     }
     button.setAccessibilityLabel("Go back to pinned page")
     insertControl(button)
@@ -479,7 +479,7 @@ final class TabRow: NSView {
       ToolTip(on: button, app: self.app, side: .trailing) { [weak self] in
         guard let self else { return [] }
         return [DewToolTip("Go back to pinned page",
-                           shortcut: self.tab.displayInSideView ? self.app.keycaps(.goBackToSideLockedUrl) : self.app.keycaps(.goBackToMainLockedUrl))]
+                           shortcut: self.tab.displayInSideView ? self.app.keycaps(.goBackToSidePinnedUrl) : self.app.keycaps(.goBackToMainPinnedUrl))]
       }
     }
     return button
@@ -578,7 +578,7 @@ final class TabRow: NSView {
   /// the ones before it in that order, below the ones after it (and below the rename field and the slot's ←, made after
   /// them all), so drawing, hit testing and the accessibility order are as they were.
   private func insertControl(_ view: NSView) {
-    let order: [NSView?] = [hubChevron, favicon, title, moreButton, lockButton, doneButton, audioButton, miniButton, caretButton, backButton,
+    let order: [NSView?] = [hubChevron, favicon, title, moreButton, pinButton, doneButton, audioButton, miniButton, caretButton, backButton,
                             selectButton, gripProbe, count, save, nudge]
     guard let index = order.firstIndex(where: { $0 === view }) else { addSubview(view); return }
     let after = order[(index + 1)...].compactMap { $0 }.first { $0.superview === self }
@@ -586,7 +586,7 @@ final class TabRow: NSView {
     if let later { addSubview(view, positioned: .below, relativeTo: later) } else { addSubview(view) }
   }
 
-  /// Tests: the row's controls that are made (`tabRow.options`, `.lock`, `.done` by their ids; the others by kind),
+  /// Tests: the row's controls that are made (`tabRow.options`, `.pin`, `.done` by their ids; the others by kind),
   /// and the tooltips and tracking areas on them.
   struct ControlsForTesting {
     var made: [String]
@@ -597,7 +597,7 @@ final class TabRow: NSView {
     var trackingAreas: Int
   }
   var controlsForTesting: ControlsForTesting {
-    let named: [(String, NSView?)] = [("more", moreButton), ("lock", lockButton), ("done", doneButton), ("audio", audioButton),
+    let named: [(String, NSView?)] = [("more", moreButton), ("lock", pinButton), ("done", doneButton), ("audio", audioButton),
                                       ("mini", miniButton), ("caret", caretButton), ("chevron", hubChevron), ("back", backButton), ("select", selectButton),
                                       ("grip", gripProbe), ("count", count), ("save", save), ("nudge", nudge),
                                       ("backAfter", backAfter)]
@@ -640,27 +640,27 @@ final class TabRow: NSView {
     needsLayout = true
   }
 
-  /// ✓ shows on a hovered row, unlocked and not being renamed; and, without the pointer, on the page row the tour's
+  /// ✓ shows on a hovered row, unpinned and not being renamed; and, without the pointer, on the page row the tour's
   /// Done step or the Mark pages done tip points at (`HintSystem.showsDoneForRow`).
   private var showsDone: Bool {
     // A pair's row: on its main page's half only (`PairHalfActions`).
-    if pairHalves { return hovered && !(shown.pair?.hoveringSide ?? false) && !shown.locked }
-    return (hovered || shown.tourDone) && !shown.locked && !shown.renaming
+    if pairHalves { return hovered && !(shown.pair?.hoveringSide ?? false) && !shown.pinned }
+    return (hovered || shown.tourDone) && !shown.pinned && !shown.renaming
   }
 
   /// The row draws a pair's two halves: a side page attached, the main page not being renamed or dragged.
   private var pairHalves: Bool { shown.pair != nil && !shown.renaming && !shown.dragged }
 
-  /// The lock shows on a row hovered a moment (to lock it; not a side page's, which can't be, `LockedSection.canPin`),
-  /// and on a locked one: always where nothing else says it's locked (a page not yet in its place), but above the
-  /// hairline only with the pointer, at once: the place says they're locked (`TabRow.showsLock`).
-  private var showsLock: Bool {
-    if isLongHovered && hovered, shown.locked || shown.pinnable { return true }
-    guard shown.locked else { return false }
-    return hovered || shown.lockAtRest
+  /// The pin shows on a row hovered a moment (to pin it; not a side page's, which can't be, `PinnedSection.canPin`),
+  /// and on a pinned one: always where nothing else says it's pinned (a page not yet in its place), but above the
+  /// hairline only with the pointer, at once: the place says they're pinned (`TabRow.showsPin`).
+  private var showsPin: Bool {
+    if isLongHovered && hovered, shown.pinned || shown.pinnable { return true }
+    guard shown.pinned else { return false }
+    return hovered || shown.pinAtRest
   }
 
-  /// `LongHover`: ⋯ and the lock 0.3 s into the row's hover; its end (or another page in the cell) takes them away.
+  /// `LongHover`: ⋯ and the pin 0.3 s into the row's hover; its end (or another page in the cell) takes them away.
   private func trackLongHover() {
     if hovered {
       guard !isLongHovered, longHoverWork == nil else { return }
@@ -677,13 +677,13 @@ final class TabRow: NSView {
       longHoverWork = nil
       isLongHovered = false
       if hoveringDone { setHoveringDone(false) }
-      lockHovered = false
+      pinHovered = false
       miniHovered = false
       shareHovered = false
     }
   }
 
-  /// The actions at the pill's end (each a 25 pt box: ⋯, the lock and ✓ sliding in 10 pt and fading on an interactive
+  /// The actions at the pill's end (each a 25 pt box: ⋯, the pin and ✓ sliding in 10 pt and fading on an interactive
   /// spring, the speaker and the mini-window button growing in, `scale(_:in:animation:)`). Returns the room they take.
   private func layoutActions(pillRect: CGRect, end: CGFloat) -> CGFloat {
     let shown = self.shown
@@ -694,14 +694,14 @@ final class TabRow: NSView {
     let mine = hovered && !(shown.pair?.hoveringSide ?? false)
     let wanted: [(Action, Bool)] = pair ? [
       (.more, mine),
-      (.lock, mine && shown.locked),
+      (.pin, mine && shown.pinned),
       (.done, showsDone),
       (.audio, shown.audible || shown.muted),
       (.share, shown.sharing || shown.shareInstead),
       (.mini, shown.inMiniWindow),
     ] : [
       (.more, long && !renaming),
-      (.lock, showsLock && !renaming),
+      (.pin, showsPin && !renaming),
       (.done, showsDone),
       (.audio, (shown.audible || shown.muted) && !renaming),
       (.share, (shown.sharing || shown.shareInstead) && !renaming),
@@ -712,7 +712,7 @@ final class TabRow: NSView {
       guard pair else { return Metrics.leftIconWidth }
       switch kind {
       case .more: return Self.pairButtonWidth("ellipsis")
-      case .lock: return Self.pairButtonWidth("dew.pin.fill")
+      case .pin: return Self.pairButtonWidth("dew.pin.fill")
       case .done: return Self.pairButtonWidth("checkmark")
       case .audio: return Self.pairButtonWidth(shown.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
       case .share: return Self.pairButtonWidth(shown.sharing ? ScreenSharePicker.sharingIcon : ScreenSharePicker.shareInsteadIcon)
@@ -722,20 +722,20 @@ final class TabRow: NSView {
     let width = wanted.filter(\.1).reduce(0) { $0 + boxWidth($1.0) }
     var x = end - width
     let motion = AnimationPolicy.app(.interactiveSpring())
-    // An action's transition runs on the interactive spring only when it changes with the lock coming or going; on its
+    // An action's transition runs on the interactive spring only when it changes with the pin coming or going; on its
     // own (✓ on the hover's start, ✓ gone after a short hover, a rename, the page starting or stopping sound, popping
     // out or back) it's at once.
-    let lockShows = showsLock
+    let pinShows = showsPin
     // The row's first layout for this page: an action made now starts from nothing, as every action did then.
-    let firstLayout = laidOutShowsLock == nil
-    let lockChanged = !firstLayout && laidOutShowsLock != lockShows
-    laidOutShowsLock = lockShows
+    let firstLayout = laidOutShowsPin == nil
+    let pinChanged = !firstLayout && laidOutShowsPin != pinShows
+    laidOutShowsPin = pinShows
     // An action that shows is made now if it isn't yet; one never shown isn't made, and has nothing to lay out.
     let items: [(TabActionButton, Bool, CGFloat)] = wanted.compactMap { kind, shows in
       if shows { return (makeAction(kind, gone: !firstLayout), true, boxWidth(kind)) }
       return action(kind).map { ($0, false, boxWidth(kind)) }
     }
-    lockButton?.isOn = shown.locked
+    pinButton?.isOn = shown.pinned
     // The tour's Done step rings this ✓ itself (`.hintAnchor(.practiceDoneButton, of: tab.id)`).
     if let doneButton {
       if showsDone { HintAnchors.tag(doneButton, .practiceDoneButton, of: tab.id) } else { HintAnchors.untag(doneButton) }
@@ -755,7 +755,7 @@ final class TabRow: NSView {
     }
     shareButton?.setAccessibilityLabel(shown.sharing ? ScreenSharePicker.stopTitle : ScreenSharePicker.shareInsteadTitle)
     shareButton?.setAccessibilityIdentifier(shown.sharing ? "tabRow.screenShare.stop" : "tabRow.screenShare.instead")
-    lockButton?.setAccessibilityLabel(shown.locked ? "Unpin page" : "Pin page")
+    pinButton?.setAccessibilityLabel(shown.pinned ? "Unpin page" : "Pin page")
     for (button, shown, w) in items {
       let id = ObjectIdentifier(button)
       let was = shownActions[id]
@@ -769,7 +769,7 @@ final class TabRow: NSView {
         actionHides[id]?.cancel()
         actionHides[id] = nil
         button.isHidden = false
-        let animation = was == nil || !lockChanged || pair ? nil : motion
+        let animation = was == nil || !pinChanged || pair ? nil : motion
         if button === audioButton || button === shareButton || button === miniButton {
           scale(button, in: shown, animation: animation)
         } else {
@@ -793,16 +793,16 @@ final class TabRow: NSView {
       guard let button else { continue }
       if pair, shownActions[ObjectIdentifier(button)] == true { ViewAnchors.tag(button, id) } else { ViewAnchors.untag(button, id: id) }
     }
-    // The lock at half on a row that isn't active (`LockToggle`'s opacity), easing 0.1 s.
-    let lockOpacity: CGFloat = shown.activeInList || hovered ? 1 : 0.5
-    if let lockButton, shownActions[ObjectIdentifier(lockButton)] == true {
-      LayerMotion.set(lockButton.layer!, "opacity", to: lockOpacity, animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
+    // The pin at half on a row that isn't active (`PinToggle`'s opacity), easing 0.1 s.
+    let pinOpacity: CGFloat = shown.activeInList || hovered ? 1 : 0.5
+    if let pinButton, shownActions[ObjectIdentifier(pinButton)] == true {
+      LayerMotion.set(pinButton.layer!, "opacity", to: pinOpacity, animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
     }
     return width
   }
 
-  /// The lock's showing at the last layout (`showsLock`, the actions' animation key).
-  private var laidOutShowsLock: Bool?
+  /// The pin's showing at the last layout (`showsPin`, the actions' animation key).
+  private var laidOutShowsPin: Bool?
 
   /// `.transition(.scale)`: in from nothing to its size about its middle, out back to nothing (it hides once that has run),
   /// with no fade; at once without an animation.
@@ -941,7 +941,7 @@ final class TabRow: NSView {
     longHoverWork = nil
     isLongHovered = false
     hoveringDone = false
-    lockHovered = false
+    pinHovered = false
     miniHovered = false
     // Another page: its slot shows its face at once.
     endLeaving()
@@ -954,7 +954,7 @@ final class TabRow: NSView {
   private func forgetShownState() {
     stopSlides()
     laidOutDepth = nil
-    laidOutShowsLock = nil
+    laidOutShowsPin = nil
     dotsHide?.cancel()
     dotsHide = nil
     shownActions = [:]
@@ -980,7 +980,7 @@ final class TabRow: NSView {
 
   /// The grip's E2E frame (`tabRow.grip.<id>`) and anchors for the hover's actions.
   private func tagActions() {
-    for view in [moreButton, lockButton, doneButton, gripProbe] as [NSView?] { if let view { ViewAnchors.untag(view) } }
+    for view in [moreButton, pinButton, doneButton, gripProbe] as [NSView?] { if let view { ViewAnchors.untag(view) } }
     actionsAnchored = false
     tagGrip()
     anchorActions()
@@ -996,7 +996,7 @@ final class TabRow: NSView {
   /// or `tagActions` untagged the buttons.
   private var actionsAnchored = false
 
-  /// `.uiAnchor("tabRow.<action>.<id>", when: isActiveRow || hovered)` on ⋯, the lock and Done: only on the row in front
+  /// `.uiAnchor("tabRow.<action>.<id>", when: isActiveRow || hovered)` on ⋯, the pin and Done: only on the row in front
   /// or under the pointer, in every build. A row neither in front nor hovered that carries none (every other row, on
   /// init and on reuse) makes no ids: there's nothing to place or take off.
   /// The hover's actions carry their anchors on the row in front or under the pointer; a pair's halves carry their own
@@ -1010,7 +1010,7 @@ final class TabRow: NSView {
     guard shows || actionsAnchored else { return }
     // Only the ones made: one not made yet isn't drawn, as a hidden one carries no frame; it's anchored as it's
     // made on this row (`makeAction`).
-    for (view, name) in [(moreButton, "options"), (lockButton, "lock"), (doneButton, "done")] as [(NSView?, String)] {
+    for (view, name) in [(moreButton, "options"), (pinButton, "lock"), (doneButton, "done")] as [(NSView?, String)] {
       if let view { anchorAction(view, name, shows: shows) }
     }
     actionsAnchored = shows && UIAnchors.enabled
@@ -1220,19 +1220,19 @@ final class TabRow: NSView {
     var visibleChildren = 0
     var hasReport = false
     var blankPage = false
-    var backToLocked = false
+    var backToPinned = false
     var emoji: String?
     /// The report's title, else `drawnRowTitle` (a dev template's title drawn as its project's).
     var title = ""
     /// Loaded once (or a dew:// page): the title at full colour.
     var loaded = false
-    /// A page that closes by itself or a new page, unlocked.
+    /// A page that closes by itself or a new page, unpinned.
     var italic = false
-    var locked = false
-    /// It can be pinned (`LockedSection.canPin`): not a side page.
+    var pinned = false
+    /// It can be pinned (`PinnedSection.canPin`): not a side page.
     var pinnable = true
-    /// Locked, and its lock shows without the pointer: Classic sidebar (no line), a page not above its list's line.
-    var lockAtRest = false
+    /// Pinned, and its pin shows without the pointer: Classic sidebar (no line), a page not above its list's line.
+    var pinAtRest = false
     var audible = false
     var muted = false
     /// It runs a screen share or is shown in one (`TabLiveState.screenShare`, `sharedBy`): its mark, which stops it.
@@ -1375,25 +1375,25 @@ final class TabRow: NSView {
       hasReport = report != nil
       blankPage = fed?.isBlank ?? (tab.urlString == "about:blank")
       // Only while hovered, its only use: a row at rest doesn't read the page's address.
-      backToLocked = hovered && tab.canGoBackToLockedURL
+      backToPinned = hovered && tab.canGoBackToPinnedURL
       emoji = (report?.emoji).map { "\($0)" }
       // Find the Raccoon: a raccoon has this page's tab: trash where its name was (`TabRowTitle`'s `shownTitle`). The row
       // still opens its page on a click, and its tooltip keeps the page's name.
       title = tab.liveState.takenByRaccoon ? TabRow.raccoonTrash(tab)
         : (report?.title).map { "\($0)" } ?? titleFed?.title ?? tab.drawnRowTitle
       loaded = titleFed.map { $0.isNativePage || !$0.notLoaded } ?? (tab.isNativePage || !tab.liveState.isNotLoaded)
-      locked = tab.locked
-      pinnable = LockedSection.canPin(tab)
-      italic = !tab.locked && (titleFed?.isNewPage ?? tab.isNewPage)
-      // The switch is read from the preferences too, which the row observes (`TabRow.showsLock`): Classic sidebar's
+      pinned = tab.pinned
+      pinnable = PinnedSection.canPin(tab)
+      italic = !tab.pinned && (titleFed?.isNewPage ?? tab.isNewPage)
+      // The switch is read from the preferences too, which the row observes (`TabRow.showsPin`): Classic sidebar's
       // flip keeps the rows' cells (`RowUpdate.keep`, no new page handed to the row), so the row draws again for it by
-      // itself, value-compared (`LockedSection.isEnabled` is a plain static, and the same by the time this reads it).
-      // Read on every row, locked or not, before Clean up's hover below: whether Clear closes the page goes by
-      // the switch too (`LockedSection.isClearTarget`), and its flip may keep the rows rather than make them again. An
-      // unlocked subpage of a locked page becomes a target with nothing of its own changed, and reads the hover from
+      // itself, value-compared (`PinnedSection.isEnabled` is a plain static, and the same by the time this reads it).
+      // Read on every row, pinned or not, before Clean up's hover below: whether Clear closes the page goes by
+      // the switch too (`PinnedSection.isClearTarget`), and its flip may keep the rows rather than make them again. An
+      // unpinned subpage of a pinned page becomes a target with nothing of its own changed, and reads the hover from
       // there.
-      let lockedSectionOn = common?.lockedSectionEnabled ?? app.preferences.lockedSectionEnabled
-      lockAtRest = tab.locked && (!lockedSectionOn || !LockedSection.contains(tab))
+      let pinnedSectionOn = common?.pinnedSectionEnabled ?? app.preferences.pinnedSectionEnabled
+      pinAtRest = tab.pinned && (!pinnedSectionOn || !PinnedSection.contains(tab))
       audible = tab.liveState.isAudible
       muted = tab.liveState.isMuted
       sharing = tab.liveState.screenShare != nil || tab.liveState.sharedBy != nil
@@ -1403,13 +1403,13 @@ final class TabRow: NSView {
       overriddenTitle = tab.overriddenTitle
       sideView = tab.displayInSideView
       parentDonePreview = tab.parent?.liveState.sidebarDonePreview == true
-      // Only a row Clear would close reads Clean up's hover: its lock and place first, so hovering Clear leaves the
-      // locked rows' observations alone. A row that becomes a target is read again from those, and then reads the
+      // Only a row Clear would close reads Clean up's hover: its pin and place first, so hovering Clear leaves the
+      // pinned rows' observations alone. A row that becomes a target is read again from those, and then reads the
       // hover. `DEW_CLEANUP_HOVER_ALL_ROWS=1`: every row reads the hover first, as before.
       let hoveringCleanUp = { inputs?.hoveringCleanUp ?? app.sidebar.hoveringCleanUp }
       cleanUpStrikes = TabRow.cleanUpHoverAllRows
-        ? hoveringCleanUp() && LockedSection.isClearTarget(tab)
-        : LockedSection.isClearTarget(tab) && hoveringCleanUp()
+        ? hoveringCleanUp() && PinnedSection.isClearTarget(tab)
+        : PinnedSection.isClearTarget(tab) && hoveringCleanUp()
       // The page's own flag, never a set every row reads: only this row redraws as it starts and ends.
       dewAgentShimmer = tab.liveState.dewAgentNameShimmer
       if tab.dewPage == .agentThread {
@@ -1696,7 +1696,7 @@ final class TabRow: NSView {
   private func drawNextAsIs() {
     stopSlides()
     laidOutDepth = nil
-    laidOutShowsLock = nil
+    laidOutShowsPin = nil
     dotsHide?.cancel()
     dotsHide = nil
     shownActions = [:]
@@ -1719,7 +1719,7 @@ final class TabRow: NSView {
   /// The next layout is drawn as it is (`drawNextAsIs`).
   private var drawsAsIs = false
 
-  /// The end of a layout drawn as it is: the row's controls (the lock's turn, a button's glyph, the favicon) laid out now,
+  /// The end of a layout drawn as it is: the row's controls (the pin's turn, a button's glyph, the favicon) laid out now,
   /// not after, so their own changes are made, then every motion on the row's layers (and their masks) removed: each
   /// layer's model value is already where it was going (`LayerMotion`), so that's what the frame shows.
   private func finishMotions() {
@@ -1876,9 +1876,9 @@ final class TabRow: NSView {
     let refreshesHand = openHandRect != handWas && hovered
     defer { if refreshesHand { refreshPointer() } }
     flipSlot(to: face)
-    // The caret holds the slot on a locked page with sub-pages: the way back to its locked page comes after it.
+    // The caret holds the slot on a pinned page with sub-pages: the way back to its pinned page comes after it.
     let backWas = backAfterShown
-    let afterWidth = layoutBackAfter(shows: !dragged && face == .caret && hovered && shown.backToLocked, slot: slot, fresh: !laidOutBefore)
+    let afterWidth = layoutBackAfter(shows: !dragged && face == .caret && hovered && shown.backToPinned, slot: slot, fresh: !laidOutBefore)
     // `.animationWrapper(.interactiveSpring(), value: showGoBackToLockedURL && …)` over the slot's HStack: as the ← comes
     // or goes, the title (and what follows it: the rename field, the nudge, "(N pages)", the strikethrough) moves aside on
     // the same spring.
@@ -1890,11 +1890,11 @@ final class TabRow: NSView {
       : partsSnapshot(([title.layer, count?.layer, nudge?.layer, renameField?.layer, strike.bar] as [CALayer?]).compactMap { $0 })
     defer { if let beforeBack, let backMotion { slideParts(from: beforeBack, motion: backMotion, key: "dew.back.position") } }
     layoutSubTabDots(appearance: appearance, motion: depthMotion)
-    lock.isHidden = true  // the lock is the hover's button now (`LockToggle`)
+    pin.isHidden = true  // the pin is the hover's button now (`PinToggle`)
     trackLongHover()
     // A pair's main page's half ends 4 pt before the pill's middle (its tile 2 pt before it).
     let contentEnd = pairHalves ? pillRect.midX - PairTile.gap : pillRect.maxX - Metrics.tabPadding
-    let lockWidth = dragged ? 0 : layoutActions(pillRect: pillRect, end: contentEnd)
+    let pinWidth = dragged ? 0 : layoutActions(pillRect: pillRect, end: contentEnd)
     for button in madeActions where dragged { button.isHidden = true }
     // The title: 13 pt, 5 pt after the slot; dimmed to 70 % once loaded unless it's the shown page; italic for a page
     // that closes by itself or a new page.
@@ -1920,7 +1920,7 @@ final class TabRow: NSView {
     // The label draws its text 2 pt in from its frame (`Label`): framed 2 pt early, its text starts at `textX` (pixel
     // sweep: the titles were 2 px right of where the layout puts them).
     title.frame = CGRect(x: textX - 2, y: pillRect.midY - textHeight / 2,
-                         width: max(0, contentEnd - lockWidth - 7 - textX + 2), height: textHeight)
+                         width: max(0, contentEnd - pinWidth - 7 - textX + 2), height: textHeight)
     // An archived thread's row quieter than a live one's: you can tell where it lives.
     let threadDim: CGFloat = shown.archivedThread ? 0.6 : 1
     if title.alphaValue != threadDim { title.alphaValue = threadDim }
@@ -2370,7 +2370,7 @@ final class TabRow: NSView {
     guard let hit = root.hitTest(root.superview?.convert(windowPoint, from: nil) ?? windowPoint) else { return }
     var next: NSView? = hit
     while let candidate = next, candidate !== self {
-      if candidate === moreButton || candidate === lockButton || candidate === doneButton || candidate === audioButton
+      if candidate === moreButton || candidate === pinButton || candidate === doneButton || candidate === audioButton
         || candidate === miniButton || candidate === caretButton || candidate === hubChevron || candidate === backButton
         || candidate === selectButton
         || candidate === backAfter || candidate === save || candidate === renameField
@@ -2409,7 +2409,7 @@ final class TabRow: NSView {
       let button = TabActionButton(symbol: "arrow.left", drawOnly: drawOnly)
       button.action = { [weak self] in
         guard let self else { return }
-        if let url = self.app.actions.resetToLockedURL(self.tab) { self.app.runtime.navigate(self.tab, to: url) }
+        if let url = self.app.actions.resetToPinnedURL(self.tab) { self.app.runtime.navigate(self.tab, to: url) }
       }
       button.setAccessibilityLabel("Go back to pinned page")
       if !drawOnly { button.onHover = { [weak self] on in self?.pageButtonHovered(on) } }
@@ -2419,7 +2419,7 @@ final class TabRow: NSView {
         let tip = ToolTip(on: button, app: app, side: .trailing) { [weak self] in
           guard let self else { return [] }
           return [DewToolTip("Go back to pinned page",
-                             shortcut: self.tab.displayInSideView ? self.app.keycaps(.goBackToSideLockedUrl) : self.app.keycaps(.goBackToMainLockedUrl))]
+                             shortcut: self.tab.displayInSideView ? self.app.keycaps(.goBackToSidePinnedUrl) : self.app.keycaps(.goBackToMainPinnedUrl))]
         }
         tip.rowHovered = { [weak self] in self?.hovered }
         backAfterTip = tip
@@ -2439,7 +2439,7 @@ final class TabRow: NSView {
     return shows ? Metrics.leftIconWidth + Metrics.tabPadding : 0
   }
 
-  /// The icon slot's face (`iconSlot`): the favicon gives way to select mode's box, the caret, the way back to the locked
+  /// The icon slot's face (`iconSlot`): the favicon gives way to select mode's box, the caret, the way back to the pinned
   /// page, the grip's dots or a report's emoji. The rename's icon (`layoutRenameIcon`) wins over all of them.
   private func layoutSlot(_ slot: CGRect, appearance: NSAppearance) -> SlotFace {
     let box = CGRect(x: slot.minX, y: slot.minY + Metrics.tabPadding, width: slot.width, height: slot.height - 2 * Metrics.tabPadding)
@@ -2453,7 +2453,7 @@ final class TabRow: NSView {
     // A hub chat: the agent's icon always, its chevron before it (`layoutHubChevron`), never the sub-page caret.
     let showsCaret = !folder && shown.hubChat == nil
       && ((shown.collapsed && !shown.hasReport) || ((hovered || shown.blankPage) && visibleChildren))
-    let showsBack = !renaming && !selectMode && !folder && !showsCaret && hovered && shown.backToLocked
+    let showsBack = !renaming && !selectMode && !folder && !showsCaret && hovered && shown.backToPinned
     let grip = !renaming && !selectMode && !folder && !showsCaret && !showsBack && shown.gripHovered
     let emoji = !renaming && !selectMode && !folder && !showsCaret && !showsBack && !grip ? shown.emoji : nil
     if folder {
@@ -2615,13 +2615,13 @@ final class TabRow: NSView {
     leavingFace = nil
   }
 
-  /// `showRenameNudge`: hovered past 0.3 s on the active row, unlocked, not renaming, a page without its own name, its
+  /// `showRenameNudge`: hovered past 0.3 s on the active row, unpinned, not renaming, a page without its own name, its
   /// title not struck through (its ✓ hovered: the title stays in the pill's middle, under the line). The title moves up
   /// for it (spring, 0.2 s); it fades in.
   private func layoutNudge(textX: CGFloat, pillRect: CGRect, end: CGFloat, appearance: NSAppearance) {
     let shown = self.shown
     // A pair's row: the pointer on the main page's half.
-    let shows = hovered && isLongHovered && shown.activeInList && !shown.locked && !shown.renaming
+    let shows = hovered && isLongHovered && shown.activeInList && !shown.pinned && !shown.renaming
       && shown.overriddenTitle == nil && !shown.dragged && !(shown.pair?.hoveringSide ?? false) && !titleStruck
     // Made the first time it shows. Never shown: the title sits in the pill's middle, as beside a hidden one.
     guard shows || self.nudge != nil else {
@@ -2862,7 +2862,7 @@ final class TabRow: NSView {
 
   /// To VoiceOver, a button (`tabRow.<id>`) named by its title (with "(N pages)" and the rename nudge while they show),
   /// whose press is the click. Its texts and favicon aren't elements of their own (they're the button's label); the
-  /// drawn actions (✓, ⋯, the lock, the speaker, the slot's caret and way back) and the rename field are its children.
+  /// drawn actions (✓, ⋯, the pin, the speaker, the slot's caret and way back) and the rename field are its children.
   /// Dragged (an outline in its place, the title hidden): no button.
   override func isAccessibilityElement() -> Bool { !title.isHidden }
   override func accessibilityRole() -> NSAccessibility.Role? { .button }
@@ -2927,7 +2927,7 @@ final class TabRow: NSView {
 
   // MARK: Click
 
-  // Pointer action: page-drag, page-drag-pair, page-drag-to-workspace, page-drag-lock, page-drag-split, page-drag-favorites, page-drag-new-workspace, page-drag-out
+  // Pointer action: page-drag, page-drag-pair, page-drag-to-workspace, page-drag-pin, page-drag-split, page-drag-favorites, page-drag-new-workspace, page-drag-out
   override func mouseDragged(with event: NSEvent) {
     // 10 pt from where it went down: the page is picked up (`tabDragSource`); the drag controller takes it from there.
     guard let start = mouseDownPoint, !app.sidebar.isDragging, renameField == nil else { return }
@@ -2944,7 +2944,7 @@ final class TabRow: NSView {
   /// (`allowsWindowActivationEvents`). That press drags too: the page row drags from it with another of Dew's windows
   /// key and with Dew behind another app (`ui-sidebar-activation`), as its folder row does (`FolderRows`).
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-  // Pointer action: page-drag, page-drag-pair, page-drag-to-workspace, page-drag-lock, page-drag-split, page-drag-favorites, page-drag-new-workspace, page-drag-out
+  // Pointer action: page-drag, page-drag-pair, page-drag-to-workspace, page-drag-pin, page-drag-split, page-drag-favorites, page-drag-new-workspace, page-drag-out
   override func mouseDown(with event: NSEvent) {
     mouseDownPoint = convert(event.locationInWindow, from: nil)
     press(true)

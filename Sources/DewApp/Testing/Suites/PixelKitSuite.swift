@@ -211,7 +211,7 @@ final class PixelKitSuites: E2ESuiteProvider {
           k.w.setFrame(frame, display: true)
         }
         var layout = ButtonLayout.standard
-        for id: CommandID in [.lockMainPage, .renameMainPage, .moveMainPage] {
+        for id: CommandID in [.pinMainPage, .renameMainPage, .moveMainPage] {
           layout.add(id, to: .topBar)
           layout.add(id, to: .titleBar)
         }

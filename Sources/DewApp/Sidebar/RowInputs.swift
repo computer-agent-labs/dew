@@ -30,7 +30,7 @@ final class RowInputs {
   struct Common: Equatable {
     var magicScheme = false
     var onlyColorLoadedTabIcons = false
-    var lockedSectionEnabled = false
+    var pinnedSectionEnabled = false
     var renamingTabID: UUID?
     /// `FullKeyboardAccess.shared.isOn`.
     var keyboardNavigation = false
@@ -193,7 +193,7 @@ final class RowInputs {
     var common = Common()
     common.magicScheme = app.preferences.colorScheme == .magic
     common.onlyColorLoadedTabIcons = app.preferences.onlyColorLoadedTabIcons
-    common.lockedSectionEnabled = app.preferences.lockedSectionEnabled
+    common.pinnedSectionEnabled = app.preferences.pinnedSectionEnabled
     common.renamingTabID = app.sidebar.renamingTabID
     common.keyboardNavigation = FullKeyboardAccess.shared.isOn
     let palette = PaletteColors(accent: appPalette.accent, accentAlt: appPalette.accentAlt, neutralPage: appPalette.neutralSelection?.page)

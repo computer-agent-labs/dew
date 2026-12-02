@@ -180,7 +180,7 @@ extension UISuites {
       let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: ids["a"]), "tab id")), "tab")
       try await ctx.waitUntil("the page loaded", timeout: 10) { tab.liveState.loadState == .loaded(nil) }
       app.preferences.buttonLayout = .standard
-      for id in [CommandID.lockMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage] {
+      for id in [CommandID.pinMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage] {
         app.preferences.buttonLayout.add(id, to: .topBar)
         app.preferences.buttonLayout.add(id, to: .titleBar)
       }

@@ -248,7 +248,7 @@ private final class AXDumpRun {
     let facts: [String: Any] = [
       "state": name, "pages": pages, "sidebarShown": app.layout.showLeftPanel,
       "sidebarFloating": app.layout.leftPanelFloatingEnabled, "modal": modalName,
-      "lockedSection": app.preferences.lockedSectionEnabled,
+      "lockedSection": app.preferences.pinnedSectionEnabled,
       "window": ["width": Double(w.frame.width), "height": Double(w.frame.height)],
     ]
     for (walk, result) in ([ax.map { ("ax", $0) }, ("ns", ns), ("md", md)] as [(String, AXDumpResult)?]).compactMap({ $0 }) {

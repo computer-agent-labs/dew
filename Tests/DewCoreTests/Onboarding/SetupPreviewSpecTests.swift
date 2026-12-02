@@ -4,7 +4,7 @@ import XCTest
 /// The setup card's app preview, built from the user's library (after an import, or Start fresh).
 @MainActor
 final class SetupPreviewSpecTests: XCTestCase {
-  /// An Arc import as it lands: three workspaces, the first current, with three locked pages, a folder of two pages, two
+  /// An Arc import as it lands: three workspaces, the first current, with three pinned pages, a folder of two pages, two
   /// more pages (one a subpage) and a new page; four favorites.
   private func arcLibrary() -> (BrowserLibrary, Workspace) {
     let library = Fixture.library()
@@ -14,7 +14,7 @@ final class SetupPreviewSpecTests: XCTestCase {
     library.addToWorkspaces(Workspace(title: "Design", icon: "paintbrush"))
     library.currentWorkspace = personal
     for (url, title) in [("https://github.com/", "GitHub"), ("https://linear.app/", "Linear"), ("https://www.notion.so/", "Notion")] {
-      Fixture.tab(url, title: title, in: personal).locked = true
+      Fixture.tab(url, title: title, in: personal).pinned = true
     }
     let verge = Fixture.tab("https://www.theverge.com/", title: "The Verge", in: personal)
     let cooking = Fixture.tab("https://cooking.nytimes.com/", title: "NYT Cooking", in: personal)
@@ -45,10 +45,10 @@ final class SetupPreviewSpecTests: XCTestCase {
     XCTAssertEqual(spec.page, .newPage, "Dew's new page in the page area")
 
     XCTAssertEqual(spec.items.count, 7, "three locked pages, New Page, the folder, Home / X, its subpage")
-    guard case let .page(icon, title, locked, selected, child) = spec.items[0] else { return XCTFail("a page first") }
+    guard case let .page(icon, title, pinned, selected, child) = spec.items[0] else { return XCTFail("a page first") }
     XCTAssertEqual(icon, .asset("github"))
     XCTAssertEqual(title, "GitHub")
-    XCTAssertTrue(locked)
+    XCTAssertTrue(pinned)
     XCTAssertFalse(selected)
     XCTAssertFalse(child)
     XCTAssertEqual(spec.items[3], .newPage, "New Page right under the locked pages; the workspace's own new page isn't a row")
@@ -69,33 +69,33 @@ final class SetupPreviewSpecTests: XCTestCase {
   func testHighlightsFollowTheList() {
     let (library, _) = arcLibrary()
     let spec = SetupPreviewSpec.library(library)
-    XCTAssertEqual(spec.highlights(for: [.workspaces, .favorites, .lockedPages, .folders]),
-                   [.workspaces(count: 3), .favorites, .locked(rows: 3), .folder(at: 4, pages: 2)])
+    XCTAssertEqual(spec.highlights(for: [.workspaces, .favorites, .pinnedPages, .folders]),
+                   [.workspaces(count: 3), .favorites, .pinned(rows: 3), .folder(at: 4, pages: 2)])
     XCTAssertEqual(spec.highlights(for: [.favorites]), [.favorites])
-    XCTAssertEqual(SetupPreviewSpec.example.highlights(for: [.lockedPages, .folders]), [.locked(rows: 3), .folder(at: 4, pages: 3)],
+    XCTAssertEqual(SetupPreviewSpec.example.highlights(for: [.pinnedPages, .folders]), [.pinned(rows: 3), .folder(at: 4, pages: 3)],
                    "the example profile's locked pages and its trip folder")
   }
 
-  /// The workspace row's sidebar has the Locked section's line right before New Page: a folder under it moves down by
-  /// the line's room, the locked pages above it don't; with nothing locked, "Drop here to lock" over the line takes room too.
-  func testTheLockedLineMovesWhatsUnderIt() {
+  /// The workspace row's sidebar has the Pinned section's line right before New Page: a folder under it moves down by
+  /// the line's room, the pinned pages above it don't; with nothing pinned, "Drop here to lock" over the line takes room too.
+  func testThePinnedLineMovesWhatsUnderIt() {
     var spec = SetupPreviewSpec.example
-    XCTAssertNil(spec.lockLineIndex, "the column's sidebar has no line drawn")
+    XCTAssertNil(spec.pinLineIndex, "the column's sidebar has no line drawn")
     spec.workspaceRow = true
-    XCTAssertEqual(spec.lockLineIndex, 3, "under the three locked pages")
-    XCTAssertTrue(spec.locksAboveLine)
-    let line = SetupPreviewSpec.lockLineHeight + 2 * SetupPreviewSpec.lockLineRoomAround
+    XCTAssertEqual(spec.pinLineIndex, 3, "under the three locked pages")
+    XCTAssertTrue(spec.pinsAboveLine)
+    let line = SetupPreviewSpec.pinLineHeight + 2 * SetupPreviewSpec.pinLineRoomAround
     XCTAssertEqual(spec.lineRoom(for: .folder(at: 4, pages: 3)), line)
-    XCTAssertEqual(spec.lineRoom(for: .locked(rows: 3)), 0)
+    XCTAssertEqual(spec.lineRoom(for: .pinned(rows: 3)), 0)
     XCTAssertEqual(SetupPreviewSpec.Highlight.folder(at: 4, pages: 3).rect(row: true, lineRoom: line).minY,
                    SetupPreviewSpec.Highlight.folder(at: 4, pages: 3).rect(row: true).minY + line)
     spec.items = [.newPage, .folder(icon: "✈️", name: "Lisbon trip", pages: [.page(icon: .dew, title: "Stays")]),
                   .page(icon: .dew, title: "The Verge")]
-    XCTAssertEqual(spec.lockLineIndex, 0)
-    XCTAssertFalse(spec.locksAboveLine, "nothing locked")
-    XCTAssertEqual(spec.lockLineRoom, line)
+    XCTAssertEqual(spec.pinLineIndex, 0)
+    XCTAssertFalse(spec.pinsAboveLine, "nothing locked")
+    XCTAssertEqual(spec.pinLineRoom, line)
     spec.items = [.newPage]
-    XCTAssertNil(spec.lockLineIndex, "nothing to be under a line")
+    XCTAssertNil(spec.pinLineIndex, "nothing to be under a line")
   }
 
   func testPicksFillTheEmptyPlaces() {
@@ -167,8 +167,8 @@ final class SetupPreviewSpecTests: XCTestCase {
     XCTAssertEqual(rail.badgeCenter.y, rail.rect.maxY + 13, "hanging from the rail's foot")
     let favorites = SetupPreviewSpec.Highlight.favorites
     XCTAssertEqual(favorites.badgeCenter, CGPoint(x: favorites.rect.midX, y: favorites.rect.minY), "on the applets' top edge")
-    let locked = SetupPreviewSpec.Highlight.locked(rows: 3)
-    XCTAssertEqual(locked.badgeCenter, CGPoint(x: locked.rect.minX - 8, y: locked.rect.midY), "on its left edge, at its middle")
+    let pinned = SetupPreviewSpec.Highlight.pinned(rows: 3)
+    XCTAssertEqual(pinned.badgeCenter, CGPoint(x: pinned.rect.minX - 8, y: pinned.rect.midY), "on its left edge, at its middle")
     let folder = SetupPreviewSpec.Highlight.folder(at: 3, pages: 2)
     XCTAssertEqual(folder.rect.height, 40 + 2 * 40 + 2, "the folder's ring hugs its card")
     // Lazy Search opens where the app opens it in a window the preview's size: over the whole window,

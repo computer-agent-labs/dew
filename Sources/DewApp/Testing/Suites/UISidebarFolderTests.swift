@@ -113,7 +113,7 @@ extension UISuites {
     s.test("folders: a page opened from Lazy Search by its key while a page in a folder is shown opens below the folder, not in it",
            requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let commands = try ctx.unwrap(app.commandSystem, "command system")
       let t = try await ctx.workspace(d, "Folder opens", tree: [("a", []), ("b", []), ("c", [])])
@@ -150,7 +150,7 @@ extension UISuites {
     s.test("folders: a folder in a folder is a divider; a page dragged onto a closed divider or its peeking page goes under it; ⇧-click picks a range",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Dividers", tree: [("a", []), ("b", []), ("c", []), ("d", [])])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
@@ -196,7 +196,7 @@ extension UISuites {
     s.test("folders: a folder dragged by its row moves with its pages; dropped between two pages of another folder it becomes a divider right there",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Folder drag", tree: [("a", []), ("b", []), ("c", []), ("e", [])])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
@@ -242,7 +242,7 @@ extension UISuites {
     s.test("folders: in a workspace without pages, a folder dragged by its row onto Drop here to lock is locked; one Undo",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Empty folder lock", tree: [])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
@@ -257,12 +257,12 @@ extension UISuites {
         (d as? E2EShellAdapter)?.dragHoveredTarget() == "lockedSection"
       }
       try ctx.require(lit, "the folder over Drop here to lock lights it")
-      try await ctx.waitUntil("the folder is locked", timeout: 3) { folder.isLocked }
-      ctx.expect(LockedSection.isShown(in: workspace), "above the hairline")
+      try await ctx.waitUntil("the folder is locked", timeout: 3) { folder.isPinned }
+      ctx.expect(PinnedSection.isShown(in: workspace), "above the hairline")
       await ctx.sleep(0.4)
       ctx.capture(w, "folders-empty-folder-locked-by-drag")
       await d.e2eUndo()
-      try await ctx.waitUntil("Undo unlocks it", timeout: 3) { !folder.isLocked }
+      try await ctx.waitUntil("Undo unlocks it", timeout: 3) { !folder.isPinned }
     }
 
     // The only page of a closed folder, shown under it, is dragged out of it above or below as pages are: the row's top
@@ -270,7 +270,7 @@ extension UISuites {
     s.test("folders: a closed folder's only page dragged onto the top or the bottom of its row comes out above or below it; its middle keeps it in",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Closed folder page", tree: [("g", [])])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
@@ -316,7 +316,7 @@ extension UISuites {
     s.test("folders: a page held left past its folder's indent comes out of it, right after the folder, closed or open",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Folder page left", tree: [("g", []), ("a", []), ("m", []), ("b", [])])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
@@ -395,7 +395,7 @@ extension UISuites {
     s.test("folders: a page held on a page's row or a folder's row, open or closed, lights only that row; let go on a folder's, it goes in at its end",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Folder hold", tree: [("a", []), ("b", []), ("c", []), ("d", []), ("e", []), ("f", []),
                                                                ("g", ["g1"])])
@@ -502,12 +502,12 @@ extension UISuites {
     s.test("folders: a folder without pages dragged by its row lands where its row shows: above a page, across the hairline, back on New Page",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Empty folder reorder", tree: [("l", []), ("a", []), ("b", [])])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
       let l = try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == t["l"] }, "l")
-      app.actions.toggleLock(l, notify: false)
+      app.actions.togglePin(l, notify: false)
       let folder = try ctx.unwrap(app.actions.createFolder(in: workspace, name: "Empty"), "a folder")
       @MainActor func shown() -> [String] {
         FolderLayout.entries(of: workspace).map { $0.folder?.name ?? ($0.families.first.flatMap { f in t.byName.first { $0.value == f.root.id.uuidString }?.key } ?? "?") }
@@ -525,21 +525,21 @@ extension UISuites {
                                               capture: "folders-empty-folder-over-a-slot") { slot(above: "a") }
       try ctx.require(shows, "its row shows right above a")
       try await ctx.waitUntil("it lands above a", timeout: 3) { shown() == ["l", "Empty", "a", "b"] }
-      ctx.expect(!folder.isLocked, "still unlocked")
+      ctx.expect(!folder.isPinned, "still unlocked")
 
-      // 2. Onto l's lower half: under the last locked page, above the hairline, locked.
+      // 2. Onto l's lower half: under the last pinned page, above the hairline, pinned.
       shows = try await ctx.dragRowByHand(w, tagged: tag, onto: { d.e2eSidebarRowFrame(tabID: t["l"]) }, fromTop: 0.75,
                                           capture: nil) { slot(above: "a") && (d as? E2EShellAdapter)?.dragHoveredTarget() == nil }
       try ctx.require(shows, "its row shows under l")
-      try await ctx.waitUntil("it's locked, under l", timeout: 3) { folder.isLocked && shown() == ["l", "Empty", "a", "b"] }
+      try await ctx.waitUntil("it's locked, under l", timeout: 3) { folder.isPinned && shown() == ["l", "Empty", "a", "b"] }
       await ctx.sleep(0.3)
       ctx.capture(w, "folders-empty-folder-locked-under-l")
 
-      // 3. Onto New Page: first under the hairline, unlocked.
+      // 3. Onto New Page: first under the hairline, unpinned.
       shows = try await ctx.dragRowByHand(w, tagged: tag, onto: { Self.newPageFrame(in: w) }, fromTop: 0.5,
                                           capture: nil) { (d as? E2EShellAdapter)?.dragHoveredTarget() == "createPage" }
       try ctx.require(shows, "New Page lights")
-      try await ctx.waitUntil("it's unlocked, first under the hairline", timeout: 3) { !folder.isLocked && shown() == ["l", "Empty", "a", "b"] }
+      try await ctx.waitUntil("it's unlocked, first under the hairline", timeout: 3) { !folder.isPinned && shown() == ["l", "Empty", "a", "b"] }
       ctx.checkTree(d, "after an empty folder's drags")
     }
 
@@ -550,7 +550,7 @@ extension UISuites {
     s.test("folders: a page taken out of its folder, dragged over the next page's top or bottom half, keeps its slot while the pointer stays there, the emptied folder where it is; released, it lands where it showed",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")
       let t = try await ctx.workspace(d, "Emptied folder", tree: [("w", []), ("p", []), ("x", [])])
@@ -673,7 +673,7 @@ extension UISuites {
     s.test("folders: a divider dragged by its row moves with its pages, right where it's dropped, taking none; out of its folder it becomes a folder",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Divider drag", tree: [("a", []), ("b", []), ("c", []), ("e", [])])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
@@ -721,7 +721,7 @@ extension UISuites {
     // folder; a divider moved above another takes none of its pages.
     s.test("folders: a divider's box, and the drop outline while dragging in a folder", requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Divider looks", tree: [("a", []), ("b", []), ("c", []), ("d", []), ("e", []), ("f", []), ("g", [])])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
@@ -798,7 +798,7 @@ extension UISuites {
 
     s.test("folders: a page back from the split screen joins its folder where the folder is now", requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Split back", tree: [("a", []), ("b", []), ("e", [])])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
@@ -836,7 +836,7 @@ extension UISuites {
     // puts the old name back.
     s.test("folders: a click away keeps a folder's or divider's new name; Esc keeps the old one", requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Folder rename", tree: [("a", []), ("b", []), ("c", [])])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
@@ -886,7 +886,7 @@ extension UISuites {
     // 17 pt box it was laid out in. On screen its ink is as big as the same emoji's drawn with room around it.
     s.test("folders: an emoji folder icon is drawn whole, not cut at the top", requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Folder emoji", tree: [("a", [])])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
@@ -948,7 +948,7 @@ extension UISuites {
     s.test("folders: a page dropped on a closed folder is swallowed by its icon: the count waits for it, then the icon bounces and the row glows; with animations off it just goes in",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try ctx.require(FolderDropIn.plays(app), "animations on, Reduce Motion off")
       let t = try await ctx.workspace(d, "Drop-in", tree: [("a", []), ("b", []), ("c", []), ("e", [])])
@@ -1135,8 +1135,8 @@ extension UISuites {
       }
     }
 
-    // A folder closed by a click under the still pointer peeks, as one the pointer comes onto does, in the Locked
-    // section too: the peek isn't asked only when the pointer comes onto a row. The reported steps: a locked page
+    // A folder closed by a click under the still pointer peeks, as one the pointer comes onto does, in the Pinned
+    // section too: the peek isn't asked only when the pointer comes onto a row. The reported steps: a pinned page
     // with four subpages, "Turn into Folder", a name typed, Return.
     s.test("folders: a locked folder closed by a click, the pointer still on its row, peeks into it; opened again, the peek goes; closed again, it peeks again",
            requires: shell.union([.foreground])) { ctx in
@@ -1145,18 +1145,18 @@ extension UISuites {
       try workspaceRowOn(ctx, app)
       let t = try await ctx.workspace(d, "Locked peek", tree: [("a", ["a1", "a2", "a3", "a4"]), ("r", [])])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
-      let locked = try ctx.unwrap(UUID(uuidString: t["a"]).flatMap(app.findTab), "page a")
+      let pinned = try ctx.unwrap(UUID(uuidString: t["a"]).flatMap(app.findTab), "page a")
       try await ctx.clickRow(d, w, t["a"])
-      if !locked.locked { app.actions.toggleLock(locked, notify: false) }
-      try await ctx.waitUntil("a locked, up in the Locked section", timeout: 3) { locked.locked && LockedSection.isShown(in: workspace) }
+      if !pinned.pinned { app.actions.togglePin(pinned, notify: false) }
+      try await ctx.waitUntil("a locked, up in the Locked section", timeout: 3) { pinned.pinned && PinnedSection.isShown(in: workspace) }
       // As the page's menu does (`FolderPageMenuItems`): the folder, its name being edited.
-      guard case .folder(let folder)? = app.actions.group([locked]) else { try ctx.fail("a folder") }
+      guard case .folder(let folder)? = app.actions.group([pinned]) else { try ctx.fail("a folder") }
       app.sidebar.renamingFolderItemID = folder.id
       try await ctx.waitUntil("its name field has the keys", timeout: 3) { w.firstResponder is NSTextView }
       await E2EInput.type("Pinned reading", in: w)
       await E2EInput.press(.returnKey, in: w)
       try await ctx.waitUntil("named", timeout: 3) { folder.name == "Pinned reading" && app.sidebar.renamingFolderItemID == nil }
-      ctx.expect(folder.isLocked && !folder.isCollapsed && FolderLayout.pages(in: folder).count == 5,
+      ctx.expect(folder.isPinned && !folder.isCollapsed && FolderLayout.pages(in: folder).count == 5,
                  "an open locked folder of a and its four subpages")
       let rowID = "folderRow.\(folder.id.uuidString)"
       try await ctx.waitUntil("the folder's row", timeout: 3) { E2EViewFrames.frame(rowID, in: w) != nil }
@@ -1193,7 +1193,7 @@ extension UISuites {
     s.test("folders: its menu copies all its links and pastes a link into it; Lazy Search finds it by name and opens it",
            requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let commands = try ctx.unwrap(app.commandSystem, "command system")
       let t = try await ctx.workspace(d, "Folder links", tree: [("a", []), ("b", ["b1"]), ("c", [])])

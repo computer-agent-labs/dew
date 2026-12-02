@@ -503,7 +503,7 @@ final class ClosedWindowCleanup {
   func run() async {
     for tab in miniWindows where tab.liveState.miniWindowID != nil { app.services.miniWindows.close(tabID: tab.id) }
     for tab in tabs where !tab.liveState.pendingDeletion && tab.workspace != nil {
-      app.actions.removeTab(tab, userInitiated: false, canUndo: false, showLockWarning: false)
+      app.actions.removeTab(tab, userInitiated: false, canUndo: false, showPinWarning: false)
     }
   }
 }

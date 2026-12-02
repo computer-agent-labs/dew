@@ -30,7 +30,7 @@ public struct DewAgentAppCommand: Sendable, Equatable {
   public var id: CommandID
   public var tier: DewAgentAppTier
   public var scope: DewAgentAppScope
-  /// The step row once it's done ("Locked", "Opened beside"), before the page's or workspace's name.
+  /// The step row once it's done ("Pinned", "Opened beside"), before the page's or workspace's name.
   public var done: String
   /// The command that puts it back on the same target, when one does.
   public var inverse: CommandID?
@@ -51,8 +51,8 @@ public enum DewAgentAppTiers {
   /// v1. The main-page command with a named page covers its side-page twin.
   public static let commands: [DewAgentAppCommand] = [
     // Tier 1: just runs, with Undo.
-    .init(.lockMainPage, .one, .page, done: "Pinned", inverse: .unlockMainPage),
-    .init(.unlockMainPage, .one, .page, done: "Unpinned", inverse: .lockMainPage),
+    .init(.pinMainPage, .one, .page, done: "Pinned", inverse: .unpinMainPage),
+    .init(.unpinMainPage, .one, .page, done: "Unpinned", inverse: .pinMainPage),
     .init(.duplicateMainPage, .one, .page, done: "Copied"),
     .init(.makeSubpage, .one, .page, done: "Made a subpage:", inverse: .removeSubpage),
     .init(.removeSubpage, .one, .page, done: "No longer a subpage:", inverse: .makeSubpage),
@@ -67,7 +67,7 @@ public enum DewAgentAppTiers {
     .init(.togglePipInMainPage, .one, .page, done: "Picture in Picture:"),
     .init(.addPageToFavorites, .one, .page, done: "Added to Favorites:"),
     .init(.savePage, .one, .page, done: "Saved to Unsorted:"),
-    .init(.goBackToMainLockedUrl, .one, .page, done: "Back to its pinned address:"),
+    .init(.goBackToMainPinnedUrl, .one, .page, done: "Back to its pinned address:"),
     .init(.toggleRightPanel, .one, .window, done: "Side page", inverse: .toggleRightPanel, coversChat: true),
     .init(.toggleLeftPanel, .one, .window, done: "Sidebar", inverse: .toggleLeftPanel),
     .init(.focusMode, .one, .window, done: "Focus mode", inverse: .focusMode),
@@ -101,7 +101,7 @@ public enum DewAgentAppTiers {
 /// which could undo something the person did since.
 public enum DewAgentAppUndo: Codable, Equatable, Sendable {
   /// The inverse command on the same page (lock ↔ unlock…), or on the window when `page` is nil, only while `expect` still
-  /// holds (what the step left): a page unlocked since, or focus mode turned off, is left as it is.
+  /// holds (what the step left): a page unpinned since, or focus mode turned off, is left as it is.
   case run(CommandID, page: UUID?, expect: DewAgentAppState?)
   /// Close the pages the step made (a copy).
   case close([UUID])
@@ -115,7 +115,7 @@ public enum DewAgentAppUndo: Codable, Equatable, Sendable {
   case unfavorite(UUID)
   /// Pin the favorite back.
   case refavorite(UUID)
-  /// The page goes back a step in its history (a locked page reset to its address).
+  /// The page goes back a step in its history (a pinned page reset to its address).
   case back(UUID)
   /// Back to the page that was in front (`back`), while the one Dew Agent went to (`from`) still is.
   case go(back: UUID, from: UUID)
@@ -134,7 +134,7 @@ public enum DewAgentAppUndo: Codable, Equatable, Sendable {
 
 /// What a step left, checked before its Undo runs.
 public enum DewAgentAppState: Codable, Equatable, Sendable {
-  case locked(Bool)
+  case pinned(Bool)
   case sidePage(Bool)
   case subpage(Bool)
   /// The page's place among its workspace's pages.
@@ -150,7 +150,7 @@ public enum DewAgentAppState: Codable, Equatable, Sendable {
 
 /// A step Dew Agent took in Dew, as the chat lists it with its Undo (`HelpChange.What.dew`).
 public struct DewAgentAppStep: Codable, Equatable, Sendable {
-  /// "Locked “Plan”", "Created Thesis".
+  /// "Pinned “Plan”", "Created Thesis".
   public var line: String
   public var undo: DewAgentAppUndo?
   /// A workspace the step made or put something in: the row's Go to it switches there (the person's click).

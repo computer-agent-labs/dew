@@ -61,11 +61,11 @@ public extension CommandID {
   static let togglePipInSidePage: CommandID = "togglePipInSidePage"
 
   // MARK: Customization
-  static let lockMainPage: CommandID = "lockMainPage"
-  static let unlockMainPage: CommandID = "unlockMainPage"
-  static let toggleLockPage: CommandID = "toggleLockPage"
-  static let lockSidePage: CommandID = "lockSidePage"
-  static let unlockSidePage: CommandID = "unlockSidePage"
+  static let pinMainPage: CommandID = "lockMainPage"
+  static let unpinMainPage: CommandID = "unlockMainPage"
+  static let togglePinPage: CommandID = "toggleLockPage"
+  static let pinSidePage: CommandID = "lockSidePage"
+  static let unpinSidePage: CommandID = "unlockSidePage"
   static let editButtons: CommandID = "editButtons"
   static let renameMainPage: CommandID = "renameMainPage"
   static let renameSidePage: CommandID = "renameSidePage"
@@ -75,8 +75,8 @@ public extension CommandID {
   static let removeSubpage: CommandID = "removeSubpage"
   static let makeSideSubpage: CommandID = "makeSideSubpage"
   static let removeSideSubpage: CommandID = "removeSideSubpage"
-  static let editLockedUrl: CommandID = "editLockedUrl"
-  static let editSideLockedUrl: CommandID = "editSideLockedUrl"
+  static let editPinnedUrl: CommandID = "editLockedUrl"
+  static let editSidePinnedUrl: CommandID = "editSideLockedUrl"
 
   // MARK: Web navigation
   static let findText: CommandID = "findText"
@@ -92,8 +92,8 @@ public extension CommandID {
   static let previousLastAccessedPage: CommandID = "previousLastAccessedPage"
   static let nextLastAccessedPage: CommandID = "nextLastAccessedPage"
   static let printPage: CommandID = "printPage"
-  static let goBackToMainLockedUrl: CommandID = "goBackToMainLockedUrl"
-  static let goBackToSideLockedUrl: CommandID = "goBackToSideLockedUrl"
+  static let goBackToMainPinnedUrl: CommandID = "goBackToMainLockedUrl"
+  static let goBackToSidePinnedUrl: CommandID = "goBackToSideLockedUrl"
   static let zoomIn: CommandID = "zoomIn"
   static let zoomOut: CommandID = "zoomOut"
   static let zoomTextIn: CommandID = "zoomTextIn"

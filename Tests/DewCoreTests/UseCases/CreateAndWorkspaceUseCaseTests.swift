@@ -47,12 +47,12 @@ final class CreateTabUseCaseTests: XCTestCase {
     XCTAssertEqual(index(newUnplacedTab(), placement: .end), 3)
   }
 
-  /// A New Page (⌘T, the button) goes first under the hairline: before every unlocked page, after the Locked section.
-  func testTopLevel_sectionTop_isTheFirstPlaceUnderTheLockedSection() {
+  /// A New Page (⌘T, the button) goes first under the hairline: before every unpinned page, after the Pinned section.
+  func testTopLevel_sectionTop_isTheFirstPlaceUnderThePinnedSection() {
     let a = make("a"); _ = make("b"); let c = make("c")
     workspace.primaryTab = c
     XCTAssertEqual(index(newUnplacedTab(), placement: .sectionTop), 0, "no locked page: the list's top")
-    a.locked = true
+    a.pinned = true
     XCTAssertEqual(index(newUnplacedTab(), placement: .sectionTop), 1, "after the locked page")
     let a1 = make("a1"); workspace.insertIntoTabs(a1, at: 1); a1.parent = a
     XCTAssertEqual(index(newUnplacedTab(), placement: .sectionTop), 2, "and its subpages")
@@ -82,11 +82,11 @@ final class CreateTabUseCaseTests: XCTestCase {
     XCTAssertEqual(index(newUnplacedTab(parent: a)), 1)
   }
 
-  /// A page opened from a locked one (Open as Page, Duplicate, the page shown) isn't locked: it goes under the hairline,
+  /// A page opened from a pinned one (Open as Page, Duplicate, the page shown) isn't pinned: it goes under the hairline,
   /// first there, not next to its opener.
-  func testTopLevel_fromALockedPage_goesUnderTheLockedSection() {
-    let a = make("a"); a.locked = true
-    let b = make("b"); b.locked = true
+  func testTopLevel_fromAPinnedPage_goesUnderThePinnedSection() {
+    let a = make("a"); a.pinned = true
+    let b = make("b"); b.pinned = true
     let c = make("c")
     XCTAssertEqual(index(newUnplacedTab(), belowTab: a), 2)
     workspace.primaryTab = b
@@ -365,15 +365,15 @@ final class TabModelTests: XCTestCase {
     workspace = Fixture.workspace("W", in: library)
   }
 
-  private func tab(url: String, locked: Bool, lockedURL: String?) -> BrowserTab {
+  private func tab(url: String, pinned: Bool, pinnedURL: String?) -> BrowserTab {
     let t = Fixture.tab(url, in: workspace)
-    t.locked = locked
-    t.lockedURL = lockedURL.flatMap { URL(string: $0) }
+    t.pinned = pinned
+    t.pinnedURL = pinnedURL.flatMap { URL(string: $0) }
     return t
   }
 
   // TabLockedUrlTests (6)
-  func testCanGoBackToLockedURL() {
+  func testCanGoBackToPinnedURL() {
     let rows: [(String, String, Bool, String?, Bool)] = [
       ("not locked", "https://a.com/other", false, "https://a.com/page", false),
       ("locked without a locked URL", "https://a.com/other", true, nil, false),
@@ -382,11 +382,11 @@ final class TabModelTests: XCTestCase {
       ("differs only by fragment", "https://a.com/page#section", true, "https://a.com/page", false),
       ("differs by query", "https://a.com/page?q=1", true, "https://a.com/page", true),
     ]
-    for (label, url, locked, lockedURL, expected) in rows {
+    for (label, url, pinned, pinnedURL, expected) in rows {
       // Each row on its own library and workspace, as the six separate tests had.
       library = Fixture.library()
       workspace = Fixture.workspace("W", in: library)
-      XCTAssertEqual(tab(url: url, locked: locked, lockedURL: lockedURL).canGoBackToLockedURL, expected, label)
+      XCTAssertEqual(tab(url: url, pinned: pinned, pinnedURL: pinnedURL).canGoBackToPinnedURL, expected, label)
     }
   }
 

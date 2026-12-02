@@ -43,11 +43,11 @@ extension BrowserActions {
           // A main page that isn't shown goes to Side without showing there (no pane, no use stamped, no split screen
           // of its own): Side and the split screen stay as they are, an unused New Page there too.
           page.liveState.sideTrip = nil
-          // A side page isn't pinned, paired or not (`LockedSection.canPin`): the pair's Undo gives the pin back.
+          // A side page isn't pinned, paired or not (`PinnedSection.canPin`): the pair's Undo gives the pin back.
           unpinGoingToSide(page, withSubpages: false)
           page.displayInSideView = true
           page.collapseChildren = false
-          reorderForLockedList(page)
+          reorderForPinnedList(page)
           FolderLayout.normalize(workspace)
         }
       }
@@ -81,7 +81,7 @@ extension BrowserActions {
       let slot = DropSlot(tab: main, above: false)
       TabDropResolver.drop(side, slot: slot, sub: false, actions: self)
       if side.parent == nil { side.setMembership(slot.membership) }
-      TabDropResolver.settleLock(of: side, at: slot, actions: self)
+      TabDropResolver.settlePin(of: side, at: slot, actions: self)
       FolderLayout.normalize(workspace)
       guard wasShown else { return }
       workspace.liveState.beforePair = nil

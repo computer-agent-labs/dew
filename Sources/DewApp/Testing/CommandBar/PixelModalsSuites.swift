@@ -335,7 +335,7 @@ final class PixelModals {
     try await openBar(LazySearchRequest(isPrivate: true)); await shot("incognito", "banner")
     try await bar.type("pixel"); await shot("incognito", "typed")
     await close()
-    // ⌘L on a page: its address prefilled, Replace locked.
+    // ⌘L on a page: its address prefilled, Replace pinned.
     try await openBar(LazySearchRequest(text: "https://example.com/pixel/notes", modifiers: .here, tabID: pages["notes"],
                                         workspaceID: otherWorkspace))
     await shot("edit-address", "rest")
@@ -377,8 +377,8 @@ final class PixelModals {
     await holding(.shift, keyCode: 56) { await shot("keycaps", "shift-held", settle: 0.5) }
     await holding(.option, keyCode: 58) { await shot("keycaps", "option-held", settle: 0.5) }
     await shot("keycaps", "rest", settle: 0.3)
-    bar.model?.toggleLock(.here); await shot("chips", "replace")
-    bar.model?.toggleLock(.here)
+    bar.model?.togglePin(.here); await shot("chips", "replace")
+    bar.model?.togglePin(.here)
     await close()
     try await openBar(LazySearchRequest(modifiers: .side)); try await bar.type("roadmap"); await shot("chips", "split")
     await close()
@@ -485,7 +485,7 @@ final class PixelModals {
     let notes = pages["notes"].map(ModalTarget.tab)
     if let id = pages["notes"] {
       await present(.renameTab(tabID: id)); await shot("rename-tab", "rest")
-      await present(.editLockedUrl(tabID: id)); await shot("edit-locked-url", "rest")
+      await present(.editPinnedUrl(tabID: id)); await shot("edit-locked-url", "rest")
     }
     if let notes {
       await present(.workspaceMoveView(notes)); await shot("workspace-move", "rest")

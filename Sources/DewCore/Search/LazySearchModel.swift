@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// The command bar's model: text, filter, locked modifiers, sections and execution.
+/// The command bar's model: text, filter, pinned modifiers, sections and execution.
 ///
 /// Options are rebuilt synchronously on every change from a `LazySearchSnapshot` captured when the bar opens.
 /// Choosing re-runs the builder first, so typing
@@ -387,7 +387,7 @@ public final class LazySearchModel {
   }
 
   /// Chip click or double-tap / long-press of a modifier.
-  public func toggleLock(_ modifier: LazySearchModifiers) {
+  public func togglePin(_ modifier: LazySearchModifiers) {
     lockedModifiers = lockedModifiers.toggling(modifier, on: !lockedModifiers.contains(modifier))
   }
 
@@ -395,7 +395,7 @@ public final class LazySearchModel {
   /// pressed modifier.
   public func applyLockGesture(_ flags: ShortcutModifiers) {
     for modifier in LazySearchModifiers.allCases where LazySearchModifiers.pressed(flags).contains(modifier) {
-      toggleLock(modifier)
+      togglePin(modifier)
     }
   }
 
@@ -491,7 +491,7 @@ public final class LazySearchModel {
     return option.allowedModifiers(hasTargetTab: targetTabID != nil || (side ? snapshot.secondaryTabID : snapshot.primaryTabID) != nil)
   }
 
-  /// (held ∪ locked) ∩ allowed-for-the-highlighted-row.
+  /// (held ∪ pinned) ∩ allowed-for-the-highlighted-row.
   public var activeModifiers: LazySearchModifiers {
     let allowed = selectedOption.map(allowedModifiers(for:)) ?? .all
     return pressedModifiers.union(lockedModifiers).intersection(allowed)

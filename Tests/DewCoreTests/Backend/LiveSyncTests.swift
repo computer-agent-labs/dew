@@ -500,7 +500,7 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     try await b.start()
     server.offline = true
     b.clock += 5
-    b.page("A")?.locked = true
+    b.page("A")?.pinned = true
     try await b.round()
     a.clock += 10
     work.removeFromTabs(page)
@@ -652,7 +652,7 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     try await a.start()
     try await b.start()
     XCTAssertFalse(b.preferences.liveSyncKnowsButtons, "a first sync from nothing saved isn't marked: its join applies the rows")
-    a.preferences.buttonLayout.add(.lockMainPage, to: .topBar)
+    a.preferences.buttonLayout.add(.pinMainPage, to: .topBar)
     a.preferences.buttonLayout.remove(.builtIn(.splitScreen), from: .topBar)
     let mine = a.preferences.buttonLayout
     try await Task.sleep(for: .milliseconds(50))  // the settings' observation notes the change
@@ -709,7 +709,7 @@ final class LiveSyncTwoMacsTests: XCTestCase {
   func testButtonsResetWhileLiveSyncWasOffGoUpOnceTheBuildKnowsThem() async throws {
     try await a.start()
     try await b.start()
-    a.preferences.buttonLayout.add(.lockMainPage, to: .topBar)
+    a.preferences.buttonLayout.add(.pinMainPage, to: .topBar)
     try await Task.sleep(for: .milliseconds(50))
     try await exchange()
     try await resetBButtonsOffline(knew: true)

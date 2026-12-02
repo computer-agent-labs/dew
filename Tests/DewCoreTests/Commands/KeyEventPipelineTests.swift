@@ -1878,7 +1878,7 @@ final class KeyEventPipelineTests: XCTestCase {
       (down("1", .command), .goToPage(0)),
       (down("9", .command), .goToPage(8)),
       (down("1", .control), .goToWorkspace(0)),
-      (down("l", [.command, .option]), .toggleLockPage),
+      (down("l", [.command, .option]), .togglePinPage),
       (down("g", [.command, .option]), .newFolder),
     ]
     for (keyEvent, command) in expected {

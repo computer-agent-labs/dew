@@ -64,7 +64,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertTrue(prefs.enableAnimations)
     XCTAssertFalse(prefs.reduceHints)
     XCTAssertTrue(prefs.pagePreviews, "page previews are on by default")
-    XCTAssertFalse(prefs.orderedLockedTabList)
+    XCTAssertFalse(prefs.orderedPinnedTabList)
     XCTAssertTrue(prefs.onlyColorLoadedTabIcons)
     XCTAssertTrue(prefs.enableAutomaticPageSuspension)
     XCTAssertFalse(prefs.showURLInTitleBar)
@@ -74,7 +74,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertFalse(prefs.classicSidebarShown, "Classic sidebar's switch is only the flagged accounts'")
     XCTAssertFalse(prefs.classicSidebar, "Classic sidebar is off, as a new account has it")
     XCTAssertTrue(prefs.enableWorkspaceRow, "the workspace row comes with Classic sidebar off")
-    XCTAssertTrue(prefs.lockedSectionEnabled, "and the Locked section")
+    XCTAssertTrue(prefs.pinnedSectionEnabled, "and the Locked section")
     XCTAssertFalse(prefs.allowThirdPartyCookies, "third-party cookies are off by default")
     XCTAssertTrue(prefs.allowSignInPrompts, "sites' sign-in prompts (FedCM) are on by default, as in Chrome")
     XCTAssertTrue(prefs.prefer60FPS, "the switch (Always) off; the choice is When plugged in (HighRefreshRateTests)")
@@ -84,7 +84,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertTrue(prefs.preloadTopSites, "preload top sites while typing is on by default")
     XCTAssertTrue(prefs.playProtectedVideoWithWebKit, "WebKit routing is on by default")
     XCTAssertTrue(prefs.peekFavoriteLinks, "Peek is on by default")
-    XCTAssertTrue(prefs.peekLockedPageLinks)
+    XCTAssertTrue(prefs.peekPinnedPageLinks)
     XCTAssertTrue(prefs.localProjects, "local pages' projects are on until turned off")
     XCTAssertFalse(prefs.localProjectsKeepServers, "dev servers Dew started stop when it quits")
     XCTAssertFalse(prefs.allowCommandLineControl, "the dew command line tool is off until turned on")
@@ -109,12 +109,12 @@ final class PreferencesParityTests: XCTestCase {
       .automaticPageWidthFit: K.automaticPageWidthFit,
       .enableAutoHideTopbar: K.enableAutoHideTopBar, .enableAnimations: K.enableAnimations, .reduceHints: K.reduceHints,
       .pagePreviews: K.pagePreviews,
-      .orderedLockedTabList: K.orderedLockedTabList, .showUrlInTitleBar: K.showURLInTitleBar, .prefer60FPS: K.highRefreshRate,
+      .orderedPinnedTabList: K.orderedPinnedTabList, .showUrlInTitleBar: K.showURLInTitleBar, .prefer60FPS: K.highRefreshRate,
       .enableNudges: K.enableNudges, .onlyColorLoadedTabIcons: K.onlyColorLoadedTabIcons,
       .preferHardwareVideoOnYouTube: K.preferHardwareVideoOnYouTube,
       .preloadTopSites: K.preloadTopSites,
       .playProtectedVideoWithWebKit: K.playProtectedVideoWithWebKit,
-      .peekFavoriteLinks: K.peekFavoriteLinks, .peekLockedPageLinks: K.peekLockedPageLinks, .localProjects: K.localProjects,
+      .peekFavoriteLinks: K.peekFavoriteLinks, .peekPinnedPageLinks: K.peekPinnedPageLinks, .localProjects: K.localProjects,
       .localProjectsKeepServers: K.localProjectsKeepServers,
       .allowCommandLineControl: K.allowCommandLineControl, .suggestions: K.suggestions, .shareUsageStats: K.shareUsageStats,
       .developerMode: K.developerMode,
@@ -193,16 +193,16 @@ final class PreferencesParityTests: XCTestCase {
 
   /// Classic sidebar's switch is only the flagged accounts': without it Classic sidebar reads off,
   /// setting it does nothing, and the stored choice waits; gaining or losing the switch flips the sidebar when the
-  /// choice was on. Before a `Preferences` is made, the Locked section is on without the switch.
+  /// choice was on. Before a `Preferences` is made, the Pinned section is on without the switch.
   func testClassicSidebarOnlyWithTheSwitch() {
     defer { Preferences.classicSidebarShownDefault = false }
     defaults.set(true, forKey: Preferences.Keys.classicSidebar)
-    XCTAssertTrue(Preferences.lockedSectionEnabled(in: defaults))
+    XCTAssertTrue(Preferences.pinnedSectionEnabled(in: defaults))
     let prefs = Preferences(defaults: defaults)
     var flips = 0
     prefs.onClassicSidebarChange = { flips += 1 }
     XCTAssertFalse(prefs.classicSidebar)
-    XCTAssertTrue(prefs.lockedSectionEnabled)
+    XCTAssertTrue(prefs.pinnedSectionEnabled)
     let dropped = Preferences.droppedClassicSidebarOns
     prefs.setBool(.classicSidebar, false)
     prefs.enableWorkspaceRow = false
@@ -224,7 +224,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertEqual(flips, 2, "choice off: losing the switch changes nothing")
     Preferences.classicSidebarShownDefault = true
     defaults.set(true, forKey: Preferences.Keys.classicSidebar)
-    XCTAssertFalse(Preferences.lockedSectionEnabled(in: defaults), "with the switch: the stored choice")
+    XCTAssertFalse(Preferences.pinnedSectionEnabled(in: defaults), "with the switch: the stored choice")
   }
 
   /// A launch of the app (`Preferences.prepareLaunch`): with nothing stored under Classic sidebar's key, a flagged
@@ -251,7 +251,7 @@ final class PreferencesParityTests: XCTestCase {
       if let stored = r.stored { defaults.set(stored, forKey: Preferences.Keys.classicSidebar) }
       if let row = r.row { defaults.set(row, forKey: Preferences.Keys.legacyWorkspaceRow) }
       Preferences.prepareLaunch(in: defaults, flags: r.flags) { r.setup }
-      XCTAssertEqual(Preferences.lockedSectionEnabled(in: defaults), !r.on, r.label)
+      XCTAssertEqual(Preferences.pinnedSectionEnabled(in: defaults), !r.on, r.label)
       let prefs = Preferences(defaults: defaults)
       XCTAssertEqual(prefs.classicSidebarShown, r.shown, r.label)
       XCTAssertEqual(prefs.classicSidebar, r.on, r.label)

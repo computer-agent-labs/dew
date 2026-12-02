@@ -298,7 +298,7 @@ public struct LiveSyncApplier {
         if let v = f["icon"] { folder.icon = v.string }
         if let v = f["collapsed"]?.bool { folder.isCollapsed = v }
         // A Mac on an earlier build sends none: the folder stays where it is here.
-        if let v = f["locked"]?.bool { folder.isLocked = v }
+        if let v = f["locked"]?.bool { folder.isPinned = v }
         if f["before"] != nil || f["after"] != nil {
           folder.setAnchor(FolderAnchor(before: f["before"]?.uuid ?? (f["before"] == nil ? folder.anchor.before : nil),
                                         after: f["after"]?.uuid ?? (f["after"] == nil ? folder.anchor.after : nil)))
@@ -398,8 +398,8 @@ public struct LiveSyncApplier {
         setAmbient(key, page, f)
         if let v = f["overriddenTitle"] { page.overriddenTitle = v.string }
         if let v = f["side"]?.bool { page.displayInSideView = v }
-        if let v = f["locked"]?.bool { page.locked = v }
-        if let v = f["lockedUrl"] { page.lockedURL = v.url }
+        if let v = f["locked"]?.bool { page.pinned = v }
+        if let v = f["lockedUrl"] { page.pinnedURL = v.url }
         if let v = f["collapsed"]?.bool { page.collapseChildren = v }
         if let v = f["attachedTo"] { page.attachedToID = v.uuid }
         // (`snooze`, from a Mac on an earlier build, is left: the page is an ordinary one here.)
@@ -485,8 +485,8 @@ public struct LiveSyncApplier {
         let favorite = tab!
         setAmbient(key, favorite, f)
         if let v = f["overriddenTitle"] { favorite.overriddenTitle = v.string }
-        if let v = f["locked"]?.bool { favorite.locked = v }
-        if let v = f["lockedUrl"] { favorite.lockedURL = v.url }
+        if let v = f["locked"]?.bool { favorite.pinned = v }
+        if let v = f["lockedUrl"] { favorite.pinnedURL = v.url }
         if ["originWorkspace", "originPreviousTab", "originParentTab", "originPreviousSibling"].contains(where: { f[$0] != nil }) {
           let origin = favorite.favoriteOrigin
           let workspace = f["originWorkspace"].map(\.uuid) ?? origin?.workspaceID

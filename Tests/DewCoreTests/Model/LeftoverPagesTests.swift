@@ -457,15 +457,15 @@ final class LeftoverPagesTests: XCTestCase {
     XCTAssertFalse(child.liveState.pendingDeletion, "the signed-in page is the only one left")
   }
 
-  private func lockedTab(_ url: String) async -> BrowserTab {
+  private func pinnedTab(_ url: String) async -> BrowserTab {
     let tab = await openTab(url)
-    tab.locked = true
-    tab.lockedURL = tab.url
+    tab.pinned = true
+    tab.pinnedURL = tab.url
     return tab
   }
 
   func testAnIdentityProvidersSignInShowsInTheSignInPopupAndClosesSignedIn() async throws {
-    let source = await lockedTab("https://app.test/login")
+    let source = await pinnedTab("https://app.test/login")
     mock(source).simulateWindowOpen(url: URL(string: "https://accounts.google.com/o/oauth2/auth?client_id=1")!, disposition: .newForegroundTab)
     await settle()
     let peek = try XCTUnwrap(host.popups.last?.0 as? MockBrowserHandle)
@@ -480,9 +480,9 @@ final class LeftoverPagesTests: XCTestCase {
     XCTAssertEqual(effects.toasts.last?.title, "Signed in")
   }
 
-  func testALockedPagesSignInLinkOnItsOwnSiteOpensInThePage() async throws {
+  func testAPinnedPagesSignInLinkOnItsOwnSiteOpensInThePage() async throws {
     // Slack's favorite: its "Sign in" (target=_blank) is slack.com's own sign-in, which sends the page back to the app.
-    let source = await lockedTab("https://app.test/")
+    let source = await pinnedTab("https://app.test/")
     mock(source).simulateWindowOpen(url: URL(string: "https://app.test/login")!, disposition: .newForegroundTab)
     await settle()
     XCTAssertTrue(host.popups.isEmpty, "no Peek, no pop-up")
@@ -491,7 +491,7 @@ final class LeftoverPagesTests: XCTestCase {
   }
 
   func testASignInPeekKeptAsAPageWhileItsSignInEndsStays() async throws {
-    let source = await lockedTab("https://fin.test/")
+    let source = await pinnedTab("https://fin.test/")
     mock(source).simulateWindowOpen(url: URL(string: "https://app.finapp.test/login")!, disposition: .newForegroundTab)
     await settle()
     let peek = try XCTUnwrap(host.popups.last?.0 as? MockBrowserHandle)
@@ -503,7 +503,7 @@ final class LeftoverPagesTests: XCTestCase {
 
   func testASignInPeekSignedInOnAnotherSiteClosesAndItsPageGoesThere() async throws {
     // A bank: fin.test's "Log in" (target=blank) is app.finapp.test's, a one-page app.
-    let source = await lockedTab("https://fin.test/")
+    let source = await pinnedTab("https://fin.test/")
     mock(source).simulateWindowOpen(url: URL(string: "https://app.finapp.test/login")!, disposition: .newForegroundTab)
     await settle()
     let popup = try XCTUnwrap(host.popups.last?.0 as? MockBrowserHandle)
@@ -526,7 +526,7 @@ final class LeftoverPagesTests: XCTestCase {
   /// A sign-in Peek whose browser's id changed after it was registered (made after its card showed): its page,
   /// given to the page it was opened from, still stays when the sign-in page's late `window.close()` comes.
   func testASignInPeekWhoseBrowserIDChangedKeepsItsSignedInPageOnALateClose() async throws {
-    let source = await lockedTab("https://fin.test/")
+    let source = await pinnedTab("https://fin.test/")
     mock(source).simulateWindowOpen(url: URL(string: "https://app.finapp.test/login")!, disposition: .newForegroundTab)
     await settle()
     let popup = try XCTUnwrap(host.popups.last?.0 as? MockBrowserHandle)
@@ -544,7 +544,7 @@ final class LeftoverPagesTests: XCTestCase {
   }
 
   func testASignInPeekSentBackToItsSitesAppGoesThere() async throws {
-    let source = await lockedTab("https://www.product.test/pricing")
+    let source = await pinnedTab("https://www.product.test/pricing")
     mock(source).simulateWindowOpen(url: URL(string: "https://login.idp.test/login")!, disposition: .newForegroundTab)
     await settle()
     let peek = try XCTUnwrap(host.popups.last?.0 as? MockBrowserHandle)
@@ -557,7 +557,7 @@ final class LeftoverPagesTests: XCTestCase {
   }
 
   func testASignInPeekThatFailsToLoadStays() async throws {
-    let source = await lockedTab("https://fin.test/")
+    let source = await pinnedTab("https://fin.test/")
     mock(source).simulateWindowOpen(url: URL(string: "https://app.finapp.test/login")!, disposition: .newForegroundTab)
     await settle()
     let peek = try XCTUnwrap(host.popups.last?.0 as? MockBrowserHandle)
@@ -568,7 +568,7 @@ final class LeftoverPagesTests: XCTestCase {
   }
 
   func testASignInPeekClosedMidSignInReloadsItsPageAndUndoKeepsFollowingIt() async throws {
-    let source = await lockedTab("https://fin.test/")
+    let source = await pinnedTab("https://fin.test/")
     mock(source).simulateWindowOpen(url: URL(string: "https://app.finapp.test/login")!, disposition: .newForegroundTab)
     await settle()
     let changedMind = try XCTUnwrap(host.popups.last?.0 as? MockBrowserHandle)
@@ -592,7 +592,7 @@ final class LeftoverPagesTests: XCTestCase {
   }
 
   func testAnIdentityProviderLinkSignedInOnAnotherSiteClosesAndItsPageGoesThere() async throws {
-    let source = await lockedTab("https://fin.test/")
+    let source = await pinnedTab("https://fin.test/")
     mock(source).simulateWindowOpen(url: URL(string: "https://arc.auth.us-east-1.amazoncognito.com/login?client_id=1&redirect_uri=x")!,
                                     disposition: .newForegroundTab)
     await settle()
@@ -608,16 +608,16 @@ final class LeftoverPagesTests: XCTestCase {
     XCTAssertEqual(source.url, URL(string: "https://app.finapp.test/dashboard")!)
   }
 
-  func testAnIdentityProviderOnTheLockedPagesOwnSiteOpensInThePage() async throws {
+  func testAnIdentityProviderOnThePinnedPagesOwnSiteOpensInThePage() async throws {
     // Gmail's "Add another account": Google's own sign-in, on Gmail's site.
-    let source = await lockedTab("https://mail.google.com/mail/u/0/")
+    let source = await pinnedTab("https://mail.google.com/mail/u/0/")
     mock(source).simulateWindowOpen(url: URL(string: "https://accounts.google.com/AddSession")!, disposition: .newForegroundTab)
     await settle()
     XCTAssertTrue(host.popups.isEmpty)
     XCTAssertEqual(mock(source).loadedURLs.last, URL(string: "https://accounts.google.com/AddSession")!)
 
     // The site's link that starts Google's sign-in: the sign-in pop-up, which Google sends back through its opener.
-    let chat = await lockedTab("https://chat.test/")
+    let chat = await pinnedTab("https://chat.test/")
     mock(chat).simulateWindowOpen(url: URL(string: "https://chat.test/auth/google")!, disposition: .newForegroundTab)
     await settle()
     let popup = try XCTUnwrap(host.popups.last?.0 as? MockBrowserHandle)
@@ -636,7 +636,7 @@ final class LeftoverPagesTests: XCTestCase {
   }
 
   func testABlankPeekThatGoesSigningInClosesSignedIn() async throws {
-    let source = await lockedTab("https://chat.test/")
+    let source = await pinnedTab("https://chat.test/")
     mock(source).simulateWindowOpen(url: nil, disposition: .newForegroundTab)
     await settle()
     let peek = try XCTUnwrap(host.popups.last?.0 as? MockBrowserHandle)
@@ -651,7 +651,7 @@ final class LeftoverPagesTests: XCTestCase {
   }
 
   func testASignInPeekSentBackToItsPagesSiteIsItsPage() async throws {
-    let source = await lockedTab("https://chat.test/")
+    let source = await pinnedTab("https://chat.test/")
     mock(source).simulateWindowOpen(url: URL(string: "https://login.idp.test/login")!, disposition: .newForegroundTab)
     await settle()
     let peek = try XCTUnwrap(host.popups.last?.0 as? MockBrowserHandle)
@@ -667,7 +667,7 @@ final class LeftoverPagesTests: XCTestCase {
 
   func testAPeekSentOnToAnIdentityProviderBecomesTheSignInPopup() async throws {
     // A site's own log-in address sends the page on to its Okta (WorkOS's and Auth0's "initiate login" address).
-    let source = await lockedTab("https://fin.test/")
+    let source = await pinnedTab("https://fin.test/")
     mock(source).simulateWindowOpen(url: URL(string: "https://slow.test/login")!, disposition: .newForegroundTab)
     await settle()
     let peek = try XCTUnwrap(host.popups.last?.0 as? MockBrowserHandle)
@@ -693,8 +693,8 @@ final class LeftoverPagesTests: XCTestCase {
 
   func testAPeekOfAPageSentToSignInFirstStaysThePersonsPeek() async throws {
     // A link to a page (a Google Doc, signed out of Google): sent to Google first, then to the page. Never followed as
-    // a sign-in that ends in the locked page.
-    let source = await lockedTab("https://fin.test/")
+    // a sign-in that ends in the pinned page.
+    let source = await pinnedTab("https://fin.test/")
     let before = mock(source)
     mock(source).simulateWindowOpen(url: URL(string: "https://slow.test/document/1")!, disposition: .newForegroundTab)
     await settle()
@@ -709,7 +709,7 @@ final class LeftoverPagesTests: XCTestCase {
   }
 
   func testALinkASignInPeekOpensInItselfIsNoSignInThatEnded() async throws {
-    let source = await lockedTab("https://fin.test/")
+    let source = await pinnedTab("https://fin.test/")
     let before = mock(source)
     mock(source).simulateWindowOpen(url: URL(string: "https://bank.test/login")!, disposition: .newForegroundTab)
     await settle()
@@ -724,7 +724,7 @@ final class LeftoverPagesTests: XCTestCase {
   }
 
   func testAPageThatSignedInClosingItselfLateStays() async throws {
-    let source = await lockedTab("https://chat.test/")
+    let source = await pinnedTab("https://chat.test/")
     mock(source).simulateWindowOpen(url: URL(string: "https://login.idp.test/login")!, disposition: .newForegroundTab)
     await settle()
     let peek = try XCTUnwrap(host.popups.last?.0 as? MockBrowserHandle)
@@ -741,7 +741,7 @@ final class LeftoverPagesTests: XCTestCase {
     XCTAssertEqual(again.loadedURLs.last, URL(string: "https://chat.test/home")!)
 
     // Closed at the sign-in's last step: its answer is never sent twice, the page's own address loads.
-    let other = await lockedTab("https://mail.test/inbox")
+    let other = await pinnedTab("https://mail.test/inbox")
     mock(other).simulateWindowOpen(url: URL(string: "https://login.idp.test/login")!, disposition: .newForegroundTab)
     await settle()
     let callback = try XCTUnwrap(host.popups.last?.0 as? MockBrowserHandle)
@@ -754,7 +754,7 @@ final class LeftoverPagesTests: XCTestCase {
   }
 
   func testALinkAPeekOpensInANewPageLoadsInThePeek() async throws {
-    let source = await lockedTab("https://chat.test/")
+    let source = await pinnedTab("https://chat.test/")
     mock(source).simulateWindowOpen(url: URL(string: "https://docs.test/file")!, disposition: .newForegroundTab)
     await settle()
     let peek = try XCTUnwrap(host.popups.last?.0 as? MockBrowserHandle)
@@ -779,7 +779,7 @@ final class LeftoverPagesTests: XCTestCase {
   }
 
   func testAPeekOfAPageThatSignsInLaterStays() async throws {
-    let source = await lockedTab("https://chat.test/")
+    let source = await pinnedTab("https://chat.test/")
     mock(source).simulateWindowOpen(url: URL(string: "https://docs.test/file")!, disposition: .newForegroundTab)
     await settle()
     let peek = try XCTUnwrap(host.popups.last?.0 as? MockBrowserHandle)

@@ -87,9 +87,9 @@ public final class BrowserActions {
   @ObservationIgnored private var lastCreated: (tab: BrowserTab, by: BrowserTab)?
   /// Incognito workspaces that held a real page (so emptying one that never did closes it silently, without undo).
   @ObservationIgnored private var everNavigated: Set<UUID> = []
-  /// Dew Agent magic rename hooks (set by the app): a page was locked; a workspace was
-  /// edited (it picks an emoji for a titled workspace without an icon).
-  @ObservationIgnored public var onTabLocked: (@MainActor (BrowserTab) -> Void)?
+  /// Dew Agent magic rename hooks (set by the app): a page was pinned; a workspace was
+  /// edited (an emoji is picked for a titled workspace without an icon).
+  @ObservationIgnored public var onTabPinned: (@MainActor (BrowserTab) -> Void)?
   /// A workspace made for pages that had nowhere else (a drop on "+", Move › Create new workspace): Dew Agent names it from
   /// them when Names is on (`createWorkspace(movingIn:)`).
   @ObservationIgnored public var onWorkspaceMadeForPages: (@MainActor (Workspace) -> Void)?
@@ -152,17 +152,17 @@ public final class BrowserActions {
     if let tab, workspace === library.currentWorkspace { fx.didActivate(tab) }
   }
 
-  /// A fresh New Page left behind goes, without a word and without an Undo. One made in a locked folder too, though
-  /// it's locked from the start (`newPage(in:)`): it never had an address to keep. A New Page the person locked
+  /// A fresh New Page left behind goes, without a word and without an Undo. One made in a pinned folder too, though
+  /// it's pinned from the start (`newPage(in:)`): it never had an address to keep. A New Page the person pinned
   /// themselves stays, as before.
   private func pruneFreshNewPage(_ tab: BrowserTab) {
-    if tab.locked, FolderLayout.folder(of: tab)?.isLocked != true { return }
+    if tab.pinned, FolderLayout.folder(of: tab)?.isPinned != true { return }
     removingTab(tab, userInitiated: false, canUndo: false)
   }
 
   /// Esc on a New Page's command bar: the unused page goes as one left behind does, shown or not, and its pane goes back
   /// to what it showed before (`goToSubsequentTabAfterRemoving`). Not through `removeTab`, which keeps one made in a
-  /// locked folder and puts up "It's locked!". In Quick: with pages left, the window stays in
+  /// pinned folder and puts up "It's pinned!". In Quick: with pages left, the window stays in
   /// Quick on the page it showed before the New Page (`pageBefore`); emptied, Quick closes back where the window came
   /// from (`leaveEmptiedQuick`, run by the prune, the one way back), and when Q (or the tile) was pressed in another
   /// window still showing that workspace, that window comes forward again (`returnFromQuick`). A window closed or moved
@@ -490,16 +490,16 @@ public final class BrowserActions {
   /// the one before, staying in a subpage's family; or the page used last, after a change the person didn't make).
   /// `TabRuntime` loads it ahead, so it isn't a blank page while it loads from nothing.
   /// Nil for a page not shown, an unused New Page (it goes back to the page shown before it, which was just on screen),
-  /// a locked page and the Agents hub's pages (closing one archives its thread).
+  /// a pinned page and the Agents hub's pages (closing one archives its thread).
   public func pageAfterClosing(_ tab: BrowserTab) -> BrowserTab? {
-    // A locked page isn't marked as done without asking (`removeTab`): nothing follows it.
-    guard let workspace = tab.workspace, !workspace.isAgents, !tab.liveState.pendingDeletion, !tab.isFreshNewPage, !tab.locked else { return nil }
+    // A pinned page isn't marked as done without asking (`removeTab`): nothing follows it.
+    guard let workspace = tab.workspace, !workspace.isAgents, !tab.liveState.pendingDeletion, !tab.isFreshNewPage, !tab.pinned else { return nil }
     let primary = !tab.displayInSideView
     guard tab === (primary ? workspace.primaryTab : workspace.secondaryTab) else { return nil }
     // The side page of a pair leaves Side to nothing (`goToSubsequentTabAfterRemoving`'s `leavesShownPair`).
     if !primary, workspace.attachedMain(of: tab) != nil { return nil }
-    // Its unlocked subpages in its own section go with it (`removingTab`); the others only leave its family.
-    let leaving = Set(tab.childTabs.filter { $0.displayInSideView == tab.displayInSideView && !$0.locked }.map(\.id))
+    // Its unpinned subpages in its own section go with it (`removingTab`); the others only leave its family.
+    let leaving = Set(tab.childTabs.filter { $0.displayInSideView == tab.displayInSideView && !$0.pinned }.map(\.id))
     guard voluntaryChange || workspace.isQuick else {
       return library.allTabs.filter { $0 != tab && !leaving.contains($0.id) && $0.lastAccessed != nil && !$0.liveState.pendingDeletion }
         .max { $0.lastAccessed! < $1.lastAccessed! }
@@ -670,7 +670,7 @@ public final class BrowserActions {
     let parent = parent?.workspace === workspace ? parent : nil
     let newTab = CreateTabUseCase().execute(.init(
       workspace: workspace, url: url, title: title, overriddenTitle: overriddenTitle, displayInSideView: displayInSideView,
-      parent: parent, placement: placement, orderedLockedTabList: preferences.orderedLockedTabList,
+      parent: parent, placement: placement, orderedPinnedTabList: preferences.orderedPinnedTabList,
       lastCreated: lastCreated?.tab, lastCreatedBy: lastCreated?.by))
     if !workspace.isPrivate {
       Analytics.capture(.pageCreated(kind: url.absoluteString.hasPrefix(BrowserTab.newPageURLPrefix) ? "new_page" : parent != nil ? "subpage" : "page", inSide: displayInSideView))
@@ -680,24 +680,24 @@ public final class BrowserActions {
       // tab out of the list (it went in after the shown page, maybe above `belowTab`).
       workspace.removeFromTabs(newTab)
       let index = CreateTabUseCase.insertionIndex(for: newTab, in: workspace, belowTab: belowTab,
-                                                  orderedLockedTabList: preferences.orderedLockedTabList)
+                                                  orderedPinnedTabList: preferences.orderedPinnedTabList)
       workspace.insertIntoTabs(newTab, at: index)
     }
     lastCreated = parent.map { (newTab, $0) }
     // Only a page opened from a page in a folder goes in it: a subpage takes its parent's section, a
-    // page put under `belowTab` (a link's "Open as Page", Duplicate) that page's, unless that's a locked folder (a new
-    // page isn't locked: it goes under the New Page button, `CreateTabUseCase.Placement`). Every other Main page (Lazy
+    // page put under `belowTab` (a link's "Open as Page", Duplicate) that page's, unless that's a pinned folder (a new
+    // page isn't pinned: it goes under the New Page button, `CreateTabUseCase.Placement`). Every other Main page (Lazy
     // Search, a shortcut, an extension's tab or popup window) is outside folders: one that went in after a shown page
     // in a folder goes right below that folder (`normalize`); a New Page (⌘T) first under the hairline. One put last
     // (for a folder, `newPage(in:)`) is placed by its caller.
-    if !LockedSection.isEnabled {
-      // Classic sidebar: as before the Locked section (a New Page last, outside folders).
+    if !PinnedSection.isEnabled {
+      // Classic sidebar: as before the Pinned section (a New Page last, outside folders).
       if newTab.parent == nil, !displayInSideView, placement == .nextToOpener, !workspace.folders.isEmpty {
         if let under = belowTab, under.workspace === workspace { newTab.setMembership(FolderLayout.membership(of: under)) }
         FolderLayout.normalize(workspace)
       }
     } else if newTab.parent == nil, !displayInSideView, placement != .end {
-      if placement == .nextToOpener, let under = belowTab, under.workspace === workspace, FolderLayout.folder(of: under)?.isLocked == false {
+      if placement == .nextToOpener, let under = belowTab, under.workspace === workspace, FolderLayout.folder(of: under)?.isPinned == false {
         newTab.setMembership(FolderLayout.membership(of: under))
       }
       if placement == .sectionTop { putFirstUnderHairline(newTab) }
@@ -732,12 +732,12 @@ public final class BrowserActions {
     guard let workspace = workspace ?? library.currentWorkspace else { return nil }
     if library.isShownInOtherWindow(workspace) { goToWorkspace(workspace, userInitiated: false) }
     // The fresh New Page already there, outside folders, is the one: it comes right under the button.
-    // (With Classic sidebar on, as before the Locked section: any fresh New Page of the list, where it is.)
-    let existing = LockedSection.isEnabled
+    // (With Classic sidebar on, as before the Pinned section: any fresh New Page of the list, where it is.)
+    let existing = PinnedSection.isEnabled
       ? (inSide ? workspace.secondaryTabs : workspace.primaryTabs)
-        .first { $0.isFreshNewPage && $0.parent == nil && !$0.locked && (inSide || FolderLayout.folder(of: $0) == nil) }
+        .first { $0.isFreshNewPage && $0.parent == nil && !$0.pinned && (inSide || FolderLayout.folder(of: $0) == nil) }
       : (inSide ? workspace.secondaryTabs : workspace.primaryTabs).first(where: \.isFreshNewPage)
-    if let existing, LockedSection.isEnabled {
+    if let existing, PinnedSection.isEnabled {
       // Right above the page at the section's top (left alone when it's there already).
       let at = CreateTabUseCase.sectionTopIndex(inSide: inSide, in: workspace, excluding: { $0 === existing })
       workspace.place(existing, after: workspace.tabs[min(at, workspace.tabs.count)...].first { $0 !== existing }, above: true)
@@ -780,13 +780,13 @@ public final class BrowserActions {
   /// True when it registered an Undo step (a batch stacks onto the one before only once it has one of its own).
   @discardableResult
   public func removeTab(_ tab: BrowserTab, userInitiated: Bool = true, canUndo: Bool = true, stackUndo: Bool = false,
-                        showLockWarning: Bool = true) -> Bool {
-    if tab.locked {
-      guard showLockWarning else { return false }
-      let children = tab.childTabs.filter { !$0.liveState.pendingDeletion && !$0.locked }
+                        showPinWarning: Bool = true) -> Bool {
+    if tab.pinned {
+      guard showPinWarning else { return false }
+      let children = tab.childTabs.filter { !$0.liveState.pendingDeletion && !$0.pinned }
       var buttons: [ConfirmationRequest.Button] = [
         .init(title: "Unpin", style: .main) { [weak self] in
-          self?.toggleLock(tab)
+          self?.togglePin(tab)
           self?.fx.dismissModal()
         }
       ]
@@ -811,7 +811,7 @@ public final class BrowserActions {
     return removingTab(tab, userInitiated: userInitiated, canUndo: canUndo, stackUndo: stackUndo)
   }
 
-  /// Removes `tab` (and its same-area unlocked children); picks a successor; registers undo. True when it registered one:
+  /// Removes `tab` (and its same-area unpinned children); picks a successor; registers undo. True when it registered one:
   /// a page that went meanwhile (a New Page left unused goes as its pane changes, with no Undo) registers none.
   @discardableResult
   public func removingTab(_ tab: BrowserTab, userInitiated: Bool = true, canUndo: Bool = true, stackUndo: Bool = false) -> Bool {
@@ -825,7 +825,7 @@ public final class BrowserActions {
 
     var removedChildren: [BrowserTab] = []
     for child in children {
-      guard tab.displayInSideView == child.displayInSideView && !child.locked else {
+      guard tab.displayInSideView == child.displayInSideView && !child.pinned else {
         child.parent = nil
         continue
       }
@@ -854,7 +854,7 @@ public final class BrowserActions {
       // Quick tip: closing an active short-lived web page in a regular workspace (`wasActive` skips sweeping away
       // background rows via ✓, `!stackUndo` skips subsequent tabs in a multi-select bulk Done, and Clear passes
       // `userInitiated: false`).
-      if wasActive, !stackUndo, !tab.isPlaygroundPractice, !tab.isNewPage, !tab.isFavorite, !tab.locked,
+      if wasActive, !stackUndo, !tab.isPlaygroundPractice, !tab.isNewPage, !tab.isFavorite, !tab.pinned,
          !workspace.isPrivate, !workspace.isBuiltIn,
          let scheme = tab.url?.scheme?.lowercased(), scheme == "http" || scheme == "https",
          clock().timeIntervalSince(tab.createdAt) <= 180 {
@@ -1082,15 +1082,15 @@ public final class BrowserActions {
 
   // MARK: - Lock / rename / collapse
 
-  public func resetToLockedURL(_ tab: BrowserTab) -> URL? {
-    guard tab.canGoBackToLockedURL, let url = tab.lockedURL else { return nil }
+  public func resetToPinnedURL(_ tab: BrowserTab) -> URL? {
+    guard tab.canGoBackToPinnedURL, let url = tab.pinnedURL else { return nil }
     tab.url = url
     return url
   }
 
-  public func replaceLockedURLWithCurrent(_ tab: BrowserTab) {
-    guard tab.locked else { return }
-    tab.lockedURL = tab.url
+  public func replacePinnedURLWithCurrent(_ tab: BrowserTab) {
+    guard tab.pinned else { return }
+    tab.pinnedURL = tab.url
   }
 
   public func renameTab(_ tab: BrowserTab, as newTitle: String) {
@@ -1137,24 +1137,24 @@ public final class BrowserActions {
     if applyFolderMove(of: tab, up: true) { return }
     guard let plan = MoveTabUseCase.planMoveUp(tab) else { return }
     tab.workspace?.place(plan.tab, after: plan.anchor, above: plan.above)
-    reorderForLockedList(tab, activelyFix: true)
+    reorderForPinnedList(tab, activelyFix: true)
   }
 
   public func moveTabDown(_ tab: BrowserTab) {
     if applyFolderMove(of: tab, up: false) { return }
     guard let plan = MoveTabUseCase.planMoveDown(tab) else { return }
     tab.workspace?.place(plan.tab, after: plan.anchor, above: plan.above)
-    reorderForLockedList(tab, activelyFix: true)
+    reorderForPinnedList(tab, activelyFix: true)
   }
 
   // MARK: Classic sidebar's ordering
 
-  /// Re-orders every workspace locked pages first (turning on "Keep locked pages on top", with Classic sidebar on).
-  public func orderLockedTabsFirst() {
-    guard !LockedSection.isEnabled else { return }
+  /// Re-orders every workspace pinned pages first (turning on "Keep pinned pages on top", with Classic sidebar on).
+  public func orderPinnedTabsFirst() {
+    guard !PinnedSection.isEnabled else { return }
     for workspace in library.workspacesArray {
       let current = workspace.tabsArray
-      let ordered = LockedTabOrdering.lockedFirstOrder(current)
+      let ordered = PinnedTabOrdering.pinnedFirstOrder(current)
       guard ordered != current else { continue }
       for (index, tab) in ordered.enumerated() where workspace.tabsArray[safe: index] !== tab {
         workspace.insertIntoTabs(tab, at: index)
@@ -1162,13 +1162,13 @@ public final class BrowserActions {
     }
   }
 
-  /// With Classic sidebar on and "Keep locked pages on top": the page goes to its lock's side of its sibling group, or
-  /// (`activelyFix`, a page moved there by hand) takes the lock of where it was put. Nothing with the Locked section on.
-  public func reorderForLockedList(_ tab: BrowserTab, activelyFix: Bool = false) {
-    guard !LockedSection.isEnabled,
-          let target = LockedTabOrdering.reorderTarget(for: tab, orderedLockedTabList: preferences.orderedLockedTabList) else { return }
+  /// With Classic sidebar on and "Keep pinned pages on top": the page goes to its lock's side of its sibling group, or
+  /// (`activelyFix`, a page moved there by hand) takes the lock of where it was put. Nothing with the Pinned section on.
+  public func reorderForPinnedList(_ tab: BrowserTab, activelyFix: Bool = false) {
+    guard !PinnedSection.isEnabled,
+          let target = PinnedTabOrdering.reorderTarget(for: tab, orderedPinnedTabList: preferences.orderedPinnedTabList) else { return }
     if activelyFix {
-      toggleLock(tab, notify: true)
+      togglePin(tab, notify: true)
     } else {
       moveTab(tab, relativeTo: target.tab, isAbove: target.isAbove, updateSection: false)
     }
@@ -1265,10 +1265,10 @@ public final class BrowserActions {
     guard let parent = SubtabUseCase.attachmentParent(for: tab), let workspace = tab.workspace else { return }
     // At the end of its run, where it already shows (`Workspace.attach`).
     workspace.attach(tab, to: parent)
-    reorderForLockedList(tab)
+    reorderForPinnedList(tab)
     for child in tab.childTabs where !child.liveState.pendingDeletion {
       child.parent = parent
-      reorderForLockedList(child)
+      reorderForPinnedList(child)
     }
   }
 
@@ -1282,11 +1282,11 @@ public final class BrowserActions {
     guard tab.parent != nil, let workspace = tab.workspace else { return }
     // Right after its parent's other subpages (`Workspace.detach`).
     workspace.detach(tab)
-    // An unlocked subpage of a locked page, now a page of its own: under the hairline, out of a locked folder
-    // (`LockedSection`).
+    // An unpinned subpage of a pinned page, now a page of its own: under the hairline, out of a pinned folder
+    // (`PinnedSection`).
     leaveFolderAcrossHairline(tab)
     tab.workspace.map(FolderLayout.normalize)
-    reorderForLockedList(tab)
+    reorderForPinnedList(tab)
   }
 
   /// ⇧→ / ⇧← : send the page to the split screen or back to main.
@@ -1340,7 +1340,7 @@ public final class BrowserActions {
     if !tab.displayInSideView, let back {
       repin(back.pins.filter { $0.tab === tab || (!ignoreChildren && $0.tab?.parent === tab) }, in: workspace)
     }
-    reorderForLockedList(tab)
+    reorderForPinnedList(tab)
     // Back in Main: in its folder, where the trip found it or at its section's end; outside folders, on its lock's side
     // of the hairline.
     if !tab.displayInSideView { leaveFolderAcrossHairline(tab) }
@@ -1526,8 +1526,8 @@ public final class BrowserActions {
   ///
   /// `inPlace`: a move made where the page isn't looked at (the Workspaces sheet, `WorkspaceOverview`): the pages that
   /// had a browser open again in their new workspace's profile when it has other cookies (as a link moved by its rule
-  /// does: left as it was, the page would stay signed in to the old profile's accounts until its next reload), a locked
-  /// page takes its place among the workspace's locked pages, and the undo puts the page back without going to it (the
+  /// does: left as it was, the page would stay signed in to the old profile's accounts until its next reload), a pinned
+  /// page takes its place among the workspace's pinned pages, and the undo puts the page back without going to it (the
   /// sheet stays up over the workspace it was opened on).
   /// Told of each page the person moves to another workspace (`moveTab(_:to:)`, an undoable move): suggestions' signal.
   public var didMoveTab: (@MainActor (BrowserTab, Workspace) -> Void)?
@@ -1554,9 +1554,9 @@ public final class BrowserActions {
     let shownMain = inPlace ? moved.first { $0 === source.primaryTab } : nil
     let shownSide = inPlace && tab === source.secondaryTab ? tab : nil
     // Into Quick the pages let go of their locks (`Workspace.settleIntoQuick`), and a side page pinned in Agents out of it
-    // (nothing is pinned in a Side section, `LockedSection.canPin`); Undo gives them back.
-    let unpinsSide = !target.isAgents && moved.contains { $0.displayInSideView && $0.locked }
-    let held = target.isQuick || unpinsSide ? moved.map { ($0, $0.locked, $0.lockedURL) } : []
+    // (nothing is pinned in a Side section, `PinnedSection.canPin`); Undo gives them back.
+    let unpinsSide = !target.isAgents && moved.contains { $0.displayInSideView && $0.pinned }
+    let held = target.isQuick || unpinsSide ? moved.map { ($0, $0.pinned, $0.pinnedURL) } : []
     // Its folder is its old workspace's: it leaves it (kept, it came back into it when moved back before a relaunch, and
     // loose after one). Undo puts it back in.
     let membership = tab.membership
@@ -1579,9 +1579,9 @@ public final class BrowserActions {
     continuation?()
     var reopened = false
     if inPlace {
-      // A locked page shows among the workspace's locked pages, above its line (`LockedSection`), at once.
+      // A pinned page shows among the workspace's pinned pages, above its line (`PinnedSection`), at once.
       FolderLayout.normalize(target)
-      reorderForLockedList(tab)
+      reorderForPinnedList(tab)
       reopened = fx.reopenInWorkspaceProfile(moved)
     } else if source.isAgents {
       // Out of a thread's folder in Agents: it takes its new workspace's sign-ins at once, not at its next reload, so a
@@ -1639,9 +1639,9 @@ public final class BrowserActions {
         last = child
       }
       if let membership { tab.setMembership(membership) }
-      for (page, locked, lockedURL) in held where page.workspace === source {
-        page.locked = locked
-        page.lockedURL = lockedURL
+      for (page, pinned, pinnedURL) in held where page.workspace === source {
+        page.pinned = pinned
+        page.pinnedURL = pinnedURL
       }
       if !held.isEmpty { FolderLayout.normalize(source) }
       guard inPlace else {
@@ -2081,11 +2081,11 @@ public final class BrowserActions {
     for tab in ws.tabs { tab.liveState.pendingDeletion = false }
   }
 
-  /// "Clean up" (tornado): marks every unlocked page as done; one ⌘Z restores all.
-  /// Clear: marks as done the pages under the hairline that aren't locked, the split screen's too
-  /// (`LockedSection.clearTargets`). The Locked section stays as it is, unlocked subpages of its pages included.
+  /// "Clean up" (tornado): marks every unpinned page as done; one ⌘Z restores all.
+  /// Clear: marks as done the pages under the hairline that aren't pinned, the split screen's too
+  /// (`PinnedSection.clearTargets`). The Pinned section stays as it is, unpinned subpages of its pages included.
   public func clearWorkspace(_ ws: Workspace, userInitiated: Bool = true) {
-    let targets = LockedSection.clearTargets(in: ws)
+    let targets = PinnedSection.clearTargets(in: ws)
     // One Undo, started by the first page that registers a step (the shown unused New Page goes with none): never
     // stacked onto an older, unrelated one.
     var batch = false
@@ -2100,10 +2100,10 @@ public final class BrowserActions {
   }
 
   public func confirmClearWorkspace(_ ws: Workspace) {
-    let count = LockedSection.clearTargets(in: ws).count
+    let count = PinnedSection.clearTargets(in: ws).count
     fx.present(confirmation: .init(
       title: "sweep sweep",
-      message: "**\(count) \(count == 1 ? "page" : "pages")** in **\(ws.titleWithIcon())** will be marked as done. \nDon't worry, pinned pages\(LockedSection.isEnabled ? " and everything above the line" : "") will be spared.",
+      message: "**\(count) \(count == 1 ? "page" : "pages")** in **\(ws.titleWithIcon())** will be marked as done. \nDon't worry, pinned pages\(PinnedSection.isEnabled ? " and everything above the line" : "") will be spared.",
       icon: "🧹",
       buttons: [
         .init(title: "Clean up", style: .main) { [weak self] in self?.clearWorkspace(ws); self?.fx.dismissModal() },

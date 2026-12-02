@@ -301,7 +301,7 @@ extension UISuites {
       ctx.capture(w, "preferences-sign-in-prompts")
     }
 
-    // The locked-pages confirmation is a sheet over Settings, not in its place (Settings never came back after it): a
+    // The pinned-pages confirmation is a sheet over Settings, not in its place (Settings never came back after it): a
     // click outside leaves it up, Esc cancels it, its main button turns the switch on; Settings stays on Pages & Links
     // throughout.
     s.test("settings: Keep locked pages on top asks over Settings; outside clicks leave the question, Esc cancels, Organize turns it on",
@@ -310,14 +310,14 @@ extension UISuites {
       await ctx.classicSidebarSwitchShown()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
-      let (classic, ordered) = (app.boolPreference(.classicSidebar), app.boolPreference(.orderedLockedTabList))
+      let (classic, ordered) = (app.boolPreference(.classicSidebar), app.boolPreference(.orderedPinnedTabList))
       defer {
         env.modals.dismiss()
         app.setBoolPreference(.classicSidebar, classic)
-        app.setBoolPreference(.orderedLockedTabList, ordered)
+        app.setBoolPreference(.orderedPinnedTabList, ordered)
       }
       app.setBoolPreference(.classicSidebar, true)   // the switch shows only with Classic sidebar on
-      app.setBoolPreference(.orderedLockedTabList, false)
+      app.setBoolPreference(.orderedPinnedTabList, false)
       env.modals.present(.accountPreferences(.pagesAndLinks))
       let onPagesAndLinks = { env.modals.modal == .accountPreferences(.pagesAndLinks) }
       let asking = { E2EViewFrames.frame("modal.button.Organize my pinned pages", in: w) != nil }
@@ -329,17 +329,17 @@ extension UISuites {
       await E2EInput.click(at: NSPoint(x: dim.minX + 30, y: dim.minY + 30), in: w)
       env.modals.clickOut(keyboardShortcut: false)   // the window's backdrop, outside Settings
       await ctx.sleep(0.3)
-      ctx.expect(asking() && onPagesAndLinks() && !app.boolPreference(.orderedLockedTabList), "clicks outside leave the question up")
+      ctx.expect(asking() && onPagesAndLinks() && !app.boolPreference(.orderedPinnedTabList), "clicks outside leave the question up")
 
       if ctx.canUseRealInput(w) { await E2EInput.press(.escape, in: w) } else { env.modals.clickOut(keyboardShortcut: true) }
       try await ctx.waitUntil("Esc cancelled it; Settings stays", timeout: 2) { !asking() && onPagesAndLinks() }
-      ctx.expect(!app.boolPreference(.orderedLockedTabList), "Esc left the switch off")
+      ctx.expect(!app.boolPreference(.orderedPinnedTabList), "Esc left the switch off")
 
       try await ctx.clickSettingsSwitch("Auto-order locked pages", on: "pagesAndLinks", in: w)
       let organize = try await ctx.visibleControl("modal.button.Organize my pinned pages", in: w, "Organize my pinned pages")
       await E2EInput.click(at: NSPoint(x: organize.midX, y: organize.midY), in: w)
       try await ctx.waitUntil("Organize turned it on; Settings stays", timeout: 2) {
-        app.boolPreference(.orderedLockedTabList) && !asking() && onPagesAndLinks()
+        app.boolPreference(.orderedPinnedTabList) && !asking() && onPagesAndLinks()
       }
     }
 
@@ -822,22 +822,22 @@ extension UISuites {
       await capture("tpc-toast-after-reloads", w)
       app.toasts.clearAll()
 
-      // Dew's own sign-in pop-up: an identity provider's page that a click on a locked page opened as a page shows in the
+      // Dew's own sign-in pop-up: an identity provider's page that a click on a pinned page opened as a page shows in the
       // sign-in pop-up (TabRuntime's `authorizing`), which the login pop-up rule arms as well. A click in it while it shows
       // the provider (localhost) gives it a grant on the page's site (its grant line shows in the site's settings), and
       // the pop-up closed by Dew before it went back takes that grant away again.
-      let lockedOn = app.preferences.peekLockedPageLinks
-      app.preferences.peekLockedPageLinks = true
-      tabA.locked = true
+      let pinnedOn = app.preferences.peekPinnedPageLinks
+      app.preferences.peekPinnedPageLinks = true
+      tabA.pinned = true
       ctx.onCleanup {
-        app.preferences.peekLockedPageLinks = lockedOn
-        tabA.locked = false
+        app.preferences.peekPinnedPageLinks = pinnedOn
+        tabA.pinned = false
         if case .popup(let handle, _)? = app.cards.top { app.runtime.closePopup(handle); app.cards.focusedPresenter.dismissPopup(browserID: handle.id) }
       }
       let pageA = try await shown("a")
       let leftover = try ctx.fixture("/popup/leftover.html")
       pageA.load(leftover)
-      tabA.lockedURL = leftover
+      tabA.pinnedURL = leftover
       _ = try await ctx.waitForJS(pageA, "!!document.getElementById('open-sign-in') && document.readyState === 'complete'", timeout: 15)
       _ = try await pageA.evaluateJavaScript("document.getElementById('open-sign-in').click(), true", userGesture: true)
       try await ctx.waitUntil("the sign-in pop-up shows", timeout: 6) { if case .popup? = app.cards.top { return true }; return false }

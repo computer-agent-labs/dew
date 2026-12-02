@@ -239,7 +239,7 @@ final class LiveSyncReviewTests: XCTestCase {
     try await b.start()
     try await a.start()
     b.clock += 10
-    p.locked = true
+    p.pinned = true
     b.session.flush()
     nonisolated(unsafe) let renamed = p
     b.server.beforePush = { await MainActor.run { renamed.overriddenTitle = "Renamed while pushing" } }
@@ -251,7 +251,7 @@ final class LiveSyncReviewTests: XCTestCase {
     try await a.round()
     let ap = try XCTUnwrap(a.library.workspaces.flatMap(\.tabs).first { $0.id == p.id })
     XCTAssertEqual(ap.overriddenTitle, "Renamed while pushing", "and it reached the other Mac")
-    XCTAssertTrue(ap.locked)
+    XCTAssertTrue(ap.pinned)
   }
 
   /// A subpage moved out from under its page and a page moved under it, in one sync: both nestings hold on the other

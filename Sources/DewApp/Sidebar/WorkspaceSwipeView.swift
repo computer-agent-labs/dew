@@ -609,7 +609,7 @@ final class WorkspaceColumnPreview: NSView {
     var showsFavorites = false
     var favorites: [UUID] = []
     var editsFavorites = false
-    var lockedSection = false
+    var pinnedSection = false
     var titleToList: CGFloat = 0
 
     init() {}
@@ -623,8 +623,8 @@ final class WorkspaceColumnPreview: NSView {
       editsFavorites = app.actions.editsFavorites(in: ws)
       // Classic sidebar: the fixed line, or the list's own line and `titleToList` (what that reads).
       // The Agents hub's list always has the list's own line, never the fixed one.
-      lockedSection = app.preferences.lockedSectionEnabled || ws.isAgents
-      if lockedSection { titleToList = Sidebar.titleToList(of: ws) }
+      pinnedSection = app.preferences.pinnedSectionEnabled || ws.isAgents
+      if pinnedSection { titleToList = Sidebar.titleToList(of: ws) }
     }
   }
 
@@ -653,17 +653,17 @@ final class WorkspaceColumnPreview: NSView {
     rows = []
     let built = SidebarRowsBuilder.rows(for: workspace, drag: nil, hidesCreatePage: app.preferences.buttonLayout.hides(.newPageRow))
       .prefix(max(1, Int(size.height / Metrics.tabRowPitch) + 1))
-    actions.isHidden = shown.lockedSection
+    actions.isHidden = shown.pinnedSection
     for (index, row) in built.enumerated() {
       // The line drawn only (`WorkspaceActionsPreview`); "Drop here to lock" as the list's; other drop areas clear
       // (`PreviewRow`: `Color.clear` at the row's pitch).
       let view: NSView
       if case .actions = row.kind {
         view = ActionsPreviewRow(info: shown.actions, atTop: index == 0)
-      } else if case .lockDropArea(taken: false) = row.kind {
+      } else if case .pinDropArea(taken: false) = row.kind {
         // "Drop here to lock" as the list draws it (`PreviewRow`). The rows read here have no drag and no hover reveal, so
         // it isn't among them at rest (it shows only on hover or during a drag).
-        view = LockDropArea(app: app, preview: true)
+        view = PinDropArea(app: app, preview: true)
       } else {
         view = Self.content(for: row, atTop: index == 0, app: app)?.view(reusing: nil) ?? NSView()
         // Its New Page button reads this workspace's sections, not the shown one's (`CreatePageButtonView.workspace`).
@@ -686,7 +686,7 @@ final class WorkspaceColumnPreview: NSView {
   /// `TabListController.makeRowContent`; nil for the line (`ActionsPreviewRow`, drawn only) and a drop area (clear).
   static func content(for row: SidebarRow, atTop: Bool, app: AppState) -> RowContent? {
     switch row.kind {
-    case .actions, .lockDropArea, .emptyDropArea, .folderDropArea: return nil
+    case .actions, .pinDropArea, .emptyDropArea, .folderDropArea: return nil
     case .tab(let tab, let section):
       // The window's inputs as the list's page rows read them (`RowInputs`: the palette, the preferences, the drag),
       // not the palette and the preferences on each row: a palette write (Magic's New Page, ⌘T) woke every row of
@@ -722,8 +722,8 @@ final class WorkspaceColumnPreview: NSView {
     switch row.kind {
     case .header: return TabListRowMetrics.dividerHeight(atTop: atTop)
     case .actions: return TabListRowMetrics.actionsRowHeight(atTop: atTop)
-    case .lockDropArea(taken: false): return TabListRowMetrics.lockDropAreaHeight(width: 0)
-    case .lockDropArea: return Metrics.tabRowPitch
+    case .pinDropArea(taken: false): return TabListRowMetrics.pinDropAreaHeight(width: 0)
+    case .pinDropArea: return Metrics.tabRowPitch
     case .tab, .folder: return Metrics.tabRowPitch + card
     case .createPage, .emptyDropArea, .folderDropArea: return Metrics.tabRowPitch
     case .divider: return FolderMetrics.dividerRowHeight + card
@@ -749,7 +749,7 @@ final class WorkspaceColumnPreview: NSView {
     y += Metrics.tabPillHeight
     // With Classic sidebar on, as the column has it: 10 pt to the fixed line, in its row's height at the top (22 + 6);
     // otherwise the list draws its own line and the title keeps `titleToList` from the list.
-    if shown.lockedSection {
+    if shown.pinnedSection {
       y += shown.titleToList
     } else {
       y += Sidebar.titleToActions
@@ -1074,7 +1074,7 @@ final class WorkspaceColumnPreview: NSView {
         let tidy = AppExtras.sidebar?.tidy(workspace, app: app)
         showsTidy = tidy != nil
         canTidy = tidy?.canTidy ?? false
-        canClear = workspace.tabs.contains(where: LockedSection.isClearTarget)
+        canClear = workspace.tabs.contains(where: PinnedSection.isClearTarget)
       }
     }
     private var info = Info()

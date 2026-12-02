@@ -98,9 +98,9 @@ extension Workspace {
       place(tab, after: below, above: true)
     } else if let parent = tab.parent {
       place(tab, after: spot.first ? parent : runEnd(of: parent, excluding: tab))
-    } else if LockedSection.isEnabled {
+    } else if PinnedSection.isEnabled {
       // No neighbour left (or it was first): the top of its section, where a new page goes, not
-      // above a locked page or at the bottom. A page of a folder keeps its membership; normalize puts it back there.
+      // above a pinned page or at the bottom. A page of a folder keeps its membership; normalize puts it back there.
       let block: (BrowserTab) -> Bool = { $0 === tab || $0.parent === tab }
       let at = CreateTabUseCase.sectionTopIndex(inSide: tab.displayInSideView, in: self, excluding: block)
       place(tab, after: tabs[min(at, tabs.count)...].first { !block($0) }, above: true)

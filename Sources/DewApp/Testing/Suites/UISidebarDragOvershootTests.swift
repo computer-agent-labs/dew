@@ -14,7 +14,7 @@ extension UISuites {
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       await ctx.classicSidebarOn()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")
       let app = try ctx.unwrap(adapter.app, "app state")
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")
@@ -159,8 +159,8 @@ extension UISuites {
       ctx.expect(E2ETabInvariants.conservation(before: before, after: d.e2eWorkspaces()).isEmpty, "no tab lost or duplicated")
       ctx.checkTree(d, "after the drop held on the Side section's button")
 
-      // "Drop here to lock": the line says where to drop, and the area above the hairline takes the page, locked, at
-      // the Locked section's end, and goes with the drag.
+      // "Drop here to lock": the line says where to drop, and the area above the hairline takes the page, pinned, at
+      // the Pinned section's end, and goes with the drag.
       let k = try await ctx.workspace(d, "One target lock", tree: [("p", []), ("q", []), ("r", [])])
       before = d.e2eWorkspaces()
       g = try await pickUp(k["r"])
@@ -168,21 +168,21 @@ extension UISuites {
       ctx.expectEqual(over.target, "lockedSection", "the area is the target")
       try await release(g)
       try await ctx.waitUntil("r is locked, first in the list", timeout: 3) {
-        ctx.tab(d, k["r"])?.isLocked == true && ctx.order(d, k.ws).first == k["r"]
+        ctx.tab(d, k["r"])?.isPinned == true && ctx.order(d, k.ws).first == k["r"]
       }
       ctx.expect(row("lockDrop") == nil, "the area goes when the drag ends")
       ctx.expectEqual(list.rows.dropFirst().first?.debugID, "actions", "the locked page, then the hairline")
       ctx.expect(E2ETabInvariants.conservation(before: before, after: d.e2eWorkspaces()).isEmpty, "no tab lost or duplicated")
       ctx.checkTree(d, "after the drop on the lock drop area")
 
-      // With a locked page, the page shows at the Locked section's end and takes the area's place: one drop area, and
+      // With a pinned page, the page shows at the Pinned section's end and takes the area's place: one drop area, and
       // the hairline stays put.
       let m = try await ctx.workspace(d, "One target lock slot", tree: [("p", []), ("q", []), ("r", [])])
-      if let p = adapter.tab(m["p"]), !p.locked { app.actions.toggleLock(p, notify: false) }
+      if let p = adapter.tab(m["p"]), !p.pinned { app.actions.togglePin(p, notify: false) }
       try await ctx.waitUntil("p locked, first in the list", timeout: 3) {
-        ctx.tab(d, m["p"])?.isLocked == true && ctx.order(d, m.ws).first == m["p"]
+        ctx.tab(d, m["p"])?.isPinned == true && ctx.order(d, m.ws).first == m["p"]
       }
-      // The list shows it: "Drop here to lock" (there until a page is locked) gone and the rows under
+      // The list shows it: "Drop here to lock" (there until a page is pinned) gone and the rows under
       // it moved up into its room, so r is picked up where its row is drawn.
       try await ctx.waitUntil("the list shows p locked: the lock drop area gone", timeout: 3) {
         row("lockDrop") == nil && list.rows.first?.tab?.id.uuidString == m["p"]
@@ -201,7 +201,7 @@ extension UISuites {
       ctx.capture(w, "lock-slot-replaces-area")
       try await release(g)
       try await ctx.waitUntil("r is locked, right under p", timeout: 3) {
-        ctx.tab(d, m["r"])?.isLocked == true && Array(ctx.order(d, m.ws).prefix(2)) == [m["p"], m["r"]]
+        ctx.tab(d, m["r"])?.isPinned == true && Array(ctx.order(d, m.ws).prefix(2)) == [m["p"], m["r"]]
       }
       ctx.expect(row("lockRoom") == nil, "the room goes when the drag ends")
       ctx.expect(E2ETabInvariants.conservation(before: before, after: d.e2eWorkspaces()).isEmpty, "no tab lost or duplicated")

@@ -99,7 +99,7 @@ extension UISuites {
         if let e = E2EInput.flagsChanged(flags, keyCode: option, in: w) { E2EInput.dispatch(e, via: .post) }
       }
       try await ctx.waitUntil("a ⌥ double-tap locks ⌥ Replace", timeout: 3) { model.lockedModifiers.contains(.here) }
-      model.toggleLock(.here)
+      model.togglePin(.here)
       await ctx.sleep(0.5)
       await E2EInput.press(.delete, modifiers: .option, in: w, hold: 0.01, via: .post)
       await E2EInput.press(.delete, modifiers: .option, in: w, hold: 0.01, via: .post)

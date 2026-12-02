@@ -135,12 +135,12 @@ enum PixelExtra {
       let page = try PixelShell.tab(r, tabs[0])
       let b = try await PixelShell.show(r, tabs[0])
       try await ctx.loadFixture(b, "/popup/links.html")
-      page.locked = true
-      page.lockedURL = page.url
+      page.pinned = true
+      page.pinnedURL = page.url
       let mode = system.env.shortcuts.mappingMode
       ctx.onCleanup {
         system.env.setMappingMode(mode)
-        page.locked = false
+        page.pinned = false
         if case .popup(let handle, _)? = r.app.modals.current { r.app.runtime.closePopup(handle); r.app.modals.dismissPopup(browserID: handle.id) }
       }
       system.env.setMappingMode(.modern)

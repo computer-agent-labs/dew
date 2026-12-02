@@ -8,7 +8,7 @@ import DewCore
 /// (two New Page rows) (`SidebarRowsBuilder.loneFreshNewPage`). With the workspace row (the usual layout) and with the
 /// workspace column: a new workspace from the "+" menu, the button clicked, one row in its place; the button again goes
 /// to it; given up (Esc), the button is back; used (an address loaded), the button is back above it, under the
-/// hairline, with "Drop here to lock" above that until a page is locked.
+/// hairline, with "Drop here to lock" above that until a page is pinned.
 extension UISuites {
   func addEmptyWorkspaceNewPageTests(_ s: E2ESuite) {
     for layout in ["workspace row", "workspace column"] {
@@ -17,7 +17,7 @@ extension UISuites {
         let (_, w) = try await ctx.shell()
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
         let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
-        if layout == "workspace row" { try workspaceRowOn(ctx, app) } else { await ctx.lockedSectionOn() }
+        if layout == "workspace row" { try workspaceRowOn(ctx, app) } else { await ctx.pinnedSectionOn() }
         let list = try ctx.unwrap(app.dragController.tabList, "tab list")
         let table = try ctx.unwrap(list.table, "table")
         let shot = layout.replacingOccurrences(of: " ", with: "-")

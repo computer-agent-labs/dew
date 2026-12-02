@@ -121,13 +121,13 @@ public struct LazySearchRequest: Equatable, Sendable {
 
 public enum SpinnerReason: String, Sendable {
   case syncing, migration, resetting
-  case migratingLockedPages = "migratingLockedPages"
+  case migratingPinnedPages = "migratingLockedPages"
   public var text: String {
     switch self {
     case .syncing: return "Syncing Dew"
     case .migration: return "Importing"
     case .resetting: return "Freshening up"
-    case .migratingLockedPages: return "Organizing"
+    case .migratingPinnedPages: return "Organizing"
     }
   }
   public var emoji: String {
@@ -135,7 +135,7 @@ public enum SpinnerReason: String, Sendable {
     case .syncing: return "☁️"
     case .migration: return "⏬"
     case .resetting: return "🫧"
-    case .migratingLockedPages: return "🔓"
+    case .migratingPinnedPages: return "🔓"
     }
   }
 }
@@ -306,7 +306,7 @@ public enum Modal: Equatable {
   case setSearchEngine(SearchEngine)
   case displayCapturePermissionPrompt(host: String, share: ModalButton, deny: ModalButton)
   case accountPreferences(PreferencesCategory?)
-  case editLockedUrl(tabID: UUID)
+  case editPinnedUrl(tabID: UUID)
   case askForName
   case quitting
   case archivedWorkspaces
@@ -367,7 +367,7 @@ public enum Modal: Equatable {
     case let (.setSearchEngine(a), .setSearchEngine(b)): return a == b
     case let (.displayCapturePermissionPrompt(a, _, _), .displayCapturePermissionPrompt(b, _, _)): return a == b
     case let (.accountPreferences(a), .accountPreferences(b)): return a == b
-    case let (.editLockedUrl(a), .editLockedUrl(b)): return a == b
+    case let (.editPinnedUrl(a), .editPinnedUrl(b)): return a == b
     case let (.deleteWorkspace(a), .deleteWorkspace(b)): return a == b
     default: return false
     }
@@ -412,7 +412,7 @@ public enum Modal: Equatable {
     case .setSearchEngine: return "Set search engine"
     case .displayCapturePermissionPrompt: return "Request display capture permission"
     case .accountPreferences: return "Account preferences"
-    case .editLockedUrl: return "Edit pinned URL"
+    case .editPinnedUrl: return "Edit pinned URL"
     case .askForName: return "Ask for name"
     case .quitting: return "Quitting"
     case .archivedWorkspaces: return "Archived workspaces"

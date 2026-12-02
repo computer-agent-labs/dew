@@ -14,7 +14,7 @@ extension UISuites {
     s.test("drag: the list scrolls under a page held a moment on its top or bottom edge, not one passing through, and a page picked up low moves the list up by the split screen's drop area, which waits a quarter second",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")
       let app = try ctx.unwrap(adapter.app, "app state")
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")
@@ -160,7 +160,7 @@ extension UISuites {
       await ctx.sleep(0.35)
       let fromTop = mainOrder(long.ws)[2]
       // Read before the pick-up, not taken as 0: the click on the first page leaves "Drop here to lock" (above the
-      // hairline until a page is locked) scrolled past.
+      // hairline until a page is pinned) scrolled past.
       let highUp = offset()
       g = try await pickUp(fromTop)
       ctx.expectEqual(offset() - highUp, 0, "a page high up doesn't move the list")
@@ -290,7 +290,7 @@ extension UISuites {
     s.test("sidebar: a section's New Page button stays on its part's top edge while its pages scroll under it, and a page dragged onto it goes to the top of the pages in view",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")
       let app = try ctx.unwrap(adapter.app, "app state")
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")
@@ -402,7 +402,7 @@ extension UISuites {
     s.test("drag: the Side section's New Page button scrolls Main down for a page coming down onto it and the Side section up for one coming up onto it, the list's bottom zone reaches past its edge, and Main's last pages have none",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")
       let app = try ctx.unwrap(adapter.app, "app state")
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")

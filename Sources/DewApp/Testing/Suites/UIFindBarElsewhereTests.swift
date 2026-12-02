@@ -145,7 +145,7 @@ extension UISuites {
       ctx.onCleanup {
         system.env.setMappingMode(mode)
         for tab in [mainTab, miniTab] { tab.liveState.isFinding = false; tab.liveState.findQuery = "" }
-        mainTab.locked = false
+        mainTab.pinned = false
         if case .popup(let handle, _)? = app.cards.top { app.runtime.closePopup(handle); app.cards.topList.dismissPopup(browserID: handle.id) }
         app.effects.miniWindows.close(tabID: miniTab.id)
       }
@@ -206,12 +206,12 @@ extension UISuites {
       app.effects.miniWindows.close(tabID: miniTab.id)
       try await ctx.waitUntil("mini-window closed", timeout: 3) { d.e2eMiniWindow(tabID: miniID) == nil }
 
-      // 2. Peek: a locked page's target=_blank link.
+      // 2. Peek: a pinned page's target=_blank link.
       try await ctx.env.ensureForeground(w)
       try await ctx.clickRow(d, w, mainID)
       let b = try await ctx.readyBrowser(d, w, mainID)
-      mainTab.locked = true
-      mainTab.lockedURL = mainTab.url
+      mainTab.pinned = true
+      mainTab.pinnedURL = mainTab.url
       @MainActor func peek() -> (any BrowserHandle)? {
         guard case .popup(let handle, _)? = app.cards.top, app.runtime.isPeek(handle) else { return nil }
         return handle

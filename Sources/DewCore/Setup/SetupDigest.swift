@@ -119,7 +119,7 @@ public enum SetupDigest {
 
   static func line(_ page: SetupScope.PageEntry) -> String {
     var marks: [String] = []
-    if page.page.locked { marks.append("pinned") }
+    if page.page.pinned { marks.append("pinned") }
     if page.page.overriddenTitle != nil { marks.append("named by the person") }
     if page.openTwice { marks.append("open twice") }
     let address = clip(page.address, maximumAddress)

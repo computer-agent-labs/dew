@@ -16,7 +16,7 @@ public struct SetupPreviewSpec: Equatable, Sendable {
 
   /// A row of the workspace's pages.
   public indirect enum Item: Hashable, Sendable {
-    case page(icon: Icon, title: String, locked: Bool = false, selected: Bool = false, child: Bool = false)
+    case page(icon: Icon, title: String, pinned: Bool = false, selected: Bool = false, child: Bool = false)
     case folder(icon: String?, name: String, pages: [Item])
     case newPage
   }
@@ -32,14 +32,14 @@ public struct SetupPreviewSpec: Equatable, Sendable {
   /// An accent ring around a part of the app a step sets up, with a badge matching its row on the left.
   public enum Highlight: Hashable, Sendable {
     /// `count`: the workspace tiles it holds (not the rail's "+").
-    case favorites, workspaces(count: Int), locked(rows: Int), folder(at: Int, pages: Int)
+    case favorites, workspaces(count: Int), pinned(rows: Int), folder(at: Int, pages: Int)
 
     /// The row's symbol, on the badge.
     public var badge: String {
       switch self {
       case .favorites: return "star.fill"
       case .workspaces: return "square.stack.3d.up.fill"
-      case .locked: return "dew.pin.fill"
+      case .pinned: return "dew.pin.fill"
       case .folder: return "folder.fill"
       }
     }
@@ -52,7 +52,7 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     /// Where it is with the workspace row (`SetupPreviewSpec.workspaceRow`): the sidebar's parts 52 pt to the left and
     /// as much wider (no column), 2 pt lower (the favorites no longer centre on a tile), the workspaces' ring round the
     /// title, where the row drops from.
-    /// `lineRoom`: what the Locked section's line takes above it (`SetupPreviewSpec.lineRoom(for:)`).
+    /// `lineRoom`: what the Pinned section's line takes above it (`SetupPreviewSpec.lineRoom(for:)`).
     public func rect(row: Bool, lineRoom: CGFloat = 0) -> CGRect {
       guard row else { return columnRect }
       if isWorkspaces { return CGRect(x: 4, y: 151.5, width: 307, height: 43) }
@@ -69,7 +69,7 @@ public struct SetupPreviewSpec: Equatable, Sendable {
         let tiles = CGFloat(max(1, count))
         return CGRect(x: 4, y: 44, width: 48, height: tiles * 38 + (tiles - 1) * 6 + 10)
       // 4 pt clear of the pills and the folder's card on the right, 5 pt short of the page; the folder's ring hugs its card.
-      case let .locked(rows): return CGRect(x: 56, y: 200, width: 255, height: CGFloat(rows) * 40 - 2)
+      case let .pinned(rows): return CGRect(x: 56, y: 200, width: 255, height: CGFloat(rows) * 40 - 2)
       case let .folder(at, pages): return CGRect(x: 56, y: 208 + CGFloat(at) * 40, width: 255, height: 40 + CGFloat(pages) * 40 + 2)
       }
     }
@@ -155,37 +155,37 @@ public struct SetupPreviewSpec: Equatable, Sendable {
   /// picks after it moved along to make room (`SetupPickDrop`). Nil: no drag over a place that takes it.
   public var dropSlot: Int?
   /// The sidebar with the workspace row (Classic sidebar off, as a new account's app is): no workspace column, the
-  /// workspace's icon and name as its title, All workspaces and "+" in the sidebar's foot, and the Locked section as
+  /// workspace's icon and name as its title, All workspaces and "+" in the sidebar's foot, and the Pinned section as
   /// the list has it: its pages without a lock, then its line (`WorkspaceActionsRow`). The sign-in's too.
   public var workspaceRow = false
   /// The workspace column's room in the sidebar (its tiles' pitch and the 8 pt after it), which the row gives the pages.
   public static let workspaceColumnRoom: CGFloat = 52
-  /// The Locked section's line in the list (`WorkspaceActionsRow.height`) and the room above and below it
+  /// The Pinned section's line in the list (`WorkspaceActionsRow.height`) and the room above and below it
   /// (`TabListRowMetrics.actionsRoomBelow`).
-  public static let lockLineHeight: CGFloat = 22
-  public static let lockLineRoomAround: CGFloat = 6
+  public static let pinLineHeight: CGFloat = 22
+  public static let pinLineRoomAround: CGFloat = 6
 
-  /// With the workspace row: where the Locked section's line goes in `items` (right before New Page, under the locked
+  /// With the workspace row: where the Pinned section's line goes in `items` (right before New Page, under the pinned
   /// pages), when there's anything else to be under it.
-  public var lockLineIndex: Int? {
+  public var pinLineIndex: Int? {
     guard workspaceRow, let index = items.firstIndex(of: .newPage),
           items.contains(where: { if case .newPage = $0 { return false } else { return true } }) else { return nil }
     return index
   }
 
-  /// Whether pages are locked above the line.
-  public var locksAboveLine: Bool { (lockLineIndex ?? 0) > 0 }
+  /// Whether pages are pinned above the line.
+  public var pinsAboveLine: Bool { (pinLineIndex ?? 0) > 0 }
 
   /// The room the line takes in the list (at rest, "Drop here to lock" is revealed only on hover or drag).
-  public var lockLineRoom: CGFloat {
-    guard lockLineIndex != nil else { return 0 }
-    return Self.lockLineHeight + 2 * Self.lockLineRoomAround
+  public var pinLineRoom: CGFloat {
+    guard pinLineIndex != nil else { return 0 }
+    return Self.pinLineHeight + 2 * Self.pinLineRoomAround
   }
 
   /// What the line moves a marked part down by: a folder under it, its room; the rest are above it or not in the list.
   public func lineRoom(for highlight: Highlight) -> CGFloat {
-    guard case .folder(let at, _) = highlight, let line = lockLineIndex, at > line else { return 0 }
-    return lockLineRoom
+    guard case .folder(let at, _) = highlight, let line = pinLineIndex, at > line else { return 0 }
+    return pinLineRoom
   }
   /// A white veil over the new page in light (0…1), so the step's ring reads first.
   public var pageVeil: Double = 0
@@ -226,26 +226,26 @@ public struct SetupPreviewSpec: Equatable, Sendable {
 
   // MARK: The example profile
 
-  /// The sign-in's example profile: six favorites, three locked pages, a folder of a trip, a subpage, Airbnb's page. New Page
-  /// right under the locked pages with the Locked section on, last with Classic sidebar on (as the list shows it).
+  /// The sign-in's example profile: six favorites, three pinned pages, a folder of a trip, a subpage, Airbnb's page. New Page
+  /// right under the pinned pages with the Pinned section on, last with Classic sidebar on (as the list shows it).
   @MainActor public static var example: SetupPreviewSpec {
-    guard !LockedSection.isEnabled else { return lockedSectionExample }
-    var spec = lockedSectionExample
+    guard !PinnedSection.isEnabled else { return pinnedSectionExample }
+    var spec = pinnedSectionExample
     spec.items.removeAll { $0 == .newPage }
     spec.items.append(.newPage)
     return spec
   }
 
-  private static let lockedSectionExample = SetupPreviewSpec(
+  private static let pinnedSectionExample = SetupPreviewSpec(
     favorites: ["gmail", "calendar", "slack", "notion", "figma", "spotify"].map { .asset($0) },
     workspaces: ["🏠", "💼", "📚"],
     title: "Home",
     titleIcon: "🏠",
     items: [
-      .page(icon: .asset("chatgpt"), title: "ChatGPT", locked: true),
-      .page(icon: .asset("youtube"), title: "YouTube", locked: true),
-      .page(icon: .asset("pinterest"), title: "Pinterest", locked: true),
-      // New Page right under the locked pages, as in the app (`LockedSection`).
+      .page(icon: .asset("chatgpt"), title: "ChatGPT", pinned: true),
+      .page(icon: .asset("youtube"), title: "YouTube", pinned: true),
+      .page(icon: .asset("pinterest"), title: "Pinterest", pinned: true),
+      // New Page right under the pinned pages, as in the app (`PinnedSection`).
       .newPage,
       .folder(icon: "✈️", name: "Lisbon trip", pages: [
         .page(icon: .asset("airbnb"), title: "Lisbon · Stays · Airbnb", selected: true),
@@ -261,7 +261,7 @@ public struct SetupPreviewSpec: Equatable, Sendable {
 
   // MARK: The user's library
 
-  /// The user's library as the preview shows it: the current workspace's pages (its folders, locked pages and subpages),
+  /// The user's library as the preview shows it: the current workspace's pages (its folders, pinned pages and subpages),
   /// its favorites, the workspaces' icons, and Dew's new page in the page area.
   /// `excludingFavorites`: favorites left out (Pick your apps' own, shown as picks instead).
   @MainActor
@@ -273,9 +273,9 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     let workspaces = ordered.prefix(4).map { workspaceIcon($0) }
     let favorites = library.favorites(for: current).filter { !excluded.contains($0.id) }.prefix(BrowserLibrary.maxFavorites)
       .map { Icon?.some(icon(of: $0)) }
-    // The Locked section (locked pages and locked folders), New Page, then the rest, as the list shows them
-    // (`LockedSection`).
-    var locked: [Item] = [], rest: [Item] = []
+    // The Pinned section (pinned pages and pinned folders), New Page, then the rest, as the list shows them
+    // (`PinnedSection`).
+    var pinned: [Item] = [], rest: [Item] = []
     if let current {
       let primary = current.primaryTab
       for entry in FolderLayout.entries(of: current) {
@@ -287,12 +287,12 @@ public struct SetupPreviewSpec: Equatable, Sendable {
           let pages = sections.flatMap(\.families).flatMap(\.tabs).filter { !$0.isNewPage }.map { page($0, selected: $0 === primary) }
           items.append(.folder(icon: folder.icon, name: folder.name, pages: pages))
         }
-        if LockedSection.holds(entry) { locked += items } else { rest += items }
+        if PinnedSection.holds(entry) { pinned += items } else { rest += items }
       }
     }
     // What fits above the window's bottom edge (the rows start at 200 of 860, 40 each; a folder's card adds a little).
-    // (With Classic sidebar on, as before the Locked section: the list's own order, New Page last.)
-    let items = LockedSection.isEnabled ? fitting(locked + [.newPage] + rest, height: 640) : fitting(locked + rest, height: 600) + [.newPage]
+    // (With Classic sidebar on, as before the Pinned section: the list's own order, New Page last.)
+    let items = PinnedSection.isEnabled ? fitting(pinned + [.newPage] + rest, height: 640) : fitting(pinned + rest, height: 600) + [.newPage]
     return SetupPreviewSpec(favorites: favorites + Array(repeating: nil, count: max(0, BrowserLibrary.maxFavorites - favorites.count)),
                             workspaces: workspaces.isEmpty ? ["🏠"] : Array(workspaces),
                             title: current?.displayTitle ?? "Home",
@@ -303,7 +303,7 @@ public struct SetupPreviewSpec: Equatable, Sendable {
 
   @MainActor
   private static func page(_ tab: BrowserTab, selected: Bool) -> Item {
-    .page(icon: icon(of: tab), title: tab.titleForTabRow, locked: tab.locked, selected: selected, child: tab.isSubTab)
+    .page(icon: icon(of: tab), title: tab.titleForTabRow, pinned: tab.pinned, selected: selected, child: tab.isSubTab)
   }
 
   @MainActor
@@ -364,15 +364,15 @@ public struct SetupPreviewSpec: Equatable, Sendable {
 
   // MARK: What a step marks
 
-  /// Rings (with badges) around where `targets` land in this spec: the workspaces, the favorites, the locked pages at the
+  /// Rings (with badges) around where `targets` land in this spec: the workspaces, the favorites, the pinned pages at the
   /// top of the list, the first folder.
   public func highlights(for targets: Set<SetupImportTarget>) -> [Highlight] {
     var out: [Highlight] = []
     if targets.contains(.workspaces) { out.append(.workspaces(count: workspaces.count)) }
     if targets.contains(.favorites) { out.append(.favorites) }
-    if targets.contains(.lockedPages) {
-      let locked = items.prefix { if case .page(_, _, true, _, _) = $0 { return true } else { return false } }.count
-      if locked > 0 { out.append(.locked(rows: locked)) }
+    if targets.contains(.pinnedPages) {
+      let pinned = items.prefix { if case .page(_, _, true, _, _) = $0 { return true } else { return false } }.count
+      if pinned > 0 { out.append(.pinned(rows: pinned)) }
     }
     if targets.contains(.folders), let index = items.firstIndex(where: { if case .folder = $0 { return true } else { return false } }),
        case .folder(_, _, let pages) = items[index] {
@@ -388,7 +388,7 @@ public struct SetupPreviewSpec: Equatable, Sendable {
   public func showingArticle(title: String, icon: Icon) -> SetupPreviewSpec {
     func deselected(_ item: Item) -> Item {
       switch item {
-      case let .page(icon, title, locked, _, child): return .page(icon: icon, title: title, locked: locked, selected: false, child: child)
+      case let .page(icon, title, pinned, _, child): return .page(icon: icon, title: title, pinned: pinned, selected: false, child: child)
       case let .folder(icon, name, pages): return .folder(icon: icon, name: name, pages: pages.map(deselected))
       case .newPage: return .newPage
       }

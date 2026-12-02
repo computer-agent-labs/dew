@@ -28,7 +28,7 @@ final class E2EShellAdapter: E2EShellDriving {
 
   static func snapshot(_ t: BrowserTab) -> E2ETabSnapshot {
     E2ETabSnapshot(id: t.id.uuidString, title: t.overriddenTitle ?? t.title ?? "", url: t.url, parentID: t.parent?.id.uuidString,
-                   area: t.displayInSideView ? .side : .main, isLocked: t.locked,
+                   area: t.displayInSideView ? .side : .main, isPinned: t.pinned,
                    isLoading: t.liveState.isLoading)
   }
 
@@ -47,10 +47,10 @@ final class E2EShellAdapter: E2EShellDriving {
 
   func e2eTreeContext() -> E2ETreeContext {
     var c = E2ETreeContext()
-    // The Locked section's order only with it on (Classic sidebar off); main's "Keep locked pages on top" otherwise.
-    let section = app?.preferences.lockedSectionEnabled ?? false
-    c.checksLockedSection = section
-    c.orderedLockedTabList = !section && (app?.preferences.orderedLockedTabList ?? false)
+    // The Pinned section's order only with it on (Classic sidebar off); main's "Keep pinned pages on top" otherwise.
+    let section = app?.preferences.pinnedSectionEnabled ?? false
+    c.checksPinnedSection = section
+    c.orderedPinnedTabList = !section && (app?.preferences.orderedPinnedTabList ?? false)
     if let list = app?.dragController.tabList, list.table != nil, app?.sidebar.tabDrag == nil {
       c.renderedTabRows = list.rows.compactMap { $0.tab?.id.uuidString }
       c.renderedWorkspaceID = library?.currentWorkspace?.id.uuidString
@@ -281,7 +281,7 @@ final class E2EShellAdapter: E2EShellDriving {
     case .newWorkspaceButton: return "newWorkspaceButton"
     case .emptyArea: return "emptyArea"
     case .createPage: return "createPage"
-    case .lockedSection: return "lockedSection"
+    case .pinnedSection: return "lockedSection"
     case .favorites: return "applets"
     case .folder: return "folder"
     }

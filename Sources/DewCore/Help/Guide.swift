@@ -17,7 +17,7 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
   /// What Dew Agent would do if the person chose Do it for me ("Lock this page"), with its own tools and cards; nil
   /// when a guide is for finding something, not doing it. The card offers Do it for me only with it.
   public var doItForMe: String?
-  /// The one Dew command Do it for me runs itself, straight away, with no turn of Dew Agent's in between ("lockMainPage"):
+  /// The one Dew command Do it for me runs itself, straight away, with no turn of Dew Agent's in between ("pinMainPage"):
   /// through Dew Agent's own `run`, so the chat's refusal, `DewAgentAppTiers` and `DewAgentPolicy` check it, and the step gets
   /// its line with Undo in the chat. Only bundled guides have one, of tier 1 or Show (`problems`). Nil: Do it for me
   /// hands the guide back to Dew Agent, which does it with its tools (a workspace needs a name, a side page a page).
@@ -35,8 +35,8 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
     public var note: String
     /// When the step is done (`GuideCondition`). Checked as the step starts too: one that already holds is skipped.
     public var until: String
-    /// What the card says instead when the step's condition already holds as it starts, or would (a page already locked
-    /// isn't asked to be locked: that click would unlock it). The card shows it with its ✓, then moves on.
+    /// What the card says instead when the step's condition already holds as it starts, or would (a page already pinned
+    /// isn't asked to be pinned: that click would unlock it). The card shows it with its ✓, then moves on.
     public var already: String?
 
     public init(point: String, open: String? = nil, note: String, until: String, already: String? = nil) {
@@ -274,8 +274,8 @@ public enum GuideCondition: Equatable, Sendable {
   case workspaceNamed
   /// The workspace in front's profile changed.
   case profileChanged
-  /// The page in front became locked during the step.
-  case pageLocked
+  /// The page in front became pinned during the step.
+  case pagePinned
   /// The anchor is on screen (`{front}` allowed): for what shows on hover, like a row's lock.
   case shown(String)
   /// A setting's value changed (`DewSettings` key).
@@ -300,7 +300,7 @@ public enum GuideCondition: Equatable, Sendable {
     case "workspace.added": return .success(.workspaceAdded)
     case "workspace.named": return .success(.workspaceNamed)
     case "workspace.profileChanged": return .success(.profileChanged)
-    case "page.locked": return .success(.pageLocked)
+    case "page.locked": return .success(.pagePinned)
     case "shortcut.changed": return .success(.shortcutChanged)
     case "next": return .success(.next)
     default: break
@@ -337,7 +337,7 @@ public struct GuideState: Equatable, Sendable {
   public var commandBarOpen = false
   public var frontPage: String?
   public var frontPageAddress: String?
-  public var frontPageLocked = false
+  public var frontPagePinned = false
   public var sidePageOpen = false
   public var sidePageFilled = false
   public var workspaceCount = 0
@@ -370,7 +370,7 @@ public struct GuideState: Equatable, Sendable {
       guard workspace == start.workspace, start.workspaceName?.isEmpty ?? true, let name = workspaceName else { return false }
       return !name.isEmpty
     case .profileChanged: return workspace == start.workspace && workspaceProfile != start.workspaceProfile
-    case .pageLocked: return frontPageLocked && !start.frontPageLocked && frontPage == start.frontPage
+    case .pagePinned: return frontPagePinned && !start.frontPagePinned && frontPage == start.frontPage
     case .shown(let anchor): return isShown(anchor)
     case .settingChanged(let key): return settings[key] != start.settings[key]
     case .shortcutChanged: return shortcutsRevision != start.shortcutsRevision
@@ -385,7 +385,7 @@ public struct GuideState: Equatable, Sendable {
     case .commandBarOpen: return commandBarOpen
     case .sidePageOpen(let filled): return sidePageOpen && (!filled || sidePageFilled)
     case .shown(let anchor): return isShown(anchor)
-    // A page already locked still gets the step (Next goes on): locking can't have happened before it began.
+    // A page already pinned still gets the step (Next goes on): locking can't have happened before it began.
     default: return false
     }
   }

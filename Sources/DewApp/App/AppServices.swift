@@ -145,8 +145,8 @@ final class AppServices {
   /// Tiny snapshot of pre-fetched `appState` rows from `LaunchPrefetch` so `PreparedRows` is freed immediately after
   /// `init` while `start()` avoids synchronous SQLite reads for startup flags. Cleared at the end of `start()`.
   @ObservationIgnored private var initialAppState: [String: String?]?
-  /// `LockedSection.isEnabled` value under which `SessionStore.loadLibrary` already normalized every workspace.
-  @ObservationIgnored private var normalizedLockedSectionEnabled: Bool?
+  /// `PinnedSection.isEnabled` value under which `SessionStore.loadLibrary` already normalized every workspace.
+  @ObservationIgnored private var normalizedPinnedSectionEnabled: Bool?
 
   /// - Parameter installUserScripts: Pass `false` only when the caller synchronously installs the combined script set
   ///   (for example via `installPasswords`) in the same main-actor turn before any browser is created.
@@ -183,11 +183,11 @@ final class AppServices {
         OnboardingStateStore(userDataDirectory: userDataDirectory).load().completed
       }
     }
-    // Before the library loads: its tidy-up puts the Locked section's pages first only with the section on.
-    LockedSection.isEnabled = Preferences.lockedSectionEnabled(in: defaults)
+    // Before the library loads: its tidy-up puts the Pinned section's pages first only with the section on.
+    PinnedSection.isEnabled = Preferences.pinnedSectionEnabled(in: defaults)
     let library = try SessionStore.loadLibrary(from: database, rows: early?.rows)
     initialAppState = early?.rows?.appStateValues
-    normalizedLockedSectionEnabled = LockedSection.isEnabled
+    normalizedPinnedSectionEnabled = PinnedSection.isEnabled
     LaunchMarks.mark("services.libraryLoaded")
     // A failed tidy-up never stops a launch: the rows wait for the next one.
     try? SessionStore.deleteRowsLeftOut(by: library, in: database, rows: early?.rows)
@@ -306,10 +306,10 @@ final class AppServices {
     LaunchMarks.mark("services.initEnd")
   }
 
-  /// Data from before the Locked section, with it on (Classic sidebar off): its locked pages and folders go
-  /// above the hairline. The folders once (a folder holding locked and unlocked pages is split), the first time the
-  /// section is on on this Mac; a locked subpage of an unlocked page every launch. With Classic sidebar on, nothing is
-  /// touched, and the one-time update waits for the first time it's turned off (`AppServices.lockedSectionSwitched`).
+  /// Data from before the Pinned section, with it on (Classic sidebar off): its pinned pages and folders go
+  /// above the hairline. The folders once (a folder holding pinned and unpinned pages is split), the first time the
+  /// section is on on this Mac; a pinned subpage of an unpinned page every launch. With Classic sidebar on, nothing is
+  /// touched, and the one-time update waits for the first time it's turned off (`AppServices.pinnedSectionSwitched`).
   static let saveFailureToastID = "session.saveFailed"
 
   /// The toast for a save that didn't go through (`SessionStore.onSaveFailure`, once per streak): sticky, in the active
@@ -346,11 +346,11 @@ final class AppServices {
     return session.readAppState(key)
   }
 
-  func settleLockedSection(alreadyNormalized: Bool = false) {
-    // Classic sidebar: only side pages let go of a pin they can't have (`LockedSection.repair`).
-    guard LockedSection.isEnabled else { return actions.repairLockedSections() }
-    let migrated = readLaunchAppState(AppStateKey.didMigrateLockedSection) != nil
-    actions.repairLockedSections(migrating: !migrated)
+  func settlePinnedSection(alreadyNormalized: Bool = false) {
+    // Classic sidebar: only side pages let go of a pin they can't have (`PinnedSection.repair`).
+    guard PinnedSection.isEnabled else { return actions.repairPinnedSections() }
+    let migrated = readLaunchAppState(AppStateKey.didMigratePinnedSection) != nil
+    actions.repairPinnedSections(migrating: !migrated)
     if !alreadyNormalized {
       for workspace in library.workspacesArray + library.archivedWorkspacesArray { FolderLayout.normalize(workspace) }
     }
@@ -358,8 +358,8 @@ final class AppServices {
       // Saved before it's marked done: a quit in between would leave the folders as they were for good. A save that
       // didn't go through (a full disk) leaves it to run again next time.
       if session.flushSynchronously() {
-        session.writeAppState(AppStateKey.didMigrateLockedSection, "1")
-        initialAppState?[AppStateKey.didMigrateLockedSection] = "1"
+        session.writeAppState(AppStateKey.didMigratePinnedSection, "1")
+        initialAppState?[AppStateKey.didMigratePinnedSection] = "1"
       }
     }
   }
@@ -374,14 +374,14 @@ final class AppServices {
     }
   }
 
-  /// Classic sidebar flipped: the Locked section comes in (its one-time update of older data the first time, locked pages
+  /// Classic sidebar flipped: the Pinned section comes in (its one-time update of older data the first time, pinned pages
   /// above the line) or goes (nothing moves: the pages stay in the order they have). Every window's list keeps the rows
   /// both sidebars have, and only the rest come or go (`TabListController.keepRowsAcrossSwitch`).
-  func lockedSectionSwitched() {
-    guard LockedSection.isEnabled != preferences.lockedSectionEnabled else { return }
-    LockedSection.isEnabled = preferences.lockedSectionEnabled
-    settleLockedSection()
-    for app in windows.open { app.dragController.tabList?.rebuildForLockedSectionSwitch() }
+  func pinnedSectionSwitched() {
+    guard PinnedSection.isEnabled != preferences.pinnedSectionEnabled else { return }
+    PinnedSection.isEnabled = preferences.pinnedSectionEnabled
+    settlePinnedSection()
+    for app in windows.open { app.dragController.tabList?.rebuildForPinnedSectionSwitch() }
   }
 
   /// Set when cold launch applies `enginePreferences.applyAll()` early before the restored/external browser starts, so
@@ -402,7 +402,7 @@ final class AppServices {
     // Before the first pages load: the engine keeps the values and gives them to every profile once it's ready.
     applyInitialEnginePreferencesIfNeeded()
     let ws = actions.ensureWorkspaceExists()
-    // Quick: always there, nothing in it locked (a Mac on an earlier build may have sent one).
+    // Quick: always there, nothing in it pinned (a Mac on an earlier build may have sent one).
     let quick = actions.ensureQuick()
     if quick.settleQuick() { FolderLayout.normalize(quick) }
     // Agents: always there, after Junk drawer, in a build with agents (`AppExtras`).
@@ -420,11 +420,11 @@ final class AppServices {
           subtitle: ShortcutSentences.quickIntroduced(keys: self?.windows.active?.glyphs(.goToQuick)), icon: "bolt.fill"))
       }
     }
-    LockedSection.isEnabled = preferences.lockedSectionEnabled
-    preferences.onClassicSidebarChange = { [weak self] in self?.lockedSectionSwitched() }
-    let alreadyNormalized = normalizedLockedSectionEnabled == LockedSection.isEnabled
-    normalizedLockedSectionEnabled = nil
-    settleLockedSection(alreadyNormalized: alreadyNormalized)
+    PinnedSection.isEnabled = preferences.pinnedSectionEnabled
+    preferences.onClassicSidebarChange = { [weak self] in self?.pinnedSectionSwitched() }
+    let alreadyNormalized = normalizedPinnedSectionEnabled == PinnedSection.isEnabled
+    normalizedPinnedSectionEnabled = nil
+    settlePinnedSection(alreadyNormalized: alreadyNormalized)
     settleTagShelves()
     if ws.tabs.isEmpty && library.workspaces.count == 1 && readLaunchAppState(AppStateKey.didSeedDefaultWorkspace) == nil {
       session.writeAppState(AppStateKey.didSeedDefaultWorkspace, "1")

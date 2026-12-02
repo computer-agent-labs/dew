@@ -3,31 +3,31 @@ import Foundation
 extension Commands {
   static var customization: [CommandDefinition] {
     [
-      CommandDefinition(.lockMainPage, row: { env in
+      CommandDefinition(.pinMainPage, row: { env in
         let tab = env.context.primaryTab
-        // Nothing is locked in Quick.
+        // Nothing is pinned in Quick.
         let inQuick = env.context.currentWorkspace?.isQuick == true
         return CommandRow(title: "Pin page", subtitle: inQuick ? quickRefusal : tab?.commandSubtitle, icon: .symbol("dew.pin.fill"),
-                          disabled: tab == nil || tab?.isLocked == true || inQuick,
+                          disabled: tab == nil || tab?.isPinned == true || inQuick,
                           category: .customization, keywords: "pin pinned unpin tab lock unlock locked", priority: .medium)
       }) { inv in
         inv.withSelectionTarget(.primaryTab) { target in
           switch target {
-          case .selection(let ids): inv.context.setTabLocked(ids, locked: true)
-          case .tab(let id): if inv.context.tab(id)?.isLocked == false { inv.context.setTabLocked([id], locked: true) }
+          case .selection(let ids): inv.context.setTabPinned(ids, pinned: true)
+          case .tab(let id): if inv.context.tab(id)?.isPinned == false { inv.context.setTabPinned([id], pinned: true) }
           }
         }
       },
 
-      CommandDefinition(.unlockMainPage, row: { env in
+      CommandDefinition(.unpinMainPage, row: { env in
         let tab = env.context.primaryTab
-        return CommandRow(title: "Unpin page", subtitle: tab?.commandSubtitle, icon: .symbol("dew.pin.slash.fill"), disabled: tab == nil || tab?.isLocked == false,
+        return CommandRow(title: "Unpin page", subtitle: tab?.commandSubtitle, icon: .symbol("dew.pin.slash.fill"), disabled: tab == nil || tab?.isPinned == false,
                           category: .customization, keywords: "pin pinned unpin tab lock unlock locked", priority: .medium)
       }) { inv in
         inv.withSelectionTarget(.primaryTab) { target in
           switch target {
-          case .selection(let ids): inv.context.setTabLocked(ids, locked: false)
-          case .tab(let id): if inv.context.tab(id)?.isLocked == true { inv.context.setTabLocked([id], locked: false) }
+          case .selection(let ids): inv.context.setTabPinned(ids, pinned: false)
+          case .tab(let id): if inv.context.tab(id)?.isPinned == true { inv.context.setTabPinned([id], pinned: false) }
           }
         }
       },
@@ -85,40 +85,40 @@ extension Commands {
         inv.withSelectionTarget(.primaryTab) { target in target.tabIDs.forEach(inv.context.removeSubtab) }
       },
 
-      CommandDefinition(.lockSidePage, row: { env in
+      CommandDefinition(.pinSidePage, row: { env in
         let tab = env.context.secondaryTab
         let inQuick = env.context.currentWorkspace?.isQuick == true
-        // Side pages can't be pinned (`LockedSection.canPin`): a pair is pinned through its main page.
+        // Side pages can't be pinned (`PinnedSection.canPin`): a pair is pinned through its main page.
         let inSide = tab?.canPin == false
         return CommandRow(title: "Pin side page", subtitle: inQuick ? quickRefusal : inSide ? sideRefusal : tab?.commandSubtitle,
-                          icon: .symbol("dew.pin.fill"), disabled: tab == nil || tab?.isLocked == true || inQuick || inSide,
+                          icon: .symbol("dew.pin.fill"), disabled: tab == nil || tab?.isPinned == true || inQuick || inSide,
                           shiftOption: true, category: .customization, keywords: "pin pinned unpin tab lock unlock locked", priority: .medium)
       }) { inv in
         inv.withSelectionTarget(.secondaryTab) { target in
           switch target {
-          case .selection(let ids): inv.context.setTabLocked(ids, locked: true)
+          case .selection(let ids): inv.context.setTabPinned(ids, pinned: true)
           case .tab(let id):
-            if inv.context.tab(id)?.isLocked == true {
+            if inv.context.tab(id)?.isPinned == true {
               inv.context.showToast(ToastRequest(title: "Did you mean unpin?", importance: .critical, sentiment: .negative, primary: false))
             } else {
-              inv.context.setTabLocked([id], locked: true)
+              inv.context.setTabPinned([id], pinned: true)
             }
           }
         }
       },
 
-      CommandDefinition(.unlockSidePage, row: { env in
+      CommandDefinition(.unpinSidePage, row: { env in
         let tab = env.context.secondaryTab
-        // As Unlock main page: unavailable with no side page, or one that isn't locked.
-        return CommandRow(title: "Unpin side page", subtitle: tab?.commandSubtitle, icon: .symbol("dew.pin.slash.fill"), disabled: tab == nil || tab?.isLocked == false,
+        // As Unlock main page: unavailable with no side page, or one that isn't pinned.
+        return CommandRow(title: "Unpin side page", subtitle: tab?.commandSubtitle, icon: .symbol("dew.pin.slash.fill"), disabled: tab == nil || tab?.isPinned == false,
                           shiftOption: true, category: .customization, keywords: "pin pinned unpin tab lock unlock locked", priority: .medium)
       }) { inv in
         inv.withSelectionTarget(.secondaryTab) { target in
           switch target {
-          case .selection(let ids): inv.context.setTabLocked(ids, locked: false)
+          case .selection(let ids): inv.context.setTabPinned(ids, pinned: false)
           case .tab(let id):
-            if inv.context.tab(id)?.isLocked == true {
-              inv.context.setTabLocked([id], locked: false)
+            if inv.context.tab(id)?.isPinned == true {
+              inv.context.setTabPinned([id], pinned: false)
             } else {
               inv.context.showToast(ToastRequest(title: "Did you mean pin?", importance: .critical, sentiment: .negative, primary: false))
             }
@@ -595,7 +595,7 @@ extension Commands {
                    keywords: "mini window mini-window close", priority: .low, fixedShortcut: env.shortcuts.hintShortcut(for: .doneMainPage))
       }) { inv in
         guard let tabID = inv.env.poppedOutActiveTab else { return }
-        // As D there: a favorite or a locked page goes back to the main window instead.
+        // As D there: a favorite or a pinned page goes back to the main window instead.
         inv.env.markDone(.tab(tabID), source: .commandLine)
       },
 

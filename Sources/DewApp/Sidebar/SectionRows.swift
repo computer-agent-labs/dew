@@ -207,7 +207,7 @@ final class SectionLabel: NSView {
 /// "New Page" / "New Side Page" (Rows/TabListRowsViews.swift's `CreatePageButtonView`, in AppKit): a pill-tall row 2 pt
 /// in from top and bottom, ＋ (15 pt medium in a 15 pt column) then the name in secondary, at 80 % until hovered;
 /// hovered, the ＋ takes the accent (accentAlt in Side) and the row its colour at 10 % (r10); 0.2 s ease between. Its
-/// keys in a tooltip on its right. With the Locked section (Classic sidebar off) it's always there, reads "New Main Page"
+/// keys in a tooltip on its right. With the Pinned section (Classic sidebar off) it's always there, reads "New Main Page"
 /// next to a Side section, stays while a page is dragged and is lit when it's the drop's target with no slot to show;
 /// with Classic sidebar on, as before: hidden during a drag and when the section already holds a fresh New Page.
 @MainActor
@@ -283,7 +283,7 @@ final class CreatePageRow: NSView, HoversUnderModal {
       _ = self.app.sidebar.isDragging
       _ = self.app.palette.accent
       _ = self.app.palette.accentAlt
-      _ = self.app.preferences.lockedSectionEnabled
+      _ = self.app.preferences.pinnedSectionEnabled
       _ = self.app.currentWorkspace
       _ = self.shownWorkspace?.secondaryTabs.isEmpty
       _ = self.app.sidebar.tabDrag?.hoveredTarget
@@ -329,7 +329,7 @@ final class CreatePageRow: NSView, HoversUnderModal {
 
   /// What layout shows, read in `readState` (never in `layout`).
   private struct Shown: Equatable {
-    /// Classic sidebar on: no Locked section, the button as it was before it.
+    /// Classic sidebar on: no Pinned section, the button as it was before it.
     var classicSidebar = true
     var hasSidePages = false
     /// The drag's target with no slot to show (its list has no other page): the button itself is where the page goes.
@@ -352,7 +352,7 @@ final class CreatePageRow: NSView, HoversUnderModal {
 
   private func readState() {
     let drag = app.sidebar.tabDrag
-    let now = Shown(classicSidebar: !app.preferences.lockedSectionEnabled,
+    let now = Shown(classicSidebar: !app.preferences.pinnedSectionEnabled,
                     hasSidePages: shownWorkspace?.secondaryTabs.isEmpty == false,
                     lit: section.map { drag?.hoveredTarget == .createPage($0) && drag?.draggedPosition == nil } ?? false,
                     dragging: app.sidebar.isDragging, freshPage: hasFreshNewPage,

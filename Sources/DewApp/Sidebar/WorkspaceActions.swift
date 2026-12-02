@@ -35,14 +35,14 @@ final class WorkspaceActions: NSView {
       needsLayout = true
     }
   }
-  /// The lock the line starts with while pages are above it (`LockLineMark`), and the drag's hint in its place
-  /// (`LockDropHint`).
-  private let lockMark: LockLineMark
-  private let dropHint = LockDropHint()
+  /// The lock the line starts with while pages are above it (`PinLineMark`), and the drag's hint in its place
+  /// (`PinDropHint`).
+  private let pinMark: PinLineMark
+  private let dropHint = PinDropHint()
 
   init(app: AppState) {
     self.app = app
-    lockMark = LockLineMark(app: app)
+    pinMark = PinLineMark(app: app)
     super.init(frame: .zero)
     ToolTipLane.mark(self)  // `WorkspaceActionsRow`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
     wantsLayer = true
@@ -51,7 +51,7 @@ final class WorkspaceActions: NSView {
     layer?.addSublayer(wave.layer)
     addSubview(broom)
     addSubview(clear)
-    addSubview(lockMark)
+    addSubview(pinMark)
     addSubview(dropHint)
     broom.action = { [weak self] in
       guard let self, let ws = self.workspace ?? self.app.currentWorkspace else { return }
@@ -164,9 +164,9 @@ final class WorkspaceActions: NSView {
   /// What the line shows (WorkspaceActionsRow's inputs), worked out as it uses them.
   private struct Shown: Equatable {
     var workspace: UUID?
-    /// The Locked section setting (Classic sidebar off), and with it.
-    var lockedSectionSetting = false
-    var lockedSection = false
+    /// The Pinned section setting (Classic sidebar off), and with it.
+    var pinnedSectionSetting = false
+    var pinnedSection = false
     /// No hover: a drag, the row's panel over the line, or the sidebar away.
     var endsHover = false
     /// A page dragged from under the line: "Drop above to lock" in its place, lit while it's the target.
@@ -194,8 +194,8 @@ final class WorkspaceActions: NSView {
     var shown = Shown()
     shown.accent = app.palette.accent
     shown.frame = app.palette.background
-    shown.lockedSectionSetting = app.preferences.lockedSectionEnabled
-    shown.lockedSection = shown.lockedSectionSetting
+    shown.pinnedSectionSetting = app.preferences.pinnedSectionEnabled
+    shown.pinnedSection = shown.pinnedSectionSetting
     shown.endsHover = app.sidebar.isDragging || app.workspaceRow.coversActionsRow || !app.layout.sidebarVisible
     shown.order = ButtonLayout.spacedOut(app.preferences.buttonLayout.items(.sidebarActions).filter { item in
       switch item {
@@ -213,13 +213,13 @@ final class WorkspaceActions: NSView {
     })
     guard let ws = workspace ?? app.currentWorkspace else { return shown }
     shown.workspace = ws.id
-    // (Not in Quick: nothing is locked there.)
-    if let drag = app.sidebar.tabDrag, shown.lockedSection, !ws.isQuick, !SidebarRowsBuilder.startsAboveHairline(drag) {
+    // (Not in Quick: nothing is pinned there.)
+    if let drag = app.sidebar.tabDrag, shown.pinnedSection, !ws.isQuick, !SidebarRowsBuilder.startsAboveHairline(drag) {
       shown.dropHint = true
-      shown.dropHintTargeted = drag.hoveredTarget == .lockedSection
+      shown.dropHintTargeted = drag.hoveredTarget == .pinnedSection
     }
-    // Clear closes the unlocked pages under the line, the split screen's too (`LockedSection.clearTargets`).
-    shown.clearEnabled = ws.tabs.contains(where: LockedSection.isClearTarget)
+    // Clear closes the unpinned pages under the line, the split screen's too (`PinnedSection.clearTargets`).
+    shown.clearEnabled = ws.tabs.contains(where: PinnedSection.isClearTarget)
     // Junk drawer's broom is Organize.
     if let tidy = AppExtras.sidebar?.tidy(ws, app: app) {
       shown.showsBroom = true
@@ -227,15 +227,15 @@ final class WorkspaceActions: NSView {
       shown.organizes = ws.isQuick
       shown.canTidy = tidy.canTidy
     }
-    shown.pagesAbove = shown.lockedSection && LockedSection.isShown(in: ws)
+    shown.pagesAbove = shown.pinnedSection && PinnedSection.isShown(in: ws)
     return shown
   }
 
-  /// The row's and its buttons' words to accessibility (unnamed with Classic sidebar on, as before the Locked section).
+  /// The row's and its buttons' words to accessibility (unnamed with Classic sidebar on, as before the Pinned section).
   private func syncLabels() {
     syncOwnChips()
-    setAccessibilityLabel(shown.lockedSectionSetting ? "Pinned pages are above this line" : "")
-    clear.setAccessibilityHelp(shown.lockedSectionSetting ? "Closes this workspace's unpinned pages. Pinned pages, above the line, stay."
+    setAccessibilityLabel(shown.pinnedSectionSetting ? "Pinned pages are above this line" : "")
+    clear.setAccessibilityHelp(shown.pinnedSectionSetting ? "Closes this workspace's unpinned pages. Pinned pages, above the line, stay."
                                                           : "Closes this workspace's unpinned pages.")
     broom.setAccessibilityLabel(shown.organizes ? (shown.tidying ? "Organizing" : "Organize") : (shown.tidying ? "Tidying" : "Tidy"))
     broom.setAccessibilityHelp(shown.organizes
@@ -270,7 +270,7 @@ final class WorkspaceActions: NSView {
       dropHint.isHidden = false
       dropHint.frame = bounds
       dropHint.show(targeted: shown.dropHintTargeted, accent: shown.accent)
-      for view in [broom, clear, lockMark] as [NSView] + Array(ownChips.values) { view.isHidden = true }
+      for view in [broom, clear, pinMark] as [NSView] + Array(ownChips.values) { view.isHidden = true }
       // The hint takes the wave's and the broom's place: they're made again after the drag (the wave draws in again if
       // Tidy still works; a plain line if it finished meanwhile, with no ring-down).
       wave.layer.isHidden = true
@@ -315,16 +315,16 @@ final class WorkspaceActions: NSView {
     for view in [clear, broom] + Array(ownChips.values) { view.isHidden = !placed.contains(ObjectIdentifier(view)) }
     let buttonsStart = x
     // Tidy and Clear's width (`onGeometryChange` on their `HStack`): the list keeps them out of the hover that reveals
-    // "Drop here to lock" (`TabListController.lockDropAreaHoverTarget`). Not observed (`@ObservationIgnored`).
+    // "Drop here to lock" (`TabListController.pinDropAreaHoverTarget`). Not observed (`@ObservationIgnored`).
     let buttonsWidth = trailing - buttonsStart
     if abs(app.sidebar.actionsButtonsWidth - buttonsWidth) > 0.5 { app.sidebar.actionsButtonsWidth = buttonsWidth }
     // With pages above it the line starts with the lock, in a favicon's box, 7 pt in; the line 6 pt after it.
     let above = shown.pagesAbove
-    lockMark.isHidden = !above
+    pinMark.isHidden = !above
     var lineStart = leading + 7
     if above {
-      lockMark.frame = CGRect(x: leading + 7, y: 0, width: Metrics.faviconSize, height: height)
-      lineStart = lockMark.frame.maxX + 6
+      pinMark.frame = CGRect(x: leading + 7, y: 0, width: Metrics.faviconSize, height: height)
+      lineStart = pinMark.frame.maxX + 6
     }
     let lineEnd = buttonsStart - 8
     let lineFrame = CGRect(x: lineStart, y: 0, width: max(0, lineEnd - lineStart), height: height)

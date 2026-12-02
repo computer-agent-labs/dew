@@ -16,7 +16,7 @@ import DewCore
 /// secondary 80 %) and its chips (the profile, In another window: 16 pt capsules, 8 pt glyph, 10.5 pt medium), 15 pt
 /// in, 12 above and 10 below; then its pages 8 pt in, 2 apart, 10 under the last: 32 pt page rows (the favicon 15 pt
 /// r3.2, 8 pt, the title 13 pt at primary 82 %; a subpage 16 pt further in, a page in a folder 14; the mini-window's
-/// mark and the lock at the end; no fill of their own, hovered or shown: no page shows as picked), folder rows (30 pt +
+/// mark and the pin at the end; no fill of their own, hovered or shown: no page shows as picked), folder rows (30 pt +
 /// 4), dividers and the Side label (24 pt + 4, 12 pt semibold), or a placeholder. One card is raised (easeOut 0.15):
 /// the one under the pointer, else the keys' card, else the window's own workspace's; its whole fill (a white 5.5 %
 /// lift in the dark), the rows' emboss and a 7 pt shadow 3 pt down; the others at 60 % / 55 % dark with a 0.5 pt
@@ -2067,7 +2067,7 @@ extension WorkspaceOverviewSheet {
   }
 
   /// A page's row (`WorkspaceOverviewPageRow`): its icon and title (16 pt further in for a subpage, 14 in a folder), the
-  /// mini-window's mark (11 pt, "In a mini-window") and the lock (10 pt) at the end, 8 pt apart, 8 pt in, 32 pt; no fill
+  /// mini-window's mark (11 pt, "In a mini-window") and the pin (10 pt) at the end, 8 pt apart, 8 pt in, 32 pt; no fill
   /// of its own, hovered or shown (the card is what rises), nor a dimming while held, except the search's keyed match (the
   /// accent at 25 %, selected to accessibility). A click on a row matching the search opens its page; on any other row,
   /// its workspace as it was left (`state.open(_:matchesSearch:)`); a 4 pt move starts its drag (`WorkspaceOverviewState.beginDrag`, which follows the pointer from there); its menu's
@@ -2084,7 +2084,7 @@ extension WorkspaceOverviewSheet {
     private let title = Label(labelWithString: "")
     private let pip = WorkspaceOverviewSheet.still()
     private let pipHost = PassThrough()
-    private let lock = WorkspaceOverviewSheet.still()
+    private let pin = WorkspaceOverviewSheet.still()
     /// The search's keys (or the pointer) are on this page (`state.highlightedPage`, a matching row): the accent at 25 %
     /// behind it, the row's own rounded rect (`Metrics.tabRowCornerRadius`), at once (`.animation(nil, value:)`: a fill
     /// fading in behind the pointer read as lag).
@@ -2112,7 +2112,7 @@ extension WorkspaceOverviewSheet {
       layer?.addSublayer(highlight)
       layer?.addSublayer(favicon)
       layer?.addSublayer(pip)
-      layer?.addSublayer(lock)
+      layer?.addSublayer(pin)
       emoji.font = .systemFont(ofSize: 13)
       title.lineBreakMode = .byTruncatingTail
       title.maximumNumberOfLines = 1
@@ -2156,7 +2156,7 @@ extension WorkspaceOverviewSheet {
       var faviconLoading = false
       /// No icon: the picked app icon's Dew mark (`DewMarkImage`).
       var markPick: String?
-      var locked = false
+      var pinned = false
       var poppedOut = false
       /// The search's keys are on this page (shown only on a matching row).
       var keyed = false
@@ -2164,7 +2164,7 @@ extension WorkspaceOverviewSheet {
 
     private static func read(_ tab: BrowserTab, state: WorkspaceOverviewState) -> Looks {
       var looks = Looks(dragged: state.dragging?.tabID == tab.id, title: WorkspaceOverview.title(of: tab), host: tab.url?.host(),
-                        emoji: tab.liveState.pageReport?.emoji, locked: tab.locked, poppedOut: tab.liveState.miniWindowID != nil,
+                        emoji: tab.liveState.pageReport?.emoji, pinned: tab.pinned, poppedOut: tab.liveState.miniWindowID != nil,
                         // Its own flag (`pageFlag`), so the highlight moving re-reads the two rows it moved between, not
                         // every row.
                         keyed: state.pageFlag(tab.id).highlighted)
@@ -2194,7 +2194,7 @@ extension WorkspaceOverviewSheet {
     private func updateAccessibility() {
       var parts = [looks.title]
       if let host = looks.host, !host.isEmpty { parts.append(host) }
-      if looks.locked { parts.append("pinned") }
+      if looks.pinned { parts.append("pinned") }
       if row?.isSubpage == true { parts.append("subpage") }
       setAccessibilityLabel(parts.joined(separator: ", "))
       // `.accessibilityAddTraits(highlighted ? .isSelected : [])`.
@@ -2219,13 +2219,13 @@ extension WorkspaceOverviewSheet {
       let size = Metrics.faviconSize
       let x0: CGFloat = 8 + (row?.isSubpage == true ? 16 : 0) + (row?.folderID != nil ? 14 : 0)
       layoutFavicon(CGRect(x: x0, y: midY - size / 2, width: size, height: size), appearance: appearance, scale: scale)
-      // From the end: the lock, the mini-window's mark, 8 pt apart (and 8 before the Spacer).
+      // From the end: the pin, the mini-window's mark, 8 pt apart (and 8 before the Spacer).
       var right = bounds.width - 8
-      lock.isHidden = !looks.locked
-      if looks.locked {
-        let w = WorkspaceOverviewSheet.place(lock, symbol: "dew.pin.fill", pointSize: 10, weight: .regular, color: .secondaryLabelColor, x: 0, midY: midY,
+      pin.isHidden = !looks.pinned
+      if looks.pinned {
+        let w = WorkspaceOverviewSheet.place(pin, symbol: "dew.pin.fill", pointSize: 10, weight: .regular, color: .secondaryLabelColor, x: 0, midY: midY,
                                             appearance: appearance, scale: scale)
-        lock.frame.origin.x = right - w
+        pin.frame.origin.x = right - w
         right -= w + 8
       }
       let poppedOut = looks.poppedOut

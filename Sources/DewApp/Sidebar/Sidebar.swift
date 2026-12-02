@@ -35,7 +35,7 @@ final class Sidebar: NSView {
   /// The page column's parts as one frame (`TabColumnView`'s `.hintAnchor(.sidebarParts)`): the tour's sidebar step
   /// rings them, top to bottom.
   private let hintParts = HintAnchorSpot()
-  private var lockedObservation: StateObservation?
+  private var pinnedObservation: StateObservation?
   private let favorites: Favorites
   private var observation: StateObservation?
   private var cardObservation: StateObservation?
@@ -50,7 +50,7 @@ final class Sidebar: NSView {
   /// `SidebarContainer`'s placement when last on screen, and whether it was on screen at the last placing.
   private var shownPlacement: Placement?
   private var wasShown = true
-  /// Docking in place (`startDocking`): the panel locked while it shows glides to the docked column, toward these
+  /// Docking in place (`startDocking`): the panel pinned while it shows glides to the docked column, toward these
   /// frames, until `generation`'s landing.
   private struct Docking {
     var panel: CGRect
@@ -260,9 +260,9 @@ final class Sidebar: NSView {
       self?.updateWorkspace()
     })
     // What the layout places (the row, the favorites' room, the fixed Tidy and Clear row and the room under the title, which
-    // follow the Locked section's setting and what's in the list), read here and kept: `layout()` reads only `shown`.
+    // follow the Pinned section's setting and what's in the list), read here and kept: `layout()` reads only `shown`.
     shown = readShown()
-    lockedObservation = StateObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] _ in
+    pinnedObservation = StateObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
       self.shown = self.readShown()
       self.needsLayout = true
@@ -333,11 +333,11 @@ final class Sidebar: NSView {
   /// SidebarView's `titleToActions`: the title's pill 10 pt above the line's 22 pt row (the line 21 pt under the pill, 33
   /// under the title's icon), or Main's label next to a Side section.
   static let titleToActions: CGFloat = 21 - 22 / 2
-  /// SidebarView's `titleToFirstPage`: the title's pill 10 pt above a first locked page's (33 pt icon to icon).
+  /// SidebarView's `titleToFirstPage`: the title's pill 10 pt above a first pinned page's (33 pt icon to icon).
   static let titleToFirstPage: CGFloat = 10
   /// SidebarView's `favoritesToTitle` and `actionsToFirstPage`: the gaps Tips' line from the workspaces crosses the sidebar
   /// in (`HintPresenter.clearHeight`). The favorites 23 pt above the title's pill, so its icon is 33 pt under the pinned
-  /// pages, as far as from the line or the first locked page's icon under it.
+  /// pages, as far as from the line or the first pinned page's icon under it.
   static let favoritesToTitle: CGFloat = 23
   static let actionsToFirstPage: CGFloat = 8
   /// SidebarView's `rowTopExtra`: with the workspace row on, the column 3 pt lower under the top bar (the buttons about
@@ -345,7 +345,7 @@ final class Sidebar: NSView {
   static let rowTopExtra: CGFloat = 3
 
   /// SidebarView's `titleToList(of:)`: the room under the title's pill to the list. 10 pt to the line or to Main's
-  /// label (next to a Side section); 10 pt less the row's own 2 pt above its pill to a first locked page, or to the New
+  /// label (next to a Side section); 10 pt less the row's own 2 pt above its pill to a first pinned page, or to the New
   /// Page button of a workspace without pages, or to its unused New Page in the button's place. From the model, so it
   /// doesn't change when a drag brings Main's label.
   static func titleToList(of workspace: Workspace) -> CGFloat {
@@ -357,7 +357,7 @@ final class Sidebar: NSView {
     // An empty workspace's unused New Page is in its button's place, as far from the title (`loneFreshNewPage`).
     if !hasMain && !hasSide || SidebarRowsBuilder.showsLoneFreshNewPage(workspace) { return toRow }
     if hasMain && hasSide { return titleToActions }
-    return LockedSection.isShown(in: workspace) ? toRow : titleToActions
+    return PinnedSection.isShown(in: workspace) ? toRow : titleToActions
   }
 
   /// The workspace the page column lists: the current one.
@@ -374,15 +374,15 @@ final class Sidebar: NSView {
     Listed(current: app.currentWorkspace?.id, column: Self.columnWorkspace(app)?.id, rowOn: app.workspaceRow.isOn)
   }
 
-  /// What `layout()` reads, read in its observation (`lockedObservation`) and kept.
+  /// What `layout()` reads, read in its observation (`pinnedObservation`) and kept.
   private struct Shown: Equatable {
     var rowOn = false
     var rowFrame = CGRect.zero
     /// The favorites show, and how many there are (their grid's height).
     var showsFavorites = false
     var favoriteCount = 0
-    /// The Locked section (Classic sidebar off), and then the room under the title to the list.
-    var lockedSection = false
+    /// The Pinned section (Classic sidebar off), and then the room under the title to the list.
+    var pinnedSection = false
     var titleToList: CGFloat = 10  // `titleToActions`
     /// Full screen (the floating panel's header has no stoplights' room to slide from).
     var fullScreen = false
@@ -394,9 +394,9 @@ final class Sidebar: NSView {
     let workspace = Self.columnWorkspace(app)
     // With Classic sidebar on, the line with Tidy and Clear is a row above the list, never over the Agents hub's
     // (`TabColumnView.showsActionsAboveList`): its rows are threads, which neither tidies nor clears.
-    // The hub's title then keeps `titleToList` from its list, as with the Locked section.
-    let locked = app.preferences.lockedSectionEnabled || workspace?.isAgents == true
-    var shown = Shown(rowOn: app.workspaceRow.isOn, rowFrame: app.workspaceRow.rowFrame, lockedSection: locked)
+    // The hub's title then keeps `titleToList` from its list, as with the Pinned section.
+    let pinned = app.preferences.pinnedSectionEnabled || workspace?.isAgents == true
+    var shown = Shown(rowOn: app.workspaceRow.isOn, rowFrame: app.workspaceRow.rowFrame, pinnedSection: pinned)
     shown.fullScreen = app.isFullScreen
     if let workspace, app.actions.showsFavorites(in: workspace) {
       shown.favoriteCount = app.library.favorites(for: workspace).count
@@ -404,8 +404,8 @@ final class Sidebar: NSView {
       // menu still pins it).
       shown.showsFavorites = shown.favoriteCount > 0 || !app.preferences.buttonLayout.hides(.addFavorites)
     }
-    // (What `titleToList` reads matters only with the Locked section, so it's read only then.)
-    if locked { shown.titleToList = workspace.map { Self.titleToList(of: $0) } ?? Self.titleToActions }
+    // (What `titleToList` reads matters only with the Pinned section, so it's read only then.)
+    if pinned { shown.titleToList = workspace.map { Self.titleToList(of: $0) } ?? Self.titleToActions }
     return shown
   }
 
@@ -624,8 +624,8 @@ final class Sidebar: NSView {
           if pointerOn { DewToolTipCenter.shared.dismissAll() }
           self.app.sidebar.renamingTabID = nil
           self.app.sidebar.hoveringCleanUp = false
-          self.app.sidebar.hoveringLockDropArea = false
-          self.app.sidebar.hoveringLockDropTooltip = false
+          self.app.sidebar.hoveringPinDropArea = false
+          self.app.sidebar.hoveringPinDropTooltip = false
           // No exit comes when the sidebar slides away from under a still pointer: it would come back grown.
           self.nowPlaying?.setHovering(false)
         }
@@ -661,7 +661,7 @@ final class Sidebar: NSView {
 
   // MARK: Docking in place
 
-  /// The panel, on screen, docks on this change's curve (a hover-shown sidebar locked with the shortcut or its toggle).
+  /// The panel, on screen, docks on this change's curve (a hover-shown sidebar pinned with the shortcut or its toggle).
   private func docksInPlace(_ geometry: ShellGeometry, motion: Animation?) -> Bool {
     guard motion != nil, AnimationPolicy.app.enabled, wasShown, slidingOut == nil, shownPlacement == .floating else { return false }
     return geometry.input.sidebarVisible && geometry.sidebarPanel == nil
@@ -1207,7 +1207,7 @@ final class Sidebar: NSView {
     hintParts.frame = CGRect(x: left, y: top, width: columnWidth, height: max(0, partsEnd - top))
     hintParts.isHidden = !hasWorkspace
     // TabColumnView: the favorites (when shown) and 23 pt, the title (36), then with Classic sidebar on 10 pt, the actions row
-    // (22) and 8 − 2 pt to the list (its rows' pills are 2 pt inside them); with the Locked section, `titleToList` to the
+    // (22) and 8 − 2 pt to the list (its rows' pills are 2 pt inside them); with the Pinned section, `titleToList` to the
     // list.
     if shown.showsFavorites {
       // Centred on the first workspace tile (42 pt to its 38: 2 pt above the tile's top), 23 pt above the title.
@@ -1224,9 +1224,9 @@ final class Sidebar: NSView {
                         animation: layoutMotion)
     rowTitle?.frame = workspaceTitle.frame
     y += Metrics.tabPillHeight
-    // With the Locked section (Classic sidebar off) the line is the list's row (`.actions`), and the title keeps
+    // With the Pinned section (Classic sidebar off) the line is the list's row (`.actions`), and the title keeps
     // `titleToList` from the list; with it on, as before: 10 pt to the fixed row above the list.
-    let lockedSection = shown.lockedSection
+    let pinnedSection = shown.pinnedSection
     // No workspace at all (SidebarView's `if let workspace … else`): no page column (title, line, list, card), only the
     // row's pinned "+" or nothing. (`hasWorkspace` is kept by `updateWorkspace`; the column's workspace is nil only then.)
     let lists = hasWorkspace
@@ -1234,8 +1234,8 @@ final class Sidebar: NSView {
     rowTitle?.isHidden = !lists
     list.isHidden = !lists
     updateCard?.isHidden = !lists
-    actionsRow.isHidden = lockedSection || !lists
-    if lockedSection {
+    actionsRow.isHidden = pinnedSection || !lists
+    if pinnedSection {
       y += shown.titleToList
     } else {
       y += Self.titleToActions

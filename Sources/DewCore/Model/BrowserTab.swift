@@ -18,14 +18,14 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
     didSet {
       if let url, Self.storedURL(url) != url { self.url = Self.storedURL(url) }
       if oldValue != url { touch() }
-      // A page locked while it was a New Page (one made in a locked folder, `BrowserActions.applyLock`) had no address to
-      // keep: its first one is its locked address.
-      if locked, lockedURL == nil, let url, !isNewPage, let oldValue, Self.isNewPageAddress(oldValue.absoluteString) {
-        lockedURL = url
+      // A page pinned while it was a New Page (one made in a pinned folder, `BrowserActions.applyPin`) had no address to
+      // keep: its first one is its pinned address.
+      if pinned, pinnedURL == nil, let url, !isNewPage, let oldValue, Self.isNewPageAddress(oldValue.absoluteString) {
+        pinnedURL = url
       }
       dropVisitNameIfLeft()
       // A page's summary is about the address it was made at: it goes when the page moves to another, however it moves
-      // (a link, a route, the address typed, a bookmark, `dew navigate`, back to a locked address, another Mac), not
+      // (a link, a route, the address typed, a bookmark, `dew navigate`, back to a pinned address, another Mac), not
       // only when a commit reports it (`PageReport.isAbout`).
       if let url, oldValue != url, let report = liveState.pageReport, !report.isAbout(url) {
         report.cancelAll()
@@ -102,19 +102,19 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
       touch()
     }
   }
-  public var locked: Bool = false {
+  public var pinned: Bool = false {
     didSet {
-      guard oldValue != locked else { return }
-      lockChanges &+= 1
+      guard oldValue != pinned else { return }
+      pinChanges &+= 1
       touch()
     }
   }
-  /// Counts the lock's changes (not saved): a lock is the same one while it hasn't changed (`DewAgentLockNaming`).
-  @ObservationIgnored public private(set) var lockChanges = 0
-  public var lockedURL: URL? {
+  /// Counts the lock's changes (not saved): a lock is the same one while it hasn't changed (`DewAgentPinNaming`).
+  @ObservationIgnored public private(set) var pinChanges = 0
+  public var pinnedURL: URL? {
     didSet {
-      if lockedURL?.scheme?.lowercased() == Self.sigmaOSPageScheme { lockedURL = Self.internalURL(lockedURL) }
-      if oldValue != lockedURL { touch() }
+      if pinnedURL?.scheme?.lowercased() == Self.sigmaOSPageScheme { pinnedURL = Self.internalURL(pinnedURL) }
+      if oldValue != pinnedURL { touch() }
     }
   }
   public var collapseChildren: Bool = false { didSet { if oldValue != collapseChildren { touch() } } }
@@ -284,14 +284,14 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   /// `TabRuntime.isPrivate(_:)` also counts a page whose browser is off the record.
   public var isPrivatePage: Bool { workspace.map(\.isPrivate) ?? (privateWorkspaceID != nil) }
 
-  public var canGoBackToLockedURL: Bool {
-    guard locked, let lockedURL, let url else { return false }
-    if lockedURL == url { return false }
-    var lockedComponents = URLComponents(url: lockedURL, resolvingAgainstBaseURL: false)
-    lockedComponents?.fragment = ""
+  public var canGoBackToPinnedURL: Bool {
+    guard pinned, let pinnedURL, let url else { return false }
+    if pinnedURL == url { return false }
+    var pinnedComponents = URLComponents(url: pinnedURL, resolvingAgainstBaseURL: false)
+    pinnedComponents?.fragment = ""
     var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
     components?.fragment = ""
-    return lockedComponents != components
+    return pinnedComponents != components
   }
 
   /// `userFacingTitle`: New Page → override → search terms → page title.

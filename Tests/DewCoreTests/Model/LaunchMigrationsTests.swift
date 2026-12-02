@@ -20,8 +20,8 @@ final class LaunchMigrationsTests: XCTestCase {
   private let folderA = "AAAAAAAA-0000-0000-0000-000000000001", folderB = "AAAAAAAA-0000-0000-0000-000000000002"
   private let folderC = "AAAAAAAA-0000-0000-0000-000000000003"
 
-  /// A profile on disk as the build before the Locked section left it (`v9-tips`): a folder locked on another Mac (its
-  /// live record taken in and left), one unlocked, one locked and then deleted, a page and a favorite with a SigmaOS
+  /// A profile on disk as the build before the Pinned section left it (`v9-tips`): a folder pinned on another Mac (its
+  /// live record taken in and left), one unpinned, one pinned and then deleted, a page and a favorite with a version 1
   /// report, and history.
   private func oldProfile(in directory: URL) throws -> URL {
     let url = directory.appendingPathComponent("Dew.sqlite")
@@ -92,7 +92,7 @@ final class LaunchMigrationsTests: XCTestCase {
       XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT count(*) FROM historyVisit"), 1)
       XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT count(*) FROM liveRecord"), 5, "live records are left as they were")
       // v10 reads the folder records through the key's index, not every live record.
-      let plan = try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + AppDatabase.lockedSectionRecordsSQL).map { $0["detail"] as String }
+      let plan = try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + AppDatabase.pinnedSectionRecordsSQL).map { $0["detail"] as String }
       XCTAssertTrue(plan.contains { $0.hasPrefix("SEARCH liveRecord USING INDEX") }, "\(plan)")
     }
     // The library loads from it as at every launch.

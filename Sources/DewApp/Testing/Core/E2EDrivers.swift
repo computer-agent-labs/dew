@@ -23,7 +23,7 @@ struct E2ETabSnapshot: Sendable, Equatable, Codable {
   var url: URL?
   var parentID: String?
   var area: Area
-  var isLocked: Bool = false
+  var isPinned: Bool = false
   var isLoading: Bool = false
 }
 
@@ -46,9 +46,9 @@ struct E2ETreeContext: Sendable {
   /// Sidebar rows currently rendered for the current workspace (tab ids in display order, dragged placeholder included).
   var renderedTabRows: [String]?
   var renderedWorkspaceID: String?
-  var checksLockedSection = true
-  /// With Classic sidebar on and "Keep locked pages on top": locked tabs first within each sibling group, as before.
-  var orderedLockedTabList = false
+  var checksPinnedSection = true
+  /// With Classic sidebar on and "Keep pinned pages on top": pinned tabs first within each sibling group, as before.
+  var orderedPinnedTabList = false
 }
 
 /// Projection shown during a sidebar drag: where the dragged tab(s) would land.
@@ -108,7 +108,7 @@ struct E2ECommandBarRow: Sendable, Equatable {
   func e2eSplitDropTargetFrame() -> NSRect?
   /// Optional: "+" (new workspace) button frame in window coordinates.
   func e2eNewWorkspaceButtonFrame() -> NSRect?
-  /// Optional: facts for display-order / locked-order invariants.
+  /// Optional: facts for display-order / pinned-order invariants.
   func e2eTreeContext() -> E2ETreeContext
   /// Optional: flush, then read the persisted tree back from disk (E2ETabInvariants 11, persistence).
   func e2eReloadPersistedWorkspaces() async -> [E2EWorkspaceSnapshot]?

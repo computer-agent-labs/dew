@@ -133,7 +133,7 @@ enum UIScenarios {
       let summary: [String: Any] = [
         "workspaces": lib.workspaces.map { ws in
           ["title": ws.title ?? "", "tabs": ws.tabs.count, "children": ws.tabs.filter(\.isSubTab).count,
-           "side": ws.tabs.filter(\.displayInSideView).count, "locked": ws.tabs.filter(\.locked).count,
+           "side": ws.tabs.filter(\.displayInSideView).count, "locked": ws.tabs.filter(\.pinned).count,
            "primary": ws.primaryTab?.url?.absoluteString ?? ""] as [String: Any]
         },
         "current": lib.currentWorkspace?.title ?? "",
@@ -883,16 +883,16 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(800))
       case .toastpinned:
         // The front page pinned: its "Pinned" toast with the pin.
-        if let t = ws?.primaryTab, !t.locked { app.actions.toggleLock(t) }
+        if let t = ws?.primaryTab, !t.pinned { app.actions.togglePin(t) }
         try? await Task.sleep(for: .milliseconds(900))
       case .commandlocked, .commandlockedside:
-        // Lazy Search with "wiki" typed and a field chip locked (⌥ Replace, or ⇧ Side Page): its key down and tinted, as
+        // Lazy Search with "wiki" typed and a field chip pinned (⌥ Replace, or ⇧ Side Page): its key down and tinted, as
         // a double tap of the modifier leaves it. The same in both builds.
         app.openCommandBar?(CommandBarRequest(mode: .search))
         try? await Task.sleep(for: .milliseconds(400))
         for character in "wiki" { UIScenarios.postKey(String(character), window: window) }
         try? await Task.sleep(for: .milliseconds(300))
-        app.commandSystem?.currentLazySearchModel?.toggleLock(self == .commandlocked ? .here : .side)
+        app.commandSystem?.currentLazySearchModel?.togglePin(self == .commandlocked ? .here : .side)
         try? await Task.sleep(for: .milliseconds(500))
       case .commandpalette:
         // ⌘K posted through NSApp: the pipeline consumes it (the menu's ⌘K must not toggle it closed again).
@@ -1379,11 +1379,11 @@ enum UIScenarios {
       case .preferences:
         app.commandSystem?.env.modals.present(.accountPreferences(.general))
       case .peek:
-        // A link from a locked page to another site: Peek over the page.
+        // A link from a pinned page to another site: Peek over the page.
         guard let t = ws?.primaryTab, let b = app.runtime.browser(for: t) as? MockBrowserHandle else { return }
-        t.locked = true
-        t.lockedURL = t.url
-        app.preferences.peekLockedPageLinks = true
+        t.pinned = true
+        t.pinnedURL = t.url
+        app.preferences.peekPinnedPageLinks = true
         b.simulateNavigation(to: URL(string: "https://en.wikipedia.org/wiki/Dew")!, userGesture: true, isRedirect: false)
         try? await Task.sleep(for: .milliseconds(900))
       case .listmodal:
@@ -1560,7 +1560,7 @@ enum UIScenarios {
         }
         switch self {
         case .quickempty, .quickemptyrebound, .quickemptyunbound, .quickemptylive, .quickemptynarrowed, .quickemptywidened:
-          // The reference sidebar: the workspace row and the Locked section (Classic sidebar off), where empty Quick
+          // The reference sidebar: the workspace row and the Pinned section (Classic sidebar off), where empty Quick
           // says what it's for (the workspace column has no line there).
           app.preferences.enableWorkspaceRow = true
           if self == .quickemptylive {
@@ -1612,11 +1612,11 @@ enum UIScenarios {
         }
         try? await Task.sleep(for: .milliseconds(800))
       case .lockedurl:
-        // Edit locked URL with its hint pill (it fades in after 0.5 s).
+        // Edit pinned URL with its hint pill (it fades in after 0.5 s).
         guard let t = ws?.primaryTab else { return }
-        t.locked = true
-        t.lockedURL = t.url
-        app.commandSystem?.env.modals.present(.editLockedUrl(tabID: t.id))
+        t.pinned = true
+        t.pinnedURL = t.url
+        app.commandSystem?.env.modals.present(.editPinnedUrl(tabID: t.id))
         try? await Task.sleep(for: .milliseconds(1200))
       case .wshud:
         // The workspace switcher: the sidebar hidden and ⌘ held.
@@ -1935,7 +1935,7 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(600))
       case .sidebarall, .sidebaralldark, .sidebarhover, .sidebarhoverdark:
         // Every part of the sidebar at once: favorites, the title, pages with subpages, a
-        // locked page, a folder with a loose page and a divider, the Side section and the footer; `…hover` with a row
+        // pinned page, a folder with a loose page and a divider, the Side section and the footer; `…hover` with a row
         // hovered (✓ and ⋯) and two pages selected.
         if self == .sidebaralldark || self == .sidebarhoverdark {
           app.preferences.colorScheme = .dark
@@ -2637,7 +2637,7 @@ enum UIScenarios {
         app.commandSystem?.env.modals.dismiss()
       case .peek:
         app.cards.dismissAllInWindow(closingPopups: true)
-        if let t = app.currentWorkspace?.primaryTab { t.locked = false }
+        if let t = app.currentWorkspace?.primaryTab { t.pinned = false }
       case .hindsightread, .hindsightaddress:
         app.cards.dismissAllInWindow()
         if let t = app.currentWorkspace?.primaryTab, let url = UIScenarios.visitNameTabURL, t.url != url { app.runtime.navigate(t, to: url) }
@@ -2712,7 +2712,7 @@ enum UIScenarios {
         app.updatePalette()
       case .lockedurl:
         app.commandSystem?.env.modals.dismiss()
-        if let t = app.currentWorkspace?.primaryTab { t.locked = false }
+        if let t = app.currentWorkspace?.primaryTab { t.pinned = false }
       case .favorites, .appletopen, .appletsfour, .appletsempty, .appletsone, .appletstwo, .appletsthree:
         DemoContent.clearFavorites(app: app)
       case .appletnumbers:
@@ -3109,8 +3109,8 @@ enum DemoContent {
     _ = add(home, "https://github.com/dewbrowser/pulls", title: "Pull requests", parent: gh)
     _ = add(home, "https://github.com/dewbrowser/issues", title: "Issues", parent: gh)
     let news = add(home, "https://news.ycombinator.com", title: "Hacker News")
-    news.locked = true
-    news.lockedURL = news.url
+    news.pinned = true
+    news.pinnedURL = news.url
     _ = add(home, "https://www.figma.com/file/abc", title: "Figma – Dew Sidebar")
     _ = add(home, "https://calendar.google.com", title: "Google Calendar")
     _ = add(home, "https://www.youtube.com/watch?v=audio", title: "Lo-fi beats to code to")

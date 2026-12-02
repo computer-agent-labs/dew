@@ -526,7 +526,7 @@ public enum HintCatalogue {
 /// Each is done by doing it, in the Playground. Two at once is split screen.
 public enum TourStep: String, Codable, Sendable, CaseIterable {
   /// The sidebar's parts, shown empty in the Playground, each as its dashed drop area with a short line saying what it
-  /// is for. Read, then "Next". Only with the Locked section (Classic sidebar off).
+  /// is for. Read, then "Next". Only with the Pinned section (Classic sidebar off).
   case sidebar
   /// Open Lazy Search and pick the practice page.
   case lazySearch
@@ -554,9 +554,9 @@ public enum TourStep: String, Codable, Sendable, CaseIterable {
   /// The step a tour starts at: the sidebar sections in the person's own workspace, then playable shortcuts.
   public static let first = TourStep.sidebar
 
-  /// How many cards the sidebar step has when it shows its parts one at a time (`TourScript.sidebarPart`). `locked`: the
-  /// sidebar has its Locked section (Classic sidebar off); without it (a new account's sidebar) Pages and Side.
-  public static func sidebarParts(locked: Bool) -> Int { TourScript.sidebarPartList(locked: locked).count }
+  /// How many cards the sidebar step has when it shows its parts one at a time (`TourScript.sidebarPart`). `pinned`: the
+  /// sidebar has its Pinned section (Classic sidebar off); without it (a new account's sidebar) Pages and Side.
+  public static func sidebarParts(pinned: Bool) -> Int { TourScript.sidebarPartList(pinned: pinned).count }
 
   /// A step a ledger kept that this build doesn't have (a tour caught mid-way by an update that changed the steps)
   /// reads as the last card: never a failed read of everything that was learned.
@@ -656,24 +656,24 @@ public enum TourScript {
   /// `row`: the workspaces are a row that opens from the workspace's name (Classic sidebar off), not a column.
   /// The words say what each thing is for, then what to do.
   /// The sidebar step one part at a time: part `index` of `TourStep.sidebarParts`, top to bottom, each ringing its own
-  /// drop area. The areas keep their usual words ("Drop here to pin"); the card says what the part is for. `locked`:
-  /// the sidebar has its Locked section; without it (Classic sidebar on, as a new account starts) the step is Pages
+  /// drop area. The areas keep their usual words ("Drop here to pin"); the card says what the part is for. `pinned`:
+  /// the sidebar has its Pinned section; without it (Classic sidebar on, as a new account starts) the step is Pages
   /// and Side. Side is always one of them, whether Two things at once ran or not.
-  public static func sidebarPart(_ index: Int, locked: Bool = true) -> TourCopy {
-    let parts = sidebarPartList(locked: locked)
+  public static func sidebarPart(_ index: Int, pinned: Bool = true) -> TourCopy {
+    let parts = sidebarPartList(pinned: pinned)
     let at = min(max(index, 0), parts.count - 1)
     let (title, body, anchor) = parts[at]
     return TourCopy(subtitle: "", title: title, body: body, bodyWithoutKey: body, command: nil, anchor: anchor)
   }
 
-  static func sidebarPartList(locked: Bool) -> [(String, String, HintAnchorID)] {
+  static func sidebarPartList(pinned: Bool) -> [(String, String, HintAnchorID)] {
     let all: [(String, String, HintAnchorID)] = [
-      ("Pinned pages", "Keep pages open above this line. Done and Clear won't close them. Drag a page here to pin it.", .sidebarLocked),
+      ("Pinned pages", "Keep pages open above this line. Done and Clear won't close them. Drag a page here to pin it.", .sidebarPinned),
       // (Its ✓ is taught on the practice page's row, in Done: the area this card rings is empty.)
       ("Pages", "Your open pages live here like a to-do list. Each page stays here until you're done with it.", .sidebarPages),
       ("Side", "Open a second page next to the one you're on. Drop any page here.", .sidebarSide),
     ]
-    return all.filter { locked || $0.2 != .sidebarLocked }
+    return all.filter { pinned || $0.2 != .sidebarPinned }
   }
 
   /// `setup`: what Set Up with Dew would sort, for its card ("your 214 pages and 1,300 bookmarks"). `setupRun`:

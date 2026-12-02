@@ -22,7 +22,7 @@ extension BrowserActions {
       let roots = ws.tabs.filter { $0.parent == nil }
       let above = roots.firstIndex(of: page).flatMap { $0 > 0 ? roots[$0 - 1].id : nil }
       record.pages.append(.init(page: page.id, workspace: ws.id, above: above, folder: page.folderID, divider: page.dividerID,
-                                locked: page.locked, lockedURL: page.lockedURL))
+                                pinned: page.pinned, pinnedURL: page.pinnedURL))
     }
 
     // Workspaces, by the plan's ids.
@@ -104,11 +104,11 @@ extension BrowserActions {
         touch(page.workspace)
         moveQuietly(page, to: ws)
       }
-      for page in target.locked {
+      for page in target.pinned {
         page.setMembership(nil)
-        if !page.locked {
-          page.locked = true
-          page.lockedURL = page.url
+        if !page.pinned {
+          page.pinned = true
+          page.pinnedURL = page.url
         }
       }
       for entry in target.entries {
@@ -175,11 +175,11 @@ extension BrowserActions {
       guard let ws = resolved[target.key] else { continue }
       for page in target.pages where page.workspace === ws {
         if made.contains(ObjectIdentifier(page)) {
-          madePages.append(.init(page: page.id, workspace: ws.id, folder: page.folderID, divider: page.dividerID, locked: page.locked,
+          madePages.append(.init(page: page.id, workspace: ws.id, folder: page.folderID, divider: page.dividerID, pinned: page.pinned,
                                  url: page.url, title: page.title, ownTitle: page.overriddenTitle))
           continue
         }
-        record.after.append(.init(page: page.id, workspace: ws.id, folder: page.folderID, divider: page.dividerID, locked: page.locked))
+        record.after.append(.init(page: page.id, workspace: ws.id, folder: page.folderID, divider: page.dividerID, pinned: page.pinned))
       }
     }
     if !madePages.isEmpty { record.madePages = madePages }
@@ -279,7 +279,7 @@ extension BrowserActions {
     }
 
     // Favorites: setup's go, the pages they were go back, the ones they replaced come back. One the person opened since is
-    // theirs, and stays; so is a replaced one they locked or filed since.
+    // theirs, and stays; so is a replaced one they pinned or filed since.
     let beforeByPage = Dictionary(record.pages.map { ($0.page, $0) }, uniquingKeysWith: { a, _ in a })
     func usedSince(_ tab: BrowserTab) -> Bool {
       guard let last = tab.lastAccessed else { return false }
@@ -312,7 +312,7 @@ extension BrowserActions {
         destinations[tab.id] = destination
       }
       for id in set.removed {
-        guard let tab = library.tab(withID: id), !tab.isFavorite, !tab.locked, tab.folderID == nil, let ws = tab.workspace,
+        guard let tab = library.tab(withID: id), !tab.isFavorite, !tab.pinned, tab.folderID == nil, let ws = tab.workspace,
               set.removedTo[id].map({ $0 == ws.id }) ?? true,
               ws.editableFavoriteScope == scope, library.favorites(in: scope).count < BrowserLibrary.maxFavorites else { continue }
         touch(ws)
@@ -328,10 +328,10 @@ extension BrowserActions {
     }
 
     // Pages setup made from bookmarks go, while untouched: where it put them, as it left them, never opened (no
-    // grace, unlike favorites), with no subpages. One the person opened, moved, renamed or locked since is theirs.
+    // grace, unlike favorites), with no subpages. One the person opened, moved, renamed or pinned since is theirs.
     for made in record.madePages ?? [] {
       guard let tab = library.tab(withID: made.page), let ws = tab.workspace, ws.id == made.workspace, tab.parent == nil,
-            tab.folderID == made.folder, tab.dividerID == made.divider, tab.locked == made.locked, tab.url == made.url,
+            tab.folderID == made.folder, tab.dividerID == made.divider, tab.pinned == made.pinned, tab.url == made.url,
             tab.title == made.title, tab.overriddenTitle == made.ownTitle, tab.lastAccessed == nil,
             !ws.tabs.contains(where: { $0.parent === tab }) else { continue }
       if ws.primaryTab === tab { ws.primaryTab = nil }
@@ -364,9 +364,9 @@ extension BrowserActions {
         continue
       }
       page.setMembership(before.folder.map { FolderMembership(folderID: $0, dividerID: before.divider) })
-      if page.locked != before.locked, afterByPage[page.id]?.locked == page.locked {
-        page.locked = before.locked
-        page.lockedURL = before.lockedURL
+      if page.pinned != before.pinned, afterByPage[page.id]?.pinned == page.pinned {
+        page.pinned = before.pinned
+        page.pinnedURL = before.pinnedURL
       }
       byWorkspace[ws.id, default: []].append(page)
     }

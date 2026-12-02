@@ -54,7 +54,7 @@ enum HintAnchors {
   static let inSidebar: Set<HintAnchorID> = [
     .activePageRow, .playgroundPageRow, .folderTarget, .practiceDoneButton, .homeWorkspaceTile, .workspaceRow, .tidyBroom,
     .clearButton, .allWorkspacesButton, .quickButton, .sidebarCreateButton, .nowPlayingCard, .agentsHubButton,
-    .recentWorkspaceButton, .agentsNewChatButton, .sidebarParts, .sidebarLocked, .sidebarPages, .sidebarSide,
+    .recentWorkspaceButton, .agentsNewChatButton, .sidebarParts, .sidebarPinned, .sidebarPages, .sidebarSide,
   ]
 
   /// `window`'s sidebar is on screen: shown, or held out over the page (a drag, a popover of it, a Help guide).
@@ -104,7 +104,7 @@ enum HintAnchors {
       key = Self.key(id, of: item)
     case .lazySearchButton, .workspaceRow, .tidyBroom, .clearButton, .dewAgentButton, .allWorkspacesButton, .quickButton,
          .focusModeButton, .sidebarCreateButton, .nowPlayingCard, .agentsHubButton, .recentWorkspaceButton,
-         .agentsNewChatButton, .sidebarParts, .sidebarLocked, .sidebarPages, .sidebarSide, .dewAgentSetupPrompt, .dewAgentNewChat,
+         .agentsNewChatButton, .sidebarParts, .sidebarPinned, .sidebarPages, .sidebarSide, .dewAgentSetupPrompt, .dewAgentNewChat,
          .dewAgentSetupPlan,
          .sidebarToggle:
       key = Self.key(id)
@@ -113,7 +113,7 @@ enum HintAnchors {
     // workspaces' columns laid out beside it, out of sight but inside the window (their favorites' box was ringed over the
     // page).
     let column: NSRect? = switch id {
-    case .sidebarLocked, .sidebarPages, .sidebarSide: visibleFrame(.sidebarParts, in: window)
+    case .sidebarPinned, .sidebarPages, .sidebarSide: visibleFrame(.sidebarParts, in: window)
     default: nil
     }
     for entry in (views[key] ?? []).reversed() {

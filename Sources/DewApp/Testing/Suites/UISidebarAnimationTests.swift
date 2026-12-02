@@ -14,7 +14,7 @@ extension UISuites {
   func addSidebarAnimationTests(_ s: E2ESuite) {
     s.test("sidebar: a reordered row slides from its old place to its new one", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try ctx.require(app.preferences.enableAnimations, "animations enabled")
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")
@@ -116,7 +116,7 @@ extension UISuites {
     // The button stays where it is, the first row under the hairline, and the page comes and goes right under it.
     s.test("sidebar: ⌘T's New Page opens right under the New Page button, which stays in its place through Esc", requires: [.shellDriver, .fixtures]) { ctx in
       let (d, _) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try ctx.require(app.preferences.enableAnimations, "animations enabled")
       let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
@@ -165,7 +165,7 @@ extension UISuites {
     // Page: that's the first page of Main, whichever page ⌘T was pressed on. Runs the commands, as the test above.
     s.test("sidebar: Esc on ⌘T's New Page goes back to the page that was shown", requires: [.shellDriver, .fixtures]) { ctx in
       let (d, _) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
@@ -217,7 +217,7 @@ extension UISuites {
     // A page closed right under the button fades out, the pages under it sliding up into its place; the button stays.
     s.test("sidebar: closing the first page of Main fades it out, the next page sliding up under the New Page button", requires: [.shellDriver, .fixtures]) { ctx in
       let (d, _) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try ctx.require(app.preferences.enableAnimations, "animations enabled")
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")
@@ -247,7 +247,7 @@ extension UISuites {
 
     s.test("drag: the split-screen drop target fades in over the main card and fades out after the drop", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try ctx.require(!app.rightPanel.showing, "split screen closed (hover mode)")
       let t = try await ctx.workspace(d, "Hover", tree: [("a", []), ("b", []), ("c", [])])

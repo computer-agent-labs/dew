@@ -240,7 +240,7 @@
         <cocoa key="location"/>
       </property>
       <property name="locked" code="DwLk" description="Is the page pinned?" type="boolean">
-        <cocoa key="isLocked"/>
+        <cocoa key="isPinned"/>
       </property>
       <property name="side" code="DwSi" description="Is the page shown as the side page, in split view?" type="boolean" access="r">
         <cocoa key="isSide"/>

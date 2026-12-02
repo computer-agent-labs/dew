@@ -13,38 +13,38 @@ extension UISuites {
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      let was = app.preferences.lockedSectionForTests
+      let was = app.preferences.pinnedSectionForTests
       ctx.onCleanup {
-        app.preferences.lockedSectionForTests = was
+        app.preferences.pinnedSectionForTests = was
         await E2EInput.settle(0.3)
       }
-      app.preferences.lockedSectionForTests = true
+      app.preferences.pinnedSectionForTests = true
       let t = try await ctx.workspace(d, "Classic flip", tree: (1...60).map { ("\($0)", []) })
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")
       try await ctx.waitUntil("every page has a row", timeout: 5) {
         t.order.allSatisfy { UUID(uuidString: $0).flatMap(list.rowIndex(ofTab:)) != nil }
       }
-      // Three side pages (Main gets its title, Side its button), and the first four locked (above the line with the
-      // Locked section; where they are already, so both sidebars have the pages in the same order).
+      // Three side pages (Main gets its title, Side its button), and the first four pinned (above the line with the
+      // Pinned section; where they are already, so both sidebars have the pages in the same order).
       for id in t.order.suffix(3) { if let tab = UUID(uuidString: id).flatMap(app.findTab) { app.actions.toggleTabInSideView(tab) } }
       for id in t.order.prefix(4) {
         let tab = try ctx.unwrap(UUID(uuidString: id).flatMap(app.findTab), "page")
-        if !tab.locked { app.actions.toggleLock(tab, notify: false) }
+        if !tab.pinned { app.actions.togglePin(tab, notify: false) }
       }
       await ctx.sleep(0.3)   // past the list's tidy-up after a change
       ctx.expectEqual(list.rowsMismatchFreshReading(), [], "with the Locked section: the right rows")
-      // A kept cell draws the sidebar it's in: the first locked page's lock shows without the pointer under Classic
-      // sidebar, and only with it in the Locked section (`TabRow.showsLock`). The pointer stays off the list.
+      // A kept cell draws the sidebar it's in: the first pinned page's lock shows without the pointer under Classic
+      // sidebar, and only with it in the Pinned section (`TabRow.showsPin`). The pointer stays off the list.
       // The row is the active one: a row's lock is tagged for this test only on the row in front or under the pointer
       // (`.uiAnchor(…, when: isActiveRow || hovered)`), and the pointer stays off the list. Being active doesn't show the
-      // lock (`showsLock` reads the hover and the section, not the selection).
-      let firstLocked = try ctx.unwrap(t.order.first, "first page")
-      let firstTab = try ctx.unwrap(UUID(uuidString: firstLocked).flatMap(app.findTab), "first page")
+      // lock (`showsPin` reads the hover and the section, not the selection).
+      let firstPinned = try ctx.unwrap(t.order.first, "first page")
+      let firstTab = try ctx.unwrap(UUID(uuidString: firstPinned).flatMap(app.findTab), "first page")
       app.actions.goToTab(firstTab)
       try await ctx.waitUntil("the first locked page is the active row", timeout: 3) {
         firstTab.isActiveInTabList(favoriteOpen: false)
       }
-      let lockID = "tabRow.lock.\(firstLocked)"
+      let pinID = "tabRow.lock.\(firstPinned)"
       await E2EInput.hover(to: NSPoint(x: w.frame.width * 0.6, y: w.frame.height * 0.5), in: w)
 
       let keeps0 = SidebarCellCounters.classicSwitchKeeps, reloads0 = SidebarCellCounters.classicSwitchReloads
@@ -52,18 +52,18 @@ extension UISuites {
       let changed0 = SidebarCellCounters.classicSwitchRowsChanged
       var flips = 0
       for round in 1...3 {
-        for locked in [false, true] {
-          let mode = locked ? "Locked section" : "Classic sidebar"
-          app.preferences.lockedSectionForTests = locked
+        for pinned in [false, true] {
+          let mode = pinned ? "Locked section" : "Classic sidebar"
+          app.preferences.pinnedSectionForTests = pinned
           flips += 1
-          ctx.expect(LockedSection.isEnabled == locked, "round \(round), \(mode): the switch took")
+          ctx.expect(PinnedSection.isEnabled == pinned, "round \(round), \(mode): the switch took")
           // At once (the flip's own pass), then after the list's tidy-up.
           ctx.expectEqual(list.rowsMismatchFreshReading(), [], "round \(round), \(mode): the right rows at once")
           await ctx.sleep(0.3)
           ctx.expectEqual(list.rowsMismatchFreshReading(), [], "round \(round), \(mode): still the right rows")
-          try await ctx.waitUntil("round \(round), \(mode): the locked page's lock \(locked ? "only on hover" : "shows")",
-                                  timeout: 2) { (E2EViewFrames.visibleFrame(lockID, in: w) != nil) == !locked }
-          if !locked {
+          try await ctx.waitUntil("round \(round), \(mode): the locked page's lock \(pinned ? "only on hover" : "shows")",
+                                  timeout: 2) { (E2EViewFrames.visibleFrame(pinID, in: w) != nil) == !pinned }
+          if !pinned {
             ctx.expect(!list.rows.contains { $0.debugID == "actions" }, "round \(round), \(mode): no hairline row")
           } else {
             ctx.expect(list.rows.contains { $0.debugID == "actions" }, "round \(round), \(mode): the hairline row")
@@ -87,8 +87,8 @@ extension UISuites {
       }
     }
 
-    // The flip keeps the rows, and an unlocked subpage of a locked page becomes a page Clear
-    // closes with nothing of its own changed (`LockedSection.isClearTarget` goes by the switch). Hovering Clear right
+    // The flip keeps the rows, and an unpinned subpage of a pinned page becomes a page Clear
+    // closes with nothing of its own changed (`PinnedSection.isClearTarget` goes by the switch). Hovering Clear right
     // after the flip strikes its title through, the pointer never on it. With every row reading Clear's hover first it
     // holds as is; with rows that read the hover only once they are a target, every row reads
     // the switch whatever its lock (`TabRow.struckByCleanUp`). The titles as drawn: `SidebarCellCounters.titlesStruck`.
@@ -96,14 +96,14 @@ extension UISuites {
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      let was = app.preferences.lockedSectionForTests
+      let was = app.preferences.pinnedSectionForTests
       ctx.onCleanup {
         app.sidebar.hoveringCleanUp = false
         SidebarCellCounters.titlesStruck = nil
-        app.preferences.lockedSectionForTests = was
+        app.preferences.pinnedSectionForTests = was
         await E2EInput.settle(0.3)
       }
-      app.preferences.lockedSectionForTests = true
+      app.preferences.pinnedSectionForTests = true
       let t = try await ctx.workspace(d, "Classic flip Clear", tree: [("P", ["c"]), ("r", [])])
       ctx.onCleanup { await d.e2eDeleteWorkspace(id: t.ws) }
       @MainActor func page(_ name: String) throws -> BrowserTab {
@@ -111,23 +111,23 @@ extension UISuites {
       }
       let parent = try page("P"), child = try page("c"), other = try page("r")
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")
-      // P locked (above the line, with its subpage c, which stays unlocked), P open, r under the line: Clear stays on.
-      if !parent.locked { app.actions.toggleLock(parent, notify: false) }
+      // P pinned (above the line, with its subpage c, which stays unpinned), P open, r under the line: Clear stays on.
+      if !parent.pinned { app.actions.togglePin(parent, notify: false) }
       if parent.collapseChildren { app.actions.toggleCollapse(parent) }
       try await ctx.waitUntil("P locked above the line with its unlocked subpage c; r under it", timeout: 3) {
-        parent.locked && !child.locked && LockedSection.contains(child) && LockedSection.isClearTarget(other)
+        parent.pinned && !child.pinned && PinnedSection.contains(child) && PinnedSection.isClearTarget(other)
           && [parent, child, other].allSatisfy { list.rowIndex(ofTab: $0.id) != nil }
       }
-      ctx.expect(!LockedSection.isClearTarget(child), "with the Locked section, Clear leaves c")
+      ctx.expect(!PinnedSection.isClearTarget(child), "with the Locked section, Clear leaves c")
       // The pointer off the list, for the whole test: c's row is never hovered, and nothing else of c changes.
       let content = try ctx.unwrap(w.contentView, "content view")
       await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY), in: w)
       app.sidebar.hoveringCleanUp = false
-      await ctx.sleep(0.5)   // every row drawn with the Locked section
+      await ctx.sleep(0.5)   // every row drawn with the Pinned section
 
-      app.preferences.lockedSectionForTests = false
-      ctx.expect(!LockedSection.isEnabled, "Classic sidebar took")
-      ctx.expect(LockedSection.isClearTarget(child), "with Classic sidebar, Clear closes c")
+      app.preferences.pinnedSectionForTests = false
+      ctx.expect(!PinnedSection.isEnabled, "Classic sidebar took")
+      ctx.expect(PinnedSection.isClearTarget(child), "with Classic sidebar, Clear closes c")
       await ctx.sleep(0.3)   // past the flip's own pass and the list's tidy-up (the rows kept)
       ctx.expectEqual(child.liveState.sidebarHover, .none, "c's row was never hovered")
       SidebarCellCounters.titlesStruck = [:]

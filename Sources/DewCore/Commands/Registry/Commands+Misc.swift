@@ -510,7 +510,7 @@ extension Commands {
                                          icon: "magnifyingglass", category: .lazySearch, keywords: "address bar url edit link active"))
     entries.append(ShortcutSettingsEntry(id: .doneActivePage, title: "Mark active page as done", subtitle: "close the page in the active pane",
                                          icon: "checkmark.circle", category: .pages, keywords: "close tab done active page"))
-    entries.append(ShortcutSettingsEntry(id: .toggleLockPage, title: "Pin or unpin page", subtitle: "toggle pin on the active page",
+    entries.append(ShortcutSettingsEntry(id: .togglePinPage, title: "Pin or unpin page", subtitle: "toggle pin on the active page",
                                          icon: "dew.pin.fill", category: .customization, keywords: "pin pinned unpin tab lock unlock locked toggle"))
     for index in 0..<9 {
       entries.append(ShortcutSettingsEntry(id: .goToPage(index), title: "Go to page \(index + 1)",
@@ -584,17 +584,17 @@ extension Commands {
     list += goToFavorites
     list += [
       CommandDefinition(.newPageInSide) { inv in inv.env.newPageCommand(inSide: true) },
-      CommandDefinition(.toggleLockPage) { inv in
+      CommandDefinition(.togglePinPage) { inv in
         inv.withSelectionTarget(.activeTab) { target in
           switch target {
           case .selection(let ids):
-            let allLocked = ids.allSatisfy { inv.context.tab($0)?.isLocked == true }
-            if !allLocked && inv.context.currentWorkspace?.isQuick == true { return }
-            inv.context.setTabLocked(ids, locked: !allLocked)
+            let allPinned = ids.allSatisfy { inv.context.tab($0)?.isPinned == true }
+            if !allPinned && inv.context.currentWorkspace?.isQuick == true { return }
+            inv.context.setTabPinned(ids, pinned: !allPinned)
           case .tab(let id):
             guard let tab = inv.context.tab(id) else { return }
-            if !tab.isLocked && inv.context.currentWorkspace?.isQuick == true { return }
-            inv.context.setTabLocked([id], locked: !tab.isLocked)
+            if !tab.isPinned && inv.context.currentWorkspace?.isQuick == true { return }
+            inv.context.setTabPinned([id], pinned: !tab.isPinned)
           }
         }
       },

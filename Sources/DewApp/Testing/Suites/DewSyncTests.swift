@@ -302,8 +302,8 @@ final class DewSyncSuites: E2ESuiteProvider {
         ]])
         try await ctx.waitUntil("their close is here", timeout: 10) { !ws.tabs.contains(b) }
 
-        // Quick goes up like any workspace, under its one id; a page another Mac sends into it locked (a Mac on a build from
-        // before Quick) arrives unlocked. Snoozed there too (a build from before snooze went,
+        // Quick goes up like any workspace, under its one id; a page another Mac sends into it pinned (a Mac on a build from
+        // before Quick) arrives unpinned. Snoozed there too (a build from before snooze went,
         // 2026-11-23): an ordinary page here, in the list.
         ctx.expect(record("workspace", Workspace.quickWorkspaceId) != nil, "Quick is a record")
         let quick = try ctx.unwrap(app.library.workspaces.first(where: \.isQuick), "Quick")
@@ -318,7 +318,7 @@ final class DewSyncSuites: E2ESuiteProvider {
         try await ctx.waitUntil("their page is in Quick", timeout: 10) { quick.tabs.contains { $0.id == intoQuick } }
         let arrivedInQuick = try ctx.unwrap(quick.tabs.first { $0.id == intoQuick }, "the page in Quick")
         ctx.onCleanup { app.actions.removingTab(arrivedInQuick, userInitiated: false, canUndo: false) }
-        ctx.expect(!arrivedInQuick.locked && arrivedInQuick.lockedURL == nil, "unlocked in Quick")
+        ctx.expect(!arrivedInQuick.pinned && arrivedInQuick.pinnedURL == nil, "unlocked in Quick")
         ctx.expect(quick.primaryTabs.contains(arrivedInQuick), "shown in Quick's list though snoozed there")
 
         // History and settings are records too: a visit here goes up; the other Mac's visit and its Dew Agent Tidy instructions come down.

@@ -301,7 +301,7 @@ final class AnalyticsClientTests: XCTestCase {
     for _ in 0..<5 { client.capture(.commandUsed(.smoothScrollDown, source: .shortcut)) }
     client.capture(.commandUsed(.smoothScrollDown, source: .menu))
     client.capture(.commandUsed(.nextPage, source: .shortcut))
-    for _ in 0..<2 { client.capture(.commandUsed(.lockMainPage, source: .shortcut)) }
+    for _ in 0..<2 { client.capture(.commandUsed(.pinMainPage, source: .shortcut)) }
     client.capture(.agentActiveDay(agent: "codex"))
     client.capture(.agentActiveDay(agent: "codex"))
     date = date.addingTimeInterval(3 * 60 * 60)   // the next day
@@ -543,7 +543,7 @@ final class AnalyticsClientTests: XCTestCase {
       .signedIn(method: "apple"), .signedOut, .setupPageShown("look"), .setupFinished(short: false), .defaultBrowserSet(from: "setup"),
       .importFinished(BrowserImportSummary(browser: .arc)), .reportSent(kind: "idea"), .commandUsed("x", source: .menu),
       .lazySearchUsed(result: "page"), .settingChanged("pagePreviews", on: false), .pageCreated(kind: "page", inSide: true), .pageClosed,
-      .pageLockChanged(locked: true), .pageLockChanged(locked: false), .pageMovedToWorkspace, .splitViewOpened,
+      .pagePinChanged(pinned: true), .pagePinChanged(pinned: false), .pageMovedToWorkspace, .splitViewOpened,
       .miniWindowOpened(fromOtherApp: false), .peekOpened, .folderCreated(divider: false), .folderMarkedDone(pages: 2),
       .favoriteAdded(from: "page"), .favoriteRemoved, .favoriteOpened,
       .workspaceCleanedUp(pages: 3), .focusModeChanged(on: true), .pictureInPictureUsed, .downloadStarted,

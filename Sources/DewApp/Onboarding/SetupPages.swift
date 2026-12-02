@@ -86,8 +86,8 @@ extension OnboardingSystem {
       spec.overlay = askingForDefault ? .macOSAsking : .defaultBrowserAlert(current: defaultBrowserName ?? "Safari")
     }
     // The sidebar as the app will show it: a new account's comes with the workspace row (Classic sidebar off; the
-    // Locked section follows the same switch), one already set the way it was keeps its column.
-    spec.workspaceRow = app?.preferences.lockedSectionEnabled ?? LockedSection.isEnabled
+    // Pinned section follows the same switch), one already set the way it was keeps its column.
+    spec.workspaceRow = app?.preferences.pinnedSectionEnabled ?? PinnedSection.isEnabled
     return spec
   }
 

@@ -709,7 +709,7 @@ final class HintPresenter {
     case .allWorkspacesButton, .quickButton, .sidebarCreateButton, .agentsHubButton, .recentWorkspaceButton: 24
     case .nowPlayingCard: 34
     case .sidebarParts: 120
-    case .sidebarLocked: 30
+    case .sidebarPinned: 30
     case .sidebarPages, .sidebarSide: 40
     }
     guard visible.height >= usual * 0.6, visible.width >= 16 else { return nil }
@@ -732,7 +732,7 @@ final class HintPresenter {
     case .activePageRow, .playgroundPageRow, .folderTarget, .agentsNewChatButton, .workspaceRow, .homeWorkspaceTile:
       Metrics.tabRowCornerRadius
     case .sidebarParts, .nowPlayingCard: 12
-    case .sidebarLocked, .sidebarPages, .sidebarSide: 10
+    case .sidebarPinned, .sidebarPages, .sidebarSide: 10
     case .practiceDoneButton: Metrics.tabActionCornerRadius
     case .allWorkspacesButton, .quickButton, .sidebarCreateButton, .agentsHubButton, .recentWorkspaceButton: 10
     case .dewAgentSetupPrompt: 13.5

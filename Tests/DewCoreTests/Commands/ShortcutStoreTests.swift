@@ -143,7 +143,7 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertEqual(store.shortcuts(for: .newFolder), [Shortcut("g", [.command, .option])])
     XCTAssertEqual(store.shortcuts(for: .moveMainPage), [Shortcut("m", [.command, .shift]), Shortcut("m")])
     XCTAssertEqual(store.shortcuts(for: .duplicateMainPage), [Shortcut("d", [.command, .shift])])
-    XCTAssertEqual(store.shortcuts(for: .toggleLockPage), [Shortcut("l", [.command, .option])])
+    XCTAssertEqual(store.shortcuts(for: .togglePinPage), [Shortcut("l", [.command, .option])])
     XCTAssertEqual(store.shortcuts(for: .favoriteExtensionsLauncher), [Shortcut("e", [.command, .option]), Shortcut("e")])
     XCTAssertEqual(store.shortcuts(for: .openPasswordManager), [Shortcut("p", [.command, .option]), Shortcut("p")])
   }

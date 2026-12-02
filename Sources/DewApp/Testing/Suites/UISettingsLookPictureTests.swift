@@ -107,7 +107,7 @@ extension UISuites {
         @MainActor func key(_ look: ColorSchemeSetting) -> SettingsLookPictures.Key {
           SettingsLookPictures.Key(look: look, width: width, dark: dark, scale: w.backingScaleFactor,
                                    custom: look == .custom ? app.palette.customTheme : nil,
-                                   workspaceRow: app.preferences.lockedSectionEnabled)
+                                   workspaceRow: app.preferences.pinnedSectionEnabled)
         }
         @MainActor func stills(_ look: ColorSchemeSetting, _ how: String) -> [CGImage] {
           let images = SettingsLookPictures.stills(for: key(look)) ?? []
@@ -135,7 +135,7 @@ extension UISuites {
           // A live copy as the card shows it, laid out and through a display cycle, so its layers are in its tree, and the
           // draw must take it (else both draws would be fresh and match without testing anything).
           var spec = SetupPreviewSpec.example
-          spec.workspaceRow = app.preferences.lockedSectionEnabled
+          spec.workspaceRow = app.preferences.pinnedSectionEnabled
           let live = SetupLookThumbnail(app: app, look: look, spec: spec, magicTint: SetupLookThumbnail.defaultMagicTint, width: width)
           live.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
           live.frame = CGRect(origin: .zero, size: SettingsLookPictures.pictureSize(width: width))
@@ -163,11 +163,11 @@ extension UISuites {
         }
       }
 
-      // The sidebar the person has (the workspace row with the Locked section, as tests start; the workspace column with
+      // The sidebar the person has (the workspace row with the Pinned section, as tests start; the workspace column with
       // Classic sidebar on): turning Classic sidebar on while Settings is open draws the cards again with the column, and
       // the two pictures differ.
       if !SettingsLookPictures.liveFromEnvironment {
-        let row = app.preferences.lockedSectionEnabled
+        let row = app.preferences.pinnedSectionEnabled
         try ctx.require(row, "the sidebar people have to start from")
         let dark = ColorMath.isDark(w.effectiveAppearance)
         @MainActor func light(_ row: Bool) -> [CGImage]? {

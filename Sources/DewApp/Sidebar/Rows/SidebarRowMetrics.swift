@@ -43,10 +43,10 @@ enum SidebarEmptySpaceMenu {
       app.sidebar.renamingFolderItemID = folder.id
       app.actions.hints.signal(.folderMade)
     })
-    // In the Locked section, above the hairline: the pages put in it are locked (`LockedSection`).
-    if LockedSection.isEnabled {
+    // In the Pinned section, above the hairline: the pages put in it are pinned (`PinnedSection`).
+    if PinnedSection.isEnabled {
       menu.addItem(ClosureMenuAction.item(title: "New Pinned Folder", symbol: "dew.pin") { [weak app, weak workspace] in
-        guard let app, let workspace, let folder = app.actions.createFolder(in: workspace, locked: true) else { return }
+        guard let app, let workspace, let folder = app.actions.createFolder(in: workspace, pinned: true) else { return }
         app.sidebar.renamingFolderItemID = folder.id
       })
     }
@@ -68,13 +68,13 @@ enum TabListRowMetrics {
   /// 8 pt).
   static let actionsRoomBelow: CGFloat = 8 - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
   /// The hairline's row (`WorkspaceActionsRow.rowHeight`): as the list's first row it starts right under the title; under
-  /// the Locked section it keeps the same room above as below.
+  /// the Pinned section it keeps the same room above as below.
   static func actionsRowHeight(atTop: Bool) -> CGFloat { (atTop ? 0 : actionsRoomBelow) + actionsHeight + actionsRoomBelow }
-  /// "Drop here to lock" (`LockDropAreaView.height`): one line in its outline, with the drop areas' room around it;
-  /// explaining (the tour's sidebar step, `EmptyAreaCopy.locked`), as tall as its words need.
-  static func lockDropAreaHeight(width: CGFloat, explains: Bool = false) -> CGFloat {
+  /// "Drop here to lock" (`PinDropAreaView.height`): one line in its outline, with the drop areas' room around it;
+  /// explaining (the tour's sidebar step, `EmptyAreaCopy.pinned`), as tall as its words need.
+  static func pinDropAreaHeight(width: CGFloat, explains: Bool = false) -> CGFloat {
     guard explains else { return 40 + 2 * emptyDropAreaVerticalInset }
-    let text = EmptyAreaCopy.locked as NSString
+    let text = EmptyAreaCopy.pinned as NSString
     let h = text.boundingRect(with: NSSize(width: max(100, width - 36 - 17), height: 200), options: [.usesLineFragmentOrigin],
                               attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).height
     return ceil(h) + 24 + 2 * emptyDropAreaVerticalInset

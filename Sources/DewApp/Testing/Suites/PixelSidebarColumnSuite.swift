@@ -148,8 +148,8 @@ final class PixelSidebarColumnSuites: E2ESuiteProvider {
             await px.snap("page-row", "muted")
           }
         }
-        // Locked (Classic sidebar on: the lock on the row).
-        await px.with({ c.locked = true }, undo: { c.locked = false }) {
+        // Pinned (Classic sidebar on: the lock on the row).
+        await px.with({ c.pinned = true }, undo: { c.pinned = false }) {
           await px.snap("page-row", "locked")
           if let f = await ctx.rowFrame(px.d, t["c"]) {
             await px.hover(NSPoint(x: f.midX, y: f.midY))
@@ -210,19 +210,19 @@ final class PixelSidebarColumnSuites: E2ESuiteProvider {
         await px.rest()
         await px.snap("folder", "open-empty")
         actions.removeFolder(empty)
-        // A locked folder.
-        await px.with({ actions.setLocked(true, for: folder) }, undo: { actions.setLocked(false, for: folder) }) {
+        // A pinned folder.
+        await px.with({ actions.setPinned(true, for: folder) }, undo: { actions.setPinned(false, for: folder) }) {
           await px.snap("folder", "locked")
         }
       }
 
       s.test("sidebar-column: sections, Locked section, new page, Quick", timeout: 300, requires: needs) { ctx in
         let px = try await PixelSidebar(ctx)
-        await ctx.lockedSectionOn()
+        await ctx.pinnedSectionOn()
         let t = try await px.workspace([("a", []), ("b", []), ("c", []), ("s1", []), ("s2", [])])
         try await px.select(t["a"])
         let a = try px.tab(t["a"])
-        a.locked = true
+        a.pinned = true
         await px.rest()
         await px.snap("locked-section", "line")
         await px.snap("new-page", "rest")
@@ -333,8 +333,8 @@ final class PixelSidebarColumnSuites: E2ESuiteProvider {
                 let tile = px.d.e2eWorkspaceTileFrame(workspaceID: other.id.uuidString) else { return nil }
           return NSPoint(x: tile.midX, y: tile.midY)
         }
-        // The Locked section's drop marks.
-        await ctx.lockedSectionOn()
+        // The Pinned section's drop marks.
+        await ctx.pinnedSectionOn()
         await px.rest()
         await held(t["c"], "lock-drop") {
           guard let line = E2EViewFrames.frame("sidebar.workspaceActions", in: px.w) else { return nil }

@@ -8,10 +8,10 @@ import GRDB
 /// - bookmarks → Shelves (`shelveBookmarks`: a shelf per folder, "Bar" and "Other" for loose pages, the Reading List to
 ///   Unsorted; no history items, no tags); a bookmarks bar with fewer than 30 pages also becomes a "Bookmarks bar" ⭐️
 ///   workspace;
-/// - open tabs → one workspace per window / Arc or Zen space (pinned → locked pages, folders → folders, the folders in
+/// - open tabs → one workspace per window / Arc or Zen space (pinned → pinned pages, folders → folders, the folders in
 ///   them → dividers, split views → side pages);
 /// - Arc favorites / Zen essentials → favorites (the shared set; what doesn't fit goes in a "More favorites" folder of the
-///   first new workspace, locked);
+///   first new workspace, pinned);
 /// - cookies → `cookieSink` (the engine's `setCookies`) with every attribute, in batches;
 /// - passwords → `passwordSink` (Dew Keychain).
 /// - each page's site icon, read from the browser's own icon store (`ImportedPageIcons`): its `faviconURL` (open
@@ -112,10 +112,10 @@ public struct BrowserImportApplier {
     // don't come in again: with every space already imported, they'd make a new "More favorites" workspace each time.
     // Only the target profile's workspaces: another profile's favorites go in its own "More favorites" folder.
     let targetProfileID = profile.flatMap { $0.isPersonal ? nil : $0.id }
-    let lockedPages = Set(library.workspacesArray.filter { $0.profileID == targetProfileID }.flatMap(\.tabs).filter(\.locked)
-      .compactMap { ($0.lockedURL ?? $0.url).map(Self.pageKey) })
+    let pinnedPages = Set(library.workspacesArray.filter { $0.profileID == targetProfileID }.flatMap(\.tabs).filter(\.pinned)
+      .compactMap { ($0.pinnedURL ?? $0.url).map(Self.pageKey) })
     let favoriteScope: FavoriteScope = profile.map { $0.isPersonal ? .shared : .profile($0.id) } ?? .shared
-    let overflow = addFavorites(payload.favorites, in: favoriteScope, icons: icons, summary: &summary).filter { !lockedPages.contains(Self.pageKey($0.url)) }
+    let overflow = addFavorites(payload.favorites, in: favoriteScope, icons: icons, summary: &summary).filter { !pinnedPages.contains(Self.pageKey($0.url)) }
     if !overflow.isEmpty {
       let favoritesTitle = profile.map { $0.isPersonal ? "More favorites" : "More favorites (\($0.name))" } ?? "More favorites"
       let folderTarget = created.first { !payload.session.isEmpty && $0 !== bar && $0.title != favoritesTitle } ?? {
@@ -131,7 +131,7 @@ public struct BrowserImportApplier {
       library.insertIntoWorkspaces(workspace, at: index)
       index += 1
       summary.tabs += workspace.tabs.count
-      summary.lockedPages += workspace.tabs.filter(\.locked).count
+      summary.pinnedPages += workspace.tabs.filter(\.pinned).count
       summary.sidePages += workspace.tabs.filter(\.displayInSideView).count
       summary.folders += workspace.folders.count
       summary.sources[workspace.id] = ImportSourcesStore.label(for: workspace.title, browser: payload.browser.displayName)
@@ -219,13 +219,13 @@ public struct BrowserImportApplier {
       let tab = BrowserTab(url: source.url, title: source.title ?? "")
       tab.overriddenTitle = source.overriddenTitle
       tab.faviconURL = icons.iconURL(for: source.url)
-      tab.locked = true
-      tab.lockedURL = source.url
+      tab.pinned = true
+      tab.pinnedURL = source.url
       workspace.insertIntoTabs(tab, at: offset)
       tab.setMembership(FolderMembership(folderID: folder.id))
     }
-    // Its pages are locked: a locked folder, in the Locked section (`LockedSection`).
-    LockedSection.repair(workspace, migrating: true)
+    // Its pages are pinned: a pinned folder, in the Pinned section (`PinnedSection`).
+    PinnedSection.repair(workspace, migrating: true)
     FolderLayout.normalize(workspace)
     workspace.primaryTab = workspace.primaryTabs.first
   }
@@ -234,13 +234,13 @@ public struct BrowserImportApplier {
   /// import, maybe rearranged since; an empty space, any of that name). A window that gained pages, or a renamed
   /// workspace, still comes in.
   func isAlreadyImported(_ workspace: Workspace, alsoNamed earlier: String? = nil) -> Bool {
-    let pages = Set(workspace.tabs.compactMap { ($0.lockedURL ?? $0.url).map(Self.pageKey) })
+    let pages = Set(workspace.tabs.compactMap { ($0.pinnedURL ?? $0.url).map(Self.pageKey) })
     guard let title = workspace.title else { return false }
     let titles = [title] + (earlier.map { [$0] } ?? [])
     return library.workspacesArray.contains { existing in
       existing !== workspace && existing.profileID == workspace.profileID
         && titles.contains { existing.title?.caseInsensitiveCompare($0) == .orderedSame }
-        && pages.isSubset(of: Set(existing.tabs.compactMap { ($0.lockedURL ?? $0.url).map(Self.pageKey) }))
+        && pages.isSubset(of: Set(existing.tabs.compactMap { ($0.pinnedURL ?? $0.url).map(Self.pageKey) }))
     }
   }
 
@@ -397,8 +397,8 @@ public struct BrowserImportApplier {
       tab.overriddenTitle = tabSource.overriddenTitle
       tab.faviconURL = icons.iconURL(for: tabSource.url)
       tab.displayInSideView = tabSource.displayInSideView
-      tab.locked = tabSource.locked
-      if tabSource.locked { tab.lockedURL = tabSource.url }
+      tab.pinned = tabSource.pinned
+      if tabSource.pinned { tab.pinnedURL = tabSource.url }
       workspace.addToTabs(tab)
       let path = tabSource.folders
       guard let name = path.first, !tab.displayInSideView else { continue }
@@ -424,9 +424,9 @@ public struct BrowserImportApplier {
       }
       tab.setMembership(FolderMembership(folderID: folder.id, dividerID: divider?.id))
     }
-    // Arc's and Zen's folders hold pinned pages: locked folders, in the Locked section; one that came with unpinned
-    // pages too is split (`LockedSection.repair`). Pinned pages outside folders go above the hairline as they are.
-    LockedSection.repair(workspace, migrating: true)
+    // Arc's and Zen's folders hold pinned pages: pinned folders, in the Pinned section; one that came with unpinned
+    // pages too is split (`PinnedSection.repair`). Pinned pages outside folders go above the hairline as they are.
+    PinnedSection.repair(workspace, migrating: true)
     FolderLayout.normalize(workspace)
     workspace.primaryTab = workspace.primaryTabs.first
     workspace.secondaryTab = workspace.secondaryTabs.first

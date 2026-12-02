@@ -128,7 +128,7 @@ extension UISuites {
 
       // Commands added by search (the command bar's filter): ⏎ adds the top result (customizing goes on), and a result
       // dragged from the panel lands where it's dropped.
-      let lock = CommandID.lockMainPage, rename = CommandID.renameMainPage
+      let pin = CommandID.pinMainPage, rename = CommandID.renameMainPage
       let pageView = try ctx.unwrap(app.runtime.browser(for: tab)?.view, "page view")
       ctx.expect((w.firstResponder as? NSView)?.isDescendant(of: pageView) != true, "customizing took the keyboard from the page")
       try await click("buttonEditor.search", "the panel's search")
@@ -137,11 +137,11 @@ extension UISuites {
       field.insertText("pin page", replacementRange: field.selectedRange())
       // Matched, not just suggested (with nothing typed a few are offered, Pin page among them): New page has gone.
       try await ctx.waitUntil("Pin page is offered", timeout: 3) {
-        shown("buttonEditor.result.\(lock.rawValue)") && !shown("buttonEditor.result.\(CommandID.newPage.rawValue)")
+        shown("buttonEditor.result.\(pin.rawValue)") && !shown("buttonEditor.result.\(CommandID.newPage.rawValue)")
       }
       ctx.capture(w, "buttons-customize-panel")
       E2EInput.pressNow(.returnKey, in: w)
-      try await ctx.waitUntil("⏎ added Pin page at the top bar's end", timeout: 3) { layout().topBar.last == .command(lock) }
+      try await ctx.waitUntil("⏎ added Pin page at the top bar's end", timeout: 3) { layout().topBar.last == .command(pin) }
       ctx.expect(app.buttonEditing.isEditing, "⏎ in the search didn't end customizing")
       field.selectAll(nil)
       field.insertText("rename page", replacementRange: field.selectedRange())
@@ -227,10 +227,10 @@ extension UISuites {
         ctx.log("the window isn't key (background run): the page's keyboard isn't checked")
       }
       ctx.expect(env.shortcuts.displayShortcut(for: .toggleRightPanel) != nil, "split screen keeps its shortcut")
-      try await click("topbar.own.\(lock.rawValue)", "the lock page button")
-      try await ctx.waitUntil("the button ran Pin page", timeout: 3) { tab.locked }
-      env.run(.unlockMainPage)
-      try await ctx.waitUntil("unlocked", timeout: 3) { !tab.locked }
+      try await click("topbar.own.\(pin.rawValue)", "the lock page button")
+      try await ctx.waitUntil("the button ran Pin page", timeout: 3) { tab.pinned }
+      env.run(.unpinMainPage)
+      try await ctx.waitUntil("unlocked", timeout: 3) { !tab.pinned }
       ctx.capture(w, "buttons-custom")
 
       // Customizing again: Rename page dragged off the bar onto the (dimmed) page is removed, and didn't run. On the way,
@@ -272,7 +272,7 @@ extension UISuites {
 
       // A narrow window with four of the person's own in each place (`ButtonFit`): the title keeps its least width, the
       // buttons with no room fold into a "…" at the end of their place, and its list runs them.
-      let own: [CommandID] = [.lockMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage]
+      let own: [CommandID] = [.pinMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage]
       app.preferences.buttonLayout = .dewAgentInTopBar
       for id in own {
         app.preferences.buttonLayout.add(id, to: .topBar)
@@ -454,10 +454,10 @@ extension UISuites {
       let chip = WhenNeededButton.all(app).first { $0.item == .command(id) }
       ctx.expectEqual(chip?.note, "while it's on", "its chip says when it shows")
       ctx.expectEqual(BarButtons.title(.command(id), app: app), "Zoom back", "named from the library, not its id")
-      for own in [CommandID.lockMainPage, .renameMainPage, .copyLinkMainPage] { app.buttonEditing.add(own, app: app) }
+      for own in [CommandID.pinMainPage, .renameMainPage, .copyLinkMainPage] { app.buttonEditing.add(own, app: app) }
       // One button per command: offered again, it's refused (it's in the top bar).
-      app.buttonEditing.add(.lockMainPage, to: .titleBar, app: app)
-      ctx.expect(!layout().titleBar.contains(.command(.lockMainPage)), "Pin page isn't added to a second place")
+      app.buttonEditing.add(.pinMainPage, to: .titleBar, app: app)
+      ctx.expect(!layout().titleBar.contains(.command(.pinMainPage)), "Pin page isn't added to a second place")
       try await ctx.waitUntil("three more", timeout: 3) { layout().topBar.filter(\.isOwn).count == 4 }
       ctx.expect(layout().canAdd(to: .topBar, counting: BarButtons.counting(app)), "the off one takes no place: room for a fourth")
       captureBoth: do {
@@ -654,7 +654,7 @@ extension UISuites {
 
       // The narrowest docked sidebar with three of the person's own: the last-placed fold into the row's "…", inside the
       // sidebar; customizing keeps it so.
-      for id: CommandID in [.lockMainPage, .renameMainPage, .copyLinkMainPage] { app.preferences.buttonLayout.add(id, to: .sidebar) }
+      for id: CommandID in [.pinMainPage, .renameMainPage, .copyLinkMainPage] { app.preferences.buttonLayout.add(id, to: .sidebar) }
       app.layout.leftPanelWidth = LayoutState.minLeftPanelWidth
       try await ctx.waitUntil("the row's \"…\"", timeout: 3) { shown("topbar.overflow.sidebar") }
       await ctx.sleep(0.5)
@@ -914,7 +914,7 @@ extension UISuites {
       // bar: a 350 pt docked sidebar at the least width it stays docked (1000 pt: narrower, the window's small-window
       // mode floats it), and a 350 pt floating sidebar shown in the window's least width (700 pt). The right-hand
       // buttons and their "…" stay in the window at every width.
-      for id: CommandID in [.lockMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage] { app.preferences.buttonLayout.add(id, to: .topBar) }
+      for id: CommandID in [.pinMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage] { app.preferences.buttonLayout.add(id, to: .topBar) }
       for id: CommandID in [.duplicateMainPage, .findText, .newFolder, .zoomReset] { app.preferences.buttonLayout.add(id, to: .titleBar) }
       tab.liveState.hasVideo = true
       defer { tab.liveState.hasVideo = false }
@@ -932,7 +932,7 @@ extension UISuites {
           let content = try ctx.unwrap(w.contentView?.bounds.width, "content width")
           // Unclipped (`frames`): a control pushed past the window's edge shows as such.
           let cluster = ["topbar.overflow.topBar", "topbar.focusMode", "topbar.dewAgent", "topbar.splitScreen"]
-            + [CommandID.lockMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage].map { "topbar.own.\($0.rawValue)" }
+            + [CommandID.pinMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage].map { "topbar.own.\($0.rawValue)" }
           let right = cluster.flatMap { E2EViewFrames.frames($0, in: w) }.map(\.maxX).max() ?? 0
           ctx.expect(right <= content + 0.5, "at \(Int(width)) pt, \(sidebar), the right-hand buttons are in the window", "\(right) of \(content)")
           ctx.expect(shown("topbar.overflow.topBar") || shown("topbar.splitScreen"), "at \(Int(width)) pt, \(sidebar), the right-hand buttons show")
@@ -959,7 +959,7 @@ extension UISuites {
         env.modals.dismiss()
         if !second.isClosed { w2.close() }
         first.buttonEditing.done()
-        if tabB.locked { tabB.locked = false }
+        if tabB.pinned { tabB.pinned = false }
       }
       try await ctx.waitUntil("the second window is the active one", timeout: 4) { windows.active === second }
       second.goToTab(tabB.id)
@@ -977,8 +977,8 @@ extension UISuites {
       let model = try ctx.unwrap(first.commandSystem?.currentLazySearchModel, "the command bar's model")
       try await ctx.waitUntil("Pin page is listed", timeout: 3) { model.flatOptions.contains { $0.title == "Pin page" } }
       model.choose(at: try ctx.unwrap(model.flatOptions.firstIndex { $0.title == "Pin page" }, "Pin page's row"))
-      try await ctx.waitUntil("⏎ ran Pin page in the second window", timeout: 4) { env.lastExecutedCommandID == .lockMainPage }
-      env.run(.unlockMainPage)
+      try await ctx.waitUntil("⏎ ran Pin page in the second window", timeout: 4) { env.lastExecutedCommandID == .pinMainPage }
+      env.run(.unpinMainPage)
       ctx.expect(first.buttonEditing.isEditing, "the first window still customizes")
       // The customizing window's own ⏎: the command bar's while it shows, else it ends customizing.
       let own = try ctx.unwrap(WindowInput.keyEvent(.keyDown, key: .returnKey, modifiers: [], in: w), "a ⏎ in the first window")
@@ -1255,7 +1255,7 @@ extension UISuites {
       let sweepTab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: ids["a"]), "tab id")), "tab")
       try await ctx.waitUntil("the page loaded", timeout: 10) { sweepTab.liveState.loadState == .loaded(nil) }
       await ctx.sleep(0.5)
-      let own: [CommandID] = [.lockMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage]
+      let own: [CommandID] = [.pinMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage]
       app.preferences.buttonLayout = .dewAgentInTopBar
       for id in own {
         app.preferences.buttonLayout.add(id, to: .topBar)
@@ -1337,7 +1337,7 @@ extension UISuites {
       w.setFrame(wide, display: true)
       await ctx.sleep(0.8)
       var withOwn = ButtonLayout.dewAgentInTopBar
-      let own: [CommandID] = [.lockMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage]
+      let own: [CommandID] = [.pinMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage]
       for id in own {
         withOwn.add(id, to: .topBar)
         withOwn.add(id, to: .titleBar)
@@ -1497,8 +1497,8 @@ extension UISuites {
         let response = await commands.handle(DewRequest(argv: argv, cwd: NSTemporaryDirectory(), json: false, client: mcp ? DewRequest.agentToolClient : nil))
         return (response.exitCode, response.stdout, response.stderr)
       }
-      let lock = CommandID.lockMainPage
-      let ownID = "topbar.own.\(lock.rawValue)"
+      let pin = CommandID.pinMainPage
+      let ownID = "topbar.own.\(pin.rawValue)"
 
       let listed = await dew("buttons")
       ctx.expect(listed.status == 0 && listed.stdout.contains("Top bar (top): Focus mode, Downloads (when needed), Side page")
@@ -1507,7 +1507,7 @@ extension UISuites {
       let added = await dew("buttons", "add", "Pin", "page")
       try ctx.require(added.status == 0, "dew buttons add Pin page", added.stderr)
       ctx.expectEqual(added.stdout, "Added Pin page to the top bar", "it says what changed")
-      ctx.expectEqual(app.preferences.buttonLayout.topBar.last, .command(lock), "Pin page at the top bar's end")
+      ctx.expectEqual(app.preferences.buttonLayout.topBar.last, .command(pin), "Pin page at the top bar's end")
       try await ctx.waitUntil("its button drawn in the top bar", timeout: 3) { E2EViewFrames.frame(ownID, in: w) != nil }
       ctx.expect(app.toasts.visibleToasts.contains { $0.title == "Added Pin page to the top bar" && $0.action?.title == "Undo" },
                  "a toast with Undo", app.toasts.visibleToasts.map(\.title).joined(separator: ", "))
@@ -1538,7 +1538,7 @@ extension UISuites {
       ctx.expectEqual(await dew("buttons", "list", mcp: true).status, 0, "an agent can list them")
       let toastsBefore = app.toasts.visibleToasts.filter { $0.title == "Added Pin page to the top bar" }.count
       let allowed = await DewCommands.$buttonsAllowedOnCard.withValue(true) { await dew("buttons", "add", "Pin", "page", mcp: true) }
-      ctx.expect(allowed.status == 0 && app.preferences.buttonLayout.topBar.last == .command(lock), "with the card's yes, it's made", allowed.stderr)
+      ctx.expect(allowed.status == 0 && app.preferences.buttonLayout.topBar.last == .command(pin), "with the card's yes, it's made", allowed.stderr)
       // Its Undo is the chat's step: no toast (or ⌘Z) of its own beside it.
       ctx.expect(app.toasts.visibleToasts.filter { $0.title == "Added Pin page to the top bar" }.count <= toastsBefore,
                  "Dew Agent's change shows no toast of its own")
@@ -1570,12 +1570,12 @@ extension UISuites {
       @MainActor func button(_ id: String) -> TopBarButton? {
         views(w.contentView).first { $0.accessibilityIdentifier() == id && $0 is TopBarButton } as? TopBarButton
       }
-      let lock = CommandID.lockMainPage
-      let ownID = "topbar.own.\(lock.rawValue)"
-      let lockIcon = app.commandSystem?.env.row(lock)?.icon
+      let pin = CommandID.pinMainPage
+      let ownID = "topbar.own.\(pin.rawValue)"
+      let lockIcon = app.commandSystem?.env.row(pin)?.icon
 
       @MainActor func lockRow() -> LazySearchOption? {
-        system.currentLazySearchModel?.flatOptions.first { if case .command(let id) = $0.action { return id == lock } else { return false } }
+        system.currentLazySearchModel?.flatOptions.first { if case .command(let id) = $0.action { return id == pin } else { return false } }
       }
       /// Lazy Search open on "Pin page", its row drawn with `icon`, captured as `name` in light and dark, then closed.
       @MainActor func lazySearchRow(_ icon: IconSpec?, _ name: String) async throws {
@@ -1598,7 +1598,7 @@ extension UISuites {
       try await lazySearchRow(nil, "command-icons-lazy-search-before")
       let set = await dew("buttons", "icon", "Pin", "page", "flame.fill")
       ctx.expect(set.status == 0 && set.stdout == "Pin page now shows flame.fill", "dew buttons icon", set.stdout + set.stderr)
-      ctx.expectEqual(app.preferences.buttonLayout.icons[lock], .symbol("flame.fill"), "kept in the layout")
+      ctx.expectEqual(app.preferences.buttonLayout.icons[pin], .symbol("flame.fill"), "kept in the layout")
       try await ctx.waitUntil("its button shows it", timeout: 3) { button(ownID)?.icon == .symbol("flame.fill") }
       // A built-in's own button (Side page, at home in the top bar), an emoji.
       let side = await dew("buttons", "icon", "Side", "page", "🚀")
@@ -1649,7 +1649,7 @@ extension UISuites {
       ctx.expect(back.status == 0 && back.stdout == "Put back Dew's icons", "reset-icons", back.stdout + back.stderr)
       ctx.expectEqual(app.preferences.buttonLayout, .standard, "Dew's own buttons and icons")
       try await ctx.waitUntil("Side page's glyph back", timeout: 3) { button("topbar.splitScreen")?.chosen.icon == nil }
-      ctx.expectEqual(app.commandSystem?.env.row(lock)?.icon, lockIcon, "Pin page's row has its own icon again")
+      ctx.expectEqual(app.commandSystem?.env.row(pin)?.icon, lockIcon, "Pin page's row has its own icon again")
     }
 
     // The sidebar's bottom row and the row above the pages are places of their own (Dew Agent and `dew buttons` only): the
@@ -1691,7 +1691,7 @@ extension UISuites {
                  && listed.stdout.contains("Sidebar parts: Add favorites (shown), New Page row (shown)"), "listed", listed.stdout)
 
       // The person's own, in each row.
-      let lockID = "sidebar.bottom.command:\(CommandID.lockMainPage.rawValue)"
+      let pinID = "sidebar.bottom.command:\(CommandID.pinMainPage.rawValue)"
       let renameID = "sidebar.actions.command:\(CommandID.renameMainPage.rawValue)"
       let bottom = await dew("buttons", "add", "Pin", "page", "--in", "sidebar-bottom")
       ctx.expectEqual(bottom.stdout, "Added Pin page to the bottom of the sidebar", "it says where")
@@ -1700,8 +1700,8 @@ extension UISuites {
       // Too long for the toast's one-line title: the place goes under it, never cut.
       ctx.expect(app.toasts.visibleToasts.contains { $0.title == "Added Rename page" && $0.text == "To the row above your pages" },
                  "the toast's title and the place under it", app.toasts.visibleToasts.map { "\($0.title) / \($0.text)" }.joined(separator: ", "))
-      try await ctx.waitUntil("both drawn", timeout: 3) { frame(lockID) != nil && frame(renameID) != nil }
-      let lockFrame = try ctx.unwrap(frame(lockID), "Pin page's button")
+      try await ctx.waitUntil("both drawn", timeout: 3) { frame(pinID) != nil && frame(renameID) != nil }
+      let lockFrame = try ctx.unwrap(frame(pinID), "Pin page's button")
       ctx.expect(abs(lockFrame.midY - createAtRest.midY) <= 0.5, "on the bottom row's line", "\(lockFrame) \(createAtRest)")
       ctx.expect(lockFrame.maxX < createAtRest.minX, "between the corners")
       let renameFrame = try ctx.unwrap(frame(renameID), "Rename page's chip")
@@ -1711,12 +1711,12 @@ extension UISuites {
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "sidebar-rows-own-buttons")
       // Dew's filled glyph shows as its outline here; an icon the person chose stays as chosen.
       ctx.expectEqual(await dew("buttons", "icon", "Pin", "page", "star.fill").status, 0, "a chosen icon")
-      ctx.expectEqual(BarButtons.rowGlyph(.command(.lockMainPage), app: app), .symbol("star.fill"), "kept filled")
+      ctx.expectEqual(BarButtons.rowGlyph(.command(.pinMainPage), app: app), .symbol("star.fill"), "kept filled")
       ctx.expectEqual(await dew("buttons", "icon", "Pin", "page", "default").status, 0, "Dew's back")
       // A click runs its command.
-      try await E2EWindowHelpers.click(ctx, lockID, in: w)
-      try await ctx.waitUntil("Pin page ran", timeout: 3) { app.mainPaneTab?.locked == true }
-      app.mainPaneTab?.locked = false
+      try await E2EWindowHelpers.click(ctx, pinID, in: w)
+      try await ctx.waitUntil("Pin page ran", timeout: 3) { app.mainPaneTab?.pinned == true }
+      app.mainPaneTab?.pinned = false
 
       // The recent workspace (the one before this): first in the group by default, moved along the row, then hidden.
       let recentID = "sidebar.bottomWorkspace.recent"
@@ -1758,7 +1758,7 @@ extension UISuites {
       ctx.expectEqual(await dew("buttons", "reset").status, 0, "reset")
       try await ctx.waitUntil("main's rows again", timeout: 3) {
         frame("sidebar.create") != nil && frame("sidebar.cleanUp") != nil && frame("applets.add") != nil && newPageRow()
-          && frame(lockID) == nil && frame(renameID) == nil
+          && frame(pinID) == nil && frame(renameID) == nil
       }
       ctx.expect(frame("sidebar.create").map { abs($0.minX - createAtRest.minX) <= 0.5 } ?? false, "New back where it was")
     }

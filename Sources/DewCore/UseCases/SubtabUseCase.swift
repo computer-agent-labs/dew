@@ -12,8 +12,8 @@ public enum SubtabUseCase {
     let tabList = !tab.displayInSideView ? workspace.primaryTabs : workspace.secondaryTabs
     guard let indexInTabList = tabList.firstIndex(of: tab) else { return nil }
     let candidate = tabList[..<indexInTabList].last(where: { $0.parent == tab.parent })
-    // Not across the hairline: the first page under it isn't made a subpage of the last locked one (`LockedSection`).
-    if let candidate, LockedSection.contains(candidate) != LockedSection.contains(tab) { return nil }
+    // Not across the hairline: the first page under it isn't made a subpage of the last pinned one (`PinnedSection`).
+    if let candidate, PinnedSection.contains(candidate) != PinnedSection.contains(tab) { return nil }
     // Not into another folder or divider, or out of one (`FolderLayout`).
     if let candidate, !workspace.folders.isEmpty, FolderLayout.membership(of: candidate) != FolderLayout.membership(of: tab) {
       return nil

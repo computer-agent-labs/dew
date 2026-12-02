@@ -251,7 +251,7 @@ class SetupAppPreview: NSView {
 
 /// The app on the sign-in card: the example profile's window
 /// (`SetupPreviewSpec.example`), following the first-launch intro (`app.signInIntro`). The sidebar a new account gets:
-/// the workspace row and the Locked section with Classic sidebar off (the default for new accounts), the column with it
+/// the workspace row and the Pinned section with Classic sidebar off (the default for new accounts), the column with it
 /// on.
 @MainActor
 final class SignInAppPreview: SetupAppPreview {
@@ -260,12 +260,12 @@ final class SignInAppPreview: SetupAppPreview {
 
   init(app: AppState) {
     var spec = SetupPreviewSpec.example
-    spec.workspaceRow = app.preferences.lockedSectionEnabled
+    spec.workspaceRow = app.preferences.pinnedSectionEnabled
     super.init(app: app, spec: spec, shadowStyle: .glassPanelIntro)
     followsIntro = true
-    classic = StateObservation(value: { [weak app] in app?.preferences.lockedSectionEnabled ?? true }, changed: { [weak self] _ in
+    classic = StateObservation(value: { [weak app] in app?.preferences.pinnedSectionEnabled ?? true }, changed: { [weak self] _ in
       guard let self else { return }
-      self.spec.workspaceRow = self.app.preferences.lockedSectionEnabled
+      self.spec.workspaceRow = self.app.preferences.pinnedSectionEnabled
     })
   }
 
@@ -837,8 +837,8 @@ final class PreviewWindow: NSView {
   }
 
   /// The pages, 40 pt rows from 200.5 down: pages, folders (their row, then their pages on a carved card, in line with
-  /// its icon) and New Page; with the workspace row, the Locked section's line right before New Page (`lockLine`), and no
-  /// lock on the rows above it (the place says they're locked: `TabRow.showsLock`).
+  /// its icon) and New Page; with the workspace row, the Pinned section's line right before New Page (`pinLine`), and no
+  /// pin on the rows above it (the place says they're pinned: `TabRow.showsPin`).
   private func pages(_ d: PreviewDraw, _ t: PreviewTheme) {
     let root = base.content
     let width = columnWidth
@@ -848,13 +848,13 @@ final class PreviewWindow: NSView {
     var y: CGFloat = 200.5 + dy
     for (index, item) in spec.items.enumerated() {
       let key = "row.\(index)"
-      let showsLock = spec.lockLineIndex.map { index > $0 } ?? true
+      let showsPin = spec.pinLineIndex.map { index > $0 } ?? true
       switch item {
-      case let .page(icon, title, locked, selected, child):
+      case let .page(icon, title, pinned, selected, child):
         let g = d.group(key, in: root, frame: CGRect(x: x0, y: y, width: width, height: pitch))
         targets.append((part: .row(index, folder: false), layer: g))
         PreviewPageRow.draw("\(key).page", in: g, frame: CGRect(x: 0, y: 0, width: width, height: pitch), theme: t, favicon: icon,
-                                title: title, locked: locked && showsLock, selected: selected, child: child, selectedFill: fill, d: d)
+                                title: title, pinned: pinned && showsPin, selected: selected, child: child, selectedFill: fill, d: d)
         y += pitch
       case let .folder(icon, name, pages):
         let card = pages.isEmpty ? 0 : CGFloat(pages.count) * pitch + 4
@@ -876,20 +876,20 @@ final class PreviewWindow: NSView {
           let cardFrame = CGRect(x: 27.5 - 4, y: pitch, width: width - (27.5 - 4), height: card)
           PreviewCarvedCard.draw("\(k).card", in: g, frame: cardFrame, fill: t.folderCard, cornerRadius: Metrics.tabRowCornerRadius + 4, d: d)
           for (j, page) in pages.enumerated() {
-            guard case let .page(icon, title, locked, selected, child) = page else { continue }
+            guard case let .page(icon, title, pinned, selected, child) = page else { continue }
             PreviewPageRow.draw("\(k).page.\(j)", in: g,
                                     frame: CGRect(x: cardFrame.minX + 4, y: pitch + 2 + CGFloat(j) * pitch, width: cardFrame.width - 8, height: pitch),
-                                    theme: t, favicon: icon, title: title, locked: locked && showsLock, selected: selected, iconX: 20,
+                                    theme: t, favicon: icon, title: title, pinned: pinned && showsPin, selected: selected, iconX: 20,
                                     child: child, selectedFill: fill, d: d)
           }
         }
         y += pitch + card
       case .newPage:
-        if spec.lockLineIndex == index {
-          let line = d.group("\(key).lockLine", in: root, frame: CGRect(x: x0, y: y, width: width, height: spec.lockLineRoom))
+        if spec.pinLineIndex == index {
+          let line = d.group("\(key).lockLine", in: root, frame: CGRect(x: x0, y: y, width: width, height: spec.pinLineRoom))
           targets.append((part: .row(index, folder: false), layer: line))
-          lockLine(line, width: width, d, t)
-          y += spec.lockLineRoom
+          pinLine(line, width: width, d, t)
+          y += spec.pinLineRoom
         }
         let g = d.group(key, in: root, frame: CGRect(x: x0, y: y, width: width, height: pitch))
         targets.append((part: .row(index, folder: false), layer: g))
@@ -902,25 +902,25 @@ final class PreviewWindow: NSView {
     }
   }
 
-  /// The Locked section's line (`lockLine`, as `WorkspaceActionsRow`): the lock it starts with while pages are above it
+  /// The Pinned section's line (`pinLine`, as `WorkspaceActionsRow`): the pin it starts with while pages are above it
   /// (11 pt medium, the text at 65 %, in a favicon's width 7 pt in), the hairline (the text at 14 %, 0.5 pt), Tidy's broom
   /// (15 pt in a 26 pt box) and Clear (12 pt medium, 7 pt either side) at its end, 4 apart, in a 22 pt row with 6 pt above
-  /// and below (at rest with nothing locked yet, zero gap above the hairline — "Drop here to lock" reveals on hover).
-  private func lockLine(_ g: CALayer, width: CGFloat, _ d: PreviewDraw, _ t: PreviewTheme) {
-    let room = SetupPreviewSpec.lockLineRoomAround
-    let lineH = SetupPreviewSpec.lockLineHeight
+  /// and below (at rest with nothing pinned yet, zero gap above the hairline — "Drop here to pin" reveals on hover).
+  private func pinLine(_ g: CALayer, width: CGFloat, _ d: PreviewDraw, _ t: PreviewTheme) {
+    let room = SetupPreviewSpec.pinLineRoomAround
+    let lineH = SetupPreviewSpec.pinLineHeight
     let mid = room + lineH / 2
     let ink = t.text.withAlphaComponent(t.text.alphaComponent * 0.65)
     var x = Metrics.tabContentInset - 7
-    if spec.locksAboveLine {
+    if spec.pinsAboveLine {
       x += 7
       // Design exception P4 (X12): the intro's picture pins pinned rows as the app does.
-      if let lock = d.symbol("dew.pin.fill", size: 11, weight: .medium, color: ink) {
-        d.ink("line.lock", lock, in: g, center: CGPoint(x: x + Metrics.faviconSize / 2, y: mid))
+      if let pin = d.symbol("dew.pin.fill", size: 11, weight: .medium, color: ink) {
+        d.ink("line.lock", pin, in: g, center: CGPoint(x: x + Metrics.faviconSize / 2, y: mid))
       }
       x += Metrics.faviconSize
     }
-    let lineStart = x + (spec.locksAboveLine ? 6 : 7)
+    let lineStart = x + (spec.pinsAboveLine ? 6 : 7)
     // The end: Clear (7 pt either side of its words), 4 pt after the broom's 26 pt box, `tabContentInset - 10` from the edge.
     let right = width - (Metrics.tabContentInset - 10)
     var end = right
@@ -1326,13 +1326,13 @@ private extension SetupPreviewSpec {
 // MARK: - The window's parts
 
 /// A page's row (SignInAppPreview.swift's `PreviewPageRow`): its 36 pt pill in a 40 pt row (embossed when selected), its
-/// favicon, its title (15 pt, one line) and a lock. `iconX`: the favicon's centre from the pill's left edge (a page's
+/// favicon, its title (15 pt, one line) and a pin. `iconX`: the favicon's centre from the pill's left edge (a page's
 /// `Metrics.tabContentInset` + half a favicon; 20 in a folder's card). A subpage: the parent's dots, then its favicon
 /// `Metrics.subTabIndent` further in.
 @MainActor
 enum PreviewPageRow {
   static func draw(_ key: String, in parent: CALayer, frame: CGRect, theme t: PreviewTheme, favicon: SetupPreviewSpec.Icon, title: String,
-                   locked: Bool = false, selected: Bool = false, iconX: CGFloat = Metrics.tabContentInset + Metrics.faviconSize / 2,
+                   pinned: Bool = false, selected: Bool = false, iconX: CGFloat = Metrics.tabContentInset + Metrics.faviconSize / 2,
                    child: Bool = false, selectedFill: NSColor, d: PreviewDraw) {
     let pillHeight = Metrics.tabPillHeight
     let pill = d.group(key, in: parent, frame: CGRect(x: frame.minX, y: frame.minY + (frame.height - pillHeight) / 2, width: frame.width,
@@ -1347,12 +1347,12 @@ enum PreviewPageRow {
     let size = Metrics.faviconSize
     PreviewFavicon.draw("\(key).icon", favicon, in: pill, origin: CGPoint(x: iconX + indent - size / 2, y: middle - size / 2), d: d)
     let x = iconX + indent + 17.5
-    if let label = d.text(title, size: 15, color: t.text, maxWidth: max(0, width - x - (locked ? 34 : 10))) {
+    if let label = d.text(title, size: 15, color: t.text, maxWidth: max(0, width - x - (pinned ? 34 : 10))) {
       d.ink("\(key).title", label, in: pill, origin: CGPoint(x: x, y: middle - label.size.height / 2))
     }
     // Design exception P4 (X12): the intro's picture pins pinned rows as the app does.
-    if locked, let lock = d.symbol("dew.pin.fill", size: 11, weight: .medium, color: t.muted) {
-      d.ink("\(key).lock", lock, in: pill, origin: CGPoint(x: width - 14 - lock.size.width, y: middle - lock.size.height / 2))
+    if pinned, let pin = d.symbol("dew.pin.fill", size: 11, weight: .medium, color: t.muted) {
+      d.ink("\(key).lock", pin, in: pill, origin: CGPoint(x: width - 14 - pin.size.width, y: middle - pin.size.height / 2))
     }
   }
 }

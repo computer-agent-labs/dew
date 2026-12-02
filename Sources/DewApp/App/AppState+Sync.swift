@@ -115,7 +115,7 @@ extension AppState {
 
   /// After the other Mac's changes: every window shows what's there now.
   private func finishLiveSync(_ summary: LiveSyncApplySummary) {
-    // Quick may have come from the other Mac with a locked page (an earlier build): it lets go, and the other
+    // Quick may have come from the other Mac with a pinned page (an earlier build): it lets go, and the other
     // Mac is told (recorded).
     actions.ensureQuick().settleQuick()
     // Agents isn't synced: put back as Dew has it, whatever came in.
@@ -124,9 +124,9 @@ extension AppState {
     _ = actions.ensureWorkspaceExists()
     for profile in summary.deletedProfiles { effects.deleteProfileData(profile.engineProfile) }
     actions.unloadUnshownFavorites()
-    // A Mac on a build from before the Locked section may have locked a subpage where it is: it goes above the hairline.
+    // A Mac on a build from before the Pinned section may have pinned a subpage where it is: it goes above the hairline.
     // (Folders are left as they come: theirs and their pages' changes can be in separate batches.)
-    if !summary.isEmpty { actions.repairLockedSections() }
+    if !summary.isEmpty { actions.repairPinnedSections() }
     if summary.sitesChanged {
       runtime.sitePreferenceDidChange(host: nil)
       enginePreferences.applyDefaultContentSettings()
@@ -152,7 +152,7 @@ extension AppState {
     for app in allWindows {
       if top?.id != topBefore {
         // The step on top went: every Undo toast but the new top's goes, also one titled otherwise than its step
-        // ("Locked “Work”" for "Folder locked"), whose Undo would now take back the step under it.
+        // ("Pinned “Work”" for "Folder pinned"), whose Undo would now take back the step under it.
         for toast in app.toasts.toasts where toast.id.hasPrefix("undo.") && toast.id != kept { app.toasts.dismiss(id: toast.id) }
       } else {
         // Steps under the top went: their toasts (a step with the same title still on top keeps its toast).

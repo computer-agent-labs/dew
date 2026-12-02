@@ -1964,7 +1964,7 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(model.lockedModifiers, .here)
     model.applyLockGesture([.option, .shift])
     XCTAssertEqual(model.lockedModifiers, .side)
-    model.toggleLock(.side)
+    model.togglePin(.side)
     XCTAssertTrue(model.lockedModifiers.isEmpty)
   }
 
@@ -2226,7 +2226,7 @@ final class LazySearchModelTests: XCTestCase {
 
   /// Pressing Enter when nothing changed since the last rebuild skips a redundant `recompute()`, including when moving
   /// onto Search under an active Go-to autocomplete (Search keeps the exact typed text), while changing `openInSide`
-  /// via `toggleLock(.side)` still rebuilds before performing.
+  /// via `togglePin(.side)` still rebuilds before performing.
   func testChooseSkipsRedundantRecomputeWhenUnchanged() {
     let model = makeModel()
     model.searchText = "https://example.com"
@@ -2251,7 +2251,7 @@ final class LazySearchModelTests: XCTestCase {
 
     let sideModel = makeModel()
     sideModel.searchText = "https://example.com"
-    sideModel.toggleLock(.side)
+    sideModel.togglePin(.side)
     let beforeSideChoose = sideModel.computeCount
     sideModel.choose(at: 0)
     XCTAssertEqual(sideModel.computeCount, beforeSideChoose + 1,

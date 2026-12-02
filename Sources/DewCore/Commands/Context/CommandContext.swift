@@ -101,16 +101,16 @@ public protocol CommandContext: AnyObject {
   /// Mark as done. `stackUndo` merges with the previous undo step (multi-select).
   func closeTab(_ tabID: UUID, source: ActionOrigin, stackUndo: Bool, userInitiated: Bool, canUndo: Bool)
   /// An unused New Page is given up (Esc on its command bar): it goes as one left for another page does, without an
-  /// Undo or "It's locked!" (one made in a locked folder is locked from the start), back to what was shown before it.
+  /// Undo or "It's pinned!" (one made in a pinned folder is pinned from the start), back to what was shown before it.
   func discardNewPage(_ tabID: UUID)
   /// A page picked into Side from a Main New Page's command bar: that New Page goes as Esc's would, Main back on the page
   /// it showed before (`BrowserActions.dropNewPageAfterSidePick`); `sideBefore` is what the split screen showed as the bar
   /// opened (nil while it was closed).
   func dropNewPageAfterSidePick(_ tabID: UUID, sideBefore: UUID?)
   func renameTab(_ tabID: UUID, title: String)
-  func setTabLocked(_ tabIDs: [UUID], locked: Bool)
-  func editLockedURL(_ tabID: UUID, urlString: String)
-  func goBackToLockedURL(_ tabIDs: [UUID])
+  func setTabPinned(_ tabIDs: [UUID], pinned: Bool)
+  func editPinnedURL(_ tabID: UUID, urlString: String)
+  func goBackToPinnedURL(_ tabIDs: [UUID])
   func moveTab(_ tabID: UUID, toWorkspace workspaceID: UUID, stackUndo: Bool)
   /// ⌥K / ⌥J on these pages, in this order: one undo step, a run of them on the same pages too (`BrowserActions.movePages`).
   func movePages(_ tabIDs: [UUID], up: Bool)
@@ -178,7 +178,7 @@ public protocol CommandContext: AnyObject {
   func archiveWorkspace(_ workspaceID: UUID)
   func unarchiveWorkspace(_ workspaceID: UUID)
   func deleteWorkspace(_ workspaceID: UUID, undoable: Bool)
-  /// Mark as done the workspace's pages that aren't locked, nor above its hairline (`LockedSection`), after
+  /// Mark as done the workspace's pages that aren't pinned, nor above its hairline (`PinnedSection`), after
   /// the "sweep sweep" confirmation.
   func clearWorkspace(_ workspaceID: UUID)
   /// How many pages `clearWorkspace` would close (the confirmation's count).
@@ -606,9 +606,9 @@ public extension CommandContext {
   /// Tidy: the workspace's loose pages put in order with Dew's plan, with one Undo.
   func tidyWorkspace(_ workspaceID: UUID) {}
   func openRecoveryCodePage() {}
-  /// Without the app's model (previews, tests): the pages that aren't locked.
+  /// Without the app's model (previews, tests): the pages that aren't pinned.
   func clearablePageCount(inWorkspace workspaceID: UUID) -> Int {
-    tabs(inWorkspace: workspaceID).filter { !$0.isLocked }.count
+    tabs(inWorkspace: workspaceID).filter { !$0.isPinned }.count
   }
   var canPutBackSetup: Bool { false }
   func putBackSetup() {}

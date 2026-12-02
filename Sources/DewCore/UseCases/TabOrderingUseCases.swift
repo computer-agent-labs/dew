@@ -1,48 +1,48 @@
 import Foundation
 
-/// "Locked tabs first" ordering within a parent group.
+/// "Pinned tabs first" ordering within a parent group.
 @MainActor
-public enum LockedTabOrdering {
-  /// Where `tab` must move so locked tabs stay ahead of unlocked ones in its parent group, or nil. The group is the
+public enum PinnedTabOrdering {
+  /// Where `tab` must move so pinned tabs stay ahead of unpinned ones in its parent group, or nil. The group is the
   /// page's siblings in its own section (main, side): the target is always one of them or their
-  /// subpages (measuring from the whole list sent a subpage unlocked below locked siblings after the workspace's last
+  /// subpages (measuring from the whole list sent a subpage unpinned below pinned siblings after the workspace's last
   /// page, where it showed as that page's subpage).
-  public static func reorderTarget(for tab: BrowserTab, orderedLockedTabList: Bool) -> (tab: BrowserTab, isAbove: Bool)? {
-    guard orderedLockedTabList else { return nil }
+  public static func reorderTarget(for tab: BrowserTab, orderedPinnedTabList: Bool) -> (tab: BrowserTab, isAbove: Bool)? {
+    guard orderedPinnedTabList else { return nil }
     guard let workspace = tab.workspace else { return nil }
 
     let tabsArray = workspace.tabsArray
     let section = workspace.tabList(for: tab)
     let tabListToOrder = section.filter { $0.parent == tab.parent && !$0.liveState.pendingDeletion }
     guard let currentIndex = tabListToOrder.firstIndex(of: tab) else { return nil }
-    let firstUnlockedTabIndex = tabListToOrder.firstIndex { !$0.locked && $0 != tab } ?? tabListToOrder.count
+    let firstUnpinnedTabIndex = tabListToOrder.firstIndex { !$0.pinned && $0 != tab } ?? tabListToOrder.count
 
-    if tab.locked {
-      guard currentIndex > firstUnlockedTabIndex else { return nil }
-      return (tabListToOrder[firstUnlockedTabIndex], true)
+    if tab.pinned {
+      guard currentIndex > firstUnpinnedTabIndex else { return nil }
+      return (tabListToOrder[firstUnpinnedTabIndex], true)
     }
-    guard currentIndex < firstUnlockedTabIndex - 1 else { return nil }
-    // Below the last locked sibling and the subpages right after it.
-    let lastLockedTab = tabListToOrder[firstUnlockedTabIndex - 1]
-    guard let lastLockedIndex = tabsArray.firstIndex(of: lastLockedTab) else { return nil }
-    let subpages = tabsArray[(lastLockedIndex + 1)...].prefix { $0.parent == lastLockedTab }
-    return (subpages.last ?? lastLockedTab, false)
+    guard currentIndex < firstUnpinnedTabIndex - 1 else { return nil }
+    // Below the last pinned sibling and the subpages right after it.
+    let lastPinnedTab = tabListToOrder[firstUnpinnedTabIndex - 1]
+    guard let lastPinnedIndex = tabsArray.firstIndex(of: lastPinnedTab) else { return nil }
+    let subpages = tabsArray[(lastPinnedIndex + 1)...].prefix { $0.parent == lastPinnedTab }
+    return (subpages.last ?? lastPinnedTab, false)
   }
 
-  /// "Organize my locked pages": the workspace's list
-  /// with every sibling group ordered locked first (each page followed by its subpages, recursively; order kept
+  /// "Organize my pinned pages": the workspace's list
+  /// with every sibling group ordered pinned first (each page followed by its subpages, recursively; order kept
   /// otherwise). Pages whose parent isn't in the list keep their place at the end (never dropped
   /// from the workspace).
-  public static func lockedFirstOrder(_ tabs: [BrowserTab]) -> [BrowserTab] {
+  public static func pinnedFirstOrder(_ tabs: [BrowserTab]) -> [BrowserTab] {
     func sorted(_ group: [BrowserTab], parent: BrowserTab?) -> [BrowserTab] {
-      var locked: [BrowserTab] = []
-      var unlocked: [BrowserTab] = []
+      var pinned: [BrowserTab] = []
+      var unpinned: [BrowserTab] = []
       for tab in group where tab.parent === parent {
         let children = tabs.filter { $0.parent === tab }
         let subtree = [tab] + (children.isEmpty ? [] : sorted(children, parent: tab))
-        if tab.locked { locked += subtree } else { unlocked += subtree }
+        if tab.pinned { pinned += subtree } else { unpinned += subtree }
       }
-      return locked + unlocked
+      return pinned + unpinned
     }
     let result = sorted(tabs, parent: nil)
     let placed = Set(result.map(ObjectIdentifier.init))
@@ -84,13 +84,13 @@ public enum TabRemovalUseCase {
   }
 
   /// Puts the page back where it was by its neighbours (`Workspace.put`), then the captured subtree right after it, in
-  /// order. `removed` are the children that went with the page (`BrowserActions.removingTab`: the unlocked ones of its
-  /// pane): they are pages again. The others were only detached (the other pane's, locked ones): they're re-attached
+  /// order. `removed` are the children that went with the page (`BrowserActions.removingTab`: the unpinned ones of its
+  /// pane): they are pages again. The others were only detached (the other pane's, pinned ones): they're re-attached
   /// while they are still loose pages of this workspace in the page's section with no subpages of their own, and the
   /// page is a page of its own; one marked as done,
   /// moved to another workspace or to the other section, made another page's subpage or given subpages since stays
   /// where it is (an undo out of order, Reopen closed page, would take that later move back, or nest two levels). Which
-  /// is which was read off the child ("in Side or locked: detached"), so a Side page's Side subpages came back still
+  /// is which was read off the child ("in Side or pinned: detached"), so a Side page's Side subpages came back still
   /// pending deletion, in the list but with no browser to load.
   public static func restoreSubtree(_ children: [BrowserTab], removed: [BrowserTab], and tab: BrowserTab, in workspace: Workspace,
                                     at spot: PageSpot) {
@@ -115,8 +115,8 @@ public enum TabRemovalUseCase {
 
 /// Lock/unlock selection filter.
 @MainActor
-public enum TabLockingUseCase {
-  public static func selectionToLock(from tabs: [BrowserTab]) -> [BrowserTab] {
+public enum TabPinningUseCase {
+  public static func selectionToPin(from tabs: [BrowserTab]) -> [BrowserTab] {
     let containsTopLevelTab = tabs.contains { $0.parent == nil }
     return tabs.filter { !containsTopLevelTab || $0.parent == nil }
   }

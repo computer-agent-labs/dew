@@ -190,8 +190,8 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
           NSPasteboard.general.setString("https://www.theverge.com/tech", forType: .string)
           env.copySeen = nil
           try await bar.open(); await ctx.sleep(0.7); shot("paste")
-          bar.model?.toggleLock(.side); await ctx.sleep(0.4); shot("paste")
-          bar.model?.toggleLock(.side)
+          bar.model?.togglePin(.side); await ctx.sleep(0.4); shot("paste")
+          bar.model?.togglePin(.side)
           bar.close(); await ctx.sleep(0.3)
           env.copySeen = (NSPasteboard.general.changeCount, Date(), true)
         }
@@ -211,7 +211,7 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
       }
 
       // The highlighted row's hints and the field's keycap chips: typing, ⌘ held, ⌥ held, ⌥
-      // locked, the pointer on the row, a Search row (no Duplicate), an open page's "Duplicate ⌘⏎", the field's
+      // pinned, the pointer on the row, a Search row (no Duplicate), an open page's "Duplicate ⌘⏎", the field's
       // "⇥ Search YouTube" and Tab's bounce into it, dark and light.
       s.test("lsclimb: hints (capture)", timeout: 600, requires: ui) { ctx in
         let (_, w, _) = try await ctx.commandTrackShell()
@@ -238,9 +238,9 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
             ctx.capture(w, "\(tag)-option")
             if let e = E2EInput.flagsChanged([], keyCode: 58, in: w) { E2EInput.dispatch(e) }
             await ctx.sleep(0.3)
-            bar.model?.toggleLock(.side); await ctx.sleep(0.5)
+            bar.model?.togglePin(.side); await ctx.sleep(0.5)
             ctx.capture(w, "\(tag)-locked")
-            bar.model?.toggleLock(.side)
+            bar.model?.togglePin(.side)
             // A search: nothing to duplicate, so no "Duplicate ⌘⏎".
             try await bar.type("weather tomorrow"); await ctx.sleep(0.6)
             ctx.capture(w, "\(tag)-search")
@@ -341,8 +341,8 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
             try await bar.type("#"); await ctx.sleep(0.5); ctx.capture(w, "\(tag)-15-tags")
             bar.close(); await ctx.sleep(0.3)
             try await bar.open()
-            try await bar.type(site); bar.model?.toggleLock(.here); await ctx.sleep(0.5); ctx.capture(w, "\(tag)-16-replace-locked")
-            bar.model?.toggleLock(.here)
+            try await bar.type(site); bar.model?.togglePin(.here); await ctx.sleep(0.5); ctx.capture(w, "\(tag)-16-replace-locked")
+            bar.model?.togglePin(.here)
             bar.close(); await ctx.sleep(0.3)
             // Agents: the empty bar with one asking and one at work, then one typed by name.
             bar.system.env.lazySearchAgents = { agents }

@@ -126,7 +126,7 @@ public enum SetupPlanCheck {
     // 1. Which ids name pages directly (they win over a group or folder that also holds them).
     var direct: Set<String> = []
     for ws in plan.workspaces {
-      for id in ws.locked ?? [] where id.hasPrefix("p") { direct.insert(id) }
+      for id in ws.pinned ?? [] where id.hasPrefix("p") { direct.insert(id) }
       for item in ws.items ?? [] {
         switch item {
         case .ref(let id) where id.hasPrefix("p"): direct.insert(id)
@@ -138,7 +138,7 @@ public enum SetupPlanCheck {
     }
     for set in plan.favorites ?? [] { for id in set.items where id.hasPrefix("p") { direct.insert(id) } }
     for ws in plan.workspaces {
-      var ids = ws.locked ?? []
+      var ids = ws.pinned ?? []
       for item in ws.items ?? [] {
         switch item {
         case .ref(let id): ids.append(id)
@@ -159,12 +159,12 @@ public enum SetupPlanCheck {
       placedAt[ObjectIdentifier(entry.page)] = key
       return entry.page
     }
-    /// The workspace being read's locked pages: listed again in its items (the setup eval's commonest slip), they're
-    /// left where `locked` puts them rather than refused as placed twice.
-    var lockedHere: Set<String> = []
+    /// The workspace being read's pinned pages: listed again in its items (the setup eval's commonest slip), they're
+    /// left where `pinned` puts them rather than refused as placed twice.
+    var pinnedHere: Set<String> = []
     /// The pages an id in a list names: a page, or a group's pages not named on their own.
     func pages(_ id: String, in key: String, by: String) -> [BrowserTab] {
-      if by != "locked", lockedHere.contains(id) { return [] }
+      if by != "locked", pinnedHere.contains(id) { return [] }
       if SetupScope.isBookmarkID(id) { return copy(id, in: key, explicit: true).map { [$0] } ?? [] }
       if SetupScope.isBookmarkFolderID(id) {
         guard let folder = scope.bookmarkFolder(id) else {
@@ -266,10 +266,10 @@ public enum SetupPlanCheck {
       }
 
       // Pages, in order.
-      var locked: [BrowserTab] = []
-      lockedHere = []
-      for id in wsPlan.locked ?? [] { locked += pages(id, in: key, by: "locked") }
-      lockedHere = Set(wsPlan.locked ?? [])
+      var pinned: [BrowserTab] = []
+      pinnedHere = []
+      for id in wsPlan.pinned ?? [] { pinned += pages(id, in: key, by: "locked") }
+      pinnedHere = Set(wsPlan.pinned ?? [])
       var entries: [SetupChange.Entry] = []
       for item in wsPlan.items ?? [] {
         switch item {
@@ -339,7 +339,7 @@ public enum SetupPlanCheck {
 
       // One profile per workspace: a page moved to another one would be signed out of its site. Copies of bookmarks have
       // none yet: they take the workspace's.
-      let placed = locked + entries.flatMap(\.pages)
+      let placed = pinned + entries.flatMap(\.pages)
       let copiesSoFar = Set(made.map { ObjectIdentifier($0.tab) })
       let placedOpen = placed.filter { !copiesSoFar.contains(ObjectIdentifier($0)) }
       let wsProfile: UUID
@@ -363,7 +363,7 @@ public enum SetupPlanCheck {
         if placed.isEmpty { problems.append("\(key) is new but gets no pages.") }
       }
       let why = clean(wsPlan.why).map { String($0.prefix(maximumWhy)) }
-      change.workspaces.append(.init(key: key, target: target, title: title, icon: icon, why: why, locked: locked, entries: entries))
+      change.workspaces.append(.init(key: key, target: target, title: title, icon: icon, why: why, pinned: pinned, entries: entries))
     }
     if newKeys.count > maximumNewWorkspaces {
       problems.append("At most \(maximumNewWorkspaces) new workspaces; the plan makes \(newKeys.count).")
@@ -555,7 +555,7 @@ public enum SetupPlanCheck {
   /// Whether the target differs from the workspace as it is: a name or icon, its pages, their order, locks, folders.
   private static func changes(_ target: SetupChange.WorkspaceTarget, _ ws: Workspace) -> Bool {
     if target.title != (ws.title ?? "") || target.icon != ws.icon { return true }
-    if target.locked.contains(where: { !$0.locked }) { return true }
+    if target.pinned.contains(where: { !$0.pinned }) { return true }
     let now = SetupScope.movablePages(in: ws)
     let placed = target.pages
     if placed.contains(where: { $0.workspace !== ws }) { return true }

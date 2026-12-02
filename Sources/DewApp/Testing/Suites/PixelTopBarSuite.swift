@@ -573,7 +573,7 @@ enum PixelTopBar {
       // With the sidebar hidden the page's pill follows the band's buttons, so at 640 pt Dew's own buttons all
       // fit: four of the person's own in each place give the narrow window a "…", as the ui suite's narrow window has.
       app.preferences.buttonLayout = .dewAgentInTopBar
-      for id: CommandID in [.lockMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage] {
+      for id: CommandID in [.pinMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage] {
         app.preferences.buttonLayout.add(id, to: .topBar)
         app.preferences.buttonLayout.add(id, to: .titleBar)
       }

@@ -6,7 +6,7 @@ import Foundation
 /// ```json
 /// {"workspaces": [
 ///    {"ws": "w1", "title": "Work", "icon": "💼", "why": "Weekday tools",
-///     "locked": ["p3"],
+///     "pinned": ["p3"],
 ///     "items": ["p5", "g2", {"folder": "f1"},
 ///               {"folder": "Clients", "icon": "🗂️", "pages": ["p12"], "dividers": [{"name": "Acme", "pages": ["p40"]}]}]},
 ///    {"new": "n1", "title": "Recipes", "icon": "🍳", "items": ["g11"]}],
@@ -20,7 +20,7 @@ import Foundation
 /// A page or group the plan doesn't name stays in its workspace. A workspace the plan doesn't list keeps its pages
 /// (but loses those placed elsewhere).
 ///
-/// Bookmarks (`b…`, a shelf's or folder's `bf…` for its own bookmarks) go where pages do, in `locked`, `items`, a
+/// Bookmarks (`b…`, a shelf's or folder's `bf…` for its own bookmarks) go where pages do, in `pinned`, `items`, a
 /// folder's `pages` and a favorite set's `items`: each becomes a new page (a favorite) copied from it, and Shelves stay as
 /// they are. `{"folder": "bf3"}` is a new folder named as the bookmark folder (unless `title` says), holding its
 /// bookmarks.
@@ -34,23 +34,23 @@ public struct SetupPlan: Codable, Equatable, Sendable {
     public var icon: String?
     /// The planner's reason, shown in the preview.
     public var why: String?
-    /// Pages to lock, at the top, in this order. Pages already locked stay locked wherever they go.
-    public var locked: [String]?
+    /// Pages to lock, at the top, in this order. Pages already pinned stay pinned wherever they go.
+    public var pinned: [String]?
     public var items: [Item]?
     /// A new workspace's profile by name, when the structure gave one: used only when none of its pages is open already
     /// (an open page's profile decides first).
     public var profile: String?
 
     public init(ws: String? = nil, new: String? = nil, title: String? = nil, icon: String? = nil, why: String? = nil,
-                locked: [String]? = nil, items: [Item]? = nil, profile: String? = nil) {
-      self.ws = ws; self.new = new; self.title = title; self.icon = icon; self.why = why; self.locked = locked; self.items = items
+                pinned: [String]? = nil, items: [Item]? = nil, profile: String? = nil) {
+      self.ws = ws; self.new = new; self.title = title; self.icon = icon; self.why = why; self.pinned = pinned; self.items = items
       self.profile = profile
     }
 
     // The keys a plan's JSON uses: a property renamed in code keeps its key.
     enum CodingKeys: String, CodingKey {
       case ws, new, title, icon, why, items, profile
-      case locked = "locked"
+      case pinned = "locked"
     }
   }
 

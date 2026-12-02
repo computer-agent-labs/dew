@@ -375,11 +375,11 @@ final class WorkspaceOverviewTests: XCTestCase {
     XCTAssertEqual(effects.toasts.last?.subtitle, "Opened again in Client")
   }
 
-  /// Locked pages are always first, above the line (`LockedSection`; the "Keep locked pages on top" setting is gone).
-  func testALockedPageMovedInPlaceJoinsTheLockedPages() {
-    let pinned = tab("pinned", in: work); pinned.locked = true
+  /// Pinned pages are always first, above the line (`PinnedSection`; the "Keep pinned pages on top" setting is gone).
+  func testAPinnedPageMovedInPlaceJoinsThePinnedPages() {
+    let pinned = tab("pinned", in: work); pinned.pinned = true
     tab("loose", in: work)
-    let a = tab("a"); a.locked = true
+    let a = tab("a"); a.pinned = true
     tab("b")
     actions.moveTab(a, to: work, inPlace: true)
     XCTAssertEqual(work.tabs.map { $0.title ?? "" }, ["pinned", "a", "loose"])

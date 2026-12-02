@@ -17,11 +17,11 @@ public final class PageFolder: Identifiable, Hashable, CustomStringConvertible {
   /// An emoji or an SF Symbol name; nil: the folder symbol.
   public var icon: String? { didSet { if oldValue != icon { touch() } } }
   public var isCollapsed: Bool = false { didSet { if oldValue != isCollapsed { touch() } } }
-  /// In the Locked section, above the workspace's hairline (locked pages are a section of their own, and it can hold
-  /// folders too): its pages are locked, and Clear and Tidy leave it alone. One
-  /// below the hairline holds unlocked pages. Change it through `BrowserActions.setLocked(_:for:)`, which locks or
+  /// In the Pinned section, above the workspace's hairline (pinned pages are a section of their own, and it can hold
+  /// folders too): its pages are pinned, and Clear and Tidy leave it alone. One
+  /// below the hairline holds unpinned pages. Change it through `BrowserActions.setPinned(_:for:)`, which locks or
   /// unlocks its pages with it.
-  public var isLocked: Bool = false { didSet { if oldValue != isLocked { touch() } } }
+  public var isPinned: Bool = false { didSet { if oldValue != isPinned { touch() } } }
   /// Top to bottom (`FolderLayout.normalize` keeps them in the order they show). Mutate through `insertDivider` /
   /// `removeDivider`.
   public private(set) var dividers: [PageDivider] = []
@@ -39,12 +39,12 @@ public final class PageFolder: Identifiable, Hashable, CustomStringConvertible {
   public nonisolated static let defaultSymbol = "folder"
 
   public init(id: UUID = UUID(), name: String = PageFolder.defaultName, icon: String? = nil, isCollapsed: Bool = false,
-              isLocked: Bool = false) {
+              isPinned: Bool = false) {
     self.id = id
     self.name = name
     self.icon = icon
     self.isCollapsed = isCollapsed
-    self.isLocked = isLocked
+    self.isPinned = isPinned
   }
 
   public nonisolated static func == (lhs: PageFolder, rhs: PageFolder) -> Bool { lhs === rhs }

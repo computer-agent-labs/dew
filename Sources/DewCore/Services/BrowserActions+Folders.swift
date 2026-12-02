@@ -30,14 +30,14 @@ extension BrowserActions {
   }
 
   /// New Folder (right-click on the list's empty space, the command bar): an empty folder at the end of Main, named
-  /// "New Folder"; `locked` ("New Locked Folder"): at the end of the Locked section, above the hairline
-  /// (`LockedSection`). The caller starts its rename.
+  /// "New Folder"; `pinned` ("New Pinned Folder"): at the end of the Pinned section, above the hairline
+  /// (`PinnedSection`). The caller starts its rename.
   @discardableResult
-  public func createFolder(in workspace: Workspace? = nil, name: String = PageFolder.defaultName, locked: Bool = false) -> PageFolder? {
+  public func createFolder(in workspace: Workspace? = nil, name: String = PageFolder.defaultName, pinned: Bool = false) -> PageFolder? {
     guard let workspace = workspace ?? library.currentWorkspace else { return nil }
-    let folder = PageFolder(name: name, isLocked: locked)
+    let folder = PageFolder(name: name, isPinned: pinned)
     // After the last page on its side of the hairline: pages added at the end later show under it.
-    let entries = FolderLayout.entries(of: workspace).filter { !$0.families.isEmpty && (!locked || LockedSection.holds($0)) }
+    let entries = FolderLayout.entries(of: workspace).filter { !$0.families.isEmpty && (!pinned || PinnedSection.holds($0)) }
     folder.anchor = FolderAnchor(after: entries.last?.families.last?.root.id)
     workspace.insertFolder(folder)
     if !workspace.isPrivate { Analytics.capture(.folderCreated(divider: false)) }
@@ -76,12 +76,12 @@ extension BrowserActions {
     }
     let roots = groupedRoots(pages)
     guard let workspace = roots.first?.workspace else { return nil }
-    // On the first page's side of the hairline (`LockedSection`): the others take that side's lock with it.
-    let folder = PageFolder(isLocked: roots.first.map(LockedSection.contains) ?? false)
+    // On the first page's side of the hairline (`PinnedSection`): the others take that side's lock with it.
+    let folder = PageFolder(isPinned: roots.first.map(PinnedSection.contains) ?? false)
     workspace.insertFolder(folder)
     // The folder shows where its first page is, with its pages in their order (`FolderLayout.normalize`).
     for root in roots { root.setMembership(FolderMembership(folderID: folder.id)) }
-    matchLock(of: roots, to: folder)
+    matchPin(of: roots, to: folder)
     FolderLayout.normalize(workspace)
     workspace.liveState.selection = []
     if !workspace.isPrivate { Analytics.capture(.folderCreated(divider: false)) }
@@ -130,7 +130,7 @@ extension BrowserActions {
   public func newPage(in folder: PageFolder, divider: PageDivider? = nil, url: URL? = nil, openCommandBar: Bool = true) -> BrowserTab? {
     guard let workspace = folder.workspace,
           let tab = createTab(in: workspace, url: url ?? BrowserTab.newPageURL, switchToTab: false, placement: .end) else { return nil }
-    // (In a locked folder it's locked with it: a New Page takes its first address as its locked one, `applyLock`.)
+    // (In a pinned folder it's pinned with it: a New Page takes its first address as its pinned one, `applyPin`.)
     move([tab], into: folder, divider: divider)
     if folder.isCollapsed { folder.isCollapsed = false }
     if divider?.isCollapsed == true { divider?.isCollapsed = false }
@@ -155,7 +155,7 @@ extension BrowserActions {
     let wanted = Set(source.tabs.map { ShelfItem.addressKey($0.url) })
     if let open = workspace.folders.first(where: { folder in
       folder.name == source.title
-        && wanted.isSubset(of: Set(FolderLayout.pages(in: folder).compactMap { ($0.lockedURL ?? $0.url).map(ShelfItem.addressKey) }))
+        && wanted.isSubset(of: Set(FolderLayout.pages(in: folder).compactMap { ($0.pinnedURL ?? $0.url).map(ShelfItem.addressKey) }))
     }) {
       if open.isCollapsed { open.isCollapsed = false }
       if let first = FolderLayout.pages(in: open).first { show(first, in: workspace) }
@@ -227,8 +227,8 @@ extension BrowserActions {
     let membership = FolderMembership(folderID: folder.id, dividerID: divider?.id)
     place(roots, at: gap, in: workspace)
     for root in roots { root.setMembership(membership) }
-    // In a locked folder they're locked, in one under the hairline unlocked (`LockedSection`).
-    matchLock(of: roots, to: folder)
+    // In a pinned folder they're pinned, in one under the hairline unpinned (`PinnedSection`).
+    matchPin(of: roots, to: folder)
     FolderLayout.normalize(workspace)
   }
 
@@ -320,7 +320,7 @@ extension BrowserActions {
     guard folder !== target, let workspace = target.workspace, folder.workspace === workspace else { return }
     // Agents: a thread's folder never takes another's pages (Move to Folder, a drop).
     if workspace.isAgents, library.agentThread(folder: folder.id)?.id != library.agentThread(folder: target.id)?.id { return }
-    let snapshot = LockSnapshot(workspace)
+    let snapshot = PinSnapshot(workspace)
     FolderLayout.normalize(workspace)
     let sections = FolderLayout.sections(of: folder)
     let head = asDivider ? PageDivider(name: folder.name == PageFolder.defaultName ? "" : folder.name, icon: folder.icon) : nil
@@ -351,7 +351,7 @@ extension BrowserActions {
       let divider = page.dividerID.flatMap { kept.contains($0) ? $0 : nil } ?? head?.id
       page.setMembership(FolderMembership(folderID: target.id, dividerID: divider))
       // Across the hairline they take the target's lock.
-      applyLock(target.isLocked, to: page)
+      applyPin(target.isPinned, to: page)
     }
     workspace.removeFolder(folder)
     FolderLayout.normalize(workspace)
@@ -366,7 +366,7 @@ extension BrowserActions {
   /// icon, and open or closed. `asDivider` false ("As Pages"): the divider goes away, its pages loose there. Undoable.
   public func moveDivider(_ divider: PageDivider, into target: PageFolder, at gap: FolderLayout.Gap? = nil, asDivider: Bool = true) {
     guard let source = divider.folder, let workspace = target.workspace, source.workspace === workspace else { return }
-    let snapshot = LockSnapshot(workspace)
+    let snapshot = PinSnapshot(workspace)
     FolderLayout.normalize(workspace)
     let roots = FolderLayout.pages(under: divider).filter { $0.parent == nil }
     let named = pagesNaming(divider, in: source)
@@ -381,7 +381,7 @@ extension BrowserActions {
     // Its pages in the split screen too, for when they come back.
     for page in named {
       page.setMembership(FolderMembership(folderID: target.id, dividerID: asDivider ? divider.id : nil))
-      applyLock(target.isLocked, to: page)
+      applyPin(target.isPinned, to: page)
     }
     FolderLayout.normalize(workspace)
     fx.registerUndo(title: "Divider moved", menuName: "Move Divider", stack: false, scope: .orderOf([workspace]), undo: { snapshot.restore() },
@@ -391,11 +391,11 @@ extension BrowserActions {
   /// A divider dragged out of its folder, or "Turn into Folder" on it (`gap` nil: right under its folder): one level of
   /// folders, so it becomes a folder there named after it, with its pages, its icon, and open or closed (the mirror of a
   /// folder dropped into another). Undoable.
-  /// `locked` (nil: as its folder): the side of the hairline it lands on; its pages take that lock.
+  /// `pinned` (nil: as its folder): the side of the hairline it lands on; its pages take that lock.
   @discardableResult
-  public func makeFolder(of divider: PageDivider, at gap: FolderLayout.Gap? = nil, locked: Bool? = nil) -> PageFolder? {
+  public func makeFolder(of divider: PageDivider, at gap: FolderLayout.Gap? = nil, pinned: Bool? = nil) -> PageFolder? {
     guard let source = divider.folder, let workspace = source.workspace else { return nil }
-    let snapshot = LockSnapshot(workspace)
+    let snapshot = PinSnapshot(workspace)
     let roots = FolderLayout.pages(under: divider).filter { $0.parent == nil }
     let named = pagesNaming(divider, in: source)
     let moving = Set(roots.map(ObjectIdentifier.init))
@@ -406,7 +406,7 @@ extension BrowserActions {
       source.setAnchor(FolderAnchor(before: first.id))
     }
     let folder = PageFolder(name: divider.name.isEmpty ? PageFolder.defaultName : divider.name, icon: divider.icon,
-                            isCollapsed: divider.isCollapsed, isLocked: locked ?? LockedSection.isLocked(source))
+                            isCollapsed: divider.isCollapsed, isPinned: pinned ?? PinnedSection.isPinned(source))
     // One without pages shows there too.
     folder.anchor = FolderAnchor(before: at?.below?.id, after: at?.below == nil ? at?.last.map { $0.parent ?? $0 }?.id : nil)
     place(roots, at: at, in: workspace)
@@ -414,7 +414,7 @@ extension BrowserActions {
     workspace.insertFolder(folder)
     for page in named {
       page.setMembership(FolderMembership(folderID: folder.id))
-      applyLock(folder.isLocked, to: page)
+      applyPin(folder.isPinned, to: page)
     }
     FolderLayout.normalize(workspace)
     fx.registerUndo(title: "Divider moved", menuName: "Move Divider", stack: false, scope: .orderOf([workspace]), undo: { snapshot.restore() },
@@ -493,12 +493,12 @@ extension BrowserActions {
       removeFolder(folder)
       return
     }
-    let count = pages.filter { !$0.locked }.count
-    // Only locked pages: nothing would close.
+    let count = pages.filter { !$0.pinned }.count
+    // Only pinned pages: nothing would close.
     guard count > 0 else { return }
-    let locked = pages.count - count
+    let pinned = pages.count - count
     var message = "The \(count == 1 ? "page" : "\(count) pages") in “\(folder.displayName)” will close"
-    message += locked > 0 ? ". Pinned pages stay, and the folder with them." : ", and the folder goes with them."
+    message += pinned > 0 ? ". Pinned pages stay, and the folder with them." : ", and the folder goes with them."
     message += " You can undo it."
     fx.present(confirmation: .init(
       title: "Mark \(count == 1 ? "1 page" : "\(count) pages") as done?", message: message, icon: "checkmark",
@@ -511,20 +511,20 @@ extension BrowserActions {
       ]))
   }
 
-  /// Marks the folder's unlocked pages as done (a locked page's unlocked subpages too) and removes the folder unless
-  /// locked pages stay in it. One Undo brings everything back.
+  /// Marks the folder's unpinned pages as done (a pinned page's unpinned subpages too) and removes the folder unless
+  /// pinned pages stay in it. One Undo brings everything back.
   public func markFolderAsDone(_ folder: PageFolder) {
     guard let workspace = folder.workspace else { return }
     var stacked = false
-    // A page takes its unlocked subpages with it (those are gone by their turn).
+    // A page takes its unpinned subpages with it (those are gone by their turn).
     var closed: [BrowserTab] = []
-    for page in FolderLayout.pages(in: folder) where !page.locked && page.workspace === workspace {
+    for page in FolderLayout.pages(in: folder) where !page.pinned && page.workspace === workspace {
       closed.append(page)
       removingTab(page, userInitiated: false, canUndo: true, stackUndo: stacked)
       stacked = true
     }
     if !closed.isEmpty, !workspace.isPrivate { Analytics.capture(.folderMarkedDone(pages: closed.count)) }
-    // Locked subpages of a closed page stay, out of their page: they keep the folder too.
+    // Pinned subpages of a closed page stay, out of their page: they keep the folder too.
     if FolderLayout.pages(in: folder).isEmpty, workspace.folders.contains(folder) {
       workspace.removeFolder(folder)
       // (Also when the folder is back already: one of its pages was picked from Recent Pages, see below.)

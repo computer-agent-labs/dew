@@ -155,8 +155,8 @@ final class DewStorageMigrationTests: XCTestCase {
     XCTAssertEqual(library.favorites(in: .profile(workProfile)).map(\.id), [applet2])
     XCTAssertTrue(library.favorites(in: .profile(goneProfile)).isEmpty)
     let linear = library.favorites(in: .shared)[0]
-    XCTAssertTrue(linear.locked)
-    XCTAssertEqual(linear.lockedURL?.absoluteString, "https://linear.app/team")
+    XCTAssertTrue(linear.pinned)
+    XCTAssertEqual(linear.pinnedURL?.absoluteString, "https://linear.app/team")
     XCTAssertEqual(library.favorites(in: .profile(workProfile))[0].favoriteOrigin?.previousTabID, workA)
 
     // Rules in order (one without an id gets one, one without a match is "contains"), then a site's "Add to workspace"
@@ -502,14 +502,14 @@ final class ItemRowEdgeTests: XCTestCase {
       try LinkRuleRecord(id: lowerRule.uuidString.lowercased(), sortKey: 1, match: "contains", text: "a.example", workspaceId: ws.uuidString).insert(db)
       try LinkRuleRecord(id: extraRule.uuidString, sortKey: 2, match: "contains", text: "A.example", workspaceId: ws.uuidString).insert(db)
       try FavoriteRecord(id: lowerFavorite.uuidString.lowercased(), scope: FavoriteScope.shared.storageKey, sortKey: 1,
-                       url: "https://linear.app", title: "Linear", createdAt: Date(), locked: false).insert(db)
+                       url: "https://linear.app", title: "Linear", createdAt: Date(), pinned: false).insert(db)
       try FavoriteRecord(id: orphanFavorite.uuidString, scope: FavoriteScope.profile(goneProfile).storageKey, sortKey: 1,
-                       url: "https://gone.example", title: "Gone", createdAt: Date(), locked: false).insert(db)
-      try AppStateRecord(key: AppStateKey.didMigrateLockedSection, value: "1").insert(db)
+                       url: "https://gone.example", title: "Gone", createdAt: Date(), pinned: false).insert(db)
+      try AppStateRecord(key: AppStateKey.didMigratePinnedSection, value: "1").insert(db)
     }
 
     let dirtyRows = try SessionStore.readLibraryRows(from: db)
-    XCTAssertEqual(dirtyRows.appStateValue(for: AppStateKey.didMigrateLockedSection), "1")
+    XCTAssertEqual(dirtyRows.appStateValue(for: AppStateKey.didMigratePinnedSection), "1")
     XCTAssertNil(dirtyRows.appStateValue(for: AppStateKey.didShelveTags))
     let loaded = try SessionStore.loadLibrary(from: db, rows: dirtyRows)
     try SessionStore.deleteRowsLeftOut(by: loaded, in: db, rows: dirtyRows)

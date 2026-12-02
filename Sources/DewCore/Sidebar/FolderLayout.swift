@@ -1,7 +1,7 @@
 import Foundation
 
 /// Folders in the Main section (`PageFolder`): which pages show in which folder, where everything shows, and keeping
-/// `Workspace.tabs` in that order. The Locked section (`LockedSection`: locked pages and locked folders, above the
+/// `Workspace.tabs` in that order. The Pinned section (`PinnedSection`: pinned pages and pinned folders, above the
 /// hairline) shows first.
 ///
 /// A Main page (a root, with its subpages) is in the folder it names (`BrowserTab.membership`) when that folder is its
@@ -95,28 +95,28 @@ public enum FolderLayout {
   /// `list` (Main pages in order, each page's subpages after it) as it shows. `isRoot` says which pages start a family
   /// (the dragged page may show as a page or a subpage, `SidebarRowsBuilder`); `membership` gives a family's section.
   ///
-  /// The Locked section comes first (`LockedSection`): the entries above the hairline, in their order, then the rest in
-  /// theirs. `lockedRoot` and `lockedFolder` say which those are when it isn't the page's or the folder's own lock (the
+  /// The Pinned section comes first (`PinnedSection`): the entries above the hairline, in their order, then the rest in
+  /// theirs. `pinnedRoot` and `pinnedFolder` say which those are when it isn't the page's or the folder's own lock (the
   /// dragged page shows on the side of its slot).
   /// `anchor`: where a folder without pages is when it isn't its own anchor (a dragged one shows where it would land,
   /// `anchor(at:)`).
   public static func entries(_ list: [BrowserTab], folders: [PageFolder],
                              isRoot: ((BrowserTab) -> Bool)? = nil,
-                             lockedRoot: ((BrowserTab) -> Bool)? = nil,
-                             lockedFolder: ((PageFolder) -> Bool)? = nil,
+                             pinnedRoot: ((BrowserTab) -> Bool)? = nil,
+                             pinnedFolder: ((PageFolder) -> Bool)? = nil,
                              anchor: ((PageFolder) -> FolderAnchor)? = nil,
                              away: Away = .empty,
                              membership: (BrowserTab) -> FolderMembership?) -> [Entry] {
     let placed = placedEntries(list, folders: folders, isRoot: isRoot, anchor: anchor, away: away, membership: membership)
-    func locked(_ entry: Entry) -> Bool {
+    func pinned(_ entry: Entry) -> Bool {
       switch entry {
-      case .page(let family): return lockedRoot?(family.root) ?? family.root.locked
-      case .folder(let folder, _): return lockedFolder?(folder) ?? folder.isLocked
+      case .page(let family): return pinnedRoot?(family.root) ?? family.root.pinned
+      case .folder(let folder, _): return pinnedFolder?(folder) ?? folder.isPinned
       }
     }
-    // (Not with Classic sidebar on: the list's own order, as before the Locked section.)
-    guard LockedSection.isEnabled, placed.contains(where: locked) else { return placed }
-    return placed.filter(locked) + placed.filter { !locked($0) }
+    // (Not with Classic sidebar on: the list's own order, as before the Pinned section.)
+    guard PinnedSection.isEnabled, placed.contains(where: pinned) else { return placed }
+    return placed.filter(pinned) + placed.filter { !pinned($0) }
   }
 
   /// Where a folder without pages dropped on `slot`, outside folders, shows: right above the slot's page (its family, or
@@ -128,7 +128,7 @@ public enum FolderLayout {
     return slot.above ? FolderAnchor(before: root.id) : FolderAnchor(after: root.id)
   }
 
-  /// The entries where their pages are in `list` (and the folders without pages at their anchors), before the Locked
+  /// The entries where their pages are in `list` (and the folders without pages at their anchors), before the Pinned
   /// section is put first.
   private static func placedEntries(_ list: [BrowserTab], folders: [PageFolder],
                                     isRoot: ((BrowserTab) -> Bool)?, anchor anchorOf: ((PageFolder) -> FolderAnchor)?, away: Away,
@@ -410,19 +410,19 @@ public enum FolderLayout {
   /// The page row right above `slot` in the Main section as it shows (`excluding` the dragged pages): the one a page
   /// dropped there indented becomes a subpage of. Nil when it isn't in the slot's section (a page can't be indented into
   /// another folder or divider, or out of one).
-  /// `locked` (nil: not checked): the slot's side of the hairline; a page on the other side isn't the one above it (the
-  /// first page under the hairline is never indented under the last locked one, `LockedSection`).
-  public static func pageAbove(_ tab: BrowserTab, above: Bool, membership: FolderMembership?, locked: Bool? = nil,
+  /// `pinned` (nil: not checked): the slot's side of the hairline; a page on the other side isn't the one above it (the
+  /// first page under the hairline is never indented under the last pinned one, `PinnedSection`).
+  public static func pageAbove(_ tab: BrowserTab, above: Bool, membership: FolderMembership?, pinned: Bool? = nil,
                                excluding excluded: (BrowserTab) -> Bool) -> BrowserTab? {
     guard let workspace = tab.workspace, isMain(tab) else { return nil }
-    if !above { return locked.map { LockedSection.contains(tab) == $0 } ?? true ? tab : nil }
+    if !above { return pinned.map { PinnedSection.contains(tab) == $0 } ?? true ? tab : nil }
     var previous: BrowserTab?
     for entry in entries(of: workspace, excluding: excluded) {
       for family in entry.families {
         for t in family.tabs {
           if t === tab {
             guard let previous, sectionKey(previous, in: workspace) == membership.map(SectionKey.init) else { return nil }
-            if let locked, LockedSection.contains(previous) != locked { return nil }
+            if let pinned, PinnedSection.contains(previous) != pinned { return nil }
             return previous
           }
           previous = t
@@ -473,8 +473,8 @@ public enum FolderLayout {
   /// `normalize`, with `away` the pages a drag just dropped: the folders without pages they were next to stay where the
   /// drag showed them (`placedEntries`).
   public static func normalize(_ workspace: Workspace, away: Away) {
-    // Without folders there's still the Locked section to put first (not with Classic sidebar on).
-    guard !workspace.folders.isEmpty || (LockedSection.isEnabled && workspace.tabs.contains(where: \.locked)) else { return }
+    // Without folders there's still the Pinned section to put first (not with Classic sidebar on).
+    guard !workspace.folders.isEmpty || (PinnedSection.isEnabled && workspace.tabs.contains(where: \.pinned)) else { return }
     let entries = entries(of: workspace, away: away)
     let desired = entries.flatMap(\.families)
     var array = workspace.tabs
@@ -497,13 +497,13 @@ public enum FolderLayout {
     }
     if changed { workspace.reorderTabs(array) }
     guard !workspace.folders.isEmpty else { return }
-    // Anchors: the pages around each folder, where it shows, on its own side of the hairline (a locked folder without
-    // pages at the Locked section's end isn't placed by the first page under the hairline: the next page locked would
+    // Anchors: the pages around each folder, where it shows, on its own side of the hairline (a pinned folder without
+    // pages at the Pinned section's end isn't placed by the first page under the hairline: the next page pinned would
     // show above it).
     for (i, entry) in entries.enumerated() {
       guard case .folder(let folder, let sections) = entry else { continue }
-      let above = LockedSection.holds(entry)
-      func neighbour(_ other: Entry) -> Bool { !other.families.isEmpty && LockedSection.holds(other) == above }
+      let above = PinnedSection.holds(entry)
+      func neighbour(_ other: Entry) -> Bool { !other.families.isEmpty && PinnedSection.holds(other) == above }
       folder.setAnchor(FolderAnchor(before: entries[(i + 1)...].first(where: neighbour)?.families.first?.root.id,
                                     after: entries[..<i].last(where: neighbour)?.families.last?.root.id))
       folder.setDividerOrder(sections.compactMap(\.divider))
@@ -575,9 +575,9 @@ public enum FolderLayout {
       return .join(sections[next].membership(in: folder))
     case .page:
       guard let neighbour = entries[safe: up ? at - 1 : at + 1], case .folder(let folder, let sections) = neighbour else { return nil }
-      // Not across the hairline: a page under it never goes into a locked folder above it, nor a locked page into a
+      // Not across the hairline: a page under it never goes into a pinned folder above it, nor a pinned page into a
       // folder under it (`BrowserActions.moveTabUp` stops there).
-      guard LockedSection.isLocked(folder) == LockedSection.holds(entries[at]) else { return nil }
+      guard PinnedSection.isPinned(folder) == PinnedSection.holds(entries[at]) else { return nil }
       if folder.isCollapsed && sections.contains(where: { !$0.families.isEmpty }) { return .jump(over: folder, up: up) }
       // Up: at the end of the folder (its last item); down: at its top (its first).
       return .join((up ? sections.last : sections.first)?.membership(in: folder) ?? FolderMembership(folderID: folder.id))

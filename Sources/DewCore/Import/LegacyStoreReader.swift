@@ -428,8 +428,8 @@ struct LegacyExtraction {
         faviconURL: row.dbValue("ZFAVICON").string,
         displayInSideView: row.dbValue("ZDISPLAYINSIDEVIEW").bool,
         isShared: row.dbValue("ZISSHARED").bool,
-        locked: row.dbValue("ZLOCKED").bool,
-        lockedURL: row.dbValue("ZLOCKEDURL").string,
+        pinned: row.dbValue("ZLOCKED").bool,
+        pinnedURL: row.dbValue("ZLOCKEDURL").string,
         collapseChildren: row.dbValue("ZCOLLAPSECHILDREN").bool,
         parentPK: row.dbValue("ZPARENT").int64,
         hasReportData: row.dbValue("HASREPORT").bool

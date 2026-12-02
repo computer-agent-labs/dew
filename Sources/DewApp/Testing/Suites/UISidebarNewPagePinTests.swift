@@ -6,14 +6,14 @@ import DewCore
 
 /// The New Page button kept in view (`StickyCreatePageRow`): it's the first row under the workspace's hairline;
 /// scrolled past, a copy
-/// sticks on the list's top edge, takes the click, and the pages under it can't be clicked or hovered; under a Locked
+/// sticks on the list's top edge, takes the click, and the pages under it can't be clicked or hovered; under a Pinned
 /// section longer than the window a copy sits on the list's bottom edge instead. A New Page opens right under it.
 extension UISuites {
   func addNewPagePinTests(_ s: E2ESuite) {
     s.test("sidebar: the New Page button is the first row under the hairline, sticks to the top edge when scrolled past, and a new page opens right under it",
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Long", tree: (1...40).map { ("\($0)", []) })
       let o = t.order
@@ -43,7 +43,7 @@ extension UISuites {
         container.main.label?.section == .main && container.main.label?.top == 0
       }
       let label = try ctx.unwrap(container.main.label, "the stuck button")
-      // The hairline's row is the list's first (no locked pages): its top-of-list height.
+      // The hairline's row is the list's first (no pinned pages): its top-of-list height.
       ctx.expectEqual(label.height, WorkspaceActionsRow.rowHeight(atTop: true) + Metrics.tabRowPitch, "the hairline's row and a page row")
       ctx.expect(container.pin == nil, "not on the bottom edge too")
       let stuck = container.convert(NSRect(x: 0, y: label.top, width: container.bounds.width, height: label.height), to: nil)
@@ -93,23 +93,23 @@ extension UISuites {
     // down the sidebar with the New Page row pinned under it and nothing below. The list had grown in one step (the
     // window coming up at its size, a workspace without favorites after one with them), and the pin was read again
     // against the part's previous height, so it stayed where it was until the list was scrolled. The
-    // button is on the bottom edge only under a Locked section longer than the list.
+    // button is on the bottom edge only under a Pinned section longer than the list.
     s.test("sidebar: under a long Locked section the New Page button sits on the bottom edge, and keeps to it as the list grows or shrinks",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       // A private workspace shows the shared set's favorites: a real profile's copy has some.
       Self.isolatePrivateFavoriteFixtures(ctx, app)
-      /// Locks the first 36 of the workspace's 40 pages: a Locked section longer than the list.
-      @MainActor func lockMost(_ tree: E2ETree) throws {
+      /// Locks the first 36 of the workspace's 40 pages: a Pinned section longer than the list.
+      @MainActor func pinMost(_ tree: E2ETree) throws {
         for id in tree.order.prefix(36) {
           let tab = try ctx.unwrap(UUID(uuidString: id).flatMap(app.findTab), "page")
-          if !tab.locked { app.actions.toggleLock(tab, notify: false) }
+          if !tab.pinned { app.actions.togglePin(tab, notify: false) }
         }
       }
       let t = try await ctx.workspace(d, "Long resize", tree: (1...40).map { ("\($0)", []) })
-      try lockMost(t)
+      try pinMost(t)
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")
       let container = try ctx.unwrap(list.container, "list container")
       try await ctx.waitUntil("every page has a row", timeout: 3) {
@@ -146,7 +146,7 @@ extension UISuites {
 
       // The same growth from a workspace switch: a private workspace shows no favorites, so its list starts higher up.
       let shared = try await ctx.workspace(d, "Long applets", tree: (1...40).map { ("\($0)", []) })
-      try lockMost(shared)
+      try pinMost(shared)
       let ws = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
       ws.isPrivate = true
       defer { ws.isPrivate = false }
@@ -167,7 +167,7 @@ extension UISuites {
       }
 
       // Scrolled to the hairline, the button is in its own place; a click on the copy before that opens a page right
-      // under the hairline, after the Locked section.
+      // under the hairline, after the Pinned section.
       await d.e2eSelectWorkspace(id: shared.ws)
       await d.e2eSelectTab(id: shared.order[0])
       try await ctx.waitUntil("back on the bottom edge", timeout: 3) { onBottomEdge() }
@@ -188,12 +188,12 @@ extension UISuites {
       ctx.checkTree(d, "after the New Page button under a long Locked section")
     }
 
-    // Main's title stays while scrolling. Scrolled into the Locked section, Main's
+    // Main's title stays while scrolling. Scrolled into the Pinned section, Main's
     // title sticks alone on the top edge; scrolled past the line, the line and New Page stick under it.
     s.test("sidebar: scrolled into the Locked section only Main's title sticks, past the line the line and New Page stick under it",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Stuck title", tree: (1...34).map { ("\($0)", []) })
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")
@@ -202,11 +202,11 @@ extension UISuites {
       try await ctx.waitUntil("every page has a row", timeout: 3) {
         t.order.allSatisfy { UUID(uuidString: $0).flatMap(list.rowIndex(ofTab:)) != nil }
       }
-      // Two side pages (Main gets its title), then fifteen locked ones above the line.
+      // Two side pages (Main gets its title), then fifteen pinned ones above the line.
       for id in t.order.suffix(2) { if let tab = UUID(uuidString: id).flatMap(app.findTab) { app.actions.toggleTabInSideView(tab) } }
       for id in t.order.prefix(15) {
         let tab = try ctx.unwrap(UUID(uuidString: id).flatMap(app.findTab), "page")
-        if !tab.locked { app.actions.toggleLock(tab, notify: false) }
+        if !tab.pinned { app.actions.togglePin(tab, notify: false) }
       }
       try await ctx.waitUntil("Main's title, then the Locked section", timeout: 3) {
         list.rows.first?.debugID == "header.main" && list.rows.firstIndex { $0.debugID == "actions" } == 16
@@ -239,16 +239,16 @@ extension UISuites {
     }
 
     // Speed: a scroll step reads the pinned New Page row and the stuck labels again only
-    // when it crosses an edge where they change; every step still shows what a fresh reading gives. With the Locked
+    // when it crosses an edge where they change; every step still shows what a fresh reading gives. With the Pinned
     // section and with Classic sidebar on (the sidebar as before it). `DEW_STUCK_LABELS_EVERY_STEP=1` reads on every
     // step, as before.
     s.test("sidebar: scrolling 500 pt through 200 pages reads the stuck labels and the pinned row only where an edge crosses, and each step shows the right ones",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, _) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      let was = app.preferences.lockedSectionForTests
+      let was = app.preferences.pinnedSectionForTests
       ctx.onCleanup {
-        app.preferences.lockedSectionForTests = was
+        app.preferences.pinnedSectionForTests = was
         await E2EInput.settle(0.3)
       }
       let t = try await ctx.workspace(d, "Stuck labels", tree: (1...200).map { ("\($0)", []) })
@@ -257,22 +257,22 @@ extension UISuites {
       try await ctx.waitUntil("every page has a row", timeout: 5) {
         t.order.allSatisfy { UUID(uuidString: $0).flatMap(list.rowIndex(ofTab:)) != nil }
       }
-      // Two side pages (Main gets its title), then thirty locked ones (with the Locked section, a section longer than the
+      // Two side pages (Main gets its title), then thirty pinned ones (with the Pinned section, a section longer than the
       // list: New Page pins on the bottom edge first).
       for id in t.order.suffix(2) { if let tab = UUID(uuidString: id).flatMap(app.findTab) { app.actions.toggleTabInSideView(tab) } }
       for id in t.order.prefix(30) {
         let tab = try ctx.unwrap(UUID(uuidString: id).flatMap(app.findTab), "page")
-        if !tab.locked { app.actions.toggleLock(tab, notify: false) }
+        if !tab.pinned { app.actions.togglePin(tab, notify: false) }
       }
       let clip = container.main.scroll.contentView
       @MainActor func scroll(to y: CGFloat) {
         clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
         container.main.scroll.reflectScrolledClipView(clip)
       }
-      for locked in [true, false] {
-        let mode = locked ? "Locked section" : "Classic sidebar"
-        app.preferences.lockedSectionForTests = locked
-        try await ctx.waitUntil("\(mode): the list made", timeout: 3) { LockedSection.isEnabled == locked && list.rows.count > 200 }
+      for pinned in [true, false] {
+        let mode = pinned ? "Locked section" : "Classic sidebar"
+        app.preferences.pinnedSectionForTests = pinned
+        try await ctx.waitUntil("\(mode): the list made", timeout: 3) { PinnedSection.isEnabled == pinned && list.rows.count > 200 }
         await ctx.sleep(0.3)   // past the list's tidy-up after a change
         scroll(to: 0)
         await ctx.sleep(0.1)
@@ -289,7 +289,7 @@ extension UISuites {
                 + (SidebarDragFixes.stuckLabelsEveryStep ? " (DEW_STUCK_LABELS_EVERY_STEP: one per step)" : ""))
         ctx.expect(wrong.isEmpty, "\(mode): every step shows what a fresh reading gives", "wrong at \(wrong)")
         ctx.expect(abs(clip.bounds.minY - 500) < 0.5, "\(mode): scrolled 500 pt", "\(clip.bounds.minY)")
-        if locked { ctx.expect(container.main.label != nil, "\(mode): scrolled down, Main's title is stuck on the top edge") }
+        if pinned { ctx.expect(container.main.label != nil, "\(mode): scrolled down, Main's title is stuck on the top edge") }
         if SidebarDragFixes.stuckLabelsEveryStep {
           ctx.expect(updates >= steps, "\(mode): with the switch on, a reading per step", "\(updates) readings")
         } else {
@@ -304,40 +304,40 @@ extension UISuites {
     }
 
     // Classic sidebar turns both features off: on, the sidebar is as before the
-    // Locked section; off, the Locked section is back, its locked pages above the line.
+    // Pinned section; off, the Pinned section is back, its pinned pages above the line.
     s.test("sidebar: with Classic sidebar on the list is as before the Locked section, and turning it off brings the section back",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       await ctx.classicSidebarSwitchShown()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      let wasClassic = app.preferences.classicSidebar, wasOrdered = app.preferences.orderedLockedTabList
+      let wasClassic = app.preferences.classicSidebar, wasOrdered = app.preferences.orderedPinnedTabList
       ctx.onCleanup {
         app.setBoolPreference(.classicSidebar, wasClassic)
-        app.preferences.orderedLockedTabList = wasOrdered
+        app.preferences.orderedPinnedTabList = wasOrdered
       }
-      // (Without "Keep locked pages on top", which a real profile may have on: then locking orders, as before.)
-      app.preferences.orderedLockedTabList = false
+      // (Without "Keep pinned pages on top", which a real profile may have on: then locking orders, as before.)
+      app.preferences.orderedPinnedTabList = false
       let t = try await ctx.workspace(d, "Classic sidebar", tree: [("a", []), ("b", []), ("c", [])])
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")
       let c = try ctx.unwrap(UUID(uuidString: t["c"]).flatMap(app.findTab), "page c")
 
       app.setBoolPreference(.classicSidebar, true)
       try await ctx.waitUntil("Classic sidebar: no line among the rows, New Page last", timeout: 3) {
-        LockedSection.isEnabled == false && !list.rows.contains { $0.debugID == "actions" } && list.rows.last?.debugID == "create.main"
+        PinnedSection.isEnabled == false && !list.rows.contains { $0.debugID == "actions" } && list.rows.last?.debugID == "create.main"
       }
-      // Shown in the sidebar's next layout pass after the flip (`Sidebar.layout`: hidden with the Locked section).
+      // Shown in the sidebar's next layout pass after the flip (`Sidebar.layout`: hidden with the Pinned section).
       try await ctx.waitUntil("the line above the list", timeout: 2) { E2EViewFrames.frame("sidebar.workspaceActions", in: w) != nil }
-      app.actions.toggleLock(c, notify: false)
+      app.actions.togglePin(c, notify: false)
       await ctx.sleep(0.3)   // past the list's tidy-up after a change (`Workspace.scheduleFolderNormalize`)
       ctx.expectEqual(ctx.order(d, t.ws), t.order, "locking moves nothing")
       ctx.expectEqual(list.rows.compactMap(\.tab?.id.uuidString).suffix(3), t.order, "nor shows it first")
       ctx.checkTree(d, "with Classic sidebar on")
-      ctx.expect(LockedSection.clearTargets(in: try ctx.unwrap(c.workspace, "workspace")).count == 2, "Clear would close the two others")
+      ctx.expect(PinnedSection.clearTargets(in: try ctx.unwrap(c.workspace, "workspace")).count == 2, "Clear would close the two others")
       ctx.capture(w, "classic-sidebar-on")
 
       app.setBoolPreference(.classicSidebar, false)
       try await ctx.waitUntil("off: the locked page above the line, New Page under it", timeout: 3) {
-        LockedSection.isEnabled && Array(list.rows.compactMap(\.tab?.id.uuidString).prefix(1)) == [t["c"]]
+        PinnedSection.isEnabled && Array(list.rows.compactMap(\.tab?.id.uuidString).prefix(1)) == [t["c"]]
           && list.rows.firstIndex { $0.debugID == "actions" } != nil
       }
       ctx.expectEqual(ctx.order(d, t.ws).first, t["c"], "the locked page first in the list")

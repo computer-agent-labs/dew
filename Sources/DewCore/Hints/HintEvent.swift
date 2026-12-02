@@ -30,7 +30,7 @@ public enum HintSignal: String, Codable, Sendable, CaseIterable {
   case pageOpened
   /// A New Page opened by the person (⌘T, the New Page button): they are about to look for something.
   case newPageOpened
-  case pageLocked = "pageLocked"  // its saved name
+  case pagePinned = "pageLocked"  // its saved name
   case sideOpened
   case workspaceSwitched
   case workspaceCreated
@@ -52,7 +52,7 @@ public enum HintSignal: String, Codable, Sendable, CaseIterable {
   /// A link the person clicked opened as a page of its own (⌘-click, a link that opens a new page). The engine says
   /// so as it makes the page: nothing watches the page for it.
   case linkOpenedPage
-  /// A link opened over its page with ⌘⌥-click (not the Peeks a favorite or a locked page open by themselves).
+  /// A link opened over its page with ⌘⌥-click (not the Peeks a favorite or a pinned page open by themselves).
   case peekOpened
   /// A page in front began playing video with sound.
   case videoStarted
@@ -160,7 +160,7 @@ public struct HintBusy: OptionSet, Codable, Sendable, Hashable {
 public enum HintStat: String, Codable, Sendable {
   /// Pages of the workspace in front.
   case pagesInWorkspace
-  /// Pages in front that Clear would actually close (`LockedSection.isClearTarget`).
+  /// Pages in front that Clear would actually close (`PinnedSection.isClearTarget`).
   case clearablePagesInWorkspace
   /// Workspaces the person can go to (not the private or special ones).
   case workspaces
@@ -169,7 +169,7 @@ public enum HintStat: String, Codable, Sendable {
   /// 1 when the page list of the workspace in front is longer than the sidebar shows (it scrolls): too many pages
   /// for this window, whatever their number.
   case pageListOverflows
-  /// The most pages of one site among the workspace's loose pages (not locked, not in a folder).
+  /// The most pages of one site among the workspace's loose pages (not pinned, not in a folder).
   case pagesOfOneSite
   // The engine's own (from the ledger):
   case sessions, activeDays, distinctKeyCommands
@@ -202,7 +202,7 @@ public enum HintFlag: String, Codable, Sendable {
   case previewsOn
   /// At least one agent question is currently waiting for a reply in Lazy Search.
   case agentQuestionWaiting
-  /// The active Main page row in front is a clearable target (`LockedSection.isClearTarget`).
+  /// The active Main page row in front is a clearable target (`PinnedSection.isClearTarget`).
   case activePageClearable
   /// Attached side pages (drag a page onto another row to pair them) are active in this build.
   case attachedPagesEnabled
@@ -239,7 +239,7 @@ public enum HintAnchorID: String, Codable, Sendable, CaseIterable {
   /// Each part of the sidebar on its own, for the sidebar step that circles the sections one at a time as the person
   /// clicks through: "Drop here to lock", the page list's drop area and the Side one. (Not the favorites: setup's "Pick
   /// your apps" teaches them.)
-  case sidebarLocked = "sidebarLocked"  // its saved name
+  case sidebarPinned = "sidebarLocked"  // its saved name
   case sidebarPages, sidebarSide
   /// The exact control a tour step asks for, circled: the ✓ on the practice page's row, and the tile of the workspace
   /// the person goes back to.

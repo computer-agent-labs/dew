@@ -207,13 +207,13 @@ extension UISuites {
       try await ctx.clickRow(d, w, page)
       var b = try await ctx.readyBrowser(d, w, page, fixtureReady: false)
       try await ctx.loadFixture(b, "/popup/leftover.html")
-      tab.locked = true
-      tab.lockedURL = tab.url
-      let lockedOn = app.preferences.peekLockedPageLinks
-      app.preferences.peekLockedPageLinks = true
+      tab.pinned = true
+      tab.pinnedURL = tab.url
+      let pinnedOn = app.preferences.peekPinnedPageLinks
+      app.preferences.peekPinnedPageLinks = true
       ctx.onCleanup {
-        app.preferences.peekLockedPageLinks = lockedOn
-        tab.locked = false
+        app.preferences.peekPinnedPageLinks = pinnedOn
+        tab.pinned = false
         if case .popup(let handle, _)? = app.cards.top { app.runtime.closePopup(handle); app.cards.topList.dismissPopup(browserID: handle.id) }
       }
       @MainActor func peek() -> (any BrowserHandle)? {
@@ -221,7 +221,7 @@ extension UISuites {
         return handle
       }
 
-      // 1. A sign-in on another site that sends it back to the locked page's site.
+      // 1. A sign-in on another site that sends it back to the pinned page's site.
       _ = try await ctx.js(b, "document.getElementById('open-sign-in').click(), true", userGesture: true)
       try await ctx.waitUntil("a pop-up shows over the locked page", timeout: 5) { peek() != nil }
       let signIn = try ctx.unwrap(peek(), "sign-in pop-up")
@@ -231,7 +231,7 @@ extension UISuites {
       try await Task.sleep(for: .milliseconds(400))
       await E2EInput.click(at: try await ctx.windowPoint(for: "#continue", handle: signIn), in: w)
       try await ctx.waitUntil("signed in, the pop-up closes", timeout: LeftoverPages.signInGrace + 6) { peek() == nil }
-      // Sent back to the locked page's site, signed in: the pop-up's page is the locked page's now.
+      // Sent back to the pinned page's site, signed in: the pop-up's page is the pinned page's now.
       ctx.expect(app.runtime.browser(for: tab) === signIn, "the locked page is the sign-in's page")
       b = try ctx.unwrap(app.runtime.browser(for: tab), "the locked page's browser")
       try await ctx.waitForJS(b, "location.pathname === '/popup/leftover.html' && window.__signedIn === true", timeout: 10)
@@ -276,7 +276,7 @@ extension UISuites {
       try await Task.sleep(for: .milliseconds(400))
       await E2EInput.click(at: try await ctx.windowPoint(for: "#log-in", handle: appSignIn), in: w)
       try await ctx.waitUntil("signed in, the Peek is gone", timeout: LeftoverPages.signInGrace + 6) { peek() == nil }
-      // The Peek's own page is the locked page's now: what the app kept only in that page stays.
+      // The Peek's own page is the pinned page's now: what the app kept only in that page stays.
       ctx.expect(app.runtime.browser(for: tab) === appSignIn, "the locked page is the Peek's page")
       b = try ctx.unwrap(app.runtime.browser(for: tab), "the locked page's browser")
       try await ctx.waitForJS(b, "location.pathname === '/popup/app-home.html' && window.__signedIn === true", timeout: 10)
@@ -286,7 +286,7 @@ extension UISuites {
       ctx.expect(ctx.isDisplayed(d, w, page), "and is shown")
       ctx.capture(w, "sign-in-peek-signed-in")
 
-      // 3. Slack's: the site's own sign-in on its own site loads in the locked page itself.
+      // 3. Slack's: the site's own sign-in on its own site loads in the pinned page itself.
       try await ctx.loadFixture(b, "/popup/leftover.html")
       try await Task.sleep(for: .milliseconds(400))
       // A real click: the page navigates away while a script's click would still be waiting for its answer.
@@ -299,7 +299,7 @@ extension UISuites {
       // 4. The same "Log in" in a favorite (a Grafana login link in Slack): the favorite stays on its site, and the
       // signed-in app opens as a page of its own.
       try await ctx.loadFixture(b, "/popup/leftover.html")
-      tab.locked = false
+      tab.pinned = false
       let favoriteLinksOn = app.preferences.peekFavoriteLinks
       app.preferences.peekFavoriteLinks = true
       UISuites.isolatePrivateFavoriteFixtures(ctx, app)

@@ -184,11 +184,11 @@ extension UISuites {
       await E2EInput.hover(to: NSPoint(x: w.frame.width * 0.6, y: w.frame.height * 0.5), in: w)
       try await ctx.waitUntil("leaving the rows takes it away", timeout: 1) { card() == nil }
 
-      // The page on screen gets no card, so a title its row cuts off still shows whole in its tooltip (locked: no
+      // The page on screen gets no card, so a title its row cuts off still shows whole in its tooltip (pinned: no
       // "double-click to rename" hint in its place).
       try await ctx.clickRow(d, w, a)
-      pageA.locked = true
-      ctx.onCleanup { pageA.locked = false }
+      pageA.pinned = true
+      ctx.onCleanup { pageA.pinned = false }
       try await away("on screen")
       try await ctx.waitUntil("no tooltip before", timeout: 3) { toolTip() == nil }
       _ = try await rest(on: a)

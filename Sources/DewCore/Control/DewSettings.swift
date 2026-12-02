@@ -113,7 +113,7 @@ public enum DewSettings {
     .bool("suggestions", section: "General", title: "Suggestions", .suggestions),
     .bool("usage-stats", section: "General", title: "Share usage stats", .shareUsageStats, keywords: "analytics telemetry tracking privacy posthog"),
     nightlyUpdates,
-    .bool("locked-pages-first", section: "General", title: "Keep pinned pages first (with Classic sidebar on)", .orderedLockedTabList),
+    .bool("locked-pages-first", section: "General", title: "Keep pinned pages first (with Classic sidebar on)", .orderedPinnedTabList),
     DewSetting("downloads-folder", section: "General", title: "Save downloads to (a folder, or \"ask\")", kind: .text,
                get: { $0.context.downloadsFolder?.path ?? "ask" },
                set: { env, value in
@@ -140,7 +140,7 @@ public enum DewSettings {
     .bool("sign-in-prompts", section: "Websites", title: "Sign-in prompts", .allowSignInPrompts,
           keywords: "fedcm one tap google sign in with"),
     .bool("peek-applet-links", section: "Websites", title: "Peek links from favorites", .peekFavoriteLinks),
-    .bool("peek-locked-page-links", section: "Websites", title: "Peek links from pinned pages", .peekLockedPageLinks),
+    .bool("peek-locked-page-links", section: "Websites", title: "Peek links from pinned pages", .peekPinnedPageLinks),
     .bool("local-projects", section: "Websites", title: "Show the project behind local pages", .localProjects,
           keywords: "localhost dev server folder project port"),
     .bool("local-projects-keep-servers", section: "Websites", title: "Keep dev servers running when Dew quits",

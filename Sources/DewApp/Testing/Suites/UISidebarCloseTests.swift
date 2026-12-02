@@ -15,7 +15,7 @@ extension UISuites {
     s.test("sidebar: D on the shown page shows the next page within the key's turn, before the row pass; the row still fades out; Z brings it back",
            requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try ctx.require(app.preferences.enableAnimations, "animations enabled")
       try await ctx.env.ensureForeground(w)

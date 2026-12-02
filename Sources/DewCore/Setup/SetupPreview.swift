@@ -31,12 +31,12 @@ public struct SetupPreview {
     public var icon: String?
     public var title: String
     public var badge: Badge
-    public var locked: [String]
+    public var pinned: [String]
     public var folders: [Folder]
     /// Pages in no folder, top to bottom.
     public var loose: [String]
-    /// The pages' ids, in `locked`'s and `loose`'s order (their icons on the sheet).
-    public var lockedIDs: [UUID] = []
+    /// The pages' ids, in `pinned`'s and `loose`'s order (their icons on the sheet).
+    public var pinnedIDs: [UUID] = []
     public var looseIDs: [UUID] = []
     /// "40 from Chrome window 1 · 12 from Chrome window 2" (After, a workspace that takes pages from others).
     public var from: String?
@@ -45,7 +45,7 @@ public struct SetupPreview {
     /// Pages it gets from the person's bookmarks (new ones): "＋3 from your bookmarks".
     public var fromBookmarks = 0
 
-    public var pageCount: Int { locked.count + folders.reduce(0) { $0 + $1.pages.count } + loose.count }
+    public var pageCount: Int { pinned.count + folders.reduce(0) { $0 + $1.pages.count } + loose.count }
   }
 
   /// One of the extras under the cards, with its tick.
@@ -122,11 +122,11 @@ public struct SetupPreview {
   static func card(now entry: SetupScope.WorkspaceEntry, scope: SetupScope, leaving gone: Set<ObjectIdentifier> = []) -> Card {
     let ws = entry.workspace
     let pages = SetupScope.movablePages(in: ws).filter { !gone.contains(ObjectIdentifier($0)) }
-    let locked = pages.filter(\.locked)
+    let pinned = pages.filter(\.pinned)
     var folders: [Folder] = []
     var loose: [String] = []
     var looseIDs: [UUID] = []
-    for page in pages where !page.locked {
+    for page in pages where !page.pinned {
       if let folder = FolderLayout.folder(of: page) {
         if let i = folders.firstIndex(where: { $0.id == folder.id.uuidString }) {
           folders[i].pages.append(Self.title(page))
@@ -140,8 +140,8 @@ public struct SetupPreview {
         looseIDs.append(page.id)
       }
     }
-    return Card(id: entry.id, icon: ws.icon, title: ws.displayTitle, badge: .unchanged, locked: locked.map(Self.title), folders: folders,
-                loose: loose, lockedIDs: locked.map(\.id), looseIDs: looseIDs, from: nil, why: nil)
+    return Card(id: entry.id, icon: ws.icon, title: ws.displayTitle, badge: .unchanged, pinned: pinned.map(Self.title), folders: folders,
+                loose: loose, pinnedIDs: pinned.map(\.id), looseIDs: looseIDs, from: nil, why: nil)
   }
 
   static func card(after target: SetupChange.WorkspaceTarget, scope: SetupScope, placed: Set<ObjectIdentifier>,
@@ -161,15 +161,15 @@ public struct SetupPreview {
                               pages: folder.allPages.map(title), pageIDs: folder.allPages.map(\.id), badge: folder.fromBookmarks ? .new : nil))
       }
     }
-    // An existing workspace keeps the pages the plan doesn't place: locked ones stay locked, the rest after the plan's.
-    var locked = target.locked.map(title)
-    var lockedIDs = target.locked.map(\.id)
+    // An existing workspace keeps the pages the plan doesn't place: pinned ones stay pinned, the rest after the plan's.
+    var pinned = target.pinned.map(title)
+    var pinnedIDs = target.pinned.map(\.id)
     if let ws = target.workspace {
       let kept = SetupScope.movablePages(in: ws).filter { !placed.contains(ObjectIdentifier($0)) }
-      locked += kept.filter(\.locked).map(title)
-      lockedIDs += kept.filter(\.locked).map(\.id)
+      pinned += kept.filter(\.pinned).map(title)
+      pinnedIDs += kept.filter(\.pinned).map(\.id)
       // Its folders the plan doesn't name stay, with the pages it doesn't place (Apply leaves them in their folders).
-      for page in kept where !page.locked {
+      for page in kept where !page.pinned {
         if let folder = FolderLayout.folder(of: page) {
           let id = folder.id.uuidString
           if let i = folders.firstIndex(where: { $0.id == id }) {
@@ -198,7 +198,7 @@ public struct SetupPreview {
       badge = .new
     }
     return Card(id: target.key, icon: target.icon ?? target.workspace?.icon, title: target.title, badge: badge,
-                locked: locked, folders: folders, loose: loose, lockedIDs: lockedIDs, looseIDs: looseIDs,
+                pinned: pinned, folders: folders, loose: loose, pinnedIDs: pinnedIDs, looseIDs: looseIDs,
                 from: sources.isEmpty ? nil : sources.map { "\($0.count) from \($0.name)" }.joined(separator: " · "), why: target.why,
                 fromBookmarks: target.pages.filter { made.contains(ObjectIdentifier($0)) }.count)
   }
@@ -246,7 +246,7 @@ extension SetupChange {
       }
       var profile = ""
       if case .new(_, let id) = target.target { profile = id?.uuidString ?? "personal" }
-      parts.append("\(target.key)|\(target.title)|\(target.icon ?? "")|\(profile)|" + target.locked.map(key).joined(separator: ",")
+      parts.append("\(target.key)|\(target.title)|\(target.icon ?? "")|\(profile)|" + target.pinned.map(key).joined(separator: ",")
         + "|" + entries.joined(separator: ","))
     }
     parts.append("order:" + order.joined(separator: ","))
@@ -350,7 +350,7 @@ extension SetupPreview {
     public var icon: String?
     public var title: String
     public var pageCount: Int
-    /// At most `chatPageIcons`: locked, then in folders, then loose.
+    /// At most `chatPageIcons`: pinned, then in folders, then loose.
     public var pages: [ChatPage]
     public init(id: String, icon: String?, title: String, pageCount: Int, pages: [ChatPage]) {
       self.id = id; self.icon = icon; self.title = title; self.pageCount = pageCount; self.pages = pages
@@ -417,7 +417,7 @@ extension SetupPreview {
         touched = true
       }
       guard touched else { continue }
-      var pages = zip(card.lockedIDs, card.locked).map { ChatPage(id: $0, title: $1) }
+      var pages = zip(card.pinnedIDs, card.pinned).map { ChatPage(id: $0, title: $1) }
       for folder in card.folders { pages += zip(folder.pageIDs, folder.pages).map { ChatPage(id: $0, title: $1) } }
       pages += zip(card.looseIDs, card.loose).map { ChatPage(id: $0, title: $1) }
       tiles.append(ChatTile(id: card.id, icon: card.icon, title: card.title, pageCount: card.pageCount, pages: Array(pages.prefix(chatPageIcons))))

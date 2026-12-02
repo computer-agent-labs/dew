@@ -13,7 +13,7 @@ extension UISuites {
     s.test("sidebar geometry: a list handed its workspace while it is 46, 20 or 0 pt tall comes up at its top once it has its height",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       if app.layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
       let main = try await ctx.workspace(d, "Geometry short", tree: [("first", [])] + (1...21).map { ("g\($0)", []) })
@@ -61,7 +61,7 @@ extension UISuites {
     s.test("sidebar geometry: a list kept 46 pt tall through its hand-over or a change of the page in front, then given its height, is at its top and drawn as it reads",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       if app.layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
       ctx.onCleanup { TabListContainerView.heldHeightForTests = nil }
@@ -162,7 +162,7 @@ extension UISuites {
     s.test("sidebar geometry: a page brought to the front from a list the person scrolled down is scrolled to and stays there, and a resize of the list leaves it there",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       if app.layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
       let t = try await ctx.workspace(d, "Geometry stays", tree: (1...30).map { ("st\($0)", []) })
@@ -210,7 +210,7 @@ extension UISuites {
     s.test("sidebar geometry: the list follows the page in front: shorter, it keeps the page in view; rows coming in above don't push it out; the person's scroll, a press on the list or a folder's reveal ends following",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       if app.layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
       ctx.onCleanup { TabListContainerView.heldHeightForTests = nil }
@@ -455,7 +455,7 @@ extension UISuites {
     s.test("sidebar geometry: workspace switches between a list scrolled far down and one at its top, one after another in a turn, leave the rows drawn as they read",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, _) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       if app.layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
       let long = try await ctx.workspace(d, "Geometry long", tree: (1...40).map { ("l\($0)", []) })

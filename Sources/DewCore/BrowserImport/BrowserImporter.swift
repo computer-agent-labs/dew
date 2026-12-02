@@ -270,7 +270,7 @@ public struct BrowserImporter: Sendable {
   }
 
   /// One workspace per window with openable tabs: "<Browser> window N", icon "N.circle.fill";
-  /// pinned tabs become locked pages.
+  /// pinned tabs become pinned pages.
   static func windowWorkspaces(browser: ImportBrowser, windows: [[(url: String, title: String, pinned: Bool)]]) -> [ImportedSessionWorkspace] {
     windowWorkspaces(browser: browser, chromeWindows: windows.map { $0.map { ChromeSessionParser.Tab(url: $0.url, title: $0.title, pinned: $0.pinned) } })
   }
@@ -288,7 +288,7 @@ public struct BrowserImporter: Sendable {
         guard isImportableURL(tab.url), let url = URL(string: tab.url) else { return nil }
         let side = tab.split.map { !splitsSeen.insert($0).inserted } ?? false
         let folder = browser == .opera && !tab.groupIsNamed ? nil : tab.group
-        return ImportedSessionTab(url: url, title: tab.title.isEmpty ? nil : tab.title, locked: tab.pinned,
+        return ImportedSessionTab(url: url, title: tab.title.isEmpty ? nil : tab.title, pinned: tab.pinned,
                                   folders: folder.map { [$0] } ?? [], displayInSideView: side,
                                   folderIsUnnamed: folder != nil && !tab.groupIsNamed)
       }
@@ -450,7 +450,7 @@ public struct BrowserImportScan: Sendable, Equatable {
   public var counts: [ImportDataType: Int] = [:]
   /// Arc / Zen: the spaces, pinned tabs and favorites (essentials) that would land.
   public var spaces: ImportedSidebar?
-  /// Chrome-like and Firefox: the windows as the workspaces they'd become (pinned tabs locked, tab groups folders, a
+  /// Chrome-like and Firefox: the windows as the workspaces they'd become (pinned tabs pinned, tab groups folders, a
   /// split view's second page a side page), for What comes over's rows.
   public var windows: [ImportedSessionWorkspace]?
   /// macOS kept Dew out of the browser's data (Full Disk Access, or a declined "access data from …" prompt).
@@ -468,7 +468,7 @@ public struct BrowserImportScan: Sendable, Equatable {
   /// "2 profiles · passwords · history".
   public var summary: String {
     if let spaces, browser.importsSpaces {
-      let pinned = spaces.workspaces.reduce(0) { $0 + $1.tabs.filter(\.locked).count }
+      let pinned = spaces.workspaces.reduce(0) { $0 + $1.tabs.filter(\.pinned).count }
       func count(_ n: Int, _ singular: String, _ plural: String) -> String { "\(n) \(n == 1 ? singular : plural)" }
       let favorites: (String, String) = switch browser {
       case .zen: ("essential", "essentials")

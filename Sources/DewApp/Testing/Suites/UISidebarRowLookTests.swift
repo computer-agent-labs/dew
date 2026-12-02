@@ -74,7 +74,7 @@ extension UISuites {
     s.test("sidebar: a page row looks the same with its tap button as with the old button: plain, selected, hovered and loading",
            requires: [.shellDriver, .fixtures, .captures]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let shipped = TabRow.pillPressTracking
       ctx.onCleanup {
@@ -149,7 +149,7 @@ extension UISuites {
         let c = try ctx.unwrap(await ctx.rowFrame(d, t["c"]), "row c")
         await E2EInput.hover(to: NSPoint(x: c.midX, y: c.midY), in: w)
         try await ctx.waitUntil("row c hovered (\(arm))", timeout: 2) { hoveredID() == t["c"] }
-        await ctx.sleep(0.7)   // its tint, then ⋯, lock and ✓ after 0.3 s
+        await ctx.sleep(0.7)   // its tint, then ⋯, pin and ✓ after 0.3 s
         out["hovered"] = try await row(t["c"], "row-hovered-\(arm)")
         await E2EInput.hover(to: away, in: w)
         try await ctx.waitUntil("row c no longer hovered (\(arm))", timeout: 2) { hoveredID() == nil }
@@ -193,7 +193,7 @@ extension UISuites {
     s.test("sidebar: a page row's button, old and new: a click shows the page at once, also a click that moves a little or comes into an inactive window; a drag doesn't; ⌘-click and ⇧-click pick; a double-click renames",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let shipped = TabRow.pillPressTracking
       ctx.onCleanup {
@@ -300,19 +300,19 @@ extension UISuites {
         try await ctx.waitUntil("⇧-click on the bottom row picks all three (\(arm))", timeout: 3) { workspace.liveState.selection.count == 3 }
         await clearSelection()
 
-        // A press on a control inside the row (its lock, on the hovered row) is that control's only: b isn't shown.
+        // A press on a control inside the row (its pin, on the hovered row) is that control's only: b isn't shown.
         let fb = try ctx.unwrap(await ctx.rowFrame(d, t["b"]), "row b")
         await E2EInput.hover(to: NSPoint(x: fb.midX, y: fb.midY), in: w)
         try await ctx.waitUntil("b's lock shows on the hovered row (\(arm))", timeout: 3) { E2EViewFrames.frame("tabRow.lock.\(t["b"])", in: w) != nil }
         await ctx.sleep(0.3)
         let pageB = try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == t["b"] }, "page b")
-        let lock = try ctx.unwrap(E2EViewFrames.frame("tabRow.lock.\(t["b"])", in: w), "b's lock")
-        await E2EInput.click(at: NSPoint(x: lock.midX, y: lock.midY), in: w)
-        try await ctx.waitUntil("clicking b's lock locks b (\(arm))", timeout: 3) { pageB.locked }
+        let pin = try ctx.unwrap(E2EViewFrames.frame("tabRow.lock.\(t["b"])", in: w), "b's lock")
+        await E2EInput.click(at: NSPoint(x: pin.midX, y: pin.midY), in: w)
+        try await ctx.waitUntil("clicking b's lock locks b (\(arm))", timeout: 3) { pageB.pinned }
         await ctx.sleep(0.4)
         ctx.expect(shown() == t["c"], "clicking b's lock doesn't show b (\(arm))", shown() ?? "nil")
-        app.actions.toggleLock(pageB)
-        try await ctx.waitUntil("b unlocked (\(arm))", timeout: 2) { !pageB.locked }
+        app.actions.togglePin(pageB)
+        try await ctx.waitUntil("b unlocked (\(arm))", timeout: 2) { !pageB.pinned }
         await ctx.sleep(0.6)
 
         // A click into the window while another window has the keys.

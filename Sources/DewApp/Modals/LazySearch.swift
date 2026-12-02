@@ -171,7 +171,7 @@ final class LazySearch: NSView {
     tabChip.setAccessibilityIdentifier("lazySearch.tabHint")
     clip.addSubview(tabChip)
     for (modifier, chip) in modifierChips {
-      chip.action = { [weak self] in self?.model.toggleLock(modifier) }
+      chip.action = { [weak self] in self?.model.togglePin(modifier) }
       chip.setAccessibilityIdentifier("lazySearch.modifier.\(modifier.rawValue)")
       clip.addSubview(chip)
     }

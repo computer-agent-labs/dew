@@ -175,7 +175,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     return line.prefix(1).uppercased() + line.dropFirst()
   }
 
-  /// Arc, Zen and Ardia: spaces (Ardia's profiles) become workspaces one to one (pinned → locked pages, favorites /
+  /// Arc, Zen and Ardia: spaces (Ardia's profiles) become workspaces one to one (pinned → pinned pages, favorites /
   /// essentials / Top Apps → favorites).
   public var importsSpaces: Bool { self == .arc || self == .zen || self == .ardia }
 
@@ -377,19 +377,19 @@ public struct ImportedSessionTab: Sendable, Equatable {
   public var url: URL
   public var title: String?
   public var overriddenTitle: String?
-  public var locked: Bool
+  public var pinned: Bool
   /// The folders the page sits in, outermost first (Arc / Zen): the page goes in folder `folders[0]`, under the divider
   /// named by the rest (`BrowserImportApplier`; one level of folders in Dew).
   public var folders: [String]
   public var displayInSideView: Bool
   /// Its folder is a tab group without a name of its own ("Group N"): Dew Agent may name it after the import.
   public var folderIsUnnamed: Bool
-  public init(url: URL, title: String? = nil, overriddenTitle: String? = nil, locked: Bool = false, folders: [String] = [],
+  public init(url: URL, title: String? = nil, overriddenTitle: String? = nil, pinned: Bool = false, folders: [String] = [],
               displayInSideView: Bool = false, folderIsUnnamed: Bool = false) {
     self.url = url
     self.title = title
     self.overriddenTitle = overriddenTitle
-    self.locked = locked
+    self.pinned = pinned
     self.folders = folders
     self.displayInSideView = displayInSideView
     self.folderIsUnnamed = folderIsUnnamed
@@ -537,7 +537,7 @@ public struct BrowserImportSummary: Sendable, Equatable {
   public var shelves = 0
   public var workspaces = 0
   public var tabs = 0
-  public var lockedPages = 0
+  public var pinnedPages = 0
   public var folders = 0
   public var sidePages = 0
   public var favorites = 0
@@ -570,7 +570,7 @@ public struct BrowserImportSummary: Sendable, Equatable {
       result.shelves += part.shelves
       result.workspaces += part.workspaces
       result.tabs += part.tabs
-      result.lockedPages += part.lockedPages
+      result.pinnedPages += part.pinnedPages
       result.folders += part.folders
       result.sidePages += part.sidePages
       result.favorites += part.favorites
@@ -605,7 +605,7 @@ public struct BrowserImportSummary: Sendable, Equatable {
     }
     return [
       count(workspaces, "workspace", "workspaces"),
-      count(lockedPages, "pinned page", "pinned pages"),
+      count(pinnedPages, "pinned page", "pinned pages"),
       count(favorites, "favorite", "favorites"),
       count(historyItems, "history item", "history items"),
       count(bookmarks, "bookmark", "bookmarks"),

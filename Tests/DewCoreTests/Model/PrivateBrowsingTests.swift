@@ -48,8 +48,8 @@ final class PrivateBrowsingTests: XCTestCase {
     for tab in [first, child, side] {
       tab.faviconURL = URL(string: "https://secret.example/favicon.ico")
       tab.lastAccessed = Date()
-      tab.locked = true
-      tab.lockedURL = tab.url
+      tab.pinned = true
+      tab.pinnedURL = tab.url
     }
     child.overriddenTitle = "Named"
     incognito.primaryTab = child
@@ -84,7 +84,7 @@ final class PrivateBrowsingTests: XCTestCase {
     XCTAssertEqual(ws.tabs[1].userFacingTitle, "Named")
     XCTAssertTrue(ws.tabs[2].displayInSideView)
     XCTAssertEqual(ws.primaryTab?.id, child.id)
-    XCTAssertTrue(ws.tabs.allSatisfy { $0.isPrivatePage && !$0.locked && $0.faviconURL == nil && $0.lastAccessed == nil })
+    XCTAssertTrue(ws.tabs.allSatisfy { $0.isPrivatePage && !$0.pinned && $0.faviconURL == nil && $0.lastAccessed == nil })
   }
 
   func testTurningPrivateKeepsTheRowsWithOnlyWhatReopensThemAndTurningNormalSavesAllAgain() async throws {
@@ -148,7 +148,7 @@ final class PrivateBrowsingTests: XCTestCase {
       }
       for (id, workspace, url) in [(homeTab, home, "https://home.example"), (secretTab, secret, "https://secret.example")] {
         try TabRecord(id: id.uuidString, workspaceId: workspace.uuidString, sortKey: 0, parentId: nil, url: url, title: nil,
-                      overriddenTitle: nil, faviconURL: nil, displayInSideView: false, locked: false, lockedURL: nil,
+                      overriddenTitle: nil, faviconURL: nil, displayInSideView: false, pinned: false, pinnedURL: nil,
                       collapseChildren: false, lastAccessed: nil, createdAt: Date(),
                       dewAgentReport: nil).insert(db)
       }
@@ -323,20 +323,20 @@ final class PrivateBrowsingTests: XCTestCase {
     XCTAssertEqual(fx.toasts.count, toasts + 1, "one toast")
     XCTAssertEqual(fx.toasts.last?.subtitle, "Incognito pages stay out of \(normal.titleWithIcon())")
 
-    // Closing a page whose locked subpage stays, then moved to a workspace that turns incognito: no reopening either.
+    // Closing a page whose pinned subpage stays, then moved to a workspace that turns incognito: no reopening either.
     let d = Fixture.workspace("D", in: library), e = Fixture.workspace("E", in: library)
     let closing = Fixture.tab("https://closing.example", in: d)
-    let locked = Fixture.tab("https://locked.example", in: d, parent: closing)
-    locked.locked = true
+    let pinned = Fixture.tab("https://locked.example", in: d, parent: closing)
+    pinned.pinned = true
     Fixture.tab("https://other.example", in: d)
     actions.removeTab(closing)
-    XCTAssertTrue(locked.workspace === d, "a locked subpage stays open")
-    actions.moveTab(locked, to: e)
+    XCTAssertTrue(pinned.workspace === d, "a locked subpage stays open")
+    actions.moveTab(pinned, to: e)
     actions.editWorkspace(e, isPrivate: true)
     fx.performUndo()   // the subpage's move: refused
     fx.performUndo()   // reopening the page would bring its subpage back into D
     XCTAssertNil(closing.workspace, "it stays closed")
-    XCTAssertTrue(locked.workspace === e)
+    XCTAssertTrue(pinned.workspace === e)
     XCTAssertTrue(actions.recentlyClosed.contains(closing))
   }
 
@@ -874,16 +874,16 @@ final class PrivateLazySearchTests: XCTestCase {
       model.choose(at: model.highlightedIndex)
     }
 
-    // Replace (locked): the private page navigates; the normal page stays as it was (no history, no sync of it).
+    // Replace (pinned): the private page navigates; the normal page stays as it was (no history, no sync of it).
     try goTo("clinic.com/hours", in: makeModel(request))
     XCTAssertEqual(context.log.last { $0.hasPrefix("navigate(") }, "navigate(\(secretTab.id),http://clinic.com/hours)")
     XCTAssertFalse(context.log.contains { $0.hasPrefix("navigate(\(github)") })
     XCTAssertEqual(context.tab(github)?.url?.absoluteString, "https://github.com")
 
-    // Replace unlocked: a new page in the private page's workspace, not the main window's.
-    let unlocked = makeModel(request)
-    unlocked.toggleLock(.here)
-    try goTo("clinic.com/map", in: unlocked)
+    // Replace unpinned: a new page in the private page's workspace, not the main window's.
+    let unpinned = makeModel(request)
+    unpinned.togglePin(.here)
+    try goTo("clinic.com/map", in: unpinned)
     XCTAssertEqual(context.tabs.last?.url?.absoluteString, "http://clinic.com/map")
     XCTAssertEqual(context.tabs.last?.workspaceID, secretWorkspace.id)
 
@@ -906,9 +906,9 @@ final class PrivateLazySearchTests: XCTestCase {
     guard case .lazySearch(let request)? = env.modals.modal else { return XCTFail("no Lazy Search") }
     let verge = try XCTUnwrap(context.tabs.first { $0.title == "The Verge" })
     let github = try XCTUnwrap(context.tabs.first { $0.title == "GitHub" })
-    func choose(_ action: LazySearchAction, secondaryAction: LazySearchSecondaryAction? = nil, unlocked: Bool = false) {
+    func choose(_ action: LazySearchAction, secondaryAction: LazySearchSecondaryAction? = nil, unpinned: Bool = false) {
       let model = makeModel(request)
-      if unlocked { model.toggleLock(.here) }
+      if unpinned { model.togglePin(.here) }
       model.perform(LazySearchOption(id: "x", action: action, title: "", icon: .symbol("globe")), secondaryAction: secondaryAction)
     }
     XCTAssertEqual(makeModel(request).verb(for: LazySearchOption(id: "x", action: .tab(id: verge.id, pendingDeletion: false), title: "",
@@ -923,7 +923,7 @@ final class PrivateLazySearchTests: XCTestCase {
     XCTAssertEqual(context.tabs.last?.url?.absoluteString, "https://github.com")
     XCTAssertEqual(context.tabs.last?.workspaceID, secretWorkspace.id)
     // From history, an entry with an open page in the main window's workspace: here too.
-    choose(.historyItem(url: URL(string: "https://github.com")!, openTabID: github.id, pendingDeletion: false), unlocked: true)
+    choose(.historyItem(url: URL(string: "https://github.com")!, openTabID: github.id, pendingDeletion: false), unpinned: true)
     XCTAssertEqual(context.tabs.last?.workspaceID, secretWorkspace.id)
     XCTAssertEqual(context.currentWorkspaceID, context.workspaces.first { $0.title == "Work" }?.id, "the main window stays where it was")
 
@@ -937,7 +937,7 @@ final class PrivateLazySearchTests: XCTestCase {
     let before = context.log.count
     for secondaryAction in [LazySearchSecondaryAction.duplicate, nil] {
       let model = makeModel(normalEdit)
-      model.toggleLock(.side)
+      model.togglePin(.side)
       model.perform(LazySearchOption(id: "x", action: .tab(id: secretTab.id, pendingDeletion: false), title: "", icon: .symbol("globe")),
                     secondaryAction: secondaryAction)
     }

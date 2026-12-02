@@ -73,7 +73,7 @@ final class ShortcutPresetTests: XCTestCase {
     XCTAssertEqual(plan.styleBefore.mode, .modern)
     XCTAssertTrue(plan.changesStyle)
     let pin = try XCTUnwrap(plan.keys.first { $0.keys == "cmd+d" })
-    XCTAssertEqual(pin.command, CommandID.toggleLockPage.rawValue)
+    XCTAssertEqual(pin.command, CommandID.togglePinPage.rawValue)
     XCTAssertEqual(pin.glyphs, "⌘D")
     XCTAssertEqual(pin.from, CommandID.savePage.rawValue, "Classic's ⌘D saves the page")
     let spaces = try XCTUnwrap(plan.keys.first { $0.keys == DewKeys.parse("opt+cmd+left")!.dewDescription })
@@ -96,7 +96,7 @@ final class ShortcutPresetTests: XCTestCase {
     let plan = ShortcutPreset.plan(.arc, env: env)
     ShortcutPreset.apply(plan, env: env)
     XCTAssertEqual(env.shortcuts.mappingMode, .classic)
-    XCTAssertEqual(env.shortcuts.shortcuts(for: .toggleLockPage).first, DewKeys.parse("cmd+d"), "Arc's key first: what hints show")
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .togglePinPage).first, DewKeys.parse("cmd+d"), "Arc's key first: what hints show")
     XCTAssertFalse(env.shortcuts.shortcuts(for: .savePage).contains(DewKeys.parse("cmd+d")!))
     XCTAssertTrue(ShortcutPreset.undo(ShortcutPresetChange(plan: plan), env: env).isEmpty)
     let after = env.settings.settings
@@ -132,13 +132,13 @@ final class ShortcutPresetTests: XCTestCase {
     let plan = ShortcutPreset.plan(.arc, env: env)
     ShortcutPreset.apply(plan, env: env)
     let later = Shortcut("9", [.control, .option, .shift])
-    env.shortcuts.setShortcuts([later], for: .toggleLockPage)
+    env.shortcuts.setShortcuts([later], for: .togglePinPage)
     let change = ShortcutPresetChange(plan: plan)
-    XCTAssertEqual(ShortcutPreset.undo(change, env: env), [env.commandTitle(for: .toggleLockPage)!])
-    XCTAssertEqual(env.shortcuts.shortcuts(for: .toggleLockPage), [later])
+    XCTAssertEqual(ShortcutPreset.undo(change, env: env), [env.commandTitle(for: .togglePinPage)!])
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .togglePinPage), [later])
     XCTAssertEqual(env.shortcuts.mappingMode, .modern)
     XCTAssertTrue(env.shortcuts.shortcuts(for: .savePage).contains(Shortcut("b")), "the rest is back")
-    XCTAssertEqual(ShortcutPreset.undo(change, env: env), [env.commandTitle(for: .toggleLockPage)!], "still theirs, nothing else to do")
+    XCTAssertEqual(ShortcutPreset.undo(change, env: env), [env.commandTitle(for: .togglePinPage)!], "still theirs, nothing else to do")
   }
 
   // MARK: Keys an older Dew saved

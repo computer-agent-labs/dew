@@ -127,7 +127,7 @@ final class DiaTabsReaderTests: XCTestCase {
                    "in Dia's order; new-tab pages, chrome:// pages, live folders and meeting groups stay behind")
     XCTAssertEqual(first.map(\.folders), [[], ["Outer"], ["Outer", "Inner"], [], []], "a group in a group is under both names (a divider)")
     XCTAssertEqual(first.map(\.displayInSideView), [false, false, false, false, true], "a split view's second pane to the side")
-    XCTAssertFalse(first.contains(where: \.locked), "Dia has no pinned rows")
+    XCTAssertFalse(first.contains(where: \.pinned), "Dia has no pinned rows")
 
     let second = sidebar.workspaces[1].tabs
     XCTAssertEqual(second.map(\.folders), [[], ["Group 1"]])

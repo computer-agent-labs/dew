@@ -49,7 +49,7 @@ final class SettingsLookPicture: NSView {
   /// The Custom theme as `observation` last read it (Custom's card only; the key and the draw read this, never the palette).
   private var customTheme: CustomTheme
   private var observation: StateObservation?
-  /// The sidebar the person has (`lockedSectionEnabled`: the workspace row and the Locked section come together), as
+  /// The sidebar the person has (`pinnedSectionEnabled`: the workspace row and the Pinned section come together), as
   /// `rowObservation` last read it; the key and the live copy read this.
   private var workspaceRow: Bool
   private var rowObservation: StateObservation?
@@ -59,7 +59,7 @@ final class SettingsLookPicture: NSView {
     self.look = look
     self.width = width
     customTheme = app.palette.customTheme
-    workspaceRow = app.preferences.lockedSectionEnabled
+    workspaceRow = app.preferences.pinnedSectionEnabled
     super.init(frame: .zero)
     wantsLayer = true
     splitMask.backgroundColor = NSColor.black.cgColor
@@ -95,15 +95,15 @@ final class SettingsLookPicture: NSView {
     }
     // The sidebar: Classic sidebar flipped, or the account gaining or losing its switch, while Settings is open.
     if rowObservation == nil {
-      rowObservation = StateObservation(value: { [weak app] in app?.preferences.lockedSectionEnabled ?? true },
+      rowObservation = StateObservation(value: { [weak app] in app?.preferences.pinnedSectionEnabled ?? true },
                                        changed: { [weak self, weak app] _ in
                                          guard let self, let app else { return }
-                                         self.workspaceRow = app.preferences.lockedSectionEnabled
+                                         self.workspaceRow = app.preferences.pinnedSectionEnabled
                                          self.refresh()
                                        })
     }
     customTheme = app.palette.customTheme
-    workspaceRow = app.preferences.lockedSectionEnabled
+    workspaceRow = app.preferences.pinnedSectionEnabled
     refresh()
   }
 

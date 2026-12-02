@@ -17,10 +17,10 @@ final class StickyCreatePageRowTests: XCTestCase {
   }
 
   @discardableResult
-  private func tab(_ n: String, side: Bool = false, locked: Bool = false) -> BrowserTab {
+  private func tab(_ n: String, side: Bool = false, pinned: Bool = false) -> BrowserTab {
     let t = Fixture.tab("https://\(n).com", title: n, in: ws)
     t.displayInSideView = side
-    t.locked = locked
+    t.pinned = pinned
     return t
   }
 
@@ -52,8 +52,8 @@ final class StickyCreatePageRowTests: XCTestCase {
     XCTAssertTrue(kinds(SidebarRowsBuilder.rows(for: ws, drag: nil, hidesCreatePage: true)).contains("create.main"), "the tour's step")
   }
 
-  func testTheLockedSectionIsAboveTheHairlineAndTheButtonUnderIt() {
-    tab("a"); let l = tab("l", locked: true); tab("b")
+  func testThePinnedSectionIsAboveTheHairlineAndTheButtonUnderIt() {
+    tab("a"); let l = tab("l", pinned: true); tab("b")
     let rows = rows()
     XCTAssertEqual(kinds(rows), ["tab", "actions", "create.main", "tab", "tab"])
     XCTAssertEqual(rows.first?.tab, l, "the locked page first, wherever it is in the list")
@@ -70,10 +70,10 @@ final class StickyCreatePageRowTests: XCTestCase {
     XCTAssertEqual(StickyCreatePageRow.anchors(in: Array(rows[5...])), [.init(section: .side, row: 1)], "the Side section has no line")
   }
 
-  /// The Side section has no line (nothing is pinned there, `LockedSection.canPin`): a side page still pinned from a Mac
+  /// The Side section has no line (nothing is pinned there, `PinnedSection.canPin`): a side page still pinned from a Mac
   /// on an earlier build shows in its place among the others, under the button, which is anchored alone.
   func testTheSideSectionHasNoLineEvenWithAPinnedSidePage() {
-    tab("a"); tab("s1", side: true); let l = tab("s2", side: true, locked: true)
+    tab("a"); tab("s1", side: true); let l = tab("s2", side: true, pinned: true)
     let rows = rows()
     XCTAssertEqual(kinds(rows), ["header.main", "actions", "create.main", "tab", "header.side", "create.side", "tab", "tab"])
     XCTAssertEqual(rows[7].tab, l, "in its place")
@@ -89,25 +89,25 @@ final class StickyCreatePageRowTests: XCTestCase {
   }
 
   /// "Drop here to lock" shows for a page that isn't above the hairline, not for one that is.
-  func testTheLockDropAreaShowsForAPageUnderTheHairlineOnly() {
-    tab("a"); let l = tab("l", locked: true)
+  func testThePinDropAreaShowsForAPageUnderTheHairlineOnly() {
+    tab("a"); let l = tab("l", pinned: true)
     XCTAssertFalse(kinds(rows(drag: TabDragSession(draggingTab: l))).contains("lockDrop"))
     XCTAssertFalse(kinds(rows()).contains("lockDrop"), "nor without a drag once a page is locked")
   }
 
-  /// A page shown in the Locked section, on the area or among the locked pages, takes the area's place: the area
+  /// A page shown in the Pinned section, on the area or among the pinned pages, takes the area's place: the area
   /// leaves its room past a
-  /// page's row, so the hairline doesn't move. With no locked page there's no slot, and the area is where it lands.
-  func testAPageShownInTheLockedSectionTakesTheLockDropAreasPlace() {
-    let l = tab("l", locked: true); let a = tab("a"); tab("b")
+  /// page's row, so the hairline doesn't move. With no pinned page there's no slot, and the area is where it lands.
+  func testAPageShownInThePinnedSectionTakesThePinDropAreasPlace() {
+    let l = tab("l", pinned: true); let a = tab("a"); tab("b")
     let drag = TabDragSession(draggingTab: a)
-    drag.enterLockedSection(in: ws)
+    drag.enterPinnedSection(in: ws)
     var shown = rows(drag: drag)
     XCTAssertEqual(kinds(shown), ["header.main", "tab", "tab", "lockRoom", "actions", "create.main", "tab", "header.side", "empty.side"])
     XCTAssertEqual(shown[2].tab, a, "the page at the Locked section's end, in the area's place")
-    XCTAssertEqual(drag.hoveredTarget, .lockedSection)
+    XCTAssertEqual(drag.hoveredTarget, .pinnedSection)
 
-    // Among the locked pages, the same.
+    // Among the pinned pages, the same.
     XCTAssertTrue(drag.updateVertical(over: l, fractionY: 0.2))
     shown = rows(drag: drag)
     XCTAssertEqual(kinds(shown).prefix(5), ["header.main", "tab", "tab", "lockRoom", "actions"])
@@ -117,9 +117,9 @@ final class StickyCreatePageRowTests: XCTestCase {
     drag.enterCreatePage(section: .main, in: ws)
     XCTAssertEqual(kinds(rows(drag: drag)).prefix(5), ["header.main", "tab", "lockDrop", "actions", "create.main"])
 
-    l.locked = false
+    l.pinned = false
     let alone = TabDragSession(draggingTab: a)
-    alone.enterLockedSection(in: ws)
+    alone.enterPinnedSection(in: ws)
     XCTAssertNil(alone.draggedPosition, "no locked page to place a slot by")
     XCTAssertTrue(kinds(rows(drag: alone)).contains("lockDrop"), "the area stays the target")
   }
@@ -151,10 +151,10 @@ final class StickyCreatePageRowTests: XCTestCase {
     XCTAssertNil(pinned(500, viewport: 40), "no room above the row")
   }
 
-  /// Scrolling a list of 20 locked pages and 30 others through a 500 pt part, a point at a time: the hairline and the
+  /// Scrolling a list of 20 pinned pages and 30 others through a 500 pt part, a point at a time: the hairline and the
   /// button (34 + 40 pt), or their copy on the bottom edge and then on the top edge, never jump and are always in view.
-  func testScrollingThroughALongLockedSectionKeepsTheButtonInView() {
-    for i in 0..<20 { tab("l\(i)", locked: true) }
+  func testScrollingThroughALongPinnedSectionKeepsTheButtonInView() {
+    for i in 0..<20 { tab("l\(i)", pinned: true) }
     for i in 0..<30 { tab("m\(i)") }
     let rows = rows()
     let heights: [CGFloat] = rows.map { if case .actions = $0.kind { return 34 } else { return 40 } }

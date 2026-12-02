@@ -124,11 +124,11 @@ final class PixelSettingsSuites: E2ESuiteProvider {
         let px = try await PixelSettings(ctx)
         defer { px.finish() }
         let cookies = px.app.preferences.allowThirdPartyCookies
-        let (classic, ordered) = (px.app.boolPreference(.classicSidebar), px.app.boolPreference(.orderedLockedTabList))
+        let (classic, ordered) = (px.app.boolPreference(.classicSidebar), px.app.boolPreference(.orderedPinnedTabList))
         ctx.onCleanup {
           px.app.setBoolPreference(.allowThirdPartyCookies, cookies)
           px.app.setBoolPreference(.classicSidebar, classic)
-          px.app.setBoolPreference(.orderedLockedTabList, ordered)
+          px.app.setBoolPreference(.orderedPinnedTabList, ordered)
         }
         for look in PixelSettings.looks {
           await px.setLook(look)
@@ -150,9 +150,9 @@ final class PixelSettingsSuites: E2ESuiteProvider {
             }
           }
           DefaultBrowser.statusOverride = .other
-          // Keep locked pages on top: its question.
+          // Keep pinned pages on top: its question.
           px.app.setBoolPreference(.classicSidebar, true)
-          px.app.setBoolPreference(.orderedLockedTabList, false)
+          px.app.setBoolPreference(.orderedPinnedTabList, false)
           if await px.open(.pagesAndLinks, waitFor: "preferences.pagesAndLinks.list"),
              await px.reveal("preferences.toggle.Auto-order locked pages", in: "preferences.pagesAndLinks.list") {
             await px.click("preferences.toggle.Auto-order locked pages")

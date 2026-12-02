@@ -10,8 +10,8 @@ struct LegacyRawTab: Sendable, Equatable {
   var faviconURL: String?
   var displayInSideView = false
   var isShared = false
-  var locked = false
-  var lockedURL: String?
+  var pinned = false
+  var pinnedURL: String?
   var collapseChildren = false
   /// `ZTAB.ZPARENT` (a `Z_PK`, possibly of a tab in another workspace or of a skipped tab).
   var parentPK: Int64?
@@ -80,11 +80,11 @@ enum LegacyTabMapping {
           continue
         }
       }
-      if let lockedURL = raw.lockedURL {
-        switch unwrapHistoryRestoreURL(lockedURL) {
+      if let pinnedURL = raw.pinnedURL {
+        switch unwrapHistoryRestoreURL(pinnedURL) {
         case .notWrapped: break
-        case .unwrapped(let target): raw.lockedURL = target
-        case .unresolvable: raw.lockedURL = nil
+        case .unwrapped(let target): raw.pinnedURL = target
+        case .unresolvable: raw.pinnedURL = nil
         }
       }
       listByPK[raw.pk] = list(isShared: raw.isShared, displayInSideView: raw.displayInSideView)
@@ -161,8 +161,8 @@ enum LegacyTabMapping {
         faviconURL: raw.faviconURL,
         displayInSideView: raw.displayInSideView,
         isShared: raw.isShared,
-        locked: raw.locked,
-        lockedURL: raw.lockedURL,
+        pinned: raw.pinned,
+        pinnedURL: raw.pinnedURL,
         collapseChildren: raw.collapseChildren,
         parentID: rootParentOf[pk].flatMap { rawByPK[$0]?.id },
         list: list

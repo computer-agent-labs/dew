@@ -18,7 +18,7 @@ final class ButtonLayoutTests: XCTestCase {
   }
 
   private let copyLink = CommandID.copyLinkMainPage
-  private let lock = CommandID.lockMainPage
+  private let lock = CommandID.pinMainPage
 
   // MARK: Migration from the fixed buttons
 
@@ -146,7 +146,7 @@ final class ButtonLayoutTests: XCTestCase {
 
   func testUpToFourOwnButtonsInEachPlace() {
     var layout = ButtonLayout.standard
-    let ids: [CommandID] = [.lockMainPage, .unlockMainPage, .renameMainPage, .copyLinkMainPage, .reloadPage]
+    let ids: [CommandID] = [.pinMainPage, .unpinMainPage, .renameMainPage, .copyLinkMainPage, .reloadPage]
     for id in ids.prefix(4) { XCTAssertTrue(layout.add(id, to: .topBar)) }
     XCTAssertFalse(layout.canAdd(to: .topBar))
     XCTAssertFalse(layout.add(ids[4], to: .topBar))
@@ -155,7 +155,7 @@ final class ButtonLayoutTests: XCTestCase {
     var stored = ButtonLayout(storage: ["topBar": ids.map { "command:\($0.rawValue)" }, "titleBar": []])!
     XCTAssertEqual(stored.topBar.filter(\.isOwn), ids.map(ButtonLayout.Item.command))
     XCTAssertFalse(stored.add(.copyLinkMainPage, to: .topBar))
-    XCTAssertNil(stored.place(.command(.reloadPage), in: .topBar, before: .command(.lockMainPage), from: .topBar), "moving within it")
+    XCTAssertNil(stored.place(.command(.reloadPage), in: .topBar, before: .command(.pinMainPage), from: .topBar), "moving within it")
   }
 
   func testANewerBuildsTokensSurviveAndDontCount() {
@@ -225,28 +225,28 @@ final class ButtonLayoutTests: XCTestCase {
 
   func testTheSidebarTakesThreeOfYourOwn() {
     var layout = ButtonLayout.standard
-    let ids: [CommandID] = [.lockMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage]
+    let ids: [CommandID] = [.pinMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage]
     for id in ids.prefix(3) { XCTAssertTrue(layout.add(id, to: .sidebar)) }
     XCTAssertFalse(layout.add(ids[3], to: .sidebar))
     XCTAssertEqual(layout.place(.command(.moveMainPage), in: .sidebar, from: .topBar), .full(.sidebar))
-    XCTAssertTrue(layout.add(ids[3], to: .sidebar, counting: { $0 != .lockMainPage }), "one that can't run takes no place")
+    XCTAssertTrue(layout.add(ids[3], to: .sidebar, counting: { $0 != .pinMainPage }), "one that can't run takes no place")
   }
 
   // MARK: Commands that can't run here
 
   func testACommandThatCantRunHereDoesntTakeAPlace() {
     var layout = ButtonLayout.standard
-    let ids: [CommandID] = [.lockMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage]
+    let ids: [CommandID] = [.pinMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage]
     for id in ids { XCTAssertTrue(layout.add(id, to: .topBar)) }
     let off = CommandID("tweak.off")
     XCTAssertFalse(layout.add(off, to: .topBar), "four that run: full")
     // Two of them can't run here (one of the person's own that's off, one for another workspace): they don't count.
-    let runs: ButtonLayout.Counting = { $0 != .lockMainPage && $0 != .renameMainPage }
+    let runs: ButtonLayout.Counting = { $0 != .pinMainPage && $0 != .renameMainPage }
     XCTAssertEqual(layout.ownCount(.topBar, counting: runs), 2)
     XCTAssertTrue(layout.add(off, to: .topBar, counting: runs), "room for one more")
     XCTAssertNil(layout.place(.command(.reloadPage), in: .topBar, before: .builtIn(.focusMode), counting: runs))
     // Counted now: Copy link, Move and Reload (the off one and the two that can't run aren't): one more fills the bar.
-    let runsHere: ButtonLayout.Counting = { $0 != .lockMainPage && $0 != .renameMainPage && $0 != off }
+    let runsHere: ButtonLayout.Counting = { $0 != .pinMainPage && $0 != .renameMainPage && $0 != off }
     XCTAssertEqual(layout.ownCount(.topBar, counting: runsHere), 3)
     XCTAssertNil(layout.place(.command(.zoomIn), in: .topBar, counting: runsHere))
     XCTAssertEqual(layout.place(.command(.zoomOut), in: .topBar, counting: runsHere), .full(.topBar))
@@ -322,7 +322,7 @@ final class ButtonLayoutTests: XCTestCase {
 
   func testACommandMovesAlongAndBetweenBarsWithinTheirFour() {
     var layout = ButtonLayout.standard
-    let ids: [CommandID] = [.lockMainPage, .unlockMainPage, .renameMainPage, .copyLinkMainPage]
+    let ids: [CommandID] = [.pinMainPage, .unpinMainPage, .renameMainPage, .copyLinkMainPage]
     for id in ids { layout.add(id, to: .titleBar) }
     layout.add(.moveMainPage, to: .topBar)
     // The title bar has four of its own: a fifth is refused, and nothing changes.
@@ -330,12 +330,12 @@ final class ButtonLayoutTests: XCTestCase {
     XCTAssertEqual(layout.place(.command(.moveMainPage), in: .titleBar, from: .topBar), .full(.titleBar))
     XCTAssertEqual(layout, before)
     // Along its own bar, and into the other, which has room.
-    XCTAssertNil(layout.place(.command(.renameMainPage), in: .titleBar, before: .command(.lockMainPage), from: .titleBar))
-    XCTAssertEqual(layout.titleBar.filter(\.isOwn), [.command(.renameMainPage), .command(.lockMainPage), .command(.unlockMainPage),
+    XCTAssertNil(layout.place(.command(.renameMainPage), in: .titleBar, before: .command(.pinMainPage), from: .titleBar))
+    XCTAssertEqual(layout.titleBar.filter(\.isOwn), [.command(.renameMainPage), .command(.pinMainPage), .command(.unpinMainPage),
                                                      .command(.copyLinkMainPage)])
-    XCTAssertNil(layout.place(.command(.lockMainPage), in: .topBar, before: .builtIn(.focusMode), from: .titleBar))
-    XCTAssertEqual(layout.topBar.first, .command(.lockMainPage))
-    XCTAssertFalse(layout.titleBar.contains(.command(.lockMainPage)), "it left the bar it came from")
+    XCTAssertNil(layout.place(.command(.pinMainPage), in: .topBar, before: .builtIn(.focusMode), from: .titleBar))
+    XCTAssertEqual(layout.topBar.first, .command(.pinMainPage))
+    XCTAssertFalse(layout.titleBar.contains(.command(.pinMainPage)), "it left the bar it came from")
   }
 
   func testVoiceOverStepsAlongABar() {
@@ -402,10 +402,10 @@ final class ButtonLayoutTests: XCTestCase {
   }
 
   func testASpaceFoldsWithItsNeighbours() {
-    let items: [ButtonLayout.Item] = [.builtIn(.focusMode), .space(0), .builtIn(.dewAgent), .command(.lockMainPage)]
+    let items: [ButtonLayout.Item] = [.builtIn(.focusMode), .space(0), .builtIn(.dewAgent), .command(.pinMainPage)]
     var fold = ButtonLayout.fold(items, keep: 2)
     XCTAssertEqual(fold.shown, [.builtIn(.focusMode)], "a space doesn't end the bar on its own")
-    XCTAssertEqual(fold.folded, [.builtIn(.dewAgent), .command(.lockMainPage)], "the \"…\" lists no space")
+    XCTAssertEqual(fold.folded, [.builtIn(.dewAgent), .command(.pinMainPage)], "the \"…\" lists no space")
     fold = ButtonLayout.fold(items, keep: 3)
     XCTAssertEqual(fold.shown, [.builtIn(.focusMode), .space(0), .builtIn(.dewAgent)])
     XCTAssertEqual(ButtonLayout.fold(items, keep: 9).folded, [])

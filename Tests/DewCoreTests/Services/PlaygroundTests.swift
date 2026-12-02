@@ -317,9 +317,9 @@ final class PlaygroundTests: XCTestCase {
     let practice = playground.tabs[0]
     rig.actions.removeTab(practice, userInitiated: true)
     XCTAssertEqual(done, [practice.id])
-    let locked = Fixture.tab("https://example.com/locked", title: "Locked", in: playground)
-    locked.locked = true
-    rig.actions.removeTab(locked, userInitiated: true)
+    let pinned = Fixture.tab("https://example.com/locked", title: "Locked", in: playground)
+    pinned.pinned = true
+    rig.actions.removeTab(pinned, userInitiated: true)
     XCTAssertEqual(done, [practice.id], "a locked page only asks: nothing was done")
   }
 
@@ -528,10 +528,10 @@ final class PlaygroundTests: XCTestCase {
     let page = rig.home.tabs[0]
     rig.actions.createTab(in: rig.home, url: URL(string: "https://example.com/b")!)
     XCTAssertEqual(rig.events, [.signal(.pageOpened)])
-    rig.actions.toggleLock(page)
-    rig.actions.toggleLock(page)
-    XCTAssertEqual(rig.events.suffix(1), [.signal(.pageLocked)], "locking, not unlocking")
-    XCTAssertEqual(rig.events.filter { $0 == .signal(.pageLocked) }.count, 1)
+    rig.actions.togglePin(page)
+    rig.actions.togglePin(page)
+    XCTAssertEqual(rig.events.suffix(1), [.signal(.pagePinned)], "locking, not unlocking")
+    XCTAssertEqual(rig.events.filter { $0 == .signal(.pagePinned) }.count, 1)
     rig.actions.toggleTabInSideView(page)
     XCTAssertEqual(rig.events.last, .signal(.sideOpened))
     let work = rig.actions.createWorkspace(title: "Work", icon: "💼")
@@ -552,7 +552,7 @@ final class PlaygroundTests: XCTestCase {
       rig.actions.createWorkspace(title: "Work", icon: "💼")
     }
     rig.actions.hints.beginAutomated()
-    rig.actions.toggleLock(rig.home.tabs[0])
+    rig.actions.togglePin(rig.home.tabs[0])
     rig.actions.hints.endAutomated()
     XCTAssertTrue(rig.events.isEmpty, "\(rig.events)")
     XCTAssertFalse(rig.actions.hints.isAutomated)

@@ -248,7 +248,7 @@ enum SetupSnapshots {
 
   /// macOS 27's Authorize step for Chrome (light): the real folder panel and its guide strip over Setup's "What comes
   /// over" (`setupchromeauthorize`) or the import window (`importchromeauthorize`), then the card that says the
-  /// panel was closed. The fixture's Chrome folder stands in for the kept one (locked until the panel is up); the
+  /// panel was closed. The fixture's Chrome folder stands in for the kept one (pinned until the panel is up); the
   /// panel never authorizes. `<name>-panel.png`: the screen under the window, the panel and its strip (the panel's own
   /// drawing is the panel service's, so a capture of Dew's windows gets it blank; this needs Screen Recording and a
   /// shown desktop: a foreground run). `<name>.png` (the scenario's own capture): the card after it's closed.
@@ -386,15 +386,15 @@ enum SetupSnapshots {
       ImportProfile(name: "Security & Compliance Audits", directory: home.appendingPathComponent("Profile 9")),
     ]
     let sampleWindowTabs = [
-      ImportedSessionTab(url: URL(string: "https://linear.app")!, title: "Linear", locked: true),
-      ImportedSessionTab(url: URL(string: "https://figma.com")!, title: "Figma", locked: true),
+      ImportedSessionTab(url: URL(string: "https://linear.app")!, title: "Linear", pinned: true),
+      ImportedSessionTab(url: URL(string: "https://figma.com")!, title: "Figma", pinned: true),
       ImportedSessionTab(url: URL(string: "https://github.com")!, title: "GitHub", folders: ["Work"]),
       ImportedSessionTab(url: URL(string: "https://docs.google.com")!, title: "Spec", folders: ["Work"]),
     ]
     let sampleWindows = [
       ImportedSessionWorkspace(title: "Chrome window 1", icon: "1.circle.fill", tabs: sampleWindowTabs),
       ImportedSessionWorkspace(title: "Chrome window 2", icon: "2.circle.fill", tabs: [
-        ImportedSessionTab(url: URL(string: "https://notion.so")!, title: "Notion", locked: true),
+        ImportedSessionTab(url: URL(string: "https://notion.so")!, title: "Notion", pinned: true),
         ImportedSessionTab(url: URL(string: "https://stripe.com")!, title: "Stripe", folders: ["Finance"]),
       ]),
     ]
@@ -489,7 +489,7 @@ enum SetupSnapshots {
       configureWhat(flow)
       var summary = BrowserImportSummary(browser: .chrome)
       summary.workspaces = 2
-      summary.lockedPages = 3
+      summary.pinnedPages = 3
       summary.folders = 2
       summary.bookmarks = 46
       summary.passwords = 5

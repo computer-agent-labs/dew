@@ -183,7 +183,7 @@ final class TabDragRulesTests: XCTestCase {
     let rows = SidebarRowsBuilder.rows(for: ws, drag: nil).map(\.debugID)
     XCTAssertEqual(Array(rows.prefix(3)), ["header.main", "actions", "create.main"])
     XCTAssertEqual(Array(rows.suffix(3)), ["header.side", "create.side", "tab.\(b.id).side"])
-    let revealed = SidebarRowsBuilder.rows(for: ws, drag: nil, revealLockDropArea: true).map(\.debugID)
+    let revealed = SidebarRowsBuilder.rows(for: ws, drag: nil, revealPinDropArea: true).map(\.debugID)
     XCTAssertEqual(Array(revealed.prefix(4)), ["header.main", "lockDrop", "actions", "create.main"])
     a.collapseChildren = true
     let collapsed = SidebarRowsBuilder.rows(for: ws, drag: nil).compactMap(\.tab).map(\.title)
@@ -887,24 +887,24 @@ final class BrowserActionsTests: XCTestCase {
 
   /// The page the runtime loads ahead (`pageAfterClosing`) is the one marking the shown page as done really shows: the
   /// next page, else the one before; a subpage's family first; past the subpages going with it; past none that stay
-  /// (locked); the page used last after a change the person didn't make.
+  /// (pinned); the page used last after a change the person didn't make.
   func testPageAfterClosingIsThePageMarkingItAsDoneShows() {
-    struct Row { let name: String; let tabs: [(String, String?)]; let shown: String; let byPerson: Bool; let locked: String?; let expected: String }
+    struct Row { let name: String; let tabs: [(String, String?)]; let shown: String; let byPerson: Bool; let pinned: String?; let expected: String }
     let rows = [
-      Row(name: "middle: the next", tabs: [("a", nil), ("b", nil), ("c", nil)], shown: "b", byPerson: true, locked: nil, expected: "c"),
-      Row(name: "last: the one before", tabs: [("a", nil), ("b", nil), ("c", nil)], shown: "c", byPerson: true, locked: nil, expected: "b"),
-      Row(name: "its subpages go with it", tabs: [("a", nil), ("a1", "a"), ("b", nil)], shown: "a", byPerson: true, locked: nil, expected: "b"),
-      Row(name: "a locked subpage stays", tabs: [("a", nil), ("a1", "a"), ("b", nil)], shown: "a", byPerson: true, locked: "a1", expected: "a1"),
-      Row(name: "a subpage: its sibling", tabs: [("a", nil), ("a1", "a"), ("a2", "a"), ("b", nil)], shown: "a1", byPerson: true, locked: nil, expected: "a2"),
-      Row(name: "a last subpage: the one before", tabs: [("a", nil), ("a1", "a"), ("a2", "a"), ("b", nil)], shown: "a2", byPerson: true, locked: nil, expected: "a1"),
-      Row(name: "not the person's: the page used last", tabs: [("a", nil), ("b", nil), ("c", nil)], shown: "c", byPerson: false, locked: nil, expected: "a"),
+      Row(name: "middle: the next", tabs: [("a", nil), ("b", nil), ("c", nil)], shown: "b", byPerson: true, pinned: nil, expected: "c"),
+      Row(name: "last: the one before", tabs: [("a", nil), ("b", nil), ("c", nil)], shown: "c", byPerson: true, pinned: nil, expected: "b"),
+      Row(name: "its subpages go with it", tabs: [("a", nil), ("a1", "a"), ("b", nil)], shown: "a", byPerson: true, pinned: nil, expected: "b"),
+      Row(name: "a locked subpage stays", tabs: [("a", nil), ("a1", "a"), ("b", nil)], shown: "a", byPerson: true, pinned: "a1", expected: "a1"),
+      Row(name: "a subpage: its sibling", tabs: [("a", nil), ("a1", "a"), ("a2", "a"), ("b", nil)], shown: "a1", byPerson: true, pinned: nil, expected: "a2"),
+      Row(name: "a last subpage: the one before", tabs: [("a", nil), ("a1", "a"), ("a2", "a"), ("b", nil)], shown: "a2", byPerson: true, pinned: nil, expected: "a1"),
+      Row(name: "not the person's: the page used last", tabs: [("a", nil), ("b", nil), ("c", nil)], shown: "c", byPerson: false, pinned: nil, expected: "a"),
     ]
     for (r, row) in rows.enumerated() {
       ws = Fixture.workspace(row.name, in: library)
       library.currentWorkspace = ws
       var made: [String: BrowserTab] = [:]
       for (name, parent) in row.tabs { made[name] = tab(name, parent: parent.flatMap { made[$0] }) }
-      if let locked = row.locked { made[locked]!.locked = true }
+      if let pinned = row.pinned { made[pinned]!.pinned = true }
       // Each row's pages used after the earlier rows' (the page used last is looked for in every workspace, and an earlier
       // row's page shown after its close was stamped now).
       for (i, (name, _)) in row.tabs.enumerated() { made[name]!.lastAccessed = Date().addingTimeInterval(Double(1_000 * (r + 1) - i)) }
@@ -969,16 +969,16 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertEqual(order.count, 4, "and its undo of a's close finds it already back")
   }
 
-  func testLockedTabAsksBeforeDone() {
-    let a = tab("a"); a.locked = true
+  func testPinnedTabAsksBeforeDone() {
+    let a = tab("a"); a.pinned = true
     actions.removeTab(a)
     XCTAssertEqual(order, ["a"])
     XCTAssertEqual(effects.confirmations.last?.title, "It's pinned")
     effects.confirmations.last?.buttons.first?.action()
-    XCTAssertFalse(a.locked)
+    XCTAssertFalse(a.pinned)
 
     // Its subpages marked as done from the question are one Undo.
-    let b = tab("b"); b.locked = true
+    let b = tab("b"); b.pinned = true
     tab("b1", parent: b); tab("b2", parent: b)
     actions.removeTab(b)
     effects.confirmations.last?.buttons.first { $0.title == "Mark 2 subpages as done" }?.action()
@@ -988,7 +988,7 @@ final class BrowserActionsTests: XCTestCase {
   }
 
   func testCleanUpIsOneUndo() {
-    let a = tab("a"); a.locked = true
+    let a = tab("a"); a.pinned = true
     tab("b"); tab("c"); tab("d")
     actions.clearWorkspace(ws)
     XCTAssertEqual(order, ["a"])
@@ -1155,7 +1155,7 @@ final class BrowserActionsTests: XCTestCase {
     let other = Fixture.workspace("Other", in: library)
     let there = Fixture.tab("https://there.com", in: other)
     actions.removeTab(side)
-    actions.toggleLock(a, notify: false)   // done since
+    actions.togglePin(a, notify: false)   // done since
     actions.goToWorkspace(other)
     actions.goToTab(there)
     XCTAssertTrue(actions.restoreClosedPage(side))
@@ -1164,7 +1164,7 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertTrue(side.displayInSideView)
     XCTAssertTrue(ws.secondaryTab === side)
     XCTAssertFalse(side.liveState.pendingDeletion)
-    XCTAssertTrue(a.locked, "what was done since stays done")
+    XCTAssertTrue(a.pinned, "what was done since stays done")
     XCTAssertFalse(actions.recentlyClosed.contains { $0 === side })
     XCTAssertEqual(other.tabs.count, 1, "no copy was opened in the workspace that was in front")
 

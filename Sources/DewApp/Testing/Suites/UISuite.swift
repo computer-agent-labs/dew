@@ -1596,7 +1596,7 @@ final class UISuites: E2ESuiteProvider {
         ctx.expectEqual(ws.tabs.map(\.id.uuidString).joined(separator: ","), exp["incognitoPages"] ?? "-", "its pages, in order")
         let urls = (exp["incognitoURLs"] ?? "").split(separator: " ").compactMap { URL(string: String($0)) }
         ctx.expectEqual(ws.tabs.compactMap(\.url), urls, "at their addresses")
-        ctx.expect(ws.tabs.allSatisfy { $0.isPrivatePage && $0.faviconURL == nil && $0.lastAccessed == nil && !$0.locked },
+        ctx.expect(ws.tabs.allSatisfy { $0.isPrivatePage && $0.faviconURL == nil && $0.lastAccessed == nil && !$0.pinned },
                    "with nothing else kept")
         for url in urls {
           let item = try await app.history.item(for: url)
@@ -2638,15 +2638,15 @@ final class StressSuites: E2ESuiteProvider {
 }
 
 extension E2EContext {
-  /// The Locked section on for this test, as it was after. The sidebar suites test the Locked section's list, which the
+  /// The Pinned section on for this test, as it was after. The sidebar suites test the Pinned section's list, which the
   /// sidebar people have shows already (Classic sidebar off: the workspace row with it); with Classic sidebar on (a
-  /// test that turned it on) the section joins the workspace column, without the row (`Preferences.lockedSectionForTests`).
+  /// test that turned it on) the section joins the workspace column, without the row (`Preferences.pinnedSectionForTests`).
   /// The rows are made again before the test goes on.
-  @MainActor func lockedSectionOn() async {
-    guard let app = (NSApp.delegate as? AppDelegate)?.appState, !app.preferences.lockedSectionEnabled else { return }
-    app.preferences.lockedSectionForTests = true
+  @MainActor func pinnedSectionOn() async {
+    guard let app = (NSApp.delegate as? AppDelegate)?.appState, !app.preferences.pinnedSectionEnabled else { return }
+    app.preferences.pinnedSectionForTests = true
     onCleanup {
-      app.preferences.lockedSectionForTests = nil
+      app.preferences.pinnedSectionForTests = nil
       await E2EInput.settle(0.3)
     }
     await E2EInput.settle(0.3)
@@ -2671,7 +2671,7 @@ extension E2EContext {
     await E2EInput.settle(0.3)
   }
 
-  /// The sidebar Classic sidebar keeps, for this test: the workspace column, no workspace row, no Locked section. For
+  /// The sidebar Classic sidebar keeps, for this test: the workspace column, no workspace row, no Pinned section. For
   /// tests of the column (its tiles, the column's title and bottom) and of Classic sidebar itself;
   /// everything else runs on the sidebar people have. Its switch shown and on (`classicSidebarSwitchShown`), both as they
   /// were after.

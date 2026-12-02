@@ -135,13 +135,13 @@ public enum DiaTabsReader {
 
     /// A tab's pages: its first pane's, then a split view's second pane to the side. Panes without a web page Dew can
     /// open (a new-tab page) are left out.
-    func tabs(_ tab: Node, locked: Bool, folders: [String], unnamed: Bool) -> [ImportedSessionTab] {
+    func tabs(_ tab: Node, pinned: Bool, folders: [String], unnamed: Bool) -> [ImportedSessionTab] {
       let panes = (children[tab.id] ?? []).filter { $0.kind == "content_pane" }
       var result: [ImportedSessionTab] = []
       for pane in panes {
         guard let page = pages[pane.entityID], BrowserImporter.isImportableURL(page.url), let url = URL(string: page.url) else { continue }
         let title = page.title.flatMap { $0.isEmpty ? nil : $0 }
-        result.append(ImportedSessionTab(url: url, title: title, overriddenTitle: customTitles[pane.entityID], locked: locked,
+        result.append(ImportedSessionTab(url: url, title: title, overriddenTitle: customTitles[pane.entityID], pinned: pinned,
                                          folders: folders, displayInSideView: !result.isEmpty, folderIsUnnamed: unnamed))
         if result.count == 2 { break }
       }
@@ -152,7 +152,7 @@ public enum DiaTabsReader {
     func walk(_ parent: Int64, folders: [String], unnamed: Bool) -> [ImportedSessionTab] {
       (children[parent] ?? []).flatMap { node -> [ImportedSessionTab] in
         switch node.kind {
-        case "tab": return tabs(node, locked: false, folders: folders, unnamed: unnamed)
+        case "tab": return tabs(node, pinned: false, folders: folders, unnamed: unnamed)
         case "group":
           guard !generated.contains(node.entityID) else { return [] }
           let name = groupName(node)
@@ -167,7 +167,7 @@ public enum DiaTabsReader {
     let roots = children[nil] ?? []
     // Pins are favorites: one page each, never in a folder or to the side.
     let favorites = roots.filter { $0.kind == "favorites" }.flatMap { favorites in
-      (children[favorites.id] ?? []).filter { $0.kind == "tab" }.compactMap { tabs($0, locked: true, folders: [], unnamed: false).first }
+      (children[favorites.id] ?? []).filter { $0.kind == "tab" }.compactMap { tabs($0, pinned: true, folders: [], unnamed: false).first }
     }
     var workspaces: [ImportedSessionWorkspace] = []
     for window in roots where window.kind == "window" {

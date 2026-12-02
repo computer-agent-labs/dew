@@ -1,7 +1,7 @@
 import XCTest
 @testable import DewCore
 
-// Use-case tests (MoveTab, Subtab, LockedTabOrdering, TabRemovalSelection, TabRemoval,
+// Use-case tests (MoveTab, Subtab, PinnedTabOrdering, TabRemovalSelection, TabRemoval,
 // TabLocking).
 
 @MainActor
@@ -278,7 +278,7 @@ final class TabRemovalUseCaseTests: XCTestCase {
     func close(_ pages: BrowserTab...) { for page in pages { page.liveState.pendingDeletion = true; workspace.removeFromTabs(page) } }
     func putBack(_ page: BrowserTab, _ spot: PageSpot) { page.liveState.pendingDeletion = false; workspace.put(page, at: spot) }
     let neighboursClosed = {
-      let l = self.tab("L"); l.locked = true
+      let l = self.tab("L"); l.pinned = true
       let a = self.tab("a"); let b = self.tab("b"); let c = self.tab("c"); self.tab("d")
       let spot = PageSpot(of: b, in: self.workspace)
       close(a, b, c)
@@ -288,7 +288,7 @@ final class TabRemovalUseCaseTests: XCTestCase {
       let a = self.tab("a"); let b = self.tab("b")
       let spot = PageSpot(of: a, in: self.workspace)
       close(a, b)
-      self.tab("L").locked = true; self.tab("c")
+      self.tab("L").pinned = true; self.tab("c")
       putBack(a, spot)
     }
     let rows: [(label: String, classic: Bool, run: () -> Void, expected: [String])] = [
@@ -305,10 +305,10 @@ final class TabRemovalUseCaseTests: XCTestCase {
       ("Classic sidebar, its neighbours closed too: the bottom", true, neighboursClosed, ["L", "d", "b"]),
       ("Classic sidebar, it was first: the top", true, wasFirst, ["a", "L", "c"]),
     ]
-    defer { LockedSection.isEnabled = true }
+    defer { PinnedSection.isEnabled = true }
     for row in rows {
       workspace.tabs.forEach { workspace.removeFromTabs($0) }
-      LockedSection.isEnabled = !row.classic
+      PinnedSection.isEnabled = !row.classic
       row.run()
       XCTAssertEqual(titles, row.expected, row.label)
     }
@@ -328,17 +328,17 @@ final class TabRemovalUseCaseTests: XCTestCase {
     XCTAssertFalse(childB.liveState.pendingDeletion)
   }
 
-  func testRestoreSubtree_reattachesLockedChildAsSubtabWithoutUndeleting() {
+  func testRestoreSubtree_reattachesPinnedChildAsSubtabWithoutUndeleting() {
     let removed = tab("removed")
     let spot = PageSpot(of: removed, in: workspace)
-    let lockedChild = tab("locked", parent: removed)
-    lockedChild.locked = true
-    lockedChild.parent = nil
+    let pinnedChild = tab("locked", parent: removed)
+    pinnedChild.pinned = true
+    pinnedChild.parent = nil
     _ = removeForUndo(removed)
-    TabRemovalUseCase.restoreSubtree([lockedChild], removed: [], and: removed, in: workspace, at: spot)
-    XCTAssertEqual(lockedChild.parent, removed)
+    TabRemovalUseCase.restoreSubtree([pinnedChild], removed: [], and: removed, in: workspace, at: spot)
+    XCTAssertEqual(pinnedChild.parent, removed)
     XCTAssertEqual(titles.first, "removed")
-    XCTAssertTrue(workspace.tabsArray.contains(lockedChild))
+    XCTAssertTrue(workspace.tabsArray.contains(pinnedChild))
   }
 
   /// A detached subpage given subpages of its own since, or gone to the other section, stays a page of its own:
@@ -346,8 +346,8 @@ final class TabRemovalUseCaseTests: XCTestCase {
   func testRestoreSubtree_leavesADetachedChildWithSubpagesOrInTheOtherSection() {
     let removed = tab("removed")
     let spot = PageSpot(of: removed, in: workspace)
-    let a = tab("a", parent: removed); a.locked = true; a.parent = nil
-    let b = tab("b", parent: removed); b.locked = true; b.parent = nil
+    let a = tab("a", parent: removed); a.pinned = true; a.parent = nil
+    let b = tab("b", parent: removed); b.pinned = true; b.parent = nil
     tab("a1", parent: a)
     b.displayInSideView = true
     _ = removeForUndo(removed)
@@ -373,19 +373,19 @@ final class TabRemovalUseCaseTests: XCTestCase {
   func testRestoreSubtree_leavesADetachedChildClosedSinceWhereItIs() {
     let removed = tab("removed")
     let spot = PageSpot(of: removed, in: workspace)
-    let lockedChild = tab("locked", parent: removed)
-    lockedChild.locked = true
-    lockedChild.parent = nil
+    let pinnedChild = tab("locked", parent: removed)
+    pinnedChild.pinned = true
+    pinnedChild.parent = nil
     _ = removeForUndo(removed)
-    _ = removeForUndo(lockedChild)
-    TabRemovalUseCase.restoreSubtree([lockedChild], removed: [], and: removed, in: workspace, at: spot)
+    _ = removeForUndo(pinnedChild)
+    TabRemovalUseCase.restoreSubtree([pinnedChild], removed: [], and: removed, in: workspace, at: spot)
     XCTAssertEqual(titles, ["removed"])
-    XCTAssertTrue(lockedChild.liveState.pendingDeletion)
+    XCTAssertTrue(pinnedChild.liveState.pendingDeletion)
   }
 }
 
 @MainActor
-final class TabLockingUseCaseTests: XCTestCase {
+final class TabPinningUseCaseTests: XCTestCase {
   private var workspace: Workspace!
   private var library: BrowserLibrary!
 
@@ -400,15 +400,15 @@ final class TabLockingUseCaseTests: XCTestCase {
 
   func testMixedSelection_keepsOnlyTopLevelTabs() {
     let top = tab("top"); let sub = tab("sub", parent: top); let top2 = tab("top2")
-    XCTAssertEqual(TabLockingUseCase.selectionToLock(from: [top, sub, top2]), [top, top2])
+    XCTAssertEqual(TabPinningUseCase.selectionToPin(from: [top, sub, top2]), [top, top2])
   }
 
   func testPureSubtabSelection_isKeptAsIs() {
     let top = tab("top"); let a = tab("subA", parent: top); let b = tab("subB", parent: top)
-    XCTAssertEqual(TabLockingUseCase.selectionToLock(from: [a, b]), [a, b])
+    XCTAssertEqual(TabPinningUseCase.selectionToPin(from: [a, b]), [a, b])
   }
 
   func testEmptySelection_staysEmpty() {
-    XCTAssertEqual(TabLockingUseCase.selectionToLock(from: []), [])
+    XCTAssertEqual(TabPinningUseCase.selectionToPin(from: []), [])
   }
 }

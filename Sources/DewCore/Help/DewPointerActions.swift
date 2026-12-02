@@ -108,7 +108,7 @@ public enum DewPointerActions {
           commands: [.moveMainPage, .showAllWorkspaces], keywords: "drag move page another workspace"),
     .init("page-drag-lock", how: "Drag a page above the line in the sidebar",
           does: "Pins it; dragged below the line it's unpinned. (With the pinned section: Classic sidebar off.)",
-          commands: [.lockMainPage], settings: ["classic-sidebar"], keywords: "drag pin unpin lock unlock page pinned locked section line"),
+          commands: [.pinMainPage], settings: ["classic-sidebar"], keywords: "drag pin unpin lock unlock page pinned locked section line"),
     .init("page-drag-split", how: "Drag a page to the right side of the window",
           does: "A drop area appears there; dropping it opens the page in split screen. A side page dropped on the main page moves to Main.",
           commands: [.sendToSideView], keywords: "drag split screen side page right"),

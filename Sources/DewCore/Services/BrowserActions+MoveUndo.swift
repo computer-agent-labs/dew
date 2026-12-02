@@ -190,7 +190,7 @@ extension BrowserActions {
 /// (`BrowserActions.undoableMove`, `movePages`): one capture, one restore.
 @MainActor
 final class PageMoveSnapshot {
-  private let pages: LockSnapshot
+  private let pages: PinSnapshot
   /// Each page's subpages shown or folded (a drop unfolds the page it moves, and the page above a subpage it takes out).
   private let collapsed: [(tab: BrowserTab, collapsed: Bool)]
   /// The main page each side page was attached to (a page leaving Side lets go of it, `BrowserTab.displayInSideView`).
@@ -218,7 +218,7 @@ final class PageMoveSnapshot {
   }
 
   init(_ workspace: Workspace, actions: BrowserActions) {
-    pages = LockSnapshot(workspace)
+    pages = PinSnapshot(workspace)
     collapsed = workspace.tabs.map { ($0, $0.collapseChildren) }
     attached = workspace.tabs.map { ($0, $0.attachedToID) }
     before = Panes(workspace, actions: actions)
@@ -230,7 +230,7 @@ final class PageMoveSnapshot {
     guard let workspace else { return false }
     let folders = pages.folders
     return !workspace.tabs.elementsEqual(folders.order, by: ===)
-      || pages.locksChanged
+      || pages.pinsChanged
       || attached.contains { $0.tab.workspace === workspace && $0.tab.attachedToID != $0.to }
       || pages.pages.contains { $0.tab.parent !== $0.parent || $0.tab.displayInSideView != $0.side }
       || folders.memberships.contains { $0.tab.membership != $0.membership }

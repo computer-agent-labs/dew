@@ -174,10 +174,10 @@ final class BrowserImportReaderTests: XCTestCase {
   }
 
   /// Ardia's profiles are Arc's spaces: those on the imported folder become workspaces (name, emoji), pinned rows and
-  /// pinned groups locked (a group in a group by its path), open groups folders (an unnamed one "Group 1", for Dew Agent to
+  /// pinned groups pinned (a group in a group by its path), open groups folders (an unnamed one "Group 1", for Dew Agent to
   /// name), the last pane of a split to the side, pins at their pinned address with their custom names. Top Apps tiles
   /// are favorites, once each across the profiles sharing them, a tile folder's flattened; a profile on the same data
-  /// with Top Apps of its own gets them as locked pages in a "More favorites" folder at its top. A profile with no window
+  /// with Top Apps of its own gets them as pinned pages in a "More favorites" folder at its top. A profile with no window
   /// brings its parked pins. Another folder's profile, a blank tab and a private profile stay out. The profile picker
   /// shows Ardia's names, the summary Ardia's words.
   func testArdiaProfilesTopAppsPinnedGroupsAndSplits() throws {
@@ -189,14 +189,14 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(payload.session.map(\.icon), ["🏠", "🌱", "3.circle.fill"], "an icon that's neither emoji nor symbol is numbered")
     XCTAssertEqual(payload.favorites.map(\.url.host), ["github.com", "mail.example.com", "calendar.example.com"],
                    "Side project's mirrors count once; Travel's own Top Apps aren't applets")
-    XCTAssertTrue(payload.favorites.allSatisfy { $0.folders.isEmpty && $0.locked })
+    XCTAssertTrue(payload.favorites.allSatisfy { $0.folders.isEmpty && $0.pinned })
 
     let personal = payload.session[0].tabs
     XCTAssertEqual(personal.map { $0.url.absoluteString }, [
       "https://news.example.com/", "https://docs.example.com/swift", "https://swift.example.com/", "https://spec.example.com/html",
       "https://wiki.example.com/Dew", "https://example.com/", "https://iana.example.com/", "https://ietf.example.com/",
       "https://left.example.com/", "https://right.example.com/"])
-    XCTAssertEqual(personal.map(\.locked), [true, true, true, true, false, false, false, false, false, false])
+    XCTAssertEqual(personal.map(\.pinned), [true, true, true, true, false, false, false, false, false, false])
     XCTAssertEqual(personal.map(\.folders), [[], ["Docs"], ["Docs"], ["Docs", "Specs"], [], ["Group 1"], ["Research"], ["Research"], [], []])
     XCTAssertEqual(personal.map(\.folderIsUnnamed), [false, false, false, false, false, true, false, false, false, false])
     XCTAssertEqual(personal.map(\.displayInSideView), [false, false, false, false, false, false, false, false, false, true])
@@ -204,11 +204,11 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertNil(personal[0].title, "the pin had moved on to a thread: not its title at the pin's address")
     XCTAssertEqual(personal[1].title, "Swift docs")
     XCTAssertEqual(payload.favorites[1].title, "Mail", "a pin still at its address keeps its title")
-    XCTAssertEqual(payload.session[1].tabs.map { "\($0.url.host ?? "") \($0.locked)" }, ["video.example.com true", "encyclopedia.example.com false"])
+    XCTAssertEqual(payload.session[1].tabs.map { "\($0.url.host ?? "") \($0.pinned)" }, ["video.example.com true", "encyclopedia.example.com false"])
     XCTAssertEqual(payload.session[2].tabs.map { "\($0.url.host ?? "") \($0.folders)" },
                    ["weather.example.com [\"More favorites\"]", "maps.example.com []", "trip.example.com [\"Trips\"]"],
                    "parked pins, its own Top App in Favorites, its group a locked folder")
-    XCTAssertTrue(payload.session[2].tabs.allSatisfy(\.locked))
+    XCTAssertTrue(payload.session[2].tabs.allSatisfy(\.pinned))
     XCTAssertEqual(importer().scan(browser: .ardia).summary, "3 profiles · 8 pinned · 3 top apps")
     XCTAssertEqual(ImportDataType.session.title(for: .ardia), "Profiles, pinned tabs & top apps")
 
@@ -272,7 +272,7 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(payload.session.map(\.title), ["Chrome window 1", "Chrome window 2"])
     XCTAssertEqual(payload.session.map(\.icon), ["1.circle.fill", "2.circle.fill"])
     XCTAssertEqual(payload.session[0].tabs.map(\.url.absoluteString), ["https://pinned.example.com/", "https://first.example.com/"])
-    XCTAssertEqual(payload.session[0].tabs.map(\.locked), [true, false])
+    XCTAssertEqual(payload.session[0].tabs.map(\.pinned), [true, false])
   }
 
   /// Chrome 157's tab groups (commands 25 / 27) and split views (36), laid out as a real session file has them: a
@@ -341,7 +341,7 @@ final class BrowserImportReaderTests: XCTestCase {
 
   // MARK: Arc
 
-  /// Arc one to one: each space a workspace (name, icon), pinned tabs locked, Today tabs after them, favorites as
+  /// Arc one to one: each space a workspace (name, icon), pinned tabs pinned, Today tabs after them, favorites as
   /// favorites (not a "Favorites (Arc)" workspace), folders as paths, the last tab of a split view to the side.
   func testArcSpacesFavoritesFoldersAndSplitViews() throws {
     try fixture.makeArc()
@@ -358,7 +358,7 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(work.map(\.url.absoluteString), ["https://docs.example.com/roadmap", "https://docs.example.com/old", "https://left.example.com/",
                                                    "https://right.example.com/", "https://arc.net/e/E1"])
     XCTAssertEqual(work.map(\.folders), [["Projects"], ["Projects", "Archive"], [], [], []])
-    XCTAssertEqual(work.map(\.locked), [true, true, false, false, false])
+    XCTAssertEqual(work.map(\.pinned), [true, true, false, false, false])
     XCTAssertEqual(work.map(\.displayInSideView), [false, false, false, true, false])
     XCTAssertEqual(work[0].overriddenTitle, "Roadmap")
     XCTAssertEqual(work[4].overriddenTitle, "Board")
@@ -428,7 +428,7 @@ final class BrowserImportReaderTests: XCTestCase {
 
   // MARK: Zen
 
-  /// Zen one to one: spaces in their order with names and icons, essentials → favorites, pinned → locked (first), folders
+  /// Zen one to one: spaces in their order with names and icons, essentials → favorites, pinned → pinned (first), folders
   /// as paths, the second tab of a split to the side; empty tabs and `about:` pages skipped.
   func testZenSpacesEssentialsPinnedFoldersAndSplits() throws {
     try fixture.makeZen()
@@ -442,7 +442,7 @@ final class BrowserImportReaderTests: XCTestCase {
 
     let work = payload.session[0].tabs
     XCTAssertEqual(work.map { $0.url.host ?? "" }, ["docs.example.com", "docs.example.com", "linear.example.com", "left.example.com", "right.example.com"])
-    XCTAssertEqual(work.map(\.locked), [true, true, true, false, false])
+    XCTAssertEqual(work.map(\.pinned), [true, true, true, false, false])
     XCTAssertEqual(work.map(\.folders), [["Projects"], ["Projects", "Archive"], [], [], []])
     XCTAssertEqual(work.map(\.displayInSideView), [false, false, false, false, true])
     XCTAssertEqual(work[0].overriddenTitle, "Roadmap")
@@ -472,7 +472,7 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(bookmarks.other.flatMap { $0.flattened() }.map(\.folders), [["Reading"]])
     XCTAssertNil(bookmarks.bar.flatMap { $0.flattened() }.first?.bookmark.id, "Orion's short ids aren't kept: they may come back")
     XCTAssertEqual(payload.session.map { $0.tabs.map(\.url.host) }, [["kagi.example.com", "news.example.com"]], "private windows skipped")
-    XCTAssertEqual(payload.session.first?.tabs.map(\.locked), [true, false])
+    XCTAssertEqual(payload.session.first?.tabs.map(\.pinned), [true, false])
   }
 
   // MARK: Safari
@@ -510,7 +510,7 @@ final class BrowserImportReaderTests: XCTestCase {
   /// SafariTabs.db as Safari 26 writes it: each window's own unnamed group ("Local", hidden), a window showing a named
   /// Tab Group, the named group under the root (with its own sub-list), the hidden "pinned" folder, and a profile
   /// folder. Each window comes in with its own tabs (also one showing a named group), named groups by name, and the
-  /// pinned tabs locked at the start of the first.
+  /// pinned tabs pinned at the start of the first.
   func testSafariWindowsNamedTabGroupsAndPinnedTabs() throws {
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("SafariTabs-\(UUID().uuidString).db")
     defer { try? FileManager.default.removeItem(at: file) }
@@ -545,7 +545,7 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(windows[0].tabs.map(\.pinned), [true, false, false])
     let workspaces = BrowserImporter.windowWorkspaces(browser: .safari, chromeWindows: windows.map(\.tabs), titles: windows.map(\.title))
     XCTAssertEqual(workspaces.map(\.title), ["Safari window 1", "Safari window 2", "Trip", "Work"])
-    XCTAssertEqual(workspaces[0].tabs.map(\.locked), [true, false, false])
+    XCTAssertEqual(workspaces[0].tabs.map(\.pinned), [true, false, false])
   }
 
   /// Safari 26 with a second profile ("Work"), laid out as Safari wrote it on a test Mac: the default profile's data in
@@ -637,7 +637,7 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(workPayload.session.map { $0.tabs.map(\.url.absoluteString) }, [
       ["https://www.iana.org/help/example-domains", "https://example.org/", "https://httpbin.example.com/cookies"],
     ])
-    XCTAssertEqual(workPayload.session.first?.tabs.map(\.locked), [true, false, false])
+    XCTAssertEqual(workPayload.session.first?.tabs.map(\.pinned), [true, false, false])
 
     let scan = importer().scan(browser: .safari, profile: profiles[1])
     XCTAssertEqual(scan.counts[.history], 2)
@@ -866,7 +866,7 @@ final class BrowserImportReaderTests: XCTestCase {
 
     XCTAssertEqual(payload.session.count, 1)
     XCTAssertEqual(payload.session[0].tabs.map(\.url.absoluteString), ["https://one.example.org/", "https://two.example.org/"])
-    XCTAssertEqual(payload.session[0].tabs.map(\.locked), [true, false])
+    XCTAssertEqual(payload.session[0].tabs.map(\.pinned), [true, false])
   }
 
   /// A damaged `moz_bookmarks` (a row with no type or no parent) is read without those rows instead of hitting a fatal
@@ -1092,9 +1092,9 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(scan.counts[.cookies], 6, "sites with cookies, counted without the Keychain")
     XCTAssertEqual(scan.counts[.extensions], 1)
     // What comes over's rows: the windows as the workspaces they'd become (a closed window and tab left out), the
-    // pinned tab locked.
+    // pinned tab pinned.
     XCTAssertEqual(scan.windows?.count, 2, "two open windows")
-    XCTAssertEqual(scan.windows?.flatMap(\.tabs).filter(\.locked).map(\.url.host), ["pinned.example.com"])
+    XCTAssertEqual(scan.windows?.flatMap(\.tabs).filter(\.pinned).map(\.url.host), ["pinned.example.com"])
     XCTAssertFalse(scan.blocked)
   }
 
@@ -1109,7 +1109,7 @@ final class BrowserImportReaderTests: XCTestCase {
 
   /// A folder macOS turns down is found by listing it, for any browser, not only the ones it's known to keep: the
   /// Authorize panel opens on exactly the folder turned down (`refusedFolder`), and the count calls the browser blocked
-  /// instead of empty. A locked folder (EACCES) stands in for macOS's rule (EPERM) through the same listing.
+  /// instead of empty. A pinned folder (EACCES) stands in for macOS's rule (EPERM) through the same listing.
   func testARefusedFolderIsFoundForAnyBrowser() throws {
     try XCTSkipIf(getuid() == 0, "root lists a locked folder")
     let saved = ImportBrowser.macOSProtectsBrowserData
@@ -1124,13 +1124,13 @@ final class BrowserImportReaderTests: XCTestCase {
     let vivaldi = fixture.url("Library/Application Support/Vivaldi")
     func lock(_ folders: [URL], _ body: () throws -> Void) rethrows {
       for folder in folders { try? FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path) }
-      // Outer last-locked first: a folder under a locked one can't be changed.
+      // Outer last-pinned first: a folder under a pinned one can't be changed.
       defer { for folder in folders.reversed() { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) } }
       try body()
     }
     XCTAssertFalse(ImportFileAccess.listingRefused(fixture.url("Library/Application Support/Nowhere")), "missing isn't refused")
     XCTAssertFalse(ImportFileAccess.listingRefused(vivaldi), "readable isn't refused")
-    let cases: [(label: String, browser: ImportBrowser, locked: [URL], refused: URL?)] = [
+    let cases: [(label: String, browser: ImportBrowser, pinned: [URL], refused: URL?)] = [
       ("readable", .arc, [], nil),
       ("Vivaldi's data folder", .vivaldi, [vivaldi], vivaldi),
       ("Arc's app folder: its own, not User Data", .arc, [arcApp], arcApp),
@@ -1140,7 +1140,7 @@ final class BrowserImportReaderTests: XCTestCase {
       ("only Ardia's Chromium", .ardia, [ardiaData], ardiaData),
     ]
     for row in cases {
-      lock(row.locked) {
+      lock(row.pinned) {
         XCTAssertEqual(fixture.locator.refusedFolder(for: row.browser)?.standardizedFileURL, row.refused?.standardizedFileURL, row.label)
         XCTAssertEqual(importer().scan(browser: row.browser).blocked, row.refused != nil, row.label)
       }

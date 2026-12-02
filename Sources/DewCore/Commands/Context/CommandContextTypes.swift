@@ -31,12 +31,12 @@ public struct TabSummary: Identifiable, Hashable, Sendable {
   public var isInSideView: Bool
   public var parentID: UUID?
   public var childIDs: [UUID]
-  public var isLocked: Bool
-  /// It may be pinned (`LockedSection.canPin`): not a page in the Side section (Agents aside).
+  public var isPinned: Bool
+  /// It may be pinned (`PinnedSection.canPin`): not a page in the Side section (Agents aside).
   public var canPin = true
-  public var lockedURL: URL?
-  /// Current URL differs from the locked URL (fragment-only differences don't count).
-  public var canGoBackToLockedURL: Bool
+  public var pinnedURL: URL?
+  /// Current URL differs from the pinned URL (fragment-only differences don't count).
+  public var canGoBackToPinnedURL: Bool
   public var isPlayingAudio: Bool
   public var isCapturingCamera: Bool = false
   public var isCapturingMicrophone: Bool = false
@@ -59,15 +59,15 @@ public struct TabSummary: Identifiable, Hashable, Sendable {
 
   public init(
     id: UUID = UUID(), workspaceID: UUID? = nil, title: String = "", overriddenTitle: String? = nil, url: URL? = nil,
-    faviconURL: URL? = nil, isInSideView: Bool = false, parentID: UUID? = nil, childIDs: [UUID] = [], isLocked: Bool = false,
-    lockedURL: URL? = nil, canGoBackToLockedURL: Bool = false, isPlayingAudio: Bool = false,
+    faviconURL: URL? = nil, isInSideView: Bool = false, parentID: UUID? = nil, childIDs: [UUID] = [], isPinned: Bool = false,
+    pinnedURL: URL? = nil, canGoBackToPinnedURL: Bool = false, isPlayingAudio: Bool = false,
     isAudioMuted: Bool = false, lastAccessed: Date? = nil, isFreshNewPage: Bool = false, isPendingDeletion: Bool = false,
     timeDeleted: Date? = nil, isPoppedOut: Bool = false, historyEntryID: UUID? = nil,
     isPrivate: Bool = false, privateWorkspaceID: UUID? = nil
   ) {
     self.id = id; self.workspaceID = workspaceID; self.title = title; self.overriddenTitle = overriddenTitle; self.url = url
     self.faviconURL = faviconURL; self.isInSideView = isInSideView; self.parentID = parentID; self.childIDs = childIDs
-    self.isLocked = isLocked; self.lockedURL = lockedURL; self.canGoBackToLockedURL = canGoBackToLockedURL
+    self.isPinned = isPinned; self.pinnedURL = pinnedURL; self.canGoBackToPinnedURL = canGoBackToPinnedURL
     self.isPlayingAudio = isPlayingAudio; self.isAudioMuted = isAudioMuted; self.lastAccessed = lastAccessed
     self.isFreshNewPage = isFreshNewPage; self.isPendingDeletion = isPendingDeletion; self.timeDeleted = timeDeleted
     self.isPoppedOut = isPoppedOut; self.historyEntryID = historyEntryID
@@ -117,7 +117,7 @@ public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
   public var iconURL: URL?
   /// Dew's own (Junk drawer, Agents): can't be archived/deleted.
   public var isSpecial: Bool
-  /// Quick (the one inbox): its name, icon and settings are Dew's; nothing in it is locked.
+  /// Quick (the one inbox): its name, icon and settings are Dew's; nothing in it is pinned.
   public var isQuick: Bool
   /// Agents (the hub, where agents' threads are): its name, icon and settings are Dew's.
   public var isAgents: Bool
@@ -356,7 +356,7 @@ public enum AppPreference: String, Sendable, CaseIterable {
   /// Stored inverted: the "Always show top bar" row shows `!enableAutoHideTopbar`.
   case enableAutoHideTopbar
   case enableAnimations, reduceHints, showUrlInTitleBar, prefer60FPS, enableNudges
-  case orderedLockedTabList = "orderedLockedTabList"  // its synced field
+  case orderedPinnedTabList = "orderedLockedTabList"  // its synced field
   /// Settings › General "Page previews": a page's card when the pointer rests on its row (`PageHoverCard`).
   case pagePreviews
   /// "Only Color Loaded Page Icons", shown in Advanced.
@@ -367,9 +367,9 @@ public enum AppPreference: String, Sendable, CaseIterable {
   case preloadTopSites
   /// Experimental "Play protected video with WebKit" (`WebKitRouting`): pages on the DRM list open in a WebKit page.
   case playProtectedVideoWithWebKit
-  /// Preferences › External links: links favorites and locked pages open as new pages show in Peek.
+  /// Preferences › External links: links favorites and pinned pages open as new pages show in Peek.
   case peekFavoriteLinks = "peekAppletLinks"  // its synced field
-  case peekLockedPageLinks = "peekLockedPageLinks"  // its synced field
+  case peekPinnedPageLinks = "peekLockedPageLinks"  // its synced field
   /// Settings › Pages and Links "Show the project behind local pages" (`LocalProjects`).
   case localProjects
   /// Settings › Pages and Links "Keep dev servers running when Dew quits" (`DevServers`).
@@ -436,17 +436,17 @@ public struct TabFlags: Sendable, Equatable {
   public let id: UUID
   public let isFreshNewPage: Bool
   public let isInSideView: Bool
-  public let isLocked: Bool
+  public let isPinned: Bool
 
-  public init(id: UUID, isFreshNewPage: Bool, isInSideView: Bool, isLocked: Bool) {
+  public init(id: UUID, isFreshNewPage: Bool, isInSideView: Bool, isPinned: Bool) {
     self.id = id
     self.isFreshNewPage = isFreshNewPage
     self.isInSideView = isInSideView
-    self.isLocked = isLocked
+    self.isPinned = isPinned
   }
 
   public init(_ summary: TabSummary) {
     self.init(id: summary.id, isFreshNewPage: summary.isFreshNewPage, isInSideView: summary.isInSideView,
-              isLocked: summary.isLocked)
+              isPinned: summary.isPinned)
   }
 }

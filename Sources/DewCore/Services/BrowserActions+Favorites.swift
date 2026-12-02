@@ -156,7 +156,7 @@ extension BrowserActions {
     tab.favoriteOrigin = nil
     if let parent {
       tab.displayInSideView = parent.displayInSideView
-      // Back under a side page: nothing is pinned in Side (`LockedSection.canPin`).
+      // Back under a side page: nothing is pinned in Side (`PinnedSection.canPin`).
       if tab.displayInSideView, !destination.isAgents { unpinGoingToSide(tab, withSubpages: false) }
       tab.parent = parent
     }
@@ -164,11 +164,11 @@ extension BrowserActions {
       index = CreateTabUseCase.insertionIndex(for: tab, in: destination, belowTab: below)
     }
     destination.insertIntoTabs(tab, at: index)
-    // On its lock's side of the hairline, whatever changed there while it was a favorite (`LockedSection`).
+    // On its lock's side of the hairline, whatever changed there while it was a favorite (`PinnedSection`).
     leaveFolderAcrossHairline(tab)
     FolderLayout.normalize(destination)
-    // (With Classic sidebar on and "Keep locked pages on top": among the locked pages, as before.)
-    if tab.locked { reorderForLockedList(tab) }
+    // (With Classic sidebar on and "Keep pinned pages on top": among the pinned pages, as before.)
+    if tab.pinned { reorderForPinnedList(tab) }
     let isCurrent = destination === library.currentWorkspace
     if wasActive && isCurrent {
       if let parent, parent.collapseChildren { parent.collapseChildren = false }

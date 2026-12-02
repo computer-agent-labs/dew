@@ -104,7 +104,7 @@ enum ViewCountsWrites {
       l("pendingDeletion") { _ = $0.pendingDeletion }, l("isDiscarded") { _ = $0.isDiscarded },
       t("url") { _ = $0.url }, t("title") { _ = $0.title }, t("overriddenTitle") { _ = $0.overriddenTitle },
       t("faviconURL") { _ = $0.faviconURL }, t("lastAccessed") { _ = $0.lastAccessed }, t("children") { _ = $0.children },
-      t("parent") { _ = $0.parent }, t("locked") { _ = $0.locked },
+      t("parent") { _ = $0.parent }, t("locked") { _ = $0.pinned },
       w("primaryTab") { _ = $0.primaryTab }, w("secondaryTab") { _ = $0.secondaryTab }, w("tabs") { _ = $0.tabsArray },
       w("title") { _ = $0.title }, w("focusedOn") { _ = $0.liveState.focusedOn },
       w("selection") { _ = $0.liveState.selection },

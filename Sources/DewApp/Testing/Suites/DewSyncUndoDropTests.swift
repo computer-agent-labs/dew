@@ -30,7 +30,7 @@ extension DewSyncSuites {
       live.pollInterval = .seconds(1)
       sync.setAutoSync([.session], showNotification: false)
       try ctx.require(live.isActive, "live sync on with Workspaces & Pages")
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
 
       let tb = try await ctx.workspace(d, "Undo drop B", tree: [("y", []), ("z", [])])
       let workspaceB = try ctx.unwrap(app.currentWorkspace, "workspace B")
@@ -48,7 +48,7 @@ extension DewSyncSuites {
         return [x, m, n, y].allSatisfy { pages.contains($0.id.uuidString) }
       }
 
-      // Here: y closed in B (by its key's command), then A's folder locked (its list restored on Undo; its toast,
+      // Here: y closed in B (by its key's command), then A's folder pinned (its list restored on Undo; its toast,
       // "Pinned “…”", isn't titled as its step, "Folder pinned").
       await d.e2eSelectWorkspace(id: tb.ws)
       await d.e2eSelectTab(id: y.id.uuidString)
@@ -56,7 +56,7 @@ extension DewSyncSuites {
       let stepsBefore = app.undoStack.actions.count
       env.run(.doneMainPage, keyboardShortcut: true)
       try await ctx.waitUntil("y closed", timeout: 3) { y.liveState.pendingDeletion }
-      app.actions.setLocked(true, for: folder)
+      app.actions.setPinned(true, for: folder)
       let titles = { app.undoStack.actions.dropFirst(stepsBefore).map(\.title) }
       try ctx.require(titles() == [BrowserActions.markedAsDoneTitle, "Folder pinned"], "two steps", "\(titles())")
       @MainActor func folderToast() -> Bool { app.allWindows.contains { $0.toasts.toasts.contains { $0.id.hasPrefix("undo.Pinned") } } }

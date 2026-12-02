@@ -90,7 +90,7 @@ extension AppState: CommandContext {
   func tabFlags(inWorkspace workspaceID: UUID) -> [TabFlags] {
     guard let workspace = library.workspace(withID: workspaceID) else { return [] }
     return workspace.tabs.filter { !$0.liveState.pendingDeletion }.map {
-      TabFlags(id: $0.id, isFreshNewPage: $0.isFreshNewPage, isInSideView: $0.displayInSideView, isLocked: $0.locked)
+      TabFlags(id: $0.id, isFreshNewPage: $0.isFreshNewPage, isInSideView: $0.displayInSideView, isPinned: $0.pinned)
     }
   }
 
@@ -320,23 +320,23 @@ extension AppState: CommandContext {
     actions.renameTab(tab, as: title)
   }
 
-  func setTabLocked(_ tabIDs: [UUID], locked: Bool) {
+  func setTabPinned(_ tabIDs: [UUID], pinned: Bool) {
     let tabs = tabIDs.compactMap(findTab)
     if tabs.count == 1, let tab = tabs.first {
-      if tab.locked != locked { actions.toggleLock(tab) }
+      if tab.pinned != pinned { actions.togglePin(tab) }
     } else {
-      actions.lockTabs(tabs, locked: locked)
+      actions.pinTabs(tabs, pinned: pinned)
     }
   }
 
-  func editLockedURL(_ tabID: UUID, urlString: String) {
+  func editPinnedURL(_ tabID: UUID, urlString: String) {
     guard let tab = findTab(tabID), let url = URL(string: urlString) else { return }
-    tab.lockedURL = url
+    tab.pinnedURL = url
   }
 
-  func goBackToLockedURL(_ tabIDs: [UUID]) {
+  func goBackToPinnedURL(_ tabIDs: [UUID]) {
     for tab in tabIDs.compactMap(findTab) {
-      if let url = actions.resetToLockedURL(tab) { runtime.navigate(tab, to: url) }
+      if let url = actions.resetToPinnedURL(tab) { runtime.navigate(tab, to: url) }
     }
   }
 
@@ -508,7 +508,7 @@ extension AppState: CommandContext {
 
   func clearWorkspace(_ workspaceID: UUID) { library.workspace(withID: workspaceID).map { actions.clearWorkspace($0) } }
   func clearablePageCount(inWorkspace workspaceID: UUID) -> Int {
-    library.workspace(withID: workspaceID).map { LockedSection.clearTargets(in: $0).count } ?? 0
+    library.workspace(withID: workspaceID).map { PinnedSection.clearTargets(in: $0).count } ?? 0
   }
 
   // MARK: Actions: chrome
@@ -603,12 +603,12 @@ extension AppState: CommandContext {
 
   /// The page that offered Find the Raccoon loaded again (the internet is back): that page is shown, and the game's page
   /// closes (its view going gives every row back). A game opened by its address has no such page and stays. So does a
-  /// game's page with pages under it (they would go with it, and nothing brings them back) or a locked one.
+  /// game's page with pages under it (they would go with it, and nothing brings them back) or a pinned one.
   func raccoonGameIsOver(_ game: BrowserTab) {
     guard let id = game.liveState.raccoonOfferedBy, let page = library.tab(withID: id) else { return }
     game.liveState.raccoonOfferedBy = nil
     actions.goToTab(page)
-    if !game.locked, !game.childTabs.contains(where: { !$0.liveState.pendingDeletion }) {
+    if !game.pinned, !game.childTabs.contains(where: { !$0.liveState.pendingDeletion }) {
       actions.removeTab(game, userInitiated: false, canUndo: false)
     }
     refreshDisplayedTabs(immediately: true)
@@ -1351,15 +1351,15 @@ extension AppState: CommandContext {
     let isPrivate = tab.isPrivatePage || browser?.profile.isIncognito == true
     var snapshot = TabSummary(id: tab.id, workspaceID: tab.liveState.pendingDeletion ? nil : tab.workspace?.id, title: tab.title ?? "",
                       overriddenTitle: tab.overriddenTitle, url: tab.url, faviconURL: tab.faviconURL, isInSideView: tab.displayInSideView,
-                      parentID: tab.parent?.id, childIDs: childIDs, isLocked: tab.locked, lockedURL: tab.lockedURL,
-                      canGoBackToLockedURL: tab.canGoBackToLockedURL, isPlayingAudio: tab.liveState.isAudible,
+                      parentID: tab.parent?.id, childIDs: childIDs, isPinned: tab.pinned, pinnedURL: tab.pinnedURL,
+                      canGoBackToPinnedURL: tab.canGoBackToPinnedURL, isPlayingAudio: tab.liveState.isAudible,
                       isAudioMuted: tab.liveState.isMuted, lastAccessed: tab.lastAccessed, isFreshNewPage: tab.isFreshNewPage,
                       isPendingDeletion: tab.liveState.pendingDeletion, timeDeleted: tab.liveState.timeDeleted,
                       isPoppedOut: tab.liveState.miniWindowID != nil,
                       historyEntryID: entry,
                       isPrivate: isPrivate, privateWorkspaceID: tab.privateWorkspaceID)
     snapshot.pageName = tab.pageName
-    snapshot.canPin = LockedSection.canPin(tab)
+    snapshot.canPin = PinnedSection.canPin(tab)
     if let state = browser?.state {
       snapshot.isCapturingCamera = state.isCapturingCamera
       snapshot.isCapturingMicrophone = state.isCapturingMicrophone

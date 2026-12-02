@@ -396,8 +396,8 @@ public enum LiveSyncRecords {
       "favicon": LiveValue(faviconString(tab.faviconURL)),
       "overriddenTitle": LiveValue(tab.overriddenTitle),
       "side": .bool(tab.displayInSideView),
-      "locked": .bool(tab.locked),
-      "lockedUrl": LiveValue(urlString(tab.lockedURL)),
+      "locked": .bool(tab.pinned),
+      "lockedUrl": LiveValue(urlString(tab.pinnedURL)),
       "collapsed": .bool(tab.collapseChildren),
       // The main page this side page is attached to (`BrowserTab.attachedToID`). A Mac on an earlier build leaves it as
       // it is and sends the page back without it, which keeps it (fields merge one by one).
@@ -423,7 +423,7 @@ public enum LiveSyncRecords {
       "collapsed": .bool(f.isCollapsed),
       "before": LiveValue(f.anchor.before),
       "after": LiveValue(f.anchor.after),
-      "locked": .bool(f.isLocked),
+      "locked": .bool(f.isPinned),
     ]
   }
 
@@ -455,8 +455,8 @@ public enum LiveSyncRecords {
       "title": LiveValue(tab.title),
       "overriddenTitle": LiveValue(tab.overriddenTitle),
       "favicon": LiveValue(faviconString(tab.faviconURL)),
-      "locked": .bool(tab.locked),
-      "lockedUrl": LiveValue(urlString(tab.lockedURL)),
+      "locked": .bool(tab.pinned),
+      "lockedUrl": LiveValue(urlString(tab.pinnedURL)),
       "originWorkspace": LiveValue(origin?.workspaceID),
       "originPreviousTab": LiveValue(origin?.previousTabID),
       "originParentTab": LiveValue(origin?.parentTabID),

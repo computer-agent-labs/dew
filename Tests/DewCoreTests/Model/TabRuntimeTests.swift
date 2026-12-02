@@ -940,15 +940,15 @@ final class TabRuntimeTests: XCTestCase {
 
   // MARK: Peek
 
-  private func lockedTab(_ url: String) -> BrowserTab {
+  private func pinnedTab(_ url: String) -> BrowserTab {
     let tab = openTab(url)
-    tab.locked = true
-    tab.lockedURL = tab.url
+    tab.pinned = true
+    tab.pinnedURL = tab.url
     return tab
   }
 
-  func testALockedPagesLinkOpensInPeekAndNothingIsAdded() async throws {
-    let source = lockedTab("https://roadmap.test")
+  func testAPinnedPagesLinkOpensInPeekAndNothingIsAdded() async throws {
+    let source = pinnedTab("https://roadmap.test")
     mock(source).simulateWindowOpen(url: URL(string: "https://figma.test/file")!, disposition: .newForegroundTab)
     await nextTurn()
     XCTAssertEqual(ws.tabs.count, 1, "no page added")
@@ -960,7 +960,7 @@ final class TabRuntimeTests: XCTestCase {
   }
 
   func testAPeeksFullScreenGoesToTheHostAfterTheEnginesReportAndNoOtherPagesDoes() async throws {
-    let source = lockedTab("https://roadmap.test")
+    let source = pinnedTab("https://roadmap.test")
     mock(source).simulateWindowOpen(url: URL(string: "https://video.test/watch")!, disposition: .newForegroundTab)
     let page = openTab("https://a.test")
     mock(page).simulateWindowOpen(url: URL(string: "https://accounts.test")!, disposition: .newPopup,
@@ -1026,8 +1026,8 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(ws.secondaryTab?.url?.host() == "d.test", "⇧-click: the split screen, as before")
   }
 
-  func testAPlainClickToAnotherSiteOnALockedPagePeeksAndTheSameSiteNavigates() async throws {
-    let source = lockedTab("https://roadmap.test/board")
+  func testAPlainClickToAnotherSiteOnAPinnedPagePeeksAndTheSameSiteNavigates() async throws {
+    let source = pinnedTab("https://roadmap.test/board")
     let page = mock(source)
     page.simulateNavigation(to: URL(string: "https://roadmap.test/card/4")!, userGesture: true, isRedirect: false)
     XCTAssertEqual(page.loadedURLs.last?.path(), "/card/4", "the same site: it navigates, as before")
@@ -1042,7 +1042,7 @@ final class TabRuntimeTests: XCTestCase {
   }
 
   func testOnlyARealClickWithoutKeysPeeksAndNeverASignInPage() async throws {
-    let source = lockedTab("https://roadmap.test")
+    let source = pinnedTab("https://roadmap.test")
     let page = mock(source)
     page.simulateNavigation(to: URL(string: "https://b.test/redirected")!)
     page.simulateNavigation(to: URL(string: "https://b.test/script")!, userGesture: false, isRedirect: false)
@@ -1055,17 +1055,17 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(host.popups.isEmpty, "a redirect, a script, a sign-in page, a key held: they navigate")
     XCTAssertEqual(page.loadedURLs.last?.path(), "/option")
     runtime.linkClickModifiers = { [] }
-    actions.preferences.peekLockedPageLinks = false
+    actions.preferences.peekPinnedPageLinks = false
     page.simulateNavigation(to: URL(string: "https://c.test")!, userGesture: true, isRedirect: false)
     XCTAssertTrue(host.popups.isEmpty, "switched off")
-    actions.preferences.peekLockedPageLinks = true
+    actions.preferences.peekPinnedPageLinks = true
     let normal = openTab("https://a.test")
     mock(normal).simulateNavigation(to: URL(string: "https://d.test")!, userGesture: true, isRedirect: false)
     XCTAssertTrue(host.popups.isEmpty, "a page that isn't locked navigates")
   }
 
   func testAClickThroughTheSitesOwnRedirectToAnotherSitePeeks() async throws {
-    let source = lockedTab("https://search.test")
+    let source = pinnedTab("https://search.test")
     let page = mock(source)
     page.simulateNavigation(to: URL(string: "https://search.test/url?q=https://b.test/post")!, userGesture: true, isRedirect: false)
     XCTAssertTrue(host.popups.isEmpty, "the site's own tracker: the page goes there")
@@ -1077,7 +1077,7 @@ final class TabRuntimeTests: XCTestCase {
   }
 
   func testARedirectToASignInPageNavigates() {
-    let source = lockedTab("https://roadmap.test")
+    let source = pinnedTab("https://roadmap.test")
     let page = mock(source)
     page.simulateNavigation(to: URL(string: "https://accounts.b.test/signin")!, userGesture: true, isRedirect: true)
     XCTAssertTrue(host.popups.isEmpty)
@@ -1085,13 +1085,13 @@ final class TabRuntimeTests: XCTestCase {
   }
 
   func testTheOffSwitchesAndMiniWindowsOpenPages() async {
-    let source = lockedTab("https://roadmap.test")
-    actions.preferences.peekLockedPageLinks = false
+    let source = pinnedTab("https://roadmap.test")
+    actions.preferences.peekPinnedPageLinks = false
     mock(source).simulateWindowOpen(url: URL(string: "https://b.test")!, disposition: .newForegroundTab)
     await nextTurn()
     XCTAssertTrue(host.popups.isEmpty, "switched off in Preferences › External links")
     XCTAssertEqual(ws.tabs.count, 2)
-    actions.preferences.peekLockedPageLinks = true
+    actions.preferences.peekPinnedPageLinks = true
     source.liveState.miniWindowID = UUID()
     mock(source).simulateWindowOpen(url: URL(string: "https://c.test")!, disposition: .newForegroundTab)
     await nextTurn()
@@ -1101,7 +1101,7 @@ final class TabRuntimeTests: XCTestCase {
   }
 
   func testClosingAPeekShowsUndoWhichBringsItBack() async throws {
-    let source = lockedTab("https://roadmap.test")
+    let source = pinnedTab("https://roadmap.test")
     mock(source).simulateWindowOpen(url: URL(string: "https://figma.test/file")!, disposition: .newForegroundTab)
     await nextTurn()
     let peek = try XCTUnwrap(runtime.popupHandle(for: source)) as! MockBrowserHandle
@@ -1121,7 +1121,7 @@ final class TabRuntimeTests: XCTestCase {
   }
 
   func testAKeptPeekIsASubpageOfItsPageAndShown() async throws {
-    let source = lockedTab("https://roadmap.test")
+    let source = pinnedTab("https://roadmap.test")
     mock(source).simulateWindowOpen(url: URL(string: "https://figma.test/file")!, disposition: .newForegroundTab)
     await nextTurn()
     let peek = try XCTUnwrap(runtime.popupHandle(for: source))
@@ -1156,7 +1156,7 @@ final class TabRuntimeTests: XCTestCase {
   /// A right-click on a link in a Peek: Chrome's "Open link in new tab" is left out there too, so Dew's link items show
   /// and open the link from the page under the Peek, as a ⌘-click in it does. Not the page's own items (Dew Agent, agents).
   func testALinkInAPeekHasTheOpenLinkItems() async throws {
-    let source = lockedTab("https://roadmap.test")
+    let source = pinnedTab("https://roadmap.test")
     runtime.contextMenuProviders["dewAgent.chat"] = PageContextMenuProvider(items: { _, _ in [ContextMenuAction(id: "dewAgent.ask", title: "Ask Dew…")] },
                                                                          perform: { _, _, _ in })
     mock(source).simulateWindowOpen(url: URL(string: "https://figma.test/file")!, disposition: .newForegroundTab)
@@ -1171,7 +1171,7 @@ final class TabRuntimeTests: XCTestCase {
 
   /// A Peek's page has no tab: its find results go to the Peek's own find, which ends once it is kept as a page.
   func testAPeeksFindResultsAreItsOwnUntilItIsKept() async throws {
-    let source = lockedTab("https://roadmap.test")
+    let source = pinnedTab("https://roadmap.test")
     mock(source).simulateWindowOpen(url: URL(string: "https://figma.test/file")!, disposition: .newForegroundTab)
     await nextTurn()
     let peek = try XCTUnwrap(runtime.popupHandle(for: source))
@@ -1189,8 +1189,8 @@ final class TabRuntimeTests: XCTestCase {
   func testAKeptPeekFromTheSplitScreensPageStaysInItsPane() async throws {
     let source = actions.createTab(in: ws, url: URL(string: "https://roadmap.test")!, switchToTab: true, displayInSideView: true)!
     runtime.ensureBrowser(for: source)
-    source.locked = true
-    source.lockedURL = source.url
+    source.pinned = true
+    source.pinnedURL = source.url
     mock(source).simulateWindowOpen(url: URL(string: "https://figma.test/file")!, disposition: .newForegroundTab)
     await nextTurn()
     let kept = try XCTUnwrap(runtime.keepPeek(try XCTUnwrap(runtime.popupHandle(for: source))))
@@ -1228,7 +1228,7 @@ final class TabRuntimeTests: XCTestCase {
   }
 
   func testAPeekSentToTheSideIsNoLongerAPeekAndClosingItselfDismissesIt() async throws {
-    let source = lockedTab("https://roadmap.test")
+    let source = pinnedTab("https://roadmap.test")
     mock(source).simulateWindowOpen(url: URL(string: "https://b.test")!, disposition: .newForegroundTab)
     await nextTurn()
     let peek = try XCTUnwrap(runtime.popupHandle(for: source))
@@ -1822,7 +1822,7 @@ final class TabRuntimeTests: XCTestCase {
   }
 
   func testAnExtensionWindowOpenedOverAPeekIsThePeeksAndGoesDownToItsPageWhenThePeekGoes() async throws {
-    let source = lockedTab("https://roadmap.test")
+    let source = pinnedTab("https://roadmap.test")
     mock(source).simulateWindowOpen(url: URL(string: "https://bank.test/login")!, disposition: .newForegroundTab)
     await nextTurn()
     let peek = try XCTUnwrap(runtime.popupHandle(for: source))
@@ -1845,7 +1845,7 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertFalse(ext.isClosed)
 
     // Brought forward while another Peek is up: over that one.
-    let other = lockedTab("https://wiki.test")
+    let other = pinnedTab("https://wiki.test")
     mock(other).simulateWindowOpen(url: URL(string: "https://docs.test/a")!, disposition: .newForegroundTab)
     await nextTurn()
     let second = try XCTUnwrap(runtime.popupHandle(for: other))
@@ -1860,7 +1860,7 @@ final class TabRuntimeTests: XCTestCase {
   /// under it, and so is one that pop-up opens; the page keeps its link to the Peek through the pop-up closing itself.
   /// The pop-ups close with the Peek, and Undo brings back the Peek alone.
   func testAPeeksPagesPopUpsShowOverItKeepThePagesLinkAndCloseWithIt() async throws {
-    let source = lockedTab("https://shop.test")
+    let source = pinnedTab("https://shop.test")
     mock(source).simulateWindowOpen(url: URL(string: "https://checkout.test/cart")!, disposition: .newForegroundTab)
     await nextTurn()
     let peek = try XCTUnwrap(runtime.popupHandle(for: source)) as! MockBrowserHandle
@@ -1924,7 +1924,7 @@ final class TabRuntimeTests: XCTestCase {
   /// Kept as a page while an extension's window is over it: the window goes over the kept page, which is in front then,
   /// not the page the Peek was over (the window is still the card in front when it moves, and isn't what it shows over).
   func testAnExtensionWindowOverAPeekKeptAsAPageGoesOverTheKeptPage() async throws {
-    let source = lockedTab("https://roadmap.test")
+    let source = pinnedTab("https://roadmap.test")
     mock(source).simulateWindowOpen(url: URL(string: "https://bank.test/login")!, disposition: .newForegroundTab)
     await nextTurn()
     let peek = try XCTUnwrap(runtime.popupHandle(for: source))
@@ -1963,7 +1963,7 @@ final class TabRuntimeTests: XCTestCase {
 
   /// A Peek whose browser goes without being closed (`didClose`): the window over it leaves the Peek's place too.
   func testAnExtensionWindowOverAPeekWhoseBrowserWentGoesDownToItsPage() async throws {
-    let source = lockedTab("https://roadmap.test")
+    let source = pinnedTab("https://roadmap.test")
     mock(source).simulateWindowOpen(url: URL(string: "https://bank.test/login")!, disposition: .newForegroundTab)
     await nextTurn()
     let peek = try XCTUnwrap(runtime.popupHandle(for: source))
@@ -2119,7 +2119,7 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertNotNil(runtime.browser(for: c), "and now the page after it")
   }
 
-  /// A page loaded ahead that isn't next any more (another page shown, the page on screen locked) is freed again: at most
+  /// A page loaded ahead that isn't next any more (another page shown, the page on screen pinned) is freed again: at most
   /// one page per pane is ever loaded ahead.
   func testAPageLoadedAheadIsFreedWhenItIsntNextAnyMore() async throws {
     runtime.loadsPageAfterClosing = true
@@ -2145,7 +2145,7 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertNotNil(runtime.browser(for: d), "d is")
     XCTAssertEqual(runtime.pagesLoadedAhead, 2)
 
-    c.locked = true
+    c.pinned = true
     runtime.setVisibleTabs([])
     runtime.setVisibleTabs([c])
     await settle()

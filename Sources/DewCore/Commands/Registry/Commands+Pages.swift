@@ -95,7 +95,7 @@ extension Commands {
         CommandRow(title: "Mark side page as done", subtitle: pageSubtitle(env, secondary: true), icon: .symbol("checkmark"),
                    disabled: noTarget(env, secondary: true), shiftOption: true, category: .pages, keywords: "close tab", priority: .critical)
       }) { inv in
-        inv.withSelectionTarget(.secondaryTab) { target in inv.env.markDone(target, source: inv.source, showLockWarningForSelection: true) }
+        inv.withSelectionTarget(.secondaryTab) { target in inv.env.markDone(target, source: inv.source, showPinWarningForSelection: true) }
       },
 
       CommandDefinition(.summarizeSidePage, fixedRow: {
@@ -146,75 +146,75 @@ extension Commands {
         inv.context.togglePictureInPicture(tabID)
       },
 
-      CommandDefinition(.goBackToMainLockedUrl, row: { env in
+      CommandDefinition(.goBackToMainPinnedUrl, row: { env in
         CommandRow(title: "Reset page to pinned URL", subtitle: pageSubtitle(env, secondary: false, selectionAware: false), icon: .symbol("arrow.uturn.backward"),
-                   disabled: env.context.primaryTab.map { !$0.canGoBackToLockedURL } ?? true, category: .webNavigation, keywords: "go back", priority: .medium)
+                   disabled: env.context.primaryTab.map { !$0.canGoBackToPinnedURL } ?? true, category: .webNavigation, keywords: "go back", priority: .medium)
       }) { inv in
-        inv.withSelectionTarget(.miniWindowAndPrimaryTab) { target in inv.context.goBackToLockedURL(target.tabIDs) }
+        inv.withSelectionTarget(.miniWindowAndPrimaryTab) { target in inv.context.goBackToPinnedURL(target.tabIDs) }
       },
 
-      CommandDefinition(.goBackToSideLockedUrl, row: { env in
+      CommandDefinition(.goBackToSidePinnedUrl, row: { env in
         CommandRow(title: "Reset side page to pinned URL", subtitle: pageSubtitle(env, secondary: true, selectionAware: false), icon: .symbol("arrow.uturn.backward"),
-                   disabled: env.context.secondaryTab.map { !$0.canGoBackToLockedURL } ?? true, shiftOption: true, category: .webNavigation,
+                   disabled: env.context.secondaryTab.map { !$0.canGoBackToPinnedURL } ?? true, shiftOption: true, category: .webNavigation,
                    keywords: "go back", priority: .medium)
       }) { inv in
-        inv.withSelectionTarget(.secondaryTab) { target in inv.context.goBackToLockedURL(target.tabIDs) }
+        inv.withSelectionTarget(.secondaryTab) { target in inv.context.goBackToPinnedURL(target.tabIDs) }
       },
 
-      CommandDefinition(.editLockedUrl, row: { env in
+      CommandDefinition(.editPinnedUrl, row: { env in
         CommandRow(title: "Edit pinned URL", subtitle: pageSubtitle(env, secondary: false, selectionAware: false), icon: .symbol("pencil"),
-                   disabled: env.context.primaryTab.map { !$0.isLocked } ?? true, category: .customization, keywords: "go back", priority: .low)
+                   disabled: env.context.primaryTab.map { !$0.isPinned } ?? true, category: .customization, keywords: "go back", priority: .low)
       }) { inv in
         guard let tabID = inv.tabID(.primaryTab) else { return }
-        inv.modals.present(.editLockedUrl(tabID: tabID))
+        inv.modals.present(.editPinnedUrl(tabID: tabID))
       },
 
-      CommandDefinition(.editSideLockedUrl, row: { env in
+      CommandDefinition(.editSidePinnedUrl, row: { env in
         CommandRow(title: "Edit pinned side URL", subtitle: pageSubtitle(env, secondary: true, selectionAware: false), icon: .symbol("pencil"),
-                   disabled: env.context.secondaryTab.map { !$0.isLocked } ?? true, shiftOption: true, category: .customization,
+                   disabled: env.context.secondaryTab.map { !$0.isPinned } ?? true, shiftOption: true, category: .customization,
                    keywords: "go back", priority: .low)
       }) { inv in
         guard let tabID = inv.tabID(.secondaryTab) else { return }
-        inv.modals.present(.editLockedUrl(tabID: tabID))
+        inv.modals.present(.editPinnedUrl(tabID: tabID))
       },
     ]
   }
 }
 
 public extension CommandEnvironment {
-  /// Mark pages as done (incl. the "It's locked!" alert).
-  func markDone(_ target: ModalTarget, source: ActionOrigin, showLockWarningForSelection: Bool = false) {
+  /// Mark pages as done (with the "It's pinned!" alert).
+  func markDone(_ target: ModalTarget, source: ActionOrigin, showPinWarningForSelection: Bool = false) {
     switch target {
     case .selection(let ids):
-      // One Undo for the pages it closed: the first that closes starts it (a locked page spared first isn't that one).
+      // One Undo for the pages it closed: the first that closes starts it (a pinned page spared first isn't that one).
       let before = context.undoChangeCount
       for id in ids {
-        markDone(tabID: id, source: source, stackUndo: context.undoChangeCount > before, showLockWarning: showLockWarningForSelection)
+        markDone(tabID: id, source: source, stackUndo: context.undoChangeCount > before, showPinWarning: showPinWarningForSelection)
       }
       context.selectedTabIDs = []
     case .tab(let id):
-      // Done on a mini-window's favorite or locked page isn't marked as done, nor asked about: it goes back to the main
+      // Done on a mini-window's favorite or pinned page isn't marked as done, nor asked about: it goes back to the main
       // window, as its close light and ⌥O take it. Not for a
-      // selection: a locked page in it is spared, where it is. Nor a link's preview of a page that was already open
+      // selection: a pinned page in it is spared, where it is. Nor a link's preview of a page that was already open
       // where the link went (a page put in Junk drawer by hand, perhaps): it isn't the link's to close.
-      if let tab = context.tab(id), tab.isPoppedOut, tab.isLocked || context.isFavorite(id) || context.previewsAlreadyOpenPage(id) {
+      if let tab = context.tab(id), tab.isPoppedOut, tab.isPinned || context.isFavorite(id) || context.previewsAlreadyOpenPage(id) {
         context.setPoppedOut(id, false)
         return
       }
-      markDone(tabID: id, source: source, stackUndo: false, showLockWarning: true)
+      markDone(tabID: id, source: source, stackUndo: false, showPinWarning: true)
     }
   }
 
-  func markDone(tabID: UUID, source: ActionOrigin, stackUndo: Bool, showLockWarning: Bool) {
+  func markDone(tabID: UUID, source: ActionOrigin, stackUndo: Bool, showPinWarning: Bool) {
     guard let tab = context.tab(tabID) else { return }
-    // A favorite isn't marked as done: the app leaves it (locked or not), and it stays pinned.
-    guard tab.isLocked, !context.isFavorite(tabID) else {
+    // A favorite isn't marked as done: the app leaves it (pinned or not), and it stays pinned.
+    guard tab.isPinned, !context.isFavorite(tabID) else {
       context.closeTab(tabID, source: source, stackUndo: stackUndo, userInitiated: true, canUndo: true)
       return
     }
-    guard showLockWarning else { return }
-    let children = tab.childIDs.compactMap(context.tab).filter { !$0.isPendingDeletion && !$0.isLocked }
-    var buttons = [ModalButton(title: "Unpin", style: .mainAction) { [weak self] in self?.context.setTabLocked([tabID], locked: false) }]
+    guard showPinWarning else { return }
+    let children = tab.childIDs.compactMap(context.tab).filter { !$0.isPendingDeletion && !$0.isPinned }
+    var buttons = [ModalButton(title: "Unpin", style: .mainAction) { [weak self] in self?.context.setTabPinned([tabID], pinned: false) }]
     if !children.isEmpty {
       buttons.append(ModalButton(title: "Mark \(children.count) \("subpage".pluralize(count: children.count)) as done",
                                  keyboardShortcuts: shortcuts.keycaps(for: tab.isInSideView ? .doneSideSubPages : .doneMainSubPages),
@@ -232,10 +232,10 @@ public extension CommandEnvironment {
                                                           icon: .symbol("dew.pin.fill"), buttons: buttons)))
   }
 
-  /// Close every non-locked, non-pending child page.
+  /// Close every non-pinned, non-pending child page.
   func closeSubpages(of tabID: UUID, source: ActionOrigin) {
     guard let tab = context.tab(tabID) else { return }
-    let children = tab.childIDs.compactMap(context.tab).filter { !$0.isPendingDeletion && !$0.isLocked }
+    let children = tab.childIDs.compactMap(context.tab).filter { !$0.isPendingDeletion && !$0.isPinned }
     let before = context.undoChangeCount
     for child in children {
       context.closeTab(child.id, source: source, stackUndo: context.undoChangeCount > before, userInitiated: true, canUndo: true)

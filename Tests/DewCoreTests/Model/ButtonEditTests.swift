@@ -4,12 +4,12 @@ import XCTest
 /// `dew buttons` and Dew Agent's `buttons` (`ButtonEdit`, `ButtonLayout.applying`): each change by name, held to the layout's
 /// own rules, with what it says when it can't or needn't.
 final class ButtonEditTests: XCTestCase {
-  private let lock = CommandID.lockMainPage
+  private let lock = CommandID.pinMainPage
   private let rename = CommandID.renameMainPage
   private func title(_ item: ButtonLayout.Item) -> String {
     switch item {
     case .builtIn(let b): return b.title
-    case .command(.lockMainPage): return "Pin page"
+    case .command(.pinMainPage): return "Pin page"
     case .command(.renameMainPage): return "Rename page"
     case .command(let id): return id.rawValue
     case .space: return "space"

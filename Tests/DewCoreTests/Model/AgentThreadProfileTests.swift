@@ -114,7 +114,7 @@ final class AgentThreadProfileTests: XCTestCase {
     let (thread, page) = try threadWithPage(from: work, url: "https://docs.example")
     let chat = try XCTUnwrap(thread.tabID.flatMap(library.tab(withID:)))
     XCTAssertFalse(actions.canMakeFavorite(chat))
-    XCTAssertEqual(LockedSection.clearTargets(in: hub).map(\.id), [page.id], "its pages only")
+    XCTAssertEqual(PinnedSection.clearTargets(in: hub).map(\.id), [page.id], "its pages only")
     actions.clearWorkspace(hub)
     XCTAssertTrue(chat.workspace === hub)
   }

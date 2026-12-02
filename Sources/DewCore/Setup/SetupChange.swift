@@ -49,8 +49,8 @@ public struct SetupChange {
     public let title: String
     public let icon: String?
     public let why: String?
-    /// Top of Main, locked (those not locked yet are locked).
-    public let locked: [BrowserTab]
+    /// Top of Main, pinned (those not pinned yet are pinned).
+    public let pinned: [BrowserTab]
     public let entries: [Entry]
 
     public var isNew: Bool { if case .new = target { true } else { false } }
@@ -62,7 +62,7 @@ public struct SetupChange {
       }
     }
     /// Every page it places, top to bottom.
-    public var pages: [BrowserTab] { locked + entries.flatMap(\.pages) }
+    public var pages: [BrowserTab] { pinned + entries.flatMap(\.pages) }
   }
 
   public enum FavoriteItem {

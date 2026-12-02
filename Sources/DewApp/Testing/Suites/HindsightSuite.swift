@@ -436,7 +436,7 @@ final class HindsightSuites: E2ESuiteProvider {
             }
             rows.append(row)
             ctx.log("\(site.name): read \(row["readMs"] ?? "-") ms, keep \(row["keepMs"] ?? "-") ms (cpu \(row["keepCpuMs"] ?? "-")), \(row["characters"] ?? 0) chars, \(row["storedBytes"] ?? 0) B stored")
-            app.actions.removeTab(tab, userInitiated: false, canUndo: false, showLockWarning: false)
+            app.actions.removeTab(tab, userInitiated: false, canUndo: false, showPinWarning: false)
             await ctx.sleep(0.3)
           }
           let kept = rows.filter { $0["storedBytes"] != nil }

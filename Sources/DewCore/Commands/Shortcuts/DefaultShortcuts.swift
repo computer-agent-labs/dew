@@ -214,8 +214,8 @@ public enum DefaultShortcuts {
       (.makeSubpage, Shortcut(.rightArrow, .option)),
       (.removeSideSubpage, Shortcut(.leftArrow, [.shift, .option])),
       (.makeSideSubpage, Shortcut(.rightArrow, [.shift, .option])),
-      (.goBackToMainLockedUrl, Shortcut("r", .control)),
-      (.goBackToSideLockedUrl, Shortcut("r", [.shift, .control])),
+      (.goBackToMainPinnedUrl, Shortcut("r", .control)),
+      (.goBackToSidePinnedUrl, Shortcut("r", [.shift, .control])),
       (.mutePages, Shortcut("m", .control)),
 
       (.togglePipInMainPage, Shortcut("o")),
@@ -337,7 +337,7 @@ public enum DefaultShortcuts {
       (.moveMainPage, Shortcut("m")),
       (.moveSidePage, Shortcut("m", .shift)),
       (.duplicateMainPage, Shortcut("d", [.command, .shift])),
-      (.toggleLockPage, Shortcut("l", [.command, .option])),
+      (.togglePinPage, Shortcut("l", [.command, .option])),
       (.newFolder, Shortcut("g", [.command, .option])),
       (.sendToSideView, Shortcut(.rightArrow, [.control, .shift])),
       (.sendToSideView, Shortcut(.rightArrow, .shift)),
@@ -368,8 +368,8 @@ public enum DefaultShortcuts {
       (.makeSubpage, Shortcut(">", .shift, layerBehind: true)),
       (.removeSideSubpage, Shortcut(.leftArrow, [.shift, .option])),
       (.makeSideSubpage, Shortcut(.rightArrow, [.shift, .option])),
-      (.goBackToMainLockedUrl, Shortcut("r", .control)),
-      (.goBackToSideLockedUrl, Shortcut("r", [.shift, .control])),
+      (.goBackToMainPinnedUrl, Shortcut("r", .control)),
+      (.goBackToSidePinnedUrl, Shortcut("r", [.shift, .control])),
       (.mutePages, Shortcut("m", .control)),
 
       (.togglePipInMainPage, Shortcut("o", [.command, .option])),
@@ -574,7 +574,7 @@ public enum DefaultShortcuts {
   public static let miniWindowCommands: Set<CommandID> = [
     .doneMainPage, .toggleMainPagePopOut, .toggleSidePagePopOut, .reloadPage, .findText, .copyLinkMainPage, .favoriteExtensionsLauncher, .openPasswordManager,
     .savePage, .printPage, .goForward, .goBack, .forceReloadPage, .zoomIn, .zoomOut, .zoomTextIn, .zoomTextOut, .zoomReset, .fitPageWidth,
-    .goBackToMainLockedUrl, .mutePages, .accountPreferences,
+    .goBackToMainPinnedUrl, .mutePages, .accountPreferences,
     .doneActivePage, .goBackInActive, .goForwardInActive,
     // A new browser window (or private window) from a mini-window too, and Search from anywhere's bar over it.
     .newWindow, .newPrivateWindow, .searchFromAnyApp,

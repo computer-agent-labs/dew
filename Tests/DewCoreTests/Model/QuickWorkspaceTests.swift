@@ -3,7 +3,7 @@ import XCTest
 
 /// Quick, the one inbox: one fixed workspace, Dew's own, last; Q goes there and Esc stays on its
 /// last page, or closes it back where the window was when it's empty;
-/// nothing in it is locked; its name, icon, profile and place are Dew's; it never goes.
+/// nothing in it is pinned; its name, icon, profile and place are Dew's; it never goes.
 @MainActor
 final class QuickWorkspaceTests: XCTestCase {
   private var library: BrowserLibrary!
@@ -20,7 +20,7 @@ final class QuickWorkspaceTests: XCTestCase {
   }
 
   override func tearDown() async throws {
-    LockedSection.isEnabled = true
+    PinnedSection.isEnabled = true
   }
 
   // MARK: One Quick, first of Dew's own
@@ -261,50 +261,50 @@ final class QuickWorkspaceTests: XCTestCase {
     XCTAssertTrue(library.currentWorkspace === home)
   }
 
-  // MARK: Nothing locked in Quick
+  // MARK: Nothing pinned in Quick
 
   /// A move into Quick lets go of the pages' locks; its Undo gives them back.
-  func testMovingALockedPageIntoQuickLetsGoAndUndoGivesThemBack() {
+  func testMovingAPinnedPageIntoQuickLetsGoAndUndoGivesThemBack() {
     let quick = actions.ensureQuick()
     let page = Fixture.tab("https://locked.example/a", in: home)
     let sub = Fixture.tab("https://locked.example/b", in: home, parent: page)
-    page.locked = true
-    page.lockedURL = page.url
-    sub.locked = true
+    page.pinned = true
+    page.pinnedURL = page.url
+    sub.pinned = true
 
     actions.moveTab(page, to: quick)
     XCTAssertTrue(page.workspace === quick && sub.workspace === quick)
     for moved in [page, sub] {
-      XCTAssertFalse(moved.locked)
-      XCTAssertNil(moved.lockedURL)
+      XCTAssertFalse(moved.pinned)
+      XCTAssertNil(moved.pinnedURL)
     }
 
     effects.performUndo()
     XCTAssertTrue(page.workspace === home && sub.workspace === home)
-    XCTAssertTrue(page.locked && sub.locked)
-    XCTAssertEqual(page.lockedURL, URL(string: "https://locked.example/a"))
+    XCTAssertTrue(page.pinned && sub.pinned)
+    XCTAssertEqual(page.pinnedURL, URL(string: "https://locked.example/a"))
   }
 
-  /// Locking is refused in Quick, with or without the Locked section (Classic sidebar).
-  func testLockingIsRefusedInQuick() throws {
+  /// Locking is refused in Quick, with or without the Pinned section (Classic sidebar).
+  func testPinningIsRefusedInQuick() throws {
     let quick = actions.ensureQuick()
     for enabled in [true, false] {
-      LockedSection.isEnabled = enabled
+      PinnedSection.isEnabled = enabled
       let page = Fixture.tab("https://page\(enabled ? 1 : 2).example", in: quick)
-      actions.toggleLock(page, notify: false)
-      XCTAssertFalse(page.locked, "Lock, LockedSection.isEnabled \(enabled)")
+      actions.togglePin(page, notify: false)
+      XCTAssertFalse(page.pinned, "Lock, LockedSection.isEnabled \(enabled)")
       XCTAssertEqual(effects.toasts.last?.title, "Pinning is off in \(Workspace.quickTitle)")
       XCTAssertEqual(effects.toasts.last?.subtitle, BrowserActions.moveOutOfQuickFirst)
-      actions.lockTabs([page], locked: true)
-      XCTAssertFalse(page.locked, "Lock all, LockedSection.isEnabled \(enabled)")
-      actions.applyLock(true, to: page)
-      XCTAssertFalse(page.locked, "a drop above the hairline, LockedSection.isEnabled \(enabled)")
+      actions.pinTabs([page], pinned: true)
+      XCTAssertFalse(page.pinned, "Lock all, LockedSection.isEnabled \(enabled)")
+      actions.applyPin(true, to: page)
+      XCTAssertFalse(page.pinned, "a drop above the hairline, LockedSection.isEnabled \(enabled)")
 
-      let folder = try XCTUnwrap(actions.createFolder(in: quick, locked: true))
-      XCTAssertFalse(folder.isLocked, "a folder made locked in Quick isn't, LockedSection.isEnabled \(enabled)")
-      actions.setLocked(true, for: folder)
-      actions.applyLock(true, toFolder: folder)
-      XCTAssertFalse(folder.isLocked)
+      let folder = try XCTUnwrap(actions.createFolder(in: quick, pinned: true))
+      XCTAssertFalse(folder.isPinned, "a folder made locked in Quick isn't, LockedSection.isEnabled \(enabled)")
+      actions.setPinned(true, for: folder)
+      actions.applyPin(true, toFolder: folder)
+      XCTAssertFalse(folder.isPinned)
       XCTAssertTrue(page.workspace === quick)
     }
   }
@@ -314,21 +314,21 @@ final class QuickWorkspaceTests: XCTestCase {
   func testAPageComingIntoQuickAnyWayLetsGoAndTheRepairGetsRecorded() {
     let quick = actions.ensureQuick()
     let coming = BrowserTab(url: URL(string: "https://coming.example")!, title: "Coming")
-    coming.locked = true
-    coming.lockedURL = coming.url
+    coming.pinned = true
+    coming.pinnedURL = coming.url
     quick.insertIntoTabs(coming, at: 0)
-    XCTAssertFalse(coming.locked)
-    XCTAssertNil(coming.lockedURL)
+    XCTAssertFalse(coming.pinned)
+    XCTAssertNil(coming.pinnedURL)
 
     let left = Fixture.tab("https://left.example", in: quick)
-    left.locked = true
+    left.pinned = true
     let folder = PageFolder(name: "F")
     quick.insertFolder(folder)
-    folder.isLocked = true
+    folder.isPinned = true
     _ = library.changeLog.drain()
     XCTAssertTrue(quick.settleQuick())
-    XCTAssertFalse(left.locked)
-    XCTAssertFalse(folder.isLocked)
+    XCTAssertFalse(left.pinned)
+    XCTAssertFalse(folder.isPinned)
     XCTAssertFalse(library.changeLog.drain().tabs.isEmpty, "recorded, so the other Macs get it")
     XCTAssertFalse(quick.settleQuick(), "nothing more to do")
     XCTAssertFalse(home.settleQuick(), "only Quick")

@@ -28,7 +28,7 @@ final class BrowserImportRealDataSmokeTests: XCTestCase {
           [browser-import-smoke] \(browser.rawValue) profile#\(index)/\(profiles.count) scan[\(counts)] \
           visits=\(payload.history.count) bookmarks=\(payload.bookmarks?.importableCount ?? 0) \
           workspaces=\(payload.session.count) tabs=\(payload.session.reduce(0) { $0 + $1.tabs.count }) \
-          locked=\(payload.session.reduce(0) { $0 + $1.tabs.filter(\.locked).count }) applets=\(payload.favorites.count) \
+          locked=\(payload.session.reduce(0) { $0 + $1.tabs.filter(\.pinned).count }) applets=\(payload.favorites.count) \
           extensions=\(payload.extensions.count) failures=\(failures) \
           \(String(format: "%.2fs", Date().timeIntervalSince(started)))
           """)

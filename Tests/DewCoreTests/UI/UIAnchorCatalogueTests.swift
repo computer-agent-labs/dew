@@ -137,7 +137,7 @@ final class UIAnchorCatalogueTests: XCTestCase {
     for b in ButtonLayout.BuiltIn.allCases {
       if let id = b.anchorID { XCTAssertNotNil(UIAnchors.describe(id), "\(b.rawValue): \(id) is described") }
     }
-    XCTAssertEqual(ButtonLayout.anchorIDs([.builtIn(.downloads), .builtIn(.dewAgent), .command(.lockMainPage), .space(0), .builtIn(.splitScreen)]),
+    XCTAssertEqual(ButtonLayout.anchorIDs([.builtIn(.downloads), .builtIn(.dewAgent), .command(.pinMainPage), .space(0), .builtIn(.splitScreen)]),
                    ["topbar.dewAgent", "topbar.splitScreen"], "a \"…\" carries its folded built-ins' anchors")
   }
 

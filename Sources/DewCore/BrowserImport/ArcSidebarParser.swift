@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 
 /// Arc's `StorableSidebar.json` → workspaces and favorites, one to
-/// one: each space becomes a workspace with its name and icon, its pinned tabs locked and its unpinned ("Today") tabs
+/// one: each space becomes a workspace with its name and icon, its pinned tabs pinned and its unpinned ("Today") tabs
 /// after them; the profile's Favorites become favorites; folders keep their path (`BrowserImportApplier` makes the top
 /// one a folder and the ones in it dividers); the last tab of a split view goes to the side; easels become their share
 /// URL.
@@ -40,7 +40,7 @@ public enum ArcSidebarParser {
     }
     // Favorites are favorites: one page each, never in a folder or to the side.
     let favorites = favoritesID.flatMap { items[$0] }.map { favorites in
-      tabs(favorites, items: items, locked: true, folders: []).map { tab -> ImportedSessionTab in
+      tabs(favorites, items: items, pinned: true, folders: []).map { tab -> ImportedSessionTab in
         var tab = tab
         tab.folders = []
         tab.displayInSideView = false
@@ -63,8 +63,8 @@ public enum ArcSidebarParser {
       }
       guard pinnedID != nil || unpinnedID != nil else { continue }
       spaceIndex += 1
-      let pinned = pinnedID.flatMap { items[$0] }.map { self.tabs($0, items: items, locked: true, folders: []) } ?? []
-      let unpinned = unpinnedID.flatMap { items[$0] }.map { self.tabs($0, items: items, locked: false, folders: []) } ?? []
+      let pinned = pinnedID.flatMap { items[$0] }.map { self.tabs($0, items: items, pinned: true, folders: []) } ?? []
+      let unpinned = unpinnedID.flatMap { items[$0] }.map { self.tabs($0, items: items, pinned: false, folders: []) } ?? []
       let title = (space["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
       workspaces.append(ImportedSessionWorkspace(title: title ?? "Arc Space \(spaceIndex)", icon: icon(space) ?? "\(min(spaceIndex, 50)).circle.fill",
                                                  tabs: pinned + unpinned))
@@ -75,7 +75,7 @@ public enum ArcSidebarParser {
   /// Counts for the summary ("3 spaces · 48 pinned · 6 favorites").
   public static func counts(from data: Data, profileDirectoryName: String) -> (spaces: Int, pinned: Int, favorites: Int)? {
     guard let sidebar = sidebar(from: data, profileDirectoryName: profileDirectoryName) else { return nil }
-    return (sidebar.workspaces.count, sidebar.workspaces.reduce(0) { $0 + $1.tabs.filter(\.locked).count }, sidebar.favorites.count)
+    return (sidebar.workspaces.count, sidebar.workspaces.reduce(0) { $0 + $1.tabs.filter(\.pinned).count }, sidebar.favorites.count)
   }
 
   /// `{"default": {}}` → "Default"; `{"custom": {"_0": {"directoryBasename": "Profile 1"}}}` → "Profile 1".
@@ -102,25 +102,25 @@ public enum ArcSidebarParser {
     return NSImage(systemSymbolName: candidate, accessibilityDescription: nil) != nil ? candidate : nil
   }
 
-  static func tabs(_ item: Item, items: [String: Item], locked: Bool, folders: [String]) -> [ImportedSessionTab] {
+  static func tabs(_ item: Item, items: [String: Item], pinned: Bool, folders: [String]) -> [ImportedSessionTab] {
     var seen = Set<String>()
-    return tabs(item, items: items, locked: locked, folders: folders, seen: &seen)
+    return tabs(item, items: items, pinned: pinned, folders: folders, seen: &seen)
   }
 
   /// Each item once (`seen`) and at most 64 levels down: a damaged file whose `childrenIds` loop back (an item listing
   /// itself or one above it) or share items recursed without end.
-  private static func tabs(_ item: Item, items: [String: Item], locked: Bool, folders: [String], seen: inout Set<String>) -> [ImportedSessionTab] {
+  private static func tabs(_ item: Item, items: [String: Item], pinned: Bool, folders: [String], seen: inout Set<String>) -> [ImportedSessionTab] {
     guard folders.count < 64, seen.insert(item.id).inserted else { return [] }
     if let tab = item.data["tab"] as? [String: Any] {
       // Web pages only, as for Zen and Chrome's windows: Arc's own pages, Chrome's and extensions' stay behind.
       guard let urlString = tab["savedURL"] as? String, BrowserImporter.isImportableURL(urlString), let url = URL(string: urlString) else { return [] }
       let savedTitle = tab["savedTitle"] as? String
       let overridden = item.title.flatMap { $0.isEmpty || $0 == savedTitle ? nil : $0 }
-      return [ImportedSessionTab(url: url, title: savedTitle, overriddenTitle: overridden, locked: locked, folders: folders)]
+      return [ImportedSessionTab(url: url, title: savedTitle, overriddenTitle: overridden, pinned: pinned, folders: folders)]
     }
     if let easel = item.data["easel"] as? [String: Any] {
       guard let easelID = easel["easelID"] as? String, let url = URL(string: "https://arc.net/e/\(easelID)") else { return [] }
-      return [ImportedSessionTab(url: url, title: item.title ?? "Arc easel", overriddenTitle: item.title, locked: locked, folders: folders)]
+      return [ImportedSessionTab(url: url, title: item.title ?? "Arc easel", overriddenTitle: item.title, pinned: pinned, folders: folders)]
     }
     let isContainer = item.data["itemContainer"] != nil
     let isSplit = item.data["splitView"] != nil
@@ -133,7 +133,7 @@ public enum ArcSidebarParser {
     }
     var children: [ImportedSessionTab] = []
     for child in item.childrenIDs.compactMap({ items[$0] }) {
-      children += tabs(child, items: items, locked: locked, folders: nextFolders, seen: &seen)
+      children += tabs(child, items: items, pinned: pinned, folders: nextFolders, seen: &seen)
     }
     // Tabs directly in this folder come before those of its sub-folders (one level of nesting in Dew).
     let direct = children.filter { $0.folders == nextFolders }

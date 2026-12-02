@@ -359,18 +359,18 @@ extension UISuites {
       try await ctx.clickRow(d, w, tabID)
       let b = try await ctx.readyBrowser(d, w, tabID, fixtureReady: false)
       let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
-      let peekLinks = app.preferences.peekLockedPageLinks
-      tab.locked = true
-      tab.lockedURL = tab.url
-      app.preferences.peekLockedPageLinks = true
+      let peekLinks = app.preferences.peekPinnedPageLinks
+      tab.pinned = true
+      tab.pinnedURL = tab.url
+      app.preferences.peekPinnedPageLinks = true
       @MainActor func peek() -> (any BrowserHandle)? {
         guard case .popup(let handle, _)? = app.cards.top, app.runtime.isPeek(handle) else { return nil }
         return handle
       }
       ctx.onCleanup {
         if let handle = peek() { app.runtime.closePopup(handle); app.cards.topList.dismissPopup(browserID: handle.id) }
-        tab.locked = false
-        app.preferences.peekLockedPageLinks = peekLinks
+        tab.pinned = false
+        app.preferences.peekPinnedPageLinks = peekLinks
       }
       ctx.expect(app.printTarget(tab.id)?.id == b.id, "no Peek: the page")
       _ = try await ctx.js(b, "document.getElementById('blank').click(), 1", userGesture: true)

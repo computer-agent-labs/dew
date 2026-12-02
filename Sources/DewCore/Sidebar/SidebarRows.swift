@@ -5,16 +5,16 @@ public struct SidebarRow: Identifiable, Equatable {
   public enum Kind: Equatable {
     /// Section label: "Main", "Side": without them the list is hard to follow.
     case header(TabListSection)
-    /// The workspace's hairline with Tidy and Clear (`WorkspaceActionsRow`), under the Locked section: what's above it
-    /// they leave alone (`LockedSection`). Not in a workspace without pages or folders. While a page
-    /// is dragged it's a drop target with the area above it: the Locked section's end.
+    /// The workspace's hairline with Tidy and Clear (`WorkspaceActionsRow`), under the Pinned section: what's above it
+    /// they leave alone (`PinnedSection`). Not in a workspace without pages or folders. While a page
+    /// is dragged it's a drop target with the area above it: the Pinned section's end.
     case actions
     /// "Drop here to lock", right above the hairline while a page that isn't above it is dragged (the line could say
-    /// where to drop, but the drop area stays): the Locked section's end.
-    /// `taken`: the drag's slot is in Main's Locked section, which shows where the page lands, so the area gives its
+    /// where to drop, but the drop area stays): the Pinned section's end.
+    /// `taken`: the drag's slot is in Main's Pinned section, which shows where the page lands, so the area gives its
     /// place to it. The row is then only the room the area has past a page's row, drawn empty: the hairline and every
     /// row under it stay put, the pointer finding the same targets.
-    case lockDropArea(taken: Bool)
+    case pinDropArea(taken: Bool)
     /// A page row. `section` is where it is rendered (the dragged row may be projected into another section).
     case tab(BrowserTab, section: TabListSection)
     /// "New Page" (or "New Main Page" next to a Side section) / "New Side Page" button, the first row of its pages,
@@ -45,7 +45,7 @@ public struct SidebarRow: Identifiable, Equatable {
       switch (a, b) {
       case (.header(let x), .header(let y)): return x == y
       case (.actions, .actions): return true
-      case (.lockDropArea(let x), .lockDropArea(let y)): return x == y
+      case (.pinDropArea(let x), .pinDropArea(let y)): return x == y
       case (.tab(let t, let s), .tab(let u, let r)): return t === u && s == r
       case (.createPage(let x), .createPage(let y)): return x == y
       case (.emptyDropArea(let x), .emptyDropArea(let y)): return x == y
@@ -63,7 +63,7 @@ public struct SidebarRow: Identifiable, Equatable {
   /// between sections is a new identity. Folder rows by the
   /// folder's id, divider rows by the divider's.
   public struct RowID: Hashable, Sendable, CustomStringConvertible {
-    public enum Kind: UInt8, Sendable { case header, tab, create, empty, folder, divider, folderEmpty, actions, lockDrop, lockRoom, newChat, hubHeader, liveWall }
+    public enum Kind: UInt8, Sendable { case header, tab, create, empty, folder, divider, folderEmpty, actions, pinDrop, pinRoom, newChat, hubHeader, liveWall }
     public var kind: Kind
     /// The page's, folder's or divider's id.
     public var tabID: UUID?
@@ -80,8 +80,8 @@ public struct SidebarRow: Identifiable, Equatable {
       case .divider: return "divider.\(tabID?.uuidString ?? "")"
       case .folderEmpty: return "folderEmpty.\(tabID?.uuidString ?? "")"
       case .actions: return "actions"
-      case .lockDrop: return "lockDrop"
-      case .lockRoom: return "lockRoom"
+      case .pinDrop: return "lockDrop"
+      case .pinRoom: return "lockRoom"
       case .newChat: return "newChat"
       case .liveWall: return "liveWall"
       case .hubHeader: return "hubHeader.\(hub?.rawValue ?? "")"
@@ -128,7 +128,7 @@ public struct SidebarRow: Identifiable, Equatable {
     switch kind {
     case .header(let s): id = RowID(kind: .header, tabID: nil, section: s)
     case .actions: id = RowID(kind: .actions, tabID: nil, section: nil)
-    case .lockDropArea(let taken): id = RowID(kind: taken ? .lockRoom : .lockDrop, tabID: nil, section: nil)
+    case .pinDropArea(let taken): id = RowID(kind: taken ? .pinRoom : .pinDrop, tabID: nil, section: nil)
     case .tab(let t, let s): id = RowID(kind: .tab, tabID: t.id, section: s)
     case .createPage(let s): id = RowID(kind: .create, tabID: nil, section: s)
     case .emptyDropArea(let s): id = RowID(kind: .empty, tabID: nil, section: s)
@@ -208,22 +208,22 @@ public enum SidebarRowsBuilder {
     return base
   }
 
-  public static func rows(for workspace: Workspace, drag: TabDragSession?, revealLockDropArea: Bool = false,
+  public static func rows(for workspace: Workspace, drag: TabDragSession?, revealPinDropArea: Bool = false,
                           hidesCreatePage: Bool = false) -> [SidebarRow] {
     var base = Self.base(for: workspace)
     base.hidesCreatePage = hidesCreatePage
-    return rows(from: base, drag: drag, revealLockDropArea: revealLockDropArea)
+    return rows(from: base, drag: drag, revealPinDropArea: revealPinDropArea)
   }
 
   /// The rows of `base` with the drag projection applied (reads only the drag session, and the folders), less the New
   /// Page rows when the person hid them (not in the tour's step, whose rows are its lesson).
-  public static func rows(from base: Base, drag: TabDragSession?, revealLockDropArea: Bool = false) -> [SidebarRow] {
-    let rows = allRows(from: base, drag: drag, revealLockDropArea: revealLockDropArea)
+  public static func rows(from base: Base, drag: TabDragSession?, revealPinDropArea: Bool = false) -> [SidebarRow] {
+    let rows = allRows(from: base, drag: drag, revealPinDropArea: revealPinDropArea)
     guard base.hidesCreatePage, !(base.showsSections && drag == nil) else { return rows }
     return rows.filter { if case .createPage = $0.kind { return false } else { return true } }
   }
 
-  private static func allRows(from base: Base, drag: TabDragSession?, revealLockDropArea: Bool) -> [SidebarRow] {
+  private static func allRows(from base: Base, drag: TabDragSession?, revealPinDropArea: Bool) -> [SidebarRow] {
     if let hub = base.hub, let workspace = base.workspace { return hubRows(hub, in: workspace, drag: drag) }
     let dragging = drag != nil
 
@@ -232,10 +232,10 @@ public enum SidebarRowsBuilder {
     let primary = project(base.primary, .main)
     let secondary = project(base.secondary, .side)
     let main = self.mainRows(primary, base: base, drag: drag)
-    guard LockedSection.isEnabled else { return classicSidebarRows(main.locked + main.rest, secondary, base: base, drag: drag) }
+    guard PinnedSection.isEnabled else { return classicSidebarRows(main.pinned + main.rest, secondary, base: base, drag: drag) }
 
     // Main, top to bottom: its label (next to a Side section, and while a page is dragged), the
-    // Locked section, the hairline, the New Page button, the rest (`LockedSection`). The hairline and the button are
+    // Pinned section, the hairline, the New Page button, the rest (`PinnedSection`). The hairline and the button are
     // there in a drag too: a row that came and went with the page's slot moved every row under the pointer. A workspace
     // without pages or folders has only the button: an empty workspace doesn't need the line.
     let hasMain = base.hasPrimaryTabs || !base.folders.isEmpty
@@ -243,7 +243,7 @@ public enum SidebarRowsBuilder {
     // The tour's sidebar step: the parts alone, empty, each as its drop area with a line saying what it's for
     // (`WorkspaceLiveState.showsSections`). The pages are still there, and back in the list when the step is over.
     if base.showsSections, !dragging, base.workspace?.isQuick != true {
-      return [.init(kind: .lockDropArea(taken: false)), .init(kind: .actions), .init(kind: .createPage(.main)), .init(kind: .emptyDropArea(.main)),
+      return [.init(kind: .pinDropArea(taken: false)), .init(kind: .actions), .init(kind: .createPage(.main)), .init(kind: .emptyDropArea(.main)),
               .init(kind: .header(.side)), .init(kind: .emptyDropArea(.side))]
     }
     // An empty workspace's New Page, unused (its Lazy Search open): the button turns into it, the one row in its place,
@@ -254,16 +254,16 @@ public enum SidebarRowsBuilder {
     if (base.hasSecondaryTabs && hasMain) || dragging {
       rows.append(.init(kind: .header(.main)))
     }
-    rows += main.locked
+    rows += main.pinned
     if !isEmpty {
       // "Drop here to lock" for a page that isn't above the hairline already (the model's: it doesn't come and go
       // with the slot).
-      // (Not in Quick: nothing is locked there.)
+      // (Not in Quick: nothing is pinned there.)
       if let drag, !startsAboveHairline(drag), base.workspace?.isQuick != true {
-        rows.append(.init(kind: .lockDropArea(taken: slotIsInLockedSection(drag))))
-      // Nothing locked yet: revealed on hover between the workspace title and the divider (zero empty gap at rest).
-      } else if drag == nil, revealLockDropArea, main.locked.isEmpty, base.workspace?.isQuick != true, !(base.workspace?.isSpecial ?? false) {
-        rows.append(.init(kind: .lockDropArea(taken: false)))
+        rows.append(.init(kind: .pinDropArea(taken: slotIsInPinnedSection(drag))))
+      // Nothing pinned yet: revealed on hover between the workspace title and the divider (zero empty gap at rest).
+      } else if drag == nil, revealPinDropArea, main.pinned.isEmpty, base.workspace?.isQuick != true, !(base.workspace?.isSpecial ?? false) {
+        rows.append(.init(kind: .pinDropArea(taken: false)))
       }
       rows.append(.init(kind: .actions))
     }
@@ -275,7 +275,7 @@ public enum SidebarRowsBuilder {
     rows += main.rest
 
     // The Side section: its label, its New Side Page button, then its pages. Nothing is pinned there
-    // (`LockedSection.canPin`), so it has no line. While a page is dragged
+    // (`PinnedSection.canPin`), so it has no line. While a page is dragged
     // an empty Side section is its label and its drop area (growing to fit the split screen's icon over Main's last
     // pages once Main fills the list, `SideSectionPlacement`).
     if !secondary.isEmpty || dragging {
@@ -320,28 +320,28 @@ public enum SidebarRowsBuilder {
     return out
   }
 
-  /// The list of `workspace` is just its unused New Page, in the button's place (with the Locked section; the title keeps
+  /// The list of `workspace` is just its unused New Page, in the button's place (with the Pinned section; the title keeps
   /// the empty workspace's room above it).
   public static func showsLoneFreshNewPage(_ workspace: Workspace) -> Bool {
-    LockedSection.isEnabled && loneFreshNewPage(in: workspace) != nil
+    PinnedSection.isEnabled && loneFreshNewPage(in: workspace) != nil
   }
 
-  /// The workspace's only page, when it's a fresh New Page in Main: no folder, not in the split screen, and not locked (a
-  /// New Page the person locked stays above the hairline, with the button under it). Read from the workspace, without its
+  /// The workspace's only page, when it's a fresh New Page in Main: no folder, not in the split screen, and not pinned (a
+  /// New Page the person pinned stays above the hairline, with the button under it). Read from the workspace, without its
   /// rows: the column asks on every redraw, whatever the workspace holds.
   static func loneFreshNewPage(in workspace: Workspace) -> BrowserTab? {
     guard workspace.folders.isEmpty, workspace.tabs.count == 1, let page = workspace.tabs.first,
-          !page.displayInSideView, page.isFreshNewPage, !LockedSection.contains(page) else { return nil }
+          !page.displayInSideView, page.isFreshNewPage, !PinnedSection.contains(page) else { return nil }
     return page
   }
 
-  /// The rows with Classic sidebar on, without the Locked section: Main's label next to a Side
+  /// The rows with Classic sidebar on, without the Pinned section: Main's label next to a Side
   /// section (and while a page is dragged), its pages, its New Page button last (pinned on the list's bottom edge while
   /// it's below it); the Side section the same. An empty workspace has its own New Page row; the hairline is a view
   /// above the list (`TabColumnView`).
   static func classicSidebarRows(_ mainRows: [SidebarRow], _ secondary: [BrowserTab], base: Base, drag: TabDragSession?) -> [SidebarRow] {
     let dragging = drag != nil
-    // The tour's sidebar step (`WorkspaceLiveState.showsSections`), as with the Locked section but without it: Main's
+    // The tour's sidebar step (`WorkspaceLiveState.showsSections`), as with the Pinned section but without it: Main's
     // New Page button and drop area, then Side's label and drop area.
     if base.showsSections, !dragging, base.workspace?.isQuick != true {
       return [.init(kind: .createPage(.main)), .init(kind: .emptyDropArea(.main)), .init(kind: .header(.side)), .init(kind: .emptyDropArea(.side))]
@@ -368,33 +368,33 @@ public enum SidebarRowsBuilder {
     return rows
   }
 
-  /// The drag's slot is in Main's Locked section: the page shows above the hairline, where it lands (a page right under
-  /// the area's place, or in a locked folder). Not with no slot: the area is then where the page goes.
-  public static func slotIsInLockedSection(_ drag: TabDragSession) -> Bool {
-    guard let slot = drag.draggedPosition, slot.locked else { return false }
+  /// The drag's slot is in Main's Pinned section: the page shows above the hairline, where it lands (a page right under
+  /// the area's place, or in a pinned folder). Not with no slot: the area is then where the page goes.
+  public static func slotIsInPinnedSection(_ drag: TabDragSession) -> Bool {
+    guard let slot = drag.draggedPosition, slot.pinned else { return false }
     return FolderLayout.isMain(slot.tab)
   }
 
   /// Whether what's dragged is above Main's hairline already (as it is in the model, the same for the whole drag): a
-  /// locked folder, a divider of one, or a page of the Locked section. Main shows "Drop here to lock" for the others.
+  /// pinned folder, a divider of one, or a page of the Pinned section. Main shows "Drop here to lock" for the others.
   public static func startsAboveHairline(_ drag: TabDragSession) -> Bool {
-    if let folder = drag.draggedFolder { return folder.isLocked }
-    if let divider = drag.draggedDivider { return divider.folder?.isLocked ?? false }
+    if let folder = drag.draggedFolder { return folder.isPinned }
+    if let divider = drag.draggedDivider { return divider.folder?.isPinned ?? false }
     guard let tab = drag.draggingTab else { return false }
-    return FolderLayout.isMain(tab) && LockedSection.contains(tab)
+    return FolderLayout.isMain(tab) && PinnedSection.contains(tab)
   }
 
   /// The Main section's rows: pages outside folders where they are, each folder with its card (`FolderLayout.entries`).
   /// A closed folder (or divider) shows only the page shown in the main pane, peeking out. The dragged page shows in
   /// the section of its slot, as a subpage of the row above when it's indented.
-  /// `locked`: the rows above the hairline (`LockedSection`); `rest`: the ones under the New Page button.
-  static func mainRows(_ primary: [BrowserTab], base: Base, drag: TabDragSession?) -> (locked: [SidebarRow], rest: [SidebarRow]) {
+  /// `pinned`: the rows above the hairline (`PinnedSection`); `rest`: the ones under the New Page button.
+  static func mainRows(_ primary: [BrowserTab], base: Base, drag: TabDragSession?) -> (pinned: [SidebarRow], rest: [SidebarRow]) {
     guard let workspace = base.workspace else {
       return ([], primary.map { .init(kind: .tab($0, section: .main)) })
     }
     let dragged = drag?.draggedPosition != nil ? drag?.draggingTab : nil
     // The dragged page (or folder, or divider, shown as its first page's row) is on the side of its slot.
-    let slotLocked = drag?.draggedPosition?.locked
+    let slotPinned = drag?.draggedPosition?.pinned
     // A dragged folder or divider shows as its row where its first page lands, its pages hidden
     // (`TabDragSession.draggedFolder`, `draggedDivider`).
     let draggedFolder = drag?.draggedFolder
@@ -422,13 +422,13 @@ public enum SidebarRowsBuilder {
         if let dragged, tab === dragged { return !(drag?.draggedIsSubTab ?? tab.isSubTab) }
         return tab.parent == nil
       },
-      lockedRoot: { root in
-        if let dragged, root === dragged, let slotLocked { return slotLocked }
-        return root.locked
+      pinnedRoot: { root in
+        if let dragged, root === dragged, let slotPinned { return slotPinned }
+        return root.pinned
       },
-      lockedFolder: { folder in
-        if let emptyLoose, folder === emptyDragged { return emptyLoose.locked }
-        return folder.isLocked
+      pinnedFolder: { folder in
+        if let emptyLoose, folder === emptyDragged { return emptyLoose.pinned }
+        return folder.isPinned
       },
       anchor: { folder in
         if let emptyLoose, folder === emptyDragged { return FolderLayout.anchor(at: emptyLoose) }
@@ -449,25 +449,25 @@ public enum SidebarRowsBuilder {
     let anyClosed = folders.contains { $0.isCollapsed || $0.dividers.contains(where: \.isCollapsed) }
     let shown = anyClosed ? workspace.primaryTab : nil
 
-    var lockedRows: [SidebarRow] = [], rest: [SidebarRow] = []
+    var pinnedRows: [SidebarRow] = [], rest: [SidebarRow] = []
     // (With Classic sidebar on, nothing is above a line: every entry is in `rest`, in the list's order.)
-    let sections = LockedSection.isEnabled
+    let sections = PinnedSection.isEnabled
     for entry in entries {
       var rows: [SidebarRow] = []
       let above: Bool
       switch entry {
       case .page(let family):
-        above = family.root === dragged ? slotLocked ?? family.root.locked : family.root.locked
+        above = family.root === dragged ? slotPinned ?? family.root.pinned : family.root.pinned
         rows += family.tabs.map { .init(kind: kind($0)) }
       case .folder(let folder, let sections):
         // The dragged folder without pages: its row only, as a carried one's (its pages hidden), in its place or where it
         // lands.
         if let emptyDragged, folder === emptyDragged {
-          above = emptyLoose?.locked ?? folder.isLocked
+          above = emptyLoose?.pinned ?? folder.isPinned
           rows.append(.init(kind: .folder(folder)))
           break
         }
-        above = folder.isLocked
+        above = folder.isPinned
         rows.append(.init(kind: .folder(folder)))
         var card: [SidebarRow.Kind] = []
         let inCard = emptyInCard.flatMap { $0.membership?.folderID == folder.id ? $0 : nil }
@@ -524,9 +524,9 @@ public enum SidebarRowsBuilder {
                                                     inDivider: box != nil, dividerStart: box?.first == i, dividerEnd: box?.last == i)))
         }
       }
-      if above && sections { lockedRows += rows } else { rest += rows }
+      if above && sections { pinnedRows += rows } else { rest += rows }
     }
-    return (lockedRows, rest)
+    return (pinnedRows, rest)
   }
 
   /// The index of the Side section's first row in `rows` (its label; in Agents, Working's or Archived's): from there on
@@ -626,7 +626,7 @@ public enum SideSectionPlacement {
 
 /// The New Page button is always in view, anchored to the top of the page list, and so is Main's hairline with Tidy
 /// and Clear right above it (the Side section has no line). The two rows are one unit. While it is below its
-/// part's bottom edge (a long Locked section above it) a copy sits on that edge; once it has scrolled past the top
+/// part's bottom edge (a long Pinned section above it) a copy sits on that edge; once it has scrolled past the top
 /// edge the copy sits there, the pages going under it (`StickySectionHeader`).
 public enum StickyCreatePageRow {
   /// A section's anchored rows in its part's rows: Main's line when it has one, and its New Page row.
@@ -666,7 +666,7 @@ public enum StickyCreatePageRow {
     return bottom
   }
 
-  // MARK: With Classic sidebar on, as before the Locked section
+  // MARK: With Classic sidebar on, as before the Pinned section
 
   /// The first row of `section` above its New Page row at `row` (a page or a drop area; `row` itself when it has none).
   public static func contentRow(of row: Int, section: TabListSection, in rows: [SidebarRow]) -> Int {
@@ -684,7 +684,7 @@ public enum StickyCreatePageRow {
   }
 
   /// Where the New Page row's top goes on the bottom edge, never above its section's first row (`contentTop`), or nil
-  /// while it's in its place (main's rule before the Locked section).
+  /// while it's in its place (main's rule before the Pinned section).
   public static func pinnedTop(naturalTop: CGFloat, contentTop: CGFloat, height: CGFloat, viewport: CGFloat) -> CGFloat? {
     let bottom = viewport - height
     // The whole row is in view (or scrolled past at the top), or the list is too short to give it a place.

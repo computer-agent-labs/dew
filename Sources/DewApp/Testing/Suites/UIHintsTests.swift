@@ -1275,7 +1275,7 @@ extension UISuites {
       }
       // Capture totals once the tour is live (opening Help before the tour intentionally emits `.helpOpened`).
       let learnedBefore = hints.ledger.totals
-      let sidebarParts = TourStep.sidebarParts(locked: LockedSection.isEnabled)
+      let sidebarParts = TourStep.sidebarParts(pinned: PinnedSection.isEnabled)
       let totalDots = 4 + sidebarParts
       ctx.expect(app.actions.playground == nil, "no Playground workspace is created")
       ctx.expectEqual(app.library.workspaces.count, workspacesBefore, "workspace count unchanged")
@@ -1574,7 +1574,7 @@ extension UISuites {
       ctx.expect(!subpage.liveState.pendingDeletion && subpage.workspace === home && subpage.parent == nil,
                  "genuine subpage detached and kept alive")
       ctx.expect(!hints.ledger.tour.practiced.contains(.done), "Show me on Done grants no practice credit")
-      ctx.expectEqual(hints.tourCard?.stepCount, 4 + TourStep.sidebarParts(locked: LockedSection.isEnabled), "sidebar parts + 4 playable steps in the tour")
+      ctx.expectEqual(hints.tourCard?.stepCount, 4 + TourStep.sidebarParts(pinned: PinnedSection.isEnabled), "sidebar parts + 4 playable steps in the tour")
       let skippedAt: TourStep = .workspaces
 
       try await wait(ctx, hints, "the next step's card is on screen") { hints.tourCard?.step == skippedAt && onCard(w, "tour.card.skip") != nil }
@@ -2037,13 +2037,13 @@ extension UISuites {
     }
 
     /// Everything a variant changes, put back after it: AI, Classic sidebar, the window's size.
-    @MainActor func tourVariant(_ ctx: E2EContext, _ name: String, rowAndLocked: Bool, aiOn: Bool, width: CGFloat? = nil) async throws
+    @MainActor func tourVariant(_ ctx: E2EContext, _ name: String, rowAndPinned: Bool, aiOn: Bool, width: CGFloat? = nil) async throws
       -> (NSWindow, AppState, HintSystem, CommandEnvironment, TourFilm) {
       let (d, w) = try await ctx.shell()
       let (app, hints) = try tips(ctx, used: 0)
       let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
       let ai = try ctx.unwrap(app.backend?.ai, "AI controls")
-      // The variants without the row and the Locked section are Classic sidebar's: its switch shown, or the write below
+      // The variants without the row and the Pinned section are Classic sidebar's: its switch shown, or the write below
       // does nothing.
       await ctx.classicSidebarSwitchShown()
       let wasOn = ai.enabled, chatWasOn = ai.isSwitchedOn(.chat), wasClassic = app.preferences.classicSidebar
@@ -2064,7 +2064,7 @@ extension UISuites {
         w.setFrame(frame, display: true)
         await ctx.sleep(0.4)
       }
-      app.setBoolPreference(.classicSidebar, !rowAndLocked)
+      app.setBoolPreference(.classicSidebar, !rowAndPinned)
       if aiOn {
         ai.enabled = true
         ai.set(.chat, on: true)
@@ -2093,7 +2093,7 @@ extension UISuites {
           }
         }
       }
-      ctx.log("FILM \(name): window \(Int(w.frame.width))x\(Int(w.frame.height)), row \(app.workspaceRow?.isOn == true), locked \(LockedSection.isEnabled), AI \(ai.isOn(.chat))")
+      ctx.log("FILM \(name): window \(Int(w.frame.width))x\(Int(w.frame.height)), row \(app.workspaceRow?.isOn == true), locked \(PinnedSection.isEnabled), AI \(ai.isOn(.chat))")
       return (w, app, hints, env, film)
     }
 
@@ -2383,7 +2383,7 @@ extension UISuites {
 
     s.test("tips-variants: v1 fresh, row and Locked, AI on, Set Up with Dew kept: Show me and Next on every card, the setup's prompt picked",
            timeout: 360, requires: [.shellDriver, .fixtures]) { ctx in
-      let (w, app, hints, env, film) = try await tourVariant(ctx, "v1", rowAndLocked: true, aiOn: true)
+      let (w, app, hints, env, film) = try await tourVariant(ctx, "v1", rowAndPinned: true, aiOn: true)
       ctx.expect(hints.setupFinished(cohort: .fresh, tour: true, dewAgentSetup: true), "the tour runs")
       try await wait(ctx, hints, "the first card", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
       try await driveTour(ctx, film, app, hints, w, env, way: .showMe)
@@ -2392,7 +2392,7 @@ extension UISuites {
 
     s.test("tips-variants: v2 imported, row and Locked, AI off, Set Up with Dew kept: the person's own keys and clicks, Turn on AI, Not now, Return",
            timeout: 360, requires: [.shellDriver, .fixtures]) { ctx in
-      let (w, app, hints, env, film) = try await tourVariant(ctx, "v2", rowAndLocked: true, aiOn: false)
+      let (w, app, hints, env, film) = try await tourVariant(ctx, "v2", rowAndPinned: true, aiOn: false)
       ctx.expect(hints.setupFinished(cohort: .imported, tour: true, dewAgentSetup: true), "the tour runs")
       try await wait(ctx, hints, "the first card", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
       try await driveTour(ctx, film, app, hints, w, env, way: .own)
@@ -2401,7 +2401,7 @@ extension UISuites {
 
     s.test("tips-variants: v3 fresh, Classic sidebar (no row, no Locked), AI on, no Set Up with Dew: Show me throughout",
            timeout: 360, requires: [.shellDriver, .fixtures]) { ctx in
-      let (w, app, hints, env, film) = try await tourVariant(ctx, "v3", rowAndLocked: false, aiOn: true)
+      let (w, app, hints, env, film) = try await tourVariant(ctx, "v3", rowAndPinned: false, aiOn: true)
       ctx.expect(hints.setupFinished(cohort: .fresh, tour: true, dewAgentSetup: false), "the tour runs")
       try await wait(ctx, hints, "the first card", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
       try await driveTour(ctx, film, app, hints, w, env, way: .showMe)
@@ -2410,7 +2410,7 @@ extension UISuites {
 
     s.test("tips-variants: v7 AI off, Set Up with Dew kept: Not now on Ask Dew goes to the last card, AI still off",
            timeout: 360, requires: [.shellDriver, .fixtures]) { ctx in
-      let (w, app, hints, env, film) = try await tourVariant(ctx, "v7", rowAndLocked: true, aiOn: false)
+      let (w, app, hints, env, film) = try await tourVariant(ctx, "v7", rowAndPinned: true, aiOn: false)
       ctx.expect(hints.setupFinished(cohort: .fresh, tour: true, dewAgentSetup: true), "the tour runs")
       try await wait(ctx, hints, "the first card", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
       await jumpTo(ctx, hints, .askDew)
@@ -2420,7 +2420,7 @@ extension UISuites {
 
     s.test("tips-variants: v4 a narrow window (no two-at-once step), Skip tour at Hop between them",
            timeout: 300, requires: [.shellDriver, .fixtures]) { ctx in
-      let (w, app, hints, env, film) = try await tourVariant(ctx, "v4", rowAndLocked: true, aiOn: true, width: 900)
+      let (w, app, hints, env, film) = try await tourVariant(ctx, "v4", rowAndPinned: true, aiOn: true, width: 900)
       ctx.expect(hints.setupFinished(cohort: .fresh, tour: true, dewAgentSetup: true), "the tour runs")
       try await wait(ctx, hints, "the first card", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
       try await driveTour(ctx, film, app, hints, w, env, way: .showMe, skipAt: .workspaces)
@@ -2432,7 +2432,7 @@ extension UISuites {
 
     s.test("tips-variants: v5 Hop between them: Show me then ⌘↓ while it's away; and ⌘↓ first, then the key the card names",
            timeout: 300, requires: [.shellDriver, .fixtures]) { ctx in
-      let (w, app, hints, env, film) = try await tourVariant(ctx, "v5", rowAndLocked: true, aiOn: true)
+      let (w, app, hints, env, film) = try await tourVariant(ctx, "v5", rowAndPinned: true, aiOn: true)
       // A workspace after the Playground, for ⌘↓ to reach.
       let d = try await ctx.shell().0
       _ = try await ctx.workspace(d, "Tour v5 later", tree: [("later", [])])
@@ -2457,7 +2457,7 @@ extension UISuites {
 
     s.test("tips-variants: v6 a tour picked up again after a launch, mid-way",
            timeout: 300, requires: [.shellDriver, .fixtures]) { ctx in
-      let (w, app, hints, env, film) = try await tourVariant(ctx, "v6", rowAndLocked: true, aiOn: true)
+      let (w, app, hints, env, film) = try await tourVariant(ctx, "v6", rowAndPinned: true, aiOn: true)
       ctx.expect(hints.setupFinished(cohort: .fresh, tour: true, dewAgentSetup: true), "the tour runs")
       try await wait(ctx, hints, "the first card", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
       try await driveTour(ctx, film, app, hints, w, env, way: .showMe, stopAt: .done)

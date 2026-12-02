@@ -96,7 +96,7 @@ public extension BrowserShortcutTable {
       row("Close current tab or window", "cmd+w", command(.doneActivePage)),
       row("Open Little Arc", "opt+cmd+n", command(.searchFromAnyApp)),
       row("Re-open last closed tab", "cmd+shift+t", command(.reopenClosedPage)),
-      row("Pin/Unpin current tab", "cmd+d", command(.toggleLockPage)),
+      row("Pin/Unpin current tab", "cmd+d", command(.togglePinPage)),
       row("Copy current tab URL", "cmd+shift+c", command(.copyLinkMainPage)),
       row("Copy current tab URL as Markdown", "opt+shift+cmd+c", .none),
       row("Change current tab URL", "cmd+l", command(.editActivePageLink)),
@@ -151,8 +151,8 @@ public extension BrowserShortcutTable {
       row("New Little Ardia window", "opt+cmd+n", command(.searchFromAnyApp)),
       row("Tab switcher", "ctrl+tab", command(.recentPageNext)),
       row("Tab switcher, back", "ctrl+shift+tab", command(.recentPagePrevious)),
-      row("Pin or unpin tab", "opt+shift+cmd+d", command(.toggleLockPage)),
-      row("Back to pinned URL", "cmd+return", command(.goBackToMainLockedUrl)),
+      row("Pin or unpin tab", "opt+shift+cmd+d", command(.togglePinPage)),
+      row("Back to pinned URL", "cmd+return", command(.goBackToMainPinnedUrl)),
       row("New tab in group", "opt+cmd+t", .none),
       row("New group with tab", "ctrl+cmd+n", command(.newFolder)),
       row("Close all unpinned tabs", "cmd+shift+k", command(.clearWorkspace)),
@@ -261,7 +261,7 @@ public extension BrowserShortcutTable {
       row("Open the command bar to Chat", "ctrl+cmd+return", .none, source: 5),
       row("Open the command bar to Google Search", "shift+cmd+return", .none, source: 5),
       row("Copy URL as Markdown", "opt+shift+cmd+c", .none, source: 5),
-      row("Return a pinned tab to its base URL", "cmd+return", command(.goBackToMainLockedUrl), source: 5),
+      row("Return a pinned tab to its base URL", "cmd+return", command(.goBackToMainPinnedUrl), source: 5),
     ])
 
   /// Mozilla's list, Mac keys. Firefox's own Ctrl+Tab order (recent tabs) is a setting, off unless turned on.

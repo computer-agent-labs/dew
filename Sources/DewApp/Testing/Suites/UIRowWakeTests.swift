@@ -326,7 +326,7 @@ extension UISuites {
     //   made, and shows the new page's face): the list's own row may be a reused one that made controls for another page;
     // - hovering the list's row makes only the controls it hasn't made, and keeps the ones it has;
     // - a swipe's preview copies, with the workspace row on and a neighbour built: draw-only, with no tooltip or tracking
-    //   area (the ← after a hovered locked parent's caret too), not observing off screen; a swipe begun after its pages
+    //   area (the ← after a hovered pinned parent's caret too), not observing off screen; a swipe begun after its pages
     //   changed off screen (a load finished, an icon loaded, sub-pages hidden) draws them as they are in its first frame,
     //   with nothing moving; a change while it's on screen moves as before; the swipe let go, they stop observing again.
     // `DEW_ROW_CONTROLS_EAGER=1` / `DEW_PREVIEW_ROWS_FULL=1` (the old paths): what's made is logged, not checked, and full
@@ -508,13 +508,13 @@ extension UISuites {
       // What's changed on p and q here, put back after; a swipe left open let go.
       let saved = (onlyColorLoaded: app.preferences.onlyColorLoadedTabIcons, pLoad: p.liveState.loadState,
                    pContent: p.liveState.mainContentLoadedAt, pPending: p.liveState.navigationPendingSince, qLoad: q.liveState.loadState,
-                   pCollapsed: p.collapseChildren, pLocked: p.locked, pLockedURL: p.lockedURL)
+                   pCollapsed: p.collapseChildren, pPinned: p.pinned, pPinnedURL: p.pinnedURL)
       ctx.onCleanup {
         // A swipe left on screen by a failed wait: a new one takes its place and is let go.
         if controller.swipe.isActive, let token = controller.debugBeginSwipe() { controller.debugSwipe(token, amount: 0, complete: true) }
         p.liveState.sidebarHover = .none
-        p.locked = saved.pLocked
-        p.lockedURL = saved.pLockedURL
+        p.pinned = saved.pPinned
+        p.pinnedURL = saved.pPinnedURL
         if p.collapseChildren != saved.pCollapsed { app.actions.toggleCollapse(p) }
         p.liveState.loadState = saved.pLoad
         p.liveState.mainContentLoadedAt = saved.pContent
@@ -583,12 +583,12 @@ extension UISuites {
       try await letGo(second)
       drawOnlyContract("parked again")
 
-      // The ← after the caret: p locked on another address, its page hovered (the list's hover, which a preview reads),
+      // The ← after the caret: p pinned on another address, its page hovered (the list's hover, which a preview reads),
       // its sub-page shown; drawn in the copy as the preview draws it, with no pointer, hover area or tooltip.
-      p.locked = true
-      p.lockedURL = URL(string: "https://example.com/w125-locked-elsewhere")
+      p.pinned = true
+      p.pinnedURL = URL(string: "https://example.com/w125-locked-elsewhere")
       p.liveState.sidebarHover = .row
-      ctx.expect(p.canGoBackToLockedURL, "p can go back to its locked page")
+      ctx.expect(p.canGoBackToPinnedURL, "p can go back to its locked page")
       let third = try begin()
       let pBack = try ctx.unwrap(copy(p), "p's copy")
       ctx.expect(pBack.controlsForTesting.made.contains("backAfter") && pBack.drawnForTesting.face == "caret",

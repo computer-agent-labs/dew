@@ -166,10 +166,10 @@ public struct LegacyTab: Sendable, Codable, Equatable, Identifiable {
   public var faviconURL: String?
   public var displayInSideView: Bool
   public var isShared: Bool
-  /// Locked ("pinned") page.
-  public var locked: Bool
-  /// Home URL of a locked page.
-  public var lockedURL: String?
+  /// Pinned ("pinned") page.
+  public var pinned: Bool
+  /// Home URL of a pinned page.
+  public var pinnedURL: String?
   /// Subtree collapsed in the sidebar.
   public var collapseChildren: Bool
   /// Parent tab in the same workspace and the same list; depth is at most 1 (a parent never has a
@@ -185,8 +185,8 @@ public struct LegacyTab: Sendable, Codable, Equatable, Identifiable {
     faviconURL: String? = nil,
     displayInSideView: Bool = false,
     isShared: Bool = false,
-    locked: Bool = false,
-    lockedURL: String? = nil,
+    pinned: Bool = false,
+    pinnedURL: String? = nil,
     collapseChildren: Bool = false,
     parentID: UUID? = nil,
     list: LegacyTabList = .primary
@@ -198,8 +198,8 @@ public struct LegacyTab: Sendable, Codable, Equatable, Identifiable {
     self.faviconURL = faviconURL
     self.displayInSideView = displayInSideView
     self.isShared = isShared
-    self.locked = locked
-    self.lockedURL = lockedURL
+    self.pinned = pinned
+    self.pinnedURL = pinnedURL
     self.collapseChildren = collapseChildren
     self.parentID = parentID
     self.list = list
@@ -208,8 +208,8 @@ public struct LegacyTab: Sendable, Codable, Equatable, Identifiable {
   // The keys in a SigmaOS export: a property renamed in code keeps its key.
   enum CodingKeys: String, CodingKey {
     case id, url, title, overriddenTitle, faviconURL, displayInSideView, isShared, collapseChildren, parentID, list
-    case locked = "locked"
-    case lockedURL = "lockedURL"
+    case pinned = "locked"
+    case pinnedURL = "lockedURL"
   }
 }
 

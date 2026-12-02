@@ -1632,7 +1632,7 @@ extension BrowserImportSummary {
     result.shelves += other.shelves
     result.workspaces += other.workspaces
     result.tabs += other.tabs
-    result.lockedPages += other.lockedPages
+    result.pinnedPages += other.pinnedPages
     result.folders += other.folders
     result.sidePages += other.sidePages
     result.favorites += other.favorites

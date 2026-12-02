@@ -12,7 +12,7 @@ extension UISuites {
   func addEmptyWorkspaceTests(_ s: E2ESuite) {
     s.test("empty workspace: the New Page row and the gradient show at once", requires: [.shellDriver, .captures]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       let content = try ctx.unwrap(w.contentView, "content view")
@@ -29,7 +29,7 @@ final class UIEmptyWorkspaceProbes: E2ESuiteProvider {
     [E2ESuite("uiprobe-empty", explicitOnly: true) { s in
       s.test("fresh profile: the empty Home workspace right after launch", timeout: 60, requires: [.shellDriver, .foreground, .captures]) { ctx in
         let (_, w) = try await ctx.shell()
-        await ctx.lockedSectionOn()
+        await ctx.pinnedSectionOn()
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
         if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
         ctx.log("workspace \(app.currentWorkspace?.displayTitle ?? "-") tabs \(app.currentWorkspace?.tabs.count ?? -1); process up \(String(format: "%.2f", Date().timeIntervalSince(E2EProcessStart.date))) s")

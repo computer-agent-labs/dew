@@ -135,7 +135,7 @@ enum ImportScriptedRun {
     var result: [String: Any] = ["profiles": scan.profiles.count, "blocked": scan.blocked, "summary": scan.summary,
                                  "counts": Dictionary(uniqueKeysWithValues: scan.counts.map { ($0.key.rawValue, $0.value) })]
     if let spaces = scan.spaces {
-      result["spaces"] = spaces.workspaces.map { ["tabs": $0.tabs.count, "locked": $0.tabs.filter(\.locked).count,
+      result["spaces"] = spaces.workspaces.map { ["tabs": $0.tabs.count, "locked": $0.tabs.filter(\.pinned).count,
                                                   "inFolders": $0.tabs.filter { !$0.folders.isEmpty }.count,
                                                   "side": $0.tabs.filter(\.displayInSideView).count] }
       result["favorites"] = spaces.favorites.count
@@ -145,7 +145,7 @@ enum ImportScriptedRun {
 
   private static func summaryReport(_ summary: BrowserImportSummary) -> [String: Any] {
     ["historyItems": summary.historyItems, "visits": summary.visits, "bookmarks": summary.bookmarks, "shelves": summary.shelves,
-     "workspaces": summary.workspaces, "tabs": summary.tabs, "lockedPages": summary.lockedPages, "folders": summary.folders,
+     "workspaces": summary.workspaces, "tabs": summary.tabs, "lockedPages": summary.pinnedPages, "folders": summary.folders,
      "sidePages": summary.sidePages, "applets": summary.favorites, "cookies": summary.cookies, "passwords": summary.passwords,
      "extensions": summary.extensions.count, "succeeded": summary.succeeded.map(\.rawValue).sorted(),
      "failures": Dictionary(uniqueKeysWithValues: summary.failures.map { ($0.key.rawValue, errorKind($0.value)) })]
@@ -154,7 +154,7 @@ enum ImportScriptedRun {
   private static func libraryReport(_ library: BrowserLibrary) -> [String: Any] {
     ["applets": library.favorites(in: .shared).count,
      "workspaces": library.regularVisibleWorkspaces.map { workspace -> [String: Any] in
-       ["tabs": workspace.tabs.count, "locked": workspace.tabs.filter(\.locked).count, "side": workspace.tabs.filter(\.displayInSideView).count,
+       ["tabs": workspace.tabs.count, "locked": workspace.tabs.filter(\.pinned).count, "side": workspace.tabs.filter(\.displayInSideView).count,
         "folders": workspace.folders.count, "dividers": workspace.folders.reduce(0) { $0 + $1.dividers.count },
         "inFolders": workspace.tabs.filter { FolderLayout.folder(of: $0) != nil }.count,
         "icon": iconKind(workspace.icon ?? "")]

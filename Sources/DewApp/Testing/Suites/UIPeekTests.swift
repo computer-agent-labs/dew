@@ -4,7 +4,7 @@
 import AppKit
 import DewCore
 
-/// Peek: a link a locked page (or a favorite) opens in a new page, or a plain click there to another
+/// Peek: a link a pinned page (or a favorite) opens in a new page, or a plain click there to another
 /// site (straight or through the site's own redirect), shows over it instead, in a card with its buttons in a column on its right; so does a ⌘⌥-click on any page. Every way out, with real clicks and keys:
 /// Esc, D (Modern) and ⌘W (Classic) close it and Undo brings it back; a click beside it closes it; ⌥→ (⌘O in
 /// Classic) keeps it as a subpage; its split-screen button sends it to the side. ⌘-click and the off switch open a
@@ -22,14 +22,14 @@ extension UISuites {
       try await ctx.clickRow(d, w, page)
       let b = try await ctx.readyBrowser(d, w, page, fixtureReady: false)
       try await ctx.loadFixture(b, "/popup/links.html")
-      tab.locked = true
-      tab.lockedURL = tab.url
+      tab.pinned = true
+      tab.pinnedURL = tab.url
       let mode = system.env.shortcuts.mappingMode
-      let lockedOn = app.preferences.peekLockedPageLinks
+      let pinnedOn = app.preferences.peekPinnedPageLinks
       ctx.onCleanup {
         system.env.setMappingMode(mode)
-        app.preferences.peekLockedPageLinks = lockedOn
-        tab.locked = false
+        app.preferences.peekPinnedPageLinks = pinnedOn
+        tab.pinned = false
         if case .popup(let handle, _)? = app.cards.top { app.runtime.closePopup(handle); app.cards.topList.dismissPopup(browserID: handle.id) }
       }
       system.env.setMappingMode(.modern)
@@ -63,7 +63,7 @@ extension UISuites {
         ctx.expect(ctx.isDisplayed(d, w, page), "\(step): back on the locked page")
       }
 
-      // 1. target=_blank on the locked page: Peek, nothing added; its card and buttons where Peek puts them.
+      // 1. target=_blank on the pinned page: Peek, nothing added; its card and buttons where Peek puts them.
       let pageContainer = try ctx.unwrap(b.view.superview, "the page's container")
       let resting = pageContainer.convert(pageContainer.bounds, to: nil)
       let restingPage = b.view.convert(b.view.bounds, to: nil)
@@ -119,16 +119,16 @@ extension UISuites {
       await E2EInput.press("d", in: w)
       try await closedWithUndo("D")
 
-      // 4b. A plain click on a link to another site: Peek too; the locked page stays where it was.
+      // 4b. A plain click on a link to another site: Peek too; the pinned page stays where it was.
       _ = try await b.evaluateJavaScript("""
         (() => { const a = document.createElement('a'); a.id = 'other-site'; a.className = 'btn'; a.textContent = 'another site';
           const u = new URL('/popup/child.html?via=other', location.href);
           u.hostname = location.hostname === 'localhost' ? '127.0.0.1' : 'localhost';
           a.href = u.href; document.body.prepend(a); return u.href; })()
         """, userGesture: false)
-      let lockedAt = b.state.url
+      let pinnedAt = b.state.url
       _ = try await open("#other-site", "a plain click to another site")
-      ctx.expectEqual(b.state.url, lockedAt, "the locked page stays where it was")
+      ctx.expectEqual(b.state.url, pinnedAt, "the locked page stays where it was")
       await E2EInput.press(.escape, in: w)
       try await closedWithUndo("Esc after a plain click")
 
@@ -140,11 +140,11 @@ extension UISuites {
           a.href = '/redirect?to=' + encodeURIComponent(to.href); document.body.prepend(a); return a.href; })()
         """, userGesture: false)
       _ = try await open("#tracked", "a click through the site's redirect")
-      ctx.expectEqual(b.state.url, lockedAt, "through a redirect: the locked page stays where it was")
+      ctx.expectEqual(b.state.url, pinnedAt, "through a redirect: the locked page stays where it was")
       await E2EInput.press(.escape, in: w)
       try await closedWithUndo("Esc after a redirect")
 
-      // 5. ⌥→ keeps it: a subpage of the locked page, shown, with the Peek's own browser.
+      // 5. ⌥→ keeps it: a subpage of the pinned page, shown, with the Peek's own browser.
       let kept = try await open("#blank", "⌥→")
       await E2EInput.press(.rightArrow, modifiers: .option, in: w)
       try await ctx.waitUntil("⌥→: kept as a subpage", timeout: 4) { peek() == nil && children().count == 1 }
@@ -167,7 +167,7 @@ extension UISuites {
       await d.e2eSelectTab(id: page)
       try await ctx.waitUntil("back on the locked page", timeout: 4) { ctx.isDisplayed(d, w, page) }
 
-      // 7. ⌘-click on the locked page: a background subpage, as before.
+      // 7. ⌘-click on the pinned page: a background subpage, as before.
       try await ctx.waitUntil("⌘-click: the page is whole", timeout: 3) { whole() }
       let plainPoint = try await ctx.windowPoint(for: "#plain", handle: b)
       await E2EInput.click(at: plainPoint, in: w, modifiers: .command)
@@ -181,17 +181,17 @@ extension UISuites {
       ctx.expect(peek() == nil, "⌘-click: no Peek")
 
       // 8. The off switch: target=_blank opens a subpage again.
-      app.preferences.peekLockedPageLinks = false
+      app.preferences.peekPinnedPageLinks = false
       try await ctx.waitUntil("switched off: the page is whole", timeout: 3) { whole() }
       await E2EInput.click(at: try await ctx.windowPoint(for: "#blank", handle: b), in: w)
       try await ctx.waitUntil("switched off: a subpage", timeout: 6) { children().count == 4 }
       ctx.expect(peek() == nil, "switched off: no Peek")
-      app.preferences.peekLockedPageLinks = true
+      app.preferences.peekPinnedPageLinks = true
       await d.e2eSelectTab(id: page)
       try await ctx.waitUntil("back on the locked page", timeout: 4) { ctx.isDisplayed(d, w, page) }
 
       // 9. Unlocked, ⌘⌥-click peeks it; its split-screen button sends it to the side.
-      tab.locked = false
+      tab.pinned = false
       @MainActor func sidePagesCount() -> Int { d.e2eWorkspaces().first { $0.id == ws }?.tabs.filter { $0.area == .side }.count ?? 0 }
       let sideBefore = sidePagesCount()
       let anyPage = try await open("#plain", modifiers: [.command, .option], "⌘⌥-click")
@@ -215,10 +215,10 @@ extension UISuites {
       try await ctx.clickRow(d, w, page)
       let b = try await ctx.readyBrowser(d, w, page, fixtureReady: false)
       try await ctx.loadFixture(b, "/popup/links.html")
-      tab.locked = true
-      tab.lockedURL = tab.url
-      let lockedOn = app.preferences.peekLockedPageLinks
-      app.preferences.peekLockedPageLinks = true
+      tab.pinned = true
+      tab.pinnedURL = tab.url
+      let pinnedOn = app.preferences.peekPinnedPageLinks
+      app.preferences.peekPinnedPageLinks = true
       // At each commit: the first one with a Peek up, and whether its page's Chromium view was in it then.
       var firstCommit: (at: CFTimeInterval, chromium: Bool, url: URL?)?
       // And the first commit with its Chromium view in it (made): its address then, before its page commits.
@@ -241,8 +241,8 @@ extension UISuites {
       CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
       ctx.onCleanup {
         CFRunLoopObserverInvalidate(observer)
-        app.preferences.peekLockedPageLinks = lockedOn
-        tab.locked = false
+        app.preferences.peekPinnedPageLinks = pinnedOn
+        tab.pinned = false
         if case .popup(let handle, _)? = app.cards.top { app.runtime.closePopup(handle); app.cards.topList.dismissPopup(browserID: handle.id) }
       }
       _ = try await b.evaluateJavaScript("""
@@ -252,7 +252,7 @@ extension UISuites {
           a.href = u.href; document.body.prepend(a); return u.href; })()
         """, userGesture: false)
       let point = try await ctx.windowPoint(for: "#other-site", handle: b)
-      let lockedAt = b.state.url
+      let pinnedAt = b.state.url
       @MainActor func whole() -> Bool { b.view.superview?.layer?.mask == nil }
 
       /// Opens it (`step`; `open` clicks or undoes) and checks it: shown, made when the arm says, loaded where it opened.
@@ -296,7 +296,7 @@ extension UISuites {
         let wh = (size ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "\"")).split(separator: "x").compactMap { Double($0) }
         ctx.expect(wh.count == 2 && abs(wh[0] - card.width) <= 1.5 && abs(wh[1] - card.height) <= 1.5,
                    "\(step): the page is laid out at its card's size", "page \(size ?? "-") card \(card.size)")
-        ctx.expectEqual(b.state.url, lockedAt, "\(step): the locked page stays where it was")
+        ctx.expectEqual(b.state.url, pinnedAt, "\(step): the locked page stays where it was")
         ctx.log("\(step): click → the card's first commit \(Int(ms)) ms (\(old ? "browser made first" : "browser made after it"))")
         return ms
       }
@@ -328,13 +328,13 @@ extension UISuites {
       try await ctx.clickRow(d, w, page)
       let b = try await ctx.readyBrowser(d, w, page, fixtureReady: false)
       try await ctx.loadFixture(b, "/popup/links.html")
-      tab.locked = true
-      tab.lockedURL = tab.url
-      let lockedOn = app.preferences.peekLockedPageLinks
-      app.preferences.peekLockedPageLinks = true
+      tab.pinned = true
+      tab.pinnedURL = tab.url
+      let pinnedOn = app.preferences.peekPinnedPageLinks
+      app.preferences.peekPinnedPageLinks = true
       ctx.onCleanup {
-        app.preferences.peekLockedPageLinks = lockedOn
-        tab.locked = false
+        app.preferences.peekPinnedPageLinks = pinnedOn
+        tab.pinned = false
         if case .popup(let handle, _)? = app.cards.top { app.runtime.closePopup(handle); app.cards.topList.dismissPopup(browserID: handle.id) }
       }
       @MainActor func peek() -> (any BrowserHandle)? {
@@ -369,7 +369,7 @@ extension UISuites {
           try await ctx.waitUntil("round \(round): Peek closed", timeout: 3) { peek() == nil }
         }.excess)
       }
-      app.preferences.peekLockedPageLinks = false
+      app.preferences.peekPinnedPageLinks = false
       for round in 1...3 {
         try await ctx.waitUntil("page \(round): back on the locked page", timeout: 4) { ctx.isDisplayed(d, w, page) && whole() }
         let before = ctx.children(d, t.ws, of: page).count
@@ -381,7 +381,7 @@ extension UISuites {
         })
         await d.e2eSelectTab(id: page)
       }
-      app.preferences.peekLockedPageLinks = true
+      app.preferences.peekPinnedPageLinks = true
       try await ctx.waitUntil("back on the locked page", timeout: 4) { ctx.isDisplayed(d, w, page) && whole() }
       func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
       let peekWorst = median(peeks.map { $0.worst }), peekExcess = median(peeks.map { $0.excess })
@@ -452,15 +452,15 @@ extension UISuites {
       try await ctx.clickRow(d, w, page)
       let b = try await ctx.readyBrowser(d, w, page, fixtureReady: false)
       try await ctx.loadFixture(b, "/popup/links.html")
-      tab.locked = true
-      tab.lockedURL = tab.url
-      let lockedOn = app.preferences.peekLockedPageLinks
-      app.preferences.peekLockedPageLinks = true
+      tab.pinned = true
+      tab.pinnedURL = tab.url
+      let pinnedOn = app.preferences.peekPinnedPageLinks
+      app.preferences.peekPinnedPageLinks = true
       var kept: BrowserTab?
       var p0: (any BrowserHandle)?
       ctx.onCleanup {
-        app.preferences.peekLockedPageLinks = lockedOn
-        tab.locked = false
+        app.preferences.peekPinnedPageLinks = pinnedOn
+        tab.pinned = false
         for modal in app.modals.all.reversed() where !modal.isPopup { app.modals.remove(id: modal.id); ModalPresenter.answerDefault(modal) }
         for list in [PageCards.existingPresenter(for: tab.id), kept.flatMap { PageCards.existingPresenter(for: $0.id) }, app.modals].compactMap({ $0 }) {
           for case .popup(let h, _) in list.stack.reversed() { app.runtime.closePopup(h); list.dismissPopup(browserID: h.id) }

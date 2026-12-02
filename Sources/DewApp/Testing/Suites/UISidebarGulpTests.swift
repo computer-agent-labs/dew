@@ -28,7 +28,7 @@ extension UISuites {
     s.test("drag gulp: a page dropped into a closed folder 6 times goes in on the same path and lands on time, logging the root's bodies and the row layouts per gulp frame; a new drag cuts a gulp short with the page in",
            timeout: 120, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try ctx.require(FolderDropIn.plays(app), "animations on, Reduce Motion off")
       if !E2EViewFrames.enabled { try ctx.skip("--e2e-frames=off: the folder's row has no frame to drop on") }

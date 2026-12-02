@@ -1397,9 +1397,9 @@ final class HintEngineTests: XCTestCase {
     XCTAssertEqual(TourScript.copy(.sidebar, cohort: .fresh).anchor, .sidebarParts)
     XCTAssertFalse(TourScript.sidebarPart(0).body.contains("Playground"), "sidebar runs in the person's real workspace")
     XCTAssertTrue(TourScript.copy(.workspaceRow, cohort: .fresh).body.contains("{more}"), "the workspace's settings are named, by their icon")
-    let parts = (0..<TourStep.sidebarParts(locked: true)).map { TourScript.sidebarPart($0) }
-    XCTAssertEqual(parts.map(\.anchor), [.sidebarLocked, .sidebarPages, .sidebarSide], "not the applets: setup teaches them")
-    XCTAssertEqual((0..<TourStep.sidebarParts(locked: false)).map { TourScript.sidebarPart($0, locked: false).anchor }, [.sidebarPages, .sidebarSide])
+    let parts = (0..<TourStep.sidebarParts(pinned: true)).map { TourScript.sidebarPart($0) }
+    XCTAssertEqual(parts.map(\.anchor), [.sidebarPinned, .sidebarPages, .sidebarSide], "not the applets: setup teaches them")
+    XCTAssertEqual((0..<TourStep.sidebarParts(pinned: false)).map { TourScript.sidebarPart($0, pinned: false).anchor }, [.sidebarPages, .sidebarSide])
     for part in parts {
       XCTAssertLessThanOrEqual(part.title.count, HintCatalogue.titleLimit, part.title)
       XCTAssertLessThanOrEqual(part.body.count, TourScript.bodyLimit, part.body)

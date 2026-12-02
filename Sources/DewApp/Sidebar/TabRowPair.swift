@@ -9,7 +9,7 @@ import DewCore
 // Geometry: the pill's content 5 pt in on both sides splits in two equal halves at the pill's middle. Each half has a
 // tile 3 pt in from the pill's edge, 2 pt short of the middle (4 pt between the two), its corners the pill's less 3,
 // primary 6 %, or on a lit row the half in front's accent (its section's, a bit more than the tint under it: 22 %;
-// Incognito's tile selection). The main page's buttons (⋯, then ✓ or a locked page's lock, the speaker, the way back
+// Incognito's tile selection). The main page's buttons (⋯, then ✓ or a pinned page's pin, the speaker, the way back
 // from a mini-window: 25 pt each) end 4 pt before the middle, and only show while the pointer is over its half, at
 // once; its title ends 7 pt before them. The side page's half: its icon 10 pt in, its title 5 pt after (13 pt,
 // primary, 70 % unless the pair is shown), then its own buttons at the pill's content end, 4 pt after the title's
@@ -53,7 +53,7 @@ struct PairShown: Equatable {
   var shownInPanes = false
   /// …and the side pane has the keyboard (its rename nudge).
   var inFront = false
-  var locked = false
+  var pinned = false
   var audible = false
   var muted = false
   /// The side page runs a screen share or is shown in one: its mark, which stops it (`ScreenShareRowButtons`).
@@ -90,7 +90,7 @@ struct PairShown: Equatable {
     let focusSecondary = space?.focusSecondary ?? (workspace.liveState.focusedOn == .secondary)
     shownInPanes = mainShown && sideShown && app.effects.isSplitScreenOpen
     inFront = shownInPanes && focusSecondary
-    locked = side.locked
+    pinned = side.pinned
     audible = side.liveState.isAudible
     muted = side.liveState.isMuted
     sharing = side.liveState.screenShare != nil || side.liveState.sharedBy != nil
@@ -155,7 +155,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
   private var nudge: Label?
   private var nudgeShown = false
   private var moreButton: TabActionButton?
-  private var lockButton: LockToggle?
+  private var pinButton: PinToggle?
   private var doneButton: TabActionButton?
   private var audioButton: TabActionButton?
   private var shareButton: TabActionButton?
@@ -276,12 +276,12 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
     let h = bounds.height
     let hovering = look.hovering
     let renaming = shown.renaming
-    // The buttons (`PairHalfActions`): ⋯ and ✓ (a locked page's lock) while hovered, the speaker and the way back from a
+    // The buttons (`PairHalfActions`): ⋯ and ✓ (a pinned page's pin) while hovered, the speaker and the way back from a
     // mini-window as on its own row; 25 pt each, at the half's end. None while it's renamed.
     let wanted: [(Kind, Bool)] = [
       (.more, hovering && !renaming),
-      (.lock, hovering && !renaming && shown.locked),
-      (.done, hovering && !renaming && !shown.locked),
+      (.pin, hovering && !renaming && shown.pinned),
+      (.done, hovering && !renaming && !shown.pinned),
       (.audio, !renaming && (shown.audible || shown.muted)),
       (.share, !renaming && (shown.sharing || hovering && shown.shareInstead)),
       (.mini, !renaming && shown.inMiniWindow),
@@ -289,7 +289,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
     func width(_ kind: Kind) -> CGFloat {
       switch kind {
       case .more: return TabRow.pairButtonWidth("ellipsis")
-      case .lock: return TabRow.pairButtonWidth("dew.pin.fill")
+      case .pin: return TabRow.pairButtonWidth("dew.pin.fill")
       case .done: return TabRow.pairButtonWidth("checkmark")
       case .audio: return TabRow.pairButtonWidth(shown.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
       case .share: return TabRow.pairButtonWidth(shown.sharing ? ScreenSharePicker.sharingIcon : ScreenSharePicker.shareInsteadIcon)
@@ -310,8 +310,8 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
       let id: String? = kind == .more ? "tabRow.pairOptions.\(side.id.uuidString)" : kind == .done ? "tabRow.pairDone.\(side.id.uuidString)" : nil
       if let id { if shows { ViewAnchors.tag(button, id) } else { ViewAnchors.untag(button, id: id) } }
     }
-    lockButton?.isOn = shown.locked
-    lockButton?.setAccessibilityLabel(shown.locked ? "Unpin page" : "Pin page")
+    pinButton?.isOn = shown.pinned
+    pinButton?.setAccessibilityLabel(shown.pinned ? "Unpin page" : "Pin page")
     audioButton?.shownSymbol = shown.muted ? "speaker.slash.fill" : "speaker.wave.2.fill"
     audioButton?.setAccessibilityLabel(shown.muted ? "Unmute page" : "Mute page")
     let stopShows = shareHovered || ScreenSharePicker.scenarioStopHover == side.id
@@ -354,9 +354,9 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
     }
     let th = ceil(title.intrinsicContentSize.height)
     let tw = min(title.intrinsicContentSize.width, max(0, roomEnd - textX + 4))
-    // The nudge: hovered a moment on a side page in front, unlocked, not renaming, without its own name, its title not
+    // The nudge: hovered a moment on a side page in front, unpinned, not renaming, without its own name, its title not
     // struck through (its ✓ hovered: the title stays in the middle).
-    let nudgeShows = hovering && longHover && shown.inFront && !shown.locked && !renaming && !shown.named && !struck
+    let nudgeShows = hovering && longHover && shown.inFront && !shown.pinned && !renaming && !shown.named && !struck
     var titleY = h / 2 - th / 2
     if nudgeShows || nudge != nil {
       let nudge = self.nudge ?? makeNudge()
@@ -411,12 +411,12 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
 
   // MARK: Buttons (`PairHalfActions`)
 
-  private enum Kind { case more, lock, done, audio, share, mini }
+  private enum Kind { case more, pin, done, audio, share, mini }
 
   private func existing(_ kind: Kind) -> TabActionButton? {
     switch kind {
     case .more: return moreButton
-    case .lock: return lockButton
+    case .pin: return pinButton
     case .done: return doneButton
     case .audio: return audioButton
     case .share: return shareButton
@@ -442,16 +442,16 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
           .popUp(positioning: nil, at: CGPoint(x: 0, y: more.bounds.maxY + 2), in: more)
       }
       button.opensMenu { [weak self] in self.map { TabRowMenu.items(for: $0.side, app: $0.app) } ?? [] }
-    case .lock:
-      let lock = LockToggle(drawOnly: drawOnly)
-      button = lock
-      lockButton = lock
-      lock.action = { [weak self] in
+    case .pin:
+      let pin = PinToggle(drawOnly: drawOnly)
+      button = pin
+      pinButton = pin
+      pin.action = { [weak self] in
         guard let self else { return }
-        self.lockButton?.resetHover()
-        self.app.actions.toggleLock(self.side)
+        self.pinButton?.resetHover()
+        self.app.actions.togglePin(self.side)
       }
-      tip = { [weak self] in [DewToolTip(self?.side.locked == true ? "Unpin page" : "Pin page")] }
+      tip = { [weak self] in [DewToolTip(self?.side.pinned == true ? "Unpin page" : "Pin page")] }
     case .done:
       button = TabActionButton(symbol: "checkmark", drawOnly: drawOnly)
       doneButton = button
@@ -672,7 +672,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
   /// The field takes its own pointer (the text cursor), and so do the half's buttons: the row's pointing hand stops at
   /// them (`TabRow.movedPointer`).
   func ownsPointer(_ view: NSView) -> Bool {
-    view === renameField || view === moreButton || view === lockButton || view === doneButton || view === audioButton || view === miniButton
+    view === renameField || view === moreButton || view === pinButton || view === doneButton || view === audioButton || view === miniButton
   }
 
   /// Fast local hit check in the half's own coordinates (avoids full-window `hitTest` on every pointer move).
@@ -681,7 +681,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
       guard let view, !view.isHidden, view.alphaValue > 0 else { return false }
       return view.frame.contains(point)
     }
-    return hits(renameField) || hits(moreButton) || hits(lockButton) || hits(doneButton) || hits(audioButton) || hits(miniButton)
+    return hits(renameField) || hits(moreButton) || hits(pinButton) || hits(doneButton) || hits(audioButton) || hits(miniButton)
   }
 
   /// Takes the rename field away, ending its edit and letting go of the keyboard first: a field hidden or handed another

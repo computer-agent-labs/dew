@@ -101,9 +101,9 @@ public extension AnalyticsEvent {
   /// A page was marked as done (closed) on purpose.
   static let pageClosed = AnalyticsEvent("page_closed")
 
-  /// Pages were locked or unlocked (`pages`: how many at once; `folder`: with their folder).
-  static func pageLockChanged(locked: Bool, pages: Int = 1, folder: Bool = false) -> AnalyticsEvent {
-    AnalyticsEvent(locked ? "page_locked" : "page_unlocked", ["pages": .int(pages), "folder": .bool(folder)])
+  /// Pages were pinned or unpinned (`pages`: how many at once; `folder`: with their folder).
+  static func pagePinChanged(pinned: Bool, pages: Int = 1, folder: Bool = false) -> AnalyticsEvent {
+    AnalyticsEvent(pinned ? "page_locked" : "page_unlocked", ["pages": .int(pages), "folder": .bool(folder)])
   }
 
   /// The person moved a page to another workspace.
@@ -205,7 +205,7 @@ public extension AnalyticsEvent {
 public struct AnalyticsWho: Sendable, Equatable {
   public var workspaces = 0
   public var pages = 0
-  public var lockedPages = 0
+  public var pinnedPages = 0
   public var folders = 0
   public var favorites = 0
   public var extensions = 0
@@ -231,7 +231,7 @@ public struct AnalyticsWho: Sendable, Equatable {
   public init() {}
 
   var properties: [String: AnalyticsValue] {
-    ["workspaces": .int(workspaces), "pages": .int(pages), "locked_pages": .int(lockedPages),
+    ["workspaces": .int(workspaces), "pages": .int(pages), "locked_pages": .int(pinnedPages),
      "folders": .int(folders), "applets": .int(favorites), "extensions": .int(extensions), "tweaks": .int(tweaks), "profiles": .int(profiles),
      "remapped_shortcuts": .int(remappedShortcuts), "default_browser": .bool(isDefaultBrowser),
      "search_engine": .string(searchEngine), "theme": .string(theme),

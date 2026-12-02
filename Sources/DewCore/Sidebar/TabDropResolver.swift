@@ -65,9 +65,9 @@ public enum TabDropResolver {
   }
 
   /// The dragged pages that end in the Side section, out of a pair too (`leavePair`), let go of their pins and their
-  /// subpages' (`LockedSection.canPin`). In the drop's Undo.
+  /// subpages' (`PinnedSection.canPin`). In the drop's Undo.
   private static func unpinInSide(_ session: TabDragSession, actions: BrowserActions) {
-    for tab in session.roots where tab.workspace != nil && tab.displayInSideView && !LockedSection.canPin(tab) {
+    for tab in session.roots where tab.workspace != nil && tab.displayInSideView && !PinnedSection.canPin(tab) {
       actions.unpinGoingToSide(tab, withSubpages: true)
     }
   }
@@ -122,12 +122,12 @@ public enum TabDropResolver {
       // Out of a subpage, in Main: the slot's folder section (a subpage is in its parent's). In the split screen it keeps
       // its folder, for when it comes back (as a drop on their section does).
       if let slot, tab.parent == nil, FolderLayout.isMain(tab) { tab.setMembership(slot.membership) }
-      settleLock(of: tab, at: slot, actions: actions)
+      settlePin(of: tab, at: slot, actions: actions)
       tab.collapseChildren = false
       // Batch: each following root lands right after the previous one and its subpages (keeps selection order), in the
       // same section. After the page itself, the next one went between it and its subpages at the end of a list.
       if i < roots.count - 1, tab.workspace != nil {
-        slot = DropSlot(tab: tab.workspace?.runEnd(of: tab) ?? tab, above: false, membership: slot?.membership, locked: slot?.locked)
+        slot = DropSlot(tab: tab.workspace?.runEnd(of: tab) ?? tab, above: false, membership: slot?.membership, pinned: slot?.pinned)
       }
     }
     // A folder without pages that was next to them stays where the drag showed it (with a slot; without one they're
@@ -142,24 +142,24 @@ public enum TabDropResolver {
     return .reordered
   }
 
-  /// A page dropped in Main takes the lock of the side of the hairline it landed on (`LockedSection`: the locked pages
-  /// are their own section): locked above it, with the address it has, and unlocked under it. A subpage keeps its own
-  /// lock under a page above the hairline, and loses it under one that isn't. In the split screen nothing is locked
+  /// A page dropped in Main takes the lock of the side of the hairline it landed on (`PinnedSection`: the pinned pages
+  /// are their own section): pinned above it, with the address it has, and unpinned under it. A subpage keeps its own
+  /// lock under a page above the hairline, and loses it under one that isn't. In the split screen nothing is pinned
   /// (`unpinInSide`).
-  static func settleLock(of tab: BrowserTab, at slot: DropSlot?, actions: BrowserActions) {
-    guard LockedSection.isEnabled else {
-      // Classic sidebar, as before the Locked section: with "Keep locked pages on top", a page dropped among the other
+  static func settlePin(of tab: BrowserTab, at slot: DropSlot?, actions: BrowserActions) {
+    guard PinnedSection.isEnabled else {
+      // Classic sidebar, as before the Pinned section: with "Keep pinned pages on top", a page dropped among the other
       // kind takes their lock.
-      if actions.preferences.orderedLockedTabList { actions.reorderForLockedList(tab, activelyFix: true) }
+      if actions.preferences.orderedPinnedTabList { actions.reorderForPinnedList(tab, activelyFix: true) }
       return
     }
     guard let slot, FolderLayout.isMain(tab) else { return }
     if let parent = tab.parent {
-      if tab.locked, !(FolderLayout.isMain(parent) && LockedSection.contains(parent)) { actions.applyLock(false, to: tab) }
+      if tab.pinned, !(FolderLayout.isMain(parent) && PinnedSection.contains(parent)) { actions.applyPin(false, to: tab) }
     } else if slot.membership != nil {
-      actions.applyLock(slot.locked, to: tab)   // into a folder: its lock, as a folder's lock names none of its pages
+      actions.applyPin(slot.pinned, to: tab)   // into a folder: its lock, as a folder's lock names none of its pages
     } else {
-      actions.applyDroppedLock(slot.locked, to: tab)
+      actions.applyDroppedPin(slot.pinned, to: tab)
     }
   }
 
@@ -175,7 +175,7 @@ public enum TabDropResolver {
     }
     if session.draggingTab == nil {
       return undoableDrop(session, actions) {
-        actions.applyLock(first.locked, toFolder: folder)
+        actions.applyPin(first.pinned, toFolder: folder)
         folder.setAnchor(FolderLayout.anchor(at: first))
         FolderLayout.normalize(workspace)
         return .reordered
@@ -187,10 +187,10 @@ public enum TabDropResolver {
         let membership = root.membership
         drop(root, slot: slot, sub: false, actions: actions, excluded: { session.isSelected($0) })
         root.setMembership(membership)
-        slot = DropSlot(tab: root.workspace?.runEnd(of: root) ?? root, above: false, membership: first.membership, locked: first.locked)
+        slot = DropSlot(tab: root.workspace?.runEnd(of: root) ?? root, above: false, membership: first.membership, pinned: first.pinned)
       }
-      // Across the hairline: the folder is locked, or unlocked, with its pages.
-      actions.applyLock(first.locked, toFolder: folder)
+      // Across the hairline: the folder is pinned, or unpinned, with its pages.
+      actions.applyPin(first.pinned, toFolder: folder)
       FolderLayout.normalize(workspace)
       return .reordered
     }
@@ -210,7 +210,7 @@ public enum TabDropResolver {
       }
       actions.moveDivider(divider, into: target, at: gap)
     } else {
-      actions.makeFolder(of: divider, at: gap, locked: slot.locked)
+      actions.makeFolder(of: divider, at: gap, pinned: slot.pinned)
     }
     return .reordered
   }
@@ -289,7 +289,7 @@ public enum TabDropResolver {
   }
 
   /// Drop on an empty section area: every root goes into that section with its children (position unchanged). Main's
-  /// is under the hairline (no page there but the dragged ones): they're unlocked.
+  /// is under the hairline (no page there but the dragged ones): they're unpinned.
   @discardableResult
   public static func dropOnSection(_ section: TabListSection, session: TabDragSession, actions: BrowserActions) -> Outcome {
     undoableDrop(session, actions) { moveToSection(section, session: session, actions: actions) }
@@ -302,7 +302,7 @@ public enum TabDropResolver {
       if section == .main {
         if tab.parent != nil { actions.removeSubtab(tab, canUndo: false) }
         tab.setMembership(nil)
-        actions.applyLock(false, to: tab)
+        actions.applyPin(false, to: tab)
       }
       tab.collapseChildren = false
     }
@@ -311,9 +311,9 @@ public enum TabDropResolver {
   }
 
   /// Drop on a New Page button: the top of its list (the session's slot, `TabDragSession.enterCreatePage`). With no
-  /// other page there to place a slot by, the pages go into that section as on its empty area, unlocked: Main's button
-  /// is under its hairline, and nothing is locked in the split screen. A folder
-  /// dragged onto Main's comes under the hairline, unlocked, and a divider becomes a folder there.
+  /// other page there to place a slot by, the pages go into that section as on its empty area, unpinned: Main's button
+  /// is under its hairline, and nothing is pinned in the split screen. A folder
+  /// dragged onto Main's comes under the hairline, unpinned, and a divider becomes a folder there.
   @discardableResult
   public static func dropOnCreatePage(_ section: TabListSection, session: TabDragSession, actions: BrowserActions) -> Outcome {
     if session.draggedPosition != nil { return dropOnList(session, actions: actions) }
@@ -322,51 +322,51 @@ public enum TabDropResolver {
       guard section == .main else { return .cancelled }
       return undoableDrop(session, actions) {
         // Without pages: first under the hairline, as Unlock Folder puts it.
-        if session.draggingTab == nil { actions.moveAcrossHairline(folder, locked: false, in: workspace) }
-        actions.applyLock(false, toFolder: folder)
+        if session.draggingTab == nil { actions.moveAcrossHairline(folder, pinned: false, in: workspace) }
+        actions.applyPin(false, toFolder: folder)
         FolderLayout.normalize(workspace)
         return .reordered
       }
     }
     if let divider = session.draggedDivider {
       guard section == .main else { return .cancelled }
-      actions.makeFolder(of: divider, locked: false)
+      actions.makeFolder(of: divider, pinned: false)
       return .reordered
     }
     return undoableDrop(session, actions) { moveToSection(section, session: session, actions: actions) }
   }
 
-  /// Drop on the hairline's row ("Drop to lock"): the Locked section's end (the session's slot,
-  /// `TabDragSession.enterLockedSection`). With no other page above the hairline, the pages are locked where they are and
-  /// show there: side pages come to Main, subpages become pages, each outside folders; a folder is locked with its pages,
-  /// and a divider becomes a locked folder.
+  /// Drop on the hairline's row ("Drop to lock"): the Pinned section's end (the session's slot,
+  /// `TabDragSession.enterPinnedSection`). With no other page above the hairline, the pages are pinned where they are and
+  /// show there: side pages come to Main, subpages become pages, each outside folders; a folder is pinned with its pages,
+  /// and a divider becomes a pinned folder.
   @discardableResult
-  public static func dropOnLockedSection(session: TabDragSession, actions: BrowserActions) -> Outcome {
+  public static func dropOnPinnedSection(session: TabDragSession, actions: BrowserActions) -> Outcome {
     if session.draggedPosition != nil {
       guard !session.movesGroup else { return dropOnList(session, actions: actions) }
       return undoableDrop(session, actions) {
         let outcome = dropOnList(session, actions: actions)
-        // The Locked section's end: after its folders without pages too.
+        // The Pinned section's end: after its folders without pages too.
         if let last = session.roots.last { actions.putLastAboveHairline(last) }
         return outcome
       }
     }
     guard let workspace = session.workspace else { return .cancelled }
     if let divider = session.draggedDivider {
-      actions.makeFolder(of: divider, locked: true)
+      actions.makeFolder(of: divider, pinned: true)
       return .reordered
     }
     return undoableDrop(session, actions) {
       if let folder = session.draggedFolder {
-        // Without pages: at the Locked section's end, as Lock Folder puts it.
-        if session.draggingTab == nil { actions.moveAcrossHairline(folder, locked: true, in: workspace) }
-        actions.applyLock(true, toFolder: folder)
+        // Without pages: at the Pinned section's end, as Lock Folder puts it.
+        if session.draggingTab == nil { actions.moveAcrossHairline(folder, pinned: true, in: workspace) }
+        actions.applyPin(true, toFolder: folder)
       } else {
         for tab in session.roots {
           if tab.displayInSideView { actions.toggleTabInSideView(tab, userInitiated: false) }
           if tab.parent != nil { actions.removeSubtab(tab, canUndo: false) }
           tab.setMembership(nil)
-          actions.applyDroppedLock(true, to: tab)
+          actions.applyDroppedPin(true, to: tab)
           tab.collapseChildren = false
         }
       }
@@ -416,7 +416,7 @@ public enum TabDropResolver {
       guard !tab.isFavorite else { return .cancelled }
       actions.move([tab], into: folder, divider: nil)
       return .unfavorited
-    case .createPage?, .lockedSection?, nil: break
+    case .createPage?, .pinnedSection?, nil: break
     }
     let slot = session.draggedPosition.flatMap { $0.tab.workspace === workspace ? $0 : nil }
     // A New Page button or the hairline with no page to place a slot by: that section, and the hairline's side.
@@ -424,7 +424,7 @@ public enum TabDropResolver {
     if slot == nil {
       switch session.hoveredTarget {
       case .createPage(let s)?: section = s; lock = false
-      case .lockedSection?: section = .main; lock = true
+      case .pinnedSection?: section = .main; lock = true
       default: break
       }
     }
@@ -437,13 +437,13 @@ public enum TabDropResolver {
       if session.hoveredTarget == .emptyArea(.main) { lock = false }
       if section == .main, let lock {
         tab.setMembership(nil)
-        actions.applyDroppedLock(lock, to: tab)
+        actions.applyDroppedPin(lock, to: tab)
         FolderLayout.normalize(workspace)
       }
     } else if let slot {
       drop(tab, slot: slot, sub: session.draggedIsSubTab ?? false, actions: actions)
       if tab.parent == nil { tab.setMembership(slot.membership) }
-      settleLock(of: tab, at: slot, actions: actions)
+      settlePin(of: tab, at: slot, actions: actions)
       FolderLayout.normalize(workspace)
     }
     return .unfavorited

@@ -146,10 +146,10 @@ extension UISuites {
       await d.e2eSelectTab(id: home["home"])
       try await ctx.waitUntil("back in the test workspace", timeout: 3) { d.e2eCurrentWorkspaceID() == home.ws }
 
-      // Copies `page` into Side from the open bar (⌘⇧⏎): the side chip locked, the row's Duplicate picked.
+      // Copies `page` into Side from the open bar (⌘⇧⏎): the side chip pinned, the row's Duplicate picked.
       @MainActor func copyIntoSide(_ page: BrowserTab, _ label: String) throws {
         let model = try ctx.unwrap(system.currentLazySearchModel, "\(label): the bar's model")
-        model.toggleLock(.side)
+        model.togglePin(.side)
         guard let index = model.flatOptions.firstIndex(where: { $0.action == .tab(id: page.id, pendingDeletion: false) }) else {
           try ctx.fail("\(label): the page's row in \(model.flatOptions.map(\.title))")
         }

@@ -1,11 +1,11 @@
 import XCTest
 @testable import DewCore
 
-/// The Locked section (`LockedSection`): locked pages and locked folders above the workspace's
+/// The Pinned section (`PinnedSection`): pinned pages and pinned folders above the workspace's
 /// hairline, the New Page button and the rest under it. Where things show, what locking, unlocking and drops do, what
 /// Clear and Tidy leave alone, new pages' places, and existing data.
 @MainActor
-final class LockedSectionTests: XCTestCase {
+final class PinnedSectionTests: XCTestCase {
   private var library: BrowserLibrary!
   private var ws: Workspace!
   private var actions: BrowserActions!
@@ -20,14 +20,14 @@ final class LockedSectionTests: XCTestCase {
   }
 
   @discardableResult
-  private func tab(_ n: String, parent: BrowserTab? = nil, locked: Bool = false, side: Bool = false) -> BrowserTab {
+  private func tab(_ n: String, parent: BrowserTab? = nil, pinned: Bool = false, side: Bool = false) -> BrowserTab {
     let t = Fixture.tab("https://\(n).com", title: n, in: ws, parent: parent)
     t.displayInSideView = side
-    if locked { t.locked = true; t.lockedURL = t.url }
+    if pinned { t.pinned = true; t.pinnedURL = t.url }
     return t
   }
-  private func folder(_ name: String, locked: Bool = false, dividers: [String] = []) -> PageFolder {
-    let f = PageFolder(name: name, isLocked: locked)
+  private func folder(_ name: String, pinned: Bool = false, dividers: [String] = []) -> PageFolder {
+    let f = PageFolder(name: name, isPinned: pinned)
     ws.insertFolder(f)
     for d in dividers { f.insertDivider(PageDivider(name: d), at: f.dividers.count) }
     return f
@@ -38,25 +38,25 @@ final class LockedSectionTests: XCTestCase {
   private var order: [String] { ws.tabs.map { $0.title ?? "" } }
   private func named(_ n: String) -> BrowserTab { ws.tabs.first { $0.title == n }! }
 
-  /// The list as it shows: "[F]" a folder, "🔒[F]" a locked one, "-D(b c)" a divider with its pages, "a" a page,
-  /// "🔒a" a locked one, "──" the hairline, "+" a New Page button, "+side" the Side section's.
+  /// The list as it shows: "[F]" a folder, "🔒[F]" a pinned one, "-D(b c)" a divider with its pages, "a" a page,
+  /// "🔒a" a pinned one, "──" the hairline, "+" a New Page button, "+side" the Side section's.
   /// "#main" / "#side" the sections' labels.
   /// (In a drag, without what every drag brings: the labels, "Drop here to lock", the empty Side section's drop area.
-  /// Without one, "Drop here to lock" only with `lockArea`: it shows while nothing is locked.)
-  private func shown(drag: TabDragSession? = nil, lockArea: Bool = false) -> [String] {
-    SidebarRowsBuilder.rows(for: ws, drag: drag, revealLockDropArea: lockArea).filter { row in
+  /// Without one, "Drop here to lock" only with `pinArea`: it shows while nothing is pinned.)
+  private func shown(drag: TabDragSession? = nil, pinArea: Bool = false) -> [String] {
+    SidebarRowsBuilder.rows(for: ws, drag: drag, revealPinDropArea: pinArea).filter { row in
       guard drag != nil else { return true }
       switch row.kind {
-      case .header, .lockDropArea, .emptyDropArea(.side): return false
+      case .header, .pinDropArea, .emptyDropArea(.side): return false
       default: return true
       }
     }.map { row in
       switch row.kind {
       case .actions: return "──"
-      case .lockDropArea: return "drop.lock"
+      case .pinDropArea: return "drop.lock"
       case .createPage(let s): return s == .side ? "+side" : "+"
-      case .tab(let t, _): return (t.locked ? "🔒" : "") + (t.title ?? "")
-      case .folder(let f): return (f.isLocked ? "🔒" : "") + "[\(f.name)]"
+      case .tab(let t, _): return (t.pinned ? "🔒" : "") + (t.title ?? "")
+      case .folder(let f): return (f.isPinned ? "🔒" : "") + "[\(f.name)]"
       case .divider(let d, _): return "-\(d.name)"
       case .header(let s): return "#\(s.rawValue)"
       case .emptyDropArea(let s): return "drop.\(s.rawValue)"
@@ -70,181 +70,181 @@ final class LockedSectionTests: XCTestCase {
 
   // MARK: Where things show
 
-  func testLockedPagesAndLockedFoldersShowAboveTheHairlineInTheirOrder() {
-    tab("a"); tab("l1", locked: true); let b = tab("b"); let l2 = tab("l2", locked: true); tab("l2a", parent: l2); let c = tab("c")
-    let pinned = folder("Pinned", locked: true), loose = folder("Loose")
-    put(c, in: pinned); c.locked = true
+  func testPinnedPagesAndPinnedFoldersShowAboveTheHairlineInTheirOrder() {
+    tab("a"); tab("l1", pinned: true); let b = tab("b"); let l2 = tab("l2", pinned: true); tab("l2a", parent: l2); let c = tab("c")
+    let pinned = folder("Pinned", pinned: true), loose = folder("Loose")
+    put(c, in: pinned); c.pinned = true
     put(b, in: loose)
     XCTAssertEqual(shown(), ["🔒l1", "🔒l2", "l2a", "🔒[Pinned]", "🔒c", "──", "+", "a", "[Loose]", "b"])
     FolderLayout.normalize(ws)
     XCTAssertEqual(order, ["l1", "l2", "l2a", "c", "a", "b"], "the list keeps the order shown")
-    XCTAssertTrue(LockedSection.isShown(in: ws))
-    XCTAssertEqual(LockedSection.pages(in: ws).map(\.title), ["l1", "l2", "l2a", "c"])
-    XCTAssertEqual(LockedSection.boundaryIndex(in: ws), 4)
+    XCTAssertTrue(PinnedSection.isShown(in: ws))
+    XCTAssertEqual(PinnedSection.pages(in: ws).map(\.title), ["l1", "l2", "l2a", "c"])
+    XCTAssertEqual(PinnedSection.boundaryIndex(in: ws), 4)
   }
 
-  func testWithoutLockedPagesTheListStartsWithTheHairline() {
+  func testWithoutPinnedPagesTheListStartsWithTheHairline() {
     tab("a"); tab("s", side: true)
     XCTAssertEqual(shown(), ["#main", "──", "+", "a", "#side", "+side", "s"])
-    XCTAssertFalse(LockedSection.isShown(in: ws))
-    XCTAssertEqual(LockedSection.boundaryIndex(in: ws), 0)
-    // "Drop here to lock" is hidden at rest (zero empty gap) and revealed on hover until a page is locked.
+    XCTAssertFalse(PinnedSection.isShown(in: ws))
+    XCTAssertEqual(PinnedSection.boundaryIndex(in: ws), 0)
+    // "Drop here to lock" is hidden at rest (zero empty gap) and revealed on hover until a page is pinned.
     XCTAssertFalse(shown().contains("drop.lock"), "at rest: no empty lock drop row")
-    XCTAssertEqual(shown(lockArea: true), ["#main", "drop.lock", "──", "+", "a", "#side", "+side", "s"])
-    actions.toggleLock(named("a"))
-    XCTAssertFalse(shown(lockArea: true).contains("drop.lock"), "a page locked: the section shows it instead")
+    XCTAssertEqual(shown(pinArea: true), ["#main", "drop.lock", "──", "+", "a", "#side", "+side", "s"])
+    actions.togglePin(named("a"))
+    XCTAssertFalse(shown(pinArea: true).contains("drop.lock"), "a page locked: the section shows it instead")
   }
 
-  /// The Side section has no line and nothing pinned (`LockedSection.canPin`, 2026-12-01): Pin on a side page is
+  /// The Side section has no line and nothing pinned (`PinnedSection.canPin`): Pin on a side page is
   /// refused, a selection pins its Main pages only, and a side page pinned on a Mac on an earlier build lets go of its
   /// pin at launch and after a sync batch (`repair`).
   func testSidePagesCantBePinnedAndTheSideSectionHasNoLine() {
-    let a = tab("a"); let s1 = tab("s1", side: true); let s2 = tab("s2", locked: true, side: true)
-    XCTAssertFalse(LockedSection.canPin(s1))
-    XCTAssertFalse(LockedSection.contains(s2), "no line in the split screen to be above")
+    let a = tab("a"); let s1 = tab("s1", side: true); let s2 = tab("s2", pinned: true, side: true)
+    XCTAssertFalse(PinnedSection.canPin(s1))
+    XCTAssertFalse(PinnedSection.contains(s2), "no line in the split screen to be above")
     XCTAssertEqual(shown(), ["#main", "──", "+", "a", "#side", "+side", "s1", "🔒s2"])
-    actions.toggleLock(s1)
-    XCTAssertFalse(s1.locked)
+    actions.togglePin(s1)
+    XCTAssertFalse(s1.pinned)
     XCTAssertEqual(effects.toasts.last?.title, BrowserActions.sidePagesCantBePinned)
-    actions.applyLock(true, to: s1)
-    XCTAssertFalse(s1.locked)
-    actions.lockTabs([s1, a], locked: true)
-    XCTAssertFalse(s1.locked, "a selection pins its Main pages only")
-    XCTAssertTrue(a.locked)
-    XCTAssertTrue(LockedSection.repair(ws))
-    XCTAssertFalse(s2.locked)
-    XCTAssertNil(s2.lockedURL)
-    XCTAssertFalse(LockedSection.repair(ws), "nothing left to change")
+    actions.applyPin(true, to: s1)
+    XCTAssertFalse(s1.pinned)
+    actions.pinTabs([s1, a], pinned: true)
+    XCTAssertFalse(s1.pinned, "a selection pins its Main pages only")
+    XCTAssertTrue(a.pinned)
+    XCTAssertTrue(PinnedSection.repair(ws))
+    XCTAssertFalse(s2.pinned)
+    XCTAssertNil(s2.pinnedURL)
+    XCTAssertFalse(PinnedSection.repair(ws), "nothing left to change")
     XCTAssertEqual(shown(), ["#main", "🔒a", "──", "+", "#side", "+side", "s1", "s2"])
   }
 
   /// A page sent to Side lets go of its pin, and its subpages of theirs: the trip back (⇧←) and ⌘Z give them back, with
   /// their pinned addresses. A drop there too, and the drop's Undo.
   func testAPageGoingToSideLetsGoOfItsPinAndGetsItBack() {
-    tab("a"); let l = tab("l", locked: true); let c = tab("c", parent: l, locked: true); tab("s", side: true)
+    tab("a"); let l = tab("l", pinned: true); let c = tab("c", parent: l, pinned: true); tab("s", side: true)
     FolderLayout.normalize(ws)
     actions.toggleTabInSideView(l, roundTrip: true)
     XCTAssertTrue(l.displayInSideView && c.displayInSideView)
-    XCTAssertFalse(l.locked || c.locked)
-    XCTAssertNil(l.lockedURL)
+    XCTAssertFalse(l.pinned || c.pinned)
+    XCTAssertNil(l.pinnedURL)
     XCTAssertFalse(shown().contains { $0.hasPrefix("🔒") })
     actions.toggleTabInSideView(l, roundTrip: true)
     XCTAssertFalse(l.displayInSideView)
-    XCTAssertTrue(l.locked && c.locked, "the trip back pins them again")
-    XCTAssertEqual(l.lockedURL, URL(string: "https://l.com"))
+    XCTAssertTrue(l.pinned && c.pinned, "the trip back pins them again")
+    XCTAssertEqual(l.pinnedURL, URL(string: "https://l.com"))
     XCTAssertEqual(shown().prefix(4), ["#main", "🔒l", "🔒c", "──"], "above the hairline again")
     actions.toggleTabInSideView(l, roundTrip: true)
-    XCTAssertFalse(l.locked)
+    XCTAssertFalse(l.pinned)
     effects.performUndo()
     XCTAssertFalse(l.displayInSideView)
-    XCTAssertTrue(l.locked && c.locked, "⌘Z pins them again")
+    XCTAssertTrue(l.pinned && c.pinned, "⌘Z pins them again")
     // A drop among the side pages: unpinned, and the drop's Undo pins them again.
     let drag = TabDragSession(draggingTab: l)
     drag.enterCreatePage(section: .side, in: ws)
     TabDropResolver.dropOnCreatePage(.side, session: drag, actions: actions)
     XCTAssertTrue(l.displayInSideView)
-    XCTAssertFalse(l.locked || c.locked)
+    XCTAssertFalse(l.pinned || c.pinned)
     effects.performUndo()
     XCTAssertFalse(l.displayInSideView)
-    XCTAssertTrue(l.locked && c.locked)
+    XCTAssertTrue(l.pinned && c.pinned)
     // A subpage that went back to Main on its own isn't pinned again by its page's trip back.
     actions.toggleTabInSideView(l, roundTrip: true)
     actions.toggleTabInSideView(c)
     XCTAssertFalse(c.displayInSideView)
     actions.toggleTabInSideView(l, roundTrip: true)
-    XCTAssertTrue(l.locked)
-    XCTAssertFalse(c.locked)
+    XCTAssertTrue(l.pinned)
+    XCTAssertFalse(c.pinned)
   }
 
   /// A pair is pinned through its main page: its row goes above the hairline with both pages. Its side page isn't pinned
   /// itself: pairing a pinned page takes its pin (the pair's Undo gives it back), and Pin on it is refused.
   func testAPairPinsThroughItsMainPage() {
-    let m = tab("m"); let p = tab("p", locked: true); tab("a")
+    let m = tab("m"); let p = tab("p", pinned: true); tab("a")
     FolderLayout.normalize(ws)
     actions.setPrimary(p, in: ws)
     XCTAssertTrue(actions.attach(p, to: m))
     XCTAssertTrue(ws.attachedMain(of: p) === m)
-    XCTAssertFalse(p.locked, "a side page, paired or not, isn't pinned")
-    XCTAssertNil(p.lockedURL)
+    XCTAssertFalse(p.pinned, "a side page, paired or not, isn't pinned")
+    XCTAssertNil(p.pinnedURL)
     effects.performUndo()
     XCTAssertNil(ws.attachedMain(of: p))
     XCTAssertFalse(p.displayInSideView)
-    XCTAssertTrue(p.locked, "the pair's Undo gives the pin back")
+    XCTAssertTrue(p.pinned, "the pair's Undo gives the pin back")
     XCTAssertTrue(actions.attach(p, to: m))
-    XCTAssertFalse(p.locked)
-    actions.toggleLock(p)
-    XCTAssertFalse(p.locked)
+    XCTAssertFalse(p.pinned)
+    actions.togglePin(p)
+    XCTAssertFalse(p.pinned)
     XCTAssertEqual(effects.toasts.last?.title, BrowserActions.sidePagesCantBePinned)
-    actions.toggleLock(m)
-    XCTAssertTrue(m.locked)
+    actions.togglePin(m)
+    XCTAssertTrue(m.pinned)
     XCTAssertEqual(shown().prefix(2), ["🔒m", "──"], "the pair's row above the hairline")
-    XCTAssertFalse(LockedSection.isClearTarget(p), "Clear leaves the pinned pair's side page with its row")
+    XCTAssertFalse(PinnedSection.isClearTarget(p), "Clear leaves the pinned pair's side page with its row")
   }
 
-  func testNormalizeWithoutFoldersPutsTheLockedSectionFirst() {
-    tab("a"); tab("l", locked: true); tab("s", side: true); tab("b")
+  func testNormalizeWithoutFoldersPutsThePinnedSectionFirst() {
+    tab("a"); tab("l", pinned: true); tab("s", side: true); tab("b")
     FolderLayout.normalize(ws)
     XCTAssertEqual(order, ["l", "a", "s", "b"], "the side page keeps its place")
   }
 
   // MARK: Lock and unlock
 
-  func testLockingAPageMovesItToTheLockedSectionsEndAndUnlockingToTheTopOfTheRest() {
-    tab("l", locked: true); tab("a"); let b = tab("b"); tab("b1", parent: b); tab("c")
-    actions.toggleLock(b)
+  func testPinningAPageMovesItToThePinnedSectionsEndAndUnpinningToTheTopOfTheRest() {
+    tab("l", pinned: true); tab("a"); let b = tab("b"); tab("b1", parent: b); tab("c")
+    actions.togglePin(b)
     XCTAssertEqual(order, ["l", "b", "b1", "a", "c"], "with its subpage, after the last locked page")
-    XCTAssertTrue(b.locked)
-    XCTAssertEqual(b.lockedURL, b.url)
-    XCTAssertFalse(named("b1").locked, "a subpage keeps its own lock")
-    actions.toggleLock(named("l"))
+    XCTAssertTrue(b.pinned)
+    XCTAssertEqual(b.pinnedURL, b.url)
+    XCTAssertFalse(named("b1").pinned, "a subpage keeps its own lock")
+    actions.togglePin(named("l"))
     XCTAssertEqual(order, ["b", "b1", "l", "a", "c"], "first under the hairline")
-    XCTAssertNil(named("l").lockedURL)
+    XCTAssertNil(named("l").pinnedURL)
   }
 
-  func testLockIsOneUndo() {
+  func testPinIsOneUndo() {
     tab("a"); let b = tab("b"); tab("c")
     let f = folder("F"); put(b, in: f)
     FolderLayout.normalize(ws)
-    actions.toggleLock(b)
+    actions.togglePin(b)
     XCTAssertEqual(shown(), ["🔒[F]", "🔒b", "──", "+", "a", "c"], "its folder's only page: the folder goes with it")
     XCTAssertEqual(effects.toasts.last?.showsUndo, true)
     effects.performUndo()
     XCTAssertEqual(shown(), ["──", "+", "a", "[F]", "b", "c"])
-    XCTAssertFalse(f.isLocked)
-    XCTAssertFalse(b.locked)
-    XCTAssertNil(b.lockedURL)
+    XCTAssertFalse(f.isPinned)
+    XCTAssertFalse(b.pinned)
+    XCTAssertNil(b.pinnedURL)
   }
 
   /// Undo after more was done: a folder made since stays, and a subpage opened since stays under its page.
-  func testALocksUndoKeepsAFolderMadeSinceAndASubpageOpenedSince() throws {
+  func testAPinsUndoKeepsAFolderMadeSinceAndASubpageOpenedSince() throws {
     let a = tab("a"); tab("b")
-    actions.toggleLock(a)
+    actions.togglePin(a)
     let g = try XCTUnwrap(actions.createFolder(in: ws, name: "G"))
     let sub = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://sub.com")!, parent: a, title: "sub"))
     XCTAssertEqual(order, ["a", "sub", "b"])
     effects.performUndo()
-    XCTAssertFalse(a.locked)
+    XCTAssertFalse(a.pinned)
     XCTAssertTrue(ws.folders.contains { $0 === g }, "the folder made since is still there")
     XCTAssertTrue(sub.parent === a)
     XCTAssertEqual(order, ["a", "sub", "b"], "the subpage right after its page, not after the last page")
   }
 
   /// ... and a New Page opened since stays near where it opened, not at the list's end.
-  func testALocksUndoKeepsAPageOpenedSinceWhereItIs() throws {
+  func testAPinsUndoKeepsAPageOpenedSinceWhereItIs() throws {
     tab("a"); let b = tab("b"); tab("c")
-    actions.toggleLock(b)
+    actions.togglePin(b)
     let new = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://new.com")!, placement: .sectionTop, title: "new"))
     XCTAssertEqual(order, ["b", "new", "a", "c"])
     effects.performUndo()
-    XCTAssertFalse(b.locked)
+    XCTAssertFalse(b.pinned)
     XCTAssertEqual(order, ["a", "b", "new", "c"], "after the page it was after")
     _ = new
   }
 
-  /// ... and one opened under a page whose locked subpage goes back to it doesn't part them.
-  func testALocksUndoPutsASubpageBackRightUnderItsPagePastAPageOpenedSince() throws {
+  /// ... and one opened under a page whose pinned subpage goes back to it doesn't part them.
+  func testAPinsUndoPutsASubpageBackRightUnderItsPagePastAPageOpenedSince() throws {
     let a = tab("a"); let child = tab("child", parent: a); let b = tab("b")
-    actions.toggleLock(child)
+    actions.togglePin(child)
     XCTAssertNil(child.parent, "locked, it's a page of its own above the hairline")
     let copy = try XCTUnwrap(actions.duplicateTab(a, belowTab: a))
     XCTAssertTrue(ws.tabs.elementsEqual([child, a, copy, b], by: ===))
@@ -253,65 +253,65 @@ final class LockedSectionTests: XCTestCase {
     XCTAssertTrue(ws.tabs.elementsEqual([a, child, copy, b], by: ===), "\(order)")
   }
 
-  /// No Undo on the toast when nothing was locked: its Undo would undo whatever came before.
-  func testLockingPagesThatAreLockedOffersNoUndo() {
-    let a = tab("a", locked: true); tab("b")
-    actions.lockTabs([a], locked: true)
+  /// No Undo on the toast when nothing was pinned: its Undo would undo whatever came before.
+  func testPinningPagesThatArePinnedOffersNoUndo() {
+    let a = tab("a", pinned: true); tab("b")
+    actions.pinTabs([a], pinned: true)
     XCTAssertEqual(effects.toasts.last?.showsUndo, false)
-    actions.lockTabs([named("b")], locked: true)
+    actions.pinTabs([named("b")], pinned: true)
     XCTAssertEqual(effects.toasts.last?.showsUndo, true)
   }
 
-  /// A folder whose only page is locked goes up with it, subpages and all, and comes back down when that page is
-  /// unlocked: locking the one page of a folder never pulls that page out of the folder.
-  func testLockingAFoldersOnlyPageTakesTheFolderWithItAndUnlockingBringsItBack() {
-    tab("l", locked: true); let a = tab("a"); tab("a1", parent: a); tab("a2", parent: a); tab("b")
+  /// A folder whose only page is pinned goes up with it, subpages and all, and comes back down when that page is
+  /// unpinned: locking the one page of a folder never pulls that page out of the folder.
+  func testPinningAFoldersOnlyPageTakesTheFolderWithItAndUnpinningBringsItBack() {
+    tab("l", pinned: true); let a = tab("a"); tab("a1", parent: a); tab("a2", parent: a); tab("b")
     let f = folder("F"); put(a, in: f)
     FolderLayout.normalize(ws)
-    actions.toggleLock(a)
-    XCTAssertTrue(f.isLocked)
+    actions.togglePin(a)
+    XCTAssertTrue(f.isPinned)
     XCTAssertEqual(a.membership?.folderID, f.id, "still in its folder")
     XCTAssertEqual(shown(), ["🔒l", "🔒[F]", "🔒a", "a1", "a2", "──", "+", "b"])
-    actions.toggleLock(a)
-    XCTAssertFalse(f.isLocked)
+    actions.togglePin(a)
+    XCTAssertFalse(f.isPinned)
     XCTAssertEqual(shown(), ["🔒l", "──", "+", "[F]", "a", "a1", "a2", "b"], "first under the hairline")
   }
 
-  /// A page locked later shows last above the hairline, after a locked folder without pages there; a locked subpage
+  /// A page pinned later shows last above the hairline, after a pinned folder without pages there; a pinned subpage
   /// doesn't jump above the last folder.
-  func testAPageLockedShowsAfterAnEmptyLockedFolderAtTheSectionsEnd() throws {
+  func testAPagePinnedShowsAfterAnEmptyPinnedFolderAtTheSectionsEnd() throws {
     let a = tab("a"); let a1 = tab("a1", parent: a); let b = tab("b")
-    let g = try XCTUnwrap(actions.createFolder(in: ws, name: "G", locked: true))
-    actions.toggleLock(a1)
+    let g = try XCTUnwrap(actions.createFolder(in: ws, name: "G", pinned: true))
+    actions.togglePin(a1)
     XCTAssertEqual(shown(), ["🔒[G]", "drop[G]", "🔒a1", "──", "+", "a", "b"], "with no locked page before it")
-    actions.toggleLock(b)
+    actions.togglePin(b)
     XCTAssertEqual(shown(), ["🔒[G]", "drop[G]", "🔒a1", "🔒b", "──", "+", "a"])
-    let h = try XCTUnwrap(actions.createFolder(in: ws, name: "H", locked: true))
+    let h = try XCTUnwrap(actions.createFolder(in: ws, name: "H", pinned: true))
     let c = tab("c")
-    actions.toggleLock(c)
+    actions.togglePin(c)
     XCTAssertEqual(shown(), ["🔒[G]", "drop[G]", "🔒a1", "🔒b", "🔒[H]", "drop[H]", "🔒c", "──", "+", "a"], "after one at the end too")
     _ = (g, h)
   }
 
-  func testLockingAPageInAFolderUnderTheHairlineTakesItOutOfTheFolder() {
+  func testPinningAPageInAFolderUnderTheHairlineTakesItOutOfTheFolder() {
     let a = tab("a"); let b = tab("b")
     let f = folder("F"); put(a, in: f); put(b, in: f)
-    actions.toggleLock(a)
+    actions.togglePin(a)
     XCTAssertNil(a.membership)
     XCTAssertEqual(shown(), ["🔒a", "──", "+", "[F]", "b"])
   }
 
-  func testUnlockingAPageInALockedFolderTakesItOutOfTheFolder() {
-    let a = tab("a", locked: true); let b = tab("b", locked: true); tab("c")
-    let f = folder("F", locked: true); put(a, in: f); put(b, in: f)
-    actions.toggleLock(b)
+  func testUnpinningAPageInAPinnedFolderTakesItOutOfTheFolder() {
+    let a = tab("a", pinned: true); let b = tab("b", pinned: true); tab("c")
+    let f = folder("F", pinned: true); put(a, in: f); put(b, in: f)
+    actions.togglePin(b)
     XCTAssertNil(b.membership)
     XCTAssertEqual(shown(), ["🔒[F]", "🔒a", "──", "+", "b", "c"])
   }
 
-  func testLockingASubpageOfAnUnlockedPageMakesItAPageOfItsOwnAboveTheHairline() {
+  func testPinningASubpageOfAnUnpinnedPageMakesItAPageOfItsOwnAboveTheHairline() {
     let a = tab("a"); let a1 = tab("a1", parent: a); tab("b")
-    actions.toggleLock(a1)
+    actions.togglePin(a1)
     XCTAssertNil(a1.parent)
     XCTAssertEqual(shown(), ["🔒a1", "──", "+", "a", "b"])
     effects.performUndo()
@@ -319,95 +319,95 @@ final class LockedSectionTests: XCTestCase {
     XCTAssertEqual(order, ["a", "a1", "b"])
   }
 
-  func testASubpageOfALockedPageKeepsItsPlaceWhateverItsLock() {
-    let l = tab("l", locked: true); let l1 = tab("l1", parent: l); tab("a")
-    actions.toggleLock(l1)
-    XCTAssertTrue(l1.locked)
+  func testASubpageOfAPinnedPageKeepsItsPlaceWhateverItsPin() {
+    let l = tab("l", pinned: true); let l1 = tab("l1", parent: l); tab("a")
+    actions.togglePin(l1)
+    XCTAssertTrue(l1.pinned)
     XCTAssertTrue(l1.parent === l)
-    actions.toggleLock(l1)
-    XCTAssertFalse(l1.locked)
+    actions.togglePin(l1)
+    XCTAssertFalse(l1.pinned)
     XCTAssertTrue(l1.parent === l)
     XCTAssertEqual(order, ["l", "l1", "a"])
   }
 
-  func testLockingSeveralPagesKeepsTheirOrderBothWaysWithOneUndo() {
+  func testPinningSeveralPagesKeepsTheirOrderBothWaysWithOneUndo() {
     tab("a"); let b = tab("b"); tab("c"); let d = tab("d")
-    actions.lockTabs([d, b], locked: true)
+    actions.pinTabs([d, b], pinned: true)
     XCTAssertEqual(order, ["b", "d", "a", "c"])
-    actions.lockTabs([d, b], locked: false)
+    actions.pinTabs([d, b], pinned: false)
     XCTAssertEqual(order, ["b", "d", "a", "c"], "under the hairline in their order")
-    XCTAssertFalse(b.locked || d.locked)
+    XCTAssertFalse(b.pinned || d.pinned)
     effects.performUndo()
-    XCTAssertTrue(b.locked && d.locked)
+    XCTAssertTrue(b.pinned && d.pinned)
   }
 
-  func testANewPageLockedTakesItsFirstAddress() {
+  func testANewPagePinnedTakesItsFirstAddress() {
     let page = BrowserTab(url: BrowserTab.newPageURL)
     ws.addToTabs(page)
-    actions.applyLock(true, to: page)
-    XCTAssertTrue(page.locked)
-    XCTAssertNil(page.lockedURL)
+    actions.applyPin(true, to: page)
+    XCTAssertTrue(page.pinned)
+    XCTAssertNil(page.pinnedURL)
     page.url = URL(string: "https://first.com")!
-    XCTAssertEqual(page.lockedURL, URL(string: "https://first.com")!)
+    XCTAssertEqual(page.pinnedURL, URL(string: "https://first.com")!)
     page.url = URL(string: "https://second.com")!
-    XCTAssertEqual(page.lockedURL, URL(string: "https://first.com")!, "only the first")
+    XCTAssertEqual(page.pinnedURL, URL(string: "https://first.com")!, "only the first")
   }
 
   // MARK: Folders
 
-  func testLockingAFolderLocksItsPagesAndMovesItUpAndUnlockingBringsItDown() {
-    tab("l", locked: true); tab("a"); let b = tab("b"); let b1 = tab("b1", parent: b); let c = tab("c"); tab("d")
+  func testPinningAFolderPinsItsPagesAndMovesItUpAndUnpinningBringsItDown() {
+    tab("l", pinned: true); tab("a"); let b = tab("b"); let b1 = tab("b1", parent: b); let c = tab("c"); tab("d")
     let f = folder("F"); put(b, in: f); put(c, in: f)
     FolderLayout.normalize(ws)
-    actions.setLocked(true, for: f)
+    actions.setPinned(true, for: f)
     XCTAssertEqual(shown(), ["🔒l", "🔒[F]", "🔒b", "b1", "🔒c", "──", "+", "a", "d"])
-    XCTAssertEqual(b.lockedURL, b.url)
-    XCTAssertFalse(b1.locked, "subpages keep their own lock")
+    XCTAssertEqual(b.pinnedURL, b.url)
+    XCTAssertFalse(b1.pinned, "subpages keep their own lock")
     XCTAssertEqual(effects.toasts.last?.title, "Pinned “F”")
-    actions.setLocked(false, for: f)
+    actions.setPinned(false, for: f)
     XCTAssertEqual(shown(), ["🔒l", "──", "+", "[F]", "b", "b1", "c", "a", "d"], "first under the hairline")
     effects.performUndo()
     XCTAssertEqual(shown(), ["🔒l", "🔒[F]", "🔒b", "b1", "🔒c", "──", "+", "a", "d"])
   }
 
-  func testAnEmptyFolderLockedShowsAtTheLockedSectionsEnd() throws {
-    tab("l", locked: true); tab("a")
+  func testAnEmptyFolderPinnedShowsAtThePinnedSectionsEnd() throws {
+    tab("l", pinned: true); tab("a")
     let f = try XCTUnwrap(actions.createFolder(in: ws, name: "F"))
     XCTAssertEqual(shown(), ["🔒l", "──", "+", "a", "[F]", "drop[F]"])
-    actions.setLocked(true, for: f)
+    actions.setPinned(true, for: f)
     XCTAssertEqual(shown(), ["🔒l", "🔒[F]", "drop[F]", "──", "+", "a"])
-    let g = try XCTUnwrap(actions.createFolder(in: ws, name: "G", locked: true))
-    XCTAssertTrue(g.isLocked)
+    let g = try XCTUnwrap(actions.createFolder(in: ws, name: "G", pinned: true))
+    XCTAssertTrue(g.isPinned)
     XCTAssertEqual(shown(), ["🔒l", "🔒[F]", "drop[F]", "🔒[G]", "drop[G]", "──", "+", "a"])
   }
 
-  func testPagesPutInALockedFolderAreLockedAndInOneUnderTheHairlineUnlocked() {
-    let a = tab("a"); let l = tab("l", locked: true)
-    let pinned = folder("Pinned", locked: true), loose = folder("Loose")
+  func testPagesPutInAPinnedFolderArePinnedAndInOneUnderTheHairlineUnpinned() {
+    let a = tab("a"); let l = tab("l", pinned: true)
+    let pinned = folder("Pinned", pinned: true), loose = folder("Loose")
     actions.move([a], into: pinned)
-    XCTAssertTrue(a.locked)
-    XCTAssertEqual(a.lockedURL, a.url)
+    XCTAssertTrue(a.pinned)
+    XCTAssertEqual(a.pinnedURL, a.url)
     actions.move([l], into: loose)
-    XCTAssertFalse(l.locked)
+    XCTAssertFalse(l.pinned)
     XCTAssertEqual(shown(), ["🔒[Pinned]", "🔒a", "──", "+", "[Loose]", "l"])
   }
 
   func testTurningPagesIntoAFolderPutsItOnTheFirstPagesSide() throws {
-    let l = tab("l", locked: true); let a = tab("a"); tab("b")
+    let l = tab("l", pinned: true); let a = tab("a"); tab("b")
     guard case .folder(let f)? = actions.group([l, a]) else { return XCTFail("a folder") }
-    XCTAssertTrue(f.isLocked)
-    XCTAssertTrue(a.locked, "the page that joined a locked one's folder is locked with it")
+    XCTAssertTrue(f.isPinned)
+    XCTAssertTrue(a.pinned, "the page that joined a locked one's folder is locked with it")
     XCTAssertEqual(shown(), ["🔒[New Folder]", "🔒l", "🔒a", "──", "+", "b"])
   }
 
-  func testANewPageInALockedFolderIsLocked() throws {
-    let l = tab("l", locked: true)
-    let f = folder("F", locked: true); put(l, in: f)
+  func testANewPageInAPinnedFolderIsPinned() throws {
+    let l = tab("l", pinned: true)
+    let f = folder("F", pinned: true); put(l, in: f)
     let page = try XCTUnwrap(actions.newPage(in: f, openCommandBar: false))
-    XCTAssertTrue(page.locked)
+    XCTAssertTrue(page.pinned)
     XCTAssertEqual(FolderLayout.folder(of: page)?.id, f.id)
-    XCTAssertFalse(LockedSection.repair(ws, migrating: true), "a fresh New Page in a locked folder is as it should be")
-    // Left as it is, it goes like any fresh New Page, locked or not.
+    XCTAssertFalse(PinnedSection.repair(ws, migrating: true), "a fresh New Page in a locked folder is as it should be")
+    // Left as it is, it goes like any fresh New Page, pinned or not.
     let a = tab("a")
     actions.setPrimary(page, in: ws)
     actions.setPrimary(a, in: ws)
@@ -415,26 +415,26 @@ final class LockedSectionTests: XCTestCase {
     XCTAssertTrue(effects.confirmations.isEmpty, "no \"It's pinned\"")
   }
 
-  /// Esc on its command bar (`discardNewPage`): it goes though it's locked, back to the page that was shown.
-  func testANewPageInALockedFolderIsGivenUpWithoutAWarning() throws {
-    let l = tab("l", locked: true)
-    let f = folder("F", locked: true); put(l, in: f)
+  /// Esc on its command bar (`discardNewPage`): it goes though it's pinned, back to the page that was shown.
+  func testANewPageInAPinnedFolderIsGivenUpWithoutAWarning() throws {
+    let l = tab("l", pinned: true)
+    let f = folder("F", pinned: true); put(l, in: f)
     tab("a"); let b = tab("b")
     actions.goToTab(b)
     let page = try XCTUnwrap(actions.newPage(in: f, openCommandBar: false))
-    XCTAssertTrue(page.locked)
+    XCTAssertTrue(page.pinned)
     actions.discardNewPage(page)
     XCTAssertNil(page.workspace)
     XCTAssertTrue(ws.primaryTab === b)
     XCTAssertTrue(effects.confirmations.isEmpty, "no \"It's pinned\"")
   }
 
-  /// A New Page the person locked themselves stays, also without the warning; a page with an address isn't touched.
-  func testGivingUpANewPageLeavesALockedOneAndRealPages() throws {
+  /// A New Page the person pinned themselves stays, also without the warning; a page with an address isn't touched.
+  func testGivingUpANewPageLeavesAPinnedOneAndRealPages() throws {
     let a = tab("a")
     actions.goToTab(a)
     let page = try XCTUnwrap(actions.newPage(openCommandBar: false))
-    actions.toggleLock(page)
+    actions.togglePin(page)
     actions.discardNewPage(page)
     XCTAssertTrue(page.workspace === ws)
     XCTAssertTrue(effects.confirmations.isEmpty)
@@ -442,9 +442,9 @@ final class LockedSectionTests: XCTestCase {
     XCTAssertTrue(a.workspace === ws)
   }
 
-  func testUnlockingAPageLetsGoOfItsLockedSubpages() {
-    let l = tab("l", locked: true); let l1 = tab("l1", parent: l, locked: true); let l2 = tab("l2", parent: l); tab("a")
-    actions.toggleLock(l)
+  func testUnpinningAPageLetsGoOfItsPinnedSubpages() {
+    let l = tab("l", pinned: true); let l1 = tab("l1", parent: l, pinned: true); let l2 = tab("l2", parent: l); tab("a")
+    actions.togglePin(l)
     XCTAssertNil(l1.parent, "nothing is locked under the hairline")
     XCTAssertTrue(l2.parent === l)
     XCTAssertEqual(shown(), ["🔒l1", "──", "+", "l", "l2", "a"])
@@ -456,7 +456,7 @@ final class LockedSectionTests: XCTestCase {
   // MARK: New pages
 
   func testANewPageOpensRightUnderTheButton() throws {
-    tab("l", locked: true); let a = tab("a"); tab("b")
+    tab("l", pinned: true); let a = tab("a"); tab("b")
     actions.goToTab(a)
     let page = try XCTUnwrap(actions.newPage(openCommandBar: false))
     XCTAssertEqual(order, ["l", "", "a", "b"], "first under the hairline, not at the list's end")
@@ -467,7 +467,7 @@ final class LockedSectionTests: XCTestCase {
 
   /// A folder without pages that showed first under the hairline (placed by its anchor) comes after the new page.
   func testANewPageOpensAboveAnEmptyFolderAtTheTop() throws {
-    tab("l", locked: true)
+    tab("l", pinned: true)
     let f = try XCTUnwrap(actions.createFolder(in: ws, name: "F"))
     FolderLayout.normalize(ws)
     XCTAssertEqual(shown(), ["🔒l", "──", "+", "[F]", "drop[F]"])
@@ -476,11 +476,11 @@ final class LockedSectionTests: XCTestCase {
     _ = (f, page)
   }
 
-  /// A New Page the person locked themselves stays when they leave it (as before); only one made in a locked folder goes.
-  func testABlankPageLockedByHandIsKept() throws {
+  /// A New Page the person pinned themselves stays when they leave it (as before); only one made in a pinned folder goes.
+  func testABlankPagePinnedByHandIsKept() throws {
     let a = tab("a")
     let page = try XCTUnwrap(actions.newPage(openCommandBar: false))
-    actions.toggleLock(page, notify: false)
+    actions.togglePin(page, notify: false)
     actions.setPrimary(a, in: ws)
     XCTAssertTrue(page.workspace === ws)
   }
@@ -529,7 +529,7 @@ final class LockedSectionTests: XCTestCase {
     ws.removeFolder(f)
     XCTAssertEqual(shown(), [""])
 
-    actions.toggleLock(try XCTUnwrap(ws.tabs.first), notify: false)
+    actions.togglePin(try XCTUnwrap(ws.tabs.first), notify: false)
     XCTAssertEqual(shown(), ["🔒", "──", "+"], "a New Page locked by hand: above the hairline, the button under it")
   }
 
@@ -540,11 +540,11 @@ final class LockedSectionTests: XCTestCase {
     XCTAssertEqual(shown().prefix(6), ["#main", "──", "+", "a", "#side", "+side"])
   }
 
-  func testAPageOpenedFromALockedPageGoesUnderTheButtonUnlockedAndASubpageStaysWithIt() throws {
-    let l = tab("l", locked: true); tab("a")
-    let f = folder("F", locked: true); put(l, in: f)
+  func testAPageOpenedFromAPinnedPageGoesUnderTheButtonUnpinnedAndASubpageStaysWithIt() throws {
+    let l = tab("l", pinned: true); tab("a")
+    let f = folder("F", pinned: true); put(l, in: f)
     let copy = try XCTUnwrap(actions.duplicateTab(l, belowTab: l))
-    XCTAssertFalse(copy.locked)
+    XCTAssertFalse(copy.pinned)
     XCTAssertNil(copy.membership, "not into the locked folder")
     let sub = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://sub.com")!, parent: l, title: "sub"))
     XCTAssertEqual(shown(), ["🔒[F]", "🔒l", "sub", "──", "+", "l", "a"])
@@ -553,12 +553,12 @@ final class LockedSectionTests: XCTestCase {
 
   // MARK: Clear and Tidy
 
-  func testClearClosesOnlyUnlockedPagesUnderTheHairlineAndInTheSplitScreen() {
-    let l = tab("l", locked: true); tab("l1", parent: l); tab("a"); let b = tab("b"); tab("s", side: true)
-    tab("sl", locked: true, side: true)
+  func testClearClosesOnlyUnpinnedPagesUnderTheHairlineAndInTheSplitScreen() {
+    let l = tab("l", pinned: true); tab("l1", parent: l); tab("a"); let b = tab("b"); tab("s", side: true)
+    tab("sl", pinned: true, side: true)
     let f = folder("F"); put(b, in: f)
-    XCTAssertEqual(LockedSection.clearTargets(in: ws).map(\.title), ["a", "b", "s"])
-    XCTAssertFalse(LockedSection.isClearTarget(named("l1")), "an unlocked subpage of a locked page stays with it")
+    XCTAssertEqual(PinnedSection.clearTargets(in: ws).map(\.title), ["a", "b", "s"])
+    XCTAssertFalse(PinnedSection.isClearTarget(named("l1")), "an unlocked subpage of a locked page stays with it")
     actions.confirmClearWorkspace(ws)
     XCTAssertTrue(effects.confirmations.last?.message.contains("**3 pages**") == true)
     actions.clearWorkspace(ws)
@@ -570,13 +570,13 @@ final class LockedSectionTests: XCTestCase {
   // MARK: Keyboard
 
   func testMoveUpAndDownStopAtTheHairline() {
-    let l1 = tab("l1", locked: true); let l2 = tab("l2", locked: true); let a = tab("a"); tab("b")
+    let l1 = tab("l1", pinned: true); let l2 = tab("l2", pinned: true); let a = tab("a"); tab("b")
     actions.moveTabUp(a)
     XCTAssertEqual(order, ["l1", "l2", "a", "b"], "the first page under the hairline doesn't go up")
-    XCTAssertFalse(a.locked)
+    XCTAssertFalse(a.pinned)
     actions.moveTabDown(l2)
     XCTAssertEqual(order, ["l1", "l2", "a", "b"], "the last locked page doesn't go down")
-    XCTAssertTrue(l2.locked)
+    XCTAssertTrue(l2.pinned)
     actions.moveTabDown(l1)
     XCTAssertEqual(order, ["l2", "l1", "a", "b"], "within the section they move")
     actions.makeSubtab(a)
@@ -585,21 +585,21 @@ final class LockedSectionTests: XCTestCase {
 
   // MARK: Drops
 
-  func testAPageDroppedAboveTheHairlineIsLockedAndOneDroppedUnderItUnlocked() {
-    let l = tab("l", locked: true); let a = tab("a"); let b = tab("b")
+  func testAPageDroppedAboveTheHairlineIsPinnedAndOneDroppedUnderItUnpinned() {
+    let l = tab("l", pinned: true); let a = tab("a"); let b = tab("b")
     let up = TabDragSession(draggingTab: b)
     XCTAssertEqual(up.draggedPosition, DropSlot(tab: a, above: false), "picked up in its place, under the hairline")
     XCTAssertTrue(up.updateVertical(over: l, fractionY: 0.8))
-    XCTAssertEqual(up.draggedPosition?.locked, true)
+    XCTAssertEqual(up.draggedPosition?.pinned, true)
     XCTAssertEqual(shown(drag: up), ["🔒l", "b", "──", "+", "a"], "shown above the hairline while it's there")
     TabDropResolver.dropOnList(up, actions: actions)
-    XCTAssertTrue(b.locked)
-    XCTAssertEqual(b.lockedURL, b.url)
+    XCTAssertTrue(b.pinned)
+    XCTAssertEqual(b.pinnedURL, b.url)
     XCTAssertEqual(order, ["l", "b", "a"])
     // A drop that locks is one Undo.
     effects.performUndo()
-    XCTAssertFalse(b.locked)
-    XCTAssertNil(b.lockedURL)
+    XCTAssertFalse(b.pinned)
+    XCTAssertNil(b.pinnedURL)
     XCTAssertEqual(order, ["l", "a", "b"])
     let again = TabDragSession(draggingTab: b)
     again.updateVertical(over: l, fractionY: 0.8)
@@ -609,154 +609,154 @@ final class LockedSectionTests: XCTestCase {
     let down = TabDragSession(draggingTab: l)
     XCTAssertEqual(down.draggedPosition, DropSlot(tab: b, above: true), "its own side: the next locked page")
     down.updateVertical(over: a, fractionY: 0.8)
-    XCTAssertEqual(down.draggedPosition?.locked, false)
+    XCTAssertEqual(down.draggedPosition?.pinned, false)
     TabDropResolver.dropOnList(down, actions: actions)
-    XCTAssertFalse(l.locked)
-    XCTAssertNil(l.lockedURL)
+    XCTAssertFalse(l.pinned)
+    XCTAssertNil(l.pinnedURL)
     XCTAssertEqual(order, ["b", "a", "l"])
   }
 
   func testThePickedUpPageNeverStartsAcrossTheHairline() {
-    tab("l", locked: true); let a = tab("a")
+    tab("l", pinned: true); let a = tab("a")
     let s = TabDragSession(draggingTab: a)
     XCTAssertNil(s.draggedPosition, "no other page on its side: shown in its place")
     XCTAssertEqual(shown(drag: s), ["🔒l", "──", "+", "a"])
   }
 
-  func testTheHairlineIsTheLockedSectionsEnd() {
-    tab("l", locked: true); let a = tab("a"); let b = tab("b")
+  func testTheHairlineIsThePinnedSectionsEnd() {
+    tab("l", pinned: true); let a = tab("a"); let b = tab("b")
     let s = TabDragSession(draggingTab: b)
-    s.enterLockedSection(in: ws)
-    XCTAssertEqual(s.hoveredTarget, .lockedSection)
+    s.enterPinnedSection(in: ws)
+    XCTAssertEqual(s.hoveredTarget, .pinnedSection)
     XCTAssertEqual(s.draggedPosition?.tab.title, "l")
     XCTAssertEqual(s.draggedPosition?.above, false)
-    XCTAssertEqual(s.draggedPosition?.locked, true)
-    TabDropResolver.dropOnLockedSection(session: s, actions: actions)
-    XCTAssertTrue(b.locked)
+    XCTAssertEqual(s.draggedPosition?.pinned, true)
+    TabDropResolver.dropOnPinnedSection(session: s, actions: actions)
+    XCTAssertTrue(b.pinned)
     XCTAssertEqual(order, ["l", "b", "a"])
     _ = a
   }
 
-  func testTheHairlineLocksAPageWhenNothingIsLockedYet() {
+  func testTheHairlinePinsAPageWhenNothingIsPinnedYet() {
     let a = tab("a"); let b = tab("b"); let b1 = tab("b1", parent: b)
     let s = TabDragSession(draggingTab: b1)
-    s.enterLockedSection(in: ws)
+    s.enterPinnedSection(in: ws)
     XCTAssertNil(s.draggedPosition, "no locked page to place it by: the row is the target")
     XCTAssertEqual(shown(drag: s).first, "──")
-    TabDropResolver.dropOnLockedSection(session: s, actions: actions)
-    XCTAssertTrue(b1.locked)
+    TabDropResolver.dropOnPinnedSection(session: s, actions: actions)
+    XCTAssertTrue(b1.pinned)
     XCTAssertNil(b1.parent, "a page of its own")
     XCTAssertEqual(shown(), ["🔒b1", "──", "+", "a", "b"])
     _ = a
   }
 
-  func testTheNewPageButtonIsTheTopOfTheUnlockedPages() {
-    let l = tab("l", locked: true); let a = tab("a"); tab("b")
+  func testTheNewPageButtonIsTheTopOfTheUnpinnedPages() {
+    let l = tab("l", pinned: true); let a = tab("a"); tab("b")
     let s = TabDragSession(draggingTab: l)
     s.enterCreatePage(section: .main, in: ws)
     XCTAssertEqual(s.hoveredTarget, .createPage(.main))
-    XCTAssertEqual(s.draggedPosition, DropSlot(tab: a, above: true, membership: nil, locked: false))
+    XCTAssertEqual(s.draggedPosition, DropSlot(tab: a, above: true, membership: nil, pinned: false))
     TabDropResolver.dropOnCreatePage(.main, session: s, actions: actions)
-    XCTAssertFalse(l.locked)
+    XCTAssertFalse(l.pinned)
     XCTAssertEqual(order, ["l", "a", "b"])
     XCTAssertEqual(shown(), ["──", "+", "l", "a", "b"])
   }
 
-  func testTheNewPageButtonTakesALockedPageWhenNothingElseIsUnderTheHairline() {
-    let l1 = tab("l1", locked: true); tab("l2", locked: true)
+  func testTheNewPageButtonTakesAPinnedPageWhenNothingElseIsUnderTheHairline() {
+    let l1 = tab("l1", pinned: true); tab("l2", pinned: true)
     let s = TabDragSession(draggingTab: l1)
     s.enterCreatePage(section: .main, in: ws)
     XCTAssertNil(s.draggedPosition)
     TabDropResolver.dropOnCreatePage(.main, session: s, actions: actions)
-    XCTAssertFalse(l1.locked)
+    XCTAssertFalse(l1.pinned)
     XCTAssertEqual(shown(), ["🔒l2", "──", "+", "l1"])
   }
 
-  func testAFolderDraggedAcrossTheHairlineIsLockedWithItsPages() throws {
-    tab("l", locked: true); let a = tab("a"); let b = tab("b"); tab("c")
+  func testAFolderDraggedAcrossTheHairlineIsPinnedWithItsPages() throws {
+    tab("l", pinned: true); let a = tab("a"); let b = tab("b"); tab("c")
     let f = folder("F"); put(a, in: f); put(b, in: f)
     FolderLayout.normalize(ws)
     let s = try XCTUnwrap(TabDragSession(draggingFolder: f))
-    XCTAssertEqual(s.draggedPosition?.locked, false, "picked up on its own side")
+    XCTAssertEqual(s.draggedPosition?.pinned, false, "picked up on its own side")
     s.updateVertical(over: named("l"), fractionY: 0.8)
     XCTAssertEqual(shown(drag: s), ["🔒l", "[F]", "──", "+", "c"], "its row above the hairline, its pages hidden")
     TabDropResolver.dropOnList(s, actions: actions)
-    XCTAssertTrue(f.isLocked)
-    XCTAssertTrue(a.locked && b.locked)
+    XCTAssertTrue(f.isPinned)
+    XCTAssertTrue(a.pinned && b.pinned)
     XCTAssertEqual(shown(), ["🔒l", "🔒[F]", "🔒a", "🔒b", "──", "+", "c"])
   }
 
   /// A workspace without pages: its folders have no pages to carry them, so the drag carries the folder itself
   /// (`TabDragSession.draggingTab` nil).
-  func testAnEmptyFolderInAWorkspaceWithoutPagesIsDraggedIntoTheLockedSectionAndBack() throws {
+  func testAnEmptyFolderInAWorkspaceWithoutPagesIsDraggedIntoThePinnedSectionAndBack() throws {
     let f = try XCTUnwrap(actions.createFolder(in: ws, name: "F"))
     let s = TabDragSession(draggingFolder: f)
     XCTAssertNil(s.draggingTab, "no page carries it")
     XCTAssertNil(s.draggedPosition, "in its place")
     XCTAssertEqual(shown(drag: s), ["──", "+", "[F]"], "its row only, as a carried folder's")
-    XCTAssertTrue(SidebarRowsBuilder.rows(for: ws, drag: s).contains { $0.kind == .lockDropArea(taken: false) },
+    XCTAssertTrue(SidebarRowsBuilder.rows(for: ws, drag: s).contains { $0.kind == .pinDropArea(taken: false) },
                   "Drop here to lock shows for it, as for a page")
-    s.enterLockedSection(in: ws)
-    XCTAssertEqual(s.hoveredTarget, .lockedSection)
+    s.enterPinnedSection(in: ws)
+    XCTAssertEqual(s.hoveredTarget, .pinnedSection)
     XCTAssertNil(s.draggedPosition, "nothing locked to place it by: the area is the target")
-    TabDropResolver.dropOnLockedSection(session: s, actions: actions)
-    XCTAssertTrue(f.isLocked)
+    TabDropResolver.dropOnPinnedSection(session: s, actions: actions)
+    XCTAssertTrue(f.isPinned)
     XCTAssertEqual(shown(), ["🔒[F]", "drop[F]", "──", "+"])
     XCTAssertTrue(effects.toasts.isEmpty, "a drop shows no toast")
     effects.performUndo()
-    XCTAssertFalse(f.isLocked, "one Undo")
+    XCTAssertFalse(f.isPinned, "one Undo")
     XCTAssertEqual(shown(), ["──", "+", "[F]", "drop[F]"])
 
-    // Locked again, then back under the hairline on the New Page button.
+    // Pinned again, then back under the hairline on the New Page button.
     let again = TabDragSession(draggingFolder: f)
-    again.enterLockedSection(in: ws)
-    TabDropResolver.dropOnLockedSection(session: again, actions: actions)
-    XCTAssertTrue(f.isLocked)
+    again.enterPinnedSection(in: ws)
+    TabDropResolver.dropOnPinnedSection(session: again, actions: actions)
+    XCTAssertTrue(f.isPinned)
     let back = TabDragSession(draggingFolder: f)
-    XCTAssertFalse(SidebarRowsBuilder.rows(for: ws, drag: back).contains { $0.kind == .lockDropArea(taken: false) },
+    XCTAssertFalse(SidebarRowsBuilder.rows(for: ws, drag: back).contains { $0.kind == .pinDropArea(taken: false) },
                    "no Drop here to lock for what's above the hairline")
     back.enterCreatePage(section: .main, in: ws)
     XCTAssertNil(back.draggedPosition)
     TabDropResolver.dropOnCreatePage(.main, session: back, actions: actions)
-    XCTAssertFalse(f.isLocked)
+    XCTAssertFalse(f.isPinned)
     XCTAssertEqual(shown(), ["──", "+", "[F]", "drop[F]"])
   }
 
   func testAnEmptyFolderDraggedAmongPagesShowsWhereItLandsOnEitherSideOfTheHairline() throws {
-    tab("l", locked: true); let a = tab("a"); tab("b")
+    tab("l", pinned: true); let a = tab("a"); tab("b")
     let f = try XCTUnwrap(actions.createFolder(in: ws, name: "F"))
     XCTAssertEqual(shown(), ["🔒l", "──", "+", "a", "b", "[F]", "drop[F]"])
 
     // Within its section: right above a, its row only while it's dragged.
     let s = TabDragSession(draggingFolder: f)
     s.updateVertical(over: a, fractionY: 0.2)
-    XCTAssertEqual(s.draggedPosition, DropSlot(tab: a, above: true, membership: nil, locked: false))
+    XCTAssertEqual(s.draggedPosition, DropSlot(tab: a, above: true, membership: nil, pinned: false))
     XCTAssertEqual(shown(drag: s), ["🔒l", "──", "+", "[F]", "a", "b"])
     TabDropResolver.dropOnList(s, actions: actions)
     XCTAssertEqual(shown(), ["🔒l", "──", "+", "[F]", "drop[F]", "a", "b"])
 
-    // Across the hairline: under the last locked page, locked there.
+    // Across the hairline: under the last pinned page, pinned there.
     let up = TabDragSession(draggingFolder: f)
     up.updateVertical(over: named("l"), fractionY: 0.8)
-    XCTAssertEqual(up.draggedPosition?.locked, true)
+    XCTAssertEqual(up.draggedPosition?.pinned, true)
     XCTAssertEqual(shown(drag: up), ["🔒l", "[F]", "──", "+", "a", "b"], "above the hairline")
     TabDropResolver.dropOnList(up, actions: actions)
-    XCTAssertTrue(f.isLocked)
+    XCTAssertTrue(f.isPinned)
     XCTAssertEqual(shown(), ["🔒l", "🔒[F]", "drop[F]", "──", "+", "a", "b"])
     effects.performUndo()
-    XCTAssertFalse(f.isLocked, "one Undo")
+    XCTAssertFalse(f.isPinned, "one Undo")
     XCTAssertEqual(shown(), ["🔒l", "──", "+", "[F]", "drop[F]", "a", "b"])
   }
 
-  func testAPageDroppedIntoALockedFolderIsLockedAndASubpageUnderAnUnlockedPageUnlocked() {
-    let l = tab("l", locked: true); let a = tab("a"); let x = tab("x", locked: true)
-    let f = folder("F", locked: true); put(l, in: f)
+  func testAPageDroppedIntoAPinnedFolderIsPinnedAndASubpageUnderAnUnpinnedPageUnpinned() {
+    let l = tab("l", pinned: true); let a = tab("a"); let x = tab("x", pinned: true)
+    let f = folder("F", pinned: true); put(l, in: f)
     FolderLayout.normalize(ws)
     let into = TabDragSession(draggingTab: a)
     into.updateVertical(over: l, fractionY: 0.8)
     XCTAssertEqual(into.draggedPosition?.membership?.folderID, f.id)
     TabDropResolver.dropOnList(into, actions: actions)
-    XCTAssertTrue(a.locked)
+    XCTAssertTrue(a.pinned)
     XCTAssertEqual(FolderLayout.folder(of: a)?.id, f.id)
 
     let b = tab("b")
@@ -766,185 +766,185 @@ final class LockedSectionTests: XCTestCase {
     XCTAssertEqual(sub.draggedIsSubTab, true)
     TabDropResolver.dropOnList(sub, actions: actions)
     XCTAssertTrue(x.parent === b)
-    XCTAssertFalse(x.locked, "nothing is locked under the hairline")
+    XCTAssertFalse(x.pinned, "nothing is locked under the hairline")
   }
 
-  func testALockedSidePageDroppedInMainUnderTheHairlineIsUnlocked() {
-    let a = tab("a"); let s = tab("s", locked: true, side: true)
+  func testAPinnedSidePageDroppedInMainUnderTheHairlineIsUnpinned() {
+    let a = tab("a"); let s = tab("s", pinned: true, side: true)
     let drag = TabDragSession(draggingTab: s)
     drag.updateVertical(over: a, fractionY: 0.8)
     TabDropResolver.dropOnList(drag, actions: actions)
     XCTAssertFalse(s.displayInSideView)
-    XCTAssertFalse(s.locked)
+    XCTAssertFalse(s.pinned)
     XCTAssertEqual(order, ["a", "s"])
     // Undo: back in the split screen (not left in Main), where nothing is pinned: the pin it had there (data from a Mac on
-    // an earlier build) doesn't come back (`LockSnapshot.restore`, `LockedSection.canPin`).
+    // an earlier build) doesn't come back (`PinSnapshot.restore`, `PinnedSection.canPin`).
     effects.performUndo()
     XCTAssertTrue(s.displayInSideView)
-    XCTAssertFalse(s.locked)
+    XCTAssertFalse(s.pinned)
     XCTAssertEqual(shown(), ["#main", "──", "+", "a", "#side", "+side", "s"])
   }
 
-  /// Dew Agent names a page locked by Lock itself or by a drop (on the Locked section, or a slot above the hairline), not the
-  /// pages locked with their folder, nor a locked page dropped among the locked ones again.
-  func testLockAndADropThatLocksAskForAName() {
+  /// Dew Agent names a page pinned by Lock itself or by a drop (on the Pinned section, or a slot above the hairline), not the
+  /// pages pinned with their folder, nor a pinned page dropped among the pinned ones again.
+  func testPinAndADropThatPinsAskForAName() {
     var named: [String] = []
-    actions.onTabLocked = { named.append($0.title ?? "") }
-    let a = tab("a"); let b = tab("b"); let c = tab("c"); let d = tab("d"); let l = tab("l", locked: true)
+    actions.onTabPinned = { named.append($0.title ?? "") }
+    let a = tab("a"); let b = tab("b"); let c = tab("c"); let d = tab("d"); let l = tab("l", pinned: true)
     let f = folder("F"); put(b, in: f)
-    actions.toggleLock(a, notify: false)
-    actions.setLocked(true, for: f)
+    actions.togglePin(a, notify: false)
+    actions.setPinned(true, for: f)
     let drag = TabDragSession(draggingTab: c)
-    drag.enterLockedSection(in: ws)
-    TabDropResolver.dropOnLockedSection(session: drag, actions: actions)
-    XCTAssertTrue(a.locked && b.locked && c.locked)
+    drag.enterPinnedSection(in: ws)
+    TabDropResolver.dropOnPinnedSection(session: drag, actions: actions)
+    XCTAssertTrue(a.pinned && b.pinned && c.pinned)
     XCTAssertEqual(named, ["a", "c"])
     let onSlot = TabDragSession(draggingTab: d)
     onSlot.updateVertical(over: l, fractionY: 0.8)
     TabDropResolver.dropOnList(onSlot, actions: actions)
-    XCTAssertTrue(d.locked, "dropped above the hairline")
+    XCTAssertTrue(d.pinned, "dropped above the hairline")
     let again = TabDragSession(draggingTab: c)
     again.updateVertical(over: l, fractionY: 0.2)
     TabDropResolver.dropOnList(again, actions: actions)
-    XCTAssertTrue(c.locked)
+    XCTAssertTrue(c.pinned)
     XCTAssertEqual(named, ["a", "c", "d"], "a locked page moved among the locked ones isn't named again")
     let e = tab("e")
     let inFolder = TabDragSession(draggingTab: e)
     inFolder.updateVertical(over: b, fractionY: 0.8)
     TabDropResolver.dropOnList(inFolder, actions: actions)
-    XCTAssertTrue(e.locked && e.membership?.folderID == f.id, "dropped in the locked folder")
+    XCTAssertTrue(e.pinned && e.membership?.folderID == f.id, "dropped in the locked folder")
     XCTAssertEqual(named, ["a", "c", "d"], "a page dropped in a locked folder isn't named, as the folder's lock names none")
   }
 
   // MARK: Existing data, and a Mac on an earlier build
 
   func testRepairLeavesAWorkspaceThatFollowsTheRuleAlone() {
-    let l = tab("l", locked: true); tab("l1", parent: l); tab("a")
-    let f = folder("F", locked: true); put(l, in: f)
+    let l = tab("l", pinned: true); tab("l1", parent: l); tab("a")
+    let f = folder("F", pinned: true); put(l, in: f)
     let g = folder("G"); put(named("a"), in: g)
-    XCTAssertFalse(LockedSection.repair(ws, migrating: true))
+    XCTAssertFalse(PinnedSection.repair(ws, migrating: true))
   }
 
-  /// After a sync batch only a locked subpage is put right: a folder and its pages can come in separate batches, and
+  /// After a sync batch only a pinned subpage is put right: a folder and its pages can come in separate batches, and
   /// settling them in between would undo what the other Mac did.
   func testOutsideTheOneTimeUpdateFoldersAreLeftAsTheyCome() {
-    let a = tab("a", locked: true); let b = tab("b"); let c = tab("c")
+    let a = tab("a", pinned: true); let b = tab("b"); let c = tab("c")
     let f = folder("F"); put(a, in: f); put(b, in: f)
-    let g = folder("G", locked: true); put(c, in: g)
-    XCTAssertFalse(LockedSection.repair(ws))
+    let g = folder("G", pinned: true); put(c, in: g)
+    XCTAssertFalse(PinnedSection.repair(ws))
     XCTAssertEqual(ws.folders.count, 2)
-    XCTAssertFalse(f.isLocked)
+    XCTAssertFalse(f.isPinned)
     XCTAssertEqual(FolderLayout.folder(of: c)?.id, g.id)
-    // What shows: each folder on its own side with its pages; Clear spares what's locked or above the hairline.
+    // What shows: each folder on its own side with its pages; Clear spares what's pinned or above the hairline.
     XCTAssertEqual(shown(), ["🔒[G]", "c", "──", "+", "[F]", "🔒a", "b"])
-    XCTAssertEqual(LockedSection.clearTargets(in: ws).map(\.title), ["b"])
+    XCTAssertEqual(PinnedSection.clearTargets(in: ws).map(\.title), ["b"])
   }
 
-  func testRepairDetachesALockedSubpageOfAnUnlockedPage() {
-    let a = tab("a"); let a1 = tab("a1", parent: a); a1.locked = true; let a2 = tab("a2", parent: a); tab("b")
-    XCTAssertTrue(LockedSection.repair(ws))
+  func testRepairDetachesAPinnedSubpageOfAnUnpinnedPage() {
+    let a = tab("a"); let a1 = tab("a1", parent: a); a1.pinned = true; let a2 = tab("a2", parent: a); tab("b")
+    XCTAssertTrue(PinnedSection.repair(ws))
     XCTAssertNil(a1.parent)
     FolderLayout.normalize(ws)
     XCTAssertEqual(shown(), ["🔒a1", "──", "+", "a", "a2", "b"], "the subpage after it stays its page's, not the promoted one's")
     XCTAssertTrue(a2.parent === a)
     XCTAssertEqual(order, ["a1", "a", "a2", "b"])
-    XCTAssertFalse(LockedSection.repair(ws), "and it's settled: nothing more at the next launch")
-    // Under an unlocked page in a locked folder (a Mac on an earlier build put it there) a locked subpage stays: its
+    XCTAssertFalse(PinnedSection.repair(ws), "and it's settled: nothing more at the next launch")
+    // Under an unpinned page in a pinned folder (a Mac on an earlier build put it there) a pinned subpage stays: its
     // page shows above the hairline.
-    let u = tab("u"); let u1 = tab("u1", parent: u, locked: true)
-    let f = folder("F", locked: true); put(u, in: f)
-    XCTAssertFalse(LockedSection.repair(ws))
+    let u = tab("u"); let u1 = tab("u1", parent: u, pinned: true)
+    let f = folder("F", pinned: true); put(u, in: f)
+    XCTAssertFalse(PinnedSection.repair(ws))
     XCTAssertTrue(u1.parent === u)
   }
 
-  func testLockingTheFirstOfTwoSubpagesLeavesTheOtherWithItsPage() {
+  func testPinningTheFirstOfTwoSubpagesLeavesTheOtherWithItsPage() {
     let a = tab("a"); let a1 = tab("a1", parent: a); let a2 = tab("a2", parent: a)
-    actions.toggleLock(a1)
+    actions.togglePin(a1)
     XCTAssertEqual(shown(), ["🔒a1", "──", "+", "a", "a2"])
     XCTAssertTrue(a2.parent === a)
-    let l = tab("l", locked: true); let l1 = tab("l1", parent: l, locked: true); let l2 = tab("l2", parent: l)
+    let l = tab("l", pinned: true); let l1 = tab("l1", parent: l, pinned: true); let l2 = tab("l2", parent: l)
     FolderLayout.normalize(ws)
-    actions.toggleLock(l)
+    actions.togglePin(l)
     XCTAssertEqual(shown(), ["🔒a1", "🔒l1", "──", "+", "l", "l2", "a", "a2"], "its locked subpage stays above, the other goes with it")
     XCTAssertTrue(l2.parent === l)
     XCTAssertNil(l1.parent)
   }
 
-  func testAnUnlockedSubpageMadeAPageLeavesALockedFolder() {
-    let l = tab("l", locked: true); let l1 = tab("l1", parent: l); tab("a")
-    let f = folder("F", locked: true); put(l, in: f)
+  func testAnUnpinnedSubpageMadeAPageLeavesAPinnedFolder() {
+    let l = tab("l", pinned: true); let l1 = tab("l1", parent: l); tab("a")
+    let f = folder("F", pinned: true); put(l, in: f)
     XCTAssertEqual(l1.membership?.folderID, f.id, "a subpage is in its page's folder")
     actions.removeSubtab(l1)
     XCTAssertNil(l1.membership)
     XCTAssertEqual(shown(), ["🔒[F]", "🔒l", "──", "+", "l1", "a"])
   }
 
-  func testRepairLocksAFolderWhosePagesAreAllLocked() {
-    let a = tab("a", locked: true); let b = tab("b", locked: true); tab("c")
+  func testRepairPinsAFolderWhosePagesAreAllPinned() {
+    let a = tab("a", pinned: true); let b = tab("b", pinned: true); tab("c")
     let f = folder("F"); put(a, in: f); put(b, in: f)
     let empty = folder("Empty")
-    XCTAssertTrue(LockedSection.repair(ws, migrating: true))
-    XCTAssertTrue(f.isLocked)
-    XCTAssertFalse(empty.isLocked, "one without pages stays where it is")
+    XCTAssertTrue(PinnedSection.repair(ws, migrating: true))
+    XCTAssertTrue(f.isPinned)
+    XCTAssertFalse(empty.isPinned, "one without pages stays where it is")
     XCTAssertEqual(ws.folders.count, 2)
     XCTAssertEqual(shown(), ["🔒[F]", "🔒a", "🔒b", "──", "+", "c", "[Empty]", "drop[Empty]"])
   }
 
-  func testRepairSplitsAFolderHoldingBothIntoItAndALockedTwin() {
-    let a = tab("a", locked: true); let b = tab("b"); let c = tab("c", locked: true); let d = tab("d"); let e = tab("e", locked: true)
+  func testRepairSplitsAFolderHoldingBothIntoItAndAPinnedTwin() {
+    let a = tab("a", pinned: true); let b = tab("b"); let c = tab("c", pinned: true); let d = tab("d"); let e = tab("e", pinned: true)
     let f = folder("Work", dividers: ["Docs", "Refs"])
     f.icon = "💼"
     put(a, in: f); put(b, in: f); put(c, in: f, 0); put(d, in: f, 0); put(e, in: f, 1)
     let refs = f.dividers[1]
-    XCTAssertTrue(LockedSection.repair(ws, migrating: true))
+    XCTAssertTrue(PinnedSection.repair(ws, migrating: true))
     FolderLayout.normalize(ws)
-    let twin = try! XCTUnwrap(ws.folder(withID: LockedSection.twinID(of: f.id)))
-    XCTAssertTrue(twin.isLocked)
-    XCTAssertFalse(f.isLocked)
+    let twin = try! XCTUnwrap(ws.folder(withID: PinnedSection.twinID(of: f.id)))
+    XCTAssertTrue(twin.isPinned)
+    XCTAssertFalse(f.isPinned)
     XCTAssertEqual(twin.name, "Work")
     XCTAssertEqual(twin.icon, "💼")
     XCTAssertEqual(shown(), ["🔒[Work]", "🔒a", "-Docs", "🔒c", "-Refs", "🔒e", "──", "+", "[Work]", "b", "-Docs", "d"])
     XCTAssertTrue(twin.dividers.contains(refs), "a divider with only locked pages goes over as it is")
     XCTAssertEqual(f.dividers.map(\.name), ["Docs"])
-    XCTAssertEqual(twin.divider(withID: LockedSection.twinID(of: f.dividers[0].id))?.name, "Docs", "one holding both gets a twin")
+    XCTAssertEqual(twin.divider(withID: PinnedSection.twinID(of: f.dividers[0].id))?.name, "Docs", "one holding both gets a twin")
     // Again (the same update on another Mac, synced here): nothing more.
-    XCTAssertFalse(LockedSection.repair(ws, migrating: true))
+    XCTAssertFalse(PinnedSection.repair(ws, migrating: true))
     XCTAssertEqual(ws.folders.count, 2)
   }
 
   func testTheTwinsIdIsTheSameOnEveryMacAndNeverTheFoldersOwn() {
     let id = UUID()
-    XCTAssertEqual(LockedSection.twinID(of: id), LockedSection.twinID(of: id))
-    XCTAssertNotEqual(LockedSection.twinID(of: id), id)
-    XCTAssertNotEqual(LockedSection.twinID(of: LockedSection.twinID(of: id)), id, "a twin's twin isn't the folder again")
-    XCTAssertNotEqual(LockedSection.twinID(of: UUID()), LockedSection.twinID(of: id))
+    XCTAssertEqual(PinnedSection.twinID(of: id), PinnedSection.twinID(of: id))
+    XCTAssertNotEqual(PinnedSection.twinID(of: id), id)
+    XCTAssertNotEqual(PinnedSection.twinID(of: PinnedSection.twinID(of: id)), id, "a twin's twin isn't the folder again")
+    XCTAssertNotEqual(PinnedSection.twinID(of: UUID()), PinnedSection.twinID(of: id))
   }
 
-  func testRepairTakesAnUnlockedPageOutOfALockedFolder() {
-    let l = tab("l", locked: true); let a = tab("a"); tab("b")
-    let f = folder("F", locked: true); put(l, in: f); put(a, in: f)
-    XCTAssertTrue(LockedSection.repair(ws, migrating: true))
+  func testRepairTakesAnUnpinnedPageOutOfAPinnedFolder() {
+    let l = tab("l", pinned: true); let a = tab("a"); tab("b")
+    let f = folder("F", pinned: true); put(l, in: f); put(a, in: f)
+    XCTAssertTrue(PinnedSection.repair(ws, migrating: true))
     XCTAssertNil(a.membership)
     FolderLayout.normalize(ws)
     XCTAssertEqual(shown(), ["🔒[F]", "🔒l", "──", "+", "a", "b"])
   }
 
   func testRepairingEveryWorkspaceRecordsTheChanges() {
-    let a = tab("a", locked: true)
+    let a = tab("a", pinned: true)
     let f = folder("F"); put(a, in: f)
     _ = library.changeLog.drain()
-    actions.repairLockedSections(migrating: true)
-    XCTAssertTrue(f.isLocked)
+    actions.repairPinnedSections(migrating: true)
+    XCTAssertTrue(f.isPinned)
     XCTAssertTrue(library.changeLog.drain().folders.contains(f), "saved and synced like a change made by hand")
   }
 
   // MARK: Storage
 
-  func testAFoldersLockIsSavedAndSynced() {
-    let f = folder("F", locked: true)
-    XCTAssertTrue(SessionStore.record(for: f, in: ws).locked)
+  func testAFoldersPinIsSavedAndSynced() {
+    let f = folder("F", pinned: true)
+    XCTAssertTrue(SessionStore.record(for: f, in: ws).pinned)
     let restored = SessionStore.folders([SessionStore.record(for: f, in: ws)], dividers: [:])
-    XCTAssertEqual(restored.first?.isLocked, true)
+    XCTAssertEqual(restored.first?.isPinned, true)
     XCTAssertEqual(LiveSyncRecords.folderRecord(f, in: library)?["locked"]?.bool, true)
   }
 }

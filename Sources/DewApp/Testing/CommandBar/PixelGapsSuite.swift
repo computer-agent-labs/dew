@@ -44,7 +44,7 @@ final class PixelGapsSuites: E2ESuiteProvider {
           ("sign-in", .signIn),
           ("spinner-migration", .spinner(.migration)),
           ("spinner-resetting", .spinner(.resetting)),
-          ("spinner-locked-pages", .spinner(.migratingLockedPages)),
+          ("spinner-locked-pages", .spinner(.migratingPinnedPages)),
           ("clear-tabs", .clearTabs),
           // Its 22 pt title is 218.5 pt wide: one line in a 220 pt column (the AppKit card measured 216).
           ("preferences-changed", .sensitiveOperation(AlertCatalogue.preferencesChangedQuestion(env: env))),

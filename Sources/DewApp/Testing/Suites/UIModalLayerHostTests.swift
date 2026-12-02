@@ -32,12 +32,12 @@ extension UISuites {
       try await ctx.clickRow(d, w, page)
       let b = try await ctx.readyBrowser(d, w, page, fixtureReady: false)
       try await ctx.loadFixture(b, "/popup/links.html")
-      tab.locked = true
-      tab.lockedURL = tab.url
+      tab.pinned = true
+      tab.pinnedURL = tab.url
       let mode = system.env.shortcuts.mappingMode
       ctx.onCleanup {
         system.env.setMappingMode(mode)
-        tab.locked = false
+        tab.pinned = false
         if case .popup(let handle, _)? = app.cards.top { app.runtime.closePopup(handle); app.cards.topList.dismissPopup(browserID: handle.id) }
         while app.cards.top != nil { app.cards.topList.dismiss() }
       }
@@ -184,7 +184,7 @@ extension UISuites {
 
       // 6. A page's prompt() card in the same layer takes the keys from the page.
       try await ctx.waitUntil("the page is whole (prompt)", timeout: 3) { whole() }
-      tab.locked = false
+      tab.pinned = false
       b.focusContent()
       _ = try await ctx.js(b, "setTimeout(function () { var a = prompt('Name?', ''); document.title = 'Answered ' + a; }, 0), true")
       start = counts()

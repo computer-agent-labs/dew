@@ -45,7 +45,7 @@ extension BrowserActions {
   public func stagePracticePages(in workspace: Workspace, needsFrontPage: Bool,
                                  pages: [PlaygroundPages.Page]) -> [BrowserTab] {
     hints.automated {
-      let baseIndex = LockedSection.isEnabled ? LockedSection.boundaryIndex(in: workspace) : 0
+      let baseIndex = PinnedSection.isEnabled ? PinnedSection.boundaryIndex(in: workspace) : 0
       var insertOffset = 0
       var staged: [BrowserTab] = []
       for page in pages {

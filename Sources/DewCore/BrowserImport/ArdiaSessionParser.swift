@@ -7,7 +7,7 @@ import Foundation
 /// What Ardia calls a profile is Arc's space: a name, an icon and its own sidebar, its data in an engine profile folder
 /// (`Default` for the profile `default`, else `Profile <id>`; `dataId` names another profile's folder when several
 /// share one, as Ardia's import of Arc's spaces makes). So the profiles whose folder is the one being imported become
-/// workspaces, in Ardia's order: pinned rows → locked pages, pinned groups → locked folders (a group in a group a
+/// workspaces, in Ardia's order: pinned rows → pinned pages, pinned groups → pinned folders (a group in a group a
 /// divider, by its path), open tabs → pages, open groups → folders, the last pane of a split view → the side page.
 /// Top Apps tiles (Arc's favorites) → favorites: those of the profile that owns the folder and of the profiles sharing
 /// Top Apps with it (Ardia mirrors them into each, `pinKey` naming the original), once each; a tile folder's tiles
@@ -182,7 +182,7 @@ public enum ArdiaSessionParser {
         let isRow = item.pin == "row" || item.groupID.map { groups[$0]?["pinned"] as? Bool == true } == true
         // A pin shows in every window the profile has open: once is enough.
         if isRow, !seenPins.insert(item.key).inserted { continue }
-        guard var tab = sessionTab(item, locked: isRow, folders: path.names) else { continue }
+        guard var tab = sessionTab(item, pinned: isRow, folders: path.names) else { continue }
         tab.folderIsUnnamed = path.unnamed
         if isRow { pinned.append(tab) } else { open.append(tab) }
       }
@@ -205,12 +205,12 @@ public enum ArdiaSessionParser {
   /// A pin opens at its pinned address, as Ardia brings it back; an open tab at its page. A pin that had moved on from
   /// its address leaves that page's title behind (the page names itself once it loads); a custom name stays. Nil for a
   /// page Dew can't open.
-  private static func sessionTab(_ item: Entry, locked: Bool = true, folders: [String]) -> ImportedSessionTab? {
+  private static func sessionTab(_ item: Entry, pinned: Bool = true, folders: [String]) -> ImportedSessionTab? {
     let address = item.pin != nil ? (item.pinnedURL ?? item.url) : item.url
     guard BrowserImporter.isImportableURL(address), let url = URL(string: address) else { return nil }
     let title = item.title.isEmpty || address != item.url ? nil : item.title
     return ImportedSessionTab(url: url, title: title, overriddenTitle: item.customTitle,
-                              locked: locked, folders: folders, displayInSideView: item.side)
+                              pinned: pinned, folders: folders, displayInSideView: item.side)
   }
 
   /// The deepest group holding `tabID` (a group's tabs include those of the groups inside it).

@@ -6,7 +6,7 @@ import XCTest
 /// through, and the rows that carry it.
 @MainActor
 final class CommandIconTests: XCTestCase {
-  private let lock = CommandID.lockMainPage
+  private let lock = CommandID.pinMainPage
   private let rename = CommandID.renameMainPage
 
   func testTokensReadAndWriteBack() {

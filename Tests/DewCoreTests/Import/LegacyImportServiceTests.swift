@@ -11,13 +11,13 @@ final class LegacyImportServiceTests: XCTestCase {
                              pinnedExtensionIDs: ["a", "b", "c", "d"], activeExtensionIDs: [], primaryTabID: child, secondaryTabID: side,
                              isSharedWithMe: false, tabs: [
                               LegacyTab(id: parent, url: "https://a.com", title: "A", overriddenTitle: nil, faviconURL: nil,
-                                        displayInSideView: false, isShared: false, locked: true, lockedURL: "https://a.com",
+                                        displayInSideView: false, isShared: false, pinned: true, pinnedURL: "https://a.com",
                                         collapseChildren: false, parentID: nil, list: .primary),
                               LegacyTab(id: child, url: "https://a.com/1", title: "A1", overriddenTitle: "Mine", faviconURL: nil,
-                                        displayInSideView: false, isShared: false, locked: false, lockedURL: nil,
+                                        displayInSideView: false, isShared: false, pinned: false, pinnedURL: nil,
                                         collapseChildren: false, parentID: parent, list: .primary),
                               LegacyTab(id: side, url: "https://s.com", title: "S", overriddenTitle: nil, faviconURL: nil,
-                                        displayInSideView: true, isShared: false, locked: false, lockedURL: nil,
+                                        displayInSideView: true, isShared: false, pinned: false, pinnedURL: nil,
                                         collapseChildren: false, parentID: nil, list: .side)
                              ])
     let archived = LegacyWorkspace(id: UUID(), title: "Old", icon: "📦", iconURL: nil, isPrivate: false, separateCookies: false,
@@ -54,7 +54,7 @@ final class LegacyImportServiceTests: XCTestCase {
     XCTAssertEqual(ws.tabs[1].parent?.title, "A")
     XCTAssertEqual(ws.primaryTab?.title, "A1")
     XCTAssertEqual(ws.secondaryTab?.title, "S")
-    XCTAssertTrue(ws.tabs[0].locked)
+    XCTAssertTrue(ws.tabs[0].pinned)
     XCTAssertTrue(library.currentWorkspace === ws)
     XCTAssertEqual(library.archivedWorkspaces.first?.title, "Old")
     XCTAssertEqual(library.pagePreference(for: URL(string: "https://meet.google.com/x"))?.camera, .always)

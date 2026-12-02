@@ -58,8 +58,8 @@ final class GuidePlayer {
   var isFinishing: Bool { isPlaying && card.finished }
   /// What the card says now (read by the E2E tests).
   var cardNote: String { card.note }
-  /// The step is being passed because it was already so ("This page is already locked"): if that stops being so before
-  /// it moves on (a click on the lock unlocked the page), the step is back on.
+  /// The step is being passed because it was already so ("This page is already pinned"): if that stops being so before
+  /// it moves on (a click on the lock unpinned the page), the step is back on.
   private var passingAsAlready = false
   /// The note the card shows, as written (with `{overrideKey}`): a step's, or its `already`.
   private var shownNote = ""
@@ -196,11 +196,11 @@ final class GuidePlayer {
     // isn't run (it would leave Lazy Search open for nothing).
     let condition = try? GuideCondition.parse(step.until).get()
     let before = state()
-    // A page already locked: Keep a page's lock step says so instead of asking for the click that would unlock it.
-    let alreadyLocked = condition == .pageLocked && before.frontPageLocked
-    if let condition, alreadyLocked || before.alreadyDone(condition, isShown: { self.locate($0) != nil }) {
+    // A page already pinned: Keep a page's lock step says so instead of asking for the click that would unlock it.
+    let alreadyPinned = condition == .pagePinned && before.frontPagePinned
+    if let condition, alreadyPinned || before.alreadyDone(condition, isShown: { self.locate($0) != nil }) {
       start = before
-      passingAsAlready = alreadyLocked
+      passingAsAlready = alreadyPinned
       if let already = step.already { shownNote = already; card.note = noteText(already) }
       card.done = true
       // Long enough to read a note that says it's already so.
@@ -248,8 +248,8 @@ final class GuidePlayer {
       return
     }
     let step = guide.steps[stepIndex]
-    // The page was unlocked while the card said it was already locked: the lock step is back, waiting for a lock.
-    if passingAsAlready, let env, !(app.mainPaneTab?.locked ?? false) {
+    // The page was unpinned while the card said it was already pinned: the lock step is back, waiting for a lock.
+    if passingAsAlready, let env, !(app.mainPaneTab?.pinned ?? false) {
       passingAsAlready = false
       doneAt = nil
       card.done = false
@@ -350,7 +350,7 @@ final class GuidePlayer {
     let front = app.mainPaneTab
     state.frontPage = front?.id.uuidString
     state.frontPageAddress = front?.url?.absoluteString
-    state.frontPageLocked = front?.locked ?? false
+    state.frontPagePinned = front?.pinned ?? false
     // The right panel shows a page (Dew Agent's chat, the cheat sheet and extensions use it too).
     state.sidePageOpen = app.rightPanel.showing && app.rightPanel.sideViewType == .sideWebView
     state.sidePageFilled = app.splitScreenShowsSideTab

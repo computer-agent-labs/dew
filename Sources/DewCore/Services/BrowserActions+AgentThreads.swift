@@ -165,7 +165,7 @@ extension BrowserActions {
       guard let made = createTab(in: hub, url: NativePages.liveURL) else { return nil }
       wall = made
     }
-    if let stray, stray !== wall { removeTab(stray, userInitiated: false, canUndo: false, showLockWarning: false) }
+    if let stray, stray !== wall { removeTab(stray, userInitiated: false, canUndo: false, showPinWarning: false) }
     let splitOpen = hub.secondaryTab != nil && hub === library.currentWorkspace
       && fx.rightPanelShown.map { $0.showing && $0.view == .sideWebView } == true
     if let side = hub.secondaryTab { setBesideInHub(side, false, in: hub) }

@@ -13,10 +13,10 @@ enum TabListDividerView {
   static func height(atTop: Bool) -> CGFloat { TabListRowMetrics.dividerHeight(atTop: atTop) }
 }
 
-/// `LockDropAreaView.height(width:)` (Rows/TabListRowsViews.swift): "Drop here to lock" in its outline.
-enum LockDropAreaView {
+/// `PinDropAreaView.height(width:)` (Rows/TabListRowsViews.swift): "Drop here to lock" in its outline.
+enum PinDropAreaView {
   static func height(width: CGFloat, explains: Bool = false) -> CGFloat {
-    TabListRowMetrics.lockDropAreaHeight(width: width, explains: explains)
+    TabListRowMetrics.pinDropAreaHeight(width: width, explains: explains)
   }
 }
 

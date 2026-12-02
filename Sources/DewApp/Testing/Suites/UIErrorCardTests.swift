@@ -166,14 +166,14 @@ extension UISuites {
       }
       ctx.expect(app.preferences.colorScheme == themeBefore, "the theme setting itself is not touched")
       // The rows are found the same with Classic sidebar on or off (the other sidebar layout).
-      let lockedBefore = app.preferences.lockedSectionForTests
-      ctx.onCleanup { app.preferences.lockedSectionForTests = lockedBefore }
-      let lockedNow = LockedSection.isEnabled
-      app.preferences.lockedSectionForTests = !lockedNow
-      ctx.expect(LockedSection.isEnabled != lockedNow, "the sidebar's layout switched")
+      let pinnedBefore = app.preferences.pinnedSectionForTests
+      ctx.onCleanup { app.preferences.pinnedSectionForTests = pinnedBefore }
+      let pinnedNow = PinnedSection.isEnabled
+      app.preferences.pinnedSectionForTests = !pinnedNow
+      ctx.expect(PinnedSection.isEnabled != pinnedNow, "the sidebar's layout switched")
       await ctx.sleep(0.6)
       ctx.expect(app.raccoonLayer?.rowsOnScreenNow() == 3, "with the other sidebar layout both rows are still found on screen")
-      app.preferences.lockedSectionForTests = lockedBefore
+      app.preferences.pinnedSectionForTests = pinnedBefore
       await ctx.sleep(0.6)
       ctx.expect(app.raccoonLayer?.rowsOnScreenNow() == 3, "and back again")
       // The whole page area under the top bar, as the card had it.

@@ -81,7 +81,7 @@ final class DewSetupSuites: E2ESuiteProvider {
         let recipes = try ctx.unwrap(app.library.workspaces.first { $0.title == "Recipes" }, "Recipes")
         ctx.expect(one.title == "Work" && one.icon == "💼", "window 1 is Work 💼")
         ctx.expect(app.library.archivedWorkspaces.contains(two), "window 2, left empty, is archived")
-        ctx.expect(one.tabs.first?.locked == true, "the standup notes are locked at the top")
+        ctx.expect(one.tabs.first?.pinned == true, "the standup notes are locked at the top")
         ctx.expect(one.folders.contains { $0.name == "Reviews" && FolderLayout.pages(in: $0).count == 4 }, "a Reviews folder with the 4 PRs")
         ctx.expect(trip.tabs.count == 4 && recipes.tabs.count == 3, "4 trip pages, 3 recipes")
         let order = app.library.workspaces.filter { [one, trip, recipes].contains($0) }
@@ -95,7 +95,7 @@ final class DewSetupSuites: E2ESuiteProvider {
         let undone = app.undoStack.undo()
         ctx.expect(undone == "Setup", "⌘Z undoes the setup (got \(undone ?? "nothing"))")
         await ctx.sleep(0.5)
-        ctx.expect(one.title == titleBefore && one.icon == iconBefore && one.folders.isEmpty && !(one.tabs.first?.locked ?? true),
+        ctx.expect(one.title == titleBefore && one.icon == iconBefore && one.folders.isEmpty && !(one.tabs.first?.pinned ?? true),
                    "window 1 as it was: its name, no folder, nothing locked")
         ctx.expect(app.library.workspaces.contains(two) && two.tabs.count == 4, "window 2 back with its 4 pages")
         ctx.expect(!app.library.workspaces.contains(trip) && !app.library.workspaces.contains(recipes), "setup's workspaces gone")

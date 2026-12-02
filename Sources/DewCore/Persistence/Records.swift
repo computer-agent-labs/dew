@@ -37,19 +37,19 @@ public struct FolderRecord: Codable, Sendable, Equatable, FetchableRecord, Persi
   /// `FolderAnchor`: where it shows while it has no pages.
   public var anchorBefore: String?
   public var anchorAfter: String?
-  /// `PageFolder.isLocked`: in the Locked section (since `v10-locked-section`).
-  public var locked: Bool = false
+  /// `PageFolder.isPinned`: in the Pinned section (since `v10-locked-section`).
+  public var pinned: Bool = false
 
   public init(id: String, workspaceId: String, sortKey: Double, name: String, icon: String? = nil, collapsed: Bool = false,
-              anchorBefore: String? = nil, anchorAfter: String? = nil, locked: Bool = false) {
+              anchorBefore: String? = nil, anchorAfter: String? = nil, pinned: Bool = false) {
     self.id = id; self.workspaceId = workspaceId; self.sortKey = sortKey; self.name = name; self.icon = icon; self.collapsed = collapsed
-    self.anchorBefore = anchorBefore; self.anchorAfter = anchorAfter; self.locked = locked
+    self.anchorBefore = anchorBefore; self.anchorAfter = anchorAfter; self.pinned = pinned
   }
 
   // Its columns: a property renamed in code keeps its key.
   enum CodingKeys: String, CodingKey {
     case id, workspaceId, sortKey, name, icon, collapsed, anchorBefore, anchorAfter
-    case locked = "locked"
+    case pinned = "locked"
   }
 }
 
@@ -83,8 +83,8 @@ public struct TabRecord: Codable, Sendable, Equatable, FetchableRecord, Persista
   public var overriddenTitle: String?
   public var faviconURL: String?
   public var displayInSideView: Bool
-  public var locked: Bool
-  public var lockedURL: String?
+  public var pinned: Bool
+  public var pinnedURL: String?
   public var collapseChildren: Bool
   public var lastAccessed: Date?
   public var createdAt: Date
@@ -102,8 +102,8 @@ public struct TabRecord: Codable, Sendable, Equatable, FetchableRecord, Persista
   // Its columns: a property renamed in code keeps its key.
   enum CodingKeys: String, CodingKey {
     case id, workspaceId, sortKey, parentId, url, title, overriddenTitle, faviconURL, displayInSideView, collapseChildren, lastAccessed, createdAt, dewAgentReport, folderId, dividerId, overriddenTitleAddress, overriddenTitleFromVisit, attachedTo
-    case locked = "locked"
-    case lockedURL = "lockedURL"
+    case pinned = "locked"
+    case pinnedURL = "lockedURL"
   }
 }
 
@@ -549,8 +549,8 @@ public enum AppStateKey {
   /// then doesn't run the data half again for the logins (`DewBackend.sigmaOSLoginsImported`).
   public static let legacyLoginsMarker = "legacyImport.loginsRead"
   public static let didSeedDefaultWorkspace = "didSeedDefaultWorkspace"
-  /// Set once this Mac's data has been put right for the Locked section (`BrowserActions.repairLockedSections`).
-  public static let didMigrateLockedSection = "didMigrateLockedSection"
+  /// Set once this Mac's data has been put right for the Pinned section (`BrowserActions.repairPinnedSections`).
+  public static let didMigratePinnedSection = "didMigrateLockedSection"
   /// Set once this Mac's tags have been put on Shelves (`TagShelves`, `AppServices.settleTagShelves`).
   public static let didShelveTags = "didShelveTags"
 }
@@ -575,9 +575,9 @@ public struct FavoriteRecord: Codable, Sendable, Equatable, FetchableRecord, Per
   public var originPreviousTabId: String?
   public var originParentTabId: String?
   public var originPreviousSiblingId: String?
-  /// A pinned page keeps its lock (and locked URL) for when it's unpinned.
-  public var locked: Bool
-  public var lockedURL: String?
+  /// A pinned page keeps its lock (and pinned URL) for when it's unpinned.
+  public var pinned: Bool
+  public var pinnedURL: String?
   public var dewAgentReport: String?
   /// `BrowserTab.overriddenTitleAddress` and `overriddenTitleFromVisit` (`v17-tab-title-from-visit`).
   public var overriddenTitleAddress: String? = nil
@@ -586,20 +586,20 @@ public struct FavoriteRecord: Codable, Sendable, Equatable, FetchableRecord, Per
   public init(id: String, scope: String? = nil, sortKey: Double = 0, url: String?, title: String?, overriddenTitle: String? = nil,
               faviconURL: String? = nil, lastAccessed: Date? = nil, createdAt: Date, originWorkspaceId: String? = nil,
               originPreviousTabId: String? = nil, originParentTabId: String? = nil, originPreviousSiblingId: String? = nil,
-              locked: Bool = false, lockedURL: String? = nil, dewAgentReport: String? = nil, overriddenTitleAddress: String? = nil,
+              pinned: Bool = false, pinnedURL: String? = nil, dewAgentReport: String? = nil, overriddenTitleAddress: String? = nil,
               overriddenTitleFromVisit: Bool = false) {
     self.id = id; self.scope = scope; self.sortKey = sortKey; self.url = url; self.title = title; self.overriddenTitle = overriddenTitle
     self.faviconURL = faviconURL; self.lastAccessed = lastAccessed; self.createdAt = createdAt
     self.originWorkspaceId = originWorkspaceId; self.originPreviousTabId = originPreviousTabId
     self.originParentTabId = originParentTabId; self.originPreviousSiblingId = originPreviousSiblingId
-    self.locked = locked; self.lockedURL = lockedURL; self.dewAgentReport = dewAgentReport
+    self.pinned = pinned; self.pinnedURL = pinnedURL; self.dewAgentReport = dewAgentReport
     self.overriddenTitleAddress = overriddenTitleAddress; self.overriddenTitleFromVisit = overriddenTitleFromVisit
   }
 
   // Its columns: a property renamed in code keeps its key.
   enum CodingKeys: String, CodingKey {
     case id, scope, sortKey, url, title, overriddenTitle, faviconURL, lastAccessed, createdAt, originWorkspaceId, originPreviousTabId, originParentTabId, originPreviousSiblingId, dewAgentReport, overriddenTitleAddress, overriddenTitleFromVisit
-    case locked = "locked"
-    case lockedURL = "lockedURL"
+    case pinned = "locked"
+    case pinnedURL = "lockedURL"
   }
 }

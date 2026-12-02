@@ -32,7 +32,7 @@ final class HeavySitesPerfSuites: E2ESuiteProvider {
     let start = e2eNowNs()
     for site in RealWorldSuites.heavyApps {
       if open.count == keepOpen, let tab = app.library.tab(withID: UUID(uuidString: open.removeFirst())!) {
-        app.actions.removeTab(tab, userInitiated: false, canUndo: false, showLockWarning: false)
+        app.actions.removeTab(tab, userInitiated: false, canUndo: false, showPinWarning: false)
         await ctx.sleep(1)
       }
       let before = E2EProcess.snapshot(), t0 = e2eNowNs()

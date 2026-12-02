@@ -1064,7 +1064,7 @@ extension CommandTrackSuites {
       ctx.expectEqual(handed, held, "every held key went to the bar's field")
 
       // ⌘T with a blank New Page already in the list reuses it (`newPageCommand`, through `goToTab`), where the rounds
-      // above each made a new one (Esc gives an unused one up). One the person locked stays when left, so it's there to
+      // above each made a new one (Esc gives an unused one up). One the person pinned stays when left, so it's there to
       // reuse. `goToTab` shows it on the turn after the key (its panes' refresh), not at once as a new one is: the
       // opening must still put that New Page in the bar's first commit. In a workspace of the test's own, regular or
       // incognito as the one it ran in, so ⌘T can't reuse (and the cleanup unlock and close) a blank New Page the
@@ -1078,7 +1078,7 @@ extension CommandTrackSuites {
             app.actions.goToWorkspace(home, userInitiated: false)
           }
           guard app.library.workspace(withID: own.id) === own else { return }
-          for tab in own.tabs where tab.locked { app.actions.toggleLock(tab, notify: false) }
+          for tab in own.tabs where tab.pinned { app.actions.togglePin(tab, notify: false) }
           app.actions.deleteWorkspace(own, undoable: false, userInitiated: false)
         }
         let ownPageID = await d.e2eCreateTab(url: try ctx.fixture("/keyboard/typing.html"), workspaceID: own.id.uuidString, parentID: nil,
@@ -1095,7 +1095,7 @@ extension CommandTrackSuites {
         }
         let kept = try ctx.unwrap(own.primaryTab, "⌘T's New Page")
         try ctx.require(kept.workspace === own, "⌘T's New Page is in the test's own workspace")
-        if !kept.locked { app.actions.toggleLock(kept, notify: false) }
+        if !kept.pinned { app.actions.togglePin(kept, notify: false) }
         await E2EInput.press(.escape, in: w)
         try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
 
@@ -1169,7 +1169,7 @@ extension CommandTrackSuites {
             app.actions.goToWorkspace(home, userInitiated: false)
           }
           guard app.library.workspace(withID: own.id) === own else { return }
-          for tab in own.tabs where tab.locked { app.actions.toggleLock(tab, notify: false) }
+          for tab in own.tabs where tab.pinned { app.actions.togglePin(tab, notify: false) }
           app.actions.deleteWorkspace(own, undoable: false, userInitiated: false)
         }
         let startID = await d.e2eCreateTab(url: try ctx.fixture("/tab", ["n": "rapid reuse start"]), workspaceID: own.id.uuidString,
@@ -1189,7 +1189,7 @@ extension CommandTrackSuites {
         }
         let kept = try ctx.unwrap(own.primaryTab, "⌘T's New Page")
         try ctx.require(kept.workspace === own, "⌘T's New Page is in the test's own workspace")
-        if !kept.locked { app.actions.toggleLock(kept, notify: false) }
+        if !kept.pinned { app.actions.togglePin(kept, notify: false) }
         await E2EInput.press(.escape, in: w)
         try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
 

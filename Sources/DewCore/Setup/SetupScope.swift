@@ -14,7 +14,7 @@ import Foundation
 /// hold for one setup: `resolve` finds the same objects again when the plan comes back, and a page closed meanwhile is
 /// simply gone.
 ///
-/// Bookmarks too, read for the workspaces, folders and locked pages they suggest: every page on Shelves with an
+/// Bookmarks too, read for the workspaces, folders and pinned pages they suggest: every page on Shelves with an
 /// http(s) address and no sign-in in it, on every shelf but Unsorted
 /// (the read-later list), whatever browser it came from, up to `maximumBookmarks` pages and `maximumBookmarkFolders`
 /// shelves and folders, shelves in their order, depth first. `bf` a shelf or a folder on one, `b` a bookmark, in tree
@@ -57,7 +57,7 @@ public struct SetupScope {
     @MainActor public var address: String { isCopy ? host : SetupScope.address(of: page.url) }
   }
 
-  /// A site's loose pages (not locked, not in a folder) in one workspace: three or more.
+  /// A site's loose pages (not pinned, not in a folder) in one workspace: three or more.
   public struct Group {
     public let id: String
     public let workspaceID: String
@@ -195,7 +195,7 @@ public struct SetupScope {
                                openTwice: !key.isEmpty && (addresses[key] ?? 0) > 1, isCopy: copies.contains(page.id)))
         if let folder { folderPages[folder, default: []].append(pid) }
         if !host.isEmpty { knownHosts.insert(host) }
-        if folder == nil, !page.locked, !host.isEmpty {
+        if folder == nil, !page.pinned, !host.isEmpty {
           if looseByHost[host] == nil { hostOrder.append(host) }
           looseByHost[host, default: []].append(pid)
         }

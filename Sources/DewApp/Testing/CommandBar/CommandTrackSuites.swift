@@ -823,7 +823,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
 
-      // A login page in Peek (a locked page's target=_blank link): its page is a page of its own for saved logins, as a
+      // A login page in Peek (a pinned page's target=_blank link): its page is a page of its own for saved logins, as a
       // pop-up's is, and the list under its field shows over the Peek. (It went to Dew while drawn nowhere: the page held
       // ↑ ↓ ⏎ for a list nobody saw.)
       s.test("passwords: a login page in Peek lists the saved logins under its field, over the Peek, and ↓ moves through them",
@@ -840,18 +840,18 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let host = try ctx.unwrap(url.host(), "fixture host")
         try passwords.controller.store.save(host: host, username: "e2e-peek", password: "e2e-peek-pass", label: "")
         passwords.controller.storeDidChange()
-        let lockedOn = app.preferences.peekLockedPageLinks
-        app.preferences.peekLockedPageLinks = true
-        tab.locked = true
-        tab.lockedURL = tab.url
+        let pinnedOn = app.preferences.peekPinnedPageLinks
+        app.preferences.peekPinnedPageLinks = true
+        tab.pinned = true
+        tab.pinnedURL = tab.url
         @MainActor func peek() -> (any BrowserHandle)? {
           guard case .popup(let handle, _)? = app.modals.current, app.runtime.isPeek(handle) else { return nil }
           return handle
         }
         ctx.onCleanup {
           if let p = peek() { app.runtime.closePeek(p); app.modals.dismissPopup(browserID: p.id) }
-          tab.locked = false
-          app.preferences.peekLockedPageLinks = lockedOn
+          tab.pinned = false
+          app.preferences.peekPinnedPageLinks = pinnedOn
           try? passwords.controller.store.delete(host: host, username: "e2e-peek")
           passwords.controller.storeDidChange()
         }
@@ -2262,7 +2262,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
         ctx.givingBackEmptyHome(app: app)
-        // macOS 27's rule on any host: a locked folder stands in for the kept one.
+        // macOS 27's rule on any host: a pinned folder stands in for the kept one.
         let protects = ImportBrowser.macOSProtectsBrowserData
         ImportBrowser.macOSProtectsBrowserData = true
         ctx.onCleanup { ImportBrowser.macOSProtectsBrowserData = protects }
@@ -2349,7 +2349,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
         ctx.givingBackEmptyHome(app: app)
-        // Arc and Ardia aren't on macOS 27.2.1's list (`dataFolderIsProtected`): locked fixture folders (EACCES) stand in
+        // Arc and Ardia aren't on macOS 27.2.1's list (`dataFolderIsProtected`): pinned fixture folders (EACCES) stand in
         // for a rule Apple might add, through the same listing.
         let home = try SetupFixtureHome.make()
         try SetupFixtureHome.addArdia(to: home)
@@ -2382,7 +2382,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           importer.authorizeFolder = originalAuthorize
           try? FileManager.default.removeItem(at: home)
         }
-        let cases: [(browser: ImportBrowser, locked: [URL], panels: [URL])] = [
+        let cases: [(browser: ImportBrowser, pinned: [URL], panels: [URL])] = [
           // Both kept by rules of their own: the outer folder first (`StorableSidebar.json` is there), then User Data.
           (.arc, [arcData, arcApp], [arcApp, arcData]),
           // Only the engine's folder: `session.json` above it reads as before.
@@ -2392,7 +2392,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           let browser = row.browser
           try await ctx.step("\(browser.displayName): picked, its folder turned down → the heads-up, then one panel per folder") {
             asked = []
-            for folder in row.locked { try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path) }
+            for folder in row.pinned { try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path) }
             importer.presentImport()
             try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
             let flow = try ctx.unwrap(importer.currentFlow, "import flow")
@@ -3004,7 +3004,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
             try await ctx.waitUntil("closed", timeout: 5) { system.env.modals.modal == nil }
             let summary = try ctx.unwrap(flow.summary, "summary")
             ctx.expectEqual(summary.workspaces, 1, "the space → a workspace")
-            ctx.expectEqual(summary.lockedPages, 2 + max(0, 2 - free), "pinned → locked pages (+ favorites past the applet places)")
+            ctx.expectEqual(summary.pinnedPages, 2 + max(0, 2 - free), "pinned → locked pages (+ favorites past the applet places)")
             ctx.expectEqual(summary.favorites, min(2, free), "favorites → applets")
             let title = browser == .arc ? "Arc Work" : "Zen Work"
             let workspace = try ctx.unwrap(app.library.workspaces.first { $0.title == title }, "\(title) workspace")

@@ -1457,7 +1457,7 @@ extension UISuites {
         let mode = classic ? "Classic sidebar on" : "Classic sidebar off"
         app.setBoolPreference(.classicSidebar, classic)
         try await ctx.waitUntil("\(mode): its sidebar", timeout: 3) {
-          app.workspaceRow.isOn == !classic && app.preferences.lockedSectionEnabled == !classic && app.layout.sidebarVisible
+          app.workspaceRow.isOn == !classic && app.preferences.pinnedSectionEnabled == !classic && app.layout.sidebarVisible
         }
         for page in t.order {
           try await ctx.waitUntil("\(mode): a page row's element", timeout: 5) { Self.axElement(identifier: "tabRow.\(page)") != nil }

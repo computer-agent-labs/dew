@@ -49,7 +49,7 @@ enum SetupImport {
     return browser.bundleIdentifiers.lazy.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }.first
   }
 
-  /// What the picked browser brings, in the picture's order (favorites, workspaces, locked pages, folders), then what has
+  /// What the picked browser brings, in the picture's order (favorites, workspaces, pinned pages, folders), then what has
   /// no place in it. Counts are the scan's before the import and the result's after it.
   static func rows(_ flow: ImportFlow) -> [SetupImportRow] {
     guard let browser = flow.browser else { return [] }
@@ -63,7 +63,7 @@ enum SetupImport {
         let sidebar = flow.scan?.spaces
         let tabs = sidebar?.workspaces.flatMap(\.tabs) ?? []
         // The browser's own words (Ardia's profiles and Top Apps, Dia's pins, windows and tab groups), with what they land
-        // as in Dew. Dia has no pinned rows (its pins are the favorites), so no locked pages row.
+        // as in Dew. Dia has no pinned rows (its pins are the favorites), so no pinned pages row.
         let favorites = switch browser { case .zen: "Essentials"; case .ardia: "Top Apps"; case .dia: "Pins"; default: "Favorites" }
         let spaces = switch browser { case .ardia: "Profiles"; case .dia: "Windows"; default: "Spaces" }
         rows += [
@@ -72,8 +72,8 @@ enum SetupImport {
           SetupImportRow(id: "spaces", types: [.session], symbol: "square.stack.3d.up.fill", title: spaces, landsAs: "Workspaces",
                          count: landed(summary?.workspaces ?? 0, .session) ?? sidebar.map { format($0.workspaces.count) }, target: .workspaces),
           SetupImportRow(id: "pinned", types: [.session], symbol: "dew.pin.fill", title: "Pinned tabs", landsAs: "Pinned pages",
-                         count: landed(summary?.lockedPages ?? 0, .session) ?? sidebar.map { _ in format(tabs.filter(\.locked).count) },
-                         target: .lockedPages),
+                         count: landed(summary?.pinnedPages ?? 0, .session) ?? sidebar.map { _ in format(tabs.filter(\.pinned).count) },
+                         target: .pinnedPages),
           SetupImportRow(id: "folders", types: [.session], symbol: "folder.fill", title: browser == .dia ? "Tab groups" : "Folders",
                          landsAs: browser == .dia ? "Folders" : nil,
                          count: landed(summary?.folders ?? 0, .session)
@@ -118,7 +118,7 @@ enum SetupImport {
 
   /// A browser of windows and tabs (Chrome, Brave, Edge, Firefox, Safari …), told the way Arc's sidebar is, as clearly
   /// as Arc's or Dia's: its windows become workspaces, pinned
-  /// tabs locked pages, tab groups folders, a split view's second page a side page (`BrowserImporter.windowWorkspaces`).
+  /// tabs pinned pages, tab groups folders, a split view's second page a side page (`BrowserImporter.windowWorkspaces`).
   /// One tick for them all, as Arc's rows (one kind, `session`). Counted from the scan (`BrowserImportScan.windows`)
   /// before, from the result after; a row the browser has none of is left out once that's known (Pinned tabs and Tab
   /// groups show before the count, Split views only with some, and tab groups only where the browser has them).
@@ -130,14 +130,14 @@ enum SetupImport {
     let done = summary?.succeeded.contains(.session) == true
     // Known: counted before, or what came in after.
     func known(_ before: Int?, _ after: Int) -> Int? { done ? after : before }
-    let pinned = known(windows.map { _ in tabs.filter(\.locked).count }, summary?.lockedPages ?? 0)
+    let pinned = known(windows.map { _ in tabs.filter(\.pinned).count }, summary?.pinnedPages ?? 0)
     let groups = known(windows.map { ws in ws.reduce(0) { $0 + Set($1.tabs.compactMap(\.folders.first)).count } }, summary?.folders ?? 0)
     let splits = known(windows.map { _ in tabs.filter(\.displayInSideView).count }, summary?.sidePages ?? 0)
     var rows = [SetupImportRow(id: "tabs", types: [.session], symbol: "macwindow.on.rectangle", title: "Windows", landsAs: "Workspaces",
                                count: landed(summary?.workspaces ?? 0, .session) ?? windows.map { format($0.count) }, target: .workspaces)]
     if pinned != 0 {
       rows.append(SetupImportRow(id: "pinned", types: [.session], symbol: "dew.pin.fill", title: "Pinned tabs", landsAs: "Pinned pages",
-                                 count: pinned.map(format), target: .lockedPages))
+                                 count: pinned.map(format), target: .pinnedPages))
     }
     if browser.family == .chromium, groups != 0 {
       rows.append(SetupImportRow(id: "folders", types: [.session], symbol: "folder.fill", title: "Tab groups", landsAs: "Folders",

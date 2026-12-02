@@ -15,7 +15,7 @@ extension UISuites {
     s.test("drag: a page dragged 10 slots down a 50-page list makes the list's rows at most once a display frame, the drop's rows come before the release's first commit in the order shown, and a row clicked after opens its page",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")
       let app = try ctx.unwrap(adapter.app, "app state")
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")
@@ -38,7 +38,7 @@ extension UISuites {
       // The first page down to the 11th, or the lowest page above it whose row is wholly in view once the drag's rows are
       // in: while a page is dragged "Drop here to lock" and the Side drop area show too, and in an 892 pt window a lower
       // target is out of view (the 13th page's row was with the workspace column; the sidebar people have, with its
-      // Locked section and New Page rows over Main's pages, has the 11th's out too).
+      // Pinned section and New Page rows over Main's pages, has the 11th's out too).
       let picked = order[0]
 
       // Picked up, and held while the drag's rows come in and settle.

@@ -1403,7 +1403,7 @@ final class FavoriteEdgeTests: XCTestCase {
 
 @MainActor
 final class FavoriteEdgePersistenceTests: XCTestCase {
-  func testALockedPinnedPageKeepsItsLock() async throws {
+  func testAPinnedFavoriteKeepsItsPin() async throws {
     let db = try AppDatabase.inMemory()
     let library = BrowserLibrary()
     let store = SessionStore(database: db, library: library)
@@ -1412,13 +1412,13 @@ final class FavoriteEdgePersistenceTests: XCTestCase {
     let ws = Fixture.workspace("W", in: library)
     library.currentWorkspace = ws
     let p = Fixture.tab("https://a.com/home", title: "A", in: ws)
-    p.locked = true
-    p.lockedURL = URL(string: "https://a.com/home")
+    p.pinned = true
+    p.pinnedURL = URL(string: "https://a.com/home")
     XCTAssertTrue(actions.makeFavorite(p))
     store.flushSynchronously()
     let loaded = try SessionStore.loadLibrary(from: db)
     let favorite = try XCTUnwrap(loaded.favorites(in: .shared).first)
-    XCTAssertTrue(favorite.locked)
-    XCTAssertEqual(favorite.lockedURL?.absoluteString, "https://a.com/home")
+    XCTAssertTrue(favorite.pinned)
+    XCTAssertEqual(favorite.pinnedURL?.absoluteString, "https://a.com/home")
   }
 }

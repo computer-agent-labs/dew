@@ -282,7 +282,7 @@ public final class TabRuntime {
   /// Pages whose next child was opened by a click of the person's (`willOpen`'s `userGesture`, read once by
   /// `didOpenChild`): Tips count a link opened as a page of its own from here, with nothing watching the page.
   private var clickedOpens: Set<BrowserID> = []
-  /// The sign-in pop-ups a locked page's or a favorite's link opened (an identity provider's page, `/auth/google`):
+  /// The sign-in pop-ups a pinned page's or a favorite's link opened (an identity provider's page, `/auth/google`):
   /// followed as a Peek is, signed in, they close and their page is signed in.
   private var signInLinkPopups: Set<BrowserID> = []
   /// Peeks a link opened that haven't shown a page yet: one opened to sign in (at a sign-in link, or blank) and sent on
@@ -1763,7 +1763,7 @@ public final class TabRuntime {
   }
 
   /// A link the page of `browser` opens in a new page shows in Peek instead: a ⌘⌥-click on any page (Chromium 154 opens
-  /// it in split view, `.newWindow` here, where it went before Peek; ⇧-click still does); a link a favorite or a locked
+  /// it in split view, `.newWindow` here, where it went before Peek; ⇧-click still does); a link a favorite or a pinned
   /// page opens in a new page (target=_blank,
   /// `window.open`), each unless switched off in Preferences › External links. ⌘-click (or ⌘⇧-click) opens a page, on
   /// purpose. Not from a popup. A mini-window's page Peeks too, in its mini-window; its other new
@@ -1777,13 +1777,13 @@ public final class TabRuntime {
       return modifiers == [.command, .option]
     case .newForegroundTab:
       guard !modifiers.contains(.command) else { return false }
-      return source.isFavorite ? preferences.peekFavoriteLinks : source.locked && preferences.peekLockedPageLinks
+      return source.isFavorite ? preferences.peekFavoriteLinks : source.pinned && preferences.peekPinnedPageLinks
     default:
       return false
     }
   }
 
-  /// A plain click on a link to another site in a favorite or a locked page shows it in Peek instead of leaving the
+  /// A plain click on a link to another site in a favorite or a pinned page shows it in Peek instead of leaving the
   /// page. A link on the same site, a form, a script's navigation without a click, a modifier key held and a sign-in
   /// page (the site's own login, often on another domain) navigate normally; so do the off switches. In a mini-window
   /// too, its Peek shown there. A click through the site's own redirect (a search engine's or a forum's link tracker,
@@ -1791,7 +1791,7 @@ public final class TabRuntime {
   /// with the page as shown.
   private func peeksLinkClick(_ request: NavigationRequest, in browser: any BrowserHandle, source: BrowserTab) -> Bool {
     guard request.userGesture, request.transition == "link", !source.liveState.pendingDeletion,
-          source.isFavorite ? preferences.peekFavoriteLinks : source.locked && preferences.peekLockedPageLinks,
+          source.isFavorite ? preferences.peekFavoriteLinks : source.pinned && preferences.peekPinnedPageLinks,
           // Pointer action: link-peek
           linkClickModifiers().intersection([.command, .option, .shift, .control]).isEmpty,
           let from = SiteMatching.host(of: browser.state.url ?? source.url), let to = SiteMatching.host(of: request.url),
@@ -1905,7 +1905,7 @@ public final class TabRuntime {
   /// engine can, keeping their history (`discard`), else by closing their browser. Favorites keep theirs (they run like
   /// desktop apps).
   public func runSuspensionPass(now: Date = Date()) {
-    // The list may have changed since (a page moved, closed or opened next to the one on screen, the page locked).
+    // The list may have changed since (a page moved, closed or opened next to the one on screen, the page pinned).
     let next = nextUp().ids
     if next != nextUpTabIDs { nextUpTabIDs = next; schedulePageAfterClosing() }
     guard preferences.enableAutomaticPageSuspension else { return }
@@ -3586,7 +3586,7 @@ public final class TabRuntime {
       let sameSite = SiteMatching.host(of: browser.state.url ?? source.url).flatMap { from in
         SiteMatching.host(of: url).map { SiteMatching.sameSite(from, $0) } } ?? false
       if sameSite, LeftoverPages.isSignInLink(url), !LeftoverPages.startsProviderSignIn(url) {
-        // A locked page's or a favorite's own sign-in on its own site (Slack's, Gmail's "Add another account"): signed in
+        // A pinned page's or a favorite's own sign-in on its own site (Slack's, Gmail's "Add another account"): signed in
         // in place, as a plain click to it is, and the site sends the page back to its app.
         navigate(source, to: url)
         return .handled
@@ -3655,7 +3655,7 @@ public final class TabRuntime {
       followSignIn(child, openedBy: source, isPopup: false, followsOwnSite: true)
       presentPeek(child, for: source)
       openingPeeks.insert(registeredID(of: child))
-      // ⌘⌥-click (a favorite's or a locked page's own Peeks come as `.newForegroundTab`).
+      // ⌘⌥-click (a favorite's or a pinned page's own Peeks come as `.newForegroundTab`).
       if clicked, disposition == .newWindow || disposition == .newBackgroundTab { actions.hints.signal(.peekOpened) }
       return
     }
@@ -4267,8 +4267,8 @@ public final class TabRuntime {
       // Chromium's (a link within the same page, `#fragment`, isn't a next page: what's typed stays; a reload, even of
       // an address with a fragment, or a link to its own address without one is).
       // A sign-in or payment under way stays where it began (`EngineSwitchLock`), as with the switch on.
-      let (serial, locked) = webKitRouting.navigationStartsWhileOff(request, in: page)
-      if !locked, !request.isRedirect, EngineRouter.isWeb(request.url),
+      let (serial, pinned) = webKitRouting.navigationStartsWhileOff(request, in: page)
+      if !pinned, !request.isRedirect, EngineRouter.isWeb(request.url),
          EngineRouter.isReplayable(isMainFrame: true, method: request.method, hasBody: request.hasBody),
          !(request.transition != "reload" && request.url.fragment != nil && Self.samePage(request.url, browser.state.url)) {
         let url = request.url
@@ -4541,7 +4541,7 @@ public final class TabRuntime {
       actions.fx.present(toast: ActionToast(title: title, icon: icon))
       return
     }
-    guard let tab = tab(for: browser), !tab.liveState.pendingDeletion, !tab.locked, !tab.isFavorite,
+    guard let tab = tab(for: browser), !tab.liveState.pendingDeletion, !tab.pinned, !tab.isFavorite,
           !tab.liveState.keptAfterAppHandoff, leavingPages.insert(registeredID(of: browser)).inserted else { return }
     let current = browser.state.url
     Task { @MainActor [weak self, weak tab, weak browser] in
@@ -4576,7 +4576,7 @@ public final class TabRuntime {
   /// opened it (the page the person started from), if that's still there.
   private func removeReturningToOpener(_ tab: BrowserTab, opener: BrowserTab?) {
     let wasShown = visibleTabIDs.contains(tab.id)
-    actions.removeTab(tab, userInitiated: false, canUndo: true, showLockWarning: false)
+    actions.removeTab(tab, userInitiated: false, canUndo: true, showPinWarning: false)
     guard tab.liveState.pendingDeletion, wasShown, let opener, opener.workspace != nil, !opener.liveState.pendingDeletion else { return }
     actions.goToTab(opener)
   }
@@ -4745,7 +4745,7 @@ public final class TabRuntime {
       return
     }
     // The page the sign-in started from must still be there: else the signed-in page is the only one left.
-    guard let tab = tab(for: browser), !tab.liveState.pendingDeletion, !tab.locked, !tab.isFavorite,
+    guard let tab = tab(for: browser), !tab.liveState.pendingDeletion, !tab.pinned, !tab.isFavorite,
           let opener = tab.liveState.opener, opener.workspace != nil, !opener.liveState.pendingDeletion else { return }
     signInTrails[id] = nil
     closeLeftover(tab, returningTo: opener, toast: ActionToast(title: "Signed in", subtitle: "Back to \(opener.titleForTabRow)",

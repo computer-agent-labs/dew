@@ -13,7 +13,7 @@ extension UISuites {
     s.test("sidebar: a page made a subpage or a page of its own where it is draws its new depth: the command bar, a drag sideways on its row both ways, and a drop into the slot shown",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")

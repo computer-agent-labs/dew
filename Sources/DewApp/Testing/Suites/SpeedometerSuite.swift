@@ -35,7 +35,7 @@ final class SpeedometerSuites: E2ESuiteProvider {
     let t0 = e2eNowNs()
     let id = await d.e2eCreateTab(url: URL(string: url)!, workspaceID: workspace.id.uuidString, parentID: nil, select: true)
     let page = try ctx.unwrap(app.library.tab(withID: UUID(uuidString: id)!), "Speedometer page")
-    ctx.onCleanup { if !page.liveState.pendingDeletion { app.actions.removeTab(page, userInitiated: false, canUndo: false, showLockWarning: false) } }
+    ctx.onCleanup { if !page.liveState.pendingDeletion { app.actions.removeTab(page, userInitiated: false, canUndo: false, showPinWarning: false) } }
     try await ctx.waitUntil("the Speedometer page's browser", timeout: 10) { app.runtime.browser(for: page) != nil }
     let browser = try ctx.unwrap(app.runtime.browser(for: page), "browser")
     try await ctx.waitForJS(browser, "!!document.getElementById('result-number')", timeout: 60)

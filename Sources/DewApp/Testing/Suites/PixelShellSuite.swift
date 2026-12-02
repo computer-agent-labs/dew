@@ -1058,7 +1058,7 @@ enum PixelShell {
       await snap(r, "find-bar", "no-matches")
     }
 
-    // 8. Peek: open at rest over a locked page; a button hovered.
+    // 8. Peek: open at rest over a pinned page; a button hovered.
     s.test("shell: peek", timeout: 120, requires: [.shellDriver, .foreground, .fixtures, .realEngine, .captures]) { ctx in
       let r = try await rig(ctx)
       let system = try ctx.unwrap(r.app.commandSystem, "command system")
@@ -1066,12 +1066,12 @@ enum PixelShell {
       let page = try tab(r, tabs[0])
       let b = try await show(r, tabs[0])
       try await ctx.loadFixture(b, "/popup/links.html")
-      page.locked = true
-      page.lockedURL = page.url
+      page.pinned = true
+      page.pinnedURL = page.url
       let mode = system.env.shortcuts.mappingMode
       ctx.onCleanup {
         system.env.setMappingMode(mode)
-        page.locked = false
+        page.pinned = false
         if case .popup(let handle, _)? = r.app.modals.current { r.app.runtime.closePopup(handle); r.app.modals.dismissPopup(browserID: handle.id) }
       }
       system.env.setMappingMode(.modern)

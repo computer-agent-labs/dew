@@ -83,7 +83,7 @@ extension UISuites {
       try await PixelScreen.moveToTwoX(w, ctx)
       w.setContentSize(NSSize(width: 1200, height: 760))
       // As many of the person's own buttons as the top bar takes, beside Dew's built-ins in their SF Symbols.
-      let commands = Array(([.findText, .zoomIn, .lockMainPage, .newFolder] as [CommandID]).prefix(ButtonLayout.maxOwnButtons(in: .topBar)))
+      let commands = Array(([.findText, .zoomIn, .pinMainPage, .newFolder] as [CommandID]).prefix(ButtonLayout.maxOwnButtons(in: .topBar)))
       var layout = ButtonLayout.standard
       for c in commands { ctx.expect(layout.add(c, to: .topBar), "\(c.rawValue) fits in the top bar") }
       app.preferences.buttonLayout = layout

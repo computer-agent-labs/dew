@@ -14,7 +14,7 @@ extension UISuites {
     s.test("sidebar: the Side section follows Main, grows with its pages up to 70 % of the window, and while dragging works as Main: a drop area only when empty, Main's size unless Main fills the list, then with the icon on the bottom edge",
            requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")
       let app = try ctx.unwrap(adapter.app, "app state")
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")
@@ -177,7 +177,7 @@ extension UISuites {
       let pitch = Metrics.tabRowPitch
       // Main's rows while dragging: its label, "Drop here to lock", the hairline's, the New Page button, the pages; the
       // empty Side section is its label and its drop area.
-      let aboveMainsPages = TabListDividerView.height(atTop: true) + LockDropAreaView.height(width: 0)
+      let aboveMainsPages = TabListDividerView.height(atTop: true) + PinDropAreaView.height(width: 0)
         + WorkspaceActionsRow.rowHeight(atTop: false) + pitch
       let fitting = Int(((container.bounds.height - aboveMainsPages - TabListDividerView.height(atTop: false) - emptyDrop.height) / pitch).rounded(.down))
       let threshold = try await ctx.workspace(d, "SideThreshold", tree: (0...fitting).map { ("t\($0)", []) })

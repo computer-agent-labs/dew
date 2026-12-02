@@ -41,11 +41,11 @@ final class SetupTests: XCTestCase {
     if case .failure(let failure) = check(json, scope) { return failure.description }
     return ""
   }
-  /// The Main section as it shows: "[F]" a folder, "-D" a divider, "🔒a" a locked page, "a" a page.
+  /// The Main section as it shows: "[F]" a folder, "-D" a divider, "🔒a" a pinned page, "a" a page.
   private func shown(_ ws: Workspace) -> [String] {
     FolderLayout.entries(of: ws).flatMap { entry -> [String] in
       switch entry {
-      case .page(let family): return family.tabs.map { ($0.locked ? "🔒" : "") + ($0.titleForTabRow) }
+      case .page(let family): return family.tabs.map { ($0.pinned ? "🔒" : "") + ($0.titleForTabRow) }
       case .folder(let folder, let sections):
         return ["[\(folder.name)]"] + sections.flatMap { section -> [String] in
           (section.divider.map { ["-\($0.name)"] } ?? []) + section.families.flatMap { $0.tabs.map(\.titleForTabRow) }
@@ -67,7 +67,7 @@ final class SetupTests: XCTestCase {
     page("PR 2", "https://github.com/x/pull/2", in: w1)
     page("PR 3", "https://www.github.com/x/pull/3", in: w1)
     let mail = page("Mail", "https://mail.google.com", in: w1)
-    mail.locked = true
+    mail.pinned = true
     page("New", BrowserTab.newPageURL.absoluteString, in: w2)
     let sub = Fixture.tab("https://github.com/x/pull/1/files", title: "Files", in: w1, parent: a)
 
@@ -286,7 +286,7 @@ final class SetupTests: XCTestCase {
     for n in 1...4 { page("Essay \(n)", "https://essays.example/\(n)", in: w1).setMembership(FolderMembership(folderID: folder.id)) }
     let s = scope()
     let fid = s.folders[0].id
-    // A locked page listed again in items; an existing folder's id as a plain item; a bare site and an address as favorites;
+    // A pinned page listed again in items; an existing folder's id as a plain item; a bare site and an address as favorites;
     // six rules.
     let plan = """
       {"workspaces": [{"ws": "w1", "title": "Work", "locked": ["\(id(mail, in: s))"], "items": ["\(id(mail, in: s))", "\(fid)", "\(id(pr, in: s))"]}],
@@ -295,7 +295,7 @@ final class SetupTests: XCTestCase {
       """
     guard let change = change(plan, s) else { return }
     let work = change.workspaces[0]
-    XCTAssertEqual(work.locked, [mail], "locked, and not placed twice")
+    XCTAssertEqual(work.pinned, [mail], "locked, and not placed twice")
     XCTAssertEqual(work.entries.count, 2, "the folder and the PR")
     if case .folder(let f) = work.entries[0] { XCTAssertTrue(f.existing === folder) } else { XCTFail("the folder by its id") }
     XCTAssertEqual(change.favorites.first?.items.count, 2, "both sites as applets")

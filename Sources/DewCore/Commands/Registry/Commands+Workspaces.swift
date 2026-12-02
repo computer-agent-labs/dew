@@ -116,7 +116,7 @@ extension Commands {
 
       CommandDefinition(.clearWorkspace, row: { env in
         let workspace = env.context.currentWorkspace
-        // What Clear closes (`LockedSection.clearTargets`): not an unlocked subpage of a locked page, above the hairline.
+        // What Clear closes (`PinnedSection.clearTargets`): not an unpinned subpage of a pinned page, above the hairline.
         let clearable = workspace.map { env.context.clearablePageCount(inWorkspace: $0.id) > 0 } ?? false
         return CommandRow(title: "Clean up workspace", subtitle: workspace?.title, icon: .symbol("tornado"), disabled: !clearable,
                           category: .workspaces, keywords: "clear clean delete remove", priority: .medium)
@@ -164,7 +164,7 @@ public extension CommandEnvironment {
     let count = context.clearablePageCount(inWorkspace: workspace.id)
     modals.present(.sensitiveOperation(SensitiveOperation(
       title: "sweep sweep",
-      message: "**\(count.description + " page".pluralize(count: count))** in **\(IconText.titleWithIcon(workspace))** will be marked as done. \nDon't worry, pinned pages\(LockedSection.isEnabled ? " and everything above the line" : "") will be spared.",
+      message: "**\(count.description + " page".pluralize(count: count))** in **\(IconText.titleWithIcon(workspace))** will be marked as done. \nDon't worry, pinned pages\(PinnedSection.isEnabled ? " and everything above the line" : "") will be spared.",
       icon: .symbol("🧹"),
       buttons: [
         ModalButton(title: "Clean up", icon: .symbol("tornado"), style: .mainAction) { [weak self] in self?.context.clearWorkspace(workspace.id) },

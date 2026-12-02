@@ -175,7 +175,7 @@ extension UISuites {
   }
 
   /// What both tests open on: the row setting on, 14 more workspaces (so the open row is three lines deep over the page
-  /// rows), a workspace of 12 ink pages with long titles, the second and third locked, the first shown, the pointer off
+  /// rows), a workspace of 12 ink pages with long titles, the second and third pinned, the first shown, the pointer off
   /// the sidebar.
   @MainActor static func glassInkRig(_ ctx: E2EContext) async throws -> GlassRig {
     if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
@@ -198,17 +198,17 @@ extension UISuites {
     let urls = try titles.map { try ctx.fixture("/glass/ink.html", ["t": $0]) }
     let tree = try await ctx.workspace(d, "Ink", tree: titles.indices.map { ("p\($0)", []) }, urls: urls)
     let first = tree["p0"]
-    // Two pages locked: page rows right under the open row. With nothing locked, "Drop here to
+    // Two pages pinned: page rows right under the open row. With nothing pinned, "Drop here to
     // lock" is the first row there, with no page's text in it, and pushes the shown page's tinted row
     // onto the row's lower edge, where its shadow is measured. Not the shown page (its tint would ring the pouring
     // shape at the list's top), and two, so the row's edge lies over New Page with the shown page's tint below the bands.
-    let locked = try ["p1", "p2"].map { name in
+    let pinned = try ["p1", "p2"].map { name in
       try ctx.unwrap(UUID(uuidString: tree[name]).flatMap { app.library.tab(withID: $0) }, name)
     }
-    for tab in locked where !tab.locked { app.actions.toggleLock(tab, notify: false) }
+    for tab in pinned where !tab.pinned { app.actions.togglePin(tab, notify: false) }
     let list = try ctx.unwrap(app.dragController.tabList, "tab list")
     try await ctx.waitUntil("two pages locked, the lock drop area gone", timeout: 3) {
-      locked.allSatisfy(\.locked) && !list.rows.contains { $0.debugID == "lockDrop" }
+      pinned.allSatisfy(\.pinned) && !list.rows.contains { $0.debugID == "lockDrop" }
     }
     await E2EInput.settle(0.3)   // the rows slid into place: the first page's row is clicked where it's drawn
     // The rows again after the row setting changed the sidebar (12 pages: `workspace` waits for each to be laid out).

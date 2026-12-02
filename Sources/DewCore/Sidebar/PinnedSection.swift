@@ -1,54 +1,54 @@
 import Foundation
 
-/// The Locked section: locked pages get their own section above the hairline, so Tidy and Clear act only on the pages
-/// below, and folders can go in it too. A workspace's Main list shows, top to bottom, the Locked section (its
-/// locked pages, each with its subpages, and its locked folders, `PageFolder.isLocked`), the hairline with Tidy and
+/// The Pinned section: pinned pages get their own section above the hairline, so Tidy and Clear act only on the pages
+/// below, and folders can go in it too. A workspace's Main list shows, top to bottom, the Pinned section (its
+/// pinned pages, each with its subpages, and its pinned folders, `PageFolder.isPinned`), the hairline with Tidy and
 /// Clear, the New Page button, and the rest.
 ///
-/// The rule: a Main page that isn't a subpage is above the hairline exactly when it's locked, and a subpage is where
-/// its page is. So a page locked goes up, one unlocked comes down, a page dropped on one side takes that side's lock,
-/// and every page of a locked folder is locked (`BrowserActions.setLocked`). `Workspace.tabs` keeps that order
+/// The rule: a Main page that isn't a subpage is above the hairline exactly when it's pinned, and a subpage is where
+/// its page is. So a page pinned goes up, one unpinned comes down, a page dropped on one side takes that side's lock,
+/// and every page of a pinned folder is pinned (`BrowserActions.setPinned`). `Workspace.tabs` keeps that order
 /// (`FolderLayout.normalize`), so the next page, sync and the `dew` CLI follow what shows. The Side section has no
 /// line and nothing pinned: a side page can't be pinned (`canPin`), and one that goes to Side lets go of its pin. A
-/// pair is pinned through its main page: its row goes to the Locked section with both halves.
+/// pair is pinned through its main page: its row goes to the Pinned section with both halves.
 @MainActor
-public enum LockedSection {
-  /// Whether the entry shows above the hairline: a locked folder, or a locked page outside folders.
+public enum PinnedSection {
+  /// Whether the entry shows above the hairline: a pinned folder, or a pinned page outside folders.
   /// Off while Classic sidebar is on (Settings › Advanced › Experimental), which turns both features off: nothing here
-  /// applies, and the sidebar is as it is without the Locked section. No line splits the
-  /// list, locked pages stay where they are ("Keep locked pages on top" orders them as it did, `LockedTabOrdering`),
-  /// Clear closes every unlocked page, and data from before isn't touched (`repair`). The app sets it from
-  /// `Preferences.lockedSectionEnabled`, at launch and on every flip (`AppServices.lockedSectionSwitched`).
+  /// applies, and the sidebar is as it is without the Pinned section. No line splits the
+  /// list, pinned pages stay where they are ("Keep pinned pages on top" orders them as it did, `PinnedTabOrdering`),
+  /// Clear closes every unpinned page, and data from before isn't touched (`repair`). The app sets it from
+  /// `Preferences.pinnedSectionEnabled`, at launch and on every flip (`AppServices.pinnedSectionSwitched`).
   public static var isEnabled = true
 
-  /// Whether `folder` is a locked folder now: with Classic sidebar on, none is (one locked while it was off is a plain
+  /// Whether `folder` is a pinned folder now: with Classic sidebar on, none is (one pinned while it was off is a plain
   /// folder until it's off again).
-  public static func isLocked(_ folder: PageFolder) -> Bool { isEnabled && folder.isLocked }
+  public static func isPinned(_ folder: PageFolder) -> Bool { isEnabled && folder.isPinned }
 
   public static func holds(_ entry: FolderLayout.Entry) -> Bool {
     guard isEnabled else { return false }
     switch entry {
-    case .page(let family): return family.root.locked
-    case .folder(let folder, _): return folder.isLocked
+    case .page(let family): return family.root.pinned
+    case .folder(let folder, _): return folder.isPinned
     }
   }
 
-  /// Whether page `tab` shows above its list's line: in Main, its page (itself, or its parent) is locked outside
-  /// folders, or in a locked folder. A side page paired with a main page where that page is (it shows in its row, which
+  /// Whether page `tab` shows above its list's line: in Main, its page (itself, or its parent) is pinned outside
+  /// folders, or in a pinned folder. A side page paired with a main page where that page is (it shows in its row, which
   /// Clear leaves alone above the line); another side page never (the Side section has no line), but in Agents, whose
   /// pages beside a thread stay in its rows.
   public static func contains(_ tab: BrowserTab) -> Bool {
     guard isEnabled else { return false }
     if tab.displayInSideView {
       if let main = tab.workspace?.attachedMain(of: tab) { return contains(main) }
-      return tab.locked && canPin(tab)
+      return tab.pinned && canPin(tab)
     }
     let root = tab.parent.flatMap { FolderLayout.isMain($0) ? $0 : nil } ?? tab
-    if let folder = FolderLayout.folder(of: root) { return folder.isLocked }
-    return root.locked
+    if let folder = FolderLayout.folder(of: root) { return folder.isPinned }
+    return root.pinned
   }
 
-  /// Whether `tab` can be pinned: a Main page. A side page can't (2026-12-01), paired with a main page or not:
+  /// Whether `tab` can be pinned: a Main page. A side page can't, paired with a main page or not:
   /// the Side section has no pinned part, a page that goes to Side lets go of its pin
   /// (`BrowserActions.unpinGoingToSide`), and a pair is pinned through its main page. With Classic sidebar on too. Not
   /// in Agents, whose pages shown beside a thread stay in its rows (`BrowserActions.setBesideInHub`).
@@ -56,8 +56,8 @@ public enum LockedSection {
     !tab.displayInSideView || tab.workspace?.isAgents == true
   }
 
-  /// Whether the workspace shows a Locked section: its list starts with a locked page outside folders, or a locked
-  /// folder (as the rows have it: a locked page in a folder under the hairline, data from a Mac on an earlier build,
+  /// Whether the workspace shows a Pinned section: its list starts with a pinned page outside folders, or a pinned
+  /// folder (as the rows have it: a pinned page in a folder under the hairline, data from a Mac on an earlier build,
   /// shows in that folder).
   public static func isShown(in workspace: Workspace) -> Bool {
     FolderLayout.entries(of: workspace).first.map(holds) ?? false
@@ -65,7 +65,7 @@ public enum LockedSection {
 
   /// The hairline's place in `Workspace.tabs` (leaving out `excluded`, the pages being moved): the index of the first
   /// Main page under it, else right after the last Main page, else the list's end. A page put there is the last of the
-  /// Locked section when it's locked, and the first under the New Page button when it isn't.
+  /// Pinned section when it's pinned, and the first under the New Page button when it isn't.
   public static func boundaryIndex(in workspace: Workspace, excluding excluded: (BrowserTab) -> Bool = { _ in false }) -> Int {
     let tabs = workspace.tabs
     let entries = FolderLayout.entries(of: workspace, excluding: excluded)
@@ -99,11 +99,11 @@ public enum LockedSection {
 
   // MARK: Clear
 
-  /// Whether Clear closes `tab`: unlocked, and not above the hairline (an unlocked subpage of a locked page
+  /// Whether Clear closes `tab`: unpinned, and not above the hairline (an unpinned subpage of a pinned page
   /// stays with it). Unlocked pages in folders under the hairline and in the split screen go, as before. A thread's chat
   /// in Agents never goes: only its row's Done archives it (`markAgentThreadDone`), so its thread keeps its row.
   public static func isClearTarget(_ tab: BrowserTab) -> Bool {
-    !tab.locked && !contains(tab) && tab.dewPage != .agentThread
+    !tab.pinned && !contains(tab) && tab.dewPage != .agentThread
   }
 
   /// The pages Clear closes, in the workspace's order: what its hover strikes through, what its question counts, and
@@ -114,7 +114,7 @@ public enum LockedSection {
 
   // MARK: Existing data, and another Mac's changes
 
-  /// The id of the locked twin of a folder (or divider) that held locked and unlocked pages (`repair`): made from its
+  /// The id of the pinned twin of a folder (or divider) that held pinned and unpinned pages (`repair`): made from its
   /// own, so two Macs updating on their own make the same folder, not two.
   public static func twinID(of id: UUID) -> UUID {
     var u = id.uuid
@@ -134,33 +134,33 @@ public enum LockedSection {
   /// Makes the workspace follow the rule. Changes nothing in a workspace that follows it. Returns whether anything
   /// changed; the order follows with `FolderLayout.normalize`.
   ///
-  /// Every time (launch, after a sync batch): a locked subpage of a Main page under the hairline becomes a page of its own, so it
+  /// Every time (launch, after a sync batch): a pinned subpage of a Main page under the hairline becomes a page of its own, so it
   /// goes above the hairline (a Mac on an earlier build can lock one where it is). Nothing else: a folder and its pages
   /// can come from another Mac in separate batches, and settling them in between would undo what was done there (only
   /// the one-time update may change a folder's lock or make a folder). Until then a folder
-  /// shows on its own side with all its pages, and Clear spares what's locked or above the hairline either way.
+  /// shows on its own side with all its pages, and Clear spares what's pinned or above the hairline either way.
   ///
-  /// `migrating` (once per Mac, the first launch with the Locked section, `BrowserActions.repairLockedSections`): the
+  /// `migrating` (once per Mac, the first launch with the Pinned section, `BrowserActions.repairPinnedSections`): the
   /// folders of data from before it.
-  /// - A folder under the hairline whose pages are all locked (and that has some) becomes a locked folder.
-  /// - One holding both keeps its unlocked pages; the locked ones go to a locked twin with its name and icon
-  ///   (`twinID`, the one already there when another Mac made it): a divider holding only locked pages goes over as it
+  /// - A folder under the hairline whose pages are all pinned (and that has some) becomes a pinned folder.
+  /// - One holding both keeps its unpinned pages; the pinned ones go to a pinned twin with its name and icon
+  ///   (`twinID`, the one already there when another Mac made it): a divider holding only pinned pages goes over as it
   ///   is, one holding both gets a twin too.
-  /// - An unlocked page in a locked folder leaves it.
+  /// - An unpinned page in a pinned folder leaves it.
   ///
   /// Every time, with Classic sidebar on too: a side page lets go of its pin (`canPin`; pinned on a Mac on an earlier
   /// build, or before side pages lost theirs).
   @discardableResult
   public static func repair(_ workspace: Workspace, migrating: Bool = false) -> Bool {
     var changed = false
-    for tab in workspace.tabs where tab.locked && !canPin(tab) {
-      tab.locked = false
-      tab.lockedURL = nil
+    for tab in workspace.tabs where tab.pinned && !canPin(tab) {
+      tab.pinned = false
+      tab.pinnedURL = nil
       changed = true
     }
     guard isEnabled else { return changed }
-    for tab in workspace.tabs where tab.locked && FolderLayout.isMain(tab) {
-      // (Under a page above the hairline, an unlocked one in a locked folder too, it stays: `BrowserActions.relocate`.)
+    for tab in workspace.tabs where tab.pinned && FolderLayout.isMain(tab) {
+      // (Under a page above the hairline, an unpinned one in a pinned folder too, it stays: `BrowserActions.relocate`.)
       guard let parent = tab.parent, !(FolderLayout.isMain(parent) && contains(parent)) else { continue }
       promote(tab)
       changed = true
@@ -170,38 +170,38 @@ public enum LockedSection {
       // Every page naming it, wherever it is now (the split screen): they come back into it.
       let roots = workspace.tabs.filter { $0.parent == nil && $0.folderID == folder.id }
       // A fresh New Page waits for its address (`BrowserActions.newPage(in:)`).
-      let locked = roots.filter(\.locked), unlocked = roots.filter { !$0.locked && !$0.isFreshNewPage }
-      if folder.isLocked {
-        for page in unlocked {
+      let pinned = roots.filter(\.pinned), unpinned = roots.filter { !$0.pinned && !$0.isFreshNewPage }
+      if folder.isPinned {
+        for page in unpinned {
           page.setMembership(nil)
           changed = true
         }
         continue
       }
-      guard !locked.isEmpty else { continue }
+      guard !pinned.isEmpty else { continue }
       changed = true
-      guard !unlocked.isEmpty else {
-        folder.isLocked = true
+      guard !unpinned.isEmpty else {
+        folder.isPinned = true
         continue
       }
       let twin = workspace.folder(withID: twinID(of: folder.id)) ?? {
         let made = PageFolder(id: twinID(of: folder.id), name: folder.name, icon: folder.icon, isCollapsed: folder.isCollapsed,
-                              isLocked: true)
+                              isPinned: true)
         workspace.insertFolder(made)
         return made
       }()
-      if !twin.isLocked { twin.isLocked = true }
+      if !twin.isPinned { twin.isPinned = true }
       // (One that went over with its divider is the twin's already.)
-      for page in locked where page.folderID == folder.id {
+      for page in pinned where page.folderID == folder.id {
         guard let id = page.dividerID, let source = folder.divider(withID: id) else {
           page.setMembership(FolderMembership(folderID: twin.id))
           continue
         }
-        // A divider holding only locked pages goes over as it is; one holding both gets a twin.
-        if !unlocked.contains(where: { $0.dividerID == id }) {
+        // A divider holding only pinned pages goes over as it is; one holding both gets a twin.
+        if !unpinned.contains(where: { $0.dividerID == id }) {
           folder.removeDivider(source)
           twin.insertDivider(source, at: twin.dividers.count)
-          for other in locked where other.dividerID == id { other.setMembership(FolderMembership(folderID: twin.id, dividerID: id)) }
+          for other in pinned where other.dividerID == id { other.setMembership(FolderMembership(folderID: twin.id, dividerID: id)) }
           continue
         }
         let divider = twin.divider(withID: twinID(of: id)) ?? {

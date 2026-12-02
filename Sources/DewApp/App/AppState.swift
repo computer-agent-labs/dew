@@ -1152,15 +1152,15 @@ final class AppState {
       if !preferences.preloadTopSites { runtime.cancelSparePreload() }
     case .classicSidebar:
       for app in allWindows { app.workspaceRowSettingChanged() }
-      // (The Locked section follows the switch by itself: `Preferences.onClassicSidebarChange`.)
-    case .orderedLockedTabList:
-      // Turned on (with Classic sidebar on): every workspace's locked pages first, as before.
-      if preferences.orderedLockedTabList { actions.orderLockedTabsFirst() }
+      // (The Pinned section follows the switch by itself: `Preferences.onClassicSidebarChange`.)
+    case .orderedPinnedTabList:
+      // Turned on (with Classic sidebar on): every workspace's pinned pages first, as before.
+      if preferences.orderedPinnedTabList { actions.orderPinnedTabsFirst() }
     case .enableNudges, .reduceHints:
       hints?.settingsChanged()
     case .showLinksOnHover, .enableAutomaticPageSuspension, .pagePreviews,
          .showUrlInTitleBar, .onlyColorLoadedTabIcons, .peekFavoriteLinks,
-         .peekLockedPageLinks, .suggestions, .automaticPageWidthFit, .localProjectsKeepServers:
+         .peekPinnedPageLinks, .suggestions, .automaticPageWidthFit, .localProjectsKeepServers:
       break
     case .localProjects:
       services.localProjects.settingChanged()
@@ -1243,12 +1243,12 @@ final class AppState {
   func open(_ url: URL, in tab: BrowserTab) { runtime.navigate(tab, to: url) }
 
   /// A ✓ or a menu's "Mark as done": the pages go, and Tips hear of one pointer Done however many pages it took (none
-  /// when nothing went: a locked page asks first).
-  func markDoneByPointer(_ tabs: [BrowserTab], showLockWarning: Bool = true) {
+  /// when nothing went: a pinned page asks first).
+  func markDoneByPointer(_ tabs: [BrowserTab], showPinWarning: Bool = true) {
     var done = false
     let before = undoChangeCount
     for tab in tabs {
-      actions.removeTab(tab, stackUndo: undoChangeCount > before, showLockWarning: showLockWarning)
+      actions.removeTab(tab, stackUndo: undoChangeCount > before, showPinWarning: showPinWarning)
       done = done || tab.liveState.pendingDeletion
     }
     if done { actions.hints.signal(.doneByPointer) }
@@ -1307,9 +1307,9 @@ final class SidebarUIState {
   var dropInLandings: [UUID: Int] = [:]
   var hoveringCleanUp = false
   /// Pointer is hovering the empty space above the workspace's hairline divider (reveals "Drop here to lock").
-  var hoveringLockDropArea = false
+  var hoveringPinDropArea = false
   /// Pointer is specifically over the revealed "Drop here to lock" pill (drives its trailing tooltip without fighting Tidy/Clear).
-  var hoveringLockDropTooltip = false
+  var hoveringPinDropTooltip = false
   /// Measured width of Tidy + Clear buttons on the hairline row (used to keep them outside the reveal trigger).
   @ObservationIgnored var actionsButtonsWidth: CGFloat = 0
   var tabDrag: TabDragSession?

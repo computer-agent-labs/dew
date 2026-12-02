@@ -221,15 +221,15 @@ public struct AppDatabase: Sendable {
     m.registerMigration("v9-tips") { db in
       try applyLearnedRecords(db, keys: "key = 'tips/all'")
     }
-    // The Locked section (`LockedSection`): a folder above the workspace's hairline (`PageFolder.isLocked`). Existing
-    // folders start under it; loading puts the ones holding locked pages right (`LockedSection.repair`).
+    // The Pinned section (`PinnedSection`): a folder above the workspace's hairline (`PageFolder.isPinned`). Existing
+    // folders start under it; loading puts the ones holding pinned pages right (`PinnedSection.repair`).
     m.registerMigration("v10-locked-section", foreignKeyChecks: .immediate) { db in
       try db.alter(table: "folder") { t in t.add(column: "locked", .boolean).notNull().defaults(to: false) }
-      // A folder locked on another Mac while this one ran an earlier build: its record's `locked` was taken in and
-      // left. The folder takes it here, so it isn't sent back as unlocked with the folder's next change. Only that
+      // A folder pinned on another Mac while this one ran an earlier build: its record's `pinned` was taken in and
+      // left. The folder takes it here, so it isn't sent back as unpinned with the folder's next change. Only that
       // field (not the records applied again, `applyLearnedRecords`): what the first launch puts right in the folders
-      // (`LockedSection.repair`) stays this Mac's change, and goes to the others.
-      for row in try Row.fetchAll(db, sql: lockedSectionRecordsSQL) {
+      // (`PinnedSection.repair`) stays this Mac's change, and goes to the others.
+      for row in try Row.fetchAll(db, sql: pinnedSectionRecordsSQL) {
         let key: String = row["key"]
         guard let base: String = row["base"], let json = try? JSONSerialization.jsonObject(with: Data(base.utf8)) as? [String: Any],
               json["deletedAt"] == nil || json["deletedAt"] is NSNull,
@@ -335,7 +335,7 @@ public struct AppDatabase: Sendable {
     // place in the workspace's order (a snoozed subpage was moved out after its family first), so it's back in Main or
     // Side by its side, its snoozed subpages under it; one an earlier build left between another page's subpages goes
     // right after that family instead, never splitting it (`moveSnoozedPagesOutOfFamilies`). As a wake did: a page leaves
-    // a folder whose lock changed while it slept, so it doesn't sit on the other side of the Locked section's hairline.
+    // a folder whose lock changed while it slept, so it doesn't sit on the other side of the Pinned section's hairline.
     // Unlike a wake, that holds with Classic sidebar on too, on purpose: a migration can't read the preference.
     // The `snoozeDate` column stayed, NULL, for the builds before it; `v36-snooze-column-gone` drops it.
     m.registerMigration("v21-snooze-retired", foreignKeyChecks: .immediate) { db in
@@ -502,7 +502,7 @@ public struct AppDatabase: Sendable {
   /// `v10-locked-section`'s folder records: a range of the key's index (`folder/` up to `folder0`, the character after
   /// "/"), so it reads those rows only, not every live record as `LIKE 'folder/%'` did (thousands on a large profile,
   /// most of `v10`'s time). Keys are `LiveRecordKey.string`, always lowercase `folder/<id>`.
-  static let lockedSectionRecordsSQL = "SELECT key, base FROM liveRecord WHERE key >= 'folder/' AND key < 'folder0' AND base IS NOT NULL"
+  static let pinnedSectionRecordsSQL = "SELECT key, base FROM liveRecord WHERE key >= 'folder/' AND key < 'folder0' AND base IS NOT NULL"
 
   /// Live sync records of a kind an earlier build didn't know (it took them in and left them, with nothing to apply them
   /// to) are applied with the next sync, now that they mean something here, rather than taken for ones deleted on this
@@ -516,7 +516,7 @@ public struct AppDatabase: Sendable {
   /// The live-sync records `v22-extension-sync` learned: the account's extensions, and its defaults.
   static let extensionRecordKeys = "(key >= 'webext/' AND key < 'webext0') OR key = 'extdefaults/all'"
   /// The live-sync records `v16-bookmark-sync` learned: Shelves' rows (a range of the key's index, as
-  /// `lockedSectionRecordsSQL`).
+  /// `pinnedSectionRecordsSQL`).
   static let bookmarkRecordKeys = "key >= 'bookmark/' AND key < 'bookmark0'"
 
   static func applyLearnedRecords(_ db: Database, keys: String) throws {

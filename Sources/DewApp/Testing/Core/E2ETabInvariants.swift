@@ -14,10 +14,10 @@ import Foundation
 ///  6 first-not-subpage  the first tab of each section is top level
 ///  7 primary/secondary  active pointers point at a valid tab of the right area (or nil)
 ///  8 pending-deletion   done tabs are not in the ordered list
-///  9 locked-order  the Locked section comes first: no unlocked Main page (not a subpage) before a locked one
+///  9 pinned-order  the Pinned section comes first: no unpinned Main page (not a subpage) before a pinned one
 /// 10 special-last  special workspaces come after regular ones, Junk drawer before Agent hub (`Workspace.specialRank`)
 /// 11 persistence   the tree read back from disk equals the live tree (`persisted(…)`)
-/// 12 quick-settled nothing in Quick is locked
+/// 12 quick-settled nothing in Quick is pinned
 /// plus: unique (a tab appears once across all workspaces) and parent-exists.
 enum E2ETabInvariants {
   struct Violation: Sendable, CustomStringConvertible {
@@ -55,8 +55,8 @@ enum E2ETabInvariants {
       if isQuick, seenAgents { v("10-special-last", "Junk drawer after Agent hub") }
       if isAgents { seenAgents = true }
       if isQuick {
-        // 12. Nothing locked in Quick.
-        for t in tabs where t.isLocked {
+        // 12. Nothing pinned in Quick.
+        for t in tabs where t.isPinned {
           v("12-quick-settled", "tab \(t.id.prefix(8)) locked in Quick")
         }
       }
@@ -90,22 +90,22 @@ enum E2ETabInvariants {
           if tabs[i].area != .side { v("7-secondary", "secondary is \(tabs[i].area)") }
         } else { v("7-secondary", "secondary \(s.prefix(8)) not in workspace") }
       }
-      // 9. With Classic sidebar on and "Keep locked pages on top", as before the Locked section: locked tabs first within
+      // 9. With Classic sidebar on and "Keep pinned pages on top", as before the Pinned section: pinned tabs first within
       // each sibling group.
-      if context.orderedLockedTabList {
+      if context.orderedPinnedTabList {
         var groups: [String: [E2ETabSnapshot]] = [:]
         for t in tabs { groups["\(t.area.rawValue)/\(t.parentID ?? "-")", default: []].append(t) }
         for (g, members) in groups {
-          if let firstUnlocked = members.firstIndex(where: { !$0.isLocked }), members[firstUnlocked...].contains(where: \.isLocked) {
+          if let firstUnpinned = members.firstIndex(where: { !$0.isPinned }), members[firstUnpinned...].contains(where: \.isPinned) {
             v("9-locked-order", "unlocked tab before a locked one in group \(g.prefix(20))")
           }
         }
       }
-      // 9. The Locked section first (`LockedSection`): Main's pages that aren't subpages, locked ones before the others.
-      if context.checksLockedSection {
+      // 9. The Pinned section first (`PinnedSection`): Main's pages that aren't subpages, pinned ones before the others.
+      if context.checksPinnedSection {
         let roots = tabs.filter { $0.area == .main && $0.parentID == nil }
-        if let firstUnlocked = roots.firstIndex(where: { !$0.isLocked }), roots[firstUnlocked...].contains(where: \.isLocked) {
-          v("9-locked-order", "unlocked page \(roots[firstUnlocked].id.prefix(8)) before a locked one in Main")
+        if let firstUnpinned = roots.firstIndex(where: { !$0.isPinned }), roots[firstUnpinned...].contains(where: \.isPinned) {
+          v("9-locked-order", "unlocked page \(roots[firstUnpinned].id.prefix(8)) before a locked one in Main")
         }
       }
       // 1. Display order = model order (relative order of the rendered rows, per section).

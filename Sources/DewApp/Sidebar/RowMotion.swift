@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 // The sidebar rows' small motions, in Core Animation: the icon slot's card flip (`simplePivotY`), the lock's flip
-// (`LockToggle`), a closed folder's or divider's drop-in (the icon's anchor, its bounce and the row's glow) and its
+// (`PinToggle`), a closed folder's or divider's drop-in (the icon's anchor, its bounce and the row's glow) and its
 // count's roll (`FolderCountLabel`, `.numericText`).
 
 /// `simplePivotY`: a face turns away about its vertical middle (0.1 s ease-out to 89.99°), then the next one turns in
@@ -51,13 +51,13 @@ enum PivotY {
   static func stop(_ layer: CALayer) { layer.removeAnimation(forKey: key) }
 }
 
-/// The pin on a page's row (TabRow.swift's `LockToggle` in `tabActionStyle(.icon)`): the filled pin over its outline,
+/// The pin on a page's row (TabRow.swift's `PinToggle` in `tabActionStyle(.icon)`): the filled pin over its outline,
 /// cross-fading (the fill 100 % pinned, 60 % pinned and hovered, 40 % hovered unpinned, none at rest unpinned). The pin is
 /// Dew's diagonal one (`DewSymbol.pin`), so it doesn't turn: pinning only fills it, and the press is the button's own
-/// (design rule M2). A change of the pin eases in and out over 0.3 s, of the hover over 0.1 s on a pinned page, 0.3 s on an
-/// unpinned one. Pinned pages were once called locked, hence the names `LockToggle` and `locked`.
+/// (design rule M2). A change of the pin eases in and out over 0.3 s, of the hover over 0.1 s on a pinned page, 0.3 s
+/// on an unpinned one. Pinned pages were once called pinned, hence the names `PinToggle` and `pinned`.
 @MainActor
-final class LockToggle: TabActionButton {
+final class PinToggle: TabActionButton {
   /// The page is pinned.
   var isOn = false { didSet { if isOn != oldValue { needsLayout = true } } }
   private let pinFaces = StillLayer()

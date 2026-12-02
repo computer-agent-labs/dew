@@ -135,9 +135,9 @@ extension UISuites {
       try ctx.require(await Self.appleScript("select (first tab whose URL is \"\(a)\")").ok, "select a page in another workspace")
       try await ctx.waitUntil("AppleScript one is in front", timeout: 5) { app.currentWorkspaceID?.uuidString == one }
 
-      // Locked pages, as Dew says and as Arc says.
+      // Pinned pages, as Dew says and as Arc says.
       try ctx.require(await Self.appleScript("set locked of tab id \"\(page)\" to true").ok, "lock a page")
-      ctx.expect(app.tab(UUID(uuidString: page)!)?.isLocked == true, "it's locked")
+      ctx.expect(app.tab(UUID(uuidString: page)!)?.isPinned == true, "it's locked")
       ctx.expectEqual(await Self.appleScript("get location of tab id \"\(page)\"").out, "\"pinned\"", "Arc's location says pinned")
       try ctx.require(await Self.appleScript("set locked of tab id \"\(page)\" to false").ok, "unlock it")
 

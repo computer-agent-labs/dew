@@ -497,7 +497,7 @@ final class ModalSearchList: NSView {
 
   private var listHeight: CGFloat {
     // `ModalOptionList`'s `.padding(.bottom, 8)` is inside what it measures: an empty list is 8 pt, not nothing (the edit
-    // locked URL card, whose list is empty until the address changes, was 8 pt short).
+    // pinned URL card, whose list is empty until the address changes, was 8 pt short).
     guard taskComplete == nil else { return 0 }
     return min((rowTops.last ?? 0) + 8, maxContentHeight)
   }
@@ -505,7 +505,7 @@ final class ModalSearchList: NSView {
   private var hintHeight: CGFloat { hintView.map { $0.fittingSize.height + 6 } ?? 0 }
 
   /// The card under the hint pill, in its own space: what `glassPanelShadow` shadows (the largest glass, so not the pill;
-  /// round both, the pill had the shadow over it and the gap between them none, edit-locked-url).
+  /// round both, the pill had the shadow over it and the gap between them none, edit-pinned-url).
   var cardFrame: CGRect {
     let top = hintView.map { $0.fittingSize.height + 6 } ?? 0
     return CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top))
@@ -946,12 +946,12 @@ enum ListModals {
         ModalOption(title: "all other workspaces", icon: icon, shortcutLabels: ["2"]) { env.context.freeTabs(inWorkspaces: others) },
         ModalOption(title: "all workspaces", icon: icon, shortcutLabels: ["3"]) { env.context.freeTabs(inWorkspaces: all) },
       ], nil, nil)
-    case .editLockedUrl(let tabID):
+    case .editPinnedUrl(let tabID):
       let tab = env.context.tab(tabID)
-      let locked = tab?.lockedURL?.absoluteString ?? ""
-      return list(nil, "", "dew.pin", true, tab.map { !$0.isInSideView } ?? true, 250, tab?.lockedURL?.absoluteString, .compact, [], { text in
-        guard text != locked else { return [] }
-        return [ModalOption(title: "Save pinned URL", icon: .symbol("")) { env.context.editLockedURL(tabID, urlString: text) }]
+      let pinned = tab?.pinnedURL?.absoluteString ?? ""
+      return list(nil, "", "dew.pin", true, tab.map { !$0.isInSideView } ?? true, 250, tab?.pinnedURL?.absoluteString, .compact, [], { text in
+        guard text != pinned else { return [] }
+        return [ModalOption(title: "Save pinned URL", icon: .symbol("")) { env.context.editPinnedURL(tabID, urlString: text) }]
       }, ModalSearchList.Hint(title: "Reset this pinned page to the link below", icon: "📌", showAfter: 0.5, fadeInDuration: 0.5))
     case .changeSearchEngine:
       let current = env.settings.settings.preferredSearchEngine
@@ -1065,7 +1065,7 @@ enum ListModals {
     let movesPrivate = target.tabIDs.first.flatMap { env.context.tab($0)?.isPrivate } ?? (env.context.currentWorkspace?.isPrivate ?? false)
     let move = { (workspaceID: UUID) in
       let ids = target.tabIDs
-      // The batch starts at its first step that registers an Undo (a locked page spared first doesn't).
+      // The batch starts at its first step that registers an Undo (a pinned page spared first doesn't).
       let before = env.context.undoChangeCount
       for tabID in ids {
         if let parentID = env.context.tab(tabID)?.parentID, ids.contains(parentID) { continue }

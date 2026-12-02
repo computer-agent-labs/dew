@@ -14,7 +14,7 @@ public protocol LiveSyncTap: AnyObject {
 public enum SaveFailure: Equatable, Sendable {
   /// The disk is full (SQLite's `SQLITE_FULL`).
   case diskFull
-  /// Anything else (an I/O error, a locked or read-only file…).
+  /// Anything else (an I/O error, a pinned or read-only file…).
   case other
 
   init(_ error: any Error) {
@@ -439,8 +439,8 @@ public final class SessionStore {
                  createdAt: tab.createdAt, originWorkspaceId: tab.favoriteOrigin?.workspaceID.uuidString,
                  originPreviousTabId: tab.favoriteOrigin?.previousTabID?.uuidString,
                  originParentTabId: tab.favoriteOrigin?.parentTabID?.uuidString,
-                 originPreviousSiblingId: tab.favoriteOrigin?.previousSiblingID?.uuidString, locked: tab.locked,
-                 lockedURL: tab.lockedURL?.absoluteString, dewAgentReport: tab.liveState.savedReportJSON,
+                 originPreviousSiblingId: tab.favoriteOrigin?.previousSiblingID?.uuidString, pinned: tab.pinned,
+                 pinnedURL: tab.pinnedURL?.absoluteString, dewAgentReport: tab.liveState.savedReportJSON,
                  overriddenTitleAddress: tab.overriddenTitleAddress, overriddenTitleFromVisit: tab.overriddenTitleFromVisit)
   }
 
@@ -559,7 +559,7 @@ public final class SessionStore {
   static func record(for folder: PageFolder, in ws: Workspace) -> FolderRecord {
     FolderRecord(id: folder.id.uuidString, workspaceId: ws.id.uuidString, sortKey: folder.sortKey, name: folder.name, icon: folder.icon,
                  collapsed: folder.isCollapsed, anchorBefore: folder.anchor.before?.uuidString, anchorAfter: folder.anchor.after?.uuidString,
-                 locked: folder.isLocked)
+                 pinned: folder.isPinned)
   }
 
   static func record(for divider: PageDivider, in folder: PageFolder) -> DividerRecord {
@@ -591,7 +591,7 @@ public final class SessionStore {
     guard !ws.isPrivate else {
       return TabRecord(id: tab.id.uuidString, workspaceId: ws.id.uuidString, sortKey: tab.sortKey, parentId: tab.parent?.id.uuidString,
                        url: tab.url?.absoluteString, title: tab.title, overriddenTitle: tab.overriddenTitle, faviconURL: nil,
-                       displayInSideView: tab.displayInSideView, locked: false, lockedURL: nil,
+                       displayInSideView: tab.displayInSideView, pinned: false, pinnedURL: nil,
                        collapseChildren: tab.collapseChildren, lastAccessed: nil,
                        createdAt: undated, dewAgentReport: nil, folderId: tab.folderID?.uuidString, dividerId: tab.dividerID?.uuidString,
                        overriddenTitleAddress: tab.overriddenTitleAddress, overriddenTitleFromVisit: tab.overriddenTitleFromVisit,
@@ -600,7 +600,7 @@ public final class SessionStore {
     return TabRecord(id: tab.id.uuidString, workspaceId: ws.id.uuidString, sortKey: tab.sortKey, parentId: tab.parent?.id.uuidString,
                      url: tab.url?.absoluteString, title: tab.title, overriddenTitle: tab.overriddenTitle,
                      faviconURL: tab.faviconURL?.absoluteString, displayInSideView: tab.displayInSideView,
-                     locked: tab.locked, lockedURL: tab.lockedURL?.absoluteString, collapseChildren: tab.collapseChildren,
+                     pinned: tab.pinned, pinnedURL: tab.pinnedURL?.absoluteString, collapseChildren: tab.collapseChildren,
                      lastAccessed: tab.lastAccessed, createdAt: tab.createdAt, dewAgentReport: tab.liveState.savedReportJSON,
                      folderId: tab.folderID?.uuidString, dividerId: tab.dividerID?.uuidString,
                      overriddenTitleAddress: tab.overriddenTitleAddress, overriddenTitleFromVisit: tab.overriddenTitleFromVisit,
@@ -727,8 +727,8 @@ public final class SessionStore {
       var overriddenTitleFromVisit: Bool
       var faviconURL: URL?
       var displayInSideView: Bool
-      var locked: Bool
-      var lockedURL: URL?
+      var pinned: Bool
+      var pinnedURL: URL?
       var collapseChildren: Bool
       /// `BrowserTab.attachedToID` (`v26-attached-side-page`).
       var attachedTo: UUID?
@@ -754,7 +754,7 @@ public final class SessionStore {
       var name: String
       var icon: String?
       var collapsed: Bool
-      var locked: Bool
+      var pinned: Bool
       var anchor: FolderAnchor
       var dividers: [PreparedDivider]
     }
@@ -791,8 +791,8 @@ public final class SessionStore {
       var faviconURL: URL?
       var lastAccessed: Date?
       var createdAt: Date
-      var locked: Bool
-      var lockedURL: URL?
+      var pinned: Bool
+      var pinnedURL: URL?
       var dewAgentReport: String?
       var sortKey: Double
       var origin: FavoriteOrigin?
@@ -868,7 +868,7 @@ public final class SessionStore {
             title: tr.title, overriddenTitle: tr.overriddenTitle,
             overriddenTitleAddress: tr.overriddenTitleAddress, overriddenTitleFromVisit: tr.overriddenTitleFromVisit,
             faviconURL: tr.faviconURL.flatMap(URL.init(string:)), displayInSideView: tr.displayInSideView,
-            locked: tr.locked, lockedURL: BrowserTab.internalURL(tr.lockedURL.flatMap(URL.init(string:))),
+            pinned: tr.pinned, pinnedURL: BrowserTab.internalURL(tr.pinnedURL.flatMap(URL.init(string:))),
             collapseChildren: tr.collapseChildren, attachedTo: tr.attachedTo.flatMap(UUID.init(uuidString:)),
             lastAccessed: tr.lastAccessed,
             createdAt: tr.createdAt, dewAgentReport: report, membership: membership, sortKey: tr.sortKey))
@@ -884,7 +884,7 @@ public final class SessionStore {
                                                         after: d.anchorAfter.flatMap(UUID.init(uuidString:))))
           }
           return PreparedFolder(id: fid, sortKey: f.sortKey, name: f.name, icon: f.icon, collapsed: f.collapsed,
-                                locked: f.locked,
+                                pinned: f.pinned,
                                 anchor: FolderAnchor(before: f.anchorBefore.flatMap(UUID.init(uuidString:)),
                                                      after: f.anchorAfter.flatMap(UUID.init(uuidString:))),
                                 dividers: divs)
@@ -932,7 +932,7 @@ public final class SessionStore {
             title: r.title, overriddenTitle: r.overriddenTitle,
             overriddenTitleAddress: r.overriddenTitleAddress, overriddenTitleFromVisit: r.overriddenTitleFromVisit,
             faviconURL: r.faviconURL.flatMap(URL.init(string:)), lastAccessed: r.lastAccessed,
-            createdAt: r.createdAt, locked: r.locked, lockedURL: BrowserTab.internalURL(r.lockedURL.flatMap(URL.init(string:))),
+            createdAt: r.createdAt, pinned: r.pinned, pinnedURL: BrowserTab.internalURL(r.pinnedURL.flatMap(URL.init(string:))),
             dewAgentReport: r.dewAgentReport,
             sortKey: r.sortKey, origin: origin))
         }
@@ -1028,8 +1028,8 @@ public final class SessionStore {
           }
           if let faviconURL = tr.faviconURL { tab.faviconURL = faviconURL }
           if tr.displayInSideView { tab.displayInSideView = true }
-          if tr.locked { tab.locked = true }
-          if let lockedURL = tr.lockedURL { tab.lockedURL = lockedURL }
+          if tr.pinned { tab.pinned = true }
+          if let pinnedURL = tr.pinnedURL { tab.pinnedURL = pinnedURL }
           if tr.collapseChildren { tab.collapseChildren = true }
           if let attachedTo = tr.attachedTo { tab.attachedToID = attachedTo }
           if let lastAccessed = tr.lastAccessed { tab.lastAccessed = lastAccessed }
@@ -1046,7 +1046,7 @@ public final class SessionStore {
         ws.restoreTabs(tabs)
         if !r.folders.isEmpty {
           ws.restoreFolders(r.folders.map { f in
-            let folder = PageFolder(id: f.id, name: f.name, icon: f.icon, isCollapsed: f.collapsed, isLocked: f.locked)
+            let folder = PageFolder(id: f.id, name: f.name, icon: f.icon, isCollapsed: f.collapsed, isPinned: f.pinned)
             folder.sortKey = f.sortKey
             folder.anchor = f.anchor
             if !f.dividers.isEmpty {
@@ -1107,8 +1107,8 @@ public final class SessionStore {
           }
           if let faviconURL = a.faviconURL { tab.faviconURL = faviconURL }
           if let lastAccessed = a.lastAccessed { tab.lastAccessed = lastAccessed }
-          if a.locked { tab.locked = true }
-          if let lockedURL = a.lockedURL { tab.lockedURL = lockedURL }
+          if a.pinned { tab.pinned = true }
+          if let pinnedURL = a.pinnedURL { tab.pinnedURL = pinnedURL }
           if let report = a.dewAgentReport { Self.restoreReport(report, on: tab) }
           tab.sortKey = a.sortKey
           if let origin = a.origin { tab.favoriteOrigin = origin }
@@ -1303,7 +1303,7 @@ public final class SessionStore {
     var seen = Set<UUID>()
     return records.compactMap { r in
       guard let id = UUID(uuidString: r.id), seen.insert(id).inserted else { return nil }
-      let folder = PageFolder(id: id, name: r.name, icon: r.icon, isCollapsed: r.collapsed, isLocked: r.locked)
+      let folder = PageFolder(id: id, name: r.name, icon: r.icon, isCollapsed: r.collapsed, isPinned: r.pinned)
       folder.sortKey = r.sortKey
       folder.anchor = FolderAnchor(before: r.anchorBefore.flatMap(UUID.init(uuidString:)), after: r.anchorAfter.flatMap(UUID.init(uuidString:)))
       folder.restoreDividers((dividers[r.id] ?? []).compactMap { d in

@@ -149,35 +149,35 @@ enum TabRowMenu {
       let threadItems = AppExtras.appChat?.threadMenuItems(threadID: thread.id, app: app) ?? []
       if !threadItems.isEmpty { items += threadItems + [.divider] }
     }
-    // One Undo for the pages it closes, started by the first that closes, as the keyboard's Mark as done (a locked page
+    // One Undo for the pages it closes, started by the first that closes, as the keyboard's Mark as done (a pinned page
     // in a selection is spared there, without "It's pinned"; one picked alone still asks). (TabRowMenuContent.markDone.)
     items.append(.button("Mark as done", systemImage: "checkmark") {
       // (Tips hear a page marked done by the pointer: `markDoneByPointer`.)
-      app.markDoneByPointer(roots, showLockWarning: !isSelectMode)
+      app.markDoneByPointer(roots, showPinWarning: !isSelectMode)
       if isSelectMode, let ws = workspace { app.actions.clearSelection(in: ws) }
     })
     items.append(.button("Free (unload)", systemImage: "bolt.fill", enabled: isSelectMode || tab.liveState.hasBrowser) {
       for t in selectionOrTab { app.effects.unload(t) }
     })
     items.append(.divider)
-    // Nothing is locked in Quick, nor in the Side section (`LockedSection.canPin`): no Pin there.
+    // Nothing is pinned in Quick, nor in the Side section (`PinnedSection.canPin`): no Pin there.
     if workspace?.isQuick != true {
       if isSelectMode {
-        if selectionOrTab.contains(where: LockedSection.canPin) {
-          items.append(.button("Pin all", systemImage: "dew.pin") { app.actions.lockTabs(selectionOrTab, locked: true) })
+        if selectionOrTab.contains(where: PinnedSection.canPin) {
+          items.append(.button("Pin all", systemImage: "dew.pin") { app.actions.pinTabs(selectionOrTab, pinned: true) })
         }
-        items.append(.button("Unpin all", systemImage: "dew.pin.slash") { app.actions.lockTabs(selectionOrTab, locked: false) })
-      } else if tab.locked || LockedSection.canPin(tab) {
-        items.append(.button(tab.locked ? "Unpin" : "Pin", systemImage: tab.locked ? "dew.pin.slash" : "dew.pin") { app.actions.toggleLock(tab) })
+        items.append(.button("Unpin all", systemImage: "dew.pin.slash") { app.actions.pinTabs(selectionOrTab, pinned: false) })
+      } else if tab.pinned || PinnedSection.canPin(tab) {
+        items.append(.button(tab.pinned ? "Unpin" : "Pin", systemImage: tab.pinned ? "dew.pin.slash" : "dew.pin") { app.actions.togglePin(tab) })
       }
     }
-    items.append(.menu("Pinned URL", systemImage: "dew.pin", enabled: !isSelectMode && tab.locked, [
-      .button("Reset to Pinned URL", systemImage: "arrow.left", enabled: tab.canGoBackToLockedURL) {
-        if let url = app.actions.resetToLockedURL(tab) { app.runtime.navigate(tab, to: url) }
+    items.append(.menu("Pinned URL", systemImage: "dew.pin", enabled: !isSelectMode && tab.pinned, [
+      .button("Reset to Pinned URL", systemImage: "arrow.left", enabled: tab.canGoBackToPinnedURL) {
+        if let url = app.actions.resetToPinnedURL(tab) { app.runtime.navigate(tab, to: url) }
       },
       .button("Edit Pinned URL", systemImage: "pencil") { app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id))) },
-      .button("Replace Pinned URL with Current", systemImage: "arrow.triangle.2.circlepath", enabled: tab.canGoBackToLockedURL) {
-        app.actions.replaceLockedURLWithCurrent(tab)
+      .button("Replace Pinned URL with Current", systemImage: "arrow.triangle.2.circlepath", enabled: tab.canGoBackToPinnedURL) {
+        app.actions.replacePinnedURLWithCurrent(tab)
       },
     ]))
     items.append(.divider)
@@ -188,7 +188,7 @@ enum TabRowMenu {
     } else if tab.isSubTab {
       items.append(.button("Remove indent", systemImage: "chevron.left") { app.actions.removeSubtab(tab) })
     } else {
-      // Indent's "not across the hairline" (`SubtabUseCase.attachmentParent`) reads `LockedSection.isEnabled`. Classic
+      // Indent's "not across the hairline" (`SubtabUseCase.attachmentParent`) reads `PinnedSection.isEnabled`. Classic
       // sidebar's flip keeps the row (`RowUpdate.keep`), and the menu is made as it opens, so a kept row's Indent is
       // read afresh.
       items.append(.button("Indent", systemImage: "chevron.right",
@@ -290,7 +290,7 @@ enum WorkspaceMenu {
         .button("Organize", enabled: AppExtras.appChat?.canOrganize(workspace, in: app) == true) {
           AppExtras.appChat?.organize(workspace, in: app)
         },
-        .button("Clear", enabled: workspace.tabs.contains(where: LockedSection.isClearTarget)) { app.actions.confirmClearWorkspace(workspace) },
+        .button("Clear", enabled: workspace.tabs.contains(where: PinnedSection.isClearTarget)) { app.actions.confirmClearWorkspace(workspace) },
         .divider,
         .button("Show All Workspaces") { app.commandSystem?.env.run(.showAllWorkspaces) },
       ]
@@ -311,8 +311,8 @@ enum WorkspaceMenu {
       .button("Change Icon") { app.actions.goToWorkspace(workspace); workspace.liveState.editingAttribute = .icon },
       .button("More Settings") { app.actions.goToWorkspace(workspace); workspace.liveState.editingAttribute = .settings },
       .divider,
-      // Something Clean up would close: not a locked or Locked-section page (`LockedSection.isClearTarget`).
-      .button("Clean up", enabled: workspace.tabs.contains(where: LockedSection.isClearTarget)) { app.actions.confirmClearWorkspace(workspace) },
+      // Something Clean up would close: not a pinned or Pinned-section page (`PinnedSection.isClearTarget`).
+      .button("Clean up", enabled: workspace.tabs.contains(where: PinnedSection.isClearTarget)) { app.actions.confirmClearWorkspace(workspace) },
     ]
     if workspace.closesWhenEmpty {
       items.append(.button("Delete", enabled: !workspace.isBuiltIn) { app.actions.deleteWorkspace(workspace) })
@@ -364,13 +364,13 @@ enum FolderMenu {
         app.actions.toggleCollapse(folder)
       },
     ]
-    // Up into the Locked section with its pages locked, or back down under the hairline with them unlocked
-    // (`LockedSection`). Not with Classic sidebar on: no Locked section. Read from the preferences as the menu opens,
+    // Up into the Pinned section with its pages pinned, or back down under the hairline with them unpinned
+    // (`PinnedSection`). Not with Classic sidebar on: no Pinned section. Read from the preferences as the menu opens,
     // so a row a flip keeps (`RowUpdate.keep`) has its menu read afresh.
-    // (Nor in Quick: nothing is locked there.)
-    if app.preferences.lockedSectionEnabled, folder.workspace?.isQuick != true {
-      items.append(.button(folder.isLocked ? "Unpin Folder" : "Pin Folder", systemImage: folder.isLocked ? "dew.pin.slash" : "dew.pin") {
-        app.actions.setLocked(!folder.isLocked, for: folder)
+    // (Nor in Quick: nothing is pinned there.)
+    if app.preferences.pinnedSectionEnabled, folder.workspace?.isQuick != true {
+      items.append(.button(folder.isPinned ? "Unpin Folder" : "Pin Folder", systemImage: folder.isPinned ? "dew.pin.slash" : "dew.pin") {
+        app.actions.setPinned(!folder.isPinned, for: folder)
       })
     }
     items += [

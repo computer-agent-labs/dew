@@ -233,10 +233,10 @@ extension UISuites {
       let b = try await ctx.readyBrowser(d, w, tabID, fixtureReady: false)
       try await ctx.waitForJS(b, "location.pathname === '/popup/links.html' && window.__ready === true", timeout: 15)
       let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
-      let peekLinks = app.preferences.peekLockedPageLinks
-      tab.locked = true
-      tab.lockedURL = tab.url
-      app.preferences.peekLockedPageLinks = true
+      let peekLinks = app.preferences.peekPinnedPageLinks
+      tab.pinned = true
+      tab.pinnedURL = tab.url
+      app.preferences.peekPinnedPageLinks = true
       @MainActor func peek() -> (any BrowserHandle)? {
         for case .popup(let handle, _) in ModalCards.allPresenters(app).flatMap(\.all) where app.runtime.isPeek(handle) { return handle }
         return nil
@@ -248,8 +248,8 @@ extension UISuites {
       ctx.onCleanup {
         for card in unlockCards(app) { app.runtime.closePopup(card); app.effects.popupDidClose(card) }
         if let handle = peek() { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) }
-        tab.locked = false
-        app.preferences.peekLockedPageLinks = peekLinks
+        tab.pinned = false
+        app.preferences.peekPinnedPageLinks = peekLinks
       }
       await ctx.sleep(0.5)
       await E2EInput.click(at: try await ctx.windowPoint(for: "#blank", handle: b), in: w)

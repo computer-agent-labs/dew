@@ -1,7 +1,7 @@
 import Foundation
 
 /// Zen's sidebar → workspaces and favorites, one to one: each space becomes a workspace with its name and icon, its
-/// pinned tabs locked and its other tabs after them; essentials become favorites; folders keep their path (the top one a
+/// pinned tabs pinned and its other tabs after them; essentials become favorites; folders keep their path (the top one a
 /// folder, the ones in it dividers); the last tab of a split view goes to the side.
 ///
 /// Zen (1.18+) keeps its sidebar in `<profile>/zen-sessions.jsonlz4` (`ZenSessionManager.sys.mjs`): `spaces` (`uuid`,
@@ -106,11 +106,11 @@ public enum ZenSessionParser {
       let title = (entries[index]["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
       let label = (tab["zenStaticLabel"] as? String).flatMap { $0.isEmpty || $0 == title ? nil : $0 }
       if tab["zenEssential"] as? Bool == true {
-        favorites.append(ImportedSessionTab(url: url, title: title, overriddenTitle: label, locked: true))
+        favorites.append(ImportedSessionTab(url: url, title: title, overriddenTitle: label, pinned: true))
         continue
       }
       let groupID = tab["groupId"] as? String
-      var imported = ImportedSessionTab(url: url, title: title, overriddenTitle: label, locked: tab["pinned"] as? Bool ?? false,
+      var imported = ImportedSessionTab(url: url, title: title, overriddenTitle: label, pinned: tab["pinned"] as? Bool ?? false,
                                         folders: path(groupID))
       if let groupID, let order = splitGroups[groupID], order.count > 1, let syncID = tab["zenSyncId"] as? String, syncID == order.last {
         imported.displayInSideView = true
@@ -126,7 +126,7 @@ public enum ZenSessionParser {
       let name = (space["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Zen Space \(index + 1)"
       // Pinned tabs first (Zen shows them above the others), each list in its own order.
       workspaces.append(ImportedSessionWorkspace(title: name, icon: icon(space["icon"] as? String) ?? "\(min(index + 1, 50)).circle.fill",
-                                                 tabs: tabs.filter(\.locked) + tabs.filter { !$0.locked }))
+                                                 tabs: tabs.filter(\.pinned) + tabs.filter { !$0.pinned }))
     }
     return ImportedSidebar(workspaces: workspaces, favorites: favorites)
   }

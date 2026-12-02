@@ -245,8 +245,8 @@ final class ShortcutHintTests: XCTestCase {
       (.reloadPage, ["command", "r"]), (.summarizeMainPage, ["s"]), (.summarizeSidePage, ["shift", "s"]),
       (.togglePipInMainPage, ["o"]), (.togglePipInSidePage, ["shift", "o"]),
       (.doneMainPage, ["d"]), (.doneSidePage, ["shift", "d"]), (.toggleMainPagePopOut, ["option", "o"]),
-      (.toggleSidePagePopOut, ["shift", "option", "o"]), (.goBackToMainLockedUrl, ["control", "r"]),
-      (.goBackToSideLockedUrl, ["shift", "control", "r"]), (.newPage, ["command", "t"]), (.favoriteExtensionsLauncher, ["e"]),
+      (.toggleSidePagePopOut, ["shift", "option", "o"]), (.goBackToMainPinnedUrl, ["control", "r"]),
+      (.goBackToSidePinnedUrl, ["shift", "control", "r"]), (.newPage, ["command", "t"]), (.favoriteExtensionsLauncher, ["e"]),
     ]
     for (command, keys) in old { XCTAssertEqual(store.keycaps(for: command), keys, "\(command)") }
     // The old table's ⌘N is New workspace's browser alias; Modern's own key is W (rows and menus showed W already).

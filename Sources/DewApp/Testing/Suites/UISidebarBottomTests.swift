@@ -108,8 +108,8 @@ extension UISuites {
     s.test("sidebar: empty Quick's line keeps its whole text, with no gap under it, through a drag of the sidebar's edge 350 → 210 → 350 pt",
            requires: [.shellDriver]) { ctx in
       let (d, w) = try await ctx.shell()
-      // Empty Quick says what it's for with the Locked section on (the reference sidebar).
-      await ctx.lockedSectionOn()
+      // Empty Quick says what it's for with the Pinned section on (the reference sidebar).
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")
       _ = try await ctx.workspace(d, "Widths Quick", tree: [("a", [])])

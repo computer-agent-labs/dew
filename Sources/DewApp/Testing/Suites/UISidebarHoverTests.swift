@@ -17,7 +17,7 @@ extension UISuites {
   func addSidebarHoverTests(_ s: E2ESuite) {
     s.test("sidebar: hovering a row's favicon or title counts as hovering the row", requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let ids = try await ctx.workspace(d, "Hover", tree: [("a", []), ("b", [])])
       let id = try ctx.unwrap(ids["b"], "row b")
@@ -59,7 +59,7 @@ extension UISuites {
     // itself; the fix is a pop-up button that opens the menu on the press.
     s.test("sidebar: a page row's ⋯ opens the page's menu", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let ids = try await ctx.workspace(d, "Row menu", tree: [("a", []), ("b", [])])
       let id = try ctx.unwrap(ids["b"], "row b")
@@ -160,7 +160,7 @@ extension UISuites {
     s.test("sidebar: the hover follows the rows under a still pointer, and a ✓ preview ends with it",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Still pointer", tree: [("P", ["c"]), ("a", []), ("b", [])])
       @MainActor func page(_ name: String) throws -> BrowserTab {
@@ -248,7 +248,7 @@ extension UISuites {
 
     s.test("sidebar: lock button toggles from every edge of its rectangle", requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let ids = try await ctx.workspace(d, "Lock hit area", tree: [("a", []), ("b", [])])
       let id = try ctx.unwrap(ids["b"], "row b")
       let activeID = d.e2eActiveTabID()
@@ -256,7 +256,7 @@ extension UISuites {
       @MainActor func buttonFrame() -> NSRect? { E2EViewFrames.frame("tabRow.lock.\(id)", in: w) }
       for (edge, x, y) in [("left", 0.05, 0.5), ("right", 0.95, 0.5), ("top", 0.5, 0.95), ("bottom", 0.5, 0.05)] {
         // Locking moves the row and removes its Done button; reacquire its geometry for each click.
-        for locked in [true, false] {
+        for pinned in [true, false] {
           let row = try ctx.unwrap(await ctx.rowFrame(d, id), "row frame")
           await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
           try await ctx.waitUntil("lock button visible", timeout: 2) { buttonFrame() != nil }
@@ -266,7 +266,7 @@ extension UISuites {
           await E2EInput.hover(to: point, in: w)
           await ctx.sleep(0.35)   // the icon's hover flip must not shrink the target
           await E2EInput.click(at: point, in: w)
-          try await ctx.waitUntil("\(edge) edge sets locked=\(locked)", timeout: 2) { ctx.tab(d, id)?.isLocked == locked }
+          try await ctx.waitUntil("\(edge) edge sets locked=\(pinned)", timeout: 2) { ctx.tab(d, id)?.isPinned == pinned }
           ctx.expectEqual(d.e2eActiveTabID(), activeID, "the lock click does not select the page row")
         }
       }
@@ -274,17 +274,17 @@ extension UISuites {
       ctx.checkTree(d, "after toggling the lock at every edge")
     }
 
-    // Found (with the old Auto-order locked pages setting): unlocking a subpage whose siblings were all locked sent
-    // it to the end of the list, where it showed as a subpage of the last page. With the Locked section a
-    // subpage of a locked page keeps its place whatever its own lock: it stays under its page, above the hairline.
+    // Found (with the old Auto-order pinned pages setting): unlocking a subpage whose siblings were all pinned sent
+    // it to the end of the list, where it showed as a subpage of the last page. With the Pinned section a
+    // subpage of a pinned page keeps its place whatever its own lock: it stays under its page, above the hairline.
     s.test("sidebar: an unlocked subpage stays under its locked page", requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Unlock subpage", tree: [("A", ["a1", "a2"]), ("B", []), ("C", [])])
       for name in ["A", "a1", "a2"] {
         let tab = try ctx.unwrap(UUID(uuidString: t[name]).flatMap(app.findTab), "tab \(name)")
-        app.actions.toggleLock(tab, notify: false)
+        app.actions.togglePin(tab, notify: false)
       }
       let family = [t["A"], t["a1"], t["a2"]]
       let others = ctx.order(d, t.ws).filter { !family.contains($0) }
@@ -292,7 +292,7 @@ extension UISuites {
       let id = t["a1"]
       try await ctx.env.ensureForeground(w)
       @MainActor func buttonFrame() -> NSRect? { E2EViewFrames.frame("tabRow.lock.\(id)", in: w) }
-      // The family goes above the line as it's locked: a1's row is read once it's where it stays. Above the line a
+      // The family goes above the line as it's pinned: a1's row is read once it's where it stays. Above the line a
       // lock shows only with the pointer on its row, so a place read too early loses the hover, and the lock with it.
       var row = try ctx.unwrap(await ctx.rowFrame(d, id), "a1 row frame")
       var last: NSRect?
@@ -307,7 +307,7 @@ extension UISuites {
       await ctx.sleep(0.4)   // wait for the hover animations
       let frame = try ctx.unwrap(buttonFrame(), "a1's lock button frame")
       await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w)
-      try await ctx.waitUntil("a1 unlocked", timeout: 2) { ctx.tab(d, id)?.isLocked == false }
+      try await ctx.waitUntil("a1 unlocked", timeout: 2) { ctx.tab(d, id)?.isPinned == false }
       ctx.expectEqual(ctx.order(d, t.ws), family + others, "a1 stays where it was, not at the end")
       ctx.expectEqual(ctx.tab(d, id)?.parentID, t["A"], "a1 is still A's subpage")
       await ctx.sleep(0.4)   // let the row move settle before reading the rendered rows
@@ -321,7 +321,7 @@ extension UISuites {
     s.test("sidebar: renaming a page without a custom title starts empty, its title as the placeholder",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let ids = try await ctx.workspace(d, "Rename", tree: [("a", []), ("b", [])])
       let b = try ctx.unwrap(UUID(uuidString: ids["b"]), "row b")
@@ -380,26 +380,26 @@ extension UISuites {
     }
 
     // Speed: hovering Clean up (Clear) strikes through the pages it would close, and only those
-    // rows read the hover (`TabRow.struckByCleanUp`): the locked rows above the line don't redraw on each hover in and
+    // rows read the hover (`TabRow.struckByCleanUp`): the pinned rows above the line don't redraw on each hover in and
     // out. Counts the row views laid out per hover change (`SidebarCellCounters.distinct`). With
     // `DEW_CLEANUP_HOVER_ALL_ROWS=1` every row reads it as before: the counts are logged, not checked.
     s.test("sidebar: hovering Clean up redraws only the rows it would clear", requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let names = ["a", "b", "c", "d", "e", "f", "g", "h"]
       let t = try await ctx.workspace(d, "Clear hover", tree: names.map { ($0, []) })
       ctx.onCleanup { await d.e2eDeleteWorkspace(id: t.ws) }
       let ws = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
-      // Six locked (above the line), two left for Clear.
+      // Six pinned (above the line), two left for Clear.
       for name in names.prefix(6) {
         let tab = try ctx.unwrap(UUID(uuidString: t[name]).flatMap { app.library.tab(withID: $0) }, "page \(name)")
-        if !tab.locked { app.actions.toggleLock(tab, notify: false) }
+        if !tab.pinned { app.actions.togglePin(tab, notify: false) }
       }
       try await ctx.waitUntil("six pages locked above the line", timeout: 3) {
-        ws.tabs.filter { $0.locked }.count >= 6 && LockedSection.clearTargets(in: ws).count >= 2
+        ws.tabs.filter { $0.pinned }.count >= 6 && PinnedSection.clearTargets(in: ws).count >= 2
       }
-      let targets = LockedSection.clearTargets(in: ws).count
+      let targets = PinnedSection.clearTargets(in: ws).count
       let rows = ws.tabs.filter { !$0.liveState.pendingDeletion }.count
       // No row hovered: the pointer is over the page, off the sidebar.
       let content = try ctx.unwrap(w.contentView, "content view")
@@ -437,7 +437,7 @@ extension UISuites {
     s.test("sidebar: a name Dew Agent gives a page as it's locked redraws only its row as the shimmer starts and ends",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try await E2EDew.resetMock(ctx)
       _ = try await E2EDew.signIn(ctx, email: "shimmer@example.com", name: "Shimmer")
@@ -448,7 +448,7 @@ extension UISuites {
       ctx.onCleanup { await d.e2eDeleteWorkspace(id: t.ws) }
       let pages = try names.map { name in try ctx.unwrap(UUID(uuidString: t[name]).flatMap { app.library.tab(withID: $0) }, "page \(name)") }
       // Five named and settled first, so the one counted after is the only shimmer.
-      for page in pages.prefix(5) where !page.locked { app.actions.toggleLock(page, notify: false) }
+      for page in pages.prefix(5) where !page.pinned { app.actions.togglePin(page, notify: false) }
       try await ctx.waitUntil("Dew Agent names the five locked pages", timeout: 10) { pages.prefix(5).allSatisfy { $0.overriddenTitle != nil } }
       let content = try ctx.unwrap(w.contentView, "content view")
       await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY), in: w)   // off the sidebar
@@ -457,7 +457,7 @@ extension UISuites {
 
       let page = pages[5]
       SidebarCellCounters.distinct = []
-      app.actions.toggleLock(page, notify: false)
+      app.actions.togglePin(page, notify: false)
       try await ctx.waitUntil("Dew Agent names the page", timeout: 5) { page.overriddenTitle != nil }
       let named = ProcessInfo.processInfo.systemUptime
       await ctx.sleep(0.25)   // the shimmer started: every row it reached has laid out
@@ -483,7 +483,7 @@ extension UISuites {
     s.test("sidebar: moves over a folder's row ask the window server once per 0.1 s, not per move; a window over the row still ends its hover",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Folder hover", tree: [("a", []), ("b", []), ("c", [])])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
@@ -692,7 +692,7 @@ extension UISuites {
     s.test("sidebar: hovering the space above the hairline reveals Drop here to lock and its trailing tooltip",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.lockedSectionOn()
+      await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")
       _ = try await ctx.workspace(d, "Lock Hover", tree: [("a", []), ("b", [])])
@@ -702,16 +702,16 @@ extension UISuites {
       // The glide's sample once its first frame is committed: read in the same turn as the reveal, the drop box's
       // presentation is still the one before it (its height already there, no offset). One that never moves stays at 0
       // and still fails.
-      @MainActor func glideSample() async -> LockDropAnimationSample {
-        _ = await ctx.poll(timeout: 0.2) { abs(list.debugLockDropAnimationSample().dropOffsetY ?? 0) > 0.5 }
-        return list.debugLockDropAnimationSample()
+      @MainActor func glideSample() async -> PinDropAnimationSample {
+        _ = await ctx.poll(timeout: 0.2) { abs(list.debugPinDropAnimationSample().dropOffsetY ?? 0) > 0.5 }
+        return list.debugPinDropAnimationSample()
       }
       @MainActor func tipWindow() -> ToolTipWindow? {
         w.childWindows?.compactMap { $0 as? ToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
       }
       await E2EInput.hover(to: away, in: w)
       try await ctx.waitUntil("no lockDrop row at rest", timeout: 2) {
-        !app.sidebar.hoveringLockDropArea && !list.rows.contains { $0.debugID == "lockDrop" }
+        !app.sidebar.hoveringPinDropArea && !list.rows.contains { $0.debugID == "lockDrop" }
       }
       ctx.expectEqual(list.rows.first?.debugID, "actions", "the hairline sits right under the title with no empty gap")
       await ctx.sleep(0.2)
@@ -721,14 +721,14 @@ extension UISuites {
       let actions = try ctx.unwrap(E2EViewFrames.frame("sidebar.workspaceActions", in: w), "workspace actions row")
       await E2EInput.hover(to: NSPoint(x: actions.maxX - 18, y: actions.midY), in: w)
       await ctx.sleep(0.35)
-      ctx.expect(!app.sidebar.hoveringLockDropArea && !list.rows.contains { $0.debugID == "lockDrop" },
+      ctx.expect(!app.sidebar.hoveringPinDropArea && !list.rows.contains { $0.debugID == "lockDrop" },
                  "hovering Clear does not trigger the lock drop reveal")
 
       // Hovering the hairline space between the workspace title and divider reveals "Drop here to lock" + trailing tooltip.
       // Verify mid-flight Core Animation state: solid box (constant height, opacity 1.0) gliding DOWN from above (< 0).
       await E2EInput.hover(to: NSPoint(x: actions.minX + 36, y: actions.midY), in: w)
       try await ctx.waitUntil("hovering the space reveals Drop here to lock", timeout: 2) {
-        app.sidebar.hoveringLockDropArea && list.rows.first?.debugID == "lockDrop"
+        app.sidebar.hoveringPinDropArea && list.rows.first?.debugID == "lockDrop"
           && E2EViewFrames.frame("sidebar.lockDropArea", in: w) != nil
       }
       let midUnscrolled = await glideSample()
@@ -754,13 +754,13 @@ extension UISuites {
       if let shiftedActions = E2EViewFrames.frame("sidebar.workspaceActions", in: w) {
         await E2EInput.hover(to: NSPoint(x: shiftedActions.maxX - 18, y: shiftedActions.midY), in: w)
         await ctx.sleep(0.25)
-        ctx.expect(app.sidebar.hoveringLockDropArea && list.rows.first?.debugID == "lockDrop",
+        ctx.expect(app.sidebar.hoveringPinDropArea && list.rows.first?.debugID == "lockDrop",
                    "moving onto Clear while revealed keeps the drop area open")
       }
 
       await E2EInput.hover(to: away, in: w)
       try await ctx.waitUntil("leaving collapses Drop here to lock back to zero gap", timeout: 2) {
-        !app.sidebar.hoveringLockDropArea && !list.rows.contains { $0.debugID == "lockDrop" }
+        !app.sidebar.hoveringPinDropArea && !list.rows.contains { $0.debugID == "lockDrop" }
       }
       try await ctx.waitUntil("leaving dismisses the tooltip", timeout: 2) { tipWindow() == nil }
 
@@ -778,7 +778,7 @@ extension UISuites {
       let mainActions = try ctx.unwrap(E2EViewFrames.frame("sidebar.workspaceActions", in: w), "main actions row")
       await E2EInput.hover(to: NSPoint(x: mainActions.minX + 36, y: mainActions.midY), in: w)
       try await ctx.waitUntil("unscrolled with Main reveals Drop here to lock", timeout: 2) {
-        app.sidebar.hoveringLockDropArea && list.rows.contains { $0.debugID == "lockDrop" }
+        app.sidebar.hoveringPinDropArea && list.rows.contains { $0.debugID == "lockDrop" }
           && E2EViewFrames.frame("sidebar.lockDropArea", in: w) != nil
       }
       let midMainUnscrolled = await glideSample()
@@ -794,7 +794,7 @@ extension UISuites {
       ctx.capture(w, "lock-drop-main-unscrolled-mid")
       await E2EInput.hover(to: away, in: w)
       try await ctx.waitUntil("leaving collapses unscrolled with Main reveal", timeout: 2) {
-        !app.sidebar.hoveringLockDropArea && !list.rows.contains { $0.debugID == "lockDrop" }
+        !app.sidebar.hoveringPinDropArea && !list.rows.contains { $0.debugID == "lockDrop" }
       }
 
       let listCenter = container.convert(NSPoint(x: container.bounds.midX, y: container.bounds.midY), to: nil)
@@ -809,7 +809,7 @@ extension UISuites {
       let stuckHairlinePoint = NSPoint(x: stuckRect.minX + 44, y: stuckRect.minY + Metrics.tabRowPitch + WorkspaceActionsRow.height / 2)
       await E2EInput.hover(to: stuckHairlinePoint, in: w)
       try await ctx.waitUntil("hovering the stuck hairline reveals Drop here to lock", timeout: 2) {
-        app.sidebar.hoveringLockDropArea && (container.main.label?.height ?? 0) > baseStuckHeight + 30
+        app.sidebar.hoveringPinDropArea && (container.main.label?.height ?? 0) > baseStuckHeight + 30
           && E2EViewFrames.frame("sidebar.lockDropArea", in: w) != nil
       }
       let midScrolled = await glideSample()
@@ -830,11 +830,11 @@ extension UISuites {
       ctx.capture(w, "lock-drop-scrolled-hovered")
       await E2EInput.hover(to: away, in: w)
       try await ctx.waitUntil("leaving collapses the scrolled stuck reveal", timeout: 2) {
-        !app.sidebar.hoveringLockDropArea && abs((container.main.label?.height ?? 0) - baseStuckHeight) < 1
+        !app.sidebar.hoveringPinDropArea && abs((container.main.label?.height ?? 0) - baseStuckHeight) < 1
       }
 
       // Dragging a page while scrolled on the same workspace reveals "Drop here to lock" inside the stuck header,
-      // lights it up as the lockedSection target, and locks the page on release.
+      // lights it up as the pinnedSection target, and locks the page on release.
       let dragTabID = try ctx.unwrap(long.order.first { id in
         guard let f = d.e2eSidebarRowFrame(tabID: id) else { return false }
         return f.maxY < stuckRect.minY - 8
@@ -847,22 +847,22 @@ extension UISuites {
         app.sidebar.tabDrag != nil && (container.main.label?.height ?? 0) > baseStuckHeight + 30
           && E2EViewFrames.frame("sidebar.lockDropArea", in: w) != nil
       }
-      let dragLockArea = try ctx.unwrap(E2EViewFrames.frame("sidebar.lockDropArea", in: w), "stuck drag lock drop area")
+      let dragPinArea = try ctx.unwrap(E2EViewFrames.frame("sidebar.lockDropArea", in: w), "stuck drag lock drop area")
       // Target the upper half of the stuck lock box (above the shifted scroll view's top edge) to verify raw hit-testing.
-      await g.move(to: NSPoint(x: dragLockArea.midX, y: dragLockArea.maxY - 10), duration: 0.25)
+      await g.move(to: NSPoint(x: dragPinArea.midX, y: dragPinArea.maxY - 10), duration: 0.25)
       try await ctx.waitUntil("dragging onto upper stuck Drop here to lock targets lockedSection", timeout: 3) {
-        app.sidebar.tabDrag?.hoveredTarget == .lockedSection
+        app.sidebar.tabDrag?.hoveredTarget == .pinnedSection
       }
       ctx.capture(w, "lock-drop-scrolled-drag")
       await g.release()
       try await ctx.waitUntil("releasing locks the dragged page", timeout: 3) {
-        app.sidebar.tabDrag == nil && ctx.tab(d, dragTabID)?.isLocked == true
+        app.sidebar.tabDrag == nil && ctx.tab(d, dragTabID)?.isPinned == true
       }
     }
   }
 }
 
-private struct LockDropAnimationSample {
+private struct PinDropAnimationSample {
   var mode: String
   var tableLayerFlipped: Bool?
   var rowLayerFlipped: Bool?
@@ -877,12 +877,12 @@ private struct LockDropAnimationSample {
 
 @MainActor
 private extension TabListController {
-  func debugLockDropAnimationSample() -> LockDropAnimationSample {
-    if isLockDropStuckLabel, let container {
-      let layers = container.main.lockDropLayers
+  func debugPinDropAnimationSample() -> PinDropAnimationSample {
+    if isPinDropStuckLabel, let container {
+      let layers = container.main.pinDropLayers
       let dropOffset = layers.drop.flatMap { l in l.presentation().map { $0.position.y - l.position.y } }
       let labelOffset = layers.label.flatMap { l in l.presentation().map { $0.position.y - l.position.y } }
-      return LockDropAnimationSample(
+      return PinDropAnimationSample(
         mode: "stuckLabel",
         tableLayerFlipped: table?.layer?.isGeometryFlipped,
         rowLayerFlipped: layers.clip?.isGeometryFlipped,
@@ -905,7 +905,7 @@ private extension TabListController {
     if let table {
       for i in 0..<min(table.numberOfRows, rows.count) {
         switch row(i, in: table)?.kind {
-        case .lockDropArea?:
+        case .pinDropArea?:
           if let rv = table.rowView(atRow: i, makeIfNecessary: false) {
             rowFlipped = rv.layer?.isGeometryFlipped
             rowOpacity = rv.layer?.presentation()?.opacity ?? rv.layer?.opacity
@@ -924,7 +924,7 @@ private extension TabListController {
         }
       }
     }
-    return LockDropAnimationSample(
+    return PinDropAnimationSample(
       mode: "table",
       tableLayerFlipped: table?.layer?.isGeometryFlipped,
       rowLayerFlipped: rowFlipped,

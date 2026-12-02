@@ -1126,7 +1126,7 @@ enum GeneralPreferences {
           Settings.Row(title: "Peek links from favorites", subtitle: "Links to other sites show over the favorite. ⌘-click opens them as a page.",
                            control: pref(.peekFavoriteLinks)),
           Settings.Row(title: "Peek links from pinned pages", subtitle: "Links to other sites show over the pinned page. ⌘-click opens them as a page.",
-                           control: pref(.peekLockedPageLinks)),
+                           control: pref(.peekPinnedPageLinks)),
         ]),
         // On localhost pages, which folder serves them.
         Settings.Group(title: "Pages from this Mac", footer: nil, rows: [
@@ -1138,24 +1138,24 @@ enum GeneralPreferences {
                            control: pref(.localProjectsKeepServers)),
         ]),
       ]
-      // Only with Classic sidebar on: off, the Locked section keeps locked pages on top (`LockedSection`).
+      // Only with Classic sidebar on: off, the Locked section keeps locked pages on top (`PinnedSection`).
       guard ctx.boolPreference(.classicSidebar) else { return groups }
       groups.append(
         Settings.Group(title: "Pages", footer: nil, rows: [
           Settings.Row(title: "Keep pinned pages on top", subtitle: "Pinned pages stay at the top of their workspace.",
                            control: .toggle(id: "Auto-order locked pages", disabled: false, disabledValue: false,
-                                            get: { ctx.boolPreference(.orderedLockedTabList) }, set: { on in
+                                            get: { ctx.boolPreference(.orderedPinnedTabList) }, set: { on in
                                               if on {
                                                 // Over Settings, which stays open on this tab (it closed for good when the alert
                                                 // replaced it).
-                                                let alert = AlertCatalogue.lockedAtTheTop(context: ctx)
+                                                let alert = AlertCatalogue.pinnedAtTheTop(context: ctx)
                                                 if let sheets = PreferencesView.sheets(for: env) {
                                                   sheets.ask("lockedAtTheTop", alert) { page?.reload() }
                                                 } else {
                                                   env.modals.present(.sensitiveOperation(alert))
                                                 }
                                               } else {
-                                                ctx.setBoolPreference(.orderedLockedTabList, false)
+                                                ctx.setBoolPreference(.orderedPinnedTabList, false)
                                               }
                                             })),
         ]))

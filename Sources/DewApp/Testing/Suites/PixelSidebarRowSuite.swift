@@ -215,9 +215,9 @@ enum PixelSidebarRow {
 
   // MARK: Title
 
-  /// The column as people have it, with pinned, locked and unlocked pages: six pinned pages, two locked pages above
-  /// the hairline and four under it; then none locked, the hairline right under the title. The title's icon is as far
-  /// from the pinned pages as from the first locked page's icon or the hairline (`TabColumnView.favoritesToTitle` 23,
+  /// The column as people have it, with pinned, pinned and unpinned pages: six pinned pages, two pinned pages above
+  /// the hairline and four under it; then none pinned, the hairline right under the title. The title's icon is as far
+  /// from the pinned pages as from the first pinned page's icon or the hairline (`TabColumnView.favoritesToTitle` 23,
   /// `titleToFirstPage` 10, `titleToActions` 10: 33 pt as you see them), and its name starts where the pages' names do
   /// (`WorkspaceRowTitle.nameGap`).
   static func spacing(_ ctx: E2EContext) async throws {
@@ -229,10 +229,10 @@ enum PixelSidebarRow {
     }
     ctx.onCleanup { for tab in favorites where tab.isFavorite { app.actions.unfavorite(tab) } }
     try ctx.require(favorites.count == 6, "six favorites", "\(favorites.count)")
-    // Two pages locked: they go above the hairline (`toggleLock` moves them), the other four stay under it.
-    let locked = Array(rig.pages[1...2])
-    for page in locked { app.actions.toggleLock(page, notify: false) }
-    try await ctx.waitUntil("two locked pages", timeout: 3) { locked.allSatisfy(\.locked) }
+    // Two pages pinned: they go above the hairline (`togglePin` moves them), the other four stay under it.
+    let pinned = Array(rig.pages[1...2])
+    for page in pinned { app.actions.togglePin(page, notify: false) }
+    try await ctx.waitUntil("two locked pages", timeout: 3) { pinned.allSatisfy(\.pinned) }
     await ctx.sleep(1.0)
     for scheme in schemes {
       await setScheme(rig, scheme)
@@ -245,14 +245,14 @@ enum PixelSidebarRow {
     await setScheme(rig, .light)
     // Window coordinates (y up). Rows are 40 pt with the 36 pt pill in the middle.
     let title = try ctx.unwrap(frame(rig, "sidebar.workspaceTitle"), "the title")
-    var lockedPills: [NSRect] = []
-    for page in locked {
-      lockedPills.append(try ctx.unwrap(await ctx.rowFrame(rig.d, page.id.uuidString), "a locked row").insetBy(dx: 0, dy: 2))
+    var pinnedPills: [NSRect] = []
+    for page in pinned {
+      pinnedPills.append(try ctx.unwrap(await ctx.rowFrame(rig.d, page.id.uuidString), "a locked row").insetBy(dx: 0, dy: 2))
     }
-    let firstLocked = try ctx.unwrap(lockedPills.max { $0.maxY < $1.maxY }, "the first locked row")
-    ctx.log("spacing: title \(title) first locked \(firstLocked) applets \(String(describing: frame(rig, "applets")))")
-    ctx.expect(abs(title.minY - firstLocked.maxY - 10) < 1,
-               "10 pt from the title's pill to the first locked page's", "\(title.minY - firstLocked.maxY)")
+    let firstPinned = try ctx.unwrap(pinnedPills.max { $0.maxY < $1.maxY }, "the first locked row")
+    ctx.log("spacing: title \(title) first locked \(firstPinned) applets \(String(describing: frame(rig, "applets")))")
+    ctx.expect(abs(title.minY - firstPinned.maxY - 10) < 1,
+               "10 pt from the title's pill to the first locked page's", "\(title.minY - firstPinned.maxY)")
     if let favorites = frame(rig, "applets") {
       ctx.expect(abs(favorites.minY - title.maxY - 23) < 1, "23 pt from the applets to the title's pill",
                  "\(favorites.minY - title.maxY)")
@@ -264,10 +264,10 @@ enum PixelSidebarRow {
                  "\(name.minX - title.minX) vs \(pageName)")
     }
 
-    // None locked: the hairline is the list's first row, 10 pt under the title's pill (its line 21 pt under it), then
+    // None pinned: the hairline is the list's first row, 10 pt under the title's pill (its line 21 pt under it), then
     // 8 pt to the New Page button's pill and its 40 pt row to the first page's.
-    for page in locked { app.actions.toggleLock(page, notify: false) }
-    try await ctx.waitUntil("no locked pages", timeout: 3) { !locked.contains(where: \.locked) }
+    for page in pinned { app.actions.togglePin(page, notify: false) }
+    try await ctx.waitUntil("no locked pages", timeout: 3) { !pinned.contains(where: \.pinned) }
     await ctx.sleep(1.0)
     for scheme in schemes {
       await setScheme(rig, scheme)

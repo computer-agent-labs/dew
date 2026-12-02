@@ -149,7 +149,7 @@ public enum LegacyDumpReader {
           overriddenTitle: tab["overriddenTitle"] as? String, faviconURL: url(tab["favicon"]),
           displayInSideView: tab["displayInSideView"] as? Bool ?? false,
           // Co-browsing isn't ported: shared pages become regular pages (as the local import does).
-          isShared: false, locked: tab["locked"] as? Bool ?? false, lockedURL: url(tab["lockedUrl"]),
+          isShared: false, pinned: tab["locked"] as? Bool ?? false, pinnedURL: url(tab["lockedUrl"]),
           collapseChildren: tab["collapseChildren"] as? Bool ?? false,
           parentPK: nil, hasReportData: false)
         for child in (tab["children"] as? [Any] ?? []).compactMap(uuid) { parentOf[child] = id }

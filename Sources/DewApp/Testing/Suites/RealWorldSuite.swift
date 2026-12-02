@@ -6,7 +6,7 @@ import DewCore
 
 /// Real-world scale and heavy-web-app performance (requirement: "1000+ pages open", heavy web apps).
 /// Run by `scripts/run-perf.sh --realworld` (Release, real engine, no --in-process-gpu), three launches on one profile:
-///   perf-rw-seed        → fresh profile: 25 workspaces / 1,131 pages (sub-pages, locked, side), public URLs
+///   perf-rw-seed        → fresh profile: 25 workspaces / 1,131 pages (sub-pages, pinned, side), public URLs
 ///   perf-realworld      → cold launch restoring that session; sidebar scroll/drag in the 150-page and the largest
 ///                         workspace; workspace switching (first visit + 100 random); command bar with 10k history;
 ///                         live browsers bounded by the suspension policy
@@ -65,11 +65,11 @@ final class RealWorldSuites: E2ESuiteProvider {
     realProfileMode ? d.e2eWorkspaces().filter { !$0.isSpecial } : d.e2eWorkspaces().filter { $0.title.hasPrefix("RW ") }
   }
 
-  struct SeedCounts { var tabs = 0, sub = 0, locked = 0, side = 0 }
+  struct SeedCounts { var tabs = 0, sub = 0, pinned = 0, side = 0 }
 
   /// The scale profile's pages in `ws` (`perf-rw-seed`; the Workspaces sheet's speed test seeds its own sizes with it):
   /// `size` pages made by `page(i)`, every fourth a subpage of the page before it, of the others every 17th from the 5th
-  /// locked, every 23rd from the 7th in Side. Returns its first unlocked Main page.
+  /// pinned, every 23rd from the 7th in Side. Returns its first unpinned Main page.
   @MainActor static func seedPages(_ app: AppState, in ws: Workspace, size: Int, counts: inout SeedCounts,
                                    page: (Int) -> (url: URL, title: String)) -> BrowserTab? {
     var lastTop: BrowserTab?
@@ -81,10 +81,10 @@ final class RealWorldSuites: E2ESuiteProvider {
                                           title: title) else { continue }
       counts.tabs += 1
       if parent != nil { counts.sub += 1; continue }
-      if i % 17 == 5 { app.actions.toggleLock(t, notify: false); counts.locked += 1 }
+      if i % 17 == 5 { app.actions.togglePin(t, notify: false); counts.pinned += 1 }
       else if i % 23 == 7 { app.actions.toggleTabInSideView(t, userInitiated: false); counts.side += 1; continue }
       lastTop = t
-      if firstNormal == nil, !t.locked { firstNormal = t }
+      if firstNormal == nil, !t.pinned { firstNormal = t }
     }
     return firstNormal
   }
@@ -109,7 +109,7 @@ final class RealWorldSuites: E2ESuiteProvider {
     shape.append(("rw.archived_pages", archivedPages))
     shape.append(("rw.pages_total", tabs.count))
     shape.append(("rw.subpages", tabs.filter { $0.parent != nil }.count))
-    shape.append(("rw.locked", tabs.filter { $0.locked }.count))
+    shape.append(("rw.locked", tabs.filter { $0.pinned }.count))
     shape.append(("rw.side", tabs.filter { $0.displayInSideView }.count))
     shape.append(("rw.history_items", items))
     shape.append(("rw.history_visits", visits))
@@ -248,7 +248,7 @@ final class RealWorldSuites: E2ESuiteProvider {
         ctx.metric("rw.workspaces", Double(d.e2eWorkspaces().filter { $0.title.hasPrefix("RW ") }.count), unit: "count")
         ctx.metric("rw.pages", Double(counts.tabs), unit: "count")
         ctx.metric("rw.subpages", Double(counts.sub), unit: "count")
-        ctx.metric("rw.locked", Double(counts.locked), unit: "count")
+        ctx.metric("rw.locked", Double(counts.pinned), unit: "count")
         ctx.metric("rw.side", Double(counts.side), unit: "count")
         ctx.metric("rw.persisted_pages", Double(persistedTabs), unit: "count")
         ctx.expect(persistedTabs >= 1100, "≥1,100 pages persisted", "\(persistedTabs)")

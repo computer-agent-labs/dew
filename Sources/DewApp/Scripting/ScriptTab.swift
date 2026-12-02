@@ -87,17 +87,17 @@ final class ScriptTab: NSObject {
     return true
   }
 
-  /// Arc's: "pinned" for a locked page.
-  @objc var location: String { page?.isLocked == true ? "pinned" : "unpinned" }
+  /// Arc's: "pinned" for a pinned page.
+  @objc var location: String { page?.isPinned == true ? "pinned" : "unpinned" }
 
-  @objc var isLocked: Bool {
-    get { page?.isLocked ?? false }
+  @objc var isPinned: Bool {
+    get { page?.isPinned ?? false }
     set {
       guard let id else { return }
       DewScripting.attempt {
         try DewScripting.requireBrowser()
         _ = try requirePage()
-        DewScripting.app?.setTabLocked([id], locked: newValue)
+        DewScripting.app?.setTabPinned([id], pinned: newValue)
       }
     }
   }

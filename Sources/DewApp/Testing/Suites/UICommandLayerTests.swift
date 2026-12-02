@@ -48,7 +48,7 @@ extension UISuites {
         system.env.modals.dismiss()
         system.env.setMappingMode(mode)
         system.env.settings.settings.enableSingleKeyShortcuts = savedSingleKeys
-        tab.locked = false
+        tab.pinned = false
         if case .popup(let handle, _)? = app.modals.current { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) }
         while !app.modals.all.isEmpty { app.modals.dismissNewest() }
       }
@@ -128,8 +128,8 @@ extension UISuites {
 
       // 4. The look: each way in, over the page and over a Peek, in the active window and in an inactive one (another
       // window key: the dim over it all). Compared with the other arm's captures, not checked here.
-      tab.locked = true
-      tab.lockedURL = tab.url
+      tab.pinned = true
+      tab.pinnedURL = tab.url
       let other = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 160, height: 90), styleMask: [.titled], backing: .buffered, defer: false)
       other.isReleasedWhenClosed = false
       ctx.onCleanup { other.orderOut(nil) }

@@ -12,7 +12,7 @@ final class DitherLookProbe: E2ESuiteProvider {
     [E2ESuite("dither-look", explicitOnly: true) { s in
       s.test("each new page background's picture", timeout: 480, requires: [.shellDriver, .captures]) { ctx in
         let (d, w) = try await ctx.shell()
-        await ctx.lockedSectionOn()
+        await ctx.pinnedSectionOn()
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
         if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
         let content = try ctx.unwrap(w.contentView, "content view")

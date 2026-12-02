@@ -829,10 +829,10 @@ final class MiniWindowHeader: NSView {
     pill = TitlePill(app: app, side: false)
     actions = MiniWindowActions(app: app, tab: tab, state: state, workspaceList: workspaceList)
     super.init(frame: .zero)
-    // Done hovered strikes the title through (not on a locked page or a favorite, which go back instead).
+    // Done hovered strikes the title through (not on a pinned page or a favorite, which go back instead).
     actions.onDoneHover = { [weak self] on in
       guard let self else { return }
-      self.pill.strikethrough = on && !self.tab.locked && !self.tab.isFavorite
+      self.pill.strikethrough = on && !self.tab.pinned && !self.tab.isFavorite
     }
     wantsLayer = true
     chrome.alwaysShowTopBar = true
@@ -946,7 +946,7 @@ final class MiniWindowHeader: NSView {
   }
 }
 
-/// The header's ways out, one group (`MiniWindowActions`): ✓ (or the lock on a locked page), then the pop-in icon, or
+/// The header's ways out, one group (`MiniWindowActions`): ✓ (or the lock on a pinned page), then the pop-in icon, or
 /// "Keep in <workspace>" and ⌄ for a link from another app: 25 pt buttons in a 36 pt pill with 5 pt around them, on the
 /// sidebar cards' embossed background; a hairline between two buttons, gone while either is hovered (0.1 s). The
 /// buttons take a page row's look and shrink while held (85 %, words 95 %).
@@ -971,7 +971,7 @@ final class MiniWindowActions: NSView {
   /// ⌄ pressed, or the list opened: its tip stays away until the pointer leaves ⌄ (`WorkspaceListChevron.tipDismissed`).
   private var tipDismissed = false
   /// What `layout` (and `fittingSize`, asked in the header's) shows, read outside layout.
-  private var locked = false
+  private var pinned = false
   private weak var workspace: Workspace?
   private var listShown = false
 
@@ -1004,8 +1004,8 @@ final class MiniWindowActions: NSView {
     done.action = { [weak self] in
       guard let self else { return }
       // A link's preview of a page that was already open where the link went (in Junk drawer, a page put there by hand
-      // perhaps) isn't the link's to close: Done brings it back, as for a locked page.
-      if self.tab.locked || self.tab.isFavorite || self.app.effects.miniWindows.showsAlreadyOpenPage(self.tab) {
+      // perhaps) isn't the link's to close: Done brings it back, as for a pinned page.
+      if self.tab.pinned || self.tab.isFavorite || self.app.effects.miniWindows.showsAlreadyOpenPage(self.tab) {
         self.app.effects.returnFromMiniWindow(self.tab)
       } else {
         self.app.markDoneByPointer([self.tab])
@@ -1053,7 +1053,7 @@ final class MiniWindowActions: NSView {
     tips = [
       ToolTip(on: done, app: app) { [weak self] in
         guard let self else { return [] }
-        if self.tab.locked { return [DewToolTip("Pinned: back to the main window", shortcut: self.app.keycaps(.doneMainPage))] }
+        if self.tab.pinned { return [DewToolTip("Pinned: back to the main window", shortcut: self.app.keycaps(.doneMainPage))] }
         let back = self.tab.isFavorite || self.app.effects.miniWindows.showsAlreadyOpenPage(self.tab)
         return [DewToolTip(back ? "Done: back to the main window" : "Mark as done", shortcut: self.app.keycaps(.doneMainPage))]
       },
@@ -1072,7 +1072,7 @@ final class MiniWindowActions: NSView {
     ]
     observation = StateObservation(read: { [weak self] in
       guard let self else { return }
-      _ = self.tab.locked
+      _ = self.tab.pinned
       _ = self.tab.workspace?.id
       _ = self.tab.workspace?.title
       // The Keep button's icon image, once it loads (it draws what's read here: `WorkspaceIconImage.draw(_:loaded:…)`).
@@ -1090,7 +1090,7 @@ final class MiniWindowActions: NSView {
 
   /// The page's lock and workspace and the list, for `layout`; the Keep button's words (outside layout).
   private func readState() {
-    locked = tab.locked
+    pinned = tab.pinned
     workspace = tab.workspace
     let shown = state.showWorkspaceList
     if shown, !listShown { tipDismissed = true }
@@ -1130,7 +1130,7 @@ final class MiniWindowActions: NSView {
     let box = CGRect(x: Metrics.tabPadding, y: Metrics.tabPadding, width: bounds.width - 2 * Metrics.tabPadding,
                      height: Metrics.tabPillHeight - 2 * Metrics.tabPadding)
     var x = box.minX
-    done.shownSymbol = locked ? "dew.pin.fill" : "checkmark"
+    done.shownSymbol = pinned ? "dew.pin.fill" : "checkmark"
     done.frame = CGRect(x: x, y: box.minY, width: w, height: box.height)
     x += w
     for d in dividers { d.backgroundColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance) }

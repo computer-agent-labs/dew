@@ -23,9 +23,9 @@ public final class Preferences {
   }
   /// "Allow Animations" (default on).
   public var enableAnimations: Bool { didSet { defaults.set(enableAnimations, forKey: Keys.enableAnimations) } }
-  /// Locked tabs are kept ahead of unlocked ones within each sibling group (default off). Only while Classic sidebar is on:
-  /// otherwise the Locked section does it (`LockedSection`).
-  public var orderedLockedTabList: Bool { didSet { defaults.set(orderedLockedTabList, forKey: Keys.orderedLockedTabList) } }
+  /// Pinned tabs are kept ahead of unpinned ones within each sibling group (default off). Only while Classic sidebar is on:
+  /// otherwise the Pinned section does it (`PinnedSection`).
+  public var orderedPinnedTabList: Bool { didSet { defaults.set(orderedPinnedTabList, forKey: Keys.orderedPinnedTabList) } }
   /// "Only Color Loaded Page Icons" (Advanced): unloaded tabs render faded, desaturated favicons (default on).
   public var onlyColorLoadedTabIcons: Bool { didSet { defaults.set(onlyColorLoadedTabIcons, forKey: Keys.onlyColorLoadedTabIcons) } }
   public var enableAutomaticPageSuspension: Bool { didSet { defaults.set(enableAutomaticPageSuspension, forKey: Keys.enableAutomaticPageSuspension) } }
@@ -96,7 +96,7 @@ public final class Preferences {
   /// otherwise, as for an account without the flag: automated runs and tests that try the switch show it themselves.
   public static var classicSidebarShownDefault = false
   /// Told of every flip, however it's made (Settings, `dew settings`, a test setting `enableWorkspaceRow`, the account
-  /// gaining or losing the switch): the app switches the Locked section with it (`AppServices.lockedSectionSwitched`).
+  /// gaining or losing the switch): the app switches the Pinned section with it (`AppServices.pinnedSectionSwitched`).
   @ObservationIgnored public var onClassicSidebarChange: (() -> Void)?
   /// Classic sidebar when nothing is stored: off, as a new account has it (`AppServices` also keeps someone who already
   /// used Dew before the switch on the sidebar they have). Automated runs and tests about the old sidebar turn it on.
@@ -107,18 +107,18 @@ public final class Preferences {
     get { !classicSidebar }
     set { classicSidebar = !newValue }
   }
-  /// The sidebar's Locked section, with Classic sidebar off. Observable like the switch; a flip also reaches
+  /// The sidebar's Pinned section, with Classic sidebar off. Observable like the switch; a flip also reaches
   /// `AppState.preferenceDidChange(.classicSidebar)`.
-  public var lockedSectionEnabled: Bool { lockedSectionForTests ?? !classicSidebar }
-  /// E2E only: the Locked section on or off whatever the switch says (nil: the switch decides), so the sidebar suites
+  public var pinnedSectionEnabled: Bool { pinnedSectionForTests ?? !classicSidebar }
+  /// E2E only: the Pinned section on or off whatever the switch says (nil: the switch decides), so the sidebar suites
   /// try it with the workspace column, as they did before the switch brought the workspace row in with it. Not stored.
-  public var lockedSectionForTests: Bool? = nil {
-    didSet { if lockedSectionForTests != oldValue { onClassicSidebarChange?() } }
+  public var pinnedSectionForTests: Bool? = nil {
+    didSet { if pinnedSectionForTests != oldValue { onClassicSidebarChange?() } }
   }
   /// The same from `defaults` before a `Preferences` is made (the library loads first, and its tidy-up must know):
   /// off without the switch (`classicSidebarShownDefault`); else the switch, else the workspace row's switch it took
   /// over, else the default.
-  public static func lockedSectionEnabled(in defaults: UserDefaults) -> Bool {
+  public static func pinnedSectionEnabled(in defaults: UserDefaults) -> Bool {
     guard classicSidebarShownDefault else { return true }
     if let classic = defaults.object(forKey: Keys.classicSidebar) as? Bool { return !classic }
     if let row = defaults.object(forKey: Keys.legacyWorkspaceRow) as? Bool { return row }
@@ -131,7 +131,7 @@ public final class Preferences {
     AppVersion.value("DewClassicSidebarTitle", in: info) ?? "Classic sidebar"
   }
   /// The app's own launches (`AppServices`), before a `Preferences` is made: Classic sidebar is off for a new account
-  /// (the Locked section and the workspace row come with it), and its switch is only the accounts' with the flag
+  /// (the Pinned section and the workspace row come with it), and its switch is only the accounts' with the flag
   /// (`DewFlag.classicSidebar`), from the account as the Mac last stored it (`flags`) until the check-in says
   /// (`BackendWiring`). Flags not known yet: shown, so a sidebar kept as it was isn't rearranged before the check-in.
   /// With nothing stored, someone who already finished setup, or has the flag, keeps the sidebar they have: on. A new
@@ -244,10 +244,10 @@ public final class Preferences {
   public var preferHardwareVideoOnYouTube: Bool {
     didSet { defaults.set(preferHardwareVideoOnYouTube, forKey: Keys.preferHardwareVideoOnYouTube) }
   }
-  /// Preferences › External links "Peek links from favorites" / "… from locked pages" (default on): a link
-  /// a favorite or a locked page opens as a new page shows in Peek over it instead (`TabRuntime.opensInPeek`).
+  /// Preferences › External links "Peek links from favorites" / "… from pinned pages" (default on): a link
+  /// a favorite or a pinned page opens as a new page shows in Peek over it instead (`TabRuntime.opensInPeek`).
   public var peekFavoriteLinks: Bool { didSet { defaults.set(peekFavoriteLinks, forKey: Keys.peekFavoriteLinks) } }
-  public var peekLockedPageLinks: Bool { didSet { defaults.set(peekLockedPageLinks, forKey: Keys.peekLockedPageLinks) } }
+  public var peekPinnedPageLinks: Bool { didSet { defaults.set(peekPinnedPageLinks, forKey: Keys.peekPinnedPageLinks) } }
   /// Settings › Pages and Links "Show the project behind local pages": on a page served from
   /// this Mac, Dew reads which process and folder serve it. On by default; off, nothing is read and what was kept goes.
   public var localProjects: Bool { didSet { defaults.set(localProjects, forKey: Keys.localProjects) } }
@@ -301,7 +301,7 @@ public final class Preferences {
     colorScheme = defaults.string(forKey: Keys.colorScheme).flatMap(ColorSchemeSetting.init(rawValue:)) ?? .magic
     customTheme = defaults.data(forKey: Keys.customTheme).flatMap { try? JSONDecoder().decode(CustomTheme.self, from: $0) } ?? .default
     enableAnimations = defaults.object(forKey: Keys.enableAnimations) as? Bool ?? true
-    orderedLockedTabList = defaults.object(forKey: Keys.orderedLockedTabList) as? Bool ?? false
+    orderedPinnedTabList = defaults.object(forKey: Keys.orderedPinnedTabList) as? Bool ?? false
     onlyColorLoadedTabIcons = defaults.object(forKey: Keys.onlyColorLoadedTabIcons) as? Bool ?? true
     enableAutomaticPageSuspension = defaults.object(forKey: Keys.enableAutomaticPageSuspension) as? Bool ?? true
     preloadTopSites = defaults.object(forKey: Keys.preloadTopSites) as? Bool ?? true
@@ -337,7 +337,7 @@ public final class Preferences {
     preferHardwareVideoOnYouTube = defaults.object(forKey: Keys.preferHardwareVideoOnYouTube) as? Bool ?? true
     playProtectedVideoWithWebKit = defaults.object(forKey: Keys.playProtectedVideoWithWebKit) as? Bool ?? true
     peekFavoriteLinks = defaults.object(forKey: Keys.peekFavoriteLinks) as? Bool ?? true
-    peekLockedPageLinks = defaults.object(forKey: Keys.peekLockedPageLinks) as? Bool ?? true
+    peekPinnedPageLinks = defaults.object(forKey: Keys.peekPinnedPageLinks) as? Bool ?? true
     localProjects = defaults.object(forKey: Keys.localProjects) as? Bool ?? true
     localProjectsKeepServers = defaults.object(forKey: Keys.localProjectsKeepServers) as? Bool ?? false
     allowCommandLineControl = defaults.object(forKey: Keys.allowCommandLineControl) as? Bool ?? false
@@ -376,7 +376,7 @@ public final class Preferences {
     case .enableAnimations: return enableAnimations
     case .reduceHints: return reduceHints
     case .pagePreviews: return pagePreviews
-    case .orderedLockedTabList: return orderedLockedTabList
+    case .orderedPinnedTabList: return orderedPinnedTabList
     case .showUrlInTitleBar: return showURLInTitleBar
     case .prefer60FPS: return prefer60FPS
     case .enableNudges: return enableNudges
@@ -385,7 +385,7 @@ public final class Preferences {
     case .preloadTopSites: return preloadTopSites
     case .playProtectedVideoWithWebKit: return playProtectedVideoWithWebKit
     case .peekFavoriteLinks: return peekFavoriteLinks
-    case .peekLockedPageLinks: return peekLockedPageLinks
+    case .peekPinnedPageLinks: return peekPinnedPageLinks
     case .localProjects: return localProjects
     case .localProjectsKeepServers: return localProjectsKeepServers
     case .allowCommandLineControl: return allowCommandLineControl
@@ -407,7 +407,7 @@ public final class Preferences {
     case .enableAnimations: enableAnimations = value
     case .reduceHints: reduceHints = value
     case .pagePreviews: pagePreviews = value
-    case .orderedLockedTabList: orderedLockedTabList = value
+    case .orderedPinnedTabList: orderedPinnedTabList = value
     case .showUrlInTitleBar: showURLInTitleBar = value
     // The old switch's key: Always (false) or Off (true), whatever the choice was. `dew settings high-refresh-rate` and
     // Dew Agent set the choice itself (`CommandContext.setHighRefreshRate`).
@@ -418,7 +418,7 @@ public final class Preferences {
     case .preloadTopSites: preloadTopSites = value
     case .playProtectedVideoWithWebKit: playProtectedVideoWithWebKit = value
     case .peekFavoriteLinks: peekFavoriteLinks = value
-    case .peekLockedPageLinks: peekLockedPageLinks = value
+    case .peekPinnedPageLinks: peekPinnedPageLinks = value
     case .localProjects: localProjects = value
     case .localProjectsKeepServers: localProjectsKeepServers = value
     case .allowCommandLineControl: allowCommandLineControl = value
@@ -472,7 +472,7 @@ public final class Preferences {
     public static let colorScheme = "colorScheme"
     public static let customTheme = "customTheme"
     public static let enableAnimations = "enableAnimations"
-    public static let orderedLockedTabList = "orderedLockedTabList"
+    public static let orderedPinnedTabList = "orderedLockedTabList"
     public static let onlyColorLoadedTabIcons = "onlyColorLoadedTabIcons"
     public static let enableAutomaticPageSuspension = "enableAutomaticPageSuspension"
     public static let showURLInTitleBar = "showUrlInTitleBar"
@@ -501,7 +501,7 @@ public final class Preferences {
     public static let preloadTopSites = "preloadTopSites"
     public static let playProtectedVideoWithWebKit = "playProtectedVideoWithWebKit"
     public static let peekFavoriteLinks = "peekAppletLinks"
-    public static let peekLockedPageLinks = "peekLockedPageLinks"
+    public static let peekPinnedPageLinks = "peekLockedPageLinks"
     public static let localProjects = "localProjects"
     public static let localProjectsKeepServers = "localProjectsKeepServers"
     public static let allowCommandLineControl = DewWire.commandLineControlKey

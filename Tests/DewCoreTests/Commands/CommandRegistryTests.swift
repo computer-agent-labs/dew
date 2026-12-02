@@ -11,7 +11,7 @@ final class CommandRegistryTests: XCTestCase {
     env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
   }
 
-  /// "Pin" and "pinned" find pinning, never a Favorites command; "favorite" finds Favorites (the names moved: locked
+  /// "Pin" and "pinned" find pinning, never a Favorites command; "favorite" finds Favorites (the names moved: pinned
   /// pages became pinned pages, and pinned pages Favorites). Search matches a word's start, so neither word may sit in
   /// Favorites' keywords.
   func testPinFindsPinningAndFavoriteFindsFavorites() {
@@ -21,11 +21,11 @@ final class CommandRegistryTests: XCTestCase {
     }
     let favorites: Set<CommandID> = [.addPageToFavorites, .unfavorite, .addFavorite]
     for term in ["pin", "pinned", "lock"] {
-      XCTAssertTrue(found(term).contains(.lockMainPage), "\(term) finds Pin page")
+      XCTAssertTrue(found(term).contains(.pinMainPage), "\(term) finds Pin page")
       XCTAssertTrue(found(term).isDisjoint(with: favorites), "\(term): \(found(term).intersection(favorites))")
     }
     XCTAssertFalse(found("favorite").intersection(favorites).isEmpty, "favorite finds Favorites")
-    XCTAssertFalse(found("favorite").contains(.lockMainPage))
+    XCTAssertFalse(found("favorite").contains(.pinMainPage))
   }
 
   // MARK: Registry shape
@@ -89,24 +89,24 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(env.paletteCommands().first { $0.id == .newFolder }?.row.disabled, true)
   }
 
-  /// Unlock side page needs a locked side page: it isn't available with no split screen open.
-  func testUnlockSidePageNeedsALockedSidePage() {
+  /// Unlock side page needs a pinned side page: it isn't available with no split screen open.
+  func testUnpinSidePageNeedsAPinnedSidePage() {
     func disabled(_ id: CommandID) -> Bool? { env.paletteCommands().first { $0.id == id }?.row.disabled }
     context.secondaryTabID = nil
-    XCTAssertEqual(disabled(.unlockSidePage), true, "no side page")
-    XCTAssertEqual(disabled(.lockSidePage), true, "no side page")
+    XCTAssertEqual(disabled(.unpinSidePage), true, "no side page")
+    XCTAssertEqual(disabled(.pinSidePage), true, "no side page")
     context.secondaryTabID = context.tabs[1].id
-    context.setTabLocked([context.tabs[1].id], locked: false)
-    XCTAssertEqual(disabled(.unlockSidePage), true, "not locked")
-    XCTAssertEqual(disabled(.lockSidePage), false)
-    context.setTabLocked([context.tabs[1].id], locked: true)
-    XCTAssertEqual(disabled(.unlockSidePage), false)
-    XCTAssertEqual(disabled(.lockSidePage), true)
+    context.setTabPinned([context.tabs[1].id], pinned: false)
+    XCTAssertEqual(disabled(.unpinSidePage), true, "not locked")
+    XCTAssertEqual(disabled(.pinSidePage), false)
+    context.setTabPinned([context.tabs[1].id], pinned: true)
+    XCTAssertEqual(disabled(.unpinSidePage), false)
+    XCTAssertEqual(disabled(.pinSidePage), true)
     // A page in the Side section (not paired with the main page): Pin side page is off, and says why.
-    context.setTabLocked([context.tabs[1].id], locked: false)
+    context.setTabPinned([context.tabs[1].id], pinned: false)
     context.tabs[1].canPin = false
-    XCTAssertEqual(disabled(.lockSidePage), true)
-    XCTAssertEqual(env.row(.lockSidePage)?.subtitle, BrowserActions.sidePagesCantBePinned)
+    XCTAssertEqual(disabled(.pinSidePage), true)
+    XCTAssertEqual(env.row(.pinSidePage)?.subtitle, BrowserActions.sidePagesCantBePinned)
   }
 
   func testPersistedIDsKeepOldTypos() {
@@ -122,7 +122,7 @@ final class CommandRegistryTests: XCTestCase {
   func testRemappableOrderIncludesAllEditableCommands() {
     let remappable = Set(CommandRegistry.standard.remappableOrder)
     for id: CommandID in [
-      .doneMainPage, .renameMainPage, .newPage, .newPageInSide, .newFolder, .newPrivateWindow, .toggleLockPage,
+      .doneMainPage, .renameMainPage, .newPage, .newPageInSide, .newFolder, .newPrivateWindow, .togglePinPage,
       .doneActivePage, .editActivePageLink, .goBackInActive, .goForwardInActive, .nextPageInActive, .previousPageInActive,
       .toggleFocus, .goToWorkspace(0), .goToPage(0), .goToPage(8), .goToFavorite(0),
       .moveWorkspaceUp, .moveWorkspaceDown, .windowFullscreen, .zoomTextIn, .zoomTextOut,
@@ -139,7 +139,7 @@ final class CommandRegistryTests: XCTestCase {
     let settingsIDs = Set(env.shortcutSettingsCommands().map(\.id))
     for id: CommandID in [
       .goToWorkspace(0), .goToPage(0), .goToFavorite(0), .windowFullscreen, .zoomTextIn, .closePeek, .keepPopupAsPage,
-      .newPageInSide, .toggleLockPage, .doneActivePage, .editActivePageLink, .goBackInActive, .goForwardInActive,
+      .newPageInSide, .togglePinPage, .doneActivePage, .editActivePageLink, .goBackInActive, .goForwardInActive,
       .nextPageInActive, .previousPageInActive,
     ] {
       XCTAssertFalse(paletteIDs.contains(id), "\(id.rawValue) stays out of ⌘K palette")
@@ -149,7 +149,7 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertTrue(paletteIDs.contains(.newPrivateWindow))
   }
 
-  func testNewPrivateWindowGoToPageAndToggleLockPage() {
+  func testNewPrivateWindowGoToPageAndTogglePinPage() {
     env.run(.newPrivateWindow, keyboardShortcut: true)
     XCTAssertEqual(context.log.last, "openNewPrivateWindow")
 
@@ -163,18 +163,18 @@ final class CommandRegistryTests: XCTestCase {
 
     // Toggle lock page locks then unlocks; in Quick it is refused.
     context.primaryTabID = context.tabs[0].id
-    context.tabs[0].isLocked = false
-    env.run(.toggleLockPage, keyboardShortcut: true)
-    XCTAssertTrue(context.tabs[0].isLocked)
-    env.run(.toggleLockPage, keyboardShortcut: true)
-    XCTAssertFalse(context.tabs[0].isLocked)
+    context.tabs[0].isPinned = false
+    env.run(.togglePinPage, keyboardShortcut: true)
+    XCTAssertTrue(context.tabs[0].isPinned)
+    env.run(.togglePinPage, keyboardShortcut: true)
+    XCTAssertFalse(context.tabs[0].isPinned)
     let quick = WorkspaceSummary(id: Workspace.quickWorkspaceId, title: Workspace.quickTitle, icon: Workspace.quickIcon,
                                  isSpecial: true, tabCount: 1, isQuick: true)
     context.workspaces.append(quick)
     context.tabs[0].workspaceID = quick.id
     context.currentWorkspaceID = quick.id
-    env.run(.toggleLockPage, keyboardShortcut: true)
-    XCTAssertFalse(context.tabs[0].isLocked, "Quick pages cannot be locked")
+    env.run(.togglePinPage, keyboardShortcut: true)
+    XCTAssertFalse(context.tabs[0].isPinned, "Quick pages cannot be locked")
   }
 
   func testCategoriesAndSectionTitles() {
@@ -184,8 +184,8 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(CommandCategory.sections([CommandCategory.pages, .yours], by: { $0 }).map(\.0), [.yours, .pages])
     XCTAssertEqual(CommandCategory.passwordsCredentials.sectionTitle, "Password Manager")
     XCTAssertEqual(CommandCategory.webAppActions.sectionTitle, "Quick Actions")
-    XCTAssertEqual(env.row(.goBackToMainLockedUrl)?.category, .webNavigation)
-    XCTAssertEqual(env.row(.editLockedUrl)?.category, .customization)
+    XCTAssertEqual(env.row(.goBackToMainPinnedUrl)?.category, .webNavigation)
+    XCTAssertEqual(env.row(.editPinnedUrl)?.category, .customization)
   }
 
   func testDynamicRowsReadContext() {
@@ -216,8 +216,8 @@ final class CommandRegistryTests: XCTestCase {
   }
 
   /// In Quick, Lock is off and its name, icon and settings are Dew's.
-  func testInQuickLockAndWorkspaceEditsAreDisabled() {
-    let ids: [CommandID] = [.lockMainPage, .editWorkspaceTitle, .editWorkspaceIcon, .editWorkspaceSettings]
+  func testInQuickPinAndWorkspaceEditsAreDisabled() {
+    let ids: [CommandID] = [.pinMainPage, .editWorkspaceTitle, .editWorkspaceIcon, .editWorkspaceSettings]
     XCTAssertEqual(ids.filter { env.row($0)?.disabled == true }, [], "a page shown in a workspace of the person's")
     let quick = WorkspaceSummary(id: Workspace.quickWorkspaceId, title: Workspace.quickTitle, icon: Workspace.quickIcon,
                                  isSpecial: true, tabCount: 1, isQuick: true)
@@ -225,7 +225,7 @@ final class CommandRegistryTests: XCTestCase {
     context.tabs[0].workspaceID = quick.id
     context.currentWorkspaceID = quick.id
     XCTAssertEqual(ids.filter { env.row($0)?.disabled == true }, ids)
-    XCTAssertEqual(env.row(.lockMainPage)?.subtitle, BrowserActions.moveOutOfQuickFirst)
+    XCTAssertEqual(env.row(.pinMainPage)?.subtitle, BrowserActions.moveOutOfQuickFirst)
     XCTAssertEqual(env.row(.tidyWorkspace)?.title, "Organize \(Workspace.quickTitle)")
     XCTAssertEqual(env.row(.goToQuick)?.title, Workspace.quickTitle)
   }
@@ -270,8 +270,8 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(context.log.last, "closeWindow")
   }
 
-  func testDoneOnLockedTabShowsItsLockedAlert() {
-    context.tabs[0].isLocked = true
+  func testDoneOnPinnedTabShowsItsPinnedAlert() {
+    context.tabs[0].isPinned = true
     env.run(.doneMainPage, keyboardShortcut: true)
     guard case .sensitiveOperation(let operation) = env.modals.modal else { return XCTFail("expected alert") }
     XCTAssertFalse(operation.message.isEmpty, "says why Done was refused")
@@ -279,14 +279,14 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertFalse(context.log.contains { $0.hasPrefix("closeTab") })
   }
 
-  /// In a mini-window, Done on a locked page or a favorite sends it back to the main window: nothing is closed and
-  /// "It's locked!" isn't asked. In the main window a locked page still asks.
-  func testDoneInAMiniWindowSendsALockedPageOrAFavoriteBack() {
-    let locked = context.tabs[0].id
-    context.tabs[0].isLocked = true
+  /// In a mini-window, Done on a pinned page or a favorite sends it back to the main window: nothing is closed and
+  /// "It's pinned!" isn't asked. In the main window a pinned page still asks.
+  func testDoneInAMiniWindowSendsAPinnedPageOrAFavoriteBack() {
+    let pinned = context.tabs[0].id
+    context.tabs[0].isPinned = true
     context.tabs[0].isPoppedOut = true
-    env.markDone(.tab(locked), source: .app)
-    XCTAssertEqual(context.log.last, "setPoppedOut(\(locked),false)")
+    env.markDone(.tab(pinned), source: .app)
+    XCTAssertEqual(context.log.last, "setPoppedOut(\(pinned),false)")
     XCTAssertNil(env.modals.modal, "no It's pinned")
     XCTAssertFalse(context.log.contains { $0.hasPrefix("closeTab") })
 
@@ -296,17 +296,17 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(context.log.last, "setPoppedOut(\(favorite.id),false)")
     XCTAssertFalse(context.log.contains { $0.hasPrefix("closeTab") })
 
-    // In a selection, a popped-out locked page is spared where it is, as before.
+    // In a selection, a popped-out pinned page is spared where it is, as before.
     context.tabs[0].isPoppedOut = true
     let before = context.log.count
-    context.selectedTabIDs = [locked]
-    env.markDone(.selection([locked]), source: .app)
+    context.selectedTabIDs = [pinned]
+    env.markDone(.selection([pinned]), source: .app)
     let after = context.log.dropFirst(before)
     XCTAssertFalse(after.contains { $0.hasPrefix("setPoppedOut") || $0.hasPrefix("closeTab") }, "\(after)")
 
     // A normal page in a mini-window is still marked as done.
     let page = context.tabs[1].id
-    context.tabs[1].isLocked = false
+    context.tabs[1].isPinned = false
     context.tabs[1].isPoppedOut = true
     env.markDone(.tab(page), source: .app)
     XCTAssertTrue(context.log.contains("closeTab(\(page))"), "\(context.log)")
@@ -392,7 +392,7 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(env.modals.modal, .accountPreferences(.shortcuts), "another modal isn't replaced")
   }
 
-  /// A fresh New Page that is there but not shown (one the person locked) is shown again, not made twice.
+  /// A fresh New Page that is there but not shown (one the person pinned) is shown again, not made twice.
   func testNewPageReusesAFreshNewPageThatIsNotShown() {
     let page = context.primaryTabID
     env.run(.newPage)
@@ -422,10 +422,10 @@ final class CommandRegistryTests: XCTestCase {
   }
 
   /// One Undo for a selection marked as done brings back the pages it closed, and nothing from before: the batch starts
-  /// at the first page that closes, not at the first page picked (a locked page picked first is spared).
+  /// at the first page that closes, not at the first page picked (a pinned page picked first is spared).
   func testASelectionsUndoBatchStartsAtTheFirstPageItCloses() {
     let ids = context.tabs.prefix(3).map(\.id)
-    context.tabs[0].isLocked = true
+    context.tabs[0].isPinned = true
     env.markDone(.selection(Array(ids)), source: .app)
     XCTAssertEqual(context.stackFlags, [false, true], "the locked page is spared; the next one starts the batch")
     XCTAssertFalse(context.tabs.contains { $0.id == ids[1] || $0.id == ids[2] })
@@ -443,14 +443,14 @@ final class CommandRegistryTests: XCTestCase {
     env.closeSubpages(of: parent, source: .app)
     XCTAssertEqual(context.stackFlags, [false, true])
 
-    // "It's locked!" › "Mark 2 subpages as done": one batch too.
+    // "It's pinned!" › "Mark 2 subpages as done": one batch too.
     context = PreviewCommandContext.sample()
     env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
-    let locked = context.tabs[0].id
-    context.tabs[0].isLocked = true
-    context.tabs[1].parentID = locked; context.tabs[2].parentID = locked
+    let pinned = context.tabs[0].id
+    context.tabs[0].isPinned = true
+    context.tabs[1].parentID = pinned; context.tabs[2].parentID = pinned
     context.tabs[0].childIDs = [context.tabs[1].id, context.tabs[2].id]
-    env.markDone(.tab(locked), source: .app)
+    env.markDone(.tab(pinned), source: .app)
     guard case .sensitiveOperation(let question) = env.modals.modal else { return XCTFail("It's pinned asks") }
     question.buttons.first { $0.title == "Mark 2 subpages as done" }?.action()
     XCTAssertEqual(context.stackFlags, [false, true], "the locked page's subpages marked as done are one Undo")
@@ -492,14 +492,14 @@ final class CommandRegistryTests: XCTestCase {
     // Nor does its highlighted row say Replace: ⇧, with ⌥ or without, opens in a Side Page; ⌥ alone shows the
     // row's own verb. A bar over the window keeps its texts.
     let floating = LazySearchModel(env: env, request: LazySearchRequest())
-    for locked in [LazySearchModifiers.side, [.here, .side], .here] {
-      model.lockedModifiers = locked
-      floating.lockedModifiers = locked
+    for pinned in [LazySearchModifiers.side, [.here, .side], .here] {
+      model.lockedModifiers = pinned
+      floating.lockedModifiers = pinned
       let text = model.highlightedActionText, other = floating.highlightedActionText
-      XCTAssertFalse(text.contains("Replace"), "\(locked): \(text)")
-      if model.activeModifiers.contains(.side) { XCTAssertEqual(text, "Open in a Side Page", "\(locked)") }
+      XCTAssertFalse(text.contains("Replace"), "\(pinned): \(text)")
+      if model.activeModifiers.contains(.side) { XCTAssertEqual(text, "Open in a Side Page", "\(pinned)") }
       XCTAssertEqual(other, floating.activeModifiers.actionDescription(actionVerb: floating.verb(for: floating.selectedOption)),
-                     "\(locked): the floating bar's own text")
+                     "\(pinned): the floating bar's own text")
       if floating.activeModifiers == [.here, .side] { XCTAssertEqual(other, "Replace current page in a Side Page") }
     }
     model.lockedModifiers = []

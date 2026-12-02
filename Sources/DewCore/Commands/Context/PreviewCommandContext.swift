@@ -221,12 +221,12 @@ public final class PreviewCommandContext: CommandContext {
     }
     record("renameTab(\(tabID),\(title))")
   }
-  public func setTabLocked(_ tabIDs: [UUID], locked: Bool) {
-    for id in tabIDs { if let i = tabs.firstIndex(where: { $0.id == id }) { tabs[i].isLocked = locked } }
-    record("setTabLocked(\(tabIDs.count),\(locked))")
+  public func setTabPinned(_ tabIDs: [UUID], pinned: Bool) {
+    for id in tabIDs { if let i = tabs.firstIndex(where: { $0.id == id }) { tabs[i].isPinned = pinned } }
+    record("setTabLocked(\(tabIDs.count),\(pinned))")
   }
-  public func editLockedURL(_ tabID: UUID, urlString: String) { record("editLockedURL(\(tabID),\(urlString))") }
-  public func goBackToLockedURL(_ tabIDs: [UUID]) { record("goBackToLockedURL(\(tabIDs.count))") }
+  public func editPinnedURL(_ tabID: UUID, urlString: String) { record("editLockedURL(\(tabID),\(urlString))") }
+  public func goBackToPinnedURL(_ tabIDs: [UUID]) { record("goBackToLockedURL(\(tabIDs.count))") }
   public func moveTab(_ tabID: UUID, toWorkspace workspaceID: UUID, stackUndo: Bool) {
     if let i = tabs.firstIndex(where: { $0.id == tabID }) { tabs[i].workspaceID = workspaceID }
     undoChangeCount += 1; stackFlags.append(stackUndo)
