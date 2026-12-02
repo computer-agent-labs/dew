@@ -396,9 +396,9 @@ class PatchStackTest(unittest.TestCase):
         self.assertEqual(self.source_state("--patches-only", "--official").returncode, 1)
         self.assertEqual(self.source_state("--applied-count").returncode, 1)
 
-    def build(self, official=False):
+    def build(self, official=False, *args):
         """Runs build-codec-cef.sh in a fake checkout, up to the build: a fake autoninja (dev) or the PGO download
-        (--official) exits 42."""
+        (--official) exits 42. ARGS go to the script (--pending NAME)."""
         root = self.tmp / "root"
         shutil.rmtree(root, ignore_errors=True)
         (root / "scripts").mkdir(parents=True)
@@ -415,7 +415,8 @@ class PatchStackTest(unittest.TestCase):
         (work / "src/depot_tools").mkdir(parents=True, exist_ok=True)
         (work / "src/depot_tools/autoninja").write_text("#!/bin/sh\nexit 42\n")
         (work / "src/depot_tools/autoninja").chmod(0o755)
-        return subprocess.run(["zsh", str(root / "scripts/build-codec-cef.sh"), *(["--official"] if official else [])],
+        return subprocess.run(["zsh", str(root / "scripts/build-codec-cef.sh"), *(["--official"] if official else []),
+                               *args],
                               capture_output=True, text=True, env={**os.environ, "CEF_SOURCE_BUILD_DIR": str(work)})
 
     @unittest.skipUnless(shutil.which("zsh"), "needs zsh")
@@ -450,6 +451,43 @@ class PatchStackTest(unittest.TestCase):
             self.assertEqual(run.returncode, 3, run.stdout + run.stderr)
             self.assertIn("the patch list doesn't replay, or has a form the check refuses", run.stderr)
             self.assertNotIn("aren't at any point", run.stderr)
+
+    @unittest.skipUnless(shutil.which("zsh"), "needs zsh")
+    def test_a_pending_update_takes_its_top_level_patchs_place_and_the_old_version_never_goes_on(self):
+        self.stack()
+        loop = lines("loop", 20)
+        with_a = loop[:10] + ["a: pump returns when idle\n", "a: second line\n"] + loop[10:]
+        with_b2 = loop[:10] + ["b: updated schedule\n", "a: second line\n"] + loop[10:]
+        pending = self.patch_dir / "pending"
+        pending.mkdir()
+        update = self.patch_from("update-of-0002-b", {LOOP: "".join(with_a)}, {LOOP: "".join(with_b2)})
+        update = update.rename(pending / "0002-b.patch")   # a full replacement: on 0001-a, as 0002-b was
+        old_b = self.patches[1]
+        for official in (False, True):
+            self.tree(self.patches[0], old_b)   # a tree built with the old version
+            run = self.build(official, "--pending", "0002-b")
+            self.assertEqual(run.returncode, 3, run.stdout + run.stderr)   # the old one is in: no point of the new list
+            self.tree()
+            run = self.build(official, "--pending", "0002-b.patch")
+            self.assertEqual(run.returncode, 42, run.stdout + run.stderr)
+            self.assertIn("pending/0002-b.patch updates the top-level 0002-b.patch", run.stdout)
+            self.assertEqual([l for l in run.stdout.splitlines() if l.startswith("applied ")],
+                             ["applied 0001-a.patch", "applied 0002-b.patch", "applied 0003-c.patch"])
+            text = (self.src / LOOP).read_text()
+            self.assertIn("b: updated schedule", text)
+            self.assertNotIn("b: microsecond schedule", text, "the old version never goes on")
+        # Both versions in one list is refused by name, before anything is compared.
+        both = [self.patches[0], old_b, update, self.patches[2]]
+        run = self.source_state("--applied-count", patches=both)
+        self.assertEqual(run.returncode, 2, run.stderr)
+        self.assertIn("0002-b.patch is listed twice", run.stderr)
+        # The same number under another name is a mistake, not an update.
+        update.rename(pending / "0002-other.patch")
+        self.tree()
+        run = self.build(False, "--pending", "0002-other")
+        self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+        self.assertIn("pending/0002-other.patch has the number of top-level 0002-b.patch under another name",
+                      run.stderr)
 
     @unittest.skipUnless(shutil.which("zsh"), "needs zsh")
     def test_build_script_never_puts_a_twin_block_patch_on_twice(self):

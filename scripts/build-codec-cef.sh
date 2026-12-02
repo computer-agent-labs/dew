@@ -35,17 +35,23 @@
 # stops if the tree changed meanwhile, and records every file the build compiled, git-ignored and generated ones
 # included (scripts/engine-source-inputs.py, 31–34 s): SOURCE-INPUTS.sha256 in the dist, DewSourceInputsSHA256.
 # Packaging an already-built official tree takes about 75 s in all (M4 Pro, 2026-10-30).
+# --pending NAME (repeatable, 8127 only): also builds docs/engine-cef-patches/pending/NAME.patch, in name order with the
+#   rest, as moving it to the top level would leave the list. A pending patch with exactly a top-level patch's name is an
+#   update of it: it takes that patch's place, and the old version isn't applied. One with a top-level patch's number
+#   under another name is refused, as the official engine build refuses it.
 # CEF_BUILD_JOBS=N limits the build to N parallel jobs (autoninja -j N), e.g. 10 to keep a Mac in use responsive.
 # CEF_SOURCE_BUILD_DIR=DIR builds from another tree than the branch's.
 set -euo pipefail
 ROOT="${0:A:h:h}"
 OFFICIAL=0
 BRANCH=8127
-usage() { echo "usage: ${0:t} [--branch 8127|8078] [--official]" >&2; exit 2; }
+PENDING=()
+usage() { echo "usage: ${0:t} [--branch 8127|8078] [--official] [--pending NAME]..." >&2; exit 2; }
 while (( $# )); do
   case "$1" in
     --official) OFFICIAL=1 ;;
     --branch) (( $# >= 2 )) || usage; BRANCH="$2"; shift ;;
+    --pending) (( $# >= 2 )) || usage; PENDING+=("${2%.patch}"); shift ;;
     *) usage ;;
   esac
   shift
@@ -82,7 +88,23 @@ else
   fi
 fi
 export PATH="$WORK/src/depot_tools:$PATH"
-PATCH_FILES=("$PATCH_DIR"/*.patch(N))
+# The patch list: every top-level patch, and each --pending one in its name's place (an update instead of the top-level
+# patch of its name), in name order.
+typeset -A LISTED
+for p in "$PATCH_DIR"/*.patch(N); do LISTED[${p:t}]=$p; done
+for name in "${PENDING[@]}"; do
+  [[ "$BRANCH" == 8127 ]] || { echo "--pending is for the 8127 patches" >&2; exit 2; }
+  p="$PATCH_DIR/pending/$name.patch"
+  [[ -f "$p" ]] || { echo "no $p" >&2; exit 2; }
+  if [[ -n "${LISTED[${p:t}]:-}" ]]; then
+    echo "pending/${p:t} updates the top-level ${p:t}: building the update, not the old version"
+  else
+    same=("$PATCH_DIR"/${name%%-*}-*.patch(N))
+    (( $#same )) && { echo "pending/${p:t} has the number of top-level ${same[1]:t} under another name" >&2; exit 2; }
+  fi
+  LISTED[${p:t}]=$p
+done
+PATCH_FILES=(); for name in ${(o)${(k)LISTED}}; do PATCH_FILES+=("${LISTED[$name]}"); done
 PATCHES=("${(@)${(@)PATCH_FILES:t}%.patch}")
 MODE=(); (( OFFICIAL )) && MODE=(--official)
 # Patches may stack (a later one edits lines an earlier one added), so whether one is "already applied" can't be told
@@ -118,7 +140,7 @@ fi
 STATE="$(mktemp -d "${TMPDIR:-/tmp}/engine-source-state.XXXXXX")"
 trap 'rm -rf "$STATE"' EXIT
 source_state() {   # $1: record file
-  python3 "$ROOT/scripts/engine-source-state.py" "$SRC" "${MODE[@]}" --record "$1" "$PATCH_DIR"/*.patch(N)
+  python3 "$ROOT/scripts/engine-source-state.py" "$SRC" "${MODE[@]}" --record "$1" "${PATCH_FILES[@]}"
 }
 if (( OFFICIAL )); then
   source_state "$STATE/before.diff" || { echo "not building: the source tree isn't accounted for (above)" >&2; exit 3; }

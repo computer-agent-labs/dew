@@ -1,8 +1,24 @@
 # Patches waiting for the release engine
 
 A patch here is on main but not yet in the release engine: every update is built with the official engine made for
-exactly the commit's top-level `docs/engine-cef-patches/*.patch`, so releases go out without it until the engine train
-builds one with it and its PR moves it up. The app must fall back when the patch's exports are missing.
+exactly the commit's top-level `docs/engine-cef-patches/*.patch`, so releases go out without it until the next official
+engine is built with it and that engine's change moves it up. The app must fall back when the patch's exports are
+missing.
+
+A patch here is either new or an **update** of a top-level patch. To change a shipped patch, put its new version here
+under exactly the top-level file's name (number and slug: `pending/0057-devtools-dock-in-page.patch`), rather than a new
+patch on top of it. The top-level file can't be edited on main: every update is built with the official engine recorded
+for exactly the top-level patches. The update is a whole patch, not a diff on the old version: it applies on its own
+where the old one did, after the top-level patches before it in name order (and the patches after it must still apply on
+it). The next official engine is built with it in place of the old version, never both, and that engine's change writes
+it over the top-level file. Until that change lands, releases ship the old version, so the app must still work on it, as
+with any pending patch: a new or changed behaviour needs its own export (or a new version of one, `_v2`), and the app
+falls back when it is missing. A pending patch with a top-level patch's number under another name stops the official
+engine build: give an update the exact name, and a new patch a new number. Dev engines take an update the same way:
+`scripts/build-codec-cef.sh --pending NAME` builds it instead of the top-level version.
+
+Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
+copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
 Waiting now:
 
@@ -52,7 +68,7 @@ holds them (`4C4C4482-5555-3144-A199-B203A2B6FFE2`); their stories are in `../RE
 (main frames at 60 Hz switched live, for High refresh rate; written for 158) went straight to the top level with the
 move to CEF 158 (see `../REFIT.md`).
 
-The 156 draft of `0026-native-form-signal.patch` that waited here is gone: the refitted patch is at the top level since the move to CEF 158, and a pending patch named like a top-level one stops the engine train. The 156 copy, built only into the measurement engine E26, is kept in `../8078/pending/`; `0026-COVERAGE.md` stays here (the code links to it).
+The 156 draft of `0026-native-form-signal.patch` that waited here is gone: the refitted patch is at the top level since the move to CEF 158, and the engine train would have taken a pending patch of the same name as an update of it. The 156 copy, built only into the measurement engine E26, is kept in `../8078/pending/`; `0026-COVERAGE.md` stays here (the code links to it).
 
 Dew's side: the helper looks the export up in
 the renderer and turns the signal on while a page there runs the field scripts, sets `window.dew.nativeFormSignal = 1`
@@ -68,6 +84,7 @@ to the top level together on 2026-11-11, with the official 156 engine that holds
 (top-strip copy) never landed here. `0009-page-discard-in-place.patch` waited here from 2026-10-30
 until the release engine switched to the official build.
 
-To ship a patch from here: fit it to the tree with every top-level patch applied (they apply in name order), move it to
-`docs/engine-cef-patches/`, rebuild the release engine with `scripts/build-codec-cef.sh --official` on the publisher's
-Mac, swap the dist in, then land. A top-level patch on main that the release engine lacks stops publishing.
+To ship a patch from here by hand: fit it to the tree with every top-level patch applied (they apply in name order; an
+update in place of its old version), move it to `docs/engine-cef-patches/` (an update over the old file), rebuild the
+release engine with `scripts/build-codec-cef.sh --official`, swap the dist in, then land. A
+top-level patch on main that the release engine lacks stops publishing.

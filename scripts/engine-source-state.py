@@ -22,10 +22,12 @@ an earlier one: only that many are in the tree, an ERROR. Equal to none: a patch
 listed patches, a WARNING, or an ERROR with --official. A patch that doesn't replay is a broken patch set, an ERROR.
 --patches-only runs just this check and records nothing; --applied-count prints how many of the listed patches the tree
 holds (build-codec-cef.sh applies the rest; exit 1 when they match no point, 2 for a broken or unsupported set). Not
-supported, so refused by name: git copy patches, a patch that turns a directory into a file or back, and a Dew patch
-touching a CEF-renamed path. A changed or untracked file that no listed patch and no CEF patch CEF applies
-(cef/patch/patch.cfg, its paths by git's parser) touches is a WARNING, or an ERROR with --official: a release engine
-must be fully accounted for. That part is file-level on purpose; the record has every line.
+supported, so refused by name: git copy patches, a patch that turns a directory into a file or back, a Dew patch
+touching a CEF-renamed path, and two listed patches with the same file name (a pending update of a top-level patch
+listed beside the patch it replaces: the caller lists one of them, build-codec-cef.sh --pending the update). A changed
+or untracked file that no listed patch and no CEF patch CEF applies (cef/patch/patch.cfg, its paths by git's parser)
+touches is a WARNING, or an ERROR with --official: a release engine must be fully accounted for. That part is
+file-level on purpose; the record has every line.
 Exit 1 on an error."""
 import ast
 import concurrent.futures
@@ -228,6 +230,13 @@ def replay(src, patches, also=()):
     unsupported form. The copy is a git repository of its own (git apply in a subfolder of another one skips paths), so
     the tree is never written; it has none of the tree's .gitattributes, which matters only for eol/text attributes on
     a touched file (none today)."""
+    seen = {}
+    for patch in patches:
+        name = Path(patch).name
+        if name in seen:
+            raise ValueError(f"{name} is listed twice ({seen[name]} and {patch}): a pending update replaces the "
+                             "top-level patch of its name, so only one of them is listed")
+        seen[name] = patch
     names = sorted(set(also).union(*(patch_paths(src, p) for p in patches)))
     folders = sorted(name for name in names if any(other.startswith(name + "/") for other in names) or
                      (src / name).is_dir() and not (src / name).is_symlink())

@@ -19,10 +19,14 @@ applied, which is why some notes below say a patch keeps out of another's hunks.
 A tree that holds an older list is at no point of a new one when a patch joins with a lower number than patches the
 tree already has (0024 and 0025 sort before 0028), so `build-codec-cef.sh` on it stops: `--official` at once, a dev
 build after a warning, when its patch-by-patch fallback reaches a stacked hunk (0044 and 0047 rewrote 0022's).
-Rebuild such a tree from the files as they were before Dew's patches (their HEAD plus CEF's own patches), or let the
-train's incremental tree move to the new list by replay.
+Rebuild such a tree from the files as they were before Dew's patches (their HEAD plus CEF's own patches), or move it
+to the new list by replay.
 
-`pending/` holds patches that are on main but not in the release engine yet.
+`pending/` holds patches that are on main but not in the release engine yet: new ones, and updates of patches here. A
+shipped patch changes in place, one patch per concern: its new version waits in `pending/` under exactly its name until
+the next official engine is built with it and that engine's change writes it over the file here
+(`pending/README.md`). Earlier changes were new patches on top of the old one (0044 and 0047 on 0022) or edits here
+with the release engine rebuilt by hand (0026's v2).
 
 The 156 set (CEF 156.0.15, branch 8078, the release engine until this move) is in `8078/`, as it was on main
 before the move: `scripts/build-codec-cef.sh --branch 8078` still builds it, so going back is a revert, not a refit
