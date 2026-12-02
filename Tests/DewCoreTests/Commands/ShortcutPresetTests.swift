@@ -88,6 +88,66 @@ final class ShortcutPresetTests: XCTestCase {
     XCTAssertFalse(text.contains("Copy current tab URL as Markdown"), "what Dew has nothing for isn't said: \(text)")
   }
 
+  /// A question about Arc's keys is answered from Arc's table, each row with the Dew command that
+  /// does the same job and this person's keys for it as they are now; what Dew has nothing for says so; a browser
+  /// that's another's table says whose; one Dew doesn't know gets the list it knows. Nothing changes.
+  func testALookupAnswersFromTheTableWithThePersonsKeysNow() throws {
+    let env = makeEnv()
+    let before = env.settings.settings
+    let arc = BrowserShortcutTable.arc.lookup(asked: "Arc", env: env)
+    let pin = try XCTUnwrap(arc.split(separator: "\n").first { $0.hasPrefix("- Pin/Unpin current tab: ⌘D → ") }, arc)
+    let title = try XCTUnwrap(env.commandTitle(for: .togglePinPage))
+    XCTAssertTrue(pin.contains("→ \(title), "), String(pin))
+    XCTAssertFalse(arc.contains(CommandID.togglePinPage.rawValue), "Dew's names, not its ids, which the model could repeat: \(pin)")
+    XCTAssertFalse(pin.contains("(the same)"), "Modern doesn't pin with ⌘D: \(pin)")
+    XCTAssertTrue(arc.contains("- Copy current tab URL as Markdown: ⌥⇧⌘C → not in Dew"), arc)
+    let clear = try XCTUnwrap(arc.split(separator: "\n").first { $0.hasPrefix("- Clear unpinned tabs: ⇧⌘K → ") }, arc)
+    XCTAssertTrue(clear.hasSuffix("; you can't give it keys or offer to: only the person can, in Settings › Shortcuts"), "no card Dew Agent can't put up: \(clear)")
+    XCTAssertTrue(arc.contains("web.archive.org"), "names its source: \(arc)")
+    XCTAssertTrue(arc.split(separator: "\n").last?.contains("never name a key from memory") == true, arc)
+    XCTAssertFalse(arc.contains("Chrome's"), arc)
+    XCTAssertEqual(env.settings.settings, before, "a lookup changes nothing")
+
+    ShortcutPreset.apply(ShortcutPreset.plan(.arc, env: env), env: env)
+    let after = BrowserShortcutTable.arc.lookup(asked: "Arc", env: env)
+    XCTAssertTrue(after.contains("- Pin/Unpin current tab: ⌘D → \(title), here ⌘D"), after)
+    XCTAssertTrue(after.split(separator: "\n").contains { $0.hasPrefix("- Pin/Unpin current tab:") && $0.hasSuffix("(the same)") }, after)
+
+    // Only keys that work for the person, as Help says them: a single key says it's one ("B" alone reads as a key
+    // missing its ⌘), and one that's off says nothing (Classic turns single keys off; a new profile starts on it).
+    func bookmark(_ env: CommandEnvironment) throws -> String {
+      let safari = BrowserShortcutTable.safari.lookup(asked: "Safari", env: env)
+      return try String(XCTUnwrap(safari.split(separator: "\n").first { $0.hasPrefix("- Add Bookmark: ⌘D → ") }, safari))
+    }
+    let single = try bookmark(makeEnv())
+    XCTAssertTrue(single.contains(", a single-key shortcut (no ⌘, ⌥ or ⌃: just the key)"), "Modern's Save page has a single key: \(single)")
+    var classic = CommandSettings()
+    classic.switchMappingMode(to: .classic)
+    XCTAssertFalse(classic.enableSingleKeyShortcuts, "Classic starts with single keys off")
+    let classicEnv = makeEnv(classic)
+    XCTAssertTrue(classicEnv.shortcuts.shortcuts(for: .savePage).contains { $0.isSingleKey }, "Save page has a single key, off")
+    let off = try bookmark(classicEnv)
+    XCTAssertFalse(off.contains("single-key"), "a key that does nothing isn't given: \(off)")
+    XCTAssertTrue(off.contains("here ⌘D (the same)"), off)
+    classic.enableSingleKeyShortcuts = true
+    XCTAssertFalse(try bookmark(makeEnv(classic)).contains("single-key"), "on, but Classic gives every key to the page first")
+    classic.shortcutPreference = .preferWebsiteInFocusMode
+    XCTAssertTrue(try bookmark(makeEnv(classic)).contains("single-key"), "on and before the page, it's given")
+
+    // Another browser's keys as it lists them, not moved by Dew's layout table: Ardia's ⌃⇧] on a German Mac.
+    let german = makeEnv()
+    german.shortcuts.setKeyboardLayout("com.apple.keylayout.German")
+    let pane = BrowserShortcutTable.ardia.lookup(asked: "Ardia", env: german)
+    XCTAssertTrue(pane.contains(": ⌃⇧] or ⌃⇧[ → "), pane)
+
+    // Several sources: each row says which.
+    let dia = BrowserShortcutTable.dia.lookup(asked: "Dia", env: env)
+    XCTAssertTrue(dia.contains("[3] Dia 1.21.0 release notes (a dated release note"), dia)
+    XCTAssertTrue(dia.split(separator: "\n").filter { $0.hasPrefix("- ") }.allSatisfy { $0.hasSuffix("]") }, dia)
+
+    // Dew Agent's lookup by a browser's name is the private repository's (`DewAgentShortcutLookupTests`).
+  }
+
   /// Applied and undone: every key, the style, single keys and "When shortcuts clash" as they were.
   func testOneUndoPutsTheStyleAndEveryKeyBack() {
     let env = makeEnv()

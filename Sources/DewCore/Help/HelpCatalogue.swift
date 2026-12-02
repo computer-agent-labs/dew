@@ -16,6 +16,14 @@ public enum HelpCatalogue {
       .filter { ($0.count > 1 || $0.first?.isNumber == true) && !stopWords.contains($0) }
   }
 
+  /// What a single-key shortcut is, in Settings' words, for Dew Agent to say so (`shortcutLine`,
+  /// `BrowserShortcutTable.lookup`); nil for one with ⌘, ⌥ or ⌃. `isSingleKey` lets ⇧ through (⇧D is still a single
+  /// key): then it's not "just the key".
+  public static func singleKey(_ shortcut: Shortcut) -> String? {
+    guard shortcut.isSingleKey else { return nil }
+    return "a single-key shortcut (" + (shortcut.modifiers.contains(.shift) ? "no ⌘, ⌥ or ⌃" : "no ⌘, ⌥ or ⌃: just the key") + ")"
+  }
+
   /// A setting's value as Help shows, compares and records it: the person's text cleaned as `dew settings` would keep
   /// it (the field keeps what they typed), so a card never shows the same text twice and Undo compares like with like.
   @MainActor

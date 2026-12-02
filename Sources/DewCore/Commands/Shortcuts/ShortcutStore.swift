@@ -119,6 +119,13 @@ public final class ShortcutStore {
     hintShortcut(for: id).map(keycap)
   }
 
+  /// The command's shortcuts that do something here, in mapping order: not single keys while those are off
+  /// (`isDisabled`), nor keys the page gets first (`isOffOverPages`). Hints pick from these, and so does
+  /// `BrowserShortcutTable.lookup`.
+  public func workingShortcuts(for id: CommandID) -> [Shortcut] {
+    shortcuts(for: id).filter { !isDisabled($0) && !isOffOverPages($0, for: id) }
+  }
+
   /// Which of the command's shortcuts hints show, before the layout (`displayShortcut`): in the active mapping with the
   /// user's remaps; `nil` when it has none, or only single keys while those are off or under "Always the website"
   /// (`isOffOverPages`). With more than one:
@@ -128,7 +135,7 @@ public final class ShortcutStore {
   ///   command's own or its active-page twin's (`DefaultShortcuts.activePageTwins`: ⌘[ for Go back, ⌘W for Done, ⌘L
   ///   for Edit link), else the command's first with ⌘ / ⌥ / ⌃, else its first (Make subpage ⌥→, not ⇧>).
   public func hintShortcut(for id: CommandID) -> Shortcut? {
-    let own = shortcuts(for: id).filter { !isDisabled($0) && !isOffOverPages($0, for: id) }
+    let own = workingShortcuts(for: id)
     if isRemapped(id) {
       return mappingMode == .classic ? own.first { !$0.isSingleKey } ?? own.first : own.first
     }

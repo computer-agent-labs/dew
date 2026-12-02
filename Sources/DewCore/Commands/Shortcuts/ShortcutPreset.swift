@@ -232,3 +232,70 @@ public enum ShortcutPreset {
     }
   }
 }
+
+@MainActor
+public extension BrowserShortcutTable {
+  /// The whole table as Dew Agent reads it, for "what's Arc's key for pinning?" or "what does ⌘D do in Safari?". Each
+  /// row: the browser's words, its keys, and the Dew command that does the same job with this person's keys for it now:
+  /// only keys that work (as Help's catalogue says them, `hintShortcut`: not a single key while those are off, nor one
+  /// that's off while a page has the keyboard). Only what the table has: the last line tells Dew Agent to say so for
+  /// anything else. `asked` is the name the person used: Brave, Edge and Helium get Chrome's table, and the answer says
+  /// it's Chrome's.
+  func lookup(asked: String, env: CommandEnvironment) -> String {
+    let store = env.shortcuts
+    // The browser's keys as it lists them (a US keyboard), not moved by Dew's own layout table (`keycap`: German ⌃⇧] is
+    // Dew's ⌃⇧6), which says where Dew puts its keys, not where another browser does.
+    func glyphs(_ keys: [String]) -> String {
+      keys.map { DewKeys.parse($0)?.glyphDescription ?? $0 }.joined(separator: " or ")
+    }
+    let wanted = asked.trimmingCharacters(in: .whitespacesAndNewlines)
+    var lines: [String] = []
+    if !wanted.isEmpty, !wanted.lowercased().contains(name.lowercased()), wanted.lowercased() != id {
+      lines.append("Dew doesn't know \(wanted)'s own keys: these are \(name)'s, used for \(wanted). Say they're \(name)'s.")
+    }
+    func describe(_ source: Source) -> String {
+      let kind: String = switch source.kind {
+      case .list: ""
+      case .menus: "\(name)'s own menus, "
+      case .releaseNotes: "a dated release note, which a later release may have changed, "
+      }
+      return "\(source.title) (\(kind)\(source.url), read \(source.checked))"
+    }
+    let cited = sources.count > 1
+    if cited {
+      lines.append("\(name)'s keyboard shortcuts on macOS, each from the source in brackets:")
+      lines += sources.enumerated().map { "[\($0.offset + 1)] " + describe($0.element) }
+    } else if let only = sources.first {
+      lines.append("\(name)'s keyboard shortcuts on macOS, from \(describe(only)):")
+    }
+    lines.append("Each line: \(name)'s words for it: its keys as \(name) lists them (a US keyboard) → the Dew command that "
+      + "does the same job, and this person's keys for it.")
+    for row in rows {
+      let dew: String
+      switch row.match {
+      case .command(let command):
+        let title = env.commandTitle(for: command) ?? command.rawValue
+        let own = env.row(command)?.fixedShortcut.map { [$0] }
+          ?? store.workingShortcuts(for: command)
+        let browsers = Set(row.keys.compactMap(DewKeys.parse))
+        // A single key says so, as Help's catalogue does: "L" alone reads as a key missing its ⌘.
+        func shown(_ shortcut: Shortcut) -> String {
+          store.glyphs(for: shortcut) + (HelpCatalogue.singleKey(shortcut).map { ", \($0)" } ?? "")
+        }
+        let here = own.isEmpty ? "no shortcut here"
+          : "here " + own.map(shown).joined(separator: " or ") + (own.contains(where: browsers.contains) ? " (the same)" : "")
+        // A command only the person gives keys (`HelpShortcutRules.commandAllowed`: clearing, deleting) says so, as the
+        // preset's card does, so Dew Agent doesn't offer a card it can't put up.
+        let yours = HelpShortcutRules.commandAllowed(command) ? "" : "; you can't give it keys or offer to: only the person can, in Settings › Shortcuts"
+        dew = "\(title), \(here)\(yours)"
+      case .none: dew = "not in Dew"
+      case .builtIn: dew = "macOS's own, the same in Dew"
+      }
+      lines.append("- \(row.action): \(glyphs(row.keys)) → \(dew)" + (cited ? " [\(row.source + 1)]" : ""))
+    }
+    lines.append("That's every key Dew knows of \(name)'s. Asked about anything else \(name) does, or a key not here, say "
+      + "plainly that you don't know it (\"I don't know \(name)'s shortcut for that\", \"I don't know what that key does "
+      + "in \(name)\"); never name a key from memory, and never mention a table, list or rows.")
+    return lines.joined(separator: "\n")
+  }
+}
