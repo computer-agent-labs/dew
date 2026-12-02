@@ -108,6 +108,15 @@ public struct SetupRecord: Codable, Equatable, Sendable {
   public var workspacesTouched = 0
 
   public init(date: Date = Date()) { self.date = date }
+
+  // The keys `setup-undo.json` is saved with, kept when a property's name changes.
+  private enum CodingKeys: String, CodingKey {
+    case id, date, order, orderAfter, pages, after, names, made, archived, folders, madeFolders, madeDividers, titles
+    case applets = "applets"
+    case rulesAdded, rulesMade
+    case appletsSeen = "appletsSeen"
+    case rulesReplaced, madePages, movedPages, workspacesTouched
+  }
 }
 
 /// The last setup's record, on this Mac: a week, or until the next setup or an Undo.

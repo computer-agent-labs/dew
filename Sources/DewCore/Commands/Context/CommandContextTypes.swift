@@ -367,7 +367,8 @@ public enum AppPreference: String, Sendable, CaseIterable {
   /// Experimental "Play protected video with WebKit" (`WebKitRouting`): pages on the DRM list open in a WebKit page.
   case playProtectedVideoWithWebKit
   /// Preferences › External links: links applets and locked pages open as new pages show in Peek.
-  case peekAppletLinks, peekLockedPageLinks
+  case peekAppletLinks = "peekAppletLinks"  // its synced field
+  case peekLockedPageLinks
   /// Settings › Pages and Links "Show the project behind local pages" (`LocalProjects`).
   case localProjects
   /// Settings › Pages and Links "Keep dev servers running when Dew quits" (`DevServers`).

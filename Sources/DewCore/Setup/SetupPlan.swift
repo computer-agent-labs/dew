@@ -124,7 +124,10 @@ public struct SetupPlan: Codable, Equatable, Sendable {
     self.workspaces = workspaces; self.order = order; self.titles = titles; self.applets = applets; self.rules = rules; self.archive = archive
   }
 
-  private enum CodingKeys: String, CodingKey { case workspaces, order, titles, applets, rules, archive }
+  private enum CodingKeys: String, CodingKey {
+    case workspaces, order, titles, rules, archive
+    case applets = "applets"  // the key a plan's JSON uses
+  }
 
   public init(from decoder: any Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
