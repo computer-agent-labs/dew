@@ -25,6 +25,19 @@ private struct Opening { var syncMs: Double; var rootLayouts: Int; var rootMs: D
 ///    can't be upside down, misplaced or missing Custom's theme. Reads the stills, not the screen, so it runs in the
 ///    background.
 extension UISuites {
+  /// The standard deviation of a region's luminance (0…255): a few for one flat colour, tens for a picture.
+  static func luminanceSpread(_ region: E2ERegion) -> Double {
+    guard region.count > 0 else { return 0 }
+    var sum = 0.0, squares = 0.0
+    for i in 0..<region.count {
+      let l = 0.2126 * Double(region.pixels[i * 4]) + 0.7152 * Double(region.pixels[i * 4 + 1]) + 0.0722 * Double(region.pixels[i * 4 + 2])
+      sum += l
+      squares += l * l
+    }
+    let mean = sum / Double(region.count)
+    return (max(0, squares / Double(region.count) - mean * mean)).squareRoot()
+  }
+
   func addSettingsLookPictureTests(_ s: E2ESuite) {
     let shell: Set<E2ERequirement> = [.shellDriver]
 
@@ -212,18 +225,34 @@ extension UISuites {
       @MainActor func cards(_ name: String) async throws -> [ColorSchemeSetting: E2ERegion] {
         env.modals.present(.accountPreferences(.general))
         _ = try await ctx.visibleControl("preferences.theme.custom", in: w, "Custom's card", scrollingIn: "preferences.general.list")
-        await ctx.sleep(0.6)
-        let image = try ctx.unwrap(ctx.capture(w, name), "window capture")
-        let scale = CGFloat(image.width) / w.frame.width
-        var regions: [ColorSchemeSetting: E2ERegion] = [:]
-        for look in ColorSchemeSetting.allCases {
-          let frame = try ctx.unwrap(E2EViewFrames.frame("preferences.theme.\(look.rawValue)", in: w), "\(look.rawValue)'s card")
-          // The picture is the card's top, inside its padding (window coordinates: bottom-left origin). DewCore's
-          // `ThemePickerRow.tilePadding` (9) and `pictureWidth` (its 135 pt card less that padding each side).
-          let pad: CGFloat = 9, width = frame.width - 2 * pad, height = width * 69 / 130
-          let picture = NSRect(x: frame.minX + pad, y: frame.maxY - pad - height, width: width, height: height).insetBy(dx: -3, dy: -3)
-          regions[look] = try ctx.unwrap(E2ERegion(image, picture, windowHeight: w.frame.height, scale: scale), "\(look.rawValue)'s pixels")
+        /// Each card's picture (with its shadow's 3 pt) in `image`, and whether every one shows a picture: a card shows
+        /// its still or its live copy a turn or more after the page opens (later on a busy Mac), a flat fill until then.
+        @MainActor func pictures(_ image: CGImage) throws -> (regions: [ColorSchemeSetting: E2ERegion], shown: Bool) {
+          let scale = CGFloat(image.width) / w.frame.width
+          var regions: [ColorSchemeSetting: E2ERegion] = [:], shown = true
+          for look in ColorSchemeSetting.allCases {
+            let frame = try ctx.unwrap(E2EViewFrames.frame("preferences.theme.\(look.rawValue)", in: w), "\(look.rawValue)'s card")
+            // The picture is the card's top, inside its padding (window coordinates: bottom-left origin). DewCore's
+            // `ThemePickerRow.tilePadding` (9) and `pictureWidth` (its 135 pt card less that padding each side).
+            let pad: CGFloat = 9, width = frame.width - 2 * pad, height = width * 69 / 130
+            let picture = NSRect(x: frame.minX + pad, y: frame.maxY - pad - height, width: width, height: height)
+            regions[look] = try ctx.unwrap(E2ERegion(image, picture.insetBy(dx: -3, dy: -3), windowHeight: w.frame.height, scale: scale),
+                                           "\(look.rawValue)'s pixels")
+            // Inside the picture, clear of its edge: a flat fill's luminance hardly varies; the app's window in it does.
+            let inside = try ctx.unwrap(E2ERegion(image, picture.insetBy(dx: 6, dy: 6), windowHeight: w.frame.height, scale: scale),
+                                        "\(look.rawValue)'s inside")
+            if Self.luminanceSpread(inside) < 8 { shown = false }
+          }
+          return (regions, shown)
         }
+        // At most 5 s: a card still blank then is captured as it is, and fails the comparison below.
+        let start = CACurrentMediaTime()
+        while CACurrentMediaTime() - start < 5 {
+          if try pictures(try ctx.unwrap(E2ECapture.windowImage(w), "window capture")).shown { break }
+          await ctx.sleep(0.1)
+        }
+        let shot = try pictures(try ctx.unwrap(ctx.capture(w, name), "window capture"))
+        let regions = shot.regions
         env.modals.dismiss()
         try await ctx.waitUntil("Settings closed", timeout: 2) { env.modals.modal == nil }
         await ctx.sleep(0.3)
