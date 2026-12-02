@@ -447,6 +447,7 @@ enum PixelSidebarRow {
     // Six of ours, eight more and the profile's own fill balanced rows (grid); sixteen more scroll it past three rows
     // (overflow: opened on the last workspace, so it's scrolled down).
     let rig = try await rig(ctx, extraWorkspaces: 8)
+    workspaceRowGrid(ctx, rig.row)
     ctx.log("strip: \(WorkspaceRowSlots.regular(rig.app).count) workspaces in the grid")
     for scheme in schemes {
       await setScheme(rig, scheme)

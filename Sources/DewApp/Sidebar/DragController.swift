@@ -235,8 +235,10 @@ final class DragController {
       let ownHit = frames.visibleWorkspaceFrame(own).flatMap { $0.contains(point) ? frames.workspaces[own] : nil }
       if let (id, frame) = ownHit.map({ (id: own, frame: $0) }) ?? frames.workspace(at: point),
          let ws = app.library.workspace(withID: id) {
-        // In the row the tiles are side by side: before / after is left / right of the middle.
-        let fraction = row != nil ? (point.x - frame.minX) / max(1, frame.width) : (point.y - frame.minY) / max(1, frame.height)
+        // In the row's grid the tiles are side by side: before / after is left / right of the middle. The list's lines,
+        // as the column's rows, are stacked: above / below it.
+        let sideBySide = row != nil && !WorkspaceRowLayout.shared.isList
+        let fraction = sideBySide ? (point.x - frame.minX) / max(1, frame.width) : (point.y - frame.minY) / max(1, frame.height)
         if session.updateVertical(over: ws, fractionY: fraction) { performHaptic() }
       }
     }

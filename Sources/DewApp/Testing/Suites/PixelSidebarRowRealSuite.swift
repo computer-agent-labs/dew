@@ -42,6 +42,8 @@ enum PixelSidebarRowReal {
 
   static func tooltips(_ ctx: E2EContext) async throws {
     let rig = try await P.rig(ctx)
+    // A tile's tooltip is the grid's (the list's lines have their names).
+    workspaceRowGrid(ctx, rig.row)
     for scheme in P.schemes {
       await P.setScheme(rig, scheme)
       let look = scheme.rawValue
