@@ -1879,7 +1879,8 @@ extension CommandTrackSuites {
       let cardRegion = NSRect(x: field.minX, y: field.minY - 40, width: field.width, height: field.height + 40)
       await E2EInput.press(.escape, in: w)
       try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
-      func isRed(_ sample: E2EScreenSampler.Sample) -> Bool { sample.r - max(sample.g, sample.b) > 60 }
+      // The page's own red (220, 0, 0): never the New Page's backdrop, whose art can be an orange sun at that corner.
+      func isRed(_ sample: E2EScreenSampler.Sample) -> Bool { sample.r - max(sample.g, sample.b) > 100 && max(sample.g, sample.b) < 80 }
 
       for defers in [true, false] {
         AppState.defersEngineUntilCommitted = defers
