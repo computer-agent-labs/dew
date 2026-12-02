@@ -31,6 +31,9 @@ public struct KeyEvent: Sendable, Equatable {
   /// Modifiers that matter for shortcuts (⌘⌃⌥⇧fn).
   public var relevantModifiers: ShortcutModifiers { modifiers.intersection(.flagsThatMatter) }
 
+  /// A key that switches the input source (`KeyCode.inputSourceKeys`): never a shortcut.
+  public var switchesInputSource: Bool { KeyCode.inputSourceKeys.contains(keyCode) }
+
   /// Rebuild an NSEvent (the main menu's ⌘ + digit event, `KeyEventPipeline.menuEvent`).
   public func nsEvent(type: NSEvent.EventType, windowNumber: Int) -> NSEvent? {
     NSEvent.keyEvent(with: type, location: .zero, modifierFlags: NSEvent.ModifierFlags(rawValue: modifiers.rawValue), timestamp: timestamp,
@@ -48,6 +51,10 @@ public extension NSEvent {
     if let characters, characters.unicodeScalars.allSatisfy(\.isASCII), !characters.isEmpty { return characters }
     return charactersIgnoringModifiers?.lowercased() ?? characters
   }
+
+  /// A key-down of Space with no other meaning: a focused button, row or switch takes it as a press. Not an input-source
+  /// key, which types a space on a JIS keyboard (`KeyCode.inputSourceKeys`).
+  var isSpaceKey: Bool { charactersIgnoringModifiers == " " && !KeyCode.inputSourceKeys.contains(keyCode) }
 }
 
 public enum KeyCode {
@@ -57,6 +64,13 @@ public enum KeyCode {
   public static let downArrow: UInt16 = 125
   public static let upArrow: UInt16 = 126
   public static let arrows: Set<UInt16> = [123, 124, 125, 126]
+  /// The keys that switch the input source instead of typing: JIS 英数 (Eisu, 102) and かな (Kana, 104), which are also
+  /// where macOS puts the HID LANG2 / LANG1 keys (a Korean keyboard's 한자 Hanja and 한/영 Han/Yeong keys). On a JIS
+  /// keyboard macOS gives them a space, in the event's characters and in the layout's table, so matched by character
+  /// they'd be Space. The input method has them, never a shortcut, whatever the modifiers. Not ¥ (93), _ (94) or the
+  /// keypad's comma (95): JIS keys that type their character. Caps Lock and fn (Globe), which can switch the input
+  /// source too, send no key-down.
+  public static let inputSourceKeys: Set<UInt16> = [UInt16(kVK_JIS_Eisu), UInt16(kVK_JIS_Kana)]
 }
 
 /// What a physical key stands for in shortcut matching, on the active keyboard layout.
@@ -115,6 +129,9 @@ public final class KeyboardLayoutCharacters {
   public let isASCIICapable: Bool
   private let layoutData: Data?
   private var cache: [Int: ShortcutKeyCharacters] = [:]
+  /// The physical keyboard type the layout is read for (`LMGetKbdType`'s, the default): tests read a JIS keyboard's keys
+  /// on any Mac. Set before the first translation (results are cached).
+  var keyboardType: UInt32?
   private lazy var typedCharacters: Set<Character> = computeTyped()
 
   /// The main block's keys (letters, digits, punctuation, ISO § key), the ones a layout puts characters on.
@@ -146,6 +163,8 @@ public final class KeyboardLayoutCharacters {
   public func shortcutCharacters(forKeyCode keyCode: UInt16, command: Bool) -> ShortcutKeyCharacters {
     let cacheKey = Int(keyCode) << 1 | (command ? 1 : 0)
     if let cached = cache[cacheKey] { return cached }
+    // An input-source key stands for nothing: its JIS space isn't Space.
+    if KeyCode.inputSourceKeys.contains(keyCode) { return ShortcutKeyCharacters(label: nil) }
     var result = ShortcutKeyCharacters(label: nil, numberRowDigit: Self.numberRowDigit(keyCode, layoutID: sourceID))
     let modifiers = command || !isASCIICapable ? cmdKey : 0
     result.label = translate(keyCode, modifiers: modifiers) ?? USKeyLayout.characters[keyCode]
@@ -220,7 +239,7 @@ public final class KeyboardLayoutCharacters {
     var buffer = [UniChar](repeating: 0, count: 4)
     let status = layoutData.withUnsafeBytes { bytes -> OSStatus in
       guard let layout = bytes.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return -1 }
-      return UCKeyTranslate(layout, keyCode, UInt16(kUCKeyActionDown), UInt32(modifiers >> 8) & 0xFF, UInt32(LMGetKbdType()),
+      return UCKeyTranslate(layout, keyCode, UInt16(kUCKeyActionDown), UInt32(modifiers >> 8) & 0xFF, keyboardType ?? UInt32(LMGetKbdType()),
                             OptionBits(deadKeys ? 0 : kUCKeyTranslateNoDeadKeysMask), &deadKeyState, 4, &length, &buffer)
     }
     guard status == noErr else { return nil }

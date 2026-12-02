@@ -1387,7 +1387,7 @@ class TabActionButton: NSView {
 
   override func keyDown(with event: NSEvent) {
     guard keyboardFocusable, event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
-          event.charactersIgnoringModifiers == " " else { return super.keyDown(with: event) }
+          event.isSpaceKey else { return super.keyDown(with: event) }
     if isEnabled { action?() }
   }
 

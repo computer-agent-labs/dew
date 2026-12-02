@@ -560,7 +560,7 @@ final class NowPlayingCard: NSView {
       return gave
     }
     override func keyDown(with event: NSEvent) {
-      guard event.modifierFlags.intersection([.command, .option, .control]).isEmpty, event.charactersIgnoringModifiers == " " else {
+      guard event.modifierFlags.intersection([.command, .option, .control]).isEmpty, event.isSpaceKey else {
         return super.keyDown(with: event)
       }
       action?()

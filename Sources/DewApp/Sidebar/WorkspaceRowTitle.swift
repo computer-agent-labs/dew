@@ -585,7 +585,7 @@ final class WorkspaceRowTitle: NSView {
   override func keyDown(with event: NSEvent) {
     // Space (or Return) on the focused button: the press, from the keyboard, so ← → Return work on the row.
     if event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
-       event.charactersIgnoringModifiers == " " || event.keyCode == 36 || event.keyCode == 76 {
+       event.isSpaceKey || event.keyCode == 36 || event.keyCode == 76 {
       row.iconClicked()
       return
     }

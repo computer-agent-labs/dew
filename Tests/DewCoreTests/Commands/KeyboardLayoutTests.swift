@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import XCTest
 @testable import DewCore
 
@@ -38,8 +39,10 @@ final class KeyboardLayoutTests: XCTestCase {
     return layout
   }
 
-  private func rig(_ layoutID: String, mode: ShortcutMappingMode = .modern) throws -> Rig {
+  /// `keyboardType`: the physical keyboard the layout is read for (this Mac's by default; `jisKeyboard`).
+  private func rig(_ layoutID: String, mode: ShortcutMappingMode = .modern, keyboardType: UInt32? = nil) throws -> Rig {
     let layout = try layout(layoutID)
+    layout.keyboardType = keyboardType
     let context = PreviewCommandContext.sample()
     context.focusedArea = .primary
     let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence(), keyboardLayoutID: layoutID)
@@ -570,6 +573,49 @@ final class KeyboardLayoutTests: XCTestCase {
     XCTAssertNil(try code("com.apple.keylayout.German", Shortcut("[", [.command, .option])), "no key types [ without ⌥ there")
     // The app's translator follows the active layout (this Mac's), the US table without one.
     XCTAssertNotNil(SystemKeyTranslator().keyCode(for: optionCommandN))
+  }
+
+  // MARK: Input-source keys
+
+  /// A JIS keyboard type (`KBGetLayoutType`), whatever keyboard this Mac has.
+  private static let jisKeyboard = UInt32((0..<256).first { KBGetLayoutType(Int16($0)) == UInt32(kKeyboardJIS) }!)
+
+  /// A JIS keyboard's 英数 (Eisu) and かな (Kana) switch the input source. macOS gives their key-downs a space, as the
+  /// layout's table does on a JIS keyboard (ABC, US, 2-Set Korean), but they aren't Space: in Lazy Search's empty field
+  /// they go on to the field's input method and the bar stays, in both styles; on a page they run nothing, before or
+  /// after it, with or without the modifiers Space's shortcuts have. Modern's Space still closes the bar and opens it on a
+  /// page, and ¥ and _, JIS keys that type their character, stay theirs.
+  func testJISEisuAndKanaAreNotSpace() throws {
+    let emptyField = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: true, isEmpty: true))
+    let nothing = Outcome(before: .passThrough, afterPage: false, command: nil, modal: nil)
+    for layoutID in ["com.apple.keylayout.ABC", "com.apple.keylayout.US", "com.apple.keylayout.2SetHangul"] {
+      for mode in [ShortcutMappingMode.modern, .classic] {
+        let rig = try rig(layoutID, mode: mode, keyboardType: Self.jisKeyboard)
+        let what = "\(layoutID), \(mode)"
+        XCTAssertEqual(rig.layout.shortcutCharacters(forKeyCode: 49, command: false).label, " ", what)
+        XCTAssertEqual(rig.layout.shortcutCharacters(forKeyCode: 93, command: false).label, "¥", what)
+        XCTAssertEqual(rig.layout.shortcutCharacters(forKeyCode: 94, command: false).label, "_", what)
+        for keyCode in KeyCode.inputSourceKeys.sorted() {
+          let key = event(rig, keyCode: keyCode, [])
+          XCTAssertEqual(key.characters, " ", "\(what): the event as macOS delivers it")
+          XCTAssertNil(rig.layout.shortcutCharacters(forKeyCode: keyCode, command: false).label, "\(what), key \(keyCode)")
+          XCTAssertFalse(key.nsEvent(type: .keyDown, windowNumber: 0)!.isSpaceKey, "\(what), key \(keyCode): no button press")
+          rig.env.modals.present(.lazySearch(LazySearchRequest()))
+          let outcome = press(rig, keyCode: keyCode, [], snapshot: emptyField)
+          XCTAssertEqual(outcome.before, .passThrough, "\(what), key \(keyCode): to the field's input method")
+          XCTAssertEqual(outcome.modal, "lazySearch", "\(what), key \(keyCode): the bar stays")
+          rig.env.modals.dismiss()
+          for flags: ShortcutModifiers in [[], [.shift], [.option], [.option, .shift]] {
+            XCTAssertEqual(press(rig, keyCode: keyCode, flags), nothing, "\(what), key \(keyCode) \(flags) on a page")
+          }
+        }
+        // Modern's Space: closes the empty bar, opens it on a page.
+        guard mode == .modern else { continue }
+        rig.env.modals.present(.lazySearch(LazySearchRequest()))
+        XCTAssertEqual(press(rig, keyCode: 49, [], snapshot: emptyField).modal, nil, "\(what): Space closes the bar")
+        XCTAssertEqual(press(rig, keyCode: 49, []).command, .lazySearch, "\(what): Space on a page")
+      }
+    }
   }
 
   /// Recording a shortcut records the key's label: on Dvorak the key labelled U, on AZERTY's "&" key ⌘1.

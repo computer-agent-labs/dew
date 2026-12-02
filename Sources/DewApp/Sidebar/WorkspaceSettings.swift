@@ -196,7 +196,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     override var focusRingMaskBounds: NSRect { bounds }
     override func drawFocusRingMask() { NSBezierPath(rect: bounds).fill() }
     override func keyDown(with event: NSEvent) {
-      if event.modifierFlags.intersection([.command, .option, .control]).isEmpty, event.charactersIgnoringModifiers == " " {
+      if event.modifierFlags.intersection([.command, .option, .control]).isEmpty, event.isSpaceKey {
         action?()
         return
       }

@@ -1591,7 +1591,7 @@ final class ExtensionSettingsTile: NSView {
 
   /// Space or Return with no ⌘, ⌥ or ⌃: a focused button's press.
   static func isPress(_ event: NSEvent) -> Bool {
-    event.modifierFlags.intersection([.command, .option, .control]).isEmpty && [" ", "\r"].contains(event.charactersIgnoringModifiers ?? "")
+    event.modifierFlags.intersection([.command, .option, .control]).isEmpty && (event.isSpaceKey || event.charactersIgnoringModifiers == "\r")
   }
 
   /// The settings close first: the extension's popup hangs from the top bar, under them.

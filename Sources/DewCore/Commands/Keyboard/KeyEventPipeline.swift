@@ -114,6 +114,9 @@ public final class KeyEventPipeline {
     // event's flags, which carry fn on every arrow (↓ to a row, then double-tap ⌘ still locks).
     keyboard.lastNonEmptyModifiers = nil
     if !keyboard.currentModifiers.isEmpty { modifiersMadeAChord = true }
+    // 英数 / かな (`KeyCode.inputSourceKeys`) go to the input method, whatever has the keyboard: on a JIS keyboard
+    // they type a space, which isn't Space (Lazy Search's empty field, Modern's Space on a page), nor a key to record.
+    if event.switchesInputSource { return .passThrough }
 
     // 0. Shortcut recording (remap UI): any key but Esc becomes the new shortcut, whichever window has the keyboard (its
     // "Recording shortcut…" popover may: Dew's own popover takes it, and isn't a browser window). Keys the store refuses
@@ -439,6 +442,8 @@ public final class KeyEventPipeline {
   }
 
   private func secondPassMatch(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> (id: CommandID, shortcut: Shortcut)? {
+    // 英数 / かな a page passed on are still not Space, as before the page (`keyDownDispatch`).
+    if event.switchesInputSource { return nil }
     // A mini-window asking something ("Open subpage?", a page's question): the page under the question keeps its keys
     // from the shortcuts too. A popup there takes its own commands (`guaranteedMappingState`).
     if let tabID = snapshot.miniWindowTabID, context.isMiniWindowPrompting(tabID), context.popupModalTabID == nil { return nil }

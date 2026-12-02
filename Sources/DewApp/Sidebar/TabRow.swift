@@ -3069,7 +3069,7 @@ final class TabRow: NSView {
   override func keyDown(with event: NSEvent) {
     // Only while keyboard navigation is on and once per press, not per repeat.
     guard FullKeyboardAccess.shared.isOn, !event.isARepeat,
-          event.modifierFlags.intersection([.command, .option, .control]).isEmpty, event.charactersIgnoringModifiers == " ",
+          event.modifierFlags.intersection([.command, .option, .control]).isEmpty, event.isSpaceKey,
           renameField == nil else { return super.keyDown(with: event) }
     app.clickTabRow(tab, favoriteOpen: favoriteOpen)
   }

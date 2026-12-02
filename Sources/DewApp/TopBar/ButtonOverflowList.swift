@@ -133,7 +133,7 @@ final class ButtonListRow: NSView {
   override var focusRingMaskBounds: NSRect { bounds }
   override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill() }
   override func keyDown(with event: NSEvent) {
-    guard event.modifierFlags.intersection([.command, .option, .control]).isEmpty, event.charactersIgnoringModifiers == " " else {
+    guard event.modifierFlags.intersection([.command, .option, .control]).isEmpty, event.isSpaceKey else {
       return super.keyDown(with: event)
     }
     if !disabled { action?() }
@@ -652,7 +652,7 @@ final class RemoveBadgeRow: NSView {
   override var focusRingMaskBounds: NSRect { bounds }
   override func drawFocusRingMask() { NSBezierPath(rect: bounds).fill() }
   override func keyDown(with event: NSEvent) {
-    guard event.modifierFlags.intersection([.command, .option, .control]).isEmpty, event.charactersIgnoringModifiers == " " else {
+    guard event.modifierFlags.intersection([.command, .option, .control]).isEmpty, event.isSpaceKey else {
       return super.keyDown(with: event)
     }
     action?()

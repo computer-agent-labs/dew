@@ -786,12 +786,20 @@ final class KeyEventPipelineTests: XCTestCase {
   // MARK: Lazy Search field
 
   /// Space on an empty field closes whichever Lazy Search bar is up: the plain one, and history's, commands' and the Side
-  /// Page's too (the ⌘ key turns those into the plain bar; Space doesn't).
+  /// Page's too (the ⌘ key turns those into the plain bar; Space doesn't). A JIS keyboard's 英数 / かな, whose events and
+  /// layout table have a space, go on to the field's input method, and the bar stays.
   func testSpaceOnEmptyCommandBarFieldClosesIt() {
     let emptyField = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: true, isEmpty: true))
+    for keyCode in KeyCode.inputSourceKeys { translator.overrides[keyCode] = " " }
     for request in [LazySearchRequest(), LazySearchRequest(filter: .history), LazySearchRequest(filter: .command),
                     LazySearchRequest(modifiers: .side)] {
       env.modals.present(.lazySearch(request))
+      for keyCode in KeyCode.inputSourceKeys {
+        let key = event(.keyDown, keyCode: keyCode, characters: " ")
+        XCTAssertEqual(pipeline.handleKeyDown(key, snapshot: emptyField), .passThrough, "\(request), key \(keyCode)")
+        XCTAssertFalse(pipeline.handleUnconsumedKeyDown(key, snapshot: emptyField), "\(request), key \(keyCode)")
+        XCTAssertNotNil(env.modals.modal, "\(request), key \(keyCode): the bar stays")
+      }
       XCTAssertEqual(pipeline.handleKeyDown(down(" "), snapshot: emptyField), .consume, "\(request)")
       XCTAssertNil(env.modals.modal, "\(request): closed")
     }

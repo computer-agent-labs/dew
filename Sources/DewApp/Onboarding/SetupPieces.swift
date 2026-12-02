@@ -553,7 +553,7 @@ class SetupButton: SetupBox {
 
   override func keyDown(with event: NSEvent) {
     guard isKeyboardStop, event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
-          event.charactersIgnoringModifiers == " " else { return super.keyDown(with: event) }
+          event.isSpaceKey else { return super.keyDown(with: event) }
     // A held Space presses once (its repeats are swallowed, not beeped); a stop that can't be pressed now does nothing.
     // VoiceOver's press (`accessibilityPerformPress`) is its own, whatever keyboard navigation says.
     guard !event.isARepeat, takesKeyboardPress else { return }
