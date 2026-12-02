@@ -913,7 +913,10 @@ extension UISuites {
                                      "\(emoji)'s ink drawn with room")
           return (Self.inkSize(image, area: area, scale: scale, background: background), whole)
         }
-        func same(_ a: CGSize, _ b: CGSize) -> Bool { abs(a.width - b.width) <= 1 && abs(a.height - b.height) <= 1 }
+        // Whole: no smaller than drawn with room, either way (a cut takes ink away). Not "no bigger": the row's emoji is
+        // drawn into its layer and composited over the day's backdrop, and how many of its pale edge pixels stand out
+        // from the one background pixel sampled differs from the reference's by up to 3 pt across and 2 pt down.
+        func same(_ a: CGSize, _ b: CGSize) -> Bool { a.width >= b.width - 1 && a.height >= b.height - 1 }
         var real = CGSize.zero, whole = CGSize.zero
         for attempt in 0..<12 {
           if attempt > 0 { await ctx.sleep(0.15) }
@@ -923,7 +926,7 @@ extension UISuites {
           if same(real, whole) { break }
         }
         ctx.capture(w, "folder-emoji-icon-\(emoji)")
-        ctx.expect(same(real, whole), "\(emoji) on screen as big as drawn whole", "on screen \(real), whole \(whole)")
+        ctx.expect(same(real, whole), "\(emoji) on screen no smaller than drawn whole", "on screen \(real), whole \(whole)")
         // Opted in: the screen's picture of the window (a screen region, gated) has the same ink, tried like the loop above.
         if let why = E2EBackground.enabled ? "background mode" : E2ECapture.screenCaptureSkipReason {
           ctx.log("\(emoji): no comparison with the screen's picture: \(why)")
