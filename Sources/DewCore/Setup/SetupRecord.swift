@@ -14,6 +14,13 @@ public struct SetupRecord: Codable, Equatable, Sendable {
     public var divider: UUID?
     public var locked: Bool
     public var lockedURL: URL?
+
+    // Saved in setup-undo.json: a property renamed in code keeps its key.
+    enum CodingKeys: String, CodingKey {
+      case page, workspace, above, folder, divider
+      case locked = "locked"
+      case lockedURL = "lockedURL"
+    }
   }
 
   public struct PageAfter: Codable, Equatable, Sendable {
@@ -22,6 +29,12 @@ public struct SetupRecord: Codable, Equatable, Sendable {
     public var folder: UUID?
     public var divider: UUID?
     public var locked: Bool
+
+    // Saved in setup-undo.json: a property renamed in code keeps its key.
+    enum CodingKeys: String, CodingKey {
+      case page, workspace, folder, divider
+      case locked = "locked"
+    }
   }
 
   public struct WorkspaceName: Codable, Equatable, Sendable {
@@ -74,6 +87,12 @@ public struct SetupRecord: Codable, Equatable, Sendable {
     public var url: URL?
     public var title: String?
     public var ownTitle: String?
+
+    // Saved in setup-undo.json: a property renamed in code keeps its key.
+    enum CodingKeys: String, CodingKey {
+      case page, workspace, folder, divider, url, title, ownTitle
+      case locked = "locked"
+    }
   }
 
   public var id = UUID()

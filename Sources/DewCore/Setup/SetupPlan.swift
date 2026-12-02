@@ -46,6 +46,12 @@ public struct SetupPlan: Codable, Equatable, Sendable {
       self.ws = ws; self.new = new; self.title = title; self.icon = icon; self.why = why; self.locked = locked; self.items = items
       self.profile = profile
     }
+
+    // The keys a plan's JSON uses: a property renamed in code keeps its key.
+    enum CodingKeys: String, CodingKey {
+      case ws, new, title, icon, why, items, profile
+      case locked = "locked"
+    }
   }
 
   /// One thing in a workspace's Main list, top to bottom: a page or group (`p…`, `g…`), or a folder.

@@ -355,7 +355,8 @@ public enum AppPreference: String, Sendable, CaseIterable {
   case classicSidebar
   /// Stored inverted: the "Always show top bar" row shows `!enableAutoHideTopbar`.
   case enableAutoHideTopbar
-  case enableAnimations, reduceHints, orderedLockedTabList, showUrlInTitleBar, prefer60FPS, enableNudges
+  case enableAnimations, reduceHints, showUrlInTitleBar, prefer60FPS, enableNudges
+  case orderedLockedTabList = "orderedLockedTabList"  // its synced field
   /// Settings › General "Page previews": a page's card when the pointer rests on its row (`PageHoverCard`).
   case pagePreviews
   /// "Only Color Loaded Page Icons", shown in Advanced.
@@ -368,7 +369,7 @@ public enum AppPreference: String, Sendable, CaseIterable {
   case playProtectedVideoWithWebKit
   /// Preferences › External links: links favorites and locked pages open as new pages show in Peek.
   case peekFavoriteLinks = "peekAppletLinks"  // its synced field
-  case peekLockedPageLinks
+  case peekLockedPageLinks = "peekLockedPageLinks"  // its synced field
   /// Settings › Pages and Links "Show the project behind local pages" (`LocalProjects`).
   case localProjects
   /// Settings › Pages and Links "Keep dev servers running when Dew quits" (`DevServers`).

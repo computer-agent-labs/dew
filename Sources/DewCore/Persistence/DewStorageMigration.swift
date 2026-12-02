@@ -177,6 +177,13 @@ enum DewStorageMigration {
     var locked: Bool?
     var lockedURL: String?
     var dewAgentReport: String?
+
+    // The keys in the old applets JSON: a property renamed in code keeps its key.
+    enum CodingKeys: String, CodingKey {
+      case id, scope, url, title, overriddenTitle, faviconURL, lastAccessed, createdAt, originWorkspaceId, originPreviousTabId, originParentTabId, originPreviousSiblingId, dewAgentReport
+      case locked = "locked"
+      case lockedURL = "lockedURL"
+    }
   }
 
   private struct OldLinkRule: Decodable {

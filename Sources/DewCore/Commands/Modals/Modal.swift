@@ -120,7 +120,8 @@ public struct LazySearchRequest: Equatable, Sendable {
 }
 
 public enum SpinnerReason: String, Sendable {
-  case syncing, migration, resetting, migratingLockedPages
+  case syncing, migration, resetting
+  case migratingLockedPages = "migratingLockedPages"
   public var text: String {
     switch self {
     case .syncing: return "Syncing Dew"

@@ -45,6 +45,12 @@ public struct FolderRecord: Codable, Sendable, Equatable, FetchableRecord, Persi
     self.id = id; self.workspaceId = workspaceId; self.sortKey = sortKey; self.name = name; self.icon = icon; self.collapsed = collapsed
     self.anchorBefore = anchorBefore; self.anchorAfter = anchorAfter; self.locked = locked
   }
+
+  // Its columns: a property renamed in code keeps its key.
+  enum CodingKeys: String, CodingKey {
+    case id, workspaceId, sortKey, name, icon, collapsed, anchorBefore, anchorAfter
+    case locked = "locked"
+  }
 }
 
 /// A folder's divider (`PageDivider`), in its folder's order (`sortKey`).
@@ -92,6 +98,13 @@ public struct TabRecord: Codable, Sendable, Equatable, FetchableRecord, Persista
   public var overriddenTitleFromVisit: Bool = false
   /// `BrowserTab.attachedToID` (`v26-attached-side-page`).
   public var attachedTo: String? = nil
+
+  // Its columns: a property renamed in code keeps its key.
+  enum CodingKeys: String, CodingKey {
+    case id, workspaceId, sortKey, parentId, url, title, overriddenTitle, faviconURL, displayInSideView, collapseChildren, lastAccessed, createdAt, dewAgentReport, folderId, dividerId, overriddenTitleAddress, overriddenTitleFromVisit, attachedTo
+    case locked = "locked"
+    case lockedURL = "lockedURL"
+  }
 }
 
 /// A profile (`BrowserProfile`), Personal's included, in order (`sortKey`).
@@ -581,5 +594,12 @@ public struct FavoriteRecord: Codable, Sendable, Equatable, FetchableRecord, Per
     self.originParentTabId = originParentTabId; self.originPreviousSiblingId = originPreviousSiblingId
     self.locked = locked; self.lockedURL = lockedURL; self.dewAgentReport = dewAgentReport
     self.overriddenTitleAddress = overriddenTitleAddress; self.overriddenTitleFromVisit = overriddenTitleFromVisit
+  }
+
+  // Its columns: a property renamed in code keeps its key.
+  enum CodingKeys: String, CodingKey {
+    case id, scope, sortKey, url, title, overriddenTitle, faviconURL, lastAccessed, createdAt, originWorkspaceId, originPreviousTabId, originParentTabId, originPreviousSiblingId, dewAgentReport, overriddenTitleAddress, overriddenTitleFromVisit
+    case locked = "locked"
+    case lockedURL = "lockedURL"
   }
 }

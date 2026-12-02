@@ -30,7 +30,7 @@ public enum HintSignal: String, Codable, Sendable, CaseIterable {
   case pageOpened
   /// A New Page opened by the person (⌘T, the New Page button): they are about to look for something.
   case newPageOpened
-  case pageLocked
+  case pageLocked = "pageLocked"  // its saved name
   case sideOpened
   case workspaceSwitched
   case workspaceCreated
@@ -239,7 +239,8 @@ public enum HintAnchorID: String, Codable, Sendable, CaseIterable {
   /// Each part of the sidebar on its own, for the sidebar step that circles the sections one at a time as the person
   /// clicks through: "Drop here to lock", the page list's drop area and the Side one. (Not the favorites: setup's "Pick
   /// your apps" teaches them.)
-  case sidebarLocked, sidebarPages, sidebarSide
+  case sidebarLocked = "sidebarLocked"  // its saved name
+  case sidebarPages, sidebarSide
   /// The exact control a tour step asks for, circled: the ✓ on the practice page's row, and the tile of the workspace
   /// the person goes back to.
   case practiceDoneButton, homeWorkspaceTile

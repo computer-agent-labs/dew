@@ -204,6 +204,13 @@ public struct LegacyTab: Sendable, Codable, Equatable, Identifiable {
     self.parentID = parentID
     self.list = list
   }
+
+  // The keys in a SigmaOS export: a property renamed in code keeps its key.
+  enum CodingKeys: String, CodingKey {
+    case id, url, title, overriddenTitle, faviconURL, displayInSideView, isShared, collapseChildren, parentID, list
+    case locked = "locked"
+    case lockedURL = "lockedURL"
+  }
 }
 
 /// A SigmaOS `HistoryItem` (one per URL) with its visits.
