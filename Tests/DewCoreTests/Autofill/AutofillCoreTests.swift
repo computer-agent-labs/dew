@@ -90,8 +90,10 @@ final class AutofillPageMessageTests: XCTestCase {
   func testDecodesAndRejects() {
     let focus = AutofillPageMessage.decode(#"{"type":"focus","token":"abcdefgh12","kind":"address","field":"postal-code","types":["address-level2","cc-number","nonsense","postal-code"],"rect":{"x":1,"y":2,"width":3,"height":4},"dpr":2,"empty":true}"#)
     XCTAssertEqual(focus, .focus(token: "abcdefgh12", kind: .address, field: "postal-code", types: ["postal-code", "address-level2"],
-                                 rect: CGRect(x: 1, y: 2, width: 3, height: 4), devicePixelRatio: 2, empty: true),
+                                 rect: CGRect(x: 1, y: 2, width: 3, height: 4), devicePixelRatio: 2, empty: true, seq: nil),
                    "the section's types of the field's kind, the field's own first")
+    XCTAssertEqual(AutofillPageMessage.decode(#"{"type":"hide","token":"abcdefgh12","seq":3}"#), .hide(token: "abcdefgh12", seq: 3))
+    XCTAssertEqual(AutofillPageMessage.decode(#"{"type":"blur","token":"abcdefgh12","seq":4}"#), .blur(token: "abcdefgh12", seq: 4))
     XCTAssertNil(AutofillPageMessage.decode(#"{"type":"key","token":"abcdefgh12","key":"enter"}"#), "keys are the app's, not the page's")
     XCTAssertNil(AutofillPageMessage.decode(#"{"type":"focus","token":"abcdefgh12","kind":"address","field":"cc-number","rect":{"x":1,"y":2,"width":3,"height":4},"dpr":2}"#),
                  "only address field types")
@@ -386,5 +388,53 @@ final class AutofillControllerTests: XCTestCase {
     let controller = makeController(store: Locked())
     submit(controller, #""name":"Bob","street":"5 Elm St","city":"Shelbyville""#)
     XCTAssertTrue(pending.isEmpty)
+  }
+
+  func testDeliverToFrameAndStaleHidePreservesBlurTimer() async throws {
+    let controller = makeController()
+    controller.blurDelay = .milliseconds(40)
+    var payloads: [AutofillPageScript.DispatchPayload] = []
+    controller.deliverToFrame = { _, payload in payloads.append(payload) }
+
+    send(controller, #"{"type":"focus","token":"\#(token)","kind":"address","field":"name","types":["name","email"],"rect":{"x":10,"y":20,"width":200,"height":30},"dpr":2,"empty":true,"seq":2}"#)
+    XCTAssertTrue(scripts.isEmpty, "deliverToFrame takes precedence over URL-matched JS deliver")
+    XCTAssertEqual(payloads.last?.action, .list)
+    XCTAssertEqual(payloads.last?.token, token)
+    XCTAssertEqual(payloads.last?.showing, true)
+
+    // Stale hide (wrong token or older seq) must not cancel a pending blur-hide timer.
+    let blurHidden = expectation(description: "blur timer hides suggestion")
+    controller.deliverToFrame = { _, payload in
+      payloads.append(payload)
+      if payload.action == .list && payload.showing == false { blurHidden.fulfill() }
+    }
+    send(controller, #"{"type":"blur","token":"\#(token)","seq":3}"#)
+    controller.hide(tabID: tab, token: "wrongtoken01", seq: 99)
+    controller.hide(tabID: tab, token: token, seq: 1)
+    await fulfillment(of: [blurHidden], timeout: 1)
+    controller.deliverToFrame = { _, payload in payloads.append(payload) }
+    XCTAssertEqual(controller.suggestions[tab]?.visible, false, "stale hide must not cancel pending blur hide")
+
+    // Exact-frame fill delivers via deliverToFrame with matching token, pageOrigin, expectedFieldId, and companion=false.
+    send(controller, #"{"type":"focus","token":"\#(token)","kind":"address","field":"name","fieldId":7,"types":["name","email"],"rect":{"x":10,"y":20,"width":200,"height":30},"dpr":2,"empty":true,"seq":4}"#)
+    try controller.fill(tabID: tab, address: home)
+    XCTAssertTrue(scripts.isEmpty)
+    XCTAssertEqual(payloads.last?.action, .fill)
+    XCTAssertEqual(payloads.last?.token, token)
+    XCTAssertEqual(payloads.last?.pageOrigin, "https://shop.example.com")
+    XCTAssertEqual(payloads.last?.expectedFieldId, 7)
+    XCTAssertEqual(payloads.last?.companion, false)
+    XCTAssertEqual(payloads.last?.values?["name"], ["Jane Appleseed"])
+
+    // Card Touch-ID target binds fieldId: moving focus to a second payment form in the same frame invalidates the fill.
+    let visa = SavedCard(number: "4242424242424242", expMonth: 4, expYear: 2028)
+    let cardController = makeController(store: InMemoryAutofillStore(cards: [(visa, CardSecret(number: "4242424242424242", nameOnCard: "Jane"))]))
+    send(cardController, #"{"type":"focus","token":"\#(token)","kind":"card","field":"cc-number","fieldId":1,"types":["cc-number"],"rect":{"x":10,"y":20,"width":200,"height":30},"dpr":2,"empty":true,"seq":1}"#)
+    let cardTarget = try XCTUnwrap(cardController.cardFillTarget(tabID: tab))
+    XCTAssertEqual(cardTarget.fieldId, 1)
+    send(cardController, #"{"type":"focus","token":"\#(token)","kind":"card","field":"cc-number","fieldId":2,"types":["cc-number"],"rect":{"x":10,"y":80,"width":200,"height":30},"dpr":2,"empty":true,"seq":2}"#)
+    XCTAssertThrowsError(try cardController.fill(tabID: tab, card: visa, target: cardTarget)) { err in
+      XCTAssertEqual(err as? AutofillController.FillError, .noField)
+    }
   }
 }

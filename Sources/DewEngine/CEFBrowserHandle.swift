@@ -367,6 +367,49 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     return decoded
   }
 
+  func installPasswordScript(_ script: UserScript) async {
+    if refusesAppScripts { return }
+    await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+      core.installFieldScript(script.name, preludeName: script.prelude?.name ?? "", preludeSource: script.prelude?.source ?? "",
+                              source: script.source) { c.resume() }
+    }
+  }
+
+  func probePasswordStream() async -> String? {
+    if refusesAppScripts { return nil }
+    return await withCheckedContinuation { (c: CheckedContinuation<String?, Never>) in
+      core.probePasswordStream { token in c.resume(returning: token) }
+    }
+  }
+
+  func dispatchPasswordPayloadJSON(_ payloadJSON: String, token: String, frameOrigin: String, pageOrigin: String) async -> String? {
+    if refusesAppScripts { return PasswordsPageScript.notDispatchedJSON }
+    return await withCheckedContinuation { (c: CheckedContinuation<String?, Never>) in
+      core.dispatchPasswordPayloadJSON(payloadJSON, token: token, frameOrigin: frameOrigin, pageOrigin: pageOrigin) { result in
+        c.resume(returning: result)
+      }
+    }
+  }
+
+  func dispatchPasswordPayloadFireAndForgetJSON(_ payloadJSON: String, token: String, frameOrigin: String, pageOrigin: String) {
+    if refusesAppScripts { return }
+    core.dispatchPasswordPayloadJSON(payloadJSON, token: token, frameOrigin: frameOrigin, pageOrigin: pageOrigin) { _ in }
+  }
+
+  func dispatchAutofillPayloadJSON(_ payloadJSON: String, token: String, frameOrigin: String, pageOrigin: String) {
+    if refusesAppScripts { return }
+    core.dispatchAutofillPayloadJSON(payloadJSON, token: token, frameOrigin: frameOrigin, pageOrigin: pageOrigin)
+  }
+
+  func dispatchAutofillPayloadConfirmingJSON(_ payloadJSON: String, token: String, frameOrigin: String, pageOrigin: String) async -> AutofillPageScript.DispatchResult {
+    if refusesAppScripts { return AutofillPageScript.DispatchResult(accepted: false, wrote: false, unanswered: false) }
+    return await withCheckedContinuation { (c: CheckedContinuation<AutofillPageScript.DispatchResult, Never>) in
+      core.dispatchAutofillPayloadJSON(payloadJSON, token: token, frameOrigin: frameOrigin, pageOrigin: pageOrigin) { accepted, wrote, unanswered in
+        c.resume(returning: AutofillPageScript.DispatchResult(accepted: accepted, wrote: wrote, unanswered: unanswered))
+      }
+    }
+  }
+
   var focusedFrameURL: URL? { core.focusedFrameURL }
 
   func devToolsMethod(_ method: String, params: [String: any Sendable]) async throws -> String {

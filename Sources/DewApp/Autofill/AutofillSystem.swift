@@ -33,11 +33,19 @@ final class AutofillSystem {
     controller = AutofillController(store: store, isActive: passwords.isBuiltInDefault)
     // E2E fixtures and dev copies serve http on a loopback address; the shipped app asks for https.
     controller.treatsLoopbackAsSecure = PasswordsSystem.usesTestStore
-    // Each payload goes to the frames of its origin alone, from the browser process: a card number for a payment
-    // provider's frame never runs in the shop's page.
-    controller.deliver = { [weak passwords] tabID, origin, script in
+    // Each payload goes privately to the exact registered frame via renderer IPC (verifying committed security origin
+    // and document stream nonce — never via URL-matching JS evaluation that could hit opaque sandboxed siblings).
+    controller.deliverToFrame = { [weak passwords] tabID, payload in
       guard let browser = passwords?.browserForTab(tabID) else { return }
-      browser.runScript(script, inFramesWhere: { AutofillController.frame($0, isOf: origin) })
+      browser.dispatchAutofillPayloadJSON(AutofillPageScript.dispatchJSON(payload), token: payload.token,
+                                          frameOrigin: payload.targetOrigin, pageOrigin: payload.pageOrigin ?? "")
+    }
+    controller.deliverToFrameConfirming = { [weak passwords] tabID, payload in
+      guard let browser = passwords?.browserForTab(tabID) else { return AutofillPageScript.DispatchResult(accepted: false, wrote: false) }
+      return await browser.dispatchAutofillPayloadConfirmingJSON(AutofillPageScript.dispatchJSON(payload),
+                                                                 token: payload.token,
+                                                                 frameOrigin: payload.targetOrigin,
+                                                                 pageOrigin: payload.pageOrigin ?? "")
     }
     controller.mainFrameURL = { [weak passwords] tabID in passwords?.controller.mainFrameURL(tabID) }
     // The list opens only after the person's own click on the page or Tab in it.
@@ -130,15 +138,24 @@ final class AutofillSystem {
   /// Touch ID / password, every time, then the card into the page's card form: the card field it was picked in
   /// (`target`, fixed before Touch ID; the tab's card field now when nil, for the cards modal's "Fill").
   func fill(_ card: SavedCard, tabID: UUID, target: AutofillController.FillTarget? = nil) {
-    let target = target ?? controller.cardFillTarget(tabID: tabID)
+    guard let target = target ?? controller.cardFillTarget(tabID: tabID) else {
+      passwords?.context.showToast(ToastRequest(title: "No card form found", subtitle: "Click in the page's card number field, then try again.",
+                                                icon: "creditcard.fill", sentiment: .negative))
+      return
+    }
     Task { @MainActor in
       guard let passwords, await passwords.authenticate(reason: "fill your \(card.displayName) on this page") else { return }
       do {
-        guard let target else { throw AutofillController.FillError.noField }
-        try controller.fill(tabID: tabID, card: card, target: target)
+        try await controller.fillAndConfirm(tabID: tabID, card: card, target: target)
         Analytics.capture(.cardFilled)
       } catch AutofillController.FillError.missingCard {
         passwords.context.showToast(ToastRequest(title: "Card not found", icon: "creditcard.fill", sentiment: .negative))
+      } catch AutofillController.FillError.noMatchingValues {
+        passwords.context.showToast(ToastRequest(title: "Nothing to fill", subtitle: "This card doesn't have the details this form asks for.",
+                                                 icon: "creditcard.fill", sentiment: .default))
+      } catch AutofillController.FillError.partialFill {
+        passwords.context.showToast(ToastRequest(title: "Card fill stopped", subtitle: "The payment form changed while Dew was filling it.",
+                                                 icon: "creditcard.fill", sentiment: .default))
       } catch {
         passwords.context.showToast(ToastRequest(title: "No card form found", subtitle: "Click in the page's card number field, then try again.",
                                                  icon: "creditcard.fill", sentiment: .negative))

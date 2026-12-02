@@ -19,10 +19,14 @@
 
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
+#include <stdlib.h>
 #include <strings.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <cctype>
+#include <climits>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -34,6 +38,7 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "include/cef_command_line.h"
@@ -62,6 +67,11 @@ constexpr char kMsgSpeculativePreload[] = "dew.speculative";
 constexpr char kMsgMediaControl[] = "dew.mediactl";
 constexpr char kMsgNativeFormSignal[] = "dew.nfs";
 constexpr char kMsgLangSample[] = "dew.langSample";
+constexpr char kMsgInstallFieldScript[] = "dew.installFieldScript";
+constexpr char kMsgPasswordStream[] = "dew.pwStream";
+constexpr char kMsgPasswordDispatch[] = "dew.pwDispatch";
+constexpr char kMsgAutofillDispatch[] = "dew.afDispatch";
+constexpr char kMsgFieldRetire[] = "dew.fieldRetire";
 constexpr char kMsgPageWidthFit[] = "dew.pageWidthFit";
 // Developer mode's "Run this page without Dew" [site]: the site (registrable domain) whose documents get nothing of
 // Dew's in this page, "" when off (`RunsWithoutDew`). Sent at frame creation and attach, and when it changes.
@@ -470,6 +480,10 @@ SetFormWakeCallbackFn& SetFormWakeCallbackExport() {
   static SetFormWakeCallbackFn fn = nullptr;
   return fn;
 }
+SetFormWakeCallbackFn& SetFormResetCallbackExport() {
+  static SetFormWakeCallbackFn fn = nullptr;
+  return fn;
+}
 FocusedControlIsCandidateFn& FocusedControlIsCandidateExport() {
   static FocusedControlIsCandidateFn fn = nullptr;
   return fn;
@@ -536,6 +550,8 @@ NativeFormSignalFn NativeFormSignalExport() {
             reinterpret_cast<NativeFormSignalV2StatsFn>(dew::PatchExport(handle, "native_form_signal_v2_stats"));
         SetFormWakeCallbackExport() =
             reinterpret_cast<SetFormWakeCallbackFn>(dew::PatchExport(handle, "set_form_wake_callback_v1"));
+        SetFormResetCallbackExport() =
+            reinterpret_cast<SetFormWakeCallbackFn>(dew::PatchExport(handle, "set_form_reset_callback_v1"));
         FocusedControlIsCandidateExport() = reinterpret_cast<FocusedControlIsCandidateFn>(
             dew::PatchExport(handle, "blink_focused_control_is_candidate_v1"));
         lookup = std::string(lookup.rfind("dlopen(NOLOAD) failed", 0) == 0 ? "found by a plain reopen after " + lookup
@@ -545,6 +561,40 @@ NativeFormSignalFn NativeFormSignalExport() {
       }
       const char* e = dlerror();
       lookup = std::string("no symbol in ") + name + ": " + (e ? e : "?");
+    }
+    return nullptr;
+  }();
+  return fn;
+}
+
+SetFormWakeCallbackFn ResolveFormResetCallbackExport() {
+  static const SetFormWakeCallbackFn fn = []() -> SetFormWakeCallbackFn {
+    if (SetFormResetCallbackExport()) {
+      return SetFormResetCallbackExport();
+    }
+    for (uint32_t i = 0, n = _dyld_image_count(); i < n; i++) {
+      const char* name = _dyld_get_image_name(i);
+      if (!name) {
+        continue;
+      }
+      const char* tail = strstr(name, "/Chromium Embedded Framework.framework/");
+      const size_t len = strlen(name);
+      constexpr char kBinary[] = "/Chromium Embedded Framework";
+      if (!tail || len < sizeof(kBinary) - 1 || strcmp(name + len - (sizeof(kBinary) - 1), kBinary) != 0) {
+        continue;
+      }
+      void* handle = dlopen(name, RTLD_LAZY | RTLD_LOCAL | RTLD_NOLOAD);
+      if (!handle) {
+        handle = dlopen(name, RTLD_LAZY | RTLD_LOCAL | RTLD_FIRST);
+      }
+      if (!handle) {
+        continue;
+      }
+      auto found = reinterpret_cast<SetFormWakeCallbackFn>(dew::PatchExport(handle, "set_form_reset_callback_v1"));
+      if (found) {
+        SetFormResetCallbackExport() = found;
+        return found;
+      }
     }
     return nullptr;
   }();
@@ -1020,9 +1070,307 @@ bool ScriptApplies(const UserScript& s, const ParsedURLParts& parsed, bool is_ht
   return false;
 }
 
-// Native functions backing the page bridges.
+bool IsAboutSrcdocURL(const std::string& url) {
+  return url == "about:srcdoc" || url.rfind("about:srcdoc#", 0) == 0 || url.rfind("about:srcdoc?", 0) == 0;
+}
+
+bool IsAboutBlankOrSrcdocURL(const std::string& url) {
+  return url.empty() || url == "about:blank" || url.rfind("about:blank#", 0) == 0 ||
+         url.rfind("about:blank?", 0) == 0 || IsAboutSrcdocURL(url);
+}
+
+// Applies the document's committed HTML security origin to field scripts (dew-passwords / dew-autofill):
+// - rejects opaque sandboxed frames (empty security origin, even if their URL is https://...),
+// - matches same-origin non-sandboxed about:srcdoc (including #fragment / ?query) iframes against their inherited http(s) origin.
+bool FieldScriptApplies(const UserScript& s,
+                        const std::string& url,
+                        const ParsedURLParts& parsed,
+                        bool is_http_or_https,
+                        const std::string& sec_origin,
+                        bool is_main) {
+  if (s.prelude != kFieldsPrelude) {
+    return ScriptApplies(s, parsed, is_http_or_https, is_main);
+  }
+  if (sec_origin.empty()) {
+    return false;
+  }
+  if (IsAboutSrcdocURL(url)) {
+    // Keep inherited_url alive while ParseURLView's string_views are inspected by ScriptApplies.
+    const std::string inherited_url = sec_origin + "/";
+    const ParsedURLParts inherited = ParseURLView(inherited_url);
+    const bool inherited_http = inherited.valid && (inherited.scheme == "http" || inherited.scheme == "https");
+    return ScriptApplies(s, inherited, inherited_http, is_main);
+  }
+  return ScriptApplies(s, parsed, is_http_or_https, is_main);
+}
+
+static constexpr size_t kMaxFieldBodyBytes = 8192;
+
+// Converts a bounded, null-prototype report object directly from V8 own data properties into a CefValue tree for
+// native CefWriteJSON serialization — never invoking page-replaceable JSON.stringify or Object.prototype.toJSON.
+bool V8FieldValueToCefValue(CefRefPtr<CefV8Value> val, int depth, CefRefPtr<CefValue>& out) {
+  if (!val || depth > 2) {
+    return false;
+  }
+  if (val->IsNull()) {
+    out = CefValue::Create();
+    out->SetNull();
+    return true;
+  }
+  if (val->IsBool()) {
+    out = CefValue::Create();
+    out->SetBool(val->GetBoolValue());
+    return true;
+  }
+  if (val->IsInt()) {
+    out = CefValue::Create();
+    out->SetInt(val->GetIntValue());
+    return true;
+  }
+  if (val->IsUInt()) {
+    const uint32_t u = val->GetUIntValue();
+    out = CefValue::Create();
+    if (u <= static_cast<uint32_t>(INT_MAX)) {
+      out->SetInt(static_cast<int>(u));
+    } else {
+      out->SetDouble(static_cast<double>(u));
+    }
+    return true;
+  }
+  if (val->IsDouble()) {
+    const double d = val->GetDoubleValue();
+    if (!std::isfinite(d)) {
+      return false;
+    }
+    out = CefValue::Create();
+    out->SetDouble(d);
+    return true;
+  }
+  if (val->IsString()) {
+    CefString s = val->GetStringValue();
+    if (s.length() > kMaxFieldBodyBytes) {
+      return false;
+    }
+    out = CefValue::Create();
+    out->SetString(s);
+    return true;
+  }
+  if (val->IsArray()) {
+    if (depth != 1) {
+      return false;
+    }
+    const int len = val->GetArrayLength();
+    if (len < 0 || len > 64) {
+      return false;
+    }
+    CefRefPtr<CefListValue> list = CefListValue::Create();
+    for (int i = 0; i < len; ++i) {
+      CefRefPtr<CefV8Value> elem = val->GetValue(i);
+      if (!elem || !elem->IsString()) {
+        return false;
+      }
+      CefString es = elem->GetStringValue();
+      if (es.length() > 256) {
+        return false;
+      }
+      list->SetString(i, es);
+    }
+    out = CefValue::Create();
+    out->SetList(list);
+    return true;
+  }
+  if (val->IsObject() && !val->IsFunction()) {
+    if (depth >= 2) {
+      return false;
+    }
+    std::vector<CefString> keys;
+    if (!val->GetKeys(keys) || keys.size() > 32) {
+      return false;
+    }
+    CefRefPtr<CefDictionaryValue> dict = CefDictionaryValue::Create();
+    for (const CefString& k : keys) {
+      if (k.empty() || k.length() > 64) {
+        return false;
+      }
+      CefRefPtr<CefV8Value> prop = val->GetValue(k);
+      if (!prop || prop->IsUndefined()) {
+        continue;
+      }
+      CefRefPtr<CefValue> child;
+      if (!V8FieldValueToCefValue(prop, depth + 1, child)) {
+        return false;
+      }
+      dict->SetValue(k, child);
+    }
+    out = CefValue::Create();
+    out->SetDictionary(dict);
+    return true;
+  }
+  return false;
+}
+
+// Private C++ reporter handed ONLY to installed dew-passwords / dew-autofill closures as a lexical argument
+// (never reachable on window or window.dew). Serializes typed V8 own properties natively via CefWriteJSON so page
+// code replacing JSON.stringify before lazy installation can never tamper with authenticated field reports.
+class NativeFieldPostFn : public CefV8Handler {
+ public:
+  using ReportFn = std::function<bool(const std::string& channel,
+                                      const std::string& fkey,
+                                      CefRefPtr<CefV8Context> ctx,
+                                      bool use_retiring,
+                                      std::string* out_sec_origin,
+                                      std::string* out_doc_nonce)>;
+  NativeFieldPostFn(std::string channel, std::string fkey, ReportFn report_fn)
+      : channel_(std::move(channel)), fkey_(std::move(fkey)), report_fn_(std::move(report_fn)) {}
+  bool Execute(const CefString& name,
+               CefRefPtr<CefV8Value> object,
+               const CefV8ValueList& arguments,
+               CefRefPtr<CefV8Value>& retval,
+               CefString& exception) override {
+    retval = CefV8Value::CreateUndefined();
+    if (!report_fn_ || arguments.empty() || !arguments[0] || !arguments[0]->IsObject() ||
+        arguments[0]->IsArray() || arguments[0]->IsFunction()) {
+      return true;
+    }
+    CefRefPtr<CefValue> root;
+    if (!V8FieldValueToCefValue(arguments[0], 0, root) || !root || root->GetType() != VTYPE_DICTIONARY) {
+      return true;
+    }
+    const std::string body = CefWriteJSON(root, JSON_WRITER_DEFAULT).ToString();
+    if (body.empty() || body.size() > kMaxFieldBodyBytes) {
+      return true;
+    }
+    const bool use_retiring =
+        arguments.size() >= 2 && arguments[1] && arguments[1]->IsBool() && arguments[1]->GetBoolValue();
+    CefRefPtr<CefV8Context> ctx = CefV8Context::GetCurrentContext();
+    CefRefPtr<CefFrame> frame = ctx ? ctx->GetFrame() : nullptr;
+    if (!ctx || !ctx->IsValid() || !frame || !frame->IsValid() || frame->GetIdentifier().ToString() != fkey_) {
+      return true;
+    }
+    std::string sec_origin, doc_nonce;
+    if (!report_fn_(channel_, fkey_, ctx, use_retiring, &sec_origin, &doc_nonce) ||
+        sec_origin.empty() || doc_nonce.empty()) {
+      return true;
+    }
+    CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(kMsgScript);
+    CefRefPtr<CefListValue> args = msg->GetArgumentList();
+    args->SetString(0, channel_);
+    args->SetString(1, body);
+    args->SetString(2, sec_origin);
+    args->SetString(3, doc_nonce);
+    frame->SendProcessMessage(PID_BROWSER, msg);
+    return true;
+  }
+
+ private:
+  std::string channel_;
+  std::string fkey_;
+  ReportFn report_fn_;
+  IMPLEMENT_REFCOUNTING(NativeFieldPostFn);
+};
+
+// Tracks a deferred password-dispatch IPC reply whose delayed Dew Agent submit click runs in a 120ms timer, ensuring
+// `submitted` reflects whether the live click actually ran (and flushing `submitted: false` on frame/context teardown).
+struct PendingSubmitReply {
+  CefRefPtr<CefFrame> frame;
+  CefRefPtr<CefV8Context> context;
+  int query = 0;
+  CefRefPtr<CefDictionaryValue> base_dict;
+  bool armed = false;
+  bool early_called = false;
+  bool early_submitted = false;
+  bool early_incomplete = false;
+  bool resolved = false;
+
+  void Send(bool submitted, bool incomplete = false) {
+    if (resolved) {
+      return;
+    }
+    resolved = true;
+    if (!frame || !frame->IsValid()) {
+      return;
+    }
+    CefRefPtr<CefDictionaryValue> dict = base_dict ? base_dict->Copy(false) : CefDictionaryValue::Create();
+    dict->SetBool("submitted", submitted);
+    if (incomplete) {
+      dict->SetBool("incomplete", true);
+      dict->Remove("button");
+    }
+    CefRefPtr<CefValue> out = CefValue::Create();
+    out->SetDictionary(dict);
+    const std::string json = CefWriteJSON(out, JSON_WRITER_DEFAULT).ToString();
+    CefRefPtr<CefProcessMessage> reply = CefProcessMessage::Create(kMsgPasswordDispatch);
+    CefRefPtr<CefListValue> rargs = reply->GetArgumentList();
+    rargs->SetInt(0, query);
+    rargs->SetBool(1, true);
+    rargs->SetString(2, json);
+    frame->SendProcessMessage(PID_BROWSER, reply);
+  }
+};
+
+class SubmitDoneFn : public CefV8Handler {
+ public:
+  using CleanupFn = std::function<void(PendingSubmitReply*)>;
+  SubmitDoneFn(std::shared_ptr<PendingSubmitReply> pending, CleanupFn cleanup)
+      : pending_(std::move(pending)), cleanup_(std::move(cleanup)) {}
+  bool Execute(const CefString& name,
+               CefRefPtr<CefV8Value> object,
+               const CefV8ValueList& arguments,
+               CefRefPtr<CefV8Value>& retval,
+               CefString& exception) override {
+    retval = CefV8Value::CreateUndefined();
+    if (!pending_ || pending_->resolved) {
+      return true;
+    }
+    const bool did_click =
+        !arguments.empty() && arguments[0] && arguments[0]->IsBool() && arguments[0]->GetBoolValue();
+    const bool form_changed =
+        (arguments.size() >= 2 && arguments[1] && arguments[1]->IsBool() && arguments[1]->GetBoolValue()) ||
+        !did_click;
+    if (!pending_->armed) {
+      pending_->early_called = true;
+      pending_->early_submitted = did_click;
+      pending_->early_incomplete = form_changed;
+      return true;
+    }
+    pending_->Send(did_click, form_changed);
+    if (cleanup_) {
+      cleanup_(pending_.get());
+    }
+    return true;
+  }
+
+ private:
+  std::shared_ptr<PendingSubmitReply> pending_;
+  CleanupFn cleanup_;
+  IMPLEMENT_REFCOUNTING(SubmitDoneFn);
+};
+
+// Monotonic kernel-clock deadline check passed privately to fill dispatchers so a stalled handler aborts subsequent writes.
+class DeadlineCheckFn : public CefV8Handler {
+ public:
+  explicit DeadlineCheckFn(uint64_t deadline_ns) : deadline_ns_(deadline_ns) {}
+  bool Execute(const CefString& name,
+               CefRefPtr<CefV8Value> object,
+               const CefV8ValueList& arguments,
+               CefRefPtr<CefV8Value>& retval,
+               CefString& exception) override {
+    const bool ok = (deadline_ns_ == 0) || (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) <= deadline_ns_);
+    retval = CefV8Value::CreateBool(ok);
+    return true;
+  }
+
+ private:
+  uint64_t deadline_ns_;
+  IMPLEMENT_REFCOUNTING(DeadlineCheckFn);
+};
+
+// Native functions backing the public page bridges.
 class Bridge : public CefV8Handler {
  public:
+  Bridge() = default;
+  explicit Bridge(std::string security_origin) : security_origin_(std::move(security_origin)) {}
+  void SetSecurityOrigin(std::string security_origin) { security_origin_ = std::move(security_origin); }
   bool Execute(const CefString& name,
                CefRefPtr<CefV8Value> object,
                const CefV8ValueList& arguments,
@@ -1034,13 +1382,17 @@ class Bridge : public CefV8Handler {
     if (!frame) {
       return true;
     }
-    auto str = [&](size_t i) -> std::string {
+    auto str = [&](size_t i, size_t max_len = 0) -> std::string {
       if (arguments.size() <= i || !arguments[i]) {
         return std::string();
       }
       CefRefPtr<CefV8Value> v = arguments[i];
       if (v->IsString()) {
-        return v->GetStringValue();
+        CefString raw = v->GetStringValue();
+        if (max_len > 0 && raw.length() > max_len) {
+          return std::string();
+        }
+        return raw.ToString();
       }
       if (v->IsUndefined() || v->IsNull()) {
         return std::string();
@@ -1054,16 +1406,35 @@ class Bridge : public CefV8Handler {
       if (stringify && stringify->IsFunction()) {
         CefRefPtr<CefV8Value> r = stringify->ExecuteFunction(json, {v});
         if (r && r->IsString()) {
-          return r->GetStringValue();
+          CefString raw = r->GetStringValue();
+          if (max_len > 0 && raw.length() > max_len) {
+            return std::string();
+          }
+          return raw.ToString();
         }
       }
       return std::string();
     };
     const std::string n = name.ToString();
     if (n == "postMessage") {
+      if (arguments.empty() || !arguments[0] || !arguments[0]->IsString()) {
+        return true;
+      }
+      const std::string msg_name = str(0, 128);
+      if (msg_name.empty()) {
+        return true;
+      }
+      // Password and autofill channels are restricted to the private native reporter handed directly to the installed
+      // field scripts; drop page-authored reports before reading or serializing arguments[1].
+      if (msg_name == "dew.passwords" || msg_name == "dew.autofill") {
+        return true;
+      }
+      const std::string msg_body = str(1);
       CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(kMsgScript);
-      msg->GetArgumentList()->SetString(0, str(0));
-      msg->GetArgumentList()->SetString(1, str(1));
+      CefRefPtr<CefListValue> args = msg->GetArgumentList();
+      args->SetString(0, msg_name);
+      args->SetString(1, msg_body);
+      args->SetString(2, security_origin_);
       frame->SendProcessMessage(PID_BROWSER, msg);
     } else if (n == "media") {
       std::string bits = str(0);
@@ -1098,6 +1469,7 @@ class Bridge : public CefV8Handler {
   }
 
  private:
+  std::string security_origin_;
   IMPLEMENT_REFCOUNTING(Bridge);
 };
 
@@ -1452,7 +1824,7 @@ const char kFrameBootstrap[] = R"JS((function (flags, call) {
       const HINT_SHORT_RE = /(?:^|[^a-z])(?:Exp|Org|City|Apt|Mail|State|Ident|Tel|Zip|Post|Name|Bill|Ship|EXP|ORG|CITY|APT|MAIL|STATE|IDENT|TEL|ZIP|POST|NAME|BILL|SHIP)(?:$|[^a-z])|(?:^|[^a-zA-Z])(?:exp|org|city|apt|mail|state|ident|tel|zip|post|name|bill|ship)(?:$|[^a-zA-Z])/;
       const matchesHint = s => HINT_LONG_RE.test(s) || HINT_SHORT_RE.test(s);
       const later = win.setTimeout, clearLater = win.clearTimeout;
-      let armed = false, pendingEngineWakes = 0, engineLoadWired = false, engineVisWired = false, engineTimer = 0;
+      let armed = false, arming = false, pendingEngineWakes = 0, engineLoadWired = false, engineVisWired = false, engineTimer = 0, resetGen = 0;
       let lastFrameInputAt = 0, lastMissEl = null, lastMissType = '', lastMissAt = 0;
       const cleanupEngineDefer = () => {
         if (engineTimer) { try { apply(clearLater, win, [engineTimer]); } catch (e) {} engineTimer = 0; }
@@ -1465,30 +1837,52 @@ const char kFrameBootstrap[] = R"JS((function (flags, call) {
           try { apply(remove, doc, ['visibilitychange', onEngineVisible, true]); } catch (e) {}
         }
       };
-      const arm = reason => {
-        if (armed) return;
-        armed = true;
-        lastMissEl = null;
-        cleanupEngineDefer();
+      const removeBootstrapListeners = () => {
         try { apply(remove, win, ['focusin', onFocusIn, true]); } catch (e) {}
         try { apply(remove, win, ['pointerdown', onPointerDown, true]); } catch (e) {}
         try { apply(remove, win, ['pointerup', onFrameUserInput, true]); } catch (e) {}
         try { apply(remove, win, ['keydown', onFrameUserInput, true]); } catch (e) {}
         try { apply(remove, win, ['submit', onSubmit, true]); } catch (e) {}
         try { apply(remove, win, ['message', onMessage, true]); } catch (e) {}
-        try { delete win.__dewFields; } catch (e) {}
-        if (hasPw) { try { delete win.__dewPasswords; } catch (e) {} }
-        if (hasAf) { try { delete win.__dewAutofill; } catch (e) {} }
+      };
+      let armFailures = 0;
+      const arm = reason => {
+        if (armed) return true;
+        if (arming || armFailures >= 3) return false;
+        arming = true;
+        lastMissEl = null;
+        cleanupEngineDefer();
+        removeBootstrapListeners();
+        if (win.__dewFields === fs) { try { delete win.__dewFields; } catch (e) {} }
+        if (hasPw && win.__dewPasswords === ps) { try { delete win.__dewPasswords; } catch (e) {} }
+        if (hasAf && win.__dewAutofill === af) { try { delete win.__dewAutofill; } catch (e) {} }
         const wakes = pendingEngineWakes;
         pendingEngineWakes = 0;
         try { def(win, '__dewFieldsLateReason', { value: reason || '', configurable: true, enumerable: false, writable: true }); } catch (e) {}
         try { def(win, '__dewFieldsPendingWakes', { value: wakes, configurable: true, enumerable: false, writable: true }); } catch (e) {}
-        try { call(5, reason || ''); } catch (e) {}
+        let ok = false;
+        try { ok = call(5, reason || '') === true; } catch (e) {}
         try { delete win.__dewFieldsLateReason; } catch (e) {}
         try { delete win.__dewFieldsPendingWakes; } catch (e) {}
+        arming = false;
+        if (ok) {
+          armed = true;
+          return true;
+        }
+        armFailures++;
+        if (armFailures >= 3) {
+          armed = true;
+          return false;
+        }
+        if (!win.__dewFields) { try { def(win, '__dewFields', { value: fs, writable: false, enumerable: false, configurable: true }); } catch (e) {} }
+        if (hasPw && ps && !win.__dewPasswords) { try { def(win, '__dewPasswords', { value: ps, writable: false, enumerable: false, configurable: true }); } catch (e) {} }
+        if (hasAf && af && !win.__dewAutofill) { try { def(win, '__dewAutofill', { value: af, writable: false, enumerable: false, configurable: true }); } catch (e) {} }
+        bindBootstrapListeners();
+        return false;
       };
-      const flushEngineWake = () => {
-        if (armed) return;
+      const flushEngineWake = gen => {
+        if (armed || gen !== resetGen) return;
+        engineTimer = 0;
         if (doc.hidden) {
           cleanupEngineDefer();
           if (!engineVisWired) {
@@ -1502,7 +1896,9 @@ const char kFrameBootstrap[] = R"JS((function (flags, call) {
       const onEngineLoad = () => {
         engineLoadWired = false;
         if (!armed && pendingEngineWakes > 0) {
-          try { apply(later, win, [flushEngineWake, 0]); } catch (e) {}
+          if (engineTimer) { try { apply(clearLater, win, [engineTimer]); } catch (e) {} engineTimer = 0; }
+          const gen = resetGen;
+          try { engineTimer = apply(later, win, [() => flushEngineWake(gen), 0]); } catch (e) {}
         }
       };
       const onEngineVisible = () => {
@@ -1531,7 +1927,8 @@ const char kFrameBootstrap[] = R"JS((function (flags, call) {
           try { apply(add, win, ['load', onEngineLoad, { once: true }]); } catch (e) {}
         }
         if (!engineTimer) {
-          try { engineTimer = apply(later, win, [flushEngineWake, 3500]); } catch (e) {}
+          const gen = resetGen;
+          try { engineTimer = apply(later, win, [() => flushEngineWake(gen), 3500]); } catch (e) {}
         }
       };
       const eventTarget = e => {
@@ -1626,51 +2023,77 @@ const char kFrameBootstrap[] = R"JS((function (flags, call) {
         if (shouldArmTarget(eventTarget(e), true)) arm('pointerdown');
       };
       const onSubmit = e => { if (!armed && (!e || e.isTrusted || formMayHaveFields(e.target))) arm('submit'); };
+      let replayingMsg = false;
       const onMessage = e => {
-        if (armed) return;
+        if (armed || replayingMsg) return;
         const d = e.data;
-        if (d && typeof d === 'object' && (d.__dewPwOffset || d.__dewAfOffset || d.__dewPwDispatch)) {
-          arm('message');
+        if (d && typeof d === 'object' && (d.__dewPwOffset || d.__dewAfOffset)) {
+          const ok = arm('message');
+          const needPw = !!(d.__dewPwOffset && hasPw && win.__dewPasswords && win.__dewPasswords !== ps);
+          const needAf = !!(d.__dewAfOffset && hasAf && win.__dewAutofill && win.__dewAutofill !== af);
           // Listeners added to `window` during arm('message') are skipped for this in-flight AT_TARGET event;
-          // re-dispatch with the original data/origin/source so the newly armed handlers receive it.
-          try { win.dispatchEvent(new MessageEvent('message', { data: d, origin: e.origin, source: e.source })); } catch (err) {}
+          // re-dispatch once only when the target handler actually installed, guarded against recursive re-entry.
+          if (ok || needPw || needAf) {
+            replayingMsg = true;
+            try { win.dispatchEvent(new MessageEvent('message', { data: d, origin: e.origin, source: e.source })); }
+            catch (err) {}
+            finally { replayingMsg = false; }
+          }
         }
+      };
+      const bindBootstrapListeners = () => {
+        apply(add, win, ['focusin', onFocusIn, true]);
+        apply(add, win, ['pointerdown', onPointerDown, true]);
+        apply(add, win, ['pointerup', onFrameUserInput, true]);
+        apply(add, win, ['keydown', onFrameUserInput, true]);
+        apply(add, win, ['submit', onSubmit, true]);
+        apply(add, win, ['message', onMessage, true]);
+      };
+      const fsWake = () => {
+        pendingEngineWakes++;
+        scheduleEngineWake();
+      };
+      const fsRebind = () => {
+        if (armed) return;
+        resetGen++;
+        cleanupEngineDefer();
+        pendingEngineWakes = 0;
+        lastFrameInputAt = 0;
+        lastMissEl = null;
+        lastMissType = '';
+        lastMissAt = 0;
+        bindBootstrapListeners();
       };
       const fs = Object.freeze({
         version: 1,
         native: true,
         ENGINE: 'engine',
         stats: () => ({ native: true, engineWakes: pendingEngineWakes, built: false, observing: false }),
-        engineWake: () => {
-          pendingEngineWakes++;
-          scheduleEngineWake();
-        },
+        engineWake: fsWake,
         field: el => { arm('api'); return win.__dewFields && win.__dewFields !== fs ? win.__dewFields.field(el) : null; },
         formFields: el => { arm('api'); return win.__dewFields && win.__dewFields !== fs ? win.__dewFields.formFields(el) : []; },
         classify: root => { arm('api'); return win.__dewFields && win.__dewFields !== fs ? win.__dewFields.classify(root) : []; },
         watch: sub => { arm('api'); return win.__dewFields && win.__dewFields !== fs ? win.__dewFields.watch(sub) : { wake: () => {} }; }
       });
       try { def(win, '__dewFields', { value: fs, writable: false, enumerable: false, configurable: true }); } catch (e) {}
+      try { call(10, fsRebind, fsWake, arm); } catch (e) {}
       // `arm` evaluates the real scripts synchronously (`call(5)`), so the stand-ins hand the call on and give back its
       // answer: Dew Agent's sign-in reads what the fill did from it (`PasswordsController.agentFill`).
+      let ps = null, af = null;
       if (hasPw) {
-        const ps = Object.freeze({
-          dispatch: p => { arm('dispatch'); return win.__dewPasswords && win.__dewPasswords !== ps ? win.__dewPasswords.dispatch(p) : undefined; }
+        ps = Object.freeze({
+          dispatch: p => { arm('dispatch'); return win.__dewPasswords && win.__dewPasswords !== ps ? win.__dewPasswords.dispatch(p) : undefined; },
+          agentStream: () => { arm('dispatch'); return win.__dewPasswords && win.__dewPasswords !== ps ? win.__dewPasswords.agentStream() : null; }
         });
         try { def(win, '__dewPasswords', { value: ps, writable: false, enumerable: false, configurable: true }); } catch (e) {}
       }
       if (hasAf) {
-        const af = Object.freeze({
+        af = Object.freeze({
           dispatch: p => { arm('dispatch'); return win.__dewAutofill && win.__dewAutofill !== af ? win.__dewAutofill.dispatch(p) : undefined; }
         });
         try { def(win, '__dewAutofill', { value: af, writable: false, enumerable: false, configurable: true }); } catch (e) {}
       }
-      apply(add, win, ['focusin', onFocusIn, true]);
-      apply(add, win, ['pointerdown', onPointerDown, true]);
-      apply(add, win, ['pointerup', onFrameUserInput, true]);
-      apply(add, win, ['keydown', onFrameUserInput, true]);
-      apply(add, win, ['submit', onSubmit, true]);
-      apply(add, win, ['message', onMessage, true]);
+      bindBootstrapListeners();
     } catch (e) {}
   }
 }))JS";
@@ -2168,6 +2591,81 @@ class PrintHoldNative : public CefV8Handler {
   Fn fn_;
   IMPLEMENT_REFCOUNTING(PrintHoldNative);
 };
+
+std::string NativeRandomHex(size_t byte_count = 16) {
+  std::vector<uint8_t> buf(byte_count);
+  arc4random_buf(buf.data(), buf.size());
+  static constexpr char kHex[] = "0123456789abcdef";
+  std::string out;
+  out.reserve(byte_count * 2);
+  for (uint8_t b : buf) {
+    out.push_back(kHex[b >> 4]);
+    out.push_back(kHex[b & 0x0f]);
+  }
+  return out;
+}
+
+CefRefPtr<CefV8Value> CreateNativeRandFn() {
+  return CefV8Value::CreateFunction("dewRand", new PrintHoldNative([](const CefV8ValueList&) -> CefRefPtr<CefV8Value> {
+                                      return CefV8Value::CreateString(NativeRandomHex(12));
+                                    }));
+}
+
+// Reads the document's committed HTML security origin (`window.origin`) in an entered V8 context.
+// Returns "" for opaque origins (e.g. sandboxed iframes without allow-same-origin) and non-http(s) origins.
+std::string ReadContextSecurityOrigin(CefRefPtr<CefV8Context> ctx) {
+  if (!ctx || !ctx->IsValid()) {
+    return std::string();
+  }
+  CefRefPtr<CefV8Value> global = ctx->GetGlobal();
+  CefRefPtr<CefV8Value> orig = global ? global->GetValue("origin") : nullptr;
+  if (!orig || !orig->IsString()) {
+    return std::string();
+  }
+  std::string s = orig->GetStringValue().ToString();
+  if (s.rfind("https://", 0) == 0 || s.rfind("http://", 0) == 0) {
+    return s;
+  }
+  return std::string();
+}
+
+// Extracts only the allowlisted primitive fields of a password-dispatch reply (created via { __proto__: null }),
+// never enumerating arbitrary properties or touching Object.prototype.
+CefRefPtr<CefDictionaryValue> PasswordReplyToDict(CefRefPtr<CefV8Value> res) {
+  CefRefPtr<CefDictionaryValue> dict = CefDictionaryValue::Create();
+  if (!res || !res->IsObject()) {
+    return dict;
+  }
+  static constexpr const char* kBoolKeys[] = {
+      "user", "pass", "submitted", "notLogin", "needsAllow", "cantSend", "code", "partialCode", "incomplete"};
+  static constexpr const char* kStringKeys[] = {"button", "codeKind"};
+  for (const char* k : kBoolKeys) {
+    if (res->HasValue(k)) {
+      CefRefPtr<CefV8Value> v = res->GetValue(k);
+      if (v && v->IsBool()) {
+        dict->SetBool(k, v->GetBoolValue());
+      }
+    }
+  }
+  for (const char* k : kStringKeys) {
+    if (res->HasValue(k)) {
+      CefRefPtr<CefV8Value> v = res->GetValue(k);
+      if (v && v->IsString()) {
+        dict->SetString(k, v->GetStringValue());
+      }
+    }
+  }
+  return dict;
+}
+
+std::string PasswordReplyDictToJSON(CefRefPtr<CefDictionaryValue> dict) {
+  if (!dict) {
+    return "null";
+  }
+  CefRefPtr<CefValue> out = CefValue::Create();
+  out->SetDictionary(dict);
+  return CefWriteJSON(out, JSON_WRITER_DEFAULT).ToString();
+}
 
 // Tracks media elements through capture-phase listeners. Reports
 // "<audible><hasVideo><inPiP><protectedVideo>" when it changes. WebAudio-only sound is not detected (documented gap).
@@ -4089,6 +4587,12 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     }
   }
 
+  static void OnNativeFormResetTrampoline(uint64_t hi, uint64_t lo) {
+    if (g_helper_app) {
+      g_helper_app->OnNativeFormReset(hi, lo);
+    }
+  }
+
   static void OnNativeTrustedInputTrampoline(uint64_t hi, uint64_t lo) {
     if (g_helper_app) {
       g_helper_app->OnNativeTrustedInput(hi, lo);
@@ -4122,14 +4626,14 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     if (frame) {
       const std::string fkey = frame->GetIdentifier().ToString();
       context_created_.erase(fkey);
-      no_field_scripts_.erase(fkey);
+      EraseNoFieldScripts(fkey);
       if (!frame->IsMain()) {
         if (loading_subframes_.size() > subframe_cache_prune_at_ ||
             no_field_scripts_.size() > subframe_cache_prune_at_) {
           PruneDeadSubframeCaches();
         }
         loading_subframes_.insert(fkey);
-        deferred_subframe_wakes_.erase(fkey);
+        EraseDeferredSubframeWake(fkey);
       }
       if (browser) {
         RegisterFrameToken(browser->GetIdentifier(), fkey);
@@ -4145,6 +4649,11 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     // no spare's notification mute here either (OnContextCreated and SetUpDocument skip the rest).
     const bool without_dew = frame && browser && RunsWithoutDewAtLoadStart(browser, frame);
     if (frame) {
+      if (without_dew) {
+        const std::string fkey = frame->GetIdentifier().ToString();
+        EraseFieldsHooks(fkey);
+        ErasePendingFields(fkey);
+      }
       PushFrameNativeHooks(browser, frame, without_dew);
     }
     if (without_dew) {
@@ -4165,6 +4674,26 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
             const bool late_fields = !kFieldsInjectStart && NativeFormSignalActive(it->second);
             const ParsedURLParts parsed_url = ParseURLView(url);
             const bool is_http_or_https = parsed_url.valid && (parsed_url.scheme == "http" || parsed_url.scheme == "https");
+            std::string srcdoc_url;
+            ParsedURLParts srcdoc_parsed;
+            bool srcdoc_http = false;
+            if (!late_fields && IsAboutSrcdocURL(url)) {
+              for (CefRefPtr<CefFrame> anc = frame->GetParent(); anc && anc->IsValid(); anc = anc->GetParent()) {
+                const std::string aurl = anc->GetURL().ToString();
+                if (IsAboutBlankOrSrcdocURL(aurl)) {
+                  if (anc->IsMain()) {
+                    break;
+                  }
+                  continue;
+                }
+                srcdoc_url = aurl;
+                break;
+              }
+              if (!srcdoc_url.empty()) {
+                srcdoc_parsed = ParseURLView(srcdoc_url);
+                srcdoc_http = srcdoc_parsed.valid && (srcdoc_parsed.scheme == "http" || srcdoc_parsed.scheme == "https");
+              }
+            }
             bool needs_context = false;
             for (const auto& s : BuiltInWebStoreScripts()) {
               if (!SkipScript(s.name) && ScriptApplies(s, parsed_url, is_http_or_https, /*is_main=*/false)) {
@@ -4174,7 +4703,14 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
             }
             if (!needs_context && it->second.scripts) {
               for (const auto& s : *it->second.scripts) {
-                if (SkipScript(s.name) || !ScriptApplies(s, parsed_url, is_http_or_https, /*is_main=*/false)) {
+                if (SkipScript(s.name)) {
+                  continue;
+                }
+                const bool applies =
+                    (s.prelude == kFieldsPrelude && IsAboutSrcdocURL(url) && !late_fields)
+                        ? (srcdoc_http && ScriptApplies(s, srcdoc_parsed, srcdoc_http, /*is_main=*/false))
+                        : ScriptApplies(s, parsed_url, is_http_or_https, /*is_main=*/false);
+                if (!applies) {
                   continue;
                 }
                 if (NativeBrokenLinkRepairActive() && s.name == "dew-broken-link-repair") {
@@ -4268,7 +4804,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     if (bit != browsers_.end() && bit->second.shown == 0) {
       return;
     }
-    deferred_subframe_wakes_.erase(wit);
+    EraseDeferredSubframeWake(fkey);
     if (browser && !RunsWithoutDewAtLoadStart(browser, frame)) {
       ArmSubframeFields(browser_id, frame, "engine", /*replay_focusin=*/false);
     }
@@ -4284,7 +4820,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     }
     const std::string fkey = frame->GetIdentifier().ToString();
     loading_subframes_.erase(fkey);
-    deferred_subframe_wakes_.erase(fkey);
+    EraseDeferredSubframeWake(fkey);
   }
 
   // The renderer's High refresh rate at its start (patch 0027), before any page: only when the browser process says
@@ -4334,6 +4870,9 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     if (!kNoNativeBootstrap && SetFormWakeCallbackExport() &&
         SetFormWakeCallbackExport()(&OnNativeFormWakeTrampoline) == 1) {
       nb.form_wake_active = true;
+    }
+    if (SetFormWakeCallbackFn set_reset = ResolveFormResetCallbackExport()) {
+      set_reset(&OnNativeFormResetTrampoline);
     }
   }
 
@@ -4406,7 +4945,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     }
     auto pending = frame ? pending_fields_.find(frame->GetIdentifier().ToString()) : pending_fields_.end();
     if (pending != pending_fields_.end() && pending->second.context->IsSame(context)) {
-      pending_fields_.erase(pending);
+      ErasePendingFields(pending->first);
     }
     auto pending_media = frame ? pending_media_.find(frame->GetIdentifier().ToString()) : pending_media_.end();
     if (pending_media != pending_media_.end() && pending_media->second->IsSame(context)) {
@@ -4424,6 +4963,11 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     if (created != context_created_.end() && created->second->IsSame(context)) {
       context_created_.erase(created);
     }
+    auto sec_orig = frame ? context_security_origins_.find(frame->GetIdentifier().ToString()) : context_security_origins_.end();
+    if (sec_orig != context_security_origins_.end() && sec_orig->second.context &&
+        sec_orig->second.context->IsSame(context)) {
+      context_security_origins_.erase(sec_orig);
+    }
     auto blank = frame ? initial_empty_.find(frame->GetIdentifier().ToString()) : initial_empty_.end();
     if (blank != initial_empty_.end() && blank->second.context->IsSame(context)) {
       initial_empty_.erase(blank);
@@ -4434,12 +4978,31 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     }
     if (frame) {
       const std::string fkey = frame->GetIdentifier().ToString();
+      FlushPendingSubmitReplies(fkey, context);
+      auto hooks = fields_hooks_.find(fkey);
+      if (hooks != fields_hooks_.end() && hooks->second.context && hooks->second.context->IsSame(context)) {
+        if (!frame->IsMain() && frame->IsValid() &&
+            (!hooks->second.doc_stream_nonce.empty() || !hooks->second.retiring_doc_nonce.empty())) {
+          CefRefPtr<CefProcessMessage> retire = CefProcessMessage::Create(kMsgFieldRetire);
+          CefRefPtr<CefListValue> rargs = retire->GetArgumentList();
+          rargs->SetString(0, hooks->second.doc_stream_nonce);
+          if (!hooks->second.retiring_doc_nonce.empty()) {
+            rargs->SetString(1, hooks->second.retiring_doc_nonce);
+          }
+          frame->SendProcessMessage(PID_BROWSER, retire);
+        }
+        EraseFieldsHooks(fkey);
+      }
+      auto nset = native_field_setters_.find(fkey);
+      if (nset != native_field_setters_.end() && nset->second.context && nset->second.context->IsSame(context)) {
+        native_field_setters_.erase(nset);
+      }
       auto nfs = no_field_scripts_.find(fkey);
       if (nfs != no_field_scripts_.end() && nfs->second.context->IsSame(context)) {
-        no_field_scripts_.erase(nfs);
+        EraseNoFieldScripts(fkey);
       }
       loading_subframes_.erase(fkey);
-      deferred_subframe_wakes_.erase(fkey);
+      EraseDeferredSubframeWake(fkey);
     }
   }
 
@@ -4464,8 +5027,11 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     for (auto it = token_to_frame_.begin(); it != token_to_frame_.end();) {
       if (it->second.browser_id == id) {
         loading_subframes_.erase(it->second.frame_id);
-        deferred_subframe_wakes_.erase(it->second.frame_id);
-        no_field_scripts_.erase(it->second.frame_id);
+        EraseDeferredSubframeWake(it->second.frame_id);
+        EraseFieldsHooks(it->second.frame_id);
+        ErasePendingFields(it->second.frame_id);
+        EraseNoFieldScripts(it->second.frame_id);
+        context_security_origins_.erase(it->second.frame_id);
         it = token_to_frame_.erase(it);
       } else {
         ++it;
@@ -4474,6 +5040,10 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     for (auto it = deferred_subframe_wakes_.begin(); it != deferred_subframe_wakes_.end();) {
       if (it->second.browser_id == id) {
         loading_subframes_.erase(it->first);
+        uint64_t hi = 0, lo = 0;
+        if (ParseFrameTokenHex(it->first, &hi, &lo)) {
+          deferred_wake_tokens_.erase(FrameTokenKey{hi, lo});
+        }
         it = deferred_subframe_wakes_.erase(it);
       } else {
         ++it;
@@ -4482,6 +5052,11 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     UpdateNativeFormSignal();
     auto frame = main_frames_.find(id);
     if (frame != main_frames_.end()) {
+      EraseFieldsHooks(frame->second);
+      ErasePendingFields(frame->second);
+      EraseNoFieldScripts(frame->second);
+      native_field_setters_.erase(frame->second);
+      context_security_origins_.erase(frame->second);
       content_.erase(frame->second);
       main_frames_.erase(frame);
     }
@@ -4497,11 +5072,16 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     }
     const std::string frame_key = frame->GetIdentifier().ToString();
     context_created_[frame_key] = context;
+    const std::string sec_origin = ReadContextSecurityOrigin(context);
+    context_security_origins_[frame_key] = {context, sec_origin};
     // Developer mode's "Run this page without Dew": nothing of Dew's in this document (no window.dew, passkey stand-ins,
     // observers, native broken-link/print-hold hooks, or user scripts), as in a plain Chromium.
     const bool without_dew = RunsWithoutDew(browser, frame, context);
     PushFrameNativeHooks(browser, frame, without_dew);
     if (without_dew) {
+      EraseFieldsHooks(frame_key);
+      ErasePendingFields(frame_key);
+      native_field_setters_.erase(frame_key);
       return;
     }
     if (browser) {
@@ -4514,6 +5094,12 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       }
     }
     const std::string url = frame->GetURL().ToString();
+    // Capture genuine prototype setters only when a field script can run on this frame and no same-process ancestor
+    // already holds them (same-process subframes reuse their ancestor's pre-page-JS setters with zero V8 setup).
+    const int field_mask = FieldScriptMask(browser, frame, url, sec_origin);
+    if (field_mask != 0 && !FindAncestorFieldSetters(frame, field_mask)) {
+      CaptureNativeFieldSetters(frame_key, context, field_mask);
+    }
     // For http(s):// documents OnLoadStart runs right before page scripts, after Blink installs secure-context
     // interfaces, so avoid compiling kPasskeyGate twice (and queuing retry timers) in OnContextCreated unless the
     // interfaces are already present or the document is an initial uncommitted empty/about: window.
@@ -4526,7 +5112,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     // media wake, and form wake/submit/focus) are native in Blink and no non-deferred user script matches this
     // subframe, skip window.dew, kFrameBootstrap, Proxies, capture listeners, and JS evaluation completely.
     if (!frame->IsMain() && NativeSubframeBootstrapActive() && browser &&
-        IsZeroJSSubframeEligible(browser->GetIdentifier(), frame_key, url)) {
+        IsZeroJSSubframeEligible(browser->GetIdentifier(), frame_key, url, sec_origin)) {
       return;
     }
 
@@ -4570,8 +5156,27 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
         return nullptr;
       }
       *done = true;
-      context_created_[f->GetIdentifier().ToString()] = current;  // this document's context, as OnContextCreated notes it
-      PushFrameNativeHooks(browser, f, RunsWithoutDew(browser, f, current));
+      const std::string fk = f->GetIdentifier().ToString();
+      context_created_[fk] = current;  // this document's context, as OnContextCreated notes it
+      const std::string sec_origin = ReadContextSecurityOrigin(current);
+      context_security_origins_[fk] = {current, sec_origin};
+      if (bridge) {
+        bridge->SetSecurityOrigin(sec_origin);
+      }
+      const bool without_dew = RunsWithoutDew(browser, f, current);
+      PushFrameNativeHooks(browser, f, without_dew);
+      if (without_dew) {
+        native_field_setters_.erase(fk);
+      } else {
+        const int field_mask = FieldScriptMask(browser, f, f->GetURL().ToString(), sec_origin);
+        if (field_mask != 0) {
+          auto nset = native_field_setters_.find(fk);
+          if (nset == native_field_setters_.end() || !nset->second.context || !nset->second.context->IsSame(current) ||
+              !SettersCoverMask(nset->second, field_mask)) {
+            CaptureNativeFieldSetters(fk, current, field_mask);
+          }
+        }
+      }
       SetUpDocument(browser, f, current, bridge);
       return nullptr;
     });
@@ -4657,6 +5262,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
                              eager_fields_on_context_created_.find(frame_key) == eager_fields_on_context_created_.end();
     const ParsedURLParts parsed_url = ParseURLView(url);
     const bool is_http_or_https = parsed_url.valid && (parsed_url.scheme == "http" || parsed_url.scheme == "https");
+    const std::string sec_origin = LookupContextSecurityOrigin(frame_key, context);
     PendingFields held_fields;
     std::shared_ptr<const std::vector<UserScript>> scripts_ref;
     std::vector<const UserScript*> run_scripts;
@@ -4671,7 +5277,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
         }
       }
       for (const auto& s : scripts) {
-        if (SkipScript(s.name) || !ScriptApplies(s, parsed_url, is_http_or_https, is_main)) {
+        if (SkipScript(s.name) || !FieldScriptApplies(s, url, parsed_url, is_http_or_https, sec_origin, is_main)) {
           continue;
         }
         if (NativeBrokenLinkRepairActive() && s.name == "dew-broken-link-repair") {
@@ -4764,8 +5370,18 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     const auto prelude_ran = [&preludes_run](const std::string& name) {
       return std::find(preludes_run.begin(), preludes_run.end(), name) != preludes_run.end();
     };
-    bool eager_fields_ran = false;
-    bool eager_fields_ok = true;
+    bool has_eager_fields = false;
+    for (const UserScript* sp : run_scripts) {
+      if (sp->prelude == kFieldsPrelude) {
+        has_eager_fields = true;
+        break;
+      }
+    }
+    if (has_eager_fields) {
+      BeginFieldsInstall(frame_key, context);
+    }
+    bool eager_fields_any_installed = false;
+    bool eager_fields_all_ok = true;
     for (const UserScript* sp : run_scripts) {
       const UserScript& s = *sp;
       const bool is_fields_script = s.prelude == kFieldsPrelude;
@@ -4777,8 +5393,15 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
           CefRefPtr<CefV8Value> ret;
           CefRefPtr<CefV8Exception> exc;
           const bool ok = context->Eval(*s.prelude_source, "dew-user-script://" + s.prelude, 1, ret, exc) && !exc;
-          if (is_fields_script && !ok) {
-            eager_fields_ok = false;
+          if (is_fields_script) {
+            if (ok) {
+              CaptureFieldScriptHooks(frame_key, context, s.prelude, ret);
+            }
+            if (ok && (!IsKnownFieldScript(s.prelude) || HasFieldScriptHook(frame_key, context, s.prelude))) {
+              eager_fields_any_installed = true;
+            } else {
+              eager_fields_all_ok = false;
+            }
           }
         }
         code = s.source;
@@ -4790,16 +5413,25 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       }
       CefRefPtr<CefV8Value> ret;
       CefRefPtr<CefV8Exception> exc;
-      const bool ok = context->Eval(code, "dew-user-script://" + s.name, 1, ret, exc) && !exc;
+      const bool ok = (is_fields_script && s.start)
+                          ? EvalFieldScript(context, frame_key, s.name, code, ret, exc)
+                          : (context->Eval(code, "dew-user-script://" + s.name, 1, ret, exc) && !exc);
       if (is_fields_script) {
-        eager_fields_ran = true;
-        if (!ok) {
-          eager_fields_ok = false;
+        if (ok && s.start) {
+          CaptureFieldScriptHooks(frame_key, context, s.name, ret);
+        }
+        if (ok && (!s.start || !IsKnownFieldScript(s.name) || HasFieldScriptHook(frame_key, context, s.name))) {
+          eager_fields_any_installed = true;
+        } else {
+          eager_fields_all_ok = false;
         }
       }
     }
-    if (!is_main && eager_fields_ran && eager_fields_ok) {
-      armed_subframe_fields_[frame_key] = context;
+    if (has_eager_fields) {
+      EndFieldsInstall(frame_key, context, eager_fields_any_installed || HasAnyFieldHooks(frame_key, context));
+      if (eager_fields_any_installed && eager_fields_all_ok && !is_main) {
+        armed_subframe_fields_[frame_key] = context;
+      }
     }
   }
 
@@ -4827,32 +5459,30 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       }
     }
     const std::string key = frame->GetIdentifier().ToString();
-    const auto armed_it = armed_subframe_fields_.find(key);
-    const bool needs_arm =
-        armed_it == armed_subframe_fields_.end() || !armed_it->second || !armed_it->second->IsValid();
-    if (!frame->IsMain() && editable && node && node->IsFormControlElement() && browser && needs_arm &&
-        !RunsWithoutDewAtLoadStart(browser, frame)) {
-      if (NativeSubframeBootstrapActive()) {
-        uint64_t hi = 0, lo = 0;
-        if (ParseFrameTokenHex(key, &hi, &lo)) {
-          const auto& nb = NativeBootstrap();
-          const bool recent_user = nb.recent_input && nb.recent_input(hi, lo, 1000) == 1;
-          if (recent_user || (FocusedControlIsCandidateExport() && FocusedControlIsCandidateExport()(hi, lo))) {
-            ArmSubframeFields(browser->GetIdentifier(), frame, "focusin", /*replay_focusin=*/true);
+    if (!frame->IsMain() && editable && node && node->IsFormControlElement() && browser) {
+      const auto armed_it = armed_subframe_fields_.find(key);
+      const bool needs_arm =
+          armed_it == armed_subframe_fields_.end() || !armed_it->second || !armed_it->second->IsValid();
+      if (needs_arm && !RunsWithoutDewAtLoadStart(browser, frame)) {
+        if (NativeSubframeBootstrapActive()) {
+          uint64_t hi = 0, lo = 0;
+          if (ParseFrameTokenHex(key, &hi, &lo)) {
+            const auto& nb = NativeBootstrap();
+            const bool recent_user = nb.recent_input && nb.recent_input(hi, lo, 1000) == 1;
+            if (recent_user || (FocusedControlIsCandidateExport() && FocusedControlIsCandidateExport()(hi, lo))) {
+              ArmSubframeFields(browser->GetIdentifier(), frame, "focusin", /*replay_focusin=*/true);
+            }
           }
-        }
-      } else if (NativePasskeyGateActive() && context_created_.find(key) == context_created_.end()) {
-        // A script-free subframe skipped eager V8 context creation in OnLoadStart; realize it on first focus of a form
-        // control, evaluate field scripts directly, and replay focusin so autofill/password popups open on the first click.
-        eager_fields_on_context_created_.insert(key);
-        CefRefPtr<CefV8Context> ctx = frame->GetV8Context();
-        eager_fields_on_context_created_.erase(key);
-        if (ctx && ctx->IsValid() && ctx->Enter()) {
-          CefRefPtr<CefV8Value> ret;
-          CefRefPtr<CefV8Exception> exc;
-          ctx->Eval("if(document.activeElement){document.activeElement.dispatchEvent(new FocusEvent('focusin',{bubbles:true}));}",
-                    "", 1, ret, exc);
-          ctx->Exit();
+        } else if (NativePasskeyGateActive() && context_created_.find(key) == context_created_.end()) {
+          // A script-free subframe skipped eager V8 context creation in OnLoadStart; realize it on first focus of a form
+          // control, evaluate field scripts directly, and notify Dew's handlers without dispatching a second DOM focusin.
+          eager_fields_on_context_created_.insert(key);
+          CefRefPtr<CefV8Context> ctx = frame->GetV8Context();
+          eager_fields_on_context_created_.erase(key);
+          if (ctx && ctx->IsValid() && ctx->Enter()) {
+            NotifyActiveFocusInEnteredContext(key, ctx);
+            ctx->Exit();
+          }
         }
       }
     }
@@ -4956,7 +5586,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       } else if (frame && shown) {
         PageShownChanged(frame);
       }
-      if (shown) {
+      if (changed && shown) {
         FlushDeferredSubframeWakesForBrowser(browser, bid);
       }
       return true;
@@ -4969,6 +5599,36 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
         no_dew_sites_.erase(id);
       } else {
         no_dew_sites_[id] = site;
+        // Retire helper-owned field/reset hooks immediately when "Run without Dew" turns on, independent of native
+        // broken-link/print bootstrap flags, so a rewrite before reload commits cannot rebind old scripts.
+        auto retireBrowserFields = [this](CefRefPtr<CefBrowser> b) {
+          if (!b) {
+            return;
+          }
+          std::vector<CefString> ids;
+          b->GetFrameIdentifiers(ids);
+          for (const auto& fid : ids) {
+            CefRefPtr<CefFrame> f = b->GetFrameByIdentifier(fid);
+            if (!f || !f->IsValid()) {
+              continue;
+            }
+            if (RunsWithoutDewAtLoadStart(b, f)) {
+              const std::string fk = fid.ToString();
+              EraseFieldsHooks(fk);
+              ErasePendingFields(fk);
+              armed_subframe_fields_.erase(fk);
+              EraseDeferredSubframeWake(fk);
+            }
+          }
+        };
+        auto lit = live_browsers_.find(id);
+        if (lit != live_browsers_.end()) {
+          for (const auto& b : lit->second) {
+            retireBrowserFields(b);
+          }
+        } else {
+          retireBrowserFields(browser);
+        }
       }
       if (NativeBrokenLinkRepairActive() || NativePrintHoldActive()) {
         auto lit = live_browsers_.find(id);
@@ -5002,15 +5662,17 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     }
     if (name == kMsgAncestorsArmed) {
       if (frame && !frame->IsMain() && !RunsWithoutDewAtLoadStart(browser, frame)) {
+        const std::string fkey = frame->GetIdentifier().ToString();
+        auto hit = fields_hooks_.find(fkey);
         CefRefPtr<CefV8Context> ctx = frame->GetV8Context();
-        if (ctx && ctx->IsValid() && ctx->Enter()) {
-          CefRefPtr<CefV8Value> global = ctx->GetGlobal();
-          for (const char* prop : {"__dewPasswords", "__dewAutofill"}) {
-            CefRefPtr<CefV8Value> obj = global ? global->GetValue(prop) : nullptr;
-            CefRefPtr<CefV8Value> fn = (obj && obj->IsObject()) ? obj->GetValue("repostOffset") : nullptr;
-            if (fn && fn->IsFunction()) {
-              fn->ExecuteFunction(obj, {});
-            }
+        if (hit != fields_hooks_.end() && hit->second.context && ctx && ctx->IsValid() &&
+            hit->second.context->IsSame(ctx) && ctx->Enter()) {
+          FieldsHooks h = hit->second;
+          if (h.passwords_repost && h.passwords_repost->IsFunction()) {
+            h.passwords_repost->ExecuteFunction(h.passwords_obj, {});
+          }
+          if (h.autofill_repost && h.autofill_repost->IsFunction()) {
+            h.autofill_repost->ExecuteFunction(h.autofill_obj, {});
           }
           ctx->Exit();
         }
@@ -5101,6 +5763,545 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       reply->GetArgumentList()->SetBool(1, ok);
       reply->GetArgumentList()->SetString(2, text);
       frame->SendProcessMessage(PID_BROWSER, reply);
+      return true;
+    }
+    if (name == kMsgInstallFieldScript && frame) {
+      CefRefPtr<CefListValue> args = message->GetArgumentList();
+      const int query = (args && args->GetSize() >= 1) ? args->GetInt(0) : 0;
+      if (args && args->GetSize() >= 5 && frame->IsValid() && frame->IsMain() &&
+          !RunsWithoutDewAtLoadStart(browser, frame)) {
+        const std::string script_name = args->GetString(1).ToString();
+        const std::string prelude_name = args->GetString(2).ToString();
+        const std::string prelude_source = args->GetString(3).ToString();
+        const std::string source = args->GetString(4).ToString();
+        CefRefPtr<CefV8Context> ctx = frame->GetV8Context();
+        if (ctx && ctx->IsValid() && !RunsWithoutDew(browser, frame, ctx) && ctx->Enter()) {
+          const std::string fkey = frame->GetIdentifier().ToString();
+          const std::string sec_origin = LookupContextSecurityOrigin(fkey, ctx);
+          if (!sec_origin.empty()) {
+            (void)EnsureDewBridge(browser, frame, ctx);
+            // If kFrameBootstrap still has an unarmed pending entry on this frame, arm it first so stand-in properties
+            // and bootstrap listeners are retired cleanly before installing an on-demand field script.
+            if (pending_fields_.find(fkey) != pending_fields_.end()) {
+              auto hit = fields_hooks_.find(fkey);
+              if (hit != fields_hooks_.end() && hit->second.context && hit->second.context->IsSame(ctx) &&
+                  hit->second.bootstrap_arm && hit->second.bootstrap_arm->IsFunction()) {
+                CefRefPtr<CefV8Value> arm_fn = hit->second.bootstrap_arm;
+                arm_fn->ExecuteFunction(nullptr, {CefV8Value::CreateString("install")});
+              }
+            }
+            BeginFieldsInstall(fkey, ctx);
+            bool any_installed = false;
+            bool prelude_ok = true;
+            if (!prelude_name.empty() && !prelude_source.empty() && !HasFieldScriptHook(fkey, ctx, prelude_name)) {
+              CefRefPtr<CefV8Value> ret;
+              CefRefPtr<CefV8Exception> exc;
+              const bool eval_ok = ctx->Eval(prelude_source, "dew-user-script://" + prelude_name, 1, ret, exc) && !exc;
+              if (eval_ok) {
+                CaptureFieldScriptHooks(fkey, ctx, prelude_name, ret);
+              }
+              if (eval_ok && (!IsKnownFieldScript(prelude_name) || HasFieldScriptHook(fkey, ctx, prelude_name))) {
+                any_installed = true;
+              } else {
+                prelude_ok = false;
+              }
+            }
+            if (prelude_ok && !source.empty() && !HasFieldScriptHook(fkey, ctx, script_name)) {
+              CefRefPtr<CefV8Value> ret;
+              CefRefPtr<CefV8Exception> exc;
+              const bool eval_ok = EvalFieldScript(ctx, fkey, script_name, source, ret, exc);
+              if (eval_ok) {
+                CaptureFieldScriptHooks(fkey, ctx, script_name, ret);
+              }
+              if (eval_ok && (!IsKnownFieldScript(script_name) || HasFieldScriptHook(fkey, ctx, script_name))) {
+                any_installed = true;
+              }
+            }
+            EndFieldsInstall(fkey, ctx, any_installed || HasAnyFieldHooks(fkey, ctx));
+          }
+          ctx->Exit();
+        }
+      }
+      CefRefPtr<CefProcessMessage> reply = CefProcessMessage::Create(kMsgInstallFieldScript);
+      reply->GetArgumentList()->SetInt(0, query);
+      frame->SendProcessMessage(PID_BROWSER, reply);
+      return true;
+    }
+    if (name == kMsgPasswordStream && frame) {
+      CefRefPtr<CefListValue> args = message->GetArgumentList();
+      const int query = (args && args->GetSize() >= 1) ? args->GetInt(0) : 0;
+      bool ok = false;
+      std::string out_token;
+      if (frame->IsValid() && frame->IsMain() && !RunsWithoutDewAtLoadStart(browser, frame)) {
+        CefRefPtr<CefV8Context> ctx = frame->GetV8Context();
+        if (ctx && ctx->IsValid() && !RunsWithoutDew(browser, frame, ctx) && ctx->Enter()) {
+          const std::string fkey = frame->GetIdentifier().ToString();
+          const std::string sec_origin = LookupContextSecurityOrigin(fkey, ctx);
+          if (!sec_origin.empty()) {
+            if (pending_fields_.find(fkey) != pending_fields_.end()) {
+              auto hit = fields_hooks_.find(fkey);
+              if (hit != fields_hooks_.end() && hit->second.context && hit->second.context->IsSame(ctx) &&
+                  hit->second.bootstrap_arm && hit->second.bootstrap_arm->IsFunction()) {
+                CefRefPtr<CefV8Value> arm_fn = hit->second.bootstrap_arm;
+                arm_fn->ExecuteFunction(nullptr, {CefV8Value::CreateString("dispatch")});
+              }
+            }
+            auto hit = fields_hooks_.find(fkey);
+            if (hit != fields_hooks_.end() && hit->second.context && hit->second.context->IsSame(ctx) &&
+                hit->second.passwords_dispatch && hit->second.passwords_agent_stream && hit->second.passwords_stream_ok) {
+              // Copy V8 handles and stream_gen before calling into V8 (documentElement getter or JS calls can detach
+              // the frame and erase fields_hooks_[fkey]).
+              CefRefPtr<CefV8Value> agent_stream_fn = hit->second.passwords_agent_stream;
+              CefRefPtr<CefV8Value> stream_ok_fn = hit->second.passwords_stream_ok;
+              const uint64_t saved_gen = hit->second.stream_gen;
+              CefRefPtr<CefV8Value> js_stream_val = agent_stream_fn->ExecuteFunction(nullptr, {});
+              CefRefPtr<CefV8Value> intact = stream_ok_fn->ExecuteFunction(nullptr, {});
+              CefRefPtr<CefV8Value> global = ctx->GetGlobal();
+              CefRefPtr<CefV8Value> doc = global ? global->GetValue("document") : nullptr;
+              CefRefPtr<CefV8Value> doc_el = (doc && doc->IsObject()) ? doc->GetValue("documentElement") : nullptr;
+              hit = fields_hooks_.find(fkey);
+              if (hit != fields_hooks_.end() && hit->second.context && hit->second.context->IsSame(ctx) &&
+                  hit->second.stream_gen == saved_gen &&
+                  intact && intact->IsBool() && intact->GetBoolValue() &&
+                  js_stream_val && js_stream_val->IsString() && doc_el && doc_el->IsObject()) {
+                const std::string js_stream = js_stream_val->GetStringValue().ToString();
+                if (!js_stream.empty()) {
+                  const std::string gen_prefix = std::to_string(hit->second.stream_gen) + ":";
+                  const bool same_doc = hit->second.stream_doc_el && hit->second.stream_doc_el->IsSame(doc_el);
+                  const bool same_gen = hit->second.native_stream_token.rfind(gen_prefix, 0) == 0;
+                  const size_t last_colon = hit->second.native_stream_token.rfind(':');
+                  const bool same_js = last_colon != std::string::npos &&
+                                       hit->second.native_stream_token.substr(last_colon + 1) == js_stream;
+                  if (!same_doc || !same_gen || !same_js || hit->second.native_stream_token.empty()) {
+                    hit->second.stream_doc_el = doc_el;
+                    hit->second.native_stream_token = gen_prefix + NativeRandomHex(16) + ":" + js_stream;
+                  }
+                  out_token = hit->second.native_stream_token;
+                  ok = true;
+                }
+              }
+            }
+          }
+          ctx->Exit();
+        }
+      }
+      CefRefPtr<CefProcessMessage> reply = CefProcessMessage::Create(kMsgPasswordStream);
+      CefRefPtr<CefListValue> rargs = reply->GetArgumentList();
+      rargs->SetInt(0, query);
+      rargs->SetBool(1, ok);
+      rargs->SetString(2, out_token);
+      frame->SendProcessMessage(PID_BROWSER, reply);
+      return true;
+    }
+    if (name == kMsgPasswordDispatch && frame) {
+      CefRefPtr<CefListValue> args = message->GetArgumentList();
+      const int query = (args && args->GetSize() >= 1) ? args->GetInt(0) : 0;
+      bool ok = false;
+      bool dispatched = false;
+      bool defer_reply = false;
+      std::string out_json;
+      bool needs_rebind = false;
+      std::string rebind_fkey;
+      uint64_t deadline_ns = 0;
+      if (args && args->GetSize() >= 7) {
+        const std::string ds = args->GetString(6).ToString();
+        if (!ds.empty()) {
+          char* end = nullptr;
+          deadline_ns = std::strtoull(ds.c_str(), &end, 10);
+          if (!end || *end != '\0') {
+            deadline_ns = 1;  // malformed deadline -> treat as expired
+          }
+        }
+      }
+      const bool within_deadline = (deadline_ns == 0) || (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) <= deadline_ns);
+      if (within_deadline && args && args->GetSize() >= 7 && frame->IsValid() && !RunsWithoutDewAtLoadStart(browser, frame)) {
+        const std::string payload_json = args->GetString(1).ToString();
+        const std::string req_token = args->GetString(2).ToString();
+        const std::string req_frame_origin = args->GetString(3).ToString();
+        const std::string req_doc_nonce = args->GetString(5).ToString();
+        CefRefPtr<CefV8Context> ctx = frame->GetV8Context();
+        if (ctx && ctx->IsValid() && !RunsWithoutDew(browser, frame, ctx) && ctx->Enter()) {
+          const std::string fkey = frame->GetIdentifier().ToString();
+          const std::string sec_origin = LookupContextSecurityOrigin(fkey, ctx);
+          auto hit = fields_hooks_.find(fkey);
+          if (!sec_origin.empty() && sec_origin == req_frame_origin && hit != fields_hooks_.end() &&
+              hit->second.context && hit->second.context->IsSame(ctx) && hit->second.passwords_dispatch &&
+              hit->second.passwords_dispatch->IsFunction()) {
+            CefRefPtr<CefValue> parsed = CefParseJSON(payload_json, JSON_PARSER_RFC);
+            CefRefPtr<CefDictionaryValue> dict =
+                (parsed && parsed->GetType() == VTYPE_DICTIONARY) ? parsed->GetDictionary() : nullptr;
+            const std::string action =
+                (dict && dict->HasKey("action") && dict->GetType("action") == VTYPE_STRING)
+                    ? dict->GetString("action").ToString()
+                    : "";
+            const std::string target_origin =
+                (dict && dict->HasKey("targetOrigin") && dict->GetType("targetOrigin") == VTYPE_STRING)
+                    ? dict->GetString("targetOrigin").ToString()
+                    : "";
+            const bool nonce_ok =
+                req_token.empty() ||
+                (!req_doc_nonce.empty() && req_doc_nonce == hit->second.doc_stream_nonce);
+            bool allowed = dict != nullptr && !action.empty() && target_origin == req_frame_origin && nonce_ok;
+            std::string js_stream_arg;
+            if (allowed && action == "fill") {
+              // Bind every secret fill (both reported-token and unreported-form) to the same live document stream:
+              // renderer-owned doc_stream_nonce + unchanged documentElement + intact private document listener canary.
+              // Reacquire fields_hooks_[fkey] after EVERY V8 property read or callback to prevent teardown UAF.
+              allowed = false;
+              const uint64_t saved_gen = hit->second.stream_gen;
+              CefRefPtr<CefV8Value> stream_ok_fn = hit->second.passwords_stream_ok;
+              CefRefPtr<CefV8Value> global = ctx->GetGlobal();
+              CefRefPtr<CefV8Value> doc = global ? global->GetValue("document") : nullptr;
+              CefRefPtr<CefV8Value> doc_el = (doc && doc->IsObject()) ? doc->GetValue("documentElement") : nullptr;
+              hit = fields_hooks_.find(fkey);
+              bool stream_valid = false;
+              if (hit != fields_hooks_.end() && hit->second.context && hit->second.context->IsSame(ctx) &&
+                  hit->second.stream_gen == saved_gen &&
+                  doc_el && doc_el->IsObject() && hit->second.stream_doc_el &&
+                  hit->second.stream_doc_el->IsSame(doc_el) && stream_ok_fn && stream_ok_fn->IsFunction()) {
+                CefRefPtr<CefV8Value> intact = stream_ok_fn->ExecuteFunction(nullptr, {});
+                hit = fields_hooks_.find(fkey);
+                if (hit != fields_hooks_.end() && hit->second.context && hit->second.context->IsSame(ctx) &&
+                    hit->second.stream_gen == saved_gen &&
+                    hit->second.stream_doc_el && hit->second.stream_doc_el->IsSame(doc_el) &&
+                    intact && intact->IsBool() && intact->GetBoolValue() &&
+                    (req_token.empty() || (!req_doc_nonce.empty() && req_doc_nonce == hit->second.doc_stream_nonce))) {
+                  stream_valid = true;
+                }
+              }
+              if (!stream_valid) {
+                if (hit != fields_hooks_.end() && hit->second.context && hit->second.context->IsSame(ctx)) {
+                  needs_rebind = true;
+                  rebind_fkey = fkey;
+                }
+              } else if (req_token.empty()) {
+                const std::string req_stream =
+                    (dict->HasKey("streamToken") && dict->GetType("streamToken") == VTYPE_STRING)
+                        ? dict->GetString("streamToken").ToString()
+                        : "";
+                const std::string gen_prefix = std::to_string(hit->second.stream_gen) + ":";
+                const size_t last_colon = req_stream.rfind(':');
+                if (frame->IsMain() && !req_stream.empty() && req_stream == hit->second.native_stream_token &&
+                    req_stream.rfind(gen_prefix, 0) == 0 && last_colon != std::string::npos &&
+                    last_colon + 1 < req_stream.size()) {
+                  js_stream_arg = req_stream.substr(last_colon + 1);
+                  allowed = true;
+                }
+              } else {
+                allowed = true;
+              }
+            }
+            if (allowed && (deadline_ns == 0 || clock_gettime_nsec_np(CLOCK_UPTIME_RAW) <= deadline_ns)) {
+              hit = fields_hooks_.find(fkey);
+              if (hit != fields_hooks_.end() && hit->second.context && hit->second.context->IsSame(ctx) &&
+                  hit->second.passwords_dispatch && hit->second.passwords_dispatch->IsFunction()) {
+                FieldsHooks h = hit->second;
+                auto strOrNull = [&](const char* k) -> CefRefPtr<CefV8Value> {
+                  if (dict->HasKey(k) && dict->GetType(k) == VTYPE_STRING) {
+                    return CefV8Value::CreateString(dict->GetString(k));
+                  }
+                  return CefV8Value::CreateNull();
+                };
+                auto boolOrNull = [&](const char* k) -> CefRefPtr<CefV8Value> {
+                  if (dict->HasKey(k) && dict->GetType(k) == VTYPE_BOOL) {
+                    return CefV8Value::CreateBool(dict->GetBool(k));
+                  }
+                  return CefV8Value::CreateNull();
+                };
+                auto intOrNull = [&](const char* k) -> CefRefPtr<CefV8Value> {
+                  if (dict->HasKey(k) && dict->GetType(k) == VTYPE_INT) {
+                    return CefV8Value::CreateInt(dict->GetInt(k));
+                  }
+                  return CefV8Value::CreateNull();
+                };
+                std::shared_ptr<PendingSubmitReply> pending_submit;
+                CefRefPtr<CefV8Value> submit_done_fn = CefV8Value::CreateNull();
+                if (action == "fill" && query > 0) {
+                  pending_submit = std::make_shared<PendingSubmitReply>();
+                  pending_submit->frame = frame;
+                  pending_submit->context = ctx;
+                  pending_submit->query = query;
+                  submit_done_fn = CefV8Value::CreateFunction(
+                      "dewSubmitDone",
+                      new SubmitDoneFn(pending_submit, [this, fkey](PendingSubmitReply* raw) {
+                        RemovePendingSubmitReply(fkey, raw);
+                      }));
+                }
+                CefV8ValueList v8_args;
+                v8_args.reserve(17);
+                v8_args.push_back(CefV8Value::CreateString(action));
+                v8_args.push_back(CefV8Value::CreateString(target_origin));
+                v8_args.push_back(strOrNull("pageOrigin"));
+                v8_args.push_back(CefV8Value::CreateString(req_token));
+                v8_args.push_back(js_stream_arg.empty() ? CefV8Value::CreateNull()
+                                                        : CefV8Value::CreateString(js_stream_arg));
+                v8_args.push_back(strOrNull("username"));
+                v8_args.push_back(strOrNull("password"));
+                v8_args.push_back(strOrNull("code"));
+                v8_args.push_back(boolOrNull("showing"));
+                v8_args.push_back(boolOrNull("highlighted"));
+                v8_args.push_back(intOrNull("seq"));
+                v8_args.push_back(boolOrNull("agent"));
+                v8_args.push_back(boolOrNull("codeOnly"));
+                v8_args.push_back(intOrNull("expectedFieldId"));
+                v8_args.push_back(boolOrNull("fromFocus"));
+                v8_args.push_back(CreateDeadlineCheckFn(deadline_ns));
+                v8_args.push_back(submit_done_fn);
+                dispatched = true;
+                CefRefPtr<CefV8Value> res = h.passwords_dispatch->ExecuteFunction(nullptr, v8_args);
+                if (res && !res->IsUndefined()) {
+                  if (res->IsObject()) {
+                    CefRefPtr<CefDictionaryValue> rdict = PasswordReplyToDict(res);
+                    const bool submit_pending =
+                        res->HasValue("submitPending") && res->GetValue("submitPending")->IsBool() &&
+                        res->GetValue("submitPending")->GetBoolValue();
+                    if (submit_pending && pending_submit) {
+                      if (pending_submit->early_called) {
+                        rdict->SetBool("submitted", pending_submit->early_submitted);
+                        if (pending_submit->early_incomplete) {
+                          rdict->SetBool("incomplete", true);
+                          rdict->Remove("button");
+                        }
+                        out_json = PasswordReplyDictToJSON(rdict);
+                        ok = true;
+                      } else {
+                        hit = fields_hooks_.find(fkey);
+                        if (hit != fields_hooks_.end() && hit->second.context && hit->second.context->IsSame(ctx)) {
+                          pending_submit->base_dict = rdict;
+                          pending_submit->armed = true;
+                          pending_submit_replies_[fkey].push_back(pending_submit);
+                          defer_reply = true;
+                        } else {
+                          rdict->SetBool("submitted", false);
+                          rdict->SetBool("incomplete", true);
+                          rdict->Remove("button");
+                          out_json = PasswordReplyDictToJSON(rdict);
+                          ok = true;
+                        }
+                      }
+                    } else {
+                      out_json = PasswordReplyDictToJSON(rdict);
+                      ok = true;
+                    }
+                  } else {
+                    out_json = "null";
+                    ok = true;
+                  }
+                }
+              }
+            }
+          }
+          ctx->Exit();
+        }
+      }
+      if (needs_rebind && !rebind_fkey.empty()) {
+        (void)RebindFieldsForFrame(rebind_fkey);
+      }
+      if (!defer_reply) {
+        if (!ok && !dispatched) {
+          ok = true;
+          out_json = "{\"user\":false,\"pass\":false,\"submitted\":false,\"notDispatched\":true}";
+        }
+        CefRefPtr<CefProcessMessage> reply = CefProcessMessage::Create(kMsgPasswordDispatch);
+        CefRefPtr<CefListValue> rargs = reply->GetArgumentList();
+        rargs->SetInt(0, query);
+        rargs->SetBool(1, ok);
+        rargs->SetString(2, out_json);
+        frame->SendProcessMessage(PID_BROWSER, reply);
+      }
+      return true;
+    }
+    if (name == kMsgAutofillDispatch && frame) {
+      CefRefPtr<CefListValue> args = message->GetArgumentList();
+      const int query = (args && args->GetSize() >= 1) ? args->GetInt(0) : 0;
+      bool accepted = false;
+      bool wrote = false;
+      bool unanswered = false;
+      bool needs_rebind = false;
+      std::string rebind_fkey;
+      uint64_t deadline_ns = 0;
+      if (args && args->GetSize() >= 7) {
+        const std::string ds = args->GetString(6).ToString();
+        if (!ds.empty()) {
+          char* end = nullptr;
+          deadline_ns = std::strtoull(ds.c_str(), &end, 10);
+          if (!end || *end != '\0') {
+            deadline_ns = 1;
+          }
+        }
+      }
+      const bool within_deadline = (deadline_ns == 0) || (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) <= deadline_ns);
+      if (within_deadline && args && args->GetSize() >= 7 && frame->IsValid() && !RunsWithoutDewAtLoadStart(browser, frame)) {
+        const std::string payload_json = args->GetString(1).ToString();
+        const std::string req_token = args->GetString(2).ToString();
+        const std::string req_frame_origin = args->GetString(3).ToString();
+        const std::string req_doc_nonce = args->GetString(5).ToString();
+        CefRefPtr<CefV8Context> ctx = frame->GetV8Context();
+        if (ctx && ctx->IsValid() && !RunsWithoutDew(browser, frame, ctx) && ctx->Enter()) {
+          const std::string fkey = frame->GetIdentifier().ToString();
+          const std::string sec_origin = LookupContextSecurityOrigin(fkey, ctx);
+          auto hit = fields_hooks_.find(fkey);
+          if (!sec_origin.empty() && sec_origin == req_frame_origin && !req_token.empty() && !req_doc_nonce.empty() &&
+              hit != fields_hooks_.end() && hit->second.context && hit->second.context->IsSame(ctx) &&
+              hit->second.doc_stream_nonce == req_doc_nonce && hit->second.autofill_dispatch &&
+              hit->second.autofill_dispatch->IsFunction()) {
+            CefRefPtr<CefValue> parsed = CefParseJSON(payload_json, JSON_PARSER_RFC);
+            CefRefPtr<CefDictionaryValue> dict =
+                (parsed && parsed->GetType() == VTYPE_DICTIONARY) ? parsed->GetDictionary() : nullptr;
+            const std::string action =
+                (dict && dict->HasKey("action") && dict->GetType("action") == VTYPE_STRING)
+                    ? dict->GetString("action").ToString()
+                    : "";
+            const std::string target_origin =
+                (dict && dict->HasKey("targetOrigin") && dict->GetType("targetOrigin") == VTYPE_STRING)
+                    ? dict->GetString("targetOrigin").ToString()
+                    : "";
+            bool allowed = dict != nullptr && !action.empty() && target_origin == req_frame_origin;
+            if (allowed && action == "fill") {
+              allowed = false;
+              const uint64_t saved_gen = hit->second.stream_gen;
+              CefRefPtr<CefV8Value> stream_ok_fn = hit->second.autofill_stream_ok;
+              CefRefPtr<CefV8Value> global = ctx->GetGlobal();
+              CefRefPtr<CefV8Value> doc = global ? global->GetValue("document") : nullptr;
+              CefRefPtr<CefV8Value> doc_el = (doc && doc->IsObject()) ? doc->GetValue("documentElement") : nullptr;
+              hit = fields_hooks_.find(fkey);
+              bool stream_valid = false;
+              if (hit != fields_hooks_.end() && hit->second.context && hit->second.context->IsSame(ctx) &&
+                  hit->second.stream_gen == saved_gen && hit->second.doc_stream_nonce == req_doc_nonce &&
+                  doc_el && doc_el->IsObject() && hit->second.autofill_stream_doc_el &&
+                  hit->second.autofill_stream_doc_el->IsSame(doc_el) && stream_ok_fn && stream_ok_fn->IsFunction()) {
+                CefRefPtr<CefV8Value> intact = stream_ok_fn->ExecuteFunction(nullptr, {});
+                hit = fields_hooks_.find(fkey);
+                if (hit != fields_hooks_.end() && hit->second.context && hit->second.context->IsSame(ctx) &&
+                    hit->second.stream_gen == saved_gen && hit->second.doc_stream_nonce == req_doc_nonce &&
+                    hit->second.autofill_stream_doc_el && hit->second.autofill_stream_doc_el->IsSame(doc_el) &&
+                    intact && intact->IsBool() && intact->GetBoolValue()) {
+                  stream_valid = true;
+                }
+              }
+              if (!stream_valid) {
+                if (hit != fields_hooks_.end() && hit->second.context && hit->second.context->IsSame(ctx)) {
+                  needs_rebind = true;
+                  rebind_fkey = fkey;
+                }
+              } else {
+                allowed = true;
+              }
+            }
+            if (allowed && (deadline_ns == 0 || clock_gettime_nsec_np(CLOCK_UPTIME_RAW) <= deadline_ns)) {
+              hit = fields_hooks_.find(fkey);
+              if (hit != fields_hooks_.end() && hit->second.context && hit->second.context->IsSame(ctx) &&
+                  hit->second.doc_stream_nonce == req_doc_nonce && hit->second.autofill_dispatch &&
+                  hit->second.autofill_dispatch->IsFunction()) {
+                FieldsHooks h = hit->second;
+                auto strOrNull = [&](const char* k) -> CefRefPtr<CefV8Value> {
+                  if (dict->HasKey(k) && dict->GetType(k) == VTYPE_STRING) {
+                    return CefV8Value::CreateString(dict->GetString(k));
+                  }
+                  return CefV8Value::CreateNull();
+                };
+                auto boolOrNull = [&](const char* k) -> CefRefPtr<CefV8Value> {
+                  if (dict->HasKey(k) && dict->GetType(k) == VTYPE_BOOL) {
+                    return CefV8Value::CreateBool(dict->GetBool(k));
+                  }
+                  return CefV8Value::CreateNull();
+                };
+                auto intOrNull = [&](const char* k) -> CefRefPtr<CefV8Value> {
+                  if (dict->HasKey(k) && dict->GetType(k) == VTYPE_INT) {
+                    return CefV8Value::CreateInt(dict->GetInt(k));
+                  }
+                  return CefV8Value::CreateNull();
+                };
+                CefV8ValueList v8_args;
+                v8_args.push_back(CefV8Value::CreateString(action));
+                v8_args.push_back(CefV8Value::CreateString(target_origin));
+                v8_args.push_back(strOrNull("pageOrigin"));
+                v8_args.push_back(CefV8Value::CreateString(req_token));
+                v8_args.push_back(strOrNull("kind"));
+                v8_args.push_back(boolOrNull("showing"));
+                v8_args.push_back(intOrNull("seq"));
+                v8_args.push_back(intOrNull("expectedFieldId"));
+                v8_args.push_back(boolOrNull("companion"));
+                v8_args.push_back(CreateDeadlineCheckFn(deadline_ns));
+                CefRefPtr<CefV8Value> allowed_types_arg = CefV8Value::CreateNull();
+                if (action == "fill" && dict->HasKey("allowedTypes") && dict->GetType("allowedTypes") == VTYPE_LIST) {
+                  CefRefPtr<CefListValue> at_list = dict->GetList("allowedTypes");
+                  if (at_list) {
+                    std::string joined;
+                    const size_t n = std::min<size_t>(at_list->GetSize(), 64);
+                    for (size_t i = 0; i < n; ++i) {
+                      if (at_list->GetType(i) == VTYPE_STRING) {
+                        const std::string t = at_list->GetString(i).ToString();
+                        if (!t.empty() && t.find(',') == std::string::npos) {
+                          if (!joined.empty()) joined.push_back(',');
+                          joined.append(t);
+                        }
+                      }
+                    }
+                    allowed_types_arg = CefV8Value::CreateString(joined);
+                  }
+                }
+                v8_args.push_back(allowed_types_arg);
+                if (action == "fill" && dict->HasKey("values") && dict->GetType("values") == VTYPE_DICTIONARY) {
+                  CefRefPtr<CefDictionaryValue> vals = dict->GetDictionary("values");
+                  if (vals) {
+                    CefDictionaryValue::KeyList keys;
+                    vals->GetKeys(keys);
+                    for (const auto& k : keys) {
+                      if (vals->GetType(k) != VTYPE_LIST) {
+                        continue;
+                      }
+                      CefRefPtr<CefListValue> list = vals->GetList(k);
+                      if (!list) {
+                        continue;
+                      }
+                      const size_t n = std::min<size_t>(list->GetSize(), 4);
+                      for (size_t i = 0; i < n; ++i) {
+                        if (list->GetType(i) == VTYPE_STRING) {
+                          v8_args.push_back(CefV8Value::CreateString(k));
+                          v8_args.push_back(CefV8Value::CreateString(list->GetString(i)));
+                        }
+                      }
+                    }
+                  }
+                }
+                CefRefPtr<CefV8Value> res = h.autofill_dispatch->ExecuteFunction(nullptr, v8_args);
+                if (h.autofill_dispatch->HasException()) {
+                  h.autofill_dispatch->ClearException();
+                  unanswered = true;
+                } else if (res && res->IsObject() && res->HasValue("accepted")) {
+                  CefRefPtr<CefV8Value> a = res->GetValue("accepted");
+                  CefRefPtr<CefV8Value> w = res->HasValue("wrote") ? res->GetValue("wrote") : nullptr;
+                  if (a && a->IsBool() && (!w || w->IsBool())) {
+                    accepted = a->GetBoolValue();
+                    wrote = w ? w->GetBoolValue() : false;
+                  } else {
+                    unanswered = true;
+                  }
+                } else if (res && res->IsBool()) {
+                  accepted = res->GetBoolValue();
+                  wrote = accepted;
+                } else {
+                  unanswered = true;
+                }
+              }
+            }
+          }
+          ctx->Exit();
+        }
+      }
+      if (needs_rebind && !rebind_fkey.empty()) {
+        (void)RebindFieldsForFrame(rebind_fkey);
+      }
+      if (query > 0) {
+        CefRefPtr<CefProcessMessage> reply = CefProcessMessage::Create(kMsgAutofillDispatch);
+        CefRefPtr<CefListValue> rargs = reply->GetArgumentList();
+        rargs->SetInt(0, query);
+        rargs->SetBool(1, accepted);
+        rargs->SetBool(2, wrote);
+        rargs->SetBool(3, unanswered);
+        frame->SendProcessMessage(PID_BROWSER, reply);
+      }
       return true;
     }
     return false;
@@ -5630,7 +6831,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       pending_colors_[key] = context;
     }
     if (flags & kBootFieldsKeeper) {
-      pending_fields_[key] = std::move(held_fields);
+      SetPendingFields(key, std::move(held_fields));
     }
     constexpr int kMainOnlyFlags = kBootContentObserver | kBootColorDefer;
     const int shared_flags = flags & ~kMainOnlyFlags;
@@ -5645,8 +6846,11 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
         auto it = pending_fields_.find(key);
         if (it != pending_fields_.end()) {
           PendingFields pf = std::move(it->second);
-          pending_fields_.erase(it);
-          EvaluatePendingFields(context, pf);
+          ErasePendingFields(key);
+          BeginFieldsInstall(key, context);
+          const EvalFieldsResult res = EvaluatePendingFields(key, context, pf);
+          ClearBootstrapHooks(key, context);
+          EndFieldsInstall(key, context, res.any_installed || HasAnyFieldHooks(key, context));
         }
       }
     };
@@ -5708,9 +6912,20 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
                 return CefV8Value::CreateBool(false);
               }
               PendingFields pf = std::move(it->second);
-              pending_fields_.erase(it);
-              EvaluatePendingFields(current, pf);
-              return CefV8Value::CreateBool(true);
+              ErasePendingFields(key);
+              BeginFieldsInstall(key, current);
+              const EvalFieldsResult res = EvaluatePendingFields(key, current, pf);
+              if (res.all_ok) {
+                ClearBootstrapHooks(key, current);
+              } else {
+                PendingFields rem;
+                rem.context = current;
+                rem.prelude_source = res.prelude_ok ? nullptr : pf.prelude_source;
+                rem.scripts = res.remaining_scripts;
+                SetPendingFields(key, std::move(rem), /*keep_hooks=*/true);
+              }
+              EndFieldsInstall(key, current, res.any_installed || HasAnyFieldHooks(key, current));
+              return CefV8Value::CreateBool(res.all_ok);
             }
             case 6: {  // armColor
               auto it = pending_colors_.find(key);
@@ -5747,6 +6962,19 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
               }
               return CefV8Value::CreateUndefined();
             }
+            case 10: {  // fieldsBootstrapHooks: native-owned rebind/engineWake/arm handles from kFrameBootstrap
+              auto it = pending_fields_.find(key);
+              if (it != pending_fields_.end() && current && it->second.context->IsSame(current) && args.size() > 2 &&
+                  args[1] && args[1]->IsFunction() && args[2] && args[2]->IsFunction()) {
+                FieldsHooks& h = EnsureFieldsHooks(key, current);
+                h.bootstrap_rebind = args[1];
+                h.bootstrap_wake = args[2];
+                if (args.size() > 3 && args[3] && args[3]->IsFunction()) {
+                  h.bootstrap_arm = args[3];
+                }
+              }
+              return CefV8Value::CreateUndefined();
+            }
             default:
               return CefV8Value::CreateUndefined();
           }
@@ -5770,23 +6998,52 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     }
   }
 
-  static bool EvaluatePendingFields(CefRefPtr<CefV8Context> context, const PendingFields& pf) {
-    if (pf.prelude_source) {
+  struct EvalFieldsResult {
+    bool any_installed = false;
+    bool all_ok = false;
+    bool prelude_ok = false;
+    std::vector<UserScript> remaining_scripts;
+  };
+
+  EvalFieldsResult EvaluatePendingFields(const std::string& fkey,
+                                         CefRefPtr<CefV8Context> context,
+                                         const PendingFields& pf) {
+    EvalFieldsResult result;
+    if (pf.prelude_source && !HasFieldScriptHook(fkey, context, kFieldsPrelude)) {
       CefRefPtr<CefV8Value> ret;
       CefRefPtr<CefV8Exception> exc;
-      if (!context->Eval(*pf.prelude_source, "dew-user-script://" + std::string(kFieldsPrelude), 1, ret, exc) || exc) {
-        return false;
+      const bool eval_ok =
+          context->Eval(*pf.prelude_source, "dew-user-script://" + std::string(kFieldsPrelude), 1, ret, exc) && !exc;
+      if (eval_ok) {
+        CaptureFieldScriptHooks(fkey, context, kFieldsPrelude, ret);
       }
+      if (!eval_ok || !HasFieldScriptHook(fkey, context, kFieldsPrelude)) {
+        result.remaining_scripts = pf.scripts;
+        return result;
+      }
+      result.prelude_ok = true;
+      result.any_installed = true;
+    } else {
+      result.prelude_ok = true;
     }
-    bool all_ok = !pf.scripts.empty();
     for (const auto& s : pf.scripts) {
+      if (HasFieldScriptHook(fkey, context, s.name)) {
+        continue;
+      }
       CefRefPtr<CefV8Value> ret;
       CefRefPtr<CefV8Exception> exc;
-      if (!context->Eval(s.source, "dew-user-script://" + s.name, 1, ret, exc) || exc) {
-        all_ok = false;
+      const bool eval_ok = EvalFieldScript(context, fkey, s.name, s.source, ret, exc);
+      if (eval_ok) {
+        CaptureFieldScriptHooks(fkey, context, s.name, ret);
+      }
+      if (eval_ok && (!IsKnownFieldScript(s.name) || HasFieldScriptHook(fkey, context, s.name))) {
+        result.any_installed = true;
+      } else {
+        result.remaining_scripts.push_back(s);
       }
     }
-    return all_ok;
+    result.all_ok = result.prelude_ok && result.remaining_scripts.empty();
+    return result;
   }
 
   void PruneDeadSubframeCaches() {
@@ -5802,14 +7059,44 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     };
     for (auto it = loading_subframes_.begin(); it != loading_subframes_.end();) {
       if (!is_live(*it)) {
-        deferred_subframe_wakes_.erase(*it);
+        EraseDeferredSubframeWake(*it);
         it = loading_subframes_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    for (auto it = fields_hooks_.begin(); it != fields_hooks_.end();) {
+      if (!is_live(it->first)) {
+        FlushPendingSubmitReplies(it->first);
+        uint64_t hi = 0, lo = 0;
+        if (ParseFrameTokenHex(it->first, &hi, &lo)) {
+          const FrameTokenKey key{hi, lo};
+          fields_hooks_tokens_.erase(key);
+          pending_nested_resets_.erase(key);
+          deferred_form_reset_gen_.erase(key);
+        }
+        it = fields_hooks_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    for (auto it = pending_fields_.begin(); it != pending_fields_.end();) {
+      if (!is_live(it->first)) {
+        uint64_t hi = 0, lo = 0;
+        if (ParseFrameTokenHex(it->first, &hi, &lo)) {
+          pending_fields_tokens_.erase(FrameTokenKey{hi, lo});
+        }
+        it = pending_fields_.erase(it);
       } else {
         ++it;
       }
     }
     for (auto it = no_field_scripts_.begin(); it != no_field_scripts_.end();) {
       if (!is_live(it->first)) {
+        uint64_t hi = 0, lo = 0;
+        if (ParseFrameTokenHex(it->first, &hi, &lo)) {
+          no_field_scripts_tokens_.erase(FrameTokenKey{hi, lo});
+        }
         it = no_field_scripts_.erase(it);
       } else {
         ++it;
@@ -5909,8 +7196,1005 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     return nullptr;
   }
 
+  std::string LookupContextSecurityOrigin(const std::string& fkey, CefRefPtr<CefV8Context> ctx) const {
+    auto it = context_security_origins_.find(fkey);
+    if (it != context_security_origins_.end() && it->second.context && ctx && it->second.context->IsSame(ctx)) {
+      return it->second.origin;
+    }
+    return std::string();
+  }
+
+  void RecordFieldStreamDocEl(const std::string& fkey, CefRefPtr<CefV8Context> ctx, bool is_passwords) {
+    if (!ctx || !ctx->IsValid()) {
+      return;
+    }
+    auto it = fields_hooks_.find(fkey);
+    if (it == fields_hooks_.end() || !it->second.context || !it->second.context->IsSame(ctx)) {
+      return;
+    }
+    if (is_passwords ? (it->second.stream_doc_el != nullptr) : (it->second.autofill_stream_doc_el != nullptr)) {
+      return;
+    }
+    // Copy handles and stream_gen BEFORE reading document/documentElement or calling ok_fn (any V8 call can reenter
+    // page code, detach the subframe, and erase fields_hooks_[fkey]).
+    const uint64_t saved_gen = it->second.stream_gen;
+    CefRefPtr<CefV8Value> ok_fn = is_passwords ? it->second.passwords_stream_ok : it->second.autofill_stream_ok;
+    CefRefPtr<CefV8Value> global = ctx->GetGlobal();
+    CefRefPtr<CefV8Value> doc = global ? global->GetValue("document") : nullptr;
+    CefRefPtr<CefV8Value> doc_el = (doc && doc->IsObject()) ? doc->GetValue("documentElement") : nullptr;
+    if (!doc_el || !doc_el->IsObject()) {
+      return;
+    }
+    if (ok_fn && ok_fn->IsFunction()) {
+      CefRefPtr<CefV8Value> intact = ok_fn->ExecuteFunction(nullptr, {});
+      if (!intact || !intact->IsBool() || !intact->GetBoolValue()) {
+        return;
+      }
+    }
+    it = fields_hooks_.find(fkey);
+    if (it == fields_hooks_.end() || !it->second.context || !it->second.context->IsSame(ctx) ||
+        it->second.stream_gen != saved_gen ||
+        (is_passwords ? (it->second.stream_doc_el != nullptr) : (it->second.autofill_stream_doc_el != nullptr))) {
+      return;
+    }
+    if (is_passwords) {
+      it->second.stream_doc_el = doc_el;
+    } else {
+      it->second.autofill_stream_doc_el = doc_el;
+    }
+  }
+
+  bool PrepareFieldReport(const std::string& msg_name,
+                          const std::string& fkey,
+                          CefRefPtr<CefV8Context> ctx,
+                          bool use_retiring,
+                          std::string* out_sec_origin,
+                          std::string* out_doc_nonce) {
+    if (!ctx || !ctx->IsValid() || !out_sec_origin || !out_doc_nonce) {
+      return false;
+    }
+    const std::string sec_origin = LookupContextSecurityOrigin(fkey, ctx);
+    if (sec_origin.empty()) {
+      return false;
+    }
+    auto it = fields_hooks_.find(fkey);
+    if (it == fields_hooks_.end() || !it->second.context || !it->second.context->IsSame(ctx)) {
+      return false;
+    }
+    const bool is_passwords = (msg_name == "dew.passwords");
+    const bool script_ready =
+        it->second.installing ||
+        (is_passwords ? (it->second.passwords_dispatch != nullptr) : (it->second.autofill_dispatch != nullptr));
+    if (!script_ready) {
+      return false;
+    }
+    const std::string nonce =
+        (use_retiring && !it->second.retiring_doc_nonce.empty())
+            ? it->second.retiring_doc_nonce
+            : it->second.doc_stream_nonce;
+    if (nonce.empty()) {
+      return false;
+    }
+    if (!use_retiring) {
+      RecordFieldStreamDocEl(fkey, ctx, is_passwords);
+      // Re-verify the context/entry survived RecordFieldStreamDocEl's V8 reads.
+      it = fields_hooks_.find(fkey);
+      if (it == fields_hooks_.end() || !it->second.context || !it->second.context->IsSame(ctx) ||
+          it->second.doc_stream_nonce != nonce) {
+        return false;
+      }
+    }
+    *out_sec_origin = sec_origin;
+    *out_doc_nonce = nonce;
+    return true;
+  }
+
+  CefRefPtr<CefV8Value> CreateNativeFieldPostFn(const std::string& channel, const std::string& fkey) {
+    CefRefPtr<NativeFieldPostFn> handler = new NativeFieldPostFn(
+        channel, fkey,
+        [this](const std::string& ch,
+               const std::string& fk,
+               CefRefPtr<CefV8Context> c,
+               bool use_retiring,
+               std::string* out_sec_origin,
+               std::string* out_doc_nonce) -> bool {
+          return PrepareFieldReport(ch, fk, c, use_retiring, out_sec_origin, out_doc_nonce);
+        });
+    return CefV8Value::CreateFunction("dewFieldPost", handler);
+  }
+
+  static CefRefPtr<CefV8Value> CreateDeadlineCheckFn(uint64_t deadline_ns) {
+    return CefV8Value::CreateFunction("dewDeadline", new DeadlineCheckFn(deadline_ns));
+  }
+
+  static constexpr int kFieldMaskPasswords = 1;
+  static constexpr int kFieldMaskAutofill = 2;
+  struct NativeFieldSetters {
+    CefRefPtr<CefV8Context> context;
+    CefRefPtr<CefV8Value> set_input;
+    CefRefPtr<CefV8Value> set_textarea;
+    CefRefPtr<CefV8Value> set_select;
+    CefRefPtr<CefV8Value> get_doc_active;
+    CefRefPtr<CefV8Value> get_shadow_root;
+    CefRefPtr<CefV8Value> get_shadow_active;
+    CefRefPtr<CefV8Value> get_computed_style;
+    CefRefPtr<CefV8Value> css_get_prop;
+    // Form ownership, submission destination, submit-control, root query, and click primitives captured pre-page-JS.
+    CefRefPtr<CefV8Value> el_tag_name;
+    CefRefPtr<CefV8Value> el_has_attr;
+    CefRefPtr<CefV8Value> el_get_attr;
+    CefRefPtr<CefV8Value> el_closest;
+    CefRefPtr<CefV8Value> node_get_root_node;
+    CefRefPtr<CefV8Value> node_type;
+    CefRefPtr<CefV8Value> doc_query_selector;
+    CefRefPtr<CefV8Value> doc_query_selector_all;
+    CefRefPtr<CefV8Value> frag_query_selector_all;
+    CefRefPtr<CefV8Value> el_query_selector_all;
+    CefRefPtr<CefV8Value> node_list_length;
+    CefRefPtr<CefV8Value> html_click;
+    CefRefPtr<CefV8Value> inp_form;
+    CefRefPtr<CefV8Value> btn_form;
+    CefRefPtr<CefV8Value> sel_form;
+    CefRefPtr<CefV8Value> ta_form;
+    CefRefPtr<CefV8Value> inp_type;
+    CefRefPtr<CefV8Value> btn_type;
+    CefRefPtr<CefV8Value> form_action;
+    CefRefPtr<CefV8Value> form_method;
+    CefRefPtr<CefV8Value> form_target;
+    CefRefPtr<CefV8Value> form_enctype;
+    CefRefPtr<CefV8Value> btn_form_action;
+    CefRefPtr<CefV8Value> btn_form_method;
+    CefRefPtr<CefV8Value> btn_form_target;
+    CefRefPtr<CefV8Value> btn_form_enctype;
+    CefRefPtr<CefV8Value> inp_form_action;
+    CefRefPtr<CefV8Value> inp_form_method;
+    CefRefPtr<CefV8Value> inp_form_target;
+    CefRefPtr<CefV8Value> inp_form_enctype;
+    int mask = 0;
+  };
+
+  static bool SettersCoverMask(const NativeFieldSetters& s, int needed_mask) {
+    if (needed_mask == 0) {
+      return true;
+    }
+    return (s.mask & needed_mask) == needed_mask;
+  }
+
+  int FieldScriptMask(CefRefPtr<CefBrowser> browser,
+                      CefRefPtr<CefFrame> frame,
+                      const std::string& url,
+                      const std::string& sec_origin) const {
+    if (!browser || !frame || sec_origin.empty()) {
+      return 0;
+    }
+    const bool is_main = frame->IsMain();
+    const std::string match_url = (is_main && IsInitialEmptyURL(url)) ? (sec_origin + "/") : url;
+    const ParsedURLParts parsed_url = ParseURLView(match_url);
+    const bool is_http_or_https = parsed_url.valid && (parsed_url.scheme == "http" || parsed_url.scheme == "https");
+    int mask = 0;
+    auto it = browsers_.find(browser->GetIdentifier());
+    if (it != browsers_.end() && it->second.scripts) {
+      for (const auto& s : *it->second.scripts) {
+        if (s.prelude != kFieldsPrelude || SkipScript(s.name)) {
+          continue;
+        }
+        if (!FieldScriptApplies(s, match_url, parsed_url, is_http_or_https, sec_origin, is_main)) {
+          continue;
+        }
+        if (s.name == "dew-passwords") {
+          mask |= kFieldMaskPasswords;
+        } else if (s.name == "dew-autofill") {
+          mask |= kFieldMaskAutofill;
+        }
+      }
+    }
+    // Dew Agent can install `dew-passwords` on demand in a main frame (`kMsgInstallFieldScript`) even when another
+    // password manager is currently default; subframes never receive `kMsgInstallFieldScript`.
+    if (is_main && is_http_or_https && !SkipScript("dew-passwords")) {
+      mask |= kFieldMaskPasswords;
+    }
+    return mask;
+  }
+
+  const NativeFieldSetters* FindAncestorFieldSetters(CefRefPtr<CefFrame> frame, int needed_mask) const {
+    if (!frame || needed_mask == 0) {
+      return nullptr;
+    }
+    for (CefRefPtr<CefFrame> anc = frame->GetParent(); anc && anc->IsValid(); anc = anc->GetParent()) {
+      auto it = native_field_setters_.find(anc->GetIdentifier().ToString());
+      if (it == native_field_setters_.end() || !it->second.context || !it->second.context->IsValid()) {
+        continue;
+      }
+      CefRefPtr<CefV8Context> anc_ctx = anc->GetV8Context();
+      if (!anc_ctx || !anc_ctx->IsValid() || !it->second.context->IsSame(anc_ctx)) {
+        continue;
+      }
+      if (SettersCoverMask(it->second, needed_mask)) {
+        return &it->second;
+      }
+    }
+    return nullptr;
+  }
+
+  void CaptureNativeFieldSetters(const std::string& fkey, CefRefPtr<CefV8Context> context, int mask) {
+    if (!context || !context->IsValid() || mask == 0 || !context->Enter()) {
+      return;
+    }
+    CefRefPtr<CefV8Value> global = context->GetGlobal();
+    CefRefPtr<CefV8Value> obj_ctor = global ? global->GetValue("Object") : nullptr;
+    CefRefPtr<CefV8Value> get_desc =
+        (obj_ctor && obj_ctor->IsObject()) ? obj_ctor->GetValue("getOwnPropertyDescriptor") : nullptr;
+    if (global) {
+      auto getAccessor = [&](const char* ctor_name, const char* prop_name, const char* kind) -> CefRefPtr<CefV8Value> {
+        if (!obj_ctor || !get_desc || !get_desc->IsFunction()) return nullptr;
+        CefRefPtr<CefV8Value> ctor = global->GetValue(ctor_name);
+        if (!ctor || !ctor->IsObject()) return nullptr;
+        CefRefPtr<CefV8Value> proto = ctor->GetValue("prototype");
+        if (!proto || !proto->IsObject()) return nullptr;
+        CefRefPtr<CefV8Value> desc = get_desc->ExecuteFunction(obj_ctor, {proto, CefV8Value::CreateString(prop_name)});
+        if (get_desc->HasException()) {
+          get_desc->ClearException();
+          return nullptr;
+        }
+        if (!desc || !desc->IsObject()) return nullptr;
+        CefRefPtr<CefV8Value> fn = desc->GetValue(kind);
+        return (fn && fn->IsFunction()) ? fn : nullptr;
+      };
+      auto getMethod = [&](const char* ctor_name, const char* method_name) -> CefRefPtr<CefV8Value> {
+        CefRefPtr<CefV8Value> ctor = global->GetValue(ctor_name);
+        if (!ctor || !ctor->IsObject()) return nullptr;
+        CefRefPtr<CefV8Value> proto = ctor->GetValue("prototype");
+        if (!proto || !proto->IsObject()) return nullptr;
+        CefRefPtr<CefV8Value> fn = proto->GetValue(method_name);
+        return (fn && fn->IsFunction()) ? fn : nullptr;
+      };
+      NativeFieldSetters s;
+      s.context = context;
+      s.set_input = getAccessor("HTMLInputElement", "value", "set");
+      s.get_doc_active = getAccessor("Document", "activeElement", "get");
+      if (!s.get_doc_active) {
+        s.get_doc_active = getAccessor("HTMLDocument", "activeElement", "get");
+      }
+      s.get_shadow_root = getAccessor("Element", "shadowRoot", "get");
+      s.get_shadow_active = getAccessor("ShadowRoot", "activeElement", "get");
+      CefRefPtr<CefV8Value> gcs = global->GetValue("getComputedStyle");
+      if (gcs && gcs->IsFunction()) {
+        s.get_computed_style = gcs;
+      }
+      s.css_get_prop = getMethod("CSSStyleDeclaration", "getPropertyValue");
+      if ((mask & kFieldMaskPasswords) != 0) {
+        s.el_tag_name = getAccessor("Element", "tagName", "get");
+        s.el_has_attr = getMethod("Element", "hasAttribute");
+        s.el_get_attr = getMethod("Element", "getAttribute");
+        s.el_closest = getMethod("Element", "closest");
+        s.node_get_root_node = getMethod("Node", "getRootNode");
+        s.node_type = getAccessor("Node", "nodeType", "get");
+        s.doc_query_selector = getMethod("Document", "querySelector");
+        s.doc_query_selector_all = getMethod("Document", "querySelectorAll");
+        s.frag_query_selector_all = getMethod("DocumentFragment", "querySelectorAll");
+        s.el_query_selector_all = getMethod("Element", "querySelectorAll");
+        s.node_list_length = getAccessor("NodeList", "length", "get");
+        s.html_click = getMethod("HTMLElement", "click");
+        s.inp_form = getAccessor("HTMLInputElement", "form", "get");
+        s.btn_form = getAccessor("HTMLButtonElement", "form", "get");
+        s.sel_form = getAccessor("HTMLSelectElement", "form", "get");
+        s.ta_form = getAccessor("HTMLTextAreaElement", "form", "get");
+        s.inp_type = getAccessor("HTMLInputElement", "type", "get");
+        s.btn_type = getAccessor("HTMLButtonElement", "type", "get");
+        s.form_action = getAccessor("HTMLFormElement", "action", "get");
+        s.form_method = getAccessor("HTMLFormElement", "method", "get");
+        s.form_target = getAccessor("HTMLFormElement", "target", "get");
+        s.form_enctype = getAccessor("HTMLFormElement", "enctype", "get");
+        s.btn_form_action = getAccessor("HTMLButtonElement", "formAction", "get");
+        s.btn_form_method = getAccessor("HTMLButtonElement", "formMethod", "get");
+        s.btn_form_target = getAccessor("HTMLButtonElement", "formTarget", "get");
+        s.btn_form_enctype = getAccessor("HTMLButtonElement", "formEnctype", "get");
+        s.inp_form_action = getAccessor("HTMLInputElement", "formAction", "get");
+        s.inp_form_method = getAccessor("HTMLInputElement", "formMethod", "get");
+        s.inp_form_target = getAccessor("HTMLInputElement", "formTarget", "get");
+        s.inp_form_enctype = getAccessor("HTMLInputElement", "formEnctype", "get");
+      }
+      if ((mask & kFieldMaskAutofill) != 0) {
+        s.set_textarea = getAccessor("HTMLTextAreaElement", "value", "set");
+        s.set_select = getAccessor("HTMLSelectElement", "selectedIndex", "set");
+      }
+      const bool has_dom =
+          (s.get_doc_active && s.get_shadow_root && s.get_shadow_active && s.get_computed_style && s.css_get_prop);
+      const bool has_form_dom =
+          (s.el_tag_name && s.el_has_attr && s.el_get_attr && s.el_closest && s.node_get_root_node && s.node_type &&
+           s.doc_query_selector && s.doc_query_selector_all && s.frag_query_selector_all && s.el_query_selector_all &&
+           s.node_list_length && s.html_click &&
+           s.inp_form && s.btn_form && s.sel_form && s.ta_form && s.inp_type && s.btn_type &&
+           s.form_action && s.form_method && s.form_target && s.form_enctype &&
+           s.btn_form_action && s.btn_form_method && s.btn_form_target && s.btn_form_enctype &&
+           s.inp_form_action && s.inp_form_method && s.inp_form_target && s.inp_form_enctype);
+      if ((mask & kFieldMaskPasswords) != 0 && s.set_input && has_dom && has_form_dom) {
+        s.mask |= kFieldMaskPasswords;
+      }
+      if ((mask & kFieldMaskAutofill) != 0 && s.set_input && s.set_textarea && s.set_select && has_dom) {
+        s.mask |= kFieldMaskAutofill;
+      }
+      if (s.mask != 0) {
+        native_field_setters_[fkey] = std::move(s);
+      }
+    }
+    context->Exit();
+  }
+
+  // Pure C++ Unicode lowercase + NFD + Latin-folding normalizer matching `AutofillPageScript`'s `norm(s)` across all
+  // Unicode code points with zero V8 captures or main-world prototype lookups.
+  static std::string FoldUTF8ForAutofill(const std::string& utf8) {
+    struct FoldEntry {
+      uint16_t cp;
+      char out[3];
+    };
+    static constexpr FoldEntry kTable[] = {
+      {0x00C0,"a"},{0x00C1,"a"},{0x00C2,"a"},{0x00C3,"a"},{0x00C4,"a"},{0x00C5,"a"},
+      {0x00C6,"ae"},{0x00C7,"c"},{0x00C8,"e"},{0x00C9,"e"},{0x00CA,"e"},{0x00CB,"e"},
+      {0x00CC,"i"},{0x00CD,"i"},{0x00CE,"i"},{0x00CF,"i"},{0x00D0,"d"},{0x00D1,"n"},
+      {0x00D2,"o"},{0x00D3,"o"},{0x00D4,"o"},{0x00D5,"o"},{0x00D6,"o"},{0x00D8,"o"},
+      {0x00D9,"u"},{0x00DA,"u"},{0x00DB,"u"},{0x00DC,"u"},{0x00DD,"y"},{0x00DE,"th"},
+      {0x00DF,"ss"},{0x00E0,"a"},{0x00E1,"a"},{0x00E2,"a"},{0x00E3,"a"},{0x00E4,"a"},
+      {0x00E5,"a"},{0x00E6,"ae"},{0x00E7,"c"},{0x00E8,"e"},{0x00E9,"e"},{0x00EA,"e"},
+      {0x00EB,"e"},{0x00EC,"i"},{0x00ED,"i"},{0x00EE,"i"},{0x00EF,"i"},{0x00F0,"d"},
+      {0x00F1,"n"},{0x00F2,"o"},{0x00F3,"o"},{0x00F4,"o"},{0x00F5,"o"},{0x00F6,"o"},
+      {0x00F8,"o"},{0x00F9,"u"},{0x00FA,"u"},{0x00FB,"u"},{0x00FC,"u"},{0x00FD,"y"},
+      {0x00FE,"th"},{0x00FF,"y"},{0x0100,"a"},{0x0101,"a"},{0x0102,"a"},{0x0103,"a"},
+      {0x0104,"a"},{0x0105,"a"},{0x0106,"c"},{0x0107,"c"},{0x0108,"c"},{0x0109,"c"},
+      {0x010A,"c"},{0x010B,"c"},{0x010C,"c"},{0x010D,"c"},{0x010E,"d"},{0x010F,"d"},
+      {0x0110,"d"},{0x0111,"d"},{0x0112,"e"},{0x0113,"e"},{0x0114,"e"},{0x0115,"e"},
+      {0x0116,"e"},{0x0117,"e"},{0x0118,"e"},{0x0119,"e"},{0x011A,"e"},{0x011B,"e"},
+      {0x011C,"g"},{0x011D,"g"},{0x011E,"g"},{0x011F,"g"},{0x0120,"g"},{0x0121,"g"},
+      {0x0122,"g"},{0x0123,"g"},{0x0124,"h"},{0x0125,"h"},{0x0126,"h"},{0x0127,"h"},
+      {0x0128,"i"},{0x0129,"i"},{0x012A,"i"},{0x012B,"i"},{0x012C,"i"},{0x012D,"i"},
+      {0x012E,"i"},{0x012F,"i"},{0x0130,"i"},{0x0131,"i"},{0x0132,"ij"},{0x0133,"ij"},
+      {0x0134,"j"},{0x0135,"j"},{0x0136,"k"},{0x0137,"k"},{0x0139,"l"},{0x013A,"l"},
+      {0x013B,"l"},{0x013C,"l"},{0x013D,"l"},{0x013E,"l"},{0x0141,"l"},{0x0142,"l"},
+      {0x0143,"n"},{0x0144,"n"},{0x0145,"n"},{0x0146,"n"},{0x0147,"n"},{0x0148,"n"},
+      {0x014A,"n"},{0x014B,"n"},{0x014C,"o"},{0x014D,"o"},{0x014E,"o"},{0x014F,"o"},
+      {0x0150,"o"},{0x0151,"o"},{0x0152,"oe"},{0x0153,"oe"},{0x0154,"r"},{0x0155,"r"},
+      {0x0156,"r"},{0x0157,"r"},{0x0158,"r"},{0x0159,"r"},{0x015A,"s"},{0x015B,"s"},
+      {0x015C,"s"},{0x015D,"s"},{0x015E,"s"},{0x015F,"s"},{0x0160,"s"},{0x0161,"s"},
+      {0x0162,"t"},{0x0163,"t"},{0x0164,"t"},{0x0165,"t"},{0x0166,"t"},{0x0167,"t"},
+      {0x0168,"u"},{0x0169,"u"},{0x016A,"u"},{0x016B,"u"},{0x016C,"u"},{0x016D,"u"},
+      {0x016E,"u"},{0x016F,"u"},{0x0170,"u"},{0x0171,"u"},{0x0172,"u"},{0x0173,"u"},
+      {0x0174,"w"},{0x0175,"w"},{0x0176,"y"},{0x0177,"y"},{0x0178,"y"},{0x0179,"z"},
+      {0x017A,"z"},{0x017B,"z"},{0x017C,"z"},{0x017D,"z"},{0x017E,"z"},{0x017F,"s"},
+      {0x01A0,"o"},{0x01A1,"o"},{0x01AF,"u"},{0x01B0,"u"},{0x01CD,"a"},{0x01CE,"a"},
+      {0x01CF,"i"},{0x01D0,"i"},{0x01D1,"o"},{0x01D2,"o"},{0x01D3,"u"},{0x01D4,"u"},
+      {0x01D5,"u"},{0x01D6,"u"},{0x01D7,"u"},{0x01D8,"u"},{0x01D9,"u"},{0x01DA,"u"},
+      {0x01DB,"u"},{0x01DC,"u"},{0x01DE,"a"},{0x01DF,"a"},{0x01E0,"a"},{0x01E1,"a"},
+      {0x01E2,"ae"},{0x01E3,"ae"},{0x01E6,"g"},{0x01E7,"g"},{0x01E8,"k"},{0x01E9,"k"},
+      {0x01EA,"o"},{0x01EB,"o"},{0x01EC,"o"},{0x01ED,"o"},{0x01F0,"j"},{0x01F4,"g"},
+      {0x01F5,"g"},{0x01F8,"n"},{0x01F9,"n"},{0x01FA,"a"},{0x01FB,"a"},{0x01FC,"ae"},
+      {0x01FD,"ae"},{0x01FE,"o"},{0x01FF,"o"},{0x0200,"a"},{0x0201,"a"},{0x0202,"a"},
+      {0x0203,"a"},{0x0204,"e"},{0x0205,"e"},{0x0206,"e"},{0x0207,"e"},{0x0208,"i"},
+      {0x0209,"i"},{0x020A,"i"},{0x020B,"i"},{0x020C,"o"},{0x020D,"o"},{0x020E,"o"},
+      {0x020F,"o"},{0x0210,"r"},{0x0211,"r"},{0x0212,"r"},{0x0213,"r"},{0x0214,"u"},
+      {0x0215,"u"},{0x0216,"u"},{0x0217,"u"},{0x0218,"s"},{0x0219,"s"},{0x021A,"t"},
+      {0x021B,"t"},{0x021E,"h"},{0x021F,"h"},{0x0226,"a"},{0x0227,"a"},{0x0228,"e"},
+      {0x0229,"e"},{0x022A,"o"},{0x022B,"o"},{0x022C,"o"},{0x022D,"o"},{0x022E,"o"},
+      {0x022F,"o"},{0x0230,"o"},{0x0231,"o"},{0x0232,"y"},{0x0233,"y"},{0x1E00,"a"},
+      {0x1E01,"a"},{0x1E02,"b"},{0x1E03,"b"},{0x1E04,"b"},{0x1E05,"b"},{0x1E06,"b"},
+      {0x1E07,"b"},{0x1E08,"c"},{0x1E09,"c"},{0x1E0A,"d"},{0x1E0B,"d"},{0x1E0C,"d"},
+      {0x1E0D,"d"},{0x1E0E,"d"},{0x1E0F,"d"},{0x1E10,"d"},{0x1E11,"d"},{0x1E12,"d"},
+      {0x1E13,"d"},{0x1E14,"e"},{0x1E15,"e"},{0x1E16,"e"},{0x1E17,"e"},{0x1E18,"e"},
+      {0x1E19,"e"},{0x1E1A,"e"},{0x1E1B,"e"},{0x1E1C,"e"},{0x1E1D,"e"},{0x1E1E,"f"},
+      {0x1E1F,"f"},{0x1E20,"g"},{0x1E21,"g"},{0x1E22,"h"},{0x1E23,"h"},{0x1E24,"h"},
+      {0x1E25,"h"},{0x1E26,"h"},{0x1E27,"h"},{0x1E28,"h"},{0x1E29,"h"},{0x1E2A,"h"},
+      {0x1E2B,"h"},{0x1E2C,"i"},{0x1E2D,"i"},{0x1E2E,"i"},{0x1E2F,"i"},{0x1E30,"k"},
+      {0x1E31,"k"},{0x1E32,"k"},{0x1E33,"k"},{0x1E34,"k"},{0x1E35,"k"},{0x1E36,"l"},
+      {0x1E37,"l"},{0x1E38,"l"},{0x1E39,"l"},{0x1E3A,"l"},{0x1E3B,"l"},{0x1E3C,"l"},
+      {0x1E3D,"l"},{0x1E3E,"m"},{0x1E3F,"m"},{0x1E40,"m"},{0x1E41,"m"},{0x1E42,"m"},
+      {0x1E43,"m"},{0x1E44,"n"},{0x1E45,"n"},{0x1E46,"n"},{0x1E47,"n"},{0x1E48,"n"},
+      {0x1E49,"n"},{0x1E4A,"n"},{0x1E4B,"n"},{0x1E4C,"o"},{0x1E4D,"o"},{0x1E4E,"o"},
+      {0x1E4F,"o"},{0x1E50,"o"},{0x1E51,"o"},{0x1E52,"o"},{0x1E53,"o"},{0x1E54,"p"},
+      {0x1E55,"p"},{0x1E56,"p"},{0x1E57,"p"},{0x1E58,"r"},{0x1E59,"r"},{0x1E5A,"r"},
+      {0x1E5B,"r"},{0x1E5C,"r"},{0x1E5D,"r"},{0x1E5E,"r"},{0x1E5F,"r"},{0x1E60,"s"},
+      {0x1E61,"s"},{0x1E62,"s"},{0x1E63,"s"},{0x1E64,"s"},{0x1E65,"s"},{0x1E66,"s"},
+      {0x1E67,"s"},{0x1E68,"s"},{0x1E69,"s"},{0x1E6A,"t"},{0x1E6B,"t"},{0x1E6C,"t"},
+      {0x1E6D,"t"},{0x1E6E,"t"},{0x1E6F,"t"},{0x1E70,"t"},{0x1E71,"t"},{0x1E72,"u"},
+      {0x1E73,"u"},{0x1E74,"u"},{0x1E75,"u"},{0x1E76,"u"},{0x1E77,"u"},{0x1E78,"u"},
+      {0x1E79,"u"},{0x1E7A,"u"},{0x1E7B,"u"},{0x1E7C,"v"},{0x1E7D,"v"},{0x1E7E,"v"},
+      {0x1E7F,"v"},{0x1E80,"w"},{0x1E81,"w"},{0x1E82,"w"},{0x1E83,"w"},{0x1E84,"w"},
+      {0x1E85,"w"},{0x1E86,"w"},{0x1E87,"w"},{0x1E88,"w"},{0x1E89,"w"},{0x1E8A,"x"},
+      {0x1E8B,"x"},{0x1E8C,"x"},{0x1E8D,"x"},{0x1E8E,"y"},{0x1E8F,"y"},{0x1E90,"z"},
+      {0x1E91,"z"},{0x1E92,"z"},{0x1E93,"z"},{0x1E94,"z"},{0x1E95,"z"},{0x1E96,"h"},
+      {0x1E97,"t"},{0x1E98,"w"},{0x1E99,"y"},{0x1E9B,"s"},{0x1E9E,"ss"},{0x1EA0,"a"},
+      {0x1EA1,"a"},{0x1EA2,"a"},{0x1EA3,"a"},{0x1EA4,"a"},{0x1EA5,"a"},{0x1EA6,"a"},
+      {0x1EA7,"a"},{0x1EA8,"a"},{0x1EA9,"a"},{0x1EAA,"a"},{0x1EAB,"a"},{0x1EAC,"a"},
+      {0x1EAD,"a"},{0x1EAE,"a"},{0x1EAF,"a"},{0x1EB0,"a"},{0x1EB1,"a"},{0x1EB2,"a"},
+      {0x1EB3,"a"},{0x1EB4,"a"},{0x1EB5,"a"},{0x1EB6,"a"},{0x1EB7,"a"},{0x1EB8,"e"},
+      {0x1EB9,"e"},{0x1EBA,"e"},{0x1EBB,"e"},{0x1EBC,"e"},{0x1EBD,"e"},{0x1EBE,"e"},
+      {0x1EBF,"e"},{0x1EC0,"e"},{0x1EC1,"e"},{0x1EC2,"e"},{0x1EC3,"e"},{0x1EC4,"e"},
+      {0x1EC5,"e"},{0x1EC6,"e"},{0x1EC7,"e"},{0x1EC8,"i"},{0x1EC9,"i"},{0x1ECA,"i"},
+      {0x1ECB,"i"},{0x1ECC,"o"},{0x1ECD,"o"},{0x1ECE,"o"},{0x1ECF,"o"},{0x1ED0,"o"},
+      {0x1ED1,"o"},{0x1ED2,"o"},{0x1ED3,"o"},{0x1ED4,"o"},{0x1ED5,"o"},{0x1ED6,"o"},
+      {0x1ED7,"o"},{0x1ED8,"o"},{0x1ED9,"o"},{0x1EDA,"o"},{0x1EDB,"o"},{0x1EDC,"o"},
+      {0x1EDD,"o"},{0x1EDE,"o"},{0x1EDF,"o"},{0x1EE0,"o"},{0x1EE1,"o"},{0x1EE2,"o"},
+      {0x1EE3,"o"},{0x1EE4,"u"},{0x1EE5,"u"},{0x1EE6,"u"},{0x1EE7,"u"},{0x1EE8,"u"},
+      {0x1EE9,"u"},{0x1EEA,"u"},{0x1EEB,"u"},{0x1EEC,"u"},{0x1EED,"u"},{0x1EEE,"u"},
+      {0x1EEF,"u"},{0x1EF0,"u"},{0x1EF1,"u"},{0x1EF2,"y"},{0x1EF3,"y"},{0x1EF4,"y"},
+      {0x1EF5,"y"},{0x1EF6,"y"},{0x1EF7,"y"},{0x1EF8,"y"},{0x1EF9,"y"},{0x212A,"k"},
+      {0x212B,"a"},
+    };
+    std::string out;
+    out.reserve(utf8.size());
+    const size_t n = utf8.size();
+    for (size_t i = 0; i < n;) {
+      const unsigned char b0 = static_cast<unsigned char>(utf8[i]);
+      if (b0 < 0x80) {
+        if ((b0 >= 'a' && b0 <= 'z') || (b0 >= '0' && b0 <= '9')) {
+          out.push_back(static_cast<char>(b0));
+        } else if (b0 >= 'A' && b0 <= 'Z') {
+          out.push_back(static_cast<char>(b0 + 32));
+        }
+        ++i;
+        continue;
+      }
+      uint32_t cp = 0;
+      if ((b0 & 0xE0) == 0xC0 && i + 1 < n) {
+        const unsigned char b1 = static_cast<unsigned char>(utf8[i + 1]);
+        if ((b1 & 0xC0) == 0x80) {
+          cp = (static_cast<uint32_t>(b0 & 0x1F) << 6) | static_cast<uint32_t>(b1 & 0x3F);
+          if (cp < 0x80) cp = 0;
+          i += 2;
+        } else {
+          ++i;
+          continue;
+        }
+      } else if ((b0 & 0xF0) == 0xE0 && i + 2 < n) {
+        const unsigned char b1 = static_cast<unsigned char>(utf8[i + 1]);
+        const unsigned char b2 = static_cast<unsigned char>(utf8[i + 2]);
+        if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80) {
+          cp = (static_cast<uint32_t>(b0 & 0x0F) << 12) | (static_cast<uint32_t>(b1 & 0x3F) << 6) |
+               static_cast<uint32_t>(b2 & 0x3F);
+          if (cp < 0x800) cp = 0;
+          i += 3;
+        } else {
+          ++i;
+          continue;
+        }
+      } else if ((b0 & 0xF8) == 0xF0 && i + 3 < n) {
+        const unsigned char b1 = static_cast<unsigned char>(utf8[i + 1]);
+        const unsigned char b2 = static_cast<unsigned char>(utf8[i + 2]);
+        const unsigned char b3 = static_cast<unsigned char>(utf8[i + 3]);
+        if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80) {
+          i += 4;
+        } else {
+          ++i;
+        }
+        continue;
+      } else {
+        ++i;
+        continue;
+      }
+      if (cp <= 0x212B) {
+        const uint16_t key = static_cast<uint16_t>(cp);
+        const FoldEntry* begin = kTable;
+        const FoldEntry* end = kTable + (sizeof(kTable) / sizeof(kTable[0]));
+        const FoldEntry* it = std::lower_bound(
+            begin, end, key, [](const FoldEntry& e, uint16_t k) { return e.cp < k; });
+        if (it != end && it->cp == key) {
+          out.append(it->out);
+        }
+      }
+    }
+    return out;
+  }
+
+  static CefRefPtr<CefV8Value> CreateNativeNormFn() {
+    CefRefPtr<PrintHoldNative> handler = new PrintHoldNative(
+        [](const CefV8ValueList& args) -> CefRefPtr<CefV8Value> {
+          if (args.empty() || !args[0] || !args[0]->IsString()) {
+            return CefV8Value::CreateString("");
+          }
+          return CefV8Value::CreateString(FoldUTF8ForAutofill(args[0]->GetStringValue().ToString()));
+        });
+    return CefV8Value::CreateFunction("dewNativeNorm", handler);
+  }
+
+  CefRefPtr<CefV8Value> CreateNativeFieldSetFn(const std::string& fkey) {
+    CefRefPtr<PrintHoldNative> handler = new PrintHoldNative(
+        [this, fkey](const CefV8ValueList& args) -> CefRefPtr<CefV8Value> {
+          if (args.size() < 3 || !args[0] || !args[0]->IsObject() || !args[1] || !args[1]->IsInt() || !args[2]) {
+            return CefV8Value::CreateBool(false);
+          }
+          CefRefPtr<CefV8Context> cur = CefV8Context::GetCurrentContext();
+          if (!cur || !cur->IsValid()) {
+            return CefV8Value::CreateBool(false);
+          }
+          CefRefPtr<CefFrame> cur_frame = cur->GetFrame();
+          if (!cur_frame || !cur_frame->IsValid() || cur_frame->GetIdentifier().ToString() != fkey) {
+            return CefV8Value::CreateBool(false);
+          }
+          const int kind = args[1]->GetIntValue();
+          if (kind < 0 || kind > 2 || (kind == 2 ? !args[2]->IsInt() : !args[2]->IsString())) {
+            return CefV8Value::CreateBool(false);
+          }
+          const int needed_mask = (kind == 0) ? (kFieldMaskPasswords | kFieldMaskAutofill) : kFieldMaskAutofill;
+          const NativeFieldSetters* setters = nullptr;
+          auto it = native_field_setters_.find(fkey);
+          if (it != native_field_setters_.end() && it->second.context && it->second.context->IsSame(cur) &&
+              (kind == 0 ? (it->second.mask != 0) : SettersCoverMask(it->second, needed_mask))) {
+            setters = &it->second;
+          } else {
+            setters = FindAncestorFieldSetters(cur_frame, kind == 0 ? kFieldMaskPasswords : kFieldMaskAutofill);
+            if (!setters && kind == 0) {
+              setters = FindAncestorFieldSetters(cur_frame, kFieldMaskAutofill);
+            }
+          }
+          if (!setters) {
+            return CefV8Value::CreateBool(false);
+          }
+          CefRefPtr<CefV8Value> setter = nullptr;
+          if (kind == 0) {
+            setter = setters->set_input;
+          } else if (kind == 1) {
+            setter = setters->set_textarea;
+          } else if (kind == 2) {
+            setter = setters->set_select;
+          }
+          if (!setter || !setter->IsFunction()) {
+            return CefV8Value::CreateBool(false);
+          }
+          CefRefPtr<CefV8Value> result = setter->ExecuteFunction(args[0], {args[2]});
+          if (!result || setter->HasException()) {
+            if (setter->HasException()) {
+              setter->ClearException();
+            }
+            return CefV8Value::CreateBool(false);
+          }
+          return CefV8Value::CreateBool(true);
+        });
+    return CefV8Value::CreateFunction("dewNativeSet", handler);
+  }
+
+  CefRefPtr<CefV8Value> CreateNativeFieldFocusFn(const std::string& fkey) {
+    CefRefPtr<PrintHoldNative> handler = new PrintHoldNative(
+        [this, fkey](const CefV8ValueList& args) -> CefRefPtr<CefV8Value> {
+          CefRefPtr<CefV8Context> cur = CefV8Context::GetCurrentContext();
+          if (!cur || !cur->IsValid()) {
+            return CefV8Value::CreateNull();
+          }
+          CefRefPtr<CefFrame> cur_frame = cur->GetFrame();
+          if (!cur_frame || !cur_frame->IsValid() || cur_frame->GetIdentifier().ToString() != fkey) {
+            return CefV8Value::CreateNull();
+          }
+          const NativeFieldSetters* setters = nullptr;
+          auto it = native_field_setters_.find(fkey);
+          if (it != native_field_setters_.end() && it->second.context && it->second.context->IsSame(cur) &&
+              it->second.mask != 0) {
+            setters = &it->second;
+          } else {
+            setters = FindAncestorFieldSetters(cur_frame, kFieldMaskPasswords);
+            if (!setters) {
+              setters = FindAncestorFieldSetters(cur_frame, kFieldMaskAutofill);
+            }
+          }
+          if (!setters || !setters->get_doc_active || !setters->get_shadow_root || !setters->get_shadow_active) {
+            return CefV8Value::CreateNull();
+          }
+          // Retain cached V8 function handles by value across ExecuteFunction calls so OnContextReleased cannot UAF.
+          const NativeFieldSetters local = *setters;
+          CefRefPtr<CefV8Value> el;
+          if (args.empty() || !args[0] || args[0]->IsUndefined() || args[0]->IsNull()) {
+            CefRefPtr<CefV8Value> global = cur->GetGlobal();
+            CefRefPtr<CefV8Value> doc = global ? global->GetValue("document") : nullptr;
+            if (!doc || !doc->IsObject()) {
+              return CefV8Value::CreateNull();
+            }
+            el = local.get_doc_active->ExecuteFunction(doc, {});
+            if (local.get_doc_active->HasException()) {
+              local.get_doc_active->ClearException();
+              return CefV8Value::CreateNull();
+            }
+          } else {
+            if (!args[0]->IsObject()) {
+              return CefV8Value::CreateNull();
+            }
+            el = args[0];
+          }
+          for (int hops = 0; hops < 64 && el && el->IsObject(); ++hops) {
+            CefRefPtr<CefV8Value> sr = local.get_shadow_root->ExecuteFunction(el, {});
+            if (local.get_shadow_root->HasException()) {
+              local.get_shadow_root->ClearException();
+              break;
+            }
+            if (!sr || !sr->IsObject()) {
+              break;
+            }
+            CefRefPtr<CefV8Value> next = local.get_shadow_active->ExecuteFunction(sr, {});
+            if (local.get_shadow_active->HasException()) {
+              local.get_shadow_active->ClearException();
+              break;
+            }
+            if (!next || !next->IsObject() || next->IsSame(el)) {
+              break;
+            }
+            el = next;
+          }
+          return (el && el->IsObject()) ? el : CefV8Value::CreateNull();
+        });
+    return CefV8Value::CreateFunction("dewNativeFocus", handler);
+  }
+
+  CefRefPtr<CefV8Value> CreateNativeFieldVisibilityFn(const std::string& fkey) {
+    CefRefPtr<PrintHoldNative> handler = new PrintHoldNative(
+        [this, fkey](const CefV8ValueList& args) -> CefRefPtr<CefV8Value> {
+          if (args.empty() || !args[0] || !args[0]->IsObject()) {
+            return CefV8Value::CreateString("");
+          }
+          CefRefPtr<CefV8Context> cur = CefV8Context::GetCurrentContext();
+          if (!cur || !cur->IsValid()) {
+            return CefV8Value::CreateString("");
+          }
+          CefRefPtr<CefFrame> cur_frame = cur->GetFrame();
+          if (!cur_frame || !cur_frame->IsValid() || cur_frame->GetIdentifier().ToString() != fkey) {
+            return CefV8Value::CreateString("");
+          }
+          const NativeFieldSetters* setters = nullptr;
+          auto it = native_field_setters_.find(fkey);
+          if (it != native_field_setters_.end() && it->second.context && it->second.context->IsSame(cur) &&
+              it->second.mask != 0) {
+            setters = &it->second;
+          } else {
+            setters = FindAncestorFieldSetters(cur_frame, kFieldMaskPasswords);
+            if (!setters) {
+              setters = FindAncestorFieldSetters(cur_frame, kFieldMaskAutofill);
+            }
+          }
+          if (!setters || !setters->get_computed_style || !setters->css_get_prop) {
+            return CefV8Value::CreateString("");
+          }
+          const NativeFieldSetters local = *setters;
+          CefRefPtr<CefV8Value> cs = local.get_computed_style->ExecuteFunction(cur->GetGlobal(), {args[0]});
+          if (local.get_computed_style->HasException()) {
+            local.get_computed_style->ClearException();
+            return CefV8Value::CreateString("");
+          }
+          if (!cs || !cs->IsObject()) {
+            return CefV8Value::CreateString("");
+          }
+          CefRefPtr<CefV8Value> vis = local.css_get_prop->ExecuteFunction(cs, {CefV8Value::CreateString("visibility")});
+          if (local.css_get_prop->HasException()) {
+            local.css_get_prop->ClearException();
+            return CefV8Value::CreateString("");
+          }
+          return (vis && vis->IsString()) ? vis : CefV8Value::CreateString("");
+        });
+    return CefV8Value::CreateFunction("dewNativeVisibility", handler);
+  }
+
+  CefRefPtr<CefV8Value> CreateNativeFieldFormFn(const std::string& fkey) {
+    CefRefPtr<PrintHoldNative> handler = new PrintHoldNative(
+        [this, fkey](const CefV8ValueList& args) -> CefRefPtr<CefV8Value> {
+          if (args.size() < 2 || !args[0] || !args[0]->IsInt() || !args[1] || !args[1]->IsObject()) {
+            return CefV8Value::CreateNull();
+          }
+          const int op = args[0]->GetIntValue();
+          auto failVal = [op]() -> CefRefPtr<CefV8Value> {
+            if (op == 2 || op == 3 || op == 6 || op == 7) return CefV8Value::CreateBool(false);
+            if (op == 5) return CefV8Value::CreateInt(-1);
+            return CefV8Value::CreateNull();
+          };
+          CefRefPtr<CefV8Context> cur = CefV8Context::GetCurrentContext();
+          if (!cur || !cur->IsValid()) {
+            return failVal();
+          }
+          CefRefPtr<CefFrame> cur_frame = cur->GetFrame();
+          if (!cur_frame || !cur_frame->IsValid() || cur_frame->GetIdentifier().ToString() != fkey) {
+            return failVal();
+          }
+          const NativeFieldSetters* setters = nullptr;
+          auto it = native_field_setters_.find(fkey);
+          if (it != native_field_setters_.end() && it->second.context && it->second.context->IsSame(cur) &&
+              SettersCoverMask(it->second, kFieldMaskPasswords)) {
+            setters = &it->second;
+          } else {
+            setters = FindAncestorFieldSetters(cur_frame, kFieldMaskPasswords);
+          }
+          if (!setters) {
+            return failVal();
+          }
+          if (op == 6) {
+            // isReady(): native form getters were captured pre-page-JS for this frame or an ancestor.
+            return CefV8Value::CreateBool(true);
+          }
+          // Copy cached handles by value before any ExecuteFunction call so synchronous frame detach /
+          // OnContextReleased erasing native_field_setters_[fkey] cannot invalidate the pointer.
+          const NativeFieldSetters local = *setters;
+          auto asciiLower = [](std::string s) -> std::string {
+            for (char& ch : s) {
+              if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch + ('a' - 'A'));
+            }
+            return s;
+          };
+          auto trimAscii = [](const std::string& s) -> std::string {
+            size_t b = 0, e = s.size();
+            while (b < e && (s[b] == ' ' || s[b] == '\t' || s[b] == '\r' || s[b] == '\n' || s[b] == '\f')) ++b;
+            while (e > b && (s[e - 1] == ' ' || s[e - 1] == '\t' || s[e - 1] == '\r' || s[e - 1] == '\n' || s[e - 1] == '\f')) --e;
+            return s.substr(b, e - b);
+          };
+          auto callStr = [&](CefRefPtr<CefV8Value> fn, CefRefPtr<CefV8Value> recv, const CefV8ValueList& fn_args, bool* ok) -> std::string {
+            *ok = false;
+            if (!fn || !recv || !recv->IsObject()) return std::string();
+            CefRefPtr<CefV8Value> r = fn->ExecuteFunction(recv, fn_args);
+            if (fn->HasException()) {
+              fn->ClearException();
+              return std::string();
+            }
+            if (!r) return std::string();
+            if (r->IsNull() || r->IsUndefined()) {
+              *ok = true;
+              return std::string();
+            }
+            if (!r->IsString()) return std::string();
+            *ok = true;
+            return r->GetStringValue().ToString();
+          };
+          auto callBool = [&](CefRefPtr<CefV8Value> fn, CefRefPtr<CefV8Value> recv, const CefV8ValueList& fn_args, bool* ok) -> bool {
+            *ok = false;
+            if (!fn || !recv || !recv->IsObject()) return false;
+            CefRefPtr<CefV8Value> r = fn->ExecuteFunction(recv, fn_args);
+            if (fn->HasException()) {
+              fn->ClearException();
+              return false;
+            }
+            if (!r || !r->IsBool()) return false;
+            *ok = true;
+            return r->GetBoolValue();
+          };
+          if (op == 0) {
+            // formOf(el)
+            bool tag_ok = false;
+            const std::string tag = callStr(local.el_tag_name, args[1], {}, &tag_ok);
+            if (!tag_ok) return CefV8Value::CreateNull();
+            CefRefPtr<CefV8Value> fg = nullptr;
+            if (tag == "INPUT") fg = local.inp_form;
+            else if (tag == "BUTTON") fg = local.btn_form;
+            else if (tag == "SELECT") fg = local.sel_form;
+            else if (tag == "TEXTAREA") fg = local.ta_form;
+            if (fg) {
+              CefRefPtr<CefV8Value> f = fg->ExecuteFunction(args[1], {});
+              if (fg->HasException()) {
+                fg->ClearException();
+                return CefV8Value::CreateNull();
+              }
+              return (f && f->IsObject()) ? f : CefV8Value::CreateNull();
+            }
+            CefRefPtr<CefV8Value> c = local.el_closest->ExecuteFunction(args[1], {CefV8Value::CreateString("form")});
+            if (local.el_closest->HasException()) {
+              local.el_closest->ClearException();
+              return CefV8Value::CreateNull();
+            }
+            return (c && c->IsObject()) ? c : CefV8Value::CreateNull();
+          }
+          if (op == 1) {
+            // submitDestination(form, button)
+            bool ftag_ok = false;
+            if (callStr(local.el_tag_name, args[1], {}, &ftag_ok) != "FORM" || !ftag_ok) {
+              return CefV8Value::CreateNull();
+            }
+            CefRefPtr<CefV8Value> btn = (args.size() >= 3 && args[2] && args[2]->IsObject()) ? args[2] : nullptr;
+            std::string btag;
+            if (btn) {
+              bool btag_ok = false;
+              btag = callStr(local.el_tag_name, btn, {}, &btag_ok);
+              if (!btag_ok || (btag != "BUTTON" && btag != "INPUT")) {
+                return CefV8Value::CreateNull();
+              }
+            }
+            auto readField = [&](const char* attr_name,
+                                 CefRefPtr<CefV8Value> form_getter,
+                                 CefRefPtr<CefV8Value> btn_getter,
+                                 CefRefPtr<CefV8Value> inp_getter,
+                                 bool* ok) -> std::string {
+              if (btn) {
+                bool has_ok = false;
+                const bool has = callBool(local.el_has_attr, btn, {CefV8Value::CreateString(attr_name)}, &has_ok);
+                if (!has_ok) {
+                  *ok = false;
+                  return std::string();
+                }
+                if (has) {
+                  return callStr(btag == "BUTTON" ? btn_getter : inp_getter, btn, {}, ok);
+                }
+              }
+              return callStr(form_getter, args[1], {}, ok);
+            };
+            bool ok1 = false, ok2 = false, ok3 = false, ok4 = false;
+            const std::string act = readField("formaction", local.form_action, local.btn_form_action, local.inp_form_action, &ok1);
+            const std::string met = readField("formmethod", local.form_method, local.btn_form_method, local.inp_form_method, &ok2);
+            std::string tgt = readField("formtarget", local.form_target, local.btn_form_target, local.inp_form_target, &ok3);
+            const std::string enc = readField("formenctype", local.form_enctype, local.btn_form_enctype, local.inp_form_enctype, &ok4);
+            if (!ok1 || !ok2 || !ok3 || !ok4) {
+              return CefV8Value::CreateNull();
+            }
+            if (tgt.empty()) {
+              CefRefPtr<CefV8Value> global = cur->GetGlobal();
+              CefRefPtr<CefV8Value> doc = global ? global->GetValue("document") : nullptr;
+              if (!doc || !doc->IsObject()) {
+                return CefV8Value::CreateNull();
+              }
+              CefRefPtr<CefV8Value> base_el =
+                  local.doc_query_selector->ExecuteFunction(doc, {CefV8Value::CreateString("base[target]")});
+              if (local.doc_query_selector->HasException()) {
+                local.doc_query_selector->ClearException();
+                return CefV8Value::CreateNull();
+              }
+              if (base_el && base_el->IsObject()) {
+                bool base_ok = false;
+                tgt = callStr(local.el_get_attr, base_el, {CefV8Value::CreateString("target")}, &base_ok);
+                if (!base_ok) {
+                  return CefV8Value::CreateNull();
+                }
+              }
+            }
+            std::string out;
+            out.reserve(act.size() + met.size() + tgt.size() + enc.size() + 3);
+            out.append(act);
+            out.push_back('\x01');
+            out.append(asciiLower(met));
+            out.push_back('\x01');
+            out.append(tgt);
+            out.push_back('\x01');
+            out.append(asciiLower(enc));
+            return CefV8Value::CreateString(out);
+          }
+          if (op == 2) {
+            // nativeClick(button)
+            bool tag_ok = false;
+            const std::string tag = callStr(local.el_tag_name, args[1], {}, &tag_ok);
+            if (!tag_ok || (tag != "BUTTON" && tag != "INPUT")) {
+              return CefV8Value::CreateBool(false);
+            }
+            CefRefPtr<CefV8Value> click_fn = local.html_click;
+            CefRefPtr<CefV8Value> r = click_fn->ExecuteFunction(args[1], {});
+            if (click_fn->HasException()) {
+              click_fn->ClearException();
+              return CefV8Value::CreateBool(false);
+            }
+            return CefV8Value::CreateBool(r != nullptr);
+          }
+          if (op == 3) {
+            // isSubmitControl(el)
+            bool tag_ok = false;
+            const std::string tag = callStr(local.el_tag_name, args[1], {}, &tag_ok);
+            if (!tag_ok || (tag != "BUTTON" && tag != "INPUT")) {
+              return CefV8Value::CreateBool(false);
+            }
+            bool prop_ok = false;
+            const std::string live_prop =
+                asciiLower(trimAscii(callStr(tag == "BUTTON" ? local.btn_type : local.inp_type, args[1], {}, &prop_ok)));
+            if (!prop_ok) {
+              return CefV8Value::CreateBool(false);
+            }
+            if (tag == "BUTTON") {
+              return CefV8Value::CreateBool(live_prop == "submit");
+            }
+            return CefV8Value::CreateBool(live_prop == "submit" || live_prop == "image");
+          }
+          if (op == 4) {
+            // queryControlsInRoot(form, selector) -> NodeList in exact DOM tree order using pre-page-JS getters.
+            if (args.size() < 3 || !args[2] || !args[2]->IsString()) {
+              return CefV8Value::CreateNull();
+            }
+            CefRefPtr<CefV8Value> root = local.node_get_root_node->ExecuteFunction(args[1], {});
+            if (local.node_get_root_node->HasException()) {
+              local.node_get_root_node->ClearException();
+              return CefV8Value::CreateNull();
+            }
+            if (!root || !root->IsObject()) {
+              return CefV8Value::CreateNull();
+            }
+            CefRefPtr<CefV8Value> nt = local.node_type->ExecuteFunction(root, {});
+            if (local.node_type->HasException()) {
+              local.node_type->ClearException();
+              return CefV8Value::CreateNull();
+            }
+            if (!nt || !nt->IsInt()) {
+              return CefV8Value::CreateNull();
+            }
+            const int node_type = nt->GetIntValue();
+            CefRefPtr<CefV8Value> qsa = nullptr;
+            if (node_type == 9) qsa = local.doc_query_selector_all;
+            else if (node_type == 11) qsa = local.frag_query_selector_all;
+            else if (node_type == 1) qsa = local.el_query_selector_all;
+            if (!qsa) {
+              return CefV8Value::CreateNull();
+            }
+            CefRefPtr<CefV8Value> list = qsa->ExecuteFunction(root, {args[2]});
+            if (qsa->HasException()) {
+              qsa->ClearException();
+              return CefV8Value::CreateNull();
+            }
+            return (list && list->IsObject()) ? list : CefV8Value::CreateNull();
+          }
+          if (op == 5) {
+            // nodeListLength(list) -> native NodeList.prototype.length integer (-1 on failure).
+            CefRefPtr<CefV8Value> len = local.node_list_length->ExecuteFunction(args[1], {});
+            if (local.node_list_length->HasException()) {
+              local.node_list_length->ClearException();
+              return CefV8Value::CreateInt(-1);
+            }
+            if (len && len->IsInt()) return len;
+            if (len && len->IsUInt()) return CefV8Value::CreateInt(static_cast<int>(len->GetUIntValue()));
+            return CefV8Value::CreateInt(-1);
+          }
+          if (op == 7) {
+            // isImageInput(el) -> true iff el is an <input type="image"> per pre-page-JS getters.
+            bool tag_ok = false;
+            const std::string tag = callStr(local.el_tag_name, args[1], {}, &tag_ok);
+            if (!tag_ok || tag != "INPUT") {
+              return CefV8Value::CreateBool(false);
+            }
+            bool prop_ok = false;
+            const std::string live_prop = asciiLower(trimAscii(callStr(local.inp_type, args[1], {}, &prop_ok)));
+            return CefV8Value::CreateBool(prop_ok && live_prop == "image");
+          }
+          return CefV8Value::CreateNull();
+        });
+    return CefV8Value::CreateFunction("dewNativeForm", handler);
+  }
+
+  // Evaluates dew-passwords / dew-autofill inside a lexical closure passing private C++ (__dewNativeRand,
+  // __dewNativePost, __dewNativeNorm, __dewNativeSet, __dewNativeFocus, __dewNativeVisibility, __dewNativeForm)
+  // before line 1 executes, without exposing any on window.
+  bool EvalFieldScript(CefRefPtr<CefV8Context> ctx,
+                       const std::string& fkey,
+                       const std::string& script_name,
+                       const std::string& source,
+                       CefRefPtr<CefV8Value>& ret,
+                       CefRefPtr<CefV8Exception>& exc) {
+    const std::string url = "dew-user-script://" + script_name;
+    if (script_name != "dew-passwords" && script_name != "dew-autofill") {
+      return ctx->Eval(source, url, 1, ret, exc) && !exc;
+    }
+    size_t start = 0;
+    while (start < source.size() &&
+           (source[start] == ' ' || source[start] == '\t' || source[start] == '\r' || source[start] == '\n')) {
+      ++start;
+    }
+    size_t end = source.size();
+    while (end > start &&
+           (source[end - 1] == ' ' || source[end - 1] == '\t' || source[end - 1] == '\r' ||
+            source[end - 1] == '\n' || source[end - 1] == ';')) {
+      --end;
+    }
+    if (end <= start) {
+      return false;
+    }
+    std::string wrapped;
+    wrapped.reserve((end - start) + 180);
+    wrapped.append("(function(__dewNativeRand,__dewNativePost,__dewNativeNorm,__dewNativeSet,__dewNativeFocus,__dewNativeVisibility,__dewNativeForm){return (");
+    wrapped.append(source, start, end - start);
+    wrapped.append(");})");
+    CefRefPtr<CefV8Value> factory;
+    if (!ctx->Eval(wrapped, url, 1, factory, exc) || exc || !factory || !factory->IsFunction()) {
+      return false;
+    }
+    const std::string channel = (script_name == "dew-passwords") ? "dew.passwords" : "dew.autofill";
+    CefRefPtr<CefV8Value> rand_fn = CreateNativeRandFn();
+    CefRefPtr<CefV8Value> post_fn = CreateNativeFieldPostFn(channel, fkey);
+    CefRefPtr<CefV8Value> norm_fn = (script_name == "dew-autofill") ? CreateNativeNormFn() : CefV8Value::CreateNull();
+    CefRefPtr<CefV8Value> set_fn = CreateNativeFieldSetFn(fkey);
+    CefRefPtr<CefV8Value> focus_fn = CreateNativeFieldFocusFn(fkey);
+    CefRefPtr<CefV8Value> vis_fn = CreateNativeFieldVisibilityFn(fkey);
+    CefRefPtr<CefV8Value> form_fn = (script_name == "dew-passwords") ? CreateNativeFieldFormFn(fkey) : CefV8Value::CreateNull();
+    ret = factory->ExecuteFunction(nullptr, {rand_fn, post_fn, norm_fn, set_fn, focus_fn, vis_fn, form_fn});
+    if (!ret || factory->HasException()) {
+      exc = factory->GetException();
+      factory->ClearException();
+      return false;
+    }
+    return true;
+  }
+
   CefRefPtr<Bridge> EnsureDewBridge(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) {
-    CefRefPtr<Bridge> bridge = new Bridge();
+    const std::string fkey = frame ? frame->GetIdentifier().ToString() : std::string();
+    const std::string sec_origin = LookupContextSecurityOrigin(fkey, context);
+    CefRefPtr<Bridge> bridge = new Bridge(sec_origin);
     CefRefPtr<CefV8Value> global = context->GetGlobal();
     if (global && global->HasValue("dew")) {
       return bridge;
@@ -5943,7 +8227,10 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     return bridge;
   }
 
-  bool IsZeroJSSubframeEligible(int browser_id, const std::string& frame_key, const std::string& url) const {
+  bool IsZeroJSSubframeEligible(int browser_id,
+                                const std::string& frame_key,
+                                const std::string& url,
+                                const std::string& sec_origin) const {
     static const bool kMediaEager = getenv("DEW_MEDIA_EAGER") != nullptr;
     if (kMediaEager || eager_fields_on_context_created_.find(frame_key) != eager_fields_on_context_created_.end()) {
       return false;
@@ -5969,7 +8256,8 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     }
     if (d.scripts) {
       for (const auto& s : *d.scripts) {
-        if (SkipScript(s.name) || !ScriptApplies(s, parsed_url, is_http_or_https, /*is_main=*/false)) {
+        if (SkipScript(s.name) ||
+            !FieldScriptApplies(s, url, parsed_url, is_http_or_https, sec_origin, /*is_main=*/false)) {
           continue;
         }
         if (NativeBrokenLinkRepairActive() && s.name == "dew-broken-link-repair") {
@@ -5984,7 +8272,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     return true;
   }
 
-  PendingFields CollectSubframeFields(int browser_id, const std::string& url) const {
+  PendingFields CollectSubframeFields(int browser_id, const std::string& url, const std::string& sec_origin) const {
     PendingFields pf;
     auto it = browsers_.find(browser_id);
     if (it == browsers_.end() || !it->second.scripts) {
@@ -5993,7 +8281,8 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     const ParsedURLParts parsed_url = ParseURLView(url);
     const bool is_http_or_https = parsed_url.valid && (parsed_url.scheme == "http" || parsed_url.scheme == "https");
     for (const auto& s : *it->second.scripts) {
-      if (SkipScript(s.name) || !ScriptApplies(s, parsed_url, is_http_or_https, /*is_main=*/false)) {
+      if (SkipScript(s.name) ||
+          !FieldScriptApplies(s, url, parsed_url, is_http_or_https, sec_origin, /*is_main=*/false)) {
         continue;
       }
       if (s.start && s.prelude == kFieldsPrelude && s.prelude_source) {
@@ -6006,17 +8295,402 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     return pf;
   }
 
-  static void InvokeEngineWakeInContext(CefRefPtr<CefV8Context> ctx) {
-    if (!ctx || !ctx->IsValid() || !ctx->Enter()) {
+  void EraseDeferredSubframeWake(std::string fkey) {
+    uint64_t hi = 0, lo = 0;
+    if (ParseFrameTokenHex(fkey, &hi, &lo)) {
+      deferred_wake_tokens_.erase(FrameTokenKey{hi, lo});
+    }
+    deferred_subframe_wakes_.erase(fkey);
+  }
+
+  std::pair<uint64_t, bool> SetDeferredSubframeWake(const std::string& fkey, int browser_id) {
+    auto [wit, inserted] =
+        deferred_subframe_wakes_.emplace(fkey, DeferredSubframeWake{browser_id, ++next_deferred_wake_gen_});
+    if (inserted) {
+      uint64_t hi = 0, lo = 0;
+      if (ParseFrameTokenHex(fkey, &hi, &lo)) {
+        deferred_wake_tokens_[FrameTokenKey{hi, lo}] = fkey;
+      }
+    }
+    return {wit->second.gen, inserted};
+  }
+
+  void SetPendingFields(const std::string& fkey, PendingFields pf, bool keep_hooks = false) {
+    if (!keep_hooks) {
+      EraseFieldsHooks(fkey);
+    }
+    pending_fields_[fkey] = std::move(pf);
+    uint64_t hi = 0, lo = 0;
+    if (ParseFrameTokenHex(fkey, &hi, &lo)) {
+      pending_fields_tokens_[FrameTokenKey{hi, lo}] = fkey;
+    }
+  }
+
+  void ErasePendingFields(std::string fkey) {
+    uint64_t hi = 0, lo = 0;
+    if (ParseFrameTokenHex(fkey, &hi, &lo)) {
+      pending_fields_tokens_.erase(FrameTokenKey{hi, lo});
+    }
+    pending_fields_.erase(fkey);
+  }
+
+  void SetNoFieldScripts(const std::string& fkey, CefRefPtr<CefV8Context> ctx, int version) {
+    no_field_scripts_[fkey] = EmptySubframeFields{std::move(ctx), version};
+    uint64_t hi = 0, lo = 0;
+    if (ParseFrameTokenHex(fkey, &hi, &lo)) {
+      no_field_scripts_tokens_[FrameTokenKey{hi, lo}] = fkey;
+    }
+  }
+
+  void EraseNoFieldScripts(std::string fkey) {
+    uint64_t hi = 0, lo = 0;
+    if (ParseFrameTokenHex(fkey, &hi, &lo)) {
+      no_field_scripts_tokens_.erase(FrameTokenKey{hi, lo});
+    }
+    no_field_scripts_.erase(fkey);
+  }
+
+  struct FieldsHooks {
+    CefRefPtr<CefV8Context> context;
+    CefRefPtr<CefV8Value> bootstrap_rebind;
+    CefRefPtr<CefV8Value> bootstrap_wake;
+    CefRefPtr<CefV8Value> bootstrap_arm;
+    CefRefPtr<CefV8Value> fields_obj;
+    CefRefPtr<CefV8Value> fields_rebind;
+    CefRefPtr<CefV8Value> fields_wake;
+    CefRefPtr<CefV8Value> passwords_obj;
+    CefRefPtr<CefV8Value> passwords_rebind;
+    CefRefPtr<CefV8Value> passwords_focus;
+    CefRefPtr<CefV8Value> passwords_dispatch;
+    CefRefPtr<CefV8Value> passwords_stream_ok;
+    CefRefPtr<CefV8Value> passwords_agent_stream;
+    CefRefPtr<CefV8Value> passwords_repost;
+    CefRefPtr<CefV8Value> autofill_obj;
+    CefRefPtr<CefV8Value> autofill_rebind;
+    CefRefPtr<CefV8Value> autofill_focus;
+    CefRefPtr<CefV8Value> autofill_dispatch;
+    CefRefPtr<CefV8Value> autofill_stream_ok;
+    CefRefPtr<CefV8Value> autofill_repost;
+    uint64_t stream_gen = 1;
+    bool installing = false;
+    // Renderer-owned 128-bit document-stream nonce (never exposed to page JS; rotated on RebindFieldsForFrame).
+    std::string doc_stream_nonce;
+    // Outgoing nonce held briefly during RebindFieldsForFrame so retiring submit/reset captures match the old binding.
+    std::string retiring_doc_nonce;
+    std::string native_stream_token;
+    CefRefPtr<CefV8Value> stream_doc_el;
+    CefRefPtr<CefV8Value> autofill_stream_doc_el;
+  };
+
+  static bool IsKnownFieldScript(const std::string& name) {
+    return name == kFieldsPrelude || name == "dew-passwords" || name == "dew-autofill";
+  }
+
+  FieldsHooks& EnsureFieldsHooks(const std::string& fkey, CefRefPtr<CefV8Context> ctx) {
+    auto it = fields_hooks_.find(fkey);
+    if (it == fields_hooks_.end() || !it->second.context || !it->second.context->IsSame(ctx)) {
+      FieldsHooks fresh;
+      fresh.context = ctx;
+      fresh.doc_stream_nonce = NativeRandomHex(16);
+      it = fields_hooks_.insert_or_assign(fkey, std::move(fresh)).first;
+    } else if (it->second.doc_stream_nonce.empty()) {
+      it->second.doc_stream_nonce = NativeRandomHex(16);
+    }
+    uint64_t hi = 0, lo = 0;
+    if (ParseFrameTokenHex(fkey, &hi, &lo)) {
+      fields_hooks_tokens_[FrameTokenKey{hi, lo}] = fkey;
+    }
+    return it->second;
+  }
+
+  // Reads the private callback tuple returned as a fresh JS array literal `[api, rebind, ...]` (constructed via
+  // CreateDataProperty without calling Object.freeze or Array.prototype accessors, immune to pre-install page JS).
+  void CaptureFieldScriptHooks(const std::string& fkey,
+                               CefRefPtr<CefV8Context> ctx,
+                               const std::string& name,
+                               CefRefPtr<CefV8Value> ret) {
+    if (!ctx || !ctx->IsValid() || !ret || !ret->IsArray()) {
       return;
     }
-    CefRefPtr<CefV8Value> global = ctx->GetGlobal();
-    CefRefPtr<CefV8Value> fields = global ? global->GetValue("__dewFields") : nullptr;
-    CefRefPtr<CefV8Value> wake = (fields && fields->IsObject()) ? fields->GetValue("engineWake") : nullptr;
-    if (wake && wake->IsFunction()) {
-      wake->ExecuteFunction(fields, {});
+    const int len = ret->GetArrayLength();
+    FieldsHooks& h = EnsureFieldsHooks(fkey, ctx);
+    if (name == kFieldsPrelude && len >= 3) {
+      h.fields_obj = ret->GetValue(0);
+      CefRefPtr<CefV8Value> rb = ret->GetValue(1);
+      if (rb && rb->IsFunction()) {
+        h.fields_rebind = rb;
+      }
+      CefRefPtr<CefV8Value> wk = ret->GetValue(2);
+      if (wk && wk->IsFunction()) {
+        h.fields_wake = wk;
+      }
+    } else if (name == "dew-passwords" && len >= 8) {
+      h.passwords_obj = ret->GetValue(0);
+      CefRefPtr<CefV8Value> rb = ret->GetValue(1);
+      if (rb && rb->IsFunction()) {
+        h.passwords_rebind = rb;
+      }
+      CefRefPtr<CefV8Value> fa = ret->GetValue(2);
+      if (fa && fa->IsFunction()) {
+        h.passwords_focus = fa;
+      }
+      CefRefPtr<CefV8Value> dp = ret->GetValue(3);
+      if (dp && dp->IsFunction()) {
+        h.passwords_dispatch = dp;
+      }
+      CefRefPtr<CefV8Value> ok = ret->GetValue(4);
+      if (ok && ok->IsFunction()) {
+        h.passwords_stream_ok = ok;
+      }
+      CefRefPtr<CefV8Value> as = ret->GetValue(5);
+      if (as && as->IsFunction()) {
+        h.passwords_agent_stream = as;
+      }
+      CefRefPtr<CefV8Value> sr = ret->GetValue(6);
+      CefRefPtr<CefV8Value> rp = ret->GetValue(7);
+      if (rp && rp->IsFunction()) {
+        h.passwords_repost = rp;
+      }
+      if (sr && sr->IsFunction()) {
+        sr->ExecuteFunction(nullptr, {CreateNativeRandFn()});
+      }
+      RecordFieldStreamDocEl(fkey, ctx, /*is_passwords=*/true);
+    } else if (name == "dew-autofill" && len >= 7) {
+      h.autofill_obj = ret->GetValue(0);
+      CefRefPtr<CefV8Value> rb = ret->GetValue(1);
+      if (rb && rb->IsFunction()) {
+        h.autofill_rebind = rb;
+      }
+      CefRefPtr<CefV8Value> fa = ret->GetValue(2);
+      if (fa && fa->IsFunction()) {
+        h.autofill_focus = fa;
+      }
+      CefRefPtr<CefV8Value> dp = ret->GetValue(3);
+      if (dp && dp->IsFunction()) {
+        h.autofill_dispatch = dp;
+      }
+      CefRefPtr<CefV8Value> ok = ret->GetValue(4);
+      if (ok && ok->IsFunction()) {
+        h.autofill_stream_ok = ok;
+      }
+      CefRefPtr<CefV8Value> sr = ret->GetValue(5);
+      CefRefPtr<CefV8Value> rp = ret->GetValue(6);
+      if (rp && rp->IsFunction()) {
+        h.autofill_repost = rp;
+      }
+      if (sr && sr->IsFunction()) {
+        sr->ExecuteFunction(nullptr, {CreateNativeRandFn()});
+      }
+      RecordFieldStreamDocEl(fkey, ctx, /*is_passwords=*/false);
     }
-    ctx->Exit();
+  }
+
+  bool HasFieldScriptHook(const std::string& fkey, CefRefPtr<CefV8Context> ctx, const std::string& name) const {
+    auto it = fields_hooks_.find(fkey);
+    if (it == fields_hooks_.end() || !it->second.context || !ctx || !it->second.context->IsSame(ctx)) {
+      return false;
+    }
+    if (name == kFieldsPrelude) {
+      return it->second.fields_rebind != nullptr && it->second.fields_wake != nullptr;
+    }
+    if (name == "dew-passwords") {
+      return it->second.passwords_rebind != nullptr && it->second.passwords_dispatch != nullptr;
+    }
+    if (name == "dew-autofill") {
+      return it->second.autofill_rebind != nullptr && it->second.autofill_dispatch != nullptr;
+    }
+    return false;
+  }
+
+  bool HasAnyFieldHooks(const std::string& fkey, CefRefPtr<CefV8Context> ctx) const {
+    auto it = fields_hooks_.find(fkey);
+    if (it == fields_hooks_.end() || !it->second.context || !ctx || !it->second.context->IsSame(ctx)) {
+      return false;
+    }
+    const FieldsHooks& h = it->second;
+    return h.bootstrap_rebind != nullptr || h.bootstrap_wake != nullptr || h.fields_rebind != nullptr ||
+           h.fields_wake != nullptr || h.passwords_rebind != nullptr || h.autofill_rebind != nullptr;
+  }
+
+  void ClearBootstrapHooks(const std::string& fkey, CefRefPtr<CefV8Context> ctx) {
+    auto it = fields_hooks_.find(fkey);
+    if (it != fields_hooks_.end() && it->second.context && ctx && it->second.context->IsSame(ctx)) {
+      it->second.bootstrap_rebind = nullptr;
+      it->second.bootstrap_wake = nullptr;
+      it->second.bootstrap_arm = nullptr;
+    }
+  }
+
+  void RemovePendingSubmitReply(const std::string& fkey, PendingSubmitReply* raw) {
+    auto it = pending_submit_replies_.find(fkey);
+    if (it == pending_submit_replies_.end()) {
+      return;
+    }
+    auto& vec = it->second;
+    vec.erase(std::remove_if(vec.begin(), vec.end(),
+                             [raw](const std::shared_ptr<PendingSubmitReply>& p) { return !p || p.get() == raw; }),
+              vec.end());
+    if (vec.empty()) {
+      pending_submit_replies_.erase(it);
+    }
+  }
+
+  void FlushPendingSubmitReplies(const std::string& fkey, CefRefPtr<CefV8Context> matching_ctx = nullptr) {
+    auto it = pending_submit_replies_.find(fkey);
+    if (it == pending_submit_replies_.end()) {
+      return;
+    }
+    std::vector<std::shared_ptr<PendingSubmitReply>> to_flush;
+    auto& vec = it->second;
+    for (auto vit = vec.begin(); vit != vec.end();) {
+      if (!*vit) {
+        vit = vec.erase(vit);
+      } else if (!matching_ctx || ((*vit)->context && (*vit)->context->IsSame(matching_ctx))) {
+        to_flush.push_back(*vit);
+        vit = vec.erase(vit);
+      } else {
+        ++vit;
+      }
+    }
+    if (vec.empty()) {
+      pending_submit_replies_.erase(it);
+    }
+    for (auto& p : to_flush) {
+      p->Send(false, true);
+    }
+  }
+
+  void EraseFieldsHooks(std::string fkey) {
+    FlushPendingSubmitReplies(fkey);
+    uint64_t hi = 0, lo = 0;
+    if (ParseFrameTokenHex(fkey, &hi, &lo)) {
+      const FrameTokenKey key{hi, lo};
+      fields_hooks_tokens_.erase(key);
+      pending_nested_resets_.erase(key);
+      deferred_form_reset_gen_.erase(key);
+    }
+    fields_hooks_.erase(fkey);
+  }
+
+  void BeginFieldsInstall(const std::string& fkey, CefRefPtr<CefV8Context> ctx) {
+    FieldsHooks& h = EnsureFieldsHooks(fkey, ctx);
+    h.installing = true;
+    uint64_t hi = 0, lo = 0;
+    if (ParseFrameTokenHex(fkey, &hi, &lo)) {
+      const FrameTokenKey key{hi, lo};
+      installing_fields_.insert(key);
+      intervening_install_resets_.erase(key);
+    }
+  }
+
+  void EndFieldsInstall(const std::string& fkey, CefRefPtr<CefV8Context> ctx, bool keep_hooks) {
+    auto hit = fields_hooks_.find(fkey);
+    if (hit != fields_hooks_.end()) {
+      hit->second.installing = false;
+    }
+    bool had_intervening_reset = false;
+    uint64_t hi = 0, lo = 0;
+    if (ParseFrameTokenHex(fkey, &hi, &lo)) {
+      const FrameTokenKey key{hi, lo};
+      installing_fields_.erase(key);
+      had_intervening_reset = intervening_install_resets_.erase(key) > 0;
+    }
+    if (!keep_hooks) {
+      EraseFieldsHooks(fkey);
+    } else if (had_intervening_reset && ctx && ctx->IsValid()) {
+      (void)RebindFieldsForFrame(fkey);
+    }
+  }
+
+  void NotifyActiveFocusInEnteredContext(const std::string& fkey,
+                                         CefRefPtr<CefV8Context> ctx,
+                                         bool notify_passwords = true,
+                                         bool notify_autofill = true) {
+    if (!ctx || !ctx->IsValid()) {
+      return;
+    }
+    auto it = fields_hooks_.find(fkey);
+    if (it == fields_hooks_.end() || !it->second.context || !it->second.context->IsSame(ctx)) {
+      return;
+    }
+    FieldsHooks h = it->second;
+    if (notify_passwords && h.passwords_focus && h.passwords_focus->IsFunction()) {
+      h.passwords_focus->ExecuteFunction(h.passwords_obj, {});
+    }
+    if (notify_autofill && h.autofill_focus && h.autofill_focus->IsFunction()) {
+      h.autofill_focus->ExecuteFunction(h.autofill_obj, {});
+    }
+  }
+
+  bool RebindFieldsForFrame(const std::string& fkey) {
+    auto it = fields_hooks_.find(fkey);
+    if (it == fields_hooks_.end()) {
+      return false;
+    }
+    it->second.stream_gen++;
+    it->second.retiring_doc_nonce = it->second.doc_stream_nonce;
+    it->second.doc_stream_nonce = NativeRandomHex(16);
+    it->second.native_stream_token.clear();
+    it->second.stream_doc_el = nullptr;
+    it->second.autofill_stream_doc_el = nullptr;
+    const uint64_t new_gen = it->second.stream_gen;
+    FieldsHooks h = it->second;
+    if (!h.context || !h.context->IsValid() || !h.context->Enter()) {
+      it->second.retiring_doc_nonce.clear();
+      return false;
+    }
+    bool rebound_any = false;
+    if (h.bootstrap_rebind && h.bootstrap_rebind->IsFunction()) {
+      rebound_any = true;
+      h.bootstrap_rebind->ExecuteFunction(nullptr, {});
+    }
+    if (h.fields_rebind && h.fields_rebind->IsFunction()) {
+      rebound_any = true;
+      h.fields_rebind->ExecuteFunction(h.fields_obj, {});
+    }
+    if (h.passwords_rebind && h.passwords_rebind->IsFunction()) {
+      rebound_any = true;
+      h.passwords_rebind->ExecuteFunction(h.passwords_obj, {});
+    }
+    if (h.autofill_rebind && h.autofill_rebind->IsFunction()) {
+      rebound_any = true;
+      h.autofill_rebind->ExecuteFunction(h.autofill_obj, {});
+    }
+    h.context->Exit();
+    auto after = fields_hooks_.find(fkey);
+    if (after != fields_hooks_.end() && after->second.stream_gen == new_gen) {
+      after->second.retiring_doc_nonce.clear();
+    }
+    return rebound_any;
+  }
+
+  void InvokeEngineWakeForFrame(const std::string& fkey, CefRefPtr<CefV8Context> ctx, bool already_entered = false) {
+    auto it = fields_hooks_.find(fkey);
+    if (it == fields_hooks_.end() || !it->second.context || !it->second.context->IsValid()) {
+      return;
+    }
+    if (ctx && !it->second.context->IsSame(ctx)) {
+      return;
+    }
+    FieldsHooks h = it->second;
+    // While any sibling field script is still pending (e.g. partial install failure), prioritize bootstrap_wake so
+    // future engine wakes retry installing the missing script rather than waking only FieldDetector.
+    const bool has_pending = pending_fields_.find(fkey) != pending_fields_.end();
+    CefRefPtr<CefV8Value> fn =
+        (has_pending && h.bootstrap_wake && h.bootstrap_wake->IsFunction())
+            ? h.bootstrap_wake
+            : (h.fields_wake ? h.fields_wake : h.bootstrap_wake);
+    CefRefPtr<CefV8Value> receiver = (fn == h.fields_wake) ? h.fields_obj : nullptr;
+    if (!fn || !fn->IsFunction()) {
+      return;
+    }
+    if (!already_entered && !h.context->Enter()) {
+      return;
+    }
+    fn->ExecuteFunction(receiver, {});
+    if (!already_entered) {
+      h.context->Exit();
+    }
   }
 
   bool ArmSubframeFields(int browser_id, CefRefPtr<CefFrame> frame, const char* reason, bool replay_focusin) {
@@ -6024,7 +8698,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       return false;
     }
     const std::string fkey = frame->GetIdentifier().ToString();
-    deferred_subframe_wakes_.erase(fkey);
+    EraseDeferredSubframeWake(fkey);
     CefRefPtr<CefV8Context> ctx = frame->GetV8Context();
     if (!ctx || !ctx->IsValid()) {
       return false;
@@ -6034,7 +8708,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     if (armed_it != armed_subframe_fields_.end() && armed_it->second && armed_it->second->IsValid() &&
         armed_it->second->IsSame(ctx)) {
       if (reason && strcmp(reason, "engine") == 0) {
-        InvokeEngineWakeInContext(ctx);
+        InvokeEngineWakeForFrame(fkey, ctx);
       }
       return true;
     }
@@ -6051,9 +8725,10 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     }
     // Check applicable field scripts BEFORE walking ancestors or sending dew.armAncestors so a frame with no field
     // scripts never wakes ancestors or sends cross-process IPCs on repeated focus/click events.
-    PendingFields pf = CollectSubframeFields(browser_id, frame->GetURL().ToString());
+    const std::string sec_origin = LookupContextSecurityOrigin(fkey, ctx);
+    PendingFields pf = CollectSubframeFields(browser_id, frame->GetURL().ToString(), sec_origin);
     if (pf.scripts.empty()) {
-      no_field_scripts_[fkey] = EmptySubframeFields{ctx, scripts_version};
+      SetNoFieldScripts(fkey, ctx, scripts_version);
       return false;
     }
     const bool is_ancestor_relay = reason && strcmp(reason, "ancestor") == 0;
@@ -6087,36 +8762,33 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     arming_subframe_fields_.insert(fkey);
     const bool is_engine = reason && strcmp(reason, "engine") == 0;
     CefRefPtr<CefV8Value> global = ctx->GetGlobal();
-    const bool had_fields_before = global && global->HasValue("__dewFields");
+    const bool had_fields_before = HasFieldScriptHook(fkey, ctx, kFieldsPrelude);
+    const bool had_pw_before = HasFieldScriptHook(fkey, ctx, "dew-passwords");
+    const bool had_af_before = HasFieldScriptHook(fkey, ctx, "dew-autofill");
     (void)EnsureDewBridge(browser, frame, ctx);
     if (global) {
       global->SetValue("__dewFieldsLateReason", CefV8Value::CreateString(reason ? reason : ""), V8_PROPERTY_ATTRIBUTE_DONTENUM);
       global->SetValue("__dewFieldsPendingWakes", CefV8Value::CreateInt(is_engine ? 1 : 0), V8_PROPERTY_ATTRIBUTE_DONTENUM);
     }
-    const bool ok = EvaluatePendingFields(ctx, pf);
+    BeginFieldsInstall(fkey, ctx);
+    const EvalFieldsResult res = EvaluatePendingFields(fkey, ctx, pf);
     if (global) {
       global->DeleteValue("__dewFieldsLateReason");
       global->DeleteValue("__dewFieldsPendingWakes");
     }
-    if (ok) {
+    EndFieldsInstall(fkey, ctx, res.any_installed || HasAnyFieldHooks(fkey, ctx));
+    if (res.all_ok) {
       armed_subframe_fields_[fkey] = ctx;
-      if (replay_focusin) {
-        CefRefPtr<CefV8Value> ret;
-        CefRefPtr<CefV8Exception> exc;
-        ctx->Eval("if(document.activeElement){document.activeElement.dispatchEvent(new FocusEvent('focusin',{bubbles:true}));}",
-                  "", 1, ret, exc);
-      }
     }
-    if (is_engine && had_fields_before && global) {
-      CefRefPtr<CefV8Value> fields = global->GetValue("__dewFields");
-      CefRefPtr<CefV8Value> wake = (fields && fields->IsObject()) ? fields->GetValue("engineWake") : nullptr;
-      if (wake && wake->IsFunction()) {
-        wake->ExecuteFunction(fields, {});
-      }
+    if (res.any_installed && replay_focusin) {
+      NotifyActiveFocusInEnteredContext(fkey, ctx, !had_pw_before, !had_af_before);
+    }
+    if (is_engine && had_fields_before) {
+      InvokeEngineWakeForFrame(fkey, ctx, /*already_entered=*/true);
     }
     arming_subframe_fields_.erase(fkey);
     ctx->Exit();
-    return ok;
+    return res.all_ok;
   }
 
   void ArmFrameMedia(int browser_id, CefRefPtr<CefFrame> frame, bool drm_watch) {
@@ -6178,7 +8850,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     if (bit != browsers_.end() && bit->second.shown == 0) {
       return;
     }
-    deferred_subframe_wakes_.erase(wit);
+    EraseDeferredSubframeWake(fkey);
     CefRefPtr<CefBrowser> browser = FirstLiveBrowser(browser_id);
     CefRefPtr<CefFrame> frame = browser ? browser->GetFrameByIdentifier(fkey) : nullptr;
     if (browser && frame && frame->IsValid() && !frame->IsMain() && !RunsWithoutDewAtLoadStart(browser, frame)) {
@@ -6203,7 +8875,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       }
     }
     for (const std::string& fkey : ready) {
-      deferred_subframe_wakes_.erase(fkey);
+      EraseDeferredSubframeWake(fkey);
       CefRefPtr<CefFrame> frame = browser->GetFrameByIdentifier(fkey);
       if (frame && frame->IsValid() && !frame->IsMain() && !RunsWithoutDewAtLoadStart(browser, frame)) {
         ArmSubframeFields(browser_id, frame, "engine", /*replay_focusin=*/false);
@@ -6212,6 +8884,90 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     for (const auto& item : still_loading) {
       ScheduleDeferredSubframeWakeTimer(browser_id, item.first, item.second);
     }
+  }
+
+  class DeferredFormResetTask : public CefTask {
+   public:
+    DeferredFormResetTask(CefRefPtr<HelperApp> app, uint64_t hi, uint64_t lo, uint64_t gen)
+        : app_(std::move(app)), hi_(hi), lo_(lo), gen_(gen) {}
+    void Execute() override {
+      if (app_) {
+        app_->FlushDeferredFormReset(hi_, lo_, gen_);
+      }
+    }
+
+   private:
+    CefRefPtr<HelperApp> app_;
+    uint64_t hi_;
+    uint64_t lo_;
+    uint64_t gen_;
+    IMPLEMENT_REFCOUNTING(DeferredFormResetTask);
+  };
+
+  void FlushDeferredFormReset(uint64_t hi, uint64_t lo, uint64_t gen) {
+    const FrameTokenKey key{hi, lo};
+    auto it = deferred_form_reset_gen_.find(key);
+    if (it == deferred_form_reset_gen_.end() || it->second != gen) {
+      return;
+    }
+    deferred_form_reset_gen_.erase(it);
+    if (pending_nested_resets_.erase(key) > 0) {
+      OnNativeFormReset(hi, lo);
+    }
+  }
+
+  void OnNativeFormReset(uint64_t hi, uint64_t lo) {
+    const FrameTokenKey key{hi, lo};
+    if (auto dit = deferred_wake_tokens_.find(key); dit != deferred_wake_tokens_.end()) {
+      deferred_subframe_wakes_.erase(dit->second);
+      deferred_wake_tokens_.erase(dit);
+    }
+    if (auto nit = no_field_scripts_tokens_.find(key); nit != no_field_scripts_tokens_.end()) {
+      no_field_scripts_.erase(nit->second);
+      no_field_scripts_tokens_.erase(nit);
+    }
+    if (installing_fields_.find(key) != installing_fields_.end()) {
+      intervening_install_resets_.insert(key);
+    }
+    if (!active_form_resets_.insert(key).second) {
+      pending_nested_resets_.insert(key);
+      return;
+    }
+    deferred_form_reset_gen_.erase(key);
+    // Rebind synchronously at the end of Document::open() (after Blink erased all Document and Window listeners and
+    // before caller JS resumes) using only helper-owned V8 callback handles captured when Dew's own scripts installed
+    // (never probing page-accessible properties and never invoking page code in "Run without Dew"). If page JS
+    // re-entered Document::open() during rebind(), run again (up to 4 synchronous passes, then continue on a
+    // generation-checked task if a finite nested reset is still pending).
+    for (int attempt = 0; attempt < 4; ++attempt) {
+      pending_nested_resets_.erase(key);
+      auto hit = fields_hooks_tokens_.find(key);
+      if (hit == fields_hooks_tokens_.end()) {
+        break;
+      }
+      const std::string fkey = hit->second;
+      int browser_id = -1;
+      CefRefPtr<CefFrame> reset_frame = LookupFrame(hi, lo, &browser_id);
+      if (reset_frame) {
+        if (CefRefPtr<CefBrowser> b = FirstLiveBrowser(browser_id); b && RunsWithoutDewAtLoadStart(b, reset_frame)) {
+          EraseFieldsHooks(fkey);
+          ErasePendingFields(fkey);
+          break;
+        }
+      }
+      if (!RebindFieldsForFrame(fkey)) {
+        break;
+      }
+      if (pending_nested_resets_.find(key) == pending_nested_resets_.end()) {
+        break;
+      }
+    }
+    if (pending_nested_resets_.find(key) != pending_nested_resets_.end()) {
+      const uint64_t gen = ++next_form_reset_task_gen_;
+      deferred_form_reset_gen_[key] = gen;
+      CefPostTask(TID_RENDERER, new DeferredFormResetTask(this, hi, lo, gen));
+    }
+    active_form_resets_.erase(key);
   }
 
   void OnNativeFormWake(uint64_t hi, uint64_t lo) {
@@ -6231,7 +8987,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       if (armed_it != armed_subframe_fields_.end() && armed_it->second && armed_it->second->IsValid()) {
         CefRefPtr<CefV8Context> ctx = frame->GetV8Context();
         if (ctx && ctx->IsValid() && armed_it->second->IsSame(ctx)) {
-          InvokeEngineWakeInContext(ctx);
+          InvokeEngineWakeForFrame(fkey, ctx);
           return;
         }
       }
@@ -6239,17 +8995,16 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       const bool hidden = bit != browsers_.end() && bit->second.shown == 0;
       const bool loading = loading_subframes_.find(fkey) != loading_subframes_.end();
       if (hidden || loading) {
-        auto [wit, inserted] =
-            deferred_subframe_wakes_.emplace(fkey, DeferredSubframeWake{browser_id, ++next_deferred_wake_gen_});
+        const auto [gen, inserted] = SetDeferredSubframeWake(fkey, browser_id);
         if (inserted && loading && !hidden) {
-          ScheduleDeferredSubframeWakeTimer(browser_id, fkey, wit->second.gen);
+          ScheduleDeferredSubframeWakeTimer(browser_id, fkey, gen);
         }
         return;
       }
       ArmSubframeFields(browser_id, frame, "engine", /*replay_focusin=*/false);
       return;
     }
-    InvokeEngineWakeInContext(frame->GetV8Context());
+    InvokeEngineWakeForFrame(fkey, frame->GetV8Context());
   }
 
   void OnNativeTrustedInput(uint64_t hi, uint64_t lo) {
@@ -6366,6 +9121,10 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
           (cit != context_created_.end() && cit->second && cit->second->IsValid())
               ? RunsWithoutDew(browser, frame, cit->second)
               : RunsWithoutDewAtLoadStart(browser, frame);
+      if (without_dew) {
+        EraseFieldsHooks(fkey);
+        ErasePendingFields(fkey);
+      }
       PushFrameNativeHooks(browser, frame, without_dew);
     }
   }
@@ -6433,7 +9192,15 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
   std::map<std::string, KeeperArm> keeper_arms_;
   std::map<std::string, CefRefPtr<CefV8Context>> pending_colors_;
   std::map<std::string, PendingFields> pending_fields_;
+  std::unordered_map<FrameTokenKey, std::string, FrameTokenKeyHash> pending_fields_tokens_;
   std::map<std::string, CefRefPtr<CefV8Context>> context_created_;
+  // Committed HTML security origin (`window.origin`) captured per frame in OnContextCreated / SetUpKeptWindowDocument
+  // before any page script executes (empty for opaque sandboxed documents and non-http(s) origins).
+  struct ContextOrigin {
+    CefRefPtr<CefV8Context> context;
+    std::string origin;
+  };
+  std::map<std::string, ContextOrigin> context_security_origins_;
   // Per main frame, the main world made for its initial empty document, until the frame's next commit
   // (OnContextCreated, SetUpKeptWindowDocument): its context and the bridge its `window.dew` calls.
   struct InitialEmptyWindow {
@@ -6450,6 +9217,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     int version = -1;
   };
   std::map<std::string, EmptySubframeFields> no_field_scripts_;
+  std::unordered_map<FrameTokenKey, std::string, FrameTokenKeyHash> no_field_scripts_tokens_;
   std::set<std::string> loading_subframes_;
   size_t subframe_cache_prune_at_ = 256;
   struct DeferredSubframeWake {
@@ -6457,6 +9225,17 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     uint64_t gen = 0;
   };
   std::map<std::string, DeferredSubframeWake> deferred_subframe_wakes_;  // frame_key → (browser_id, generation)
+  std::unordered_map<FrameTokenKey, std::string, FrameTokenKeyHash> deferred_wake_tokens_;
+  std::map<std::string, NativeFieldSetters> native_field_setters_;
+  std::map<std::string, FieldsHooks> fields_hooks_;
+  std::unordered_map<std::string, std::vector<std::shared_ptr<PendingSubmitReply>>> pending_submit_replies_;
+  std::unordered_map<FrameTokenKey, std::string, FrameTokenKeyHash> fields_hooks_tokens_;
+  std::unordered_set<FrameTokenKey, FrameTokenKeyHash> active_form_resets_;
+  std::unordered_set<FrameTokenKey, FrameTokenKeyHash> pending_nested_resets_;
+  std::unordered_set<FrameTokenKey, FrameTokenKeyHash> installing_fields_;
+  std::unordered_set<FrameTokenKey, FrameTokenKeyHash> intervening_install_resets_;
+  std::unordered_map<FrameTokenKey, uint64_t, FrameTokenKeyHash> deferred_form_reset_gen_;
+  uint64_t next_form_reset_task_gen_ = 0;
   uint64_t next_deferred_wake_gen_ = 0;
   int arm_ancestors_req_id_ = 0;
   struct FrameEntry {

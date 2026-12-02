@@ -37,22 +37,26 @@ final class FieldsClickDOMTests: XCTestCase {
   private var waiter: PasswordsPageScriptDOMTests.LoadWaiter!
 
   /// The bridge stand-in, and a count of the `click` listeners on `window` and `document` (`__clicks`): the scripts
-  /// take `addEventListener` / `removeEventListener` after this runs, so theirs are counted too.
+  /// take `addEventListener` / `removeEventListener` after this runs, so theirs are counted too. Guarded so WebKit's
+  /// document-start re-injection during `document.open()`/`document.write()` never wipes `__clicks` or double-wraps.
   private static let shim = """
-    window.__clicks = { window: 0, document: 0 };
-    (function () {
-      var add = EventTarget.prototype.addEventListener, remove = EventTarget.prototype.removeEventListener;
-      function where(t) { return t === window ? 'window' : t === document ? 'document' : null; }
-      EventTarget.prototype.addEventListener = function (type) {
-        var w = where(this); if (type === 'click' && w) window.__clicks[w]++;
-        return add.apply(this, arguments);
-      };
-      EventTarget.prototype.removeEventListener = function (type) {
-        var w = where(this); if (type === 'click' && w) window.__clicks[w]--;
-        return remove.apply(this, arguments);
-      };
-    })();
-    window.dew = { postMessage: function (n, b) { window.webkit.messageHandlers.dew.postMessage({ name: n, body: b }); } };
+    if (!window.__clicksShim) {
+      window.__clicksShim = true;
+      window.__clicks = { window: 0, document: 0 };
+      (function () {
+        var add = EventTarget.prototype.addEventListener, remove = EventTarget.prototype.removeEventListener;
+        function where(t) { return t === window ? 'window' : t === document ? 'document' : null; }
+        EventTarget.prototype.addEventListener = function (type) {
+          var w = where(this); if (type === 'click' && w) window.__clicks[w]++;
+          return add.apply(this, arguments);
+        };
+        EventTarget.prototype.removeEventListener = function (type) {
+          var w = where(this); if (type === 'click' && w) window.__clicks[w]--;
+          return remove.apply(this, arguments);
+        };
+      })();
+      window.dew = { postMessage: function (n, b) { window.webkit.messageHandlers.dew.postMessage({ name: n, body: b }); } };
+    }
     """
 
   override func tearDown() async throws {
@@ -71,7 +75,11 @@ final class FieldsClickDOMTests: XCTestCase {
     var sources = [Self.shim]
     if native { sources.append(PageScriptInjection.nativeFormSignalStandIn) }
     let passwords = PasswordsPageScript.userScript(fieldsClick: mode), autofill = AutofillPageScript.userScript(fieldsClick: mode)
-    sources += PageScriptInjection.evaluations(order == .passwordsFirst ? [passwords, autofill] : [autofill, passwords]).map(\.source)
+    sources += PageScriptInjection.evaluations(order == .passwordsFirst ? [passwords, autofill] : [autofill, passwords]).map { eval in
+      let trimmed = eval.source.trimmingCharacters(in: .whitespacesAndNewlines)
+      let expr = trimmed.hasSuffix(";") ? String(trimmed.dropLast()) : trimmed
+      return "window.__dewTestHooks = window.__dewTestHooks || {}; (function (h) { if (h) window.__dewTestHooks[\(Self.literal(eval.name))] = h; })(\(expr));"
+    }
     for source in sources {
       configuration.userContentController.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false))
     }
@@ -185,21 +193,49 @@ final class FieldsClickDOMTests: XCTestCase {
       XCTAssertNotEqual(login, PasswordsPageScript.loginSource, mode.rawValue)
       XCTAssertNotEqual(autofill, AutofillPageScript.script, mode.rawValue)
       XCTAssertTrue(login.contains("DEW_FIELDS_CLICK=\(mode.rawValue)") && autofill.contains("DEW_FIELDS_CLICK=\(mode.rawValue)"), mode.rawValue)
-      XCTAssertEqual(login.contains("document.addEventListener('click'"), mode == .flag, mode.rawValue)
-      XCTAssertEqual(autofill.contains("document.addEventListener('click'"), mode == .flag, mode.rawValue)
     }
   }
 
   // MARK: Listeners
 
   /// A frame with no password box and no form with a control (a TodoMVC frame): `always` and `flag` keep both scripts'
-  /// document click listeners, `gated`, `absent` and `narrow` have none once loaded.
+  /// document click listeners, `gated`, `absent` and `narrow` have none once loaded (and after a `document.open()`
+  /// stream replacement + `rebind()`), while a rewritten login form still captures a button click in every click-saving mode.
   func testAnIdleFrameHasNoClickListenerWhenGatedOrAbsent() async throws {
     let want: [FieldsClick: [Int]] = [.always: [0, 2], .flag: [0, 2], .gated: [0, 0], .absent: [0, 0], .narrow: [0, 0]]
     for mode in FieldsClick.allCases {
       try await load("<input class='new-todo' \(Self.field)><ul><li><button class='destroy'>x</button></li></ul>", mode: mode)
       let counts = try await clicks()
       XCTAssertEqual(counts, want[mode], "\(mode.rawValue): [window, document] click listeners")
+      let privateRebind = try await js("typeof window.__dewFields.rebind === 'undefined' && typeof window.__dewPasswords.rebind === 'undefined' && typeof window.__dewAutofill.rebind === 'undefined'") as? Bool
+      XCTAssertEqual(privateRebind, true, "\(mode.rawValue): rebind stays private off page-visible APIs")
+      // Simulate Document::open() removing all Window and Document listeners, then synchronously calling helper-owned rebind().
+      try await js(
+        "document.open(); " +
+        "window.__clicks = { window: 0, document: 0 }; " +
+        "window.__dewTestHooks['dew-fields'] && window.__dewTestHooks['dew-fields'][1](); " +
+        "window.__dewTestHooks['dew-passwords'] && window.__dewTestHooks['dew-passwords'][1](); " +
+        "window.__dewTestHooks['dew-autofill'] && window.__dewTestHooks['dew-autofill'][1](); " +
+        "document.write('<!doctype html><html><body><input class=\"new-todo\"></body></html>'); " +
+        "document.close(); 0"
+      )
+      try await Task.sleep(for: .milliseconds(160))
+      let afterRebind = try await clicks()
+      XCTAssertEqual(afterRebind, want[mode], "\(mode.rawValue): [window, document] click listeners after document.open() + rebind")
+      // Rewriting to a login form + rebinding must arm and capture a button click in every click-saving mode.
+      try await js(
+        "document.open(); " +
+        "window.__clicks = { window: 0, document: 0 }; " +
+        "window.__dewTestHooks['dew-fields'] && window.__dewTestHooks['dew-fields'][1](); " +
+        "window.__dewTestHooks['dew-passwords'] && window.__dewTestHooks['dew-passwords'][1](); " +
+        "window.__dewTestHooks['dew-autofill'] && window.__dewTestHooks['dew-autofill'][1](); " +
+        "document.write('<!doctype html><html><body>' + \(Self.literal(Self.loginForm)) + '</body></html>'); " +
+        "document.close(); 0"
+      )
+      try await Task.sleep(for: .milliseconds(160))
+      try await js("document.getElementById('u').value = 'octo'; document.getElementById('p').value = 'hunter2'; document.getElementById('go').click(); 0")
+      let saved = try await came(PasswordsPageScript.messageName, "submit")
+      XCTAssertEqual(saved, Self.notAbsent[mode], "\(mode.rawValue): click save after document.open() + rebind")
     }
   }
 
@@ -370,13 +406,13 @@ final class FieldsClickDOMTests: XCTestCase {
       "<option value=''>MM</option><option value='04'>04</option></select>" +
       "<select id='yy' name='expYear' aria-label='Expiration year' \(Self.field)>" +
       "<option value=''>YYYY</option><option value='2028'>2028</option></select>" +
-      "<button id='pay' type='button'>Pay</button>"
+      "<button id='pay' type='button' tabindex='0'>Pay</button>"
     let fill = "document.getElementById('num').value = '4242424242424242'; document.getElementById('holder').value = 'Jane Appleseed'; " +
       "document.getElementById('mm').value = '04'; document.getElementById('yy').value = '2028'"
-    let click = "; setTimeout(function () { document.getElementById('pay').click(); }, 50)"
+    let click = "; setTimeout(function () { var p = document.getElementById('pay'); p.focus(); p.click(); }, 50)"
     try await check("form-less card, page-filled, never focused, clicked", body: card, act: fill + click,
                     expect: AutofillPageScript.messageName, "submit", saves: Self.noMode)
-    try await check("form-less card, focused, filled, clicked", body: card, act: "document.getElementById('num').focus(); " + fill + click,
+    try await check("form-less card, focused, filled, Pay focused and clicked", body: card, act: "document.getElementById('num').focus(); " + fill + click,
                     expect: AutofillPageScript.messageName, "submit", saves: Self.notAbsent)
   }
 

@@ -235,12 +235,23 @@ extension FieldDetector {
   // --- Fields --------------------------------------------------------------------------------------------------------
   var SKIP_TYPES = { hidden: 1, submit: 1, button: 1, image: 1, reset: 1, checkbox: 1, radio: 1, file: 1, range: 1, color: 1,
                      date: 1, 'datetime-local': 1, time: 1, week: 1 };
+  var ASCII_LOW = {
+    __proto__: null,
+    A:'a', B:'b', C:'c', D:'d', E:'e', F:'f', G:'g', H:'h', I:'i', J:'j', K:'k', L:'l', M:'m',
+    N:'n', O:'o', P:'p', Q:'q', R:'r', S:'s', T:'t', U:'u', V:'v', W:'w', X:'x', Y:'y', Z:'z'
+  };
+  function asciiLower(s) {
+    if (typeof s !== 'string') s = s ? String(s) : '';
+    var out = '';
+    for (var i = 0; i < s.length; i++) out += ASCII_LOW[s[i]] || s[i];
+    return out;
+  }
   function controlOf(el) {
     var tag = el.tagName;
     if (tag === 'SELECT') return el.multiple ? 0 : CTRL.select;
     if (tag === 'TEXTAREA') return CTRL.textarea;
     if (tag !== 'INPUT') return 0;
-    var t = (el.getAttribute('type') || '').toLowerCase();
+    var t = asciiLower(el.getAttribute('type') || '');
     if (SKIP_TYPES[t] === 1) return 0;
     if (t === 'password') return CTRL.password;
     if (t === 'email') return CTRL.email;
@@ -250,7 +261,27 @@ extension FieldDetector {
     if (t === 'month') return CTRL.text; // a card expiry (Chromium: kInputMonth)
     return CTRL.text;
   }
-  function clean(s) { return String(s || '').replace(/[\s ]+/g, ' ').trim().toLowerCase().slice(0, 200); }
+  var WS_CHARS = {
+    __proto__: null,
+    ' ': 1, '\t': 1, '\r': 1, '\n': 1, '\f': 1, '\v': 1, '\u00a0': 1, '\u1680': 1,
+    '\u2000': 1, '\u2001': 1, '\u2002': 1, '\u2003': 1, '\u2004': 1, '\u2005': 1,
+    '\u2006': 1, '\u2007': 1, '\u2008': 1, '\u2009': 1, '\u200a': 1, '\u2028': 1,
+    '\u2029': 1, '\u202f': 1, '\u205f': 1, '\u3000': 1, '\ufeff': 1
+  };
+  function clean(s) {
+    if (typeof s !== 'string') s = s ? String(s) : '';
+    var out = '', sp = false;
+    for (var i = 0; i < s.length && out.length < 200; i++) {
+      var ch = s[i];
+      if (WS_CHARS[ch] === 1) {
+        if (out.length > 0) sp = true;
+      } else {
+        if (sp) { if (out.length < 200) out += ' '; sp = false; if (out.length >= 200) break; }
+        out += ASCII_LOW[ch] || ch;
+      }
+    }
+    return out;
+  }
   function ownText(node) {
     // Text of a label-ish node without the text of controls inside it (a <select>'s options).
     var out = '';
@@ -587,7 +618,7 @@ extension FieldDetector {
   function parseOneTimeCode(s) {
     var f = s.cur(), out = [];
     if (f.ctrl === CTRL.password || f.ctrl === CTRL.select) return null;
-    var numeric = /numeric|decimal/.test((f.el.getAttribute('inputmode') || '').toLowerCase()) || f.ctrl === CTRL.number || f.ctrl === CTRL.tel;
+    var numeric = /numeric|decimal/.test(asciiLower(f.el.getAttribute('inputmode') || '')) || f.ctrl === CTRL.number || f.ctrl === CTRL.tel;
     var shortField = f.maxLength > 0 && f.maxLength <= 10;
     if (!is(f, 'OTP') && !is(f, 'ONE_TIME_CODE')) return null;
     // A bare "code" needs the shape of a code box: numeric or short.
@@ -629,7 +660,7 @@ extension FieldDetector {
   }
 
   // --- Login fields --------------------------------------------------------------------------------------------------
-  function loginText(f) { return f.label + ' ' + f.name + ' ' + f.placeholder + ' ' + (f.el.id || '').toLowerCase(); }
+  function loginText(f) { return f.label + ' ' + f.name + ' ' + f.placeholder + ' ' + asciiLower(f.el.id || ''); }
   // The text around a form that tells what it is: its buttons, headings, action and name, and the fields' labels. A
   // form-less group reads the buttons near its fields (up to three ancestors).
   function formText(form, fields) {
@@ -640,13 +671,14 @@ extension FieldDetector {
       for (var k = 0; k < 3 && n.parentElement; k++) n = n.parentElement;
       if (roots.indexOf(n) < 0) roots.push(n);
     });
-    roots.slice(0, 4).forEach(function (r) {
+    for (var ri = 0; ri < roots.length && ri < 4; ri++) {
+      var r = roots[ri];
       var buttons = r.querySelectorAll('button,input[type=submit],input[type=button],[role=button],h1,h2,h3,legend');
       for (var i = 0; i < buttons.length && i < 20; i++) t += ' ' + (buttons[i].value || buttons[i].textContent || '');
       var links = r.querySelectorAll('a');
       for (var k = 0; k < links.length && k < 30; k++) { var lt = links[k].textContent || ''; if (LOGIN.forgot.test(lt)) t += ' ' + lt; }
       if (r.tagName === 'FORM') t += ' ' + (r.getAttribute('action') || '') + ' ' + (r.id || '') + ' ' + (r.getAttribute('name') || '') + ' ' + (r.className || '');
-    });
+    }
     fields.forEach(function (f) { t += ' ' + f.label + ' ' + f.placeholder; });
     return clean(t);
   }
@@ -697,17 +729,23 @@ extension FieldDetector {
     var tagged = fields.filter(function (f) { return f.type === 'username'; });
     if (firstPass) {
       if (!tagged.length) {
-        var before = fields.slice(0, fields.indexOf(firstPass)).filter(function (f) { return f.visible && usernameCandidate(f); });
+        var passIdx = -1;
+        for (var pi = 0; pi < fields.length; pi++) { if (fields[pi] === firstPass) { passIdx = pi; break; } }
+        var before = [];
+        for (var bi = 0; bi < passIdx; bi++) { if (fields[bi].visible && usernameCandidate(fields[bi])) before[before.length] = fields[bi]; }
         var pick = null;
         for (var j = before.length - 1; j >= 0 && !pick; j--) if (LOGIN.user.test(loginText(before[j])) || before[j].ctrl === CTRL.email || before[j].type === 'email') pick = before[j];
         if (!pick && before.length) pick = before[before.length - 1];
         // Nothing qualified: the nearest text field before the password, as Dew's old script did, unless it's a card,
         // address, search or code field.
         if (!pick) {
-          var near = fields.slice(0, fields.indexOf(firstPass)).filter(function (f) {
-            return f.visible && textLike(f) && f.type !== 'search' && f.type !== 'one-time-code' && GROUP_OF[f.type] !== 'card' && GROUP_OF[f.type] !== 'address';
-          });
-          if (near.length) pick = near[near.length - 1];
+          for (var ni = passIdx - 1; ni >= 0; ni--) {
+            var nf = fields[ni];
+            if (nf.visible && textLike(nf) && nf.type !== 'search' && nf.type !== 'one-time-code' && GROUP_OF[nf.type] !== 'card' && GROUP_OF[nf.type] !== 'address') {
+              pick = nf;
+              break;
+            }
+          }
         }
         if (pick) pick.type = 'username';
       }
@@ -752,7 +790,11 @@ extension FieldDetector {
     return groups;
   }
   function classifyGroup(group, pageHasLogin) {
-    var fields = group.els.slice(0, MAX_FIELDS).map(describe).filter(Boolean);
+    var fields = [];
+    for (var gi = 0; gi < group.els.length && gi < MAX_FIELDS; gi++) {
+      var d = describe(group.els[gi]);
+      if (d) fields[fields.length] = d;
+    }
     fields.forEach(applyAutocomplete);
     classifyAutofill(fields, inSubframe);
     classifyLogin(group.form, fields, pageHasLogin);
@@ -778,23 +820,31 @@ extension FieldDetector {
       return g.els.some(function (el) { return controlOf(el) === CTRL.password && visible(el); });
     });
   }
-  function hasVisiblePassword(doc) {
-    var passes = doc.querySelectorAll('input[type="password" i]');
+  function hasVisiblePassword(scope) {
+    if (!scope || !scope.querySelectorAll) return false;
+    var passes = scope.querySelectorAll('input[type="password" i]');
     for (var i = 0; i < passes.length; i++) if (visible(passes[i])) return true;
     return false;
   }
   function result(f) { return { element: f.el, type: f.type, group: GROUP_OF[f.type], section: f.section, format: f.format }; }
+  function scopeFor(el) {
+    var doc = (el && el.ownerDocument) || document;
+    var root = el && el.getRootNode ? el.getRootNode() : doc;
+    return root && typeof root.querySelectorAll === 'function' ? root : doc;
+  }
   function groupFor(el) {
-    var doc = el.ownerDocument || document, groups = formsOf(doc);
+    var scope = scopeFor(el), groups = formsOf(scope);
     for (var i = 0; i < groups.length; i++) if (groups[i].els.indexOf(el) >= 0) return { group: groups[i], all: groups };
     return null;
   }
   function formFields(el) {
     if (!el || el.nodeType !== 1 || !controlOf(el)) return [];
     var doc = el.ownerDocument || document;
-    var inDoc = el.getRootNode ? el.getRootNode() === doc : el.isConnected !== false;
+    var root = el.getRootNode ? el.getRootNode() : doc;
+    var scope = root && typeof root.querySelectorAll === 'function' ? root : doc;
+    var inTree = root === doc || (root && root.nodeType === 11 && el.isConnected !== false);
     var form = el.form || null;
-    if (inDoc && form && formElementsGetter) {
+    if (inTree && form && formElementsGetter) {
       var raw = null;
       try { raw = formElementsGetter(form); } catch (e) {}
       if (raw) {
@@ -807,11 +857,13 @@ extension FieldDetector {
           if (rc === CTRL.password) ownPass = true;
         }
         if (inEls) {
-          return classifyGroup({ form: form, els: els }, function () { return !ownPass && hasVisiblePassword(doc); }).map(result);
+          return classifyGroup({ form: form, els: els }, function () {
+            return !ownPass && (hasVisiblePassword(scope) || (scope !== doc && hasVisiblePassword(doc)));
+          }).map(result);
         }
       }
-    } else if (inDoc && !form) {
-      var controls = doc.querySelectorAll('input,select,textarea'), formless = [], otherPasses = [], ownPass2 = false, inFormless = false;
+    } else if (inTree && !form) {
+      var controls = scope.querySelectorAll('input,select,textarea'), formless = [], otherPasses = [], ownPass2 = false, inFormless = false;
       for (var j = 0; j < controls.length; j++) {
         var c = controls[j], cc = controlOf(c);
         if (!cc) continue;
@@ -824,11 +876,14 @@ extension FieldDetector {
         }
       }
       if (!inFormless) return [];
-      return classifyGroup({ form: null, els: formless }, function () { return !ownPass2 && otherPasses.some(visible); }).map(result);
+      return classifyGroup({ form: null, els: formless }, function () {
+        return !ownPass2 && (otherPasses.some(visible) || (scope !== doc && hasVisiblePassword(doc)));
+      }).map(result);
     }
     var found = groupFor(el);
     if (!found) return [];
-    var pageHasLogin = !found.group.els.some(function (e) { return controlOf(e) === CTRL.password; }) && hasPasswordLogin(found.all);
+    var pageHasLogin = !found.group.els.some(function (e) { return controlOf(e) === CTRL.password; }) &&
+      (hasPasswordLogin(found.all) || (scope !== doc && hasVisiblePassword(doc)));
     return classifyGroup(found.group, pageHasLogin).map(result);
   }
   function field(el) {
@@ -839,12 +894,14 @@ extension FieldDetector {
     return null;
   }
   function classify(root) {
-    var doc = root && root.nodeType === 9 ? root : (root && root.ownerDocument) || document;
-    var groups = formsOf(doc), loginPage = hasPasswordLogin(groups), out = [];
+    var scope = root && (root.nodeType === 9 || root.nodeType === 11) ? root
+      : (root && root.getRootNode ? root.getRootNode() : (root && root.ownerDocument)) || document;
+    if (!scope || typeof scope.querySelectorAll !== 'function') scope = (root && root.ownerDocument) || document;
+    var groups = formsOf(scope), loginPage = hasPasswordLogin(groups), out = [];
     groups.forEach(function (g) {
       var own = g.els.some(function (e) { return controlOf(e) === CTRL.password; });
       classifyGroup(g, loginPage && !own).forEach(function (f) {
-        if (!root || root.nodeType === 9 || root === f.el || (root.contains && root.contains(f.el))) out.push(result(f));
+        if (!root || root.nodeType === 9 || root.nodeType === 11 || root === f.el || (root.contains && root.contains(f.el))) out.push(result(f));
       });
     });
     return out;
@@ -857,8 +914,11 @@ extension FieldDetector {
   var setTimer = uncall(window.setTimeout), clearTimer = uncall(window.clearTimeout);
   var observeNative = NativeObserver && uncall(NativeObserver.prototype.observe);
   var disconnectNative = NativeObserver && uncall(NativeObserver.prototype.disconnect);
+  var takeRecordsNative = NativeObserver && uncall(NativeObserver.prototype.takeRecords);
+  var addDocListener = window.EventTarget && uncall(window.EventTarget.prototype.addEventListener);
+  var removeDocListener = window.EventTarget && uncall(window.EventTarget.prototype.removeEventListener);
   var COOL_MS = 100, WATCH_OPTIONS = { childList: true, subtree: true };
-  var subscribers = [], observer = null, attached = false, cooling = null, starting = false;
+  var subscribers = [], observer = null, observedRoot = null, attached = false, cooling = null, starting = false;
   // Patch 0026 (the native form signal): the engine says so before any page script runs. Then the engine calls
   // engineWake() when a form, input or select is added, moved, re-associated or taken away, and the page-wide observer
   // is attached only while a subscriber is eager. Without it, everything below runs as design B.
@@ -875,11 +935,12 @@ extension FieldDetector {
     for (var i = 0; i < subscribers.length; i++) { try { subscribers[i].tick(records); } catch (e) {} }
   }
   function attach() {
-    if (NATIVE && !observer && nativeStarted && NativeObserver) {
+    if (!observer && NativeObserver) {
       try { observer = new NativeObserver(changed); } catch (e) {} // built when first needed: an idle frame has none
     }
-    if (attached || !observer || !document.documentElement) return;
-    try { observeNative(observer, document.documentElement, WATCH_OPTIONS); attached = true; } catch (e) {}
+    if (attached && observedRoot !== document) detach();
+    if (attached || !observer || !document) return;
+    try { observeNative(observer, document, WATCH_OPTIONS); observedRoot = document; attached = true; } catch (e) {}
   }
   function lookAgain() {
     if (cooling !== null) { clearTimer(window, cooling); cooling = null; }
@@ -889,6 +950,7 @@ extension FieldDetector {
   function detach() {
     if (!attached) return;
     try { disconnectNative(observer); } catch (e) {}
+    observedRoot = null;
     attached = false;
   }
   // Native path: the observer is attached while a subscriber is eager, and not otherwise (no rest timer: the engine's
@@ -905,17 +967,32 @@ extension FieldDetector {
   }
   function engineWake() {
     if (!NATIVE) return;
+    if (attached && observedRoot !== document) detach();
+    if (!nativeStarted && document.readyState !== 'loading') nativeStarted = true;
     engineWakes++;
     wakeAll();
+  }
+  function onVisibilityChange() {
+    if (cooling !== null && document.visibilityState === 'visible') lookAgain();
+  }
+  function addDocEvent(type, fn, opts) {
+    if (addDocListener) { try { addDocListener(document, type, fn, opts); return; } catch (e) {} }
+    document.addEventListener(type, fn, opts);
+  }
+  function removeDocEvent(type, fn, opts) {
+    if (removeDocListener) { try { removeDocListener(document, type, fn, opts); return; } catch (e) {} }
+    document.removeEventListener(type, fn, opts);
   }
   function changed(records) {
     tickAll(records);
     if (NATIVE) { settle(); return; }
     if (anyEager()) return;
     try { disconnectNative(observer); } catch (e) {}
+    observedRoot = null;
     attached = false;
     cooling = setTimer(window, lookAgain, COOL_MS);
   }
+  var streamGen = 0;
   function startWatch() {
     if (NATIVE) {
       if (nativeStarted) return;
@@ -926,22 +1003,58 @@ extension FieldDetector {
       // they're done (the coverage map's gap 3). When armed late by an engine wake or a focus/click on an unlatched
       // document after load, skip the extra wakeAll tick (subscribers already handle the in-flight event or sync scan,
       // and a click must not trigger a spurious document-wide card-frame scan under 0026 v2/v3 narrow mode).
-      if (lateReason !== 'engine' && lateReason !== 'focusin' && lateReason !== 'pointerdown' && lateReason !== 'keydown') setTimer(window, wakeAll, 0);
+      if (lateReason !== 'engine' && lateReason !== 'focusin' && lateReason !== 'pointerdown' && lateReason !== 'keydown') {
+        var gen = streamGen;
+        setTimer(window, function () { if (gen === streamGen) wakeAll(); }, 0);
+      }
       return;
     }
-    if (observer || !NativeObserver) return;
-    try { observer = new NativeObserver(changed); } catch (e) { return; }
+    if (!observer) {
+      if (!NativeObserver) return;
+      try { observer = new NativeObserver(changed); } catch (e) { return; }
+    }
     attach();
+  }
+  function rebind() {
+    streamGen++;
+    detach();
+    if (cooling !== null) { clearTimer(window, cooling); cooling = null; }
+    if (!starting) return;
+    addDocEvent('visibilitychange', onVisibilityChange);
+    if (document.readyState === 'loading') {
+      nativeStarted = false;
+      var gen = streamGen, done = false;
+      var onRS = function () {
+        if (done || gen !== streamGen) { removeDocEvent('readystatechange', onRS); return; }
+        if (document.readyState !== 'loading') onReady();
+      };
+      var onReady = function () {
+        if (done || gen !== streamGen) return;
+        done = true;
+        removeDocEvent('readystatechange', onRS);
+        startWatch();
+      };
+      addDocEvent('DOMContentLoaded', onReady, { once: true });
+      addDocEvent('readystatechange', onRS);
+      setTimer(window, function () {
+        if (done || gen !== streamGen) return;
+        if (document.readyState !== 'loading') { onReady(); return; }
+        if (document.documentElement && !NATIVE && !attached) startWatch();
+      }, 100);
+    } else if (NATIVE) {
+      nativeStarted = true;
+      settle();
+    } else {
+      startWatch();
+    }
   }
   function watch(subscriber) {
     if (subscriber && typeof subscriber.tick === 'function') subscribers.push(subscriber);
     if (!starting) {
       starting = true;
       // Added now, at document start, before a page script could replace addEventListener.
-      document.addEventListener('visibilitychange', function () {
-        if (cooling !== null && document.visibilityState === 'visible') lookAgain();
-      });
-      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startWatch, { once: true });
+      addDocEvent('visibilitychange', onVisibilityChange);
+      if (document.readyState === 'loading') addDocEvent('DOMContentLoaded', startWatch, { once: true });
       else startWatch();
     }
     return Object.freeze({
@@ -949,8 +1062,18 @@ extension FieldDetector {
       // letting go of the page, it looks again at once and holds on.
       // Native path: the observer is attached now if the subscriber turned eager (or let go if nothing is).
       wake: function () {
-        if (NATIVE) { if (nativeStarted) settle(); return; }
-        if (cooling !== null && anyEager()) lookAgain();
+        if (NATIVE) { settle(); return; }
+        if (anyEager()) {
+          if (cooling !== null) lookAgain();
+          else if (!attached) attach();
+        }
+      },
+      // Synchronously drains queued MutationRecords (for same-task remove + reinsert + refocus detection).
+      flush: function () {
+        if (!attached || !observer || !takeRecordsNative) return;
+        var recs = null;
+        try { recs = takeRecordsNative(observer); } catch (e) { recs = null; }
+        if (recs && recs.length) changed(recs);
       }
     });
   }
@@ -1016,11 +1139,17 @@ extension FieldDetector {
   // was ever built and whether it is attached now.
   function stats() { return { native: NATIVE, engineWakes: engineWakes, built: !!observer, observing: attached }; }
 
-  Object.defineProperty(window, '__dewFields', {
-    value: Object.freeze({ version: 1, field: field, formFields: formFields, classify: classify, watch: watch,
-                           engineWake: engineWake, native: NATIVE, ENGINE: ENGINE, stats: stats, follow: follow }),
-    writable: false, enumerable: false, configurable: false
-  });
+  var api = { version: 1, field: field, formFields: formFields, classify: classify, watch: watch,
+              engineWake: engineWake, native: NATIVE, ENGINE: ENGINE, stats: stats, follow: follow };
+  try {
+    Object.freeze(api);
+    Object.defineProperty(window, '__dewFields', {
+      value: api,
+      writable: false, enumerable: false, configurable: false
+    });
+  } catch (e) {}
+  if (window.__dewFields !== api) return;
+  return [api, rebind, engineWake];
 })();
 
 """#

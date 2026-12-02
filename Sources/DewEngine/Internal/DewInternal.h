@@ -47,6 +47,11 @@
 #define DEW_MSG_SPECULATIVE_PRELOAD "dew.speculative"  // browser → frame [speculative(bool)]: hidden command-bar preload active; cleared permanently on adoption
 #define DEW_MSG_NATIVE_FORM_SIGNAL "dew.nfs"  // main frame → browser [state]: patch 0026's native path in its renderer, at each document of a page running the field scripts (diagnostics)
 #define DEW_MSG_LANG_SAMPLE "dew.langSample"  // browser → main frame [query]; frame → browser [query, text]: CDP-free visible text sample for Translator language detection
+#define DEW_MSG_INSTALL_FIELD_SCRIPT "dew.installFieldScript"  // browser → main frame [query, name, preludeName, preludeSource, source]; frame → browser [query]: install field script via helper so native rebind handles stay helper-owned
+#define DEW_MSG_PASSWORD_STREAM "dew.pwStream"      // browser → main frame [query]; frame → browser [query, ok(bool), streamToken]: probe renderer-owned stream nonce for unreported-form Dew Agent fills
+#define DEW_MSG_PASSWORD_DISPATCH "dew.pwDispatch"  // browser → target frame [query, payloadJSON, token, frameOrigin, pageOrigin, docNonce, deadlineNs]; frame → browser [query, ok(bool), resultJSON]: private exact-frame password dispatch (no window.postMessage relay)
+#define DEW_MSG_AUTOFILL_DISPATCH "dew.afDispatch"  // browser → target frame [query, payloadJSON, token, frameOrigin, pageOrigin, docNonce, deadlineNs]; frame → browser [query, accepted(bool), wrote(bool)] when query > 0: private exact-frame autofill dispatch
+#define DEW_MSG_FIELD_RETIRE "dew.fieldRetire"      // subframe → browser [docNonce, retiringNonce]: retire field bindings matching old context nonce on subframe context release
 #define DEW_MSG_ARM_ANCESTORS "dew.armAncestors"      // subframe → browser [requestId]: lazily arm cross-origin intermediate ancestor subframes for offset relays (patch 0056)
 #define DEW_MSG_ARM_SUBFRAME "dew.armSubframe"        // browser → subframe [requestId, childFrameId]: arm zero-JS intermediate ancestor subframe for offset relays (patch 0056)
 #define DEW_MSG_ARM_SUBFRAME_ACK "dew.armSubframeAck" // subframe → browser [requestId, childFrameId]: ancestor subframe is armed and ready to relay offsets (patch 0056)
@@ -290,6 +295,8 @@ bool NativeFormSignalV4Exported();
 bool NativePrintHoldExported();
 // 0056: native Blink hooks for broken-link repair, trusted input, print hold, and media wake (zero-JS subframe bootstrap).
 bool NativeSubframeBootstrapExported();
+// 0058: native Document::open() form-reset callback export (dew_set_form_reset_callback_v1).
+bool NativeFormResetExported();
 // The 0026 filter this run's renderers are asked for: "v2" (narrow) on an engine with v2 unless DEW_ENGINE_FORM_SIGNAL=v1,
 // else "v1". What a renderer took is in its own report (`dew.nfs`); the off-switches (DEW_ENGINE_NO_NATIVE_FORM_SIGNAL,
 // no 0026) are reported on their own.

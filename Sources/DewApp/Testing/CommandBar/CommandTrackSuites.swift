@@ -390,6 +390,54 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
 
+      // Patch 0058: native Document::open() reset callback rebinds Dew's listeners synchronously without manual JS
+      // rebind(), so an armed login page rewritten via document.open()/write()/close() still reports focus and submits.
+      s.test("passwords (0058 document.open reset): rewriting an armed login document rebinds natively without manual rebind",
+             timeout: 60, requires: web) { ctx in
+        let diag = DewEngineBootstrap.diagnostics(ctx.engine)
+        guard (diag["nativeFormReset"] as? Bool) == true else {
+          try ctx.envBlocked("needs an engine with patch 0058 (dew_set_form_reset_callback_v1)")
+        }
+        let page = try await ctx.nativeFormSignalPage(["case": "away"])
+        try await ctx.waitUntil("initial sign-in lights the key button", timeout: 5) {
+          page.passwords.controller.tabsWithLoginFields.contains(page.tab) && page.lastToken("fields", mainFrame: true) != nil
+        }
+        let oldToken = try ctx.unwrap(page.lastToken("fields", mainFrame: true), "initial main-frame token")
+        _ = try await ctx.js(page.browser, """
+          (function () {
+            document.open();
+            document.write('<!doctype html><html><body><form id="rf" onsubmit="return false">' +
+              '<input id="ru" name="username" type="text" style="width:200px;height:20px">' +
+              '<input id="rp" type="password" style="width:200px;height:20px">' +
+              '<button id="rgo" type="submit">Sign in</button></form></body></html>');
+            document.close();
+            return true;
+          })()
+          """)
+        try await ctx.waitUntil("native reset retires old token and reports fresh fields token", timeout: 5) {
+          page.saw("reset", mainFrame: true, token: oldToken)
+            && page.messages.contains { $0.type == "fields" && $0.mainFrame && !$0.token.isEmpty && $0.token != oldToken }
+        }
+        let newToken = try ctx.unwrap(
+          page.messages.last { $0.type == "fields" && $0.mainFrame && !$0.token.isEmpty && $0.token != oldToken }?.token,
+          "post-reset main-frame token")
+        _ = try await ctx.js(page.browser, "document.getElementById('rp').focus(); true")
+        try await ctx.waitUntil("focus listener fires on new token after native reset", timeout: 5) {
+          page.saw("focus", mainFrame: true, token: newToken)
+        }
+        _ = try await ctx.js(page.browser, """
+          (function () {
+            var u = document.getElementById('ru'), p = document.getElementById('rp');
+            u.value = 'e2e-open-user'; p.value = 'e2e-open-pass';
+            document.getElementById('rf').requestSubmit(document.getElementById('rgo'));
+            return true;
+          })()
+          """)
+        try await ctx.waitUntil("rewritten login form submits on new token without manual rebind", timeout: 5) {
+          page.saw("submit", mainFrame: true, token: newToken)
+        }
+      }
+
       // 0026 v2 (narrow, on an engine exporting dew_native_form_signal_v2 without DEW_ENGINE_FORM_SIGNAL=v1): a frame
       // that never shows a candidate field gets no wake (a to-do list; a search-only form; a form of a hidden box and a
       // checkbox; and on 0051 v4 a single-field non-candidate TodoMVC form and growing search-only form); a sign-in
@@ -3333,7 +3381,7 @@ final class NativeFormSignalPage {
   let tab: UUID
   let system: CommandSystem
   let passwords: PasswordsSystem
-  var messages: [(type: String, mainFrame: Bool)] = []
+  var messages: [(type: String, mainFrame: Bool, token: String)] = []
 
   init(browser: any BrowserHandle, window: NSWindow, tab: UUID, system: CommandSystem, passwords: PasswordsSystem) {
     self.browser = browser
@@ -3343,8 +3391,16 @@ final class NativeFormSignalPage {
     self.passwords = passwords
   }
 
-  func saw(_ type: String, mainFrame: Bool? = nil) -> Bool {
-    messages.contains { $0.type == type && (mainFrame == nil || $0.mainFrame == mainFrame) }
+  func saw(_ type: String, mainFrame: Bool? = nil, token: String? = nil) -> Bool {
+    messages.contains {
+      $0.type == type
+        && (mainFrame == nil || $0.mainFrame == mainFrame)
+        && (token == nil || $0.token == token)
+    }
+  }
+
+  func lastToken(_ type: String, mainFrame: Bool? = nil) -> String? {
+    messages.last { $0.type == type && (mainFrame == nil || $0.mainFrame == mainFrame) && !$0.token.isEmpty }?.token
   }
 
   /// After the field detector's own look at DOMContentLoaded (a timer it queues there): a field added from now on is
@@ -3358,6 +3414,12 @@ final class NativeFormSignalPage {
     try await ctx.js(browser, "window.__dewFields.stats().engineWakes").int ?? -1
   }
 
+}
+
+@MainActor
+private final class NativeFormScriptRecorderBox {
+  var buffered: [(tabID: UUID, type: String, mainFrame: Bool, token: String)] = []
+  weak var page: NativeFormSignalPage?
 }
 
 extension E2EContext {
@@ -3386,6 +3448,24 @@ extension E2EContext {
     }
     try await waitUntil("Dew is the default password manager", timeout: 3) { passwords.controller.isActive }
 
+    // Attach the script-message recorder BEFORE creating the tab so an early `fields` report during load is never missed.
+    let app = try unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    let forward = app.runtime.onScriptMessage
+    let recorderBox = NativeFormScriptRecorderBox()
+    app.runtime.onScriptMessage = { name, body, origin, isMainFrame, id in
+      if name == PasswordsPageScript.messageName,
+         let object = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any] {
+        let entry = (object["type"] as? String ?? "?", isMainFrame, object["token"] as? String ?? "")
+        if let page = recorderBox.page {
+          if id == page.tab { page.messages.append(entry) }
+        } else {
+          recorderBox.buffered.append((id, entry.0, entry.1, entry.2))
+        }
+      }
+      forward?(name, body, origin, isMainFrame, id)
+    }
+    onCleanup { app.runtime.onScriptMessage = forward }
+
     let url = try fixture("/passwords/native-signal.html", query)
     let tabID = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
     let tab = try unwrap(UUID(uuidString: tabID), "tab id")
@@ -3393,17 +3473,11 @@ extension E2EContext {
     try await waitUntil("native-signal fixture displayed", timeout: 10) { isDisplayed(d, w, tabID) }
     let browser = try unwrap(d.e2eBrowser(tabID: tabID), "page browser")
     let page = NativeFormSignalPage(browser: browser, window: w, tab: tab, system: system, passwords: passwords)
-
-    let app = try unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-    let forward = app.runtime.onScriptMessage
-    app.runtime.onScriptMessage = { [weak page] name, body, origin, isMainFrame, id in
-      if name == PasswordsPageScript.messageName, id == tab,
-         let object = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any] {
-        page?.messages.append((object["type"] as? String ?? "?", isMainFrame))
-      }
-      forward?(name, body, origin, isMainFrame, id)
+    for item in recorderBox.buffered where item.tabID == tab {
+      page.messages.append((item.type, item.mainFrame, item.token))
     }
-    onCleanup { app.runtime.onScriptMessage = forward }
+    recorderBox.buffered.removeAll()
+    recorderBox.page = page
 
     try await waitForJS(browser, "window.__ready === true", timeout: 15)
     let probe = "JSON.stringify({flag: window.dew ? String(window.dew.nativeFormSignal) : 'no window.dew', stats: window.__dewFields ? window.__dewFields.stats() : null})"

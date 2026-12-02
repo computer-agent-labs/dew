@@ -98,6 +98,20 @@ final class PasswordsSystem {
       guard let browser = self?.browserForTab(tabID) else { return nil }
       return try? await browser.evaluateJavaScript(script)
     }
+    controller.deliverToFrame = { [weak self] tabID, payload in
+      guard let browser = self?.browserForTab(tabID) else { return }
+      browser.dispatchPasswordPayloadFireAndForgetJSON(PasswordsPageScript.dispatchJSON(payload), token: payload.token,
+                                                       frameOrigin: payload.targetOrigin, pageOrigin: payload.pageOrigin ?? "")
+    }
+    controller.evaluateInFrame = { [weak self] tabID, payload in
+      guard let browser = self?.browserForTab(tabID) else { return PasswordsPageScript.notDispatchedJSON }
+      return await browser.dispatchPasswordPayloadJSON(PasswordsPageScript.dispatchJSON(payload), token: payload.token,
+                                                       frameOrigin: payload.targetOrigin, pageOrigin: payload.pageOrigin ?? "")
+    }
+    controller.probeAgentStream = { [weak self] tabID in
+      guard let browser = self?.browserForTab(tabID) else { return nil }
+      return await browser.probePasswordStream()
+    }
     controller.mainFrameURL = { [weak self] tabID in
       guard let self else { return nil }
       // A pop-up's own document, never its opener's: its logins are checked against the site it shows.
@@ -161,7 +175,7 @@ final class PasswordsSystem {
     controller.tabDidNavigate(tabID)
     // Still watched for Dew Agent (the same site's next page, a two-step sign-in's): the login script goes on it again.
     if !isBuiltInDefault, controller.agentTabs.contains(tabID), let browser = browserForTab(tabID) {
-      Task { @MainActor in _ = try? await browser.evaluateJavaScript(PasswordsPageScript.source + "\n0") }
+      Task { @MainActor in await browser.installPasswordScript(PasswordsPageScript.userScript) }
     }
     autofill?.controller.tabDidNavigate(tabID)
   }
@@ -227,13 +241,23 @@ final class PasswordsSystem {
   }
 
   /// Authenticates, then fills: the login, or (`code`, a pick on a one-time-code field's list) its
-  /// current code.
+  /// current code. Captures the exact page origin, frame origin, and stream token before authentication so a replacement
+  /// frame promoted during Touch ID cannot receive the fill.
   func fill(_ credential: SavedCredential, tabID: UUID, code: Bool = false) {
+    guard let target = controller.passwordFillTarget(tabID: tabID, code: code) else {
+      context.showToast(ToastRequest(title: "No login form found", subtitle: "Click in the page's username or password field, then try again.",
+                                     icon: "key.fill", sentiment: .negative))
+      return
+    }
     Task { @MainActor in
       let reason = code ? "fill your one-time code on \(credential.prettyHost)" : "fill your credentials from keychain on \(credential.prettyHost)"
       guard await authenticate(reason: reason) else { return }
       do {
-        if code { try controller.fillCode(tabID: tabID, credential: credential) } else { try controller.fill(tabID: tabID, credential: credential) }
+        if code {
+          try await controller.fillCodeAndConfirm(tabID: tabID, credential: credential, target: target)
+        } else {
+          try await controller.fillAndConfirm(tabID: tabID, credential: credential, target: target)
+        }
         // That a password was filled, never where (docs/analytics.md); a code isn't counted as one.
         if !code { Analytics.capture(.passwordFilled) }
       } catch PasswordsController.FillError.noLoginField {
@@ -428,7 +452,7 @@ final class PasswordsSystem {
   func watchForAgent(_ tabID: UUID) async {
     controller.watchForAgent(tabID)
     guard let browser = browserForTab(tabID) else { return }
-    _ = try? await browser.evaluateJavaScript(PasswordsPageScript.source + "\n0")
+    await browser.installPasswordScript(PasswordsPageScript.userScript)
   }
 
 }

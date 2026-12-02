@@ -132,7 +132,10 @@ final class CardAutofillControllerTests: XCTestCase {
     XCTAssertEqual(suggestion.rowCount, 2, "cards + Manage cards")
     XCTAssertFalse(scripts.joined().contains("4242424242424242"), "no number until a fill")
     controller.selectRow(tabID: tab, index: 0)
-    let target = AutofillController.FillTarget(token: token, frameOrigin: "https://shop.example.com")
+    let target = AutofillController.FillTarget(
+      token: token, frameOrigin: "https://shop.example.com", pageOrigin: "https://shop.example.com",
+      primaryTypes: ["cc-number", "cc-exp", "cc-name"], companions: [], activeGeneration: 0, focusGeneration: 1
+    )
     XCTAssertEqual(actions, [.fillCard(visa, target)], "the app authenticates before the fill, the card field fixed")
     try controller.fill(tabID: tab, card: visa, target: target)
     let script = try XCTUnwrap(scripts.last)
@@ -340,11 +343,355 @@ final class CardFillTargetTests: XCTestCase {
     focus("paytoken001", "https://js.payments.test")
     c.selectRow(tabID: tab, index: 0)          // the person picks the card; Touch ID asks
     guard case let .fillCard(card, target)? = actions.last else { return XCTFail("a card fill") }
-    XCTAssertEqual(target, .init(token: "paytoken001", frameOrigin: "https://js.payments.test"))
+    XCTAssertEqual(target, .init(token: "paytoken001", frameOrigin: "https://js.payments.test", pageOrigin: "https://shop.example.com",
+                                 primaryTypes: ["cc-number"], companions: [], activeGeneration: 0, focusGeneration: 1))
     focus("adstoken001", "https://ads.tracker.test") // meanwhile another https frame posts a focus
     XCTAssertThrowsError(try c.fill(tabID: tab, card: card, target: target)) {
       XCTAssertEqual($0 as? AutofillController.FillError, .noField)
     }
     XCTAssertFalse(scripts.contains { $0.contains("4242424242424242") }, "the number went nowhere")
+
+    // Selection requires a valid secure page origin; changing page origin during Touch ID is refused.
+    focus("paytoken002", "https://js.payments.test")
+    let target2 = try XCTUnwrap(c.cardFillTarget(tabID: tab))
+    c.mainFrameURL = { _ in URL(string: "https://other.example.com/") }
+    XCTAssertThrowsError(try c.fill(tabID: tab, card: visa, target: target2)) {
+      XCTAssertEqual($0 as? AutofillController.FillError, .notSameSite)
+    }
+    c.mainFrameURL = { _ in nil }
+    XCTAssertNil(c.cardFillTarget(tabID: tab), "missing page origin refuses target capture")
+
+    // Strict loopback check: reject public HTTP host starting with "127.".
+    c.treatsLoopbackAsSecure = true
+    c.mainFrameURL = { _ in URL(string: "http://127.evil.com/checkout") }
+    focus("paytoken003", "http://127.evil.com")
+    XCTAssertNil(c.cardFillTarget(tabID: tab), "127.evil.com must not be treated as loopback")
+    c.mainFrameURL = { _ in URL(string: "http://127.0.0.1:8080/checkout") }
+    focus("paytoken004", "http://127.0.0.1:8080")
+    XCTAssertNotNil(c.cardFillTarget(tabID: tab), "genuine 127.0.0.1 loopback is allowed in test mode")
+  }
+
+  func testFillAndConfirmGatesCompanionFramesOnPrimaryAcceptance() async throws {
+    let store = InMemoryAutofillStore(cards: [(visa, CardSecret(number: "4242424242424242"))])
+    let c = AutofillController(store: store)
+    c.acceptDelay = 0
+    c.lastPersonFocusInput = { _ in Date() }
+    c.mainFrameURL = { _ in URL(string: "https://shop.example.com/checkout") }
+    var companionDispatches: [AutofillPageScript.DispatchPayload] = []
+    c.deliverToFrame = { _, payload in
+      if payload.action == .fill { companionDispatches.append(payload) }
+    }
+    c.deliverToFrameConfirming = { _, payload in
+      if payload.companion == true { companionDispatches.append(payload) }
+      return AutofillPageScript.DispatchResult(accepted: false, wrote: false)
+    }
+
+    c.handle(name: AutofillPageScript.messageName,
+             body: #"{"type":"focus","token":"primtok00001","kind":"card","field":"cc-number","fieldId":7,"types":["cc-number"],"rect":{"x":0,"y":0,"width":1,"height":1},"dpr":1,"empty":true}"#,
+             origin: URL(string: "https://js.payments.test"), isMainFrame: false, tabID: tab)
+    c.handle(name: AutofillPageScript.messageName,
+             body: #"{"type":"cardFrame","token":"comptok00001","types":["cc-given-name","cc-exp-month","cc-exp-year"]}"#,
+             origin: URL(string: "https://js.payments.test"), isMainFrame: false, tabID: tab)
+    let target = try XCTUnwrap(c.cardFillTarget(tabID: tab))
+
+    // A companion frame registering DURING Touch ID (after cardFillTarget) must never receive the card number.
+    c.handle(name: AutofillPageScript.messageName,
+             body: #"{"type":"cardFrame","token":"touchidtok01","types":["cc-number"]}"#,
+             origin: URL(string: "https://js.payments.test"), isMainFrame: false, tabID: tab)
+
+    do {
+      try await c.fillAndConfirm(tabID: tab, card: visa, target: target)
+      XCTFail("rejected primary renderer must fail card fill")
+    } catch let err as AutofillController.FillError {
+      XCTAssertEqual(err, .noField)
+    }
+    XCTAssertTrue(companionDispatches.isEmpty, "rejected primary frame must never release card data to companion frames")
+
+    // While primary confirmation is pending, a brand-new companion frame and a newly advertised cc-number type on an
+    // existing companion frame must receive nothing (only pre-Touch-ID ∩ pre-wait ∩ post-wait types may be filled).
+    c.deliverToFrameConfirming = { [self] _, payload in
+      if payload.companion == true {
+        companionDispatches.append(payload)
+        return AutofillPageScript.DispatchResult(accepted: true, wrote: true)
+      }
+      c.handle(name: AutofillPageScript.messageName,
+               body: #"{"type":"cardFrame","token":"latetok00001","types":["cc-number","cc-exp-month"]}"#,
+               origin: URL(string: "https://js.payments.test"), isMainFrame: false, tabID: tab)
+      c.handle(name: AutofillPageScript.messageName,
+               body: #"{"type":"cardFrame","token":"comptok00001","types":["cc-number","cc-given-name","cc-exp-month","cc-exp-year"]}"#,
+               origin: URL(string: "https://js.payments.test"), isMainFrame: false, tabID: tab)
+      return AutofillPageScript.DispatchResult(accepted: true, wrote: true)
+    }
+    try await c.fillAndConfirm(tabID: tab, card: visa, target: target)
+    XCTAssertEqual(companionDispatches.count, 1, "only pre-Touch-ID companion frame may receive fill")
+    XCTAssertEqual(companionDispatches.first?.token, "comptok00001")
+    XCTAssertEqual(companionDispatches.first?.companion, true)
+    XCTAssertNil(companionDispatches.first?.values?["cc-number"], "newly advertised cc-number type during wait must not be sent")
+    XCTAssertNotNil(companionDispatches.first?.values?["cc-exp-month"])
+    XCTAssertEqual(companionDispatches.first?.allowedTypes, ["cc-given-name", "cc-exp-month", "cc-exp-year"],
+                   "companion payload must carry exact permitted destination types so backing cc-name cannot fill cc-name")
+
+    // Disabling Dew during primary confirmation (after primary already wrote) blocks companion dispatch, throws .partialFill,
+    // and permanently invalidates target.
+    companionDispatches.removeAll()
+    c.deliverToFrameConfirming = { _, payload in
+      if payload.companion == true { companionDispatches.append(payload) }
+      c.isActive = false
+      return AutofillPageScript.DispatchResult(accepted: true, wrote: true)
+    }
+    do {
+      try await c.fillAndConfirm(tabID: tab, card: visa, target: target)
+      XCTFail("disabling Dew during confirmation must abort companion dispatch")
+    } catch let err as AutofillController.FillError {
+      XCTAssertEqual(err, .partialFill)
+    }
+    XCTAssertTrue(companionDispatches.isEmpty, "disabling Dew must block companion card dispatch")
+    c.isActive = true
+    do {
+      try await c.fillAndConfirm(tabID: tab, card: visa, target: target)
+      XCTFail("pre-disable card FillTarget must stay permanently invalid after re-enabling Dew")
+    } catch let err as AutofillController.FillError {
+      XCTAssertEqual(err, .noField)
+    }
+
+    // Focus round trip (Card A -> Field B -> Card A with same fieldId) invalidates a pre-Touch-ID target.
+    c.deliverToFrameConfirming = { _, _ in AutofillPageScript.DispatchResult(accepted: true, wrote: true) }
+    c.handle(name: AutofillPageScript.messageName,
+             body: #"{"type":"focus","token":"rttok000001","kind":"card","field":"cc-number","fieldId":11,"types":["cc-number"],"rect":{"x":0,"y":0,"width":1,"height":1},"dpr":1,"empty":true,"seq":1}"#,
+             origin: URL(string: "https://js.payments.test"), isMainFrame: false, tabID: tab)
+    let rtTarget = try XCTUnwrap(c.cardFillTarget(tabID: tab))
+    c.handle(name: AutofillPageScript.messageName,
+             body: #"{"type":"focus","token":"rttok000002","kind":"card","field":"cc-number","fieldId":12,"types":["cc-number"],"rect":{"x":0,"y":0,"width":1,"height":1},"dpr":1,"empty":true,"seq":1}"#,
+             origin: URL(string: "https://js.payments.test"), isMainFrame: false, tabID: tab)
+    c.handle(name: AutofillPageScript.messageName,
+             body: #"{"type":"focus","token":"rttok000001","kind":"card","field":"cc-number","fieldId":11,"types":["cc-number"],"rect":{"x":0,"y":0,"width":1,"height":1},"dpr":1,"empty":true,"seq":2}"#,
+             origin: URL(string: "https://js.payments.test"), isMainFrame: false, tabID: tab)
+    do {
+      try await c.fillAndConfirm(tabID: tab, card: visa, target: rtTarget)
+      XCTFail("focus round trip during Touch ID must invalidate prior FillTarget")
+    } catch let err as AutofillController.FillError {
+      XCTAssertEqual(err, .noField)
+    }
+
+    // Detached blur invalidates a pre-Touch-ID target even if the same node is refocused with the same fieldId.
+    let detTarget = try XCTUnwrap(c.cardFillTarget(tabID: tab))
+    // Reloading an unrelated sibling companion cardFrame during Touch ID removes that sibling without invalidating detTarget.
+    c.handle(name: AutofillPageScript.messageName,
+             body: #"{"type":"cardFrame","token":"sibtok00001","types":["cc-exp-month"]}"#,
+             origin: URL(string: "https://js.payments.test"), isMainFrame: false, tabID: tab)
+    c.handle(name: AutofillPageScript.messageName,
+             body: #"{"type":"reset","token":"sibtok00001"}"#,
+             origin: URL(string: "https://js.payments.test"), isMainFrame: false, tabID: tab)
+    XCTAssertNil(c.cardFrames[tab]?["sibtok00001"], "reloaded sibling companion frame is removed")
+    try await c.fillAndConfirm(tabID: tab, card: visa, target: detTarget)
+
+    c.handle(name: AutofillPageScript.messageName,
+             body: #"{"type":"blur","token":"rttok000001","seq":3,"detached":true}"#,
+             origin: URL(string: "https://js.payments.test"), isMainFrame: false, tabID: tab)
+    c.handle(name: AutofillPageScript.messageName,
+             body: #"{"type":"focus","token":"rttok000001","kind":"card","field":"cc-number","fieldId":11,"types":["cc-number"],"rect":{"x":0,"y":0,"width":1,"height":1},"dpr":1,"empty":true,"seq":4}"#,
+             origin: URL(string: "https://js.payments.test"), isMainFrame: false, tabID: tab)
+    do {
+      try await c.fillAndConfirm(tabID: tab, card: visa, target: detTarget)
+      XCTFail("detached blur must invalidate prior FillTarget even after refocus")
+    } catch let err as AutofillController.FillError {
+      XCTAssertEqual(err, .noField)
+    }
+
+    // Selecting a card without a saved name in a cc-name-only frame throws .noMatchingValues when no companion writes,
+    // retains validation-only primary dispatch when an eligible companion has data, and requires a confirmed write.
+    let namelessSecret = CardSecret(number: "4242424242424242", nameOnCard: "")
+    let namelessCard = SavedCard(number: namelessSecret.number, expMonth: 4, expYear: 2028)
+    try store.saveCard(namelessCard, secret: namelessSecret)
+    let singleWordSecret = CardSecret(number: "4242424242424242", nameOnCard: "Cher")
+    let singleWordCard = SavedCard(number: singleWordSecret.number, expMonth: 0, expYear: 0)
+    try store.saveCard(singleWordCard, secret: singleWordSecret)
+    c.storeDidChange()
+    var confirmPayloads: [AutofillPageScript.DispatchPayload] = []
+    var companionPayloads: [AutofillPageScript.DispatchPayload] = []
+    var companionWrote = false
+    c.deliverToFrameConfirming = { _, payload in
+      if payload.companion == true {
+        companionPayloads.append(payload)
+        return AutofillPageScript.DispatchResult(accepted: true, wrote: companionWrote)
+      }
+      confirmPayloads.append(payload)
+      return AutofillPageScript.DispatchResult(accepted: true, wrote: !(payload.values?.isEmpty ?? true))
+    }
+    let nameOnlyTab = UUID()
+    c.mainFrameURL = { _ in URL(string: "https://shop.test/checkout") }
+    c.handle(name: AutofillPageScript.messageName,
+             body: #"{"type":"focus","token":"nametok00001","kind":"card","field":"cc-name","fieldId":21,"types":["cc-name"],"rect":{"x":0,"y":0,"width":1,"height":1},"dpr":1,"empty":true,"seq":1}"#,
+             origin: URL(string: "https://js.payments.test"), isMainFrame: false, tabID: nameOnlyTab)
+    let nameOnlyTarget = try XCTUnwrap(c.cardFillTarget(tabID: nameOnlyTab))
+    do {
+      try await c.fillAndConfirm(tabID: nameOnlyTab, card: namelessCard, target: nameOnlyTarget)
+      XCTFail("card without matching values and no eligible companions must throw .noMatchingValues")
+    } catch let err as AutofillController.FillError {
+      XCTAssertEqual(err, .noMatchingValues)
+    }
+    XCTAssertTrue(confirmPayloads.isEmpty && companionPayloads.isEmpty, "nothing should dispatch when neither primary nor companions have values")
+
+    // Single-word cardholder name in a cc-family-name-only frame derives no family name and throws .noMatchingValues.
+    let famTab = UUID()
+    c.handle(name: AutofillPageScript.messageName,
+             body: #"{"type":"focus","token":"famtok000001","kind":"card","field":"cc-family-name","fieldId":22,"types":["cc-family-name"],"rect":{"x":0,"y":0,"width":1,"height":1},"dpr":1,"empty":true,"seq":1}"#,
+             origin: URL(string: "https://js.payments.test"), isMainFrame: false, tabID: famTab)
+    let famTarget = try XCTUnwrap(c.cardFillTarget(tabID: famTab))
+    do {
+      try await c.fillAndConfirm(tabID: famTab, card: singleWordCard, target: famTarget)
+      XCTFail("single-word name in cc-family-name-only frame must throw .noMatchingValues")
+    } catch let err as AutofillController.FillError {
+      XCTAssertEqual(err, .noMatchingValues)
+    }
+
+    // Companion dispatch that confirms zero writes (e.g. non-matching select or already-filled fields) throws .noMatchingValues.
+    c.handle(name: AutofillPageScript.messageName,
+             body: #"{"type":"cardFrame","token":"expcomp00001","types":["cc-exp-month","cc-exp-year"]}"#,
+             origin: URL(string: "https://js.payments.test"), isMainFrame: false, tabID: nameOnlyTab)
+    let withCompTarget = try XCTUnwrap(c.cardFillTarget(tabID: nameOnlyTab))
+    companionWrote = false
+    do {
+      try await c.fillAndConfirm(tabID: nameOnlyTab, card: namelessCard, target: withCompTarget)
+      XCTFail("companion frame confirming zero writes must throw .noMatchingValues")
+    } catch let err as AutofillController.FillError {
+      XCTAssertEqual(err, .noMatchingValues)
+    }
+    XCTAssertEqual(confirmPayloads.count, 1, "validation-only primary dispatch must run before companion")
+    XCTAssertEqual(confirmPayloads.first?.values, [:])
+    XCTAssertEqual(companionPayloads.count, 1)
+    XCTAssertEqual(companionPayloads.first?.token, "expcomp00001")
+
+    // Once the companion frame confirms an applied write, fillAndConfirm succeeds.
+    confirmPayloads.removeAll()
+    companionPayloads.removeAll()
+    companionWrote = true
+    try await c.fillAndConfirm(tabID: nameOnlyTab, card: namelessCard, target: withCompTarget)
+    XCTAssertEqual(confirmPayloads.count, 1)
+    XCTAssertEqual(companionPayloads.count, 1)
+    XCTAssertEqual(companionPayloads.first?.token, "expcomp00001")
+
+    // Primary returning accepted:false with wrote:true blocks companions and throws .partialFill (not .noField).
+    let partialTab = UUID()
+    c.handle(name: AutofillPageScript.messageName,
+             body: #"{"type":"focus","token":"parttok00001","kind":"card","field":"cc-number","fieldId":31,"types":["cc-number"],"rect":{"x":0,"y":0,"width":1,"height":1},"dpr":1,"empty":true,"seq":1}"#,
+             origin: URL(string: "https://js.payments.test"), isMainFrame: false, tabID: partialTab)
+    c.handle(name: AutofillPageScript.messageName,
+             body: #"{"type":"cardFrame","token":"partcomp0001","types":["cc-exp-month"]}"#,
+             origin: URL(string: "https://js.payments.test"), isMainFrame: false, tabID: partialTab)
+    let partialTarget = try XCTUnwrap(c.cardFillTarget(tabID: partialTab))
+    var partialCompDispatches: [AutofillPageScript.DispatchPayload] = []
+    c.deliverToFrameConfirming = { _, payload in
+      if payload.companion == true {
+        partialCompDispatches.append(payload)
+        return AutofillPageScript.DispatchResult(accepted: true, wrote: true)
+      }
+      return AutofillPageScript.DispatchResult(accepted: false, wrote: true)
+    }
+    do {
+      try await c.fillAndConfirm(tabID: partialTab, card: visa, target: partialTarget)
+      XCTFail("partial primary write before abort must throw .partialFill")
+    } catch let err as AutofillController.FillError {
+      XCTAssertEqual(err, .partialFill)
+    }
+    XCTAssertTrue(partialCompDispatches.isEmpty, "rejected primary must block companion frames even when wrote:true")
+
+    // Companion frame withdrawn or narrowed while awaiting an earlier companion must not receive stale payloads.
+    let liveCompTab = UUID()
+    c.handle(name: AutofillPageScript.messageName,
+             body: #"{"type":"focus","token":"lctok0000001","kind":"card","field":"cc-number","fieldId":41,"types":["cc-number"],"rect":{"x":0,"y":0,"width":1,"height":1},"dpr":1,"empty":true,"seq":1}"#,
+             origin: URL(string: "https://js.payments.test"), isMainFrame: false, tabID: liveCompTab)
+    c.handle(name: AutofillPageScript.messageName,
+             body: #"{"type":"cardFrame","token":"lccompa00001","types":["cc-exp-month"]}"#,
+             origin: URL(string: "https://js.payments.test"), isMainFrame: false, tabID: liveCompTab)
+    c.handle(name: AutofillPageScript.messageName,
+             body: #"{"type":"cardFrame","token":"lccompb00002","types":["cc-exp-year"]}"#,
+             origin: URL(string: "https://js.payments.test"), isMainFrame: false, tabID: liveCompTab)
+    c.handle(name: AutofillPageScript.messageName,
+             body: #"{"type":"cardFrame","token":"lccompc00003","types":["cc-name","cc-exp-year"]}"#,
+             origin: URL(string: "https://js.payments.test"), isMainFrame: false, tabID: liveCompTab)
+    let liveCompTarget = try XCTUnwrap(c.cardFillTarget(tabID: liveCompTab))
+    var liveCompSent: [AutofillPageScript.DispatchPayload] = []
+    c.deliverToFrameConfirming = { _, payload in
+      if payload.companion == true {
+        liveCompSent.append(payload)
+        if payload.token == "lccompa00001" {
+          // Withdraw companion B and narrow companion C while awaiting companion A.
+          c.handle(name: AutofillPageScript.messageName,
+                   body: #"{"type":"reset","token":"lccompb00002"}"#,
+                   origin: URL(string: "https://js.payments.test"), isMainFrame: false, tabID: liveCompTab)
+          c.handle(name: AutofillPageScript.messageName,
+                   body: #"{"type":"cardFrame","token":"lccompc00003","types":["cc-exp-year"]}"#,
+                   origin: URL(string: "https://js.payments.test"), isMainFrame: false, tabID: liveCompTab)
+        }
+      }
+      return AutofillPageScript.DispatchResult(accepted: true, wrote: true)
+    }
+    try await c.fillAndConfirm(tabID: liveCompTab, card: visa, target: liveCompTarget)
+    XCTAssertEqual(liveCompSent.map(\.token), ["lccompa00001", "lccompc00003"],
+                   "withdrawn companion B must be skipped after awaiting companion A")
+    XCTAssertEqual(liveCompSent.last?.allowedTypes, ["cc-exp-year"],
+                   "narrowed companion C must receive only its live intersected types")
+    XCTAssertNil(liveCompSent.last?.values?["cc-name"], "dropped type on companion C must not be sent")
+
+    // Renderer timeout/disconnect after sending card values reports .partialFill (blocking companions), whereas
+    // a validation-only primary timeout (no values sent) reports .noField.
+    let timeoutTab = UUID()
+    c.handle(name: AutofillPageScript.messageName,
+             body: #"{"type":"focus","token":"tmotok000001","kind":"card","field":"cc-number","fieldId":51,"types":["cc-number"],"rect":{"x":0,"y":0,"width":1,"height":1},"dpr":1,"empty":true,"seq":1}"#,
+             origin: URL(string: "https://js.payments.test"), isMainFrame: false, tabID: timeoutTab)
+    c.handle(name: AutofillPageScript.messageName,
+             body: #"{"type":"cardFrame","token":"tmocomp00001","types":["cc-exp-month"]}"#,
+             origin: URL(string: "https://js.payments.test"), isMainFrame: false, tabID: timeoutTab)
+    let timeoutTarget = try XCTUnwrap(c.cardFillTarget(tabID: timeoutTab))
+    var tmoCompSent: [AutofillPageScript.DispatchPayload] = []
+    c.deliverToFrameConfirming = { _, payload in
+      if payload.companion == true { tmoCompSent.append(payload) }
+      return AutofillPageScript.DispatchResult(accepted: false, wrote: false, unanswered: true)
+    }
+    do {
+      try await c.fillAndConfirm(tabID: timeoutTab, card: visa, target: timeoutTarget)
+      XCTFail("unanswered timeout after sending card values must throw .partialFill")
+    } catch let err as AutofillController.FillError {
+      XCTAssertEqual(err, .partialFill)
+    }
+    XCTAssertTrue(tmoCompSent.isEmpty, "unanswered primary timeout must block companion dispatch")
+
+    // Validation-only primary timeout (nameless card on cc-name primary) sends zero card data, so throws .noField.
+    c.deliverToFrameConfirming = { _, _ in AutofillPageScript.DispatchResult(accepted: false, wrote: false, unanswered: true) }
+    do {
+      try await c.fillAndConfirm(tabID: nameOnlyTab, card: namelessCard, target: withCompTarget)
+      XCTFail("unanswered validation-only primary timeout must throw .noField")
+    } catch let err as AutofillController.FillError {
+      XCTAssertEqual(err, .noField)
+    }
+
+    // Companion timeout aborts remaining companions and throws .partialFill.
+    let compTmoTab = UUID()
+    c.handle(name: AutofillPageScript.messageName,
+             body: #"{"type":"focus","token":"ctmotok00001","kind":"card","field":"cc-number","fieldId":61,"types":["cc-number"],"rect":{"x":0,"y":0,"width":1,"height":1},"dpr":1,"empty":true,"seq":1}"#,
+             origin: URL(string: "https://js.payments.test"), isMainFrame: false, tabID: compTmoTab)
+    c.handle(name: AutofillPageScript.messageName,
+             body: #"{"type":"cardFrame","token":"ctmoa0000001","types":["cc-exp-month"]}"#,
+             origin: URL(string: "https://js.payments.test"), isMainFrame: false, tabID: compTmoTab)
+    c.handle(name: AutofillPageScript.messageName,
+             body: #"{"type":"cardFrame","token":"ctmob0000002","types":["cc-exp-year"]}"#,
+             origin: URL(string: "https://js.payments.test"), isMainFrame: false, tabID: compTmoTab)
+    let compTmoTarget = try XCTUnwrap(c.cardFillTarget(tabID: compTmoTab))
+    var compTmoTokens: [String] = []
+    c.deliverToFrameConfirming = { _, payload in
+      if payload.companion == true {
+        compTmoTokens.append(payload.token)
+        return AutofillPageScript.DispatchResult(accepted: false, wrote: false, unanswered: true)
+      }
+      return AutofillPageScript.DispatchResult(accepted: true, wrote: true)
+    }
+    do {
+      try await c.fillAndConfirm(tabID: compTmoTab, card: visa, target: compTmoTarget)
+      XCTFail("unanswered companion timeout must throw .partialFill")
+    } catch let err as AutofillController.FillError {
+      XCTAssertEqual(err, .partialFill)
+    }
+    XCTAssertEqual(compTmoTokens, ["ctmoa0000001"], "unanswered companion A must stop companion B from being dispatched")
   }
 }

@@ -26,6 +26,7 @@
 #include <libproc.h>
 #include <malloc/malloc.h>
 #include <signal.h>
+#include <time.h>
 
 #import <objc/message.h>
 #import <objc/runtime.h>
@@ -1337,7 +1338,6 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   int _drmWatchVersionAtCreate;
   BOOL _hasShownAtCreate;
   BOOL _shownChangedSinceCreate;
-  NSUInteger _loadFinishSyncedGeneration;
   BOOL _speculativePreload;
   BOOL _speculativePreloadEverSet;
   /// "Run this page without Dew"'s site (`runsWithoutDewSite`), and whether it was ever on (its frames are told then).
@@ -1393,6 +1393,30 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   std::map<int, ProcessQuery> _processQueries;
   int _nextLangSampleQuery;
   std::map<int, void (^)(NSString* _Nullable)> _langSampleQueries;
+  int _nextFieldScriptQuery;
+  std::map<int, void (^)(void)> _fieldScriptQueries;
+  struct PasswordQuery {
+    std::string frameId;
+    void (^completion)(NSString* _Nullable);
+  };
+  struct FieldTokenBinding {
+    std::string frameId;
+    std::string securityOrigin;
+    std::string docStreamNonce;
+    bool isMainFrame = false;
+  };
+  struct AutofillQuery {
+    std::string frameId;
+    void (^completion)(BOOL, BOOL, BOOL);
+  };
+  int _nextPasswordQuery;
+  std::map<int, PasswordQuery> _passwordQueries;
+  int _nextAutofillQuery;
+  std::map<int, AutofillQuery> _autofillQueries;
+  std::map<std::string, FieldTokenBinding> _passwordTokenFrames;  // password stream token -> frame/origin/nonce binding
+  std::map<std::string, std::string> _passwordFrameTokens;        // CefFrame id -> active password stream token (1 per frame)
+  std::map<std::string, FieldTokenBinding> _autofillTokenFrames;  // autofill stream token -> frame/origin/nonce binding
+  std::map<std::string, std::string> _autofillFrameTokens;        // CefFrame id -> active autofill stream token (1 per frame)
   CefRefPtr<CefFrame> _pageWidthFitFrame;
   NSUInteger _pageWidthFitContentGeneration;
   int _pageWidthFitTicket;
@@ -1582,6 +1606,9 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
     DewPumpNoteBrowserLoadingDelta(-1, 0);
   }
   [self failLangSamples];
+  [self failFieldScriptInstalls];
+  [self failPasswordQueries];
+  [self clearFieldTokenBindings];
   [self stopPageWidthFitObservation];
   if (_loadEndRecaptureTimer) {
     dispatch_source_cancel(_loadEndRecaptureTimer);
@@ -4183,6 +4210,9 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   [self setPopupsInPage:NO];
   [self failPageContent];
   [self failLangSamples];
+  [self failFieldScriptInstalls];
+  [self failPasswordQueries];
+  [self clearFieldTokenBindings];
   [self stopPageWidthFitObservation];
   DewEndChromeExtensionPromptsOfBrowser(self.cefIdentifier);  // before _closed: the id is still the page's
   [self endLoginPopupGrants];
@@ -4518,6 +4548,641 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   for (auto& kv : pending) {
     if (kv.second) {
       kv.second(nil);
+    }
+  }
+}
+
+- (void)installFieldScript:(NSString*)name
+               preludeName:(NSString*)preludeName
+             preludeSource:(NSString*)preludeSource
+                    source:(NSString*)source
+                completion:(void (^)(void))completion {
+  if (!completion) {
+    return;
+  }
+  CefRefPtr<CefFrame> main = (!_closed && !_discarded && _cefBrowser) ? _cefBrowser->GetMainFrame() : nullptr;
+  if (!main || !main->IsValid()) {
+    completion();
+    return;
+  }
+  const int query = ++_nextFieldScriptQuery;
+  _fieldScriptQueries[query] = [completion copy];
+  CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_INSTALL_FIELD_SCRIPT);
+  CefRefPtr<CefListValue> args = msg->GetArgumentList();
+  args->SetInt(0, query);
+  args->SetString(1, name ? name.UTF8String : "");
+  args->SetString(2, preludeName ? preludeName.UTF8String : "");
+  args->SetString(3, preludeSource ? preludeSource.UTF8String : "");
+  args->SetString(4, source ? source.UTF8String : "");
+  main->SendProcessMessage(PID_RENDERER, msg);
+  __weak DewBrowser* weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    [weakSelf finishFieldScriptInstall:query];
+  });
+}
+
+- (void)finishFieldScriptInstall:(int)query {
+  auto it = _fieldScriptQueries.find(query);
+  if (it == _fieldScriptQueries.end()) {
+    return;
+  }
+  void (^completion)(void) = it->second;
+  _fieldScriptQueries.erase(it);
+  if (completion) {
+    completion();
+  }
+}
+
+- (void)failFieldScriptInstalls {
+  if (_fieldScriptQueries.empty()) {
+    return;
+  }
+  auto pending = std::move(_fieldScriptQueries);
+  _fieldScriptQueries.clear();
+  for (auto& kv : pending) {
+    if (kv.second) {
+      kv.second();
+    }
+  }
+}
+
+static BOOL DewExtractStrictUTF8(NSString* s, std::string* out) {
+  if (!s || !out) {
+    return NO;
+  }
+  NSData* data = [s dataUsingEncoding:NSUTF8StringEncoding];
+  if (!data) {
+    return NO;
+  }
+  out->assign(static_cast<const char*>(data.bytes), data.length);
+  return YES;
+}
+
+static BOOL DewIsValidPasswordToken(const std::string& token) {
+  if (token.size() < 8 || token.size() > 32) {
+    return NO;
+  }
+  for (unsigned char c : token) {
+    if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) {
+      return NO;
+    }
+  }
+  return YES;
+}
+
+static BOOL DewIsValidHexNonce(const std::string& nonce) {
+  if (nonce.size() != 32) {
+    return NO;
+  }
+  for (unsigned char c : nonce) {
+    if (!((c >= 'a' && c <= 'f') || (c >= '0' && c <= '9'))) {
+      return NO;
+    }
+  }
+  return YES;
+}
+
+static BOOL DewIsFiniteNumber(id val, double minVal, double maxVal) {
+  if (![val isKindOfClass:[NSNumber class]]) {
+    return NO;
+  }
+  if (CFGetTypeID((__bridge CFTypeRef)val) == CFBooleanGetTypeID()) {
+    return NO;
+  }
+  const double d = [(NSNumber*)val doubleValue];
+  return std::isfinite(d) && d >= minVal && d <= maxVal;
+}
+
+static BOOL DewIsValidFieldRect(id val) {
+  if (![val isKindOfClass:[NSDictionary class]]) {
+    return NO;
+  }
+  NSDictionary* rect = (NSDictionary*)val;
+  return DewIsFiniteNumber(rect[@"x"], -100000.0, 100000.0) &&
+         DewIsFiniteNumber(rect[@"y"], -100000.0, 100000.0) &&
+         DewIsFiniteNumber(rect[@"width"], 0.0, 100000.0) &&
+         DewIsFiniteNumber(rect[@"height"], 0.0, 100000.0);
+}
+
+static NSSet<NSString*>* DewAutofillCardFieldTypes(void) {
+  static NSSet<NSString*>* s = nil;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    s = [NSSet setWithArray:@[
+      @"cc-name", @"cc-given-name", @"cc-family-name", @"cc-number",
+      @"cc-exp", @"cc-exp-month", @"cc-exp-year", @"cc-type"
+    ]];
+  });
+  return s;
+}
+
+static NSSet<NSString*>* DewAutofillAddressFieldTypes(void) {
+  static NSSet<NSString*>* s = nil;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    s = [NSSet setWithArray:@[
+      @"name", @"honorific-prefix", @"given-name", @"additional-name", @"family-name",
+      @"given-name-phonetic", @"family-name-phonetic", @"email",
+      @"tel", @"tel-country-code", @"tel-area-code", @"tel-national",
+      @"tel-local", @"tel-local-prefix", @"tel-local-suffix", @"tel-extension",
+      @"organization", @"street-address", @"address-line1", @"address-line2", @"address-line3",
+      @"street-name", @"house-number", @"apartment", @"address-level1", @"address-level2",
+      @"address-level3", @"postal-code", @"country", @"landmark"
+    ]];
+  });
+  return s;
+}
+
+static BOOL DewIsValidPositiveFieldId(id value) {
+  if (![value isKindOfClass:[NSNumber class]]) {
+    return NO;
+  }
+  NSNumber* num = (NSNumber*)value;
+  if (CFGetTypeID((__bridge CFTypeRef)num) == CFBooleanGetTypeID()) {
+    return NO;
+  }
+  const double v = num.doubleValue;
+  return isfinite(v) && v >= 1.0 && v <= (double)INT32_MAX && floor(v) == v;
+}
+
+static BOOL DewIsValidPasswordMessage(NSDictionary* dict, NSString* type) {
+  if ([type isEqualToString:@"fields"]) {
+    return DewIsValidPositiveFieldId(dict[@"fieldId"]);
+  }
+  if ([type isEqualToString:@"hide"] || [type isEqualToString:@"blur"] || [type isEqualToString:@"reset"]) {
+    return YES;
+  }
+  if ([type isEqualToString:@"focus"]) {
+    NSString* field = [dict[@"field"] isKindOfClass:[NSString class]] ? dict[@"field"] : nil;
+    if (!([field isEqualToString:@"username"] || [field isEqualToString:@"password"] ||
+          [field isEqualToString:@"code"])) {
+      return NO;
+    }
+    return DewIsValidPositiveFieldId(dict[@"fieldId"]) &&
+           DewIsValidFieldRect(dict[@"rect"]) && DewIsFiniteNumber(dict[@"dpr"], 0.25, 16.0);
+  }
+  if ([type isEqualToString:@"key"]) {
+    NSString* k = [dict[@"key"] isKindOfClass:[NSString class]] ? dict[@"key"] : nil;
+    return [k isEqualToString:@"up"] || [k isEqualToString:@"down"] ||
+           [k isEqualToString:@"enter"] || [k isEqualToString:@"escape"];
+  }
+  if ([type isEqualToString:@"submit"]) {
+    NSString* u = [dict[@"username"] isKindOfClass:[NSString class]] ? dict[@"username"] : nil;
+    NSString* p = [dict[@"password"] isKindOfClass:[NSString class]] ? dict[@"password"] : nil;
+    return u != nil && u.length <= 512 && p.length > 0 && p.length <= 1024;
+  }
+  if ([type isEqualToString:@"username"]) {
+    NSString* u = [dict[@"username"] isKindOfClass:[NSString class]] ? dict[@"username"] : nil;
+    return u.length > 0 && u.length <= 512;
+  }
+  if ([type isEqualToString:@"offset"]) {
+    return DewIsFiniteNumber(dict[@"x"], -100000.0, 100000.0) &&
+           DewIsFiniteNumber(dict[@"y"], -100000.0, 100000.0);
+  }
+  return NO;
+}
+
+static BOOL DewIsValidAutofillMessage(NSDictionary* dict, NSString* type) {
+  if ([type isEqualToString:@"hide"] || [type isEqualToString:@"blur"] || [type isEqualToString:@"reset"]) {
+    return YES;
+  }
+  if ([type isEqualToString:@"focus"]) {
+    NSString* kind = [dict[@"kind"] isKindOfClass:[NSString class]] ? dict[@"kind"] : nil;
+    NSString* field = [dict[@"field"] isKindOfClass:[NSString class]] ? dict[@"field"] : nil;
+    if (!field.length) {
+      return NO;
+    }
+    const BOOL kindOk =
+        ([kind isEqualToString:@"address"] && [DewAutofillAddressFieldTypes() containsObject:field]) ||
+        ([kind isEqualToString:@"card"] && [DewAutofillCardFieldTypes() containsObject:field]);
+    return kindOk && DewIsValidPositiveFieldId(dict[@"fieldId"]) &&
+           DewIsValidFieldRect(dict[@"rect"]) && DewIsFiniteNumber(dict[@"dpr"], 0.25, 16.0);
+  }
+  if ([type isEqualToString:@"cardFrame"]) {
+    NSArray* types = [dict[@"types"] isKindOfClass:[NSArray class]] ? dict[@"types"] : nil;
+    if (!types || types.count > 16) {
+      return NO;
+    }
+    NSSet<NSString*>* allowed = DewAutofillCardFieldTypes();
+    for (id item in types) {
+      if (![item isKindOfClass:[NSString class]] || ![allowed containsObject:(NSString*)item]) {
+        return NO;
+      }
+    }
+    return YES;
+  }
+  if ([type isEqualToString:@"submit"]) {
+    NSString* kind = [dict[@"kind"] isKindOfClass:[NSString class]] ? dict[@"kind"] : nil;
+    if ([kind isEqualToString:@"card"]) {
+      NSDictionary* card = [dict[@"card"] isKindOfClass:[NSDictionary class]] ? dict[@"card"] : nil;
+      NSString* num = [card[@"number"] isKindOfClass:[NSString class]] ? card[@"number"] : nil;
+      if (!num.length || num.length > 19) {
+        return NO;
+      }
+      id nameVal = card[@"name"];
+      if (nameVal && (![nameVal isKindOfClass:[NSString class]] || ((NSString*)nameVal).length > 128)) {
+        return NO;
+      }
+      return YES;
+    }
+    if ([kind isEqualToString:@"address"]) {
+      NSDictionary* addr = [dict[@"address"] isKindOfClass:[NSDictionary class]] ? dict[@"address"] : nil;
+      return addr != nil;
+    }
+    return NO;
+  }
+  if ([type isEqualToString:@"offset"]) {
+    return DewIsFiniteNumber(dict[@"x"], -100000.0, 100000.0) &&
+           DewIsFiniteNumber(dict[@"y"], -100000.0, 100000.0);
+  }
+  return NO;
+}
+
+static NSString* DewOriginStringFromURL(NSURL* url) {
+  if (!url.scheme.length || !url.host.length) {
+    return nil;
+  }
+  NSString* scheme = url.scheme.lowercaseString;
+  if (!([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"])) {
+    return nil;
+  }
+  NSString* host = url.host.lowercaseString;
+  if ([host containsString:@":"] && ![host hasPrefix:@"["]) {
+    host = [NSString stringWithFormat:@"[%@]", host];
+  }
+  NSNumber* port = url.port;
+  if (port) {
+    const int p = port.intValue;
+    const BOOL isDefault = ([scheme isEqualToString:@"http"] && p == 80) || ([scheme isEqualToString:@"https"] && p == 443);
+    if (!isDefault) {
+      return [NSString stringWithFormat:@"%@://%@:%d", scheme, host, p];
+    }
+  }
+  return [NSString stringWithFormat:@"%@://%@", scheme, host];
+}
+
+static BOOL DewIsAboutBlankOrSrcdocURL(const std::string& raw) {
+  return raw.empty() || raw == "about:srcdoc" || raw.rfind("about:srcdoc#", 0) == 0 ||
+         raw.rfind("about:srcdoc?", 0) == 0 || raw == "about:blank" ||
+         raw.rfind("about:blank#", 0) == 0 || raw.rfind("about:blank?", 0) == 0;
+}
+
+static NSString* DewOriginStringForFrame(CefRefPtr<CefFrame> frame) {
+  for (CefRefPtr<CefFrame> cur = frame; cur && cur->IsValid(); cur = cur->GetParent()) {
+    const std::string raw = cur->GetURL().ToString();
+    if (DewIsAboutBlankOrSrcdocURL(raw)) {
+      if (cur->IsMain()) {
+        break;
+      }
+      continue;
+    }
+    NSString* origin = DewOriginStringFromURL(ToURL(raw));
+    if (origin.length > 0) {
+      return origin;
+    }
+    break;
+  }
+  return nil;
+}
+
+- (void)clearFieldTokenBindings {
+  _passwordTokenFrames.clear();
+  _passwordFrameTokens.clear();
+  _autofillTokenFrames.clear();
+  _autofillFrameTokens.clear();
+  [self failAutofillQueries];
+}
+
+- (void)retireFieldToken:(const std::string&)tok expectedFrameId:(const std::string&)frameId isPasswords:(BOOL)isPasswords {
+  auto& tokenMap = isPasswords ? _passwordTokenFrames : _autofillTokenFrames;
+  auto& frameMap = isPasswords ? _passwordFrameTokens : _autofillFrameTokens;
+  auto pit = tokenMap.find(tok);
+  if (pit == tokenMap.end() || (!frameId.empty() && pit->second.frameId != frameId)) {
+    return;
+  }
+  const std::string retiredFrameId = pit->second.frameId;
+  const std::string retiredOrigin = pit->second.securityOrigin;
+  const bool retiredMain = pit->second.isMainFrame;
+  auto fit = frameMap.find(retiredFrameId);
+  if (fit != frameMap.end() && fit->second == tok) {
+    frameMap.erase(fit);
+  }
+  tokenMap.erase(pit);
+  NSString* resetBody = [NSString stringWithFormat:@"{\"type\":\"reset\",\"token\":\"%s\"}", tok.c_str()];
+  [self.delegate browser:self
+      didReceiveScriptMessage:(isPasswords ? @"dew.passwords" : @"dew.autofill")
+                         body:resetBody
+                       origin:[NSURL URLWithString:ToNS(retiredOrigin)]
+                  isMainFrame:retiredMain];
+}
+
+- (void)retireFieldFrame:(const std::string&)frameId isPasswords:(BOOL)isPasswords {
+  auto& frameMap = isPasswords ? _passwordFrameTokens : _autofillFrameTokens;
+  auto fit = frameMap.find(frameId);
+  if (fit != frameMap.end()) {
+    const std::string detachedToken = fit->second;
+    [self retireFieldToken:detachedToken expectedFrameId:frameId isPasswords:isPasswords];
+  }
+#ifndef NDEBUG
+  auto& tokenMap = isPasswords ? _passwordTokenFrames : _autofillTokenFrames;
+  for (const auto& kv : tokenMap) {
+    assert(kv.second.frameId != frameId);
+  }
+#endif
+}
+
+- (void)retireFieldFrame:(const std::string&)frameId matchingNonce:(const std::string&)nonce isPasswords:(BOOL)isPasswords {
+  if (!DewIsValidHexNonce(nonce)) {
+    return;
+  }
+  auto& frameMap = isPasswords ? _passwordFrameTokens : _autofillFrameTokens;
+  auto& tokenMap = isPasswords ? _passwordTokenFrames : _autofillTokenFrames;
+  auto fit = frameMap.find(frameId);
+  if (fit == frameMap.end()) {
+    return;
+  }
+  const std::string tok = fit->second;
+  auto pit = tokenMap.find(tok);
+  if (pit != tokenMap.end() && pit->second.frameId == frameId && pit->second.docStreamNonce == nonce) {
+    [self retireFieldToken:tok expectedFrameId:frameId isPasswords:isPasswords];
+  }
+}
+
+- (void)probePasswordStreamWithCompletion:(void (^)(NSString* _Nullable streamToken))completion {
+  if (!completion) {
+    return;
+  }
+  CefRefPtr<CefFrame> main = (!_closed && !_discarded && _cefBrowser) ? _cefBrowser->GetMainFrame() : nullptr;
+  if (!main || !main->IsValid()) {
+    completion(nil);
+    return;
+  }
+  const int query = ++_nextPasswordQuery;
+  _passwordQueries[query] = PasswordQuery{main->GetIdentifier().ToString(), [completion copy]};
+  CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_PASSWORD_STREAM);
+  msg->GetArgumentList()->SetInt(0, query);
+  main->SendProcessMessage(PID_RENDERER, msg);
+  __weak DewBrowser* weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    [weakSelf timeoutPasswordQuery:query];
+  });
+}
+
+- (void)dispatchPasswordPayloadJSON:(NSString*)payloadJSON
+                              token:(NSString*)token
+                        frameOrigin:(NSString*)frameOrigin
+                         pageOrigin:(NSString*)pageOrigin
+                         completion:(void (^)(NSString* _Nullable resultJSON))completion {
+  if (!completion) {
+    return;
+  }
+  NSString* const kNotDispatchedJSON = @"{\"user\":false,\"pass\":false,\"submitted\":false,\"notDispatched\":true}";
+  CefRefPtr<CefFrame> main = (!_closed && !_discarded && _cefBrowser) ? _cefBrowser->GetMainFrame() : nullptr;
+  if (!main || !main->IsValid() || !payloadJSON.length || !frameOrigin.length) {
+    completion(kNotDispatchedJSON);
+    return;
+  }
+  std::string payloadStr, frameOriginStr, pageOriginStr;
+  if (!DewExtractStrictUTF8(payloadJSON, &payloadStr) || !DewExtractStrictUTF8(frameOrigin, &frameOriginStr)) {
+    completion(kNotDispatchedJSON);
+    return;
+  }
+  if (pageOrigin.length > 0) {
+    if (!DewExtractStrictUTF8(pageOrigin, &pageOriginStr)) {
+      completion(kNotDispatchedJSON);
+      return;
+    }
+    NSString* currentPageOrigin = DewOriginStringForFrame(main);
+    if (!currentPageOrigin || ![currentPageOrigin isEqualToString:pageOrigin]) {
+      completion(kNotDispatchedJSON);
+      return;
+    }
+  }
+  CefRefPtr<CefFrame> target = nullptr;
+  std::string tokStr;
+  std::string docNonce;
+  if (token.length > 0) {
+    if (!DewExtractStrictUTF8(token, &tokStr) || !DewIsValidPasswordToken(tokStr)) {
+      completion(kNotDispatchedJSON);
+      return;
+    }
+    auto pit = _passwordTokenFrames.find(tokStr);
+    if (pit == _passwordTokenFrames.end() || pit->second.securityOrigin != frameOriginStr) {
+      completion(kNotDispatchedJSON);
+      return;
+    }
+    const std::string targetFrameId = pit->second.frameId;
+    docNonce = pit->second.docStreamNonce;
+    target = _cefBrowser->GetFrameByIdentifier(targetFrameId);
+    if (!target || !target->IsValid()) {
+      [self retireFieldToken:tokStr expectedFrameId:targetFrameId isPasswords:YES];
+      completion(kNotDispatchedJSON);
+      return;
+    }
+  } else {
+    target = main;
+  }
+  NSString* targetOrigin = DewOriginStringForFrame(target);
+  if (!targetOrigin || ![targetOrigin isEqualToString:frameOrigin]) {
+    completion(kNotDispatchedJSON);
+    return;
+  }
+  const uint64_t deadlineNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + 2000000000ULL;
+  const int query = ++_nextPasswordQuery;
+  _passwordQueries[query] = PasswordQuery{target->GetIdentifier().ToString(), [completion copy]};
+  CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_PASSWORD_DISPATCH);
+  CefRefPtr<CefListValue> args = msg->GetArgumentList();
+  args->SetInt(0, query);
+  args->SetString(1, payloadStr);
+  args->SetString(2, tokStr);
+  args->SetString(3, frameOriginStr);
+  args->SetString(4, pageOriginStr);
+  args->SetString(5, docNonce);
+  args->SetString(6, std::to_string(deadlineNs));
+  target->SendProcessMessage(PID_RENDERER, msg);
+  __weak DewBrowser* weakSelf = self;
+  // Wait 500ms past the renderer's monotonic deadline so an aborted fill always reports back before timeout.
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    [weakSelf timeoutPasswordQuery:query];
+  });
+}
+
+- (void)dispatchAutofillPayloadJSON:(NSString*)payloadJSON
+                              token:(NSString*)token
+                        frameOrigin:(NSString*)frameOrigin
+                         pageOrigin:(NSString*)pageOrigin {
+  [self dispatchAutofillPayloadJSON:payloadJSON
+                              token:token
+                        frameOrigin:frameOrigin
+                         pageOrigin:pageOrigin
+                 optionalCompletion:nil];
+}
+
+- (void)dispatchAutofillPayloadJSON:(NSString*)payloadJSON
+                              token:(NSString*)token
+                        frameOrigin:(NSString*)frameOrigin
+                         pageOrigin:(NSString*)pageOrigin
+                         completion:(void (^)(BOOL accepted, BOOL wrote, BOOL unanswered))completion {
+  [self dispatchAutofillPayloadJSON:payloadJSON
+                              token:token
+                        frameOrigin:frameOrigin
+                         pageOrigin:pageOrigin
+                 optionalCompletion:completion];
+}
+
+- (void)dispatchAutofillPayloadJSON:(NSString*)payloadJSON
+                              token:(NSString*)token
+                        frameOrigin:(NSString*)frameOrigin
+                         pageOrigin:(NSString*)pageOrigin
+                 optionalCompletion:(void (^ _Nullable)(BOOL accepted, BOOL wrote, BOOL unanswered))completion {
+  CefRefPtr<CefFrame> main = (!_closed && !_discarded && _cefBrowser) ? _cefBrowser->GetMainFrame() : nullptr;
+  if (!main || !main->IsValid() || !payloadJSON.length || !token.length || !frameOrigin.length) {
+    if (completion) {
+      completion(NO, NO, NO);
+    }
+    return;
+  }
+  std::string payloadStr, tokStr, frameOriginStr, pageOriginStr;
+  if (!DewExtractStrictUTF8(payloadJSON, &payloadStr) || !DewExtractStrictUTF8(token, &tokStr) ||
+      !DewExtractStrictUTF8(frameOrigin, &frameOriginStr) || !DewIsValidPasswordToken(tokStr)) {
+    if (completion) {
+      completion(NO, NO, NO);
+    }
+    return;
+  }
+  if (pageOrigin.length > 0) {
+    if (!DewExtractStrictUTF8(pageOrigin, &pageOriginStr)) {
+      if (completion) {
+        completion(NO, NO, NO);
+      }
+      return;
+    }
+    NSString* currentPageOrigin = DewOriginStringForFrame(main);
+    if (!currentPageOrigin || ![currentPageOrigin isEqualToString:pageOrigin]) {
+      if (completion) {
+        completion(NO, NO, NO);
+      }
+      return;
+    }
+  }
+  auto pit = _autofillTokenFrames.find(tokStr);
+  if (pit == _autofillTokenFrames.end() || pit->second.securityOrigin != frameOriginStr) {
+    if (completion) {
+      completion(NO, NO, NO);
+    }
+    return;
+  }
+  const std::string targetFrameId = pit->second.frameId;
+  const std::string docNonce = pit->second.docStreamNonce;
+  CefRefPtr<CefFrame> target = _cefBrowser->GetFrameByIdentifier(targetFrameId);
+  if (!target || !target->IsValid()) {
+    [self retireFieldToken:tokStr expectedFrameId:targetFrameId isPasswords:NO];
+    if (completion) {
+      completion(NO, NO, NO);
+    }
+    return;
+  }
+  NSString* targetOrigin = DewOriginStringForFrame(target);
+  if (!targetOrigin || ![targetOrigin isEqualToString:frameOrigin]) {
+    if (completion) {
+      completion(NO, NO, NO);
+    }
+    return;
+  }
+  const uint64_t deadlineNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + 2000000000ULL;
+  int query = 0;
+  if (completion) {
+    query = ++_nextAutofillQuery;
+    _autofillQueries[query] = AutofillQuery{target->GetIdentifier().ToString(), [completion copy]};
+  }
+  CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_AUTOFILL_DISPATCH);
+  CefRefPtr<CefListValue> args = msg->GetArgumentList();
+  args->SetInt(0, query);
+  args->SetString(1, payloadStr);
+  args->SetString(2, tokStr);
+  args->SetString(3, frameOriginStr);
+  args->SetString(4, pageOriginStr);
+  args->SetString(5, docNonce);
+  args->SetString(6, std::to_string(deadlineNs));
+  target->SendProcessMessage(PID_RENDERER, msg);
+  if (query > 0) {
+    __weak DewBrowser* weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      [weakSelf timeoutAutofillQuery:query];
+    });
+  }
+}
+
+- (void)finishAutofillQuery:(int)query fromFrame:(const std::string&)frameId accepted:(BOOL)accepted wrote:(BOOL)wrote unanswered:(BOOL)unanswered {
+  auto it = _autofillQueries.find(query);
+  if (it == _autofillQueries.end() || it->second.frameId != frameId) {
+    return;
+  }
+  void (^completion)(BOOL, BOOL, BOOL) = it->second.completion;
+  _autofillQueries.erase(it);
+  if (completion) {
+    completion(accepted, wrote, unanswered);
+  }
+}
+
+- (void)timeoutAutofillQuery:(int)query {
+  auto it = _autofillQueries.find(query);
+  if (it == _autofillQueries.end()) {
+    return;
+  }
+  void (^completion)(BOOL, BOOL, BOOL) = it->second.completion;
+  _autofillQueries.erase(it);
+  if (completion) {
+    completion(NO, NO, YES);
+  }
+}
+
+- (void)failAutofillQueries {
+  if (_autofillQueries.empty()) {
+    return;
+  }
+  auto pending = std::move(_autofillQueries);
+  _autofillQueries.clear();
+  for (auto& kv : pending) {
+    if (kv.second.completion) {
+      kv.second.completion(NO, NO, YES);
+    }
+  }
+}
+
+- (void)finishPasswordQuery:(int)query fromFrame:(const std::string&)frameId result:(NSString* _Nullable)result {
+  auto it = _passwordQueries.find(query);
+  if (it == _passwordQueries.end() || it->second.frameId != frameId) {
+    return;
+  }
+  void (^completion)(NSString* _Nullable) = it->second.completion;
+  _passwordQueries.erase(it);
+  if (completion) {
+    completion(result);
+  }
+}
+
+- (void)timeoutPasswordQuery:(int)query {
+  auto it = _passwordQueries.find(query);
+  if (it == _passwordQueries.end()) {
+    return;
+  }
+  void (^completion)(NSString* _Nullable) = it->second.completion;
+  _passwordQueries.erase(it);
+  if (completion) {
+    completion(nil);
+  }
+}
+
+- (void)failPasswordQueries {
+  if (_passwordQueries.empty()) {
+    return;
+  }
+  auto pending = std::move(_passwordQueries);
+  _passwordQueries.clear();
+  for (auto& kv : pending) {
+    if (kv.second.completion) {
+      kv.second.completion(nil);
     }
   }
 }
@@ -5131,10 +5796,7 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
       _progress = 1.0;
       // A navigation that ended without committing or failing (stopped, a download, a 204) is over too.
       f |= [self endPendingNavigation];
-      if (!_mainContentLoadedAt || _loadFinishSyncedGeneration != _documentGeneration) {
-        _loadFinishSyncedGeneration = _documentGeneration;
-        [self refreshZoomLevel];
-      }
+      [self refreshZoomLevel];
       [self syncCommittedURL];
       if (!_mainRendererPID) {
         [self askMainRendererPIDIfUnknown];
@@ -5245,6 +5907,8 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   [self.delegate browserDidStartMainDocument:self];
   _editableFrames.clear();
   _pendingAncestorArms.clear();
+  [self clearFieldTokenBindings];
+  [self failPasswordQueries];
   _contentMIMEType = nil;
   if (_documentGeneration > 1 || _canGoBack || _canGoForward) {
     if (DewStateFields history = [self refreshHistoryState]) {
@@ -5479,6 +6143,9 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
     Log("browser %ld: renderer evicted for memory while hidden: freed, reloads when shown", (long)_handleIdentifier);
     [self callOffPing];  // a page reported stuck before it was hidden isn't any more (the app's card goes)
     [self failLangSamples];
+    [self failFieldScriptInstalls];
+    [self failPasswordQueries];
+    [self clearFieldTokenBindings];
     _mainRendererPID = 0;
     _mainRendererFrame.clear();
     _evictedForMemory = YES;
@@ -5498,6 +6165,9 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   Log("browser %ld: renderer gone (%s, pid %d)", (long)_handleIdentifier, reason.UTF8String, rendererPID);
   _isCrashed = YES;
   [self failLangSamples];
+  [self failFieldScriptInstalls];
+  [self failPasswordQueries];
+  [self clearFieldTokenBindings];
   _capCamera = _capMic = _capScreen = NO;
   // Its stuck spell, if any, ends with it (the app forgets it at the crash).
   _pingID = 0;
@@ -5648,6 +6318,9 @@ void PageContentDone(void* context, const char* data, size_t size, double ms, co
   _discarded = YES;
   _awaitingDocument = YES;
   [self failLangSamples];
+  [self failFieldScriptInstalls];
+  [self failPasswordQueries];
+  [self clearFieldTokenBindings];
   ++_documentGeneration;  // a capture of the freed document never lands on the page
   ++_topSamplePump;
   _topSampleWanted = NO;
@@ -5834,11 +6507,173 @@ static NSColor* ParseCSSColor(NSString* s) {
       return;
     }
     // The media watcher's own report's name (DEW_MSG_MEDIA): never a page's `window.dew.postMessage`.
-    if (args->GetString(0).ToString() == "dew.protectedPlayback") {
+    const std::string msgName = args->GetString(0).ToString();
+    if (msgName == "dew.protectedPlayback") {
       return;
     }
+    const bool isFieldMsg = (msgName == "dew.passwords" || msgName == "dew.autofill");
+    static constexpr size_t kMaxFieldBodyBytes = 8192;
+    if (isFieldMsg) {
+      // Bound body size BEFORE copying into std::string / NSString so hostile frames cannot trigger large allocations.
+      const CefString rawBody = args->GetString(1);
+      if (rawBody.empty() || rawBody.length() > kMaxFieldBodyBytes) {
+        return;
+      }
+    }
+    const std::string bodyRaw = args->GetString(1).ToString();
+    if (isFieldMsg && (bodyRaw.empty() || bodyRaw.size() > kMaxFieldBodyBytes)) {
+      return;
+    }
+    NSString* secOriginNS = (args->GetSize() >= 3) ? ToNS(args->GetString(2)) : nil;
     NSURL* origin = nil;
-    if (frame) {
+    if (isFieldMsg) {
+      // Require a live frame whose committed HTML security origin (captured before page scripts ran) matches its
+      // effective frame/ancestor URL origin, plus a valid renderer-owned 128-bit document-stream nonce.
+      if (!frame || args->GetSize() < 4) {
+        return;
+      }
+      const std::string docNonce = args->GetString(3).ToString();
+      if (!DewIsValidHexNonce(docNonce)) {
+        return;
+      }
+      NSString* frameUrlOrigin = DewOriginStringForFrame(frame);
+      if (!secOriginNS.length || !frameUrlOrigin.length || ![secOriginNS isEqualToString:frameUrlOrigin]) {
+        return;
+      }
+      origin = [NSURL URLWithString:secOriginNS];
+      if (!origin) {
+        return;
+      }
+      // Enforce full message shape, strict UTF-8 token syntax (rejecting embedded NULs), 1-token-per-frame ownership,
+      // and 512-frame admission BEFORE mutating ownership maps or forwarding to Swift.
+      NSData* bodyData = [NSData dataWithBytesNoCopy:(void*)bodyRaw.data() length:bodyRaw.size() freeWhenDone:NO];
+      id parsed = [NSJSONSerialization JSONObjectWithData:bodyData options:0 error:nil];
+      if (![parsed isKindOfClass:[NSDictionary class]]) {
+        return;
+      }
+      NSDictionary* dict = (NSDictionary*)parsed;
+      NSString* type = [dict[@"type"] isKindOfClass:[NSString class]] ? dict[@"type"] : nil;
+      NSString* tok = [dict[@"token"] isKindOfClass:[NSString class]] ? dict[@"token"] : nil;
+      std::string t;
+      if (!type.length || !tok.length || !DewExtractStrictUTF8(tok, &t) || !DewIsValidPasswordToken(t)) {
+        return;
+      }
+      const BOOL isPasswords = (msgName == "dew.passwords");
+      if (isPasswords ? !DewIsValidPasswordMessage(dict, type) : !DewIsValidAutofillMessage(dict, type)) {
+        return;
+      }
+      std::string secOriginStr;
+      if (!DewExtractStrictUTF8(secOriginNS, &secOriginStr)) {
+        return;
+      }
+      auto& tokenMap = isPasswords ? _passwordTokenFrames : _autofillTokenFrames;
+      auto& frameMap = isPasswords ? _passwordFrameTokens : _autofillFrameTokens;
+      NSString* channelName = isPasswords ? @"dew.passwords" : @"dew.autofill";
+      const BOOL isRegistering =
+          isPasswords
+              ? ([type isEqualToString:@"fields"] || [type isEqualToString:@"focus"])
+              : ([type isEqualToString:@"focus"] ||
+                 ([type isEqualToString:@"cardFrame"] && [(NSArray*)dict[@"types"] count] > 0));
+      if ([type isEqualToString:@"offset"]) {
+        if (!frame->IsMain()) {
+          return;
+        }
+      } else if ([type isEqualToString:@"reset"]) {
+        auto pit = tokenMap.find(t);
+        if (pit == tokenMap.end() || pit->second.frameId != frameId) {
+          return;
+        }
+        auto fit = frameMap.find(frameId);
+        if (fit != frameMap.end() && fit->second == t) {
+          frameMap.erase(fit);
+        }
+        tokenMap.erase(pit);
+      } else if ([type isEqualToString:@"blur"] || [type isEqualToString:@"hide"] || [type isEqualToString:@"key"]) {
+        auto pit = tokenMap.find(t);
+        if (pit == tokenMap.end() || pit->second.frameId != frameId ||
+            pit->second.securityOrigin != secOriginStr || pit->second.docStreamNonce != docNonce) {
+          return;
+        }
+      } else if (!isRegistering) {
+        // submit / username / empty cardFrame: reject cross-frame or stale-stream spoofing without mutating bindings.
+        auto pit = tokenMap.find(t);
+        if (pit != tokenMap.end() &&
+            (pit->second.frameId != frameId || pit->second.securityOrigin != secOriginStr ||
+             pit->second.docStreamNonce != docNonce)) {
+          return;
+        }
+      } else {
+        auto pit = tokenMap.find(t);
+        if (pit != tokenMap.end()) {
+          if (pit->second.frameId != frameId || pit->second.securityOrigin != secOriginStr ||
+              pit->second.docStreamNonce != docNonce) {
+            return;
+          }
+        } else {
+          struct RetiredToken {
+            std::string token;
+            std::string securityOrigin;
+            bool isMainFrame;
+          };
+          std::vector<RetiredToken> retired;
+          auto fit = frameMap.find(frameId);
+          if (fit != frameMap.end()) {
+            const std::string prevToken = fit->second;
+            auto prevIt = tokenMap.find(prevToken);
+            if (prevIt != tokenMap.end()) {
+              retired.push_back({prevToken, prevIt->second.securityOrigin, prevIt->second.isMainFrame});
+              tokenMap.erase(prevIt);
+            }
+            frameMap.erase(fit);
+          }
+          if (tokenMap.size() >= 512) {
+            for (auto it = tokenMap.begin(); it != tokenMap.end();) {
+              CefRefPtr<CefFrame> live = _cefBrowser ? _cefBrowser->GetFrameByIdentifier(it->second.frameId) : nullptr;
+              if (!live || !live->IsValid()) {
+                retired.push_back({it->first, it->second.securityOrigin, it->second.isMainFrame});
+                auto deadFit = frameMap.find(it->second.frameId);
+                if (deadFit != frameMap.end() && deadFit->second == it->first) {
+                  frameMap.erase(deadFit);
+                }
+                it = tokenMap.erase(it);
+              } else {
+                ++it;
+              }
+            }
+          }
+          if (tokenMap.size() >= 512 && frame->IsMain()) {
+            for (auto it = tokenMap.begin(); it != tokenMap.end(); ++it) {
+              if (!it->second.isMainFrame && it->second.frameId != frameId) {
+                retired.push_back({it->first, it->second.securityOrigin, it->second.isMainFrame});
+                auto evFit = frameMap.find(it->second.frameId);
+                if (evFit != frameMap.end() && evFit->second == it->first) {
+                  frameMap.erase(evFit);
+                }
+                tokenMap.erase(it);
+                break;
+              }
+            }
+          }
+          const bool admitted = tokenMap.size() < 512;
+          if (admitted) {
+            tokenMap[t] = FieldTokenBinding{frameId, secOriginStr, docNonce, frame->IsMain()};
+            frameMap[frameId] = t;
+          }
+          for (const auto& r : retired) {
+            NSString* resetBody =
+                [NSString stringWithFormat:@"{\"type\":\"reset\",\"token\":\"%s\"}", r.token.c_str()];
+            [self.delegate browser:self
+                didReceiveScriptMessage:channelName
+                                   body:resetBody
+                                 origin:[NSURL URLWithString:ToNS(r.securityOrigin)]
+                            isMainFrame:r.isMainFrame];
+          }
+          if (!admitted) {
+            return;
+          }
+        }
+      }
+    } else if (!origin && frame) {
       NSURL* fu = ToURL(frame->GetURL());
       if (fu.scheme && fu.host) {
         NSURLComponents* c = [NSURLComponents new];
@@ -5850,9 +6685,10 @@ static NSColor* ParseCSSColor(NSString* s) {
         origin = fu;
       }
     }
+    NSString* bodyNS = ToNS(bodyRaw);
     [self.delegate browser:self
-        didReceiveScriptMessage:ToNS(args->GetString(0))
-                           body:ToNS(args->GetString(1))
+        didReceiveScriptMessage:ToNS(msgName)
+                           body:bodyNS
                          origin:origin
                     isMainFrame:frame ? frame->IsMain() : YES];
   } else if (name == DEW_MSG_ARM_ANCESTORS) {
@@ -5974,6 +6810,36 @@ static NSColor* ParseCSSColor(NSString* s) {
         frame->GetIdentifier().ToString() == main->GetIdentifier().ToString()) {
       const bool ok = args->GetBool(1);
       [self finishLangSampleQuery:args->GetInt(0) text:ok ? ToNS(args->GetString(2)) : nil];
+    }
+  } else if (name == DEW_MSG_INSTALL_FIELD_SCRIPT) {
+    CefRefPtr<CefFrame> main = _cefBrowser ? _cefBrowser->GetMainFrame() : nullptr;
+    if (args && args->GetSize() >= 1 && frame && main &&
+        frame->GetIdentifier().ToString() == main->GetIdentifier().ToString()) {
+      [self finishFieldScriptInstall:args->GetInt(0)];
+    }
+  } else if (name == DEW_MSG_PASSWORD_STREAM || name == DEW_MSG_PASSWORD_DISPATCH) {
+    if (args && args->GetSize() >= 3 && frame) {
+      const bool ok = args->GetBool(1);
+      [self finishPasswordQuery:args->GetInt(0) fromFrame:frameId result:ok ? ToNS(args->GetString(2)) : nil];
+    }
+  } else if (name == DEW_MSG_AUTOFILL_DISPATCH) {
+    if (args && args->GetSize() >= 2 && frame) {
+      const BOOL wrote = (args->GetSize() >= 3) ? args->GetBool(2) : NO;
+      const BOOL unanswered = (args->GetSize() >= 4) ? args->GetBool(3) : NO;
+      [self finishAutofillQuery:args->GetInt(0) fromFrame:frameId accepted:args->GetBool(1) wrote:wrote unanswered:unanswered];
+    }
+  } else if (name == DEW_MSG_FIELD_RETIRE) {
+    if (args && args->GetSize() >= 1 && frame && !frame->IsMain()) {
+      const std::string oldNonce = args->GetString(0).ToString();
+      [self retireFieldFrame:frameId matchingNonce:oldNonce isPasswords:YES];
+      [self retireFieldFrame:frameId matchingNonce:oldNonce isPasswords:NO];
+      if (args->GetSize() >= 2) {
+        const std::string retNonce = args->GetString(1).ToString();
+        if (!retNonce.empty() && retNonce != oldNonce) {
+          [self retireFieldFrame:frameId matchingNonce:retNonce isPasswords:YES];
+          [self retireFieldFrame:frameId matchingNonce:retNonce isPasswords:NO];
+        }
+      }
     }
   } else if (name == DEW_MSG_PAGE_WIDTH_FIT) {
     CefRefPtr<CefFrame> main = _cefBrowser ? _cefBrowser->GetMainFrame() : nullptr;
@@ -6229,6 +7095,8 @@ static NSColor* ParseCSSColor(NSString* s) {
       [self pumpTopSample];
     }
   } else if (name == "dew.framedetached") {
+    [self retireFieldFrame:frameId isPasswords:YES];
+    [self retireFieldFrame:frameId isPasswords:NO];
     bool changed = _editableFrames.erase(frameId) > 0;
     for (auto pit = _pendingAncestorArms.begin(); pit != _pendingAncestorArms.end();) {
       if (pit->first.first == frameId) {

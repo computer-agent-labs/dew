@@ -57,27 +57,27 @@ public enum FieldsClick: String, CaseIterable, Sendable {
 
   static func loginSource(_ mode: FieldsClick, _ source: String) -> String {
     if mode == .always { return source }
-    let open = "  document.addEventListener('click', function (e) {\n    var b = e.target && e.target.closest"
-    let close = "        userStep) setTimeout(function () { capture(form); }, 0);\n  }, true);\n"
-    let closeBody = "        userStep) setTimeout(function () { capture(form); }, 0);\n"
     // Declared before anything here can arm (a `var` with a value further down would reset it when reached).
     let head = "  var disconnectType = TypeObserver && uncall(TypeObserver.prototype.disconnect);\n"
     let arm = "document.readyState === 'loading' || nativeEager()"
-    return replacing(source, [(head, head + armBlock(mode, arm, uncall: "uncall"))] + listenerEdits(mode, open: open, close: close, closeBody: closeBody) + [
+    return replacing(source, [(head, head + armBlock(mode, arm, uncall: "uncall"))] + listenerEdits(mode) + [
       // A field watched (focus, pointerdown, a sign-in found by a scan or a tick).
       ("    announce();\n    if (NATIVE) { settleTypeWatch(); if (watchHandle) watchHandle.wake(); }\n  }\n",
        "    announce();\n    if (NATIVE) { settleTypeWatch(); if (watchHandle) watchHandle.wake(); }\n    armClick();\n  }\n"),
       // Every tick of the shared watch and K1's type flips, after a form taken away was captured and let go of.
       ("    if (NATIVE) settleTypeWatch(mayHaveNewInputs(records));\n  }\n",
        "    if (NATIVE) settleTypeWatch(mayHaveNewInputs(records));\n    armClick();\n  }\n"),
-      ("  document.addEventListener('focusin', function (e) {\n",
-       "  document.addEventListener('focusin', function (e) {\n    armClick();\n"),
-      ("  document.addEventListener('pointerdown', function (e) {\n",
-       "  document.addEventListener('pointerdown', function (e) {\n    armClick();\n"),
+      ("  function onDocFocusIn(e) {\n",
+       "  function onDocFocusIn(e) {\n    armClick();\n"),
+      ("  function onDocPointerDown(e) {\n",
+       "  function onDocPointerDown(e) {\n    armClick();\n"),
       // DOMContentLoaded (the end of loading), and now: the document is loading at document start.
       ("  var scanFirst = function () { var first = firstLoginPassword(); if (first) watch(first); if (NATIVE) settleTypeWatch(); };\n",
        "  var scanFirst = function () { var first = firstLoginPassword(); if (first) watch(first); if (NATIVE) settleTypeWatch(); armClick(); };\n" +
        "  armClick();\n"),
+      // document.open() erases window capture listeners, so reset clickOn and re-arm.
+      ("    if (watchHandle) watchHandle.wake();\n  }\n",
+       "    resetClick();\n    if (watchHandle) watchHandle.wake();\n  }\n"),
     ])
   }
 
@@ -85,9 +85,6 @@ public enum FieldsClick: String, CaseIterable, Sendable {
 
   static func autofillSource(_ mode: FieldsClick, _ source: String) -> String {
     if mode == .always { return source }
-    let open = "  document.addEventListener('click', function (e) {\n    var b = e.target && e.target.closest"
-    let close = "    if (root) setTimeout(function () { capture(root); }, 0);\n  }, true);\n"
-    let closeBody = "    if (root) setTimeout(function () { capture(root); }, 0);\n"
     let head = "  var current = null, listShowing = false, lastPosted = null;\n"
     // A form with a control, through the prototypes' own getters taken now: a control named "elements", or a form
     // named "forms", can't hide one.
@@ -133,21 +130,27 @@ public enum FieldsClick: String, CaseIterable, Sendable {
         }
 
       """
-    let arm = mode == .narrow ? "!!current || formWithField()" : "!!current || formWithControl()"
+    let arm = mode == .narrow
+      ? "!!current || !!(lastConnectedField && lastConnectedField.isConnected) || formWithField()"
+      : "!!current || !!(lastConnectedField && lastConnectedField.isConnected) || formWithControl()"
     return replacing(source, [(head, head + forms + (mode == .narrow ? fields : "") + armBlock(mode, arm, uncall: "uncallClick"))] +
-                     listenerEdits(mode, open: open, close: close, closeBody: closeBody) + [
+                     listenerEdits(mode) + [
       // A field focused: `current`, kept from then on.
       ("    watch(el);\n    current = c;\n", "    watch(el);\n    current = c;\n    armClick();\n"),
       // DOMContentLoaded and each card scan.
       ("  function announceCardFields() {\n", "  function announceCardFields() {\n    armClick();\n"),
       // Every tick of the shared watch (the engine's wakes, the observer's records, a look after a rest).
-      ("  if (typeof D.watch === 'function') D.watch({ tick: changed });\n",
-       "  if (typeof D.watch === 'function') D.watch({ tick: function (m) { changed(m); armClick(); } });\n"),
-      ("  document.addEventListener('focusin', function (e) { onFocus(e.target, false); }, true);\n",
-       "  document.addEventListener('focusin', function (e) { armClick(); onFocus(e.target, false); }, true);\n"),
-      ("  document.addEventListener('pointerdown', function (e) { onFocus(e.target, true); }, true);\n",
-       "  document.addEventListener('pointerdown', function (e) { armClick(); onFocus(e.target, true); }, true);\n" +
-       "  armClick();\n"),
+      ("  if (typeof D.watch === 'function') watchHandle = D.watch({ tick: changed, eager: function () { return !!(current && current.el); } });\n",
+       "  if (typeof D.watch === 'function') watchHandle = D.watch({ tick: function (m) { changed(m); armClick(); }, eager: function () { return !!(current && current.el); } });\n"),
+      ("  function onDocFocusIn(e) { onFocus(eventTarget(e), false); }\n",
+       "  function onDocFocusIn(e) { armClick(); onFocus(eventTarget(e), false); }\n"),
+      ("  function onDocPointerDown(e) { onFocus(eventTarget(e), true); }\n",
+       "  function onDocPointerDown(e) { armClick(); onFocus(eventTarget(e), true); }\n"),
+      ("\n  bindListeners();\n  function focusActive() {\n",
+       "\n  bindListeners();\n  armClick();\n  function focusActive() {\n"),
+      // document.open() erases window capture listeners, so reset clickOn and re-arm.
+      ("    if (document.readyState === 'loading') whenDocumentReady(announceCardFields);\n",
+       "    resetClick();\n    if (document.readyState === 'loading') whenDocumentReady(announceCardFields);\n"),
     ])
   }
 
@@ -163,6 +166,7 @@ public enum FieldsClick: String, CaseIterable, Sendable {
           // DEW_FIELDS_CLICK=flag (FieldsClick): the click listener stays where it is and returns at once unless armed.
           var clickArmed = true;
           function armClick() { clickArmed = \(arm); }
+          function resetClick() { armClick(); }
 
         """
     case .gated, .narrow:
@@ -174,30 +178,30 @@ public enum FieldsClick: String, CaseIterable, Sendable {
             var want = \(arm);
             if (want === clickOn) return;
             clickOn = want;
-            try { (want ? addListener : removeListener)(window, 'click', onFieldClick, true); } catch (e) {}
+            try { (want ? addListener : removeListener)(window, 'click', onDocClick, true); } catch (e) {}
           }
+          function resetClick() { clickOn = false; armClick(); }
 
         """
     case .absent:
       return """
           // DEW_FIELDS_CLICK=absent (FieldsClick): diagnostic, no click listener at all.
           function armClick() {}
+          function resetClick() {}
 
         """
     }
   }
 
-  /// The click listener: `flag` adds the early return; `gated` and `absent` make it a function nobody registers here.
-  private static func listenerEdits(_ mode: FieldsClick, open: String, close: String, closeBody: String) -> [(anchor: String, with: String)] {
-    let opened = "  document.addEventListener('click', function (e) {\n"
-    let body = String(open.dropFirst(opened.count))
+  /// The click listener: `flag` adds the early return; `gated`, `narrow` and `absent` skip the document registration.
+  private static func listenerEdits(_ mode: FieldsClick) -> [(anchor: String, with: String)] {
     switch mode {
     case .always:
       return []
     case .flag:
-      return [(open, opened + "    if (!clickArmed) return;\n" + body)]
+      return [("  function onDocClick(e) {\n", "  function onDocClick(e) {\n    if (!clickArmed) return;\n")]
     case .gated, .absent, .narrow:
-      return [(open, "  function onFieldClick(e) {\n" + body), (close, closeBody + "  }\n")]
+      return [("    addEvent(document, 'click', onDocClick, true);\n", "")]
     }
   }
 }

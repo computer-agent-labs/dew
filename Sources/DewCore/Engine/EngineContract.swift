@@ -920,6 +920,19 @@ public struct PageCapabilities: Sendable, Equatable {
   /// Reads up to 4000 characters of visible page text for Translator language detection without attaching a DevTools
   /// session / V8 Inspector. Default implementation falls back to `evaluateJavaScript(PageTextScript.pageText)`.
   func sampleLanguageText() async -> String?
+  /// Installs a field script (with its optional prelude) in the main frame so native reset callbacks stay helper-owned.
+  /// Default implementation falls back to `evaluateJavaScript(script.fullSource + "\n0")`.
+  func installPasswordScript(_ script: UserScript) async
+  /// Probes the main frame's renderer-owned document-stream nonce for an unreported-form Dew Agent fill.
+  func probePasswordStream() async -> String?
+  /// Delivers a password payload privately to the exact reporting frame matching `token` (never via `postMessage` relay).
+  func dispatchPasswordPayloadJSON(_ payloadJSON: String, token: String, frameOrigin: String, pageOrigin: String) async -> String?
+  /// Synchronous FIFO fire-and-forget password dispatch (used for `list` show/hide replies to preserve main-actor ordering).
+  func dispatchPasswordPayloadFireAndForgetJSON(_ payloadJSON: String, token: String, frameOrigin: String, pageOrigin: String)
+  /// Delivers an autofill (address/card/list) payload privately to the exact registered frame matching `token`.
+  func dispatchAutofillPayloadJSON(_ payloadJSON: String, token: String, frameOrigin: String, pageOrigin: String)
+  /// Delivers a card autofill payload to the target frame and waits for renderer confirmation (target validity and applied writes).
+  func dispatchAutofillPayloadConfirmingJSON(_ payloadJSON: String, token: String, frameOrigin: String, pageOrigin: String) async -> AutofillPageScript.DispatchResult
 
   /// Runs a keyboard-focus script (`PageFocusScripts`) in the page's own world: the main frame, and unless
   /// `mainFrameOnly` every frame the engine can reach (cross-site ones too), where a field may have the focus. Fire and
@@ -1018,6 +1031,24 @@ public extension BrowserHandle {
           let data = json.data(using: .utf8),
           let decoded = try? JSONDecoder().decode(String.self, from: data) else { return nil }
     return decoded
+  }
+
+  func installPasswordScript(_ script: UserScript) async {
+    _ = try? await evaluateJavaScript(script.fullSource + "\n0")
+  }
+
+  func probePasswordStream() async -> String? { nil }
+
+  func dispatchPasswordPayloadJSON(_ payloadJSON: String, token: String, frameOrigin: String, pageOrigin: String) async -> String? {
+    PasswordsPageScript.notDispatchedJSON
+  }
+
+  func dispatchPasswordPayloadFireAndForgetJSON(_ payloadJSON: String, token: String, frameOrigin: String, pageOrigin: String) {}
+
+  func dispatchAutofillPayloadJSON(_ payloadJSON: String, token: String, frameOrigin: String, pageOrigin: String) {}
+
+  func dispatchAutofillPayloadConfirmingJSON(_ payloadJSON: String, token: String, frameOrigin: String, pageOrigin: String) async -> AutofillPageScript.DispatchResult {
+    AutofillPageScript.DispatchResult(accepted: false, wrote: false)
   }
 }
 

@@ -622,6 +622,28 @@ extension UISuites {
       ctx.expect(reads == 3 && delivered == [7], "changed write reads once and delivers new value", "reads=\(reads) delivered=\(delivered)")
       obs.cancel()
 
+      // A nested run loop opened during a beforeWaiting flush must not leak an unmatched outerFlushed entry and block
+      // idle disarming (Core Foundation suppresses the firing observer's nested exit while still firing entry).
+      try await ctx.waitUntil("UpdateCycle idle before nested flush check", timeout: 2) {
+        !UpdateCycle.shared.isArmedForTesting
+      }
+      var depthBefore = -1
+      var depthAfter = -1
+      var ranInObserver = false
+      UpdateCycle.shared.enqueue {
+        ranInObserver = UpdateCycle.shared.isInObserverForTesting
+        depthBefore = UpdateCycle.shared.outerFlushedDepthForTesting
+        CFRunLoopRunInMode(.defaultMode, 0, true)
+        depthAfter = UpdateCycle.shared.outerFlushedDepthForTesting
+      }
+      try await ctx.waitUntil("nested flush ran and UpdateCycle disarmed once idle", timeout: 2) {
+        depthAfter >= 0 && !UpdateCycle.shared.isArmedForTesting
+      }
+      ctx.expect(ranInObserver, "nested flush probe must execute inside the run-loop flush observer")
+      ctx.expect(depthAfter == depthBefore,
+                 "nested run loop inside beforeWaiting flush must not leak outerFlushed entries",
+                 "before=\(depthBefore) after=\(depthAfter)")
+
       // Palette derived dynamic colour caching and change-guarded writes.
       let palette = Palette(setting: .magic)
       palette.apply(page: PageColors(sampledTop: RGBA(hex: "202124"), themeColor: RGBA(hex: "3B5998")))

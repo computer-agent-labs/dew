@@ -315,6 +315,38 @@ NS_SWIFT_UI_ACTOR
 /// Reads up to 4000 characters of visible text from the main frame directly via renderer IPC (no DevTools session /
 /// V8 Inspector attach) for Translator page-language detection. Completion receives nil if the browser/frame is unavailable.
 - (void)sampleLanguageTextWithCompletion:(void (^)(NSString* _Nullable text))completion;
+/// Installs a field script (with its optional prelude) in the main frame via renderer IPC so the helper retains
+/// native-owned rebind callback handles and honors "Run without Dew".
+- (void)installFieldScript:(NSString*)name
+               preludeName:(NSString*)preludeName
+             preludeSource:(NSString*)preludeSource
+                    source:(NSString*)source
+                completion:(void (^)(void))completion;
+/// Probes the main frame's renderer-owned document-stream token for an unreported-form Dew Agent fill.
+/// Completion receives nil when the frame is unavailable, "Run without Dew" is active, or the document stream reset.
+- (void)probePasswordStreamWithCompletion:(void (^)(NSString* _Nullable streamToken))completion;
+/// Delivers a password payload privately to the exact reporting frame matching `token` (or the main frame when
+/// `token` is empty for an unreported-form Dew Agent fill), verifying `frameOrigin` and `pageOrigin` in the browser
+/// process and stream/context ownership in the renderer helper — never relaying secrets via `window.postMessage`.
+- (void)dispatchPasswordPayloadJSON:(NSString*)payloadJSON
+                              token:(NSString*)token
+                        frameOrigin:(NSString*)frameOrigin
+                         pageOrigin:(NSString*)pageOrigin
+                         completion:(void (^)(NSString* _Nullable resultJSON))completion;
+/// Delivers an autofill (address/card/list) payload privately to the exact registered frame matching `token`,
+/// verifying committed security origin, document-stream nonce, and deadline in the renderer helper.
+- (void)dispatchAutofillPayloadJSON:(NSString*)payloadJSON
+                              token:(NSString*)token
+                        frameOrigin:(NSString*)frameOrigin
+                         pageOrigin:(NSString*)pageOrigin;
+/// Delivers a card autofill payload to the exact registered frame and invokes `completion(accepted, wrote, unanswered)`
+/// reporting separately whether the target remained valid, whether at least one field matched and was written, and
+/// whether a dispatched message timed out or lost its renderer without a reply.
+- (void)dispatchAutofillPayloadJSON:(NSString*)payloadJSON
+                              token:(NSString*)token
+                        frameOrigin:(NSString*)frameOrigin
+                         pageOrigin:(NSString*)pageOrigin
+                         completion:(void (^)(BOOL accepted, BOOL wrote, BOOL unanswered))completion;
 /// Runs `script` in the main world of each of the page's frames whose URL `match` accepts (out-of-process frames too),
 /// straight from the browser process (`CefFrame::ExecuteJavaScript`): no other frame's script sees it. Fire and forget;
 /// returns how many frames it was sent to.

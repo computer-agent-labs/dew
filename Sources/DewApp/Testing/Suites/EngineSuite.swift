@@ -1470,9 +1470,11 @@ final class EngineSuites: E2ESuiteProvider {
           let object = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any]
           let token = try ctx.unwrap(object?["token"] as? String, "token")
           let origin = try ctx.unwrap(url.host.map { "\(url.scheme ?? "http")://\($0)\(url.port.map { ":\($0)" } ?? "")" }, "origin")
-          // What the app evaluates in the main frame for a chosen login: the top frame relays it to the frame's origin.
-          _ = try await br.handle.evaluateJavaScript(PasswordsPageScript.dispatchScript(
-            .fill(origin: origin, pageOrigin: origin, token: token, username: "e2e-user", password: "e2e-pass")))
+          // What the app sends for a chosen login: private exact-frame IPC straight to the reporting frame (no postMessage relay).
+          let payload = PasswordsPageScript.DispatchPayload.fill(origin: origin, pageOrigin: origin, token: token,
+                                                                 username: "e2e-user", password: "e2e-pass")
+          _ = await br.handle.dispatchPasswordPayloadJSON(PasswordsPageScript.dispatchJSON(payload), token: token,
+                                                          frameOrigin: origin, pageOrigin: origin)
           let filled = try await ctx.waitForJS(br.handle, "(() => { const d = \(frame).contentDocument;"
             + " return d.getElementById('u').value === 'e2e-user' && d.getElementById('p').value === 'e2e-pass'; })()", timeout: 5)
           ctx.expect(filled.truthy, "the frame's username and password were filled")

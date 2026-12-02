@@ -275,7 +275,11 @@ final class PasswordsPageScriptTests: XCTestCase {
     let token = "abcdef123456"
     XCTAssertEqual(PasswordsPageMessage.decode(#"{"type":"fields","token":"\#(token)","hasPassword":true}"#), .fields(token: token, hasPassword: true))
     XCTAssertEqual(PasswordsPageMessage.decode(#"{"type":"focus","token":"\#(token)","field":"password","rect":{"x":10,"y":20,"width":200,"height":30},"dpr":2,"empty":true,"typed":"oc"}"#),
-                   .focus(token: token, field: .password, rect: CGRect(x: 10, y: 20, width: 200, height: 30), devicePixelRatio: 2, empty: true, typedUsername: "oc"))
+                   .focus(token: token, field: .password, rect: CGRect(x: 10, y: 20, width: 200, height: 30), devicePixelRatio: 2, empty: true, typedUsername: "oc", seq: nil))
+    XCTAssertEqual(PasswordsPageMessage.decode(#"{"type":"focus","token":"\#(token)","field":"password","rect":{"x":10,"y":20,"width":200,"height":30},"dpr":2,"empty":true,"typed":"oc","seq":7}"#),
+                   .focus(token: token, field: .password, rect: CGRect(x: 10, y: 20, width: 200, height: 30), devicePixelRatio: 2, empty: true, typedUsername: "oc", seq: 7))
+    XCTAssertEqual(PasswordsPageMessage.decode(#"{"type":"hide","token":"\#(token)","seq":8}"#), .hide(token: token, seq: 8))
+    XCTAssertEqual(PasswordsPageMessage.decode(#"{"type":"blur","token":"\#(token)","seq":9}"#), .blur(token: token, seq: 9))
     XCTAssertEqual(PasswordsPageMessage.decode(#"{"type":"submit","token":"\#(token)","username":"u","password":"p"}"#), .submit(token: token, username: "u", password: "p"))
     XCTAssertEqual(PasswordsPageMessage.decode(#"{"type":"key","token":"\#(token)","key":"down"}"#), .key(token: token, key: .down))
     // Rejected

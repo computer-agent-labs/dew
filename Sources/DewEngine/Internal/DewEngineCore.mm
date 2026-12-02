@@ -797,8 +797,12 @@ class App : public CefApp, public CefBrowserProcessHandler {
     const std::string cefDisabled = command_line->GetSwitchValue("disable-features").ToString();
     g_cef_own_disabled_features = cefDisabled;
     const std::string cefEnabled = command_line->GetSwitchValue("enable-features").ToString();
+    auto listedDisabled = [](const std::string& list, const std::string& name) {
+      return dew::DisabledFeatureListContains(list, name);
+    };
     auto isDisabled = [&](const std::string& name) {
-      return listed(disabled, name) || (name != "KillOnInvalidNavigationHeaders" && listed(cefDisabled, name));
+      return listedDisabled(disabled, name) ||
+             (name != "KillOnInvalidNavigationHeaders" && listedDisabled(cefDisabled, name));
     };
     // Chrome 157's shipped defaults.
     // On Chromium 158+ these V8 flags and Blink/net features are already on by default; kept explicit here for
@@ -826,7 +830,8 @@ class App : public CefApp, public CefBrowserProcessHandler {
         "IgnoreQuicCryptoConfigMemoryPressure",
     };
     const bool no157 = getenv("DEW_ENGINE_NO_157_DEFAULTS") != nullptr;
-    const bool isChromium158OrNewer = cef_version_info(4) >= 158;
+    const int chromiumMajor = cef_version_info(4);
+    const bool isChromium158OrNewer = chromiumMajor >= 158;
     // On Chromium 158+ let Chromium's own shipped V8 and Blink/HTTP-cache defaults govern rather than forcing
     // Chromium 156->157 workarounds (e.g. HttpCacheZstdCompression / DecodeScriptsInBlink), while still disabling
     // speculative viewport preloading that causes post-load idle renderer wakeups.
@@ -839,22 +844,18 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // Disable speculative viewport preloading unless explicitly enabled via extra switches, preventing post-load
     // hidden preload work and idle renderer wakeups regardless of Chromium 157 default kill switches.
     for (const char* preload : {"PreloadingEagerViewportHeuristics", "PreloadingModerateViewportHeuristics"}) {
-      if (!listed(enabled, preload) && !listed(cefEnabled, preload) && !listed(disabled, preload)) {
+      if (!listed(enabled, preload) && !listed(cefEnabled, preload) && !listedDisabled(disabled, preload)) {
         disabled += std::string(disabled.empty() ? "" : ",") + preload;
       }
     }
-    // The zstd pair goes on or off together on all Chromium versions: either one disabled disables both, also one an
-    // extra switch turned on, so the cache never writes zstd entries without matching decompression.
-    for (const char* zstd : {"HttpCacheZstdDecompression", "HttpCacheZstdCompression"}) {
-      if ((listed(disabled, "HttpCacheZstdDecompression") || listed(disabled, "HttpCacheZstdCompression")) &&
-          !listed(disabled, zstd)) {
-        disabled += std::string(disabled.empty() ? "" : ",") + zstd;
-      }
-    }
+    // The zstd pair goes on or off together on all Chromium versions: either one effectively disabled in the final
+    // CEF-first disable list disables both, so the cache never writes zstd entries without matching decompression.
+    disabled = dew::ApplyZstdDisablePairing(std::move(disabled), cefDisabled);
     if (!no157 && !isChromium158OrNewer && !getenv("DEW_ENGINE_NO_157_FEATURES")) {
       for (const char* feature : k157Features) {
         const std::string name = std::string(feature).substr(0, std::string(feature).find(':'));
-        if (isDisabled(name)) {
+        if (dew::ShouldSkip157CompatFeature(name, cefEnabled, enabled, cefDisabled, disabled,
+                                            /*zstdDefaultOn=*/isChromium158OrNewer)) {
           Log("engine: Chrome 157 default %s kept off (on Dew's disabled list)", name.c_str());
           continue;
         }
@@ -979,16 +980,25 @@ class App : public CefApp, public CefBrowserProcessHandler {
           "WebGLDiscardBackBuffer",
           "WebGLDeleteBuffersInBackground",
       };
-      for (const char* feature : k158PerfFeatures) {
-        const std::string name = std::string(feature).substr(0, std::string(feature).find(':'));
-        if (!isDisabled(name) && !listed(enabled, name) && !listed(cefEnabled, name)) {
-          enabled += std::string(enabled.empty() ? "" : ",") + feature;
+      const std::string cefJSFlags = command_line->GetSwitchValue("js-flags").ToString();
+      const std::string forceTrials = command_line->GetSwitchValue("force-fieldtrials").ToString();
+      const std::string forceTrialParams = command_line->GetSwitchValue("force-fieldtrial-params").ToString();
+      std::string combinedJSFlags = cefJSFlags;
+      for (const std::string& piece : extraJSFlags) {
+        if (!piece.empty()) {
+          combinedJSFlags += (combinedJSFlags.empty() ? "" : ",") + piece;
         }
       }
-      // Chrome 158 Stable disables XMLRustForNonXslt (emergency kill switch) and deprecated privacy/ad APIs
-      // (ConversionMeasurement, FencedFrames, BrowsingTopics).
-      for (const char* off : {"XMLRustForNonXslt", "ConversionMeasurement", "FencedFrames", "BrowsingTopics"}) {
-        if (!listed(enabled, off) && !listed(cefEnabled, off) && !listed(disabled, off)) {
+      const std::vector<const char*> perfFeatures(std::begin(k158PerfFeatures), std::end(k158PerfFeatures));
+      enabled = dew::Append158PerfFeatures(std::move(enabled), cefEnabled, disabled, cefDisabled, forceTrials,
+                                          forceTrialParams, combinedJSFlags, perfFeatures);
+    }
+    // Deprecated privacy/ad APIs disabled in Chrome 158 Stable, plus Chromium 158's emergency XML parser rollback
+    // (bounded to major 158 so later Chromium versions keep their own default). Kept outside DEW_ENGINE_NO_158_PERF
+    // so performance A/B runs never change XML parsing or privacy/ad API exposure.
+    if (isChromium158OrNewer) {
+      for (const char* off : dew::Chromium158CompatibilityDisabledFeatures(chromiumMajor)) {
+        if (!listed(enabled, off) && !listed(cefEnabled, off) && !listedDisabled(disabled, off)) {
           disabled += std::string(disabled.empty() ? "" : ",") + off;
         }
       }
@@ -1033,15 +1043,19 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // none of the other three today, merged the same way in case it does). KillOnInvalidNavigationHeaders stays on, as
     // it was while Dew's list replaced CEF's: CEF turns it off for CefFrame::LoadRequest with custom headers, which Dew
     // never sends, and it is Chrome's check against a renderer adding headers to a navigation.
-    disabled = MergeFeatureList(cefDisabled, disabled, {"KillOnInvalidNavigationHeaders"});
     enabled = MergeFeatureList(cefEnabled, enabled);
-    blinkDisabled = MergeFeatureList(command_line->GetSwitchValue("disable-blink-features").ToString(), blinkDisabled);
-    blinkEnabled = MergeFeatureList(command_line->GetSwitchValue("enable-blink-features").ToString(), blinkEnabled);
+    disabled = dew::EnforceZstdDisablePairing(
+        MergeFeatureList(cefDisabled, disabled, {"KillOnInvalidNavigationHeaders"}, /*isDisableList=*/true),
+        enabled, /*zstdDefaultOn=*/isChromium158OrNewer);
+    blinkDisabled =
+        dew::MergeBlinkFeatureList(command_line->GetSwitchValue("disable-blink-features").ToString(), blinkDisabled);
+    blinkEnabled =
+        dew::MergeBlinkFeatureList(command_line->GetSwitchValue("enable-blink-features").ToString(), blinkEnabled);
     Log("engine: disable-features %s (CEF's: %s)", disabled.c_str(), cefDisabled.empty() ? "none" : cefDisabled.c_str());
     {
       // Which way extension workers get priority, for diagnostics and A/B runs (a test's control arm passes
       // --disable-features=DewExtensionLease: Chromium applies disabled features over enabled ones).
-      auto on = [&](const std::string& name) { return listed(enabled, name) && !listed(disabled, name); };
+      auto on = [&](const std::string& name) { return listed(enabled, name) && !listedDisabled(disabled, name); };
       NSString* mode = on(leaseFeature) ? @"lease" : on("ExtensionServiceWorkerVoter") ? @"broad" : @"none";
       SetExtensionPriorityMode(mode);
       Log("engine: extension priority %s", mode.UTF8String);
@@ -1057,13 +1071,14 @@ class App : public CefApp, public CefBrowserProcessHandler {
     put("disable-blink-features", blinkDisabled);
     put("enable-features", enabled);
     put("enable-blink-features", blinkEnabled);
-    std::string js;
+    std::string js = command_line->GetSwitchValue("js-flags").ToString();
     for (const std::string& piece : jsFlags) {
       if (!piece.empty()) {
         js += (js.empty() ? "" : ",") + piece;
       }
     }
     if (!js.empty()) {
+      command_line->RemoveSwitch("js-flags");
       command_line->AppendSwitchWithValue("js-flags", js);
     }
     Log("engine: enable-features=%s", enabled.c_str());
@@ -4384,6 +4399,7 @@ static NSInteger DewFileDescriptorLimit() {
     @"formSignal" : @(dew::NativeFormSignalFilter()),
     @"nativePrintHold" : @(dew::NativePrintHoldExported()),
     @"nativeSubframeBootstrap" : @(dew::NativeSubframeBootstrapExported()),
+    @"nativeFormReset" : @(dew::NativeFormResetExported()),
     @"passkeyDialog" : @(dew::PasskeyDialogSupported()),
     @"hiddenGpuEvict" : @(dew::HiddenGpuEvictExported()),
     @"parkHiddenCompositor" : @(dew::ParkHiddenCompositorExported()),

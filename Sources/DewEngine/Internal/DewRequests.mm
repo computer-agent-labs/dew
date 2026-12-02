@@ -442,6 +442,14 @@ bool NativeSubframeBootstrapExported() {
   return exported;
 }
 
+bool NativeFormResetExported() {
+  static const bool exported = [] {
+    void* handle = FrameworkHandle();
+    return handle && dew::EngineExport(handle, "set_form_reset_callback_v1") != nullptr;
+  }();
+  return exported;
+}
+
 const char* NativeFormSignalFilter() {
   const char* v = getenv("DEW_ENGINE_FORM_SIGNAL");
   if (v && strcmp(v, "v1") == 0) {

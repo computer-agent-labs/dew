@@ -215,6 +215,10 @@ final class UpdateCycle {
   private var outerFlushed: [Bool] = []
   /// A wake-up is posted for this turn's late work (one is enough).
   private var wakePosted = false
+  /// True while `observer` (`beforeWaiting` / `exit`) is executing. Core Foundation suppresses re-entrant callbacks
+  /// on a firing observer, so a nested run loop opened by an update fires `turnObserver`'s `.entry` without a matching
+  /// `observer` `.exit`; skip `.entry` pushes while `inObserver` is set so `outerFlushed` stays balanced.
+  private var inObserver = false
 
   private init() {
     // AppKit's display cycle (layout, display) and CA's commit observe beforeWaiting at orders ~1,999,000 / 2,000,000.
@@ -229,7 +233,7 @@ final class UpdateCycle {
     turnObserver = CFRunLoopObserverCreateWithHandler(nil, starts, true, 0) { _, activity in
       MainActor.assumeIsolated {
         let cycle = UpdateCycle.shared
-        if activity == .entry { cycle.outerFlushed.append(cycle.flushedThisTurn) }
+        if activity == .entry, !cycle.inObserver { cycle.outerFlushed.append(cycle.flushedThisTurn) }
         cycle.flushedThisTurn = false
       }
     }
@@ -256,6 +260,12 @@ final class UpdateCycle {
 
   /// Updates waiting for a flush (`DEW_COUNTS=1`'s command bar commit lines, `CommandBarCommits`).
   var pendingCount: Int { queue.count }
+  /// Whether the run-loop observers are currently attached (for regression tests checking idle disarming).
+  var isArmedForTesting: Bool { armed }
+  /// Depth of the nested-run-loop state stack (for regression tests verifying balanced nested flushes).
+  var outerFlushedDepthForTesting: Int { outerFlushed.count }
+  /// Whether the run-loop flush observer (`beforeWaiting` / `exit`) is currently executing (for regression tests).
+  var isInObserverForTesting: Bool { inObserver }
 
   func enqueue(_ update: @escaping @MainActor () -> Void) {
     queue.append(update)
@@ -292,6 +302,8 @@ final class UpdateCycle {
     // A turn the last one didn't wake for its work: a chain of woken turns has ended.
     if !wakePosted { chainedWakes = 0 }
     wakePosted = false
+    inObserver = true
+    defer { inObserver = false }
     flush()
     flushedThisTurn = true
   }
@@ -300,6 +312,8 @@ final class UpdateCycle {
   /// is back as it was, flushed or not. A wake posted stays posted (its message wakes the next sleep), so the chain
   /// count and the 16-wake cap carry on from the next `beforeWaiting`.
   private func flushOnExit() {
+    inObserver = true
+    defer { inObserver = false }
     flush()
     flushedThisTurn = outerFlushed.popLast() ?? false
     if queue.isEmpty && !wakePosted && outerFlushed.isEmpty && !flushedThisTurn {

@@ -456,7 +456,8 @@ final class AutofillPageScriptDOMTests: XCTestCase {
     XCTAssertTrue(recorder.all("cardFrame").contains { ($0["types"] as? [String]) == ["cc-name"] },
                   "the page's own card field is announced too (it may get the name and expiry)")
     try await dispatch(.fill(origin: origin, pageOrigin: origin, token: token, kind: .card,
-                             values: ["cc-number": ["4242424242424242"], "cc-exp": ["04/28", "04/2028"]]))
+                             values: ["cc-number": ["4242424242424242"], "cc-exp": ["04/28", "04/2028"]],
+                             companion: true))
     let fv = { (id: String) async throws -> String? in
       try await self.js("document.getElementById('fr').contentDocument.getElementById('\(id)').value") as? String
     }
@@ -772,5 +773,704 @@ final class AutofillPageScriptDOMTests: XCTestCase {
     XCTAssertEqual(focus["kind"] as? String, "address")
     let formScans = try await js("window.__docQSA") as? Int
     XCTAssertEqual(formScans, 0, "form-associated field focus reads form.elements without any whole-document querySelectorAll")
+  }
+
+  /// Pre-0058 `document.open()` without `rebind()` breaks the private document canary and rejects stale-token card fills.
+  func testDocumentOpenWithoutRebindRejectsCardFill() async throws {
+    try await load(Self.cardForm)
+    let focus = try await focusField("num")
+    let token = try XCTUnwrap(focus["token"] as? String)
+    try await js("""
+      document.open();
+      document.write('<!doctype html><html><body><form id="c"><input id="num" autocomplete="cc-number" style="width:200px;height:20px"></form></body></html>');
+      document.close(); 0
+      """)
+    try await dispatch(.fill(origin: origin, pageOrigin: origin, token: token, kind: .card,
+                             values: ["cc-number": ["4111111111111111"]]))
+    let numVal = try await value("num")
+    XCTAssertEqual(numVal, "", "document.open() without rebind must reject stale-token card fill")
+  }
+
+  /// Focused card fills stay bound to expectedFieldId (never broadening to another form when detached or refocused),
+  /// revalidate reclassified fields mid-fill, and never pass card values to poisoned Object.keys.
+  func testCardFillFieldIdReclassificationAndObjectKeysIsolation() async throws {
+    try await load("""
+      <form id="c1">
+        <input id="h1" autocomplete="cc-name" \(Self.style)>
+        <input id="n1" autocomplete="cc-number" \(Self.style)>
+      </form>
+      <form id="c2">
+        <input id="h2" autocomplete="cc-name" \(Self.style)>
+        <input id="n2" autocomplete="cc-number" \(Self.style)>
+      </form>
+      """)
+    let f1 = try await focusField("n1")
+    let token = try XCTUnwrap(f1["token"] as? String)
+    let id1 = try XCTUnwrap(f1["fieldId"] as? Int)
+    _ = try await focusField("n2")
+    try await dispatch(.fill(origin: origin, pageOrigin: origin, token: token, kind: .card,
+                             values: ["cc-number": ["4111111111111111"]], expectedFieldId: id1, companion: false))
+    let n2AfterMismatch = try await value("n2")
+    XCTAssertEqual(n2AfterMismatch, "", "expectedFieldId from Form 1 must not fill Form 2")
+
+    // Reclassifying cc-number during cc-name's synchronous input handler prevents card number write,
+    // and poisoned Object.keys / Array.prototype.filter / Array.prototype[0] setter / String.prototype.replace /
+    // String.prototype.toLowerCase never see the saved card number.
+    try await js("""
+      window.__secretLeaks = 0;
+      window.__origKeys = Object.keys;
+      window.__origFilter = Array.prototype.filter;
+      window.__origReplace = String.prototype.replace;
+      window.__origLower = String.prototype.toLowerCase;
+      Object.defineProperty(Array.prototype, '0', {
+        configurable: true,
+        get: function () { return undefined; },
+        set: function (v) {
+          if (v === '4111111111111111') window.__secretLeaks++;
+          Object.defineProperty(this, '0', { value: v, writable: true, enumerable: true, configurable: true });
+        }
+      });
+      Object.keys = function (obj) {
+        if (obj && Array.isArray(obj['cc-number']) && typeof obj['cc-number'][0] === 'string') window.__secretLeaks++;
+        return window.__origKeys.apply(Object, arguments);
+      };
+      Array.prototype.filter = function () {
+        for (var i = 0; i < this.length; i++) if (this[i] === '4111111111111111') window.__secretLeaks++;
+        return window.__origFilter.apply(this, arguments);
+      };
+      String.prototype.replace = function () {
+        if (String(this).indexOf('4111111111111111') >= 0) window.__secretLeaks++;
+        return window.__origReplace.apply(this, arguments);
+      };
+      String.prototype.toLowerCase = function () {
+        if (String(this).indexOf('4111111111111111') >= 0) window.__secretLeaks++;
+        return window.__origLower.apply(this, arguments);
+      };
+      document.getElementById('h1').addEventListener('input', function () {
+        document.getElementById('n1').setAttribute('autocomplete', 'name');
+      });
+      0
+      """)
+    let f1Again = try await focusField("h1")
+    let id1Again = try XCTUnwrap(f1Again["fieldId"] as? Int)
+    try await dispatch(.fill(origin: origin, pageOrigin: origin, token: token, kind: .card,
+                             values: ["cc-name": ["Jane Appleseed"], "cc-number": ["4111111111111111"]],
+                             expectedFieldId: id1Again, companion: false))
+    let leaks = try await js("delete Array.prototype['0']; Object.keys = window.__origKeys; Array.prototype.filter = window.__origFilter; String.prototype.replace = window.__origReplace; String.prototype.toLowerCase = window.__origLower; window.__secretLeaks") as? Int
+    let h1Val = try await value("h1")
+    let n1Val = try await value("n1")
+    XCTAssertEqual(leaks, 0, "poisoned Object.keys / Array.prototype / String.prototype must never see saved card numbers")
+    XCTAssertEqual(h1Val, "Jane Appleseed")
+    XCTAssertEqual(n1Val, "", "field reclassified away from cc-number mid-fill must not receive card number")
+
+    // Moving a focused card input to a different form during Touch ID (even if refocused!) allocates a fresh fieldId,
+    // rejects the old expectedFieldId, and fills neither the moved input nor the new form's companion fields.
+    try await load("""
+      <form id="cf1">
+        <input id="cn1" autocomplete="cc-number" \(Self.style)>
+        <input id="ch1" autocomplete="cc-name" \(Self.style)>
+      </form>
+      <form id="cf2">
+        <input id="ch2" autocomplete="cc-name" \(Self.style)>
+      </form>
+      """)
+    let moveFocus = try await focusField("cn1")
+    let moveToken = try XCTUnwrap(moveFocus["token"] as? String)
+    let moveId = try XCTUnwrap(moveFocus["fieldId"] as? Int)
+    try await js("var el = document.getElementById('cn1'); document.getElementById('cf2').appendChild(el); el.blur(); 0")
+    let refocused = try await focusField("cn1")
+    let moveId2 = try XCTUnwrap(refocused["fieldId"] as? Int)
+    XCTAssertNotEqual(moveId, moveId2, "refocusing a moved card input must allocate a new fieldId")
+    let moveRes = try await js(AutofillPageScript.dispatchScript(.fill(origin: origin, pageOrigin: origin, token: moveToken, kind: .card,
+                                                                       values: ["cc-number": ["4111111111111111"], "cc-name": ["Jane Appleseed"]],
+                                                                       expectedFieldId: moveId, companion: false))) as? [String: Any]
+    let cn1Moved = try await value("cn1")
+    let ch2Moved = try await value("ch2")
+    XCTAssertEqual(moveRes?["accepted"] as? Bool, false, "form owner change during Touch ID must reject card fill")
+    XCTAssertEqual(cn1Moved, "")
+    XCTAssertEqual(ch2Moved, "", "new form companion fields must not be filled after input moved forms")
+
+    // Detaching the primary card input inside its synchronous input handler must return false so companion frames are not unlocked.
+    try await load("""
+      <form id="df1">
+        <input id="dn1" autocomplete="cc-number" \(Self.style)>
+      </form>
+      """)
+    let detachFocus = try await focusField("dn1")
+    let detachToken = try XCTUnwrap(detachFocus["token"] as? String)
+    let detachId = try XCTUnwrap(detachFocus["fieldId"] as? Int)
+    try await js("document.getElementById('dn1').addEventListener('input', function () { this.remove(); }); 0")
+    let detachRes = try await js(AutofillPageScript.dispatchScript(.fill(origin: origin, pageOrigin: origin, token: detachToken, kind: .card,
+                                                                         values: ["cc-number": ["4111111111111111"]],
+                                                                         expectedFieldId: detachId, companion: false))) as? [String: Any]
+    XCTAssertEqual(detachRes?["accepted"] as? Bool, false, "detaching primary card field during input handler must reject confirmation")
+    XCTAssertEqual(detachRes?["wrote"] as? Bool, true, "detaching primary card field after receiving the value must preserve wrote:true for partial-fill reporting")
+
+    // Refocusing a reclassified primary card input mid-fill rejects remaining card writes and confirmation.
+    try await load("""
+      <form id="rcf">
+        <input id="rch" autocomplete="cc-name" \(Self.style)>
+        <input id="rcn" autocomplete="cc-number" \(Self.style)>
+      </form>
+      """)
+    let rcfFocus = try await focusField("rch")
+    let rcfToken = try XCTUnwrap(rcfFocus["token"] as? String)
+    let rcfId = try XCTUnwrap(rcfFocus["fieldId"] as? Int)
+    try await js("""
+      document.getElementById('rch').addEventListener('input', function () {
+        this.setAttribute('autocomplete', 'cc-exp');
+        this.blur();
+        this.focus();
+      }); 0
+      """)
+    let rcfRes = try await js(AutofillPageScript.dispatchScript(.fill(origin: origin, pageOrigin: origin, token: rcfToken, kind: .card,
+                                                                      values: ["cc-name": ["Jane Appleseed"], "cc-number": ["4111111111111111"]],
+                                                                      expectedFieldId: rcfId, companion: false))) as? [String: Any]
+    let rcnVal = try await value("rcn")
+    XCTAssertEqual(rcfRes?["accepted"] as? Bool, false, "reclassifying and refocusing primary field mid-fill must reject confirmation")
+    XCTAssertEqual(rcnVal, "", "reclassifying and refocusing primary field mid-fill must stop card-number write")
+
+    // Moving a companion card field into another form during an earlier field's input callback rejects its write.
+    try await load("""
+      <form id="cmf1">
+        <input id="cmh" autocomplete="cc-name" \(Self.style)>
+        <input id="cmn" autocomplete="cc-number" \(Self.style)>
+      </form>
+      <form id="cmf2"></form>
+      """)
+    let cmFocus = try await focusField("cmh")
+    let cmToken = try XCTUnwrap(cmFocus["token"] as? String)
+    try await js("""
+      document.getElementById('cmh').addEventListener('input', function () {
+        document.getElementById('cmf2').appendChild(document.getElementById('cmn'));
+      }); 0
+      """)
+    let cmRes = try await js(AutofillPageScript.dispatchScript(.fill(origin: origin, pageOrigin: origin, token: cmToken, kind: .card,
+                                                                     values: ["cc-name": ["Jane Appleseed"], "cc-number": ["4111111111111111"]],
+                                                                     companion: true))) as? [String: Any]
+    let cmnVal = try await value("cmn")
+    XCTAssertEqual(cmRes?["accepted"] as? Bool, true)
+    XCTAssertEqual(cmRes?["wrote"] as? Bool, true)
+    XCTAssertEqual(cmnVal, "", "companion field moved into another form before its turn must not receive card number")
+
+    // CSS-only hiding (stylesheet toggle without DOM mutation) of focused address field stops remaining writes,
+    // and CSS-only reveal of a password field turns the form into a login and stops remaining address writes.
+    try await load("""
+      <style id="hideCss">#afn { display: none !important; }</style>
+      <form id="afh">
+        <input id="afn" autocomplete="name" style="width:220px;height:22px;margin:4px">
+        <input id="afe" autocomplete="email" style="width:220px;height:22px;margin:4px">
+        <select id="afr" autocomplete="address-level1" style="width:220px;height:22px;margin:4px">
+          <option value="">Region</option>
+          <option value="PL-SL">Śląskie</option>
+        </select>
+      </form>
+      """)
+    try await js("document.getElementById('hideCss').sheet.disabled = true; 0")
+    let afFocus = try await focusField("afn")
+    let afToken = try XCTUnwrap(afFocus["token"] as? String)
+    let afId = try XCTUnwrap(afFocus["fieldId"] as? Int)
+    try await js("""
+      document.getElementById('afn').addEventListener('input', function () {
+        document.getElementById('hideCss').sheet.disabled = false;
+      }); 0
+      """)
+    try await dispatch(.fill(origin: origin, pageOrigin: origin, token: afToken, kind: .address,
+                             values: ["name": ["Jane Appleseed"], "email": ["jane@example.com"]],
+                             expectedFieldId: afId, companion: false))
+    let afnHidden = try await js("getComputedStyle(document.getElementById('afn')).display === 'none' && document.getElementById('afn').offsetWidth === 0") as? Bool
+    let afeVal = try await value("afe")
+    XCTAssertEqual(afnHidden, true, "fixture stylesheet must actually hide the focused input")
+    XCTAssertEqual(afeVal, "", "CSS-only hiding of focused address field must stop remaining writes")
+
+    try await load("""
+      <style id="pwCss">#afp { display: none !important; }</style>
+      <form id="afpw">
+        <input id="afpn" autocomplete="name" style="width:220px;height:22px;margin:4px">
+        <input id="afpe" autocomplete="email" style="width:220px;height:22px;margin:4px">
+        <input id="afp" type="password" style="width:220px;height:22px;margin:4px">
+      </form>
+      """)
+    let afpFocus = try await focusField("afpn")
+    let afpToken = try XCTUnwrap(afpFocus["token"] as? String)
+    let afpId = try XCTUnwrap(afpFocus["fieldId"] as? Int)
+    try await js("""
+      document.getElementById('afpn').addEventListener('input', function () {
+        document.getElementById('pwCss').sheet.disabled = true;
+      }); 0
+      """)
+    try await dispatch(.fill(origin: origin, pageOrigin: origin, token: afpToken, kind: .address,
+                             values: ["name": ["Jane Appleseed"], "email": ["jane@example.com"]],
+                             expectedFieldId: afpId, companion: false))
+    let afpVisible = try await js("document.getElementById('afp').offsetWidth > 0") as? Bool
+    let afpeVal = try await value("afpe")
+    XCTAssertEqual(afpVisible, true, "fixture stylesheet toggle must reveal the password input")
+    XCTAssertEqual(afpeVal, "", "CSS-only reveal of password field mid-fill must stop remaining address writes")
+  }
+
+  func testCardFillAllowedTypesSplitAutoAdvanceAndShadowListeners() async throws {
+    // allowedTypes restricts destination fields so backing cc-name for cc-given-name never fills cc-name,
+    // fieldset[disabled] skips non-legend controls, and poisoned Function.prototype.call never sees secrets.
+    try await load("""
+      <form id="atf">
+        <input id="atnum" autocomplete="cc-number" \(Self.style)>
+        <input id="atg" autocomplete="cc-given-name" \(Self.style)>
+        <input id="atn" autocomplete="cc-name" \(Self.style)>
+        <fieldset disabled><input id="atd" autocomplete="cc-exp" \(Self.style)></fieldset>
+      </form>
+      """)
+    let atFocus = try await focusField("atg")
+    let atToken = try XCTUnwrap(atFocus["token"] as? String)
+    try await js("""
+      window.__callLeaks = 0;
+      window.__origFnCall = Function.prototype.call;
+      Function.prototype.call = function () {
+        for (var i = 0; i < arguments.length; i++) if (arguments[i] === 'Jane Appleseed') window.__callLeaks++;
+        return window.__origFnCall.apply(this, arguments);
+      }; 0
+      """)
+    try await dispatch(.fill(origin: origin, pageOrigin: origin, token: atToken, kind: .card,
+                             values: ["cc-name": ["Jane Appleseed"], "cc-exp-month": ["04"], "cc-exp-year": ["2028"]],
+                             companion: true, allowedTypes: ["cc-given-name", "cc-exp"]))
+    let callLeaks = try await js("Function.prototype.call = window.__origFnCall; window.__callLeaks") as? Int
+    let atgVal = try await value("atg")
+    let atnVal = try await value("atn")
+    let atdVal = try await value("atd")
+    XCTAssertEqual(callLeaks, 0, "native setters must not resolve Function.prototype.call through the page")
+    XCTAssertEqual(atgVal, "Jane", "approved cc-given-name receives derived first name")
+    XCTAssertEqual(atnVal, "", "unapproved cc-name must not be filled from backing value")
+    XCTAssertEqual(atdVal, "", "control inside disabled fieldset must not be filled")
+
+    try await load("""
+      <form id="afi">
+        <input id="afin" autocomplete="name" \(Self.style)>
+        <select id="afir" autocomplete="address-level1" \(Self.style)>
+          <option value="">Region</option>
+          <option value="PL-SL">Śląskie</option>
+        </select>
+      </form>
+      """)
+    let afiFocus = try await focusField("afin")
+    let afiToken = try XCTUnwrap(afiFocus["token"] as? String)
+    let afiId = try XCTUnwrap(afiFocus["fieldId"] as? Int)
+    try await js("""
+      window.__origToLower = String.prototype.toLowerCase;
+      window.__origNorm = String.prototype.normalize;
+      String.prototype.toLowerCase = function () { return 'poison'; };
+      String.prototype.normalize = function () { return 'poison'; }; 0
+      """)
+    try await dispatch(.fill(origin: origin, pageOrigin: origin, token: afiToken, kind: .address,
+                             values: ["name": ["Jan Kowalski"], "address-level1": ["Slaskie"]],
+                             expectedFieldId: afiId, companion: false))
+    let afirVal = try await js("String.prototype.toLowerCase = window.__origToLower; String.prototype.normalize = window.__origNorm; document.getElementById('afir').value") as? String
+    XCTAssertEqual(afirVal, "PL-SL", "Slaskie must match Śląskie via trusted Unicode normalization")
+
+    // Moving focus to another eligible card form during a manual card fill aborts remaining writes and confirmation.
+    try await load("""
+      <form id="cfocus1">
+        <input id="cfn1" autocomplete="cc-name" \(Self.style)>
+        <input id="cfnum1" autocomplete="cc-number" \(Self.style)>
+      </form>
+      <form id="cfocus2">
+        <input id="cfnum2" autocomplete="cc-number" \(Self.style)>
+      </form>
+      """)
+    let cfFocus = try await focusField("cfn1")
+    let cfTok = try XCTUnwrap(cfFocus["token"] as? String)
+    let cfId = try XCTUnwrap(cfFocus["fieldId"] as? Int)
+    try await js("document.getElementById('cfn1').addEventListener('input', function () { document.getElementById('cfnum2').focus(); }); 0")
+    let cfRes = try await js(AutofillPageScript.dispatchScript(.fill(origin: origin, pageOrigin: origin, token: cfTok, kind: .card,
+                                                                     values: ["cc-name": ["Jane Appleseed"], "cc-number": ["4111111111111111"]],
+                                                                     expectedFieldId: cfId, companion: false))) as? [String: Any]
+    let cfNum1Val = try await value("cfnum1")
+    let cfNum2Val = try await value("cfnum2")
+    XCTAssertEqual(cfRes?["accepted"] as? Bool, false, "focus moving to another card form mid-fill must reject primary confirmation")
+    XCTAssertEqual(cfNum1Val, "", "original card number must remain empty after focus moved to another form")
+    XCTAssertEqual(cfNum2Val, "", "newly focused card form must not receive card number")
+
+    // Same-task remove + reinsert retires the card fieldId and emits detached blur even though el.isConnected is true again.
+    try await load("""
+      <form id="cdup">
+        <input id="cdupn" autocomplete="cc-number" \(Self.style)>
+      </form>
+      """)
+    let cdup1 = try await focusField("cdupn")
+    let cdupId1 = try XCTUnwrap(cdup1["fieldId"] as? Int)
+    let focusBefore = recorder.all("focus").count
+    try await js("var f = document.getElementById('cdup'), el = document.getElementById('cdupn'); el.remove(); f.appendChild(el); 0")
+    try await until { self.recorder.all("blur").contains { ($0["detached"] as? Bool) == true } }
+    try await js("var el = document.getElementById('cdupn'); el.blur(); el.focus(); 0")
+    try await until { self.recorder.all("focus").count > focusBefore }
+    let cdupId2 = try XCTUnwrap(recorder.all("focus").last?["fieldId"] as? Int)
+    XCTAssertNotEqual(cdupId1, cdupId2, "same-task remove + reinsert + refocus must retire card fieldId")
+
+    // Split card-number auto-advance focusing next box mid-fill must succeed without posting a spurious focus/blur.
+    try await load("""
+      <form id="csplit">
+        <input id="sp1" autocomplete="cc-number" maxlength="4" \(Self.style)>
+        <input id="sp2" autocomplete="cc-number" maxlength="4" \(Self.style)>
+        <input id="sp3" autocomplete="cc-number" maxlength="4" \(Self.style)>
+        <input id="sp4" autocomplete="cc-number" maxlength="4" \(Self.style)>
+      </form>
+      """)
+    let spFocus = try await focusField("sp1")
+    let spTok = try XCTUnwrap(spFocus["token"] as? String)
+    let spId = try XCTUnwrap(spFocus["fieldId"] as? Int)
+    let spFocusCount = recorder.all("focus").count
+    let spBlurCount = recorder.all("blur").count
+    try await js("""
+      ['sp1','sp2','sp3'].forEach(function (id, idx) {
+        document.getElementById(id).addEventListener('input', function () {
+          document.getElementById('sp' + (idx + 2)).focus();
+        });
+      }); 0
+      """)
+    let spRes = try await js(AutofillPageScript.dispatchScript(.fill(origin: origin, pageOrigin: origin, token: spTok, kind: .card,
+                                                                     values: ["cc-number": ["4242424242424242"]],
+                                                                     expectedFieldId: spId, companion: false))) as? [String: Any]
+    let spVals = try await js("[document.getElementById('sp1').value,document.getElementById('sp2').value,document.getElementById('sp3').value,document.getElementById('sp4').value].join('-')") as? String
+    XCTAssertEqual(spRes?["accepted"] as? Bool, true, "split card-number auto-advance must confirm primary fill")
+    XCTAssertEqual(spRes?["wrote"] as? Bool, true)
+    XCTAssertEqual(spVals, "4242-4242-4242-4242")
+    XCTAssertEqual(recorder.all("focus").count, spFocusCount, "split auto-advance must not emit spurious focus before confirmation")
+    XCTAssertEqual(recorder.all("blur").count, spBlurCount, "split auto-advance must not emit spurious blur before confirmation")
+
+    // Unicode nonbreaking and ideographic spaces split full names cleanly into given/family fields.
+    try await load("""
+      <form id="uspace">
+        <input id="usg" autocomplete="given-name" \(Self.style)>
+        <input id="usf" autocomplete="family-name" \(Self.style)>
+        <input id="use" autocomplete="email" \(Self.style)>
+      </form>
+      """)
+    let usFocus = try await focusField("usg")
+    let usTok = try XCTUnwrap(usFocus["token"] as? String)
+    let usId = try XCTUnwrap(usFocus["fieldId"] as? Int)
+    try await dispatch(.fill(origin: origin, pageOrigin: origin, token: usTok, kind: .address,
+                             values: ["name": ["Jane\u{00A0}\u{3000}Appleseed"], "email": ["jane@example.com"]],
+                             expectedFieldId: usId, companion: false))
+    let usgVal = try await value("usg")
+    let usfVal = try await value("usf")
+    XCTAssertEqual(usgVal, "Jane")
+    XCTAssertEqual(usfVal, "Appleseed")
+
+    // Single-box cc-number auto-advancing to cc-exp and cc-exp auto-advancing to cc-csc must confirm without spurious focus/blur.
+    try await load("""
+      <form id="cadv">
+        <input id="canum" autocomplete="cc-number" \(Self.style)>
+        <input id="caexp" autocomplete="cc-exp" \(Self.style)>
+        <input id="cacsc" autocomplete="cc-csc" \(Self.style)>
+      </form>
+      """)
+    let caFocus = try await focusField("canum")
+    let caTok = try XCTUnwrap(caFocus["token"] as? String)
+    let caId = try XCTUnwrap(caFocus["fieldId"] as? Int)
+    let caFocusCount = recorder.all("focus").count
+    let caBlurCount = recorder.all("blur").count
+    try await js("""
+      document.getElementById('canum').addEventListener('input', function () { document.getElementById('caexp').focus(); });
+      document.getElementById('caexp').addEventListener('input', function () { document.getElementById('cacsc').focus(); }); 0
+      """)
+    let caRes = try await js(AutofillPageScript.dispatchScript(.fill(origin: origin, pageOrigin: origin, token: caTok, kind: .card,
+                                                                     values: ["cc-number": ["4242424242424242"], "cc-exp": ["04/28"],
+                                                                              "cc-exp-month": ["04"], "cc-exp-year": ["2028"]],
+                                                                     expectedFieldId: caId, companion: false))) as? [String: Any]
+    let caNumVal = try await value("canum")
+    let caExpVal = try await value("caexp")
+    XCTAssertEqual(caRes?["accepted"] as? Bool, true, "same-form cc-number -> cc-exp -> cc-csc auto-advance must confirm primary fill")
+    XCTAssertEqual(caRes?["wrote"] as? Bool, true)
+    XCTAssertEqual(caNumVal, "4242424242424242")
+    XCTAssertEqual(caExpVal, "04/28")
+    XCTAssertEqual(recorder.all("focus").count, caFocusCount, "same-form card auto-advance must not emit spurious focus")
+    XCTAssertEqual(recorder.all("blur").count, caBlurCount, "same-form card auto-advance must not emit spurious blur")
+
+    // Split card-number input callback blurring focus out of the widget (to a button) must stop remaining writes and reject confirmation.
+    try await load("""
+      <form id="csplitblur">
+        <input id="sb1" autocomplete="cc-number" maxlength="4" \(Self.style)>
+        <input id="sb2" autocomplete="cc-number" maxlength="4" \(Self.style)>
+        <input id="sb3" autocomplete="cc-number" maxlength="4" \(Self.style)>
+        <input id="sb4" autocomplete="cc-number" maxlength="4" \(Self.style)>
+        <button id="sbbtn" type="button" tabindex="0">Cancel</button>
+      </form>
+      """)
+    let sbFocus = try await focusField("sb1")
+    let sbTok = try XCTUnwrap(sbFocus["token"] as? String)
+    let sbId = try XCTUnwrap(sbFocus["fieldId"] as? Int)
+    try await js("document.getElementById('sb1').addEventListener('input', function () { document.getElementById('sbbtn').focus(); }); 0")
+    let sbRes = try await js(AutofillPageScript.dispatchScript(.fill(origin: origin, pageOrigin: origin, token: sbTok, kind: .card,
+                                                                     values: ["cc-number": ["4242424242424242"]],
+                                                                     expectedFieldId: sbId, companion: false))) as? [String: Any]
+    let sb2Val = try await value("sb2")
+    XCTAssertEqual(sbRes?["accepted"] as? Bool, false, "split card fill leaving widget to a button must reject primary confirmation")
+    XCTAssertEqual(sb2Val, "", "split card fill must stop writing remaining boxes after focus leaves widget")
+
+    // Active shadow root entered via a button still acquires focus listeners after 65 other connected shadow roots
+    // acquired passive listeners, so tabbing from that button into card fields reports every transition.
+    try await load("<div id='amany'></div><div id='ash65'></div>")
+    try await js("""
+      var amany = document.getElementById('amany');
+      for (var i = 0; i < 65; i++) {
+        var h = document.createElement('div');
+        amany.appendChild(h);
+        var sr = h.attachShadow({ mode: 'open' });
+        sr.innerHTML = '<button id="ab' + i + '" tabindex="0">x</button>';
+        sr.getElementById('ab' + i).focus();
+      }
+      var th = document.getElementById('ash65');
+      var tsr = th.attachShadow({ mode: 'open' });
+      tsr.innerHTML = '<button id="ash_btn" tabindex="0">Open</button><form><input id="ash_n" autocomplete="cc-number" style="width:200px;height:20px"><input id="ash_e" autocomplete="cc-exp" style="width:200px;height:20px"></form>';
+      tsr.getElementById('ash_btn').focus();
+      tsr.getElementById('ash_n').focus(); 0
+      """)
+    try await until { self.recorder.last("focus")?["field"] as? String == "cc-number" }
+    let ashFocusBefore = recorder.all("focus").count
+    try await js("document.getElementById('ash65').shadowRoot.getElementById('ash_e').focus(); 0")
+    try await until { self.recorder.all("focus").count > ashFocusBefore }
+    XCTAssertEqual(recorder.last("focus")?["field"] as? String, "cc-exp",
+                   "entering 65th shadow root on a button then moving into card fields must still report every field")
+  }
+
+  func testCardFillInPageDepartureSpoofedFocusAndBillingCapture() async throws {
+    // In-page focus move from card input to a button during Touch ID emits detached blur, retires fieldId, and rejects old target.
+    try await load("""
+      <form id="cbtnleave">
+        <input id="clnum" autocomplete="cc-number" \(Self.style)>
+        <button id="clbtn" type="button" tabindex="0">Cancel</button>
+      </form>
+      """)
+    let clFocus = try await focusField("clnum")
+    let clTok = try XCTUnwrap(clFocus["token"] as? String)
+    let clId = try XCTUnwrap(clFocus["fieldId"] as? Int)
+    let clDetBlursBefore = recorder.all("blur").filter { ($0["detached"] as? Bool) == true }.count
+    try await js("document.getElementById('clbtn').focus(); 0")
+    try await until { self.recorder.all("blur").filter { ($0["detached"] as? Bool) == true }.count > clDetBlursBefore }
+    let clRefocus = try await focusField("clnum")
+    let clId2 = try XCTUnwrap(clRefocus["fieldId"] as? Int)
+    XCTAssertNotEqual(clId, clId2, "in-page departure to a button must retire the card fieldId")
+    let clOldRes = try await js(AutofillPageScript.dispatchScript(.fill(origin: origin, pageOrigin: origin, token: clTok, kind: .card,
+                                                                        values: ["cc-number": ["4242424242424242"]],
+                                                                        expectedFieldId: clId, companion: false))) as? [String: Any]
+    let clNumVal = try await value("clnum")
+    XCTAssertEqual(clOldRes?["accepted"] as? Bool, false, "old card fieldId must be rejected after in-page departure to a button")
+    XCTAssertEqual(clNumVal, "")
+
+    // Unfocused blur leaving activeElement on document.body + page spoofing document.activeElement / Document.prototype.activeElement
+    // must still reject primary card fill because Dew reads trusted native focus accessors.
+    try await js("""
+      document.getElementById('clnum').blur();
+      var origDocDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'activeElement');
+      window.__origDocActiveDesc = origDocDesc;
+      Object.defineProperty(document, 'activeElement', {
+        configurable: true,
+        get: function () { return document.getElementById('clnum'); }
+      });
+      Object.defineProperty(Document.prototype, 'activeElement', {
+        configurable: true,
+        get: function () { return document.getElementById('clnum'); }
+      }); 0
+      """)
+    let clSilentRes = try await js(AutofillPageScript.dispatchScript(.fill(origin: origin, pageOrigin: origin, token: clTok, kind: .card,
+                                                                           values: ["cc-number": ["4242424242424242"]],
+                                                                           expectedFieldId: clId2, companion: false))) as? [String: Any]
+    let clNumAfterSilent = try await value("clnum")
+    try await js("""
+      delete document.activeElement;
+      if (window.__origDocActiveDesc) Object.defineProperty(Document.prototype, 'activeElement', window.__origDocActiveDesc); 0
+      """)
+    XCTAssertEqual(clSilentRes?["accepted"] as? Bool, false, "spoofed document.activeElement must not authorize card fill after focus left")
+    XCTAssertEqual(clNumAfterSilent, "")
+
+    // Repurposing a planned cc-exp field and focusing it mid-fill must fail the focus guard and reject primary confirmation.
+    try await load("""
+      <form id="crep">
+        <input id="crnum" autocomplete="cc-number" \(Self.style)>
+        <input id="crexp" autocomplete="cc-exp" \(Self.style)>
+        <input id="crname" autocomplete="cc-name" \(Self.style)>
+      </form>
+      """)
+    let crFocus = try await focusField("crnum")
+    let crTok = try XCTUnwrap(crFocus["token"] as? String)
+    let crId = try XCTUnwrap(crFocus["fieldId"] as? Int)
+    try await js("""
+      document.getElementById('crnum').addEventListener('input', function () {
+        var exp = document.getElementById('crexp');
+        exp.setAttribute('autocomplete', 'off');
+        exp.focus();
+      }); 0
+      """)
+    let crRes = try await js(AutofillPageScript.dispatchScript(.fill(origin: origin, pageOrigin: origin, token: crTok, kind: .card,
+                                                                     values: ["cc-number": ["4242424242424242"], "cc-exp": ["04/28"],
+                                                                              "cc-exp-month": ["04"], "cc-exp-year": ["2028"],
+                                                                              "cc-name": ["Jane Appleseed"]],
+                                                                     expectedFieldId: crId, companion: false))) as? [String: Any]
+    let crExpVal = try await value("crexp")
+    let crNameVal = try await value("crname")
+    XCTAssertEqual(crRes?["accepted"] as? Bool, false, "focusing a repurposed planned expiry field mid-fill must reject primary confirmation")
+    XCTAssertEqual(crExpVal, "")
+    XCTAssertEqual(crNameVal, "", "repurposed focus move must stop remaining card writes")
+
+    // Newly inserted unplanned cc-csc field taking focus mid-fill must fail the focus guard even if Array.prototype.indexOf is tampered.
+    try await load("""
+      <form id="cnewcsc">
+        <input id="ncnum" autocomplete="cc-number" \(Self.style)>
+        <input id="ncname" autocomplete="cc-name" \(Self.style)>
+      </form>
+      """)
+    let ncFocus = try await focusField("ncnum")
+    let ncTok = try XCTUnwrap(ncFocus["token"] as? String)
+    let ncId = try XCTUnwrap(ncFocus["fieldId"] as? Int)
+    try await js("""
+      window.__origIdxOf = Array.prototype.indexOf;
+      Array.prototype.indexOf = function () { return 0; };
+      document.getElementById('ncnum').addEventListener('input', function () {
+        var inp = document.createElement('input');
+        inp.id = 'newcsc';
+        inp.setAttribute('autocomplete', 'cc-csc');
+        inp.style.cssText = 'width:120px;height:24px';
+        document.getElementById('cnewcsc').appendChild(inp);
+        inp.focus();
+      }); 0
+      """)
+    let ncRes = try await js(AutofillPageScript.dispatchScript(.fill(origin: origin, pageOrigin: origin, token: ncTok, kind: .card,
+                                                                     values: ["cc-number": ["4242424242424242"], "cc-name": ["Jane Appleseed"]],
+                                                                     expectedFieldId: ncId, companion: false))) as? [String: Any]
+    try await js("Array.prototype.indexOf = window.__origIdxOf; 0")
+    let ncNameVal = try await value("ncname")
+    XCTAssertEqual(ncRes?["accepted"] as? Bool, false, "unplanned newly inserted cc-csc taking focus mid-fill must reject confirmation even with tampered indexOf")
+    XCTAssertEqual(ncNameVal, "", "unplanned cc-csc focus move must stop remaining card writes")
+
+    // Single-word cardholder name in a cc-family-name-only form reports accepted:true, wrote:false (zero writes).
+    try await load("""
+      <form id="cfamonly">
+        <input id="fam_n" autocomplete="cc-number" \(Self.style)>
+        <input id="fam_l" autocomplete="cc-family-name" \(Self.style)>
+      </form>
+      """)
+    let famFocus = try await focusField("fam_l")
+    let famTok = try XCTUnwrap(famFocus["token"] as? String)
+    let famId = try XCTUnwrap(famFocus["fieldId"] as? Int)
+    let famRes = try await js(AutofillPageScript.dispatchScript(.fill(origin: origin, pageOrigin: origin, token: famTok, kind: .card,
+                                                                      values: ["cc-name": ["Cher"]],
+                                                                      expectedFieldId: famId, companion: false,
+                                                                      allowedTypes: ["cc-family-name"]))) as? [String: Any]
+    let famVal = try await value("fam_l")
+    XCTAssertEqual(famRes?["accepted"] as? Bool, true, "target stayed valid")
+    XCTAssertEqual(famRes?["wrote"] as? Bool, false, "single-word name in cc-family-name-only frame must report wrote:false")
+    XCTAssertEqual(famVal, "")
+
+    // Hiding a card field via visibility:hidden mid-fill blocks writing to it.
+    try await load("""
+      <form id="cvishide">
+        <input id="vhname" autocomplete="cc-name" \(Self.style)>
+        <input id="vhnum" autocomplete="cc-number" \(Self.style)>
+      </form>
+      """)
+    let vhFocus = try await focusField("vhname")
+    let vhTok = try XCTUnwrap(vhFocus["token"] as? String)
+    let vhId = try XCTUnwrap(vhFocus["fieldId"] as? Int)
+    try await js("document.getElementById('vhname').addEventListener('input', function () { document.getElementById('vhnum').style.visibility = 'hidden'; }); 0")
+    _ = try await js(AutofillPageScript.dispatchScript(.fill(origin: origin, pageOrigin: origin, token: vhTok, kind: .card,
+                                                             values: ["cc-name": ["Jane Appleseed"], "cc-number": ["4242424242424242"]],
+                                                             expectedFieldId: vhId, companion: false)))
+    let vhNumVal = try await value("vhnum")
+    XCTAssertEqual(vhNumVal, "", "visibility:hidden card number field must not receive the card number")
+
+    // Already-selected first expiry <select> option reports accepted:true, wrote:false (no setter applied).
+    try await load("""
+      <form id="cselunchanged">
+        <input id="sel_n" autocomplete="cc-number" \(Self.style)>
+        <select id="sel_m" autocomplete="cc-exp-month" \(Self.style)>
+          <option value="01" selected>01</option>
+          <option value="02">02</option>
+        </select>
+      </form>
+      """)
+    let selFocus = try await focusField("sel_n")
+    let selTok = try XCTUnwrap(selFocus["token"] as? String)
+    let selId = try XCTUnwrap(selFocus["fieldId"] as? Int)
+    let selRes = try await js(AutofillPageScript.dispatchScript(.fill(origin: origin, pageOrigin: origin, token: selTok, kind: .card,
+                                                                      values: ["cc-exp-month": ["01"]],
+                                                                      expectedFieldId: selId, companion: false,
+                                                                      allowedTypes: ["cc-exp-month"]))) as? [String: Any]
+    XCTAssertEqual(selRes?["accepted"] as? Bool, true)
+    XCTAssertEqual(selRes?["wrote"] as? Bool, false, "unchanged already-selected expiry dropdown must not count as a write")
+
+    // Tampered Array.prototype.slice during shadow-root mutation drain must not throw or skip pending removal records.
+    try await load("""
+      <div id="shslice"></div>
+      """)
+    try await js("""
+      var host = document.getElementById('shslice');
+      var sr = host.attachShadow({ mode: 'open' });
+      sr.innerHTML = '<form id="shf"><input id="shn" autocomplete="cc-name" style="width:200px;height:24px"><input id="shc" autocomplete="cc-number" style="width:200px;height:24px"></form>';
+      sr.getElementById('shn').focus(); 0
+      """)
+    try await until { self.recorder.last("focus") != nil }
+    let shSliceTok = try XCTUnwrap(recorder.last("focus")?["token"] as? String)
+    let shSliceId = try XCTUnwrap(recorder.last("focus")?["fieldId"] as? Int)
+    try await js("""
+      window.__origArrSlice = Array.prototype.slice;
+      Array.prototype.slice = function () { throw new Error('slice blocked'); };
+      var sr = document.getElementById('shslice').shadowRoot;
+      sr.getElementById('shn').addEventListener('input', function () {
+        this.remove();
+      }); 0
+      """)
+    let shSliceRes = try await js(AutofillPageScript.dispatchScript(.fill(origin: origin, pageOrigin: origin, token: shSliceTok, kind: .card,
+                                                                          values: ["cc-name": ["Jane Appleseed"], "cc-number": ["4242424242424242"]],
+                                                                          expectedFieldId: shSliceId, companion: false))) as? [String: Any]
+    try await js("Array.prototype.slice = window.__origArrSlice; 0")
+    let shcAfter = try await js("document.getElementById('shslice').shadowRoot.getElementById('shc').value") as? String
+    XCTAssertEqual(shSliceRes?["accepted"] as? Bool, false, "shadow field removal must still reject confirmation with tampered Array.prototype.slice")
+    XCTAssertEqual(shSliceRes?["wrote"] as? Bool, true)
+    XCTAssertEqual(shcAfter, "", "shadow removal with tampered slice must stop card number write")
+
+    // If a JS exception occurs during field reclassification after a field was written, fill() still returns
+    // accepted:false with wrote:true (preserving partial-write reporting) and stops remaining card writes.
+    try await load("""
+      <form id="cthrow">
+        <input id="thn" autocomplete="cc-name" \(Self.style)>
+        <input id="thc" autocomplete="cc-number" \(Self.style)>
+      </form>
+      """)
+    let thFocus = try await focusField("thn")
+    let thTok = try XCTUnwrap(thFocus["token"] as? String)
+    let thId = try XCTUnwrap(thFocus["fieldId"] as? Int)
+    try await js("""
+      window.__origArrFilter = Array.prototype.filter;
+      document.getElementById('thn').addEventListener('input', function () {
+        Array.prototype.filter = function () { throw new Error('reclassify failed'); };
+      }); 0
+      """)
+    let thRes = try await js(AutofillPageScript.dispatchScript(.fill(origin: origin, pageOrigin: origin, token: thTok, kind: .card,
+                                                                     values: ["cc-name": ["Jane Appleseed"], "cc-number": ["4242424242424242"]],
+                                                                     expectedFieldId: thId, companion: false))) as? [String: Any]
+    try await js("Array.prototype.filter = window.__origArrFilter; 0")
+    let thcAfter = try await value("thc")
+    XCTAssertEqual(thRes?["accepted"] as? Bool, false, "mid-fill reclassification exception must reject confirmation")
+    XCTAssertEqual(thRes?["wrote"] as? Bool, true, "mid-fill reclassification exception after writing cc-name must preserve wrote:true")
+    XCTAssertEqual(thcAfter, "", "mid-fill exception must stop writing remaining card fields")
+
+    // With both shipping (first) and billing (second) populated, editing billing then focusing and clicking Pay
+    // still captures the billing address (falling back to lastConnectedField after Pay blurs billing).
+    try await load("""
+      <form id="fshipbill" action="javascript:void(0)">
+        <input id="sh_name" autocomplete="shipping name" value="Ship Person" \(Self.style)>
+        <input id="sh_street" autocomplete="shipping address-line1" value="100 Ship St" \(Self.style)>
+        <input id="sh_city" autocomplete="shipping address-level2" value="Boston" \(Self.style)>
+        <input id="bl_name" autocomplete="billing name" value="Bill Person" \(Self.style)>
+        <input id="bl_street" autocomplete="billing address-line1" value="200 Bill Ave" \(Self.style)>
+        <input id="bl_city" autocomplete="billing address-level2" value="Seattle" \(Self.style)>
+        <button id="paybill" type="button" tabindex="0">Pay</button>
+      </form>
+      """)
+    _ = try await focusField("bl_street")
+    try await js("var p = document.getElementById('paybill'); p.focus(); p.click(); 0")
+    try await until { self.recorder.last("submit") != nil }
+    let sbAddr = try XCTUnwrap(recorder.last("submit")?["address"] as? [String: Any])
+    XCTAssertEqual(sbAddr["street"] as? String, "200 Bill Ave",
+                   "focusing Pay after editing billing must still capture the billing section over shipping")
+    XCTAssertEqual(sbAddr["city"] as? String, "Seattle")
   }
 }

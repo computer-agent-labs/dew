@@ -191,7 +191,11 @@ final class PasswordsControllerTests: XCTestCase {
     let controller = makeController()
     var evaluated: [String] = []
     var answer: String? = #"{"user":true,"pass":true,"submitted":true}"#
-    controller.evaluate = { _, script in evaluated.append(script); return answer }
+    controller.evaluate = { _, script in
+      evaluated.append(script)
+      if script == PasswordsPageScript.agentStreamScript { return #""stream01234567""# }
+      return answer
+    }
 
     send(controller, #"{"type":"fields","token":"\#(token)","hasPassword":true}"#)
     let signedIn = await controller.agentFill(tabID: tab, credential: octo)
@@ -217,11 +221,12 @@ final class PasswordsControllerTests: XCTestCase {
     pageURL = URL(string: "https://github.com/login")!
     controller.tabDidNavigate(tab)
 
-    // No form reported yet (an email first): the top frame's own, by no frame's token; a first step comes back as one.
+    // No form reported yet (an email first): bound to the top frame's live stream token; a first step comes back as one.
     answer = #"{"user":true,"pass":false,"submitted":true}"#
     let first = await controller.agentFill(tabID: tab, credential: octo)
     XCTAssertEqual(first.outcome, .filled(password: false, submitted: true))
     XCTAssertTrue(try XCTUnwrap(evaluated.last).contains(#""token":"""#))
+    XCTAssertTrue(evaluated.last!.contains(#""streamToken":"stream01234567""#))
     XCTAssertTrue(evaluated.last!.contains(#""targetOrigin":"https:\/\/github.com""#))
     answer = #"{"user":false,"pass":false,"submitted":false}"#
     let got4 = await controller.agentFill(tabID: tab, credential: octo).outcome
@@ -243,7 +248,9 @@ final class PasswordsControllerTests: XCTestCase {
     // A page on this Mac counts as secure; with another password manager Dew fills nothing.
     pageURL = URL(string: "http://127.0.0.1:8080/login")!
     let local = makeController([(SavedCredential(host: "127.0.0.1", username: "dev"), "pw-local")])
-    local.evaluate = { _, _ in #"{"user":true,"pass":true,"submitted":false}"# }
+    local.evaluate = { _, script in
+      script == PasswordsPageScript.agentStreamScript ? #""stream01234567""# : #"{"user":true,"pass":true,"submitted":false}"#
+    }
     let dev = SavedCredential(host: "127.0.0.1", username: "dev")
     let got6 = await local.agentFill(tabID: tab, credential: dev).outcome
     XCTAssertEqual(got6, .filled(password: true, submitted: false))
@@ -304,7 +311,11 @@ final class PasswordsControllerTests: XCTestCase {
     controller.tabDidNavigate(tab)
     var evaluated: [String] = []
     var answer: String? = #"{"code":true,"submitted":true,"button":"Verify","codeKind":"app"}"#
-    controller.evaluate = { _, script in evaluated.append(script); return answer }
+    controller.evaluate = { _, script in
+      evaluated.append(script)
+      if script == PasswordsPageScript.agentStreamScript { return #""stream01234567""# }
+      return answer
+    }
     let step = await controller.agentFill(tabID: tab, credential: octo, password: false)
     XCTAssertEqual(step.outcome, .code(submitted: true))
     XCTAssertEqual(step.code, seed.code(at: clock))
@@ -371,7 +382,9 @@ final class PasswordsControllerTests: XCTestCase {
     send(controller, #"{"type":"submit","token":"\#(token)","username":"octo","password":"hunter3"}"#)
     XCTAssertEqual(controller.takeNoticedLogin(tabID: tab)?.isUpdate, true, "another password: the offer to update")
 
-    controller.evaluate = { _, _ in #"{"user":true,"pass":true,"submitted":true}"# }
+    controller.evaluate = { _, script in
+      script == PasswordsPageScript.agentStreamScript ? #""stream01234567""# : #"{"user":true,"pass":true,"submitted":true}"#
+    }
     let filled = await controller.agentFill(tabID: tab, credential: SavedCredential(host: "github.com", username: "octo"))
     XCTAssertEqual(filled.outcome, .filled(password: true, submitted: true), "Dew Agent's fill on a watched tab")
 
@@ -615,6 +628,396 @@ final class PasswordsControllerTests: XCTestCase {
     send(controller, #"{"type":"blur","token":"\#(token)"}"#)
     try await Task.sleep(for: .milliseconds(40))
     XCTAssertEqual(controller.suggestions[tab]?.visible, false)
+  }
+
+  func testFillTargetRejectsReplacementFramePromotedDuringAuthentication() async throws {
+    let octo = SavedCredential(host: "github.com", username: "octo")
+    let controller = makeController([(octo, "hunter2")])
+    let seed = try XCTUnwrap(OneTimeCodeSeed.parse("JBSWY3DPEHPK3PXP"))
+    try controller.store.saveOneTimeCode(seed, host: "github.com", username: "octo")
+    controller.storeDidChange()
+
+    // Two same-site frames report login forms (B then A so A is selected); resetting A promotes B,
+    // and the pre-Touch-ID target captured for A must be rejected.
+    send(controller, #"{"type":"fields","token":"frameb000002","hasPassword":true,"fieldId":1}"#, origin: "https://auth.github.com", main: false)
+    send(controller, #"{"type":"fields","token":"framea000001","hasPassword":true,"fieldId":2}"#, origin: "https://login.github.com", main: false)
+    let target = try XCTUnwrap(controller.passwordFillTarget(tabID: tab))
+    XCTAssertEqual(target.token, "framea000001")
+    send(controller, #"{"type":"reset","token":"framea000001"}"#, origin: "https://login.github.com", main: false)
+    XCTAssertEqual(controller.passwordFillTarget(tabID: tab)?.token, "frameb000002", "frame B is promoted after A resets")
+    XCTAssertThrowsError(try controller.fill(tabID: tab, credential: octo, target: target)) {
+      XCTAssertEqual($0 as? PasswordsController.FillError, .noLoginField, "promoted replacement frame must not receive fill")
+    }
+
+    // Focusing a code field in the SAME frame during Touch ID must block a password fill captured for that frame.
+    send(controller, #"{"type":"focus","token":"frameb000002","field":"password","rect":{"x":0,"y":0,"width":100,"height":24},"dpr":2,"empty":true,"typed":""}"#,
+         origin: "https://auth.github.com", main: false)
+    let pwTarget = try XCTUnwrap(controller.passwordFillTarget(tabID: tab, code: false))
+    XCTAssertEqual(pwTarget.token, "frameb000002")
+    send(controller, #"{"type":"focus","token":"frameb000002","field":"code","rect":{"x":0,"y":0,"width":100,"height":24},"dpr":2,"empty":true,"typed":""}"#,
+         origin: "https://auth.github.com", main: false)
+    XCTAssertThrowsError(try controller.fill(tabID: tab, credential: octo, target: pwTarget)) {
+      XCTAssertEqual($0 as? PasswordsController.FillError, .noLoginField, "password-to-code focus change in same frame must reject password fill")
+    }
+
+    // Focusing a code field with NO saved one-time codes (so suggestions stays hidden/stale as password) still
+    // invalidates an in-flight password target, while picking a login from the title bar falls back to reportedForms.
+    try controller.store.saveOneTimeCode(nil, host: "github.com", username: "octo")
+    controller.storeDidChange()
+    send(controller, #"{"type":"focus","token":"frameb000002","field":"password","rect":{"x":0,"y":0,"width":100,"height":24},"dpr":2,"empty":true,"typed":""}"#,
+         origin: "https://auth.github.com", main: false)
+    let noCodePwTarget = try XCTUnwrap(controller.passwordFillTarget(tabID: tab, code: false))
+    XCTAssertTrue(noCodePwTarget.fromFocus)
+    send(controller, #"{"type":"focus","token":"frameb000002","field":"code","rect":{"x":0,"y":0,"width":100,"height":24},"dpr":2,"empty":true,"typed":""}"#,
+         origin: "https://auth.github.com", main: false)
+    XCTAssertThrowsError(try controller.fill(tabID: tab, credential: octo, target: noCodePwTarget)) {
+      XCTAssertEqual($0 as? PasswordsController.FillError, .noLoginField, "code focus with no saved codes must invalidate password target")
+    }
+    let modalFallbackTarget = try XCTUnwrap(controller.passwordFillTarget(tabID: tab, code: false), "title-bar pick falls back to reported login form while cursor is in code box")
+    XCTAssertEqual(modalFallbackTarget.token, "frameb000002")
+    XCTAssertFalse(modalFallbackTarget.fromFocus)
+
+    // fillAndConfirm throws .noLoginField when the renderer refuses or fails to write, and succeeds on write confirmation.
+    var frameReply: String? = #"{"user":false,"pass":false}"#
+    controller.evaluateInFrame = { _, _ in frameReply }
+    do {
+      try await controller.fillAndConfirm(tabID: tab, credential: octo, target: modalFallbackTarget)
+      XCTFail("unwritten login fill must throw .noLoginField")
+    } catch let err as PasswordsController.FillError {
+      XCTAssertEqual(err, .noLoginField)
+    }
+    frameReply = nil
+    do {
+      try await controller.fillAndConfirm(tabID: tab, credential: octo, target: modalFallbackTarget)
+      XCTFail("vanished frame must throw .noLoginField")
+    } catch let err as PasswordsController.FillError {
+      XCTAssertEqual(err, .noLoginField)
+    }
+    frameReply = #"{"user":true,"pass":true}"#
+    try await controller.fillAndConfirm(tabID: tab, credential: octo, target: modalFallbackTarget)
+    controller.evaluateInFrame = nil
+    try controller.store.saveOneTimeCode(seed, host: "github.com", username: "octo")
+    controller.storeDidChange()
+
+    // Same for code fills when a replacement code field takes focus during authentication.
+    send(controller, #"{"type":"focus","token":"framea000001","field":"code","rect":{"x":0,"y":0,"width":100,"height":24},"dpr":2,"empty":true,"typed":""}"#,
+         origin: "https://login.github.com", main: false)
+    let codeTarget = try XCTUnwrap(controller.passwordFillTarget(tabID: tab, code: true))
+    send(controller, #"{"type":"reset","token":"framea000001"}"#, origin: "https://login.github.com", main: false)
+    send(controller, #"{"type":"focus","token":"frameb000002","field":"code","rect":{"x":0,"y":0,"width":100,"height":24},"dpr":2,"empty":true,"typed":""}"#,
+         origin: "https://auth.github.com", main: false)
+    XCTAssertThrowsError(try controller.fillCode(tabID: tab, credential: octo, target: codeTarget)) {
+      XCTAssertEqual($0 as? PasswordsController.FillError, .noLoginField, "replacement code frame must not receive code")
+    }
+
+    // Dew Agent unreported-form fill rejects a stream-token rotation during its one-time-code wait.
+    controller.tabDidNavigate(tab)
+    var currentStream = "stream000001"
+    var dispatchCount = 0
+    controller.evaluate = { _, script in
+      if script == PasswordsPageScript.agentStreamScript { return "\"\(currentStream)\"" }
+      dispatchCount += 1
+      return #"{"user":true,"pass":true,"submitted":true}"#
+    }
+    var late = Date(timeIntervalSince1970: 1_700_000_038)
+    controller.now = { late }
+    controller.sleep = { _ in
+      currentStream = "stream000002"
+      late = late.addingTimeInterval(2)
+    }
+    let aborted = await controller.agentFill(tabID: tab, credential: octo)
+    XCTAssertEqual(aborted.outcome, .noLoginField)
+    XCTAssertEqual(dispatchCount, 0, "changed stream token aborts before dispatching secrets")
+
+    // Ending Dew Agent's watch during the second stream probe must abort before reading or dispatching the password.
+    controller.tabDidNavigate(tab)
+    controller.isActive = false
+    controller.watchForAgent(tab)
+    var probes = 0
+    controller.evaluate = { _, script in
+      if script == PasswordsPageScript.agentStreamScript {
+        probes += 1
+        if probes == 2 { controller.endAgentWatch(self.tab) }
+        return "\"stream000003\""
+      }
+      dispatchCount += 1
+      return #"{"user":true,"pass":true,"submitted":true}"#
+    }
+    late = Date(timeIntervalSince1970: 1_700_000_038)
+    controller.sleep = { _ in late = late.addingTimeInterval(2) }
+    let ended = await controller.agentFill(tabID: tab, credential: octo)
+    XCTAssertEqual(ended.outcome, .unavailable, "watch ended during final stream probe must refuse fill")
+    XCTAssertEqual(dispatchCount, 0)
+  }
+
+  func testResetFromNeverReportedTokenDoesNotRetireOverflowFrame() {
+    let controller = makeController()
+    // Main frame locks selectsTarget=false for subframes so reports past 512 spill directly into overflowFrameOrigins.
+    send(controller, #"{"type":"fields","token":"tokmain00001","hasPassword":true}"#, origin: "https://github.com", main: true)
+    for i in 0..<513 {
+      let tok = String(format: "tok%08x", i)
+      send(controller, #"{"type":"fields","token":"\#(tok)","hasPassword":true}"#, origin: "https://login.github.com", main: false)
+    }
+    send(controller, #"{"type":"reset","token":"tokmain00001"}"#, origin: "https://github.com", main: true)
+    for i in 0..<511 {
+      let tok = String(format: "tok%08x", i)
+      send(controller, #"{"type":"reset","token":"\#(tok)"}"#, origin: "https://login.github.com", main: false)
+    }
+    XCTAssertTrue(controller.tabsWithLoginFields.contains(tab), "overflow frames keep the key lit")
+    send(controller, #"{"type":"reset","token":"neverrep0001"}"#, origin: "https://login.github.com", main: false)
+    send(controller, #"{"type":"reset","token":"neverrep0002"}"#, origin: "https://login.github.com", main: false)
+    XCTAssertTrue(controller.tabsWithLoginFields.contains(tab), "never-reported token resets must not retire overflow frames")
+    send(controller, #"{"type":"reset","token":"\#(String(format: "tok%08x", 511))"}"#, origin: "https://login.github.com", main: false)
+    send(controller, #"{"type":"reset","token":"\#(String(format: "tok%08x", 512))"}"#, origin: "https://login.github.com", main: false)
+    XCTAssertFalse(controller.tabsWithLoginFields.contains(tab), "retiring the actual overflow tokens clears the key")
+  }
+
+  func testResetRunsWhileInactiveAndEnforcesOffsetOwnership() {
+    let controller = makeController()
+    focus(controller, token: "subframe0001", origin: "https://login.github.com", main: false)
+    send(controller, #"{"type":"offset","token":"subframe0001","x":40,"y":50}"#)
+    XCTAssertEqual(controller.suggestions[tab]?.pageRect, CGRect(x: 140, y: 250, width: 240, height: 30))
+
+    // A spoofed reset from the main frame or another origin must not clear the subframe's suggestion or offset.
+    send(controller, #"{"type":"reset","token":"subframe0001"}"#, origin: "https://github.com", main: true)
+    XCTAssertNotNil(controller.suggestions[tab])
+    focus(controller, token: "subframe0001", origin: "https://login.github.com", main: false)
+    XCTAssertEqual(controller.suggestions[tab]?.pageRect, CGRect(x: 140, y: 250, width: 240, height: 30))
+
+    // Switching password managers does not drop frame retirements.
+    controller.isActive = false
+    send(controller, #"{"type":"reset","token":"subframe0001"}"#, origin: "https://login.github.com", main: false)
+    XCTAssertNil(controller.suggestions[tab])
+    XCTAssertFalse(controller.tabsWithLoginFields.contains(tab))
+  }
+
+  func testFieldIdTargetBindingStaleHideAndIPv6Origin() async throws {
+    let controller = makeController()
+    controller.blurDelay = .milliseconds(40)
+    let octo = SavedCredential(host: "github.com", username: "octo")
+
+    // Two login forms in one frame: moving focus from fieldId 1 to fieldId 2 during Touch ID invalidates the target.
+    send(controller, #"{"type":"focus","token":"\#(token)","field":"username","fieldId":1,"rect":{"x":10,"y":20,"width":200,"height":30},"dpr":2,"empty":true,"typed":"","seq":1}"#)
+    let form1Target = try XCTUnwrap(controller.passwordFillTarget(tabID: tab))
+    XCTAssertEqual(form1Target.fieldId, 1)
+    send(controller, #"{"type":"focus","token":"\#(token)","field":"username","fieldId":2,"rect":{"x":10,"y":80,"width":200,"height":30},"dpr":2,"empty":true,"typed":"","seq":2}"#)
+    XCTAssertThrowsError(try controller.fill(tabID: tab, credential: octo, target: form1Target)) { err in
+      XCTAssertEqual(err as? PasswordsController.FillError, .noLoginField)
+    }
+
+    // Stale hide (wrong token or older seq) must not cancel a pending blur-hide timer.
+    let blurHidden = expectation(description: "blur timer hides suggestion")
+    let prevRunScript = controller.runScript
+    controller.runScript = { tabID, script in
+      prevRunScript(tabID, script)
+      if script.contains(#""showing":false"#) { blurHidden.fulfill() }
+    }
+    send(controller, #"{"type":"focus","token":"\#(token)","field":"password","fieldId":2,"rect":{"x":10,"y":80,"width":200,"height":30},"dpr":2,"empty":true,"typed":"","seq":3}"#)
+    XCTAssertEqual(controller.suggestions[tab]?.visible, true)
+    send(controller, #"{"type":"blur","token":"\#(token)","seq":4}"#)
+    controller.hide(tabID: tab, token: "wrongtoken01", seq: 99)
+    controller.hide(tabID: tab, token: token, seq: 2)
+    await fulfillment(of: [blurHidden], timeout: 1)
+    controller.runScript = prevRunScript
+    XCTAssertEqual(controller.suggestions[tab]?.visible, false, "stale hide must not cancel pending blur hide")
+
+    // Cross-frame focus with no credentials still dismisses the prior frame's picker.
+    send(controller, #"{"type":"focus","token":"\#(token)","field":"password","fieldId":2,"rect":{"x":10,"y":80,"width":200,"height":30},"dpr":2,"empty":true,"typed":"","seq":5}"#)
+    XCTAssertEqual(controller.suggestions[tab]?.visible, true)
+    send(controller, #"{"type":"focus","token":"otherframe01","field":"code","fieldId":1,"rect":{"x":10,"y":80,"width":200,"height":30},"dpr":2,"empty":true,"typed":"","seq":1}"#,
+         origin: "https://login.github.com", main: false)
+    XCTAssertEqual(controller.suggestions[tab]?.visible, false, "no-credentials focus in another frame must dismiss prior picker")
+
+    // IPv6 host preserves RFC 3986 brackets in originString.
+    XCTAssertEqual(PasswordsController.originString(URL(string: "http://[::1]:8080/login")!), "http://[::1]:8080")
+    XCTAssertEqual(PasswordsController.originString(URL(string: "https://[::1]:443/login")!), "https://[::1]")
+
+    // Strict loopback parsing: reject public DNS names starting with "127." over plaintext HTTP.
+    XCTAssertFalse(PasswordsController.isSecureForAgent(URL(string: "http://127.evil.com/login")))
+    XCTAssertFalse(PasswordsController.isSecureForAgent(URL(string: "http://127.0.0.1.evil.com/login")))
+    XCTAssertFalse(PasswordsController.isSecureForAgent(URL(string: "http://127.0.0.999/login")))
+    XCTAssertTrue(PasswordsController.isSecureForAgent(URL(string: "http://127.0.0.1:8080/login")))
+    XCTAssertTrue(PasswordsController.isSecureForAgent(URL(string: "http://localhost:3000/login")))
+    XCTAssertTrue(PasswordsController.isSecureForAgent(URL(string: "http://[::1]:8080/login")))
+
+    // Title-bar fill (`fromFocus: false`) rejects when focus moves to another form during Touch ID.
+    let titleTab = UUID()
+    let titleController = PasswordsController(store: InMemoryPasswordStore([(octo, "secret")]), isActive: true)
+    titleController.mainFrameURL = { _ in URL(string: "https://github.com/login") }
+    titleController.handle(name: PasswordsPageScript.messageName,
+                           body: #"{"type":"fields","token":"titletok0001","hasPassword":true,"fieldId":1}"#,
+                           origin: URL(string: "https://github.com/login"), isMainFrame: true, tabID: titleTab)
+    let titleTarget = try XCTUnwrap(titleController.passwordFillTarget(tabID: titleTab))
+    XCTAssertFalse(titleTarget.fromFocus)
+    XCTAssertEqual(titleTarget.fieldId, 1)
+    titleController.handle(name: PasswordsPageScript.messageName,
+                           body: #"{"type":"focus","token":"titletok0001","field":"password","fieldId":2,"rect":{"x":10,"y":20,"width":200,"height":30},"dpr":2,"empty":true,"typed":"","seq":1}"#,
+                           origin: URL(string: "https://github.com/login"), isMainFrame: true, tabID: titleTab)
+    XCTAssertThrowsError(try titleController.fill(tabID: titleTab, credential: octo, target: titleTarget)) { err in
+      XCTAssertEqual(err as? PasswordsController.FillError, .noLoginField)
+    }
+
+    // Detached blur retires stale focus so a fresh title-bar pick targets the replacement form while in-flight Touch ID still rejects.
+    let inFlightFocus = try XCTUnwrap(titleController.passwordFillTarget(tabID: titleTab))
+    XCTAssertTrue(inFlightFocus.fromFocus)
+    XCTAssertEqual(inFlightFocus.fieldId, 2)
+    titleController.handle(name: PasswordsPageScript.messageName,
+                           body: #"{"type":"blur","token":"titletok0001","seq":2,"detached":true}"#,
+                           origin: URL(string: "https://github.com/login"), isMainFrame: true, tabID: titleTab)
+    titleController.handle(name: PasswordsPageScript.messageName,
+                           body: #"{"type":"fields","token":"titletok0001","hasPassword":true,"fieldId":3}"#,
+                           origin: URL(string: "https://github.com/login"), isMainFrame: true, tabID: titleTab)
+    XCTAssertThrowsError(try titleController.fill(tabID: titleTab, credential: octo, target: inFlightFocus)) { err in
+      XCTAssertEqual(err as? PasswordsController.FillError, .noLoginField)
+    }
+    let freshAfterRedraw = try XCTUnwrap(titleController.passwordFillTarget(tabID: titleTab))
+    XCTAssertFalse(freshAfterRedraw.fromFocus)
+    XCTAssertEqual(freshAfterRedraw.fieldId, 3)
+
+    // Reattaching and refocusing an input with the same fieldId after detached blur must NOT revive inFlightFocus.
+    titleController.handle(name: PasswordsPageScript.messageName,
+                           body: #"{"type":"focus","token":"titletok0001","field":"password","fieldId":2,"rect":{"x":10,"y":20,"width":200,"height":30},"dpr":2,"empty":true,"typed":"","seq":3}"#,
+                           origin: URL(string: "https://github.com/login"), isMainFrame: true, tabID: titleTab)
+    XCTAssertThrowsError(try titleController.fill(tabID: titleTab, credential: octo, target: inFlightFocus)) { err in
+      XCTAssertEqual(err as? PasswordsController.FillError, .noLoginField)
+    }
+
+    // Turning Dew off invalidates any pending manual fill target (even if re-enabled before fill).
+    let activeTarget = try XCTUnwrap(titleController.passwordFillTarget(tabID: titleTab))
+    titleController.isActive = false
+    XCTAssertThrowsError(try titleController.fill(tabID: titleTab, credential: octo, target: activeTarget)) { err in
+      XCTAssertEqual(err as? PasswordsController.FillError, .noLoginField)
+    }
+    titleController.isActive = true
+    XCTAssertThrowsError(try titleController.fill(tabID: titleTab, credential: octo, target: activeTarget)) { err in
+      XCTAssertEqual(err as? PasswordsController.FillError, .noLoginField)
+    }
+
+    // Partial split-code write marks codeReachedPage = true and consumes Dew Agent's codeOnly allowance.
+    let partialStandalone = PasswordsController.agentFillOutcome(#"{"user":false,"pass":false,"submitted":false,"partialCode":true}"#)
+    XCTAssertEqual(partialStandalone.outcome, .noLoginField)
+    XCTAssertTrue(partialStandalone.codeReachedPage)
+    var partialInline = PasswordsController.agentFillOutcome(#"{"user":true,"pass":true,"submitted":false,"partialCode":true,"codeKind":"app","button":"Sign in"}"#)
+    partialInline.code = "123456"
+    XCTAssertEqual(partialInline.outcome, .formChanged, "interrupted inline code must decode to .formChanged so Dew Agent does not record a sign-in")
+    XCTAssertTrue(partialInline.passwordReachedPage)
+    XCTAssertTrue(partialInline.codeReachedPage)
+    XCTAssertNil(partialInline.button, "interrupted inline code must not advertise a button")
+
+    // Username + code fill (no password) and unanswered password-only dispatch both consume the full allowance,
+    // while a confirmed zero-write `.noLoginField` keeps the allowance active.
+    let userPlusCode = PasswordsController.agentFillOutcome(#"{"user":true,"pass":false,"code":true,"submitted":true}"#)
+    var unansweredPassword = PasswordsController.AgentFill(.noLoginField, password: "secret", code: nil)
+    unansweredPassword.passwordReachedPage = true
+    let confirmedZero = PasswordsController.AgentFill(.noLoginField, password: "secret", code: nil)
+    let notDispatched = PasswordsController.agentFillOutcome(#"{"user":false,"pass":false,"submitted":false,"notDispatched":true}"#)
+    XCTAssertEqual(notDispatched.outcome, .noLoginField)
+    XCTAssertFalse(notDispatched.passwordReachedPage)
+    XCTAssertFalse(notDispatched.codeReachedPage)
+
+    // Direct-frame authenticated fill (`evaluateInFrame`) refuses a target lacking a positive fieldId.
+    let unboundTab = UUID()
+    let unboundController = PasswordsController(store: InMemoryPasswordStore([(octo, "secret")]), isActive: true)
+    unboundController.mainFrameURL = { _ in URL(string: "https://github.com/login") }
+    unboundController.evaluateInFrame = { _, _ in #"{"user":true,"pass":true}"# }
+    unboundController.handle(name: PasswordsPageScript.messageName,
+                             body: #"{"type":"fields","token":"unbound00001","hasPassword":true}"#,
+                             origin: URL(string: "https://github.com/login"), isMainFrame: true, tabID: unboundTab)
+    let unboundTarget = try XCTUnwrap(unboundController.passwordFillTarget(tabID: unboundTab))
+    XCTAssertNil(unboundTarget.fieldId)
+    do {
+      try await unboundController.fillAndConfirm(tabID: unboundTab, credential: octo, target: unboundTarget)
+      XCTFail("authenticated direct-frame fill without fieldId must be rejected")
+    } catch let err as PasswordsController.FillError {
+      XCTAssertEqual(err, .noLoginField)
+    }
+
+    // Incomplete login fill (username filled, planned password skipped/failed) fails didFillLogin; genuine username-only succeeds.
+    XCTAssertFalse(PasswordsController.didFillLogin(#"{"user":true,"pass":false,"incomplete":true}"#))
+    XCTAssertTrue(PasswordsController.didFillLogin(#"{"user":true,"pass":false}"#))
+
+    // Dew Agent decodes incomplete login replies as `.formChanged` (suppressing submit instructions and dropping allowance)
+    // while retaining password/code disclosure flags when a secret reached the page.
+    let agentIncomplete = PasswordsController.agentFillOutcome(#"{"user":true,"pass":false,"submitted":false,"incomplete":true}"#)
+    XCTAssertEqual(agentIncomplete.outcome, .formChanged)
+    XCTAssertFalse(agentIncomplete.passwordReachedPage)
+    let agentIncompleteDisclosed = PasswordsController.agentFillOutcome(#"{"user":true,"pass":true,"submitted":false,"incomplete":true,"partialCode":true}"#)
+    XCTAssertEqual(agentIncompleteDisclosed.outcome, .formChanged)
+    XCTAssertTrue(agentIncompleteDisclosed.passwordReachedPage)
+    XCTAssertTrue(agentIncompleteDisclosed.codeReachedPage)
+
+    // Deferred submit cancellation on a code-only step returns `.formChanged` (never `.code(submitted: false)`),
+    // retains `codeFilled`/`codeReachedPage`, and drops a code-only allowance.
+    let agentCodeCancelled = PasswordsController.agentFillOutcome(#"{"code":true,"submitted":false,"incomplete":true,"codeKind":"app"}"#)
+    XCTAssertEqual(agentCodeCancelled.outcome, .formChanged)
+    XCTAssertTrue(agentCodeCancelled.codeFilled)
+    XCTAssertTrue(agentCodeCancelled.codeReachedPage)
+
+    // In-page departure (detached blur) invalidates a pre-Touch-ID target while keeping title-bar fill working via reportedForms
+    // and carrying explicit fromFocus flags to the renderer.
+    let leaveTab = UUID()
+    let leaveController = PasswordsController(store: InMemoryPasswordStore([(octo, "secret")]), isActive: true)
+    leaveController.mainFrameURL = { _ in URL(string: "https://github.com/login") }
+    var sentPayloads: [PasswordsPageScript.DispatchPayload] = []
+    leaveController.evaluateInFrame = { _, payload in
+      sentPayloads.append(payload)
+      return #"{"user":true,"pass":true}"#
+    }
+    leaveController.handle(name: PasswordsPageScript.messageName,
+                           body: #"{"type":"fields","token":"leavetok0001","hasPassword":true,"fieldId":1}"#,
+                           origin: URL(string: "https://github.com/login"), isMainFrame: true, tabID: leaveTab)
+    leaveController.handle(name: PasswordsPageScript.messageName,
+                           body: #"{"type":"focus","token":"leavetok0001","field":"password","fieldId":1,"rect":{"x":0,"y":0,"width":100,"height":24},"dpr":2,"empty":true,"typed":"","seq":1}"#,
+                           origin: URL(string: "https://github.com/login"), isMainFrame: true, tabID: leaveTab)
+    let beforeLeaveTarget = try XCTUnwrap(leaveController.passwordFillTarget(tabID: leaveTab))
+    try await leaveController.fillAndConfirm(tabID: leaveTab, credential: octo, target: beforeLeaveTarget)
+    XCTAssertEqual(sentPayloads.last?.fromFocus, true, "focused fill must carry fromFocus:true to renderer")
+    leaveController.handle(name: PasswordsPageScript.messageName,
+                           body: #"{"type":"blur","token":"leavetok0001","seq":2,"detached":true}"#,
+                           origin: URL(string: "https://github.com/login"), isMainFrame: true, tabID: leaveTab)
+    leaveController.handle(name: PasswordsPageScript.messageName,
+                           body: #"{"type":"fields","token":"leavetok0001","hasPassword":true,"fieldId":2}"#,
+                           origin: URL(string: "https://github.com/login"), isMainFrame: true, tabID: leaveTab)
+    do {
+      try await leaveController.fillAndConfirm(tabID: leaveTab, credential: octo, target: beforeLeaveTarget)
+      XCTFail("in-page departure during Touch ID must invalidate prior FillTarget")
+    } catch let err as PasswordsController.FillError {
+      XCTAssertEqual(err, .noLoginField)
+    }
+    let titleBarTarget = try XCTUnwrap(leaveController.passwordFillTarget(tabID: leaveTab))
+    XCTAssertFalse(titleBarTarget.fromFocus)
+    XCTAssertEqual(titleBarTarget.fieldId, 2)
+    try await leaveController.fillAndConfirm(tabID: leaveTab, credential: octo, target: titleBarTarget)
+    XCTAssertEqual(sentPayloads.last?.fromFocus, false, "title-bar fill must carry fromFocus:false to renderer")
+
+    // Repeated username focus with a renewed fieldId (e.g. paired password replaced during Touch ID) bumps focusGeneration
+    // and invalidates the prior Touch-ID target.
+    leaveController.handle(name: PasswordsPageScript.messageName,
+                           body: #"{"type":"focus","token":"leavetok0001","field":"username","fieldId":3,"rect":{"x":0,"y":0,"width":100,"height":24},"dpr":2,"empty":true,"typed":"","seq":3}"#,
+                           origin: URL(string: "https://github.com/login"), isMainFrame: true, tabID: leaveTab)
+    let userTarget1 = try XCTUnwrap(leaveController.passwordFillTarget(tabID: leaveTab))
+    leaveController.handle(name: PasswordsPageScript.messageName,
+                           body: #"{"type":"focus","token":"leavetok0001","field":"username","fieldId":4,"rect":{"x":0,"y":0,"width":100,"height":24},"dpr":2,"empty":true,"typed":"","seq":4}"#,
+                           origin: URL(string: "https://github.com/login"), isMainFrame: true, tabID: leaveTab)
+    do {
+      try await leaveController.fillAndConfirm(tabID: leaveTab, credential: octo, target: userTarget1)
+      XCTFail("renewed username fieldId after paired password replacement must invalidate prior Touch-ID target")
+    } catch let err as PasswordsController.FillError {
+      XCTAssertEqual(err, .noLoginField)
+    }
+
+    // Active tokens report pinned picker/focus/reported tokens, and dropping an evicted binding clears controller state.
+    XCTAssertEqual(leaveController.activeTokens(for: leaveTab), ["leavetok0001"])
+    let beforeDropTarget = try XCTUnwrap(leaveController.passwordFillTarget(tabID: leaveTab))
+    leaveController.dropFrameBinding(token: "leavetok0001", origin: URL(string: "https://github.com/login"), isMainFrame: true, tabID: leaveTab)
+    XCTAssertTrue(leaveController.activeTokens(for: leaveTab).isEmpty)
+    XCTAssertNil(leaveController.suggestions[leaveTab])
+    do {
+      try await leaveController.fillAndConfirm(tabID: leaveTab, credential: octo, target: beforeDropTarget)
+      XCTFail("evicted frame binding must invalidate its pending fill target")
+    } catch let err as PasswordsController.FillError {
+      XCTAssertEqual(err, .noLoginField)
+    }
   }
 }
 

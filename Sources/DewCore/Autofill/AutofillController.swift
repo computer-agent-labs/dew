@@ -49,6 +49,10 @@ public final class AutofillController {
     public var formTypes: [String] = []
     /// When the list last appeared (rows aren't taken for `acceptDelay` after).
     public var shownAt: Date = .distantPast
+    /// Last page-script list request sequence accepted for this suggestion (echoed in `list` replies).
+    public var seq: Int? = nil
+    /// Private page-script input identifier captured on focus (carried into fill payloads to bind the exact form/field).
+    public var fieldId: Int? = nil
 
     public var entryCount: Int { kind == .card ? cards.count : addresses.count }
     public var rowCount: Int { entryCount + 1 }
@@ -78,10 +82,47 @@ public final class AutofillController {
     public var isUpdate: Bool { original != nil }
   }
 
-  /// The card field a card fill starts from, fixed when the card is picked (before Touch ID).
+  /// The card field a card fill starts from, fixed when the card is picked (before Touch ID), together with the
+  /// permitted primary types and eligible companion frames at selection.
   public struct FillTarget: Equatable, Sendable {
+    public struct Companion: Equatable, Sendable {
+      public var token: String
+      public var origin: String
+      public var types: [String]
+
+      public init(token: String, origin: String, types: [String]) {
+        self.token = token
+        self.origin = origin
+        self.types = types
+      }
+    }
+
     public var token: String
     public var frameOrigin: String
+    public var pageOrigin: String
+    /// Private page-script input identifier captured at selection (nil when the page omitted it).
+    public var fieldId: Int?
+    /// Primary frame's permitted destination types captured at selection (before Touch ID).
+    public var primaryTypes: [String]?
+    /// Eligible companion frames and their advertised types captured at selection (before Touch ID).
+    public var companions: [Companion]?
+    /// Controller active-state generation at selection; bumped whenever Dew is disabled.
+    public var activeGeneration: Int?
+    /// Per-tab focus generation at selection; bumped whenever focus moves to another field/frame or detaches.
+    public var focusGeneration: Int?
+
+    public init(token: String, frameOrigin: String, pageOrigin: String, fieldId: Int? = nil,
+                primaryTypes: [String]? = nil, companions: [Companion]? = nil, activeGeneration: Int? = nil,
+                focusGeneration: Int? = nil) {
+      self.token = token
+      self.frameOrigin = frameOrigin
+      self.pageOrigin = pageOrigin
+      self.fieldId = fieldId
+      self.primaryTypes = primaryTypes
+      self.companions = companions
+      self.activeGeneration = activeGeneration
+      self.focusGeneration = focusGeneration
+    }
   }
 
   public enum RowAction: Equatable, Sendable {
@@ -99,12 +140,23 @@ public final class AutofillController {
   public private(set) var suggestions: [UUID: Suggestion] = [:]
   public private(set) var pendingSaves: [UUID: PendingSave] = [:]
   public private(set) var pendingCardSaves: [UUID: PendingCardSave] = [:]
+  /// Monotonically incremented whenever Dew is disabled, invalidating any pending manual Touch ID card targets.
+  @ObservationIgnored private var activeGeneration = 0
+  /// Monotonically incremented per-tab focus generation, bumped whenever focus moves to another field/frame or detaches.
+  @ObservationIgnored private var nextFocusGeneration = 0
+  @ObservationIgnored private var focusGeneration: [UUID: Int] = [:]
   /// Bumped whenever saved entries change (views reload lists).
   public private(set) var revision = 0
-  public var isActive: Bool
+  public var isActive: Bool {
+    didSet {
+      if !isActive {
+        deactivateManualFills()
+      }
+    }
+  }
 
   @ObservationIgnored public let store: any AutofillStore
-  @ObservationIgnored private var offsets: [String: CGPoint] = [:]
+  @ObservationIgnored private var offsets: [UUID: [String: CGPoint]] = [:]
   @ObservationIgnored private var hideTasks: [UUID: Task<Void, Never>] = [:]
   @ObservationIgnored private var cachedAddresses: [SavedAddress]?
   @ObservationIgnored private var cachedCards: [SavedCard]?
@@ -118,6 +170,11 @@ public final class AutofillController {
 
   /// Run JS in the frames of a tab whose origin is the given one, and in no other frame (`BrowserHandle.runScript(_:inFramesWhere:)`).
   @ObservationIgnored public var deliver: (_ tabID: UUID, _ origin: String, _ script: String) -> Void = { _, _, _ in }
+  /// Deliver an autofill payload privately to its exact registered frame via renderer IPC (never via URL-matched JS).
+  @ObservationIgnored public var deliverToFrame: ((UUID, AutofillPageScript.DispatchPayload) -> Void)?
+  /// Deliver an autofill payload privately to its exact registered frame and await renderer confirmation
+  /// (`accepted`: target validity, `wrote`: at least one field matched and was written).
+  @ObservationIgnored public var deliverToFrameConfirming: ((UUID, AutofillPageScript.DispatchPayload) async -> AutofillPageScript.DispatchResult)?
   /// Current main-frame URL of a tab.
   @ObservationIgnored public var mainFrameURL: (UUID) -> URL? = { _ in nil }
   /// A row was chosen (click / ⏎): the app fills (`fill(tabID:address:)`) or opens Settings.
@@ -138,8 +195,11 @@ public final class AutofillController {
   /// How soon after that click or Tab a field's focus may open the list (the input that focused it).
   @ObservationIgnored public var focusInputWindow: TimeInterval = 1
   /// Per tab, the field whose list the person opened, and when: it may show again (after typing, a scroll) until the
-  /// person clicks or tabs anywhere again.
-  @ObservationIgnored private var opened: [UUID: (token: String, field: String, at: Date)] = [:]
+  /// person clicks or tabs anywhere again. Bound to `frameOrigin` so a spoofed reset from another frame cannot clear it.
+  @ObservationIgnored private var opened: [UUID: (token: String, frameOrigin: String, field: String, at: Date)] = [:]
+  /// Last field focus reported by the page script per tab (including non-empty or non-opening focuses), so moving focus
+  /// to another payment form or field during Touch ID invalidates an in-flight card fill target.
+  @ObservationIgnored private var lastFocusedField: [UUID: (token: String, frameOrigin: String, kind: AutofillKind, fieldId: Int?, seq: Int?)] = [:]
   /// E2E runs and dev copies, whose fixture pages are http on a loopback address: those count as secure for cards.
   @ObservationIgnored public var treatsLoopbackAsSecure = false
 
@@ -226,11 +286,39 @@ public final class AutofillController {
   @discardableResult
   public func handle(name: String, body: String, origin: URL?, isMainFrame: Bool, tabID: UUID) -> Bool {
     guard name == AutofillPageScript.messageName else { return false }
-    guard isActive, let message = AutofillPageMessage.decode(body), let origin, let frameHost = SiteMatching.host(of: origin),
+    guard let message = AutofillPageMessage.decode(body), let origin, let frameHost = SiteMatching.host(of: origin),
           let frameOrigin = PasswordsController.originString(origin) else { return true }
+    // Frame retirements (`reset`) always run, even while another password manager is active, so departed iframes do not
+    // leave stale card-frame or picker registrations behind when switching back.
+    if case let .reset(token) = message {
+      handleReset(token: token, frameOrigin: frameOrigin, tabID: tabID)
+      return true
+    }
+    guard isActive else { return true }
     switch message {
-    case let .focus(token, kind, field, types, rect, dpr, empty):
-      guard empty, !otherListVisible(tabID) else { hide(tabID: tabID, token: token); return true }
+    case let .focus(token, kind, field, types, rect, dpr, empty, seq, fieldId):
+      if let prev = suggestions[tabID], prev.token == token, let prevSeq = prev.seq, let seq, seq < prevSeq { return true }
+      if let prevFocus = lastFocusedField[tabID], prevFocus.token == token, let prevSeq = prevFocus.seq, let seq, seq < prevSeq { return true }
+      let sameFocused = lastFocusedField[tabID].map {
+        $0.token == token && $0.frameOrigin == frameOrigin && $0.kind == kind && $0.fieldId == fieldId
+      } ?? false
+      if !sameFocused {
+        bumpFocusGeneration(tabID)
+      }
+      lastFocusedField[tabID] = (token: token, frameOrigin: frameOrigin, kind: kind, fieldId: fieldId, seq: seq)
+      let dismissPriorPicker = {
+        if let prev = self.suggestions[tabID] {
+          if prev.token == token && prev.frameOrigin == frameOrigin {
+            self.hide(tabID: tabID, token: token, seq: seq)
+          } else {
+            self.hide(tabID: tabID)
+          }
+        }
+      }
+      guard empty, !otherListVisible(tabID) else {
+        dismissPriorPicker()
+        return true
+      }
       guard let pageHost = SiteMatching.host(of: mainFrameURL(tabID)) else { return true }
       switch kind {
       case .address:
@@ -241,28 +329,61 @@ public final class AutofillController {
       }
       // A list only for a field the person just clicked or tabbed to (Chrome: a click or typing in it), or the field they
       // opened it for, again. A page focusing a field by itself, or posting a focus, opens nothing.
-      guard personOpens(tabID: tabID, token: token, field: field) else { return true }
-      cancelHide(tabID)
+      guard personOpens(tabID: tabID, token: token, frameOrigin: frameOrigin, field: field) else { return true }
       let addresses = kind == .address ? allAddresses().filter { !Self.value(of: $0, for: field).isEmpty } : []
       let cards = kind == .card ? allCards() : []
-      guard !addresses.isEmpty || !cards.isEmpty else { hide(tabID: tabID, token: token); return true }
+      guard !addresses.isEmpty || !cards.isEmpty else {
+        dismissPriorPicker()
+        return true
+      }
+      cancelHide(tabID)
       let previous = suggestions[tabID]
       let same = previous?.token == token && previous?.visible == true
       // Nothing highlighted at first (⏎ alone takes no row); the same field again keeps the person's highlight.
       suggestions[tabID] = Suggestion(
         token: token, frameOrigin: frameOrigin, isMainFrame: isMainFrame, pageHost: pageHost, kind: kind, field: field, rect: rect,
-        devicePixelRatio: dpr, frameOffset: isMainFrame ? .zero : offsets[token], addresses: addresses, cards: cards,
+        devicePixelRatio: dpr, frameOffset: isMainFrame ? .zero : offsets[tabID]?[token], addresses: addresses, cards: cards,
         selectedIndex: same ? previous!.selectedIndex : -1, visible: true, formTypes: types,
-        shownAt: same ? previous!.shownAt : now())
+        shownAt: same ? previous!.shownAt : now(), seq: seq, fieldId: fieldId)
       sendListState(tabID)
 
-    case let .hide(token):
+    case let .hide(token, seq):
       // Only the frame the list is for (a parent page learns a sub-frame's token from its offset messages).
       guard suggestions[tabID]?.frameOrigin == frameOrigin else { return true }
-      hide(tabID: tabID, token: token)
+      hide(tabID: tabID, token: token, seq: seq)
 
-    case let .blur(token):
-      guard suggestions[tabID]?.token == token, suggestions[tabID]?.frameOrigin == frameOrigin else { return true }
+    case let .blur(token, seq, detached):
+      if detached {
+        let focusedMatches = lastFocusedField[tabID]?.token == token && lastFocusedField[tabID]?.frameOrigin == frameOrigin
+        let suggestionMatches = suggestions[tabID]?.token == token && suggestions[tabID]?.frameOrigin == frameOrigin
+        guard focusedMatches || suggestionMatches else { return true }
+        if let seq {
+          if focusedMatches, let prevSeq = lastFocusedField[tabID]?.seq, seq < prevSeq { return true }
+          if suggestionMatches, let prevSeq = suggestions[tabID]?.seq, seq < prevSeq { return true }
+        }
+        if focusedMatches {
+          lastFocusedField[tabID] = nil
+        }
+        bumpFocusGeneration(tabID)
+        if suggestionMatches {
+          cancelHide(tabID)
+          if suggestions[tabID]?.visible == true {
+            suggestions[tabID]?.visible = false
+            sendListState(tabID)
+          }
+          suggestions[tabID] = nil
+        }
+        if opened[tabID]?.token == token, opened[tabID]?.frameOrigin == frameOrigin {
+          opened[tabID] = nil
+        }
+        return true
+      }
+      guard var suggestion = suggestions[tabID], suggestion.token == token, suggestion.frameOrigin == frameOrigin else { return true }
+      if let seq, let prevSeq = suggestion.seq, seq < prevSeq { return true }
+      if let seq {
+        suggestion.seq = seq
+        suggestions[tabID] = suggestion
+      }
       cancelHide(tabID)
       let delay = blurDelay
       hideTasks[tabID] = Task { @MainActor [weak self] in
@@ -271,19 +392,24 @@ public final class AutofillController {
         self?.hide(tabID: tabID, token: token)
       }
 
+    case .reset:
+      break
+
     case let .cardFrame(token, types):
       var frames = cardFrames[tabID] ?? [:]
       if types.isEmpty {
-        frames[token] = nil
-      } else if frames[token] != nil || frames.count < 16 {
+        if frames[token]?.origin == frameOrigin { frames[token] = nil }
+      } else if frames[token]?.origin == frameOrigin || (frames[token] == nil && frames.count < 16) {
         frames[token] = CardFrame(token: token, origin: frameOrigin, isMainFrame: isMainFrame, types: types)
       }
       cardFrames[tabID] = frames.isEmpty ? nil : frames
 
     case let .offset(token, x, y):
       guard isMainFrame else { return true }
-      offsets[token] = CGPoint(x: x, y: y)
-      if offsets.count > 32 { offsets.removeAll(); offsets[token] = CGPoint(x: x, y: y) }
+      var tabOffsets = offsets[tabID] ?? [:]
+      tabOffsets[token] = CGPoint(x: x, y: y)
+      if tabOffsets.count > 32 { tabOffsets = [token: CGPoint(x: x, y: y)] }
+      offsets[tabID] = tabOffsets
       if var suggestion = suggestions[tabID], suggestion.token == token, !suggestion.isMainFrame {
         suggestion.frameOffset = CGPoint(x: x, y: y)
         suggestions[tabID] = suggestion
@@ -334,13 +460,45 @@ public final class AutofillController {
 
   // MARK: Suggestions
 
-  private func personOpens(tabID: UUID, token: String, field: String) -> Bool {
+  private func handleReset(token: String, frameOrigin: String, tabID: UUID) {
+    var matchedOwner = false
+    var retiredSelected = false
+    if suggestions[tabID]?.token == token, suggestions[tabID]?.frameOrigin == frameOrigin {
+      matchedOwner = true
+      retiredSelected = true
+      cancelHide(tabID)
+      suggestions[tabID] = nil
+    }
+    if var frames = cardFrames[tabID], frames[token]?.origin == frameOrigin {
+      matchedOwner = true
+      frames[token] = nil
+      cardFrames[tabID] = frames.isEmpty ? nil : frames
+    }
+    if opened[tabID]?.token == token, opened[tabID]?.frameOrigin == frameOrigin {
+      matchedOwner = true
+      opened[tabID] = nil
+    }
+    if lastFocusedField[tabID]?.token == token, lastFocusedField[tabID]?.frameOrigin == frameOrigin {
+      matchedOwner = true
+      retiredSelected = true
+      lastFocusedField[tabID] = nil
+    }
+    if retiredSelected {
+      bumpFocusGeneration(tabID)
+    }
+    if matchedOwner, var tabOffsets = offsets[tabID] {
+      tabOffsets[token] = nil
+      offsets[tabID] = tabOffsets.isEmpty ? nil : tabOffsets
+    }
+  }
+
+  private func personOpens(tabID: UUID, token: String, frameOrigin: String, field: String) -> Bool {
     let now = now(), last = lastPersonFocusInput(tabID)
     if let last, now.timeIntervalSince(last) <= focusInputWindow {
-      opened[tabID] = (token, field, now)
+      opened[tabID] = (token, frameOrigin, field, now)
       return true
     }
-    guard let open = opened[tabID], open.token == token, open.field == field else { return false }
+    guard let open = opened[tabID], open.token == token, open.frameOrigin == frameOrigin, open.field == field else { return false }
     // Any click or Tab since: the person moved on.
     return last.map { $0 <= open.at } ?? true
   }
@@ -374,7 +532,11 @@ public final class AutofillController {
     guard let suggestion = suggestions[tabID], suggestion.visible, now().timeIntervalSince(suggestion.shownAt) >= acceptDelay else { return }
     let action: RowAction
     if let card = suggestion.cards[safe: index] {
-      action = .fillCard(card, FillTarget(token: suggestion.token, frameOrigin: suggestion.frameOrigin))
+      guard isActive, let pageURL = mainFrameURL(tabID), let pageOrigin = PasswordsController.originString(pageURL), isSecure(pageURL) else {
+        hide(tabID: tabID, token: suggestion.token)
+        return
+      }
+      action = .fillCard(card, makeCardFillTarget(tabID: tabID, suggestion: suggestion, pageOrigin: pageOrigin))
     } else if let address = suggestion.addresses[safe: index] {
       action = .fill(address)
     } else if index == suggestion.entryCount {
@@ -397,75 +559,293 @@ public final class AutofillController {
     hideTasks.removeValue(forKey: tabID)?.cancel()
   }
 
-  public func hide(tabID: UUID, token: String? = nil) {
+  public func hide(tabID: UUID, token: String? = nil, seq: Int? = nil) {
+    guard var suggestion = suggestions[tabID], token == nil || suggestion.token == token else { return }
+    if let seq, let prevSeq = suggestion.seq, seq < prevSeq { return }
     cancelHide(tabID)
-    guard var suggestion = suggestions[tabID], token == nil || suggestion.token == token, suggestion.visible else { return }
+    if let seq { suggestion.seq = seq }
+    guard suggestion.visible else {
+      suggestions[tabID] = suggestion
+      return
+    }
     suggestion.visible = false
     suggestions[tabID] = suggestion
     sendListState(tabID)
   }
 
+  private func dispatchPayload(_ tabID: UUID, _ payload: AutofillPageScript.DispatchPayload) {
+    if let deliverToFrame {
+      deliverToFrame(tabID, payload)
+    } else {
+      deliver(tabID, payload.targetOrigin, AutofillPageScript.dispatchScript(payload))
+    }
+  }
+
   private func sendListState(_ tabID: UUID) {
     guard let suggestion = suggestions[tabID] else { return }
-    let payload = AutofillPageScript.DispatchPayload.list(origin: suggestion.frameOrigin, token: suggestion.token, showing: suggestion.visible)
-    deliver(tabID, suggestion.frameOrigin, AutofillPageScript.dispatchScript(payload))
+    let payload = AutofillPageScript.DispatchPayload.list(origin: suggestion.frameOrigin, token: suggestion.token,
+                                                          showing: suggestion.visible, seq: suggestion.seq)
+    dispatchPayload(tabID, payload)
   }
 
   // MARK: Fill
 
-  public enum FillError: Error, Equatable, Sendable { case noField, notSameSite, missingCard }
+  public enum FillError: Error, Equatable, Sendable { case noField, notSameSite, missingCard, noMatchingValues, partialFill }
+
+  private func bumpFocusGeneration(_ tabID: UUID) {
+    nextFocusGeneration += 1
+    focusGeneration[tabID] = nextFocusGeneration
+  }
+
+  private func deactivateManualFills() {
+    activeGeneration += 1
+    for task in hideTasks.values { task.cancel() }
+    hideTasks.removeAll()
+    for tabID in Array(suggestions.keys) {
+      if suggestions[tabID]?.visible == true {
+        suggestions[tabID]?.visible = false
+        sendListState(tabID)
+      }
+    }
+    suggestions.removeAll()
+    lastFocusedField.removeAll()
+    focusGeneration.removeAll()
+    opened.removeAll()
+  }
+
+  private func makeCardFillTarget(tabID: UUID, suggestion: Suggestion, pageOrigin: String) -> FillTarget {
+    let companions = (cardFrames[tabID] ?? [:]).values
+      .sorted(by: { $0.token < $1.token })
+      .filter { $0.token != suggestion.token && isSecure(URL(string: $0.origin)) }
+      .map { FillTarget.Companion(token: $0.token, origin: $0.origin, types: $0.types) }
+    return FillTarget(token: suggestion.token, frameOrigin: suggestion.frameOrigin, pageOrigin: pageOrigin,
+                      fieldId: suggestion.fieldId, primaryTypes: suggestion.formTypes, companions: companions,
+                      activeGeneration: activeGeneration, focusGeneration: focusGeneration[tabID] ?? 0)
+  }
 
   /// Fills `address` into the form of the field the tab last reported: only the values its form section has fields for.
   public func fill(tabID: UUID, address: SavedAddress) throws {
+    guard isActive else { throw FillError.noField }
     guard let suggestion = suggestions[tabID], suggestion.kind == .address else { throw FillError.noField }
-    try dispatchFill(tabID: tabID, kind: .address, values: Self.values(AutofillValues.values(for: address), for: suggestion.formTypes))
+    try dispatchFill(tabID: tabID, kind: .address, values: Self.values(AutofillValues.values(for: address), for: suggestion.formTypes),
+                     allowedTypes: suggestion.formTypes)
   }
 
   /// The card field a card fill would start from now (the cards modal's "Fill"), to fix before authenticating.
   public func cardFillTarget(tabID: UUID) -> FillTarget? {
-    guard let suggestion = suggestions[tabID], suggestion.kind == .card else { return nil }
-    return FillTarget(token: suggestion.token, frameOrigin: suggestion.frameOrigin)
+    guard isActive else { return nil }
+    guard let suggestion = suggestions[tabID], suggestion.kind == .card,
+          let pageURL = mainFrameURL(tabID), let pageOrigin = PasswordsController.originString(pageURL), isSecure(pageURL) else { return nil }
+    if let focused = lastFocusedField[tabID],
+       focused.token != suggestion.token || focused.frameOrigin != suggestion.frameOrigin || focused.kind != .card ||
+       (suggestion.fieldId != nil && focused.fieldId != suggestion.fieldId) {
+      return nil
+    }
+    return makeCardFillTarget(tabID: tabID, suggestion: suggestion, pageOrigin: pageOrigin)
+  }
+
+  private func validatedCardTarget(tabID: UUID, target: FillTarget) throws -> (suggestion: Suggestion, mainOrigin: String) {
+    guard isActive else { throw FillError.noField }
+    if let gen = target.activeGeneration, gen != activeGeneration { throw FillError.noField }
+    if let expectedFocusGen = target.focusGeneration, (focusGeneration[tabID] ?? 0) != expectedFocusGen {
+      throw FillError.noField
+    }
+    guard let suggestion = suggestions[tabID], suggestion.kind == .card, suggestion.token == target.token,
+          suggestion.frameOrigin == target.frameOrigin,
+          target.fieldId == nil || suggestion.fieldId == target.fieldId else { throw FillError.noField }
+    if let focused = lastFocusedField[tabID],
+       focused.token != target.token || focused.frameOrigin != target.frameOrigin || focused.kind != .card ||
+       (target.fieldId != nil && focused.fieldId != target.fieldId) {
+      throw FillError.noField
+    }
+    guard let pageURL = mainFrameURL(tabID), let mainOrigin = PasswordsController.originString(pageURL), isSecure(pageURL),
+          mainOrigin == target.pageOrigin,
+          isSecure(URL(string: suggestion.frameOrigin)) else { throw FillError.notSameSite }
+    return (suggestion, mainOrigin)
+  }
+
+  private func permittedPrimaryTypes(suggestion: Suggestion, target: FillTarget, mainOrigin: String) -> [String] {
+    let intersected: [String]
+    if let snap = target.primaryTypes {
+      let allowedSet = Set(snap)
+      intersected = suggestion.formTypes.filter { allowedSet.contains($0) }
+    } else {
+      intersected = suggestion.formTypes
+    }
+    return intersected.filter {
+      Self.isSafeToFill(type: $0, fieldOrigin: suggestion.frameOrigin, mainOrigin: mainOrigin, triggeredOrigin: suggestion.frameOrigin)
+    }
+  }
+
+  private func preWaitCompanions(tabID: UUID, suggestion: Suggestion, target: FillTarget) -> [String: (origin: String, types: Set<String>)] {
+    let live = (cardFrames[tabID] ?? [:]).values
+      .sorted(by: { $0.token < $1.token })
+      .filter { $0.token != suggestion.token && isSecure(URL(string: $0.origin)) }
+    if let preAuth = target.companions {
+      let preAuthByToken = Dictionary(uniqueKeysWithValues: preAuth.map { ($0.token, ($0.origin, Set($0.types))) })
+      var out: [String: (origin: String, types: Set<String>)] = [:]
+      for frame in live {
+        guard let snap = preAuthByToken[frame.token], snap.0 == frame.origin else { continue }
+        let shared = Set(frame.types).intersection(snap.1)
+        if !shared.isEmpty { out[frame.token] = (frame.origin, shared) }
+      }
+      return out
+    }
+    return Dictionary(uniqueKeysWithValues: live.map { ($0.token, ($0.origin, Set($0.types))) })
   }
 
   /// Fills `card` (its number read from the store now), starting from `target` — the card field the person picked it
   /// in, before Touch ID — into every frame of the page Chromium's cross-frame rule allows (`isSafeToFill`): each frame
   /// by its exact origin and token, sent only the values it may have and has fields for. Refused when the tab's card
-  /// field is no longer `target` (another frame took the focus meanwhile, or the page changed). Call only after the app
-  /// authenticated the user.
+  /// field is no longer `target` (another form or frame took the focus meanwhile, or the page changed). Call only after
+  /// the app authenticated the user.
   public func fill(tabID: UUID, card: SavedCard, target: FillTarget) throws {
-    guard let suggestion = suggestions[tabID], suggestion.kind == .card, suggestion.token == target.token,
-          suggestion.frameOrigin == target.frameOrigin else { throw FillError.noField }
-    guard let pageURL = mainFrameURL(tabID), let mainOrigin = PasswordsController.originString(pageURL), isSecure(pageURL),
-          isSecure(URL(string: suggestion.frameOrigin)) else { throw FillError.notSameSite }
+    let (suggestion, mainOrigin) = try validatedCardTarget(tabID: tabID, target: target)
     guard let secret = try? store.cardSecret(id: card.id) else { throw FillError.missingCard }
     let values = AutofillValues.values(for: card, secret: secret)
-    var targets = [(token: suggestion.token, origin: suggestion.frameOrigin, types: suggestion.formTypes)]
-    for frame in (cardFrames[tabID] ?? [:]).values.sorted(by: { $0.token < $1.token }) where frame.token != suggestion.token {
-      targets.append((frame.token, frame.origin, frame.types))
+    let primaryTypes = permittedPrimaryTypes(suggestion: suggestion, target: target, mainOrigin: mainOrigin)
+    let primaryAllowed = Self.values(values, for: primaryTypes).filter {
+      Self.isSafeToFill(type: $0.key, fieldOrigin: suggestion.frameOrigin, mainOrigin: mainOrigin, triggeredOrigin: suggestion.frameOrigin)
     }
-    for target in targets where isSecure(URL(string: target.origin)) {
-      let allowed = Self.values(values, for: target.types).filter {
-        Self.isSafeToFill(type: $0.key, fieldOrigin: target.origin, mainOrigin: mainOrigin, triggeredOrigin: suggestion.frameOrigin)
+    var dispatchedAny = false
+    if !primaryAllowed.isEmpty {
+      dispatchedAny = true
+      dispatchPayload(tabID, .fill(origin: suggestion.frameOrigin, pageOrigin: mainOrigin, token: suggestion.token,
+                                   kind: .card, values: primaryAllowed, expectedFieldId: target.fieldId ?? suggestion.fieldId,
+                                   companion: false, allowedTypes: primaryTypes))
+    }
+    let snapshotCompanions = preWaitCompanions(tabID: tabID, suggestion: suggestion, target: target)
+    for frame in (cardFrames[tabID] ?? [:]).values.sorted(by: { $0.token < $1.token })
+    where frame.token != suggestion.token && isSecure(URL(string: frame.origin)) {
+      guard let snap = snapshotCompanions[frame.token], snap.origin == frame.origin else { continue }
+      let sharedTypes = frame.types.filter {
+        snap.types.contains($0) && Self.isSafeToFill(type: $0, fieldOrigin: frame.origin, mainOrigin: mainOrigin, triggeredOrigin: suggestion.frameOrigin)
+      }
+      guard !sharedTypes.isEmpty else { continue }
+      let allowed = Self.values(values, for: sharedTypes).filter {
+        Self.isSafeToFill(type: $0.key, fieldOrigin: frame.origin, mainOrigin: mainOrigin, triggeredOrigin: suggestion.frameOrigin)
       }
       guard !allowed.isEmpty else { continue }
-      deliver(tabID, target.origin, AutofillPageScript.dispatchScript(.fill(origin: target.origin, pageOrigin: mainOrigin, token: target.token,
-                                                                            kind: .card, values: allowed)))
+      dispatchedAny = true
+      dispatchPayload(tabID, .fill(origin: frame.origin, pageOrigin: mainOrigin, token: frame.token,
+                                   kind: .card, values: allowed, expectedFieldId: nil, companion: true,
+                                   allowedTypes: sharedTypes))
     }
+    guard dispatchedAny else { throw FillError.noMatchingValues }
+  }
+
+  /// Same as `fill(tabID:card:target:)`, awaiting confirmation from the selected triggering renderer BEFORE dispatching
+  /// any companion frames so a vanished, moved, or reclassified triggering field can never release card data to siblings.
+  public func fillAndConfirm(tabID: UUID, card: SavedCard, target: FillTarget) async throws {
+    guard let deliverToFrameConfirming else {
+      try fill(tabID: tabID, card: card, target: target)
+      return
+    }
+    let (suggestion, mainOrigin) = try validatedCardTarget(tabID: tabID, target: target)
+    guard let primaryFieldId = target.fieldId ?? suggestion.fieldId, primaryFieldId >= 1 else {
+      throw FillError.noField
+    }
+    guard let secret = try? store.cardSecret(id: card.id) else { throw FillError.missingCard }
+    let values = AutofillValues.values(for: card, secret: secret)
+    let primaryTypes = permittedPrimaryTypes(suggestion: suggestion, target: target, mainOrigin: mainOrigin)
+    let primaryAllowed = Self.values(values, for: primaryTypes).filter {
+      Self.isSafeToFill(type: $0.key, fieldOrigin: suggestion.frameOrigin, mainOrigin: mainOrigin, triggeredOrigin: suggestion.frameOrigin)
+    }
+    let snapshotCompanions = preWaitCompanions(tabID: tabID, suggestion: suggestion, target: target)
+    let hasCompanionData = snapshotCompanions.values.contains { snap in
+      let sharedTypes = Array(snap.types).filter {
+        Self.isSafeToFill(type: $0, fieldOrigin: snap.origin, mainOrigin: mainOrigin, triggeredOrigin: suggestion.frameOrigin)
+      }
+      guard !sharedTypes.isEmpty else { return false }
+      let allowed = Self.values(values, for: sharedTypes).filter {
+        Self.isSafeToFill(type: $0.key, fieldOrigin: snap.origin, mainOrigin: mainOrigin, triggeredOrigin: suggestion.frameOrigin)
+      }
+      return !allowed.isEmpty
+    }
+    guard !primaryAllowed.isEmpty || hasCompanionData else { throw FillError.noMatchingValues }
+    // When primaryAllowed is empty but an eligible companion has data, retain a validation-only primary dispatch so
+    // the triggering field is verified before releasing card data to companion frames.
+    let primaryPayload = AutofillPageScript.DispatchPayload.fill(
+      origin: suggestion.frameOrigin, pageOrigin: mainOrigin, token: suggestion.token,
+      kind: .card, values: primaryAllowed, expectedFieldId: primaryFieldId, companion: false,
+      allowedTypes: primaryTypes
+    )
+    let primaryResult = await deliverToFrameConfirming(tabID, primaryPayload)
+    guard primaryResult.accepted else {
+      throw (primaryResult.wrote || (primaryResult.unanswered && !primaryAllowed.isEmpty)) ? FillError.partialFill : FillError.noField
+    }
+    var wroteAny = primaryResult.wrote
+    var partialAbort = false
+    if hasCompanionData {
+      // Reload each companion frame fresh by token immediately before dispatching it so frames withdrawn or narrowed
+      // while awaiting an earlier frame never receive stale payloads.
+      let candidateTokens = snapshotCompanions.keys.sorted()
+      for compToken in candidateTokens {
+        let liveSuggestion: Suggestion
+        let liveMainOrigin: String
+        do {
+          (liveSuggestion, liveMainOrigin) = try validatedCardTarget(tabID: tabID, target: target)
+        } catch {
+          throw wroteAny ? FillError.partialFill : error
+        }
+        guard compToken != liveSuggestion.token,
+              let frame = cardFrames[tabID]?[compToken],
+              isSecure(URL(string: frame.origin)),
+              let snap = snapshotCompanions[compToken], snap.origin == frame.origin else { continue }
+        let sharedTypes = frame.types.filter {
+          snap.types.contains($0) && Self.isSafeToFill(type: $0, fieldOrigin: frame.origin, mainOrigin: liveMainOrigin, triggeredOrigin: liveSuggestion.frameOrigin)
+        }
+        guard !sharedTypes.isEmpty else { continue }
+        let allowed = Self.values(values, for: sharedTypes).filter {
+          Self.isSafeToFill(type: $0.key, fieldOrigin: frame.origin, mainOrigin: liveMainOrigin, triggeredOrigin: liveSuggestion.frameOrigin)
+        }
+        guard !allowed.isEmpty else { continue }
+        let companionPayload = AutofillPageScript.DispatchPayload.fill(
+          origin: frame.origin, pageOrigin: liveMainOrigin, token: frame.token,
+          kind: .card, values: allowed, expectedFieldId: nil, companion: true,
+          allowedTypes: sharedTypes
+        )
+        let companionResult = await deliverToFrameConfirming(tabID, companionPayload)
+        if companionResult.wrote { wroteAny = true }
+        if !companionResult.accepted && (companionResult.wrote || (companionResult.unanswered && !allowed.isEmpty)) {
+          partialAbort = true
+          break
+        }
+      }
+    }
+    if partialAbort { throw FillError.partialFill }
+    guard wroteAny else { throw FillError.noMatchingValues }
   }
 
   /// The values a form with fields of `types` takes: those types', and what the script derives them from (names from
   /// `name` / `cc-name`, street lines from `street-address`, phone parts from `tel-national`, an expiry from its month and
   /// year). Nothing for a type the form doesn't have.
   public static func values(_ values: [String: [String]], for types: [String]) -> [String: [String]] {
+    func wordCount(_ key: String) -> Int {
+      values[key]?.first?.split(whereSeparator: \.isWhitespace).count ?? 0
+    }
     var keys = Set<String>()
     for type in types {
       keys.insert(type)
       switch type {
-      case "given-name", "additional-name", "family-name": keys.insert("name")
-      case "address-line1", "address-line2", "address-line3", "apartment", "house-number", "street-name": keys.insert("street-address")
-      case "tel-area-code", "tel-local", "tel-local-prefix", "tel-local-suffix": keys.insert("tel-national")
-      case "cc-given-name", "cc-family-name": keys.insert("cc-name")
-      case "cc-exp": keys.formUnion(["cc-exp-month", "cc-exp-year"])
+      case "given-name":
+        keys.insert("name")
+      case "family-name":
+        if wordCount("name") >= 2 { keys.insert("name") }
+      case "additional-name":
+        if wordCount("name") >= 3 { keys.insert("name") }
+      case "address-line1", "address-line2", "address-line3", "apartment", "house-number", "street-name":
+        keys.insert("street-address")
+      case "tel-area-code", "tel-local", "tel-local-prefix", "tel-local-suffix":
+        keys.insert("tel-national")
+      case "cc-given-name":
+        keys.insert("cc-name")
+      case "cc-family-name":
+        if wordCount("cc-name") >= 2 { keys.insert("cc-name") }
+      case "cc-exp":
+        if values["cc-exp"] != nil || (values["cc-exp-month"] != nil && values["cc-exp-year"] != nil) {
+          keys.formUnion(["cc-exp-month", "cc-exp-year"])
+        }
       default: break
       }
     }
@@ -488,26 +868,29 @@ public final class AutofillController {
   }
 
   /// Chromium's test for cards (`ChromeAutofillClient::IsContextSecure`: the page's URL is cryptographic, https), plus
-  /// loopback http while `treatsLoopbackAsSecure` (E2E fixtures, dev copies).
+  /// genuine loopback http while `treatsLoopbackAsSecure` (E2E fixtures, dev copies).
   func isSecure(_ url: URL?) -> Bool {
     guard let url, let scheme = url.scheme?.lowercased() else { return false }
     if scheme == "https" { return true }
-    guard treatsLoopbackAsSecure, scheme == "http", let host = url.host?.lowercased() else { return false }
-    return host == "localhost" || host.hasSuffix(".localhost") || host == "::1" || host == "[::1]" || host.hasPrefix("127.")
+    guard treatsLoopbackAsSecure, scheme == "http", let host = url.host else { return false }
+    return PasswordsController.isLoopbackHost(host)
   }
 
   /// Whether a frame URL is of `origin` (the frames `deliver` runs a script in).
   public static func frame(_ url: URL, isOf origin: String) -> Bool { PasswordsController.originString(url) == origin }
 
-  private func dispatchFill(tabID: UUID, kind: AutofillKind, values: [String: [String]]) throws {
+  private func dispatchFill(tabID: UUID, kind: AutofillKind, values: [String: [String]], allowedTypes: [String]? = nil) throws {
+    guard isActive else { throw FillError.noField }
     guard let suggestion = suggestions[tabID], suggestion.kind == kind else { throw FillError.noField }
     guard let pageURL = mainFrameURL(tabID), let pageOrigin = PasswordsController.originString(pageURL), let pageHost = SiteMatching.host(of: pageURL),
           let frameHost = SiteMatching.host(of: URL(string: suggestion.frameOrigin)), SiteMatching.sameSite(pageHost, frameHost) else {
       throw FillError.notSameSite
     }
     guard !values.isEmpty else { throw FillError.noField }
-    deliver(tabID, suggestion.frameOrigin, AutofillPageScript.dispatchScript(.fill(origin: suggestion.frameOrigin, pageOrigin: pageOrigin,
-                                                                                    token: suggestion.token, kind: kind, values: values)))
+    dispatchPayload(tabID, .fill(origin: suggestion.frameOrigin, pageOrigin: pageOrigin,
+                                 token: suggestion.token, kind: kind, values: values,
+                                 expectedFieldId: suggestion.fieldId, companion: false,
+                                 allowedTypes: allowedTypes))
   }
 
   // MARK: Save prompt
@@ -564,10 +947,14 @@ public final class AutofillController {
     suggestions[tabID] = nil
     cardFrames[tabID] = nil
     opened[tabID] = nil
+    lastFocusedField[tabID] = nil
+    bumpFocusGeneration(tabID)
+    offsets[tabID] = nil
   }
 
   public func tabDidClose(_ tabID: UUID) {
     tabDidNavigate(tabID)
+    focusGeneration[tabID] = nil
     pendingSaves[tabID] = nil
     declined[tabID] = nil
     pendingCardSaves[tabID] = nil
