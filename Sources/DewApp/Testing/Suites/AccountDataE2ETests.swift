@@ -102,6 +102,13 @@ final class AccountDataSuites: E2ESuiteProvider {
         let secondFolder = try Self.expectOpen(ctx, email: secondEmail, notFolders: [firstFolder])
         try await Self.expectNothingOf("first", tag: tag, ctx)
         Self.reportSwitch(ctx, "toSecond")
+        // An extension opening a tab after the switch (a newly installed one's welcome page): Chrome makes that tab
+        // itself, on the second account's profile, and Dew keeps running. Engines without patch 0063 crash there.
+        if DewEngineCore.chromeMadeTabsSurviveAccountSwitch {
+          try await Self.extensionOpensTab(ctx, tag: tag)
+        } else {
+          ctx.log("the engine has no patch 0063: the extension's tab after the switch isn't tried (it would crash)")
+        }
         try await Self.writeData(ctx, who: "second", tag: tag)
         // Live sync starts fresh for the second account: its own records, nothing of the first's; the first's stopped.
         try await Self.startLiveSync(ctx, email: secondEmail, who: "second", tag: tag)
@@ -332,6 +339,25 @@ final class AccountDataSuites: E2ESuiteProvider {
         ctx.expect(!cookies.contains { $0.value == "separate" } && !separate.contains { $0.value == "before" }, "each in its own profile")
       }
     }
+  }
+
+  /// The probe extension's `chrome.tabs.create` from its service worker, asked by a page of the open data: a new page.
+  @MainActor
+  static func extensionOpensTab(_ ctx: E2EContext, tag: String) async throws {
+    let app = try ctx.unwrap(E2EDew.app, "app")
+    _ = try await ctx.probeExtension()
+    let page = try await openPage(ctx, app, try ctx.fixture("/tab", ["n": "ext-\(tag)"]))
+    _ = try await ctx.waitForJS(page, "document.documentElement.getAttribute('data-dewprobe') === 'cs-ran'", timeout: 15)
+    let target = try ctx.fixture("/tab", ["n": "ext-opened-\(tag)"])
+    _ = try await ctx.js(page, "(window.postMessage({type: 'dewprobe-request', what: 'open-tab', url: \(ctx.jsString(target.absoluteString))}, '*'), true)")
+    @MainActor func extensionTab() -> BrowserTab? { app.library.allTabs.first { $0.url == target } }
+    // In front and loaded (the extension's tab asks to be shown once it's adopted), then closed: what follows opens
+    // its own pages.
+    try await ctx.waitUntil("the extension's tab opened as a page in front", timeout: 15) {
+      guard let tab = extensionTab(), app.activeTabID == tab.id, let h = app.runtime.browser(for: tab) else { return false }
+      return !h.state.isLoading && h.state.progress >= 1
+    }
+    app.actions.removeTab(try ctx.unwrap(extensionTab(), "the extension's tab"), canUndo: false)
   }
 
   /// Opens `url` in a new page of the current workspace and waits for it.

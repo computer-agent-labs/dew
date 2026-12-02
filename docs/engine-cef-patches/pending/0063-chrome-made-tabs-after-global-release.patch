@@ -1,0 +1,38 @@
+diff --git a/cef/libcef/browser/chrome/chrome_browser_delegate.cc b/cef/libcef/browser/chrome/chrome_browser_delegate.cc
+index d1a4f47..6485c61 100644
+--- a/cef/libcef/browser/chrome/chrome_browser_delegate.cc
++++ b/cef/libcef/browser/chrome/chrome_browser_delegate.cc
+@@ -516,7 +516,10 @@ CefRefPtr<ChromeBrowserHostImpl> ChromeBrowserDelegate::CreateBrowserHost(
+   DCHECK(web_contents);
+   DCHECK(platform_delegate);
+   DCHECK(browser_info);
+-  DCHECK(request_context_impl);
++  // Dew (patch 0063): |request_context_impl| is null for a Browser that Chrome
++  // made itself (an extension's chrome.tabs.create, say) once the embedder has
++  // released the global request context (patch 0048): SetAsDelegate falls back
++  // to that context. The Browser's profile decides below.
+ 
+   // If |opener| is non-nullptr it must be a popup window.
+   DCHECK(!opener.get() || browser_info->is_popup());
+@@ -548,7 +551,8 @@ CefRefPtr<ChromeBrowserHostImpl> ChromeBrowserDelegate::CreateBrowserHost(
+   // use the provided one, as it will have the preferred
+   // CefRequestContextHandler. Otherwise, get or create a CefRequestContext
+   // that matches.
+-  if (chrome_browser_context != request_context_impl->GetBrowserContext()) {
++  if (!request_context_impl ||
++      chrome_browser_context != request_context_impl->GetBrowserContext()) {
+     CefRefPtr<CefRequestContextHandler> handler;
+     if (auto app = CefAppManager::Get()->GetApplication()) {
+       if (auto bph = app->GetBrowserProcessHandler()) {
+@@ -666,3 +670,11 @@ Browser* BrowserDelegate::CreateDevToolsBrowser(
+ }
+ 
+ }  // namespace cef
++
++// Dew (patch 0063): a Browser Chrome makes itself after the global request
++// context is released (patch 0048) takes its profile's context instead of
++// crashing.
++extern "C" __attribute__((visibility("default"))) int
++dew_chrome_made_browsers_after_global_release_v1() {
++  return 1;
++}

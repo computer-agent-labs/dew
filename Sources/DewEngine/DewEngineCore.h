@@ -336,6 +336,9 @@ NS_SWIFT_UI_ACTOR
 /// FedCM's bubble shows whole in a page narrower than it, overhanging the page's edge if need be, instead of hiding
 /// (Chromium patch 0059, after 0055). NO without it: a side page at its usual width never shows the chooser.
 @property(class, nonatomic, readonly) BOOL fedcmShowsInNarrowPages;
+/// A tab Chrome makes itself (an extension's `chrome.tabs.create`) after an in-place account switch opens in the new
+/// account's profile (Chromium patch 0063, after 0048). NO without it: such a tab crashes the app.
+@property(class, nonatomic, readonly) BOOL chromeMadeTabsSurviveAccountSwitch;
 /// WebKit routing's protected playback watch: the renderer's media observer installs its EME hooks only with it (new
 /// pages get it in their `extra_info` "drmWatch", live ones and their documents by "dew.drmwatch"); turned off, the
 /// hooks report nothing. Off by default.

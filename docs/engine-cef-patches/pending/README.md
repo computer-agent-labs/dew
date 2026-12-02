@@ -4,7 +4,18 @@ A patch here is on main but not yet in the release engine: every update is built
 exactly the commit's top-level `docs/engine-cef-patches/*.patch`, so releases go out without it until the engine train
 builds one with it and its PR moves it up. The app must fall back when the patch's exports are missing.
 
-Waiting now: nothing.
+Waiting now:
+
+- `0063-chrome-made-tabs-after-global-release.patch` (a tab Chrome makes itself after an in-place account switch; after
+  0048 and 0019, which touch the same file elsewhere). For a Browser Chrome makes itself (an extension's
+  `chrome.tabs.create`, an extension window), CEF's `ChromeBrowserDelegate::SetAsDelegate` has no request context of
+  its own and falls back to the global one, which 0048 sets to null on every in-place account switch
+  (`DewEngineCore.letGoOfAccountProfile`). `CreateBrowserHost` then read that null context's browser context and crashed the
+  app (`chrome_browser_delegate.cc`, at 0x8): an extension opening its welcome page after a sign-in to another
+  account or a Log out, say. A null context now counts as one that doesn't match, so the Browser's own profile's
+  context is taken, as it already was for a context of another profile. Export
+  `dew_chrome_made_browsers_after_global_release_v1` (1), read as `DewEngineCore.chromeMadeTabsSurviveAccountSwitch` by the
+  account-switch E2E (`account-data`), which skips its extension-tab step without it. One file, no CEF API change.
 
 On 2026-12-01: 0059 (FedCM's account chooser in pages narrower than it) moved to the top level (the engine train's
 move), with the official 158 engine that holds it (`4C4C4427-5555-3144-A100-688C28D1F99A`); its story is in

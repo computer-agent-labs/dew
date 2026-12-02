@@ -2308,6 +2308,10 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
   return dew::FedCmNarrowPagesSupported();
 }
 
++ (BOOL)chromeMadeTabsSurviveAccountSwitch {
+  return dew::ChromeMadeBrowsersAfterGlobalReleaseSupported();
+}
+
 - (void)setThirdPartyCookiesAllowed:(BOOL)allowed {
   g_thirdPartyCookiesAllowed = @(allowed);
   dew::Log("third-party cookies: %s", allowed ? "allowed" : "blocked");

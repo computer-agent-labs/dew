@@ -179,6 +179,15 @@ static ReleaseGlobalRequestContextFn ReleaseGlobalRequestContextSymbol() {
   return fn;
 }
 
+bool ChromeMadeBrowsersAfterGlobalReleaseSupported() {
+  static const bool supported = [] {
+    void* handle = FrameworkHandle();
+    auto fn = handle ? (int (*)())dew::EngineExport(handle, "chrome_made_browsers_after_global_release_v1") : nullptr;
+    return fn && fn() == 1;
+  }();
+  return supported;
+}
+
 // Chromium patch 0055 (FedCM in an embedder's windows): FedCM's dialogs fall back to the bubble, and
 // its IdP pop-up can be told apart. Without it FedCM stays off (DewEngineCore.mm).
 bool FedCmInEmbedderSupported() {
