@@ -921,6 +921,11 @@ enum GeneralPreferences {
                            // shortcut nudges. The row keeps its id from when it was bound to `reduceHints`, which it no longer writes.
                            control: .toggle(id: "Fewer hints", disabled: false, disabledValue: false, get: { ctx.boolPreference(.enableNudges) },
                                             set: { ctx.setBoolPreference(.enableNudges, $0) })),
+          // `reduceHints` (`dew settings reduce-hints`): fewer tips and no shortcut nudges while Tips is on, and tooltips
+          // and page previews wait 1.5 s whatever Tips is.
+          Settings.Row(title: "Reduce informational hints", subtitle: "Fewer tips and shortcut hints. Tooltips wait a little longer.",
+                           control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.reduceHints) },
+                                            set: { ctx.setBoolPreference(.reduceHints, $0) })),
           Settings.Row(title: "Page previews", subtitle: "Rest the pointer on a page in the sidebar to see it.",
                            control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.pagePreviews) },
                                             set: { ctx.setBoolPreference(.pagePreviews, $0) })),

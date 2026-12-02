@@ -102,6 +102,7 @@ extension UIAnchors {
     "downloads-folder": SettingPlace("Save downloads to", .general),
     "quit-protection": SettingPlace("Ask before quitting", .general),
     "tips": SettingPlace("Tips and shortcut hints", .general),
+    "reduce-hints": SettingPlace("Reduce informational hints", .general),
     "page-previews": SettingPlace("Page previews", .general),
     "suggestions": SettingPlace("Suggestions", .general),
     "usage-stats": SettingPlace("Share usage stats", .general),
@@ -183,7 +184,6 @@ extension UIAnchors {
   /// Settings with no control of their own to point at, and where they're changed instead, in the person's words:
   /// Dew Agent says it as it is (`whereToChange`), so no ids, keys or tools.
   public static let settingsWithoutAnchor: [String: String] = [
-    "reduce-hints": "nowhere in the Settings window (Settings › General › Tips and shortcut hints is another switch)",
     "theme-colors": "Settings › General › Theme › Personal, in the picker Personal opens",
     // A page of its own, its row Settings' search already has (`SettingsSearch.rows`, preferences.find.site-search).
     "site-search": "Settings › General › Site Search",

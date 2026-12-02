@@ -322,8 +322,9 @@ public final class Preferences {
     allowSignInPrompts = defaults.object(forKey: Keys.allowSignInPrompts) as? Bool ?? true
     prefer60FPS = !(defaults.object(forKey: Keys.highRefreshRate) as? Bool ?? false)
     highRefreshRate = Self.storedHighRefreshRate(defaults)
-    // Tips (`enableNudges`) is the one switch in Settings. Earlier builds bound it to `reduceHints`: someone who had
-    // turned that switch off (`reduceHints` on) and never set Tips gets Tips off, once.
+    // Tips (`enableNudges`) and Reduce informational hints (`reduceHints`) are two switches in Settings. Earlier builds
+    // bound Tips' row to `reduceHints`: someone who had turned that row off (`reduceHints` on) and never set Tips gets
+    // Tips off, once.
     if let tips = defaults.object(forKey: Keys.enableNudges) as? Bool {
       enableNudges = tips
     } else if defaults.object(forKey: Keys.reduceHints) as? Bool ?? false {

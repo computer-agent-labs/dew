@@ -52,6 +52,8 @@ public enum SettingsSearch {
     // General
     "quit-protection": Extra(group: "Basics", subtitle: "⌘Q asks first, so you don't quit by accident.", keywords: "quit close confirm"),
     "tips": Extra(group: "Basics", subtitle: "Small notes that point out features and their keys.", keywords: "hints nudges"),
+    "reduce-hints": Extra(group: "Basics", subtitle: "Fewer tips and shortcut hints. Tooltips wait a little longer.",
+                          keywords: "fewer hints tooltips nudges"),
     "page-previews": Extra(group: "Basics", subtitle: "Rest the pointer on a page in the sidebar to see it.", keywords: "hover preview thumbnail"),
     "suggestions": Extra(group: "Basics", subtitle: "Dew suggests a change when you repeat something."),
     "usage-stats": Extra(group: "Basics", subtitle: "Tells the Dew team which features you use. Never your pages, sites or typing."),

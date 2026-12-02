@@ -153,7 +153,7 @@ final class UIAnchorCatalogueTests: XCTestCase {
     XCTAssertEqual(UIAnchors.describe("settings.locked-pages-first"),
                    "Keep pinned pages on top, in Settings › Pages & Links (with Classic sidebar on).")
     XCTAssertEqual(UIAnchors.describe("settings.expert-mode"), "Expert Mode, in the Shortcuts cheat sheet.")
-    XCTAssertNil(UIAnchors.describe("settings.reduce-hints"), "a setting without a control has no anchor")
+    XCTAssertEqual(UIAnchors.describe("settings.reduce-hints"), "Reduce informational hints, in Settings › General.")
     XCTAssertNotNil(UIAnchors.describe("settings.ai"))
     for feature in AIFeature.synced { XCTAssertNotNil(UIAnchors.describe("settings.\(feature.settingKey)"), feature.settingKey) }
   }

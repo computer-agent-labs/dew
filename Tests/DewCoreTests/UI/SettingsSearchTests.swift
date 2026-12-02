@@ -69,7 +69,7 @@ final class SettingsSearchTests: XCTestCase {
                                  "Show a link's address on hover", "Peek links from favorites", "Peek links from pinned pages",
                                  "Unload unused pages", "Fade icons of unloaded pages", "Nightly updates",
                                  "Fit pages that are slightly too wide", "Page previews", "Suggestions", "Ask before quitting",
-                                 "Blur behind Lazy Search", "One shortcut enters and leaves Focus mode"]
+                                 "Blur behind Lazy Search", "One shortcut enters and leaves Focus mode", "Reduce informational hints"]
     let menus: Set<String> = ["Shortcut style", "When shortcuts clash"]
     var liveSwitches = Set<String>(), liveMenus = Set<String>()
     for entry in SettingsSearch.entries() {
