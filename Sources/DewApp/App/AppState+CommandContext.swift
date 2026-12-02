@@ -428,7 +428,7 @@ extension AppState: CommandContext {
   func setAudioMuted(_ tabID: UUID, muted: Bool) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.setAudioMuted(muted) }
   // A page with no workspace while it has a browser (a popup adopted before it's placed) is only the runtime's.
   func togglePictureInPicture(_ tabID: UUID) { (findTab(tabID) ?? runtime.anyTab(withID: tabID)).map(togglePictureInPicture(of:)) }
-  // A Peek's page has no tab: its popup id (`popupModalID`) finds it.
+  // A Peek's or sign-in popup's page has no tab: its popup id (`popupModalID`) finds it.
   func showDevTools(_ tabID: UUID) { (findTab(tabID).flatMap { runtime.browser(for: $0) } ?? popupModalBrowser(id: tabID))?.toggleDevTools() }
   func showDevToolsConsole(_ tabID: UUID) {
     (findTab(tabID).flatMap { runtime.browser(for: $0) } ?? popupModalBrowser(id: tabID))?.showDevToolsConsole()
@@ -1230,6 +1230,9 @@ extension AppState: CommandContext {
 
   /// The popup on top (`popupModalTabID`) is a Peek.
   var popupModalIsPeek: Bool { shownPeek != nil }
+
+  /// A sign-in popup's page is marked to keep its DevTools in a window of its own when it shows (`AppEffects.presentPopup`).
+  var inspectsSignInPopups: Bool { engine.keepsDevToolsInOwnWindow }
 
   var popupModalURL: URL? {
     guard popupModalTabID != nil, let popup = cards.focusedPopup else { return nil }

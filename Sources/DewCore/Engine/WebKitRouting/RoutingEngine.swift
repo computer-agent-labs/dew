@@ -154,6 +154,7 @@ public final class RoutingEngine: BrowserEngine {
   public var supportsThirdPartyCookiesPerSite: Bool { primary.supportsThirdPartyCookiesPerSite }
   // FedCM is Chromium's (WebKit-routed sites have none).
   public var supportsSignInPrompts: Bool { primary.supportsSignInPrompts }
+  public var keepsDevToolsInOwnWindow: Bool { primary.keepsDevToolsInOwnWindow }
 
   @discardableResult
   public func setThirdPartyCookies(_ allowed: Bool, onSite site: URL, profile: ProfileKind) -> Bool {

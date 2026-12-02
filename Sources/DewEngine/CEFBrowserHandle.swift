@@ -487,6 +487,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   func showDevTools() { core.showDevTools() }
   func showDevToolsConsole() { core.showDevToolsConsole() }
   func toggleDevTools() { core.toggleDevTools() }
+  func keepDevToolsInOwnWindow(_ ownWindow: Bool) -> Bool { core.setDevToolsInOwnWindow(ownWindow) }
   var dockedPageRect: CGRect? {
     guard core.hasDockedDevTools else { return nil }
     let page = core.pageContentFrame, host = view.bounds

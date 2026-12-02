@@ -69,6 +69,7 @@ public extension BrowserEngine {
   func setThirdPartyCookiesAllowed(_ allowed: Bool) {}
   var supportsThirdPartyCookiesPerSite: Bool { false }
   var supportsSignInPrompts: Bool { false }
+  var keepsDevToolsInOwnWindow: Bool { false }
   @discardableResult
   func setThirdPartyCookies(_ allowed: Bool, onSite site: URL, profile: ProfileKind) -> Bool { false }
   func areThirdPartyCookiesAllowed(onSite site: URL, profile: ProfileKind) -> Bool { false }
@@ -164,6 +165,8 @@ public extension BrowserHandle {
   func showDevToolsConsole() { showDevTools() }
   /// An engine without Chrome's toggle opens its inspector, or brings it forward.
   func toggleDevTools() { showDevTools() }
+  /// An engine without the mark (the update of patch 0057) can't keep a page's DevTools out of the page.
+  func keepDevToolsInOwnWindow(_ ownWindow: Bool) -> Bool { false }
   /// An engine whose DevTools never docks in the page.
   func dockedDevToolsContains(_ responder: NSResponder) -> Bool { false }
   var dockedPageRect: CGRect? { nil }

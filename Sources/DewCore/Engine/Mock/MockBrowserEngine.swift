@@ -666,6 +666,12 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     return nil
   }
   public func showDevTools() {}
+  /// The last "never dock" mark set on this page (`BrowserHandle.keepDevToolsInOwnWindow`).
+  public private(set) var keepsDevToolsInOwnWindow = false
+  @discardableResult public func keepDevToolsInOwnWindow(_ ownWindow: Bool) -> Bool {
+    keepsDevToolsInOwnWindow = ownWindow
+    return true
+  }
   public func printPage() {}
   public func viewSource() {}
   public func togglePictureInPicture() {

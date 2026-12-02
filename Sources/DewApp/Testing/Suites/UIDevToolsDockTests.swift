@@ -303,6 +303,177 @@ extension UISuites {
       ctx.capture(mini, "peek-mini-2-console")
     }
 
+    // A sign-in pop-up's page (the pending update of patch 0057): DevTools is a window of its own, as Chrome's for a
+    // pop-up window, however it's opened (⌥⌘I, ⌥⌘J, right-click › Inspect), so the small card keeps its page and the
+    // profile's Dock side stays the pages'. It closes with the pop-up, and stays with its page when the sign-in gives that
+    // page to the page it started from (`moveSignInPage`), which docks from its next open. It's the person's: `dew` and
+    // `dew cdp` see none of it. Without the update (the release engine until an official engine holds it) it's skipped:
+    // the keys find no page there, as before (unit `KeyEventPipelineTests`).
+    s.test("devtools dock: ⌥⌘I, ⌥⌘J and Inspect open a sign-in pop-up's DevTools in a window of its own, closed with it; agents don't see it",
+           timeout: 150, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
+      try requireDock(ctx)
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      guard app.engine.keepsDevToolsInOwnWindow else {
+        try ctx.skip("the engine has no update of patch 0057 (dew_devtools_own_window_v1): a sign-in pop-up's page isn't inspected")
+      }
+      let (d, w) = try await ctx.shell()
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      let commands = DewCommands(appDelegate: delegate)
+      let me = AgentIdentity.resolve(peer: getpid(), in: LiveProcessTable())
+      let t = try await ctx.workspace(d, "Sign-in DevTools", tree: [("page", [])], urls: [try ctx.fixture("/popup/opener.html")])
+      let tab = try ctx.unwrap(UUID(uuidString: t["page"]).flatMap { app.library.tab(withID: $0) }, "page")
+      try await ctx.clickRow(d, w, t["page"])
+      let b = try await ctx.readyBrowser(d, w, t["page"], fixtureReady: false)
+      @MainActor func signIn() -> (any BrowserHandle)? {
+        guard case .popup(let handle, _)? = app.cards.top, !app.runtime.isPeek(handle) else { return nil }
+        return handle
+      }
+      ctx.onCleanup {
+        if let h = signIn() { DewEngineBootstrap.closeDevTools(h); app.runtime.closePopup(h); app.cards.topList.dismissPopup(browserID: h.id) }
+        DewEngineBootstrap.closeDevTools(b)
+        DewEngineBootstrap.setDevToolsDockSide(b, "right")
+      }
+      ctx.expect(DewEngineBootstrap.setDevToolsDockSide(b, "right"), "the profile docks DevTools on the right")
+      let windowsListed = (await dewAs(me, commands, ["windows"]).json as? [Any])?.count
+
+      // 1. A sized window.open waiting on a click (an OAuth consent page): the sign-in pop-up card.
+      _ = try await ctx.js(b, "document.getElementById('open-manual').click(), 1", userGesture: true)
+      try await ctx.waitUntil("the sign-in pop-up shows", timeout: 8) { signIn() != nil }
+      let p = try ctx.unwrap(signIn(), "the sign-in pop-up")
+      try await ctx.waitUntil("its page loads", timeout: 10) { p.state.url?.path == "/popup/provider.html" && !p.state.isLoading }
+      let card = p.view.frame
+      try await ctx.waitUntil("its page has the keyboard", timeout: 5, poll: 0.1) {
+        try? focusPage(ctx, p, in: w)
+        return system.resolver.snapshot(for: w).isWebContent && app.popupModalTabID != nil && !app.popupModalIsPeek
+      }
+
+      // 2. ⌥⌘I: DevTools for the pop-up's page, in a window of its own; the card and its page as they were.
+      let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+      @MainActor func devToolsWindows() -> [NSWindow] {
+        NSApp.windows.filter { !before.contains(ObjectIdentifier($0)) && $0.isVisible && $0.frame.width > 200 }
+      }
+      ctx.expectEqual(press(system, "i", [.command, .option], in: w), .consume, "⌥⌘I is Dew's over the sign-in pop-up")
+      try await ctx.waitUntil("its DevTools opens in a window of its own", timeout: 10, poll: 0.1) { open(p) && devToolsWindows().count == 1 }
+      var tools = try ctx.unwrap(devToolsWindows().first, "the DevTools window")
+      ctx.expect(tools !== w, "not Dew's window")
+      ctx.expect(!docked(p) && p.dockedPageRect == nil, "nothing docked in the pop-up: its page fills the card")
+      ctx.expectEqual(p.view.frame, card, "the card keeps its size")
+      ctx.expect(!open(b), "the page under the pop-up has no DevTools")
+      await ctx.sleep(1.5)
+      ctx.capture(w, "signin-1-window")
+      ctx.capture(tools, "signin-2-devtools-window")
+
+      // 3. ⌥⌘J from the pop-up's page: the same window, no second one, still nothing docked.
+      try focusPage(ctx, p, in: w)
+      ctx.expectEqual(press(system, "j", [.command, .option], in: w), .consume, "⌥⌘J over the sign-in pop-up")
+      await ctx.sleep(1)
+      ctx.expectEqual(devToolsWindows().count, 1, "one DevTools window")
+      ctx.expect(!docked(p), "still not docked")
+
+      // 3b. Closed, then right-click › Inspect in the pop-up's page (Chromium's own command, not Dew's keys): a window of
+      // its own again, nothing docked in the card.
+      DewEngineBootstrap.closeDevTools(p)
+      try await ctx.waitUntil("its DevTools closes", timeout: 8, poll: 0.1) { !open(p) && devToolsWindows().isEmpty }
+      DewEngineBootstrap.testAutoSelectNextContextMenu(p, title: "Inspect")
+      ctx.onCleanup { DewEngineBootstrap.testAutoSelectNextContextMenu(p, title: nil) }
+      let heading = try await ctx.windowPoint(for: "h1", handle: p)
+      await E2EInput.click(at: heading, in: w, button: .right)
+      try await ctx.waitUntil("Inspect opens its DevTools in a window of its own", timeout: 10, poll: 0.1) {
+        open(p) && devToolsWindows().count == 1
+      }
+      tools = try ctx.unwrap(devToolsWindows().first, "the Inspect DevTools window")
+      ctx.expect(!docked(p) && p.dockedPageRect == nil, "Inspect: nothing docked in the pop-up")
+      ctx.expectEqual(p.view.frame, card, "Inspect: the card keeps its size")
+      ctx.expect(!open(b), "Inspect: the page under the pop-up has no DevTools")
+      await ctx.sleep(1.5)
+      ctx.capture(tools, "signin-2b-inspect-devtools-window")
+
+      // 4. Agents: `dew` lists and pictures Dew's own windows only, and its pages don't include DevTools.
+      ctx.expectEqual((await dewAs(me, commands, ["windows"]).json as? [Any])?.count, windowsListed, "dew windows: the same windows")
+      ctx.expect((try? commands.screenshotWindow(DewArguments())) === w, "dew screenshot pictures Dew's window, not DevTools'")
+      let shown = app.allWindows.compactMap { delegate.services?.windows.controller(of: $0)?.window }
+      ctx.expect(!shown.contains { $0 === tools }, "no `dew screenshot --window N` reaches it")
+      let tabs = await dewAs(me, commands, ["tabs", "--all"])
+      ctx.expect(!(tabs.json.map { "\($0)" } ?? "").contains("devtools://"), "dew tabs lists no DevTools page", tabs.stderr)
+
+      // Agents' sessions: what else they reach, in a build that has them (`signInDevToolsAgentChecks`).
+      try await Self.signInDevToolsAgentChecks?(ctx, commands, me, p)
+
+      // 5. The pop-up closes itself (Authorize: window.close()); its DevTools window goes with it.
+      _ = try await ctx.js(p, "document.getElementById('authorize').click(), 1", userGesture: true)
+      try await ctx.waitUntil("the pop-up closes itself", timeout: 8) { signIn() == nil }
+      try await ctx.waitUntil("its DevTools window closes with it", timeout: 8, poll: 0.1) { devToolsWindows().isEmpty }
+
+      // 6. The page's own DevTools still docks on the profile's side: the pop-up's window didn't change it.
+      b.toggleDevTools()
+      try await ctx.waitUntil("the page's DevTools docks on the right", timeout: 10, poll: 0.1) {
+        guard let f = DewEngineBootstrap.devToolsDockFrames(b), f.devTools != nil else { return false }
+        return pageFits("right", f.page, in: b.view)
+      }
+      await ctx.sleep(1)
+      ctx.capture(w, "signin-3-page-devtools-right")
+      DewEngineBootstrap.closeDevTools(b)
+      try await ctx.waitUntil("the page's DevTools closes", timeout: 6, poll: 0.1) { !open(b) }
+
+      // 7. A locked page's sign-in link: its sign-in pop-up's DevTools window, then the sign-in sends the pop-up back to
+      // the page's site and its page becomes the locked page's (`moveSignInPage`). DevTools stays with that page, still a
+      // window; opened again from the page, it docks on the profile's side.
+      try await ctx.loadFixture(b, "/popup/leftover.html")
+      tab.pinned = true
+      tab.pinnedURL = tab.url
+      let pinnedLinks = app.preferences.peekPinnedPageLinks
+      app.preferences.peekPinnedPageLinks = true
+      ctx.onCleanup {
+        app.preferences.peekPinnedPageLinks = pinnedLinks
+        tab.pinned = false
+        if let moved = app.runtime.browser(for: tab) { DewEngineBootstrap.closeDevTools(moved) }
+      }
+      _ = try await ctx.js(b, "document.getElementById('open-sign-in').click(), true", userGesture: true)
+      try await ctx.waitUntil("the sign-in pop-up shows over the locked page", timeout: 5) { signIn() != nil }
+      let s7 = try ctx.unwrap(signIn(), "the link's sign-in pop-up")
+      try await ctx.waitForJS(s7, "location.pathname === '/popup/signin/authorize.html' && window.__ready === true", timeout: 10)
+      try await ctx.waitUntil("its page has the keyboard", timeout: 5, poll: 0.1) {
+        try? focusPage(ctx, s7, in: w)
+        return system.resolver.snapshot(for: w).isWebContent && app.popupModalTabID != nil && !app.popupModalIsPeek
+      }
+      // Windows from here on: this pop-up's page has a hidden window of its own (its ghost), made after step 2's list.
+      let before7 = Set(NSApp.windows.map(ObjectIdentifier.init))
+      @MainActor func windows7() -> [NSWindow] {
+        NSApp.windows.filter { !before7.contains(ObjectIdentifier($0)) && $0.isVisible && $0.frame.width > 200 }
+      }
+      ctx.expectEqual(press(system, "i", [.command, .option], in: w), .consume, "⌥⌘I over the link's sign-in pop-up")
+      try await ctx.waitUntil("its DevTools opens in a window of its own", timeout: 10, poll: 0.1) { open(s7) && windows7().count == 1 }
+      let tools7 = try ctx.unwrap(windows7().first, "its DevTools window")
+      ctx.expect(!docked(s7), "nothing docked in the card")
+      _ = try await ctx.js(s7, "document.getElementById('continue').click(), true", userGesture: true)
+      try await ctx.waitUntil("signed in, the pop-up closes", timeout: LeftoverPages.signInGrace + 6) { signIn() == nil }
+      ctx.expect(app.runtime.browser(for: tab) === s7, "the locked page is the sign-in's page now")
+      try await ctx.waitForJS(s7, "location.pathname === '/popup/leftover.html' && window.__signedIn === true", timeout: 10)
+      await ctx.sleep(1)
+      ctx.expect(open(s7) && tools7.isVisible && windows7().count == 1, "its DevTools window stays with the page",
+                 "open \(open(s7)), visible \(tools7.isVisible), windows \(windows7().count)")
+      ctx.expect(!docked(s7), "still a window, not docked")
+      // Its DevTools is the moved page's own (the same web contents): open on the page the locked page shows now.
+      ctx.expect(app.runtime.browser(for: tab).map(open) == true, "the DevTools window inspects the page it moved to")
+      ctx.capture(tools7, "signin-4-devtools-after-move")
+      // Closed, then ⌥⌘I from the page: docked beside it now, on the profile's side.
+      DewEngineBootstrap.closeDevTools(s7)
+      try await ctx.waitUntil("its DevTools window closes", timeout: 8, poll: 0.1) { !open(s7) && windows7().isEmpty }
+      try await ctx.waitUntil("the page has the keyboard", timeout: 5, poll: 0.1) {
+        try? focusPage(ctx, s7, in: w)
+        return system.resolver.snapshot(for: w).isWebContent && app.popupModalTabID == nil
+      }
+      ctx.expectEqual(press(system, "i", [.command, .option], in: w), .consume, "⌥⌘I on the page")
+      try await ctx.waitUntil("its DevTools docks on the right", timeout: 10, poll: 0.1) {
+        guard let f = DewEngineBootstrap.devToolsDockFrames(s7), f.devTools != nil else { return false }
+        return pageFits("right", f.page, in: s7.view)
+      }
+      ctx.expect(windows7().isEmpty, "no window of its own")
+      await ctx.sleep(1)
+      ctx.capture(w, "signin-5-moved-page-docked")
+    }
+
     // Guard: a link's mini-window page lives in its workspace (Junk drawer, or a rule's), so keys in it are its page's, with
     // the page's own field focus, as in a page's mini-window: typing in a field types, and a single key outside one is
     // Dew's. Real keys into the page: Dew in front.

@@ -2064,7 +2064,7 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(pipeline.handleKeyDown(down("d"), snapshot: miniDevTools), .passThrough, "D in its DevTools isn't Done")
 
     // A Peek over the page, in the main window or a mini-window: ⌥⌘I and ⌥⌘J are for the Peek's page, from that page
-    // and from DevTools docked in the Peek, not the page under it. A sign-in popup's page isn't inspected.
+    // and from DevTools docked in the Peek, not the page under it.
     let peek = UUID()
     context.popupModalTabID = peek
     context.popupModalIsPeek = true
@@ -2078,11 +2078,24 @@ final class KeyEventPipelineTests: XCTestCase {
         XCTAssertEqual(context.log.last, "showDevToolsConsole(\(peek))", "\(window) \(responder)")
       }
     }
+    // A sign-in popup (not a Peek): never the page under it. Its own page only where the engine keeps its DevTools in a
+    // window of its own (the update of patch 0057), from its page or with the keyboard in the docked DevTools of the
+    // page under it.
     context.miniWindowTabID = nil
     context.popupModalIsPeek = false
+    let signIn = UUID()
+    context.popupModalTabID = signIn
     context.clearLog()
     _ = pipeline.handleKeyDown(down("i", [.command, .option]), snapshot: KeyboardFocusSnapshot(window: .main, responder: .devTools))
-    XCTAssertFalse(context.log.contains { $0.hasPrefix("showDevTools") }, "not for a sign-in popup, nor the page under it")
+    XCTAssertFalse(context.log.contains { $0.hasPrefix("showDevTools") }, "without it, not for a sign-in popup, nor the page under it")
+    context.inspectsSignInPopups = true
+    for responder in [KeyboardFocusSnapshot.Responder.webContent(.primary), .devTools] {
+      let snapshot = KeyboardFocusSnapshot(window: .main, responder: responder)
+      XCTAssertEqual(pipeline.handleKeyDown(down("i", [.command, .option]), snapshot: snapshot), .consume, "\(responder)")
+      XCTAssertEqual(context.log.last, "showDevTools(\(signIn))", "\(responder)")
+      XCTAssertEqual(pipeline.handleKeyDown(down("j", [.command, .option]), snapshot: snapshot), .consume, "\(responder)")
+      XCTAssertEqual(context.log.last, "showDevToolsConsole(\(signIn))", "\(responder)")
+    }
   }
 
   /// Modern (not in Focus), in DevTools docked beside a page: Esc twice gives the keyboard to that page and leaves its

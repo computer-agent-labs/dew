@@ -383,6 +383,11 @@ NS_SWIFT_UI_ACTOR
 - (void)closeDevTools;
 /// Tests: the side DevTools opens on next in this page's profile (Chrome's `currentDockState`).
 - (BOOL)setDevToolsDockSide:(NSString*)side;
+/// DevTools opened for this page from now on, by any way (⌥⌘I, ⌥⌘J, right-click › Inspect), is a window of its own,
+/// never docked beside it (`ownWindow` YES), as Chrome's is for a pop-up window, or docks as any page's (NO). Applied
+/// once the page has its engine browser; a DevTools already open stays as it is. NO when the engine can't (no update of
+/// patch 0057).
+- (BOOL)setDevToolsInOwnWindow:(BOOL)ownWindow;
 - (void)printPage;
 - (void)viewSource;
 - (void)togglePictureInPicture;

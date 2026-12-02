@@ -2331,6 +2331,10 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
   return dew::DevToolsDockedKeysSupported();
 }
 
++ (BOOL)devToolsInOwnWindowSupported {
+  return dew::DevToolsOwnWindowSupported();
+}
+
 - (void)setThirdPartyCookiesAllowed:(BOOL)allowed {
   g_thirdPartyCookiesAllowed = @(allowed);
   dew::Log("third-party cookies: %s", allowed ? "allowed" : "blocked");

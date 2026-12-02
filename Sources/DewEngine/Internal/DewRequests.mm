@@ -140,6 +140,25 @@ bool DevToolsDockedKeysSupported() {
   return supported;
 }
 
+using DevToolsOwnWindowFn = int (*)(int, int);
+
+static DevToolsOwnWindowFn DevToolsOwnWindowExport() {
+  static const DevToolsOwnWindowFn fn = [] {
+    void* handle = FrameworkHandle();
+    return handle ? reinterpret_cast<DevToolsOwnWindowFn>(dew::EngineExport(handle, "devtools_own_window_v1")) : nullptr;
+  }();
+  return fn;
+}
+
+bool DevToolsOwnWindowSupported() {
+  return DevToolsOwnWindowExport() != nullptr;
+}
+
+bool SetDevToolsOwnWindow(int browserId, bool ownWindow) {
+  DevToolsOwnWindowFn fn = DevToolsOwnWindowExport();
+  return fn && browserId > 0 && fn(browserId, ownWindow ? 1 : 0) == 1;
+}
+
 bool BlockHiddenAutoplayExported() {
   static const bool exported = [] {
     void* handle = FrameworkHandle();

@@ -155,7 +155,7 @@ enum Commands {
   }
 
   /// The page in front: a Peek's over the page, else the active page (a key mini-window's). Actual Size and Fit Page Width
-  /// act on it (only a Peek's temporary fit there), and DevTools opens for it. Sign-in popups have their own commands.
+  /// act on it (only a Peek's temporary fit there). Sign-in popups have their own commands.
   static func pageInFront(_ context: any CommandContext) -> UUID? {
     if let popup = context.popupModalTabID { return context.popupModalIsPeek ? popup : nil }
     return context.activeTabID
@@ -164,6 +164,15 @@ enum Commands {
   static func pageInFront(_ invocation: CommandInvocation) -> UUID? {
     if invocation.target != nil { return invocation.tabID(.activeTab) }
     return pageInFront(invocation.context)
+  }
+
+  /// The page DevTools opens for (⌥⌘I, ⌥⌘J): the page in front (`pageInFront`), a sign-in popup's included where the
+  /// engine keeps its DevTools in a window of its own (`inspectsSignInPopups`), as Chrome's is for a pop-up window.
+  static func pageToInspect(_ invocation: CommandInvocation) -> UUID? {
+    if invocation.target == nil, invocation.context.inspectsSignInPopups, let popup = invocation.context.popupModalTabID {
+      return popup
+    }
+    return pageInFront(invocation)
   }
 
   static func noTarget(_ env: CommandEnvironment, secondary: Bool, selectionAware: Bool = true) -> Bool {

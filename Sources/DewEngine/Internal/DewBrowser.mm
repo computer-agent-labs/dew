@@ -2954,6 +2954,22 @@ static NSString* DewSiteOfURL(NSURL* url) {
   return ok;
 }
 
+// The pending update of patch 0057: a mark on the page's web contents, read when DevTools opens; the profile's dock
+// side stays as it is.
+- (BOOL)setDevToolsInOwnWindow:(BOOL)ownWindow {
+  if (!dew::DevToolsOwnWindowSupported()) {
+    return NO;
+  }
+  __weak DewBrowser* weakSelf = self;
+  [self whenCreated:^{
+    DewBrowser* page = weakSelf;
+    if (page && page->_cefBrowser) {
+      dew::SetDevToolsOwnWindow(page->_cefBrowser->GetIdentifier(), ownWindow);
+    }
+  }];
+  return YES;
+}
+
 - (BOOL)dockedDevToolsContainsView:(NSView*)view {
   NSView* docked = _dockedDevToolsView;
   return view && docked && docked.superview == _container && [view isDescendantOf:docked];

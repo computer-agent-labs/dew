@@ -952,6 +952,11 @@ public struct PageCapabilities: Sendable, Equatable {
   /// Chrome's ⌥⌘J: DevTools opens on its Console panel; an open one comes forward on the panel it's on (Chrome picks the
   /// panel only when DevTools opens).
   func showDevToolsConsole()
+  /// DevTools opened for this page from now on, by any way (⌥⌘I, ⌥⌘J, right-click › Inspect), is a window of its own,
+  /// never docked beside it (`ownWindow`), as Chrome's is for a pop-up window, or docks as any page's (false). A DevTools
+  /// already open stays as it is; the profile's Dock side isn't touched. False when the engine can't
+  /// (`BrowserEngine.keepsDevToolsInOwnWindow`).
+  @discardableResult func keepDevToolsInOwnWindow(_ ownWindow: Bool) -> Bool
   /// `responder` is in DevTools docked inside this page's own view (beside the page, `showDevTools`' Dock side): keys
   /// typed there are DevTools', like keys in DevTools' own window.
   func dockedDevToolsContains(_ responder: NSResponder) -> Bool
@@ -1577,6 +1582,9 @@ public enum WebsiteDataClearResult: Equatable, Sendable {
   /// FedCM is on (Chromium patch 0055): sites can sign you in with Google and the like through
   /// Chromium's bubble, and Settings › Websites "Sign-in prompts" (`ContentSettingKind.signInPrompts`) applies.
   var supportsSignInPrompts: Bool { get }
+  /// A page's DevTools can be kept in a window of its own (`BrowserHandle.keepDevToolsInOwnWindow`; the pending update
+  /// of Chromium patch 0057): a sign-in pop-up's page is inspected only with it.
+  var keepsDevToolsInOwnWindow: Bool { get }
   /// Third-party cookies on one site while they're blocked everywhere (pending Chromium patch 0054): false without it.
   var supportsThirdPartyCookiesPerSite: Bool { get }
   /// Allows third-party cookies while `site`'s site is the page (Chrome's "allow on this site"), or takes that back.

@@ -8,6 +8,13 @@ it; its context menu borrows the inspected page's browser-window widget and
 leaves out the items the embedder removes from every page's menu. Export
 dew_devtools_docked_keys_v1 (1) says an engine has this.
 
+It also adds a per-page "never dock" mark. dew_devtools_own_window_v1(browser
+id, own) in browser_host_base.cc marks a page's WebContents (or clears the
+mark); DevToolsWindow::Create leaves a marked page out of the docking above,
+so every way of opening its DevTools (Chrome's commands, right-click >
+Inspect) gives a window of its own, with no Dock side row, as Chrome's pop-up
+windows do. The embedder marks its sign-in pop-ups' pages.
+
 diff --git a/cef/libcef/browser/browser_host_base.cc b/cef/libcef/browser/browser_host_base.cc
 index dcd33e2..a47b5ab 100644
 --- a/cef/libcef/browser/browser_host_base.cc
@@ -65,6 +72,31 @@ index dcd33e2..a47b5ab 100644
  }
  
  bool CefBrowserHostBase::SendDevToolsMessage(const void* message,
+@@ -1855,3 +1873,24 @@
+   }
+   return false;
+ }
++
++// Dew (patch 0057): defined in chrome/browser/devtools/devtools_window.cc.
++void DewSetDevToolsOwnWindow(content::WebContents* contents, bool own_window);
++
++// Dew (patch 0057): the embedder calls this on the UI thread for the page
++// |browser_id| names. |own_window| != 0 marks the page: DevTools opened for it
++// afterwards is a window of its own and never docks in the page's window
++// (Chrome's rule for a pop-up window); 0 clears the mark. A DevTools already
++// open keeps what it had. Returns 1 once the mark is set or cleared, 0 for a
++// browser the engine doesn't know: a symbol that is found is how the embedder
++// knows the engine has it.
++extern "C" __attribute__((visibility("default"))) int
++dew_devtools_own_window_v1(int browser_id, int own_window) {
++  content::WebContents* contents =
++      browser_id > 0 ? DewPageContents(browser_id) : nullptr;
++  if (!contents) {
++    return 0;
++  }
++  DewSetDevToolsOwnWindow(contents, own_window != 0);
++  return 1;
++}
 diff --git a/cef/libcef/browser/browser_info_manager.cc b/cef/libcef/browser/browser_info_manager.cc
 index 0ad39d1..bb98b3e 100644
 --- a/cef/libcef/browser/browser_info_manager.cc
@@ -148,7 +180,7 @@ diff --git a/chrome/browser/devtools/devtools_window.cc b/chrome/browser/devtool
  #include "chrome/browser/ui/browser.h"
  #endif
  
-@@ -146,6 +148,14 @@
+@@ -146,6 +148,21 @@
  
  namespace {
  
@@ -160,10 +192,17 @@ diff --git a/chrome/browser/devtools/devtools_window.cc b/chrome/browser/devtool
 +// behaviour (never docked), and other embedders, are unchanged.
 +std::atomic<bool> g_dew_devtools_dock{false};
 +
++// Dew (patch 0057): the mark dew_devtools_own_window_v1() puts on a page's
++// WebContents (browser_host_base.cc). A marked page's DevTools never docks,
++// as Chrome's never does in a pop-up window: it opens in a window of its own,
++// with no Dock side row, and the profile's dock side stays as it is.
++const char kDewDevToolsOwnWindowKey[] = "dew_devtools_own_window";
++struct DewDevToolsOwnWindowMark : public base::SupportsUserData::Data {};
++
  typedef std::vector<DevToolsWindow*> DevToolsWindows;
  DevToolsWindows& GetDevToolsWindowInstances() {
    static base::NoDestructor<DevToolsWindows> instances;
-@@ -1428,12 +1438,30 @@
+@@ -1428,12 +1445,33 @@
  #endif  // BUILDFLAG(IS_MAC)
      DevtoolsUIController* devtools_ui_controller =
          browser ? DevtoolsUIController::From(browser) : nullptr;
@@ -175,13 +214,16 @@ diff --git a/chrome/browser/devtools/devtools_window.cc b/chrome/browser/devtool
 +    // container and DevTools view. Only one the embedder hosts (Views-hosted:
 +    // its pages and the pop-ups it adopts); a window Chrome made itself
 +    // (an extension's tabs.create, its pop-ups) keeps DevTools in a window of
-+    // its own, as the embedder shows only that window's page.
++    // its own, as the embedder shows only that window's page. Nor a page the
++    // embedder marked (dew_devtools_own_window_v1: its sign-in pop-ups), whose
++    // DevTools is a window of its own, as Chrome's is for a pop-up window.
 +    const bool dew_dock =
 +        g_dew_devtools_dock.load(std::memory_order_relaxed) && browser &&
 +        browser->cef_delegate() && browser->cef_delegate()->IsViewsHosted() &&
 +        devtools_ui_controller &&
 +        (browser->GetType() == BrowserWindowInterface::TYPE_NORMAL ||
-+         browser->GetType() == BrowserWindowInterface::TYPE_POPUP);
++         browser->GetType() == BrowserWindowInterface::TYPE_POPUP) &&
++        !inspected_web_contents->GetUserData(kDewDevToolsOwnWindowKey);
 +#else
 +    const bool dew_dock = false;
 +#endif
@@ -196,7 +238,7 @@ diff --git a/chrome/browser/devtools/devtools_window.cc b/chrome/browser/devtool
        // Don't dock DevTools for CEF-managed browsers.
        can_dock = false;
      }
-@@ -2235,6 +2263,9 @@
+@@ -2235,6 +2273,9 @@
  
  bool DevToolsWindow::ForwardKeyboardEvent(
      const input::NativeWebKeyboardEvent& event) {
@@ -206,7 +248,7 @@ diff --git a/chrome/browser/devtools/devtools_window.cc b/chrome/browser/devtool
    return event_forwarder_->ForwardEvent(event);
  }
  
-@@ -2438,3 +2469,20 @@
+@@ -2438,3 +2479,32 @@
    tab_list->InsertWebContentsAt(0, std::move(owned_web_contents), false,
                                  std::nullopt);
  }
@@ -226,6 +268,18 @@ diff --git a/chrome/browser/devtools/devtools_window.cc b/chrome/browser/devtool
 +    int enable) {
 +  g_dew_devtools_dock.store(enable != 0, std::memory_order_relaxed);
 +  return 1;
++}
++
++// Dew (patch 0057): marks `contents` (or clears the mark) so that DevTools
++// opened for it afterwards is a window of its own, never docked. Called from
++// dew_devtools_own_window_v1 (browser_host_base.cc), UI thread only.
++void DewSetDevToolsOwnWindow(content::WebContents* contents, bool own_window) {
++  if (own_window) {
++    contents->SetUserData(kDewDevToolsOwnWindowKey,
++                          std::make_unique<DewDevToolsOwnWindowMark>());
++  } else {
++    contents->RemoveUserData(kDewDevToolsOwnWindowKey);
++  }
 +}
 diff --git a/chrome/browser/devtools/devtools_window.h b/chrome/browser/devtools/devtools_window.h
 --- a/chrome/browser/devtools/devtools_window.h

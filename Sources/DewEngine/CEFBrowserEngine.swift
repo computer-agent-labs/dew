@@ -326,6 +326,8 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
 
   var supportsSignInPrompts: Bool { core.fedcmEnabled }
 
+  var keepsDevToolsInOwnWindow: Bool { DewEngineCore.devToolsInOwnWindowSupported }
+
   @discardableResult
   func setThirdPartyCookies(_ allowed: Bool, onSite site: URL, profile: ProfileKind) -> Bool {
     let (pk, id) = Self.coreProfile(profile)

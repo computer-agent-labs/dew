@@ -1669,6 +1669,8 @@ public final class TabRuntime {
     let peekPopupIDs = peekPopups.filter { $0.value.peek == id }.sorted { $0.value.order < $1.value.order }.map(\.key)
     for child in peekPopupIDs { peekPopups[child] = nil }
     let tab = adoptAsPage(popup, inSide: inSide, asChildOf: parent)
+    // A page docks its DevTools again (a sign-in popup's kept it in a window of its own: `AppEffects.presentPopup`).
+    if tab != nil { popup.keepDevToolsInOwnWindow(false) }
     for child in peekPopupIDs {
       guard let handle = popupHandles[child] else { continue }
       if let tab { handPopup(child, handle, to: tab) } else { closePopup(handle); host?.popupDidClose(handle) }
@@ -4689,6 +4691,7 @@ public final class TabRuntime {
     let wasVisible = visibleTabIDs.contains(source.id)
     unload(source)
     attach(browser, to: source)
+    browser.keepDevToolsInOwnWindow(false)  // a page docks its DevTools again (`AppEffects.presentPopup`)
     // Under the id it's registered by now (`attach`: its current one): a Peek made after its card showed had another.
     signedInPages[registeredID(of: browser)] = before
     if wasVisible {

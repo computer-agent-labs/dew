@@ -1201,7 +1201,7 @@ final class TabRuntimeTests: XCTestCase {
   /// A pop-up popped out to a mini-window is a subpage of its page in that page's section, after its subpages, and the
   /// main window stays as it was: both panes keep their pages (the opener among them), the split screen and the focus
   /// stay. From a Side page it was a Main subpage of the Side page, shown in Main; then Side showed it (behind the
-  /// mini-window), as Main did for a Main page's.
+  /// mini-window), as Main did for a Main page's. Its DevTools docks again, as a page's does.
   func testAPopupPoppedOutIsASubpageInItsPagesSectionAfterItsSubpages() async throws {
     for inSide in [false, true] {
       let other = openTab("https://other.test")
@@ -1213,8 +1213,11 @@ final class TabRuntimeTests: XCTestCase {
                                       features: PopupFeatures(width: 400, height: 500, isPopup: true))
       await nextTurn()
       let popup = try XCTUnwrap(runtime.popupHandle(for: source))
+      // As its card showed (`AppEffects.presentPopup`): its DevTools kept in a window of its own.
+      (popup as! MockBrowserHandle).keepDevToolsInOwnWindow(true)
       let (primary, secondary, focused, split) = (ws.primaryTab, ws.secondaryTab, ws.liveState.focusedOn, effects.splitScreenOpen)
       let tab = try XCTUnwrap(runtime.adoptPopup(popup, inSide: false, asChildOf: source), "inSide \(inSide)")
+      XCTAssertFalse((popup as! MockBrowserHandle).keepsDevToolsInOwnWindow, "inSide \(inSide): a page docks its DevTools again")
       XCTAssertTrue(tab.parent === source, "inSide \(inSide): a subpage of its page")
       XCTAssertEqual(tab.displayInSideView, inSide, "in its page's section")
       let order = ws.tabsArray

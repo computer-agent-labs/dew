@@ -342,6 +342,9 @@ NS_SWIFT_UI_ACTOR
 /// A tab Chrome makes itself (an extension's `chrome.tabs.create`) after an in-place account switch opens in the new
 /// account's profile (Chromium patch 0063, after 0048). NO without it: such a tab crashes the app.
 @property(class, nonatomic, readonly) BOOL chromeMadeTabsSurviveAccountSwitch;
+/// A page can keep its DevTools in a window of its own, never docked (`DewBrowser.setDevToolsInOwnWindow:`; the pending
+/// update of Chromium patch 0057). NO without it: a sign-in pop-up's page has no DevTools.
+@property(class, nonatomic, readonly) BOOL devToolsInOwnWindowSupported;
 /// WebKit routing's protected playback watch: the renderer's media observer installs its EME hooks only with it (new
 /// pages get it in their `extra_info` "drmWatch", live ones and their documents by "dew.drmwatch"); turned off, the
 /// hooks report nothing. Off by default.

@@ -937,6 +937,10 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     // A worker's page's popup becomes a page of its folder in Agents, behind (`inheritAgentThread`), not a card over the
     // person's page.
     if AppExtras.appChat?.adoptJobPopup(popup, from: source, in: app) == true { return }
+    // A sign-in popup's DevTools is a window of its own, as Chrome's is for a pop-up window, however it's opened: docked,
+    // it would squeeze the small card, and its Dock side menu would change every page's side. Cleared when the page
+    // becomes a page (`TabRuntime.moveSignInPage`, `adoptPopup`).
+    if !app.runtime.isPeek(popup) { popup.keepDevToolsInOwnWindow(true) }
     popupList(for: popup, source: source).present(.popup(popup, sourceTabID: source.id), for: source.id)
   }
 

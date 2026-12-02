@@ -444,6 +444,9 @@ public protocol CommandContext: AnyObject {
   var popupModalTabID: UUID? { get }
   /// That popup is a Peek (a link shown over its page): Esc closes it too, and it can be kept as a page.
   var popupModalIsPeek: Bool { get }
+  /// A sign-in popup's page (a popup that isn't a Peek) can be inspected: its DevTools is a window of its own
+  /// (`BrowserEngine.keepsDevToolsInOwnWindow`; default below: no, ⌥⌘I and ⌥⌘J find no page).
+  var inspectsSignInPopups: Bool { get }
   /// The address that popup shows ("<Site> is using ⌘K" over a Peek names the Peek's site, not the page under it).
   var popupModalURL: URL? { get }
   /// ⌘F over a Peek: its find bar.
@@ -680,6 +683,7 @@ public extension CommandContext {
   func isMiniWindowPrompting(_ tabID: UUID) -> Bool { false }
   var popupModalTabID: UUID? { nil }
   var popupModalIsPeek: Bool { false }
+  var inspectsSignInPopups: Bool { false }
   var popupModalURL: URL? { nil }
   func startFindInPeek() {}
   var peekIsFinding: Bool { false }

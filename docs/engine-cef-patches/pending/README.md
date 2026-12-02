@@ -35,6 +35,14 @@ Waiting now:
   `dew_devtools_docked_keys_v1` answers 1 (`DewEngineCore.devToolsDockedKeysAndMenu`; the DevTools dock test checks the
   docked part only with it). On the shipped 0057, docked DevTools' ⌘C / ⌘V / ⌘X, Dew's ⌘ shortcuts from it and its
   right-click do nothing, as before.
+  It also adds a per-page "never dock" mark. The export `dew_devtools_own_window_v1(browser id, own)` (CEF's
+  `browser_host_base.cc`, through 0009's `DewPageContents`) marks a page's WebContents or clears the mark, and
+  `DevToolsWindow::Create` leaves a marked page out of 0057's docking, next to its switch: every way of opening that
+  page's DevTools (Chrome's commands, right-click › Inspect) gives a window of its own, with no Dock side row, as
+  Chrome's pop-up windows do, and the profile's Dock side isn't touched. Dew marks its sign-in pop-ups' pages
+  (`AppEffects.presentPopup`) and clears the mark when one becomes a page; without the export
+  (`DewEngineCore.devToolsInOwnWindowSupported`), ⌥⌘I and ⌥⌘J find no page over a sign-in pop-up, as on the shipped 0057.
+  The E2E `ui/devtools dock: ⌥⌘I, ⌥⌘J and Inspect open a sign-in pop-up's DevTools…` skips without it.
 - `0058-form-dirty-cap-and-click-fastpath.patch` (Speedometer 3.1 TodoMVC-jQuery and synthetic click fast-path;
   depends on `0051` and `0056`). Adds an adaptive cap on `0051`'s Blink `DewDirtyFormElements` / `DewDirtyForms` dirty
   set at 64 entries (scaling to `max(64, visited / 4)` over all traversed DOM nodes after a non-candidate overflow

@@ -231,6 +231,11 @@ bool DevToolsDockEnabled();
 // The update of Chromium patch 0057 (docs/engine-cef-patches/pending/0057-devtools-dock-in-page.patch): docked
 // DevTools passes its unhandled keys (⌘C, ⌘V…) to the page's key handler, and its right-click menu opens.
 bool DevToolsDockedKeysSupported();
+// The pending update of patch 0057 (docs/engine-cef-patches/pending/0057-devtools-dock-in-page.patch): marks a page
+// (or clears its mark) so the DevTools opened for it afterwards is a window of its own, never docked, as Chrome's is for
+// a pop-up window. Supported: the engine has the export. Set: false without it, or for a browser the engine doesn't know.
+bool DevToolsOwnWindowSupported();
+bool SetDevToolsOwnWindow(int browserId, bool ownWindow);
 // Chromium patch 0044 (docs/engine-cef-patches/0044-external-pump-microsecond-schedule.patch): delivers external
 // message pump delays with microsecond precision directly to DewMessagePump instead of rounding/truncating to integer ms.
 bool InstallPumpScheduleUs(void (*_Nullable fn)(int64_t delay_us));
