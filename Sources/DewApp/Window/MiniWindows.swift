@@ -18,6 +18,15 @@ final class MiniWindowRegistry {
   @ObservationIgnored private var offeredSearchTipSession: Date?
   @ObservationIgnored private var offeredSearchTipWithoutSession = false
   static let sizeKey = "popoutInitialFrameSize"
+  /// The size a new mini-window opens at on `screen` (nil: the main display): the size kept for new ones, fitted to that
+  /// display (`MiniWindowSize.initial`). A link's page made before its window (`AppEffects.startLinkPage`, a launch link
+  /// in `AppDelegate`) is sized from this too, so it isn't resized when the window shows it.
+  static func initialSize(on screen: NSScreen?, defaults: UserDefaults) -> CGSize {
+    MiniWindowSize.initial(
+      saved: defaults.string(forKey: sizeKey).map(NSSizeFromString),
+      visible: (screen ?? NSScreen.main)?.visibleFrame.size ?? CGSize(width: CGFloat.infinity, height: .infinity),
+      displays: NSScreen.screens.map(\.frame.size))
+  }
   var isShowingTeachingTip: Bool {
     controllers.values.contains { $0.isShowingIntroTip || $0.isShowingSearchTip }
   }
@@ -100,10 +109,7 @@ final class MiniWindowRegistry {
     let screen = screen ?? Self.screenInUse
     let initialOrigin: NSPoint?
     if external, let screen {
-      let size = MiniWindowSize.initial(
-        saved: app.defaults.string(forKey: Self.sizeKey).map(NSSizeFromString),
-        visible: screen.visibleFrame.size,
-        displays: NSScreen.screens.map(\.frame.size))
+      let size = Self.initialSize(on: screen, defaults: app.defaults)
       initialOrigin = freeOrigin(for: size, on: screen)
     } else {
       initialOrigin = nil
@@ -615,10 +621,7 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
     self.onClose = onClose
     self.state = MiniWindowState(external: external)
     // Fitted to the display it opens on; a screen-sized one kept from full screen opens at the default.
-    let size = MiniWindowSize.initial(
-      saved: app.defaults.string(forKey: MiniWindowRegistry.sizeKey).map(NSSizeFromString),
-      visible: (screen ?? NSScreen.main)?.visibleFrame.size ?? CGSize(width: CGFloat.infinity, height: .infinity),
-      displays: NSScreen.screens.map(\.frame.size))
+    let size = MiniWindowRegistry.initialSize(on: screen, defaults: app.defaults)
     let resolvedOrigin: NSPoint?
     if let initialOrigin {
       resolvedOrigin = initialOrigin

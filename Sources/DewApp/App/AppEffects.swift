@@ -812,9 +812,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   private func startLinkPage(_ tab: BrowserTab, screen: NSScreen?) {
     guard !app.requiresSignIn, app.onboarding == nil, !miniWindows.isOpen(tab), DewPage.canPopOut(tab.url),
           app.runtime.browser(for: tab) == nil, let screen = screen ?? MiniWindowRegistry.screenInUse else { return }
-    let size = MiniWindowSize.initial(saved: app.defaults.string(forKey: MiniWindowRegistry.sizeKey).map(NSSizeFromString),
-                                      visible: screen.visibleFrame.size, displays: NSScreen.screens.map(\.frame.size))
-    app.services.linkMiniWindowSize = (tab.id, size)
+    app.services.linkMiniWindowSize = (tab.id, MiniWindowRegistry.initialSize(on: screen, defaults: app.defaults))
     defer { app.services.linkMiniWindowSize = nil }
     app.runtime.ensureBrowser(for: tab)
   }

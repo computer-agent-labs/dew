@@ -320,10 +320,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if !plan.closePopOut, let screen = LinkSourceDisplay.screen {
               externalTab.liveState.launchLinkScreen = screen  // placed and adopted on the display it's sized for
-              services.earlyExternalMiniWindowSize = MiniWindowSize.initial(
-                saved: app.defaults.string(forKey: MiniWindowRegistry.sizeKey).map(NSSizeFromString),
-                visible: screen.visibleFrame.size,
-                displays: NSScreen.screens.map(\.frame.size))
+              services.earlyExternalMiniWindowSize = MiniWindowRegistry.initialSize(on: screen, defaults: app.defaults)
             }
             if let existing, url.fragment != nil, existing.url != url {
               app.runtime.navigate(existing, to: url)
