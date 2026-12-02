@@ -1751,9 +1751,9 @@ extension CommandTrackSuites {
                  host(inSide: false)?.search?.model.searchText ?? "no field")
       ctx.expect(!env.isEmbeddedNewPageSearch(env.modals.modal), "nothing of it over the page with the keyboard",
                  env.modals.modal?.screenName ?? "none")
-      await E2EInput.press("t", modifiers: [.command, .shift], in: w)
+      await E2EInput.press("j", modifiers: .command, in: w)
       let quick = await ctx.poll(timeout: 2) { env.floatingLazySearchShown }
-      ctx.expect(quick, "⇧⌘T in the Side Page's page: the quick search", env.modals.modal?.screenName ?? "none")
+      ctx.expect(quick, "⌘J in the Side Page's page: the quick search", env.modals.modal?.screenName ?? "none")
       env.modals.dismiss()
       await ctx.sleep(0.3)
 
