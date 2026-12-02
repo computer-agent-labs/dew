@@ -64,7 +64,7 @@ final class SiteSearchPreferences: NSView {
     addRow = AddRow(app: app, settings: env.settings)
     super.init(frame: .zero)
     let settings = env.settings
-    turnAllOn.action = { settings.settings.siteSearchOff = [] }
+    turnAllOn.action = { settings.settings.turnAllBuiltInSiteSearchOn() }
     if let backLink { addSubview(backLink) }
     if back == nil {
       let sheet = SheetBody(app: app, addRow: addRow, turnAllOn: turnAllOn)
@@ -140,7 +140,7 @@ final class SiteSearchPreferences: NSView {
     let groups: [(title: String, rows: [BuiltInRow])] = SiteSearch.settingsGroups(matching: find).map { group in
       (group.title, group.sites.map { site in builtInRow(site, custom: custom, off: off, accent: accent) })
     }
-    turnAllOn.isHidden = SiteSearchKeywords.turnedOff(env.settings.settings).isEmpty
+    turnAllOn.isHidden = SiteSearchKeywords.shownOff(env.settings.settings).isEmpty
     sheet.show(own: own, builtIn: groups)
   }
 
@@ -168,7 +168,7 @@ final class SiteSearchPreferences: NSView {
                          rows: [Settings.Row(title: "Find", custom: { _ in (findRow, findRow.height) })]),
     ]
     let off = env.settings.settings.siteSearchOff, accent = app.palette.accent
-    findRow.showsTurnAllOn = !SiteSearchKeywords.turnedOff(env.settings.settings).isEmpty
+    findRow.showsTurnAllOn = !SiteSearchKeywords.shownOff(env.settings.settings).isEmpty
     for group in SiteSearch.settingsGroups(matching: find) {
       groups.append(Settings.Group(title: group.title, rows: group.sites.map { site in
         let row = builtInRow(site, custom: custom, off: off, accent: accent)

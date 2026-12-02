@@ -944,7 +944,7 @@ enum GeneralPreferences {
           // `SettingsLinkRow`: on to Site Search, its own keywords' count beside the chevron.
           Settings.Row(title: "Site Search", subtitle: "Type a keyword, then Tab, to search one site: “yt” for YouTube.",
                            control: .link(value: siteSearchValue(settings.settings.siteSearchShortcuts.count,
-                                                           off: SiteSearchKeywords.turnedOff(settings.settings).count), id: "general.siteSearch") {
+                                                           off: SiteSearchKeywords.shownOff(settings.settings).count), id: "general.siteSearch") {
                              navigate(.siteSearch)
                            }),
           Settings.Row(title: "Blur behind Lazy Search", subtitle: "Softens the page behind it, so you can focus on the search.",

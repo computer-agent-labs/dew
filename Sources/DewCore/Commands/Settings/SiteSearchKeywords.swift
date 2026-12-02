@@ -93,6 +93,12 @@ public enum SiteSearchKeywords {
     settings.siteSearchOff.isEmpty ? [] : SiteSearch.builtIn.filter { settings.siteSearchOff.contains($0.keyword) }
   }
 
+  /// The ones Settings shows as off: turned off and not replaced by one of theirs (a replaced row shows only that it's
+  /// replaced). What the General link counts, what makes "Turn all on" show, and what it turns on.
+  public static func shownOff(_ settings: CommandSettings) -> [SiteSearch] {
+    turnedOff(settings).filter { settings.siteSearchShortcuts[$0.keyword] == nil }
+  }
+
   /// The site an address searches, named as Lazy Search's chip names it.
   public static func siteName(_ address: String) -> String {
     SearchEngine.custom(address).name
@@ -121,6 +127,12 @@ extension CommandSettings {
     let keyword = SiteSearchKeywords.normalizedKeyword(keyword)
     guard SiteSearchKeywords.replacedBuiltIn(keyword) != nil else { return }
     if on { siteSearchOff.remove(keyword) } else { siteSearchOff.insert(keyword) }
+  }
+
+  /// Settings' "Turn all on": every built-in keyword shown as off (`SiteSearchKeywords.shownOff`) on again; one replaced
+  /// by theirs stays as it was, as removing theirs would find it.
+  public mutating func turnAllBuiltInSiteSearchOn() {
+    siteSearchOff.subtract(SiteSearchKeywords.shownOff(self).map(\.keyword))
   }
 }
 

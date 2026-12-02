@@ -97,6 +97,10 @@ final class SiteSearchKeywordsTests: XCTestCase {
     XCTAssertNil(settings.setSiteSearch(keyword: "gh", address: "https://gitlab.com/search?search=%s"))
     XCTAssertEqual(SiteSearch.match("gh", custom: settings.siteSearchShortcuts, off: settings.siteSearchOff)?.engine.searchURLTemplate,
                    "https://gitlab.com/search?search=[searchTerms]", "theirs works while Dew's is off")
+    XCTAssertEqual(Keywords.shownOff(settings), [], "replaced by theirs, Settings shows it only as replaced: not counted as off")
+    settings.setBuiltInSiteSearch(keyword: "rd", on: false)
+    settings.turnAllBuiltInSiteSearchOn()
+    XCTAssertEqual(settings.siteSearchOff, ["gh"], "Turn all on turns on what's shown as off; the replaced one stays as left")
     settings.removeSiteSearch(keyword: "gh")
     XCTAssertNil(SiteSearch.match("gh", custom: settings.siteSearchShortcuts, off: settings.siteSearchOff), "Dew's comes back as it was left: off")
 
