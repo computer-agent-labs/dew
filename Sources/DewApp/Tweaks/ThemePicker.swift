@@ -554,6 +554,8 @@ final class ThemePickerContent: NSView {
   /// on a 0.25 s spring (damping 0.7). That spring isn't the app's: it runs with Dew's animations off too, and moves
   /// the dot's size and its colour, never where it is.
   final class Canvas: NSView {
+    /// As the panel: a drag starts here in a window that's key, or in a background test run's (`ActivatingPress`).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !ActivatingPress.isActivating(in: window) }
     private let app: AppState
     private let theme: () -> CustomTheme
     private let set: (CustomTheme) -> Void
@@ -995,6 +997,8 @@ final class ThemePickerContent: NSView {
   /// from the ends; 4 pt, round caps and joins): primary at 30 %, and left of the white pill (18 × 34, a black 25 % shadow
   /// r3 1 down; 9 pt in at the ends) in the accent at 95 %. Dragging sets it, with a tick at each tenth.
   final class IntensityWave: NSView {
+    /// As the panel: a drag starts here in a window that's key, or in a background test run's (`ActivatingPress`).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !ActivatingPress.isActivating(in: window) }
     private let theme: () -> CustomTheme
     private let set: (CustomTheme) -> Void
     /// The drag let go: its last step saved now (`set` is a drag's step, about once a frame).
@@ -1135,6 +1139,8 @@ final class ThemePickerContent: NSView {
   /// round it moves it by how far you turn, it clicks from stop to stop, and it stops dead at 0 and at 10 instead of
   /// jumping across the gap.
   final class GrainKnob: NSView {
+    /// As the panel: a drag starts here in a window that's key, or in a background test run's (`ActivatingPress`).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !ActivatingPress.isActivating(in: window) }
     private let theme: () -> CustomTheme
     private let set: (CustomTheme) -> Void
     /// The drag let go: its last step saved now (`set` is a drag's step, about once a frame).
