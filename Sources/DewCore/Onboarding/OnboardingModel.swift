@@ -194,7 +194,11 @@ public struct OnboardingStateStore: Sendable {
   }
 
   public func load() -> State {
-    guard let data = try? Data(contentsOf: url), let state = try? JSONDecoder().decode(State.self, from: data) else { return State() }
+    // A file from before Dew Agent's rename reads with its names now (`LegacyNames.agentOnboardingKeys`).
+    guard let data = try? Data(contentsOf: url),
+          let state = try? JSONDecoder().decode(State.self, from: LegacyNames.renamed(json: data, LegacyNames.agentOnboardingKeys)) else {
+      return State()
+    }
     return state
   }
 

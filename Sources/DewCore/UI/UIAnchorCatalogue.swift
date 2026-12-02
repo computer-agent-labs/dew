@@ -300,7 +300,7 @@ extension UIAnchors {
   }
 
   /// Anchors that were renamed, old id to new, kept a release or so: an agent naming the old one gets the new one.
-  public static let renamed: [String: String] = [:]
+  public static let renamed: [String: String] = LegacyNames.agentAnchors
 
   /// `id` as it's called now: itself, or its new name if it was renamed (`renamed`).
   public static func current(_ id: String, renamed: [String: String] = renamed) -> (id: String, was: String?) {

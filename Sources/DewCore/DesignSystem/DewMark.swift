@@ -11,7 +11,7 @@ public enum DewMark {
   /// command bar when it has none (`LazySearchOptionsBuilder.pageIcon`). As an image's fallback it shows once the
   /// image is known to be missing (`CommandImageCache.foundNothing`); before that, the quiet `FaviconPlaceholder`.
   public static let fallbackSymbol = "dew.mark"
-  /// Dew Agent's icon, the app icon the person picked: the catalog's old
+  /// Dew Agent's icon, the app icon the person picked (under its old name its icon was a sparkle): the catalog's old
   /// sparkle names still name it, so every surface that drew the sparkle (Lazy Search,
   /// the command bar, the agent picker, the top bar, the Agents hub, its chat rows, the setup chat) draws the mark.
   public static let agentSymbols: Set<String> = [fallbackSymbol, DewSymbol.dewAgent.rawValue, DewSymbol.dewAgentFilled.rawValue]

@@ -125,4 +125,90 @@ final class LegacyNamesTests: XCTestCase {
     }
     XCTAssertFalse(DewBackendConfig.isMock(try XCTUnwrap(URL(string: "https://dev.example.test/api"))))
   }
+
+  func testDewAgentsFilesAndSettingsTakeTheirNamesNow() throws {
+    for (old, _) in LegacyNames.agentFiles where !old.contains(".") { try write(old + "/auto.log", "root") }
+    for (old, _) in LegacyNames.agentFiles where old.contains(".") { try write(old, "root") }
+    try write("Accounts/Account-1/" + (LegacyNames.agentFiles.first { !$0.key.contains(".") }!.key) + "/undo/a", "ann")
+    let accountSettings = root.appendingPathComponent("Accounts/Account-1/" + AccountDataFolders.settingsFileName).standardizedFileURL.path
+    let account = try XCTUnwrap(UserDefaults(suiteName: accountSettings))
+    defer { account.removePersistentDomain(forName: accountSettings) }
+    for (old, _) in LegacyNames.agentDefaults {
+      defaults.set("mac \(old)", forKey: old)
+      account.set("account \(old)", forKey: old)
+    }
+    migrate()
+    for (old, new) in LegacyNames.agentFiles {
+      XCTAssertNil(read(old.contains(".") ? old : old + "/auto.log"), old)
+      XCTAssertEqual(read(new.contains(".") ? new : new + "/auto.log"), "root", new)
+    }
+    XCTAssertEqual(read("Accounts/Account-1/DewAgent/undo/a"), "ann", "an account's folder too")
+    for (old, new) in LegacyNames.agentDefaults {
+      XCTAssertEqual(defaults.string(forKey: new), "mac \(old)", new)
+      XCTAssertEqual(account.string(forKey: new), "account \(old)", new)
+      XCTAssertNil(defaults.object(forKey: old), old)
+      XCTAssertNil(account.object(forKey: old), old)
+    }
+    // The table names the keys the code reads now.
+    let keys: Set = [DewAgentSettings.Keys.model,
+                     DewAgentSettings.Keys.efforts,
+                     DewAgentSettings.Keys.setupUsed, DewAgentSettings.Keys.autoMode,
+                     DewAgentSettings.Keys.autoModeSeal, AIFeature.summaries.earlierKey!, DewAgentSignInSettings.autoAllowKey,
+                     DewAgentSignInSettings.autoAllowSealKey, DewAgentSignInSettings.autoOfferAnsweredKey,
+                     DewAgentSiteSettings.autoDecideKey, DewAgentSiteSettings.autoDecideSealKey]
+    XCTAssertTrue(keys.isSubset(of: Set(LegacyNames.agentDefaults.values)), "\(keys.subtracting(LegacyNames.agentDefaults.values))")
+  }
+
+  /// `value` as an earlier build's file has it: encoded now, then each name now written as its old one.
+  private func before<T: Encodable>(_ value: T, _ names: [String: String], encoder: JSONEncoder = JSONEncoder()) throws -> Data {
+    var text = String(decoding: try encoder.encode(value), as: UTF8.self)
+    for (old, new) in names { text = text.replacingOccurrences(of: "\"\(new)\"", with: "\"\(old)\"") }
+    return Data(text.utf8)
+  }
+
+  func testDewAgentsJSONFromBeforeTheRenameReadsWithItsNamesNow() throws {
+    let passwords = PasswordsSettings(importedPasswords: true, dewAgentNever: ["a"], dewAgentAlways: ["b"], dewAgentKept: ["c"])
+    let passwordsFile = root.appendingPathComponent("passwords.json")
+    let old = try before(passwords, LegacyNames.agentPasswordsKeys)
+    XCTAssertNotEqual(old, try JSONEncoder().encode(passwords), "written with the old keys")
+    try old.write(to: passwordsFile)
+    XCTAssertEqual(PasswordsSettings.load(passwordsFile), passwords, "the logins kept from Dew Agent stay kept")
+
+    let onboarding = OnboardingStateStore(userDataDirectory: root)
+    let state = OnboardingStateStore.State(completed: true, importEligibleForDewAgent: true, setUpWithDew: false)
+    try before(state, LegacyNames.agentOnboardingKeys).write(to: onboarding.url)
+    XCTAssertEqual(onboarding.load(), state)
+
+    var ledger = HintLedger()
+    ledger.records[HintID.askDew.rawValue] = HintRecord()
+    ledger.tour.step = .dewAgentSetup
+    ledger.tour.practiced = [.askDew]
+    let hintEncoder = JSONEncoder()
+    hintEncoder.dateEncodingStrategy = .secondsSince1970
+    let hints = HintStore(userDataDirectory: root)
+    try before(ledger, LegacyNames.agentHintNames, encoder: hintEncoder).write(to: hints.url)
+    XCTAssertEqual(hints.find(), .ledger(ledger), "Ask Dew's hint and the tour's place are where they were")
+
+    let event = JournalEvent(time: Date(timeIntervalSince1970: 100), kind: .dewAgentError, note: "x")
+    XCTAssertEqual(try JSONDecoder().decode(JournalEvent.self, from: before(event, LegacyNames.agentJournalKinds)), event)
+
+    let grant = AgentGrant(agentKey: AgentIdentity.dewAgent.key, agentName: "Dew Agent", site: "example.test", scope: .always, allowed: true)
+    let grantsFile = root.appendingPathComponent(AgentGrantStore.fileName)
+    try before([grant], [LegacyNames.agentID: AgentIdentity.dewAgent.key]).write(to: grantsFile)
+    XCTAssertTrue(AgentGrantStore(file: grantsFile, isAlive: { _ in true }).hasDewAgentAnswers, "its answers are still its own")
+
+    let unrelated = Data(#"{"note":"airy","n":1}"#.utf8)
+    XCTAssertEqual(LegacyNames.renamed(json: unrelated, LegacyNames.agentHintNames), unrelated, "nothing to rename: as it is")
+  }
+
+  /// What other Macs, the server and analytics read keeps its old value, spelled once in `LegacyNames`: the enums' raw
+  /// values are literals, so they're checked here.
+  func testDewAgentsValuesOnTheWireKeepTheirOldNames() throws {
+    let ids = [AgentThread.Kind.dewAgent.rawValue, AgentThread.TitleSource.dewAgent.rawValue, ButtonLayout.BuiltIn.dewAgent.rawValue,
+               DewSymbol.dewAgent.rawValue, AnalyticsActor.dewAgent.rawValue, DrawnSymbol.agentMaker, LiveSyncRecords.dewAgentID]
+    for id in ids { XCTAssertEqual(id, LegacyNames.agentID) }
+    XCTAssertEqual(DewSymbol.dewAgentFilled.rawValue, LegacyNames.agentFilledSymbol)
+    XCTAssertEqual(CommandID.setUpWithDew.rawValue, LegacyNames.setUpCommandID)
+  }
 }
+

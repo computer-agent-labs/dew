@@ -8,11 +8,12 @@ import Foundation
 /// the person turns it off (the token is deleted) or on again (a new token): it can't be replayed.
 public struct DewAgentAutoModeSeal: Sendable {
   let store: any DewTokenStore
-  /// What the seal is on: auto mode's (`dewAgentAutoMode`), or Dew Agent coordinating the person's agents
-  /// (`DewAgentHubSettings.coordinate`), each with its own token, so one's digest never stands for the other's.
+  /// What the seal is on: auto mode's, or Dew Agent coordinating the person's agents (`DewAgentHubSettings.coordinate`),
+  /// each with its own token, so one's digest never stands for the other's. Kept from before Dew Agent's
+  /// rename (`LegacyNames.autoModeSeal`): a seal made then holds only with it.
   let purpose: String
 
-  public init(store: any DewTokenStore, purpose: String = "dewAgentAutoMode") { self.store = store; self.purpose = purpose }
+  public init(store: any DewTokenStore, purpose: String = LegacyNames.autoModeSeal.purpose) { self.store = store; self.purpose = purpose }
 
   func digest(_ token: String) -> String {
     Data(SHA256.hash(data: Data("\(purpose)=on:\(token)".utf8))).base64EncodedString()

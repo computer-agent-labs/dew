@@ -180,7 +180,8 @@ enum DewStorageMigration {
 
     // The keys in the old applets JSON: a property renamed in code keeps its key.
     enum CodingKeys: String, CodingKey {
-      case id, scope, url, title, overriddenTitle, faviconURL, lastAccessed, createdAt, originWorkspaceId, originPreviousTabId, originParentTabId, originPreviousSiblingId, dewAgentReport
+      case id, scope, url, title, overriddenTitle, faviconURL, lastAccessed, createdAt, originWorkspaceId, originPreviousTabId, originParentTabId, originPreviousSiblingId
+      case dewAgentReport = "dewAgentReport"
       case pinned = "locked"
       case pinnedURL = "lockedURL"
     }

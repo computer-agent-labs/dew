@@ -82,16 +82,17 @@ public enum AIFeature: String, CaseIterable, Sendable {
   }
 
   /// Its switch's key in the account's defaults, and its field in the synced Dew Agent settings record. Page Rename and
-  /// Magic Previews keep their earlier keys, so their choices carry over as they are.
+  /// Magic Previews keep their original keys, so their choices carry over as they are; Dew Agent's own are spelled
+  /// once (`LegacyNames.agentFeatureKeys`), as other Macs read them.
   public var key: String {
     switch self {
-    case .chat: return "dewAgentChat"
-    case .voice: return "dewAgentVoice"
-    case .files: return "dewAgentFiles"
-    case .agents: return "dewAgentHub"
+    case .chat: return LegacyNames.agentFeatureKeys.chat
+    case .voice: return LegacyNames.agentFeatureKeys.voice
+    case .files: return LegacyNames.agentFeatureKeys.files
+    case .agents: return LegacyNames.agentFeatureKeys.agents
     case .previews: return "magicPreviews"
-    case .summaries: return "dewAgentSummaries"
-    case .rewrite: return "dewAgentRewrite"
+    case .summaries: return LegacyNames.agentFeatureKeys.summaries
+    case .rewrite: return LegacyNames.agentFeatureKeys.rewrite
     case .names: return "magicRename"
     case .tidyDownloads: return "tidyDownloads"
     case .tidyTabs: return "tidyTabs"

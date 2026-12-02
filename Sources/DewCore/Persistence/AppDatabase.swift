@@ -422,6 +422,16 @@ public struct AppDatabase: Sendable {
     m.registerMigration("v31-site-search-sync", foreignKeyChecks: .immediate) { db in
       try applyLearnedRecords(db, keys: siteSearchRecordKeys)
     }
+    // Dew Agent's report column on pages and favorites, and its run journals' table, under their names now: a database
+    // made by an earlier build has them under older names (`LegacyNames`), one made since under the new.
+    m.registerMigration("v32-dew-agent-names", foreignKeyChecks: .immediate) { db in
+      for table in ["tab", "applet"] where try db.columns(in: table).contains(where: { $0.name == LegacyNames.agentReportColumn }) {
+        try db.execute(sql: "ALTER TABLE \(table) RENAME COLUMN \(LegacyNames.agentReportColumn) TO dewAgentReport")
+      }
+      if try db.tableExists(LegacyNames.agentRunJournalTable), try !db.tableExists(AgentTables.runJournal) {
+        try db.execute(sql: "ALTER TABLE \(LegacyNames.agentRunJournalTable) RENAME TO \(AgentTables.runJournal)")
+      }
+    }
     return m
   }
 

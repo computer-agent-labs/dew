@@ -49,11 +49,54 @@ public enum LegacyNames {
   /// Dew Agent's name as people, models and saved chats write it (one spelling for every reader): search finds Dew
   /// Agent's commands and Help by it, lower cased.
   public static let agentName = "Dew Agent"
-  /// Its id where other Macs and the server read it: the synced AI settings record, a drawn symbol's maker, a thread's
-  /// kind, a button's token, the sparkle symbol, a review's kind.
+  // Values other Macs, the server or analytics read. Each has one name here and one in the code; enum raw values can
+  // only be literals, so `LegacyNamesTests` checks those match.
+
+  /// Dew Agent's id: the synced AI settings record's (`LiveSyncRecords.dewAgentID`), a thread's kind and title source
+  /// (`AgentThread.Kind.dewAgent`, `AgentThread.TitleSource.dewAgent`), a button's token (`ButtonLayout.BuiltIn.dewAgent`),
+  /// the sparkle symbol's name (`DewSymbol.dewAgent`), a drawn symbol's maker (`DrawnSymbol.agentMaker`), a review's
+  /// kind (`DewAgentReviewEntry.dewAgent`) and analytics' actor (`AnalyticsActor.dewAgent`).
   public static let agentID = "dewAgent"
+  /// The filled sparkle's name (`DewSymbol.dewAgentFilled`), as icons store it.
+  public static let agentFilledSymbol = "dewAgent.filled"
+  /// The AI switches' fields in the synced AI settings record, and their settings keys (`AIFeature.key`).
+  public static let agentFeatureKeys = (chat: "dewAgentChat", voice: "dewAgentVoice", files: "dewAgentFiles",
+                                        agents: "dewAgentHub", summaries: "dewAgentSummaries",
+                                        rewrite: "dewAgentRewrite")
   /// Set Up with Dew's command id, as synced shortcuts and buttons name it (`CommandID.setUpWithDew`).
   public static let setUpCommandID = "setUpWithDew"
   /// Commands' older ids and titles, lowercased, with their title now (`DewAgentChat.commandWords`, `dew command`).
   public static let agentCommandTitles: [String: String] = [:]
+
+  // MARK: Dew Agent's own things on this Mac (a launch moves any under an older name: `LegacyNames.migrate`)
+
+  /// Its folder and files under an older name in the data root and in each account's folder, with their names now.
+  public static let agentFiles: [String: String] = [:]
+  /// Its settings under an older key in the Mac's defaults and each account's, with their keys now.
+  public static let agentDefaults: [String: String] = [:]
+  /// Auto mode's seals (`DewAgentAutoModeSeal`): each one's purpose, which is part of its digest, and its token's name
+  /// (a Keychain item, or a key file in the data root for automated runs).
+  public static let autoModeSeal = (purpose: "dewAgentAutoMode", token: "dew-agent-auto-mode")
+  public static let signInsSeal = (purpose: "dewAgentAutoSignIns", token: "dew-agent-auto-sign-ins")
+  public static let sitesSeal = (purpose: "dewAgentAutoSites", token: "dew-agent-auto-sites")
+
+  /// Names its JSON files kept under an older name, keys and values alike, with their names now
+  /// (`LegacyNames.renamed(json:_:)`). The password manager's settings (`passwords.json`).
+  public static let agentPasswordsKeys: [String: String] = [:]
+  /// Onboarding's state (`onboarding.json`).
+  public static let agentOnboardingKeys: [String: String] = [:]
+  /// The hints' ledger: a hint's id, the tour's steps, signals and anchors.
+  public static let agentHintNames: [String: String] = [:]
+  /// The flight journal's kinds of event for Dew Agent's errors (`JournalEvent.Kind.dewAgentError`).
+  public static let agentJournalKinds: [String: String] = [:]
+
+  /// The key of Dew Agent's thread in a notification (`AgentNotifications.dewAgentChatKey`).
+  public static let agentNotificationKey = "dewAgentChat"
+  /// Guide anchors under an older name, as a saved Help guide or an agent may name them (`UIAnchors.renamed`).
+  public static let agentAnchors: [String: String] = [:]
+
+  /// Its column and table in the Mac's database (`AppDatabase`), and the iOS app's model column.
+  public static let agentReportColumn = "dewAgentReport"
+  public static let agentRunJournalTable = "dewAgentRunJournal"
+  public static let iosAgentModelColumn = "dew_agent_model"
 }

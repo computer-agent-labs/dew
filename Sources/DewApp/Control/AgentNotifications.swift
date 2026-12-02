@@ -30,7 +30,8 @@ final class AgentNotifications: NSObject, UNUserNotificationCenterDelegate, @unc
     sharing.remove(delegate)
   }
 
-  /// A Dew Agent question's notification: the thread whose chat asks (`AgentThread.id`).
+  /// A Dew Agent question's notification: the thread whose chat asks (`AgentThread.id`). One posted before Dew Agent's
+  /// rename has it under `LegacyNames.agentNotificationKey`.
   static let dewAgentChatKey = "dewAgentChat"
   /// An outside agent's prompt's: its thread in the hub (`OutsideThreadLinks.show`).
   static let outsideThreadKey = "outsideThread"
@@ -66,7 +67,7 @@ final class AgentNotifications: NSObject, UNUserNotificationCenterDelegate, @unc
     let identifier = response.notification.request.identifier
     let userInfo = response.notification.request.content.userInfo
     let outside = (userInfo[Self.outsideThreadKey] as? String).flatMap(UUID.init(uuidString:))
-    let thread = (userInfo[Self.dewAgentChatKey] as? String).flatMap(UUID.init(uuidString:))
+    let thread = ((userInfo[Self.dewAgentChatKey] ?? userInfo[LegacyNames.agentNotificationKey]) as? String).flatMap(UUID.init(uuidString:))
     let tab = (userInfo["tab"] as? String).flatMap(UUID.init(uuidString:))
     let heldAsk = userInfo[Self.heldAskKey] as? String
     let target = AgentNotificationTarget(heldAsk: heldAsk, outsideThread: outside, dewAgentChat: thread, tab: tab)

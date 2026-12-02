@@ -44,7 +44,7 @@ extension AppDelegate {
 
   /// Where the key that seals auto mode's "on" lives (`DewAgentAutoModeSeal`): beside the session token, in the Keychain,
   /// or a file in the data root for automated runs and other servers.
-  static func autoModeSealStore(options: LaunchOptions) -> any DewTokenStore { sealStore(options: options, name: "dew-agent-auto-mode") }
+  static func autoModeSealStore(options: LaunchOptions) -> any DewTokenStore { sealStore(options: options, name: LegacyNames.autoModeSeal.token) }
 
   /// Where a seal's token is kept (`DewAgentAutoModeSeal`): the Keychain, or for automated and dev runs a file in the data
   /// root, as the session token is.
@@ -111,10 +111,10 @@ extension AppDelegate {
     backend.dewAgentSettings.installAutoModeSeal(DewAgentAutoModeSeal(store: Self.autoModeSealStore(options: options)))
     // Auto mode allowing sign-ins: the Mac's setting, as auto mode is, sealed with its own token.
     DewAgentSignInSettings.store = app.machineDefaults
-    DewAgentSignInSettings.installSeal(DewAgentAutoModeSeal(store: Self.sealStore(options: options, name: "dew-agent-auto-sign-ins"), purpose: "dewAgentAutoSignIns"))
+    DewAgentSignInSettings.installSeal(DewAgentAutoModeSeal(store: Self.sealStore(options: options, name: LegacyNames.signInsSeal.token), purpose: LegacyNames.signInsSeal.purpose))
     // Auto mode deciding sites: the Mac's setting too, with its own token.
     DewAgentSiteSettings.store = app.machineDefaults
-    DewAgentSiteSettings.installSeal(DewAgentAutoModeSeal(store: Self.sealStore(options: options, name: "dew-agent-auto-sites"), purpose: "dewAgentAutoSites"))
+    DewAgentSiteSettings.installSeal(DewAgentAutoModeSeal(store: Self.sealStore(options: options, name: LegacyNames.sitesSeal.token), purpose: LegacyNames.sitesSeal.purpose))
     // Only a build with Dew Agent asks about its auto mode.
     if AppExtras.isPresent { confirmAutoModeChangedOutside(app: app, backend: backend) }
     if let accountData = app.accountData {

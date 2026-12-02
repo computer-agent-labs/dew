@@ -119,8 +119,8 @@ public struct AgentThread: Identifiable, Equatable, Sendable {
               sourceIsPrivate: Bool? = nil) {
     self.id = id
     self.kind = kind
-    // Dew's own threads saved (or synced from a Mac) under an earlier name read as Dew
-    // Agent's.
+    // Dew's own threads saved (or synced from a Mac) under the name people write
+    // (`LegacyNames.agentName`) read as Dew Agent's.
     self.agentName = Self.agentName(agentName, kind: kind)
     self.title = title
     self.sourceWorkspaceID = sourceWorkspaceID

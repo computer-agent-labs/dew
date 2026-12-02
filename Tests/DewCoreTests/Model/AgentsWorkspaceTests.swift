@@ -131,9 +131,9 @@ final class AgentsWorkspaceTests: XCTestCase {
     XCTAssertTrue(library.currentWorkspace === home, "the window stays where it was")
   }
 
-  /// Dew Agent is Dew Agent: its threads saved before keep no "Dew Agent" in their chat's title once the hub
-  /// is put back, unless the person named it otherwise; an outside agent that happens to be called Dew Agent keeps its name.
-  func testThreadsSavedAsDewAgentReadAsDewAgent() throws {
+  /// The name a workspace was stored under is Dew Agent's: its saved threads keep no other name in their chat's title
+  /// once the hub is put back, unless the person named it otherwise; an outside agent that happens to have that name keeps it.
+  func testThreadsSavedUnderTheOldNameReadAsDewAgent() throws {
     var asked = thread(.idle)
     asked.title = "Fix login"
     let askedTab = try XCTUnwrap(actions.openAgentThread(asked))

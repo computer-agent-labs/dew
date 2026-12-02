@@ -286,8 +286,8 @@ public final class BrowserLibrary {
     return ws
   }
 
-  /// Dew Agent's older threads: their chat's title and their folder's name still
-  /// say "Dew Agent · <words>" (or "Dew Agent" for a chat not asked anything yet), the words maybe older than the thread's (a
+  /// Dew Agent's threads named under its old name (`AgentThread.formerOwnAgentName`): their chat's title and their folder's
+  /// name still say "<old name> · <words>" (or the old name alone for a chat not asked anything yet), the words maybe older than the thread's (a
   /// rename synced from a Mac on an older build); each takes the new name in front of the same words. A name the person
   /// typed without the old prefix stays.
   private func renameFormerOwnAgentTitles(in hub: Workspace) {

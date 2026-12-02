@@ -19,6 +19,15 @@ public struct JournalEvent: Codable, Sendable, Equatable {
     case slow
     /// The main thread froze (`note`: how long). Not in the sheet's summary of problems.
     case freeze
+
+    /// An event recorded before Dew Agent's rename reads as its kind now (`LegacyNames.agentJournalKinds`).
+    public init(from decoder: Decoder) throws {
+      let raw = try decoder.singleValueContainer().decode(String.self)
+      guard let kind = Self(rawValue: LegacyNames.agentJournalKinds[raw] ?? raw) else {
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No kind \(raw)"))
+      }
+      self = kind
+    }
   }
 
   public var time: Date

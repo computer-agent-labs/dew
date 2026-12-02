@@ -197,7 +197,8 @@ public struct HintStore: Sendable {
     }
     let decoder = JSONDecoder()
     decoder.dateDecodingStrategy = .secondsSince1970
-    if let ledger = try? decoder.decode(HintLedger.self, from: data) {
+    // A ledger from before Dew Agent's rename reads with its names now (`LegacyNames.agentHintNames`).
+    if let ledger = try? decoder.decode(HintLedger.self, from: LegacyNames.renamed(json: data, LegacyNames.agentHintNames)) {
       return ledger.schema <= HintLedger.currentSchema ? .ledger(ledger) : .newer
     }
     // Still JSON with a schema past this build's: a newer Dew's, whose other keys this build can't read.

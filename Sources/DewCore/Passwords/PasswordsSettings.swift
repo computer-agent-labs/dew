@@ -58,7 +58,10 @@ public struct PasswordsSettings: Codable, Equatable, Sendable {
   }
 
   public static func load(_ url: URL) -> PasswordsSettings {
-    (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(PasswordsSettings.self, from: $0) } ?? PasswordsSettings()
+    // A file from before Dew Agent's rename reads with its keys now (`LegacyNames.agentPasswordsKeys`).
+    (try? Data(contentsOf: url)).flatMap {
+      try? JSONDecoder().decode(PasswordsSettings.self, from: LegacyNames.renamed(json: $0, LegacyNames.agentPasswordsKeys))
+    } ?? PasswordsSettings()
   }
 
   public func save(to url: URL) {

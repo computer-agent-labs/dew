@@ -229,7 +229,7 @@ final class TopBarButton: NSView {
 
   private func updateImage(animated: Bool = false) {
     // A symbol's button reads as the symbol's own name ("Split View Horizontally Left"); one of Dew's own symbols
-    // (the `dew.sparkle` image) as its asset's name ("dew.sparkle": it had none in the axdump suite), unless its caller named it.
+    // (the sparkle, `DewSymbol.dewAgent`) as its raw value (it had none in the axdump suite), unless its caller named it.
     let spoken = SymbolImages.spokenName(symbol)
     if let name = spoken.name {
       setAccessibilityLabel(name)
