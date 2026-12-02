@@ -106,13 +106,13 @@ public enum DewPointerActions {
     .init("page-drag-to-workspace", how: "Drag a page onto another workspace",
           does: "Moves it there with its subpages: onto a workspace in the sidebar, or onto a workspace in All workspaces. With the workspace row, hold the page on the workspace's name a moment to open the row.",
           commands: [.moveMainPage, .showAllWorkspaces], keywords: "drag move page another workspace"),
-    .init("page-drag-lock", how: "Drag a page above the line in the sidebar",
+    .init("page-drag-pin", how: "Drag a page above the line in the sidebar",
           does: "Pins it; dragged below the line it's unpinned. (With the pinned section: Classic sidebar off.)",
           commands: [.pinMainPage], settings: ["classic-sidebar"], keywords: "drag pin unpin lock unlock page pinned locked section line"),
     .init("page-drag-split", how: "Drag a page to the right side of the window",
           does: "A drop area appears there; dropping it opens the page in split screen. A side page dropped on the main page moves to Main.",
           commands: [.sendToSideView], keywords: "drag split screen side page right"),
-    .init("page-drag-applets", how: "Drag a page onto the favorites",
+    .init("page-drag-favorites", how: "Drag a page onto the favorites",
           does: "Adds it to Favorites, at the top of the sidebar. With none yet, a drop area comes in there as you start dragging.",
           commands: [.addPageToFavorites], keywords: "drag favorite star applet"),
     .init("page-drag-new-workspace", how: "Drag a page onto the sidebar's +",
@@ -150,12 +150,12 @@ public enum DewPointerActions {
           does: "Folder Peek shows its pages, with a search field; click one to open it.", keywords: "hover folder peek pages closed"),
 
     // Pinned pages
-    .init("applet-drag", how: "Drag a favorite",
+    .init("favorite-drag", how: "Drag a favorite",
           does: "Moves it among the favorites; dragged onto the page list it becomes a page there.", keywords: "drag favorite applet reorder remove"),
     .init("setup-app-drag", how: "In Setup's Pick your favorites, drag an app onto a favorite's slot",
           does: "Picks it in that slot, as a click on it does; dragged onto another slot it moves there.",
           keywords: "setup onboarding pick favorites applets apps drag drop slot"),
-    .init("applet-menu", how: "Right-click a favorite",
+    .init("favorite-menu", how: "Right-click a favorite",
           does: "Remove from Favorites, Reload, Free or Copy Link.", keywords: "favorite applet menu context remove reload"),
 
     // Workspaces
