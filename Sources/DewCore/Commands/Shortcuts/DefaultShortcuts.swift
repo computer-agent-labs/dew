@@ -555,6 +555,9 @@ public enum DefaultShortcuts {
     (.findInPeek, .findText),
     (.zoomResetInPeek, .zoomReset),
     (.fitPageWidth, .fitPageWidth),
+    // DevTools for the Peek's page (⌥⌘I, ⌥⌘J), as Chrome's for the page in front.
+    (.showInspectorMain, .showInspectorMain),
+    (.showConsoleMain, .showConsoleMain),
   ]
 
   /// Peek-only commands whose shortcuts live in `popupMapping` (editable in Settings › Shortcuts, never matched in the

@@ -2062,6 +2062,27 @@ final class KeyEventPipelineTests: XCTestCase {
       XCTAssertEqual(context.log.last, "showDevToolsConsole(\(mini))", "\(snapshot.responder)")
     }
     XCTAssertEqual(pipeline.handleKeyDown(down("d"), snapshot: miniDevTools), .passThrough, "D in its DevTools isn't Done")
+
+    // A Peek over the page, in the main window or a mini-window: ⌥⌘I and ⌥⌘J are for the Peek's page, from that page
+    // and from DevTools docked in the Peek, not the page under it. A sign-in popup's page isn't inspected.
+    let peek = UUID()
+    context.popupModalTabID = peek
+    context.popupModalIsPeek = true
+    for window in [KeyboardFocusSnapshot.Window.main, .miniWindow(tabID: mini)] {
+      context.miniWindowTabID = window == .main ? nil : mini
+      for responder in [KeyboardFocusSnapshot.Responder.webContent(.primary), .devTools] {
+        let snapshot = KeyboardFocusSnapshot(window: window, responder: responder)
+        XCTAssertEqual(pipeline.handleKeyDown(down("i", [.command, .option]), snapshot: snapshot), .consume, "\(window) \(responder)")
+        XCTAssertEqual(context.log.last, "showDevTools(\(peek))", "\(window) \(responder)")
+        XCTAssertEqual(pipeline.handleKeyDown(down("j", [.command, .option]), snapshot: snapshot), .consume, "\(window) \(responder)")
+        XCTAssertEqual(context.log.last, "showDevToolsConsole(\(peek))", "\(window) \(responder)")
+      }
+    }
+    context.miniWindowTabID = nil
+    context.popupModalIsPeek = false
+    context.clearLog()
+    _ = pipeline.handleKeyDown(down("i", [.command, .option]), snapshot: KeyboardFocusSnapshot(window: .main, responder: .devTools))
+    XCTAssertFalse(context.log.contains { $0.hasPrefix("showDevTools") }, "not for a sign-in popup, nor the page under it")
   }
 
   func testPiPShortcutInHTMLFullscreenWindow() {

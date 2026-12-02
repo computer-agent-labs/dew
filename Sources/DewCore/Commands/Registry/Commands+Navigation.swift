@@ -245,15 +245,15 @@ extension Commands {
       }) { inv in if let id = inv.tabID(.activeTab) { inv.context.zoom(id, .zoomOut) } },
 
       CommandDefinition(.zoomReset, row: { env in
-        CommandRow(title: "Actual size", icon: .symbol("1.magnifyingglass"), disabled: Commands.pageToZoom(env.context) == nil, category: .webNavigation,
+        CommandRow(title: "Actual size", icon: .symbol("1.magnifyingglass"), disabled: Commands.pageInFront(env.context) == nil, category: .webNavigation,
                    keywords: "zoom reset 100% default page", priority: .low)
-      }) { inv in if let id = Commands.pageToZoom(inv) { inv.context.zoom(id, .reset) } },
+      }) { inv in if let id = Commands.pageInFront(inv) { inv.context.zoom(id, .reset) } },
 
       CommandDefinition(.fitPageWidth, row: { env in
-        let canFit = Commands.pageToZoom(env.context).map { env.context.canFitPageWidth($0) } ?? false
+        let canFit = Commands.pageInFront(env.context).map { env.context.canFitPageWidth($0) } ?? false
         return CommandRow(title: "Fit page width", icon: .symbol("arrow.left.and.right"), disabled: !canFit,
                           category: .webNavigation, keywords: "zoom sideways overflow", priority: .low)
-      }) { inv in if let id = Commands.pageToZoom(inv) { inv.context.fitPageWidth(id) } },
+      }) { inv in if let id = Commands.pageInFront(inv) { inv.context.fitPageWidth(id) } },
 
       CommandDefinition(.goBackInSideView, fixedRow: {
         CommandRow(title: "Go back in side page history", icon: .symbol("arrow.left.to.line.alt"), shiftOption: true, category: .webNavigation,

@@ -52,7 +52,7 @@ extension Commands {
         CommandRow(title: "Show inspector", icon: .symbol("eyeglasses"), disabled: env.context.primaryTabID == nil, category: .advanced,
                    keywords: "developer tools", priority: .low)
       }) { inv in
-        guard let tabID = inv.tabID(.activeTab) else { return }
+        guard let tabID = Commands.pageInFront(inv) else { return }
         inv.context.showDevTools(tabID)
       },
 
@@ -61,7 +61,7 @@ extension Commands {
         CommandRow(title: "Show console", icon: .symbol("terminal"), disabled: env.context.primaryTabID == nil, category: .advanced,
                    keywords: "developer tools devtools javascript log errors inspector", priority: .low)
       }) { inv in
-        guard let tabID = inv.tabID(.activeTab) else { return }
+        guard let tabID = Commands.pageInFront(inv) else { return }
         inv.context.showDevToolsConsole(tabID)
       },
 

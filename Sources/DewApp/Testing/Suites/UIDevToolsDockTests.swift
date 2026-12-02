@@ -95,8 +95,9 @@ extension UISuites {
       ctx.capture(w, "switch-3-back")
     }
 
+    // The link's mini-window must be the key window for ⌥⌘I there: Dew in front.
     s.test("devtools dock: a mini-window's page keeps its docked DevTools inside the mini-window",
-           timeout: 90, requires: [.shellDriver, .fixtures]) { ctx in
+           timeout: 90, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       try requireDock(ctx)
       let (d, w, a, b) = try await page(ctx, "Dock mini", n: "dock3")
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -132,6 +133,174 @@ extension UISuites {
         DewEngineBootstrap.devToolsDockFrames(lb)?.devTools == nil && DewEngineBootstrap.diagnostics(lb)["devToolsOpen"] as? Bool != true
       }
       try await ctx.env.ensureForeground(w)
+    }
+
+    // Found: ⌥⌘I and ⌥⌘J did nothing with a Peek in front (its keys had no DevTools, and the command took the page under
+    // it). They're the Peek's page's now, from that page and from DevTools docked in the Peek; Esc closes the Peek, its
+    // DevTools with it, and the page under it is as it was. Keys go through the pipeline with the window's own focus
+    // snapshot (what a real key there gets).
+    @MainActor func open(_ h: any BrowserHandle) -> Bool { DewEngineBootstrap.diagnostics(h)["devToolsOpen"] as? Bool == true }
+    @MainActor func docked(_ h: any BrowserHandle) -> Bool { DewEngineBootstrap.devToolsDockFrames(h)?.devTools != nil }
+    /// `key` (Esc for "\u{1B}") with `flags` as a real key-down and key-up in `window` reach the pipeline, with what has the
+    /// keyboard there now.
+    @MainActor func press(_ system: CommandSystem, _ key: Character, _ flags: NSEvent.ModifierFlags = [], in window: NSWindow) -> KeyDispatch {
+      let code = key == "\u{1B}" ? KeyCode.escape : USKeyLayout.keyCode(for: key) ?? 0
+      let now = ProcessInfo.processInfo.systemUptime
+      let mods = ShortcutModifiers(rawValue: flags.rawValue)
+      let snapshot = system.resolver.snapshot(for: window)
+      let dispatch = system.pipeline.handleKeyDown(KeyEvent(keyCode: code, modifiers: mods, characters: String(key), timestamp: now),
+                                                   snapshot: snapshot)
+      _ = system.pipeline.handleKeyUp(KeyEvent(keyCode: code, modifiers: mods, characters: String(key), timestamp: now + 0.05),
+                                      snapshot: snapshot)
+      return dispatch
+    }
+    /// The keyboard in `h`'s own view at `point` (its coordinates): its page, or DevTools docked beside it.
+    @MainActor func focus(_ ctx: E2EContext, _ h: any BrowserHandle, at point: NSPoint, in window: NSWindow) throws {
+      let hit = try ctx.unwrap(h.view.hitTest(h.view.convert(point, to: h.view.superview)), "a view at \(point)")
+      window.makeFirstResponder(hit)
+    }
+    @MainActor func focusPage(_ ctx: E2EContext, _ h: any BrowserHandle, in window: NSWindow) throws {
+      let page = DewEngineBootstrap.devToolsDockFrames(h)?.page ?? h.view.bounds
+      try focus(ctx, h, at: NSPoint(x: page.midX, y: page.midY), in: window)
+    }
+
+    s.test("devtools dock: ⌥⌘I and ⌥⌘J open DevTools for a Peek's page, docked in the Peek; Esc closes both",
+           timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      try requireDock(ctx)
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      let t = try await ctx.workspace(d, "Peek DevTools", tree: [("page", [])], urls: [try ctx.fixture("/popup/links.html")])
+      let tab = try ctx.unwrap(UUID(uuidString: t["page"]).flatMap { app.library.tab(withID: $0) }, "page")
+      try await ctx.clickRow(d, w, t["page"])
+      let b = try await ctx.readyBrowser(d, w, t["page"], fixtureReady: false)
+      let peekLinks = app.preferences.peekPinnedPageLinks
+      tab.pinned = true
+      tab.pinnedURL = tab.url
+      app.preferences.peekPinnedPageLinks = true
+      @MainActor func peek() -> (any BrowserHandle)? {
+        guard case .popup(let handle, _)? = app.cards.top, app.runtime.isPeek(handle) else { return nil }
+        return handle
+      }
+      ctx.onCleanup {
+        if let h = peek() { DewEngineBootstrap.closeDevTools(h); app.runtime.closePopup(h); app.cards.topList.dismissPopup(browserID: h.id) }
+        DewEngineBootstrap.closeDevTools(b)
+        tab.pinned = false
+        app.preferences.peekPinnedPageLinks = peekLinks
+      }
+
+      // 1. The Peek's page holding the keyboard: ⌥⌘I docks DevTools in the Peek, beside its page.
+      _ = try await ctx.js(b, "document.getElementById('blank').click(), 1", userGesture: true)
+      try await ctx.waitUntil("a Peek shows", timeout: 8) { peek() != nil }
+      let p = try ctx.unwrap(peek(), "the Peek")
+      try await ctx.waitUntil("its page loads", timeout: 10) { p.state.url?.path == "/popup/child.html" && !p.state.isLoading }
+      try await ctx.waitUntil("it opened", timeout: 3) { p.view.superview?.layer?.mask == nil }
+      ctx.expect(DewEngineBootstrap.setDevToolsDockSide(p, "bottom"), "docked at the bottom")
+      // A page just shown can turn down the keyboard for a moment: again until it takes it.
+      try await ctx.waitUntil("the Peek's page has the keyboard", timeout: 5, poll: 0.1) {
+        try? focusPage(ctx, p, in: w)
+        return system.resolver.snapshot(for: w).isWebContent && app.popupModalIsPeek
+      }
+      await ctx.sleep(0.5)
+      ctx.capture(w, "peek-1-before")
+      ctx.expectEqual(press(system, "i", [.command, .option], in: w), .consume, "⌥⌘I is Dew's over the Peek")
+      try await ctx.waitUntil("⌥⌘I docks DevTools in the Peek", timeout: 6, poll: 0.05) { docked(p) && p.view.window === w }
+      ctx.expect(!open(b), "the page under the Peek has no DevTools")
+      await ctx.sleep(1.5)
+      ctx.capture(w, "peek-2-devtools-docked")
+
+      // 2. From DevTools docked in the Peek, ⌥⌘I closes it, as in Chrome.
+      let f = try ctx.unwrap(DewEngineBootstrap.devToolsDockFrames(p), "the Peek's frames")
+      let tools = try ctx.unwrap(f.devTools, "DevTools' frame")
+      let below = p.view.isFlipped ? (f.page.maxY + tools.maxY) / 2 : (f.page.minY + tools.minY) / 2
+      try focus(ctx, p, at: NSPoint(x: tools.midX, y: below), in: w)
+      ctx.expectEqual(system.resolver.snapshot(for: w).responder, .devTools, "DevTools in the Peek has the keyboard")
+      ctx.expectEqual(press(system, "i", [.command, .option], in: w), .consume, "⌥⌘I in DevTools")
+      try await ctx.waitUntil("⌥⌘I again closes it", timeout: 6, poll: 0.05) { !docked(p) && !open(p) }
+      ctx.expect(peek() === p, "the Peek stays")
+      // The keyboard goes home on its own, to the Peek's page (design rule M12), not left on the window or the page
+      // under it.
+      let home = await ctx.poll(timeout: 3, interval: 0.05) {
+        system.resolver.snapshot(for: w).isWebContent && app.browserHandle(containing: w.firstResponder ?? w) === p
+      }
+      ctx.expect(home, "the keyboard is back on the Peek's page",
+                 "\(system.resolver.snapshot(for: w).responder), key \(w.isKeyWindow), active \(NSApp.isActive)")
+
+      // 3. ⌥⌘J from the Peek's page opens it again, on its Console.
+      try focusPage(ctx, p, in: w)
+      ctx.expectEqual(press(system, "j", [.command, .option], in: w), .consume, "⌥⌘J is Dew's over the Peek")
+      try await ctx.waitUntil("⌥⌘J docks DevTools in the Peek", timeout: 6, poll: 0.05) { docked(p) }
+      ctx.expect(!open(b), "still none for the page under it")
+      await ctx.sleep(1.5)
+      ctx.capture(w, "peek-3-console")
+
+      // 4. Esc from its page closes the Peek and its DevTools; no window of DevTools' own shows for it.
+      let windowsBefore = Set(NSApp.windows.map(ObjectIdentifier.init))
+      try focusPage(ctx, p, in: w)
+      ctx.expectEqual(press(system, "\u{1B}", in: w), .consume, "Esc closes the Peek")
+      try await ctx.waitUntil("the Peek closes, its DevTools with it", timeout: 6, poll: 0.1) { peek() == nil && !docked(p) }
+      await ctx.sleep(1)
+      ctx.expect(!NSApp.windows.contains { !windowsBefore.contains(ObjectIdentifier($0)) && $0.isVisible && $0.frame.width > 200 },
+                 "no DevTools window shows for the closed Peek")
+      ctx.expect(!open(b), "the page has no DevTools")
+
+      // 5. The page itself: ⌥⌘I is its own again.
+      ctx.expect(DewEngineBootstrap.setDevToolsDockSide(b, "bottom"), "the page's side")
+      try focusPage(ctx, b, in: w)
+      ctx.expectEqual(press(system, "i", [.command, .option], in: w), .consume, "⌥⌘I on the page")
+      try await ctx.waitUntil("⌥⌘I docks DevTools beside the page", timeout: 6, poll: 0.05) { docked(b) }
+      await ctx.sleep(1)
+      ctx.capture(w, "peek-4-page-devtools")
+    }
+
+    // A mini-window's Peek: its keys are the key mini-window's, so Dew is in front with the mini-window key.
+    s.test("devtools dock: ⌥⌘I and ⌥⌘J open DevTools for the Peek in a mini-window, docked in that Peek",
+           timeout: 90, requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
+      try requireDock(ctx)
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      let t = try await ctx.workspace(d, "Peek DevTools mini", tree: [("mini", [])], urls: [try ctx.fixture("/popup/links.html")])
+      let miniTab = try ctx.unwrap(UUID(uuidString: t["mini"]).flatMap { app.library.tab(withID: $0) }, "mini page")
+      try await ctx.clickRow(d, w, t["mini"])
+      let mb = try await ctx.readyBrowser(d, w, t["mini"], fixtureReady: false)
+      await d.e2eOpenMiniWindow(tabID: t["mini"])
+      try await ctx.waitUntil("mini-window open", timeout: 3) { d.e2eMiniWindow(tabID: t["mini"]) != nil }
+      let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: t["mini"]), "mini-window")
+      ctx.env.registerOwnWindow(mini)
+      let miniModals = try ctx.unwrap(app.effects.miniWindows.modals(for: miniTab.id), "the mini-window's cards")
+      @MainActor func peek() -> (any BrowserHandle)? {
+        guard case .popup(let handle, _)? = miniModals.current, app.runtime.isPeek(handle) else { return nil }
+        return handle
+      }
+      ctx.onCleanup {
+        if let h = peek() { DewEngineBootstrap.closeDevTools(h); app.runtime.closePopup(h); miniModals.dismissPopup(browserID: h.id) }
+        DewEngineBootstrap.closeDevTools(mb)
+        app.effects.miniWindows.close(tabID: miniTab.id)
+        try? await ctx.env.ensureForeground(w)
+      }
+      try await ctx.env.ensureForeground(mini)
+      try await ctx.waitUntil("its page is in the mini-window, key", timeout: 3) { mb.view.window === mini && mini.isKeyWindow }
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#plain", handle: mb), in: mini, modifiers: [.command, .option])
+      try await ctx.waitUntil("Peek shows in the mini-window", timeout: 6) { peek() != nil }
+      let p = try ctx.unwrap(peek(), "the mini-window's Peek")
+      try await ctx.waitUntil("its page loads", timeout: 10) { p.state.url?.path == "/popup/child.html" && !p.state.isLoading }
+      try await ctx.waitUntil("it opened", timeout: 3) { p.view.superview?.layer?.mask == nil && p.view.window === mini }
+      ctx.expect(DewEngineBootstrap.setDevToolsDockSide(p, "bottom"), "docked at the bottom")
+      try focusPage(ctx, p, in: mini)
+      ctx.expectEqual(press(system, "i", [.command, .option], in: mini), .consume, "⌥⌘I over the mini-window's Peek")
+      try await ctx.waitUntil("⌥⌘I docks DevTools in the mini-window's Peek", timeout: 6, poll: 0.05) { docked(p) && p.view.window === mini }
+      ctx.expect(!open(mb), "the mini-window's page has no DevTools")
+      await ctx.sleep(1.5)
+      ctx.capture(mini, "peek-mini-1-devtools")
+      try focusPage(ctx, p, in: mini)
+      ctx.expectEqual(press(system, "i", [.command, .option], in: mini), .consume, "⌥⌘I again")
+      try await ctx.waitUntil("and closes it", timeout: 6, poll: 0.05) { !docked(p) && !open(p) }
+      ctx.expectEqual(press(system, "j", [.command, .option], in: mini), .consume, "⌥⌘J over the mini-window's Peek")
+      try await ctx.waitUntil("⌥⌘J docks DevTools in it again", timeout: 6, poll: 0.05) { docked(p) }
+      ctx.expect(!open(mb), "still none for the mini-window's page")
+      await ctx.sleep(1.5)
+      ctx.capture(mini, "peek-mini-2-console")
     }
 
     // Guard: a link's mini-window page lives in its workspace (Junk drawer, or a rule's), so keys in it are its page's, with

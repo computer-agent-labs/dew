@@ -154,16 +154,16 @@ enum Commands {
     env.context.activeTabID == nil || env.context.popupModalTabID != nil
   }
 
-  /// Actual Size and Fit Page Width act on the visible page, including a Peek over it (only its temporary fit
-  /// there). Sign-in popups have their own commands.
-  static func pageToZoom(_ context: any CommandContext) -> UUID? {
+  /// The page in front: a Peek's over the page, else the active page (a key mini-window's). Actual Size and Fit Page Width
+  /// act on it (only a Peek's temporary fit there), and DevTools opens for it. Sign-in popups have their own commands.
+  static func pageInFront(_ context: any CommandContext) -> UUID? {
     if let popup = context.popupModalTabID { return context.popupModalIsPeek ? popup : nil }
     return context.activeTabID
   }
 
-  static func pageToZoom(_ invocation: CommandInvocation) -> UUID? {
+  static func pageInFront(_ invocation: CommandInvocation) -> UUID? {
     if invocation.target != nil { return invocation.tabID(.activeTab) }
-    return pageToZoom(invocation.context)
+    return pageInFront(invocation.context)
   }
 
   static func noTarget(_ env: CommandEnvironment, secondary: Bool, selectionAware: Bool = true) -> Bool {

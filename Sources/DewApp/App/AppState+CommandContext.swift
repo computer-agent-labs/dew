@@ -426,8 +426,11 @@ extension AppState: CommandContext {
   func setAudioMuted(_ tabID: UUID, muted: Bool) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.setAudioMuted(muted) }
   // A page with no workspace while it has a browser (a popup adopted before it's placed) is only the runtime's.
   func togglePictureInPicture(_ tabID: UUID) { (findTab(tabID) ?? runtime.anyTab(withID: tabID)).map(togglePictureInPicture(of:)) }
-  func showDevTools(_ tabID: UUID) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.toggleDevTools() }
-  func showDevToolsConsole(_ tabID: UUID) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.showDevToolsConsole() }
+  // A Peek's page has no tab: its popup id (`popupModalID`) finds it.
+  func showDevTools(_ tabID: UUID) { (findTab(tabID).flatMap { runtime.browser(for: $0) } ?? popupModalBrowser(id: tabID))?.toggleDevTools() }
+  func showDevToolsConsole(_ tabID: UUID) {
+    (findTab(tabID).flatMap { runtime.browser(for: $0) } ?? popupModalBrowser(id: tabID))?.showDevToolsConsole()
+  }
   func startAgentPick(_ tabID: UUID) {
     guard let tab = findTab(tabID) else { return }
     AppExtras.appChat?.startPick(tab, hiding: false, in: self)
