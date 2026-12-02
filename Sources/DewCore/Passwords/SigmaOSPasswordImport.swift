@@ -16,11 +16,16 @@ public enum SigmaOSPasswordImport {
   public static let helperBundleID = "com.sigmaos.passwords-export"
   public static let helperRelativePath = "Contents/Library/PasswordsExport.app"
 
-  /// Dew pins the helper to SigmaOS and its bundle id before launching it, so a binary swapped in at that path can't
-  /// stand in for it. The build and release also verify the committed artifact against its source;
-  /// this is the runtime belt-and-braces.
+  /// Dew pins the helper to SigmaOS's bundle id and Developer ID before launching it (and again on the live socket
+  /// peer), so a binary swapped in at that path can't stand in for it. The two Developer ID markers (intermediate +
+  /// leaf) require a Developer ID cert, not just the developer's team id — a SigmaOS Apple Development or Distribution
+  /// cert would satisfy `subject.OU` alone. The build and release also verify the signed helper against its
+  /// source; this is the runtime belt-and-braces.
   public static let helperRequirement =
-    "identifier \"\(helperBundleID)\" and anchor apple generic and certificate leaf[subject.OU] = \"R4ZAXU7N3C\""
+    "identifier \"\(helperBundleID)\" and anchor apple generic "
+    + "and certificate 1[field.1.2.840.113635.100.6.2.6] exists "
+    + "and certificate leaf[field.1.2.840.113635.100.6.1.13] exists "
+    + "and certificate leaf[subject.OU] = \"R4ZAXU7N3C\""
 
   /// One login as the helper sends it. The password is a secret, held only in memory on its way into `PasswordStore`.
   public struct HelperLogin: Decodable, Sendable {
@@ -69,7 +74,7 @@ public enum SigmaOSPasswordImport {
     // calm note, never an error.
     if found == 0 {
       return Summary(title: "No SigmaOS passwords found on this Mac",
-                     text: "They may be on the Mac where you used SigmaOS, or in your iCloud Keychain.", kind: .neutral)
+                     text: "They may be on the Mac where you used SigmaOS.", kind: .neutral)
     }
     // Every one was already here.
     if saved == 0, failed == 0 {

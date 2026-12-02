@@ -29,12 +29,16 @@ final class SigmaOSPasswordImportTests: XCTestCase {
     XCTAssertTrue(req.contains(#"identifier "com.sigmaos.passwords-export""#), req)
     XCTAssertTrue(req.contains("anchor apple generic"), req)
     XCTAssertTrue(req.contains(#"certificate leaf[subject.OU] = "R4ZAXU7N3C""#), req)
+    // Developer ID specifically, not just the team OU: a SigmaOS Apple Development or Distribution cert would satisfy
+    // subject.OU alone, so the intermediate + leaf Developer ID markers must both be pinned.
+    XCTAssertTrue(req.contains("certificate 1[field.1.2.840.113635.100.6.2.6] exists"), req)
+    XCTAssertTrue(req.contains("certificate leaf[field.1.2.840.113635.100.6.1.13] exists"), req)
   }
 
   func testSummaryNoneFoundIsCalmNotAnError() {
     let s = SigmaOSPasswordImport.summary(found: 0, saved: 0, kept: 0, failed: 0)
     XCTAssertEqual(s.title, "No SigmaOS passwords found on this Mac")
-    XCTAssertEqual(s.text, "They may be on the Mac where you used SigmaOS, or in your iCloud Keychain.")
+    XCTAssertEqual(s.text, "They may be on the Mac where you used SigmaOS.")
     XCTAssertEqual(s.kind, .neutral)
   }
 

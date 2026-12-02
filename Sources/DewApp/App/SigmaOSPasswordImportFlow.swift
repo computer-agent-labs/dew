@@ -1,3 +1,4 @@
+import AppKit
 import DewCore
 import GRDB
 
@@ -23,10 +24,12 @@ enum SigmaOSPasswordImportFlow {
 
   private static func run(app: AppState, presentation: Presentation) async {
     guard let passwords = app.passwords else { return }
-    // Dev copies and automated runs must never read the Mac's real SigmaOS keychain (the same rule that keeps the offer
-    // out of them). Only a real, production-identity Dew runs the helper; tests inject a result through
-    // `SigmaOSPasswordImporter.testOverride`.
-    guard SigmaOSPasswordImporter.testOverride != nil || LaunchOptions.isProductionIdentity else { return }
+    // Dev copies and automated runs must never read the Mac's real SigmaOS keychain: the same rule that keeps the
+    // "Bring over your SigmaOS data?" offer out of them (`LaunchOptions.offersSigmaOSData`, i.e. `!isDevOrTestLaunch`),
+    // so even an E2E, engine or mock-backend run of a production-signed build won't read it. Tests inject a result
+    // through `SigmaOSPasswordImporter.testOverride`.
+    guard SigmaOSPasswordImporter.testOverride != nil
+            || (NSApp.delegate as? AppDelegate)?.options.isDevOrTestLaunch == false else { return }
     // One Touch ID sheet before the helper runs, the same gate Dew uses to reveal or export a password. Cancelling backs
     // out: nothing is read.
     guard await passwords.authenticate(reason: "bring your SigmaOS passwords into Dew") else { return }
@@ -36,8 +39,11 @@ enum SigmaOSPasswordImportFlow {
     let outcome = await SigmaOSPasswordImporter.bringOver()
     app.toasts.dismiss(id: progressToastID)
 
-    if let error = outcome.error {
-      present(SigmaOSPasswordImport.Summary(title: "Couldn't bring over your SigmaOS passwords", text: error, kind: .failure),
+    if outcome.error != nil {
+      // One plain line, no "helper" jargon; the one step that fixes it (design rule K27) is the summary's "Try again" button, not a
+      // recital of the internal reason (`Outcome.error` still distinguishes a failure from "ran and found none").
+      present(SigmaOSPasswordImport.Summary(title: "Couldn't bring over your SigmaOS passwords",
+                                            text: "Dew couldn't read them from this Mac just now.", kind: .failure),
               app: app, presentation: presentation)
       return
     }
@@ -56,13 +62,21 @@ enum SigmaOSPasswordImportFlow {
     case .neutral: ("key", .accentAlt)
     case .failure: ("exclamationmark.triangle.fill", .failure)
     }
+    let isFailure = summary.kind == .failure
     switch presentation {
     case .toast:
-      app.toasts.post(Toast(title: summary.title, text: summary.text, icon: icon, iconColorRole: role))
+      // A failure toast carries the one step that fixes it (design rule K27): "Try again" re-runs the whole action.
+      let retry: Toast.Action? = isFailure
+        ? Toast.Action(title: "Try again", plain: true) { Task { @MainActor in await run(app: app, presentation: .toast) } }
+        : nil
+      app.toasts.post(Toast(title: summary.title, text: summary.text, icon: icon, iconColorRole: role, action: retry))
     case .modal(let env):
+      let buttons: [ModalButton] = isFailure
+        ? [ModalButton(title: "Try again", style: .mainAction) { Task { @MainActor in await run(app: app, presentation: .modal(env)) } },
+           ModalButton(title: "Done", style: .cancelAction) {}]
+        : [ModalButton(title: "Done", style: .mainAction) {}]
       env.modals.present(.sensitiveOperation(SensitiveOperation(
-        title: summary.title, message: summary.text, icon: .symbol(icon),
-        buttons: [ModalButton(title: "Done", style: .mainAction) {}])))
+        title: summary.title, message: summary.text, icon: .symbol(icon), buttons: buttons)))
     }
   }
 

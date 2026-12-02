@@ -58,7 +58,7 @@ enum SigmaOSPasswordImporter {
     do { try process.run() } catch { return Outcome(error: "The SigmaOS password helper wouldn't start.") }
     defer { if process.isRunning { process.terminate() } }
 
-    guard let payload = readPayload(socketPath: socketPath) else {
+    guard let payload = readPayload(socketPath: socketPath, expectedPID: process.processIdentifier) else {
       return Outcome(error: "The SigmaOS password helper didn't answer.")
     }
     process.waitUntilExit()
@@ -92,9 +92,35 @@ enum SigmaOSPasswordImporter {
     return SecStaticCodeCheckValidity(code, [], requirement) == errSecSuccess
   }
 
-  /// Connects to the helper's socket (it may still be binding, so retry briefly), reads the 8-byte big-endian length and
-  /// then that many bytes. Nil on any failure.
-  private static func readPayload(socketPath: String) -> Data? {
+  /// SOL_LOCAL socket options that identify a connected unix-domain peer (`<sys/un.h>`).
+  private static let localPeerPID: Int32 = 0x002    // LOCAL_PEERPID
+  private static let localPeerToken: Int32 = 0x006  // LOCAL_PEERTOKEN
+
+  /// The process answering on the socket is the helper Dew launched, and its running code satisfies the helper
+  /// requirement. Checking the file before launch isn't enough: a same-user process could win the race to bind the
+  /// socket path and feed Dew logins. The audit token covers the running process, not a file that may have been swapped.
+  private static func peerIsTrustedHelper(_ fd: Int32, expectedPID: pid_t) -> Bool {
+    var peerPID: pid_t = -1
+    var pidLen = socklen_t(MemoryLayout<pid_t>.size)
+    guard getsockopt(fd, SOL_LOCAL, localPeerPID, &peerPID, &pidLen) == 0, peerPID == expectedPID else { return false }
+
+    var token = audit_token_t()
+    var tokenLen = socklen_t(MemoryLayout<audit_token_t>.size)
+    guard withUnsafeMutablePointer(to: &token, { getsockopt(fd, SOL_LOCAL, localPeerToken, $0, &tokenLen) }) == 0
+    else { return false }
+    let tokenData = withUnsafeBytes(of: token) { Data($0) }
+    var code: SecCode?
+    guard SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributeAudit: tokenData] as CFDictionary, [], &code)
+            == errSecSuccess, let code else { return false }
+    var requirement: SecRequirement?
+    guard SecRequirementCreateWithString(SigmaOSPasswordImport.helperRequirement as CFString, [], &requirement)
+            == errSecSuccess, let requirement else { return false }
+    return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
+  }
+
+  /// Connects to the helper's socket (it may still be binding, so retry briefly), verifies the peer is the helper we
+  /// launched, reads the 8-byte big-endian length and then that many bytes. Nil on any failure.
+  private static func readPayload(socketPath: String, expectedPID: pid_t) -> Data? {
     let fd = socket(AF_UNIX, SOCK_STREAM, 0)
     guard fd >= 0 else { return nil }
     defer { close(fd) }
@@ -117,6 +143,12 @@ enum SigmaOSPasswordImporter {
       usleep(20_000)
     }
     guard connected else { return nil }
+
+    // A stuck helper must not hang Dew forever: time out recv (SO_RCVTIMEO works for recv, unlike accept()).
+    var rcvTimeout = timeval(tv_sec: 30, tv_usec: 0)
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &rcvTimeout, socklen_t(MemoryLayout<timeval>.size))
+    // Trust the peer only once: it is the process we launched and its running code is the pinned helper.
+    guard peerIsTrustedHelper(fd, expectedPID: expectedPID) else { return nil }
 
     guard let header = readExactly(fd, 8) else { return nil }
     let length = header.withUnsafeBytes { UInt64(bigEndian: $0.loadUnaligned(as: UInt64.self)) }
