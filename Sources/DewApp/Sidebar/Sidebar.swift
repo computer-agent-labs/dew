@@ -1191,6 +1191,8 @@ final class Sidebar: NSView {
     var o = CGPoint.zero
     if let swipeView {
       let end = nowPlaying.map { cardFrame($0).minY - 8 } ?? slotBottom(c)
+      // The row over the column ends where it does (a short window: its rows scroll inside).
+      app.workspaceRow.columnEnd = end
       let frame = CGRect(x: left, y: y, width: columnWidth, height: max(0, end - y))
       // Moved (docked ↔ floating): the title reports again, so the controller's row frame follows (it adds this origin).
       if swipeView.frame.origin != frame.origin { rowTitle?.needsLayout = true }

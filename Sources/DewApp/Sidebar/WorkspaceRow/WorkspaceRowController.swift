@@ -87,6 +87,11 @@ final class WorkspaceRowController {
   @ObservationIgnored weak var glyphAnchor: NSView?
   @ObservationIgnored weak var sidebarAnchor: NSView?
   @ObservationIgnored private var deferredTitle: (CGRect, CGRect, CGRect, CGRect)?
+  /// Where the sidebar's column ends (its coordinates): above the bottom row or the player card (`Sidebar`'s layout).
+  /// The row reaches no further down.
+  @ObservationIgnored var columnEnd: CGFloat = .greatestFiniteMagnitude {
+    didSet { if columnEnd != oldValue { refreshRowFrame() } }
+  }
 
   /// E2E posts its own events (the hardware's modifier state knows nothing of them).
   static let postedInput = TestLaunch.isE2E()
@@ -357,11 +362,17 @@ final class WorkspaceRowController {
     startPendingOpen()
   }
 
-  /// Under the title's pill, as tall as its tiles' rows (`WorkspaceGridPlan`).
+  /// Under the title's pill, as tall as its tiles' rows (`WorkspaceGridPlan`). In a short window it ends at the column's
+  /// end, one row and the next's peek tall at least, and its rows scroll inside (`WorkspaceRowView` scrolls the plan's
+  /// content in the height it gets): the list's six lines are taller than the grid's three rows (at the
+  /// smallest window the last lines hung past the window's bottom, out of reach).
   private func refreshRowFrame() {
     let title = titleFrame
-    let height = WorkspaceRowSlots.plan(app, width: title.width).height
-    let frame = CGRect(x: title.minX, y: title.maxY + Self.gap, width: title.width, height: height)
+    let plan = WorkspaceRowSlots.plan(app, width: title.width)
+    let top = title.maxY + Self.gap
+    let least = min(plan.height, plan.top + plan.pitch + plan.peekHeight)
+    let height = min(plan.height, max(least, columnEnd - top))
+    let frame = CGRect(x: title.minX, y: top, width: title.width, height: height)
     if frame != rowFrame {
       rowFrame = frame
       // Moved under a row that's out (a switch changed the applets' height), or taller or shorter: at once.

@@ -1120,6 +1120,49 @@ extension UISuites {
       }
     }
 
+    // The smallest window (380 pt tall): the list ends above the sidebar's bottom row, its lines scrolling inside, and the
+    // last line, current, opens wholly in view (six lines once hung past the window's bottom, the last out of reach).
+    s.test("workspace row list: in the smallest window it ends above the bottom row, and the last line opens in view",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
+      let row = try ctx.unwrap(app.workspaceRow, "row controller")
+      let layout = WorkspaceRowLayout.shared
+      let wasList = layout.isList
+      layout.isList = true
+      row.planChanged()
+      ctx.onCleanup { layout.isList = wasList; row.planChanged() }
+      let start = try ctx.unwrap(app.currentWorkspace, "a current workspace")
+      ctx.onCleanup { app.actions.goToWorkspace(start) }
+      for i in 0..<max(0, 9 - WorkspaceRowSlots.regular(app).count) {
+        let made = try await ctx.workspace(d, "Short \(i)", tree: [("s\(i)", [])])
+        ctx.onCleanup { await d.e2eDeleteWorkspace(id: made.ws) }
+      }
+      let size = w.contentLayoutRect.size
+      ctx.onCleanup { w.setContentSize(size) }
+      w.setContentSize(NSSize(width: size.width, height: Metrics.windowMinSize.height))
+      let last = try ctx.unwrap(WorkspaceRowSlots.regular(app).last, "the last workspace")
+      await d.e2eSelectWorkspace(id: last.id.uuidString)
+      try await ctx.waitUntil("on the last workspace", timeout: 3) { app.currentWorkspace === last }
+      await ctx.sleep(0.6)
+      row.iconClicked()
+      try await ctx.waitUntil("the row opens", timeout: 4) { row.isInteractive }
+      await ctx.sleep(0.6)
+      let view = try ctx.unwrap(row.view, "the row's view")
+      let rowRect = view.convert(view.bounds, to: nil)
+      let corner = try ctx.unwrap(E2EViewFrames.frame("sidebar.allWorkspaces", in: w), "All workspaces in the corner")
+      let plan = WorkspaceRowSlots.plan(app, width: row.rowFrame.width)
+      ctx.log("window \(w.contentLayoutRect.size), row \(rowRect), corner \(corner), the plan \(plan.height) pt, \(plan.allRows) lines")
+      ctx.expect(rowRect.height < plan.height - 0.5, "the row shorter than its six lines", "\(rowRect.height) of \(plan.height)")
+      ctx.expect(rowRect.minY >= corner.maxY - 0.5, "the row ends above the bottom row", "\(rowRect) over \(corner)")
+      let chip = try ctx.unwrap(rowTile(d, last.id.uuidString), "the last line")
+      ctx.expect(chip.height >= WorkspaceGridPlan.listCell - 0.5 && chip.minY >= rowRect.minY - 0.5,
+                 "the last line wholly in view", "\(chip) in \(rowRect)")
+      row.iconClicked()
+      try await ctx.waitUntil("the row closes", timeout: 4) { !row.isVisible }
+    }
+
     // The adaptive grid. Opened by the icon's own action, not a hover, so it runs with another app
     // in front.
     s.test("workspace row grid: many workspaces fill balanced rows 12 pt in from every side (no Junk drawer or Agent hub, no +: they're in the bottom bar), the current one's row scrolls into view",
