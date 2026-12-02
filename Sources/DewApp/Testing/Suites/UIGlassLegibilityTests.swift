@@ -510,11 +510,15 @@ extension UISuites {
       let view = try ctx.unwrap(row.view, "row view")
       ctx.onCleanup { row.view?.dripHeldAt = nil }
       let bands: [(CGFloat, CGFloat)] = [(0, 2), (2, 4), (4, 6), (6, 10)]
-      /// The mean luminance of each band outside each side of `r` (window, bottom-left), over the middle 60 % of that side.
-      @MainActor func strips(_ r: NSRect) throws -> [String: [Double]] {
+      /// The mean luminance of each band outside each side of `shape` (window, bottom-left), over the middle 60 % of that
+      /// side. The shape's bounds go out to whole device pixels first: a moving shape's edge falls part way into a pixel,
+      /// and a band reaching into that pixel reads the shape's own antialiased edge as a shadow.
+      @MainActor func strips(_ shape: NSRect) throws -> [String: [Double]] {
         let image = try ctx.unwrap(E2ECapture.windowImage(w), "window capture")
         let height = w.contentView?.bounds.height ?? w.frame.height
         let scale = CGFloat(image.width) / w.frame.width
+        let minX = floor(shape.minX * scale) / scale, minY = floor(shape.minY * scale) / scale
+        let r = NSRect(x: minX, y: minY, width: ceil(shape.maxX * scale) / scale - minX, height: ceil(shape.maxY * scale) / scale - minY)
         func mean(_ strip: NSRect) -> Double {
           // 2 pt bands are 2 px on a 1x screen: a mean reads from 1 px.
           guard let p = E2EGlassLegibility.Plane(image, strip, windowHeight: height, scale: scale, minPixels: 1),
