@@ -484,7 +484,8 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
     whenNeededGroup.isHidden = shown.whenNeeded.isEmpty
     hiddenSection.show(shown.layout.hiddenBuiltIns.filter { ButtonLayout.Place.bars.contains($0.defaultPlace) }, over: shown.overHidden, dragged: shown.draggedFromPanel)
     // The results.
-    let placedCommands = Set(ButtonLayout.Place.allCases.flatMap { shown.layout.items($0) })
+    // A command on page rows can still go on a bar (`Place.sharesButtons`): only the bars' count as placed.
+    let placedCommands = Set(ButtonLayout.Place.allCases.filter { $0.sharesButtons(with: .topBar) }.flatMap { shown.layout.items($0) })
     let ids = Set(shown.results.map(\.commandID))
     for (id, row) in rows where !ids.contains(id) {
       app.buttonEditing.setPanelItemProbe(row, present: false, for: .command(id))
@@ -547,7 +548,7 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
     let text = searchText
     if text.trimmingCharacters(in: .whitespaces).isEmpty {
       let layout = app.preferences.buttonLayout
-      let placed = Set(ButtonLayout.Place.allCases.flatMap { layout.items($0) })
+      let placed = Set(ButtonLayout.Place.allCases.filter { $0.sharesButtons(with: .topBar) }.flatMap { layout.items($0) })
       let ids = env.userCommands().map(\.id) + Self.suggested
       return ids.filter { !placed.contains(.command($0)) && !Self.builtInCommands.contains($0) }.compactMap { id in
         guard let row = env.row(id), !row.disabled || UserCommands.tweakID(of: id) != nil else { return nil }

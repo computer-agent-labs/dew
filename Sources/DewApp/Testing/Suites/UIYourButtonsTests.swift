@@ -1843,8 +1843,11 @@ extension UISuites {
       try await ctx.waitUntil("⋯ on the narrow row, without theirs", timeout: 3) {
         action("options", b) != nil && own(link, b) == nil && own(duplicate, b) == nil
       }
-      ctx.expectEqual(row(b)?.ownInMenuForTesting ?? [], [link, duplicate], "⋯'s menu lists them first")
-      let menu = TabRowMenu.items(for: try ctx.unwrap(app.library.tab(withID: b), "page b"), app: app, own: [link, duplicate])
+      // Duplicate page is the menu's own Duplicate: listed once.
+      ctx.expectEqual(row(b)?.ownInMenuForTesting ?? [], [link], "⋯'s menu lists theirs first, not one it lists already")
+      let menu = TabRowMenu.items(for: try ctx.unwrap(app.library.tab(withID: b), "page b"), app: app, own: row(b)?.ownInMenuForTesting ?? [])
+      let titles = menu.map(\.title)
+      ctx.expect(titles.filter { $0.hasPrefix("Duplicate") } == ["Duplicate"], "one Duplicate", "\(titles)")
       ctx.expect(menu.count > 2, "the menu has Dew's items after them")
       app.layout.leftPanelWidth = 300
 
@@ -2036,6 +2039,7 @@ extension UISuites {
       try await E2EWindowHelpers.click(ctx, sideDuplicate, in: w)
       try await ctx.waitUntil("the side page duplicated", timeout: 5) { count("c.html") == sideBefore + 1 }
       ctx.expectEqual(count("a.html"), mainBefore, "not the main page")
+      ctx.expect(workspace.tabs.filter { $0.url?.lastPathComponent == "c.html" }.allSatisfy(\.displayInSideView), "the copy in Side, with it")
       // Narrow: the side pill keeps its title and folds its own into its "…", which lists them and runs them on its page.
       var folded = false
       for width in stride(from: w.frame.width, through: 640, by: -40) {

@@ -42,6 +42,10 @@ public struct ButtonLayout: Hashable, Sendable {
     /// The places Customize Buttons shows and edits: the sidebar's other two are Dew Agent's and `dew buttons`' only.
     public static let bars: [Place] = [.topBar, .titleBar, .sidebar]
 
+    /// Whether a command's button here and one in `other` are the same button: a command is on one bar at most, and on
+    /// page rows once, so it can be on a bar and on every page's row too (Duplicate page in the title bar and on rows).
+    public func sharesButtons(with other: Place) -> Bool { (self == .pageRow) == (other == .pageRow) }
+
     public var title: String {
       switch self {
       case .topBar: return "Top bar"
@@ -370,7 +374,7 @@ public struct ButtonLayout: Hashable, Sendable {
     case home(BuiltIn)
     /// A space goes between two buttons: not first, last, or next to another space.
     case edge
-    /// A command's button is in one place at most: it's in that one already.
+    /// A command's button is on one bar at most, and on page rows once (`Place.sharesButtons`): it's in that one already.
     case already(Place)
     /// A page row takes only commands that act on one page (`PageCommands`): this one acts on the window or a workspace.
     case notOnePage(CommandID)
@@ -467,8 +471,9 @@ public struct ButtonLayout: Hashable, Sendable {
   public mutating func add(_ command: CommandID, to place: Place, counting: Counting = { _ in true },
                            actsOnPage: ActsOnPage = { PageCommands.acts($0) }) -> Bool {
     let item = Item.command(command)
+    // Once among the bars, and once on page rows (`Place.sharesButtons`).
     guard canAdd(to: place, counting: counting), place != .pageRow || actsOnPage(command),
-          !Place.allCases.contains(where: { items($0).contains(item) }) else { return false }
+          !Place.allCases.contains(where: { $0.sharesButtons(with: place) && items($0).contains(item) }) else { return false }
     update(place) { $0.append(item) }
     return true
   }
@@ -534,8 +539,10 @@ public struct ButtonLayout: Hashable, Sendable {
     // Another place's built-in on a page row: its command is the person's own there (`applying`), never the built-in.
     if case .builtIn(let b) = item, place == .pageRow, b.defaultPlace != .pageRow { return .notOnePage(b.command) }
     if item.isSpace, place == .pageRow { return .noSpace(place) }
-    // Added from outside the places (the editor's panel) while it's in one already: one button per command.
-    if item.isOwn, source == nil, let other = Place.allCases.first(where: { $0 != place && items($0).contains(item) }) {
+    // Added from outside the places (the editor's panel) while it's in one already: one button per command among the
+    // bars, and one on page rows (a command can be on a bar and on every page's row, `sharesButtons`).
+    if item.isOwn, source == nil,
+       let other = Place.allCases.first(where: { $0 != place && $0.sharesButtons(with: place) && items($0).contains(item) }) {
       return .already(other)
     }
     if case .command(let id) = item, counting(id), !items(place).contains(item), !canAdd(to: place, counting: counting) {
@@ -550,8 +557,10 @@ public struct ButtonLayout: Hashable, Sendable {
     }
     if let source, source != place { update(source) { $0.removeAll { $0 == item } } }
     if case .builtIn(let b) = item { removed.removeAll { $0 == b.rawValue } }
-    // A built-in and a command each in one place.
-    if !item.isSpace { for other in Place.allCases { update(other) { $0.removeAll { $0 == item } } } }
+    // A built-in in one place; a command in one bar, and on page rows once.
+    if !item.isSpace {
+      for other in Place.allCases where !item.isOwn || other.sharesButtons(with: place) { update(other) { $0.removeAll { $0 == item } } }
+    }
     update(place) { list in
       list.removeAll { $0 == item }
       let index = before.flatMap { list.firstIndex(of: $0) } ?? list.endIndex
@@ -600,8 +609,8 @@ public struct ButtonLayout: Hashable, Sendable {
     removed = removed.filter { BuiltIn(rawValue: $0)?.removable != false && !Self.retiredTokens.contains($0) && removedSet.insert($0).inserted }
     numberSpaces()
     var placed = Set(otherLists.values.joined().compactMap { BuiltIn(rawValue: $0) }.filter(\.removable))
-    // A command's button in one place only (the first's copy wins, as a built-in's).
-    var commands = Set<CommandID>()
+    // A command's button in one bar only (the first's copy wins, as a built-in's), and on page rows once.
+    var commands: [Bool: Set<CommandID>] = [:]
     for place in Place.allCases {
       var seen = Set<Item>()
       let list = items(place).filter { item in
@@ -611,7 +620,7 @@ public struct ButtonLayout: Hashable, Sendable {
           guard !removedSet.contains(b.rawValue), !b.staysHome || place == b.defaultPlace else { return false }
           return placed.insert(b).inserted
         case .command(let id):
-          return commands.insert(id).inserted
+          return commands[place == .pageRow, default: []].insert(id).inserted
         case .space, .unknown:
           return true
         }

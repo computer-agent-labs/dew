@@ -401,9 +401,11 @@ final class ButtonOverflowList: NSView, NSPopoverDelegate {
       if editing {
         rows.append(EditableRow(app: app, item: item, place: place, title: info.title, icon: info.icon) { [weak self] in self?.close() })
       } else {
-        let row = ButtonListRow(icon: info.icon, title: info.title, shortcut: info.shortcut)
+        // A side page's list: each read as run on that page (`BarButtons.onSidePage`).
+        let onSide = page != nil ? item.command.map { BarButtons.onSidePage($0, env: env) } : nil
+        let row = ButtonListRow(icon: info.icon, title: info.title, shortcut: onSide?.shortcut ?? info.shortcut)
         row.followPalette { [weak app] in app?.palette }
-        row.disabled = BarButtons.isDisabled(item, env: env)
+        row.disabled = onSide?.disabled ?? BarButtons.isDisabled(item, env: env)
         row.setAccessibilityIdentifier("buttonOverflow.\(item.token)")
         ViewAnchors.tag(row, "buttonOverflow.\(item.token)")
         row.action = { [weak self] in

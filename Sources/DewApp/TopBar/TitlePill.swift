@@ -29,7 +29,14 @@ import DewCore
 final class TitlePill: NSView {
   private let app: AppState
   let side: Bool
-  var tab: BrowserTab? { didSet { if tab !== oldValue { favicon.tab = tab; summary?.tab = tab; project.tab = tab; observe() } } }
+  var tab: BrowserTab? {
+    didSet {
+      guard tab !== oldValue else { return }
+      favicon.tab = tab; summary?.tab = tab; project.tab = tab; observe()
+      // The side pill's "…" open as another page comes into the pane: its rows run on that one.
+      if showsPageCommands { overflowList?.page = tab?.id }
+    }
+  }
   var ink: ToolbarInk? { didSet { if ink != oldValue { needsLayout = true } } }
 
   private let back = NavButton(forward: false)
@@ -395,10 +402,12 @@ final class TitlePill: NSView {
           app.commandSystem?.env.run(id)
         }
       }
-      ownTips[button] = ToolTip(on: made, app: app) { [weak app] in
+      ownTips[button] = ToolTip(on: made, app: app) { [weak app, side] in
         guard let app else { return [] }
         let env = app.commandSystem?.env
-        return [DewToolTip(BarButtons.title(.command(id), app: app), shortcut: env?.row(id).flatMap { env?.rowShortcutStrings(id, row: $0) } ?? [])]
+        // The side page's: its side twin's keys (Pin side page's), as its "…" lists them.
+        let shortcut = side ? BarButtons.onSidePage(id, env: env).shortcut : env?.row(id).flatMap { env?.rowShortcutStrings(id, row: $0) } ?? []
+        return [DewToolTip(BarButtons.title(.command(id), app: app), shortcut: shortcut)]
       }
       view = made
     case .space:
@@ -679,11 +688,11 @@ final class TitlePill: NSView {
       // The side page's pill: the person's own that act on one page (`PageCommands`), run on its page; they fold into
       // its "…" as the main pill's do.
       let env = app.commandSystem?.env
-      let ids = layout.sidePillCommands { [app] id in PageCommands.acts(id, library: app.library) && BarButtons.runs(id, app: app) }
+      // On or off by the side page, not the main one (`BarButtons.onSidePage`).
+      let ids = layout.sidePillCommands { [app] id in PageCommands.acts(id, library: app.library) && BarButtons.onSidePage(id, env: env).runs }
       for id in ids {
         s.running.insert(id)
-        let row = env?.row(id)
-        s.looks[.command(id)] = ButtonCluster.Look(icon: BarButtons.icon(id, row: row), enabled: !(row?.disabled ?? true))
+        s.looks[.command(id)] = ButtonCluster.Look(icon: BarButtons.icon(id, row: env?.row(id)), enabled: !BarButtons.onSidePage(id, env: env).disabled)
       }
       s.foldable = ids.map(ButtonLayout.Item.command)
     }

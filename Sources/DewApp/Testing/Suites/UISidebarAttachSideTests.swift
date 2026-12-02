@@ -182,6 +182,23 @@ extension UISuites {
       ctx.expect(UIAnchors.frame("tabRow.pairDone.\(t["A"])", in: w) == nil, "not A's")
       await ctx.sleep(0.3)
       ctx.capture(w, "pair-hover-side")
+      // A right-click on each half is that half's page's menu, as its ⋯ is: the side page's says Shift to Main area.
+      @MainActor func menuTitles(at point: NSPoint) -> [String] {
+        guard let content = w.contentView,
+              let event = NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [], timestamp: 0,
+                                             windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+        else { return [] }
+        var view = content.hitTest(point)
+        while let v = view {
+          if let menu = v.menu(for: event) { return menu.items.map(\.title) }
+          view = v.superview
+        }
+        return []
+      }
+      let sideMenu = menuTitles(at: NSPoint(x: pairRow.minX + pairRow.width * 0.75, y: pairRow.midY))
+      ctx.expect(sideMenu.contains("Shift to Main area"), "the side half's right-click: S's menu", "\(sideMenu)")
+      let mainMenu = menuTitles(at: NSPoint(x: pairRow.minX + pairRow.width * 0.25, y: pairRow.midY))
+      ctx.expect(mainMenu.contains("Shift to Side page"), "the main half's right-click: A's menu", "\(mainMenu)")
       try await ctx.waitUntil("the pair's card: A's, with S beside it", timeout: 4) { pairCardShows() }
       await ctx.sleep(0.6)
       ctx.capture(w, "pair-card")

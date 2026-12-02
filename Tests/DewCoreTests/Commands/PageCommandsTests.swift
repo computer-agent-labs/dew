@@ -6,18 +6,58 @@ import XCTest
 @MainActor
 final class PageCommandsTests: XCTestCase {
   func testEachActsOnTheNamedPageNotTheMainOne() throws {
+    var notNamed: [String] = []
     for id in PageCommands.dews.sorted(by: { $0.rawValue < $1.rawValue }) {
       let context = PreviewCommandContext.sample()
       let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
       let main = try XCTUnwrap(context.primaryTabID)
       let workspace = try XCTUnwrap(context.currentWorkspaceID)
-      let named = try XCTUnwrap(context.tabs.first { $0.workspaceID == workspace && $0.id != main && $0.url != nil }).id
+      let namedTab = try XCTUnwrap(context.tabs.first { $0.workspaceID == workspace && $0.id != main && $0.url != nil })
+      let named = namedTab.id
       context.shelfLibrary = Fixture.library()
       context.favoritable = [main, named]
+      // A modal it opens (Edit pinned URL's) names its page too.
+      var modals: [String] = []
+      env.modalPresented = { modal, _ in modals.append(String(describing: modal)) }
+      let savedBefore = Set(context.shelfLibrary?.unsortedPages.compactMap { $0.url?.absoluteString } ?? [])
       env.run(id, target: .page(named))
-      let log = context.log.joined(separator: "\n")
+      // And the pages it acted on whose log line doesn't name them, and what Save put in Unsorted.
+      let saved = (context.shelfLibrary?.unsortedPages.compactMap { $0.url?.absoluteString } ?? []).filter { !savedBefore.contains($0) }
+      let log = (context.log + modals + context.pagesActedOn.map(\.uuidString) + saved).joined(separator: "\n")
       XCTAssertFalse(log.contains(main.uuidString), "\(id.rawValue) acted on the main page: \(log)")
+      // What it did, it did to the named page: by its id, or (Copy link, Save) its address. Doing nothing counts (Done side
+      // subpages finds none under this page; Unpin side page on a page that isn't pinned only says so).
+      let onlyToasts = context.log.allSatisfy { $0.hasPrefix("toast:") } && modals.isEmpty && context.pagesActedOn.isEmpty && saved.isEmpty
+      let acted = onlyToasts || log.contains(named.uuidString) || namedTab.url.map { log.contains($0.absoluteString) } == true
+      if !acted { notNamed.append("\(id.rawValue): \(log)") }
     }
+    XCTAssertEqual(notNamed, [], "didn't act on the page named")
+  }
+
+  /// A main page's command's side twin (`sideTwins`, how the Side Page's pill reads its buttons) acts on a page too, and
+  /// is the side page's.
+  func testSideTwinsArePageCommandsForTheSidePage() {
+    for (main, side) in PageCommands.sideTwins {
+      XCTAssertTrue(PageCommands.dews.contains(main) && PageCommands.dews.contains(side), main.rawValue)
+      XCTAssertNil(PageCommands.sideTwins[side], "\(side.rawValue) is a side page's own")
+    }
+    XCTAssertTrue(PageCommands.mainOnly.isDisjoint(with: PageCommands.sideTwins.keys), "a twin runs on the side page")
+  }
+
+  /// Duplicate run on a Side page (its row's button, the Side Page's pill) copies it into Side, below it; run on the page
+  /// in front, as before, into Main.
+  func testDuplicateOnASidePageCopiesItIntoSide() throws {
+    let context = PreviewCommandContext.sample()
+    let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
+    let main = try XCTUnwrap(context.primaryTabID)
+    let workspace = try XCTUnwrap(context.currentWorkspaceID)
+    let i = try XCTUnwrap(context.tabs.firstIndex { $0.workspaceID == workspace && $0.id != main && $0.url != nil })
+    context.tabs[i].isInSideView = true
+    let side = context.tabs[i].id
+    env.run(.duplicateMainPage, target: .page(side))
+    XCTAssertEqual(context.log.last, "duplicateTab(\(side),side:true)")
+    env.run(.duplicateMainPage)
+    XCTAssertEqual(context.log.last, "duplicateTab(\(main),side:false)")
   }
 
   /// Dew Agent's page commands (aimed at a named page) are among them: one rule for what acts on a page.

@@ -63,7 +63,7 @@ extension DewCommands {
       }
       return place
     }
-    func after() throws -> ButtonLayout.Item? { try args[option: "after"].map { try buttonItem($0) } }
+    func after() throws -> ButtonLayout.Item? { try args[option: "after"].map { try buttonItem($0, place: try place("in")) } }
     func one(_ usage: String) throws -> String {
       guard !rest.isEmpty else { throw Failure("usage: dew buttons \(usage)", code: 2) }
       return rest.joined(separator: " ")
@@ -72,21 +72,26 @@ extension DewCommands {
     let edit: ButtonEdit
     switch verb {
     case "add":
-      let item = try buttonItem(try one("add <command> [--in \(places)] [--after <button>]"), adding: true)
-      edit = .add(item, in: try place("in"), after: try after())
+      let into = try place("in")
+      let item = try buttonItem(try one("add <command> [--in \(places)] [--after <button>]"), adding: true, place: into)
+      edit = .add(item, in: into, after: try after())
     case "hide", "remove":
       let name = try one("hide <button> [--in \(places)]")
-      if let part = sidebarPart(name) { edit = .hidePart(part) } else { edit = .hide(ButtonLayout.item(try buttonItem(name), for: try place("in"))) }
+      if let part = sidebarPart(name) { edit = .hidePart(part) } else {
+        let into = try place("in")
+        edit = .hide(ButtonLayout.item(try buttonItem(name, place: into), for: into), in: into)
+      }
     case "show":
       let name = try one("show <button> [--in \(places)] [--after <button>]")
       if let part = sidebarPart(name) {
         edit = .showPart(part)
       } else {
-        edit = .show(try buttonItem(name, adding: true), in: try place("in"), after: try after())
+        let into = try place("in")
+        edit = .show(try buttonItem(name, adding: true, place: into), in: into, after: try after())
       }
     case "move":
-      let item = try buttonItem(try one("move <button> --in \(places) [--after <button>]"))
       guard let into = try place("in") else { throw Failure("usage: dew buttons move <button> --in \(places) [--after <button>]", code: 2) }
+      let item = try buttonItem(try one("move <button> --in \(places) [--after <button>]"), place: into)
       edit = .move(item, in: into, after: try after())
     case "reset":
       edit = .reset
@@ -184,13 +189,20 @@ extension DewCommands {
 
   /// A button by name: a built-in ("downloads", "Side page"), "space", or a command (its id or title, as `dew run` takes
   /// it); a built-in's own command (Lazy Search, copy link…) is that built-in. `adding`: a command must be one that can be
-  /// a button here (the command bar offers it, as Customize Buttons's search does).
-  func buttonItem(_ text: String, adding: Bool = false) throws -> ButtonLayout.Item {
+  /// a button here (the command bar offers it, as Customize Buttons's search does). `place`: where it's for. On page rows
+  /// "pin", "done", "check", "options" and "more" are the row's own; elsewhere a command by that name comes first, and
+  /// the row's own only when no command has it, or (not adding) that command's button isn't anywhere.
+  func buttonItem(_ text: String, adding: Bool = false, place: ButtonLayout.Place? = nil) throws -> ButtonLayout.Item {
     let trimmed = text.trimmingCharacters(in: .whitespaces)
     if trimmed.lowercased() == "space" { return .newSpace }
-    if let b = ButtonLayout.BuiltIn.named(trimmed) { return .builtIn(b) }
+    if let b = ButtonLayout.BuiltIn.named(trimmed, onPageRow: place == .pageRow) { return .builtIn(b) }
+    let rowOwn = place == nil ? ButtonLayout.BuiltIn.named(trimmed, onPageRow: true) : nil
     let raw = trimmed.hasPrefix(ButtonLayout.Item.commandPrefix) ? String(trimmed.dropFirst(ButtonLayout.Item.commandPrefix.count)) : trimmed
-    let id = try command(raw)
+    let id: CommandID
+    do { id = try command(raw) } catch {
+      if let rowOwn { return .builtIn(rowOwn) }
+      throw error
+    }
     // A bar's built-in by its command; the sidebar rows' own (Clear, Tidy, New, the workspaces) are named by their names,
     // so their commands can be buttons of the person's anywhere else.
     if let b = ButtonLayout.BuiltIn.allCases.first(where: { $0.command == id && ButtonLayout.Place.bars.contains($0.defaultPlace) }) {
@@ -198,6 +210,7 @@ extension DewCommands {
     }
     let item = ButtonLayout.Item.command(id)
     let placed = ButtonLayout.Place.allCases.contains { (try? app.preferences.buttonLayout.items($0).contains(item)) == true }
+    if !adding, !placed, let rowOwn { return .builtIn(rowOwn) }
     if adding, !placed {
       let env = try env
       guard !id.rawValue.hasPrefix("doc."), id != .editButtons, env.row(id) != nil else {

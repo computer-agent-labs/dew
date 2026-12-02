@@ -1026,7 +1026,7 @@ final class CommandRegistryTests: XCTestCase {
     context.pageWidthFitAvailable = true
     XCTAssertTrue(env.isMenuCommandEnabled(.fitPageWidth))
     env.performMenuCommand(.fitPageWidth, keyEvent: nil)
-    XCTAssertEqual(context.log.last, "fitPageWidth")
+    XCTAssertEqual(context.log.last, "fitPageWidth(\(context.activeTabID!))")
     let ids: [CommandID] = [.zoomReset, .zoomIn, .zoomOut]
     XCTAssertEqual(view().items.prefix(3).map(\.kind), ids.map { .command($0) })
     XCTAssertEqual(view().items.prefix(3).map(\.shortcut), [Shortcut("0", .command), Shortcut("=", .command), Shortcut("-", .command)])
@@ -1050,7 +1050,7 @@ final class CommandRegistryTests: XCTestCase {
     context.popupModalIsPeek = true
     XCTAssertTrue(env.isMenuCommandEnabled(.fitPageWidth))
     env.performMenuCommand(.fitPageWidth, keyEvent: nil)
-    XCTAssertEqual(context.log.last, "fitPageWidth")
+    XCTAssertEqual(context.log.last, "fitPageWidth(\(context.tabs[1].id))", "the Peek's page")
     context.popupModalIsPeek = false
     context.popupModalTabID = nil
 

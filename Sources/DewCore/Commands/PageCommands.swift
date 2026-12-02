@@ -18,7 +18,7 @@ public enum PageCommands {
     .makeSubpage, .removeSubpage, .makeSideSubpage, .removeSideSubpage,
     .moveMainPageUp, .moveMainPageDown, .moveSidePageUp, .moveSidePageDown,
     .sendToSideView, .sendToMainView,
-    .zoomIn, .zoomOut, .zoomReset,
+    .zoomIn, .zoomOut, .zoomReset, .reloadPage, .printPage, .fitPageWidth,
     .togglePipInMainPage, .togglePipInSidePage,
     .addPageToFavorites, .savePage, .saveSidePage,
     .goBackToMainPinnedUrl, .goBackToSidePinnedUrl,
@@ -30,6 +30,22 @@ public enum PageCommands {
     .toggleMainPagePopOut, .toggleSidePagePopOut,
     .summarizeMainPage, .summarizeSidePage, .translatePage,
   ]
+
+  /// A main page's command's twin for the side page (Pin page, Pin side page): its row says how the command reads run on
+  /// the side page (on or off, its keys). None: one command for either page (Zoom in, Reload), or the person's own.
+  public static let sideTwins: [CommandID: CommandID] = [
+    .pinMainPage: .pinSidePage, .unpinMainPage: .unpinSidePage, .duplicateMainPage: .duplicateSidePage,
+    .makeSubpage: .makeSideSubpage, .removeSubpage: .removeSideSubpage,
+    .moveMainPageUp: .moveSidePageUp, .moveMainPageDown: .moveSidePageDown,
+    .togglePipInMainPage: .togglePipInSidePage, .savePage: .saveSidePage, .goBackToMainPinnedUrl: .goBackToSidePinnedUrl,
+    .doneMainPage: .doneSidePage, .doneMainSubPages: .doneSideSubPages, .copyLinkMainPage: .copyLinkSidePage,
+    .renameMainPage: .renameSidePage, .moveMainPage: .moveSidePage, .editPinnedUrl: .editSidePinnedUrl,
+    .toggleMainPagePopOut: .toggleSidePagePopOut, .summarizeMainPage: .summarizeSidePage,
+  ]
+
+  /// The ones with nothing to do on a side page: it's in Side already (Send page to side). The Side Page's pill leaves
+  /// them out.
+  public static let mainOnly: Set<CommandID> = [.sendToSideView]
 
   /// Whether `id` acts on one page: one of Dew's (`dews`), or one of the person's own that only asks Dew about the page
   /// (`recipe` finds a person's command's tweak; nil: not one of theirs).

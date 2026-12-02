@@ -34,8 +34,11 @@ struct PageRowLayout: Equatable {
 
   func shows(_ b: ButtonLayout.BuiltIn) -> Bool { items.contains(.builtIn(b)) }
 
-  /// The person's commands, in order (not yet checked for whether they can run here).
-  var commands: [CommandID] { items.compactMap { if case .command(let id) = $0 { id } else { nil } } }
+  /// The person's commands, in order, at most `maxOwnPageRowButtons` (a layout another build or a tweak wrote may have
+  /// more: kept, not drawn), not yet checked for whether they can run here.
+  var commands: [CommandID] {
+    Array(items.compactMap { if case .command(let id) = $0 { id } else { nil } }.prefix(ButtonLayout.maxOwnPageRowButtons))
+  }
 }
 
 @MainActor
@@ -49,8 +52,12 @@ enum PageRowButtons {
     commands.filter { PageCommands.acts($0, library: app.library) && BarButtons.runs($0, app: app) }
   }
 
-  /// The person's own on page rows that a row draws now (`runnable`), from the window's preferences.
-  static func own(app: AppState) -> [CommandID] { runnable(PageRowLayout(app.preferences.buttonLayout).commands, app: app) }
+  /// The person's own on page rows that a page's menu lists first (a pair's row has no room for them): those that can
+  /// run now (`runnable`), from the window's preferences, but not one the menu lists already (`notListed`).
+  static func menuOwn(app: AppState) -> [CommandID] { notListed(runnable(PageRowLayout(app.preferences.buttonLayout).commands, app: app)) }
+
+  /// Of `ids`, those the page's menu doesn't list already (`listedInMenu`): the person's own it lists first.
+  static func notListed(_ ids: [CommandID]) -> [CommandID] { ids.filter { !listedInMenu.contains($0) } }
 
   /// A command's glyph on the row (`BarButtons.rowGlyph`).
   static func glyph(_ id: CommandID, app: AppState) -> IconSpec { BarButtons.rowGlyph(.command(id), app: app) }
@@ -70,8 +77,18 @@ enum PageRowButtons {
     app.commandSystem?.env.run(id, target: .page(page.id), source: .button)
   }
 
+  /// The page commands whose job the page's menu already lists in its own list (Mark as done, Pin, Rename, Indent,
+  /// Duplicate, Shift to Side page, Open in mini-window): folded there, they'd be that item twice. A submenu's (Share's
+  /// Copy link, Pinned URL's) aren't: as a button folded to the top, they're one step nearer.
+  static let listedInMenu: Set<CommandID> = [
+    .doneMainPage, .doneSidePage, .pinMainPage, .unpinMainPage, .pinSidePage, .unpinSidePage,
+    .renameMainPage, .renameSidePage, .makeSubpage, .removeSubpage, .makeSideSubpage, .removeSideSubpage,
+    .duplicateMainPage, .duplicateSidePage, .sendToSideView, .sendToMainView,
+    .toggleMainPagePopOut, .toggleSidePagePopOut,
+  ]
+
   /// The person's own for `page`, at the top of its menu (with a divider after them): a narrow row's that folded, or a
-  /// pair's row's (none: nothing).
+  /// pair's row's (none: nothing), as `menuOwn` and `TabRow`'s pick them (`notListed`).
   static func menuItems(_ ids: [CommandID], page: BrowserTab, app: AppState) -> [DewMenuItem] {
     guard !ids.isEmpty else { return [] }
     let items: [DewMenuItem] = ids.map { id in

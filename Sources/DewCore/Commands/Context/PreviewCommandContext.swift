@@ -223,10 +223,11 @@ public final class PreviewCommandContext: CommandContext {
   }
   public func setTabPinned(_ tabIDs: [UUID], pinned: Bool) {
     for id in tabIDs { if let i = tabs.firstIndex(where: { $0.id == id }) { tabs[i].isPinned = pinned } }
+    pagesActedOn += tabIDs
     record("setTabLocked(\(tabIDs.count),\(pinned))")
   }
   public func editPinnedURL(_ tabID: UUID, urlString: String) { record("editLockedURL(\(tabID),\(urlString))") }
-  public func goBackToPinnedURL(_ tabIDs: [UUID]) { record("goBackToLockedURL(\(tabIDs.count))") }
+  public func goBackToPinnedURL(_ tabIDs: [UUID]) { record("goBackToLockedURL(\(tabIDs))") }
   public func moveTab(_ tabID: UUID, toWorkspace workspaceID: UUID, stackUndo: Bool) {
     if let i = tabs.firstIndex(where: { $0.id == tabID }) { tabs[i].workspaceID = workspaceID }
     undoChangeCount += 1; stackFlags.append(stackUndo)
@@ -252,8 +253,8 @@ public final class PreviewCommandContext: CommandContext {
   public func startFind(_ tabID: UUID) { record("startFind(\(tabID))") }
   public var pageWidthFitAvailable = false
   public func canFitPageWidth(_ tabID: UUID) -> Bool { pageWidthFitAvailable }
-  public func fitPageWidth(_ tabID: UUID) { record("fitPageWidth") }
-  public func zoom(_ tabID: UUID, _ action: ZoomAction) { record("zoom(\(action))") }
+  public func fitPageWidth(_ tabID: UUID) { record("fitPageWidth(\(tabID))") }
+  public func zoom(_ tabID: UUID, _ action: ZoomAction) { pagesActedOn.append(tabID); record("zoom(\(action))") }
   public func setAudioMuted(_ tabID: UUID, muted: Bool) {
     if let i = tabs.firstIndex(where: { $0.id == tabID }) { tabs[i].isAudioMuted = muted }
     record("setAudioMuted(\(tabID),\(muted))")
@@ -299,6 +300,9 @@ public final class PreviewCommandContext: CommandContext {
   /// Tweaks (tests): the library user commands come from.
   public var tweakLibrary: BrowserLibrary?
   public var shelfLibrary: BrowserLibrary?
+  /// The pages a call acted on whose log line doesn't name them (pin, zoom, Dew's AI actions), in order: tests check a
+  /// command acted on the page it was given (`PageCommandsTests`).
+  public private(set) var pagesActedOn: [UUID] = []
   public func exportShelves() { record("exportShelves") }
   public func runAICommand(_ prompt: String, tabID: UUID?) { record("runAICommand(\(prompt))") }
   /// Whether the app takes a question from Lazy Search (tests: false is a refusal, signed out or the like).
@@ -479,7 +483,7 @@ public final class PreviewCommandContext: CommandContext {
   public var pasteboardChangeCount = 1
   public func pasteboardTextChangeCount() -> Int? { pasteboard == nil || pasteboardConcealed ? nil : pasteboardChangeCount }
   public func openURLExternally(_ url: URL) { record("openExternally(\(url.absoluteString))") }
-  public func performAIAction(_ action: AIAction, tabID: UUID?) { record("ai(\(action.rawValue))") }
+  public func performAIAction(_ action: AIAction, tabID: UUID?) { pagesActedOn += tabID.map { [$0] } ?? []; record("ai(\(action.rawValue))") }
   public func performBackendAction(_ action: BackendAction) { record("backend(\(action.rawValue))") }
   public func rewordPage(_ tabID: UUID?, prompt: String) { record("reword(\(tabID?.uuidString ?? "nil"),\(prompt))") }
   /// Canned omnibox answers per extension id.

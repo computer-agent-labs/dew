@@ -450,10 +450,10 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
       button.opensMenuOnMouseDown = true
       button.action = { [weak self] in
         guard let self, let more = self.moreButton else { return }
-        Menus.menu(TabRowMenu.items(for: self.side, app: self.app, own: PageRowButtons.own(app: self.app)))
+        Menus.menu(TabRowMenu.items(for: self.side, app: self.app, own: PageRowButtons.menuOwn(app: self.app)))
           .popUp(positioning: nil, at: CGPoint(x: 0, y: more.bounds.maxY + 2), in: more)
       }
-      button.opensMenu { [weak self] in self.map { TabRowMenu.items(for: $0.side, app: $0.app, own: PageRowButtons.own(app: $0.app)) } ?? [] }
+      button.opensMenu { [weak self] in self.map { TabRowMenu.items(for: $0.side, app: $0.app, own: PageRowButtons.menuOwn(app: $0.app)) } ?? [] }
     case .pin:
       let pin = PinToggle(drawOnly: drawOnly)
       button = pin
@@ -647,9 +647,11 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
     }
   }
 
-  /// The row's menu (`.contextMenu` on the whole row is the main page's; its ⋯ here is the side page's).
+  /// The side page's menu, as its ⋯ here opens it (the main half's is the main page's).
   // Pointer action: page-menu
-  override func menu(for event: NSEvent) -> NSMenu? { row?.menu(for: event) }
+  override func menu(for event: NSEvent) -> NSMenu? {
+    Menus.menu(TabRowMenu.items(for: side, app: app, own: PageRowButtons.menuOwn(app: app)))
+  }
 
   // MARK: Rename (the side page's, in this half)
 

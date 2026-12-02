@@ -214,6 +214,17 @@ extension BarButtons {
     guard case .command(let id) = item else { return false }
     return env?.row(id)?.disabled ?? true
   }
+
+  /// A command run on the side page (its pill's buttons, its "…"'s rows): read from its side twin's row
+  /// (`PageCommands.sideTwins`: Pin page reads as Pin side page, on or off by the side page, with its keys); with no
+  /// twin it acts on whatever page it's given, so it's on while it can run here, with its own keys. `runs` false: its
+  /// button doesn't show (no row, as `runs`; or nothing to do there, `PageCommands.mainOnly`).
+  static func onSidePage(_ id: CommandID, env: CommandEnvironment?) -> (runs: Bool, disabled: Bool, shortcut: [String]) {
+    guard let env, !PageCommands.mainOnly.contains(id) else { return (false, true, []) }
+    let read = PageCommands.sideTwins[id] ?? id
+    guard let row = env.row(read) else { return (false, true, []) }
+    return (true, read != id && row.disabled, env.rowShortcutStrings(read, row: row))
+  }
 }
 
 /// The person's icon for a built-in's command on that built-in's own button (`TopBarButton`, `PillIconButton`): drawn

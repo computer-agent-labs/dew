@@ -52,6 +52,7 @@ final class ButtonEditTests: XCTestCase {
     XCTAssertEqual(ButtonLayout.Place.named("my tabs"), .pageRow)
     XCTAssertEqual(ButtonLayout.Place.named("every page's row"), .pageRow)
     XCTAssertNil(ButtonLayout.Place.named("menu"))
+    for vague in ["page", "pages", "rows"] { XCTAssertNil(ButtonLayout.Place.named(vague), "\(vague): not every page's row") }
     XCTAssertEqual(ButtonLayout.Place.allCases.map(\.argument), ["top", "pill", "sidebar", "sidebar-bottom", "sidebar-actions", "page-row"])
     XCTAssertEqual(ButtonLayout.Place.bars, [.topBar, .titleBar, .sidebar], "Customize Buttons' places")
   }
@@ -74,10 +75,14 @@ final class ButtonEditTests: XCTestCase {
     XCTAssertNil(ButtonLayout.Part.named("Clear"))
     XCTAssertEqual(ButtonLayout.BuiltIn.named("the three dots"), .pageMenu)
     XCTAssertEqual(ButtonLayout.BuiltIn.named("Page options"), .pageMenu)
-    XCTAssertEqual(ButtonLayout.BuiltIn.named("pin"), .pagePin)
-    XCTAssertEqual(ButtonLayout.BuiltIn.named("checkmark"), .pageDone)
-    XCTAssertEqual(ButtonLayout.BuiltIn.named("Mark as done"), .pageDone)
-    XCTAssertNil(ButtonLayout.BuiltIn.named("pin page"), "a command, not the row's pin")
+    // The row's pin and ✓ by their short names only for page rows: elsewhere those are Pin page's and Mark as done's.
+    for (name, row) in [("pin", ButtonLayout.BuiltIn.pagePin), ("Pin", .pagePin), ("checkmark", .pageDone), ("Mark as done", .pageDone),
+                        ("done", .pageDone), ("check", .pageDone), ("more", .pageMenu), ("options", .pageMenu)] {
+      XCTAssertEqual(ButtonLayout.BuiltIn.named(name, onPageRow: true), row, name)
+      XCTAssertNil(ButtonLayout.BuiltIn.named(name), "\(name): a command's name first")
+    }
+    XCTAssertEqual(ButtonLayout.BuiltIn.named("pagePin"), .pagePin, "its id names it anywhere")
+    XCTAssertNil(ButtonLayout.BuiltIn.named("pin page", onPageRow: true), "a command, not the row's pin")
     XCTAssertEqual(ButtonLayout.Part.named("double-click to rename"), .renameHint)
     XCTAssertEqual(ButtonLayout.Part.named("the rename hint"), .renameHint)
   }
@@ -184,6 +189,24 @@ final class ButtonEditTests: XCTestCase {
                    "A page row's buttons act on that row's page, and Downloads doesn't: it can go in the top bar or the title bar.")
     var direct = ButtonLayout.standard
     XCTAssertEqual(direct.place(.builtIn(.copyLink), in: .pageRow), .notOnePage(.copyLinkMainPage), "never the built-in itself")
+    // A command on a bar and on page rows: adding it to one leaves the other's, hiding it "on page rows" takes only
+    // that one, hiding it with no place the bar's; a move takes it from where it was.
+    let dup = ButtonLayout.Item.command(.duplicateMainPage)
+    let onBar = try apply(.add(dup, in: .titleBar, after: nil)).layout
+    let both = try apply(.add(dup, in: .pageRow, after: nil), to: onBar)
+    XCTAssertEqual(both.summary, "Added duplicateMainPage to every page's row")
+    XCTAssertTrue(both.layout.titleBar.contains(dup))
+    XCTAssertTrue(both.layout.pageRow.contains(dup))
+    XCTAssertEqual(ButtonLayout(storage: both.layout.storage), both.layout, "both kept when read back")
+    XCTAssertEqual(problem(.add(dup, in: .pageRow, after: nil), on: both.layout)?.refused, false)
+    XCTAssertTrue(try apply(.add(dup, in: .topBar, after: nil), to: both.layout).layout.pageRow.contains(dup), "bar to bar")
+    XCTAssertEqual(try apply(.hide(dup, in: .pageRow), to: both.layout).layout, onBar)
+    XCTAssertEqual(try apply(.hide(dup), to: both.layout).layout.titleBar, ButtonLayout.standard.titleBar)
+    let rowFirst = try apply(.add(dup, in: .pageRow, after: nil)).layout
+    XCTAssertTrue(try apply(.add(dup, in: .titleBar, after: nil), to: rowFirst).layout.pageRow.contains(dup), "row kept")
+    let movedUp = try apply(.move(dup, in: .titleBar, after: nil), to: rowFirst).layout
+    XCTAssertFalse(movedUp.pageRow.contains(dup))
+    XCTAssertTrue(movedUp.titleBar.contains(dup))
   }
 
   func testAPageRowsOwnHideMoveAlongItAndComeBack() throws {

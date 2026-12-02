@@ -774,11 +774,13 @@ final class TabRow: NSView {
     shareButton?.setAccessibilityLabel(shown.sharing ? ScreenSharePicker.stopTitle : ScreenSharePicker.shareInsteadTitle)
     shareButton?.setAccessibilityIdentifier(shown.sharing ? "tabRow.screenShare.stop" : "tabRow.screenShare.instead")
     pinButton?.setAccessibilityLabel(shown.pinned ? "Unpin page" : "Pin page")
-    // The person's own that show: their icon as it is now (one they chose since), and `e2eFrame("tabRow.own.<command>.<page>")`.
+    // The person's own that show: their icon and name as they are now (one they chose or renamed since), and
+    // `e2eFrame("tabRow.own.<command>.<page>")`.
     for (id, button) in ownButtons {
       let frameID = "tabRow.own.\(id.rawValue).\(tab.id.uuidString)"
       if drawnOwn.contains(id) {
         button.iconSpec = PageRowButtons.glyph(id, app: app)
+        button.setAccessibilityLabel(PageRowButtons.title(id, app: app))
         ViewAnchors.tag(button, frameID)
       } else {
         ViewAnchors.untag(button, id: frameID)
@@ -890,7 +892,7 @@ final class TabRow: NSView {
   private var menuOwn: [CommandID] {
     let commands = shown.pageRow.commands
     guard !commands.isEmpty else { return [] }
-    return Array(PageRowButtons.runnable(commands, app: app).dropFirst(pairHalves ? 0 : ownFitCount))
+    return PageRowButtons.notListed(Array(PageRowButtons.runnable(commands, app: app).dropFirst(pairHalves ? 0 : ownFitCount)))
   }
 
   /// Tests: the person's own the page's menu lists first now (`menuOwn`).
@@ -903,7 +905,7 @@ final class TabRow: NSView {
     button.iconSpec = PageRowButtons.glyph(id, app: app)
     ownButtons[id] = button
     button.setAccessibilityLabel(PageRowButtons.title(id, app: app))
-    button.setAccessibilityIdentifier("tabRow.own")
+    button.setAccessibilityIdentifier("tabRow.own.\(id.rawValue)")
     button.action = { [weak self] in
       guard let self else { return }
       self.ownButtons[id]?.resetHover()
@@ -3084,7 +3086,12 @@ final class TabRow: NSView {
   /// The page's context menu (`TabRowMenuContent`).
   // Pointer action: page-menu
   override func menu(for event: NSEvent) -> NSMenu? {
-    Menus.menu(TabRowMenu.items(for: tab, app: app, own: menuOwn))
+    // A pair's row: past the pill's middle it's the side page's, as a click there is (`mouseUp`).
+    let point = convert(event.locationInWindow, from: nil)
+    if pairHalves, lastPill.map({ point.x >= $0.midX }) == true, let side = pairHalf?.side {
+      return Menus.menu(TabRowMenu.items(for: side, app: app, own: PageRowButtons.menuOwn(app: app)))
+    }
+    return Menus.menu(TabRowMenu.items(for: tab, app: app, own: menuOwn))
   }
 
   // Pointer action: page-double-click, page-command-click, page-shift-click

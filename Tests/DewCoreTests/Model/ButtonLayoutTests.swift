@@ -91,6 +91,11 @@ final class ButtonLayoutTests: XCTestCase {
     XCTAssertTrue(layout.add(copyLink, to: .pageRow))
     XCTAssertTrue(layout.add(.renameMainPage, to: .pageRow))
     XCTAssertFalse(layout.add(.duplicateMainPage, to: .pageRow), "2 of the person's own")
+    // On page rows and a bar, but on one bar only.
+    var both = layout
+    XCTAssertTrue(both.add(copyLink, to: .topBar), "on page rows and on a bar")
+    XCTAssertFalse(both.add(copyLink, to: .titleBar), "one bar only")
+    XCTAssertTrue(both.pageRow.contains(.command(copyLink)) && both.topBar.contains(.command(copyLink)))
     XCTAssertEqual(layout.place(.space(0), in: .pageRow, before: .builtIn(.pagePin)), .noSpace(.pageRow))
     XCTAssertEqual(layout.place(.builtIn(.pageMenu), in: .pageRow, before: .builtIn(.pageDone)), .fixed(.pageMenu))
     XCTAssertEqual(layout.place(.builtIn(.pagePin), in: .topBar), .home(.pagePin))

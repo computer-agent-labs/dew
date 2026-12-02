@@ -9,8 +9,9 @@ public enum ButtonEdit: Equatable, Sendable {
   /// (nil: at the end). A built-in that's hidden is shown there; a button already on another bar moves there (no place:
   /// it stays where it is).
   case add(ButtonLayout.Item, in: ButtonLayout.Place?, after: ButtonLayout.Item?)
-  /// A built-in into Hidden; a command or a space off its bar.
-  case hide(ButtonLayout.Item)
+  /// A built-in into Hidden; a command or a space off its bar (`in`: off page rows or a bar, for a command on both;
+  /// nil: a bar's first, else page rows').
+  case hide(ButtonLayout.Item, in: ButtonLayout.Place? = nil)
   /// A hidden built-in back where it goes by default (or into `in`, after `after`); a command as `add`.
   case show(ButtonLayout.Item, in: ButtonLayout.Place?, after: ButtonLayout.Item?)
   /// A button already on a bar into `in`, after `after` (nil: at the end).
@@ -78,9 +79,7 @@ extension ButtonLayout.Place {
     case "sidebaractions", "actions", "aboveyourpages", "abovethepages", "abovepages", "rowaboveyourpages", "nexttoclear",
          "clearrow", "clearline":
       return .sidebarActions
-    case "pagerow", "pagerows", "page", "pages", "tab", "tabs", "tabrow", "tabrows", "everypagesrow", "eachpagesrow", "everypagerow",
-         "eachpagerow", "pagesrows", "pagesrow", "rowsofpages", "rowsofmypages", "myrows", "mytabs", "mypages", "pageline", "pagelines",
-         "rows", "pagesinthesidebar", "tabsinthesidebar":
+    case "pagerow", "pagerows", "tabs", "tabrows", "everypagesrow", "mytabs", "mypages":
       return .pageRow
     default: return nil
     }
@@ -129,9 +128,16 @@ extension ButtonLayout.Place {
 
 extension ButtonLayout.BuiltIn {
   /// A built-in by its id or its name ("splitScreen", "Side page"), or a name people use for it ("split screen").
-  public static func named(_ text: String) -> ButtonLayout.BuiltIn? {
-    let key = text.lowercased().filter { $0.isLetter }
-    if let b = allCases.first(where: { $0.rawValue.lowercased() == key || $0.title.lowercased().filter(\.isLetter) == key }) { return b }
+  /// `onPageRow`: the name is for every page's row (`--in page-row`), where "pin", "done", "check", "options" and "more"
+  /// are the row's own; anywhere else those are commands' names first (Pin page, Mark as done), and only ⋯'s names that
+  /// no command has ("the three dots", "Page options") and the row's own ids name them.
+  public static func named(_ text: String, onPageRow: Bool = false) -> ButtonLayout.BuiltIn? {
+    var key = text.lowercased().filter { $0.isLetter }
+    // "the pin", "the three dots".
+    if key.hasPrefix("the"), key.count > 3, named(String(key.dropFirst(3)), onPageRow: onPageRow) != nil { key.removeFirst(3) }
+    if let b = allCases.first(where: { $0.rawValue.lowercased() == key }) { return b }
+    let rowOwn: Set<ButtonLayout.BuiltIn> = [.pagePin, .pageDone]
+    if let b = allCases.first(where: { (onPageRow || !rowOwn.contains($0)) && $0.title.lowercased().filter(\.isLetter) == key }) { return b }
     switch key {
     case "focus": return .focusMode
     case "dewagent", "assistant": return .dewAgent
@@ -147,13 +153,17 @@ extension ButtonLayout.BuiltIn {
     case "plus", "create", "newbutton", "newmenu", "createbutton", "createmenu": return .create
     case "broom", "organize", "tidybutton": return .tidy
     case "clearbutton", "cleanup": return .clear
-    case "options", "pagemenu", "pagesmenu", "more", "moreoptions", "dots", "threedots", "thethreedots", "ellipsis", "morebutton",
-         "optionsbutton", "pageoptionsbutton", "dotsbutton", "threedotsbutton":
+    case "pagemenu", "dots", "threedots", "ellipsis":
       return .pageMenu
-    case "pin", "pinbutton", "pagepin", "pinicon", "pinmark", "thepin", "pushpin":
+    default: break
+    }
+    guard onPageRow else { return nil }
+    switch key {
+    case "options", "more":
+      return .pageMenu
+    case "pin", "pinbutton":
       return .pagePin
-    case "done", "donebutton", "markdone", "markasdonebutton", "check", "checkmark", "checkbutton", "checkmarkbutton", "tick",
-         "tickbutton", "thecheckmark", "thecheck":
+    case "done", "donebutton", "check", "checkmark", "tick":
       return .pageDone
     default: return nil
     }
@@ -163,7 +173,9 @@ extension ButtonLayout.BuiltIn {
 extension ButtonLayout.Part {
   /// A part by its id or name, or a name people use for it ("the favorites box", "New Page").
   public static func named(_ text: String) -> ButtonLayout.Part? {
-    let key = text.lowercased().filter { $0.isLetter }
+    var key = text.lowercased().filter { $0.isLetter }
+    // "the rename hint".
+    if key.hasPrefix("the"), key.count > 3, named(String(key.dropFirst(3))) != nil { key.removeFirst(3) }
     if let part = allCases.first(where: { $0.rawValue.lowercased() == key || $0.title.lowercased().filter(\.isLetter) == key }) { return part }
     switch key {
     case "addfavorite", "favorites", "favoritesbox", "addbox", "addfavoritesbox", "theaddfavoritesbox", "thefavoritesbox",
@@ -171,9 +183,7 @@ extension ButtonLayout.Part {
       return .addFavorites
     case "newpage", "thenewpagerow", "newpagebutton", "newpageline", "newtabrow", "newtab":
       return .newPageRow
-    case "renamehint", "therenamehint", "doubleclicktorename", "renamenudge", "renametip", "renamelabel",
-         "renamecaption", "doubleclicktorenamehint", "doubleclicktorenametext", "renametext", "renameprompt", "therenamenudge",
-         "therenametip", "therenametext":
+    case "renamehint", "doubleclicktorename", "renametip":
       return .renameHint
     default: return nil
     }
@@ -230,7 +240,14 @@ extension ButtonLayout {
                        actsOnPage: ActsOnPage = { PageCommands.acts($0) }) throws -> ButtonEditResult {
     var layout = self
     func name(_ item: Item) -> String { item.isSpace ? "A space" : title(item) }
-    func current(_ item: Item) -> Place? { item.isSpace ? nil : Place.allCases.first { items($0).contains(item) } }
+    /// Where `item` is: for `place`, among the places that share its buttons (a command can be on a bar and on page
+    /// rows); nil place, a bar's first, else page rows.
+    func current(_ item: Item, near place: Place? = nil) -> Place? {
+      guard !item.isSpace else { return nil }
+      let found = Place.allCases.filter { items($0).contains(item) }
+      if let place { return found.first { $0.sharesButtons(with: place) } }
+      return found.first { $0 != .pageRow } ?? found.first
+    }
     /// The button `after` is followed by in `place` (nil: `after` is last, or none was named).
     /// The row above the pages takes a button at its start, left of Tidy, when none was named; a page row just before ⋯.
     func before(_ after: Item?, in place: Place) throws -> Item? {
@@ -268,16 +285,17 @@ extension ButtonLayout {
       case .noSpace: return ButtonEditProblem("Page rows have no room for a space.")
       }
     }
-    /// Into `place` before `before`, from wherever it is.
-    func put(_ item: Item, in place: Place, before: Item?) throws {
-      if let refusal = layout.place(item, in: place, before: before, from: current(item), counting: counting, actsOnPage: actsOnPage) {
+    /// Into `place` before `before`, from where it is near there (a move names where from: `from`).
+    func put(_ item: Item, in place: Place, before: Item?, from: Place? = nil) throws {
+      let source = from ?? current(item, near: place)
+      if let refusal = layout.place(item, in: place, before: before, from: source, counting: counting, actsOnPage: actsOnPage) {
         throw explain(refusal, item)
       }
     }
     /// A button on a bar into `place` after `after` (nil: at the end): `move`, and `add` or `show` of one already on a bar.
-    func moved(_ item: Item, to place: Place, after: Item?) throws -> ButtonEditResult {
+    func moved(_ item: Item, to place: Place, after: Item?, from: Place? = nil) throws -> ButtonEditResult {
       if after == item { throw ButtonEditProblem("Name another button for after.") }
-      try put(item, in: place, before: try before(after, in: place))
+      try put(item, in: place, before: try before(after, in: place), from: from)
       guard layout != self else { throw ButtonEditProblem("\(name(item)) is already there.", refused: false) }
       return done("Moved \(name(item)) to \(place.phrase)", "Move \(name(item)) to \(place.phrase)", "Move")
     }
@@ -338,10 +356,10 @@ extension ButtonLayout {
       layout.resetIcons()
       return done("Put back Dew's icons", "Put back Dew's icons for \(count) command\(count == 1 ? "" : "s")", "Put back")
 
-    case .hide(let item):
+    case .hide(let item, let named):
       if case .builtIn(let b) = item, !b.removable { throw ButtonEditProblem("The sidebar button can't be hidden: it brings the sidebar back.") }
       guard !item.isSpace else { throw ButtonEditProblem("Name the button to hide.") }
-      guard let place = current(item) else {
+      guard let place = current(item, near: named) else {
         if case .builtIn = item { throw ButtonEditProblem("\(name(item)) is already hidden.", refused: false) }
         throw ButtonEditProblem("\(name(item)) isn't on a bar.", refused: false)
       }
@@ -378,11 +396,12 @@ extension ButtonLayout {
         try put(item, in: target, before: try before(after, in: target))
         return done("Put back \(name(item)) \(target.inPhrase)", "Put back \(name(item)) \(target.inPhrase)", "Put back")
       }
-      // A command: one button per command. No place: where it is already, else the top bar's end.
+      // A command: one button per command among the bars, and one on page rows (a bar's stays when it's added to page
+      // rows, and the other way). No place: where it is already, else the top bar's end.
       let target = place ?? current(item) ?? .topBar
-      if let now = current(item) {
+      if let now = current(item, near: target) {
         guard now != target || after != nil else { throw ButtonEditProblem("\(name(item)) is already \(now.inPhrase).", refused: false) }
-        // One button per command: asked for somewhere else, it moves there.
+        // One button per command: asked for another bar, it moves there.
         return try moved(item, to: target, after: after)
       }
       try put(item, in: target, before: try before(after, in: target))
@@ -392,11 +411,12 @@ extension ButtonLayout {
       guard !item.isSpace else { throw ButtonEditProblem("Name the button to move.") }
       if case .builtIn(let b) = item, !b.movable { throw explain(.fixed(b), item) }
       if case .builtIn(let b) = item, b.staysHome, place != b.defaultPlace { throw explain(.home(b), item) }
-      guard current(item) != nil else {
+      // Moved, it leaves where it was: near there (along its bar, or from a bar to another), else from the others.
+      guard let from = current(item, near: place) ?? current(item) else {
         if case .builtIn = item { throw ButtonEditProblem("\(name(item)) is hidden: show it first.") }
         throw ButtonEditProblem("\(name(item)) isn't on a bar: add it instead.")
       }
-      return try moved(item, to: place, after: after)
+      return try moved(item, to: place, after: after, from: from)
     }
   }
 }

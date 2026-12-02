@@ -63,7 +63,9 @@ extension Commands {
                    keywords: "copy tab", priority: .high)
       }) { inv in
         guard let tabID = inv.tabID(.primaryTab) else { return }
-        inv.context.duplicateTab(tabID, inSide: false, switchToTab: false)
+        // Run on a named page (a Side row's button, the Side Page's pill): the copy goes below it in its own section.
+        let inSide = inv.target != nil && inv.context.tab(tabID)?.isInSideView == true
+        inv.context.duplicateTab(tabID, inSide: inSide, switchToTab: false)
       },
 
       CommandDefinition(.makeSubpage, row: { env in
