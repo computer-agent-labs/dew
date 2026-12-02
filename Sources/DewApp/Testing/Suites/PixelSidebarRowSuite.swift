@@ -223,12 +223,12 @@ enum PixelSidebarRow {
   static func spacing(_ ctx: E2EContext) async throws {
     let rig = try await rig(ctx, pageCount: 6)
     let app = rig.app
-    var pinned: [BrowserTab] = []
+    var favorites: [BrowserTab] = []
     for name in ["Mail", "Calendar", "Docs", "Music", "Maps", "Notes"] {
-      if let tab = app.actions.addFavorite(url: try ctx.fixture("/tab", ["n": name]), title: name, open: false) { pinned.append(tab) }
+      if let tab = app.actions.addFavorite(url: try ctx.fixture("/tab", ["n": name]), title: name, open: false) { favorites.append(tab) }
     }
-    ctx.onCleanup { for tab in pinned where tab.isFavorite { app.actions.unfavorite(tab) } }
-    try ctx.require(pinned.count == 6, "six pinned pages", "\(pinned.count)")
+    ctx.onCleanup { for tab in favorites where tab.isFavorite { app.actions.unfavorite(tab) } }
+    try ctx.require(favorites.count == 6, "six favorites", "\(favorites.count)")
     // Two pages locked: they go above the hairline (`toggleLock` moves them), the other four stay under it.
     let locked = Array(rig.pages[1...2])
     for page in locked { app.actions.toggleLock(page, notify: false) }

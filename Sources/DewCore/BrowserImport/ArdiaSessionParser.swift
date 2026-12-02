@@ -179,12 +179,12 @@ public enum ArdiaSessionParser {
       }
       for item in entries[profileID] ?? [] where item.pin != "tile" {
         let path = groupPath(item.groupID, groups: groups, unnamed: &unnamed)
-        let locked = item.pin == "row" || item.groupID.map { groups[$0]?["pinned"] as? Bool == true } == true
+        let isRow = item.pin == "row" || item.groupID.map { groups[$0]?["pinned"] as? Bool == true } == true
         // A pin shows in every window the profile has open: once is enough.
-        if locked, !seenPins.insert(item.key).inserted { continue }
-        guard var tab = sessionTab(item, locked: locked, folders: path.names) else { continue }
+        if isRow, !seenPins.insert(item.key).inserted { continue }
+        guard var tab = sessionTab(item, locked: isRow, folders: path.names) else { continue }
         tab.folderIsUnnamed = path.unnamed
-        if locked { pinned.append(tab) } else { open.append(tab) }
+        if isRow { pinned.append(tab) } else { open.append(tab) }
       }
       let icon = (document.profiles[profileID]?["icon"] as? String).flatMap { $0.isEmpty ? nil : ArcSidebarParser.validIcon($0) }
       workspaces.append(ImportedSessionWorkspace(title: document.name(profileID) ?? "Ardia profile \(index + 1)",
