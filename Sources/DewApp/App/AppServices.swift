@@ -118,14 +118,26 @@ final class AppServices {
   }
   /// "Skip for now" on the sign-in card: setup and the browser open signed out, on this Mac's own data; AI and Sync are
   /// what need an account, asked for after setup's Sync when either is on (Settings › Account signs
-  /// in any time). This Mac's, kept across launches.
+  /// in any time). Kept in the folder it covers (its `settings.plist`), across launches: a new, emptied or deleted folder
+  /// has none, so Log out's new folder and data deleted in Finder show the card again.
   var signInSkipped = false {
-    didSet { if signInSkipped != oldValue { machineDefaults.set(signInSkipped, forKey: Self.signInSkippedKey) } }
+    didSet { if signInSkipped != oldValue { defaults.set(signInSkipped, forKey: Self.signInSkippedKey) } }
   }
   /// Setup's Sync asked for an account (AI or Sync on, none here): the sign-in card shows over setup, with "Not now"
   /// (`OnboardingSystem.asksForAccount`). Not kept: a relaunch opens setup on Sync again.
   var setupAsksSignIn = false
   static let signInSkippedKey = "signInSkipped"
+
+  /// The open folder's "Skip for now". Builds before it was kept per folder kept it in the Mac's settings: that goes to
+  /// the folder once, when it's the one no account has (the data that skip was for), and leaves the Mac's either way, so
+  /// no later folder inherits it. Where the data isn't divided by account the Mac's settings are the folder's.
+  static func signInSkipped(in defaults: UserDefaults, machineDefaults: UserDefaults, accountData: AccountData?) -> Bool {
+    if let accountData, defaults !== machineDefaults, machineDefaults.object(forKey: signInSkippedKey) != nil {
+      if accountData.ownerID == nil, machineDefaults.bool(forKey: signInSkippedKey) { defaults.set(true, forKey: signInSkippedKey) }
+      machineDefaults.removeObject(forKey: signInSkippedKey)
+    }
+    return defaults.bool(forKey: signInSkippedKey)
+  }
   /// Hook for the command bar: open "Lazy Search", optionally editing a tab's URL.
   @ObservationIgnored var openCommandBar: (@MainActor (_ request: CommandBarRequest) -> Void)?
   /// ⌥⌘N's floating bar (`QuickSearchPanel`, owned by the app delegate).
@@ -160,7 +172,7 @@ final class AppServices {
     self.engine = engine
     self.defaults = defaults
     self.machineDefaults = machineDefaults ?? defaults
-    signInSkipped = self.machineDefaults.bool(forKey: Self.signInSkippedKey)
+    signInSkipped = Self.signInSkipped(in: defaults, machineDefaults: self.machineDefaults, accountData: accountData)
     self.accountData = accountData
     LaunchMarks.mark("services.initStart")
     dataDirectory = userDataDirectory

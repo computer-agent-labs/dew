@@ -59,6 +59,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// Another account's data is being opened in place (`switchAccountData`): windows closing don't quit the app, and
   /// links from other apps wait.
   var isSwitchingAccountData = false
+  /// The next data opened shows the sign-in card even where "Skip for now" was chosen there: Log out (`switchAccountData`).
+  var nextDataShowsSignIn = false
 
   /// The account folder open now (nil where the Mac's data isn't divided by account); another after a switch.
   var accountData: AccountData?
@@ -225,6 +227,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       let services = try AppServices(engine: accountData == nil ? engine : AccountScopedEngine(engine), userDataDirectory: options.dataDirectory, defaults: defaults,
                                      machineDefaults: machineDefaults, accountData: accountData, installUserScripts: false)
       self.services = services
+      // Log out always shows the sign-in card: the folder it opens (often the one no account has, reused) loses its skip.
+      if nextDataShowsSignIn {
+        services.signInSkipped = false
+        nextDataShowsSignIn = false
+      }
       LaunchMarks.mark("services.made")
       // The first window's state, active from the start: the systems below and the first side effects act on it. It is
       // the window that was active at quit, with that window's layout (`BrowserWindows.prepareSavedWindows`).

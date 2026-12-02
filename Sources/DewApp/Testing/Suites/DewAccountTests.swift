@@ -587,7 +587,11 @@ final class DewAccountSuites: E2ESuiteProvider {
         _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "setup opens", timeout: 5)
         try await Self.waitForSetupCard(w, app, ctx)
         ctx.expect(!app.requiresSignIn && !backend.account.isSignedIn, "setup without an account")
-        ctx.expect(app.services.machineDefaults.bool(forKey: AppServices.signInSkippedKey), "the choice is kept for the next launch")
+        // In the open folder's settings, the data the skip covers (the Mac's own where its data isn't divided).
+        ctx.expect(app.services.defaults.bool(forKey: AppServices.signInSkippedKey), "the choice is kept for the next launch, in the folder's settings")
+        if app.services.defaults !== app.services.machineDefaults {
+          ctx.expect(app.services.machineDefaults.object(forKey: AppServices.signInSkippedKey) == nil, "not in the Mac's settings")
+        }
         @MainActor func shots(_ name: String) async { await capture(name) { setup.colorScheme = $0 } }
         await shots("setup-skipped-import")
 

@@ -121,7 +121,8 @@ extension AppDelegate {
       backend.account.accountData = accountData
       // A session for another account, or Log out: the app opens that account's data (or none) in place.
       accountData.openElsewhere = { [weak self] in self?.switchAccountData() }
-      accountData.signedOutByUser = { [weak self] in self?.switchAccountData() }
+      // Log out always ends on the sign-in card.
+      accountData.signedOutByUser = { [weak self] in self?.switchAccountData(showingSignIn: true) }
     }
     commands.env.backend = backend
     commands.env.diagnostics = services?.reportDiagnostics

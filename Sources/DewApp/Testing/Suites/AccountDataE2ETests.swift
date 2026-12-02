@@ -131,12 +131,44 @@ final class AccountDataSuites: E2ESuiteProvider {
         ctx.expect(!firstRecords.contains { $0.hasPrefix("second ") }, "none of the second account's workspaces went to the first's",
                    firstRecords.joined(separator: ", "))
 
-        // Log out: no account's data (the folder no account has), and nothing of either.
+        // Log out: no account's data (the folder no account has), and nothing of either. "Skip for now" is kept in the
+        // folder it covers: one in the data open now (chosen there before a sign-in claimed it) stays with that data,
+        // and Log out's new folder has none, so the sign-in card shows.
+        let claimedSettings = try Self.accountData(ctx).1.settingsSuiteName
+        try ctx.unwrap(E2EDew.app, "app").services.signInSkipped = true
+        ctx.onCleanup { UserDefaults(suiteName: claimedSettings)?.removeObject(forKey: AppServices.signInSkippedKey) }
         try await Self.waitForSwitch(ctx, "Log out opened no account's data") { try E2EDew.backend(ctx).account.logOut() }
-        _ = try Self.expectOpen(ctx, email: nil, notFolders: [firstFolder, secondFolder])
+        let signedOutFolder = try Self.expectOpen(ctx, email: nil, notFolders: [firstFolder, secondFolder])
+        try Self.expectSignInCard(ctx, "after Log out")
         try await Self.expectNothingOf("first", tag: tag, ctx)
         Self.reportSwitch(ctx, "logOut")
         ctx.expectEqual(getpid(), pid, "still the same process")
+
+        // Skip for now there: in that folder's settings, not the Mac's; no card.
+        let skippedURL = try Self.skipSignIn(ctx)
+
+        // Log out while signed out (the command): no switch, the sign-in card on the data open now, its skip ended.
+        try ctx.unwrap(E2EDew.app, "app").logOutOfDew()
+        ctx.expectEqual(try Self.accountData(ctx).1.folderName, signedOutFolder, "the same data stays open")
+        try Self.expectSignInCard(ctx, "after Log out while signed out")
+
+        // Skipped again, then signed in to an account with a folder of its own: the folder no account has stays as it
+        // is, skip and all, and the next Log out opens it again. The card shows there all the same.
+        _ = try Self.skipSignIn(ctx)
+        try await Self.waitForSwitch(ctx, "the first account's data opened again") { try await Self.signIn(ctx, firstEmail) }
+        try await Self.waitForSwitch(ctx, "Log out opened no account's data again") { try E2EDew.backend(ctx).account.logOut() }
+        ctx.expectEqual(try Self.expectOpen(ctx, email: nil, notFolders: [firstFolder, secondFolder]), signedOutFolder,
+                        "the same folder no account has")
+        try Self.expectSignInCard(ctx, "after Log out into the folder that skipped")
+
+        // That folder's data deleted (as in Finder) while an account's is open: the next folder no account has is a new
+        // one, without the skip, and the card shows there.
+        _ = try Self.skipSignIn(ctx)
+        try await Self.waitForSwitch(ctx, "the first account's data opened again") { try await Self.signIn(ctx, firstEmail) }
+        try FileManager.default.removeItem(at: skippedURL)
+        try await Self.waitForSwitch(ctx, "Log out opened a new folder no account has") { try E2EDew.backend(ctx).account.logOut() }
+        _ = try Self.expectOpen(ctx, email: nil, notFolders: [firstFolder, secondFolder, signedOutFolder])
+        try Self.expectSignInCard(ctx, "after the skipped folder's data was deleted")
       }
 
       s.test("Downloads in progress: Log out says they'll stop (the command asks only then), and so does a link that switches accounts",
@@ -611,6 +643,35 @@ final class AccountDataSuites: E2ESuiteProvider {
       ctx.expect(!account.isSignedIn && data.ownerID == nil, "signed out, on a folder no account has")
     }
     return data.folderName
+  }
+
+  /// "Skip for now" on the open folder no account has: kept in that folder's settings, not the Mac's, and no card shows
+  /// (with the account gate on). The folder's URL.
+  @MainActor
+  static func skipSignIn(_ ctx: E2EContext) throws -> URL {
+    let (app, data) = try accountData(ctx)
+    app.services.signInSkipped = true
+    ctx.expect(UserDefaults(suiteName: data.settingsSuiteName)?.bool(forKey: AppServices.signInSkippedKey) == true,
+               "Skip for now is in the folder's settings")
+    ctx.expect(app.services.machineDefaults.object(forKey: AppServices.signInSkippedKey) == nil, "and not in the Mac's")
+    let gate = app.enforcesAccountGate
+    app.enforcesAccountGate = true
+    defer { app.enforcesAccountGate = gate }
+    ctx.expect(!app.requiresSignIn, "no sign-in card on the folder that skipped")
+    return data.folder
+  }
+
+  /// The open folder has no "Skip for now", nor does the Mac's settings, and the sign-in card shows (with the account gate
+  /// on, as for people).
+  @MainActor
+  static func expectSignInCard(_ ctx: E2EContext, _ when: String) throws {
+    let app = try ctx.unwrap(E2EDew.app, "app")
+    ctx.expect(!app.services.signInSkipped, "no Skip for now in the folder \(when)")
+    ctx.expect(app.services.machineDefaults.object(forKey: AppServices.signInSkippedKey) == nil, "none in the Mac's settings \(when)")
+    let gate = app.enforcesAccountGate
+    app.enforcesAccountGate = true
+    defer { app.enforcesAccountGate = gate }
+    ctx.expect(app.requiresSignIn, "the sign-in card shows \(when)")
   }
 
   /// Nothing of `who`'s data is reachable in the data open now: workspaces, history, cookies, local storage, the

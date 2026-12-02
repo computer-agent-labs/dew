@@ -107,6 +107,11 @@ extension AppState {
   /// which stops them, so it asks first and says so.
   func logOutOfDew(confirmed: Bool = false) {
     guard let backend, backend.account.isSignedIn else {
+      // Signed out, Log out asks for a sign-in instead: the card on the data open now, whose "Skip for now" ends.
+      if backend != nil {
+        services.signInSkipped = false
+        return
+      }
       showToast(ToastRequest(title: "You're not signed in", subtitle: "Sign in from Settings › Account.", icon: "person.crop.circle"))
       return
     }

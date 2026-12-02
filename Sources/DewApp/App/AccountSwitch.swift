@@ -32,7 +32,9 @@ extension AppDelegate {
 
   /// Opens the data `AccountData` now says this Mac's session belongs on (the signed-in account's folder, or the one no
   /// account has), in place. Once at a time; a request while one runs is the same switch (it reads the registry then).
-  func switchAccountData() {
+  /// `showingSignIn` (Log out): the sign-in card shows on the data opened, even where "Skip for now" was chosen there.
+  func switchAccountData(showingSignIn: Bool = false) {
+    if showingSignIn { nextDataShowsSignIn = true }
     guard !isSwitchingAccountData, accountData != nil else { return }
     // The launch's later steps (`LaunchAfterShow`) run for the data they were made for before it closes.
     cancelDeferredExternalLinkGate()
