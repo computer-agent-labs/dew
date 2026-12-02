@@ -2085,6 +2085,47 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertFalse(context.log.contains { $0.hasPrefix("showDevTools") }, "not for a sign-in popup, nor the page under it")
   }
 
+  /// Modern (not in Focus), in DevTools docked beside a page: Esc twice gives the keyboard to that page and leaves its
+  /// field plainly (no hold); both Escs reach DevTools. One Esc, a held Esc's repeat, a key between, a pair too far apart,
+  /// Classic and Focus mode leave the keyboard in DevTools.
+  func testDoubleEscapeInDockedDevToolsGivesThePageTheKeyboard() async throws {
+    env.timing.escapeUnfocusDelay = 0
+    let docked = KeyboardFocusSnapshot(window: .main, responder: .devTools)
+    let page = try XCTUnwrap(context.primaryTabID)
+    var handedOver = 0
+    env.keyboardFromDevToolsToPage = { handedOver += 1; return page }
+    // Each press at its offset (seconds) from the case's start.
+    let esc = { (at: TimeInterval) in { (t0: TimeInterval) in self.escape(at: t0 + at) } }
+    let held = { (at: TimeInterval) in { (t0: TimeInterval) in self.escape(at: t0 + at, repeat: true) } }
+    let a = { (at: TimeInterval) in { (t0: TimeInterval) in self.event(.keyDown, keyCode: 0, characters: "a", timestamp: t0 + at) } }
+    let cases: [(name: String, setUp: () -> Void, presses: [(TimeInterval) -> KeyEvent], leaves: Bool)] = [
+      ("Esc twice", {}, [esc(0), esc(0.4)], true),
+      ("one Esc", {}, [esc(0)], false),
+      ("a held Esc's repeat", {}, [esc(0), held(0.1)], false),
+      ("a key between", {}, [esc(0), a(0.1), esc(0.2)], false),
+      ("too far apart", {}, [esc(0), esc(0.6)], false),
+      ("Classic", { self.env.setMappingMode(.classic) }, [esc(0), esc(0.2)], false),
+      ("Focus mode", { self.context.chrome.focusMode = true }, [esc(0), esc(0.2)], false),
+    ]
+    for c in cases {
+      env.setMappingMode(.modern)
+      context.chrome.focusMode = false
+      c.setUp()
+      handedOver = 0
+      let start = context.scripts.count
+      let t0 = time
+      for press in c.presses {
+        XCTAssertEqual(pipeline.handleKeyDown(press(t0), snapshot: docked), .passThrough, "\(c.name): DevTools gets every key")
+      }
+      time += 2
+      let scripts = await drained(since: start)
+      XCTAssertEqual(handedOver, c.leaves ? 1 : 0, c.name)
+      XCTAssertEqual(scripts, c.leaves ? [plainLeave] : [], c.name)
+      if c.leaves { XCTAssertEqual(context.scripts.last?.tabID, page, c.name) }
+    }
+    XCTAssertTrue(pipeline.heldPageTabIDs.isEmpty, "no hold on the page")
+  }
+
   func testPiPShortcutInHTMLFullscreenWindow() {
     let tab = context.tabs[3].id
     let fullscreen = KeyboardFocusSnapshot(window: .other(htmlFullscreenTabID: tab), responder: .webContent(.primary))

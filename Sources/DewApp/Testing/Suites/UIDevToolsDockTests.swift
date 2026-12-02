@@ -338,6 +338,184 @@ extension UISuites {
       }
     }
 
+    // Modern's Esc twice in docked DevTools (design rule M12): the page beside it takes the keyboard and leaves its
+    // field, so Space opens Lazy Search; one Esc, and Classic's two, keep the keyboard in DevTools. Real keys, a
+    // person's 0.2 s apart (two posted back to back, DevTools acts on one: its drawer doesn't toggle while it moves).
+    // Then DevTools docked beside the Side Page, in a mini-window and in a Peek: each one's own page gets the keyboard
+    // (the Peek stays). Dew in front.
+    s.test("devtools dock: Esc twice in docked DevTools gives the page the keyboard under Modern; one Esc, and Classic, keep it in DevTools",
+           timeout: 150, requires: [.shellDriver, .fixtures, .foreground, .realEngine]) { ctx in
+      try requireDock(ctx)
+      let (d, w, a, b) = try await page(ctx, "Dock Esc", n: "dock11")
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let resolver = try ctx.unwrap(app.commandSystem?.resolver, "the key resolver")
+      let env = try ctx.unwrap(app.commandSystem?.env, "commands")
+      let savedMode = env.settings.settings.shortcutMappingMode
+      ctx.onCleanup {
+        if env.modals.modal != nil { env.modals.dismiss() }
+        if env.settings.settings.shortcutMappingMode != savedMode { env.setMappingMode(savedMode) }
+      }
+      if env.settings.settings.shortcutMappingMode != .modern { env.setMappingMode(.modern) }
+      try await ctx.env.ensureForeground(w)
+      try ctx.require(ctx.canUseRealInput(w), "Dew in front, for real keys")
+      // A field the page had focused: the page gets its caret back with the keyboard, so the leave has to take it out.
+      _ = try await ctx.js(b, "document.body.insertAdjacentHTML('afterbegin', '<input id=\"dewesc\">'), document.getElementById('dewesc').focus(), 1")
+      let f = try await dock(ctx, b, "right")
+      await ctx.sleep(2)   // its front end is up
+      @MainActor func responder() -> KeyboardFocusSnapshot.Responder { resolver.snapshot(for: w).responder }
+      @MainActor func intoDevTools(_ label: String) async throws {
+        // The Elements tree, right of the page.
+        let inPanel = NSPoint(x: (f.page.maxX + f.devTools.maxX) / 2, y: f.devTools.midY)
+        await E2EInput.click(at: b.view.convert(inPanel, to: nil), in: w)
+        try await ctx.waitUntil("\(label): DevTools has the keyboard", timeout: 5, poll: 0.05) { responder() == .devTools }
+      }
+      @MainActor func pageField() async -> String? { (try? await ctx.js(b, "document.activeElement && document.activeElement.id"))?.string }
+
+      try await ctx.step("Modern: one Esc stays DevTools'") {
+        try await intoDevTools("one Esc")
+        KeyboardHomeKeys.press(KeyboardHomeKeys.escape)
+        await ctx.sleep(1)
+        ctx.expectEqual(responder(), .devTools, "one Esc leaves the keyboard in DevTools (its Console drawer)")
+        ctx.capture(w, "esc-1-once")
+      }
+      try await ctx.step("Modern: Esc twice gives the page the keyboard, out of its field") {
+        KeyboardHomeKeys.press(KeyboardHomeKeys.escape)
+        await ctx.sleep(0.2)
+        KeyboardHomeKeys.press(KeyboardHomeKeys.escape)
+        try await ctx.waitUntil("the page beside DevTools has the keyboard", timeout: 3, poll: 0.05) {
+          responder() == .webContent(.primary)
+        }
+        try await ctx.waitUntil("the page's field was left", timeout: 3, poll: 0.05) { await pageField() != "dewesc" }
+        ctx.expect(DewEngineBootstrap.devToolsDockFrames(b)?.devTools != nil, "DevTools stays docked")
+        await ctx.sleep(1)
+        ctx.capture(w, "esc-2-twice")
+        let opened: @MainActor () -> Bool = { env.modals.modal?.isLazySearch == true }
+        await KeyboardHomeKeys.press(ctx, KeyboardHomeKeys.space, until: opened)
+        try await ctx.waitUntil("Space opens Lazy Search", timeout: 3) { opened() }
+        env.modals.dismiss()
+        try await ctx.waitUntil("Lazy Search closed", timeout: 3) { env.modals.modal == nil }
+      }
+      try await ctx.step("Classic: Esc twice stays DevTools'") {
+        env.setMappingMode(.classic)
+        try await intoDevTools("Classic")
+        KeyboardHomeKeys.press(KeyboardHomeKeys.escape)
+        await ctx.sleep(0.2)
+        KeyboardHomeKeys.press(KeyboardHomeKeys.escape)
+        await ctx.sleep(1)
+        ctx.expectEqual(responder(), .devTools, "Classic: the keyboard stays in DevTools")
+        ctx.capture(w, "esc-3-classic")
+      }
+      env.setMappingMode(.modern)
+      /// Esc twice, a person's 0.2 s apart, from a point in `h`'s docked DevTools in `window`: then `h`'s page has that
+      /// window's keyboard, as `responder`.
+      @MainActor func escTwice(_ label: String, _ h: any BrowserHandle, in window: NSWindow, at point: NSPoint,
+                               responder expected: KeyboardFocusSnapshot.Responder) async throws {
+        await E2EInput.click(at: h.view.convert(point, to: nil), in: window)
+        try await ctx.waitUntil("\(label): its DevTools has the keyboard", timeout: 5, poll: 0.05) {
+          resolver.snapshot(for: window).responder == .devTools && window.firstResponder.map(h.dockedDevToolsContains) == true
+        }
+        KeyboardHomeKeys.press(KeyboardHomeKeys.escape)
+        await ctx.sleep(0.2)
+        KeyboardHomeKeys.press(KeyboardHomeKeys.escape)
+        @MainActor func handedOver() -> Bool {
+          resolver.snapshot(for: window).responder == expected && app.browserHandle(containing: window.firstResponder ?? window) === h
+        }
+        if !(await ctx.poll(timeout: 3, interval: 0.05) { handedOver() }) {
+          // What has the keys instead.
+          let snapshot = resolver.snapshot(for: window)
+          ctx.log("\(label): the keyboard is with \(window.firstResponder.map { String(describing: type(of: $0)) } ?? "nothing") "
+                  + "(\(snapshot.responder)), focused \(app.focusedArea)")
+        }
+        try ctx.require(handedOver(), "\(label): its page has the keyboard")
+        ctx.expect(docked(h), "\(label): DevTools stays docked")
+      }
+      try await ctx.step("Modern: the Side Page's DevTools, Esc twice gives the Side Page the keyboard") {
+        let sideTab = try ctx.unwrap(app.library.tab(withID: UUID(uuidString: a["other"])!), "the side page")
+        // A page of Side (a main page in the side pane is put back in Main when its DevTools opens: Chromium activates it).
+        sideTab.displayInSideView = true
+        app.actions.setSecondary(sideTab, in: try ctx.unwrap(app.currentWorkspace, "workspace"))
+        app.effects.setSplitScreen(open: true)
+        ctx.onCleanup { app.effects.setSplitScreen(open: false) }
+        try await ctx.waitUntil("the side page shows", timeout: 8) {
+          d.e2eBrowser(tabID: a["other"]).map { $0.view.window === w && !$0.state.isLoading } ?? false
+        }
+        let side = try ctx.unwrap(d.e2eBrowser(tabID: a["other"]), "the side page's browser")
+        ctx.onCleanup { DewEngineBootstrap.closeDevTools(side) }
+        let sf = try await dock(ctx, side, "right")
+        await ctx.sleep(1.5)   // its front end is up
+        try await escTwice("Side Page", side, in: w, at: NSPoint(x: (sf.page.maxX + sf.devTools.maxX) / 2, y: sf.devTools.midY),
+                           responder: .webContent(.secondary))
+        ctx.expect(app.currentWorkspace?.liveState.focusedOn == .secondary, "Side Page: Dew's focused pane is the side pane")
+        ctx.capture(w, "esc-side-twice")
+        DewEngineBootstrap.closeDevTools(side)
+        app.effects.setSplitScreen(open: false)
+        try await ctx.waitUntil("the side page is put away", timeout: 6) { !app.splitScreenShowsSideTab }
+      }
+      try await ctx.step("Modern: a mini-window's DevTools, Esc twice gives its page the keyboard, out of its field") {
+        await d.e2eOpenMiniWindow(tabID: a["page"])
+        let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: a["page"]), "the mini-window")
+        ctx.env.registerOwnWindow(mini)
+        ctx.onCleanup { if let tab = app.findTab(UUID(uuidString: a["page"])!) { app.effects.closeMiniWindow(tab) } }
+        try await ctx.env.ensureForeground(mini)
+        try await ctx.waitUntil("the page and its DevTools are in the mini-window", timeout: 6, poll: 0.1) {
+          b.view.window === mini && docked(b)
+        }
+        _ = try await ctx.js(b, "document.getElementById('dewesc').focus(), 1")
+        await ctx.sleep(1)
+        let mf = try ctx.unwrap(DewEngineBootstrap.devToolsDockFrames(b), "the mini-window page's frames")
+        let tools = try ctx.unwrap(mf.devTools, "DevTools' frame")
+        try await escTwice("mini-window", b, in: mini, at: NSPoint(x: (mf.page.maxX + tools.maxX) / 2, y: tools.midY),
+                           responder: .webContent(.primary))
+        try await ctx.waitUntil("mini-window: the page's field was left", timeout: 3, poll: 0.05) { await pageField() != "dewesc" }
+        ctx.capture(mini, "esc-mini-twice")
+        if let tab = app.findTab(UUID(uuidString: a["page"])!) { app.effects.closeMiniWindow(tab) }
+        try await ctx.env.ensureForeground(w)
+      }
+      try await ctx.step("Modern: in a Peek, Esc twice gives the Peek's page the keyboard; the Peek stays") {
+        let t = try await ctx.workspace(d, "Peek Esc", tree: [("page", [])], urls: [try ctx.fixture("/popup/links.html")])
+        let tab = try ctx.unwrap(UUID(uuidString: t["page"]).flatMap { app.library.tab(withID: $0) }, "page")
+        try await ctx.clickRow(d, w, t["page"])
+        let under = try await ctx.readyBrowser(d, w, t["page"], fixtureReady: false)
+        let peekLinks = app.preferences.peekPinnedPageLinks
+        tab.pinned = true
+        tab.pinnedURL = tab.url
+        app.preferences.peekPinnedPageLinks = true
+        @MainActor func peek() -> (any BrowserHandle)? {
+          guard case .popup(let handle, _)? = app.cards.top, app.runtime.isPeek(handle) else { return nil }
+          return handle
+        }
+        ctx.onCleanup {
+          if let h = peek() { DewEngineBootstrap.closeDevTools(h); app.runtime.closePopup(h); app.cards.topList.dismissPopup(browserID: h.id) }
+          tab.pinned = false
+          app.preferences.peekPinnedPageLinks = peekLinks
+        }
+        _ = try await ctx.js(under, "document.getElementById('blank').click(), 1", userGesture: true)
+        try await ctx.waitUntil("a Peek shows", timeout: 8) { peek() != nil }
+        let p = try ctx.unwrap(peek(), "the Peek")
+        try await ctx.waitUntil("its page loads", timeout: 10) { p.state.url?.path == "/popup/child.html" && !p.state.isLoading }
+        ctx.expect(DewEngineBootstrap.setDevToolsDockSide(p, "bottom"), "docked at the bottom")
+        p.showDevTools()
+        try await ctx.waitUntil("DevTools docks in the Peek", timeout: 8, poll: 0.05) { docked(p) && p.view.window === w }
+        await ctx.sleep(1.5)   // its front end is up
+        let pf = try ctx.unwrap(DewEngineBootstrap.devToolsDockFrames(p), "the Peek's frames")
+        let tools = try ctx.unwrap(pf.devTools, "DevTools' frame")
+        let below = p.view.isFlipped ? (pf.page.maxY + tools.maxY) / 2 : (pf.page.minY + tools.minY) / 2
+        await E2EInput.click(at: p.view.convert(NSPoint(x: tools.midX, y: below), to: nil), in: w)
+        try await ctx.waitUntil("DevTools in the Peek has the keyboard", timeout: 5, poll: 0.05) { responder() == .devTools }
+        KeyboardHomeKeys.press(KeyboardHomeKeys.escape)
+        await ctx.sleep(0.2)
+        KeyboardHomeKeys.press(KeyboardHomeKeys.escape)
+        try await ctx.waitUntil("the Peek's page has the keyboard", timeout: 3, poll: 0.05) {
+          resolver.snapshot(for: w).isWebContent && app.browserHandle(containing: w.firstResponder ?? w) === p
+        }
+        ctx.expect(peek() === p && docked(p), "the Peek and its DevTools stay")
+        await ctx.sleep(1)
+        ctx.capture(w, "esc-peek-twice")
+        if let h = peek() { DewEngineBootstrap.closeDevTools(h); app.runtime.closePopup(h); app.cards.topList.dismissPopup(browserID: h.id) }
+        try await ctx.waitUntil("the Peek closed", timeout: 5) { peek() == nil }
+      }
+    }
+
     s.test("devtools dock: keys typed in docked DevTools are DevTools', not Dew's shortcuts",
            timeout: 60, requires: [.shellDriver, .fixtures]) { ctx in
       try requireDock(ctx)

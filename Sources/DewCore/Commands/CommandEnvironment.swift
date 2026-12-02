@@ -97,6 +97,9 @@ public final class CommandEnvironment {
   public var modalDismissing: ((Modal, Modal?) -> Void)?
   /// Esc closes a small panel over the modal or page first (the import options); returns true when it closed one.
   public var escapeClosesTransientPanel: (() -> Bool)?
+  /// DevTools docked beside a page holds the key window's keyboard: that page takes it (Modern's Esc twice there,
+  /// design rule M12). Returns the page's tab, nil when DevTools doesn't hold the keyboard any more.
+  public var keyboardFromDevToolsToPage: (() -> UUID?)?
   /// Command-bar openings reuse the rows that never change (`CommandRegistry.row(of:in:)`); off with
   /// `DEW_PALETTE_CACHE_OFF=1` (tests turn it off to compare).
   public var paletteCachesFixedRows = !CommandRegistry.fixedRowCacheOff

@@ -61,6 +61,10 @@ public final class KeyEventPipeline {
   /// The last Esc a page got under Modern (its page and when, the event's timestamp): a second within
   /// `Timing.doubleEscapeWindow` is a double Esc (design rule M12). Any other key-down between them starts over.
   private var pageEscape: (tabID: UUID, timestamp: TimeInterval)?
+  /// The last Esc DevTools docked beside a page got under Modern (the event's timestamp): a second within
+  /// `Timing.doubleEscapeWindow` gives the keyboard to that page (design rule M12). Any other key-down between starts
+  /// over.
+  private var devToolsEscape: TimeInterval?
   /// The pages a firm leave put a hold on (`PageFocusScripts.leaveField`), until a click lands in one.
   private var heldPages: Set<UUID> = []
 
@@ -155,6 +159,8 @@ public final class KeyEventPipeline {
     // A double Esc is two Escs in a row to a page: any other key between them, or an Esc something else takes, ends it.
     let previousPageEscape = pageEscape
     pageEscape = nil
+    let previousDevToolsEscape = devToolsEscape
+    devToolsEscape = nil
 
     // 4b. Dew Agent's shortcut card: the keys go back to it, unwritten.
     if let capture = keyboard.capture {
@@ -182,6 +188,17 @@ public final class KeyEventPipeline {
       }) {
         if !event.isARepeat { env.run(id, keyboardShortcut: true) }
         return consumed(event)
+      }
+      // Modern (not in Focus): Esc twice within the double-Esc window gives the keyboard back to the page beside it and
+      // leaves its field, so Space and Dew's single keys work again. One Esc is DevTools' alone (autocomplete, an edit,
+      // the Console drawer); both reach it, so a drawer the first toggled the second toggles back.
+      if event.keyCode == KeyCode.escape, flags.isEmpty, !event.isARepeat,
+         env.shortcutMode(ignoreTextField: true, snapshot: snapshot) == .preferDew {
+        if let previous = previousDevToolsEscape, event.timestamp - previous <= env.timing.doubleEscapeWindow {
+          scheduleLeaveDevTools()
+        } else {
+          devToolsEscape = event.timestamp
+        }
       }
       return .passThrough
     }
@@ -828,6 +845,16 @@ public final class KeyEventPipeline {
     if firm { heldPages.insert(tabID) }
     escapeUnfocus.schedule(after: isGoogleDocs ? env.timing.escapeUnfocusGoogleDocsDelay : env.timing.escapeUnfocusDelay) { [weak self] in
       self?.context.runPageFocusScript(tabID, script: script, mainFrameOnly: isGoogleDocs && !firm)
+    }
+  }
+
+  /// After DevTools had the second Esc: the page it's docked beside takes the keyboard, and its field is left plainly
+  /// (no hold: a field the Console focuses next by script keeps it).
+  private func scheduleLeaveDevTools() {
+    escapeUnfocus.schedule(after: env.timing.escapeUnfocusDelay) { [weak self] in
+      guard let self, let tabID = self.env.keyboardFromDevToolsToPage?() else { return }
+      let mainFrameOnly = PageFocusScripts.isGoogleDocs(host: self.context.focusedPageHost)
+      self.context.runPageFocusScript(tabID, script: PageFocusScripts.leaveField(hold: false), mainFrameOnly: mainFrameOnly)
     }
   }
 

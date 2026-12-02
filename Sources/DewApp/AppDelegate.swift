@@ -1475,6 +1475,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     commands.resolver.isDevTools = { [weak self] responder in
       self?.app(containing: responder)?.browserHandle(containing: responder)?.dockedDevToolsContains(responder) == true
     }
+    // Modern's Esc twice in docked DevTools: the page it's docked beside takes the keyboard (design rule M12). A pane's
+    // page in the browser window takes it as a pane does (`setKeyboardFocus`: it's the focused pane too, which Dew's
+    // keys act on); a mini-window's or a Peek's just takes it. A Peek's page goes by its popup id, as its focus scripts
+    // do.
+    commands.env.keyboardFromDevToolsToPage = { [weak self] in
+      guard let window = NSApp.keyWindow, let responder = window.firstResponder, let app = self?.app(containing: responder),
+            let browser = app.browserHandle(containing: responder), browser.dockedDevToolsContains(responder),
+            let id = app.runtime.tab(for: browser)?.id
+              ?? (app.popupModalBrowser(containing: responder) != nil ? AppState.popupModalID(browser.id) : nil) else { return nil }
+      if window === app.window, let area = app.webArea(containing: responder) {
+        app.setKeyboardFocus(area)
+      } else {
+        app.runtime.focusPage(browser, in: window)
+      }
+      return id
+    }
     commands.resolver.isExtensionPopup = { [weak app] responder in app?.extensions?.popupBrowser(containing: responder) != nil }
     commands.resolver.isPopupModal = { [weak self] responder in self?.app(containing: responder)?.popupModalBrowser(containing: responder) != nil }
     commands.resolver.htmlFullscreenTabID = { [weak self] window in
