@@ -86,7 +86,7 @@ final class KeyboardHome {
     if Self.holderLeftWindow(window) { window.makeFirstResponder(nil) }
     switch home(of: window) {
     case let app as AppState: app.keyboardHomePass()
-    case let mini as MiniWindowController: mini.focusPage()
+    case let mini as MiniWindowController: mini.keyboardHomePass()
     default: break
     }
   }
@@ -161,9 +161,25 @@ extension AppState {
 }
 
 extension MiniWindowController {
-  /// The mini-window's keyboard stays off its page: a question, a modal shown here, no page.
+  /// The mini-window's keyboard stays off its page: a question, a modal shown here, no page. A Peek or a pop-up on top of
+  /// its list is a page, the keyboard's home (`keyboardHomePass`), as in the main window (`AppState.isPageModal`).
   var holdsKeyboardOffPage: Bool {
     guard let tab, app.runtime.browser(for: tab) != nil else { return true }
+    if case .popup? = modals.current, prompt.request == nil, !PageCards.hasCard(tab.id) {
+      // The rest of `isPrompting`, past its modal check: a command modal shown in this mini-window.
+      guard let commands = app.commandSystem else { return false }
+      return CommandModalLayer.showsContent(commands.env.modals, miniWindowTabID: tab.id)
+    }
     return isPrompting
+  }
+
+  /// Where a lost keyboard goes in a mini-window (`KeyboardHome.sendHome`): the Peek or pop-up on top of its list, as in
+  /// the main window (`AppState.keyboardHomePass`), else its page.
+  func keyboardHomePass() {
+    if let window, case .popup(let handle, _)? = modals.current, handle.view.window === window {
+      app.runtime.focusPage(handle, in: window)
+      return
+    }
+    focusPage()
   }
 }

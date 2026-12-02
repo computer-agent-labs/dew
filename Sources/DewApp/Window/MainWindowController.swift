@@ -159,6 +159,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
       // Chromium's CommitPending can focus a replacement renderer without asking CEF's OnSetFocus. A modal owns
       // input until dismissed; web popups and native controls remain eligible because they are not the main panes. A
       // page's card owns its page's input only: the other pane's page takes the keyboard.
+      // Nor a Peek's or a pop-up's page under a question over the Peek (`ModalCards.heldOffByQuestion`).
+      if ModalCards.heldOffByQuestion(responder, in: app.modals, app: app) { return false }
       if app.isAnyModalShowing { return app.webArea(containing: responder) == nil }
       switch app.webArea(containing: responder) {
       case .primary?: return !PageCards.hasCard(app.displayedPrimaryTab?.id)

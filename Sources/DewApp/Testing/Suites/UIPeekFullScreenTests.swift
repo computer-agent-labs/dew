@@ -453,5 +453,111 @@ extension UISuites {
       await ctx.sleep(1.0)
       ctx.capture(w, "mini peek kept: its pop-up over the kept page")
     }
+
+    // Keys under a question over a mini-window's Peek's pop-up (`ModalCards.heldOffByQuestion`, `PeekQuestionKeyboard`):
+    // real keys into pages, so a spec of its own, in front; the pop-up spec above stays a background one.
+    s.test("peek: a letter typed at a question over a mini-window Peek's pop-up reaches no page under it and the pop-up has the keyboard after it",
+           timeout: 90, requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let ids = try await ctx.workspace(d, "Mini Peek question keys", tree: [("t", []), ("other", [])],
+                                        urls: [try ctx.fixture("/popup/links.html"), try ctx.fixture("/")])
+      let tabID = try ctx.unwrap(ids["t"], "tab")
+      try await ctx.clickRow(d, w, tabID)
+      let b = try await ctx.readyBrowser(d, w, tabID, fixtureReady: false)
+      let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
+      let peekLinks = app.preferences.peekPinnedPageLinks
+      tab.pinned = true
+      tab.pinnedURL = tab.url
+      app.preferences.peekPinnedPageLinks = true
+      ctx.onCleanup {
+        if let list = app.effects.miniWindows.modals(for: tab.id) {
+          for modal in list.all.reversed() where !modal.isPopup { list.remove(id: modal.id); ModalPresenter.answerDefault(modal) }
+          for case .popup(let h, _) in list.stack.reversed() { app.runtime.closePopup(h); list.dismissPopup(browserID: h.id) }
+        }
+        app.effects.miniWindows.close(tabID: tab.id)
+        tab.pinned = false
+        app.preferences.peekPinnedPageLinks = peekLinks
+        await d.e2eDeleteWorkspace(id: ids.ws)
+      }
+      try await ctx.clickRow(d, w, try ctx.unwrap(ids["other"], "other"))
+      await d.e2eOpenMiniWindow(tabID: tabID)
+      try await ctx.waitUntil("in a mini-window", timeout: 5) { d.e2eMiniWindow(tabID: tabID) != nil }
+      let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: tabID), "the mini-window")
+      try await ctx.waitUntil("its page is in it", timeout: 3) { b.view.window === mini }
+      @MainActor func list() -> ModalPresenter? { app.effects.miniWindows.modals(for: tab.id) }
+      @MainActor func peek() -> (any BrowserHandle)? {
+        for case .popup(let h, _) in list()?.stack ?? [] where app.runtime.isPeek(h) { return h }
+        return nil
+      }
+      @MainActor func popup() -> (any BrowserHandle)? {
+        for case .popup(let h, _) in list()?.stack ?? [] where !app.runtime.isPeek(h) { return h }
+        return nil
+      }
+      @MainActor func topIs(_ h: any BrowserHandle) -> Bool {
+        if case .popup(let top, _)? = list()?.current { return top === h } else { return false }
+      }
+      @MainActor func frame(_ step: String, _ id: String) async throws {
+        try await ctx.waitUntil(step, timeout: 6) { E2EViewFrames.frame(id, in: mini) != nil }
+      }
+      /// What a click at `point` (in window points) lands on: `hitTest` takes a point in its view's superview's space.
+      @MainActor func hit(at point: NSPoint) -> NSView? {
+        guard let content = mini.contentView, let frameView = content.superview else { return nil }
+        return content.hitTest(frameView.convert(point, from: nil))
+      }
+      // A first click into a window just shown can be lost (as `E2EContext.click` retries): once more, said in the log.
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#blank", handle: b), in: mini)
+      if !(await ctx.poll(timeout: 1.5) { peek() != nil }) {
+        ctx.log("the click on the link was lost; clicked again")
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#blank", handle: b), in: mini)
+      }
+      try await ctx.waitUntil("a Peek shows in the mini-window", timeout: 8) { peek() != nil }
+      let shown = try ctx.unwrap(peek(), "the Peek")
+      try await ctx.waitUntil("its page loads", timeout: 10) { shown.state.url?.path == "/popup/child.html" && !shown.state.isLoading }
+      try await ctx.waitForJS(shown, "document.visibilityState === 'visible'", timeout: 3)
+      _ = try await ctx.js(shown, """
+        (window.open(new URL('/popup/child.html?via=peek-popup', location.href).href, 'apple-pay-code', 'width=640,height=617'), true)
+        """, userGesture: true)
+      try await ctx.waitUntil("its pop-up shows over the Peek, in the mini-window", timeout: 8) { popup().map(app.runtime.isOverPeek) == true }
+      let pay = try ctx.unwrap(popup(), "the pop-up")
+      try await ctx.waitUntil("the pop-up's page loads", timeout: 10) { pay.state.url?.query()?.contains("peek-popup") == true && !pay.state.isLoading }
+      try await ctx.waitForJS(pay, "document.visibilityState === 'visible'", timeout: 3)
+      await ctx.sleep(0.5)
+      await E2EInput.click(at: try await ctx.windowPoint(for: "body", handle: pay), in: mini)
+      try await PeekQuestionKeys.waitForKeyboard(ctx, mini, pay, "the pop-up's page")
+      let pages: [(any BrowserHandle, String)] = [(b, "the mini-window's"), (shown, "the Peek's"), (pay, "the pop-up's")]
+
+      // 1. "Close pop-up?" (a click beside the pop-up, on the Peek's catcher round it): typed at, then Esc (Cancel).
+      let card = try ctx.unwrap(pay.view.superview, "1: the pop-up's card")
+      let payRect = card.convert(card.bounds, to: nil)
+      let beside = try ctx.unwrap(stride(from: payRect.minX - 4, to: payRect.minX - 40, by: -4).lazy.map { NSPoint(x: $0, y: payRect.midY) }.first {
+        hit(at: $0) is MiniWindowRoot.PeekCatcher
+      }, "1: a spot beside the pop-up")
+      await E2EInput.click(at: beside, in: mini)
+      try await frame("1: Close pop-up? shows", "promptModal.button.Cancel")
+      try await PeekQuestionKeys.letterAtQuestion(ctx, mini, pages: pages, env: env, "1: Close pop-up?")
+      await E2EInput.press(.escape, in: mini)
+      try await ctx.waitUntil("1: Esc takes the question down, the pop-up on top", timeout: 3) { topIs(pay) }
+      try await PeekQuestionKeys.letterBack(ctx, mini, pay, "1: after Close pop-up?")
+
+      // 2. A passkey the pop-up asks for (a stand-in request), then Esc.
+      let passkey = StandInPasskey()
+      app.effects.present(passkey: passkey, for: tab, asking: pay)
+      try await frame("2: the passkey card shows in the mini-window", "modal.passkey.button.Cancel")
+      try await PeekQuestionKeys.letterAtQuestion(ctx, mini, pages: pages, env: env, "2: passkey")
+      await E2EInput.press(.escape, in: mini)
+      try await ctx.waitUntil("2: Esc ends the passkey request, the pop-up on top", timeout: 3) { passkey.isClosed && topIs(pay) }
+      try await PeekQuestionKeys.letterBack(ctx, mini, pay, "2: after the passkey card")
+
+      // 3. A sign-in box it asks (a stand-in request): its field has the keyboard as it goes (Esc), and the pop-up has it after.
+      app.effects.present(httpAuth: StandInAuth(), for: tab, asking: pay)
+      try await frame("3: the sign-in box shows in the mini-window", "promptModal.button.Log In")
+      let fieldHadIt = await ctx.poll(timeout: 3) { PeekQuestionKeys.signInFieldHolds(mini) }
+      ctx.expect(fieldHadIt, "3: its field has the keyboard", mini.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")
+      await E2EInput.press(.escape, in: mini)
+      try await ctx.waitUntil("3: Esc takes the sign-in box down, the pop-up on top", timeout: 3) { topIs(pay) }
+      try await PeekQuestionKeys.letterBack(ctx, mini, pay, "3: after the sign-in box")
+    }
   }
 }

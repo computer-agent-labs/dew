@@ -337,6 +337,10 @@ final class AppState {
     // A corner card (a page's permission, an agent's box) shows in the corner layer, not the modal layer.
     modals.onPresent = { [weak self] corner in self?.ensureOverlayLayer?(corner ? .corner : .modal) }
     modals.onShownChange = { [weak self] showing in self?.shellModalShownChanged(showing) }
+    modals.onStackChange = { [weak self] in
+      guard let self else { return }
+      self.peekQuestionKeyboard.listChanged(self.modals, app: self, window: self.window)
+    }
 
     rightPanel.windowWidthProvider = { [weak self] in self?.windowWidth }
     rightPanel.didOpenStep = { [weak self] in
@@ -1168,6 +1172,8 @@ final class AppState {
 
   /// What had the keyboard when the first card came up in this window (its own `modals`: What's new, a confirmation; or
   /// a shown page's, `PageCards`): given back once the last one goes (design rule M12).
+  /// The keyboard kept off the pages under a question over a Peek (`PeekQuestionKeyboard`).
+  @ObservationIgnored let peekQuestionKeyboard = PeekQuestionKeyboard()
   @ObservationIgnored private weak var keyboardBeforeShellModal: NSResponder?
   /// That field's selection then (a field taking the keyboard back selects all of its text).
   @ObservationIgnored private var selectionBeforeShellModal: NSRange?

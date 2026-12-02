@@ -907,6 +907,107 @@ extension UISuites {
       await ctx.sleep(1.0)
       ctx.capture(w, "peek-kept-popup-on-page")
     }
+
+    // Keys under a question over a Peek or its pop-up (`ModalCards.heldOffByQuestion`, `PeekQuestionKeyboard`): real keys
+    // into pages, so a spec of its own, in front; the pop-up spec above stays a background one.
+    s.test("peek: a letter typed at a question over a Peek's pop-up reaches no page under it and the pop-up has the keyboard after it; an agent's box in the corner leaves the Peek's keyboard alone",
+           timeout: 90, requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let t = try await ctx.workspace(d, "Peek question keys", tree: [("page", [])])
+      let page = t["page"]
+      let tab = try ctx.unwrap(UUID(uuidString: page).flatMap { app.library.tab(withID: $0) }, "page")
+      try await ctx.clickRow(d, w, page)
+      let b = try await ctx.readyBrowser(d, w, page, fixtureReady: false)
+      try await ctx.loadFixture(b, "/popup/links.html")
+      tab.pinned = true
+      tab.pinnedURL = tab.url
+      let pinnedOn = app.preferences.peekPinnedPageLinks
+      app.preferences.peekPinnedPageLinks = true
+      ctx.onCleanup {
+        app.preferences.peekPinnedPageLinks = pinnedOn
+        tab.pinned = false
+        for modal in app.modals.all.reversed() where !modal.isPopup { app.modals.remove(id: modal.id); ModalPresenter.answerDefault(modal) }
+        for list in [PageCards.existingPresenter(for: tab.id), app.modals].compactMap({ $0 }) {
+          for case .popup(let h, _) in list.stack.reversed() { app.runtime.closePopup(h); list.dismissPopup(browserID: h.id) }
+        }
+        await d.e2eDeleteWorkspace(id: t.ws)
+      }
+      @MainActor func peek() -> (any BrowserHandle)? {
+        for case .popup(let h, _) in app.modals.stack.reversed() where app.runtime.isPeek(h) { return h }
+        return nil
+      }
+      @MainActor func topIs(_ h: any BrowserHandle) -> Bool {
+        if case .popup(let top, _)? = app.modals.current { return top === h } else { return false }
+      }
+      @MainActor func frame(_ step: String, _ id: String) async throws {
+        try await ctx.waitUntil(step, timeout: 6) { E2EViewFrames.frame(id, in: w) != nil }
+      }
+      try await ctx.waitUntil("the page is whole", timeout: 3) { b.view.superview?.layer?.mask == nil }
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#blank", handle: b), in: w)
+      try await ctx.waitUntil("Peek shows", timeout: 6) { peek() != nil }
+      let p = try ctx.unwrap(peek(), "the Peek")
+      try await ctx.waitUntil("its page loads", timeout: 10) { p.state.url?.path == "/popup/child.html" && !p.state.isLoading }
+      try await ctx.waitUntil("it opened", timeout: 3) { p.view.superview?.layer?.mask == nil && E2EViewFrames.frame("peek.close", in: w) != nil }
+      await ctx.sleep(0.4)
+
+      // 1. An agent's box comes up in the corner while the Peek's page has the keyboard: it covers nothing there, and the
+      //    keyboard stays (it was a question over the Peek for a moment, as it went in the window's list).
+      await E2EInput.click(at: try await ctx.windowPoint(for: "body", handle: p), in: w)
+      try await PeekQuestionKeys.waitForKeyboard(ctx, w, p, "1: the Peek's page")
+      let box = ModalPresenter.Modal.agentPermission(AgentQuestion(agent: UISuites.lookAgent("Codex", "e2e-peek-keys"), site: "github.com"))
+      app.modals.present(box)
+      ctx.expect(app.modals.isInCorner(box), "1: the agent's box is in the corner")
+      ctx.expect(PeekQuestionKeys.holds(w, p), "1: the Peek's page keeps the keyboard as the agent's box comes up")
+      await ctx.sleep(0.3)
+      try await PeekQuestionKeys.letterBack(ctx, w, p, "1: with the agent's box up")
+      app.modals.remove(id: box.id)
+      ModalPresenter.answerDefault(box)
+
+      // 2. A pop-up the Peek's page opens, with the keyboard.
+      _ = try await ctx.js(p, """
+        (window.open(new URL('/popup/child.html?via=peek-popup', location.href).href, 'apple-pay-code', 'width=640,height=617'), true)
+        """, userGesture: true)
+      @MainActor func popup() -> (any BrowserHandle)? {
+        for case .popup(let h, _) in app.modals.stack where !app.runtime.isPeek(h) { return h }
+        return nil
+      }
+      try await ctx.waitUntil("2: its pop-up shows over the Peek", timeout: 8) { popup().map(app.runtime.isOverPeek) == true }
+      let pay = try ctx.unwrap(popup(), "2: the pop-up")
+      try await ctx.waitUntil("2: the pop-up's page loads", timeout: 10) { pay.state.url?.query()?.contains("peek-popup") == true && !pay.state.isLoading }
+      try await ctx.waitForJS(pay, "document.visibilityState === 'visible'", timeout: 3)
+      await ctx.sleep(0.5)
+      await E2EInput.click(at: try await ctx.windowPoint(for: "body", handle: pay), in: w)
+      try await PeekQuestionKeys.waitForKeyboard(ctx, w, pay, "2: the pop-up's page")
+      let pages: [(any BrowserHandle, String)] = [(b, "the page under the Peek's"), (p, "the Peek's"), (pay, "the pop-up's")]
+
+      // 3. "Close pop-up?" (a click beside the Peek): typed at, then Esc (Cancel).
+      let peekRect = p.view.convert(p.view.bounds, to: nil)
+      await E2EInput.click(at: NSPoint(x: peekRect.minX - 14, y: peekRect.midY), in: w)
+      try await frame("3: Close pop-up? shows", "promptModal.button.Cancel")
+      try await PeekQuestionKeys.letterAtQuestion(ctx, w, pages: pages, env: env, "3: Close pop-up?")
+      await E2EInput.press(.escape, in: w)
+      try await ctx.waitUntil("3: Esc takes the question down, the pop-up on top", timeout: 3) { topIs(pay) }
+      try await PeekQuestionKeys.letterBack(ctx, w, pay, "3: after Close pop-up?")
+
+      // 4. A passkey the pop-up asks for (a stand-in request), then Esc.
+      let passkey = StandInPasskey()
+      app.effects.present(passkey: passkey, for: tab, asking: pay)
+      try await frame("4: the passkey card shows", "modal.passkey.button.Cancel")
+      try await PeekQuestionKeys.letterAtQuestion(ctx, w, pages: pages, env: env, "4: passkey")
+      await E2EInput.press(.escape, in: w)
+      try await ctx.waitUntil("4: Esc ends the passkey request, the pop-up on top", timeout: 3) { passkey.isClosed && topIs(pay) }
+      try await PeekQuestionKeys.letterBack(ctx, w, pay, "4: after the passkey card")
+
+      // 5. A sign-in box it asks (a stand-in request): its field has the keyboard as it goes (Esc), and the pop-up has it after.
+      app.effects.present(httpAuth: StandInAuth(), for: tab, asking: pay)
+      try await frame("5: the sign-in box shows", "promptModal.button.Log In")
+      try await ctx.waitUntil("5: its field has the keyboard", timeout: 3) { PeekQuestionKeys.signInFieldHolds(w) }
+      await E2EInput.press(.escape, in: w)
+      try await ctx.waitUntil("5: Esc takes the sign-in box down, the pop-up on top", timeout: 3) { topIs(pay) }
+      try await PeekQuestionKeys.letterBack(ctx, w, pay, "5: after the sign-in box")
+    }
   }
 }
 
@@ -917,4 +1018,61 @@ extension UISuites {
   let isProxy = false
   private(set) var answers = 0
   func respond(username: String?, password: String?) { answers += 1 }
+}
+
+/// A question over a Peek keeps the keyboard off the pages drawn under it (`ModalCards.heldOffByQuestion`): letters typed
+/// at it reached the pop-up's page that had the keyboard ("Close pop-up?", a passkey card), in a browser window and a
+/// mini-window alike. Real keys, so the specs using it need the app in front (`peek: a letter typed at a question…`).
+@MainActor
+enum PeekQuestionKeys {
+  /// Each page logs the keys it gets from now on.
+  private static func arm(_ ctx: E2EContext, _ pages: [any BrowserHandle]) async throws {
+    for h in pages {
+      _ = try await ctx.js(h, """
+        (() => { if (!window.__keysGot) { window.__keysGot = []; addEventListener('keydown', e => window.__keysGot.push(e.key), true) }
+          window.__keysGot.length = 0; return true })()
+        """)
+    }
+  }
+
+  private static func got(_ ctx: E2EContext, _ h: any BrowserHandle) async throws -> String {
+    try await ctx.js(h, "(window.__keysGot || []).join('')").string ?? ""
+  }
+
+  /// "c" typed at the question on top (Modern's cheat sheet, were the window's keys Dew's): no page under it gets it,
+  /// and no shortcut runs.
+  static func letterAtQuestion(_ ctx: E2EContext, _ window: NSWindow, pages: [(any BrowserHandle, String)], env: CommandEnvironment,
+                               _ step: String) async throws {
+    try await arm(ctx, pages.map(\.0))
+    let ran = env.lastExecutedCommandID
+    await E2EInput.type("c", in: window)
+    await ctx.sleep(0.6)
+    for (h, name) in pages {
+      ctx.expectEqual(try await got(ctx, h), "", "\(step): a letter typed at the question doesn't reach \(name) page")
+    }
+    ctx.expect(env.lastExecutedCommandID == ran, "\(step): nor runs a shortcut", env.lastExecutedCommandID.map { "\($0)" } ?? "none")
+  }
+
+  /// `page`'s view, or a view in it, has `window`'s keyboard.
+  static func holds(_ window: NSWindow, _ page: any BrowserHandle) -> Bool {
+    (window.firstResponder as? NSView).map { $0 === page.view || $0.isDescendant(of: page.view) } == true
+  }
+
+  /// A field of the sign-in box (`HTTPAuthModal`) has `window`'s keyboard.
+  static func signInFieldHolds(_ window: NSWindow) -> Bool {
+    guard let editor = window.firstResponder as? NSTextView, editor.isFieldEditor, let field = editor.delegate as? NSView else { return false }
+    return sequence(first: field, next: \.superview).contains { $0 is HTTPAuthModal }
+  }
+
+  static func waitForKeyboard(_ ctx: E2EContext, _ window: NSWindow, _ page: any BrowserHandle, _ what: String) async throws {
+    try await ctx.waitUntil("\(what) has the keyboard", timeout: 3) { holds(window, page) }
+  }
+
+  /// `page` has the keyboard (again, after a question), and a letter typed reaches it ("v": no shortcut of Modern's).
+  static func letterBack(_ ctx: E2EContext, _ window: NSWindow, _ page: any BrowserHandle, _ step: String) async throws {
+    try await waitForKeyboard(ctx, window, page, "\(step): the page")
+    try await arm(ctx, [page])
+    await E2EInput.type("v", in: window)
+    _ = try await ctx.waitForJS(page, "(window.__keysGot || []).join('') === 'v'", timeout: 3)
+  }
 }

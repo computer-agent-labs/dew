@@ -41,6 +41,18 @@ struct ModalCards {
     return nil
   }
 
+  /// `responder` is in the page of a Peek or a pop-up in `list` while a question is over a Peek (`underQuestion`): it
+  /// doesn't take the keyboard then. Their pages stay in the window, drawn under the question, and one that had the
+  /// keyboard kept it, so a letter typed at "Close pop-up?" or a passkey card went into the pop-up's page (Return and
+  /// Esc are the card's). Both windows' `acceptsResponder` ask it, so Chromium can't give it back either.
+  static func heldOffByQuestion(_ responder: NSResponder, in list: ModalPresenter, app: AppState) -> Bool {
+    guard let view = responder as? NSView, underQuestion(in: list, app: app) != nil else { return false }
+    return list.stack.contains { modal in
+      guard case .popup(let handle, _) = modal else { return false }
+      return view === handle.view || view.isDescendant(of: handle.view)
+    }
+  }
+
   /// A Peek or pop-up is no longer one (`TabRuntime.onPopupGone`): the questions it asked over a Peek (`AppEffects.ask`)
   /// go with it, answered as a click beside them (a sign-in box or a camera question has no end of its own, and over the
   /// Peek it covered the whole window). Its browser made a page's (kept as a page, full screen, popped out, sent to the
@@ -201,4 +213,31 @@ struct ModalCards {
 extension AppState {
   /// This window's cards, by what is asked of them (`ModalCards`).
   var cards: ModalCards { ModalCards(app: self) }
+}
+
+/// Keeps the keyboard off the pages under a question over a Peek, for one window's own list (a browser window's, a
+/// mini-window's), told after every change of it (`ModalPresenter.onStackChange`). The question come up, the Peek's or a
+/// pop-up's page that has the keyboard gives it up (a sign-in box's field takes it as its card shows), and while it's up
+/// they can't take it back (`ModalCards.heldOffByQuestion`). The question gone with a Peek or pop-up on top again, that
+/// one has the keyboard back, on the next turn (the card's field lets go of it as its view leaves), unless something
+/// took it meanwhile.
+@MainActor
+final class PeekQuestionKeyboard {
+  private var questionUp = false
+
+  func listChanged(_ list: ModalPresenter, app: AppState, window: NSWindow?) {
+    let up = ModalCards.underQuestion(in: list, app: app) != nil
+    let was = questionUp
+    questionUp = up
+    guard let window else { return }
+    if up {
+      if let responder = window.firstResponder, ModalCards.heldOffByQuestion(responder, in: list, app: app) { window.makeFirstResponder(nil) }
+    } else if was {
+      DispatchQueue.main.async { [weak window, weak list, weak app] in
+        guard let window, let list, let app, case .popup(let top, _)? = list.current, top.view.window === window,
+              KeyboardHome.isLost(in: window) else { return }
+        app.runtime.focusPage(top, in: window)
+      }
+    }
+  }
 }

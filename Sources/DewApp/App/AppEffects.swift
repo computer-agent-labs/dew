@@ -176,9 +176,12 @@ final class ModalPresenter {
     let corner = showsInCorner(modal)
     if !corner, stack.isEmpty { onShownChange?(true) }
     onPresent?(corner)
+    // Where it shows first, so whoever reads the list as it changes (`onStackChange`, `onShownChange`) sees a corner card
+    // in the corner: with the change first, an agent's box was for a moment the centred card on top (over a Peek, a
+    // question over it: `PeekQuestionKeyboard` took the Peek's keyboard).
+    if corner { cornerIDs.insert(modal.id) } else { cornerIDs.remove(modal.id) }
     // One change: a modal shown again on its own never leaves the centred cards empty in between (`onShownChange`).
     all = all.filter { $0.id != modal.id } + [modal]
-    if corner { cornerIDs.insert(modal.id) } else { cornerIDs.remove(modal.id) }
     prune()
     askers[modal.id] = tabID
     // A dialog its page no longer waits for (it went to another site or closed) goes, from wherever it shows now.

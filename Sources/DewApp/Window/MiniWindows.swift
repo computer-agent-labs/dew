@@ -629,6 +629,8 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   /// The window's own cards (a Peek of its page's, `AppEffects.peekModals(for:)`), shown over it like `prompt`. The page's
   /// own cards are its (`PageCards`).
   let modals = ModalPresenter()
+  /// The keyboard kept off the pages under a question over a Peek (`PeekQuestionKeyboard`).
+  private let peekQuestionKeyboard = PeekQuestionKeyboard()
   /// Where the window's own cards go when it closes (`MiniWindowRegistry.close(tabID:handingPromptsTo:)`).
   var promptsHandOff: ModalPresenter?
   /// `promptsHandOff`'s window shows the page: a Peek goes there (else it closes).
@@ -768,10 +770,17 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
     // Like the main window's: a question owns the keys until it is answered, even if Chromium refocuses the page.
     // And, as the main window's, the page doesn't take the keys from the mini-window's own field (its address) while the
     // engine activates it for Chromium (`BrowserEngine.holdsPageFocus`).
+    // Nor its Peek's or a pop-up's page under a question over the Peek (`ModalCards.heldOffByQuestion`).
     window.acceptsResponder = { [weak self] responder in
-      guard let self, self.isPrompting || self.app.engine.holdsPageFocus, let view = responder as? NSView,
+      guard let self else { return true }
+      if let responder, ModalCards.heldOffByQuestion(responder, in: self.modals, app: self.app) { return false }
+      guard self.isPrompting || self.app.engine.holdsPageFocus, let view = responder as? NSView,
             let page = self.pageView else { return true }
       return !view.isDescendant(of: page)
+    }
+    modals.onStackChange = { [weak self] in
+      guard let self else { return }
+      self.peekQuestionKeyboard.listChanged(self.modals, app: self.app, window: self.window)
     }
     if deferSwiftUIChrome {
       hasDeferredSwiftUIChrome = true
