@@ -312,7 +312,7 @@ enum UIScenarios {
   }
 
   enum Scenario: String, CaseIterable {
-    case main, themed, hover, split, floating, drag, error, popup, popupdark, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, savefailed, savefaileddark, sigmaospwfail, sigmaospwfailmodal, sigmaospwnone, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
+    case main, themed, hover, split, floating, drag, error, popup, popupdark, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, savefailed, savefaileddark, sigmaospwfail, sigmaospwfailmodal, sigmaospwnone, sigmaosoffer, sigmaosbringover, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
       keycapscheatsheetdark, keycapscommands, keycapscommandsdark, anywhereclash, anywhereclashdark, anywhererefused, anywhererefuseddark, find, newpage, dark, confirm, downloads, flaggeddownload, quitdownloads, extensions, extensionsempty, extensionsscroll, extensionswide, extensionsnopm, miniwindow, minilinktip,
       wsicon, wssettings, wssettingsunlisted, wssettingsnoneon, wsrename, wsiconanim, rename, rowiconframes, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps, setupardia, setupdia, setupprofiles, setupblocker,
@@ -694,6 +694,34 @@ enum UIScenarios {
         let none = SigmaOSPasswordImport.summary(found: 0, saved: 0, kept: 0, failed: 0)
         app.toasts.post(Toast(id: "ui.toast.sigmaospw.none", title: none.title, text: none.text,
                               icon: "key", iconColorRole: .accentAlt, sticky: true))
+        try? await Task.sleep(for: .milliseconds(600))
+      case .sigmaosoffer:
+        // "Bring over your SigmaOS data?" (`AppState.offerSigmaOSDataIfNeeded`), the migration offer new users meet once
+        // their account is in. Its message (`SigmaOSOffer.message`) now names signed-in sites and saved passwords. Light.
+        app.preferences.colorScheme = .light
+        app.updatePalette()
+        app.backend?.offersSigmaOSData = true
+        if let backend = app.backend {
+          app.commandSystem?.env.modals.present(.sensitiveOperation(SensitiveOperation(
+            title: SigmaOSOffer.title, message: SigmaOSOffer.message(backend),
+            icon: .symbol("square.and.arrow.down.on.square.fill"),
+            buttons: [ModalButton(title: "Bring it over", style: .mainAction) {},
+                      ModalButton(title: "Not now", style: .cancelAction) {}])))
+        }
+        try? await Task.sleep(for: .milliseconds(600))
+      case .sigmaosbringover:
+        // The result of "Bring it over" that includes passwords: the data half's toast (`LegacyImportFlow`,
+        // `LegacyImportResult.text`) and, beside it, the saved-passwords summary (`SigmaOSPasswordImportFlow`'s toast
+        // path, `SigmaOSPasswordImport.summary`). Light.
+        app.preferences.colorScheme = .light
+        app.updatePalette()
+        app.isKeyWindow = true  // the toast layer is shown only while the window looks key
+        app.toasts.post(Toast(id: "ui.toast.sigmaos.data", title: "Imported from SigmaOS",
+                              text: "9 workspaces, 142 pages, 870 history items and 58 signed-in sites.",
+                              icon: "checkmark.circle.fill", iconColorRole: .success, sticky: true))
+        let brought = SigmaOSPasswordImport.summary(found: 36, saved: 24, kept: 12, failed: 0)
+        app.toasts.post(Toast(id: "ui.toast.sigmaos.passwords", title: brought.title, text: brought.text,
+                              icon: "checkmark.circle.fill", iconColorRole: .success, sticky: true))
         try? await Task.sleep(for: .milliseconds(600))
       case .toastkeys, .toastkeysdark:
         // Key caps in a toast's action, as `ShortcutStore.keycaps` spells them: ⌘Z, and three-key ⇧⌘K and ⌥⌘←,
@@ -2636,10 +2664,14 @@ enum UIScenarios {
           app.preferences.colorScheme = .magic
           app.updatePalette()
         }
-      case .sigmaospwfail, .sigmaospwfailmodal, .sigmaospwnone:
-        // Clear the summary toast and dismiss the failure modal so neither leaks into the next scene's capture.
+      case .sigmaospwfail, .sigmaospwfailmodal, .sigmaospwnone, .sigmaosoffer, .sigmaosbringover:
+        // Clear the summary toasts and dismiss any modal so neither leaks into the next scene's capture.
         app.toasts.clearAll()
         app.commandSystem?.env.modals.dismiss()
+        if self == .sigmaosoffer || self == .sigmaosbringover {
+          app.preferences.colorScheme = .magic
+          app.updatePalette()
+        }
       case .find:
         app.focusedTab?.liveState.isFinding = false
       case .miniwindow, .minilinktip:

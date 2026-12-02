@@ -239,7 +239,10 @@ final class ImportSystem {
   }
 
   /// The SigmaOS row's icon (`loadAppIcons`): the installed app's, else Dew's copy of its app icon, else Σ.
-  func legacySigmaOSIcon() -> IconSpec { legacyIcon ?? .symbol("sum") }
+  func legacySigmaOSIcon() -> IconSpec {
+    if !appIconsLoaded { loadAppIcons() }
+    return legacyIcon ?? .symbol("sum")
+  }
 
   /// The SigmaOS icon as an image (Setup-style rows).
   func legacySigmaOSIconImage() -> NSImage? {

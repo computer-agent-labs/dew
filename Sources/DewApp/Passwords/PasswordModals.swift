@@ -168,7 +168,9 @@ final class ImportPasswordsModal: SizedModal {
     // Chrome's own icon, as the import grid shows it (`ImportSystem.icon(for:)`: the installed app's, else Dew's copy, else
     // the stand-in symbol).
     let chrome = system.commands.importer?.icon(for: .chrome) ?? .symbol(ImportBrowser.chrome.iconFallback)
-    content = Content(app: app, chromeIcon: chrome, cache: system.commands.imageCache)
+    // SigmaOS's own icon the same way (`ImportSystem.legacySigmaOSIcon()`: the installed app's, else Dew's `browser-sigmaos`).
+    let sigmaos = system.commands.importer?.legacySigmaOSIcon() ?? .symbol("square.and.arrow.down.on.square.fill")
+    content = Content(app: app, chromeIcon: chrome, sigmaosIcon: sigmaos, cache: system.commands.imageCache)
     super.init(frame: .zero)
     content.pick = { [weak self] source in
       guard let self else { return }
@@ -286,8 +288,9 @@ final class ImportPasswordsModal: SizedModal {
   }
 
   /// An app icon's artwork fills only about 80% of its canvas (the macOS icon grid's margin), so at the symbols' 23 pt
-  /// box Chrome's logo looked ~3 pt smaller than the Apple logo and "…": 27 pt brings it to their optical size.
-  static let chromeIconSize: CGFloat = 27
+  /// box a browser's logo (Chrome's, SigmaOS's) looked ~3 pt smaller than the Apple logo and "…": 27 pt brings it to
+  /// their optical size.
+  static let appIconBox: CGFloat = 27
 
   static func passwordCount(_ count: Int) -> String { "\(count) password\(count == 1 ? "" : "s")" }
   /// " and 3 one-time codes", or nothing.
@@ -401,15 +404,15 @@ final class ImportPasswordsModal: SizedModal {
     private var colors: PaletteColors
     private var paletteObservation: StateObservation?
 
-    init(app: AppState, chromeIcon: IconSpec, cache: CommandImageCache?) {
+    init(app: AppState, chromeIcon: IconSpec, sigmaosIcon: IconSpec, cache: CommandImageCache?) {
       self.app = app
       colors = PaletteColors(app.palette)
       super.init(frame: .zero)
       addSubview(lead)
-      var sources: [(Source, IconSpec, CGFloat)] = [(.chrome, chromeIcon, ImportPasswordsModal.chromeIconSize), (.safari, .symbol("apple.logo"), 23)]
+      var sources: [(Source, IconSpec, CGFloat)] = [(.chrome, chromeIcon, ImportPasswordsModal.appIconBox), (.safari, .symbol("apple.logo"), 23)]
       // SigmaOS reads this Mac's keychain, so it only shows in a run that may touch SigmaOS data (not dev copies or test
-      // runs), the same gate as the "Bring over your SigmaOS data?" offer.
-      if app.backend?.offersSigmaOSData == true { sources.append((.sigmaos, .symbol("square.and.arrow.down.on.square.fill"), 23)) }
+      // runs), the same gate as the "Bring over your SigmaOS data?" offer. Its own app icon, so the same 27 pt box as Chrome.
+      if app.backend?.offersSigmaOSData == true { sources.append((.sigmaos, sigmaosIcon, ImportPasswordsModal.appIconBox)) }
       sources.append((.other, .symbol("ellipsis"), 23))
       for (source, icon, box) in sources {
         let button = SourceButton(app: app, source: source, icon: icon, box: box, cache: cache, accent: colors.accent)
@@ -667,7 +670,7 @@ final class ImportPasswordsModal: SizedModal {
     }
   }
 
-  /// A source: its icon (20 pt in a 23 pt box; Chrome's own icon in a 27 pt box, `chromeIconSize`) on its plate; its name
+  /// A source: its icon (20 pt in a 23 pt box; a browser's own icon in a 27 pt box, `appIconBox`) on its plate; its name
   /// in a tooltip and for VoiceOver.
   final class SourceButton: NSView {
     /// A tap area takes no click into a window that isn't key or with Dew behind (the window-activating click only

@@ -181,9 +181,11 @@ admits only the helper it launched.
   after the certificate expires. The flip side is a hard constraint: any change to Dew's bundle id or signing team
   breaks SigmaOS password import, since the helper's trust in its caller is fixed
   when SigmaOS signs it, and a build signed by anyone else never gets it.
-- **Verified.** The entitled keychain-group read, the wrong-caller deny and the end-to-end flow through Dew ran on macOS
-  15, 26 and 27; and one notarization of a `KCPV2SWSWP` Dew that nests the `R4ZAXU7N3C` helper was accepted by Apple
-  (stapled, `spctl` accepted), confirming the nested Developer ID code passes notarization.
+- **Verified.** Dew's import code — the helper launch, the signature checks and the keychain-group read, plus the
+  wrong-caller deny — ran against the committed helper in a production-identity stub on macOS 15, 26 and 27; the import
+  sheet and its Touch ID gate are covered by unit tests. And one notarization of a `KCPV2SWSWP` Dew that nests the
+  `R4ZAXU7N3C` helper was accepted by Apple (stapled, `spctl` accepted), confirming the nested Developer ID code passes
+  notarization.
 
 ## How it was verified
 
