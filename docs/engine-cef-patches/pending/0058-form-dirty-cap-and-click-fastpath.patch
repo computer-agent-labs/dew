@@ -1,0 +1,3914 @@
+diff --git a/third_party/blink/renderer/core/dom/events/event_dispatcher.cc b/third_party/blink/renderer/core/dom/events/event_dispatcher.cc
+--- a/third_party/blink/renderer/core/dom/events/event_dispatcher.cc
++++ b/third_party/blink/renderer/core/dom/events/event_dispatcher.cc
+@@ -69,6 +69,7 @@
+ #include "third_party/blink/renderer/platform/heap/collection_support/heap_hash_set.h"
+ #include "third_party/blink/renderer/platform/heap/persistent.h"
+ #include "third_party/blink/renderer/core/html/forms/html_select_element.h"
++#include "third_party/blink/renderer/core/html/html_anchor_element.h"
+ #include "third_party/blink/renderer/core/html/html_element.h"
+ #include "third_party/blink/renderer/core/inspector/inspector_trace_events.h"
+ #include "third_party/blink/renderer/core/keywords.h"
+@@ -339,6 +340,7 @@ DispatchEventResult EventDispatcher::Dispatch() {
+     if ((etype == event_type_names::kClick ||
+          etype == event_type_names::kAuxclick ||
+          etype == event_type_names::kContextmenu) &&
++        (event_->isTrusted() || IsA<HTMLAnchorElementBase>(node_)) &&
+         DewBrokenLinkRepairActive() &&
+         !ScriptForbiddenScope::IsScriptForbidden()) {
+       DewRepairBrokenLinkBeforeDispatch(*node_, event_->isTrusted());
+diff --git a/third_party/blink/renderer/core/dom/document.cc b/third_party/blink/renderer/core/dom/document.cc
+--- a/third_party/blink/renderer/core/dom/document.cc
++++ b/third_party/blink/renderer/core/dom/document.cc
+@@ -4064,6 +4064,11 @@ void Document::open() {
+   is_initial_empty_document_ = false;
+   if (GetFrame())
+     GetFrame()->Loader().DidExplicitOpen();
++  // Clear pending native form-signal dirty/overflow/cap state, bump the
++  // frame stream generation, and synchronously rebind Dew listeners after
++  // Document::open() finishes updating frame/loader state.
++  extern void DewResetDocumentFormDirty(Document& doc);
++  DewResetDocumentFormDirty(*this);
+ }
+ 
+ void Document::DetachParser() {
+@@ -9233,8 +9238,31 @@ Document& Document::EnsureTemplateDocument() {
+ void Document::DidChangeFormRelatedElementDynamically(
+     HTMLElement* element,
+     WebFormRelatedChangeType form_related_change) {
+-  if (!GetFrame() || !GetFrame()->GetPage() || !HasFinishedParsing() ||
+-      !GetFrame()->IsAttached()) {
++  if (!GetFrame() || !GetFrame()->GetPage() || !GetFrame()->IsAttached()) {
++    return;
++  }
++  if (!HasFinishedParsing()) {
++    // Preserve script-touched shadow targets added before parsing finishes
++    // (inline/async/deferred/module scripts, timers, imperative shadow roots,
++    // and DOMContentLoaded listeners) when narrow mode is active, without
++    // visiting parser-created declarative shadow roots.
++    if (element &&
++        (form_related_change == WebFormRelatedChangeType::kAdd ||
++         form_related_change == WebFormRelatedChangeType::kReassociate)) {
++      v8::Isolate* isolate = GetAgent().isolate();
++      const ScriptableDocumentParser* parser = GetScriptableDocumentParser();
++      const bool from_script_or_post_markup =
++          (isolate && isolate->InContext()) ||
++          parsing_state_ == kInDOMContentLoaded || !parser ||
++          parser->IsStopping() || parser->IsExecutingScript();
++      const ShadowRoot* sr = element->ContainingShadowRoot();
++      if (from_script_or_post_markup ||
++          (sr && !sr->IsDeclarativeShadowRoot())) {
++        extern void DewRecordScriptTouchedShadowTarget(Document& doc,
++                                                       HTMLElement* element);
++        DewRecordScriptTouchedShadowTarget(*this, element);
++      }
++    }
+     return;
+   }
+ 
+diff --git a/third_party/blink/renderer/core/dom/element.cc b/third_party/blink/renderer/core/dom/element.cc
+--- a/third_party/blink/renderer/core/dom/element.cc
++++ b/third_party/blink/renderer/core/dom/element.cc
+@@ -3827,6 +3827,48 @@ void Element::ProcessElementRenderBlocking(const AtomicString& id_or_name) {
+ DISABLE_CFI_PERF
+ void Element::AttributeChanged(const AttributeModificationParams& params) {
+   ParseAttribute(params);
++  extern bool g_dew_has_negative_form_cache;
++  if (g_dew_has_negative_form_cache && isConnected()) [[unlikely]] {
++    const QualifiedName& attr = params.name;
++    if (attr == html_names::kIdAttr || attr == html_names::kForAttr ||
++        attr == html_names::kAutocompleteAttr ||
++        attr == html_names::kTypeAttr || attr == html_names::kNameAttr ||
++        attr == html_names::kPlaceholderAttr ||
++        attr == html_names::kAriaLabelAttr ||
++        attr == html_names::kActionAttr || attr == html_names::kFormAttr) {
++      extern void DewInvalidateNegativeFormCacheForDoc(Document& doc);
++      DewInvalidateNegativeFormCacheForDoc(GetDocument());
++    }
++  }
++  if (IsInShadowTree() && isConnected() &&
++      params.reason != AttributeModificationReason::kByParser &&
++      (IsFormControlElement() || HasTagName(html_names::kFormTag))) {
++    const QualifiedName& attr = params.name;
++    if (attr == html_names::kAutocompleteAttr ||
++        attr == html_names::kTypeAttr || attr == html_names::kNameAttr ||
++        attr == html_names::kIdAttr ||
++        attr == html_names::kPlaceholderAttr ||
++        attr == html_names::kAriaLabelAttr ||
++        attr == html_names::kActionAttr) {
++      if (auto* html_el = DynamicTo<HTMLElement>(this)) {
++        extern void DewRecordShadowControlAttributeChange(Document& doc,
++                                                          HTMLElement* element);
++        DewRecordShadowControlAttributeChange(GetDocument(), html_el);
++      }
++    }
++  }
++  extern bool g_dew_has_shadow_labels;
++  if (g_dew_has_shadow_labels && IsInShadowTree() && isConnected() &&
++      params.reason != AttributeModificationReason::kByParser &&
++      params.name == html_names::kIdAttr &&
++      params.old_value != params.new_value) [[unlikely]] {
++    extern void DewNotifyShadowIdChanged(Document& doc,
++                                         const ContainerNode& scope_root,
++                                         const AtomicString& old_id,
++                                         const AtomicString& new_id);
++    DewNotifyShadowIdChanged(GetDocument(), GetTreeScope().RootNode(),
++                             params.old_value, params.new_value);
++  }
+ 
+   const QualifiedName& name = params.name;
+   if (name == html_names::kIdAttr) {
+@@ -4707,6 +4749,17 @@ void Element::RemovedFrom(ContainerNode& insertion_point) {
+   SetSavedLayerScrollOffset(ScrollOffset());
+ 
+   const AtomicString id_value = GetIdAttribute();
++  extern bool g_dew_has_shadow_labels;
++  if (g_dew_has_shadow_labels && was_in_document &&
++      insertion_point.IsInShadowTree() && !id_value.empty()) [[unlikely]] {
++    extern void DewNotifyShadowIdChanged(Document& doc,
++                                         const ContainerNode& scope_root,
++                                         const AtomicString& old_id,
++                                         const AtomicString& new_id);
++    DewNotifyShadowIdChanged(document,
++                             insertion_point.GetTreeScope().RootNode(),
++                             id_value, g_null_atom);
++  }
+   if (insertion_point.IsInTreeScope() && GetTreeScope() == document) {
+     if (!id_value.IsNull()) {
+       // UpdateId() can invalidate references from GetIdAttribute(). See the
+diff --git a/third_party/blink/renderer/core/dom/container_node.cc b/third_party/blink/renderer/core/dom/container_node.cc
+--- a/third_party/blink/renderer/core/dom/container_node.cc
++++ b/third_party/blink/renderer/core/dom/container_node.cc
+@@ -1473,6 +1473,23 @@ void ContainerNode::ChildrenChanged(const ChildrenChange& change) {
+     // The rest of this is not necessary when building a DocumentFragment.
+     return;
+   }
++  extern bool g_dew_has_slow_dom_watchers;
++  if (g_dew_has_slow_dom_watchers) [[unlikely]] {
++    const bool is_removal =
++        change.IsChildRemoval() ||
++        change.type == ChildrenChangeType::kAllChildrenRemoved;
++    if (is_removal || isConnected()) {
++      extern void DewNotifyContainerChildrenChanged(ContainerNode& container,
++                                                    bool is_removal);
++      DewNotifyContainerChildrenChanged(*this, is_removal);
++    }
++  }
++  extern bool g_dew_has_shadow_labels;
++  if (g_dew_has_shadow_labels && IsInShadowTree() && isConnected() &&
++      !change.ByParser()) [[unlikely]] {
++    extern void DewNotifyShadowContainerChildrenChanged(ContainerNode& container);
++    DewNotifyShadowContainerChildrenChanged(*this);
++  }
+ 
+   InvalidateNodeListCachesInAncestors(nullptr, nullptr, &change);
+   if (change.IsChildRemoval() ||
+diff --git a/third_party/blink/renderer/core/dom/shadow_root.cc b/third_party/blink/renderer/core/dom/shadow_root.cc
+--- a/third_party/blink/renderer/core/dom/shadow_root.cc
++++ b/third_party/blink/renderer/core/dom/shadow_root.cc
+@@ -595,6 +595,8 @@ Element* ShadowRoot::referenceTargetElement() const {
+ }
+ 
+ void ShadowRoot::ReferenceTargetChanged() {
++  extern void DewNotifyShadowReferenceTargetChanged(ShadowRoot& shadow_root);
++  DewNotifyShadowReferenceTargetChanged(*this);
+   // When this ShadowRoot's reference target changes, notify anything observing
+   // the host element's ID, since they may have been referring to the reference
+   // target instead.
+diff --git a/third_party/blink/renderer/core/html/forms/html_form_element.h b/third_party/blink/renderer/core/html/forms/html_form_element.h
+--- a/third_party/blink/renderer/core/html/forms/html_form_element.h
++++ b/third_party/blink/renderer/core/html/forms/html_form_element.h
+@@ -145,6 +145,9 @@ class CORE_EXPORT HTMLFormElement final : public HTMLElement {
+   // Returns the scope that includes the highest reference target host.
+   const Node* GetReferenceTargetScope() const;
+ 
++  // Returns whether ListedElements() would rebuild on the next query.
++  bool ListedElementsAreDirty() const { return listed_elements_are_dirty_; }
++
+   // Returns the listed elements (form controls) associated with `this`.
+   const ListedElement::List& ListedElements() const {
+     return CollectAndCacheListedElements(/*collect_for_autofill*/ false);
+diff --git a/third_party/blink/renderer/core/html/forms/html_label_element.h b/third_party/blink/renderer/core/html/forms/html_label_element.h
+--- a/third_party/blink/renderer/core/html/forms/html_label_element.h
++++ b/third_party/blink/renderer/core/html/forms/html_label_element.h
+@@ -79,6 +79,10 @@ class CORE_EXPORT HTMLLabelElement final : public HTMLElement {
+   bool HasActivationBehavior() const override;
+ 
+   void Focus(const FocusParams&) override;
++  InsertionNotificationRequest InsertedInto(ContainerNode&) override;
++  void RemovedFrom(ContainerNode&) override;
++  void ParseAttribute(const AttributeModificationParams&) override;
++  void ChildrenChanged(const ChildrenChange&) override;
+ 
+   bool processing_click_;
+ };
+diff --git a/third_party/blink/renderer/core/html/forms/html_label_element.cc b/third_party/blink/renderer/core/html/forms/html_label_element.cc
+--- a/third_party/blink/renderer/core/html/forms/html_label_element.cc
++++ b/third_party/blink/renderer/core/html/forms/html_label_element.cc
+@@ -55,9 +55,98 @@
+ 
+ namespace blink {
+ 
++extern void DewRegisterForLabel(Document& doc,
++                                const ContainerNode& scope_root,
++                                const AtomicString& for_id,
++                                HTMLLabelElement& label);
++extern void DewUnregisterForLabel(Document& doc,
++                                  const ContainerNode& scope_root,
++                                  const AtomicString& for_id,
++                                  HTMLLabelElement& label);
++extern void DewRefreshForLabel(Document& doc,
++                               const ContainerNode& scope_root,
++                               const AtomicString& for_id,
++                               HTMLLabelElement& label);
++extern void DewRecordScriptTouchedShadowLabel(Document& doc,
++                                              HTMLLabelElement& label);
++extern void DewRecordScriptTouchedShadowLabelOnInsert(
++    Document& doc, HTMLLabelElement& label);
++extern void DewRegisterShadowLabelPresence(const ContainerNode& scope_root);
++extern void DewUnregisterShadowLabelPresence(const ContainerNode& scope_root);
++
+ HTMLLabelElement::HTMLLabelElement(Document& document)
+     : HTMLElement(html_names::kLabelTag, document), processing_click_(false) {}
+ 
++Node::InsertionNotificationRequest HTMLLabelElement::InsertedInto(
++    ContainerNode& insertion_point) {
++  InsertionNotificationRequest result =
++      HTMLElement::InsertedInto(insertion_point);
++  if (insertion_point.isConnected()) {
++    const AtomicString& for_id = FastGetAttribute(html_names::kForAttr);
++    if (!for_id.empty()) {
++      DewRegisterForLabel(GetDocument(), GetTreeScope().RootNode(), for_id,
++                          *this);
++    }
++    if (IsInShadowTree()) {
++      DewRegisterShadowLabelPresence(GetTreeScope().RootNode());
++      DewRecordScriptTouchedShadowLabelOnInsert(GetDocument(), *this);
++    }
++  }
++  return result;
++}
++
++void HTMLLabelElement::RemovedFrom(ContainerNode& insertion_point) {
++  HTMLElement::RemovedFrom(insertion_point);
++  if (insertion_point.isConnected()) {
++    const ContainerNode& old_scope_root =
++        IsInShadowTree() ? GetTreeScope().RootNode()
++                         : insertion_point.GetTreeScope().RootNode();
++    const AtomicString& for_id = FastGetAttribute(html_names::kForAttr);
++    if (!for_id.empty()) {
++      DewUnregisterForLabel(insertion_point.GetDocument(), old_scope_root,
++                            for_id, *this);
++    }
++    if (IsInShadowTree() || insertion_point.IsInShadowTree()) {
++      DewUnregisterShadowLabelPresence(old_scope_root);
++    }
++  }
++}
++
++void HTMLLabelElement::ParseAttribute(
++    const AttributeModificationParams& params) {
++  if (params.name == html_names::kForAttr &&
++      params.old_value != params.new_value && isConnected()) {
++    const ContainerNode& scope_root = GetTreeScope().RootNode();
++    if (!params.old_value.empty()) {
++      DewUnregisterForLabel(GetDocument(), scope_root, params.old_value, *this);
++    }
++    if (!params.new_value.empty()) {
++      DewRegisterForLabel(GetDocument(), scope_root, params.new_value, *this);
++    }
++  }
++  HTMLElement::ParseAttribute(params);
++  if (params.name == html_names::kForAttr &&
++      params.old_value != params.new_value && isConnected() &&
++      IsInShadowTree() &&
++      params.reason != AttributeModificationReason::kByParser) {
++    DewRecordScriptTouchedShadowLabel(GetDocument(), *this);
++  }
++}
++
++void HTMLLabelElement::ChildrenChanged(const ChildrenChange& change) {
++  HTMLElement::ChildrenChanged(change);
++  if (isConnected()) {
++    const AtomicString& for_id = FastGetAttribute(html_names::kForAttr);
++    if (!for_id.empty()) {
++      DewRefreshForLabel(GetDocument(), GetTreeScope().RootNode(), for_id,
++                         *this);
++    }
++    if (IsInShadowTree() && !change.ByParser()) {
++      DewRecordScriptTouchedShadowLabel(GetDocument(), *this);
++    }
++  }
++}
++
+ // For JavaScript binding, return the control element without resolving the
+ // reference target, to avoid exposing shadow root content to JS.
+ HTMLElement* HTMLLabelElement::controlForBinding() const {
+diff --git a/third_party/blink/renderer/core/page/chrome_client_impl.cc b/third_party/blink/renderer/core/page/chrome_client_impl.cc
+index 8c316b2..6d8f6de 100644
+--- a/third_party/blink/renderer/core/page/chrome_client_impl.cc
++++ b/third_party/blink/renderer/core/page/chrome_client_impl.cc
+@@ -31,6 +31,11 @@
+ 
+ #include "third_party/blink/renderer/core/page/chrome_client_impl.h"
+ 
++#include <algorithm>
++#include <atomic>
++#include "third_party/blink/renderer/core/dom/scriptable_document_parser.h"
++#include "third_party/blink/renderer/core/dom/shadow_root.h"
++#include "third_party/blink/renderer/core/execution_context/agent.h"
+ #include <memory>
+ #include <optional>
+ #include <utility>
+@@ -75,6 +80,7 @@
+ #include "third_party/blink/renderer/core/dom/element.h"
+ #include "third_party/blink/renderer/core/dom/element_traversal.h"
+ #include "third_party/blink/renderer/core/dom/node_traversal.h"
++#include "third_party/blink/renderer/core/dom/shadow_root.h"
+ #include "third_party/blink/renderer/core/dom/text.h"
+ #include "third_party/blink/renderer/core/dom/node.h"
+ #include "third_party/blink/renderer/core/events/web_input_event_conversion.h"
+@@ -146,6 +152,11 @@
+ namespace blink {
+ 
+ bool DewFormElementIsCandidate(const HTMLFormElement& form);
++bool DewControlHasHintLabel(const HTMLFormControlElement& control,
++                            const HTMLFormElement* form);
++bool g_dew_has_slow_dom_watchers = false;
++bool g_dew_has_negative_form_cache = false;
++bool g_dew_has_shadow_labels = false;
+ 
+ namespace {
+ 
+@@ -169,6 +180,341 @@ DewDirtyElementsMap& DewDirtyElementsByDocument() {
+   return *map;
+ }
+ 
++DewDirtyElementsMap& DewDirtySearchElementsByDocument() {
++  DEFINE_STATIC_LOCAL(Persistent<DewDirtyElementsMap>, map,
++                      (MakeGarbageCollected<DewDirtyElementsMap>()));
++  return *map;
++}
++
++DewDirtyElementsMap& DewDirtyShadowElementsByDocument() {
++  DEFINE_STATIC_LOCAL(Persistent<DewDirtyElementsMap>, map,
++                      (MakeGarbageCollected<DewDirtyElementsMap>()));
++  return *map;
++}
++
++using DewDirtyOverflowSet = GCedHeapHashSet<WeakMember<Document>>;
++using DewDirtyCapMap = GCedHeapHashMap<WeakMember<Document>, size_t>;
++constexpr size_t kDewDirtyElementsCap = 64;
++
++DewDirtyOverflowSet& DewDirtyOverflowDocuments() {
++  DEFINE_STATIC_LOCAL(Persistent<DewDirtyOverflowSet>, docs,
++                      (MakeGarbageCollected<DewDirtyOverflowSet>()));
++  return *docs;
++}
++
++DewDirtyCapMap& DewDirtyCapByDocument() {
++  DEFINE_STATIC_LOCAL(Persistent<DewDirtyCapMap>, caps,
++                      (MakeGarbageCollected<DewDirtyCapMap>()));
++  return *caps;
++}
++
++constexpr wtf_size_t kDewMaxOtherLabelScan = 64;
++constexpr wtf_size_t kDewHeavyBucketDropThreshold = 32;
++constexpr wtf_size_t kDewMaxKnownFirstIdsPerScope = 256;
++constexpr wtf_size_t kDewMaxOrderAnchorsPerParent = 64;
++constexpr wtf_size_t kDewMaxOrderAnchorParentsPerDoc = 64;
++
++class DewLabelBucket final : public GarbageCollected<DewLabelBucket> {
++ public:
++  void Trace(Visitor* visitor) const {
++    visitor->Trace(hint_labels);
++    visitor->Trace(other_labels);
++  }
++  HeapHashSet<WeakMember<HTMLLabelElement>> hint_labels;
++  HeapHashSet<WeakMember<HTMLLabelElement>> other_labels;
++  bool is_heavy = false;
++};
++using DewLabelsByForId = GCedHeapHashMap<AtomicString, Member<DewLabelBucket>>;
++using DewLabelsByScope =
++    GCedHeapHashMap<WeakMember<const ContainerNode>, Member<DewLabelsByForId>>;
++using DewLabelsByDocumentMap =
++    GCedHeapHashMap<WeakMember<const Document>, Member<DewLabelsByScope>>;
++using DewHeavyBucketSet = GCedHeapHashSet<WeakMember<DewLabelBucket>>;
++using DewHeavyBucketsByDocMap =
++    GCedHeapHashMap<WeakMember<const Document>, Member<DewHeavyBucketSet>>;
++using DewKnownFirstMap =
++    GCedHeapHashMap<AtomicString, WeakMember<const Element>>;
++using DewKnownFirstByScope =
++    GCedHeapHashMap<WeakMember<const ContainerNode>, Member<DewKnownFirstMap>>;
++using DewKnownFirstByDocMap =
++    GCedHeapHashMap<WeakMember<const Document>, Member<DewKnownFirstByScope>>;
++using DewScopeSet = GCedHeapHashSet<WeakMember<const ContainerNode>>;
++using DewReindexedScopesByDocMap =
++    GCedHeapHashMap<WeakMember<const Document>, Member<DewScopeSet>>;
++class DewOrderAnchorParentEntry final
++    : public GarbageCollected<DewOrderAnchorParentEntry> {
++ public:
++  explicit DewOrderAnchorParentEntry(const Document* doc) : doc(doc) {}
++  void Trace(Visitor* visitor) const {
++    visitor->Trace(doc);
++    visitor->Trace(by_child);
++  }
++  WeakMember<const Document> doc;
++  HeapHashMap<WeakMember<const Node>, WeakMember<const Node>> by_child;
++};
++using DewOrderAnchorsByParentMap =
++    GCedHeapHashMap<WeakMember<const ContainerNode>,
++                    Member<DewOrderAnchorParentEntry>>;
++using DewOrderAnchorParentsByDocMap =
++    GCedHeapHashMap<WeakMember<const Document>, Member<DewScopeSet>>;
++using DewLatchedDocsSet = GCedHeapHashSet<WeakMember<const Document>>;
++
++DewLabelsByDocumentMap& DewForLabelsByDocument() {
++  DEFINE_STATIC_LOCAL(Persistent<DewLabelsByDocumentMap>, map,
++                      (MakeGarbageCollected<DewLabelsByDocumentMap>()));
++  return *map;
++}
++
++DewHeavyBucketsByDocMap& DewHeavyBucketsByDocument() {
++  DEFINE_STATIC_LOCAL(Persistent<DewHeavyBucketsByDocMap>, map,
++                      (MakeGarbageCollected<DewHeavyBucketsByDocMap>()));
++  return *map;
++}
++
++DewKnownFirstByDocMap& DewKnownFirstByDocument() {
++  DEFINE_STATIC_LOCAL(Persistent<DewKnownFirstByDocMap>, map,
++                      (MakeGarbageCollected<DewKnownFirstByDocMap>()));
++  return *map;
++}
++
++DewReindexedScopesByDocMap& DewReindexedLabelScopesByDoc() {
++  DEFINE_STATIC_LOCAL(Persistent<DewReindexedScopesByDocMap>, map,
++                      (MakeGarbageCollected<DewReindexedScopesByDocMap>()));
++  return *map;
++}
++
++DewOrderAnchorsByParentMap& DewOrderAnchorsByParent() {
++  DEFINE_STATIC_LOCAL(Persistent<DewOrderAnchorsByParentMap>, map,
++                      (MakeGarbageCollected<DewOrderAnchorsByParentMap>()));
++  return *map;
++}
++
++DewOrderAnchorParentsByDocMap& DewOrderAnchorParentsByDoc() {
++  DEFINE_STATIC_LOCAL(Persistent<DewOrderAnchorParentsByDocMap>, map,
++                      (MakeGarbageCollected<DewOrderAnchorParentsByDocMap>()));
++  return *map;
++}
++
++class DewReadonlyScopeLabels final
++    : public GarbageCollected<DewReadonlyScopeLabels> {
++ public:
++  void Trace(Visitor* visitor) const {}
++  HashSet<AtomicString> hint_for_ids;
++};
++using DewDocReadonlyScopeMap =
++    GCedHeapHashMap<WeakMember<const ContainerNode>,
++                    Member<DewReadonlyScopeLabels>>;
++using DewReadonlyScopeLabelsByDocMap =
++    GCedHeapHashMap<WeakMember<const Document>,
++                    Member<DewDocReadonlyScopeMap>>;
++
++class DewFormCandidateWitness final
++    : public GarbageCollected<DewFormCandidateWitness> {
++ public:
++  DewFormCandidateWitness(const HTMLFormControlElement* first,
++                          const HTMLFormControlElement* second)
++      : c1(first), c2(second) {}
++  void Trace(Visitor* visitor) const {
++    visitor->Trace(c1);
++    visitor->Trace(c2);
++  }
++  WeakMember<const HTMLFormControlElement> c1;
++  WeakMember<const HTMLFormControlElement> c2;
++};
++using DewDocCandidateWitnessMap =
++    GCedHeapHashMap<WeakMember<const HTMLFormElement>,
++                    Member<DewFormCandidateWitness>>;
++using DewCandidateWitnessByDocMap =
++    GCedHeapHashMap<WeakMember<const Document>,
++                    Member<DewDocCandidateWitnessMap>>;
++
++class DewDocNegativeForms final
++    : public GarbageCollected<DewDocNegativeForms> {
++ public:
++  void Trace(Visitor* visitor) const { visitor->Trace(forms); }
++  HeapHashSet<WeakMember<const HTMLFormElement>> forms;
++};
++using DewNegativeFormsByDocMap =
++    GCedHeapHashMap<WeakMember<const Document>,
++                    Member<DewDocNegativeForms>>;
++
++DewReadonlyScopeLabelsByDocMap& DewReadonlyScopeLabelsByDoc() {
++  DEFINE_STATIC_LOCAL(Persistent<DewReadonlyScopeLabelsByDocMap>, map,
++                      (MakeGarbageCollected<DewReadonlyScopeLabelsByDocMap>()));
++  return *map;
++}
++
++DewCandidateWitnessByDocMap& DewCandidateWitnessByDoc() {
++  DEFINE_STATIC_LOCAL(Persistent<DewCandidateWitnessByDocMap>, map,
++                      (MakeGarbageCollected<DewCandidateWitnessByDocMap>()));
++  return *map;
++}
++
++DewNegativeFormsByDocMap& DewNegativeFormsByDoc() {
++  DEFINE_STATIC_LOCAL(Persistent<DewNegativeFormsByDocMap>, map,
++                      (MakeGarbageCollected<DewNegativeFormsByDocMap>()));
++  return *map;
++}
++
++DewLatchedDocsSet& DewLatchedDocuments() {
++  DEFINE_STATIC_LOCAL(Persistent<DewLatchedDocsSet>, docs,
++                      (MakeGarbageCollected<DewLatchedDocsSet>()));
++  return *docs;
++}
++
++using DewShadowLabelCountMap =
++    GCedHeapHashMap<WeakMember<const ContainerNode>, size_t>;
++
++DewShadowLabelCountMap& DewShadowLabelCountByScope() {
++  DEFINE_STATIC_LOCAL(Persistent<DewShadowLabelCountMap>, map,
++                      (MakeGarbageCollected<DewShadowLabelCountMap>()));
++  return *map;
++}
++
++bool g_dew_has_heavy_label_buckets = false;
++bool g_dew_has_readonly_label_cache = false;
++std::atomic<void (*)(uint64_t, uint64_t)> g_dew_shadow_dirty_cb{nullptr};
++std::atomic<void (*)(uint64_t, uint64_t)> g_dew_document_open_cb{nullptr};
++std::atomic<bool> g_dew_narrow_mode_active{false};
++std::atomic<bool> g_dew_label_index_may_be_incomplete{false};
++
++size_t DewDirtyCapForDocument(Document& doc) {
++  auto& caps = DewDirtyCapByDocument();
++  auto it = caps.find(&doc);
++  return it == caps.end() ? kDewDirtyElementsCap
++                          : std::max(kDewDirtyElementsCap, it->value);
++}
++
++void DewUpdateSlowDomWatchersFlag() {
++  const bool has_heavy = !DewHeavyBucketsByDocument().empty();
++  const bool has_anchors = !DewOrderAnchorsByParent().empty();
++  const bool has_ro = !DewReadonlyScopeLabelsByDoc().empty();
++  const bool has_neg = !DewNegativeFormsByDoc().empty();
++  g_dew_has_heavy_label_buckets = has_heavy;
++  g_dew_has_readonly_label_cache = has_ro;
++  g_dew_has_negative_form_cache = has_neg;
++  g_dew_has_slow_dom_watchers = has_heavy || has_anchors || has_ro || has_neg;
++}
++
++void DewEraseReadonlyScopeLabel(const Document& doc,
++                                const ContainerNode& scope_root) {
++  auto& by_doc = DewReadonlyScopeLabelsByDoc();
++  auto doc_it = by_doc.find(&doc);
++  if (doc_it == by_doc.end() || !doc_it->value) {
++    return;
++  }
++  if (doc_it->value->Contains(&scope_root)) {
++    doc_it->value->erase(&scope_root);
++    if (doc_it->value->empty()) {
++      by_doc.erase(doc_it);
++      DewUpdateSlowDomWatchersFlag();
++    }
++  }
++}
++
++void DewClearDocumentHeavyBuckets(const Document* doc) {
++  if (!doc) {
++    return;
++  }
++  DewHeavyBucketsByDocument().erase(doc);
++  DewUpdateSlowDomWatchersFlag();
++}
++
++void DewClearDocumentOrderAnchors(const Document* doc) {
++  if (!doc) {
++    return;
++  }
++  auto& by_doc = DewOrderAnchorParentsByDoc();
++  auto it = by_doc.find(doc);
++  if (it != by_doc.end() && it->value) {
++    auto& by_parent = DewOrderAnchorsByParent();
++    for (const WeakMember<const ContainerNode>& parent : *it->value) {
++      if (const ContainerNode* p = parent.Get()) {
++        by_parent.erase(p);
++      }
++    }
++    by_doc.erase(it);
++  }
++  DewUpdateSlowDomWatchersFlag();
++}
++
++void DewClearDocumentFormDirtyStores(Document* doc) {
++  if (!doc) {
++    return;
++  }
++  DewDirtyOverflowDocuments().erase(doc);
++  DewDirtyElementsByDocument().erase(doc);
++  DewDirtySearchElementsByDocument().erase(doc);
++  DewDirtyShadowElementsByDocument().erase(doc);
++  DewDirtyCapByDocument().erase(doc);
++  DewKnownFirstByDocument().erase(doc);
++  DewClearDocumentOrderAnchors(doc);
++  if (DewLatchedDocuments().Contains(doc)) {
++    DewLatchedDocuments().erase(doc);
++    DewReindexedLabelScopesByDoc().erase(doc);
++    g_dew_label_index_may_be_incomplete.store(true,
++                                              std::memory_order_relaxed);
++  }
++}
++
++void DewMarkDocumentLatched(Document* doc) {
++  if (!doc) {
++    return;
++  }
++  DewDirtyOverflowDocuments().erase(doc);
++  DewDirtyElementsByDocument().erase(doc);
++  DewDirtySearchElementsByDocument().erase(doc);
++  DewDirtyShadowElementsByDocument().erase(doc);
++  DewDirtyCapByDocument().erase(doc);
++  DewForLabelsByDocument().erase(doc);
++  DewKnownFirstByDocument().erase(doc);
++  DewReindexedLabelScopesByDoc().erase(doc);
++  DewClearDocumentOrderAnchors(doc);
++  DewClearDocumentHeavyBuckets(doc);
++  DewLatchedDocuments().insert(doc);
++}
++
++void DewInsertDirtyElement(DewDirtyElementsMap& map,
++                           Document& doc,
++                           HTMLElement* target) {
++  auto it = map.find(&doc);
++  DewDirtyElementSet* set = nullptr;
++  if (it == map.end()) {
++    set = MakeGarbageCollected<DewDirtyElementSet>();
++    map.Set(&doc, set);
++  } else {
++    set = it->value.Get();
++  }
++  set->insert(target);
++}
++
++void DewInsertShadowDirtyTarget(Document& doc,
++                                HTMLElement* target,
++                                bool notify_if_post_parse) {
++  auto& map = DewDirtyShadowElementsByDocument();
++  auto it = map.find(&doc);
++  DewDirtyElementSet* set = nullptr;
++  bool was_empty = false;
++  if (it == map.end() || !it->value) {
++    set = MakeGarbageCollected<DewDirtyElementSet>();
++    map.Set(&doc, set);
++    was_empty = true;
++  } else {
++    set = it->value.Get();
++    was_empty = set->empty();
++  }
++  set->insert(target);
++  if (notify_if_post_parse && was_empty && doc.HasFinishedParsing()) {
++    if (LocalFrame* frame = doc.GetFrame()) {
++      if (auto cb = g_dew_shadow_dirty_cb.load(std::memory_order_acquire)) {
++        const LocalFrameToken token = frame->GetLocalFrameToken();
++        cb(token.value().GetHighForSerialization(),
++           token.value().GetLowForSerialization());
++      }
++    }
++  }
++}
++
+ int DewFormControlFieldKind(mojom::blink::FormControlType type) {
+   using enum mojom::blink::FormControlType;
+   switch (type) {
+@@ -411,7 +757,9 @@ bool DewLabelMatchesFieldHint(const HTMLLabelElement& label) {
+   return len > 0 && DewMatchesFieldHintView(StringView(base::span(buf).first(len)));
+ }
+ 
+-bool DewControlHasFieldHint(const HTMLFormControlElement& control) {
++bool DewControlHasDirectOrAncestorFieldHint(
++    const HTMLFormControlElement& control,
++    HeapHashSet<Member<const Element>>* non_label_ancestors = nullptr) {
+   if (DewMatchesFieldHint(control.FastGetAttribute(html_names::kNameAttr)) ||
+       DewMatchesFieldHint(control.FastGetAttribute(html_names::kIdAttr)) ||
+       DewMatchesFieldHint(
+@@ -420,59 +768,64 @@ bool DewControlHasFieldHint(const HTMLFormControlElement& control) {
+           control.FastGetAttribute(html_names::kAriaLabelAttr))) {
+     return true;
+   }
+-  // Check enclosing <label> text without triggering live NodeList cache
+-  // invalidation (as .labels would).
+-  const Element* parent = control.ParentOrShadowHostElement();
+-  for (int depth = 0; parent && depth < 4;
+-       ++depth, parent = parent->ParentOrShadowHostElement()) {
+-    if (IsA<HTMLFormElement>(parent)) {
+-      break;
+-    }
+-    if (const auto* label = DynamicTo<HTMLLabelElement>(parent)) {
+-      if (DewLabelMatchesFieldHint(*label)) {
+-        return true;
++  // Check enclosing implicit <label> text strictly within the same
++  // TreeScope (and across shadow hosts only when referenceTarget exposes
++  // control), without triggering live NodeList invalidation.
++  auto has_enclosing_hint_label =
++      [&control, non_label_ancestors](const Element& start) -> bool {
++    HeapVector<Member<const Element>> visited;
++    bool hit_hint_implicit_label = false;
++    for (const Element* parent = start.parentElement(); parent;
++         parent = parent->parentElement()) {
++      if (IsA<HTMLFormElement>(parent)) {
++        break;
+       }
+-      break;
+-    }
+-  }
+-  // Check separate <label for="<id>"> inside the owning <form> or its
+-  // immediate container (hard-capped at 48 elements per scope, zero live
+-  // NodeList allocation) so single-field split-card iframes with separate
+-  // labels (e.g. expiry date) wake cleanly.
+-  const AtomicString& id = control.FastGetAttribute(html_names::kIdAttr);
+-  if (!id.empty()) {
+-    constexpr wtf_size_t kMaxLabelSearchElements = 48;
+-    auto scan_for_label = [&](const Element& root) -> bool {
+-      wtf_size_t seen = 0;
+-      for (const Element& el : ElementTraversal::DescendantsOf(root)) {
+-        if (++seen > kMaxLabelSearchElements) {
+-          return false;
+-        }
+-        if (const auto* label = DynamicTo<HTMLLabelElement>(&el)) {
+-          if (label->FastGetAttribute(html_names::kForAttr) == id &&
+-              DewLabelMatchesFieldHint(*label)) {
++      if (non_label_ancestors && non_label_ancestors->Contains(parent)) {
++        break;
++      }
++      if (const auto* label = DynamicTo<HTMLLabelElement>(parent)) {
++        if (label->FastGetAttribute(html_names::kForAttr).IsNull() &&
++            DewLabelMatchesFieldHint(*label)) {
++          if (label->Control() == &control) {
+             return true;
+           }
++          hit_hint_implicit_label = true;
+         }
++        break;
+       }
+-      return false;
+-    };
+-    if (const HTMLFormElement* form = control.formOwner()) {
+-      if (scan_for_label(*form)) {
+-        return true;
++      if (non_label_ancestors) {
++        visited.push_back(parent);
+       }
+-      if (const Element* container = form->ParentOrShadowHostElement();
+-          container && scan_for_label(*container)) {
+-        return true;
++    }
++    if (non_label_ancestors && !hit_hint_implicit_label) {
++      for (const Member<const Element>& el : visited) {
++        non_label_ancestors->insert(el);
+       }
+-    } else if (const Element* container = control.ParentOrShadowHostElement();
+-               container && scan_for_label(*container)) {
++    }
++    return false;
++  };
++  if (has_enclosing_hint_label(control)) {
++    return true;
++  }
++  const Element* rt_host = control.OwnerShadowHost();
++  for (wtf_size_t depth = 0;
++       rt_host && depth < 64 &&
++       rt_host->GetShadowReferenceTarget(html_names::kForAttr) == &control;
++       ++depth, rt_host = rt_host->OwnerShadowHost()) {
++    if (has_enclosing_hint_label(*rt_host)) {
+       return true;
+     }
+   }
+   return false;
+ }
+ 
++bool DewControlHasFieldHint(const HTMLFormControlElement& control) {
++  if (DewControlHasDirectOrAncestorFieldHint(control)) {
++    return true;
++  }
++  return DewControlHasHintLabel(control, control.formOwner());
++}
++
+ // Form-less controls match ONLY G1 (password) or G3 (explicit autocomplete
+ // token), preserving both 0026 v2 loss contracts in CommandTrackSuites.swift.
+ bool DewFormlessControlIsCandidate(const HTMLFormControlElement& control) {
+@@ -1674,9 +2027,50 @@ void ChromeClientImpl::DidChangeFormRelatedElementDynamically(
+     return;
+   }
+   std::optional<mojom::blink::FormControlType> form_control_type;
+-  if (auto* form_control = DynamicTo<HTMLFormControlElement>(element)) {
++  HTMLFormControlElement* form_control =
++      DynamicTo<HTMLFormControlElement>(element);
++  if (form_control) {
+     form_control_type = form_control->FormControlTypeForAutofill();
+   }
++  // If light-DOM dirty tracking already overflowed this turn, preserve any
++  // dynamically mutated shadow-tree target (including a light-DOM control
++  // whose resolved referenceTarget formOwner lives inside a shadow tree) so
++  // drain checks it without scanning untouched shadow roots.
++  HTMLFormElement* form_owner =
++      form_control ? form_control->formOwner() : nullptr;
++  if (element &&
++      (element->IsInShadowTree() ||
++       (form_owner && form_owner->IsInShadowTree())) &&
++      (form_related_change == WebFormRelatedChangeType::kAdd ||
++       form_related_change == WebFormRelatedChangeType::kReassociate)) {
++    Document& doc = element->GetDocument();
++    if (DewDirtyOverflowDocuments().Contains(&doc)) {
++      HTMLElement* shadow_target = nullptr;
++      if (form_control) {
++        const auto type = *form_control_type;
++        if (type != mojom::blink::FormControlType::kInputPassword) {
++          const int field = DewFormControlFieldKind(type);
++          if (field == 0) {
++            if (IsA<HTMLInputElement>(form_control)) {
++              shadow_target = form_control;
++            }
++          } else {
++            shadow_target =
++                (type == mojom::blink::FormControlType::kInputSearch)
++                    ? static_cast<HTMLElement*>(form_control)
++                    : (form_owner ? static_cast<HTMLElement*>(form_owner)
++                                  : static_cast<HTMLElement*>(form_control));
++          }
++        }
++      } else if (auto* form = DynamicTo<HTMLFormElement>(element)) {
++        shadow_target = form;
++      }
++      if (shadow_target) {
++        DewInsertShadowDirtyTarget(doc, shadow_target,
++                                   /*notify_if_post_parse=*/true);
++      }
++    }
++  }
+   // This is called for every form-related element that is inserted into or
+   // removed from the document, so the WebElement (a Persistent) is only made
+   // if the client asks for it.
+@@ -2000,46 +2394,10 @@ void ChromeClientImpl::OnLargestContentfulPaint(
+   web_view_->OnLargestContentfulPaint(presentation_time);
+ }
+ 
++bool DewFormElementIsCandidateUnified(const HTMLFormElement& form);
++
+ bool DewFormElementIsCandidate(const HTMLFormElement& form) {
+-  int fillable_count = 0;
+-  const HTMLFormControlElement* single_control = nullptr;
+-  for (ListedElement* listed : form.ListedElements()) {
+-    if (!listed) {
+-      continue;
+-    }
+-    const auto* control =
+-        DynamicTo<HTMLFormControlElement>(&listed->ToHTMLElement());
+-    if (!control) {
+-      continue;
+-    }
+-    const auto type = control->FormControlTypeForAutofill();
+-    if (type == mojom::blink::FormControlType::kInputPassword ||
+-        type == mojom::blink::FormControlType::kInputEmail ||
+-        type == mojom::blink::FormControlType::kInputTelephone) {
+-      return true;
+-    }
+-    const int field = DewFormControlFieldKind(type);
+-    if (field != 0 && DewHasAutocompleteToken(*control)) {
+-      return true;
+-    }
+-    if (field > 0) {
+-      if (++fillable_count >= 2) {
+-        return true;
+-      }
+-      single_control = control;
+-    }
+-  }
+-  if (fillable_count == 1 && single_control) {
+-    if (DewControlHasFieldHint(*single_control)) {
+-      return true;
+-    }
+-    if (DewMatchesFormHint(form.FastGetAttribute(html_names::kIdAttr)) ||
+-        DewMatchesFormHint(form.FastGetAttribute(html_names::kNameAttr)) ||
+-        DewMatchesFormHint(form.FastGetAttribute(html_names::kActionAttr))) {
+-      return true;
+-    }
+-  }
+-  return false;
++  return DewFormElementIsCandidateUnified(form);
+ }
+ 
+ extern "C" __attribute__((visibility("default"))) bool
+@@ -2052,91 +2410,2113 @@ dew_blink_current_element_is_form_v1() {
+ // deduplicated dirty set so RunDewCandidateCheck inspects each touched form
+ // or form-less control once at end-of-turn (after post-insertion attributes
+ // settle, without O(N^2) ListedElements() rebuilds or full-document walks).
+-extern "C" __attribute__((visibility("default"))) bool
+-dew_blink_queue_current_form_change_v1() {
+-  if (!g_dew_current_dynamic_element) {
+-    return false;
++void DewClearDocumentAllCaches(Document* doc) {
++  if (!doc) {
++    return;
++  }
++  DewClearDocumentFormDirtyStores(doc);
++  DewForLabelsByDocument().erase(doc);
++  DewReindexedLabelScopesByDoc().erase(doc);
++  DewReadonlyScopeLabelsByDoc().erase(doc);
++  DewNegativeFormsByDoc().erase(doc);
++  DewCandidateWitnessByDoc().erase(doc);
++  DewClearDocumentHeavyBuckets(doc);
++}
++
++void DewResetDocumentFormDirty(Document& doc) {
++  DewClearDocumentAllCaches(&doc);
++  if (LocalFrame* frame = doc.GetFrame()) {
++    if (auto cb = g_dew_document_open_cb.load(std::memory_order_acquire)) {
++      const LocalFrameToken token = frame->GetLocalFrameToken();
++      cb(token.value().GetHighForSerialization(),
++         token.value().GetLowForSerialization());
++    }
++  }
++}
++
++void DewRecordScriptTouchedShadowTarget(Document& doc, HTMLElement* element) {
++  if (!g_dew_narrow_mode_active.load(std::memory_order_relaxed) || !element ||
++      !doc.GetFrame()) {
++    return;
+   }
+   HTMLElement* target = nullptr;
+-  if (auto* control =
+-          DynamicTo<HTMLFormControlElement>(g_dew_current_dynamic_element)) {
+-    // Queue search inputs directly (not their owning <form>) so a search-only
+-    // form that grows across separate JS turns never rescans ListedElements().
+-    if (control->FormControlTypeForAutofill() ==
+-        mojom::blink::FormControlType::kInputSearch) {
+-      target = control;
++  if (auto* control = DynamicTo<HTMLFormControlElement>(element)) {
++    const auto type = control->FormControlTypeForAutofill();
++    HTMLFormElement* owner = control->formOwner();
++    if (!control->IsInShadowTree() && (!owner || !owner->IsInShadowTree())) {
++      return;
++    }
++    const int field = DewFormControlFieldKind(type);
++    if (field == 0) {
++      if (IsA<HTMLInputElement>(control)) {
++        target = control;
++      }
+     } else {
+-      target = control->formOwner()
+-                   ? static_cast<HTMLElement*>(control->formOwner())
+-                   : static_cast<HTMLElement*>(control);
++      target = (type == mojom::blink::FormControlType::kInputSearch ||
++                type == mojom::blink::FormControlType::kInputPassword)
++                   ? static_cast<HTMLElement*>(control)
++                   : (owner ? static_cast<HTMLElement*>(owner)
++                            : static_cast<HTMLElement*>(control));
++    }
++  } else if (auto* form = DynamicTo<HTMLFormElement>(element)) {
++    if (!form->IsInShadowTree()) {
++      return;
+     }
+-  } else if (auto* form =
+-                 DynamicTo<HTMLFormElement>(g_dew_current_dynamic_element)) {
+     target = form;
+   }
+-  if (!target) {
+-    return false;
+-  }
+-  Document& doc = target->GetDocument();
+-  auto& map = DewDirtyElementsByDocument();
+-  auto it = map.find(&doc);
+-  DewDirtyElementSet* set = nullptr;
+-  if (it == map.end()) {
+-    set = MakeGarbageCollected<DewDirtyElementSet>();
+-    map.Set(&doc, set);
+-  } else {
+-    set = it->value.Get();
++  if (target) {
++    DewInsertShadowDirtyTarget(doc, target,
++                               /*notify_if_post_parse=*/true);
+   }
+-  set->insert(target);
+-  return true;
+ }
+ 
+-extern "C" __attribute__((visibility("default"))) bool
+-dew_blink_drain_dirty_has_candidate_v1(uint64_t token_hi,
+-                                       uint64_t token_lo) {
+-  const auto unguessable =
+-      base::UnguessableToken::Deserialize(token_hi, token_lo);
+-  if (!unguessable) {
+-    return false;
++void DewInvalidateNegativeFormCacheForDoc(Document& doc) {
++  auto& by_doc = DewNegativeFormsByDoc();
++  if (by_doc.Contains(&doc)) {
++    by_doc.erase(&doc);
++    DewUpdateSlowDomWatchersFlag();
+   }
+-  LocalFrame* frame =
+-      LocalFrame::FromFrameToken(LocalFrameToken(*unguessable));
+-  Document* doc = frame ? frame->GetDocument() : nullptr;
+-  if (!doc) {
+-    return false;
++}
++
++void DewNotifyShadowReferenceTargetChanged(ShadowRoot& shadow_root) {
++  Document& doc = shadow_root.GetDocument();
++  if (g_dew_has_negative_form_cache) [[unlikely]] {
++    DewInvalidateNegativeFormCacheForDoc(doc);
+   }
+-  auto& map = DewDirtyElementsByDocument();
+-  auto it = map.find(doc);
+-  if (it == map.end()) {
+-    return false;
++  if (!g_dew_narrow_mode_active.load(std::memory_order_relaxed) ||
++      !doc.GetFrame() || !shadow_root.isConnected() ||
++      (!DewLatchedDocuments().empty() &&
++       DewLatchedDocuments().Contains(&doc))) {
++    return;
+   }
+-  DewDirtyElementSet* set = it->value.Get();
+-  map.erase(it);
+-  if (!set) {
+-    return false;
++  Element& host = shadow_root.host();
++  if (Element* rt_for = host.GetShadowReferenceTarget(html_names::kForAttr)) {
++    if (auto* html_el = DynamicTo<HTMLElement>(rt_for)) {
++      DewRecordScriptTouchedShadowTarget(doc, html_el);
++    }
+   }
+-  for (const WeakMember<HTMLElement>& entry : *set) {
+-    HTMLElement* el = entry.Get();
+-    if (!el || !el->isConnected() || &el->GetDocument() != doc) {
+-      continue;
++  if (Element* rt_form = host.GetShadowReferenceTarget(html_names::kFormAttr)) {
++    if (auto* form_el = DynamicTo<HTMLFormElement>(rt_form)) {
++      DewRecordScriptTouchedShadowTarget(doc, form_el);
+     }
+-    if (const auto* form = DynamicTo<HTMLFormElement>(el)) {
+-      if (DewFormElementIsCandidate(*form)) {
+-        return true;
+-      }
+-    } else if (const auto* control = DynamicTo<HTMLFormControlElement>(el)) {
+-      if (control->FormControlTypeForAutofill() ==
+-          mojom::blink::FormControlType::kInputSearch) {
+-        if (DewHasAutocompleteToken(*control)) {
+-          return true;
+-        }
+-        continue;
+-      }
+-      if (const HTMLFormElement* owner = control->formOwner()) {
+-        if (DewFormElementIsCandidate(*owner)) {
+-          return true;
+-        }
+-      } else if (DewFormlessControlIsCandidate(*control)) {
++  }
++}
++
++bool DewShadowMutationTrackingActive(Document& doc) {
++  return g_dew_narrow_mode_active.load(std::memory_order_relaxed) &&
++         doc.GetFrame() &&
++         (DewLatchedDocuments().empty() ||
++          !DewLatchedDocuments().Contains(&doc));
++}
++
++void DewRecordShadowControlAttributeChange(Document& doc,
++                                           HTMLElement* element) {
++  if (!element || !DewShadowMutationTrackingActive(doc)) {
++    return;
++  }
++  DewRecordScriptTouchedShadowTarget(doc, element);
++}
++
++void DewRecordScriptTouchedShadowLabel(Document& doc,
++                                       HTMLLabelElement& label) {
++  if (!DewShadowMutationTrackingActive(doc)) {
++    return;
++  }
++  DewInsertShadowDirtyTarget(doc, &label,
++                             /*notify_if_post_parse=*/true);
++}
++
++void DewRecordScriptTouchedShadowLabelOnInsert(Document& doc,
++                                               HTMLLabelElement& label) {
++  if (!DewShadowMutationTrackingActive(doc)) {
++    return;
++  }
++  v8::Isolate* isolate = doc.GetAgent().isolate();
++  const ScriptableDocumentParser* parser = doc.GetScriptableDocumentParser();
++  const bool from_script_or_post_markup =
++      (isolate && isolate->InContext()) || !doc.Parsing() || !parser ||
++      parser->IsStopping() || parser->IsExecutingScript();
++  const ShadowRoot* sr = label.ContainingShadowRoot();
++  if (from_script_or_post_markup || (sr && !sr->IsDeclarativeShadowRoot())) {
++    DewInsertShadowDirtyTarget(doc, &label,
++                               /*notify_if_post_parse=*/true);
++  }
++}
++
++void DewRegisterShadowLabelPresence(const ContainerNode& scope_root) {
++  if (!IsA<ShadowRoot>(scope_root)) {
++    return;
++  }
++  auto& counts = DewShadowLabelCountByScope();
++  auto it = counts.find(&scope_root);
++  if (it == counts.end()) {
++    counts.Set(&scope_root, 1);
++  } else {
++    ++it->value;
++  }
++  g_dew_has_shadow_labels = true;
++}
++
++void DewUnregisterShadowLabelPresence(const ContainerNode& scope_root) {
++  if (!IsA<ShadowRoot>(scope_root)) {
++    return;
++  }
++  auto& counts = DewShadowLabelCountByScope();
++  auto it = counts.find(&scope_root);
++  if (it == counts.end()) {
++    return;
++  }
++  if (it->value <= 1) {
++    counts.erase(it);
++  } else {
++    --it->value;
++  }
++  g_dew_has_shadow_labels = !counts.empty();
++}
++
++void DewNotifyShadowContainerChildrenChanged(ContainerNode& container) {
++  Document& doc = container.GetDocument();
++  if (!DewShadowMutationTrackingActive(doc) ||
++      !DewShadowLabelCountByScope().Contains(
++          &container.GetTreeScope().RootNode())) {
++    return;
++  }
++  Element* cur = container.parentElement();
++  for (wtf_size_t depth = 0; cur && depth < 64;
++       ++depth, cur = cur->parentElement()) {
++    if (auto* label = DynamicTo<HTMLLabelElement>(cur)) {
++      DewInsertShadowDirtyTarget(doc, label,
++                                 /*notify_if_post_parse=*/true);
++    }
++  }
++}
++
++void DewRemoveHeavyBucket(const Document& doc, DewLabelBucket* bucket) {
++  if (!bucket || !bucket->is_heavy) {
++    return;
++  }
++  bucket->is_heavy = false;
++  auto& heavy = DewHeavyBucketsByDocument();
++  auto doc_it = heavy.find(&doc);
++  if (doc_it != heavy.end() && doc_it->value) {
++    doc_it->value->erase(bucket);
++    if (doc_it->value->empty()) {
++      heavy.erase(doc_it);
++    }
++  }
++  if (heavy.empty()) {
++    DewUpdateSlowDomWatchersFlag();
++  }
++}
++
++bool DewMarkBucketHeavy(const Document& doc,
++                        const ContainerNode& scope_root,
++                        const AtomicString& for_id,
++                        DewLabelBucket* bucket) {
++  if (!bucket || bucket->is_heavy) {
++    return false;
++  }
++  // Re-classify existing other_labels once at the transition so any
++  // descendant-mutated label already matching a hint moves into hint_labels,
++  // and prune stale entries before enabling heavy tracking.
++  HeapVector<Member<HTMLLabelElement>> stale;
++  HeapVector<Member<HTMLLabelElement>> promote;
++  for (const WeakMember<HTMLLabelElement>& entry : bucket->other_labels) {
++    HTMLLabelElement* other = entry.Get();
++    if (!other || !other->isConnected() ||
++        &other->GetTreeScope().RootNode() != &scope_root ||
++        other->FastGetAttribute(html_names::kForAttr) != for_id) {
++      if (other) {
++        stale.push_back(other);
++      }
++      continue;
++    }
++    if (DewLabelMatchesFieldHint(*other)) {
++      promote.push_back(other);
++    }
++  }
++  for (const Member<HTMLLabelElement>& other : stale) {
++    bucket->other_labels.erase(other.Get());
++  }
++  for (const Member<HTMLLabelElement>& other : promote) {
++    bucket->other_labels.erase(other.Get());
++    bucket->hint_labels.insert(other.Get());
++  }
++  if (bucket->other_labels.size() > kDewMaxOtherLabelScan) {
++    bucket->is_heavy = true;
++    auto& heavy = DewHeavyBucketsByDocument();
++    DewHeavyBucketSet* set = nullptr;
++    if (auto it = heavy.find(&doc); it != heavy.end()) {
++      set = it->value.Get();
++    } else {
++      set = MakeGarbageCollected<DewHeavyBucketSet>();
++      heavy.Set(&doc, set);
++    }
++    set->insert(bucket);
++    DewUpdateSlowDomWatchersFlag();
++  }
++  return !promote.empty();
++}
++
++void DewRegisterForLabel(Document& doc,
++                         const ContainerNode& scope_root,
++                         const AtomicString& for_id,
++                         HTMLLabelElement& label) {
++  if (for_id.empty()) {
++    return;
++  }
++  if (g_dew_has_readonly_label_cache) [[unlikely]] {
++    DewEraseReadonlyScopeLabel(doc, scope_root);
++  }
++  if (g_dew_has_negative_form_cache) [[unlikely]] {
++    DewInvalidateNegativeFormCacheForDoc(doc);
++  }
++  if (!doc.GetFrame()) {
++    return;
++  }
++  if (!g_dew_narrow_mode_active.load(std::memory_order_relaxed)) {
++    g_dew_label_index_may_be_incomplete.store(true, std::memory_order_relaxed);
++    return;
++  }
++  if (DewLatchedDocuments().Contains(&doc)) {
++    return;
++  }
++  auto& by_doc = DewForLabelsByDocument();
++  DewLabelsByScope* by_scope = nullptr;
++  if (auto it = by_doc.find(&doc); it != by_doc.end()) {
++    by_scope = it->value.Get();
++  } else {
++    by_scope = MakeGarbageCollected<DewLabelsByScope>();
++    by_doc.Set(&doc, by_scope);
++  }
++  DewLabelsByForId* by_for_id = nullptr;
++  if (auto it = by_scope->find(&scope_root); it != by_scope->end()) {
++    by_for_id = it->value.Get();
++  } else {
++    by_for_id = MakeGarbageCollected<DewLabelsByForId>();
++    by_scope->Set(&scope_root, by_for_id);
++  }
++  DewLabelBucket* bucket = nullptr;
++  if (auto it = by_for_id->find(for_id); it != by_for_id->end()) {
++    bucket = it->value.Get();
++  } else {
++    bucket = MakeGarbageCollected<DewLabelBucket>();
++    by_for_id->Set(for_id, bucket);
++  }
++  if (DewLabelMatchesFieldHint(label)) {
++    bucket->other_labels.erase(&label);
++    bucket->hint_labels.insert(&label);
++    if (bucket->is_heavy &&
++        bucket->other_labels.size() <= kDewHeavyBucketDropThreshold) {
++      DewRemoveHeavyBucket(doc, bucket);
++    }
++  } else {
++    bucket->hint_labels.erase(&label);
++    bucket->other_labels.insert(&label);
++    if (!bucket->is_heavy &&
++        bucket->other_labels.size() > kDewMaxOtherLabelScan) {
++      DewMarkBucketHeavy(doc, scope_root, for_id, bucket);
++    }
++  }
++}
++
++void DewUnregisterForLabel(Document& doc,
++                           const ContainerNode& scope_root,
++                           const AtomicString& for_id,
++                           HTMLLabelElement& label) {
++  if (for_id.empty()) {
++    return;
++  }
++  if (g_dew_has_readonly_label_cache) [[unlikely]] {
++    DewEraseReadonlyScopeLabel(doc, scope_root);
++  }
++  if (g_dew_has_negative_form_cache) [[unlikely]] {
++    DewInvalidateNegativeFormCacheForDoc(doc);
++  }
++  auto& by_doc = DewForLabelsByDocument();
++  auto doc_it = by_doc.find(&doc);
++  if (doc_it == by_doc.end() || !doc_it->value) {
++    return;
++  }
++  DewLabelsByScope* by_scope = doc_it->value.Get();
++  auto scope_it = by_scope->find(&scope_root);
++  if (scope_it == by_scope->end() || !scope_it->value) {
++    return;
++  }
++  DewLabelsByForId* by_for_id = scope_it->value.Get();
++  auto for_it = by_for_id->find(for_id);
++  if (for_it == by_for_id->end() || !for_it->value) {
++    return;
++  }
++  DewLabelBucket* bucket = for_it->value.Get();
++  bucket->hint_labels.erase(&label);
++  bucket->other_labels.erase(&label);
++  if (bucket->is_heavy &&
++      bucket->other_labels.size() <= kDewHeavyBucketDropThreshold) {
++    DewRemoveHeavyBucket(doc, bucket);
++  }
++  if (bucket->hint_labels.empty() && bucket->other_labels.empty()) {
++    by_for_id->erase(for_it);
++    if (by_for_id->empty()) {
++      by_scope->erase(scope_it);
++      if (by_scope->empty()) {
++        by_doc.erase(doc_it);
++      }
++    }
++  }
++}
++
++void DewRefreshForLabel(Document& doc,
++                        const ContainerNode& scope_root,
++                        const AtomicString& for_id,
++                        HTMLLabelElement& label) {
++  DewRegisterForLabel(doc, scope_root, for_id, label);
++}
++
++void DewNotifyDescendantTextChanged(Node& node) {
++  auto& heavy = DewHeavyBucketsByDocument();
++  if (heavy.empty()) {
++    DewUpdateSlowDomWatchersFlag();
++    return;
++  }
++  Document& doc = node.GetDocument();
++  auto doc_it = heavy.find(&doc);
++  if (doc_it == heavy.end() || !doc_it->value || doc_it->value->empty()) {
++    return;
++  }
++  if (!g_dew_narrow_mode_active.load(std::memory_order_relaxed) ||
++      DewLatchedDocuments().Contains(&doc)) {
++    return;
++  }
++  // DewLabelMatchesFieldHint inspects at most 64 descendant nodes, so
++  // walking up at most 65 parent hops reaches every affected <label>.
++  Node* cur = node.parentNode();
++  for (wtf_size_t depth = 0; cur && depth < 65;
++       ++depth, cur = cur->parentNode()) {
++    if (auto* label = DynamicTo<HTMLLabelElement>(cur)) {
++      const AtomicString& for_id =
++          label->FastGetAttribute(html_names::kForAttr);
++      if (!for_id.empty()) {
++        DewRefreshForLabel(doc, label->GetTreeScope().RootNode(), for_id,
++                           *label);
++      }
++    }
++  }
++}
++
++void DewNotifyReadonlyLabelDescendantChanged(ContainerNode& container) {
++  auto& by_doc = DewReadonlyScopeLabelsByDoc();
++  if (by_doc.empty()) {
++    DewUpdateSlowDomWatchersFlag();
++    return;
++  }
++  Document& doc = container.GetDocument();
++  auto doc_it = by_doc.find(&doc);
++  if (doc_it == by_doc.end() || !doc_it->value) {
++    return;
++  }
++  const ContainerNode& scope_root = container.GetTreeScope().RootNode();
++  if (!doc_it->value->Contains(&scope_root)) {
++    return;
++  }
++  // DewLabelMatchesFieldHint inspects at most 64 descendant nodes, so
++  // walking up at most 65 parent hops reaches every affected <label>.
++  Node* cur = container.parentNode();
++  for (wtf_size_t depth = 0; cur && depth < 65;
++       ++depth, cur = cur->parentNode()) {
++    if (auto* label = DynamicTo<HTMLLabelElement>(cur)) {
++      const AtomicString& for_id =
++          label->FastGetAttribute(html_names::kForAttr);
++      if (!for_id.empty()) {
++        DewEraseReadonlyScopeLabel(doc, scope_root);
++        return;
++      }
++    }
++  }
++}
++
++void DewNotifyContainerChildrenChanged(ContainerNode& container,
++                                       bool is_removal) {
++  if (is_removal) {
++    auto& by_parent = DewOrderAnchorsByParent();
++    if (auto it = by_parent.find(&container); it != by_parent.end()) {
++      const Document* recorded_doc =
++          it->value ? it->value->doc.Get() : nullptr;
++      by_parent.erase(it);
++      if (recorded_doc) {
++        auto& by_doc = DewOrderAnchorParentsByDoc();
++        if (auto doc_it = by_doc.find(recorded_doc);
++            doc_it != by_doc.end() && doc_it->value) {
++          doc_it->value->erase(&container);
++          if (doc_it->value->empty()) {
++            by_doc.erase(doc_it);
++          }
++        }
++      }
++      DewUpdateSlowDomWatchersFlag();
++    }
++  }
++  if (container.isConnected()) {
++    if (g_dew_has_negative_form_cache) {
++      DewInvalidateNegativeFormCacheForDoc(container.GetDocument());
++    }
++    if (g_dew_has_readonly_label_cache) {
++      DewNotifyReadonlyLabelDescendantChanged(container);
++    }
++    if (g_dew_has_heavy_label_buckets) {
++      DewNotifyDescendantTextChanged(container);
++    }
++  }
++}
++
++void DewNotifyShadowIdChanged(Document& doc,
++                              const ContainerNode& scope_root,
++                              const AtomicString& old_id,
++                              const AtomicString& new_id) {
++  if (!DewShadowMutationTrackingActive(doc) ||
++      !DewShadowLabelCountByScope().Contains(&scope_root)) {
++    return;
++  }
++  if (g_dew_label_index_may_be_incomplete.load(
++          std::memory_order_relaxed)) {
++    auto& reindexed_by_doc = DewReindexedLabelScopesByDoc();
++    DewScopeSet* reindexed = nullptr;
++    if (auto it = reindexed_by_doc.find(&doc);
++        it != reindexed_by_doc.end()) {
++      reindexed = it->value.Get();
++    } else {
++      reindexed = MakeGarbageCollected<DewScopeSet>();
++      reindexed_by_doc.Set(&doc, reindexed);
++    }
++    if (!reindexed->Contains(&scope_root)) {
++      for (const Node& node : NodeTraversal::DescendantsOf(scope_root)) {
++        if (const auto* label = DynamicTo<HTMLLabelElement>(&node)) {
++          const AtomicString& for_id =
++              label->FastGetAttribute(html_names::kForAttr);
++          if (!for_id.empty()) {
++            DewRegisterForLabel(doc, scope_root, for_id,
++                                *const_cast<HTMLLabelElement*>(label));
++          }
++        }
++      }
++      reindexed->insert(&scope_root);
++    }
++  }
++  auto& by_doc = DewForLabelsByDocument();
++  auto doc_it = by_doc.find(&doc);
++  if (doc_it == by_doc.end() || !doc_it->value) {
++    return;
++  }
++  auto scope_it = doc_it->value->find(&scope_root);
++  if (scope_it == doc_it->value->end() || !scope_it->value) {
++    return;
++  }
++  DewLabelsByForId* by_for_id = scope_it->value.Get();
++  auto queue_for_id = [&](const AtomicString& id) {
++    if (id.empty()) {
++      return;
++    }
++    auto for_it = by_for_id->find(id);
++    if (for_it == by_for_id->end() || !for_it->value) {
++      return;
++    }
++    DewLabelBucket* bucket = for_it->value.Get();
++    HTMLLabelElement* matched = nullptr;
++    HeapVector<Member<HTMLLabelElement>> stale_hint;
++    HeapVector<Member<HTMLLabelElement>> demote_hint;
++    for (const WeakMember<HTMLLabelElement>& entry : bucket->hint_labels) {
++      HTMLLabelElement* label = entry.Get();
++      if (!label || !label->isConnected() ||
++          &label->GetTreeScope().RootNode() != &scope_root ||
++          label->FastGetAttribute(html_names::kForAttr) != id) {
++        if (label) {
++          stale_hint.push_back(label);
++        }
++        continue;
++      }
++      if (DewLabelMatchesFieldHint(*label)) {
++        matched = label;
++        break;
++      }
++      demote_hint.push_back(label);
++    }
++    for (const Member<HTMLLabelElement>& label : stale_hint) {
++      bucket->hint_labels.erase(label.Get());
++    }
++    for (const Member<HTMLLabelElement>& label : demote_hint) {
++      bucket->hint_labels.erase(label.Get());
++      bucket->other_labels.insert(label.Get());
++    }
++    if (!demote_hint.empty() && !bucket->is_heavy &&
++        bucket->other_labels.size() > kDewMaxOtherLabelScan) {
++      DewMarkBucketHeavy(doc, scope_root, id, bucket);
++      if (!matched) {
++        for (const WeakMember<HTMLLabelElement>& entry : bucket->hint_labels) {
++          HTMLLabelElement* label = entry.Get();
++          if (label && label->isConnected() &&
++              &label->GetTreeScope().RootNode() == &scope_root &&
++              label->FastGetAttribute(html_names::kForAttr) == id &&
++              DewLabelMatchesFieldHint(*label)) {
++            matched = label;
++            break;
++          }
++        }
++      }
++    }
++    if (matched) {
++      DewInsertShadowDirtyTarget(doc, matched,
++                                 /*notify_if_post_parse=*/true);
++      return;
++    }
++    if (!bucket->is_heavy) {
++      HeapVector<Member<HTMLLabelElement>> stale_other;
++      for (const WeakMember<HTMLLabelElement>& entry :
++           bucket->other_labels) {
++        HTMLLabelElement* label = entry.Get();
++        if (!label || !label->isConnected() ||
++            &label->GetTreeScope().RootNode() != &scope_root ||
++            label->FastGetAttribute(html_names::kForAttr) != id) {
++          if (label) {
++            stale_other.push_back(label);
++          }
++          continue;
++        }
++        if (DewLabelMatchesFieldHint(*label)) {
++          matched = label;
++          break;
++        }
++      }
++      for (const Member<HTMLLabelElement>& label : stale_other) {
++        bucket->other_labels.erase(label.Get());
++      }
++      if (matched) {
++        bucket->other_labels.erase(matched);
++        bucket->hint_labels.insert(matched);
++        DewInsertShadowDirtyTarget(doc, matched,
++                                   /*notify_if_post_parse=*/true);
++      }
++    }
++  };
++  queue_for_id(old_id);
++  queue_for_id(new_id);
++}
++
++namespace {
++
++// Per-drain cache of matching <label for="..."> hint IDs. Load-time and
++// overflow drains index all light-DOM hint labels during their single DOM
++// walk (zero extra traversal); incremental drains use strictly pointer-hop-
++// counted O(1) scans (512 hops / 48 elements) from each root and anchor.
++struct DewLabelHintCache {
++  STACK_ALLOCATED();
++
++ public:
++  struct RootEntry {
++    HashSet<AtomicString> ids;
++    bool complete = false;
++    bool hop_truncated = false;
++  };
++
++  using ScopeIdMap = GCedHeapHashMap<AtomicString, Member<const Element>>;
++  HeapHashMap<Member<const ContainerNode>, RootEntry> entries_by_root;
++  HeapHashMap<Member<const ContainerNode>, HashMap<AtomicString, bool>>
++      indexed_label_result_by_scope;
++  HeapHashMap<Member<const ContainerNode>, wtf_size_t>
++      distinct_id_lookups_by_scope;
++  HeapHashMap<Member<const ContainerNode>, Member<ScopeIdMap>>
++      first_element_by_scope_id;
++  HeapHashSet<Member<const ContainerNode>> fully_indexed_scopes;
++  HeapHashSet<Member<const Element>> non_label_ancestors;
++  Member<const Document> doc_labels_checked;
++
++  static constexpr wtf_size_t kMaxLabelSearchElements = 48;
++  static constexpr wtf_size_t kMaxLabelSearchHops = 512;
++  static constexpr wtf_size_t kMaxAnchorDepth = 64;
++  static constexpr wtf_size_t kMaxDirectIdLookups = kDewDirtyElementsCap;
++
++  void MarkDocumentLabelsChecked(const Document* doc) {
++    doc_labels_checked = doc;
++  }
++
++  // Locates LCA children (`out_parent`, `out_child_a`, `out_child_b`)
++  // within 64 ancestor hops from `a` and `b` themselves (independent of
++  // depth below `scope_root`); returns +1 if `a` is an ancestor of `b`,
++  // -1 if `b` is an ancestor of `a`, or 0 when disjoint.
++  static int FindLcaChildren(const Element& a,
++                             const Element& b,
++                             const ContainerNode& scope_root,
++                             const ContainerNode*& out_parent,
++                             const Node*& out_child_a,
++                             const Node*& out_child_b) {
++    out_parent = nullptr;
++    out_child_a = nullptr;
++    out_child_b = nullptr;
++    if (&a == &b) {
++      return 0;
++    }
++    constexpr wtf_size_t kMaxLocalDepth = 64;
++    const Node* chain_a[kMaxLocalDepth + 1];
++    const Node* chain_b[kMaxLocalDepth + 1];
++    wtf_size_t len_a = 0;
++    wtf_size_t len_b = 0;
++    const Node* cur_a = &a;
++    const Node* cur_b = &b;
++    for (wtf_size_t step = 0; step <= kMaxLocalDepth; ++step) {
++      if (cur_a) {
++        for (wtf_size_t j = 0; j < len_b; ++j) {
++          if (cur_a == chain_b[j]) {
++            if (len_a == 0) {
++              return 1;
++            }
++            if (j == 0) {
++              return -1;
++            }
++            out_parent = DynamicTo<ContainerNode>(cur_a);
++            out_child_a = chain_a[len_a - 1];
++            out_child_b = chain_b[j - 1];
++            return 0;
++          }
++        }
++        chain_a[len_a++] = cur_a;
++        cur_a = (cur_a == &scope_root) ? nullptr : cur_a->parentNode();
++      }
++      if (cur_b) {
++        for (wtf_size_t i = 0; i < len_a; ++i) {
++          if (cur_b == chain_a[i]) {
++            if (len_b == 0) {
++              return -1;
++            }
++            if (i == 0) {
++              return 1;
++            }
++            out_parent = DynamicTo<ContainerNode>(cur_b);
++            out_child_a = chain_a[i - 1];
++            out_child_b = chain_b[len_b - 1];
++            return 0;
++          }
++        }
++        chain_b[len_b++] = cur_b;
++        cur_b = (cur_b == &scope_root) ? nullptr : cur_b->parentNode();
++      }
++      if (!cur_a && !cur_b) {
++        break;
++      }
++    }
++    return 0;
++  }
++
++  static int CompareSiblingsBounded(const Node& child_a,
++                                    const Node& child_b) {
++    constexpr wtf_size_t kMaxSiblingSteps = 64;
++    const Node* a_prev = child_a.previousSibling();
++    const Node* a_next = child_a.nextSibling();
++    const Node* b_prev = child_b.previousSibling();
++    const Node* b_next = child_b.nextSibling();
++    for (wtf_size_t step = 0; step < kMaxSiblingSteps; ++step) {
++      if (!a_prev || !b_next || a_next == &child_b || b_prev == &child_a) {
++        return 1;
++      }
++      if (!b_prev || !a_next || a_prev == &child_b || b_next == &child_a) {
++        return -1;
++      }
++      a_prev = a_prev->previousSibling();
++      a_next = a_next->nextSibling();
++      b_prev = b_prev->previousSibling();
++      b_next = b_next->nextSibling();
++    }
++    return 0;
++  }
++
++  static bool SiblingPrecedesOrEqualsBounded(const Node& anchor,
++                                             const Node& target) {
++    if (&anchor == &target) {
++      return true;
++    }
++    constexpr wtf_size_t kMaxSiblingSteps = 64;
++    const Node* fwd = anchor.nextSibling();
++    const Node* rev = target.previousSibling();
++    for (wtf_size_t step = 0; step < kMaxSiblingSteps; ++step) {
++      if (fwd == &target || rev == &anchor) {
++        return true;
++      }
++      if (!fwd && !rev) {
++        break;
++      }
++      if (fwd) {
++        fwd = fwd->nextSibling();
++      }
++      if (rev) {
++        rev = rev->previousSibling();
++      }
++    }
++    return false;
++  }
++
++  static const Node* GetOrderAnchor(const ContainerNode& parent,
++                                    const Node& child_a) {
++    const auto& by_parent = DewOrderAnchorsByParent();
++    auto p_it = by_parent.find(&parent);
++    if (p_it == by_parent.end() || !p_it->value) {
++      return nullptr;
++    }
++    auto c_it = p_it->value->by_child.find(&child_a);
++    return c_it == p_it->value->by_child.end() ? nullptr
++                                               : c_it->value.Get();
++  }
++
++  static void RecordOrderAnchor(const Document& doc,
++                                const ContainerNode& parent,
++                                const Node& child_a,
++                                const Node* anchor_prev) {
++    if (!anchor_prev || anchor_prev->parentNode() != &parent ||
++        !g_dew_narrow_mode_active.load(std::memory_order_relaxed) ||
++        DewLatchedDocuments().Contains(&doc)) {
++      return;
++    }
++    auto& by_doc = DewOrderAnchorParentsByDoc();
++    DewScopeSet* parents = nullptr;
++    if (auto it = by_doc.find(&doc); it != by_doc.end()) {
++      parents = it->value.Get();
++    } else {
++      parents = MakeGarbageCollected<DewScopeSet>();
++      by_doc.Set(&doc, parents);
++    }
++    auto& by_parent = DewOrderAnchorsByParent();
++    DewOrderAnchorParentEntry* entry = nullptr;
++    if (auto it = by_parent.find(&parent); it != by_parent.end()) {
++      entry = it->value.Get();
++      if (entry->doc.Get() != &doc) {
++        if (const Document* old_doc = entry->doc.Get()) {
++          if (auto old_it = by_doc.find(old_doc);
++              old_it != by_doc.end() && old_it->value) {
++            old_it->value->erase(&parent);
++            if (old_it->value->empty()) {
++              by_doc.erase(old_it);
++            }
++          }
++        }
++        if (parents->size() >= kDewMaxOrderAnchorParentsPerDoc) {
++          by_parent.erase(it);
++          DewUpdateSlowDomWatchersFlag();
++          return;
++        }
++        entry->doc = &doc;
++      }
++    } else {
++      if (parents->size() >= kDewMaxOrderAnchorParentsPerDoc) {
++        return;
++      }
++      entry = MakeGarbageCollected<DewOrderAnchorParentEntry>(&doc);
++      by_parent.Set(&parent, entry);
++    }
++    parents->insert(&parent);
++    if (entry->by_child.size() < kDewMaxOrderAnchorsPerParent ||
++        entry->by_child.Contains(&child_a)) {
++      entry->by_child.Set(&child_a, anchor_prev);
++      DewUpdateSlowDomWatchersFlag();
++    }
++  }
++
++  static const Element* GetKnownFirstElement(const TreeScope& scope,
++                                             const AtomicString& id) {
++    const auto& by_doc = DewKnownFirstByDocument();
++    auto doc_it = by_doc.find(&scope.GetDocument());
++    if (doc_it == by_doc.end() || !doc_it->value) {
++      return nullptr;
++    }
++    auto scope_it = doc_it->value->find(&scope.RootNode());
++    if (scope_it == doc_it->value->end() || !scope_it->value) {
++      return nullptr;
++    }
++    auto id_it = scope_it->value->find(id);
++    return id_it == scope_it->value->end() ? nullptr : id_it->value.Get();
++  }
++
++  static void RecordKnownFirstElement(const TreeScope& scope,
++                                      const AtomicString& id,
++                                      const Element* first) {
++    if (!first ||
++        !g_dew_narrow_mode_active.load(std::memory_order_relaxed) ||
++        DewLatchedDocuments().Contains(&scope.GetDocument())) {
++      return;
++    }
++    auto& by_doc = DewKnownFirstByDocument();
++    DewKnownFirstByScope* by_scope = nullptr;
++    if (auto it = by_doc.find(&scope.GetDocument()); it != by_doc.end()) {
++      by_scope = it->value.Get();
++    } else {
++      by_scope = MakeGarbageCollected<DewKnownFirstByScope>();
++      by_doc.Set(&scope.GetDocument(), by_scope);
++    }
++    DewKnownFirstMap* by_id = nullptr;
++    if (auto it = by_scope->find(&scope.RootNode());
++        it != by_scope->end()) {
++      by_id = it->value.Get();
++    } else {
++      by_id = MakeGarbageCollected<DewKnownFirstMap>();
++      by_scope->Set(&scope.RootNode(), by_id);
++    }
++    if (by_id->size() < kDewMaxKnownFirstIdsPerScope ||
++        by_id->Contains(id)) {
++      by_id->Set(id, first);
++    }
++  }
++
++  static void RecordWitnessForDuplicate(const TreeScope& scope,
++                                        const AtomicString& id,
++                                        const Element& first,
++                                        const Element& target) {
++    RecordKnownFirstElement(scope, id, &first);
++    const ContainerNode* parent = nullptr;
++    const Node* child_a = nullptr;
++    const Node* child_b = nullptr;
++    if (FindLcaChildren(first, target, scope.RootNode(), parent, child_a,
++                        child_b) == 0 &&
++        parent && child_a && child_b &&
++        CompareSiblingsBounded(*child_a, *child_b) == 0) {
++      if (const Node* prev = child_b->previousSibling()) {
++        RecordOrderAnchor(scope.GetDocument(), *parent, *child_a, prev);
++      }
++    }
++  }
++
++  bool IsFirstElementWithId(const TreeScope& scope,
++                            const AtomicString& id,
++                            const Element& target) {
++    const ContainerNode& root = scope.RootNode();
++    ScopeIdMap* by_id = nullptr;
++    if (auto map_it = first_element_by_scope_id.find(&root);
++        map_it != first_element_by_scope_id.end()) {
++      by_id = map_it->value.Get();
++    }
++    if (by_id) {
++      if (auto id_it = by_id->find(id); id_it != by_id->end()) {
++        return id_it->value.Get() == &target;
++      }
++      if (fully_indexed_scopes.Contains(&root)) {
++        return false;
++      }
++    }
++    // Cross-turn witness: if a previously observed first owner of `id` is
++    // still connected in `scope` with the same ID and provably precedes
++    // `target`, reject in O(1) without calling TreeOrderedMap::Get.
++    if (const Element* known_first = GetKnownFirstElement(scope, id);
++        known_first && known_first != &target &&
++        known_first->isConnected() &&
++        &known_first->GetTreeScope() == &scope &&
++        known_first->GetIdAttribute() == id) {
++      const ContainerNode* parent = nullptr;
++      const Node* child_a = nullptr;
++      const Node* child_b = nullptr;
++      const int anc_ord = FindLcaChildren(*known_first, target, root,
++                                          parent, child_a, child_b);
++      bool precedes = anc_ord > 0;
++      if (!precedes && anc_ord == 0 && parent && child_a && child_b) {
++        const int sib_ord = CompareSiblingsBounded(*child_a, *child_b);
++        if (sib_ord > 0) {
++          precedes = true;
++        } else if (sib_ord == 0) {
++          const Node* anchor_prev = GetOrderAnchor(*parent, *child_a);
++          if (anchor_prev && anchor_prev->parentNode() == parent &&
++              SiblingPrecedesOrEqualsBounded(*anchor_prev, *child_b)) {
++            precedes = true;
++            if (const Node* prev = child_b->previousSibling()) {
++              RecordOrderAnchor(scope.GetDocument(), *parent, *child_a,
++                                prev);
++            }
++          }
++        }
++      }
++      if (precedes) {
++        return false;
++      }
++    }
++    auto& count =
++        distinct_id_lookups_by_scope.insert(&root, 0).stored_value->value;
++    if (count < kMaxDirectIdLookups) {
++      ++count;
++      const Element* first = scope.getElementById(id);
++      if (!by_id) {
++        by_id = MakeGarbageCollected<ScopeIdMap>();
++        first_element_by_scope_id.Set(&root, by_id);
++      }
++      if (first) {
++        by_id->Set(id, first);
++        if (first != &target) {
++          RecordWitnessForDuplicate(scope, id, *first, target);
++        }
++      }
++      return first == &target;
++    }
++    if (!by_id) {
++      by_id = MakeGarbageCollected<ScopeIdMap>();
++      first_element_by_scope_id.Set(&root, by_id);
++    } else {
++      by_id->clear();
++    }
++    for (const Node& node : NodeTraversal::DescendantsOf(root)) {
++      const auto* el = DynamicTo<Element>(&node);
++      if (!el) {
++        continue;
++      }
++      const AtomicString& el_id = el->GetIdAttribute();
++      if (!el_id.empty()) {
++        by_id->insert(el_id, el);
++      }
++    }
++    fully_indexed_scopes.insert(&root);
++    auto id_it = by_id->find(id);
++    const Element* first =
++        id_it != by_id->end() ? id_it->value.Get() : nullptr;
++    if (first && first != &target) {
++      RecordWitnessForDuplicate(scope, id, *first, target);
++    }
++    return first == &target;
++  }
++
++  bool ScopeHasIndexedHintLabel(const TreeScope& scope,
++                                const AtomicString& id) {
++    const ContainerNode& root = scope.RootNode();
++    Document& doc = scope.GetDocument();
++    // When narrow mode is off or the document is already latched, global
++    // label index maintenance is disabled: resolve via a per-drain read-only
++    // scan of `scope` without allocating global buckets.
++    if (!g_dew_narrow_mode_active.load(std::memory_order_relaxed) ||
++        DewLatchedDocuments().Contains(&doc)) {
++      auto& by_doc = DewReadonlyScopeLabelsByDoc();
++      DewDocReadonlyScopeMap* ro_cache = nullptr;
++      if (auto doc_it = by_doc.find(&doc);
++          doc_it != by_doc.end() && doc_it->value) {
++        ro_cache = doc_it->value.Get();
++        auto it = ro_cache->find(&root);
++        if (it != ro_cache->end() && it->value) {
++          return it->value->hint_for_ids.Contains(id);
++        }
++      } else {
++        ro_cache = MakeGarbageCollected<DewDocReadonlyScopeMap>();
++        by_doc.Set(&doc, ro_cache);
++      }
++      DewReadonlyScopeLabels* entry =
++          MakeGarbageCollected<DewReadonlyScopeLabels>();
++      for (const Node& node : NodeTraversal::DescendantsOf(root)) {
++        if (const auto* label = DynamicTo<HTMLLabelElement>(&node)) {
++          const AtomicString& for_id =
++              label->FastGetAttribute(html_names::kForAttr);
++          if (!for_id.empty() && DewLabelMatchesFieldHint(*label)) {
++            entry->hint_for_ids.insert(for_id);
++          }
++        }
++      }
++      ro_cache->Set(&root, entry);
++      DewUpdateSlowDomWatchersFlag();
++      return entry->hint_for_ids.Contains(id);
++    }
++    if (g_dew_label_index_may_be_incomplete.load(
++            std::memory_order_relaxed)) {
++      auto& reindexed_by_doc = DewReindexedLabelScopesByDoc();
++      DewScopeSet* reindexed = nullptr;
++      if (auto it = reindexed_by_doc.find(&doc);
++          it != reindexed_by_doc.end()) {
++        reindexed = it->value.Get();
++      } else {
++        reindexed = MakeGarbageCollected<DewScopeSet>();
++        reindexed_by_doc.Set(&doc, reindexed);
++      }
++      if (!reindexed->Contains(&root)) {
++        for (const Node& node : NodeTraversal::DescendantsOf(root)) {
++          if (const auto* label = DynamicTo<HTMLLabelElement>(&node)) {
++            const AtomicString& for_id =
++                label->FastGetAttribute(html_names::kForAttr);
++            if (!for_id.empty()) {
++              DewRegisterForLabel(doc, root, for_id,
++                                  *const_cast<HTMLLabelElement*>(label));
++            }
++          }
++        }
++        reindexed->insert(&root);
++      }
++    }
++    auto& cached_by_id = indexed_label_result_by_scope
++                             .insert(&root, HashMap<AtomicString, bool>())
++                             .stored_value->value;
++    if (auto it = cached_by_id.find(id); it != cached_by_id.end()) {
++      return it->value;
++    }
++    bool matched = false;
++    auto& by_doc = DewForLabelsByDocument();
++    if (auto doc_it = by_doc.find(&doc);
++        doc_it != by_doc.end() && doc_it->value) {
++      if (auto scope_it = doc_it->value->find(&root);
++          scope_it != doc_it->value->end() && scope_it->value) {
++        if (auto for_it = scope_it->value->find(id);
++            for_it != scope_it->value->end() && for_it->value) {
++          DewLabelBucket* bucket = for_it->value.Get();
++          HeapVector<Member<HTMLLabelElement>> stale_hints;
++          HeapVector<Member<HTMLLabelElement>> demote_hints;
++          for (const WeakMember<HTMLLabelElement>& entry :
++               bucket->hint_labels) {
++            HTMLLabelElement* label = entry.Get();
++            if (!label || !label->isConnected() ||
++                &label->GetTreeScope() != &scope ||
++                label->FastGetAttribute(html_names::kForAttr) != id) {
++              if (label) {
++                stale_hints.push_back(label);
++              }
++              continue;
++            }
++            if (DewLabelMatchesFieldHint(*label)) {
++              matched = true;
++              break;
++            }
++            demote_hints.push_back(label);
++          }
++          for (const Member<HTMLLabelElement>& label : stale_hints) {
++            bucket->hint_labels.erase(label.Get());
++          }
++          for (const Member<HTMLLabelElement>& label : demote_hints) {
++            bucket->hint_labels.erase(label.Get());
++            bucket->other_labels.insert(label.Get());
++          }
++          if (!bucket->is_heavy &&
++              bucket->other_labels.size() > kDewMaxOtherLabelScan) {
++            if (DewMarkBucketHeavy(doc, root, id, bucket)) {
++              matched = true;
++            }
++          }
++          // When !is_heavy, other_labels has <= 64 entries so checking all
++          // of them is exact and O(1). When is_heavy, descendant text
++          // tracking keeps hint_labels exact in O(1).
++          if (!matched && !bucket->is_heavy) {
++            for (const WeakMember<HTMLLabelElement>& entry :
++                 bucket->other_labels) {
++              HTMLLabelElement* label = entry.Get();
++              if (!label || !label->isConnected() ||
++                  &label->GetTreeScope() != &scope ||
++                  label->FastGetAttribute(html_names::kForAttr) != id) {
++                continue;
++              }
++              if (DewLabelMatchesFieldHint(*label)) {
++                matched = true;
++                break;
++              }
++            }
++          }
++        }
++      }
++    }
++    cached_by_id.Set(id, matched);
++    return matched;
++  }
++
++  static bool IsDescendantWithinDepth(const Node& node,
++                                      const ContainerNode& root) {
++    const Node* cur = node.parentNode();
++    for (wtf_size_t depth = 0; cur && depth < kMaxAnchorDepth;
++         ++depth, cur = cur->parentNode()) {
++      if (cur == &root) {
++        return true;
++      }
++    }
++    return false;
++  }
++
++  static const Node* StepNextSkippingChildrenBounded(const Node* cur,
++                                                     const Node& stay_within,
++                                                     wtf_size_t& hops) {
++    while (cur && cur != &stay_within && hops < kMaxLabelSearchHops) {
++      if (const Node* next = cur->nextSibling()) {
++        ++hops;
++        return next;
++      }
++      cur = cur->parentNode();
++      if (++hops >= kMaxLabelSearchHops) {
++        return nullptr;
++      }
++    }
++    return nullptr;
++  }
++
++  static const Node* StepNextBounded(const Node* cur,
++                                     const Node& stay_within,
++                                     wtf_size_t& hops) {
++    if (!cur || hops >= kMaxLabelSearchHops) {
++      return nullptr;
++    }
++    if (const Node* child = cur->firstChild()) {
++      ++hops;
++      return child;
++    }
++    return StepNextSkippingChildrenBounded(cur, stay_within, hops);
++  }
++
++  static const Node* StepPrevBounded(const Node* cur,
++                                     const Node& stay_within,
++                                     wtf_size_t& hops) {
++    if (!cur || cur == &stay_within || hops >= kMaxLabelSearchHops) {
++      return nullptr;
++    }
++    if (const Node* prev = cur->previousSibling()) {
++      ++hops;
++      while (hops < kMaxLabelSearchHops) {
++        const Node* last = prev->lastChild();
++        if (!last) {
++          break;
++        }
++        prev = last;
++        ++hops;
++      }
++      return prev;
++    }
++    const Node* parent = cur->parentNode();
++    ++hops;
++    return (parent && parent != &stay_within) ? parent : nullptr;
++  }
++
++  bool RootHasHintLabel(const ContainerNode& root,
++                        const AtomicString& id,
++                        bool* out_complete = nullptr,
++                        bool* out_hop_truncated = nullptr) {
++    if (auto it = entries_by_root.find(&root); it != entries_by_root.end()) {
++      if (out_complete) {
++        *out_complete = it->value.complete;
++      }
++      if (out_hop_truncated && it->value.hop_truncated) {
++        *out_hop_truncated = true;
++      }
++      return it->value.ids.Contains(id);
++    }
++    RootEntry entry;
++    wtf_size_t seen_elements = 0;
++    wtf_size_t hops = 0;
++    bool truncated = false;
++    bool hop_truncated = false;
++    const Node* node = root.firstChild();
++    if (node) {
++      ++hops;
++    }
++    while (node) {
++      if (const auto* el = DynamicTo<Element>(node)) {
++        if (++seen_elements > kMaxLabelSearchElements) {
++          truncated = true;
++          break;
++        }
++        if (const auto* label = DynamicTo<HTMLLabelElement>(el)) {
++          const AtomicString& for_id =
++              label->FastGetAttribute(html_names::kForAttr);
++          if (!for_id.empty() && DewLabelMatchesFieldHint(*label)) {
++            entry.ids.insert(for_id);
++          }
++        }
++      }
++      node = StepNextBounded(node, root, hops);
++      if (!node && hops >= kMaxLabelSearchHops) {
++        truncated = true;
++        hop_truncated = true;
++      }
++    }
++    entry.complete = !truncated;
++    entry.hop_truncated = hop_truncated;
++    const bool matched = entry.ids.Contains(id);
++    if (out_complete) {
++      *out_complete = entry.complete;
++    }
++    if (out_hop_truncated && entry.hop_truncated) {
++      *out_hop_truncated = true;
++    }
++    entries_by_root.Set(&root, std::move(entry));
++    return matched;
++  }
++
++  // Strictly pointer-hop-counted search outward from `anchor` inside `root`
++  // (at most 512 pointer hops and 48 elements per direction, depth <= 64).
++  bool AnchorHasNearbyHintLabel(const ContainerNode& root,
++                                const Node& anchor,
++                                const AtomicString& id,
++                                bool* out_hop_truncated = nullptr) {
++    if (!IsDescendantWithinDepth(anchor, root)) {
++      return false;
++    }
++    auto matches = [&](const Node& node) -> bool {
++      const auto* label = DynamicTo<HTMLLabelElement>(&node);
++      return label && label->FastGetAttribute(html_names::kForAttr) == id &&
++             DewLabelMatchesFieldHint(*label);
++    };
++    bool hop_truncated = false;
++    wtf_size_t hops = 0;
++    wtf_size_t seen_elements = 0;
++    bool hit_element_cap = false;
++    for (const Node* n = StepPrevBounded(&anchor, root, hops); n;
++         n = StepPrevBounded(n, root, hops)) {
++      if (IsA<Element>(n)) {
++        if (++seen_elements > kMaxLabelSearchElements) {
++          hit_element_cap = true;
++          break;
++        }
++        if (matches(*n)) {
++          return true;
++        }
++      }
++    }
++    if (!hit_element_cap && hops >= kMaxLabelSearchHops) {
++      hop_truncated = true;
++    }
++    hops = 0;
++    seen_elements = 0;
++    hit_element_cap = false;
++    for (const Node* n = StepNextSkippingChildrenBounded(&anchor, root, hops);
++         n; n = StepNextBounded(n, root, hops)) {
++      if (IsA<Element>(n)) {
++        if (++seen_elements > kMaxLabelSearchElements) {
++          hit_element_cap = true;
++          break;
++        }
++        if (matches(*n)) {
++          return true;
++        }
++      }
++    }
++    if (!hit_element_cap && hops >= kMaxLabelSearchHops) {
++      hop_truncated = true;
++    }
++    if (out_hop_truncated && hop_truncated) {
++      *out_hop_truncated = true;
++    }
++    return false;
++  }
++
++  bool RootOrAnchorHasHintLabel(const ContainerNode& root,
++                                const Node& anchor,
++                                const AtomicString& id,
++                                bool* out_complete = nullptr,
++                                bool* out_hop_truncated = nullptr) {
++    bool complete = false;
++    bool root_hop_truncated = false;
++    if (RootHasHintLabel(root, id, &complete, &root_hop_truncated)) {
++      if (out_complete) {
++        *out_complete = complete;
++      }
++      return true;
++    }
++    if (out_complete) {
++      *out_complete = complete;
++    }
++    if (complete) {
++      return false;
++    }
++    bool anchor_hop_truncated = false;
++    if (AnchorHasNearbyHintLabel(root, anchor, id, &anchor_hop_truncated)) {
++      return true;
++    }
++    if (out_hop_truncated && (root_hop_truncated || anchor_hop_truncated)) {
++      *out_hop_truncated = true;
++    }
++    return false;
++  }
++
++  bool ScopeHasHintLabelForTarget(const TreeScope& scope,
++                                  const AtomicString& id,
++                                  const Element& target,
++                                  const HTMLFormElement* form) {
++    const Document& doc = scope.GetDocument();
++    // In narrow mode before latch, the live <label for> index is O(1) and
++    // covers the entire TreeScope exactly (matching DCL/overflow).
++    if (g_dew_narrow_mode_active.load(std::memory_order_relaxed) &&
++        !DewLatchedDocuments().Contains(&doc)) {
++      return ScopeHasIndexedHintLabel(scope, id);
++    }
++    // Narrow mode off or already latched: try fast enclosing/local probes
++    // first, falling back to a cached read-only scope scan unless the entire
++    // scope root itself was scanned completely.
++    const Element* ancestor = target.parentElement();
++    for (int depth = 0; ancestor && depth < 4;
++         ++depth, ancestor = ancestor->parentElement()) {
++      if (const auto* label = DynamicTo<HTMLLabelElement>(ancestor)) {
++        if (label->FastGetAttribute(html_names::kForAttr) == id &&
++            DewLabelMatchesFieldHint(*label)) {
++          return true;
++        }
++      }
++    }
++    const ContainerNode& scope_root = scope.RootNode();
++    bool scope_complete = false;
++    auto probe = [&](const ContainerNode& root, const Node& anchor,
++                     bool* out_complete) -> bool {
++      bool complete = false;
++      const bool hit =
++          RootOrAnchorHasHintLabel(root, anchor, id, &complete, nullptr);
++      if (out_complete) {
++        *out_complete = complete;
++      }
++      if (&root == &scope_root && complete) {
++        scope_complete = true;
++      }
++      return hit;
++    };
++    const ContainerNode* container = nullptr;
++    bool container_complete = false;
++    if (form && &form->GetTreeScope() == &scope) {
++      if (probe(*form, target, nullptr)) {
++        return true;
++      }
++      container = form->ParentElementOrShadowRoot();
++      if (container && probe(*container, *form, &container_complete)) {
++        return true;
++      }
++    }
++    const ContainerNode* parent = target.ParentElementOrShadowRoot();
++    if (parent && parent != form) {
++      if (parent != container) {
++        if (probe(*parent, target, nullptr)) {
++          return true;
++        }
++      } else if (!container_complete &&
++                 AnchorHasNearbyHintLabel(*parent, target, id, nullptr)) {
++        return true;
++      }
++    }
++    return !scope_complete && ScopeHasIndexedHintLabel(scope, id);
++  }
++
++  bool ControlHasHintLabel(const HTMLFormControlElement& control,
++                           const HTMLFormElement* form) {
++    const bool doc_already_checked =
++        doc_labels_checked && doc_labels_checked == &control.GetDocument();
++    const TreeScope& control_scope = control.GetTreeScope();
++    const AtomicString& id = control.GetIdAttribute();
++    if (!id.empty() && (!doc_already_checked || control.IsInShadowTree())) {
++      if (ScopeHasHintLabelForTarget(control_scope, id, control, form) &&
++          IsFirstElementWithId(control_scope, id, control)) {
++        return true;
++      }
++    }
++    // If control is exposed out of shadow DOM via referenceTarget, an outer
++    // <label for="host-id"> resolves to control.
++    const Element* rt_host = control.OwnerShadowHost();
++    for (wtf_size_t depth = 0;
++         rt_host && depth < kMaxAnchorDepth &&
++         rt_host->GetShadowReferenceTarget(html_names::kForAttr) == &control;
++         ++depth, rt_host = rt_host->OwnerShadowHost()) {
++      if (doc_already_checked && !rt_host->IsInShadowTree()) {
++        break;
++      }
++      const AtomicString& host_id = rt_host->GetIdAttribute();
++      if (!host_id.empty() &&
++          ScopeHasHintLabelForTarget(rt_host->GetTreeScope(), host_id,
++                                     *rt_host, nullptr) &&
++          IsFirstElementWithId(rt_host->GetTreeScope(), host_id, *rt_host)) {
++        return true;
++      }
++    }
++    return false;
++  }
++
++  bool SingleFormControlIsCandidate(const HTMLFormElement& form,
++                                    const HTMLFormControlElement& control) {
++    if (DewControlHasDirectOrAncestorFieldHint(control,
++                                               &non_label_ancestors) ||
++        DewMatchesFormHint(form.FastGetAttribute(html_names::kIdAttr)) ||
++        DewMatchesFormHint(form.FastGetAttribute(html_names::kNameAttr)) ||
++        DewMatchesFormHint(form.FastGetAttribute(html_names::kActionAttr))) {
++      return true;
++    }
++    return ControlHasHintLabel(control, &form);
++  }
++};
++
++void DewRecordFormCandidateWitness(const HTMLFormElement& form,
++                                   const HTMLFormControlElement& first,
++                                   const HTMLFormControlElement* second) {
++  if (g_dew_has_negative_form_cache) {
++    auto& by_doc = DewNegativeFormsByDoc();
++    if (auto it = by_doc.find(&form.GetDocument());
++        it != by_doc.end() && it->value) {
++      it->value->forms.erase(&form);
++      if (it->value->forms.empty()) {
++        by_doc.erase(it);
++        DewUpdateSlowDomWatchersFlag();
++      }
++    }
++  }
++  auto& by_doc = DewCandidateWitnessByDoc();
++  const Document& doc = form.GetDocument();
++  DewDocCandidateWitnessMap* witnesses = nullptr;
++  if (auto doc_it = by_doc.find(&doc);
++      doc_it != by_doc.end() && doc_it->value) {
++    witnesses = doc_it->value.Get();
++  } else {
++    witnesses = MakeGarbageCollected<DewDocCandidateWitnessMap>();
++    by_doc.Set(&doc, witnesses);
++  }
++  witnesses->Set(&form,
++                 MakeGarbageCollected<DewFormCandidateWitness>(&first, second));
++}
++
++bool DewIsCachedNegativeForm(const HTMLFormElement& form) {
++  if (!g_dew_has_negative_form_cache || !form.isConnected()) {
++    return false;
++  }
++  auto& by_doc = DewNegativeFormsByDoc();
++  auto it = by_doc.find(&form.GetDocument());
++  return it != by_doc.end() && it->value && it->value->forms.Contains(&form);
++}
++
++void DewRecordNegativeFormCache(const HTMLFormElement& form) {
++  if (!form.isConnected()) {
++    return;
++  }
++  const Document& doc = form.GetDocument();
++  auto& by_doc = DewNegativeFormsByDoc();
++  DewDocNegativeForms* set = nullptr;
++  if (auto it = by_doc.find(&doc); it != by_doc.end() && it->value) {
++    set = it->value.Get();
++  } else {
++    set = MakeGarbageCollected<DewDocNegativeForms>();
++    by_doc.Set(&doc, set);
++  }
++  set->forms.insert(&form);
++  DewUpdateSlowDomWatchersFlag();
++}
++
++bool DewFormElementIsCandidateCached(const HTMLFormElement& form,
++                                     DewLabelHintCache& cache) {
++  int fillable_count = 0;
++  const HTMLFormControlElement* single_control = nullptr;
++  for (ListedElement* listed : form.ListedElements()) {
++    if (!listed) {
++      continue;
++    }
++    const auto* control =
++        DynamicTo<HTMLFormControlElement>(&listed->ToHTMLElement());
++    if (!control) {
++      continue;
++    }
++    const auto type = control->FormControlTypeForAutofill();
++    if (type == mojom::blink::FormControlType::kInputPassword ||
++        type == mojom::blink::FormControlType::kInputEmail ||
++        type == mojom::blink::FormControlType::kInputTelephone) {
++      DewRecordFormCandidateWitness(form, *control, nullptr);
++      return true;
++    }
++    const int field = DewFormControlFieldKind(type);
++    if (field != 0 && DewHasAutocompleteToken(*control)) {
++      DewRecordFormCandidateWitness(form, *control, nullptr);
++      return true;
++    }
++    if (field > 0) {
++      if (++fillable_count >= 2) {
++        if (single_control) {
++          DewRecordFormCandidateWitness(form, *single_control, control);
++        }
++        return true;
++      }
++      if (DewControlHasDirectOrAncestorFieldHint(*control,
++                                                 &cache.non_label_ancestors) ||
++          DewMatchesFormHint(form.FastGetAttribute(html_names::kIdAttr)) ||
++          DewMatchesFormHint(form.FastGetAttribute(html_names::kNameAttr)) ||
++          DewMatchesFormHint(form.FastGetAttribute(html_names::kActionAttr))) {
++        DewRecordFormCandidateWitness(form, *control, nullptr);
++        return true;
++      }
++      single_control = control;
++    }
++  }
++  if (fillable_count == 1 && single_control &&
++      cache.SingleFormControlIsCandidate(form, *single_control)) {
++    DewRecordFormCandidateWitness(form, *single_control, nullptr);
++    return true;
++  }
++  return false;
++}
++
++using DewBatchedFormsByScope =
++    HeapHashMap<Member<const ContainerNode>,
++                Member<GCedHeapHashSet<Member<const HTMLFormElement>>>>;
++
++bool DewVerifyFormCandidateWitness(const HTMLFormElement& form,
++                                   DewLabelHintCache& cache) {
++  auto& by_doc = DewCandidateWitnessByDoc();
++  auto doc_it = by_doc.find(&form.GetDocument());
++  if (doc_it == by_doc.end() || !doc_it->value) {
++    return false;
++  }
++  DewDocCandidateWitnessMap& witnesses = *doc_it->value;
++  auto it = witnesses.find(&form);
++  if (it == witnesses.end() || !it->value) {
++    return false;
++  }
++  const HTMLFormControlElement* c1 = it->value->c1.Get();
++  const HTMLFormControlElement* c2 = it->value->c2.Get();
++  if (c1 && c1->isConnected() && &c1->GetDocument() == &form.GetDocument() &&
++      c1->formOwner() == &form) {
++    if (c2) {
++      if (c2 != c1 && c2->isConnected() &&
++          &c2->GetDocument() == &form.GetDocument() &&
++          c2->formOwner() == &form &&
++          DewFormControlFieldKind(c1->FormControlTypeForAutofill()) > 0 &&
++          DewFormControlFieldKind(c2->FormControlTypeForAutofill()) > 0) {
++        return true;
++      }
++    } else {
++      const auto type = c1->FormControlTypeForAutofill();
++      if (type == mojom::blink::FormControlType::kInputPassword ||
++          type == mojom::blink::FormControlType::kInputEmail ||
++          type == mojom::blink::FormControlType::kInputTelephone) {
++        return true;
++      }
++      const int field = DewFormControlFieldKind(type);
++      if (field != 0 && DewHasAutocompleteToken(*c1)) {
++        return true;
++      }
++      if (field > 0 && cache.SingleFormControlIsCandidate(form, *c1)) {
++        return true;
++      }
++    }
++  }
++  witnesses.erase(it);
++  if (witnesses.empty()) {
++    by_doc.erase(doc_it);
++  }
++  return false;
++}
++
++bool DewAccumulateOwnedControl(
++    const HTMLFormElement* owner,
++    const HTMLFormControlElement& control,
++    HeapHashMap<Member<const HTMLFormElement>,
++                Member<const HTMLFormControlElement>>&
++        single_fillable_by_form,
++    DewLabelHintCache& cache) {
++  const auto type = control.FormControlTypeForAutofill();
++  if (type == mojom::blink::FormControlType::kInputPassword ||
++      type == mojom::blink::FormControlType::kInputEmail ||
++      type == mojom::blink::FormControlType::kInputTelephone) {
++    DewRecordFormCandidateWitness(*owner, control, nullptr);
++    return true;
++  }
++  const int field = DewFormControlFieldKind(type);
++  if (field != 0 && DewHasAutocompleteToken(control)) {
++    DewRecordFormCandidateWitness(*owner, control, nullptr);
++    return true;
++  }
++  if (field > 0) {
++    if (DewControlHasDirectOrAncestorFieldHint(control,
++                                               &cache.non_label_ancestors) ||
++        DewMatchesFormHint(owner->FastGetAttribute(html_names::kIdAttr)) ||
++        DewMatchesFormHint(owner->FastGetAttribute(html_names::kNameAttr)) ||
++        DewMatchesFormHint(owner->FastGetAttribute(html_names::kActionAttr))) {
++      DewRecordFormCandidateWitness(*owner, control, nullptr);
++      return true;
++    }
++    auto it = single_fillable_by_form.find(owner);
++    if (it != single_fillable_by_form.end()) {
++      if (it->value) {
++        DewRecordFormCandidateWitness(*owner, *it->value, &control);
++      }
++      return true;
++    }
++    single_fillable_by_form.Set(owner, &control);
++  }
++  return false;
++}
++
++// Evaluates a batch of forms within one TreeScope root in a single pass,
++// avoiding O(N * scope_nodes) ListedElements() rebuilds when N dirty forms
++// carry IDs that allow external form= associations.
++bool DewBatchFormsInScopeHaveCandidate(
++    const ContainerNode& scope,
++    const HeapHashSet<Member<const HTMLFormElement>>& forms,
++    DewLabelHintCache& cache) {
++  if (forms.empty()) {
++    return false;
++  }
++  HeapHashMap<Member<const HTMLFormElement>,
++              Member<const HTMLFormControlElement>>
++      single_fillable_by_form;
++  for (const Node& node : NodeTraversal::DescendantsOf(scope)) {
++    const auto* control = DynamicTo<HTMLFormControlElement>(&node);
++    if (!control) {
++      continue;
++    }
++    const HTMLFormElement* owner = control->formOwner();
++    if (!owner || !forms.Contains(owner)) {
++      continue;
++    }
++    if (DewAccumulateOwnedControl(owner, *control,
++                                  single_fillable_by_form, cache)) {
++      return true;
++    }
++  }
++  for (const auto& entry : single_fillable_by_form) {
++    if (entry.key && entry.value &&
++        cache.SingleFormControlIsCandidate(*entry.key, *entry.value)) {
++      DewRecordFormCandidateWitness(*entry.key, *entry.value, nullptr);
++      return true;
++    }
++  }
++  return false;
++}
++
++// Classifies touched shadow forms that are actually exposed via
++// ShadowRoot::referenceTargetElement() in one pass per distinct reachable
++// scope, following only outer scopes whose referenceTarget resolves to the
++// current target element. Plain shadow forms never enter this path.
++bool DewReferenceTargetFormsHaveCandidate(
++    Document& doc,
++    const HeapHashSet<Member<const HTMLFormElement>>& touched_rt_forms,
++    bool light_dom_already_scanned,
++    HeapHashMap<Member<const HTMLFormElement>,
++                Member<const HTMLFormControlElement>>&
++        single_fillable_by_form,
++    DewLabelHintCache& cache) {
++  if (touched_rt_forms.empty()) {
++    return false;
++  }
++  HeapHashSet<Member<const ContainerNode>> scopes;
++  for (const Member<const HTMLFormElement>& form : touched_rt_forms) {
++    if (!form) {
++      continue;
++    }
++    const Element* target_el = form;
++    const auto* sr = DynamicTo<ShadowRoot>(&form->GetTreeScope().RootNode());
++    while (sr && sr->referenceTargetElement() == target_el) {
++      scopes.insert(sr);
++      Element& host = sr->host();
++      const ContainerNode& host_root = host.GetTreeScope().RootNode();
++      if (&host_root == &doc) {
++        if (!light_dom_already_scanned) {
++          scopes.insert(&doc);
++        }
++        break;
++      }
++      scopes.insert(&host_root);
++      target_el = &host;
++      sr = DynamicTo<ShadowRoot>(&host_root);
++    }
++  }
++  for (const Member<const ContainerNode>& scope : scopes) {
++    if (!scope) {
++      continue;
++    }
++    for (const Node& node : NodeTraversal::DescendantsOf(*scope)) {
++      const auto* control = DynamicTo<HTMLFormControlElement>(&node);
++      if (!control) {
++        continue;
++      }
++      const HTMLFormElement* owner = control->formOwner();
++      if (!owner || !touched_rt_forms.Contains(owner)) {
++        continue;
++      }
++      if (DewAccumulateOwnedControl(owner, *control,
++                                    single_fillable_by_form, cache)) {
++        return true;
++      }
++    }
++  }
++  if (!light_dom_already_scanned) {
++    for (const auto& entry : single_fillable_by_form) {
++      if (entry.key && entry.value &&
++          cache.SingleFormControlIsCandidate(*entry.key, *entry.value)) {
++        DewRecordFormCandidateWitness(*entry.key, *entry.value, nullptr);
++        return true;
++      }
++    }
++  }
++  return false;
++}
++
++// Routes a form using Blink's actual lookup scope: referenceTarget-exposed
++// shadow forms join touched_rt_forms; ordinary forms without external
++// associations (GetListedElementsScope() == &form) evaluate O(form subtree)
++// immediately; only forms whose Blink lookup scope is wider than themselves
++// are batched by scope so multiple forms share one pass.
++bool DewEnqueueFormForEvaluation(
++    const HTMLFormElement& form,
++    HeapHashSet<Member<const HTMLFormElement>>& touched_rt_forms,
++    DewBatchedFormsByScope& batched_by_scope,
++    DewLabelHintCache& cache) {
++  if (!form.ListedElementsAreDirty()) {
++    return DewFormElementIsCandidateCached(form, cache);
++  }
++  if (form.GetReferenceTargetScope()) {
++    touched_rt_forms.insert(&form);
++    return false;
++  }
++  const Node* scope = form.GetListedElementsScope();
++  if (!scope || scope == &form) {
++    return DewFormElementIsCandidateCached(form, cache);
++  }
++  const auto* container = DynamicTo<ContainerNode>(scope);
++  if (!container) {
++    return DewFormElementIsCandidateCached(form, cache);
++  }
++  auto it = batched_by_scope.find(container);
++  GCedHeapHashSet<Member<const HTMLFormElement>>* set = nullptr;
++  if (it == batched_by_scope.end()) {
++    set = MakeGarbageCollected<
++        GCedHeapHashSet<Member<const HTMLFormElement>>>();
++    batched_by_scope.Set(container, set);
++  } else {
++    set = it->value.Get();
++  }
++  set->insert(&form);
++  return false;
++}
++
++bool DewDrainBatchedScopes(const DewBatchedFormsByScope& batched_by_scope,
++                           const ContainerNode* skip_scope,
++                           DewLabelHintCache& cache) {
++  for (const auto& scope_entry : batched_by_scope) {
++    if (!scope_entry.key || !scope_entry.value ||
++        scope_entry.key.Get() == skip_scope) {
++      continue;
++    }
++    HeapHashSet<Member<const HTMLFormElement>> forms;
++    for (const Member<const HTMLFormElement>& f : *scope_entry.value) {
++      forms.insert(f);
++    }
++    if (DewBatchFormsInScopeHaveCandidate(*scope_entry.key, forms, cache)) {
++      return true;
++    }
++  }
++  return false;
++}
++
++// Evaluates direct controls and routes forms from shadow_set via Blink's
++// actual GetReferenceTargetScope() / GetListedElementsScope().
++bool DewCollectShadowTargets(
++    Document* doc,
++    DewDirtyElementSet* shadow_set,
++    HeapHashSet<Member<const HTMLFormElement>>& touched_rt_forms,
++    DewBatchedFormsByScope& batched_by_scope,
++    DewLabelHintCache& cache) {
++  if (!shadow_set) {
++    return false;
++  }
++  auto eval_control = [&](const HTMLFormControlElement& control) -> bool {
++    const auto type = control.FormControlTypeForAutofill();
++    if (DewFormControlFieldKind(type) == 0) {
++      return false;
++    }
++    if (type == mojom::blink::FormControlType::kInputSearch) {
++      return DewHasAutocompleteToken(control);
++    }
++    if (const HTMLFormElement* owner = control.formOwner()) {
++      if (owner->IsInShadowTree()) {
++        if (type == mojom::blink::FormControlType::kInputPassword ||
++            type == mojom::blink::FormControlType::kInputEmail ||
++            type == mojom::blink::FormControlType::kInputTelephone ||
++            (DewFormControlFieldKind(type) != 0 &&
++             DewHasAutocompleteToken(control))) {
++          return true;
++        }
++      }
++      return DewEnqueueFormForEvaluation(*owner, touched_rt_forms,
++                                         batched_by_scope, cache);
++    }
++    return DewFormlessControlIsCandidate(control);
++  };
++  HeapHashMap<Member<const ContainerNode>,
++              Member<DewLabelHintCache::ScopeIdMap>>
++      shadow_first_by_scope;
++  HeapHashMap<Member<const ContainerNode>,
++              Member<DewLabelHintCache::ScopeIdMap>>
++      shadow_direct_by_scope;
++  HeapHashMap<Member<const ContainerNode>, wtf_size_t>
++      shadow_direct_id_lookups_by_scope;
++  constexpr wtf_size_t kMaxShadowDirectIdLookups = 8;
++  auto resolve_explicit_label =
++      [&](const HTMLLabelElement& label,
++          const AtomicString& for_id) -> HTMLElement* {
++    if (for_id.empty() || !label.IsInTreeScope()) {
++      return nullptr;
++    }
++    const TreeScope& scope = label.GetTreeScope();
++    if (!scope.HasElementWithId(for_id)) {
++      return nullptr;
++    }
++    const ContainerNode& root = scope.RootNode();
++    const Element* target_el = nullptr;
++    bool resolved_direct = false;
++    auto indexed_it = shadow_first_by_scope.find(&root);
++    if (indexed_it == shadow_first_by_scope.end() &&
++        !scope.ContainsMultipleElementsWithId(for_id)) {
++      DewLabelHintCache::ScopeIdMap* direct = nullptr;
++      if (auto dit = shadow_direct_by_scope.find(&root);
++          dit != shadow_direct_by_scope.end()) {
++        direct = dit->value.Get();
++      }
++      if (direct) {
++        if (auto cached = direct->find(for_id); cached != direct->end()) {
++          target_el = cached->value.Get();
++          resolved_direct = true;
++        }
++      }
++      if (!resolved_direct) {
++        wtf_size_t& lookups =
++            shadow_direct_id_lookups_by_scope.insert(&root, 0)
++                .stored_value->value;
++        if (lookups < kMaxShadowDirectIdLookups) {
++          ++lookups;
++          target_el = scope.getElementById(for_id);
++          if (!direct) {
++            direct = MakeGarbageCollected<DewLabelHintCache::ScopeIdMap>();
++            shadow_direct_by_scope.Set(&root, direct);
++          }
++          direct->Set(for_id, target_el);
++          resolved_direct = true;
++        }
++      }
++    }
++    if (!resolved_direct) {
++      DewLabelHintCache::ScopeIdMap* by_id = nullptr;
++      if (indexed_it != shadow_first_by_scope.end()) {
++        by_id = indexed_it->value.Get();
++      } else {
++        by_id = MakeGarbageCollected<DewLabelHintCache::ScopeIdMap>();
++        for (const Node& node : NodeTraversal::DescendantsOf(root)) {
++          if (const auto* el = DynamicTo<Element>(&node)) {
++            const AtomicString& el_id = el->GetIdAttribute();
++            if (!el_id.empty()) {
++              by_id->insert(el_id, el);
++            }
++          }
++        }
++        shadow_first_by_scope.Set(&root, by_id);
++      }
++      auto id_it = by_id->find(for_id);
++      target_el = id_it != by_id->end() ? id_it->value.Get() : nullptr;
++    }
++    const auto* html_target = DynamicTo<HTMLElement>(target_el);
++    if (!html_target || !html_target->IsLabelable()) {
++      return nullptr;
++    }
++    if (const Element* rt =
++            html_target->GetShadowReferenceTarget(html_names::kForAttr)) {
++      return const_cast<HTMLElement*>(DynamicTo<HTMLElement>(rt));
++    }
++    return const_cast<HTMLElement*>(html_target);
++  };
++  for (const WeakMember<HTMLElement>& entry : *shadow_set) {
++    HTMLElement* el = entry.Get();
++    if (!el || !el->isConnected() || &el->GetDocument() != doc) {
++      continue;
++    }
++    if (const auto* form = DynamicTo<HTMLFormElement>(el)) {
++      if (DewEnqueueFormForEvaluation(*form, touched_rt_forms,
++                                      batched_by_scope, cache)) {
++        return true;
++      }
++    } else if (const auto* control = DynamicTo<HTMLFormControlElement>(el)) {
++      if (eval_control(*control)) {
++        return true;
++      }
++    } else if (const auto* label = DynamicTo<HTMLLabelElement>(el)) {
++      if (DewLabelMatchesFieldHint(*label)) {
++        const AtomicString& for_id =
++            label->FastGetAttribute(html_names::kForAttr);
++        HTMLElement* ctrl = for_id.IsNull()
++                                ? label->Control()
++                                : resolve_explicit_label(*label, for_id);
++        if (const auto* fc = DynamicTo<HTMLFormControlElement>(ctrl)) {
++          if (fc->isConnected() && &fc->GetDocument() == doc) {
++            const auto type = fc->FormControlTypeForAutofill();
++            if (type == mojom::blink::FormControlType::kInputSearch) {
++              if (DewHasAutocompleteToken(*fc)) {
++                return true;
++              }
++            } else if (DewFormControlFieldKind(type) > 0) {
++              if (fc->formOwner() || DewFormlessControlIsCandidate(*fc)) {
++                return true;
++              }
++            }
++          }
++        }
++      }
++    }
++  }
++  return false;
++}
++
++// Single-pass light-DOM classification (shared by overflow and DCL):
++// groups fillable controls by formOwner() without rebuilding
++// ListedElements(), checks direct hints and counts light-DOM controls owned by untouched
++// declarative shadow forms (catching >=2 light-DOM fillable controls
++// without scanning untouched shadow roots), shares DewLabelHintCache, and
++// optionally reports total traversed Nodes for adaptive cap scaling.
++bool DewLightDomHasCandidate(
++    Document& doc,
++    const HeapHashSet<Member<const HTMLFormElement>>& touched_rt_forms,
++    DewLabelHintCache& cache,
++    size_t* out_visited) {
++  HeapHashMap<Member<const HTMLFormElement>,
++              Member<const HTMLFormControlElement>>
++      single_fillable_by_form;
++  HeapHashSet<Member<const HTMLFormElement>>
++      untouched_shadow_owner_fillable;
++  HeapHashMap<AtomicString, Member<const Element>> first_element_by_id;
++  HashSet<AtomicString> hint_label_for_ids;
++  size_t visited = 0;
++  for (const Node& node : NodeTraversal::DescendantsOf(doc)) {
++    ++visited;
++    const auto* el = DynamicTo<Element>(&node);
++    if (!el) {
++      continue;
++    }
++    const AtomicString& el_id = el->GetIdAttribute();
++    if (!el_id.empty()) {
++      first_element_by_id.insert(el_id, el);
++    }
++    if (const auto* label = DynamicTo<HTMLLabelElement>(el)) {
++      const AtomicString& for_id =
++          label->FastGetAttribute(html_names::kForAttr);
++      if (!for_id.empty() && DewLabelMatchesFieldHint(*label)) {
++        hint_label_for_ids.insert(for_id);
++      }
++      continue;
++    }
++    const auto* control = DynamicTo<HTMLFormControlElement>(el);
++    if (!control) {
++      continue;
++    }
++    if (const HTMLFormElement* owner = control->formOwner()) {
++      if (owner->IsInShadowTree() && !touched_rt_forms.Contains(owner)) {
++        const auto type = control->FormControlTypeForAutofill();
++        if (type == mojom::blink::FormControlType::kInputPassword ||
++            type == mojom::blink::FormControlType::kInputEmail ||
++            type == mojom::blink::FormControlType::kInputTelephone) {
++          return true;
++        }
++        const int field = DewFormControlFieldKind(type);
++        if (field != 0 && DewHasAutocompleteToken(*control)) {
++          return true;
++        }
++        if (field > 0) {
++          if (DewControlHasDirectOrAncestorFieldHint(*control,
++                                                     &cache.non_label_ancestors) ||
++              DewMatchesFormHint(owner->FastGetAttribute(html_names::kIdAttr)) ||
++              DewMatchesFormHint(owner->FastGetAttribute(html_names::kNameAttr)) ||
++              DewMatchesFormHint(owner->FastGetAttribute(html_names::kActionAttr))) {
++            return true;
++          }
++          if (!untouched_shadow_owner_fillable.insert(owner).is_new_entry) {
++            return true;
++          }
++        }
++        continue;
++      }
++      if (DewAccumulateOwnedControl(owner, *control,
++                                    single_fillable_by_form, cache)) {
++        return true;
++      }
++    } else if (DewFormlessControlIsCandidate(*control)) {
++      return true;
++    }
++  }
++  for (const AtomicString& for_id : hint_label_for_ids) {
++    auto it = first_element_by_id.find(for_id);
++    if (it == first_element_by_id.end() || !it->value) {
++      continue;
++    }
++    const auto* html_target = DynamicTo<HTMLElement>(it->value.Get());
++    if (!html_target || !html_target->IsLabelable()) {
++      continue;
++    }
++    const Element* target_el = html_target;
++    if (const Element* rt =
++            html_target->GetShadowReferenceTarget(html_names::kForAttr)) {
++      target_el = rt;
++    }
++    if (const auto* target = DynamicTo<HTMLFormControlElement>(target_el)) {
++      const HTMLFormElement* owner = target->formOwner();
++      if (owner && owner->isConnected() &&
++          DewFormControlFieldKind(target->FormControlTypeForAutofill()) > 0) {
++        return true;
++      }
++    }
++  }
++  cache.MarkDocumentLabelsChecked(&doc);
++  if (DewReferenceTargetFormsHaveCandidate(
++          doc, touched_rt_forms, /*light_dom_already_scanned=*/true,
++          single_fillable_by_form, cache)) {
++    return true;
++  }
++  for (const auto& entry : single_fillable_by_form) {
++    if (entry.key && entry.value &&
++        cache.SingleFormControlIsCandidate(*entry.key, *entry.value)) {
++      DewRecordFormCandidateWitness(*entry.key, *entry.value, nullptr);
++      return true;
++    }
++  }
++  if (out_visited) {
++    *out_visited = visited;
++  }
++  return false;
++}
++
++bool DewOverflowHasCandidate(
++    Document& doc,
++    const HeapHashSet<Member<const HTMLFormElement>>& touched_rt_forms,
++    DewLabelHintCache& cache) {
++  size_t visited = 0;
++  if (DewLightDomHasCandidate(doc, touched_rt_forms, cache, &visited)) {
++    DewDirtyCapByDocument().erase(&doc);
++    return true;
++  }
++  // Raise this document's per-turn dirty cap to visited / 4 after a
++  // non-candidate overflow scan so repeated batches on a growing document
++  // stay amortized O(1) instead of rescanning the full tree every turn.
++  const size_t next_cap = std::max(kDewDirtyElementsCap, visited / 4);
++  if (next_cap > kDewDirtyElementsCap) {
++    DewDirtyCapByDocument().Set(&doc, next_cap);
++  } else {
++    DewDirtyCapByDocument().erase(&doc);
++  }
++  return false;
++}
++
++DewDirtyElementSet* DewTakeDirtySet(DewDirtyElementsMap& map, Document* doc) {
++  auto it = map.find(doc);
++  if (it == map.end()) {
++    return nullptr;
++  }
++  DewDirtyElementSet* set = it->value.Get();
++  map.erase(it);
++  return set;
++}
++
++bool DewDrainElementSet(
++    Document* doc,
++    DewDirtyElementSet* set,
++    HeapHashSet<Member<const HTMLFormElement>>& touched_rt_forms,
++    DewBatchedFormsByScope& batched_by_scope,
++    DewLabelHintCache& cache) {
++  if (!set) {
++    return false;
++  }
++  for (const WeakMember<HTMLElement>& entry : *set) {
++    HTMLElement* el = entry.Get();
++    if (!el || !el->isConnected() || &el->GetDocument() != doc) {
++      continue;
++    }
++    if (const auto* form = DynamicTo<HTMLFormElement>(el)) {
++      if (DewEnqueueFormForEvaluation(*form, touched_rt_forms,
++                                      batched_by_scope, cache)) {
++        return true;
++      }
++    } else if (const auto* control = DynamicTo<HTMLFormControlElement>(el)) {
++      if (control->FormControlTypeForAutofill() ==
++          mojom::blink::FormControlType::kInputSearch) {
++        if (DewHasAutocompleteToken(*control)) {
++          return true;
++        }
++        continue;
++      }
++      if (const HTMLFormElement* owner = control->formOwner()) {
++        if (DewEnqueueFormForEvaluation(*owner, touched_rt_forms,
++                                        batched_by_scope, cache)) {
++          return true;
++        }
++      } else if (DewFormlessControlIsCandidate(*control)) {
+         return true;
+       }
+     }
+@@ -2144,6 +4524,244 @@ dew_blink_drain_dirty_has_candidate_v1(uint64_t token_hi,
+   return false;
+ }
+ 
++}  // namespace
++
++bool DewControlHasHintLabel(const HTMLFormControlElement& control,
++                            const HTMLFormElement* form) {
++  DewLabelHintCache cache;
++  return cache.ControlHasHintLabel(control, form);
++}
++
++bool DewFormElementIsCandidateUnified(const HTMLFormElement& form) {
++  DewLabelHintCache cache;
++  if (DewVerifyFormCandidateWitness(form, cache)) {
++    return true;
++  }
++  if (DewIsCachedNegativeForm(form)) {
++    return false;
++  }
++  HeapHashSet<Member<const HTMLFormElement>> touched_rt_forms;
++  DewBatchedFormsByScope batched_by_scope;
++  if (DewEnqueueFormForEvaluation(form, touched_rt_forms, batched_by_scope,
++                                  cache) ||
++      DewDrainBatchedScopes(batched_by_scope, nullptr, cache)) {
++    return true;
++  }
++  if (!touched_rt_forms.empty()) {
++    HeapHashMap<Member<const HTMLFormElement>,
++                Member<const HTMLFormControlElement>>
++        single_fillable_by_form;
++    if (DewReferenceTargetFormsHaveCandidate(
++            form.GetDocument(), touched_rt_forms,
++            /*light_dom_already_scanned=*/false, single_fillable_by_form,
++            cache)) {
++      return true;
++    }
++  }
++  DewRecordNegativeFormCache(form);
++  return false;
++}
++
++extern "C" __attribute__((visibility("default"))) void
++dew_blink_set_document_open_callback_v1(void (*cb)(uint64_t, uint64_t)) {
++  g_dew_document_open_cb.store(cb, std::memory_order_release);
++}
++
++extern "C" __attribute__((visibility("default"))) void
++dew_blink_set_shadow_dirty_callback_v1(void (*cb)(uint64_t, uint64_t)) {
++  g_dew_shadow_dirty_cb.store(cb, std::memory_order_release);
++}
++
++extern "C" __attribute__((visibility("default"))) void
++dew_blink_set_narrow_mode_v1(bool active) {
++  g_dew_narrow_mode_active.store(active, std::memory_order_relaxed);
++}
++
++extern "C" __attribute__((visibility("default"))) void
++dew_blink_reset_all_form_dirty_v1() {
++  DewDirtyOverflowDocuments().clear();
++  DewDirtyElementsByDocument().clear();
++  DewDirtySearchElementsByDocument().clear();
++  DewDirtyShadowElementsByDocument().clear();
++  DewDirtyCapByDocument().clear();
++  DewForLabelsByDocument().clear();
++  DewHeavyBucketsByDocument().clear();
++  DewKnownFirstByDocument().clear();
++  DewReindexedLabelScopesByDoc().clear();
++  DewOrderAnchorsByParent().clear();
++  DewOrderAnchorParentsByDoc().clear();
++  DewReadonlyScopeLabelsByDoc().clear();
++  DewCandidateWitnessByDoc().clear();
++  DewNegativeFormsByDoc().clear();
++  DewUpdateSlowDomWatchersFlag();
++  g_dew_label_index_may_be_incomplete.store(true, std::memory_order_relaxed);
++}
++
++extern "C" __attribute__((visibility("default"))) int
++dew_blink_queue_current_form_change_v2() {
++  if (!g_dew_current_dynamic_element) {
++    return 0;
++  }
++  HTMLElement* target = nullptr;
++  bool is_search = false;
++  const HTMLFormElement* control_owner = nullptr;
++  if (auto* control =
++          DynamicTo<HTMLFormControlElement>(g_dew_current_dynamic_element)) {
++    control_owner = control->formOwner();
++    const auto type = control->FormControlTypeForAutofill();
++    const int field = DewFormControlFieldKind(type);
++    if (field == 0) {
++      if (!IsA<HTMLInputElement>(control) ||
++          (!control->IsInShadowTree() &&
++           (!control_owner || !control_owner->IsInShadowTree()))) {
++        return 0;
++      }
++      target = control;
++    } else if (type == mojom::blink::FormControlType::kInputSearch) {
++      // Queue search inputs directly in their own per-turn set (never overflowing
++      // into a form scan) so a search-only form growing across batches never
++      // rebuilds ListedElements() or rescans prior batches.
++      is_search = true;
++      target = control;
++    } else {
++      target = control_owner
++                   ? static_cast<HTMLElement*>(
++                         const_cast<HTMLFormElement*>(control_owner))
++                   : static_cast<HTMLElement*>(control);
++    }
++  } else if (auto* form =
++                 DynamicTo<HTMLFormElement>(g_dew_current_dynamic_element)) {
++    target = form;
++  }
++  if (!target) {
++    return 0;
++  }
++  Document& doc = target->GetDocument();
++  auto& overflow = DewDirtyOverflowDocuments();
++  if (target->IsInShadowTree() ||
++      (control_owner && control_owner->IsInShadowTree())) {
++    DewInsertShadowDirtyTarget(doc, target,
++                               /*notify_if_post_parse=*/false);
++    return overflow.Contains(&doc) ? -1 : 1;
++  }
++  if (overflow.Contains(&doc)) {
++    return -1;
++  }
++  if (is_search) {
++    DewInsertDirtyElement(DewDirtySearchElementsByDocument(), doc, target);
++    return 1;
++  }
++  auto& map = DewDirtyElementsByDocument();
++  auto it = map.find(&doc);
++  DewDirtyElementSet* set = nullptr;
++  if (it == map.end()) {
++    set = MakeGarbageCollected<DewDirtyElementSet>();
++    map.Set(&doc, set);
++  } else {
++    set = it->value.Get();
++  }
++  set->insert(target);
++  if (set->size() >= kDewDirtyElementsCap &&
++      set->size() >= DewDirtyCapForDocument(doc)) {
++    DewDirtyElementsByDocument().erase(&doc);
++    DewDirtySearchElementsByDocument().erase(&doc);
++    overflow.insert(&doc);
++    return -1;
++  }
++  return 1;
++}
++
++extern "C" __attribute__((visibility("default"))) bool
++dew_blink_queue_current_form_change_v1() {
++  return dew_blink_queue_current_form_change_v2() != 0;
++}
++
++extern "C" __attribute__((visibility("default"))) void
++dew_blink_reset_document_form_dirty_v1(uint64_t token_hi, uint64_t token_lo) {
++  const auto unguessable =
++      base::UnguessableToken::Deserialize(token_hi, token_lo);
++  if (!unguessable) {
++    return;
++  }
++  LocalFrame* frame =
++      LocalFrame::FromFrameToken(LocalFrameToken(*unguessable));
++  Document* doc = frame ? frame->GetDocument() : nullptr;
++  DewClearDocumentAllCaches(doc);
++}
++
++extern "C" __attribute__((visibility("default"))) void
++dew_blink_mark_document_latched_v1(uint64_t token_hi, uint64_t token_lo) {
++  const auto unguessable =
++      base::UnguessableToken::Deserialize(token_hi, token_lo);
++  if (!unguessable) {
++    return;
++  }
++  LocalFrame* frame =
++      LocalFrame::FromFrameToken(LocalFrameToken(*unguessable));
++  Document* doc = frame ? frame->GetDocument() : nullptr;
++  DewMarkDocumentLatched(doc);
++}
++
++extern "C" __attribute__((visibility("default"))) bool
++dew_blink_drain_dirty_has_candidate_v1(uint64_t token_hi,
++                                       uint64_t token_lo) {
++  const auto unguessable =
++      base::UnguessableToken::Deserialize(token_hi, token_lo);
++  if (!unguessable) {
++    return false;
++  }
++  LocalFrame* frame =
++      LocalFrame::FromFrameToken(LocalFrameToken(*unguessable));
++  Document* doc = frame ? frame->GetDocument() : nullptr;
++  if (!doc) {
++    return false;
++  }
++  DewLabelHintCache cache;
++  DewDirtyElementSet* shadow_set =
++      DewTakeDirtySet(DewDirtyShadowElementsByDocument(), doc);
++  HeapHashSet<Member<const HTMLFormElement>> touched_rt_forms;
++  DewBatchedFormsByScope batched_by_scope;
++  auto& overflow = DewDirtyOverflowDocuments();
++  if (overflow.Contains(doc)) {
++    overflow.erase(doc);
++    DewDirtyElementsByDocument().erase(doc);
++    DewDirtySearchElementsByDocument().erase(doc);
++    if (DewCollectShadowTargets(doc, shadow_set, touched_rt_forms,
++                                batched_by_scope, cache) ||
++        DewDrainBatchedScopes(batched_by_scope, doc, cache)) {
++      DewDirtyCapByDocument().erase(doc);
++      return true;
++    }
++    return DewOverflowHasCandidate(*doc, touched_rt_forms, cache);
++  }
++  DewDirtyElementSet* main_set =
++      DewTakeDirtySet(DewDirtyElementsByDocument(), doc);
++  DewDirtyElementSet* search_set =
++      DewTakeDirtySet(DewDirtySearchElementsByDocument(), doc);
++  if (DewDrainElementSet(doc, main_set, touched_rt_forms, batched_by_scope,
++                         cache) ||
++      DewDrainElementSet(doc, search_set, touched_rt_forms, batched_by_scope,
++                         cache) ||
++      DewCollectShadowTargets(doc, shadow_set, touched_rt_forms,
++                              batched_by_scope, cache) ||
++      DewDrainBatchedScopes(batched_by_scope, nullptr, cache)) {
++    DewDirtyCapByDocument().erase(doc);
++    return true;
++  }
++  if (!touched_rt_forms.empty()) {
++    HeapHashMap<Member<const HTMLFormElement>,
++                Member<const HTMLFormControlElement>>
++        single_fillable_by_form;
++    if (DewReferenceTargetFormsHaveCandidate(
++            *doc, touched_rt_forms, /*light_dom_already_scanned=*/false,
++            single_fillable_by_form, cache)) {
++      DewDirtyCapByDocument().erase(doc);
++      return true;
++    }
++  }
++  return false;
++}
++
+ extern "C" __attribute__((visibility("default"))) bool
+ dew_blink_frame_has_candidate_v1(uint64_t token_hi, uint64_t token_lo) {
+   const auto unguessable =
+@@ -2157,17 +4775,27 @@ dew_blink_frame_has_candidate_v1(uint64_t token_hi, uint64_t token_lo) {
+   if (!doc) {
+     return false;
+   }
++  DewLabelHintCache cache;
++  const bool had_overflow = DewDirtyOverflowDocuments().Contains(doc);
++  DewDirtyOverflowDocuments().erase(doc);
+   DewDirtyElementsByDocument().erase(doc);
+-  for (Element& el : ElementTraversal::DescendantsOf(*doc)) {
+-    if (const auto* form = DynamicTo<HTMLFormElement>(&el)) {
+-      if (DewFormElementIsCandidate(*form)) {
+-        return true;
+-      }
+-    } else if (const auto* control = DynamicTo<HTMLFormControlElement>(&el)) {
+-      if (!control->formOwner() && DewFormlessControlIsCandidate(*control)) {
+-        return true;
+-      }
+-    }
++  DewDirtySearchElementsByDocument().erase(doc);
++  DewDirtyElementSet* shadow_set =
++      DewTakeDirtySet(DewDirtyShadowElementsByDocument(), doc);
++  HeapHashSet<Member<const HTMLFormElement>> touched_rt_forms;
++  DewBatchedFormsByScope batched_by_scope;
++  if (DewCollectShadowTargets(doc, shadow_set, touched_rt_forms,
++                              batched_by_scope, cache) ||
++      DewDrainBatchedScopes(batched_by_scope, doc, cache)) {
++    DewDirtyCapByDocument().erase(doc);
++    return true;
++  }
++  if (had_overflow) {
++    return DewOverflowHasCandidate(*doc, touched_rt_forms, cache);
++  }
++  if (DewLightDomHasCandidate(*doc, touched_rt_forms, cache, nullptr)) {
++    DewDirtyCapByDocument().erase(doc);
++    return true;
+   }
+   return false;
+ }
+diff --git a/components/autofill/content/renderer/autofill_agent.cc b/components/autofill/content/renderer/autofill_agent.cc
+--- a/components/autofill/content/renderer/autofill_agent.cc
++++ b/components/autofill/content/renderer/autofill_agent.cc
+@@ -16,6 +16,7 @@
+ #include <string>
+ #include <string_view>
+ #include <type_traits>
++#include <unordered_map>
+ #include <utility>
+ #include <variant>
+ #include <vector>
+@@ -415,7 +416,17 @@ AutofillAgent::Config CreateConfig(bool uses_platform_autofill) {
+ namespace {
+ 
+ extern "C" bool dew_blink_current_element_is_form_v1();
+-extern "C" bool dew_blink_queue_current_form_change_v1();
++extern "C" int dew_blink_queue_current_form_change_v2();
++extern "C" void dew_blink_set_document_open_callback_v1(
++    void (*cb)(uint64_t, uint64_t));
++extern "C" void dew_blink_set_shadow_dirty_callback_v1(
++    void (*cb)(uint64_t, uint64_t));
++extern "C" void dew_blink_set_narrow_mode_v1(bool active);
++extern "C" void dew_blink_reset_document_form_dirty_v1(uint64_t token_hi,
++                                                       uint64_t token_lo);
++extern "C" void dew_blink_mark_document_latched_v1(uint64_t token_hi,
++                                                   uint64_t token_lo);
++extern "C" void dew_blink_reset_all_form_dirty_v1();
+ extern "C" bool dew_blink_drain_dirty_has_candidate_v1(uint64_t token_hi,
+                                                        uint64_t token_lo);
+ extern "C" bool dew_blink_frame_has_candidate_v1(uint64_t token_hi,
+@@ -430,9 +441,13 @@ std::atomic<DewFormWakeCallback> g_dew_form_wake_cb{nullptr};
+ constexpr uint8_t kDewWakePending = 1;
+ constexpr uint8_t kDewFrameLatched = 2;
+ constexpr uint8_t kDewCheckPending = 4;
++constexpr uint8_t kDewDirtyOverflow = 8;
++
++uint64_t g_dew_next_generation = 0;
+ 
+ struct DewFormSignalFrame {
+   uint8_t bits = 0;
++  uint64_t generation = 0;
+   // The AutofillAgent that made the entry, only to drop its entries in
+   // OnDestruct (the frame is already gone then). Never dereferenced.
+   const void* agent = nullptr;
+@@ -440,10 +455,14 @@ struct DewFormSignalFrame {
+ 
+ // Per frame: a wake posted and not run yet, v2's latch, and v3's coalesced
+ // candidate-check bit. Renderer main thread only.
+-base::flat_map<blink::LocalFrameToken, DewFormSignalFrame>&
++std::unordered_map<blink::LocalFrameToken,
++                   DewFormSignalFrame,
++                   blink::LocalFrameToken::Hasher>&
+ DewFormSignalFrames() {
+   static base::NoDestructor<
+-      base::flat_map<blink::LocalFrameToken, DewFormSignalFrame>>
++      std::unordered_map<blink::LocalFrameToken,
++                         DewFormSignalFrame,
++                         blink::LocalFrameToken::Hasher>>
+       frames;
+   return *frames;
+ }
+@@ -470,6 +489,48 @@ struct DewFormSignalStats {
+ };
+ DewFormSignalStats g_dew_form_signal_stats;
+ 
++DewFormSignalFrame& DewFormSignalGetOrCreateFrame(
++    const blink::LocalFrameToken& token,
++    const void* agent) {
++  auto& frames = DewFormSignalFrames();
++  auto [it, inserted] = frames.try_emplace(token);
++  if (inserted || it->second.generation == 0) {
++    it->second.generation = ++g_dew_next_generation;
++  }
++  it->second.agent = agent;
++  return it->second;
++}
++
++void DewFormSignalSetBits(content::RenderFrame* render_frame,
++                          const void* agent,
++                          uint8_t add_bits) {
++  if (!render_frame || !render_frame->GetWebFrame()) {
++    return;
++  }
++  DewFormSignalFrame& entry = DewFormSignalGetOrCreateFrame(
++      render_frame->GetWebFrame()->GetLocalFrameToken(), agent);
++  entry.bits |= add_bits;
++  g_dew_mru_agent = agent;
++  g_dew_mru_bits = entry.bits;
++}
++
++void DewFormSignalClearBitsIfGen(const blink::LocalFrameToken& token,
++                                 const void* agent,
++                                 uint64_t generation,
++                                 uint8_t bits) {
++  auto& frames = DewFormSignalFrames();
++  auto it = frames.find(token);
++  if (it == frames.end() || it->second.agent != agent ||
++      it->second.generation != generation) {
++    return;
++  }
++  DewFormSignalResetMru();
++  it->second.bits = static_cast<uint8_t>(it->second.bits & ~bits);
++  if (it->second.bits == 0) {
++    frames.erase(it);
++  }
++}
++
+ void DewFormSignalClearBits(const blink::LocalFrameToken& token,
+                             uint8_t bits) {
+   DewFormSignalResetMru();
+@@ -500,12 +561,26 @@ uint8_t DewFormSignalBits(content::RenderFrame* render_frame,
+   return bits;
+ }
+ 
+-void ClearDewFormSignalPending(const blink::LocalFrameToken& token) {
+-  DewFormSignalClearBits(token, kDewWakePending);
++void ClearDewFormSignalPending(const blink::LocalFrameToken& token,
++                               const void* agent,
++                               uint64_t generation) {
++  DewFormSignalClearBitsIfGen(token, agent, generation, kDewWakePending);
+ }
+ 
+ void RunDewFormSignal(const blink::LocalFrameToken& token,
++                      const void* agent,
++                      uint64_t generation,
+                       base::ScopedClosureRunner clear_pending) {
++  auto& frames = DewFormSignalFrames();
++  auto it = frames.find(token);
++  if (it == frames.end() || it->second.agent != agent ||
++      it->second.generation != generation) {
++    return;
++  }
++  if (g_dew_form_signal_mode.load(std::memory_order_relaxed) == 0) {
++    clear_pending.RunAndReset();
++    return;
++  }
+   // Cleared before the page's script runs, so a change made during the wake
+   // posts a new one. A task dropped unrun (the frame went away) clears the bit
+   // when the runner is destroyed.
+@@ -531,20 +606,21 @@ void PostDewFormSignal(content::RenderFrame* render_frame, const void* agent) {
+   }
+   const blink::LocalFrameToken token =
+       render_frame->GetWebFrame()->GetLocalFrameToken();
+-  DewFormSignalFrame& entry = DewFormSignalFrames()[token];
+-  entry.agent = agent;
++  DewFormSignalFrame& entry = DewFormSignalGetOrCreateFrame(token, agent);
+   if (entry.bits & kDewWakePending) {
+     return;  // A wake for this frame is already on its way.
+   }
+   entry.bits |= kDewWakePending;
++  const uint64_t generation = entry.generation;
+   g_dew_mru_agent = agent;
+   g_dew_mru_bits = entry.bits;
+   ++g_dew_form_signal_stats.wakes;
+   render_frame->GetTaskRunner(blink::TaskType::kInternalDefault)
+       ->PostTask(FROM_HERE,
+-                 base::BindOnce(&RunDewFormSignal, token,
++                 base::BindOnce(&RunDewFormSignal, token, agent, generation,
+                                 base::ScopedClosureRunner(base::BindOnce(
+-                                    &ClearDewFormSignalPending, token))));
++                                    &ClearDewFormSignalPending, token, agent,
++                                    generation))));
+ }
+ 
+ bool DewFormSignalLatched(content::RenderFrame* render_frame) {
+@@ -556,35 +632,141 @@ bool DewFormSignalLatched(content::RenderFrame* render_frame) {
+   return it != frames.end() && (it->second.bits & kDewFrameLatched);
+ }
+ 
+-void DewFormSignalLatch(content::RenderFrame* render_frame, const void* agent) {
++void DewFormSignalBumpGeneration(const blink::LocalFrameToken& token) {
++  DewFormSignalResetMru();
++  auto& frames = DewFormSignalFrames();
++  auto it = frames.find(token);
++  if (it == frames.end()) {
++    return;
++  }
++  frames.erase(it);
++}
++
++std::atomic<void (*)(uint64_t, uint64_t)> g_dew_form_reset_cb{nullptr};
++
++void DewOnBlinkDocumentOpen(uint64_t token_hi, uint64_t token_lo) {
++  const auto unguessable =
++      base::UnguessableToken::Deserialize(token_hi, token_lo);
++  if (!unguessable) {
++    return;
++  }
++  DewFormSignalBumpGeneration(blink::LocalFrameToken(*unguessable));
++  if (auto cb = g_dew_form_reset_cb.load(std::memory_order_acquire)) {
++    cb(token_hi, token_lo);
++  }
++}
++
++std::unordered_map<blink::LocalFrameToken,
++                   const void*,
++                   blink::LocalFrameToken::Hasher>&
++DewFormSignalAgentByToken() {
++  static base::NoDestructor<
++      std::unordered_map<blink::LocalFrameToken,
++                         const void*,
++                         blink::LocalFrameToken::Hasher>>
++      agents;
++  return *agents;
++}
++
++std::unordered_map<const void*, blink::LocalFrameToken>&
++DewFormSignalTokenByAgent() {
++  static base::NoDestructor<
++      std::unordered_map<const void*, blink::LocalFrameToken>>
++      tokens;
++  return *tokens;
++}
++
++void PostDewCandidateCheck(content::RenderFrame* render_frame,
++                           const void* agent);
++
++void DewOnBlinkShadowDirty(uint64_t token_hi, uint64_t token_lo) {
++  if (g_dew_form_signal_mode.load(std::memory_order_relaxed) < 2) {
++    return;
++  }
++  const auto unguessable =
++      base::UnguessableToken::Deserialize(token_hi, token_lo);
++  if (!unguessable) {
++    return;
++  }
++  const blink::LocalFrameToken token(*unguessable);
++  auto& agents = DewFormSignalAgentByToken();
++  auto ait = agents.find(token);
++  if (ait == agents.end() || !ait->second) {
++    return;
++  }
++  WebLocalFrame* web_frame = WebLocalFrame::FromFrameToken(token);
++  if (!web_frame || web_frame->IsProvisional()) {
++    return;
++  }
++  content::RenderFrame* render_frame =
++      content::RenderFrame::FromWebFrame(web_frame);
+   if (!render_frame) {
+     return;
+   }
+-  DewFormSignalFrame& entry =
+-      DewFormSignalFrames()[render_frame->GetWebFrame()->GetLocalFrameToken()];
+-  entry.agent = agent;
++  PostDewCandidateCheck(render_frame, ait->second);
++}
++
++void EnsureDewDocumentOpenCallbackRegistered() {
++  static const bool registered =
++      (dew_blink_set_document_open_callback_v1(&DewOnBlinkDocumentOpen),
++       dew_blink_set_shadow_dirty_callback_v1(&DewOnBlinkShadowDirty), true);
++  (void)registered;
++}
++
++void DewFormSignalLatch(content::RenderFrame* render_frame, const void* agent) {
++  if (!render_frame || !render_frame->GetWebFrame()) {
++    return;
++  }
++  EnsureDewDocumentOpenCallbackRegistered();
++  const blink::LocalFrameToken token =
++      render_frame->GetWebFrame()->GetLocalFrameToken();
++  DewFormSignalFrame& entry = DewFormSignalGetOrCreateFrame(token, agent);
+   if (!(entry.bits & kDewFrameLatched)) {
+     entry.bits |= kDewFrameLatched;
+     ++g_dew_form_signal_stats.latched;
+   }
++  entry.bits = static_cast<uint8_t>(entry.bits & ~kDewDirtyOverflow);
+   g_dew_mru_agent = agent;
+   g_dew_mru_bits = entry.bits;
++  dew_blink_mark_document_latched_v1(
++      token.value().GetHighForSerialization(),
++      token.value().GetLowForSerialization());
+ }
+ 
+ // A new document in the frame (AutofillAgent::Reset): v2/v3 decides again.
+ void DewFormSignalNewDocument(content::RenderFrame* render_frame) {
++  EnsureDewDocumentOpenCallbackRegistered();
+   DewFormSignalResetMru();
+   if (render_frame && render_frame->GetWebFrame()) {
+-    DewFormSignalClearBits(render_frame->GetWebFrame()->GetLocalFrameToken(),
+-                           kDewFrameLatched | kDewCheckPending);
++    const blink::LocalFrameToken token =
++        render_frame->GetWebFrame()->GetLocalFrameToken();
++    DewFormSignalBumpGeneration(token);
++    dew_blink_reset_document_form_dirty_v1(
++        token.value().GetHighForSerialization(),
++        token.value().GetLowForSerialization());
+   }
+ }
+ 
+ void DewFormSignalForgetAgent(const void* agent) {
+-  DewFormSignalResetMru();
+-  base::EraseIf(DewFormSignalFrames(), [agent](const auto& entry) {
+-    return entry.second.agent == agent;
+-  });
++  if (g_dew_mru_agent == agent) {
++    DewFormSignalResetMru();
++  }
++  auto& by_agent = DewFormSignalTokenByAgent();
++  auto ait = by_agent.find(agent);
++  if (ait != by_agent.end()) {
++    const blink::LocalFrameToken token = ait->second;
++    by_agent.erase(ait);
++    auto& by_token = DewFormSignalAgentByToken();
++    if (auto tit = by_token.find(token);
++        tit != by_token.end() && tit->second == agent) {
++      by_token.erase(tit);
++    }
++    auto& frames = DewFormSignalFrames();
++    if (auto fit = frames.find(token);
++        fit != frames.end() && fit->second.agent == agent) {
++      frames.erase(fit);
++    }
++  }
+ }
+ 
+ // Broad (mode 1, v1's filter): what Dew's scripts look for: a form, any
+@@ -620,8 +802,11 @@ int DewFieldType(blink::mojom::FormControlType type) {
+   }
+ }
+ 
+-void ClearDewCandidateCheckPending(const blink::LocalFrameToken& token) {
+-  DewFormSignalClearBits(token, kDewCheckPending);
++void ClearDewCandidateCheckPending(const blink::LocalFrameToken& token,
++                                   const void* agent,
++                                   uint64_t generation) {
++  DewFormSignalClearBitsIfGen(token, agent, generation,
++                              kDewCheckPending | kDewDirtyOverflow);
+ }
+ 
+ // v3: coalesced candidate check posted once per turn when non-password fields
+@@ -630,22 +815,28 @@ void ClearDewCandidateCheckPending(const blink::LocalFrameToken& token) {
+ // (e.g. TodoMVC-jQuery / Backbone) while scanning the document once at turn end.
+ void RunDewCandidateCheck(const blink::LocalFrameToken& token,
+                           const void* agent,
++                          uint64_t generation,
+                           base::ScopedClosureRunner clear_pending) {
+-  if (g_dew_form_signal_mode.load(std::memory_order_relaxed) < 2) {
+-    clear_pending.RunAndReset();
+-    return;
+-  }
+   auto& frames = DewFormSignalFrames();
+   auto it = frames.find(token);
+-  // Check ownership before clearing kDewCheckPending: if AutofillAgent::OnDestruct
+-  // already called DewFormSignalForgetAgent(agent), bail without re-inserting a
+-  // stale entry keyed to the destroyed agent pointer.
+-  if (it == frames.end() || it->second.agent != agent) {
++  // Check ownership and stream generation before clearing bits or draining.
++  if (it == frames.end() || it->second.agent != agent ||
++      it->second.generation != generation) {
++    return;
++  }
++  if (g_dew_form_signal_mode.load(std::memory_order_relaxed) < 2) {
++    clear_pending.RunAndReset();
++    dew_blink_reset_document_form_dirty_v1(
++        token.value().GetHighForSerialization(),
++        token.value().GetLowForSerialization());
+     return;
+   }
+   const bool already_latched = (it->second.bits & kDewFrameLatched) != 0;
+   clear_pending.RunAndReset();
+   if (already_latched) {
++    dew_blink_mark_document_latched_v1(
++        token.value().GetHighForSerialization(),
++        token.value().GetLowForSerialization());
+     return;
+   }
+   WebLocalFrame* frame = WebLocalFrame::FromFrameToken(token);
+@@ -666,6 +857,9 @@ void RunDewCandidateCheck(const blink::LocalFrameToken& token,
+     ++g_dew_form_signal_stats.latched;
+   }
+   DewFormSignalResetMru();
++  dew_blink_mark_document_latched_v1(
++      token.value().GetHighForSerialization(),
++      token.value().GetLowForSerialization());
+   if (already_wake) {
+     return;
+   }
+@@ -688,21 +882,50 @@ void PostDewCandidateCheck(content::RenderFrame* render_frame,
+   }
+   const blink::LocalFrameToken token =
+       render_frame->GetWebFrame()->GetLocalFrameToken();
+-  DewFormSignalFrame& entry = DewFormSignalFrames()[token];
+-  entry.agent = agent;
++  DewFormSignalFrame& entry = DewFormSignalGetOrCreateFrame(token, agent);
+   if (entry.bits & (kDewFrameLatched | kDewCheckPending)) {
+     g_dew_mru_agent = agent;
+     g_dew_mru_bits = entry.bits;
+     return;
+   }
+   entry.bits |= kDewCheckPending;
++  const uint64_t generation = entry.generation;
+   g_dew_mru_agent = agent;
+   g_dew_mru_bits = entry.bits;
+   render_frame->GetTaskRunner(blink::TaskType::kInternalDefault)
+       ->PostTask(FROM_HERE,
+-                 base::BindOnce(&RunDewCandidateCheck, token, agent,
++                 base::BindOnce(&RunDewCandidateCheck, token, agent, generation,
+                                 base::ScopedClosureRunner(base::BindOnce(
+-                                    &ClearDewCandidateCheckPending, token))));
++                                    &ClearDewCandidateCheckPending, token,
++                                    agent, generation))));
++}
++
++void DewSetFormSignalMode(int mode) {
++  EnsureDewDocumentOpenCallbackRegistered();
++  g_dew_form_signal_mode.store(mode, std::memory_order_relaxed);
++  dew_blink_set_narrow_mode_v1(mode >= 2);
++  if (mode < 2) {
++    DewFormSignalResetMru();
++    auto& frames = DewFormSignalFrames();
++    const uint8_t clear_mask =
++        mode == 0 ? static_cast<uint8_t>(kDewWakePending | kDewCheckPending |
++                                         kDewDirtyOverflow)
++                  : static_cast<uint8_t>(kDewCheckPending | kDewDirtyOverflow);
++    for (auto& [_, entry] : frames) {
++      entry.bits = static_cast<uint8_t>(entry.bits & ~clear_mask);
++      if (mode == 0) {
++        entry.generation = ++g_dew_next_generation;
++      }
++    }
++    for (auto it = frames.begin(); it != frames.end();) {
++      if (it->second.bits == 0) {
++        it = frames.erase(it);
++      } else {
++        ++it;
++      }
++    }
++    dew_blink_reset_all_form_dirty_v1();
++  }
+ }
+ 
+ }  // namespace
+@@ -716,7 +939,7 @@ void PostDewCandidateCheck(content::RenderFrame* render_frame,
+ // (mode 1), as in v1; narrow is only v2's.
+ extern "C" __attribute__((visibility("default"))) int
+ dew_native_form_signal_v1(int enable) {
+-  g_dew_form_signal_mode.store(enable != 0 ? 1 : 0, std::memory_order_relaxed);
++  DewSetFormSignalMode(enable != 0 ? 1 : 0);
+   return 1;
+ }
+ 
+@@ -726,9 +949,7 @@ dew_native_form_signal_v1(int enable) {
+ // back knows the engine has the narrow mode.
+ extern "C" __attribute__((visibility("default"))) int
+ dew_native_form_signal_v2(int mode) {
+-  g_dew_form_signal_mode.store(
+-      mode == 1 || mode == 2 || mode == 3 ? mode : 0,
+-      std::memory_order_relaxed);
++  DewSetFormSignalMode(mode == 1 || mode == 2 || mode == 3 ? mode : 0);
+   return 2;
+ }
+ 
+@@ -736,9 +957,7 @@ dew_native_form_signal_v2(int mode) {
+ // + skip Chrome's own AutofillAgent dynamic extraction when Dew owns autofill).
+ extern "C" __attribute__((visibility("default"))) int
+ dew_native_form_signal_v3(int mode) {
+-  g_dew_form_signal_mode.store(
+-      mode == 1 || mode == 2 || mode == 3 ? mode : 0,
+-      std::memory_order_relaxed);
++  DewSetFormSignalMode(mode == 1 || mode == 2 || mode == 3 ? mode : 0);
+   return 3;
+ }
+ 
+@@ -746,15 +965,20 @@ dew_native_form_signal_v3(int mode) {
+ // without QuerySelectorAll or single-field non-candidate <form> false latches.
+ extern "C" __attribute__((visibility("default"))) int
+ dew_native_form_signal_v4(int mode) {
+-  g_dew_form_signal_mode.store(
+-      mode == 1 || mode == 2 || mode == 3 ? mode : 0,
+-      std::memory_order_relaxed);
++  DewSetFormSignalMode(mode == 1 || mode == 2 || mode == 3 ? mode : 0);
+   return 4;
+ }
+ 
+ // Dew (patch 0051): optional C++ wake callback invoked from RunDewFormSignal
+ // and RunDewCandidateCheck so Dew's renderer helper can lazily arm zero-JS
+ // subframes without ExecuteScript.
++extern "C" __attribute__((visibility("default"))) int
++dew_set_form_reset_callback_v1(void (*cb)(uint64_t, uint64_t)) {
++  g_dew_form_reset_cb.store(cb, std::memory_order_release);
++  EnsureDewDocumentOpenCallbackRegistered();
++  return 1;
++}
++
+ extern "C" __attribute__((visibility("default"))) int
+ dew_set_form_wake_callback_v1(void (*cb)(uint64_t token_hi,
+                                          uint64_t token_lo)) {
+@@ -954,6 +1178,11 @@ AutofillAgent::AutofillAgent(
+           base::BindRepeating(&AutofillAgent::OnJavaScriptAutofillDetected,
+                               base::Unretained(this))) {
+   render_frame->GetWebFrame()->SetAutofillClient(this);
++  EnsureDewDocumentOpenCallbackRegistered();
++  const blink::LocalFrameToken dew_frame_token =
++      render_frame->GetWebFrame()->GetLocalFrameToken();
++  DewFormSignalAgentByToken()[dew_frame_token] = this;
++  DewFormSignalTokenByAgent()[this] = dew_frame_token;
+   if (password_autofill_agent_) {
+     password_autofill_agent_->Init(this);
+   }
+@@ -1031,7 +1260,7 @@ void AutofillAgent::DidDispatchDOMContentLoadedEvent() {
+     if (unsafe_render_frame() && unsafe_render_frame()->GetWebFrame()) {
+       const blink::LocalFrameToken token =
+           unsafe_render_frame()->GetWebFrame()->GetLocalFrameToken();
+-      DewFormSignalClearBits(token, kDewCheckPending);
++      DewFormSignalClearBits(token, kDewCheckPending | kDewDirtyOverflow);
+       if (dew_blink_frame_has_candidate_v1(
+               token.value().GetHighForSerialization(),
+               token.value().GetLowForSerialization())) {
+@@ -2545,11 +2774,29 @@ void AutofillAgent::DidChangeFormRelatedElementDynamically(
+           ++g_dew_form_signal_stats.candidates;
+           DewFormSignalLatch(unsafe_render_frame(), this);
+           PostDewFormSignal(unsafe_render_frame(), this);
+-        } else if ((!form_control_type ||
+-                    DewFieldType(*form_control_type) != 0) &&
+-                   dew_blink_queue_current_form_change_v1() &&
+-                   !(bits & kDewCheckPending)) {
+-          PostDewCandidateCheck(unsafe_render_frame(), this);
++        } else if (!(bits & kDewDirtyOverflow) &&
++                   (!form_control_type ||
++                    DewFieldType(*form_control_type) != 0 ||
++                    (*form_control_type !=
++                         blink::mojom::FormControlType::kButtonButton &&
++                     *form_control_type !=
++                         blink::mojom::FormControlType::kButtonSubmit &&
++                     *form_control_type !=
++                         blink::mojom::FormControlType::kButtonReset &&
++                     *form_control_type !=
++                         blink::mojom::FormControlType::kButtonPopover &&
++                     *form_control_type !=
++                         blink::mojom::FormControlType::kFieldset &&
++                     *form_control_type !=
++                         blink::mojom::FormControlType::kOutput))) {
++          EnsureDewDocumentOpenCallbackRegistered();
++          const int queued = dew_blink_queue_current_form_change_v2();
++          if (queued != 0 && !(bits & kDewCheckPending)) {
++            PostDewCandidateCheck(unsafe_render_frame(), this);
++          }
++          if (queued < 0) {
++            DewFormSignalSetBits(unsafe_render_frame(), this, kDewDirtyOverflow);
++          }
+         }
+       }
+     } else if (!(bits & kDewWakePending) &&

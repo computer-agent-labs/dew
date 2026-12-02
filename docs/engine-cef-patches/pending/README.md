@@ -22,6 +22,58 @@ copy, and builds no official engine for the whole pending set, new patches inclu
 
 Waiting now:
 
+- `0058-form-dirty-cap-and-click-fastpath.patch` (Speedometer 3.1 TodoMVC-jQuery and synthetic click fast-path;
+  depends on `0051` and `0056`). Adds an adaptive cap on `0051`'s Blink `DewDirtyFormElements` / `DewDirtyForms` dirty
+  set at 64 entries (scaling to `max(64, visited / 4)` over all traversed DOM nodes after a non-candidate overflow
+  scan so growing grids, feeds, and text-node logs stay amortized O(1)), and caches `kDewDirtyOverflow` in
+  `AutofillAgent`'s per-frame bits + MRU so large synchronous DOM bursts return in one branch
+  (`dew_blink_queue_current_form_change_v2`, keeping `v1` as a wrapper). Overflow and DCL drains short-circuit on direct
+  field/form hints and resolve light-DOM `<label for>` hints (checking `IsLabelable()` and `referenceTarget` hosts) via
+  a single-pass first-by-ID map without calling `getElementById`. Incremental drains, focus checks, and synthetic submit
+  share a unified same-TreeScope + `referenceTarget` classifier (walking enclosing implicit `<label>` ancestors without
+  a depth cutoff, memoizing non-label ancestors per drain so deep wrapper trees stay linear, and verifying
+  `HTMLLabelElement::Control()`), using the narrow-mode-gated `<label for>` index directly before latch (skipping
+  frameless documents, lazily re-indexing scopes on re-enable/unlatch, and enabling heavy-bucket descendant tracking
+  via `ContainerNode::ChildrenChanged` — which Blink also invokes for character-data edits — behind an unlikely flag
+  with hysteresis drop at <= 32 neutral labels), a per-document weak-keyed mutation-invalidated read-only scope label
+  cache (O(1) per-document reset with no cross-document scan or eviction cliff, invalidated per scope root only on
+  `<label>` insert/remove, `for` attribute edits, or descendant child/text mutations inside a `<label>` — never on
+  unrelated container edits — without `DomTreeVersion` churn or cross-frame thrashing) when latched or narrow mode
+  is off, plus depth-independent duplicate-ID LCA order witnesses and removal-invalidated sibling anchors. Forms reuse
+  clean `ListedElements()` caches (including `referenceTarget` forms), per-document weak-keyed live-verified positive
+  witnesses (O(1) per-document reset with no 64-form eviction cliff, recorded on both clean-list and scope-batched
+  exits), and a per-document negative form classification cache (bounded by live `<form>`s via `WeakMember`,
+  invalidated only on classification-relevant `Element::AttributeChanged`, `ShadowRoot::ReferenceTargetChanged`, label,
+  and connected child/text mutations — never on unrelated `class`/`style` writes) before running a short-circuiting
+  scope pass on dirty external forms. Preserves dynamically mutated shadow-tree targets throughout the unlatched turn
+  regardless of mutation order against light-DOM overflow (narrow-mode pre-load script, `DOMContentLoaded`, shadow
+  control/form/label attribute writes, script-inserted shadow `<label>` elements, nested descendant child/text edits
+  inside shadow `<label>` elements filtered by a per-scope connected shadow-label count behind an unlikely flag, shadow
+  element ID renames and removals waking affected indexed `<label for>` buckets (demoting stale former-match labels on
+  first inspection and promoting oversized buckets into heavy tracking), `ShadowRoot::ReferenceTargetChanged`
+  waking newly exposed shadow controls/forms, and pre-overflow mutable `<input>` insertions), scheduling one coalesced
+  candidate drain via `dew_blink_set_shadow_dirty_callback_v1` after parsing finishes without scanning untouched shadow
+  roots; resolves explicit shadow `<label for>` targets via `TreeScope::HasElementWithId` in O(1) for missing IDs,
+  memoized bounded (<= 8 distinct IDs per scope) unique-ID `getElementById` lookups, and one shared first-by-ID map per
+  touched scope for duplicate or high-volume IDs (preserving `IsLabelable()` and `referenceTarget` checks) and accepts verified
+  hint-matching labels directly on connected owned fillable controls; checks direct hints and counts light-DOM controls
+  owned by untouched shadow forms; keeps `kInputSearch` controls linear. Uses keyed hash maps (`std::unordered_map`)
+  for `AutofillAgent` frame state and forward/reverse token registration so frame teardown is O(1) even across large
+  bursts of form-free sibling frames. On immediate and deferred latch (`dew_blink_mark_document_latched_v1`), clears
+  Blink dirty/overflow/cap/label-index/known-first/reindexed/order-anchor/heavy-bucket state while keeping live-
+  revalidated positive witnesses and mutation-invalidated negative/readonly caches for post-latch focus and submit
+  checks. On `document.open()` (at the very end of `Document::open()`, after `DidExplicitOpen()`), frame reset
+  (`dew_blink_reset_document_form_dirty_v1`), and narrow-mode disable (also invalidating pending wake bits and
+  generations when switching mode to 0), clears all per-document caches in O(1), retires zero-bit frame entries, and
+  advances monotonic stream generations. Also hoists `0056`'s `(event_->isTrusted() || IsA<HTMLAnchorElementBase>(node_))`
+  check inline in `EventDispatcher::Dispatch` ahead of the cross-TU broken-link lookup on synthetic non-anchor clicks.
+  Optional helper callback `dew_set_form_reset_callback_v1` clears deferred hidden-subframe wakes and synchronously
+  rebinds installed field scripts (Document + Window listeners, rotated per-stream token + controller withdrawal,
+  reused-input watchers, observer detach, card-frame withdrawal) and pending field bootstraps at the end of
+  `Document::open()` without frame enumeration; no feature default changes; ten files (`event_dispatcher.cc`,
+  `document.cc`, `element.cc`, `container_node.cc`, `shadow_root.cc`, `html_form_element.h`, `html_label_element.h`,
+  `html_label_element.cc`, `chrome_client_impl.cc`, `autofill_agent.cc`).
+
 - `0063-chrome-made-tabs-after-global-release.patch` (a tab Chrome makes itself after an in-place account switch; after
   0048 and 0019, which touch the same file elsewhere). For a Browser Chrome makes itself (an extension's
   `chrome.tabs.create`, an extension window), CEF's `ChromeBrowserDelegate::SetAsDelegate` has no request context of
