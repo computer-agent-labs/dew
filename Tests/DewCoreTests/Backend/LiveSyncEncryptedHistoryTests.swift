@@ -966,7 +966,8 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
   /// Site Search keywords and built-ins turned off on a sealed account: the address and `off` sealed, the keyword under an
   /// opaque id, and whole on the other Mac. An older build kept the rows it took in under those ids, sealed (it didn't
   /// know to open them): once it updates, they're opened (a removal by this Mac's own keyword's id, a built-in turned on
-  /// again by the built-ins') and met as at a first meeting, its own staying, not left waiting beside them.
+  /// again by the built-ins') and met as at a first meeting, its own staying, not left waiting beside them. One that
+  /// never opens (sealed under another key) doesn't hold that meeting open: after it, the later edit wins on both Macs.
   func testSealedKeywordsAnOlderBuildTookInOpenOnceItUpdates() async throws {
     let cloud = MemoryICloudKeychain()
     withICloud(cloud)
@@ -999,13 +1000,18 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     // What that build kept: the server's rows as they are.
     let encoder = JSONEncoder()
     encoder.outputFormatting = .sortedKeys
-    let learned = try (server.rows(LiveSyncRecords.siteSearch) + server.rows(LiveSyncRecords.siteSearchOff)).map { row -> LiveRecordRow in
+    let fromServer = try (server.rows(LiveSyncRecords.siteSearch) + server.rows(LiveSyncRecords.siteSearchOff)).map { row -> LiveRecordRow in
       let base = LiveSyncState.Base(fields: row.fields.compactMapValues { ($0 as? String).map(LiveValue.string) }, times: row.times,
                                     deletedAt: row.deletedAt, device: row.device)
       return LiveRecordRow(key: "\(row.collection)/\(row.id)", base: String(decoding: try encoder.encode(base), as: UTF8.self), pending: nil,
                            held: nil, unapplied: false, shown: nil)
     }
-    XCTAssertEqual(learned.count, 4)
+    XCTAssertEqual(fromServer.count, 4)
+    let unopenable = "sitesearch/s/" + String(repeating: "A", count: 22)
+    let sealedElsewhere = LiveSyncState.Base(fields: ["address": .string("e1.BBBBBBBBBBBBBBBB.AAAA")], times: ["address": 1], deletedAt: nil,
+                                             device: "mac-old")
+    let learned = fromServer + [LiveRecordRow(key: unopenable, base: String(decoding: try encoder.encode(sealedElsewhere), as: UTF8.self),
+                                              pending: nil, held: nil, unapplied: false, shown: nil)]
     try await b.database.writer.write { db in
       try db.execute(sql: "DELETE FROM liveRecord WHERE \(AppDatabase.siteSearchRecordKeys)")
       for row in learned { try row.insert(db) }
@@ -1021,9 +1027,20 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     XCTAssertEqual(a.shortcuts.settings.settings.siteSearchShortcuts, account)
     XCTAssertEqual(b.shortcuts.settings.settings.siteSearchOff, ["yt", "bing", "imdb"], "the account's yt, B's bing (over its turning on) and imdb")
     XCTAssertEqual(a.shortcuts.settings.settings.siteSearchOff, ["yt", "bing", "imdb"])
-    XCTAssertTrue(b.live.state.siteSearchJoined)
-    XCTAssertFalse(b.live.state.unapplied.contains { $0.hasPrefix("sitesearch") })
+    XCTAssertTrue(b.live.state.siteSearchJoined, "met, though one row never opens")
+    XCTAssertEqual(b.live.state.unapplied.filter { $0.hasPrefix("sitesearch") }, [unopenable])
     XCTAssertEqual(server.rows(LiveSyncRecords.siteSearch).filter { $0.deletedAt == nil }.count, 3, "bank, back over its removal")
+
+    // Met: A's later edit of a keyword B has wins on B, and the two agree.
+    a.clock = max(a.clock, b.clock) + 60
+    XCTAssertNil(a.shortcuts.settings.settings.setSiteSearch(keyword: "mail", address: "https://mail.example/find?q=%s", replacing: "mail"))
+    a.library.changeLog.touchSetting(LiveSyncRecords.commandsSetting)
+    try await rounds(a, 1)
+    b.clock = a.clock + 60
+    try await rounds(b)
+    try await rounds(a, 1)
+    XCTAssertEqual(b.shortcuts.settings.settings.siteSearchShortcuts["mail"], "https://mail.example/find?q=%s")
+    XCTAssertEqual(a.shortcuts.settings.settings.siteSearchShortcuts, b.shortcuts.settings.settings.siteSearchShortcuts)
     XCTAssertTrue(server.rows(LiveSyncRecords.siteSearch).allSatisfy { $0.id.hasPrefix("s/") && ($0.deletedAt != nil || isSealed($0.fields["address"])) })
     XCTAssertTrue(server.rows(LiveSyncRecords.siteSearchOff).allSatisfy { $0.id.hasPrefix("s/") && ($0.deletedAt != nil || isSealed($0.fields["off"])) })
   }

@@ -906,12 +906,14 @@ public final class LiveSyncService: LiveSyncTap {
     LiveSyncRecords.siteSearchCollections.contains { key.hasPrefix($0 + "/s/") }
   }
 
-  /// This Mac's Site Search keywords and built-ins turned off met the account's: a sync went through with them, and every
-  /// row an earlier build took in is open (`applyUnapplied` reopened them just before; `LiveSyncState.siteSearchJoined`).
-  /// Once.
+  /// This Mac's Site Search keywords and built-ins turned off met the account's (`LiveSyncState.siteSearchJoined`), once:
+  /// with the first apply after this Mac took the account's rows in (`applyUnapplied`), whether or not that sync ended in
+  /// an error, so the first meeting always ends and this Mac's own never keep winning after it. Rows an earlier build
+  /// took in hold it only while this Mac has no key to open them; with the key, one that still won't open is applied as
+  /// the account's if it ever opens.
   private func noteSiteSearchJoined() {
-    guard let ledger, sources.shortcuts != nil, !ledger.state.siteSearchJoined, !ledger.state.joining, lastSynced != nil,
-          lastError == nil, !ledger.state.unapplied.contains(where: Self.isLearnedSiteSearch) else { return }
+    guard let ledger, sources.shortcuts != nil, !ledger.state.siteSearchJoined, ledger.state.cursor > 0,
+          historyKey != nil || !ledger.state.unapplied.contains(where: Self.isLearnedSiteSearch) else { return }
     ledger.mutate { state -> Set<String> in
       state.siteSearchJoined = true
       return []
@@ -1091,7 +1093,6 @@ public final class LiveSyncService: LiveSyncTap {
     if same() { await applyUnapplied() }
     if same() {
       noteExtensionsJoined()
-      noteSiteSearchJoined()
       sweepRetiredAgentThreads()
       await deliverRemoteAgentEvents()
     }
@@ -1917,6 +1918,7 @@ public final class LiveSyncService: LiveSyncTap {
     // (`applyCommands`): the copy goes up now, not with the next edit.
     let remaps = plan.upserts.keys.contains { $0.collection == LiveSyncRecords.remap }
     apply(plan, summary: &summary)
+    noteSiteSearchJoined()
     if joiningCommands {
       ledger.mutate { state -> Set<String> in
         state.commandsJoined = true

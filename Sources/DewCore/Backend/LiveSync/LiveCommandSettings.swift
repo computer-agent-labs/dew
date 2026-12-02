@@ -29,9 +29,10 @@ import Foundation
 ///
 /// Site Search's keywords and the built-in ones turned off meet the account's together, on their own
 /// (`LiveSyncState.siteSearchJoined`, `isSiteSearchFirstSync`), and add up rather than the first Mac's winning whole:
-/// until a sync went through with them, this Mac's own stay where the account has a record of the same keyword
-/// (another Mac's address, its removal, or a built-in turned on again) and go up again, and the account's others join
-/// this Mac's. They go up as edits of now, never dated `firstTime(now:)`. After that the later edit wins. Rows an earlier
+/// until the first apply after this Mac took the account's rows in (`LiveSyncService.noteSiteSearchJoined`), this Mac's
+/// own stay where the account has a record of the same keyword (another Mac's address, its removal, or a built-in turned
+/// on again) and go up again, and the account's others join this Mac's. They go up as edits of now, never dated
+/// `firstTime(now:)`. After that the later edit wins. Rows an earlier
 /// build took in and left wait to be applied (`v31-site-search-sync`), so they're never taken for ones removed here.
 @MainActor
 public extension LiveSyncRecords {
