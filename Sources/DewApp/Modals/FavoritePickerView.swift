@@ -1,11 +1,11 @@
 import AppKit
 import DewCore
 
-/// "Add a pinned page" (Modals/Screens/FavoritePickerModalView.swift's `FavoritePickerModalView`, in AppKit), 740 pt on the panel
-/// glass (r18, the outline): the title ("Add a pinned page", title bold, the grid glyph in the accent), how many places are
+/// "Add a favorite" (Modals/Screens/FavoritePickerModalView.swift's `FavoritePickerModalView`, in AppKit), 740 pt on the panel
+/// glass (r18, the outline): the title ("Add a favorite", title bold, the grid glyph in the accent), how many places are
 /// left, the search field (38 pt, r10, primary 3.5 % / 5 % with a 0.5 pt edge), then the user's most-visited sites and
 /// the web apps by category as tiles (six across, 84 pt, 10 apart; the favicon 28 pt over the name, 12 pt), or "Pin
-/// <address>" for a typed address. Typing filters; ↑/↓ move by row, ⇥ by tile, ⏎ or a click pins, ⎋ closes. A pinned app
+/// <address>" for a typed address. Typing filters; ↑/↓ move by row, ⇥ by tile, ⏎ or a click adds it, ⎋ closes. A favorite app
 /// is dimmed with a check and can't be picked; the highlight is the accent at 25 %.
 @MainActor
 final class FavoritePickerView: NSView {
@@ -479,7 +479,7 @@ final class FavoritePickerView: NSView {
       name.frame = CGRect(x: (bounds.width - nameWidth) / 2, y: top + 28 + 9, width: nameWidth, height: ns.height)
       for view in [name] as [NSView] { view.alphaValue = choice.isFavorite ? 0.45 : 1 }
       favicon.opacity = choice.isFavorite ? 0.45 : 1
-      // A pinned app's check: 7.5 pt heavy, readable on the accent circle (14 pt), 7 pt in.
+      // A favorite app's check: 7.5 pt heavy, readable on the accent circle (14 pt), 7 pt in.
       check.isHidden = !choice.isFavorite
       if choice.isFavorite {
         // The accent circle, the check (through `SymbolImages`) centred on it.

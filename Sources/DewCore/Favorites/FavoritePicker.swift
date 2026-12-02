@@ -24,7 +24,7 @@ public struct FavoritePickerSection: Identifiable, Hashable, Sendable {
 }
 
 /// What the favorite picker lists: the user's most-visited sites first, then the built-in
-/// catalog by category; typing filters the catalog and the user's sites, and a typed address can be pinned as it is.
+/// catalog by category; typing filters the catalog and the user's sites, and a typed address can be added as it is.
 public enum FavoritePicker {
   /// One row of tiles.
   public static let mostVisitedLimit = 6
@@ -41,7 +41,7 @@ public enum FavoritePicker {
 
   /// The picker's sections for `query`, from the user's sites already ranked (`mostVisited(limit: searchedSitesLimit)`).
   public static func sections(query: String, visited: [FavoriteChoice], favoriteURLs: [URL]) -> [FavoritePickerSection] {
-    // Ranking is cached by the view, but pinning can change while the picker is alive.
+    // Ranking is cached by the view, but favorites can change while the picker is alive.
     let visited = visited.map { original in
       var choice = original
       choice.isFavorite = favoriteURLs.contains { page($0, isFor: choice) }
@@ -135,7 +135,7 @@ public enum FavoritePicker {
     return URL(string: "\(scheme)://\(text)").flatMap { $0.host() == nil ? nil : $0 }
   }
 
-  /// Whether a page at `url` is `choice` (the picker then pins that page instead of a new one): the same catalog app, the
+  /// Whether a page at `url` is `choice` (the picker then adds that page instead of a new one): the same catalog app, the
   /// same site, or the same address.
   public static func page(_ url: URL?, isFor choice: FavoriteChoice) -> Bool {
     guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return false }

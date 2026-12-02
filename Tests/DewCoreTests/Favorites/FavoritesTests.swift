@@ -2,7 +2,7 @@ import GRDB
 import XCTest
 @testable import DewCore
 
-/// Favorites: pinning moves a page out of its workspace, unpinning puts it at the bottom of
+/// Favorites: making one moves a page out of its workspace, unfavoriting puts it at the bottom of
 /// the current one, one live page for every shared-profile workspace, shown in the main pane until the user goes to a
 /// page or another workspace.
 @MainActor
@@ -310,7 +310,7 @@ final class FavoriteActionsTests: XCTestCase {
     let b1 = tab("b1", parent: b), b2 = tab("b2", parent: b)
     tab("c")
 
-    // Its parent was pinned too (its other subpages outdented in place): after the subpage it followed.
+    // Its parent was made a favorite too (its other subpages outdented in place): after the subpage it followed.
     XCTAssertTrue(actions.makeFavorite(b2))
     XCTAssertTrue(actions.makeFavorite(b))
     XCTAssertEqual(order(), ["a", "b1", "c"])

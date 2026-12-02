@@ -1,7 +1,7 @@
 import Foundation
 
 extension Commands {
-  /// Favorites: pin the main page, unpin the open favorite, add one from the picker.
+  /// Favorites: add the main page, remove the open favorite, add one from the picker.
   static var favorites: [CommandDefinition] {
     [
       CommandDefinition(.addPageToFavorites, row: { env in

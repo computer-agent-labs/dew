@@ -46,11 +46,11 @@ public enum FavoriteScope: Hashable, Sendable {
   }
 }
 
-/// Where a pinned page was in its workspace, so unpinning puts it back there; a subpage goes back under its parent.
+/// Where a favorite was in its workspace as a page, so unfavoriting puts it back there; a subpage goes back under its parent.
 public struct FavoriteOrigin: Hashable, Sendable {
   public var workspaceID: UUID
   /// The top-level page before it, or before its parent for a subpage (nil: it, or its parent, was first). A subpage
-  /// pinned before 2026-10-01 has its parent here.
+  /// made a favorite before 2026-10-01 has its parent here.
   public var previousTabID: UUID?
   /// The page it was a subpage of (nil: a top-level page).
   public var parentTabID: UUID?
@@ -71,8 +71,8 @@ extension Workspace {
     isPrivate ? .shared : FavoriteScope(profileID: profileID)
   }
 
-  /// The set this workspace's pages are pinned into, its favorites added to and unpinned into: none for a private one
-  /// (nothing it opens is kept; a favorite unpinned there would take the shared profile's page into it).
+  /// The set this workspace's pages become favorites in, its favorites added to and unfavorited into: none for a private one
+  /// (nothing it opens is kept; a favorite unfavorited there would take the shared profile's page into it).
   public var editableFavoriteScope: FavoriteScope? {
     isPrivate ? nil : favoriteScope
   }

@@ -4,7 +4,7 @@
 import AppKit
 import DewCore
 
-/// Favorites: pages pinned above a workspace's pages, one set
+/// Favorites: pages kept above a workspace's pages, one set
 /// for the workspaces on the shared profile and one per workspace with its own profile, one live page per favorite.
 extension UISuites {
   func addFavoritesTests(_ s: E2ESuite) {
@@ -81,7 +81,7 @@ extension UISuites {
       ctx.expect(d.e2eBrowser(tabID: b) === browser, "still the same live page")
       ctx.checkTree(d, "after unpinning")
 
-      // Saved: pin it again, and the stored set matches.
+      // Saved: make it a favorite again, and the stored set matches.
       await d.e2eSelectWorkspace(id: tree.ws)
       try await ctx.waitUntil("back in the first workspace", timeout: 3) { d.e2eCurrentWorkspaceID() == tree.ws }
       app.actions.goToTab(page)
@@ -293,7 +293,7 @@ extension UISuites {
       ctx.expectEqual(try SessionStore.loadLibrary(from: app.database).favorites(in: .shared).map(\.id), expected, "stored in that order")
 
       // Released away from the favorites and the pages (over the page on screen): the tile goes back. (Over the pages it'd be
-      // unpinned there: see "dragged off the tiles onto the pages".)
+      // unfavorited there: see "dragged off the tiles onto the pages".)
       let moved = order()
       let other = try ctx.unwrap(tile(added[1]), "second tile")
       let g2 = await E2EDragGesture.begin(at: NSPoint(x: other.midX, y: other.midY), in: w)
@@ -355,7 +355,7 @@ extension UISuites {
       ctx.expectEqual(ctx.order(d, tree.ws), expected, "where it was dropped, not where it came from (Unpin in its menu does that)")
       ctx.checkTree(d, "after unpinning by drag")
 
-      // Pinned again, dragged off the tiles and back onto them: it stays pinned.
+      // A favorite again, dragged off the tiles and back onto them: it stays a favorite.
       ctx.expect(app.actions.makeFavorite(page), "a pinned again")
       try await ctx.waitUntil("its tile shows again", timeout: 3) { tile() != nil }
       await E2EInput.settle(0.4)
@@ -393,7 +393,7 @@ extension UISuites {
       @MainActor func page(_ id: String) throws -> BrowserTab { try ctx.unwrap(UUID(uuidString: id).flatMap(app.library.tab(withID:)), "page") }
       let pageB = try page(b), pageB2 = try page(b2)
 
-      // The shown subpage, pinned (the command), then unpinned (the command on the open favorite).
+      // The shown subpage, made a favorite (the command), then unfavorited (the command on the open favorite).
       app.actions.goToTab(pageB2)
       try await ctx.waitUntil("b2 is shown", timeout: 10) { ctx.isDisplayed(d, w, b2) }
       let browser = d.e2eBrowser(tabID: b2)
@@ -559,7 +559,7 @@ extension UISuites {
         }
       }
 
-      // The address of an open page: that page is pinned, out of the list, same tab.
+      // The address of an open page: that page is made a favorite, out of the list, same tab.
       try await openPicker()
       _ = ctx.capture(w, "applets-picker")
       let aURL = try ctx.unwrap(ctx.tab(d, a)?.url, "a's URL")

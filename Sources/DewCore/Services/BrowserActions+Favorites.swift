@@ -1,6 +1,6 @@
 import Foundation
 
-/// Favorites: up to six pages pinned above a workspace's pages. The workspaces on a profile
+/// Favorites: up to six pages kept above a workspace's pages. The workspaces on a profile
 /// share its set (`FavoriteScope`). A favorite is one live page for every workspace of its set (like a desktop app):
 /// opening it shows it in the main pane of the current workspace, whose own page waits underneath until the user goes to
 /// a page or another workspace.
@@ -12,7 +12,7 @@ extension BrowserActions {
     return editsFavorites(in: workspace) || !library.favorites(in: workspace.favoriteScope).isEmpty
   }
 
-  /// Favorites are pinned, added and unpinned in every workspace but a private one, which only opens the shared set's.
+  /// Favorites are made, added and unfavorited in every workspace but a private one, which only opens the shared set's.
   public func editsFavorites(in workspace: Workspace?) -> Bool {
     workspace?.editableFavoriteScope != nil
   }
@@ -73,7 +73,7 @@ extension BrowserActions {
 
   /// Pins a page into its workspace's set: it leaves the workspace's list (subpages stay there, outdented) and keeps its
   /// live page, so a page on screen stays on screen, now as the open favorite. The workspace shows the next page of its
-  /// list. Where it was is remembered (`favoriteOrigin`) for unpinning.
+  /// list. Where it was is remembered (`favoriteOrigin`) for unfavoriting.
   @discardableResult
   public func makeFavorite(_ tab: BrowserTab, at index: Int? = nil) -> Bool {
     guard canMakeFavorite(tab), let workspace = tab.workspace, let scope = workspace.editableFavoriteScope,
@@ -117,10 +117,10 @@ extension BrowserActions {
     return true
   }
 
-  /// Unpins a favorite. A pinned subpage goes back under its parent while that is still a page of a workspace with the
+  /// Unfavorites a favorite. A subpage made a favorite goes back under its parent while that is still a page of a workspace with the
   /// same set (wherever it is now, in its main or side list), after the subpage it followed: first if it was the first
   /// (right after its old parent if that has become a subpage since), last if that subpage is gone.
-  /// Otherwise a pinned page goes back where it was as a top-level page (its workspace, after the page it followed: a
+  /// Otherwise the page goes back where it was as a top-level page (its workspace, after the page it followed: a
   /// subpage after the subpage it followed, else where its family was), while that workspace still exists with the same
   /// set; otherwise, and for a favorite that was never a page, it goes to the bottom of `fallback` (default: the current
   /// workspace). Never into a private workspace (`editableFavoriteScope`). It keeps its live page; a favorite on screen
@@ -164,7 +164,7 @@ extension BrowserActions {
       index = CreateTabUseCase.insertionIndex(for: tab, in: destination, belowTab: below)
     }
     destination.insertIntoTabs(tab, at: index)
-    // On its lock's side of the hairline, whatever changed there while it was pinned (`LockedSection`).
+    // On its lock's side of the hairline, whatever changed there while it was a favorite (`LockedSection`).
     leaveFolderAcrossHairline(tab)
     FolderLayout.normalize(destination)
     // (With Classic sidebar on and "Keep locked pages on top": among the locked pages, as before.)
@@ -189,7 +189,7 @@ extension BrowserActions {
     }
   }
 
-  /// Unpins a favorite to the bottom of `workspace` (one that shows its set), whatever it was before it was pinned: a drag
+  /// Unpins a favorite to the bottom of `workspace` (one that shows its set), whatever it was before it was a favorite: a drag
   /// out of the tiles puts it where it's dropped next. It keeps its live page; the open favorite stays
   /// on screen when `workspace` is the current one.
   public func unfavorite(_ tab: BrowserTab, into workspace: Workspace) {
@@ -206,9 +206,9 @@ extension BrowserActions {
     return workspace.editableFavoriteScope == scope && workspace.archivedTimestamp == nil && library.workspaces.contains(workspace)
   }
 
-  /// The page a pinned subpage goes back under: its parent, or the parent's parent if the parent has become a subpage
+  /// The page a subpage made a favorite goes back under: its parent, or the parent's parent if the parent has become a subpage
   /// since (one level of subpages; its subpages went there too), while that is a page of a workspace `eligible` accepts
-  /// that can have subpages (not shared). Nil once the parent is gone, pinned, or one of those.
+  /// that can have subpages (not shared). Nil once the parent is gone, a favorite, or one of those.
   private func returningParent(for origin: FavoriteOrigin, in eligible: (Workspace?) -> Workspace?) -> BrowserTab? {
     guard let id = origin.parentTabID, let parent = library.tab(withID: id) else { return nil }
     let root = parent.parent ?? parent
@@ -234,7 +234,7 @@ extension BrowserActions {
     Analytics.capture(.favoriteOpened)
   }
 
-  /// Back from the open favorite to the page shown before it (⌘W / ⌘D on a favorite: it stays pinned and loaded).
+  /// Back from the open favorite to the page shown before it (⌘W / ⌘D on a favorite: it stays a favorite and loaded).
   public func leaveFavorite() {
     guard library.activeFavorite != nil else { return }
     library.activeFavorite = nil
@@ -251,7 +251,7 @@ extension BrowserActions {
     return tab
   }
 
-  /// A picker choice: a page of the current workspace that is that app / site / address is pinned (with its live page,
+  /// A picker choice: a page of the current workspace that is that app / site / address is made a favorite (with its live page,
   /// out of the list), the shown page first, else the most recently used; otherwise a new favorite.
   @discardableResult
   public func addFavorite(_ choice: FavoriteChoice) -> BrowserTab? {

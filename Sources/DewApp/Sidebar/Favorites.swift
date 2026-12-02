@@ -13,7 +13,7 @@ import DewCore
 /// row's does (`PageHoverCardController`). The card replaces the tile's title tooltip then.
 ///
 /// A tile dragged 10 pt is picked up (its place faded to 35 % as the set makes room, on fastSnap); a page dragged over
-/// the set is pinned there (one outline around it, lit while it's over it).
+/// the set becomes a favorite there (one outline around it, lit while it's over it).
 @MainActor
 final class Favorites: NSView {
   private let app: AppState
