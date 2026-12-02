@@ -110,6 +110,21 @@ enum UIScenarios {
   /// The page `visitname*` / `hindsight*` found the shown tab on, for after.
   static var visitNameTabURL: URL?
 
+  /// Runs the shown `BasicButton` with accessibility id `id` in `window` as its click would.
+  static func press(_ id: String, in window: NSWindow) {
+    func find(_ view: NSView) -> BasicButton? {
+      if let button = view as? BasicButton, button.accessibilityIdentifier() == id, !button.isHiddenOrHasHiddenAncestor {
+        return button
+      }
+      return view.subviews.lazy.compactMap(find).first
+    }
+    guard let root = window.contentView, let button = find(root) else {
+      NSLog("UIScenarios: no shown button %@", id)
+      return
+    }
+    button.action?()
+  }
+
   static func run(app: AppState, window: NSWindow, options: LaunchOptions) {
     let flags = options.passthroughSwitches
     // Explicit, interactive setup for the signed app identity; never request persistent TCC grants during suites.
