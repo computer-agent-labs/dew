@@ -116,6 +116,11 @@ extension DewAccountSuites {
       let controller = try ctx.unwrap(app.services.windows.controller(of: app), "window controller")
       try await E2EDew.signIn(ctx, email: "setup-arc@example.com", name: "Setup Tester")
       let restore = SetupRestore(app: app)
+      // A new profile's keyboard (`SetupRestore` puts the run's back): Browse in peace starts it on Classic. As a dev
+      // copy starts it: Search from anywhere off, still untouched (`startSearchFromAnyApp`).
+      var newKeyboard = CommandSettings()
+      newKeyboard.searchFromAnyApp = false
+      app.commandSystem?.env.settings.restore(newKeyboard)
       let appletsBefore = app.library.applets(for: app.currentWorkspace).count
       let frame = w.frame
       let dock = RecordingDock()
@@ -414,6 +419,13 @@ extension DewAccountSuites {
         ctx.expectEqual(extensions.model.pendingDefaults[.passwordManager], bitwarden, "the pick stays for the next launch's try")
         extensions.setDefaultPasswordManager(ExtensionDefaults.builtIn)
       }
+      // Shortcuts: Classic first and picked, for a new profile; Modern then Classic again apply.
+      ctx.expectEqual(env.settings.settings.shortcutMappingMode, .classic, "a new profile starts on Classic")
+      let classicCard = try ctx.unwrap(E2EViewFrames.frame("setup.shortcuts.classic", in: w), "the Classic card")
+      let modernCard = try ctx.unwrap(E2EViewFrames.frame("setup.shortcuts.modern", in: w), "the Modern card")
+      ctx.expect(classicCard.minX < modernCard.minX, "Classic before Modern", "\(classicCard) \(modernCard)")
+      try await Self.click("setup.shortcuts.modern", "Modern", in: w, ctx)
+      ctx.expectEqual(env.settings.settings.shortcutMappingMode, .modern, "shortcut mode: Modern")
       try await Self.click("setup.shortcuts.classic", "Classic", in: w, ctx)
       ctx.expectEqual(env.settings.settings.shortcutMappingMode, .classic, "shortcut mode")
       for look in [ColorSchemeSetting.light, .dark] {
@@ -1053,6 +1065,11 @@ extension DewAccountSuites {
       }
       // A new profile's setting: Dew's own, not installed yet.
       extensions.model.setDefaultAdBlocker(ExtensionDefaults.builtIn)
+      // A keyboard picked before (another setup, Settings, the account's): Browse in peace leaves it on Modern.
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      var picked = CommandSettings()
+      picked.untouched = false
+      env.settings.restore(picked)
       let keychain = E2EScriptedKeychain(answers: [FixtureChromeHome.safeStoragePassword])
       let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: keychain, ctx, uBlockOriginLite: true)
       setup.allowsDockChange = false
@@ -1077,6 +1094,7 @@ extension DewAccountSuites {
       ctx.expect(setup.previewSpec.page == .adDemo && setup.previewSpec.adBlocked, "the ad page, with the blocker on")
       ctx.expect(E2EViewFrames.frame("setup.adDemo.ad", in: w) == nil && !PreviewAdPage.popped, "the ad already gone, no pop")
       ctx.capture(w, "setup-browsing-imported-blocker")
+      ctx.expectEqual(env.settings.settings.shortcutMappingMode, .modern, "a changed keyboard stays on Modern")
       // Off and on again as today: the ad comes back with None, and pops with Dew's own.
       try await Self.click("setup.basics.adBlocker", "the ad blocker's switch", in: w, ctx)
       try await ctx.waitUntil("off: the ad comes back", timeout: 2) { E2EViewFrames.frame("setup.adDemo.ad", in: w) != nil }

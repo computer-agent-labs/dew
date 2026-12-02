@@ -482,7 +482,8 @@ final class SetupAIGroupRow: SetupDecor {
 
 /// Browse in peace (SetupBasicsPages.swift's `BrowsingColumn`): the ad blocker's switch (off, or back to what blocked ads
 /// before), Passwords (what fills them in; a click opens the choices in Dew's glass under the row, picked once it has
-/// closed), and Shortcuts as two cards, Modern and Classic, each with a new page's key.
+/// closed), and Shortcuts as two cards, Classic and Modern, each with a new page's key. A new profile starts on Classic
+/// (`OnboardingSystem.shortcutsStartClassic`).
 @MainActor
 final class BrowsingColumn: SetupPageColumn {
   private let adBlocker: SetupSettingRow
@@ -496,7 +497,7 @@ final class BrowsingColumn: SetupPageColumn {
       system.setAdBlocker(on: !system.adBlockerOn)
     }
     passwords = SetupSettingRow(id: "setup.basics.passwords", title: "Passwords", state: BrowsingColumn.passwordsState(system), chevron: true) {}
-    cards = [ShortcutMappingMode.modern, .classic].map { mode in
+    cards = [ShortcutMappingMode.classic, .modern].map { mode in
       (mode, SetupShortcutCard(mode: mode, on: system.settings.shortcutMappingMode == mode) { [weak system] in system?.setShortcutMode(mode) })
     }
     let primary = SetupPrimaryButton(title: "Continue") { [weak system] in
@@ -531,10 +532,13 @@ final class BrowsingColumn: SetupPageColumn {
   required init?(coder: NSCoder) { fatalError() }
 
   /// `.onAppear { system.adBlockerStartsOff() }`: the step starts with the blocker off, once a setup
-  /// (so the person has time to see the ad go away when they turn it on).
+  /// (so the person has time to see the ad go away when they turn it on), and a new profile's shortcuts on Classic.
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    if window != nil { system.adBlockerStartsOff() }
+    if window != nil {
+      system.adBlockerStartsOff()
+      system.shortcutsStartClassic()
+    }
   }
 
   private static func adBlockerState(_ system: OnboardingSystem) -> SetupSettingRow.State {

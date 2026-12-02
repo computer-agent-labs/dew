@@ -173,6 +173,7 @@ final class OnboardingSystem {
     self.importer = importer
     self.store = OnboardingStateStore(userDataDirectory: userDataDirectory)
     self.cachedLaunchState = LaunchPrefetch.onboardingState(for: userDataDirectory)
+    keyboardNewAtStart = commands.env.settings.settings.untouched
     // A new setup shows Browse in peace's ad before the blocker pops it, as the first one did.
     PreviewAdPage.popped = false
     walkthroughMarker = userDataDirectory.appendingPathComponent("walkthrough-after-setup")
@@ -933,6 +934,25 @@ final class OnboardingSystem {
 
   func setSearchEngine(_ engine: SearchEngine) { env.settings.settings.preferredSearchEngine = engine }
   func setShortcutMode(_ mode: ShortcutMappingMode) { env.setMappingMode(mode) }
+
+  @ObservationIgnored private var shortcutsStartedClassic = false
+  /// The keyboard was a new profile's when this setup opened (`CommandSettings.untouched`).
+  @ObservationIgnored private let keyboardNewAtStart: Bool
+
+  /// Browse in peace's Shortcuts start on Classic, once a setup, while the keyboard is still a new profile's: it was
+  /// when the setup opened, and nothing but Search your way's engine (and a dev copy's start of Search from anywhere,
+  /// `startSearchFromAnyApp`) has changed since. Modern stays the app's default,
+  /// and a person who picked a style or changed a shortcut, before this setup or from the account's other Macs while
+  /// it's open, keeps theirs.
+  func shortcutsStartClassic() {
+    guard !shortcutsStartedClassic else { return }
+    shortcutsStartedClassic = true
+    var keyboard = settings
+    keyboard.preferredSearchEngine = CommandSettings().preferredSearchEngine
+    keyboard.searchFromAnyApp = CommandSettings().searchFromAnyApp
+    guard keyboardNewAtStart, keyboard.sameForAccount(as: CommandSettings()) else { return }
+    setShortcutMode(.classic)
+  }
 
   // MARK: Default browser
 

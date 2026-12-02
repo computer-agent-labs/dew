@@ -16,6 +16,8 @@ extension DewAccountSuites {
     let search: SearchEngine
     let mode: ShortcutMappingMode
     let singleKeys: Bool
+    /// The whole keyboard settings, `untouched` included: setup's start on Classic clears it.
+    let commands: CommandSettings?
     let aiEnabled: Bool?
     let autoSync: AutoSyncOptions?
     let workspace: Workspace?
@@ -30,6 +32,7 @@ extension DewAccountSuites {
       search = settings?.preferredSearchEngine ?? .google
       mode = settings?.shortcutMappingMode ?? .modern
       singleKeys = settings?.enableSingleKeyShortcuts ?? true
+      commands = settings
       aiEnabled = app.backend?.ai.enabled
       autoSync = app.backend?.sync?.autoSync
       workspace = app.currentWorkspace
@@ -44,6 +47,7 @@ extension DewAccountSuites {
         env.settings.settings.preferredSearchEngine = search
         env.setMappingMode(mode)
         env.settings.settings.enableSingleKeyShortcuts = singleKeys
+        if let commands { env.settings.restore(commands) }
       }
       if let aiEnabled { app.backend?.ai.enabled = aiEnabled }
       // The Sync step's choice, applied on its Continue.
