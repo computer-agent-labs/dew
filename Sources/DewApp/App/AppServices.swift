@@ -826,6 +826,9 @@ final class AppServices {
   /// Set when cold launch pre-spawns an external-link browser before `MiniWindowController` opens so `preferredBrowserSize`
   /// seeds the exact mini-window content size on first create (zero post-open resize).
   var earlyExternalMiniWindowSize: CGSize?
+  /// The same for a link from another app while Dew runs (`AppEffects.startLinkPage`): its page's browser is made, and
+  /// its load started, just before its mini-window is built, at the size that window gives it.
+  var linkMiniWindowSize: (tabID: UUID, size: CGSize)?
 
   private func preferredBrowserSize(for tab: BrowserTab) -> CGSize {
     let outlineInset = 2 * ShellGeometry.cardOutlineInset
@@ -847,8 +850,9 @@ final class AppServices {
         height: max(50, raw.height - MiniWindowRegistry.headerHeight - 8 - outlineInset)
       )
     }
-    if tab.liveState.launchLinkOriginalURL != nil, let raw = earlyExternalMiniWindowSize,
-       raw.width >= 100, raw.height >= 120 {
+    let early = tab.liveState.launchLinkOriginalURL != nil ? earlyExternalMiniWindowSize
+      : linkMiniWindowSize.flatMap { $0.tabID == tab.id ? $0.size : nil }
+    if let raw = early, raw.width >= 100, raw.height >= 120 {
       return CGSize(
         width: max(50, raw.width - 16 - outlineInset),
         height: max(50, raw.height - MiniWindowRegistry.headerHeight - 8 - outlineInset)

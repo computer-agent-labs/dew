@@ -798,9 +798,25 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       presentOpenedToast(for: tab, alreadyOpen: alreadyOpen != nil)
       AppActivation.activate()
     } else {
+      if alreadyOpen == nil { startLinkPage(tab, screen: screen) }
       openLinkMiniWindow(for: tab, alreadyOpen: alreadyOpen != nil, screen: screen, ordersFront: false)
       miniWindows.bringForward(tabID: tab.id, fromOtherApp: true)
     }
+  }
+
+  /// A new link page starts loading before its mini-window is built (tens of ms of view building on the main thread,
+  /// after which its browser would otherwise be made): its browser is made now, at the size the mini-window gives it
+  /// (`AppServices.linkMiniWindowSize`), as a cold launch's link is (`AppDelegate`). The page's workspace is already
+  /// picked, so its rules, its cookies (a separate-cookies workspace's profile) and a redirect's re-check
+  /// (`openingFromExternalLink`) apply as before. Nothing when no mini-window would open for it.
+  private func startLinkPage(_ tab: BrowserTab, screen: NSScreen?) {
+    guard !app.requiresSignIn, app.onboarding == nil, !miniWindows.isOpen(tab), DewPage.canPopOut(tab.url),
+          app.runtime.browser(for: tab) == nil, let screen = screen ?? MiniWindowRegistry.screenInUse else { return }
+    let size = MiniWindowSize.initial(saved: app.defaults.string(forKey: MiniWindowRegistry.sizeKey).map(NSSizeFromString),
+                                      visible: screen.visibleFrame.size, displays: NSScreen.screens.map(\.frame.size))
+    app.services.linkMiniWindowSize = (tab.id, size)
+    defer { app.services.linkMiniWindowSize = nil }
+    app.runtime.ensureBrowser(for: tab)
   }
 
   /// Each link from another app has a mini-window of its own. It opens on `screen` (a link's: the display it was
