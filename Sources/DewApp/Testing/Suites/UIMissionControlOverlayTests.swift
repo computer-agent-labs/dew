@@ -112,6 +112,8 @@ extension UISuites {
 
       // Two windows and a mini-window: each adds its workspace.
       let writing = app.actions.createWorkspace(title: "Writing", icon: "✍️", goTo: false)
+      // Gone after its window: left, its page is one more open page in every later test (setup finds it to place).
+      ctx.onLateCleanup { await d.e2eDeleteWorkspace(id: writing.id.uuidString) }
       _ = app.actions.createTab(in: writing, url: article, switchToTab: false)
       let second = windows.openWindow(showing: writing, frame: NSRect(x: w.frame.minX + 80, y: w.frame.minY + 60, width: 1000, height: 680),
                                       makeKey: false)
@@ -332,6 +334,7 @@ extension UISuites {
 
       // Two windows and a mini-window.
       let writing = app.actions.createWorkspace(title: "Writing", icon: "✍️", goTo: false)
+      ctx.onLateCleanup { await d.e2eDeleteWorkspace(id: writing.id.uuidString) }
       _ = app.actions.createTab(in: writing, url: article, switchToTab: false)
       let second = app.services.windows.openWindow(showing: writing, frame: NSRect(x: w.frame.minX + 80, y: w.frame.minY + 60, width: 1000, height: 680),
                                                    makeKey: false)
