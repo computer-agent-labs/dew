@@ -48,8 +48,11 @@ final class ButtonEditTests: XCTestCase {
     XCTAssertEqual(ButtonLayout.Place.named("the bottom of the sidebar"), .sidebarBottom)
     XCTAssertEqual(ButtonLayout.Place.named("sidebar-actions"), .sidebarActions)
     XCTAssertEqual(ButtonLayout.Place.named("above your pages"), .sidebarActions)
+    XCTAssertEqual(ButtonLayout.Place.named("page-row"), .pageRow)
+    XCTAssertEqual(ButtonLayout.Place.named("my tabs"), .pageRow)
+    XCTAssertEqual(ButtonLayout.Place.named("every page's row"), .pageRow)
     XCTAssertNil(ButtonLayout.Place.named("menu"))
-    XCTAssertEqual(ButtonLayout.Place.allCases.map(\.argument), ["top", "pill", "sidebar", "sidebar-bottom", "sidebar-actions"])
+    XCTAssertEqual(ButtonLayout.Place.allCases.map(\.argument), ["top", "pill", "sidebar", "sidebar-bottom", "sidebar-actions", "page-row"])
     XCTAssertEqual(ButtonLayout.Place.bars, [.topBar, .titleBar, .sidebar], "Customize Buttons' places")
   }
 
@@ -69,6 +72,14 @@ final class ButtonEditTests: XCTestCase {
     XCTAssertEqual(ButtonLayout.Part.named("the favorites box"), .addFavorites)
     XCTAssertEqual(ButtonLayout.Part.named("New Page"), .newPageRow)
     XCTAssertNil(ButtonLayout.Part.named("Clear"))
+    XCTAssertEqual(ButtonLayout.BuiltIn.named("the three dots"), .pageMenu)
+    XCTAssertEqual(ButtonLayout.BuiltIn.named("Page options"), .pageMenu)
+    XCTAssertEqual(ButtonLayout.BuiltIn.named("pin"), .pagePin)
+    XCTAssertEqual(ButtonLayout.BuiltIn.named("checkmark"), .pageDone)
+    XCTAssertEqual(ButtonLayout.BuiltIn.named("Mark as done"), .pageDone)
+    XCTAssertNil(ButtonLayout.BuiltIn.named("pin page"), "a command, not the row's pin")
+    XCTAssertEqual(ButtonLayout.Part.named("double-click to rename"), .renameHint)
+    XCTAssertEqual(ButtonLayout.Part.named("the rename hint"), .renameHint)
   }
 
   // MARK: The sidebar's rows and parts
@@ -145,6 +156,52 @@ final class ButtonEditTests: XCTestCase {
     let both = try apply(.hidePart(.addFavorites), to: hid.layout).layout
     XCTAssertEqual(both.hiddenParts, [.addFavorites, .newPageRow])
     XCTAssertEqual(try apply(.reset, to: both).layout, .standard, "reset shows them again")
+  }
+
+  // MARK: Page rows
+
+  func testAPageRowTakesTwoOfThePersonsPageCommandsAndRefusesTheRest() throws {
+    let added = try apply(.add(.command(lock), in: .pageRow, after: nil))
+    XCTAssertEqual(added.layout.pageRow, [.command(lock), .builtIn(.pageMenu), .builtIn(.pagePin), .builtIn(.pageDone)], "before ⋯")
+    XCTAssertEqual(added.ask, "Add Pin page to every page's row?")
+    let two = try apply(.add(.command(rename), in: .pageRow, after: .builtIn(.pageDone)), to: added.layout)
+    XCTAssertEqual(two.layout.pageRow.last, .command(rename))
+    XCTAssertEqual(problem(.add(.command(.duplicateMainPage), in: .pageRow, after: nil), on: two.layout)?.message,
+                   "Every page's row is full: it takes 2 of your own buttons.")
+    XCTAssertEqual(problem(.add(.command(.focusMode), in: .pageRow, after: nil))?.message,
+                   "A page row's buttons act on that row's page, and focusMode doesn't: it can go in the top bar or the title bar.")
+    // The person's own decide with their library: one that isn't theirs to put on a page row is refused there.
+    XCTAssertThrowsError(try ButtonLayout.standard.applying(.add(.command(lock), in: .pageRow, after: nil), title: title,
+                                                            actsOnPage: { _ in false }))
+    XCTAssertEqual(problem(.add(.space(0), in: .pageRow, after: .builtIn(.pagePin)))?.message, "Page rows have no room for a space.")
+    // A bar's built-in named for page rows: its command goes there as the person's own, the bar keeps its button; one
+    // that doesn't act on a page is refused by its name. Hidden "on page rows", it's that one that goes.
+    let link = try apply(.add(.builtIn(.copyLink), in: .pageRow, after: nil))
+    XCTAssertEqual(link.layout.pageRow.first, .command(.copyLinkMainPage))
+    XCTAssertEqual(link.layout.titleBar, ButtonLayout.standard.titleBar)
+    XCTAssertEqual(try apply(.hide(ButtonLayout.item(.builtIn(.copyLink), for: .pageRow)), to: link.layout).layout, .standard)
+    XCTAssertEqual(problem(.move(.builtIn(.downloads), in: .pageRow, after: nil))?.message,
+                   "A page row's buttons act on that row's page, and Downloads doesn't: it can go in the top bar or the title bar.")
+    var direct = ButtonLayout.standard
+    XCTAssertEqual(direct.place(.builtIn(.copyLink), in: .pageRow), .notOnePage(.copyLinkMainPage), "never the built-in itself")
+  }
+
+  func testAPageRowsOwnHideMoveAlongItAndComeBack() throws {
+    XCTAssertEqual(problem(.move(.builtIn(.pageMenu), in: .pageRow, after: .builtIn(.pageDone)))?.message,
+                   "Page options stays where it is on every page's row: it can be hidden, not moved.")
+    XCTAssertEqual(problem(.move(.builtIn(.pagePin), in: .topBar, after: nil))?.message,
+                   "Pin stays on every page's row; Pin page can be a button anywhere.")
+    let pinLast = try apply(.move(.builtIn(.pagePin), in: .pageRow, after: .builtIn(.pageDone)))
+    XCTAssertEqual(pinLast.layout.pageRow, [.builtIn(.pageMenu), .builtIn(.pageDone), .builtIn(.pagePin)])
+    for b in [ButtonLayout.BuiltIn.pageMenu, .pagePin, .pageDone] {
+      let hid = try apply(.hide(.builtIn(b)))
+      XCTAssertFalse(hid.layout.pageRow.contains(.builtIn(b)), b.title)
+      XCTAssertEqual(try apply(.show(.builtIn(b), in: nil, after: nil), to: hid.layout).layout, .standard, b.title)
+    }
+    let hint = try apply(.hidePart(.renameHint))
+    XCTAssertTrue(hint.layout.hides(.renameHint))
+    XCTAssertEqual(hint.ask, "Hide the rename hint?")
+    XCTAssertEqual(try apply(.showPart(.renameHint), to: hint.layout).layout, .standard)
   }
 
   // MARK: add

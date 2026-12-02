@@ -383,9 +383,18 @@ final class TitlePill: NSView {
     case .command(let id):
       let made = PillIconButton(symbol: "command")
       made.setAccessibilityLabel(BarButtons.title(.command(id), app: app))
-      made.setAccessibilityIdentifier("topbar.button.own.\(id.rawValue)")
-      ViewAnchors.tag(made, "topbar.button.own.\(id.rawValue)")
-      made.action = { [weak app] in app?.commandSystem?.env.run(id) }
+      // The side page's pill's: its own ids, and run on its page.
+      let anchor = side ? "topbar.side.button.own.\(id.rawValue)" : "topbar.button.own.\(id.rawValue)"
+      made.setAccessibilityIdentifier(anchor)
+      ViewAnchors.tag(made, anchor)
+      made.action = { [weak self, weak app] in
+        guard let app else { return }
+        if let self, self.side, let page = self.tab?.id {
+          app.commandSystem?.env.run(id, target: .page(page), source: .button)
+        } else {
+          app.commandSystem?.env.run(id)
+        }
+      }
       ownTips[button] = ToolTip(on: made, app: app) { [weak app] in
         guard let app else { return [] }
         let env = app.commandSystem?.env
@@ -464,6 +473,9 @@ final class TitlePill: NSView {
     if fold?.folded.isEmpty != false, laidProject != .folded { overflowPopover?.close() }
   }
 
+  /// Its "…" lists a folded project: not a side pill's whose project the side card's row decides (it's in that row's).
+  private var listsProject: Bool { showsOwnButtons || projectFold == nil }
+
   /// The "…"'s list of the folded buttons (`ButtonOverflowList` in `.dewPopover(arrowEdge: .bottom)`).
   private func toggleOverflow() {
     if let popover = overflowPopover, popover.isShown {
@@ -472,7 +484,9 @@ final class TitlePill: NSView {
     }
     guard let anchor = ownViews[.overflow] else { return }
     let list = ButtonOverflowList(app: app, place: .titleBar, items: laidFold?.folded ?? [])
-    list.project = laidProject == .folded ? tab : nil
+    list.project = laidProject == .folded && listsProject ? tab : nil
+    // The side page's: its commands run on its page.
+    if showsPageCommands { list.page = tab?.id }
     list.openProject = { [weak self, weak anchor] in if let self, let anchor { self.openProjectCard(from: anchor) } }
     overflowList = list
     overflowPopover = list.present(from: anchor) { [weak self] in
@@ -661,6 +675,17 @@ final class TitlePill: NSView {
         s.extensionWorkspace = ws.id
         s.extensionPlaces = extensions.pillLayout(in: ws.id).places
       }
+    } else if showsPageCommands {
+      // The side page's pill: the person's own that act on one page (`PageCommands`), run on its page; they fold into
+      // its "…" as the main pill's do.
+      let env = app.commandSystem?.env
+      let ids = layout.sidePillCommands { [app] id in PageCommands.acts(id, library: app.library) && BarButtons.runs(id, app: app) }
+      for id in ids {
+        s.running.insert(id)
+        let row = env?.row(id)
+        s.looks[.command(id)] = ButtonCluster.Look(icon: BarButtons.icon(id, row: row), enabled: !(row?.disabled ?? true))
+      }
+      s.foldable = ids.map(ButtonLayout.Item.command)
     }
     return s
   }
@@ -682,6 +707,9 @@ final class TitlePill: NSView {
   }
 
   private var showsOwnButtons: Bool { !side && !miniWindow }
+  /// The side page's pill in split screen: the person's own title-bar buttons that act on one page, each run on its page.
+  private var showsPageCommands: Bool { side && !miniWindow }
+
 
   /// A built-in, one moved here from the top bar, one of the person's own, a space, the workspace's pinned extensions, or
   /// the "…" of the ones that folded.
@@ -780,7 +808,7 @@ final class TitlePill: NSView {
   /// The right-hand buttons with `fold`'s out (`TitlePill.rightButtons`): the title bar's in the person's order,
   /// reload only while the pointer is on the pill (never while customizing), the width fit, Picture in Picture, passwords
   /// and translate while they apply just before copy link (or last without it); the person's own and the moved built-ins
-  /// on the main row's pill only, and so the workspace's pinned extensions, right before copy link (after the ones that
+  /// on the main row's pill only (the side page's pill: the person's own that act on one page, `sidePillCommands`), and so the workspace's pinned extensions, right before copy link (after the ones that
   /// come and go, so those never move them), or last without it; spaces only between two buttons; the "…" last when some
   /// folded.
   private func rightButtons(_ fold: ButtonFold?, _ s: Shown, hovering: Bool, project: ProjectFold) -> [PillButton] {
@@ -793,7 +821,8 @@ final class TitlePill: NSView {
     if s.showsTranslator { situational.append(.translator) }
     let shownSet = fold.map { Set($0.shown) }
     var b: [PillButton] = []
-    for item in s.titleBarItems where shownSet?.contains(item) != false || item == .builtIn(.reload) {
+    // The side pill folds only its page commands: its copy link stays, as before they could show there.
+    for item in s.titleBarItems where shownSet?.contains(item) != false || item == .builtIn(.reload) || (!showsOwnButtons && item == .builtIn(.copyLink)) {
       switch item {
       case .builtIn(.reload): if hovering, !s.editing { b.append(.reload) }
       case .builtIn(.copyLink):
@@ -803,7 +832,7 @@ final class TitlePill: NSView {
         b.append(.copyLink)
       case .builtIn(.backForward): break
       case .builtIn(let other): if showsOwnButtons, s.applying.contains(other) { b.append(.other(other)) }
-      case .command(let id): if showsOwnButtons, s.running.contains(id) { b.append(.command(id)) }
+      case .command(let id): if showsOwnButtons || showsPageCommands, s.running.contains(id) { b.append(.command(id)) }
       case .space(let n): if showsOwnButtons { b.append(.space(n)) }
       case .unknown: break
       }
@@ -817,7 +846,7 @@ final class TitlePill: NSView {
     while out.last?.isSpace == true { out.removeLast() }
     // A pill that doesn't fold its own buttons has a "…" for its project alone when it decides that itself (`projectFold`
     // nil: not the side card's row, whose "…" it is in then).
-    let more = fold.map { !$0.folded.isEmpty || (project == .folded && s.project != nil) }
+    let more = fold.map { !$0.folded.isEmpty || (project == .folded && s.project != nil && listsProject) }
       ?? (project == .folded && s.project != nil && projectFold == nil)
     return out + (more ? [.overflow] : [])
   }
@@ -834,7 +863,9 @@ final class TitlePill: NSView {
   /// buttons leave the title its least (`ButtonFit.titleMinimum`, and the breadcrumb's). A pill that doesn't fold its
   /// own shows the project as `projectFold` says.
   private func chosenStep(_ s: Shown, width: CGFloat) -> (fold: ButtonFold?, project: ProjectFold) {
-    guard showsOwnButtons else {
+    // The side page's pill with page commands of the person's folds them as the main one does (its project as the side
+    // card's row decides, when it does).
+    guard showsOwnButtons || !s.foldable.isEmpty else {
       // The side page's pill deciding its own project button (the side card's row doesn't): to its icon, then into a "…"
       // of its own, before its title has less than its least (`TitlePill`'s side branch).
       guard projectFold == nil, s.project != nil, !miniWindow else { return (nil, projectFold ?? .whole) }
@@ -846,7 +877,8 @@ final class TitlePill: NSView {
       return (nil, .folded)
     }
     let variants = ButtonFold.variants(s.foldable)
-    let steps = ProjectFold.pillSteps(variants: variants.count, project: s.project != nil)
+    var steps = ProjectFold.pillSteps(variants: variants.count, project: s.project != nil)
+    if !showsOwnButtons, let decided = projectFold { steps = (0..<max(1, variants.count)).map { (variant: $0, project: decided) } }
     let fixed = leftControlsWidth(s) + 10 + ButtonFit.titleMinimum + (s.crumb != nil ? ButtonFit.breadcrumbMinimum : 0)
     func fold(_ i: Int) -> ButtonFold? { variants.indices.contains(i) ? variants[i] : nil }
     // While the project button is out, the title's own least (`projectTitleRoom`) in place of `titleMinimum`.
@@ -1019,7 +1051,7 @@ final class TitlePill: NSView {
       + (s.hasBackForward ? CGFloat([s.canBack, s.canForward].filter { $0 }.count) * Self.navigationWidth : 0)
       + (s.isPrivate ? IncognitoTag.width + IncognitoTag.leading : 0)
     // The right-hand buttons with everything that may fold in the "…" (the main row's pill), reload while hovered.
-    let least = showsOwnButtons ? ButtonFold.variants(s.foldable).last : nil
+    let least = showsOwnButtons || !s.foldable.isEmpty ? ButtonFold.variants(s.foldable).last : nil
     let leastProject: ProjectFold = showsOwnButtons ? .folded : projectFold ?? (miniWindow ? .whole : .folded)
     let right = rightButtons(least, s, hovering: hoveringPill, project: leastProject).reduce(0) { $0 + self.width(of: $1, s, project: leastProject) }
     let crumb = s.crumb.map { Breadcrumb.fixedWidth(icon: $0.icon) + 5 } ?? 0
@@ -1146,9 +1178,11 @@ final class TitlePill: NSView {
     laidFold = fold
     laidProject = step.project
     if !showsOwnButtons {
-      // Its "…" for the project alone (`chosenStep`): what its list shows (`layoutYourButtons` is the main row's).
-      overflowList?.project = laidProject == .folded ? tab : nil
-      if laidProject != .folded || projectFold != nil { overflowPopover?.close() }
+      // Its "…" for the project and its page commands that folded (`chosenStep`): what its list shows
+      // (`layoutYourButtons` is the main row's).
+      overflowList?.items = fold?.folded ?? []
+      overflowList?.project = laidProject == .folded && listsProject ? tab : nil
+      if fold?.folded.isEmpty != false, laidProject != .folded || projectFold != nil { overflowPopover?.close() }
     }
     let fixed: [PillButton: PillIconButton] = [.reload: reload, .pip: pip, .passwords: passwords, .translator: translator, .copyLink: copyLink,
                                                    .widthFit: widthFit]

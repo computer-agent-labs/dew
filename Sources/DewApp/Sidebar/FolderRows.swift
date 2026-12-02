@@ -1104,6 +1104,10 @@ class TabActionButton: NSView {
   var weight: NSFont.Weight = .bold { didSet { if weight != oldValue { needsLayout = true } } }
   /// The symbol shown (a play button's play / pause).
   var shownSymbol: String { didSet { if shownSymbol != oldValue { needsLayout = true } } }
+  /// An icon in place of `shownSymbol` (one of the person's commands on a page row: its row's icon, the one they chose,
+  /// an emoji or a drawn one), drawn by `IconGlyph` at the same size, weight and ink, centred on whole pixels. Nil (every
+  /// other use): the symbol, as before.
+  var iconSpec: IconSpec? { didSet { if iconSpec != oldValue { needsLayout = true } } }
 
   init(symbol: String, rotation: CGFloat = 0, managesTransform: Bool = true, drawOnly: Bool = false) {
     let launchTally = LaunchTally.begin()
@@ -1180,6 +1184,21 @@ class TabActionButton: NSView {
 
   /// The glyph, at 85 % until hovered (a button with a face of its own draws it itself: the lock).
   func drawGlyph(lit: Bool, appearance: NSAppearance, hoverMotion: Animation?) {
+    let scale = window?.backingScaleFactor ?? 2
+    if let iconSpec {
+      let style = IconGlyph.Style(color: NSColor.labelColor.opacity(0.6), fontSize: pointSize, weight: weight, size: pointSize + 3,
+                                  height: pointSize + 3)
+      if let drawn = IconGlyph.draw(iconSpec, style, cache: nil, offline: true, appearance: appearance, scale: scale) {
+        drawn.apply(to: glyph)
+        glyph.bounds = CGRect(origin: .zero, size: drawn.frame.size)
+        let placed = Pixel.centred(drawn.frame.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
+        glyph.position = CGPoint(x: placed.midX, y: placed.midY)
+      } else {
+        glyph.contents = nil
+      }
+      LayerMotion.set(glyph, "opacity", to: lit ? 1 : 0.85, animation: hoverMotion)
+      return
+    }
     if let image = SymbolImages.image(shownSymbol, pointSize: pointSize, weight: weight, color: NSColor.labelColor.opacity(0.6), appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       image.apply(to: glyph)

@@ -16,9 +16,11 @@ import Foundation
 /// that's off, for another workspace, or an AI one with Ask Dew off) doesn't count toward `maxOwnButtons` either.
 ///
 /// Two more places in the sidebar take buttons through Dew Agent and `dew buttons` only: its bottom row (All workspaces, the
-/// recent workspace, Dew's own workspaces and New) and the row above the pages (Tidy and Clear). Two parts of the sidebar
-/// that aren't rows of buttons, the favorites' Add box and the New Page row, can be hidden the same way (`Part`).
-/// Customize Buttons edits the three bars only (`Place.bars`).
+/// recent workspace, Dew's own workspaces and New) and the row above the pages (Tidy and Clear). So does every page's
+/// row (`Place.pageRow`): its ⋯, pin and ✓ hide and move along it, and it takes up to 2 of the person's own, each a
+/// command that acts on one page (`PageCommands`), run on that row's page. Three parts of the sidebar that aren't rows
+/// of buttons, the favorites' Add box, the New Page row and a page row's "double-click to rename", can be hidden the
+/// same way (`Part`). Customize Buttons edits the three bars only (`Place.bars`).
 ///
 /// Stored as a list of tokens per place plus the built-ins the person removed (`removed`), so a built-in a later build
 /// adds shows up in its default place instead of reading as removed, and tokens and lists this build doesn't know (a
@@ -32,6 +34,10 @@ public struct ButtonLayout: Hashable, Sendable {
     case sidebarBottom
     /// The row above the pages: the hairline, then the person's buttons, Tidy and Clear.
     case sidebarActions
+    /// Every page's row, Main and Side sections alike: at the pill's end ⋯ (the page's menu), the pin and ✓, and the
+    /// person's own, shown on hover; the buttons that come with a page's state (its speaker, a screen share, the way
+    /// back from a mini-window) after them, never in the layout.
+    case pageRow
 
     /// The places Customize Buttons shows and edits: the sidebar's other two are Dew Agent's and `dew buttons`' only.
     public static let bars: [Place] = [.topBar, .titleBar, .sidebar]
@@ -43,6 +49,7 @@ public struct ButtonLayout: Hashable, Sendable {
       case .sidebar: return "Sidebar"
       case .sidebarBottom: return "Bottom of the sidebar"
       case .sidebarActions: return "Above your pages"
+      case .pageRow: return "Page rows"
       }
     }
   }
@@ -63,6 +70,9 @@ public struct ButtonLayout: Hashable, Sendable {
     case allWorkspaces, recentWorkspace, junkDrawer, agentHub, create
     /// The row above the pages.
     case tidy, clear
+    /// A page's row: ⋯ (its menu, also on a right-click), the pin (Pin page and Unpin page, and a pinned page's mark),
+    /// ✓ (Mark as done; ⌘W and a middle click still close).
+    case pageMenu, pagePin, pageDone
 
     /// Where it is by default (and goes back to when put back). The sidebar's row: the sidebar button, Ask Dew and Lazy
     /// Search (Dew Agent just left of Lazy Search).
@@ -73,26 +83,36 @@ public struct ButtonLayout: Hashable, Sendable {
       case .sidebarToggle, .dewAgent, .lazySearch: return .sidebar
       case .allWorkspaces, .junkDrawer, .agentHub, .recentWorkspace, .create: return .sidebarBottom
       case .tidy, .clear: return .sidebarActions
+      case .pageMenu, .pagePin, .pageDone: return .pageRow
       }
     }
 
     /// Back and forward stay at the title bar's left, the sidebar button at the sidebar row's left, All workspaces and
-    /// New in the bottom row's corners; the others move along their place, and the bars' own into any place.
+    /// New in the bottom row's corners, a page row's ⋯ where it is (`holdsItsPlace`); the others move along their place,
+    /// and the bars' own into any place.
     public var movable: Bool {
       switch self {
-      case .backForward, .sidebarToggle, .allWorkspaces, .create: return false
+      case .backForward, .sidebarToggle, .allWorkspaces, .create, .pageMenu: return false
       default: return true
       }
     }
 
-    /// New: at its place's end (the bottom row's right corner); the others that don't move at its start.
+    /// Doesn't move, but isn't at its place's start or end either: a page row's ⋯ stays where it is while the others
+    /// (and the person's own) are placed before or after it. It hides, and comes back where it goes by default.
+    public var holdsItsPlace: Bool { self == .pageMenu }
+
+    /// New: at its place's end (the bottom row's right corner); the others that don't move at its start (but the one
+    /// that holds its place, `holdsItsPlace`).
     public var endsPlace: Bool { self == .create }
 
-    /// Dew's own workspaces, Tidy and Clear stay in their own row (they're that row's: a workspace's button, the line's
-    /// actions); they move along it and hide.
+    /// Fixed at its place's start: drawn there whatever its place in the list.
+    var leadsPlace: Bool { !movable && !endsPlace && !holdsItsPlace }
+
+    /// Dew's own workspaces, Tidy and Clear, and a page row's own stay in their own row (they're that row's: a
+    /// workspace's button, the line's actions, the page's); they move along it and hide.
     public var staysHome: Bool {
       switch self {
-      case .junkDrawer, .agentHub, .recentWorkspace, .tidy, .clear: return true
+      case .junkDrawer, .agentHub, .recentWorkspace, .tidy, .clear, .pagePin, .pageDone: return true
       default: return !movable
       }
     }
@@ -118,6 +138,9 @@ public struct ButtonLayout: Hashable, Sendable {
       case .create: return "New"
       case .tidy: return "Tidy"
       case .clear: return "Clear"
+      case .pageMenu: return "Page options"
+      case .pagePin: return "Pin"
+      case .pageDone: return "Mark as done"
       }
     }
 
@@ -140,6 +163,9 @@ public struct ButtonLayout: Hashable, Sendable {
       case .create: return .symbol("plus")
       case .tidy: return .symbol("wand.and.stars")
       case .clear: return .symbol("tornado")
+      case .pageMenu: return .symbol("ellipsis")
+      case .pagePin: return .symbol("dew.pin.fill")
+      case .pageDone: return .symbol("checkmark")
       }
     }
 
@@ -159,6 +185,22 @@ public struct ButtonLayout: Hashable, Sendable {
       case .create: return .createWorkspace
       case .tidy: return .tidyWorkspace
       case .clear: return .clearWorkspace
+      case .pageMenu: return Self.pageMenuCommand
+      case .pagePin: return .togglePinPage
+      case .pageDone: return .doneMainPage
+      }
+    }
+
+    /// ⋯ opens its page's menu, which no command does: an id nothing registers, so it has no keys and takes no icon.
+    static let pageMenuCommand = CommandID("pageRow.options")
+
+    /// The command a page row's own button runs that can be a button of the person's elsewhere ("Mark as done stays on
+    /// every page's row; Mark page as done can be a button there"): nil for ⋯.
+    public var pageCommand: CommandID? {
+      switch self {
+      case .pagePin: return .pinMainPage
+      case .pageDone: return .doneMainPage
+      default: return nil
       }
     }
 
@@ -180,16 +222,25 @@ public struct ButtonLayout: Hashable, Sendable {
     case addFavorites
     /// The New Page row at the end of the pages (and the strip's New Page, with the sidebar at the top or bottom).
     case newPageRow
+    /// "double-click to rename" under the title of the active page's row, while its page has no name of its own.
+    case renameHint
 
     public var title: String {
       switch self {
       case .addFavorites: return "Add favorites"
       case .newPageRow: return "New Page row"
+      case .renameHint: return "Rename hint"
       }
     }
 
     /// In a sentence: "Hide the New Page row?".
-    public var phrase: String { self == .newPageRow ? "the New Page row" : "the Add favorites box" }
+    public var phrase: String {
+      switch self {
+      case .addFavorites: return "the Add favorites box"
+      case .newPageRow: return "the New Page row"
+      case .renameHint: return "the rename hint"
+      }
+    }
   }
 
   /// One button in a place.
@@ -268,12 +319,28 @@ public struct ButtonLayout: Hashable, Sendable {
   /// into a "…").
   public static let maxOwnSidebarRowButtons = 3
 
+  /// A page row: 2 of the person's own, beside ⋯, the pin and ✓ and the page's title (a narrow row folds them into ⋯'s
+  /// menu).
+  public static let maxOwnPageRowButtons = 2
+
   public static func maxOwnButtons(in place: Place) -> Int {
     switch place {
     case .topBar, .titleBar: return maxOwnButtons
     case .sidebar: return maxOwnSidebarButtons
     case .sidebarBottom, .sidebarActions: return maxOwnSidebarRowButtons
+    case .pageRow: return maxOwnPageRowButtons
     }
+  }
+
+  /// Whether one of the person's commands can be a button in `place`: on a page row, only one that acts on one page
+  /// (`PageCommands`), which runs on that row's page; anywhere else, any.
+  public typealias ActsOnPage = (CommandID) -> Bool
+
+  /// What the side page's title pill shows of the title bar in split screen: the person's own that act on one page, in
+  /// their order, each run on the side page. The built-ins moved there, the window's commands and spaces stay on the main
+  /// page's pill; the top bar's buttons are one set for both.
+  public func sidePillCommands(actsOnPage: ActsOnPage = { PageCommands.acts($0) }) -> [CommandID] {
+    titleBar.compactMap { if case .command(let id) = $0, actsOnPage(id) { id } else { nil } }
   }
 
   /// Built-ins this place doesn't have (an earlier dev build put the clean-up and the Command Line in the sidebar's
@@ -305,6 +372,10 @@ public struct ButtonLayout: Hashable, Sendable {
     case edge
     /// A command's button is in one place at most: it's in that one already.
     case already(Place)
+    /// A page row takes only commands that act on one page (`PageCommands`): this one acts on the window or a workspace.
+    case notOnePage(CommandID)
+    /// A page row has no room for a space.
+    case noSpace(Place)
   }
 
   public private(set) var topBar: [Item]
@@ -312,6 +383,7 @@ public struct ButtonLayout: Hashable, Sendable {
   public private(set) var sidebar: [Item]
   public private(set) var sidebarBottom: [Item]
   public private(set) var sidebarActions: [Item]
+  public private(set) var pageRow: [Item]
   /// Built-ins the person took away, by raw value (a newer build's names kept as they are).
   public private(set) var removed: [String]
   /// Lists a newer build stores that this one doesn't know: kept as they are.
@@ -328,18 +400,20 @@ public struct ButtonLayout: Hashable, Sendable {
   /// The default buttons: focus mode, downloads, side page; back / forward, reload, copy link; the sidebar button, Ask
   /// Dew Agent and Lazy Search.
   public static let standard = ButtonLayout(topBar: defaults(.topBar), titleBar: defaults(.titleBar), sidebar: defaults(.sidebar),
-                                            sidebarBottom: defaults(.sidebarBottom), sidebarActions: defaults(.sidebarActions), removed: [])
+                                            sidebarBottom: defaults(.sidebarBottom), sidebarActions: defaults(.sidebarActions),
+                                            pageRow: defaults(.pageRow), removed: [])
 
   private static func defaults(_ place: Place) -> [Item] { BuiltIn.allCases.filter { $0.defaultPlace == place }.map(Item.builtIn) }
 
   /// A place empty: its built-ins in their default order (a layout from before it was a place).
   public init(topBar: [Item], titleBar: [Item], sidebar: [Item] = [], sidebarBottom: [Item] = [], sidebarActions: [Item] = [],
-              removed: [String] = []) {
+              pageRow: [Item] = [], removed: [String] = []) {
     self.topBar = topBar
     self.titleBar = titleBar
     self.sidebar = sidebar
     self.sidebarBottom = sidebarBottom
     self.sidebarActions = sidebarActions
+    self.pageRow = pageRow
     self.removed = removed
     normalize()
   }
@@ -351,6 +425,7 @@ public struct ButtonLayout: Hashable, Sendable {
     case .sidebar: return sidebar
     case .sidebarBottom: return sidebarBottom
     case .sidebarActions: return sidebarActions
+    case .pageRow: return pageRow
     }
   }
 
@@ -389,9 +464,11 @@ public struct ButtonLayout: Hashable, Sendable {
 
   /// Adds a command's button at the end of a place; false when it's full or the command is already there.
   @discardableResult
-  public mutating func add(_ command: CommandID, to place: Place, counting: Counting = { _ in true }) -> Bool {
+  public mutating func add(_ command: CommandID, to place: Place, counting: Counting = { _ in true },
+                           actsOnPage: ActsOnPage = { PageCommands.acts($0) }) -> Bool {
     let item = Item.command(command)
-    guard canAdd(to: place, counting: counting), !Place.allCases.contains(where: { items($0).contains(item) }) else { return false }
+    guard canAdd(to: place, counting: counting), place != .pageRow || actsOnPage(command),
+          !Place.allCases.contains(where: { items($0).contains(item) }) else { return false }
     update(place) { $0.append(item) }
     return true
   }
@@ -450,9 +527,13 @@ public struct ButtonLayout: Hashable, Sendable {
   /// one moved from another place leaves it. Nil when done; else why it can't go there, and nothing changes.
   @discardableResult
   public mutating func place(_ item: Item, in place: Place, before: Item? = nil, from source: Place? = nil,
-                             counting: Counting = { _ in true }) -> Refusal? {
+                             counting: Counting = { _ in true }, actsOnPage: ActsOnPage = { PageCommands.acts($0) }) -> Refusal? {
     if case .builtIn(let b) = item, !b.movable { return .fixed(b) }
     if case .builtIn(let b) = item, b.staysHome, place != b.defaultPlace { return .home(b) }
+    if case .command(let id) = item, place == .pageRow, !actsOnPage(id) { return .notOnePage(id) }
+    // Another place's built-in on a page row: its command is the person's own there (`applying`), never the built-in.
+    if case .builtIn(let b) = item, place == .pageRow, b.defaultPlace != .pageRow { return .notOnePage(b.command) }
+    if item.isSpace, place == .pageRow { return .noSpace(place) }
     // Added from outside the places (the editor's panel) while it's in one already: one button per command.
     if item.isOwn, source == nil, let other = Place.allCases.first(where: { $0 != place && items($0).contains(item) }) {
       return .already(other)
@@ -497,12 +578,14 @@ public struct ButtonLayout: Hashable, Sendable {
     case .sidebar: change(&sidebar)
     case .sidebarBottom: change(&sidebarBottom)
     case .sidebarActions: change(&sidebarActions)
+    case .pageRow: change(&pageRow)
     }
   }
 
-  /// Back and forward, and the sidebar button: drawn at their place's left whatever their place in the list.
+  /// Back and forward, and the sidebar button: drawn at their place's left whatever their place in the list. (A page
+  /// row's ⋯ doesn't move either, but it's among the others, `holdsItsPlace`.)
   static func isFixed(_ item: Item) -> Bool {
-    if case .builtIn(let b) = item { return !b.movable }
+    if case .builtIn(let b) = item { return b.leadsPlace }
     return false
   }
 
@@ -543,7 +626,7 @@ public struct ButtonLayout: Hashable, Sendable {
         let previous = defaults[..<index].reversed().compactMap { p in list.firstIndex(of: .builtIn(p)) }.first
         list.insert(.builtIn(b), at: previous.map { $0 + 1 } ?? 0)
       }
-      for fixed in BuiltIn.allCases where !fixed.movable && !fixed.endsPlace {
+      for fixed in BuiltIn.allCases where fixed.leadsPlace {
         if let i = list.firstIndex(of: .builtIn(fixed)), i != 0 { list.insert(list.remove(at: i), at: 0) }
       }
       for fixed in BuiltIn.allCases where fixed.endsPlace {
@@ -593,12 +676,14 @@ public struct ButtonLayout: Hashable, Sendable {
   /// `{"topBar": [token], "titleBar": [token], "sidebar": [token], "removed": [name], "icons": [line]}`: a built-in's
   /// name, `command:<id>`, `space`, or a newer build's; an icon as `<command id> <kind>:<value>` (`CommandIcon.token`),
   /// sorted, only when there are some; and a newer build's lists, as they were. A build before icons keeps `icons` as a
-  /// newer build's list and sends it back as it came. The sidebar's bottom row and the row above the pages only when they
-  /// aren't Dew's own (read back, a missing one is), so a layout from before them goes back up exactly as it came.
+  /// newer build's list and sends it back as it came. The sidebar's bottom row, the row above the pages and the page row
+  /// (`pageRow`) only when they aren't Dew's own (read back, a missing one is), so a layout from before them goes back up
+  /// exactly as it came.
   public var storage: [String: [String]] {
     var own = ["topBar": topBar.map(\.token), "titleBar": titleBar.map(\.token), "sidebar": sidebar.map(\.token), "removed": removed]
     if sidebarBottom != Self.standardRow(.sidebarBottom) { own["sidebarBottom"] = sidebarBottom.map(\.token) }
     if sidebarActions != Self.standardRow(.sidebarActions) { own["sidebarActions"] = sidebarActions.map(\.token) }
+    if pageRow != Self.standardRow(.pageRow) { own["pageRow"] = pageRow.map(\.token) }
     let lines = (icons.map { Self.iconLine($0.key, $0.value) } + otherIconLines).sorted()
     if !lines.isEmpty { own["icons"] = lines }
     return otherLists.merging(own) { _, own in own }
@@ -607,7 +692,8 @@ public struct ButtonLayout: Hashable, Sendable {
   /// A place's buttons as Dew has them, before anything is hidden.
   private static func standardRow(_ place: Place) -> [Item] { standard.items(place) }
 
-  private static let storageKeys: Set<String> = ["topBar", "titleBar", "sidebar", "sidebarBottom", "sidebarActions", "removed", "icons"]
+  private static let storageKeys: Set<String> = ["topBar", "titleBar", "sidebar", "sidebarBottom", "sidebarActions", "pageRow", "removed",
+                                                 "icons"]
 
   /// A stored layout; nil (none stored, or not one) is the default buttons. One stored before the sidebar's row was a
   /// place has its built-ins in their default order. The retired tokens (`retiredTokens`) go, wherever they are.
@@ -619,7 +705,7 @@ public struct ButtonLayout: Hashable, Sendable {
     // A hidden External links didn't hide the recent workspace: it comes back.
     let removed = renamed((storage["removed"] as? [String] ?? []).filter { $0 != "externalLinks" })
     self.init(topBar: items(top), titleBar: items(title), sidebar: items(list("sidebar")), sidebarBottom: items(list("sidebarBottom")),
-              sidebarActions: items(list("sidebarActions")), removed: removed)
+              sidebarActions: items(list("sidebarActions")), pageRow: items(list("pageRow")), removed: removed)
     for (key, value) in storage where !Self.storageKeys.contains(key) {
       if let list = value as? [String] { otherLists[key] = list }
     }

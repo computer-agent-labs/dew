@@ -67,6 +67,9 @@ enum BarButtons {
   /// The layout's `Counting`, as the editor checks a place's room.
   static func counting(_ app: AppState) -> ButtonLayout.Counting { { runs($0, app: app) } }
 
+  /// Which commands a page row takes (`PageCommands`), the person's own looked up in the library.
+  static func actsOnPage(_ app: AppState) -> ButtonLayout.ActsOnPage { { [weak app] in PageCommands.acts($0, library: app?.library) } }
+
   /// A place's buttons that show now (by their rule), spaces only between two of them. Back and forward and reload are
   /// the title pill's to place (`TitlePill`); they're left out here.
   static func shown(_ place: ButtonLayout.Place, app: AppState) -> [ButtonLayout.Item] {

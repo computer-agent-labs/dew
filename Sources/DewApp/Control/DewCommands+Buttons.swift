@@ -1,8 +1,9 @@
 import AppKit
 import DewCore
 
-/// `dew buttons`: lists the buttons in the top bar, the title pill, the sidebar's top row, its bottom row and the row
-/// above the pages, and the sidebar's parts that hide (the favorites' Add box, the New Page row), and adds, hides, shows,
+/// `dew buttons`: lists the buttons in the top bar, the title pill, the sidebar's top row, its bottom row, the row above
+/// the pages and every page's row, and the sidebar's parts that hide (the favorites' Add box, the New Page row, a page
+/// row's rename hint), and adds, hides, shows,
 /// moves or resets them as Customize Buttons does, or sets a command's icon
 /// (`CommandIcons`: every button and row for it follows) or puts Dew's back: the same synced layout
 /// (`Preferences.buttonLayout`), held to its rules (`ButtonLayout.applying`), each change with a toast and its Undo (⌘Z).
@@ -58,7 +59,7 @@ extension DewCommands {
     func place(_ option: String) throws -> ButtonLayout.Place? {
       guard let text = args[option: option] else { return nil }
       guard let place = ButtonLayout.Place.named(text) else {
-        throw Failure("--\(option) takes top, pill, sidebar, sidebar-bottom or sidebar-actions", code: 2)
+        throw Failure("--\(option) takes \(ButtonLayout.Place.arguments)", code: 2)
       }
       return place
     }
@@ -67,24 +68,25 @@ extension DewCommands {
       guard !rest.isEmpty else { throw Failure("usage: dew buttons \(usage)", code: 2) }
       return rest.joined(separator: " ")
     }
+    let places = ButtonLayout.Place.allCases.map(\.argument).joined(separator: "|")
     let edit: ButtonEdit
     switch verb {
     case "add":
-      let item = try buttonItem(try one("add <command> [--in top|pill|sidebar|sidebar-bottom|sidebar-actions] [--after <button>]"), adding: true)
+      let item = try buttonItem(try one("add <command> [--in \(places)] [--after <button>]"), adding: true)
       edit = .add(item, in: try place("in"), after: try after())
     case "hide", "remove":
-      let name = try one("hide <button>")
-      if let part = sidebarPart(name) { edit = .hidePart(part) } else { edit = .hide(try buttonItem(name)) }
+      let name = try one("hide <button> [--in \(places)]")
+      if let part = sidebarPart(name) { edit = .hidePart(part) } else { edit = .hide(ButtonLayout.item(try buttonItem(name), for: try place("in"))) }
     case "show":
-      let name = try one("show <button> [--in top|pill|sidebar|sidebar-bottom|sidebar-actions] [--after <button>]")
+      let name = try one("show <button> [--in \(places)] [--after <button>]")
       if let part = sidebarPart(name) {
         edit = .showPart(part)
       } else {
         edit = .show(try buttonItem(name, adding: true), in: try place("in"), after: try after())
       }
     case "move":
-      let item = try buttonItem(try one("move <button> --in top|pill|sidebar|sidebar-bottom|sidebar-actions [--after <button>]"))
-      guard let into = try place("in") else { throw Failure("usage: dew buttons move <button> --in top|pill|sidebar|sidebar-bottom|sidebar-actions [--after <button>]", code: 2) }
+      let item = try buttonItem(try one("move <button> --in \(places) [--after <button>]"))
+      guard let into = try place("in") else { throw Failure("usage: dew buttons move <button> --in \(places) [--after <button>]", code: 2) }
       edit = .move(item, in: into, after: try after())
     case "reset":
       edit = .reset
@@ -108,7 +110,7 @@ extension DewCommands {
     }
     let result: ButtonEditResult
     do {
-      result = try layout.applying(edit, title: name, counting: BarButtons.counting(app))
+      result = try layout.applying(edit, title: name, counting: BarButtons.counting(app), actsOnPage: BarButtons.actsOnPage(app))
     } catch let problem as ButtonEditProblem {
       if !problem.refused { return Output(problem.message + " Nothing changed.", data: ["changed": false, "message": problem.message]) }
       throw Failure(problem.message)

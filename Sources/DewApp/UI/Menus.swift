@@ -136,14 +136,16 @@ enum TabRowMenu {
     return items
   }
 
-  static func items(for tab: BrowserTab, app: AppState) -> [DewMenuItem] {
+  /// `own`: the person's page-row buttons that don't show on the row (a narrow row's, a pair's), at the top
+  /// (`PageRowButtons.menuItems`); not in select mode, where the menu acts on the selection.
+  static func items(for tab: BrowserTab, app: AppState, own: [CommandID] = []) -> [DewMenuItem] {
     let workspace = tab.workspace
     let isSelectMode = workspace?.isSelectMode ?? false
     let selectionOrTab: [BrowserTab] = isSelectMode ? (workspace?.liveState.selection ?? [tab]) : [tab]
     let roots = selectionOrTab.selectionRoots
     // A hub chat's row is its thread: the thread's menu, not a page's.
     if !isSelectMode, let thread = AgentHubChatMenu.items(for: tab, app: app) { return thread }
-    var items: [DewMenuItem] = []
+    var items: [DewMenuItem] = isSelectMode ? [] : PageRowButtons.menuItems(own, page: tab, app: app)
     // A thread's chat in Agents: Archive or Unarchive, and Delete Chat….
     if !isSelectMode, tab.dewPage == .agentThread, let thread = app.library.agentThread(tab: tab.id) {
       let threadItems = AppExtras.appChat?.threadMenuItems(threadID: thread.id, app: app) ?? []

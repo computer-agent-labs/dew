@@ -34,6 +34,8 @@ final class RowInputs {
     var renamingTabID: UUID?
     /// `FullKeyboardAccess.shared.isOn`.
     var keyboardNavigation = false
+    /// The page rows' buttons as the person set them (`ButtonLayout.Place.pageRow`).
+    var pageRow = PageRowLayout()
   }
 
   /// Palette accents read only by rows that draw an accent pill, pair, drag/attach outline, rename or active dots.
@@ -196,6 +198,7 @@ final class RowInputs {
     common.pinnedSectionEnabled = app.preferences.pinnedSectionEnabled
     common.renamingTabID = app.sidebar.renamingTabID
     common.keyboardNavigation = FullKeyboardAccess.shared.isOn
+    common.pageRow = PageRowLayout(app.preferences.buttonLayout)
     let palette = PaletteColors(accent: appPalette.accent, accentAlt: appPalette.accentAlt, neutralPage: appPalette.neutralSelection?.page)
     let frameHighlight = appPalette.frameHighlight
     let pane = Pane(favoriteOpen: app.activeFavorite != nil, splitShowsSide: app.splitScreenShowsSideTab)

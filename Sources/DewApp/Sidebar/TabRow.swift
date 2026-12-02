@@ -12,7 +12,9 @@ import DewCore
 /// the faded icon of a page that isn't loaded, the drag. Hovered: ✓ (Mark as done; its hover strikes the title through
 /// and previews the sub-pages'), and after 0.3 s ⋯ (the page's menu) and the pin (always on a pinned page but one
 /// above its list's line, where it comes with the pointer; at half on a row that isn't active); a sound's speaker and a
-/// popped-out page's way back after them. A middle click closes it.
+/// popped-out page's way back after them. A middle click closes it. ⋯, the pin and ✓ go in the order the person set, or
+/// hide (`ButtonLayout.Place.pageRow`), and the person's own commands come with ⋯, run on this row's page
+/// (`PageRowButtons`); on a narrow row or a pair's, they're at the top of the page's menu.
 ///
 /// Pressed, the pill goes down like a key (0.5 × 1 pt, flat, grey where it had no fill) for at least 0.09 s and springs
 /// back up. The shown page's fill grows with its loading ((x² + 0.3) / 1.3, from 23 %).
@@ -98,6 +100,8 @@ final class TabRow: NSView {
   /// The screen share's mark, which stops it, or "Share this page instead" under the pointer (`ScreenShareRowButtons`).
   private var shareButton: TabActionButton?
   private var miniButton: TabActionButton?
+  /// The person's own buttons (`PageRowButtons`), by command, each made the first time it shows and kept.
+  private var ownButtons: [CommandID: TabActionButton] = [:]
   private var actionTips: [ToolTip] = []
   private var titleTip: ToolTip?
   /// `isLongHovered`: 0.3 s into the hover (⋯ and the pin come).
@@ -302,8 +306,8 @@ final class TabRow: NSView {
     }
   }
 
-  /// The made ones of the hover's actions.
-  private var madeActions: [TabActionButton] { Action.allCases.compactMap { action($0) } }
+  /// The made ones of the hover's actions, the person's own included.
+  private var madeActions: [TabActionButton] { Action.allCases.compactMap { action($0) } + Array(ownButtons.values) }
 
   /// `pageRowButtonHover`: the pointer on one of the row's buttons keeps the page's preview card away (the button's
   /// tooltip has that place).
@@ -333,11 +337,11 @@ final class TabRow: NSView {
       button.opensMenuOnMouseDown = true
       button.action = { [weak self] in
         guard let self, let more = self.moreButton else { return }
-        Menus.menu(TabRowMenu.items(for: self.tab, app: self.app))
+        Menus.menu(TabRowMenu.items(for: self.tab, app: self.app, own: self.menuOwn))
           .popUp(positioning: nil, at: CGPoint(x: 0, y: more.bounds.maxY + 2), in: more)
       }
       // `.opensMenu`: with Dew in the background `dew ui click` lists the menu and `dew ui pick` runs an item.
-      button.opensMenu { [weak self] in self.map { TabRowMenu.items(for: $0.tab, app: $0.app) } ?? [] }
+      button.opensMenu { [weak self] in self.map { TabRowMenu.items(for: $0.tab, app: $0.app, own: $0.menuOwn) } ?? [] }
     case .pin:
       let pin = PinToggle(drawOnly: drawOnly)
       button = pin
@@ -643,6 +647,8 @@ final class TabRow: NSView {
   /// ✓ shows on a hovered row, unpinned and not being renamed; and, without the pointer, on the page row the tour's
   /// Done step or the Mark pages done tip points at (`HintSystem.showsDoneForRow`).
   private var showsDone: Bool {
+    // Hidden by the person (`ButtonLayout.BuiltIn.pageDone`): ⌘W and a middle click still close.
+    guard shown.pageRow.shows(.pageDone) else { return false }
     // A pair's row: on its main page's half only (`PairHalfActions`).
     if pairHalves { return hovered && !(shown.pair?.hoveringSide ?? false) && !shown.pinned }
     return (hovered || shown.tourDone) && !shown.pinned && !shown.renaming
@@ -655,6 +661,9 @@ final class TabRow: NSView {
   /// and on a pinned one: always where nothing else says it's pinned (a page not yet in its place), but above the
   /// hairline only with the pointer, at once: the place says they're pinned (`TabRow.showsPin`).
   private var showsPin: Bool {
+    // Hidden by the person (`ButtonLayout.BuiltIn.pagePin`): gone from the row altogether, a pinned page's mark at rest
+    // too; its place above the line, and its menu's Unpin, still say it's pinned.
+    guard shown.pageRow.shows(.pagePin) else { return false }
     if isLongHovered && hovered, shown.pinned || shown.pinnable { return true }
     guard shown.pinned else { return false }
     return hovered || shown.pinAtRest
@@ -683,42 +692,48 @@ final class TabRow: NSView {
     }
   }
 
-  /// The actions at the pill's end (each a 25 pt box: ⋯, the pin and ✓ sliding in 10 pt and fading on an interactive
-  /// spring, the speaker and the mini-window button growing in, `scale(_:in:animation:)`). Returns the room they take.
-  private func layoutActions(pillRect: CGRect, end: CGFloat) -> CGFloat {
+  /// The actions at the pill's end (each a 25 pt box: ⋯, the pin, ✓ and the person's own sliding in 10 pt and fading on
+  /// an interactive spring, the speaker and the mini-window button growing in, `scale(_:in:animation:)`), ⋯, the pin, ✓
+  /// and the person's own in the order the person set (`PageRowLayout`), the page's state buttons after them. Returns
+  /// the room they take. `titleStart`: where the title starts, for the person's own that fold when it'd be narrow.
+  private func layoutActions(pillRect: CGRect, end: CGFloat, titleStart: CGFloat) -> CGFloat {
     let shown = self.shown
     let renaming = shown.renaming
     let long = isLongHovered && hovered
     // A pair's row: the main page's half's own (`PairHalfActions`), while the pointer is over that half, at once.
     let pair = pairHalves
     let mine = hovered && !(shown.pair?.hoveringSide ?? false)
-    let wanted: [(Action, Bool)] = pair ? [
-      (.more, mine),
-      (.pin, mine && shown.pinned),
-      (.done, showsDone),
-      (.audio, shown.audible || shown.muted),
-      (.share, shown.sharing || shown.shareInstead),
-      (.mini, shown.inMiniWindow),
-    ] : [
-      (.more, long && !renaming),
-      (.pin, showsPin && !renaming),
-      (.done, showsDone),
-      (.audio, (shown.audible || shown.muted) && !renaming),
-      (.share, (shown.sharing || shown.shareInstead) && !renaming),
-      (.mini, shown.inMiniWindow && !renaming),
-    ]
-    // A pair's buttons are their glyphs' own width (`PairHalfActions`' `fixedSize`); the row's are 25 pt each.
-    func boxWidth(_ kind: Action) -> CGFloat {
-      guard pair else { return Metrics.leftIconWidth }
-      switch kind {
-      case .more: return Self.pairButtonWidth("ellipsis")
-      case .pin: return Self.pairButtonWidth("dew.pin.fill")
-      case .done: return Self.pairButtonWidth("checkmark")
-      case .audio: return Self.pairButtonWidth(shown.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-      case .share: return Self.pairButtonWidth(shown.sharing ? ScreenSharePicker.sharingIcon : ScreenSharePicker.shareInsteadIcon)
-      case .mini: return Self.pairButtonWidth("pip")
+    let layout = shown.pageRow
+    // The person's own come with ⋯ (checked only then: each acts on one page and can run here), as many as leave the
+    // title `PageRowButtons.titleRoom` beside Dew's own as they show on hover; the rest, the last-placed first, are in
+    // the page's menu (`menuOwn`). A pair's row has no room: all of them are.
+    let fit = ownFit(end: end, titleStart: titleStart)
+    ownFitCount = fit
+    let ownShows = long && !renaming && !pair && !layout.commands.isEmpty
+    let runnable = ownShows ? PageRowButtons.runnable(layout.commands, app: app) : []
+    let drawnOwn = Set(runnable.prefix(fit))
+    var wanted: [(Slot, Bool)] = []
+    for item in layout.items {
+      switch item {
+      case .builtIn(.pageMenu): wanted.append((.action(.more), pair ? mine : long && !renaming))
+      case .builtIn(.pagePin): wanted.append((.action(.pin), pair ? mine && shown.pinned : showsPin && !renaming))
+      case .builtIn(.pageDone): wanted.append((.action(.done), showsDone))
+      case .command(let id) where drawnOwn.contains(id): wanted.append((.own(id), true))
+      default: break
       }
     }
+    // Made ones that don't show now (hidden since, or folded): they go.
+    for kind in [Action.more, .pin, .done] where !wanted.contains(where: { $0.0 == .action(kind) }) { wanted.append((.action(kind), false)) }
+    for id in ownButtons.keys where !drawnOwn.contains(id) { wanted.append((.own(id), false)) }
+    wanted += pair ? [
+      (.action(.audio), shown.audible || shown.muted),
+      (.action(.share), shown.sharing || shown.shareInstead),
+      (.action(.mini), shown.inMiniWindow),
+    ] : [
+      (.action(.audio), (shown.audible || shown.muted) && !renaming),
+      (.action(.share), (shown.sharing || shown.shareInstead) && !renaming),
+      (.action(.mini), shown.inMiniWindow && !renaming),
+    ]
     let width = wanted.filter(\.1).reduce(0) { $0 + boxWidth($1.0) }
     var x = end - width
     let motion = AnimationPolicy.app(.interactiveSpring())
@@ -731,9 +746,9 @@ final class TabRow: NSView {
     let pinChanged = !firstLayout && laidOutShowsPin != pinShows
     laidOutShowsPin = pinShows
     // An action that shows is made now if it isn't yet; one never shown isn't made, and has nothing to lay out.
-    let items: [(TabActionButton, Bool, CGFloat)] = wanted.compactMap { kind, shows in
-      if shows { return (makeAction(kind, gone: !firstLayout), true, boxWidth(kind)) }
-      return action(kind).map { ($0, false, boxWidth(kind)) }
+    let items: [(TabActionButton, Bool, CGFloat)] = wanted.compactMap { slot, shows in
+      if shows { return (make(slot, gone: !firstLayout), true, boxWidth(slot)) }
+      return button(slot).map { ($0, false, boxWidth(slot)) }
     }
     pinButton?.isOn = shown.pinned
     // The tour's Done step rings this ✓ itself (`.hintAnchor(.practiceDoneButton, of: tab.id)`).
@@ -756,6 +771,16 @@ final class TabRow: NSView {
     shareButton?.setAccessibilityLabel(shown.sharing ? ScreenSharePicker.stopTitle : ScreenSharePicker.shareInsteadTitle)
     shareButton?.setAccessibilityIdentifier(shown.sharing ? "tabRow.screenShare.stop" : "tabRow.screenShare.instead")
     pinButton?.setAccessibilityLabel(shown.pinned ? "Unpin page" : "Pin page")
+    // The person's own that show: their icon as it is now (one they chose since), and `e2eFrame("tabRow.own.<command>.<page>")`.
+    for (id, button) in ownButtons {
+      let frameID = "tabRow.own.\(id.rawValue).\(tab.id.uuidString)"
+      if drawnOwn.contains(id) {
+        button.iconSpec = PageRowButtons.glyph(id, app: app)
+        ViewAnchors.tag(button, frameID)
+      } else {
+        ViewAnchors.untag(button, id: frameID)
+      }
+    }
     for (button, shown, w) in items {
       let id = ObjectIdentifier(button)
       let was = shownActions[id]
@@ -799,6 +824,103 @@ final class TabRow: NSView {
       LayerMotion.set(pinButton.layer!, "opacity", to: pinOpacity, animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
     }
     return width
+  }
+
+  /// One of the row's buttons: one of Dew's (`Action`) or one of the person's commands.
+  private enum Slot: Equatable {
+    case action(Action)
+    case own(CommandID)
+  }
+
+  private func button(_ slot: Slot) -> TabActionButton? {
+    switch slot {
+    case .action(let kind): return action(kind)
+    case .own(let id): return ownButtons[id]
+    }
+  }
+
+  private func make(_ slot: Slot, gone: Bool) -> TabActionButton {
+    switch slot {
+    case .action(let kind): return makeAction(kind, gone: gone)
+    case .own(let id): return makeOwn(id, gone: gone)
+    }
+  }
+
+  /// A button's box: 25 pt on a row; a pair's are their glyphs' own width (`PairHalfActions`' `fixedSize`).
+  private func boxWidth(_ slot: Slot) -> CGFloat {
+    guard pairHalves, case .action(let kind) = slot else { return Metrics.leftIconWidth }
+    let shown = self.shown
+    switch kind {
+    case .more: return Self.pairButtonWidth("ellipsis")
+    case .pin: return Self.pairButtonWidth("dew.pin.fill")
+    case .done: return Self.pairButtonWidth("checkmark")
+    case .audio: return Self.pairButtonWidth(shown.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+    case .share: return Self.pairButtonWidth(shown.sharing ? ScreenSharePicker.sharingIcon : ScreenSharePicker.shareInsteadIcon)
+    case .mini: return Self.pairButtonWidth("pip")
+    }
+  }
+
+  /// How many of the person's own fit beside Dew's own as they show on hover (⋯; the pin on a page that is or can be
+  /// pinned; ✓ on one that isn't pinned) and the page's state buttons, leaving the title `PageRowButtons.titleRoom`.
+  /// Worked out from the row's width alone, hovered or not, so the page's menu (a right-click too) lists the same
+  /// folded ones the hover leaves out. A pair's row: none.
+  private func ownFit(end: CGFloat, titleStart: CGFloat) -> Int {
+    let shown = self.shown
+    guard !pairHalves else { return 0 }
+    let layout = shown.pageRow
+    var dew = 0
+    if layout.shows(.pageMenu) { dew += 1 }
+    if layout.shows(.pagePin), shown.pinned || shown.pinnable { dew += 1 }
+    if layout.shows(.pageDone), !shown.pinned { dew += 1 }
+    if shown.audible || shown.muted { dew += 1 }
+    if shown.sharing || shown.shareInstead { dew += 1 }
+    if shown.inMiniWindow { dew += 1 }
+    let room = end - titleStart - 7 - PageRowButtons.titleRoom - CGFloat(dew) * Metrics.leftIconWidth
+    return max(0, Int((room / Metrics.leftIconWidth).rounded(.down)))
+  }
+
+  /// The person's own that fit at the last layout (`ownFit`).
+  private var ownFitCount = Int.max
+
+  /// The person's own that the page's menu lists first: those that don't fit the row (all of them on a pair's row),
+  /// checked as the menu opens.
+  private var menuOwn: [CommandID] {
+    let commands = shown.pageRow.commands
+    guard !commands.isEmpty else { return [] }
+    return Array(PageRowButtons.runnable(commands, app: app).dropFirst(pairHalves ? 0 : ownFitCount))
+  }
+
+  /// Tests: the person's own the page's menu lists first now (`menuOwn`).
+  var ownInMenuForTesting: [CommandID] { menuOwn }
+
+  /// The person's command `id` as a button on the row, made the first time it shows, as Dew's own are (`makeAction`).
+  private func makeOwn(_ id: CommandID, gone: Bool) -> TabActionButton {
+    if let made = ownButtons[id] { return made }
+    let button = TabActionButton(symbol: "command", drawOnly: drawOnly)
+    button.iconSpec = PageRowButtons.glyph(id, app: app)
+    ownButtons[id] = button
+    button.setAccessibilityLabel(PageRowButtons.title(id, app: app))
+    button.setAccessibilityIdentifier("tabRow.own")
+    button.action = { [weak self] in
+      guard let self else { return }
+      self.ownButtons[id]?.resetHover()
+      PageRowButtons.run(id, on: self.tab, app: self.app)
+    }
+    button.layer?.opacity = 0
+    button.isHidden = true
+    insertControl(button)
+    wrapPageButtonHover(button)
+    if !drawOnly {
+      addTip(slot: false) { [unowned button, unowned self] in
+        ToolTip(on: button, app: self.app, side: .trailing) { [weak self] in self.map { [PageRowButtons.toolTip(id, app: $0.app)] } ?? [] }
+      }
+    }
+    if gone, let layer = button.layer {
+      shownActions[ObjectIdentifier(button)] = false
+      LayerMotion.set(layer, "opacity", to: 0, animation: nil)
+      LayerMotion.replace(layer, "transform.translation.x", to: 10, animation: nil)
+    }
+    return button
   }
 
   /// The pin's showing at the last layout (`showsPin`, the actions' animation key).
@@ -980,7 +1102,7 @@ final class TabRow: NSView {
 
   /// The grip's E2E frame (`tabRow.grip.<id>`) and anchors for the hover's actions.
   private func tagActions() {
-    for view in [moreButton, pinButton, doneButton, gripProbe] as [NSView?] { if let view { ViewAnchors.untag(view) } }
+    for view in [moreButton, pinButton, doneButton, gripProbe] as [NSView?] + ownButtons.values.map({ $0 as NSView? }) { if let view { ViewAnchors.untag(view) } }
     actionsAnchored = false
     tagGrip()
     anchorActions()
@@ -1269,6 +1391,9 @@ final class TabRow: NSView {
     /// A page held over this main page's row's middle would pair with it (`TabDragSession.attachTarget`): the lit dashed
     /// outline (`AttachDropOutline`).
     var attachTarget = false
+    /// The row's buttons as the person set them (`PageRowLayout`); a thread's chat in Agents keeps Dew's own (a chat, not
+    /// a page).
+    var pageRow = PageRowLayout()
 
     /// `tabColor(opaqueAccent: false)` / `(opaqueAccent: true)`: Incognito's pill is neutral white (Ink glass), the
     /// sub-page indicator keeps the accent; hovered, two thirds of the tint (Incognito's stays grey).
@@ -1422,9 +1547,10 @@ final class TabRow: NSView {
         faviconActive = true
       }
       pillPressTracking = TabRow.pillPressTracking || (common?.keyboardNavigation ?? FullKeyboardAccess.shared.isOn)
+      if !isThread { pageRow = common?.pageRow ?? PageRowLayout(app.preferences.buttonLayout) }
       attachTarget = inputs.map { $0.isAttachTarget(tab.id) } ?? (app.sidebar.tabDrag?.attachTarget === tab)
       pair = PairShown(tab: tab, app: app, drawOnly: row.drawOnly, pill: pill, hovered: hovered, space: space,
-                           renamingTabID: common.map(\.renamingTabID),
+                           renamingTabID: common.map(\.renamingTabID), pageRow: pageRow,
                            splitShowsSide: { preview ? workspace?.secondaryTab != nil : row.windowSplitShowsSide })
       // Only subscribe to palette accents / highlight when this row actually renders with them; inactive, unhovered
       // rows with `.none` pill fill draw no palette colour, so Magic colour flips never wake them.
@@ -1894,7 +2020,8 @@ final class TabRow: NSView {
     trackLongHover()
     // A pair's main page's half ends 4 pt before the pill's middle (its tile 2 pt before it).
     let contentEnd = pairHalves ? pillRect.midX - PairTile.gap : pillRect.maxX - Metrics.tabPadding
-    let pinWidth = dragged ? 0 : layoutActions(pillRect: pillRect, end: contentEnd)
+    let pinWidth = dragged ? 0 : layoutActions(pillRect: pillRect, end: contentEnd,
+                                               titleStart: slot.maxX + Metrics.tabPadding + afterWidth)
     for button in madeActions where dragged { button.isHidden = true }
     // The title: 13 pt, 5 pt after the slot; dimmed to 70 % once loaded unless it's the shown page; italic for a page
     // that closes by itself or a new page.
@@ -2621,7 +2748,8 @@ final class TabRow: NSView {
   private func layoutNudge(textX: CGFloat, pillRect: CGRect, end: CGFloat, appearance: NSAppearance) {
     let shown = self.shown
     // A pair's row: the pointer on the main page's half.
-    let shows = hovered && isLongHovered && shown.activeInList && !shown.pinned && !shown.renaming
+    // Hidden by the person (`ButtonLayout.Part.renameHint`): never.
+    let shows = hovered && isLongHovered && shown.activeInList && !shown.pinned && !shown.renaming && !shown.pageRow.hidesRenameHint
       && shown.overriddenTitle == nil && !shown.dragged && !(shown.pair?.hoveringSide ?? false) && !titleStruck
     // Made the first time it shows. Never shown: the title sits in the pill's middle, as beside a hidden one.
     guard shows || self.nudge != nil else {
@@ -2953,7 +3081,7 @@ final class TabRow: NSView {
   /// The page's context menu (`TabRowMenuContent`).
   // Pointer action: page-menu
   override func menu(for event: NSEvent) -> NSMenu? {
-    Menus.menu(TabRowMenu.items(for: tab, app: app))
+    Menus.menu(TabRowMenu.items(for: tab, app: app, own: menuOwn))
   }
 
   // Pointer action: page-double-click, page-command-click, page-shift-click

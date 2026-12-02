@@ -34,6 +34,7 @@ final class ButtonLayoutTests: XCTestCase {
                                                       .builtIn(.agentHub), .builtIn(.create)],
                    "main's bottom row: All workspaces, the recent workspace, Dew's own workspaces in their rank's order, New")
     XCTAssertEqual(prefs.buttonLayout.sidebarActions, [.builtIn(.tidy), .builtIn(.clear)])
+    XCTAssertEqual(prefs.buttonLayout.pageRow, [.builtIn(.pageMenu), .builtIn(.pagePin), .builtIn(.pageDone)], "main's row: ⋯, the pin, ✓")
     XCTAssertTrue(prefs.buttonLayout.removed.isEmpty)
     XCTAssertNil(defaults.object(forKey: Preferences.Keys.buttonLayout), "reading doesn't store anything")
   }
@@ -78,6 +79,54 @@ final class ButtonLayoutTests: XCTestCase {
     XCTAssertFalse(read.sidebar.contains(.builtIn(.lazySearch)), "kept in the newer build's list")
     XCTAssertEqual(read.storage["laterRow"], ["allWorkspaces", "lazySearch"])
     XCTAssertTrue(read.hides(.addFavorites))
+  }
+
+  /// A page row: Dew's ⋯, pin and ✓, and 2 of the person's own, only commands that act on one page. ⋯ doesn't move but
+  /// the others go either side of it; written only when it isn't Dew's own, so a layout from before it goes up as it came.
+  func testAPageRowTakesTwoPageCommandsAroundItsOptions() {
+    var layout = ButtonLayout.standard
+    XCTAssertNil(layout.storage["pageRow"], "Dew's own isn't written")
+    XCTAssertEqual(layout.place(.command(.newPage), in: .pageRow), .notOnePage(.newPage))
+    XCTAssertFalse(layout.add(.focusMode, to: .pageRow))
+    XCTAssertTrue(layout.add(copyLink, to: .pageRow))
+    XCTAssertTrue(layout.add(.renameMainPage, to: .pageRow))
+    XCTAssertFalse(layout.add(.duplicateMainPage, to: .pageRow), "2 of the person's own")
+    XCTAssertEqual(layout.place(.space(0), in: .pageRow, before: .builtIn(.pagePin)), .noSpace(.pageRow))
+    XCTAssertEqual(layout.place(.builtIn(.pageMenu), in: .pageRow, before: .builtIn(.pageDone)), .fixed(.pageMenu))
+    XCTAssertEqual(layout.place(.builtIn(.pagePin), in: .topBar), .home(.pagePin))
+    XCTAssertEqual(layout.place(.builtIn(.pageDone), in: .titleBar), .home(.pageDone))
+    // The pin and one of theirs go before ⋯, which stays where it is (not pushed to the row's start).
+    XCTAssertNil(layout.place(.builtIn(.pagePin), in: .pageRow, before: .builtIn(.pageMenu)))
+    XCTAssertNil(layout.place(.command(copyLink), in: .pageRow, before: .builtIn(.pagePin)))
+    XCTAssertEqual(layout.pageRow, [.command(copyLink), .builtIn(.pagePin), .builtIn(.pageMenu), .builtIn(.pageDone),
+                                    .command(.renameMainPage)])
+    layout.remove(.builtIn(.pageDone), from: .pageRow)
+    layout.set(.renameHint, hidden: true)
+    let stored = layout.storage
+    XCTAssertEqual(stored["pageRow"], ["command:copyLinkMainPage", "pagePin", "pageMenu", "command:renameMainPage"])
+    XCTAssertEqual(ButtonLayout(storage: stored), layout)
+    // A layout from before page rows: theirs is Dew's own. An older build keeps this one's list and names as a newer build's.
+    var before = stored
+    before["pageRow"] = nil
+    before["removed"] = []
+    XCTAssertEqual(ButtonLayout(storage: before)?.pageRow, ButtonLayout.standard.pageRow)
+    let read = ButtonLayout(storage: stored)!
+    XCTAssertTrue(read.hides(.renameHint))
+    XCTAssertEqual(read.storage["removed"]?.sorted(), ["pageDone", "renameHint"])
+  }
+
+  /// Split screen: the side page's title pill shows the person's own title-bar commands that act on one page, in order;
+  /// the window's commands, the built-ins moved there and spaces stay on the main pill; the top bar is one set.
+  func testTheSidePagesPillShowsThePersonsPageCommandsOnly() {
+    var layout = ButtonLayout.standard
+    XCTAssertEqual(layout.sidePillCommands(), [], "Dew's own: nothing more on the side")
+    XCTAssertTrue(layout.add(.renameMainPage, to: .titleBar))
+    XCTAssertTrue(layout.add(.newPage, to: .titleBar))
+    XCTAssertTrue(layout.add(.duplicateMainPage, to: .titleBar))
+    XCTAssertNil(layout.place(.builtIn(.downloads), in: .titleBar))
+    XCTAssertNil(layout.place(.space(0), in: .titleBar, before: .command(.newPage)))
+    XCTAssertEqual(layout.sidePillCommands(), [.renameMainPage, .duplicateMainPage])
+    XCTAssertEqual(layout.sidePillCommands { PageCommands.acts($0) && $0 != .duplicateMainPage }, [.renameMainPage], "only those that run here")
   }
 
   /// A layout from before the recent workspace's button had External links' button: the recent workspace takes its slot,

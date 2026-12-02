@@ -1524,7 +1524,7 @@ extension UISuites {
       let shown = await dew("buttons", "show", "downloads")
       ctx.expect(shown.status == 0 && shown.stdout.contains("Nothing changed"), "already shown: nothing to do", shown.stdout + shown.stderr)
       let bad = await dew("buttons", "add", "Pin", "page", "--in", "menu")
-      ctx.expectEqual(bad.status, 2, "--in takes top, pill, sidebar, sidebar-bottom or sidebar-actions")
+      ctx.expectEqual(bad.status, 2, "--in takes top, pill, sidebar, sidebar-bottom, sidebar-actions or page-row")
       let moved = await dew("buttons", "move", "Focus", "mode", "--in", "pill", "--after", "reload")
       ctx.expect(moved.status == 0 && app.preferences.buttonLayout.titleBar == [.builtIn(.backForward), .builtIn(.reload), .builtIn(.focusMode), .builtIn(.copyLink)],
                  "move into the pill after reload", moved.stderr)
@@ -1761,6 +1761,316 @@ extension UISuites {
           && frame(pinID) == nil && frame(renameID) == nil
       }
       ctx.expect(frame("sidebar.create").map { abs($0.minX - createAtRest.minX) <= 0.5 } ?? false, "New back where it was")
+    }
+
+    // Every page's row (`ButtonLayout.Place.pageRow`): 2 of the person's page commands show on hover with ⋯ and run on
+    // that row's page, a narrow row lists them at the top of its menu, a window command is refused, Dew's ⋯, pin and ✓
+    // hide (a hidden pin takes a pinned page's mark at rest too), the rename hint hides, and a Side page's row does the same.
+    s.test("your buttons: page rows take two of your page commands on hover and run them on their own page; narrow rows fold them into ⋯; Pin, ⋯, ✓ and the rename hint hide",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let saved = app.preferences.buttonLayout
+      let savedWidth = app.layout.leftPanelWidth
+      let savedSection = app.preferences.pinnedSectionForTests
+      ctx.onCleanup {
+        app.preferences.buttonLayout = saved
+        app.layout.leftPanelWidth = savedWidth
+        app.preferences.pinnedSectionForTests = savedSection
+      }
+      app.preferences.buttonLayout = .standard
+      app.layout.leftPanelWidth = 300
+      let t = try await ctx.workspace(d, "Page rows", tree: [("a", []), ("b", []), ("c", [])],
+                                      urls: [try ctx.fixture("/nav/a.html"), try ctx.fixture("/nav/b.html"), try ctx.fixture("/nav/c.html")])
+      try await ctx.clickRow(d, w, t["a"])
+      let a = try ctx.unwrap(UUID(uuidString: t["a"]), "page a"), b = try ctx.unwrap(UUID(uuidString: t["b"]), "page b")
+      let c = try ctx.unwrap(UUID(uuidString: t["c"]), "page c")
+      let commands = DewCommands(appDelegate: delegate)
+      @MainActor func dew(_ argv: String...) async -> (status: Int32, stdout: String, stderr: String) {
+        let response = await commands.handle(DewRequest(argv: argv, cwd: NSTemporaryDirectory(), json: false, client: nil))
+        return (response.exitCode, response.stdout, response.stderr)
+      }
+      @MainActor func row(_ page: UUID) -> TabRow? {
+        var found: TabRow?
+        @MainActor func walk(_ view: NSView) {
+          if found == nil, let row = view as? TabRow, !row.isPreview, row.window === w, row.tab.id == page { found = row }
+          for sub in view.subviews where found == nil { walk(sub) }
+        }
+        if let content = w.contentView { walk(content) }
+        return found
+      }
+      @MainActor func own(_ id: CommandID, _ page: UUID) -> CGRect? { E2EViewFrames.frame("tabRow.own.\(id.rawValue).\(page.uuidString)", in: w) }
+      @MainActor func action(_ name: String, _ page: UUID) -> CGRect? { UIAnchors.frame("tabRow.\(name).\(page.uuidString)", in: w) }
+      @MainActor func hover(_ page: UUID) async throws {
+        let f = try ctx.unwrap(await ctx.rowFrame(d, page.uuidString), "the row's frame")
+        await E2EInput.hover(to: NSPoint(x: f.midX, y: f.midY), in: w)
+      }
+      @MainActor func away() async {
+        let bounds = w.contentView?.bounds ?? .zero
+        await E2EInput.hover(to: NSPoint(x: bounds.maxX - 80, y: bounds.midY), in: w)
+      }
+      let link = CommandID.copyLinkMainPage, duplicate = CommandID.duplicateMainPage
+
+      // Copy link names the title bar's button: on page rows it's the command, and the title bar keeps its own.
+      let added = await dew("buttons", "add", "Copy", "link", "--in", "page-row")
+      ctx.expect(added.status == 0 && added.stdout.hasSuffix("to every page's row"), "Copy link added", added.stdout + added.stderr)
+      ctx.expectEqual(await dew("buttons", "add", "Duplicate", "page", "--in", "page-row").status, 0, "Duplicate page added")
+      ctx.expectEqual(app.preferences.buttonLayout.pageRow.filter { if case .command = $0 { true } else { false } }.count, 2, "two of theirs")
+      ctx.expectEqual(app.preferences.buttonLayout.titleBar, ButtonLayout.standard.titleBar, "the title bar's Copy link stays")
+      let window = await dew("buttons", "add", "Focus", "mode", "--in", "page-row")
+      ctx.expect(window.status == 1 && window.stderr.contains("act on that row's page"), "a window command is refused", window.stderr)
+      let third = await dew("buttons", "add", "Pin", "page", "--in", "page-row")
+      ctx.expect(third.status == 1 && third.stderr.contains("takes 2"), "2 at most", third.stderr)
+
+      // At rest none show; hovered, they come with ⋯, and run on their row's page, whatever page is in front.
+      await away()
+      await ctx.sleep(0.5)
+      ctx.expect(own(link, b) == nil && own(duplicate, b) == nil, "nothing new at rest")
+      try await hover(b)
+      try await ctx.waitUntil("b's own with ⋯ on hover", timeout: 3) { own(link, b) != nil && own(duplicate, b) != nil && action("options", b) != nil }
+      let linkFrame = try ctx.unwrap(own(link, b), "Copy link's button"), more = try ctx.unwrap(action("options", b), "⋯")
+      ctx.expect(abs(linkFrame.midY - more.midY) <= 1 && linkFrame.maxX <= more.minX + 0.5, "on the row's line, before ⋯", "\(linkFrame) \(more)")
+      NSPasteboard.general.clearContents()
+      try await E2EWindowHelpers.click(ctx, "tabRow.own.\(link.rawValue).\(b.uuidString)", in: w)
+      try await ctx.waitUntil("b's address copied", timeout: 3) { NSPasteboard.general.string(forType: .string)?.contains("b.html") == true }
+      ctx.expectEqual(app.mainPaneTab?.id, a, "page a still in front")
+
+      // Narrow: the title keeps its room and the person's own go to the top of ⋯'s menu, in their order.
+      app.layout.leftPanelWidth = LayoutState.minLeftPanelWidth
+      try await hover(b)
+      try await ctx.waitUntil("⋯ on the narrow row, without theirs", timeout: 3) {
+        action("options", b) != nil && own(link, b) == nil && own(duplicate, b) == nil
+      }
+      ctx.expectEqual(row(b)?.ownInMenuForTesting ?? [], [link, duplicate], "⋯'s menu lists them first")
+      let menu = TabRowMenu.items(for: try ctx.unwrap(app.library.tab(withID: b), "page b"), app: app, own: [link, duplicate])
+      ctx.expect(menu.count > 2, "the menu has Dew's items after them")
+      app.layout.leftPanelWidth = 300
+
+      // ⋯ and ✓ hide, and come back.
+      ctx.expectEqual(await dew("buttons", "hide", "Page", "options").stdout, "Hid Page options", "⋯ hidden")
+      ctx.expectEqual(await dew("buttons", "hide", "checkmark").stdout, "Hid Mark as done", "✓ hidden")
+      let moved = await dew("buttons", "move", "Page", "options", "--in", "page-row")
+      ctx.expect(moved.status == 1, "⋯ doesn't move", moved.stderr)
+      try await hover(c)
+      try await ctx.waitUntil("c hovered: theirs, no ⋯ or ✓", timeout: 3) { own(link, c) != nil }
+      await ctx.sleep(0.5)
+      ctx.expect(action("options", c) == nil && action("done", c) == nil, "⋯ and ✓ hidden on hover")
+      ctx.expectEqual(await dew("buttons", "show", "Page", "options").status, 0, "⋯ back")
+      ctx.expectEqual(await dew("buttons", "show", "checkmark").status, 0, "✓ back")
+
+      // Pin hidden: a pinned page's mark at rest goes too (Classic, where the mark is the only cue at rest).
+      app.preferences.pinnedSectionForTests = false
+      env.run(.pinMainPage, target: .page(a))
+      await away()
+      try await ctx.waitUntil("a's pin mark at rest", timeout: 3) { action("lock", a) != nil }
+      ctx.expectEqual(await dew("buttons", "hide", "pin").stdout, "Hid Pin", "Pin hidden")
+      try await ctx.waitUntil("no pin mark", timeout: 3) { action("lock", a) == nil }
+      ctx.expectEqual(app.library.tab(withID: a)?.pinned, true, "still pinned")
+      env.run(.unpinMainPage, target: .page(a))
+      ctx.expectEqual(await dew("buttons", "show", "pin").status, 0, "Pin back")
+      app.preferences.pinnedSectionForTests = savedSection
+
+      // The rename hint: shown on the page in front a moment into its hover, hidden by name.
+      await away()
+      await ctx.sleep(0.8)
+      try await hover(a)
+      try await ctx.waitUntil("the rename hint", timeout: 5) { row(a)?.testState.nudge == true }
+      ctx.expectEqual(await dew("buttons", "hide", "double-click", "to", "rename").stdout, "Hid the rename hint", "hint hidden")
+      await away()
+      try await hover(a)
+      await ctx.sleep(1)
+      ctx.expect(row(a)?.testState.nudge == false, "no hint on a long hover")
+
+      // A Side page's row: the same buttons, run on it.
+      env.run(.sendToSideView, target: .page(c))
+      try await ctx.waitUntil("c on the Side", timeout: 3) { app.library.tab(withID: c)?.displayInSideView == true }
+      // Its row moves under the Side header as the split screen opens: hovered where it settled.
+      await away()
+      await ctx.sleep(1)
+      try await hover(c)
+      try await ctx.waitUntil("c's own on the Side", timeout: 3) { own(link, c) != nil }
+      NSPasteboard.general.clearContents()
+      try await E2EWindowHelpers.click(ctx, "tabRow.own.\(link.rawValue).\(c.uuidString)", in: w)
+      try await ctx.waitUntil("c's address copied", timeout: 3) { NSPasteboard.general.string(forType: .string)?.contains("c.html") == true }
+
+      // Taken off page rows by name, the title bar's Copy link stays; reset puts back Dew's own.
+      ctx.expectEqual(await dew("buttons", "hide", "Copy", "link", "--in", "page-row").status, 0, "off page rows")
+      ctx.expect(!app.preferences.buttonLayout.pageRow.contains(.command(link)) && app.preferences.buttonLayout.titleBar.contains(.builtIn(.copyLink)),
+                 "the title bar's stays")
+      ctx.expectEqual(await dew("buttons", "reset").status, 0, "reset")
+      ctx.expectEqual(app.preferences.buttonLayout, .standard, "Dew's own")
+    }
+
+    // Stills of page rows, main vs this branch: every step is a `dew buttons` line (refused on main, where page rows take
+    // nothing), so main's look is the "before" of each.
+    s.test("your buttons: page rows stills, at rest, hovered, narrow, pinned, the rename hint and a Side row, light and dark",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let saved = app.preferences.buttonLayout
+      let savedWidth = app.layout.leftPanelWidth
+      let savedSection = app.preferences.pinnedSectionForTests
+      ctx.onCleanup {
+        app.preferences.buttonLayout = saved
+        app.layout.leftPanelWidth = savedWidth
+        app.preferences.pinnedSectionForTests = savedSection
+      }
+      app.preferences.buttonLayout = .standard
+      app.layout.leftPanelWidth = 300
+      let t = try await ctx.workspace(d, "Page row stills", tree: [("a", []), ("b", []), ("c", [])],
+                                      urls: [try ctx.fixture("/nav/a.html"), try ctx.fixture("/nav/b.html"), try ctx.fixture("/nav/c.html")])
+      try await ctx.clickRow(d, w, t["a"])
+      let a = try ctx.unwrap(UUID(uuidString: t["a"]), "page a"), b = try ctx.unwrap(UUID(uuidString: t["b"]), "page b")
+      let c = try ctx.unwrap(UUID(uuidString: t["c"]), "page c")
+      let commands = DewCommands(appDelegate: delegate)
+      @MainActor func dew(_ argv: String...) async {
+        _ = await commands.handle(DewRequest(argv: argv, cwd: NSTemporaryDirectory(), json: false, client: nil))
+      }
+      @MainActor func hover(_ page: UUID) async throws {
+        let f = try ctx.unwrap(await ctx.rowFrame(d, page.uuidString), "the row's frame")
+        await E2EInput.hover(to: NSPoint(x: f.midX, y: f.midY), in: w)
+        await ctx.sleep(0.8)
+      }
+      @MainActor func away() async {
+        let bounds = w.contentView?.bounds ?? .zero
+        await E2EInput.hover(to: NSPoint(x: bounds.maxX - 80, y: bounds.midY), in: w)
+        await ctx.sleep(0.5)
+      }
+      await dew("buttons", "add", "Copy", "link", "--in", "page-row")
+      await dew("buttons", "add", "Duplicate", "page", "--in", "page-row")
+      await away()
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "page-row-rest", always: true) { await away() }
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "page-row-hovered", always: true) { try await hover(b) }
+      app.layout.leftPanelWidth = LayoutState.minLeftPanelWidth
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "page-row-narrow", always: true) { try await hover(b) }
+      // ⋯'s menu on the narrow row.
+      try await hover(b)
+      if UIAnchors.frame("tabRow.options.\(b.uuidString)", in: w) != nil {
+        try await E2EWindowHelpers.click(ctx, "tabRow.options.\(b.uuidString)", in: w)
+        await ctx.sleep(0.6)
+        E2EWindowHelpers.captureWithPopovers(ctx, w, "page-row-narrow-menu")
+        E2EInput.pressNow(.escape, in: w)
+        await ctx.sleep(0.4)
+      }
+      app.layout.leftPanelWidth = 300
+      // A pinned page in Classic, its pin shown, then hidden.
+      app.preferences.pinnedSectionForTests = false
+      env.run(.pinMainPage, target: .page(a))
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "page-row-pinned", always: true) { await away() }
+      await dew("buttons", "hide", "pin")
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "page-row-pin-hidden", always: true) { await away() }
+      env.run(.unpinMainPage, target: .page(a))
+      await dew("buttons", "show", "pin")
+      app.preferences.pinnedSectionForTests = savedSection
+      // The rename hint on the page in front, then hidden.
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "page-row-rename-hint", always: true) { await away(); try await hover(a) }
+      await dew("buttons", "hide", "double-click", "to", "rename")
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "page-row-rename-hint-hidden", always: true) { await away(); try await hover(a) }
+      // A Side page's row hovered.
+      env.run(.sendToSideView, target: .page(c))
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "page-row-side", always: true) { try await hover(c) }
+      await dew("buttons", "reset")
+    }
+
+    // Split screen: the side page's title pill shows the person's own title-bar commands that act on one page, each run
+    // on the side page; a window command stays on the main pill; they fold into the side pill's "…".
+    s.test("your buttons: in split screen the side page's title pill shows your page commands and runs them on the side page; the others stay on the main pill",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let panel = app.rightPanel
+      let (saved, frameBefore, wasShowing, wasWidth) = (app.preferences.buttonLayout, w.frame, panel.showing, panel.width)
+      ctx.onCleanup {
+        app.preferences.buttonLayout = saved
+        w.setFrame(frameBefore, display: true)
+        if panel.isShowingOrOpening != wasShowing { app.toggleSplitScreen() }
+        if wasShowing { panel.width = wasWidth }
+      }
+      app.preferences.buttonLayout = .standard
+      let t = try await ctx.workspace(d, "Side pill", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      try await ctx.clickRow(d, w, t["a"])
+      let main = try ctx.unwrap(UUID(uuidString: t["a"]).flatMap { app.library.tab(withID: $0) }, "page a")
+      let workspace = try ctx.unwrap(main.workspace, "workspace")
+      let commands = DewCommands(appDelegate: delegate)
+      @MainActor func dew(_ argv: String...) async -> (status: Int32, stdout: String, stderr: String) {
+        let response = await commands.handle(DewRequest(argv: argv, cwd: NSTemporaryDirectory(), json: false, client: nil))
+        return (response.exitCode, response.stdout, response.stderr)
+      }
+      ctx.expectEqual(await dew("buttons", "add", "Duplicate", "page", "--in", "pill").status, 0, "Duplicate page in the title bar")
+      ctx.expectEqual(await dew("buttons", "add", "New", "page", "--in", "pill").status, 0, "New page in the title bar")
+      let side = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/nav/c.html"), switchToTab: true,
+                                                      displayInSideView: true), "side page")
+      try await ctx.waitUntil("the split screen shows", timeout: 10) { panel.showing }
+      @MainActor func frame(_ id: String) -> CGRect? { E2EViewFrames.frame(id, in: w) }
+      let sideDuplicate = "topbar.side.button.own.\(CommandID.duplicateMainPage.rawValue)"
+      try await ctx.waitUntil("Duplicate page on both pills, New page on the main one only", timeout: 5) {
+        frame(sideDuplicate) != nil && frame("topbar.button.own.\(CommandID.duplicateMainPage.rawValue)") != nil
+          && frame("topbar.button.own.\(CommandID.newPage.rawValue)") != nil
+      }
+      ctx.expect(frame("topbar.side.button.own.\(CommandID.newPage.rawValue)") == nil, "New page acts on the window: not on the side pill")
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "side-pill-own")
+      // A click on the side pill's runs on the side page, whatever page has focus.
+      workspace.liveState.focusedOn = .primary
+      @MainActor func count(_ page: String) -> Int { workspace.tabs.filter { $0.url?.lastPathComponent == page }.count }
+      let (sideBefore, mainBefore) = (count("c.html"), count("a.html"))
+      try await E2EWindowHelpers.click(ctx, sideDuplicate, in: w)
+      try await ctx.waitUntil("the side page duplicated", timeout: 5) { count("c.html") == sideBefore + 1 }
+      ctx.expectEqual(count("a.html"), mainBefore, "not the main page")
+      // Narrow: the side pill keeps its title and folds its own into its "…", which lists them and runs them on its page.
+      var folded = false
+      for width in stride(from: w.frame.width, through: 640, by: -40) {
+        w.setFrame(NSRect(x: frameBefore.minX, y: frameBefore.minY, width: width, height: frameBefore.height), display: true)
+        await ctx.sleep(0.3)
+        if frame(sideDuplicate) == nil, frame("topbar.side.overflow.titleBar") != nil { folded = true; break }
+      }
+      ctx.expect(folded, "folded into the side pill's \u{2026}")
+      if folded {
+        try await E2EWindowHelpers.captureBothAppearances(ctx, w, "side-pill-folded")
+        try await E2EWindowHelpers.click(ctx, "topbar.side.overflow.titleBar", in: w)
+        // The list is a popover: its own window.
+        let (list, row) = try await E2EWindowHelpers.frameInAnyWindow(ctx, "buttonOverflow.command:\(CommandID.duplicateMainPage.rawValue)", timeout: 3)
+        E2EWindowHelpers.captureWithPopovers(ctx, w, "side-pill-folded-list")
+        let before = count("c.html")
+        await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: list, via: .send)
+        try await ctx.waitUntil("the side page duplicated from the list", timeout: 5) { count("c.html") == before + 1 }
+      }
+      _ = side
+    }
+
+    // Stills of split screen's title pills, main vs this branch (every step one main has too).
+    s.test("your buttons: split screen title pills stills with your own buttons, light and dark", requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let panel = app.rightPanel
+      let (saved, frameBefore, wasShowing, wasWidth) = (app.preferences.buttonLayout, w.frame, panel.showing, panel.width)
+      ctx.onCleanup {
+        app.preferences.buttonLayout = saved
+        w.setFrame(frameBefore, display: true)
+        if panel.isShowingOrOpening != wasShowing { app.toggleSplitScreen() }
+        if wasShowing { panel.width = wasWidth }
+      }
+      app.preferences.buttonLayout = .standard
+      let t = try await ctx.workspace(d, "Split stills", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      try await ctx.clickRow(d, w, t["a"])
+      let main = try ctx.unwrap(UUID(uuidString: t["a"]).flatMap { app.library.tab(withID: $0) }, "page a")
+      let workspace = try ctx.unwrap(main.workspace, "workspace")
+      let commands = DewCommands(appDelegate: delegate)
+      for words in [["Duplicate", "page"], ["New", "page"]] {
+        _ = await commands.handle(DewRequest(argv: ["buttons", "add"] + words + ["--in", "pill"], cwd: NSTemporaryDirectory(), json: false, client: nil))
+      }
+      _ = app.actions.createTab(in: workspace, url: try ctx.fixture("/nav/c.html"), switchToTab: true, displayInSideView: true)
+      try await ctx.waitUntil("the split screen shows", timeout: 10) { panel.showing }
+      await ctx.sleep(1)
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "split-pills", always: true)
+      w.setFrame(NSRect(x: frameBefore.minX, y: frameBefore.minY, width: 760, height: frameBefore.height), display: true)
+      await ctx.sleep(1)
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "split-pills-narrow", always: true)
     }
 
     // Customize Buttons offers the sidebar rows' commands to add (Clean up workspace, Tidy, New workspace, Show all

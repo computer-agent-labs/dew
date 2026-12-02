@@ -284,6 +284,8 @@ final class ButtonOverflowList: NSView, NSPopoverDelegate {
   private var colorTag: String?
 
   static let width: CGFloat = 260
+  /// A side page's pill's list: its commands run on that page (`TitlePill.showsPageCommands`), not the one in front.
+  var page: UUID?
 
   init(app: AppState, place: ButtonLayout.Place, items: [ButtonLayout.Item]) {
     self.app = app
@@ -409,7 +411,11 @@ final class ButtonOverflowList: NSView, NSPopoverDelegate {
           let app = self.app
           self.close()
           BarButtons.giveKeyBack(app)
-          BarButtons.run(item, app: app)
+          if let page = self.page, case .command(let id) = item {
+            app.commandSystem?.env.run(id, target: .page(page), source: .button)
+          } else {
+            BarButtons.run(item, app: app)
+          }
         }
         rows.append(row)
       }

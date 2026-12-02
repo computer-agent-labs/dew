@@ -73,12 +73,15 @@ struct PairShown: Equatable {
   var neutralTile: NSColor?
   /// Select mode in the workspace (no rename).
   var selectMode = false
+  /// The page row's buttons as the person set them (`PageRowLayout`, the row's own reading): the side half's ⋯, pin and
+  /// ✓ in that order or hidden, its rename hint hidden; the person's own in its menu.
+  var pageRow = PageRowLayout()
 
   /// Nil without a pair (`TabRow.pairedSide`): a side page's row, Agents, no side page attached, or that side page
   /// dragged out of it. The pairs come from the workspace's facts (`RowSpace.side(of:)`), else the workspace itself.
   @MainActor
   init?(tab: BrowserTab, app: AppState, drawOnly: Bool, pill: TabRowPill, hovered: Bool, space: RowSpace?,
-        renamingTabID: UUID??, splitShowsSide: () -> Bool) {
+        renamingTabID: UUID??, pageRow: PageRowLayout = PageRowLayout(), splitShowsSide: () -> Bool) {
     guard !tab.displayInSideView, let workspace = tab.workspace, !workspace.isAgents else { return nil }
     let attached = space.map { $0.side(of: tab) } ?? workspace.attachedSide(of: tab)
     guard let side = attached, !side.liveState.isDraggedInSidebar else { return nil }
@@ -105,6 +108,7 @@ struct PairShown: Equatable {
       neutralTile = app.palette.neutralSelection?.tile
     }
     selectMode = space.map { !$0.selection.isEmpty } ?? workspace.isSelectMode
+    self.pageRow = pageRow
   }
 }
 
@@ -278,10 +282,17 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
     let renaming = shown.renaming
     // The buttons (`PairHalfActions`): ⋯ and ✓ (a pinned page's pin) while hovered, the speaker and the way back from a
     // mini-window as on its own row; 25 pt each, at the half's end. None while it's renamed.
-    let wanted: [(Kind, Bool)] = [
-      (.more, hovering && !renaming),
-      (.pin, hovering && !renaming && shown.pinned),
-      (.done, hovering && !renaming && !shown.pinned),
+    // ⋯, the pin and ✓ as the person set them (`PageRowLayout`): in their order, or hidden.
+    var wanted: [(Kind, Bool)] = shown.pageRow.items.compactMap { item in
+      switch item {
+      case .builtIn(.pageMenu): return (.more, hovering && !renaming)
+      case .builtIn(.pagePin): return (.pin, hovering && !renaming && shown.pinned)
+      case .builtIn(.pageDone): return (.done, hovering && !renaming && !shown.pinned)
+      default: return nil
+      }
+    }
+    for kind in [Kind.more, .pin, .done] where !wanted.contains(where: { $0.0 == kind }) { wanted.append((kind, false)) }
+    wanted += [
       (.audio, !renaming && (shown.audible || shown.muted)),
       (.share, !renaming && (shown.sharing || hovering && shown.shareInstead)),
       (.mini, !renaming && shown.inMiniWindow),
@@ -357,6 +368,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
     // The nudge: hovered a moment on a side page in front, unpinned, not renaming, without its own name, its title not
     // struck through (its ✓ hovered: the title stays in the middle).
     let nudgeShows = hovering && longHover && shown.inFront && !shown.pinned && !renaming && !shown.named && !struck
+      && !shown.pageRow.hidesRenameHint
     var titleY = h / 2 - th / 2
     if nudgeShows || nudge != nil {
       let nudge = self.nudge ?? makeNudge()
@@ -438,10 +450,10 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
       button.opensMenuOnMouseDown = true
       button.action = { [weak self] in
         guard let self, let more = self.moreButton else { return }
-        Menus.menu(TabRowMenu.items(for: self.side, app: self.app))
+        Menus.menu(TabRowMenu.items(for: self.side, app: self.app, own: PageRowButtons.own(app: self.app)))
           .popUp(positioning: nil, at: CGPoint(x: 0, y: more.bounds.maxY + 2), in: more)
       }
-      button.opensMenu { [weak self] in self.map { TabRowMenu.items(for: $0.side, app: $0.app) } ?? [] }
+      button.opensMenu { [weak self] in self.map { TabRowMenu.items(for: $0.side, app: $0.app, own: PageRowButtons.own(app: $0.app)) } ?? [] }
     case .pin:
       let pin = PinToggle(drawOnly: drawOnly)
       button = pin

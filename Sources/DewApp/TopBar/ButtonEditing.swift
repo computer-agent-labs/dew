@@ -261,6 +261,9 @@ final class ButtonEditing {
     case .already(let place):
       app.toasts.post(Toast(title: "Already in the \(place.title.lowercased())", text: "Drag it from there to move it.",
                             icon: "checkmark.circle", iconColorRole: .failure))
+    case .notOnePage, .noSpace:
+      // Page rows are Dew Agent's and `dew buttons`' only: Customize Buttons never drops there.
+      app.toasts.post(Toast(title: "Page rows take buttons that act on their page", icon: "rectangle.badge.xmark", iconColorRole: .failure))
     }
   }
 
