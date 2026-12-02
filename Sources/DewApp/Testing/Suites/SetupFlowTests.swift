@@ -1119,6 +1119,9 @@ extension DewAccountSuites {
       // The import's copy didn't come: Dew's own installs then.
       extensions.importedAdBlockerDidNotLand(ImportedExtension(id: UBlockOriginLite.id, name: "uBlock Origin Lite"))
       ctx.expect(extensions.defaultInstallers[UBlockOriginLite.id] != nil, "not in: Dew's own installs")
+      // No Set Up with Dew after it: its run would ask to sign in once the cleanup has logged out, a sign-in card over
+      // the next test's setup.
+      setup.setUpWithDew = false
       setup.model.complete()
       try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
       // Import from Browser later, at None: on for the import's copy, Dew's own waiting for it; the copy doesn't come,
