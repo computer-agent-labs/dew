@@ -254,12 +254,12 @@ final class LegacyImportServiceTests: XCTestCase {
     s.workspaces = 1
     s.tabs = 1
     s.historyItems = 1
-    XCTAssertEqual(s.text(logins: 1), "1 workspace, 1 page, 1 history item and 1 login.")
-    XCTAssertEqual(s.text(), "1 workspace, 1 page and 1 history item.", "no logins to bring: not mentioned")
+    XCTAssertEqual(s.text(logins: 1), "1 workspace, 1 page, 1 history item and 1 signed-in site.")
+    XCTAssertEqual(s.text(), "1 workspace, 1 page and 1 history item.", "no signed-in sites to bring: not mentioned")
     s.workspaces = 2
     s.archivedWorkspaces = 1
     s.tabs = 0
     s.historyItems = 12
-    XCTAssertEqual(s.text(logins: 5), "3 workspaces, 0 pages, 12 history items and 5 logins.")
+    XCTAssertEqual(s.text(logins: 5), "3 workspaces, 0 pages, 12 history items and 5 signed-in sites.")
   }
 }

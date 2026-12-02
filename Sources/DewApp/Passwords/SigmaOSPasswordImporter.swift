@@ -22,9 +22,14 @@ enum SigmaOSPasswordImporter {
     var error: String?
   }
 
+  /// Tests inject a result here instead of launching the real helper, so an automated run never reads the Mac's real
+  /// SigmaOS keychain. The flow also refuses to run the real helper outside a production-identity Dew.
+  nonisolated(unsafe) static var testOverride: (@Sendable () async -> Outcome)?
+
   /// Runs the helper and returns what it read. Off the main actor; never throws — a problem comes back in `Outcome.error`.
   static func bringOver() async -> Outcome {
-    await Task.detached(priority: .userInitiated) { run() }.value
+    if let testOverride { return await testOverride() }
+    return await Task.detached(priority: .userInitiated) { run() }.value
   }
 
   // MARK: - Implementation

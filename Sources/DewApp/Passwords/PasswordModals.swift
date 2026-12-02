@@ -406,8 +406,11 @@ final class ImportPasswordsModal: SizedModal {
       colors = PaletteColors(app.palette)
       super.init(frame: .zero)
       addSubview(lead)
-      let sources: [(Source, IconSpec, CGFloat)] = [(.chrome, chromeIcon, ImportPasswordsModal.chromeIconSize), (.safari, .symbol("apple.logo"), 23),
-                                                     (.sigmaos, .symbol("square.and.arrow.down.on.square.fill"), 23), (.other, .symbol("ellipsis"), 23)]
+      var sources: [(Source, IconSpec, CGFloat)] = [(.chrome, chromeIcon, ImportPasswordsModal.chromeIconSize), (.safari, .symbol("apple.logo"), 23)]
+      // SigmaOS reads this Mac's keychain, so it only shows in a run that may touch SigmaOS data (not dev copies or test
+      // runs), the same gate as the "Bring over your SigmaOS data?" offer.
+      if app.backend?.offersSigmaOSData == true { sources.append((.sigmaos, .symbol("square.and.arrow.down.on.square.fill"), 23)) }
+      sources.append((.other, .symbol("ellipsis"), 23))
       for (source, icon, box) in sources {
         let button = SourceButton(app: app, source: source, icon: icon, box: box, cache: cache, accent: colors.accent)
         button.tap = { [weak self] in self?.pick?(source) }

@@ -23,6 +23,10 @@ enum SigmaOSPasswordImportFlow {
 
   private static func run(app: AppState, presentation: Presentation) async {
     guard let passwords = app.passwords else { return }
+    // Dev copies and automated runs must never read the Mac's real SigmaOS keychain (the same rule that keeps the offer
+    // out of them). Only a real, production-identity Dew runs the helper; tests inject a result through
+    // `SigmaOSPasswordImporter.testOverride`.
+    guard SigmaOSPasswordImporter.testOverride != nil || LaunchOptions.isProductionIdentity else { return }
     // One Touch ID sheet before the helper runs, the same gate Dew uses to reveal or export a password. Cancelling backs
     // out: nothing is read.
     guard await passwords.authenticate(reason: "bring your SigmaOS passwords into Dew") else { return }

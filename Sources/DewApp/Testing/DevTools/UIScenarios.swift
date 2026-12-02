@@ -1730,6 +1730,8 @@ enum UIScenarios {
         case .importpasswordssigmaos, .importpasswordssigmaosdark: .sigmaos
         default: .safari
         }
+        // The SigmaOS source only shows in a run that may touch SigmaOS data; turn that on for the capture.
+        if self == .importpasswordssigmaos || self == .importpasswordssigmaosdark { app.backend?.offersSigmaOSData = true }
         app.commandSystem?.env.modals.present(.importView(.passwords), keyboardShortcut: false)
       case .floatingopen, .floatingopendark:
         // The floating sidebar, revealed as a panel over the page (as by the left-edge hover, which would hide it again).
