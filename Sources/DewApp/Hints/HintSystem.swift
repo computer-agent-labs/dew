@@ -990,6 +990,11 @@ final class HintSystem {
       let row = targetApp.map(rowIsOn) ?? true
       return (copy.title, HintCatalogue.workspaceTipBody(row: row, recent: targetApp?.recentWorkspace != nil), [])
     }
+    // Mark pages done with ✓ hidden from page rows: the row's menu, not a ✓ that isn't there.
+    var copy = copy
+    if hint == .markDone, let targetApp, !PageRowLayout(targetApp.preferences.buttonLayout).shows(.pageDone) {
+      copy = HintCatalogue.markDoneWithoutButton
+    }
     let keys = !copy.staticKeys.isEmpty ? copy.staticKeys : (command.flatMap { env?.shortcuts.keycaps(for: shownCommand($0)) } ?? [])
     var title = copy.title
     guard var text = copy.text(hasKey: !keys.isEmpty) else { return nil }

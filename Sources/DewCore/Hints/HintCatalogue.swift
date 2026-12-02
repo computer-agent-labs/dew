@@ -507,6 +507,13 @@ public enum HintCatalogue {
     }
   }
 
+  /// `.markDone`'s words with ✓ hidden from page rows (`ButtonLayout.BuiltIn.pageDone`): the row's menu and the key, no
+  /// ✓, as the tour's Done step says then (`TourScript.copy(_:doneButton:)`).
+  public static let markDoneWithoutButton = HintCopy(
+    icon: "checkmark", title: "Mark pages done",
+    body: "Finished with a page? Mark it done with {keys}, or right-click it and choose Mark as done.",
+    bodyWithoutKey: "Finished with a page? Right-click it and choose Mark as done to clear it from your list.")
+
   /// Column-mode adaptation for `.workspace` tip copy (leads with Junk drawer and Agent hub since the card points below;
   /// with the row on, the bottom bar's first button goes back to the last workspace too).
   public static func workspaceTipBody(row: Bool, recent: Bool = true) -> String {

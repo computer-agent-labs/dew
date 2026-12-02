@@ -1481,6 +1481,14 @@ final class HintEngineTests: XCTestCase {
     XCTAssertTrue(TourScript.copy(.workspaceRow, cohort: .fresh).body.hasPrefix("Give each project its own workspace"))
     XCTAssertEqual(TourScript.copy(.askDew, cohort: .fresh).anchor, .dewAgentButton)
     XCTAssertEqual(TourScript.copy(.done, cohort: .fresh).anchor, .practiceDoneButton)
+    // ✓ hidden from page rows: the Mark pages done tip names the row's menu, never a ✓, within its limit.
+    let tipNoDone = HintCatalogue.markDoneWithoutButton
+    for text in [tipNoDone.text(hasKey: true), tipNoDone.text(hasKey: false)].compactMap({ $0 }) {
+      XCTAssertFalse(text.contains("{done}"), text)
+      XCTAssertTrue(text.contains("Mark as done"), text)
+      XCTAssertLessThanOrEqual(HintCatalogue.plainText(text).count, HintCatalogue.bodyLimit, text)
+    }
+    XCTAssertNotNil(tipNoDone.text(hasKey: false), "it shows without a key too")
     // ✓ hidden from page rows: the card rings the practice row and asks for its menu's Mark as done, or the key.
     let noDone = TourScript.copy(.done, cohort: .fresh, doneButton: false)
     XCTAssertEqual(noDone.anchor, .playgroundPageRow)
