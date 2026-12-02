@@ -234,6 +234,7 @@ final class FaviconLoaderTests: XCTestCase {
       switch await FaviconLoader.fetch(url, store: nil, session: StubNetwork.session()) {
       case .image: XCTAssertTrue(shows, "\(url) \(status)")
       case .unknownToGoogle: XCTAssertFalse(shows, "\(url) \(status)")
+      case .rememberedMiss, .answeredWithoutIcon: XCTFail("\(url) \(status): nothing remembers misses here")
       case .failed(let retry): XCTFail("\(url) \(status): \(retry)")
       }
     }
@@ -259,6 +260,77 @@ final class FaviconLoaderTests: XCTestCase {
     try await waitUntil("its favicon and Google's both answered 404") { icon() == .none }
     XCTAssertEqual(StubNetwork.requestCount, 2)
     XCTAssertEqual(loader.rowIcon(engineImage: nil, faviconURL: nil, pageURL: BrowserTab.newPageURL, isPrivate: false), .none)
+  }
+
+  /// A favorite whose page never gave an icon (Set Up adds them unloaded): its site's own `/favicon.ico` when it's big
+  /// enough for the 18 pt tile, else Set Up's bundled icon, else Google's service (which has only its "G" for Gmail),
+  /// else the small own icon. While its page first loads, only what's on this Mac. The server's answer with no icon is
+  /// remembered for a week (the next launch asks nothing); a failed connection isn't. Colours tell the sources apart: own blue (red 0), bundled
+  /// red 128, Google's red 255.
+  func testAFavoriteWithoutAnIconAsksItsSiteThenSetUpsIconThenGoogle() async throws {
+    enum Source: String { case own, bundled, google }
+    struct Row { let name: String; let own: StubNetwork.Answer; let bundled: Bool; let google: StubNetwork.Answer
+      let shows: Source; let requests: Int
+      /// Its page is first loading (`preferOffline`).
+      var firstLoad = false
+      /// Its own icon is on this Mac already.
+      var stored = false
+      /// Then the next launch: shows the same, asking nothing.
+      var relaunch = false
+      /// Its miss isn't remembered: the next launch asks again.
+      var forgotten = false }
+    let googleG = StubNetwork.Answer.image(FaviconTestImages.png(width: 64, height: 64, red: 1))
+    let rows = [
+      Row(name: "Gmail: its own 32 px icon", own: .image(FaviconTestImages.png(width: 32, height: 32, red: 0)), bundled: true,
+          google: googleG, shows: .own, requests: 1),
+      Row(name: "Calendar: its /favicon.ico is a page", own: .page(status: 200), bundled: true, google: googleG,
+          shows: .bundled, requests: 1),
+      Row(name: "a 16 px own icon is too small", own: .image(FaviconTestImages.png(width: 16, height: 16, red: 0)), bundled: true,
+          google: googleG, shows: .bundled, requests: 1),
+      Row(name: "no own icon, none bundled", own: .page(status: 404), bundled: false, google: googleG, shows: .google, requests: 2),
+      Row(name: "Google has none: the small own icon", own: .image(FaviconTestImages.png(width: 16, height: 16, red: 0)),
+          bundled: false, google: .image(FaviconTestImages.png(width: 16, height: 16), status: 404), shows: .own, requests: 2),
+      Row(name: "first load, nothing on this Mac: Set Up's icon, nothing asked", own: .image(FaviconTestImages.png(width: 32, height: 32, red: 0)),
+          bundled: true, google: googleG, shows: .bundled, requests: 0, firstLoad: true),
+      Row(name: "first load, its own icon on this Mac", own: .page(status: 404), bundled: true, google: googleG, shows: .own,
+          requests: 0, firstLoad: true, stored: true),
+      Row(name: "Calendar at the next launch: its miss remembered", own: .page(status: 200), bundled: true, google: googleG,
+          shows: .bundled, requests: 1, relaunch: true),
+      Row(name: "a captive Wi-Fi's certificate: not remembered", own: .fail(.serverCertificateUntrusted), bundled: true,
+          google: googleG, shows: .bundled, requests: 1, forgotten: true),
+    ]
+    for (n, row) in rows.enumerated() {
+      let answer: (URL) -> StubNetwork.Answer = { $0.path == "/favicon.ico" ? row.own : row.google }
+      StubNetwork.reset(answer)
+      let page = URL(string: "https://app\(n).example.com/mail/u/0/")!
+      let ownURL = URL(string: "https://app\(n).example.com/favicon.ico")!
+      if row.stored { store.save(FaviconTestImages.image(red: 0, green: 0.4, blue: 1), for: ownURL) }
+      let bundled = FaviconTestImages.image(width: 64, height: 64, red: 0.5)
+      func shown(by loader: FaviconLoader, _ what: String) async throws -> Source {
+        loader.bundledIcon = { _ in row.bundled ? bundled : nil }
+        func icon() -> FaviconLoader.RowIcon {
+          loader.rowIcon(engineImage: nil, faviconURL: nil, pageURL: page, isPrivate: false, preferOffline: row.firstLoad, favorite: true)
+        }
+        try await waitUntil(what) { icon() != .loading }
+        let red = try XCTUnwrap(FaviconTestImages.red(of: try XCTUnwrap(icon().image, what)), what)
+        return red < 40 ? .own : red < 200 ? .bundled : .google
+      }
+      let first = try await shown(by: makeLoader(), row.name)
+      XCTAssertEqual(first, row.shows, row.name)
+      XCTAssertEqual(StubNetwork.requestCount, row.requests, row.name)
+      if row.forgotten {
+        let loader = try XCTUnwrap(loaders.last)
+        XCTAssertGreaterThanOrEqual(loader.loadsFinished, 1, row.name)   // shown after its own icon's load finished
+        XCTAssertEqual(loader.missesRemembered, 0, row.name)
+      }
+      guard row.relaunch else { continue }
+      try await waitUntil("\(row.name): its miss written") { store.knownMissing(ownURL) }
+      XCTAssertFalse(store.knownMissing(ownURL, now: Date().addingTimeInterval(8 * 86_400)), "\(row.name): asked again after a week")
+      StubNetwork.reset(answer)
+      let relaunched = try await shown(by: makeLoader(), "\(row.name), relaunched")
+      XCTAssertEqual(relaunched, row.shows, "\(row.name), relaunched")
+      XCTAssertEqual(StubNetwork.requestCount, 0, "\(row.name), relaunched: nothing asked")
+    }
   }
 
   func testDeadSitesAndServerErrorsGetTwoMoreTries() async throws {

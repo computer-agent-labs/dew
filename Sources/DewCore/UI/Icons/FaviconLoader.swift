@@ -29,6 +29,9 @@ public final class FaviconLoader {
     @ObservationIgnored var offline = false
     /// The image is in the disk cache (read from it, or written).
     @ObservationIgnored var onDisk = false
+    /// A final miss is remembered on disk (`FaviconStore.saveMiss`), and a remembered one isn't asked for: a favorite's
+    /// own `/favicon.ico`, which many sites answer with 404 or a page.
+    @ObservationIgnored var remembersMiss = false
     @ObservationIgnored var loading = false
     @ObservationIgnored var attempts = 0
     /// Failed in a way that may pass: tried again when the network changes.
@@ -50,6 +53,12 @@ public final class FaviconLoader {
     /// Apart from other final failures (a cancelled request, a 200 that isn't an image) only for `image(for:)`'s
     /// `googleMisses`.
     case unknownToGoogle
+    /// A final miss remembered on disk (`Entry.remembersMiss`): no icon, final, nothing asked.
+    case rememberedMiss
+    /// The server answered with no icon (404, a page, not an image): final. Only for a fetch that `remembersMiss`
+    /// (`.failed(.never)` otherwise), which remembers it; a connection that failed (a certificate a captive Wi-Fi page
+    /// answers with, a bad response) is `.failed` and isn't remembered.
+    case answeredWithoutIcon
   }
 
   @ObservationIgnored private var entries: [URL: Entry] = [:]
@@ -60,6 +69,8 @@ public final class FaviconLoader {
   @ObservationIgnored var retryDelays = FaviconFetch.retryDelays
   /// Tries that came back, kept or not (tests: a load's end, even one that goes nowhere).
   @ObservationIgnored private(set) var loadsFinished = 0
+  /// Misses kept on disk (`rememberMiss`; tests: decided when a load finishes, before the write lands).
+  @ObservationIgnored private(set) var missesRemembered = 0
   @ObservationIgnored private var pathMonitor: NWPathMonitor?
   @ObservationIgnored private var lastNetworkPath: (online: Bool, interfaces: [String])?
   @ObservationIgnored private var networkRetry: Task<Void, Never>?
@@ -126,8 +137,12 @@ public final class FaviconLoader {
   /// The observable entry for `url`, starting its load the first time. `persist`: what loads from the network may be
   /// written to the disk cache. Callers that can't tell whether the icon belongs to a private workspace leave it false;
   /// any caller asking with true allows it.
-  public func entry(for url: URL, persist: Bool = false) -> Entry {
+  public func entry(for url: URL, persist: Bool = false) -> Entry { entry(for: url, persist: persist, remembersMiss: false) }
+
+  /// `entry(for:persist:)`; `remembersMiss`: its final miss is kept on disk (`Entry.remembersMiss`).
+  func entry(for url: URL, persist: Bool, remembersMiss: Bool) -> Entry {
     if let e = entries[url] {
+      if remembersMiss { e.remembersMiss = true }
       if persist && !e.persist {
         e.persist = true
         if let image = e.image, !e.onDisk { save(image, for: url, entry: e) }
@@ -146,6 +161,7 @@ public final class FaviconLoader {
     }
     let e = insert(url)
     e.persist = persist
+    e.remembersMiss = remembersMiss
     load(url, into: e)
     return e
   }
@@ -191,8 +207,15 @@ public final class FaviconLoader {
   }
 
   /// `rowImage`, telling "still loading" apart from "no icon".
+  ///
+  /// `favorite`: the icon is a favorite's. Before its page has given an icon (one Set Up added is never
+  /// loaded) it asks, in order: the site's own `/favicon.ico` (where Chromium looks for a page that names none), counted
+  /// only when it's big enough for the tile (`favoriteIconCounts`), its miss remembered on disk for a week; the icon Set
+  /// Up's preview shows for a well-known site (`bundledIcon`); Google's service; and last a site icon too small to count.
+  /// Google's service has only its own "G" for Google's apps (Gmail, Calendar), which the favorite would otherwise show.
+  /// Every place showing a favorite (its tile, the top bar, a drag's preview) shows the same icon.
   public func rowIcon(engineImage: NSImage?, faviconURL: URL?, pageURL: URL?, isPrivate: Bool,
-                      preferOffline: Bool = false) -> RowIcon {
+                      preferOffline: Bool = false, favorite: Bool = false) -> RowIcon {
     func state(_ entry: Entry) -> RowIcon {
       if let image = entry.image { return .image(image) }
       return entry.failed ? .none : .loading
@@ -201,9 +224,16 @@ public final class FaviconLoader {
     if isPrivate { return faviconURL.map { state(offlineEntry(for: $0)) } ?? .none }
     if preferOffline {
       if let faviconURL, let image = offlineEntry(for: faviconURL).image { return .image(image) }
-      if let pageURL, Self.supportsPublicSiteFavicon(pageURL), let site = Self.faviconURL(forSite: pageURL),
-         let image = offlineEntry(for: site).image {
-        return .image(image)
+      if let pageURL, Self.supportsPublicSiteFavicon(pageURL), let site = Self.faviconURL(forSite: pageURL) {
+        if favorite {
+          if let ownURL = Self.ownFaviconURL(forSite: pageURL) {
+            let own = offlineEntry(for: ownURL)
+            if own.image == nil, !own.failed { return .loading }   // still read from the disk: not Set Up's icon first
+            if let image = own.image, Self.favoriteIconCounts(image) { return .image(image) }
+          }
+          if let image = bundledIcon(pageURL) { return .image(image) }
+        }
+        if let image = offlineEntry(for: site).image { return .image(image) }
       }
       return .loading
     }
@@ -212,7 +242,41 @@ public final class FaviconLoader {
       guard own == .none else { return own }
     }
     guard let pageURL, Self.supportsPublicSiteFavicon(pageURL), let site = Self.faviconURL(forSite: pageURL) else { return .none }
-    return state(entry(for: site, persist: true))
+    guard favorite, let ownURL = Self.ownFaviconURL(forSite: pageURL) else { return state(entry(for: site, persist: true)) }
+    let own = entry(for: ownURL, persist: true, remembersMiss: true)
+    if own.image == nil, !own.failed { return .loading }
+    if let image = own.image, Self.favoriteIconCounts(image) { return .image(image) }
+    if let image = bundledIcon(pageURL) { return .image(image) }
+    let google = state(entry(for: site, persist: true))
+    if google == .none, let small = own.image { return .image(small) }
+    return google
+  }
+
+  /// The icon Set Up's preview shows for a well-known site's address (`SetupPreviewSpec.bundledFavicon`, the app's
+  /// `signin-fav-<name>` assets), nil for any other. Tests swap it.
+  @ObservationIgnored public var bundledIcon: @MainActor (URL) -> NSImage? = { url in
+    SetupPreviewSpec.bundledFavicon(for: url).flatMap { NSImage(named: "signin-fav-\($0)") }
+  }
+
+  /// A site's own icon where browsers look when a page names none: `/favicon.ico` at its origin.
+  nonisolated static func ownFaviconURL(forSite site: URL) -> URL? {
+    guard var components = URLComponents(url: site, resolvingAgainstBaseURL: false) else { return nil }
+    components.path = "/favicon.ico"
+    components.query = nil
+    components.fragment = nil
+    components.user = nil
+    components.password = nil
+    return components.url
+  }
+
+  /// The favorite tile's icon, in points (`Favorites`): a favorite's own icon is judged at it wherever it's drawn.
+  public nonisolated static let favoriteTileIconSize: CGFloat = 18
+
+  /// A site's own icon counts for a favorite when it has at least ¾ of the pixels its tile's icon has on a Retina
+  /// screen: for the 18 pt icon (36 px) a 32 px one counts, a 16 px one (scaled up more than 2×, blurry) doesn't.
+  nonisolated static func favoriteIconCounts(_ image: NSImage) -> Bool {
+    let pixels = image.representations.map { min($0.pixelsWide, $0.pixelsHigh) }.max() ?? 0
+    return CGFloat(pixels) >= (favoriteTileIconSize * 2 * 0.75).rounded(.up)
   }
 
   /// True for public http(s) hosts that Google's S2 favicon service can resolve (skips loopback/local-only hosts).
@@ -263,7 +327,7 @@ public final class FaviconLoader {
       if googleMisses.count >= limit { googleMisses = [] }
       googleMisses.insert(url)
       return nil
-    case .failed:
+    case .failed, .rememberedMiss, .answeredWithoutIcon:
       return nil
     }
   }
@@ -330,9 +394,9 @@ public final class FaviconLoader {
     e.retry?.cancel()
     e.retry = nil
     let offline = e.offline
-    let store = diskCache, session = offline ? nil : self.session, generation = e.generation
+    let store = diskCache, session = offline ? nil : self.session, generation = e.generation, remembersMiss = e.remembersMiss
     Task.detached(priority: .userInitiated) { [weak self] in
-      let outcome = await Self.fetch(url, store: store, session: session)
+      let outcome = await Self.fetch(url, store: store, session: session, remembersMiss: remembersMiss)
       await self?.finish(outcome, url: url, entry: e, generation: generation, offline: offline)
     }
   }
@@ -356,9 +420,10 @@ public final class FaviconLoader {
       e.attempts = 0
       e.awaitingNetwork = false
       if !fromDisk && e.persist { save(image, for: url, entry: e) }
-    case .failed, .unknownToGoogle:
+    case .failed, .unknownToGoogle, .rememberedMiss, .answeredWithoutIcon:
       let retry: FaviconFetch.Retry = if case .failed(let retry) = outcome { retry } else { .never }
       if e.image == nil { e.failed = true }
+      if case .answeredWithoutIcon = outcome, e.remembersMiss { rememberMiss(url, entry: e) }
       guard retry != .never else {
         e.awaitingNetwork = false
         return
@@ -383,9 +448,17 @@ public final class FaviconLoader {
     Task.detached(priority: .utility) { store.save(image, for: url) }
   }
 
+  /// A final miss of an entry that `remembersMiss`, kept on disk: written from the main actor for this account's data.
+  private func rememberMiss(_ url: URL, entry e: Entry) {
+    guard e.dataEpoch == dataEpoch, let store = diskCache else { return }
+    missesRemembered += 1
+    Task.detached(priority: .utility) { store.saveMiss(for: url) }
+  }
+
   /// One try at `url`: a `data:` URL's bytes, a file, the disk cache (`store`), then the network (none without a
-  /// `session`). Writes nothing.
-  nonisolated static func fetch(_ url: URL, store: FaviconStore?, session: URLSession?) async -> Outcome {
+  /// `session`). `remembersMiss`: a miss the disk cache remembers (`FaviconStore.knownMissing`) asks nothing, and the
+  /// server's answer with no icon is `.answeredWithoutIcon`. Writes nothing.
+  nonisolated static func fetch(_ url: URL, store: FaviconStore?, session: URLSession?, remembersMiss: Bool = false) async -> Outcome {
     switch url.scheme?.lowercased() {
     case "data":
       let image = FaviconFetch.payload(ofDataURL: url).flatMap { IconDecoding.image(from: $0) }
@@ -399,6 +472,7 @@ public final class FaviconLoader {
       return .failed(.never)
     }
     if let (image, _) = store?.load(url) { return .image(image, fromDisk: true) }
+    if remembersMiss, store?.knownMissing(url) == true { return .rememberedMiss }
     guard let session else { return .failed(.never) }
     do {
       let (data, response) = try await session.data(from: url)
@@ -407,7 +481,10 @@ public final class FaviconLoader {
       // shows the Dew mark. Any other image counts, whatever the status (a site's own icon served with an odd one).
       if status == 404, FaviconFetch.isGoogleFallback(url) { return .unknownToGoogle }
       // Decoded once here, off the main thread, at ≤ 96 px (IconDecoding): sites serve icons up to thousands of pixels.
-      guard let image = IconDecoding.image(from: data) else { return .failed(FaviconFetch.retry(afterStatus: status)) }
+      guard let image = IconDecoding.image(from: data) else {
+        let retry = FaviconFetch.retry(afterStatus: status)
+        return remembersMiss && retry == .never ? .answeredWithoutIcon : .failed(retry)
+      }
       return .image(image, fromDisk: false)
     } catch {
       return .failed(FaviconFetch.retry(after: error))

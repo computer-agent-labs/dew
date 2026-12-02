@@ -16,6 +16,9 @@ public struct FaviconStore: Sendable {
   public static let maxCount = 3_000
   /// The same icon stored again within this time doesn't touch the disk.
   public static let restoreInterval: TimeInterval = 86_400
+  /// A site's own icon found missing (`saveMiss`: a favorite's `/favicon.ico` answered 404 or with a page) isn't asked for
+  /// again for this long.
+  public static let missMaxAge: TimeInterval = 7 * 86_400
 
   public init(directory: URL) { self.directory = directory }
 
@@ -28,9 +31,29 @@ public struct FaviconStore: Sendable {
     FaviconFetch.isGoogleFallback(url) ? "google-fallback-2:" + url.absoluteString : url.absoluteString
   }
 
-  public func fileURL(for url: URL) -> URL {
+  public func fileURL(for url: URL) -> URL { file(for: url, extension: "png") }
+
+  /// `url`'s remembered miss (`saveMiss`): an empty file beside where its icon would be.
+  func missFileURL(for url: URL) -> URL { file(for: url, extension: "miss") }
+
+  private func file(for url: URL, extension ext: String) -> URL {
     let digest = SHA256.hash(data: Data(Self.key(for: url).utf8)).map { String(format: "%02x", $0) }.joined()
-    return directory.appendingPathComponent(digest, isDirectory: false).appendingPathExtension("png")
+    return directory.appendingPathComponent(digest, isDirectory: false).appendingPathExtension(ext)
+  }
+
+  /// Remembers that `url` has no icon (a final miss), so the next launches don't ask for it again (`knownMissing`).
+  public func saveMiss(for url: URL, now: Date = Date()) {
+    guard Self.isStorable(url) else { return }
+    let file = missFileURL(for: url)
+    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    guard (try? Data().write(to: file, options: .atomic)) != nil else { return }
+    try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: file.path)
+  }
+
+  /// `url` was found to have no icon less than `missMaxAge` ago.
+  public func knownMissing(_ url: URL, now: Date = Date()) -> Bool {
+    guard Self.isStorable(url), let date = Self.modificationDate(of: missFileURL(for: url)) else { return false }
+    return now.timeIntervalSince(date) < Self.missMaxAge
   }
 
   /// The stored icon for `url` and when it was stored; nil if there is none (or it can't be read).
@@ -55,6 +78,7 @@ public struct FaviconStore: Sendable {
     do {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
       try png.write(to: file, options: .atomic)
+      try? FileManager.default.removeItem(at: missFileURL(for: url))
       return true
     } catch {
       return false
@@ -66,11 +90,18 @@ public struct FaviconStore: Sendable {
     try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: fileURL(for: url).path)
   }
 
-  /// Removes icons stored more than `maxAge` ago, then the oldest ones past `maxCount`. Returns how many it removed.
+  /// Removes icons stored more than `maxAge` ago, then the oldest ones past `maxCount`, and remembered misses past
+  /// `missMaxAge`. Returns how many icons it removed.
   @discardableResult
   public func prune(maxAge: TimeInterval = maxAge, maxCount: Int = maxCount, now: Date = Date()) -> Int {
     guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil,
                                                                     options: .skipsHiddenFiles) else { return 0 }
+    for file in files where file.pathExtension == "miss" {
+      // A remembered miss past its age is asked for again anyway.
+      if now.timeIntervalSince(Self.modificationDate(of: file) ?? .distantPast) > Self.missMaxAge {
+        try? FileManager.default.removeItem(at: file)
+      }
+    }
     let dated = files.filter { $0.pathExtension == "png" }.map { file in
       (file, Self.modificationDate(of: file) ?? .distantPast)
     }.sorted { $0.1 > $1.1 }

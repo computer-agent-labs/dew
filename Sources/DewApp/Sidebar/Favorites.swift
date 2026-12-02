@@ -364,7 +364,7 @@ final class Favorites: NSView {
       layer?.addSublayer(tint)
       layer?.addSublayer(emboss.light)
       favicon.tab = tab
-      favicon.size = 18
+      favicon.size = FaviconLoader.favoriteTileIconSize
       favicon.cornerRadius = 3.8
       addSubview(favicon)
       addSubview(badge)
@@ -406,7 +406,8 @@ final class Favorites: NSView {
       LayerMotion.replace(tint, "backgroundColor", to: fill.cgColor(in: appearance),
                               animation: eases ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil)
       emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true)
-      favicon.frame = CGRect(x: (bounds.width - 18) / 2, y: (bounds.height - 18) / 2, width: 18, height: 18)
+      let icon = FaviconLoader.favoriteTileIconSize
+      favicon.frame = CGRect(x: (bounds.width - icon) / 2, y: (bounds.height - icon) / 2, width: icon, height: icon)
       badge.isHidden = number == nil
       if let number {
         badge.show(number, inCornerOf: bounds)

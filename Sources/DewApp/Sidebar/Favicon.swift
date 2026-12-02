@@ -2,7 +2,8 @@ import AppKit
 import DewCore
 
 /// A page's favicon (`TabFaviconView`, on a layer): the engine's favicon, else the page's favicon URL's, else Google's
-/// S2 service for the site (`FaviconLoader.rowIcon`); a private page asks no server. While it's still looked for,
+/// S2 service for the site (`FaviconLoader.rowIcon`; a favorite's tile asks its site's own `/favicon.ico` and Set Up's
+/// bundled icon before Google's); a private page asks no server. While it's still looked for,
 /// `app.fill` at 10 % (`FaviconPlaceholder`); with none (one of Dew's pages, or a site without one), the Dew mark of
 /// the picked app icon (`DewMarkImage`) in the surface's Light or Dark look. Clipped to a 3.2 pt continuous corner. A
 /// see-through black or white icon on a surface of its own lightness sits on a faint plate 1.5 pt bigger
@@ -134,7 +135,8 @@ final class Favicon: NSView {
       } else {
         icon = FaviconLoader.shared.rowIcon(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url,
                                             isPrivate: tab.isPrivatePage,
-                                            preferOffline: tab.liveState.hasBrowser && tab.liveState.isInitialLoadActive)
+                                            preferOffline: tab.liveState.hasBrowser && tab.liveState.isInitialLoadActive,
+                                            favorite: tab.isFavorite)
       }
       switch icon {
       case .image(let picture): image = picture
