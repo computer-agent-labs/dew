@@ -2854,6 +2854,15 @@ static NSString* DewSiteOfURL(NSURL* url) {
       !_cefBrowser->GetHost()->HasDevTools()) {
     return;
   }
+  // DevTools opening docked: Chrome gives it the keyboard as it shows (⌥⌘J's Console prompt, ⌥⌘I's panel), here in the
+  // ghost, where its view is first. That responder moves with the view and has the keyboard in the page's window, as in
+  // Chrome. Not for the view coming back (the page shown again keeps the keyboard where Dew puts it), nor from a field of
+  // Dew's being typed in.
+  const BOOL opening = view != _dockedDevToolsView;
+  NSResponder* ghostResponder = view.window.firstResponder;
+  NSView* focused = [ghostResponder isKindOfClass:NSView.class] && [(NSView*)ghostResponder isDescendantOf:view]
+                        ? (NSView*)ghostResponder
+                        : nil;
   const NSRect frame = view.frame;
   [view removeFromSuperview];
   view.frame = frame;
@@ -2863,6 +2872,13 @@ static NSString* DewSiteOfURL(NSURL* url) {
     [_container addSubview:view positioned:NSWindowAbove relativeTo:_compositorView];
   }
   _dockedDevToolsView = view;
+  NSWindow* host = _hostView.window;
+  if (opening && focused && _active && host && focused.window == host &&
+      ![host.firstResponder isKindOfClass:NSTextView.class]) {
+    const BOOL took = [host makeFirstResponder:focused];
+    Log("browser %ld: docked DevTools opened, keyboard to %s: %d", (long)_handleIdentifier,
+        NSStringFromClass(focused.class).UTF8String, took);
+  }
   if (++_dockedDevToolsAdoptions <= 5 || _dockedDevToolsAdoptions % 50 == 0) {
     Log("browser %ld: docked DevTools view moved in beside the page (%s; page %s; count=%ld)", (long)_handleIdentifier,
         NSStringFromRect(frame).UTF8String, NSStringFromRect(_webContentsView.frame).UTF8String,

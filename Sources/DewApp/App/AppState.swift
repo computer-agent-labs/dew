@@ -1080,8 +1080,11 @@ final class AppState {
     let switched = focusPassTabID != tab.id
     focusPassTabID = tab.id
     if !switched, let responder = window.firstResponder, extensions?.popupBrowser(containing: responder) != nil { return }
+    let browser = runtime.browser(for: tab)
+    // The page's docked DevTools has the keyboard (⌥⌘J's Console prompt as it opens, a click in it): it's that page's, so
+    // it stays there, as in Chrome.
+    if !switched, let responder = window.firstResponder as? NSView, browser?.dockedDevToolsContains(responder) == true { return }
     SwitchCost.measure("focus.content") {
-      let browser = runtime.browser(for: tab)
       // Automatic: a WebKit page not shown yet takes it at its reveal only if nobody moved the keyboard meanwhile; a page
       // under an engine switch's cover, when it shows (`defersFocus`).
       if !runtime.defersFocus(of: tab, explicit: false, in: window) { browser?.focusContent(unlessMovedFrom: window.firstResponder) }

@@ -539,6 +539,204 @@ extension UISuites {
       ctx.expect(resolver.snapshot(for: w).responder != .devTools, "focus in the page beside it is the page's")
     }
 
+    // DevTools takes the keyboard as ⌥⌘J or ⌥⌘I opens it docked, and in a window of its own it has its right-click menu
+    // and the Edit keys in its Console prompt, Classic and Modern: what Chrome does. The prompt's text runs in the page on
+    // ⏎, so the page's title says what the prompt held. (Docked, the Edit keys and right-click need an engine change.)
+    s.test("devtools dock: ⌥⌘J ⌥⌘I give docked DevTools the keyboard; in a window, right-click and ⌘A ⌘C ⌘X ⌘V ⌘Z ⇧⌘Z ⌘F are DevTools'",
+           timeout: 180, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+      try requireDock(ctx)
+      let (_, w, a, b) = try await page(ctx, "Dock edit keys", n: "dock10")
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.commandSystem, "commands")
+      let env = system.env
+      let tab = try ctx.unwrap(UUID(uuidString: a["page"]).flatMap(app.findTab), "the page's tab")
+      let savedMode = env.settings.settings.shortcutMappingMode
+      let savedClipboard = NSPasteboard.general.string(forType: .string)
+      ctx.onCleanup {
+        if env.settings.settings.shortcutMappingMode != savedMode { env.setMappingMode(savedMode) }
+        tab.liveState.isFinding = false
+        NSPasteboard.general.clearContents()
+        if let savedClipboard { NSPasteboard.general.setString(savedClipboard, forType: .string) }
+      }
+      @MainActor func title() async -> String { (try? await ctx.js(b, "document.title").string) ?? "" }
+      @MainActor func press(_ c: Character, _ m: NSEvent.ModifierFlags = .command, in window: NSWindow) async {
+        await E2EInput.press(c, modifiers: m, in: window)
+        await ctx.sleep(0.15)
+      }
+      @MainActor func counters() -> String {
+        "menu \(system.monitor.menuKeyEquivalents) redispatch \(system.monitor.droppedRedispatches) missed \(system.monitor.missedByMonitors) "
+          + "last command \(env.lastExecutedCommandID?.rawValue ?? "nil") responder \(system.resolver.snapshot(for: NSApp.keyWindow).responder)"
+      }
+      /// ⏎ runs the prompt's text in the page: its title is then `expected`.
+      @MainActor func runs(_ description: String, _ expected: String, in window: NSWindow, required: Bool = false) async throws {
+        await E2EInput.press(.returnKey, in: window)
+        let ran = await ctx.poll(timeout: 4, interval: 0.05) { await title() == expected }
+        let now = await title()
+        if required { try ctx.require(ran, description, "title '\(now)', \(counters())") }
+        else { ctx.expect(ran, description, "title '\(now)', \(counters())") }
+      }
+      /// A right-click at `point` (window coordinates): the titles of the menu it opens (nil: none in 2 s), closed again.
+      @MainActor func rightClickMenu(at point: NSPoint, in window: NSWindow) async -> [String]? {
+        let seen = DevToolsMenuSeen()
+        let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
+          guard let menu = note.object as? NSMenu, menu.supermenu == nil else { return }
+          nonisolated(unsafe) let tracked = menu
+          RunLoop.main.add(Timer(timeInterval: 0.4, repeats: false) { _ in
+            MainActor.assumeIsolated {
+              seen.titles = tracked.items.map { $0.isSeparatorItem ? "—" : $0.title }
+              tracked.cancelTracking()
+            }
+          }, forMode: .common)
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        SyntheticInput.mouse(.rightMouseDown, at: point, in: window, post: true)
+        SyntheticInput.mouse(.rightMouseUp, at: point, in: window, post: true)
+        _ = await ctx.poll(timeout: 2) { seen.titles != nil }
+        await ctx.sleep(0.3)
+        return seen.titles
+      }
+      @MainActor func editKeys(_ place: String, in window: NSWindow) async throws {
+        let label = "\(env.settings.settings.shortcutMappingMode.title), \(place)"
+        let tag = String(place.prefix(1)) + String(env.settings.settings.shortcutMappingMode.title.prefix(1))
+        // Typing reaches the prompt.
+        await ctx.typeKeys("document.title='t\(tag)'", in: window)
+        try await runs("\(label): typed text runs in the Console prompt", "t\(tag)", in: window, required: true)
+        // ⌘A ⌘C copy the prompt's text.
+        NSPasteboard.general.clearContents()
+        await ctx.typeKeys("'c\(tag)'", in: window)
+        await press("a", in: window)
+        await press("c", in: window)
+        let copied = await ctx.poll(timeout: 3, interval: 0.05) { NSPasteboard.general.string(forType: .string) == "'c\(tag)'" }
+        ctx.expect(copied, "\(label): ⌘A ⌘C copy the prompt's text",
+                   "clipboard '\(NSPasteboard.general.string(forType: .string) ?? "nil")', \(counters())")
+        // ⌘A ⌘V replace it with the clipboard's. Chrome's Console refuses pastes on a profile that has run few commands in it
+        // until "allow pasting" is typed (its self-XSS warning): typed here as a person would, harmless once it's off.
+        await press("a", in: window)
+        await press("v", in: window)
+        await press("a", in: window)
+        await ctx.typeKeys("allow pasting", in: window)
+        await E2EInput.press(.returnKey, in: window)
+        await ctx.sleep(0.3)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString("document.title='v\(tag)'", forType: .string)
+        await press("a", in: window)
+        await press("v", in: window)
+        try await runs("\(label): ⌘V pastes into the prompt", "v\(tag)", in: window)
+        // ⌘A ⌘X cut it: on the clipboard, gone from the prompt (⏎ runs nothing, then the next line runs alone).
+        await ctx.typeKeys("document.title='x\(tag)'", in: window)
+        await press("a", in: window)
+        await press("x", in: window)
+        let cut = await ctx.poll(timeout: 3, interval: 0.05) { NSPasteboard.general.string(forType: .string) == "document.title='x\(tag)'" }
+        ctx.expect(cut, "\(label): ⌘X puts the prompt's text on the clipboard",
+                   "clipboard '\(NSPasteboard.general.string(forType: .string) ?? "nil")', \(counters())")
+        await ctx.typeKeys("document.title='y\(tag)'", in: window)
+        try await runs("\(label): ⌘X took the text out of the prompt", "y\(tag)", in: window)
+        // ⌘Z brings deleted text back; ⇧⌘Z takes it out again.
+        let command = env.lastExecutedCommandID
+        await ctx.typeKeys("document.title='z\(tag)'", in: window)
+        await press("a", in: window)
+        await E2EInput.press(.delete, in: window)
+        await ctx.sleep(0.15)
+        await press("z", in: window)
+        try await runs("\(label): ⌘Z undoes the prompt's delete", "z\(tag)", in: window)
+        await ctx.typeKeys("document.title='r\(tag)'", in: window)
+        await press("a", in: window)
+        await E2EInput.press(.delete, in: window)
+        await ctx.sleep(0.15)
+        await press("z", in: window)
+        await press("z", [.command, .shift], in: window)
+        await ctx.typeKeys("document.title='s\(tag)'", in: window)
+        try await runs("\(label): ⇧⌘Z redoes the delete", "s\(tag)", in: window)
+        ctx.expect(env.lastExecutedCommandID == command, "\(label): no Dew command ran (⌘Z isn't Dew's undo)",
+                   env.lastExecutedCommandID?.rawValue ?? "nil")
+        // ⌘F is DevTools' own search, not the page's find bar.
+        await press("f", in: window)
+        await ctx.sleep(0.3)
+        ctx.expect(!tab.liveState.isFinding, "\(label): ⌘F doesn't open the page's find bar", counters())
+        await E2EInput.press(.escape, in: window)
+        await ctx.sleep(0.2)
+      }
+
+      try await ctx.env.ensureForeground(w)
+      for mode in [ShortcutMappingMode.classic, .modern] {
+        if env.settings.settings.shortcutMappingMode != mode { env.setMappingMode(mode) }
+        try await ctx.step("\(mode.title): docked") {
+          ctx.expect(DewEngineBootstrap.setDevToolsDockSide(b, "right"), "docked right")
+          // From the page, as a person would: ⌥⌘J opens the Console docked and ⌥⌘I the inspector, each with the keyboard, as
+          // in Chrome. ⌥⌘J's typing then runs in the Console's prompt with no click.
+          for key in ["⌥⌘J", "⌥⌘I"] {
+            await E2EInput.click(at: b.view.convert(NSPoint(x: b.view.bounds.midX, y: b.view.bounds.midY), to: nil), in: w)
+            try await ctx.waitUntil("\(key): the page has the keyboard first", timeout: 3, poll: 0.05) {
+              system.resolver.snapshot(for: w).responder == .webContent(.primary)
+            }
+            await E2EInput.press(key == "⌥⌘J" ? "j" : "i", modifiers: [.command, .option], in: w)
+            try await ctx.waitUntil("\(key) opens DevTools docked", timeout: 8, poll: 0.05) { DewEngineBootstrap.devToolsDockFrames(b)?.devTools != nil }
+            let took = await ctx.poll(timeout: 3, interval: 0.05) { system.resolver.snapshot(for: w).responder == .devTools }
+            ctx.expect(took, "\(mode.title): \(key) gives docked DevTools the keyboard", counters())
+            if key == "⌥⌘J" {
+              await ctx.sleep(1.5)   // the Console's prompt is up
+              let tag = "j" + String(mode.title.prefix(1))
+              await ctx.typeKeys("document.title='\(tag)'", in: w)
+              try await runs("\(mode.title): after ⌥⌘J, typing runs in the Console's prompt", tag, in: w)
+              ctx.capture(w, "docked-console-\(mode.title)")
+            }
+            DewEngineBootstrap.closeDevTools(b)
+            _ = await ctx.poll(timeout: 5) { DewEngineBootstrap.diagnostics(b)["devToolsOpen"] as? Bool == false }
+            await ctx.sleep(1)
+          }
+        }
+        try await ctx.step("\(mode.title): in a window") {
+          ctx.expect(DewEngineBootstrap.setDevToolsDockSide(b, "undocked"), "undocked")
+          let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+          b.showDevToolsConsole()
+          var window: NSWindow?
+          try await ctx.waitUntil("the Console opens in a window", timeout: 8, poll: 0.1) {
+            window = NSApp.windows.first { !before.contains(ObjectIdentifier($0)) && $0.isVisible && $0.frame.width > 200 }
+            return window != nil
+          }
+          let tools = try ctx.unwrap(window, "DevTools' window")
+          ctx.onCleanup { if tools.isVisible { tools.close() } }
+          try await ctx.env.ensureForeground(tools)
+          await ctx.sleep(2)
+          let content = try ctx.unwrap(tools.contentView, "its view")
+          await E2EInput.click(at: content.convert(NSPoint(x: content.bounds.midX, y: content.isFlipped ? content.bounds.maxY - 40 : 40), to: nil),
+                               in: tools)
+          await ctx.sleep(0.5)
+          ctx.capture(tools, "window-console-\(mode.title)")
+          let inWindow = content.convert(NSPoint(x: content.bounds.midX, y: content.isFlipped ? content.bounds.maxY - 60 : 60), to: nil)
+          let titles = await rightClickMenu(at: inWindow, in: tools)
+          ctx.log("\(mode.title) window right-click: \(titles.map { $0.joined(separator: " | ") } ?? "no menu")")
+          ctx.expect(titles?.isEmpty == false, "\(mode.title): a right-click in DevTools' window shows its menu")
+          // A selection's menu has none of the items Dew removes from a page's (Search for…, Go to…, which open Chrome's
+          // own tabs). ⌘K clears the Console, so its prompt is the first line; text typed there is selected with ⌘A.
+          await E2EInput.click(at: inWindow, in: tools)
+          await press("k", in: tools)
+          await ctx.sleep(0.5)
+          let promptLine = NSPoint(x: 60, y: tools.frame.height - 98)
+          for text in ["devtools selection words", "https://example.com/"] {
+            await ctx.typeKeys(text, in: tools)
+            await press("a", in: tools)
+            let selected = await rightClickMenu(at: promptLine, in: tools) ?? []
+            ctx.log("\(mode.title) window right-click on '\(text)' selected: \(selected.joined(separator: " | "))")
+            ctx.expect(selected.contains { $0.contains(text) }, "\(mode.title): the menu is for the selected '\(text)'",
+                       selected.joined(separator: " | "))
+            ctx.expect(!selected.contains { $0.hasPrefix("Search ") || $0.hasPrefix("Go to") },
+                       "\(mode.title): DevTools' menu on '\(text)' has no Search for… or Go to…", selected.joined(separator: " | "))
+            await press("a", in: tools)
+            await E2EInput.press(.delete, in: tools)
+            await ctx.sleep(0.2)
+          }
+          await E2EInput.click(at: inWindow, in: tools)
+          await ctx.sleep(0.3)
+          try await editKeys("window", in: tools)
+          tools.performClose(nil)
+          _ = await ctx.poll(timeout: 5) { DewEngineBootstrap.diagnostics(b)["devToolsOpen"] as? Bool == false }
+          await ctx.sleep(1)
+          try await ctx.env.ensureForeground(w)
+        }
+      }
+    }
+
     // ⌥⌘I toggles. Show inspector is Chrome's ⌥⌘I (`IDC_DEV_TOOLS`): it opens DevTools, closes it when it's docked, and
     // brings an undocked window forward.
     s.test("devtools dock: ⌥⌘I closes docked DevTools and opens it again; an undocked window comes forward, as in Chrome",
@@ -805,3 +1003,5 @@ extension UISuites {
     return try ctx.unwrap(ok ? docked : nil, "DevTools docked \(side) of the page")
   }
 }
+
+@MainActor private final class DevToolsMenuSeen { var titles: [String]? }

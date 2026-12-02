@@ -1118,6 +1118,12 @@ void Client::OnBeforeContextMenu(CefRefPtr<CefBrowser> browser,
                                  CefRefPtr<CefFrame> frame,
                                  CefRefPtr<CefContextMenuParams> params,
                                  CefRefPtr<CefMenuModel> model) {
+  // DevTools in a window of its own: Chrome's menu for it, without the items Dew has no place for (Search for…, Go to…
+  // on a selection would open Chrome's own tabs and windows). No page of Dew's adds to it.
+  if (kind_ == Kind::kDevTools) {
+    RemoveUnsupportedItems(model);
+    return;
+  }
   DewBrowser* b = Resolve(browser);
   if (!b) {
     return;
@@ -1204,6 +1210,11 @@ bool Client::RunContextMenu(CefRefPtr<CefBrowser> browser,
                             CefRefPtr<CefContextMenuParams> params,
                             CefRefPtr<CefMenuModel> model,
                             CefRefPtr<CefRunContextMenuCallback> callback) {
+  // DevTools in a window of its own: its own menu (Copy, Edit as HTML, Store as global variable…), shown by Chrome in
+  // that window as in Chrome. No page of Dew's is there to take it.
+  if (kind_ == Kind::kDevTools) {
+    return false;
+  }
   DewBrowser* b = Resolve(browser);
   if (!b || model->GetCount() == 0) {
     callback->Cancel();
