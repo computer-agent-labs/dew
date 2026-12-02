@@ -106,13 +106,6 @@ public struct DewAPIClient: Sendable {
     _ = try await send(r)
   }
 
-  // MARK: Billing (each answers 404 `billing_off` while billing is off for the account)
-
-
-
-
-
-
   // MARK: Plumbing
 
   public func request(_ method: String, _ path: String, token: String? = nil, body: Data? = nil) -> URLRequest {

@@ -69,8 +69,9 @@ public enum DewAPIError: Error, Equatable, LocalizedError, Sendable {
   /// The server's `ai_history`: the model's provider refused the chat's own history (thinking it made, replayed where it
   /// no longer holds). Asking again sends the same history, so only a new chat goes on.
   case aiHistory
-  /// The server's `ai_busy`: the model's provider was busy or failing, after the server's own quick retries; asked again
-  /// later (`retryAfter`, seconds, the server's `Retry-After`) it may answer. Never a day's limit (`daily_limit`).
+  /// The server's `ai_busy`: the model's provider was busy or failing, after the server's own quick retries, or the
+  /// account's running requests hold the rest of its day; asked again later (`retryAfter`, seconds, the server's
+  /// `Retry-After`) it may answer. Never a day's limit (`daily_limit`).
   case aiBusy(retryAfter: TimeInterval?)
   /// The server's 402 `out_of_credits` (billing on for the account): Dew's models are stopped until
   /// the credits come back (`resetsAt`), more are bought, or the plan changes. Never for a coding agent's own sign-in.
