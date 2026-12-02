@@ -218,9 +218,10 @@ public final class PasswordsController {
       guard let pageHost = SiteMatching.host(of: mainFrameURL(tabID)), SiteMatching.samePasswordSite(pageHost, frameHost) else { return true }
       cancelHide(tabID)
       let isCode = field == .code
-      // A code field: the site's logins with a one-time code; none, and no list (there's nothing to import for it).
+      // The list opens only with something to offer: the site's logins (a code field: those with a one-time code). With
+      // none, nothing, as in Chrome and Safari; the title-bar key button still opens every login and Import.
       let credentials = isCode ? credentials(forPageHost: frameHost).filter(hasOneTimeCode) : credentials(forPageHost: frameHost, typedUsername: typed)
-      guard !credentials.isEmpty || (!importedPasswords && !isCode) else {
+      guard !credentials.isEmpty else {
         hide(tabID: tabID, token: token)
         return true
       }

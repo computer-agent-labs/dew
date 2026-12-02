@@ -73,18 +73,24 @@ final class PasswordsControllerTests: XCTestCase {
     XCTAssertEqual(actions.last, .moreCredentials(host: "github.com", typedUsername: ""))
   }
 
-  func testImportRowUntilPasswordsWereImported() throws {
-    let controller = makeController([], imported: false)
+  /// The list opens only with the site's logins in it: a site with none opens nothing, imported
+  /// or not (it used to open with "More Passwords" and the import row alone). With logins, the import row until the first
+  /// import.
+  func testListOnlyWithTheSitesLoginsAndTheImportRowUntilPasswordsWereImported() throws {
+    for imported in [false, true] {
+      let elsewhere = makeController([(SavedCredential(host: "gitlab.com", username: "octo"), "hunter2")], imported: imported)
+      focus(elsewhere)
+      XCTAssertNil(elsewhere.suggestions[tab], "no logins for the site, imported \(imported): no list")
+    }
+
+    let controller = makeController(imported: false)
     focus(controller)
     let suggestion = try XCTUnwrap(controller.suggestions[tab])
+    XCTAssertTrue(suggestion.visible)
     XCTAssertTrue(suggestion.showsImportRow)
-    XCTAssertEqual(suggestion.rowCount, 2)
-    controller.selectRow(tabID: tab, index: 1)
+    XCTAssertEqual(suggestion.rowCount, 3, "the login, More Passwords, the import row")
+    controller.selectRow(tabID: tab, index: 2)
     XCTAssertEqual(actions, [.importPasswords])
-
-    let imported = makeController([], imported: true)
-    focus(imported)
-    XCTAssertNil(imported.suggestions[tab], "nothing to suggest")
   }
 
   func testCrossSiteFramesGetNothing() {

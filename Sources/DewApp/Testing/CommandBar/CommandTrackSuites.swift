@@ -1365,6 +1365,89 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
 
+      // Like Chrome, Safari and Arc: the list under a login field opens on its own only for a site Dew has logins for.
+      // With none, the field shows nothing; the title-bar key button still opens Settings › Passwords (every login, to
+      // copy, and Import). Background: the field is focused by script, the key button's action called.
+      s.test("passwords: a login field on a site with no saved logins opens no list; the key button opens Settings › Passwords",
+             timeout: 90, requires: web) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let passwords = try ctx.unwrap(system.passwords, "PasswordsSystem wired")
+        try ctx.require(PasswordsSystem.usesTestStore, "E2E uses the in-memory password store (never the Keychain)")
+        if let extensions = system.extensions, extensions.currentPasswordManager != ExtensionDefaults.builtIn {
+          extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+        }
+        try await ctx.waitUntil("Dew is the default password manager", timeout: 3) { passwords.controller.isActive }
+        let url = try ctx.fixture("/passwords/login.html")
+        let host = try ctx.unwrap(url.host(), "fixture host")
+        // Never imported (the import row's case), and a login saved for another site only.
+        let imported = passwords.importedPasswords
+        passwords.importedPasswords = false
+        for c in passwords.controller.credentials(forPageHost: host) { try? passwords.controller.store.delete(host: c.host, username: c.username) }
+        try passwords.controller.store.save(host: "other-site.example", username: "e2e-elsewhere", password: "e2e-pass-9", label: "")
+        passwords.controller.storeDidChange()
+        ctx.onCleanup {
+          passwords.importedPasswords = imported
+          try? passwords.controller.store.delete(host: "other-site.example", username: "e2e-elsewhere")
+          try? passwords.controller.store.delete(host: host, username: "e2e-here")
+          passwords.controller.storeDidChange()
+        }
+        let tabID = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+        let tab = try ctx.unwrap(UUID(uuidString: tabID), "tab id")
+        ctx.onCleanup { await d.e2eCloseTab(id: tabID) }
+        try await ctx.waitUntil("login page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+        let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser")
+        try await ctx.waitForJS(browser, "window.__ready === true && !!document.getElementById('u')", timeout: 15)
+        try await ctx.waitUntil("fields message", timeout: 10) { passwords.controller.tabsWithLoginFields.contains(tab) }
+        let focusUsername = "(function(){ var u = document.getElementById('u'); u.focus(); u.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); return true; })()"
+        // The page's focus messages, counted once the app has handled them: "no list" is checked only after one arrived.
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let forward = app.runtime.onScriptMessage
+        var focusesHandled = 0
+        app.runtime.onScriptMessage = { name, body, origin, isMainFrame, id in
+          forward?(name, body, origin, isMainFrame, id)
+          if name == PasswordsPageScript.messageName, id == tab,
+             let object = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any], object["type"] as? String == "focus" {
+            focusesHandled += 1
+          }
+        }
+        ctx.onCleanup { app.runtime.onScriptMessage = forward }
+
+        try await ctx.step("no logins for the site: focusing the username shows no list") {
+          let before = focusesHandled
+          _ = try await ctx.js(browser, focusUsername)
+          try await ctx.waitUntil("the username's focus handled", timeout: 5) { focusesHandled > before }
+          ctx.capture(w, "passwords-no-logins-field")
+          ctx.expect(passwords.controller.suggestions[tab]?.visible != true, "no list on a site with no saved logins",
+                     "\(passwords.controller.suggestions[tab]?.rowCount ?? 0) rows")
+        }
+
+        try await ctx.step("the key button opens Settings › Passwords, whichever section was open last") {
+          ctx.expect(passwords.showsKeyButton(tabID: tab), "title-bar key button shown")
+          system.env.autofillSection = .addresses
+          passwords.keyButtonAction(tabID: tab)
+          try await ctx.waitUntil("Settings", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "accountPreferences" }
+          await ctx.sleep(0.8)
+          ctx.capture(w, "passwords-no-logins-key-button")
+          ctx.expectEqual(system.env.autofillSection, .passwords, "on Passwords")
+          system.env.modals.dismiss()
+          try await ctx.waitUntil("Settings closed", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == nil }
+        }
+
+        try await ctx.step("a login for the site: the list opens with it, More Passwords and the import row") {
+          try passwords.controller.store.save(host: host, username: "e2e-here", password: "e2e-pass-8", label: "")
+          passwords.controller.storeDidChange()
+          _ = try await ctx.js(browser, "(document.activeElement && document.activeElement.blur(), true)")
+          _ = try await ctx.js(browser, focusUsername)
+          try await ctx.waitUntil("suggestions visible", timeout: 10) { passwords.controller.suggestions[tab]?.visible == true }
+          let suggestion = try ctx.unwrap(passwords.controller.suggestions[tab], "suggestion")
+          ctx.expectEqual(suggestion.credentials.map(\.username), ["e2e-here"], "the site's login")
+          ctx.expect(suggestion.showsImportRow, "the import row, until the first import")
+          await ctx.sleep(0.5)
+          ctx.capture(w, "passwords-site-logins-field")
+        }
+      }
+
       s.test("extensions: manager tile, pin / unpin round trip, the popup hangs from its icon and acts on the page's tab", timeout: 120,
              requires: web) { ctx in
         let (d, w, _) = try await ctx.commandTrackShell()

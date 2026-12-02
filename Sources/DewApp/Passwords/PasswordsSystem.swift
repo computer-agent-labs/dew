@@ -199,6 +199,8 @@ final class PasswordsSystem {
     if let host = SiteMatching.host(of: controller.mainFrameURL(tabID)), !controller.credentials(forPageHost: host).isEmpty {
       env.modals.present(.viewCredentials(host: host, username: nil, action: fillAction(for: tabID)), keyboardShortcut: false)
     } else {
+      // Passwords, whichever section (Addresses, Cards) was open last.
+      env.autofillSection = .passwords
       env.modals.present(.accountPreferences(.passwordManager), keyboardShortcut: false)
     }
   }
