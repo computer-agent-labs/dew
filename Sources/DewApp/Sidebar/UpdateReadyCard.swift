@@ -399,7 +399,7 @@ final class UpdateReadyCard: NSView {
 
   init(app: AppState) {
     self.app = app
-    state = app.services.updateCardState
+    state = app.updateCardState
     background = EmbossedCard(app: app)
     button = RestartButton(app: app)
     super.init(frame: .zero)
@@ -427,9 +427,9 @@ final class UpdateReadyCard: NSView {
     setAccessibilityIdentifier("sidebar.updateReady")
     ViewAnchors.tag(self, "sidebar.updateReady")
     show(state)
-    observation = StateObservation(value: { [weak app] in app?.services.updateCardState ?? .ready }, changed: { [weak self] _ in
+    observation = StateObservation(value: { [weak app] in app?.updateCardState ?? .ready }, changed: { [weak self] _ in
       guard let self else { return }
-      self.show(self.app.services.updateCardState)
+      self.show(self.app.updateCardState)
     })
     // Brought into sight for Check for updates: Update ready's icon plays again.
     revealObservation = StateObservation(value: { [weak app] in app?.services.updateCardReveals ?? 0 }, changed: { [weak self] _ in

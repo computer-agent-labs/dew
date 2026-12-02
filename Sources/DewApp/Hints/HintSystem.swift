@@ -735,7 +735,7 @@ final class HintSystem {
     if askDewOn { context.flags.insert(.askDewOn) }
     if services.backend?.ai.isOn(.previews) == true { context.flags.insert(.previewsOn) }
     if app.nowPlaying.card != nil { context.flags.insert(.mediaCardVisible) }
-    if !(NSApp.keyWindow is MiniWindow), app.layout.showLeftPanel, app.crashNote == nil, app.readyUpdateVersion == nil, app.services.updateCardState == .ready {
+    if !(NSApp.keyWindow is MiniWindow), app.layout.showLeftPanel, app.crashNote == nil, !app.showsUpdateCard {
       context.flags.insert(.sidebarFooterFree)
     }
     if AppExtras.hints?.agentQuestionWaiting == true { context.flags.insert(.agentQuestionWaiting) }
@@ -846,16 +846,14 @@ final class HintSystem {
       if hasStake {
         _ = keyApp?.layout.sidebarVisible
         _ = keyApp?.layout.showLeftPanel
-        _ = keyApp?.readyUpdateVersion
-        _ = keyApp?.services.updateCardState
+        _ = keyApp?.showsUpdateCard
         _ = keyApp?.crashNote
         _ = services?.windows.active
       }
       if let compact {
         _ = compact.app?.isClosed
         _ = compact.app?.layout.showLeftPanel
-        _ = compact.app?.readyUpdateVersion
-        _ = compact.app?.services.updateCardState
+        _ = compact.app?.showsUpdateCard
         _ = compact.app?.crashNote
       }
       // The Folder card points at a specific row: another page or workspace coming to the front is heard too.
@@ -885,7 +883,7 @@ final class HintSystem {
     if let compact {
       let owner = compact.app
       if owner == nil || owner?.isClosed == true || owner !== keyApp || owner?.layout.showLeftPanel != true
-          || owner.map({ $0.readyUpdateVersion != nil || $0.services.updateCardState != .ready }) == true || owner?.crashNote != nil {
+          || owner?.showsUpdateCard == true || owner?.crashNote != nil {
         endCompact(.withdrawn)
       }
     }
@@ -1274,7 +1272,7 @@ final class HintSystem {
   private func presentCompact(token: Int, hint: HintID, icon: String, title: String, text: String, keys: [String], in app: AppState) {
     // Only in a main window whose sidebar is open and free of higher-priority footer cards (crash note or update card).
     guard !(NSApp.keyWindow is MiniWindow), let window = app.window, app.layout.showLeftPanel,
-          app.crashNote == nil, app.readyUpdateVersion == nil, app.services.updateCardState == .ready else {
+          app.crashNote == nil, !app.showsUpdateCard else {
       return send(.notPresented(token: token))
     }
     compact = Compact(token: token, hint: hint, app: app, shownAt: now)
