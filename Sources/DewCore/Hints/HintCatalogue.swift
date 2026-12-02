@@ -676,6 +676,7 @@ public enum TourScript {
     return all.filter { pinned || $0.2 != .sidebarPinned }
   }
 
+  /// `doneButton`: page rows show their ✓ (the person didn't hide it); without it the Done step asks for the row's menu.
   /// `setup`: what Set Up with Dew would sort, for its card ("your 214 pages and 1,300 bookmarks"). `setupRun`:
   /// onboarding's setup that ran during the tour, as its card shows it. `setupWaits`: the person chose to see that
   /// setup later: the last card says where it is.
@@ -684,7 +685,7 @@ public enum TourScript {
                           hasPracticePages: Bool = true, awayInQuick: Bool = false, backButton: Bool = false,
                           quickInOtherWindow: Bool = false, otherLocalWorkspace: Bool = false,
                           newChat: Bool = false, setupRun: TourSetupCard? = nil, setupWaits: Bool = false,
-                          list: Bool = false) -> TourCopy {
+                          list: Bool = false, doneButton: Bool = true) -> TourCopy {
     let availability = dewAgentAvailability ?? (dewAgent ? .ready(panelOpen: false) : .unavailable)
     let dewAgentReady: Bool = { if case .ready = availability { true } else { false } }()
     switch step {
@@ -702,6 +703,14 @@ public enum TourScript {
                       inLazySearch: "Type “page two” and pick it", command: .lazySearch, anchor: .lazySearchButton)
     case .done:
       let what = "When you finish a page, mark it as done to take it off your list."
+      // ✓ hidden from page rows (`ButtonLayout.BuiltIn.pageDone`): the card rings the practice row, whose menu still has
+      // Mark as done, as it rings the row of a pinned page that has no ✓.
+      guard doneButton else {
+        return TourCopy(subtitle: "", title: "Done",
+                        body: "\(what) Press {keys}, or right-click it and choose Mark as done.",
+                        bodyWithoutKey: "\(what) Right-click it and choose Mark as done.",
+                        command: .doneMainPage, anchor: .playgroundPageRow)
+      }
       return TourCopy(subtitle: "", title: "Done",
                       body: "\(what) Press {keys}, or click its {done}.", bodyWithoutKey: "\(what) Click its {done}.",
                       bodyWithoutControl: "\(what) Click its {done}.",

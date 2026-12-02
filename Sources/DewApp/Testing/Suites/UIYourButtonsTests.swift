@@ -1908,6 +1908,9 @@ extension UISuites {
     s.test("your buttons: page rows stills, at rest, hovered, narrow, pinned, the rename hint and a Side row, light and dark",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
+      // At 2x on the host's Retina screen when the run asks for it (`DEW_E2E_PIXEL_2X=1`, design rule P1); nothing
+      // otherwise.
+      try await PixelScreen.moveToTwoX(w, ctx)
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
@@ -1943,36 +1946,48 @@ extension UISuites {
       await dew("buttons", "add", "Copy", "link", "--in", "page-row")
       await dew("buttons", "add", "Duplicate", "page", "--in", "page-row")
       await away()
-      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "page-row-rest", always: true) { await away() }
-      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "page-row-hovered", always: true) { try await hover(b) }
+      try await PageRowStills.both(ctx, w, "page-row-rest") { await away() }
+      try await PageRowStills.both(ctx, w, "page-row-hovered") { try await hover(b) }
       app.layout.leftPanelWidth = LayoutState.minLeftPanelWidth
-      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "page-row-narrow", always: true) { try await hover(b) }
-      // ⋯'s menu on the narrow row.
-      try await hover(b)
-      if UIAnchors.frame("tabRow.options.\(b.uuidString)", in: w) != nil {
-        try await E2EWindowHelpers.click(ctx, "tabRow.options.\(b.uuidString)", in: w)
+      try await PageRowStills.both(ctx, w, "page-row-narrow") { try await hover(b) }
+      // ⋯'s menu open on the narrow row: on this branch it starts with the person's own that folded.
+      // (Each round opens it afresh and closes it by its own tracking, as the sidebar's ⋯ test does.)
+      let menus = E2EMenuWatch()
+      defer { menus.stop() }
+      try await PageRowStills.both(ctx, w, "page-row-narrow-menu", prepare: {
+        await away()
+        try await hover(b)
+        let dots = try ctx.unwrap(E2EViewFrames.frame("tabRow.options.\(b.uuidString)", in: w), "⋯ on the narrow row")
+        let opened = menus.opened.count
+        await E2EInput.click(at: NSPoint(x: dots.midX, y: dots.midY), in: w)
+        // (A picture, not a check: the sidebar's ⋯ test checks the menu opens, in front.)
+        if (try? await ctx.waitUntil("⋯'s menu opens", timeout: 3) { menus.opened.count > opened }) == nil {
+          ctx.log("page-row-narrow-menu: ⋯'s menu didn't open (not in front?)")
+        }
         await ctx.sleep(0.6)
-        E2EWindowHelpers.captureWithPopovers(ctx, w, "page-row-narrow-menu")
-        E2EInput.pressNow(.escape, in: w)
-        await ctx.sleep(0.4)
-      }
+      }, after: {
+        let closed = menus.closed
+        menus.opened.last?.cancelTracking()
+        try? await ctx.waitUntil("⋯'s menu closes", timeout: 2) { menus.closed > closed }
+        await away()
+      })
       app.layout.leftPanelWidth = 300
       // A pinned page in Classic, its pin shown, then hidden.
       app.preferences.pinnedSectionForTests = false
       env.run(.pinMainPage, target: .page(a))
-      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "page-row-pinned", always: true) { await away() }
+      try await PageRowStills.both(ctx, w, "page-row-pinned") { await away() }
       await dew("buttons", "hide", "pin")
-      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "page-row-pin-hidden", always: true) { await away() }
+      try await PageRowStills.both(ctx, w, "page-row-pin-hidden") { await away() }
       env.run(.unpinMainPage, target: .page(a))
       await dew("buttons", "show", "pin")
       app.preferences.pinnedSectionForTests = savedSection
       // The rename hint on the page in front, then hidden.
-      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "page-row-rename-hint", always: true) { await away(); try await hover(a) }
+      try await PageRowStills.both(ctx, w, "page-row-rename-hint") { await away(); try await hover(a) }
       await dew("buttons", "hide", "double-click", "to", "rename")
-      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "page-row-rename-hint-hidden", always: true) { await away(); try await hover(a) }
+      try await PageRowStills.both(ctx, w, "page-row-rename-hint-hidden") { await away(); try await hover(a) }
       // A Side page's row hovered.
       env.run(.sendToSideView, target: .page(c))
-      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "page-row-side", always: true) { try await hover(c) }
+      try await PageRowStills.both(ctx, w, "page-row-side") { await away(); await ctx.sleep(0.5); try await hover(c) }
       await dew("buttons", "reset")
     }
 
@@ -2045,6 +2060,7 @@ extension UISuites {
     // Stills of split screen's title pills, main vs this branch (every step one main has too).
     s.test("your buttons: split screen title pills stills with your own buttons, light and dark", requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
+      try await PixelScreen.moveToTwoX(w, ctx)
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")
       let panel = app.rightPanel
@@ -2067,10 +2083,10 @@ extension UISuites {
       _ = app.actions.createTab(in: workspace, url: try ctx.fixture("/nav/c.html"), switchToTab: true, displayInSideView: true)
       try await ctx.waitUntil("the split screen shows", timeout: 10) { panel.showing }
       await ctx.sleep(1)
-      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "split-pills", always: true)
-      w.setFrame(NSRect(x: frameBefore.minX, y: frameBefore.minY, width: 760, height: frameBefore.height), display: true)
+      try await PageRowStills.both(ctx, w, "split-pills")
+      w.setFrame(NSRect(x: w.frame.minX, y: w.frame.minY, width: 760, height: w.frame.height), display: true)
       await ctx.sleep(1)
-      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "split-pills-narrow", always: true)
+      try await PageRowStills.both(ctx, w, "split-pills-narrow")
     }
 
     // Customize Buttons offers the sidebar rows' commands to add (Clean up workspace, Tidy, New workspace, Show all
@@ -2259,5 +2275,32 @@ extension UISuites {
   /// The top bar held as a guide holds it (or let go) on a slow linear curve (2.5 s), so a capture catches it mid-reveal.
   @MainActor static func holdTopBarSlowly(_ hold: Bool, app: AppState) {
     AnimationTransaction.with(.linear(duration: 2.5)) { app.layout.guideHoldsTopBar = hold }
+  }
+}
+
+/// The stills of page rows and split screen's pills for people (main vs a branch): a capture of the screen in the
+/// window's frame, so ⋯'s menu, the side pill's list and the tooltips show as they do on screen, at the screen's scale
+/// (2x on a Retina one). Without screen captures (a background run, or none asked for: `--screen-capture`), the window's
+/// own with Dew's popovers laid in (`E2EWindowHelpers.captureWithPopovers`).
+@MainActor enum PageRowStills {
+  static func both(_ ctx: E2EContext, _ w: NSWindow, _ name: String,
+                   prepare: (@MainActor () async throws -> Void)? = nil,
+                   after: (@MainActor () async -> Void)? = nil) async throws {
+    let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    let saved = app.preferences.colorScheme
+    defer { app.colorScheme = saved }
+    for scheme in [ColorSchemeSetting.light, .dark] {
+      app.colorScheme = scheme
+      await ctx.sleep(1.2)
+      try await prepare?()
+      let shot = "\(name)-\(scheme.rawValue)"
+      if let image = E2ECapture.screenImage(in: w.frame), let png = E2ECapture.pngData(image) {
+        _ = ctx.attach(png, name: "\(shot).png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
+      } else {
+        ctx.log("\(shot): window capture (\(E2ECapture.screenCaptureSkipReason ?? "background run"))")
+        E2EWindowHelpers.captureWithPopovers(ctx, w, shot)
+      }
+      await after?()
+    }
   }
 }

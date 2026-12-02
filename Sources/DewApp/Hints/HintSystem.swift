@@ -2395,7 +2395,8 @@ final class HintSystem {
                              backButton: step == .workspaces && tourBackButton(app),
                              quickInOtherWindow: quickElsewhere, otherLocalWorkspace: otherLocal, newChat: newChat,
                              setupRun: step == .dewAgentSetup ? tourSetupCard : nil, setupWaits: step == .finale && setupShownLater,
-                             list: rowOn && WorkspaceRowLayout.shared.isList)
+                             list: rowOn && WorkspaceRowLayout.shared.isList,
+                             doneButton: app.map { PageRowLayout($0.preferences.buttonLayout).shows(.pageDone) } ?? true)
     }
     return app.map { asksForSidebar(step, in: $0) } == true ? TourScript.openSidebar(copy) : copy
   }

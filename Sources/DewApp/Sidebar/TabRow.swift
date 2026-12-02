@@ -356,7 +356,10 @@ final class TabRow: NSView {
       }
       pin.onHover = { [weak self] on in self?.pinHovered = on; self?.needsLayout = true }
       tip = { [unowned pin, unowned self] in
-        ToolTip(on: pin, app: self.app, side: .trailing) { [weak self] in [DewToolTip(self?.tab.pinned == true ? "Unpin page" : "Pin page")] }
+        ToolTip(on: pin, app: self.app, side: .trailing) { [weak self] in
+          guard let self else { return [] }
+          // Its key pins or unpins the page in front, as ✓'s names Mark as done's (`togglePinPage`).
+          return [DewToolTip(self.tab.pinned ? "Unpin page" : "Pin page", shortcut: self.app.keycaps(.togglePinPage))] }
       }
     case .done:
       button = TabActionButton(symbol: "checkmark", drawOnly: drawOnly)

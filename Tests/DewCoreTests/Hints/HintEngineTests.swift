@@ -1481,6 +1481,15 @@ final class HintEngineTests: XCTestCase {
     XCTAssertTrue(TourScript.copy(.workspaceRow, cohort: .fresh).body.hasPrefix("Give each project its own workspace"))
     XCTAssertEqual(TourScript.copy(.askDew, cohort: .fresh).anchor, .dewAgentButton)
     XCTAssertEqual(TourScript.copy(.done, cohort: .fresh).anchor, .practiceDoneButton)
+    // ✓ hidden from page rows: the card rings the practice row and asks for its menu's Mark as done, or the key.
+    let noDone = TourScript.copy(.done, cohort: .fresh, doneButton: false)
+    XCTAssertEqual(noDone.anchor, .playgroundPageRow)
+    XCTAssertEqual(noDone.command, .doneMainPage)
+    for text in [noDone.text(hasKey: true), noDone.text(hasKey: false)] {
+      XCTAssertFalse(text.contains("{done}"), text)
+      XCTAssertTrue(text.contains("Mark as done"), text)
+      XCTAssertLessThanOrEqual(text.count, TourScript.bodyLimit, text)
+    }
     let ask = TourScript.copy(.askDew, cohort: .fresh)
     XCTAssertFalse(ask.text(hasKey: false, hasControl: false).contains("up here"), "nothing to point at: no \"up here\"")
     XCTAssertLessThanOrEqual(ask.text(hasKey: false, hasControl: false).count, TourScript.bodyLimit)

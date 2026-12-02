@@ -463,7 +463,10 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
         self.pinButton?.resetHover()
         self.app.actions.togglePin(self.side)
       }
-      tip = { [weak self] in [DewToolTip(self?.side.pinned == true ? "Unpin page" : "Pin page")] }
+      tip = { [weak self] in
+        guard let self else { return [] }
+        return [DewToolTip(self.side.pinned ? "Unpin page" : "Pin page", shortcut: self.app.keycaps(.togglePinPage))]
+      }
     case .done:
       button = TabActionButton(symbol: "checkmark", drawOnly: drawOnly)
       doneButton = button
