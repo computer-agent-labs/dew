@@ -2382,7 +2382,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           importer.authorizeFolder = originalAuthorize
           try? FileManager.default.removeItem(at: home)
         }
-        let cases: [(browser: ImportBrowser, pinned: [URL], panels: [URL])] = [
+        let cases: [(browser: ImportBrowser, turnedDown: [URL], panels: [URL])] = [
           // Both kept by rules of their own: the outer folder first (`StorableSidebar.json` is there), then User Data.
           (.arc, [arcData, arcApp], [arcApp, arcData]),
           // Only the engine's folder: `session.json` above it reads as before.
@@ -2392,7 +2392,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           let browser = row.browser
           try await ctx.step("\(browser.displayName): picked, its folder turned down → the heads-up, then one panel per folder") {
             asked = []
-            for folder in row.pinned { try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path) }
+            for folder in row.turnedDown { try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path) }
             importer.presentImport()
             try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
             let flow = try ctx.unwrap(importer.currentFlow, "import flow")
