@@ -151,11 +151,12 @@ enum TabRowMenu {
       let threadItems = AppExtras.appChat?.threadMenuItems(threadID: thread.id, app: app) ?? []
       if !threadItems.isEmpty { items += threadItems + [.divider] }
     }
-    // One Undo for the pages it closes, started by the first that closes, as the keyboard's Mark as done (a pinned page
-    // in a selection is spared there, without "It's pinned"; one picked alone still asks). (TabRowMenuContent.markDone.)
+    // One Undo for the pages it closes, started by the first that closes. Unlike the keyboard's Mark as done, pinned
+    // pages go too, without "It's pinned" (`markDoneByPointer`), so does a selected pinned subpage of a selected page
+    // (its page lets it go rather than closing it). (TabRowMenuContent.markDone.)
     items.append(.button("Mark as done", systemImage: "checkmark") {
       // (Tips hear a page marked done by the pointer: `markDoneByPointer`.)
-      app.markDoneByPointer(roots, showPinWarning: !isSelectMode)
+      app.markDoneByPointer(roots + selectionOrTab.filter { t in t.pinned && !roots.contains { $0 === t } })
       if isSelectMode, let ws = workspace { app.actions.clearSelection(in: ws) }
     })
     items.append(.button("Free (unload)", systemImage: "bolt.fill", enabled: isSelectMode || tab.liveState.hasBrowser) {

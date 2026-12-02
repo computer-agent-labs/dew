@@ -987,6 +987,33 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertEqual(order, ["a", "b", "b1", "b2"], "one Undo brings both back")
   }
 
+  /// A ✓ or a menu's Mark as done on a pinned page (`donePinned`) marks it done without "It's pinned"; Undo brings it
+  /// back pinned, in its place.
+  func testPinnedTabDoneByPointerGoesWithoutAsking() {
+    let a = tab("a"); a.pinned = true
+    tab("a1", parent: a)
+    let b = tab("b"); b.pinned = true
+    tab("c")
+    actions.removeTab(a, donePinned: true)
+    XCTAssertEqual(order, ["b", "c"], "its subpage goes with it")
+    XCTAssertTrue(effects.confirmations.isEmpty, "no \"It's pinned\"")
+    effects.performUndo()
+    XCTAssertEqual(order, ["a", "a1", "b", "c"])
+    XCTAssertTrue(ws.tabs[1].parent === a, "a1 back under a")
+    XCTAssertTrue(a.pinned, "back pinned")
+
+    // A selected page and its selected pinned subpage, as the menu passes them: its page lets it go, then it goes too;
+    // one Undo brings both back, nested as they were.
+    let r = tab("r"); let p = tab("p", parent: r); p.pinned = true
+    XCTAssertTrue(actions.removeTab(r, donePinned: true))
+    actions.removeTab(p, stackUndo: true, donePinned: true)
+    XCTAssertFalse(order.contains("r") || order.contains("p"))
+    XCTAssertTrue(effects.confirmations.isEmpty)
+    effects.performUndo()
+    XCTAssertTrue(order.contains("r") && order.contains("p"), "one Undo brings both")
+    XCTAssertTrue(p.parent === r && p.pinned, "p back under r, pinned")
+  }
+
   func testCleanUpIsOneUndo() {
     let a = tab("a"); a.pinned = true
     tab("b"); tab("c"); tab("d")

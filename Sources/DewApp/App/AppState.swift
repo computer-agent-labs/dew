@@ -1255,13 +1255,14 @@ final class AppState {
 
   func open(_ url: URL, in tab: BrowserTab) { runtime.navigate(tab, to: url) }
 
-  /// A ✓ or a menu's "Mark as done": the pages go, and Tips hear of one pointer Done however many pages it took (none
-  /// when nothing went: a pinned page asks first).
-  func markDoneByPointer(_ tabs: [BrowserTab], showPinWarning: Bool = true) {
+  /// A ✓, a middle click or a menu's "Mark as done": the pages go, pinned ones too, without "It's pinned" (Undo
+  /// brings them back pinned), and Tips hear of one pointer Done however many pages it took (none when nothing
+  /// went).
+  func markDoneByPointer(_ tabs: [BrowserTab]) {
     var done = false
     let before = undoChangeCount
     for tab in tabs {
-      actions.removeTab(tab, stackUndo: undoChangeCount > before, showPinWarning: showPinWarning)
+      actions.removeTab(tab, stackUndo: undoChangeCount > before, donePinned: true)
       done = done || tab.liveState.pendingDeletion
     }
     if done { actions.hints.signal(.doneByPointer) }

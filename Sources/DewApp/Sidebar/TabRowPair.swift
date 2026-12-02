@@ -280,14 +280,14 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
     let h = bounds.height
     let hovering = look.hovering
     let renaming = shown.renaming
-    // The buttons (`PairHalfActions`): ⋯ and ✓ (a pinned page's pin) while hovered, the speaker and the way back from a
-    // mini-window as on its own row; 25 pt each, at the half's end. None while it's renamed.
+    // The buttons (`PairHalfActions`): ⋯ and ✓ (and a pinned page's pin) while hovered, the speaker and the way back from
+    // a mini-window as on its own row; 25 pt each, at the half's end. None while it's renamed.
     // ⋯, the pin and ✓ as the person set them (`PageRowLayout`): in their order, or hidden.
     var wanted: [(Kind, Bool)] = shown.pageRow.items.compactMap { item in
       switch item {
       case .builtIn(.pageMenu): return (.more, hovering && !renaming)
       case .builtIn(.pagePin): return (.pin, hovering && !renaming && shown.pinned)
-      case .builtIn(.pageDone): return (.done, hovering && !renaming && !shown.pinned)
+      case .builtIn(.pageDone): return (.done, hovering && !renaming)
       default: return nil
       }
     }

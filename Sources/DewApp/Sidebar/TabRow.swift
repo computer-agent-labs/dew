@@ -376,7 +376,9 @@ final class TabRow: NSView {
       tip = { [unowned button, unowned self] in
         ToolTip(on: button, app: self.app, side: .trailing) { [weak self] in
           guard let self else { return [] }
-          return [DewToolTip("Mark as done", shortcut: self.tab.displayInSideView ? self.app.keycaps(.doneSidePage) : self.app.keycaps(.doneMainPage))]
+          // A pinned page's keys still ask first ("It's pinned"): its ✓ doesn't, so it shows none.
+          let keys = self.tab.displayInSideView ? self.app.keycaps(.doneSidePage) : self.app.keycaps(.doneMainPage)
+          return [DewToolTip("Mark as done", shortcut: self.tab.pinned ? [] : keys)]
         }
       }
     case .audio:
@@ -647,14 +649,15 @@ final class TabRow: NSView {
     needsLayout = true
   }
 
-  /// ✓ shows on a hovered row, unpinned and not being renamed; and, without the pointer, on the page row the tour's
-  /// Done step or the Mark pages done tip points at (`HintSystem.showsDoneForRow`).
+  /// ✓ shows on a hovered row not being renamed, a pinned one's too (it marks it done at once, `markDoneByPointer`);
+  /// and, without the pointer, on the page row the tour's Done step or the Mark pages done tip points at
+  /// (`HintSystem.showsDoneForRow`).
   private var showsDone: Bool {
     // Hidden by the person (`ButtonLayout.BuiltIn.pageDone`): ⌘W and a middle click still close.
     guard shown.pageRow.shows(.pageDone) else { return false }
     // A pair's row: on its main page's half only (`PairHalfActions`).
-    if pairHalves { return hovered && !(shown.pair?.hoveringSide ?? false) && !shown.pinned }
-    return (hovered || shown.tourDone) && !shown.pinned && !shown.renaming
+    if pairHalves { return hovered && !(shown.pair?.hoveringSide ?? false) }
+    return (hovered || shown.tourDone) && !shown.renaming
   }
 
   /// The row draws a pair's two halves: a side page attached, the main page not being renamed or dragged.
@@ -876,7 +879,7 @@ final class TabRow: NSView {
     var dew = 0
     if layout.shows(.pageMenu) { dew += 1 }
     if layout.shows(.pagePin), shown.pinned || shown.pinnable { dew += 1 }
-    if layout.shows(.pageDone), !shown.pinned { dew += 1 }
+    if layout.shows(.pageDone) { dew += 1 }
     if shown.audible || shown.muted { dew += 1 }
     if shown.sharing || shown.shareInstead { dew += 1 }
     if shown.inMiniWindow { dew += 1 }
@@ -1531,7 +1534,8 @@ final class TabRow: NSView {
       inMiniWindow = tab.liveState.miniWindowID != nil
       overriddenTitle = tab.overriddenTitle
       sideView = tab.displayInSideView
-      parentDonePreview = tab.parent?.liveState.sidebarDonePreview == true
+      // A pinned subpage isn't closed with its page (it's let go, `BrowserActions.removingTab`): not struck through.
+      parentDonePreview = tab.parent?.liveState.sidebarDonePreview == true && !tab.pinned
       // Only a row Clear would close reads Clean up's hover: its pin and place first, so hovering Clear leaves the
       // pinned rows' observations alone. A row that becomes a target is read again from those, and then reads the
       // hover. `DEW_CLEANUP_HOVER_ALL_ROWS=1`: every row reads the hover first, as before.

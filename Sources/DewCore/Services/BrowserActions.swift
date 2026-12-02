@@ -778,10 +778,12 @@ public final class BrowserActions {
   // MARK: - Remove ("Mark as done") + undo
 
   /// True when it registered an Undo step (a batch stacks onto the one before only once it has one of its own).
+  /// `donePinned`: a pinned page goes as any page does, without "It's pinned" (a ✓ or a menu's Mark as done); its
+  /// Undo brings it back pinned, where it was. Not a favorite, which isn't marked as done.
   @discardableResult
   public func removeTab(_ tab: BrowserTab, userInitiated: Bool = true, canUndo: Bool = true, stackUndo: Bool = false,
-                        showPinWarning: Bool = true) -> Bool {
-    if tab.pinned {
+                        showPinWarning: Bool = true, donePinned: Bool = false) -> Bool {
+    if tab.pinned, !(donePinned && !tab.isFavorite) {
       guard showPinWarning else { return false }
       let children = tab.childTabs.filter { !$0.liveState.pendingDeletion && !$0.pinned }
       var buttons: [ConfirmationRequest.Button] = [
