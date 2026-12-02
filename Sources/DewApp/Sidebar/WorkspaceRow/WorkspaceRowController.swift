@@ -363,15 +363,14 @@ final class WorkspaceRowController {
   }
 
   /// Under the title's pill, as tall as its tiles' rows (`WorkspaceGridPlan`). In a short window it ends at the column's
-  /// end, one row and the next's peek tall at least, and its rows scroll inside (`WorkspaceRowView` scrolls the plan's
-  /// content in the height it gets): the list's six lines are taller than the grid's three rows (at the
-  /// smallest window the last lines hung past the window's bottom, out of reach).
+  /// end (one tile tall at least), and its rows scroll inside (`WorkspaceRowView` scrolls the plan's content in the
+  /// height it gets): the list's six lines are taller than the grid's three rows (at the smallest window the
+  /// last lines hung past the window's bottom, out of reach; a row and a peek as the least reached into the player card).
   private func refreshRowFrame() {
     let title = titleFrame
     let plan = WorkspaceRowSlots.plan(app, width: title.width)
     let top = title.maxY + Self.gap
-    let least = min(plan.height, plan.top + plan.pitch + plan.peekHeight)
-    let height = min(plan.height, max(least, columnEnd - top))
+    let height = min(plan.height, max(plan.cellHeight, columnEnd - top))
     let frame = CGRect(x: title.minX, y: top, width: title.width, height: height)
     if frame != rowFrame {
       rowFrame = frame
