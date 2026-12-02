@@ -43,4 +43,17 @@ public enum LegacyNames {
   public static let iosAPIKey = "OlderServerAPI"
   /// The prefix of the iOS app's environment variables (`DEW_` now).
   public static let iosEnvironmentPrefix = "OLDER_"
+
+  // MARK: Dew Agent's stored names (its names now, not earlier ones), spelled once here for every reader
+
+  /// Dew Agent's name as people, models and saved chats write it (one spelling for every reader): search finds Dew
+  /// Agent's commands and Help by it, lower cased.
+  public static let agentName = "Dew Agent"
+  /// Its id where other Macs and the server read it: the synced AI settings record, a drawn symbol's maker, a thread's
+  /// kind, a button's token, the sparkle symbol, a review's kind.
+  public static let agentID = "dewAgent"
+  /// Set Up with Dew's command id, as synced shortcuts and buttons name it (`CommandID.setUpWithDew`).
+  public static let setUpCommandID = "setUpWithDew"
+  /// Commands' older ids and titles, lowercased, with their title now (`DewAgentChat.commandWords`, `dew command`).
+  public static let agentCommandTitles: [String: String] = [:]
 }

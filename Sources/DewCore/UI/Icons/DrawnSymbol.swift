@@ -14,12 +14,14 @@ public struct DrawnSymbol: Identifiable, Hashable, Sendable {
   public var svg: String
   /// The source's format: 1 is `DrawnSymbolSVG`'s. A newer one is kept as it is and not drawn here.
   public var format: Int
-  /// Who drew it: "dewAgent", "you" or "agent" (an outside agent through `dew symbol`, never its name: the field stays
+  /// Who drew it: Dew Agent (`agentMaker`), "you" or "agent" (an outside agent through `dew symbol`, never its name: the field stays
   /// readable on a sealed account). Anything else is kept as "agent" (`maker`).
   public var by: String
 
+  /// Dew Agent as `by` says it: its old id, which other Macs and the server read.
+  public static let agentMaker = LegacyNames.agentID
   /// Who can have drawn one.
-  public static let makers: Set<String> = ["dewAgent", "you", "agent"]
+  public static let makers: Set<String> = [agentMaker, "you", "agent"]
   /// `by` as it's kept: one of `makers`, else "agent".
   public static func maker(_ by: String) -> String { makers.contains(by) ? by : "agent" }
   public var createdAt: Date
@@ -27,7 +29,7 @@ public struct DrawnSymbol: Identifiable, Hashable, Sendable {
   public static let currentFormat = 1
   public static let maxName = 60
 
-  public init(id: UUID = UUID(), name: String, svg: String, format: Int = DrawnSymbol.currentFormat, by: String = "dewAgent",
+  public init(id: UUID = UUID(), name: String, svg: String, format: Int = DrawnSymbol.currentFormat, by: String = DrawnSymbol.agentMaker,
               createdAt: Date = Date()) {
     self.id = id
     self.name = name

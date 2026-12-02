@@ -335,7 +335,7 @@ final class DewSyncSuites: E2ESuiteProvider {
         _ = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "other-mac", "changes": [
           ["collection": "visit", "id": UUID().uuidString, "create": true, "set": set([
             "url": theirVisit.absoluteString, "title": "Their visit", "time": Date().timeIntervalSince1970 - 60])],
-          ["collection": "settings", "id": LiveSyncRecords.dewAgentID, "set": set(["tidyInstructions": "E2E by topic"])],
+          ["collection": "settings", "id": LegacyNames.agentID, "set": set(["tidyInstructions": "E2E by topic"])],
         ]])
         try await ctx.waitUntil("their visit and Tidy instructions are here", timeout: 10) {
           let visits = try await app.history.visits(for: theirVisit)

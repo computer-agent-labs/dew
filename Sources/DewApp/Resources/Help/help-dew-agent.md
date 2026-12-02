@@ -1,5 +1,5 @@
 # Asking Dew Agent about Dew
-keywords: dewAgent help assistant ask chat settings change undo shortcut how to
+keywords: dew agent help assistant ask chat settings change undo shortcut how to
 
 Dew Agent answers questions about Dew from Dew's own Help, and can do things for the person: run Dew's commands, change some settings, and set shortcuts. A settings or shortcut change always shows a card first, and nothing changes until the person presses Change or Use it; each change can be undone from the chat.
 

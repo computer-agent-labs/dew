@@ -231,7 +231,7 @@ struct LazySearchOptionsBuilder {
         let after = (sections.firstIndex { $0.title == "Commands" } ?? index) + 1
         sections.insert(section("Help", [LazySearchOption(
           id: "Help|ask", action: .askHelp, title: "Ask Dew's Help about “\(text.trimmingCharacters(in: .whitespaces))”",
-          icon: .custom("dew.sparkle.filled"), iconTint: .dewAgent)]), at: min(after, sections.count))
+          icon: .custom(DewSymbol.dewAgentFilled.rawValue), iconTint: .dewAgent)]), at: min(after, sections.count))
       }
     }
     let reports = matchingReports(LazySearchRanking.topHitTerms(text))
@@ -566,7 +566,7 @@ struct LazySearchOptionsBuilder {
       add("agents", "Agents", "what your agents are doing", .symbol("cursorarrow.rays"), mode: .filter(.agents),
           keywords: ["agents", "agent"], names: ["agents"], namedFrom: 4)
       if snapshot.askDewOn {
-        add("ask", "Ask Dew", "about this page", .custom("dew.sparkle.filled"), tint: .dewAgent, mode: .filter(.askDew),
+        add("ask", "Ask Dew", "about this page", .custom(DewSymbol.dewAgentFilled.rawValue), tint: .dewAgent, mode: .filter(.askDew),
             keywords: LazySearchModel.askModeKeywords, names: LazySearchModel.askModeNames, namedFrom: 4)
       }
       // Web apps you've been to (the favorite catalog's), by name: their places, search and actions ("Slack ⇥").
@@ -740,12 +740,12 @@ struct LazySearchOptionsBuilder {
     guard !query.isEmpty else {
       var rows = snapshot.commands.filter { [.summarizeMainPage].contains($0.id) && !$0.row.disabled }.map { commandOption($0, section: "Dew Agent") }
       rows.append(LazySearchOption(id: "Dew Agent|reword", action: .optionFilter(.ai), title: "Reword or translate this page",
-                                   icon: .custom("dew.sparkle.filled"), iconTint: .dewAgent, style: .command))
+                                   icon: .custom(DewSymbol.dewAgentFilled.rawValue), iconTint: .dewAgent, style: .command))
       return [section("With this page", rows)]
     }
     let onPage = snapshot.primaryTabID.flatMap { snapshot.tabByID[$0] }.map { !$0.isNewPage } ?? false
     let rows = [LazySearchOption(id: "Dew Agent|ask", action: .ask(query: query), title: query,
-                                 subtitle: onPage ? "– about this page" : "– Ask Dew", icon: .custom("dew.sparkle.filled"), iconTint: .dewAgent)]
+                                 subtitle: onPage ? "– about this page" : "– Ask Dew", icon: .custom(DewSymbol.dewAgentFilled.rawValue), iconTint: .dewAgent)]
     return [section("", rows)]
   }
 
@@ -1149,11 +1149,11 @@ struct LazySearchOptionsBuilder {
     // Dew Agent's own commands carry its sparkle, as the Ask Dew row does: the sparkle means Dew Agent does it.
     // (Ask Dew, Reword and Summarize all carry it, in Dew Agent's purple.) The person's own icon for it stays as they
     // chose it (`CommandRow.iconChosen`).
-    let dewAgent = !row.iconChosen && (Self.dewAgentCommands.contains(command.id) || row.icon == .custom("dew.sparkle.filled"))
+    let dewAgent = !row.iconChosen && (Self.dewAgentCommands.contains(command.id) || row.icon == .custom(DewSymbol.dewAgentFilled.rawValue))
     return LazySearchOption(
       id: "\(section)|cmd:\(command.id.rawValue)", action: .command(command.id), title: row.title,
       subtitle: repeatsPage ? nil : row.subtitle, subtitleIcon: repeatsPage ? nil : row.subtitleIcon,
-      icon: dewAgent ? .custom("dew.sparkle.filled") : row.icon, iconTint: dewAgent ? .dewAgent : nil, disabled: row.disabled, keycaps: command.keycaps.isEmpty ? nil : command.keycaps,
+      icon: dewAgent ? .custom(DewSymbol.dewAgentFilled.rawValue) : row.icon, iconTint: dewAgent ? .dewAgent : nil, disabled: row.disabled, keycaps: command.keycaps.isEmpty ? nil : command.keycaps,
       style: .command, newFeature: row.newFeature, shiftOption: row.shiftOption, category: row.category, priority: row.priority,
       rightText: row.rightText)
   }
@@ -1162,7 +1162,7 @@ struct LazySearchOptionsBuilder {
   /// jump to), never first.
   private func askDewOption() -> LazySearchOption {
     LazySearchOption(id: "Dew Agent|ask", action: .askDew, title: "Ask Dew", subtitle: model.askDewSubtitle,
-                     icon: .custom("dew.sparkle.filled"), iconTint: .dewAgent)
+                     icon: .custom(DewSymbol.dewAgentFilled.rawValue), iconTint: .dewAgent)
   }
 
   /// A setting and its value now; its verb says what ⏎ does. When the text isn't what the person typed (another agent's,
@@ -1303,7 +1303,7 @@ struct LazySearchOptionsBuilder {
     func row(_ section: String, _ prompt: String, title: String? = nil, subtitle: String? = nil, icon: IconSpec? = nil) -> LazySearchOption {
       LazySearchOption(
         id: "\(section)|\(title ?? "prompt")", action: .reword(prompt: prompt, inSide: secondary), title: title ?? "Reword this webpage: \(prompt)",
-        subtitle: subtitle, icon: icon ?? .custom("dew.sparkle.filled"), iconTint: .dewAgent, disabled: prompt.isEmpty, newFeature: true)
+        subtitle: subtitle, icon: icon ?? .custom(DewSymbol.dewAgentFilled.rawValue), iconTint: .dewAgent, disabled: prompt.isEmpty, newFeature: true)
     }
     return [
       section("Reword", [

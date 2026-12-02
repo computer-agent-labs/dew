@@ -1614,8 +1614,8 @@ extension UISuites {
       // Ask Dew: the person's icon at rest; lit (its chat showing, a reword running) it keeps its own filled glyph.
       ctx.expectEqual(await dew("buttons", "icon", "Ask", "Dew", "bubble.left").status, 0, "an icon for Ask Dew")
       let dewAgent = BarButtons.chosen(.dewAgent, app: app)
-      ctx.expect(dewAgent.spec(for: "dew.sparkle") != nil, "at rest: the chosen icon")
-      ctx.expect(dewAgent.spec(for: "dew.sparkle.filled") == nil, "lit: its own glyph")
+      ctx.expect(dewAgent.spec(for: DewSymbol.dewAgent.rawValue) != nil, "at rest: the chosen icon")
+      ctx.expect(dewAgent.spec(for: DewSymbol.dewAgentFilled.rawValue) == nil, "lit: its own glyph")
 
       // What it says when it can't; an agent through dew mcp can't change it.
       let typo = await dew("buttons", "icon", "Pin", "page", "flame.filll")

@@ -72,9 +72,9 @@ public enum BrandColor: String, CaseIterable, Sendable {
 /// Custom symbol assets (`.symbolset`).
 public enum DewSymbol: String, CaseIterable, Sendable {
   /// Dew Agent sparkle (`custom.sparkle.svg`).
-  case dewAgent = "dew.sparkle"
+  case dewAgent = "dewAgent"
   /// Dew Agent filled (`dew.sparkle.3.svg`).
-  case dewAgentFilled = "dew.sparkle.filled"
+  case dewAgentFilled = "dewAgent.filled"
   /// Dew Agent as an outline: the app icon's sun and glass wave as lines, where its neighbours are outline symbols and
   /// the coloured mark (`DewMark`) would stand out (Settings' AI tab, design rule I4).
   case agentOutline = "dew.agent"
@@ -102,6 +102,16 @@ public enum DewSymbol: String, CaseIterable, Sendable {
   case pinFill = "dew.pin.fill"
   case pinSlash = "dew.pin.slash"
   case pinSlashFill = "dew.pin.slash.fill"
+
+  /// Its asset's name in the catalog: the raw value, except the sparkle's, whose raw value stays its old name (workspace
+  /// and button icons store it, and other Macs read them).
+  public var assetName: String {
+    switch self {
+    case .dewAgent: return "dew.sparkle"
+    case .dewAgentFilled: return "dew.sparkle.filled"
+    default: return rawValue
+    }
+  }
 }
 
 /// Images from the DewCore asset catalog.
@@ -122,9 +132,9 @@ public enum DewImage {
     (icon == "dew" ? "dew_mark" : "dew_mark_\(icon)") + (points <= DewMark.smallUpTo ? "_small" : "")
   }
 
-  /// AppKit image of any asset in the catalog (symbols included).
+  /// AppKit image of any asset in the catalog (symbols included), a custom symbol by its name (`DewSymbol.assetName`).
   public static func nsImage(named name: String) -> NSImage? {
-    Bundle.dewCore.image(forResource: name)
+    Bundle.dewCore.image(forResource: DewSymbol(rawValue: name)?.assetName ?? name)
   }
 }
 

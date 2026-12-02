@@ -114,7 +114,7 @@ enum BarButtons {
     case .focusMode: return .symbol(app.focus.focusMode ? "target" : "circle.circle")
     case .dewAgent:
       let active = (app.rightPanel.showing && app.rightPanel.sideViewType == .assistant) || app.mainPaneTab?.liveState.isDewAgentRewording == true
-      return .custom(active ? "dew.sparkle.filled" : "dew.sparkle")
+      return .custom(active ? DewSymbol.dewAgentFilled.rawValue : DewSymbol.dewAgent.rawValue)
     case .reload: return .symbol((app.mainPaneTab ?? app.focusedTab)?.liveState.displaysLoading == true ? "xmark" : "arrow.clockwise")
     default: return b.icon
     }
@@ -257,7 +257,7 @@ extension ButtonLayout.BuiltIn {
     case .downloads: return ["arrow.down.circle"]
     case .copyLink: return ["link"]
     // At rest only: lit while its chat shows or a reword runs, it says so with its own filled glyph.
-    case .dewAgent: return ["dew.sparkle"]
+    case .dewAgent: return [DewSymbol.dewAgent.rawValue]
     default: return []
     }
   }

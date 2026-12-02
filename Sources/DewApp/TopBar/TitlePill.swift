@@ -380,8 +380,8 @@ final class TitlePill: NSView {
       let made = PillIconButton(symbol: "command")
       made.icon = BarButtons.liveIcon(b, app: app)
       made.setAccessibilityLabel(b.title)
-      made.setAccessibilityIdentifier("topbar.button.\(b.rawValue)")
-      ViewAnchors.tag(made, "topbar.button.\(b.rawValue)")
+      made.setAccessibilityIdentifier("topbar.button.\(b.anchorName)")
+      ViewAnchors.tag(made, "topbar.button.\(b.anchorName)")
       // A built-in moved into the pill keeps its guide anchor.
       if let anchor = b.anchorID { ViewAnchors.anchor(made, anchor) }
       made.action = { [weak app] in if let app { BarButtons.run(.builtIn(b), app: app) } }

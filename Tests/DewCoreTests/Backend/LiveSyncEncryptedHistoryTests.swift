@@ -631,7 +631,7 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
       func seal(_ field: String, _ text: String) -> LiveValue {
         .string(with.seal(.string(text), collection: k.collection, id: k.id, field: field))
       }
-      return LiveSyncState.Base(fields: ["name": seal("name", "Teapot"), "svg": seal("svg", ring), "format": .number(1), "by": .string("dewAgent")],
+      return LiveSyncState.Base(fields: ["name": seal("name", "Teapot"), "svg": seal("svg", ring), "format": .number(1), "by": .string(DrawnSymbol.agentMaker)],
                                 times: ["name": 100, "svg": 100, "format": 100, "by": 100], deletedAt: nil, device: "mac-old")
     }
     let kMine = LiveRecordKey(LiveSyncRecords.symbol, mine.uuidString).string

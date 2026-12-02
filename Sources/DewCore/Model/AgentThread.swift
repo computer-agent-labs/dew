@@ -11,7 +11,7 @@ import Foundation
 public struct AgentThread: Identifiable, Equatable, Sendable {
   /// Whose thread it is. Unknown kinds (a newer Dew's) read as `.outside`.
   public enum Kind: String, Sendable {
-    case dewAgent
+    case dewAgent = "dewAgent"
     /// Claude Code, Codex, T3 Code… through `dew`.
     case outside
   }
@@ -98,7 +98,8 @@ public struct AgentThread: Identifiable, Equatable, Sendable {
   public var renameRevision = 0
 
   public enum TitleSource: String, Sendable {
-    case provisional, dewAgent, person
+    case provisional, person
+    case dewAgent = "dewAgent"
   }
 
   /// Dew Agent may still name it: its words are the question's (or it has none).
@@ -106,7 +107,7 @@ public struct AgentThread: Identifiable, Equatable, Sendable {
 
   /// Dew's own agent's name, and the name its threads were stored under (`init`).
   public static let ownAgentName = "Dew Agent"
-  static let formerOwnAgentName = "Dew Agent"
+  static let formerOwnAgentName = LegacyNames.agentName
   /// `name` as Dew's own thread reads it: the name it was stored under (`formerOwnAgentName`) is Dew Agent's; any
   /// other as it is.
   public static func agentName(_ name: String, kind: Kind) -> String {

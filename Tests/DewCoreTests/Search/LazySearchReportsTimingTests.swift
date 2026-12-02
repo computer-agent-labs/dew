@@ -15,7 +15,7 @@ final class LazySearchReportsTimingTests: XCTestCase {
   /// `count` reports with titles of 4 to 8 everyday words and codes from Crockford's alphabet, the same every run.
   private func reports(_ count: Int) -> [DewReport] {
     let words = ["sync", "tabs", "video", "stutters", "download", "stalls", "pinned", "pages", "lose", "icons", "sidebar",
-                 "crashes", "after", "sleep", "workspace", "history", "search", "slow", "dewAgent", "answers", "split", "screen",
+                 "crashes", "after", "sleep", "workspace", "history", "search", "slow", "agent", "answers", "split", "screen",
                  "password", "login", "theme", "dark", "mode", "youtube", "audio", "mute", "between", "window", "opens"]
     let alphabet = Array("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
     var seed: UInt64 = 0x5EED

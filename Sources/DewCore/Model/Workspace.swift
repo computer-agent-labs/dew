@@ -26,7 +26,7 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   /// Its name, and the Dew Agent sparkle for its icon (`DewSymbol.dewAgent`, the custom symbol the tile draws), until the drawn
   /// special icons come.
   public nonisolated static let agentsTitle = "Agent hub"
-  public nonisolated static let agentsIcon = "dew.sparkle"
+  public nonisolated static let agentsIcon = DewSymbol.dewAgent.rawValue
   /// The tour's Playground 🛝 (`PlaygroundPages`, the app's `HintSystem`): a fixed id like Junk drawer's, so it is known
   /// everywhere without asking the tour. It is this Mac's only: never synced, never in a session's copy, never a place
   /// links go, and Dew puts it away itself when the tour is over.

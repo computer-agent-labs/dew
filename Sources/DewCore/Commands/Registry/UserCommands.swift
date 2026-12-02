@@ -59,7 +59,7 @@ public enum UserCommands {
   static func definition(_ tweak: Tweak) -> CommandDefinition {
     CommandDefinition(id(tweak.id), row: { _ in
       CommandRow(title: tweak.recipe.name, subtitle: subtitle(tweak.recipe), icon: .symbol(tweak.recipe.emoji), category: .yours,
-                 keywords: "your commands yours tweak command" + (tweak.recipe.isAICommand ? " dew agent dewAgent ai prompt" : ""), priority: .high)
+                 keywords: "your commands yours tweak command" + (tweak.recipe.isAICommand ? " dew agent \(LegacyNames.agentName.lowercased()) ai prompt" : ""), priority: .high)
     }) { inv in run(tweak.recipe, inv) }
   }
 

@@ -415,7 +415,7 @@ final class DrawnSymbolTests: XCTestCase {
     let library = BrowserLibrary()
     let store = SessionStore(database: db, library: library)
     store.startAutosave()
-    let a = try library.keepDrawnSymbol(DrawnSymbol(name: "Ring", svg: ring, by: "dewAgent")).get()
+    let a = try library.keepDrawnSymbol(DrawnSymbol(name: "Ring", svg: ring, by: DrawnSymbol.agentMaker)).get()
     let b = try library.keepDrawnSymbol(DrawnSymbol(name: "Dot", svg: #"<svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="9"/></svg>"#,
                                                     by: "you")).get()
     store.flushSynchronously()
@@ -476,17 +476,17 @@ final class DrawnSymbolLiveSyncTests: XCTestCase {
     let hostile = UUID(), later = UUID()
     server.inject(LiveSyncRecords.symbol, hostile.uuidString, device: "mac-x", create: true,
                   fields: ["name": "Hi", "svg": "<svg viewBox=\"0 0 120 120\"><image href=\"file:///etc/passwd\"/></svg>", "format": 1,
-                           "by": "dewAgent", "created": 1])
+                           "by": DrawnSymbol.agentMaker, "created": 1])
     server.inject(LiveSyncRecords.symbol, later.uuidString, device: "mac-new", create: true,
-                  fields: ["name": "Later", "svg": "<svg2/>", "format": 2, "by": "dewAgent", "created": 2])
+                  fields: ["name": "Later", "svg": "<svg2/>", "format": 2, "by": DrawnSymbol.agentMaker, "created": 2])
     // The server checks a record's field names, not their types: a number no Int holds must not trap.
     let huge = UUID()
     server.inject(LiveSyncRecords.symbol, huge.uuidString, device: "mac-x", create: true,
-                  fields: ["name": "Huge", "svg": ring, "format": 1e300, "by": "dewAgent", "created": 3])
+                  fields: ["name": "Huge", "svg": ring, "format": 1e300, "by": DrawnSymbol.agentMaker, "created": 3])
     // Still sealed (kept as it came by a build that didn't know drawn symbols): it waits, never taken as its text.
     let sealed = UUID()
     server.inject(LiveSyncRecords.symbol, sealed.uuidString, device: "mac-x", create: true,
-                  fields: ["name": "e1.abcdefghijklmnop.AAAAAAAA", "svg": "e1.abcdefghijklmnop.AAAAAAAAAAAA", "format": 1, "by": "dewAgent",
+                  fields: ["name": "e1.abcdefghijklmnop.AAAAAAAA", "svg": "e1.abcdefghijklmnop.AAAAAAAAAAAA", "format": 1, "by": DrawnSymbol.agentMaker,
                            "created": 4])
     // Who drew it is one of three words, never an outside agent's name.
     let named = UUID()

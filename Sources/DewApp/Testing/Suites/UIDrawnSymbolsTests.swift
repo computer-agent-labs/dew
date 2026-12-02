@@ -71,7 +71,7 @@ extension UISuites {
       let savedLayout = app.preferences.buttonLayout
       let scheme = app.colorScheme
       let frame = w.frame
-      let drafts = UISuites.drawnSamples.map { DrawnSymbol(name: $0.name, svg: $0.svg, by: "dewAgent") }
+      let drafts = UISuites.drawnSamples.map { DrawnSymbol(name: $0.name, svg: $0.svg, by: DrawnSymbol.agentMaker) }
       ctx.onCleanup {
         DrawnSymbolCatalog.removeDrafts(drafts.map(\.id))
         app.preferences.buttonLayout = savedLayout

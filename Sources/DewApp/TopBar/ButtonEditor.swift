@@ -1002,8 +1002,8 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
       setAccessibilityElement(true)
       setAccessibilityRole(.button)
       setAccessibilityLabel("Put back \(builtIn.title)")
-      setAccessibilityIdentifier("buttonEditor.hidden.\(builtIn.rawValue)")
-      ViewAnchors.tag(self, "buttonEditor.hidden.\(builtIn.rawValue)")
+      setAccessibilityIdentifier("buttonEditor.hidden.\(builtIn.anchorName)")
+      ViewAnchors.tag(self, "buttonEditor.hidden.\(builtIn.anchorName)")
       if builtIn.movable {
         setAccessibilityCustomActions(ButtonLayout.Place.bars.map { place in
           YourButtons.action("Add to the \(place.title.lowercased())") { [weak app] in

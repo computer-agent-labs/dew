@@ -142,8 +142,8 @@ final class AgentsWorkspaceTests: XCTestCase {
     var renamed = thread(.idle)
     renamed.title = "Groceries"
     let renamedTab = try XCTUnwrap(actions.openAgentThread(renamed))
-    askedTab.title = "Dew Agent · Fix the login page"
-    unaskedTab.title = "Dew Agent"
+    askedTab.title = "\(LegacyNames.agentName) · Fix the login page"
+    unaskedTab.title = LegacyNames.agentName
     renamedTab.title = "My list"
 
     actions.ensureAgents()
@@ -151,10 +151,10 @@ final class AgentsWorkspaceTests: XCTestCase {
     XCTAssertEqual(unaskedTab.title, "Dew Agent")
     XCTAssertEqual(renamedTab.title, "My list", "the person's own name stays")
 
-    let old = AgentThread(kind: .dewAgent, agentName: "Dew Agent", sourceWorkspaceID: home.id, sourceProfileID: nil, surface: .panel)
+    let old = AgentThread(kind: .dewAgent, agentName: LegacyNames.agentName, sourceWorkspaceID: home.id, sourceProfileID: nil, surface: .panel)
     XCTAssertEqual(old.agentName, "Dew Agent", "a thread saved, or synced from an older Mac, with the old name")
-    let outside = AgentThread(kind: .outside, agentName: "Dew Agent", sourceWorkspaceID: home.id, sourceProfileID: nil, surface: .panel)
-    XCTAssertEqual(outside.agentName, "Dew Agent")
+    let outside = AgentThread(kind: .outside, agentName: LegacyNames.agentName, sourceWorkspaceID: home.id, sourceProfileID: nil, surface: .panel)
+    XCTAssertEqual(outside.agentName, LegacyNames.agentName)
   }
 
   // MARK: On this Mac only

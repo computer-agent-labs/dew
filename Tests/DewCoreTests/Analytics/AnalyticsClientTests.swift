@@ -293,7 +293,7 @@ final class AnalyticsClientTests: XCTestCase {
     doer = .person
     client.capture(AnalyticsEvent("page_closed", by: .agent))
     await client.flush()
-    XCTAssertEqual(sent.map { properties($0)["by"] as? String }, ["person", "agent", "dewAgent", "agent"])
+    XCTAssertEqual(sent.map { properties($0)["by"] as? String }, ["person", "agent", AnalyticsActor.dewAgent.rawValue, "agent"])
   }
 
   func testWhatIsPressedAllDayIsSentOnceADayPerCommandAndSource() async {

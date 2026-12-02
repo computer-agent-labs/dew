@@ -42,14 +42,14 @@ final class ButtonLayoutTests: XCTestCase {
   func testNotALayoutIsTheStandardLayout() {
     defaults.set("focusMode", forKey: Preferences.Keys.buttonLayout)
     XCTAssertEqual(Preferences(defaults: defaults).buttonLayout, .standard)
-    defaults.set(["topBar": ["dewAgent"]], forKey: Preferences.Keys.buttonLayout)
+    defaults.set(["topBar": [LegacyNames.agentID]], forKey: Preferences.Keys.buttonLayout)
     XCTAssertEqual(Preferences(defaults: defaults).buttonLayout, .standard, "no title bar list")
   }
 
   func testABuiltInALayoutPredatesShowsInItsDefaultPlace() {
     // Stored before downloads was in the layout: neither listed nor removed, so it comes back in its default place, first
     // (focus mode, the one before it by default, is removed). Dew Agent stays where the person had it.
-    let layout = ButtonLayout(storage: ["topBar": ["splitScreen", "command:lockMainPage", "dewAgent"], "titleBar": ["copyLink"], "removed": ["focusMode"]])
+    let layout = ButtonLayout(storage: ["topBar": ["splitScreen", "command:lockMainPage", LegacyNames.agentID], "titleBar": ["copyLink"], "removed": ["focusMode"]])
     XCTAssertEqual(layout?.topBar, [.builtIn(.downloads), .builtIn(.splitScreen), .command(lock), .builtIn(.dewAgent)])
     XCTAssertEqual(layout?.sidebar, [.builtIn(.sidebarToggle), .builtIn(.lazySearch)])
     XCTAssertEqual(layout?.titleBar, [.builtIn(.backForward), .builtIn(.reload), .builtIn(.copyLink)])
@@ -162,7 +162,7 @@ final class ButtonLayoutTests: XCTestCase {
   }
 
   func testANewerBuildsTokensAreKeptButNotCounted() {
-    let layout = ButtonLayout(storage: ["topBar": ["focusMode", "userCommand:42", "dewAgent", "downloads", "splitScreen"],
+    let layout = ButtonLayout(storage: ["topBar": ["focusMode", "userCommand:42", LegacyNames.agentID, "downloads", "splitScreen"],
                                         "titleBar": ["backForward", "reload", "copyLink"], "removed": ["sparkles"]])!
     XCTAssertEqual(layout.topBar[1], .unknown("userCommand:42"))
     XCTAssertEqual(layout.storage["topBar"]?[1], "userCommand:42", "written back as it came")
@@ -214,7 +214,7 @@ final class ButtonLayoutTests: XCTestCase {
 
   func testANewerBuildsTokensSurviveAndDontCount() {
     // A newer build's top bar: four built-ins, four of its own kind, then Lock page.
-    let newer = ["focusMode", "dewAgent", "downloads", "splitScreen", "widget:a", "widget:b", "widget:c", "widget:d", "command:lockMainPage"]
+    let newer = ["focusMode", LegacyNames.agentID, "downloads", "splitScreen", "widget:a", "widget:b", "widget:c", "widget:d", "command:lockMainPage"]
     let storage: [String: [String]] = ["topBar": newer,
                                        "titleBar": ["backForward", "reload", "copyLink", "widget:e", "widget:f", "widget:g", "widget:h"],
                                        "sidebar": ["sidebarToggle", "lazySearch"], "removed": []]
@@ -229,9 +229,9 @@ final class ButtonLayoutTests: XCTestCase {
   func testABuiltInANewerBuildKeepsInAListOfItsOwnStaysThere() {
     // A newer build put Dew Agent in a "dock": not also back in the top bar here.
     let layout = ButtonLayout(storage: ["topBar": ["focusMode", "downloads", "splitScreen"],
-                                        "titleBar": ["backForward", "reload", "copyLink"], "dock": ["dewAgent"]])!
+                                        "titleBar": ["backForward", "reload", "copyLink"], "dock": [LegacyNames.agentID]])!
     XCTAssertFalse(layout.contains(.dewAgent))
-    XCTAssertEqual(layout.storage["dock"], ["dewAgent"])
+    XCTAssertEqual(layout.storage["dock"], [LegacyNames.agentID])
     XCTAssertTrue(layout.hiddenBuiltIns.isEmpty, "not hidden either")
   }
 
@@ -248,7 +248,7 @@ final class ButtonLayoutTests: XCTestCase {
     XCTAssertEqual(layout.sidebar, row, "Reset to default gives main's row")
     XCTAssertEqual(ButtonLayout(storage: ["topBar": [], "titleBar": []])?.sidebar, row,
                    "a layout stored before the row was a place gets main's row")
-    XCTAssertEqual(ButtonLayout(storage: ["topBar": ["focusMode", "dewAgent", "downloads", "splitScreen"], "titleBar": []])?.sidebar,
+    XCTAssertEqual(ButtonLayout(storage: ["topBar": ["focusMode", LegacyNames.agentID, "downloads", "splitScreen"], "titleBar": []])?.sidebar,
                    [.builtIn(.sidebarToggle), .builtIn(.lazySearch)], "one that has Dew Agent in the top bar keeps it there")
   }
 
@@ -258,7 +258,7 @@ final class ButtonLayoutTests: XCTestCase {
     let stored = ButtonLayout(storage: ["topBar": ["focusMode", "commandLine", "command:toggleTodos"],
                                         "titleBar": ["backForward", "reload", "copyLink", "command:createTodoMain", "command:createTodoSide"],
                                         "sidebar": ["sidebarToggle", "cleanUp", "commandLine", "lazySearch"],
-                                        "removed": ["cleanUp", "dewAgent"]])!
+                                        "removed": ["cleanUp", LegacyNames.agentID]])!
     XCTAssertEqual(stored.sidebar, [.builtIn(.sidebarToggle), .builtIn(.lazySearch)])
     XCTAssertEqual(stored.topBar.first, .builtIn(.focusMode))
     XCTAssertFalse(stored.storage.values.joined().contains("cleanUp"))
@@ -441,7 +441,7 @@ final class ButtonLayoutTests: XCTestCase {
     layout.remove(.builtIn(.splitScreen), from: .topBar)
     XCTAssertEqual(layout.topBar, [.builtIn(.focusMode)])
     // Stored ones (a tweak, another build) are tidied the same way.
-    let stored = ButtonLayout(storage: ["topBar": ["space", "focusMode", "space", "space", "dewAgent", "downloads", "splitScreen", "space"],
+    let stored = ButtonLayout(storage: ["topBar": ["space", "focusMode", "space", "space", LegacyNames.agentID, "downloads", "splitScreen", "space"],
                                         "titleBar": ["backForward", "space", "reload", "copyLink"]])!
     XCTAssertEqual(stored.topBar.prefix(3), [.builtIn(.focusMode), .space(0), .builtIn(.dewAgent)])
     XCTAssertEqual(stored.topBar.filter(\.isSpace).count, 1)

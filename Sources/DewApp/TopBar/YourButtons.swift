@@ -725,7 +725,7 @@ final class ButtonCluster: NSView {
   private func make(_ item: ButtonLayout.Item) -> NSView? {
     switch item {
     case .builtIn(let b):
-      let button = TopBarButton(symbol: "command", identifier: "topbar.\(b.rawValue)")
+      let button = TopBarButton(symbol: "command", identifier: "topbar.\(b.anchorName)")
       button.icon = BarButtons.liveIcon(b, app: app)
       button.setAccessibilityLabel(b.title)
       button.action = { [weak app] in if let app { BarButtons.run(item, app: app) } }

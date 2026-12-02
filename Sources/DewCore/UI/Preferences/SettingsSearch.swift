@@ -97,7 +97,7 @@ public enum SettingsSearch {
     "play-protected-video-with-webkit": Extra(group: "Experimental", keywords: "drm netflix streaming safari"),
     "developer-mode": Extra(group: "Developer", subtitle: "Adds a Developer menu and command bar section with tools for testing pages and extensions.", keywords: "qa debug testing tools menu"),
     // AI
-    "ai": Extra(subtitle: "Turn off to stop all of Dew's AI.", keywords: "dew agent dewAgent artificial intelligence"),
+    "ai": Extra(subtitle: "Turn off to stop all of Dew's AI.", keywords: "dew agent \(LegacyNames.agentName.lowercased()) artificial intelligence"),
     "translation-language": Extra(group: AIFeature.Group.reading.rawValue, keywords: "language translate",
                                   revealedBy: "settings.\(AIFeature.rewrite.settingKey)"),
     "tidy-instructions": Extra(group: AIFeature.Group.organizing.rawValue, keywords: "tidy rules sort",

@@ -429,7 +429,7 @@ extension ButtonLayout.BuiltIn {
 
   /// Worked out once: a bar asks on every layout.
   @MainActor private static let anchored: [ButtonLayout.BuiltIn: String] = Dictionary(uniqueKeysWithValues: allCases.compactMap { b in
-    let id = "topbar.\(b.rawValue)"
+    let id = "topbar.\(b.anchorName)"
     return UIAnchors.shellAnchors.contains { $0.matches(id) } ? (b, id) : nil
   })
 }

@@ -1318,6 +1318,10 @@ extension DewCommands {
     // Not the person's own commands for an agent: their titles and ids aren't its to see, even in an error.
     let rows = env.paletteCommands().filter { !$0.id.rawValue.hasPrefix("doc.") && !(Self.forAgentTool && $0.id.rawValue.hasPrefix(UserCommands.prefix)) }
     if let exact = rows.first(where: { $0.row.title.lowercased() == lower }) { return exact.id }
+    // A command's title from before the assistant's rename, by its new one: only these, so another title with the old
+    // name in it never lands on a Dew one.
+    let former = LegacyNames.agentCommandTitles.mapValues { $0.lowercased() }
+    if let renamed = former[lower], let exact = rows.first(where: { $0.row.title.lowercased() == renamed }) { return exact.id }
     let rowIDs = Set(env.registry.rowOrder)
     if let exact = env.shortcutSettingsCommands().first(where: {
       !rowIDs.contains($0.id) && !$0.id.rawValue.hasPrefix(UserCommands.prefix) && $0.row.title.lowercased() == lower
@@ -1520,8 +1524,8 @@ extension DewCommands {
 
   static func preferencesCategory(_ name: String?) -> PreferencesCategory {
     let wanted = name?.lowercased().replacingOccurrences(of: "-", with: " ") ?? ""
-    // "dewagent" still opens Settings › AI, the section's earlier name.
-    if wanted == "dewagent" { return .dewAgent }
+    // The assistant's old name still opens Settings › AI, the section's earlier name.
+    if wanted == LegacyNames.agentID { return .dewAgent }
     return PreferencesCategory.allCases.first { $0.name.lowercased() == wanted || $0.name.lowercased().hasPrefix(wanted) && !wanted.isEmpty }
       ?? .general
   }

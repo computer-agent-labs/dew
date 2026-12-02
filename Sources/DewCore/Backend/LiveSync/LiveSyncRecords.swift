@@ -183,7 +183,7 @@ public enum LiveSyncRecords {
   public nonisolated static let defaultSiteID = "default"
   public nonisolated static let libraryID = "library"
   public nonisolated static let preferencesID = "preferences"
-  public nonisolated static let dewAgentID = "dewAgent"
+  public nonisolated static let dewAgentID = LegacyNames.agentID
   /// The one `tweakSettings` record's id.
   public nonisolated static let tweakSettingsID = "all"
   /// The one `tips` record's id.
