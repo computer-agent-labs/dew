@@ -315,6 +315,8 @@ extension AppState: CommandContext {
     withAppAnimation(.fastSnap) { buttonEditing.isEditing = true }
   }
 
+  var buttonLayout: ButtonLayout { preferences.buttonLayout }
+
   func renameTab(_ tabID: UUID, title: String) {
     guard let tab = findTab(tabID) else { return }
     actions.renameTab(tab, as: title)

@@ -402,17 +402,33 @@ final class ButtonEditTests: XCTestCase {
     XCTAssertEqual(problem(.icon(.builtIn(.backForward), .symbol("arrow.left")))?.message, "Back and forward keep their arrows.")
   }
 
+  /// Settings › General › Look's Reset buttons and Reset icons (`DewCommands.resetButtons`) are these two edits: each
+  /// puts back only its own half, in every place Dew Agent or `dew buttons` can change.
   func testResetKeepsTheIconsAndResetIconsKeepsThePlaces() throws {
     var layout = try apply(.hide(.builtIn(.dewAgent))).layout
+    // Every place, and every hideable part: the ones Customize Buttons' panel doesn't show too.
+    layout = try apply(.hide(.builtIn(.junkDrawer)), to: layout).layout
+    layout = try apply(.hide(.builtIn(.tidy)), to: layout).layout
+    layout = try apply(.hide(.builtIn(.pagePin)), to: layout).layout
+    layout = try apply(.add(.command(lock), in: .pageRow, after: nil), to: layout).layout
+    for part in ButtonLayout.Part.allCases { layout = try apply(.hidePart(part), to: layout).layout }
     layout.setIcon(.symbol("lock.fill"), for: lock)
     layout.setIcon(.emoji("🚀"), for: .toggleDownloadsManager)
+    let changed = layout
     let reset = try apply(.reset, to: layout)
     XCTAssertTrue(reset.layout.placesAreStandard)
-    XCTAssertEqual(reset.layout.icons.count, 2, "Reset to default keeps the icons")
+    for place in ButtonLayout.Place.allCases {
+      XCTAssertEqual(reset.layout.items(place), ButtonLayout.standard.items(place), "\(place) is Dew's own again")
+    }
+    XCTAssertEqual(reset.layout.hiddenParts, [], "the hidden parts show again")
+    XCTAssertEqual(reset.layout.icons, changed.icons, "Reset buttons keeps the icons")
     let icons = try apply(.resetIcons, to: layout)
     XCTAssertEqual(icons.ask, "Put back Dew's icons for 2 commands?")
     XCTAssertTrue(icons.layout.icons.isEmpty)
-    XCTAssertFalse(icons.layout.contains(.dewAgent), "the places stay")
+    XCTAssertFalse(icons.layout.placesAreStandard)
+    for place in ButtonLayout.Place.allCases { XCTAssertEqual(icons.layout.items(place), changed.items(place), "\(place) stays") }
+    XCTAssertEqual(icons.layout.hiddenParts, ButtonLayout.Part.allCases, "the hidden parts stay hidden")
+    XCTAssertEqual(try apply(.resetIcons, to: reset.layout).layout, .standard, "the two together: Dew's own")
     XCTAssertEqual(problem(.resetIcons)?.refused, false)
   }
 

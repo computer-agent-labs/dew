@@ -129,6 +129,25 @@ final class SettingsSearchTests: XCTestCase {
     XCTAssertNil(DewSettings.unavailableReason("sign-in-prompts", env: env))
   }
 
+  /// Reset buttons and Reset icons show under Buttons only while what each resets differs from Dew's own, and Settings'
+  /// search finds each only then.
+  func testTheButtonResetsAreFoundOnlyWhileTheyShow() throws {
+    let context = PreviewCommandContext.sample()
+    let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
+    let entries = SettingsSearch.entries()
+    let buttons = try XCTUnwrap(entries.first { $0.anchor == "preferences.find.reset-buttons" })
+    let icons = try XCTUnwrap(entries.first { $0.anchor == "preferences.find.reset-icons" })
+    XCTAssertEqual([SettingsSearch.shownNow(buttons, env: env), SettingsSearch.shownNow(icons, env: env)], [false, false], "Dew's own")
+    context.buttonLayout.set(.renameHint, hidden: true)
+    XCTAssertEqual([SettingsSearch.shownNow(buttons, env: env), SettingsSearch.shownNow(icons, env: env)], [true, false],
+                   "a page row's part hidden: the buttons differ, the icons don't")
+    context.buttonLayout = .standard
+    context.buttonLayout.setIcon(.emoji("🚀"), for: .newPage)
+    XCTAssertEqual([SettingsSearch.shownNow(buttons, env: env), SettingsSearch.shownNow(icons, env: env)], [false, true],
+                   "an icon: only Reset icons")
+    XCTAssertEqual(SettingsSearch.search("reset icons", in: entries).first?.anchor, "preferences.find.reset-icons")
+  }
+
   /// Agents can point at Settings' search's rows except the person's own: Account, Passwords, AI and agents' rows.
   func testOnlyThePersonsOwnSearchRowsArePointable() {
     XCTAssertTrue(UIAnchors.isPointable("preferences.find.default-browser"))

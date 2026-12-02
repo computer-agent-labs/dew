@@ -59,6 +59,7 @@ public final class PreviewCommandContext: CommandContext {
   public var showsDeveloperMode: Bool { developerMode }
   /// An engine with FedCM (tests turn it on): Websites › "Sign-in prompts" exists.
   public var signInPromptsAvailable = false
+  public var buttonLayout = ButtonLayout.standard
   public var showsSignInPrompts: Bool { signInPromptsAvailable }
   /// Nightly updates' store: none (a copy without a beta feed) unless a test gives one.
   public var nightlyUpdatesDefaults: UserDefaults?

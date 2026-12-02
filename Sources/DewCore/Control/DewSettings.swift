@@ -501,6 +501,8 @@ public enum DewSettings {
     // Done another way.
     "preferences.find.default-browser": "macOS asks the person; the Set as default browser command asks it",
     "preferences.find.buttons": "Dew Agent's buttons tool changes them",
+    "preferences.find.reset-buttons": "Dew Agent's buttons tool resets them",
+    "preferences.find.reset-icons": "Dew Agent's buttons tool resets them",
     // Lists, not a switch or a choice: each its own decision (Site Search's keywords are `site-search`, a list setting).
     "preferences.waypoints": "a list of rules, on its own page",
     "preferences.find.never-translate": "a list the translator's Don't show for… adds to",

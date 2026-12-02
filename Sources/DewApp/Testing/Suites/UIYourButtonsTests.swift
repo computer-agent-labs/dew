@@ -2111,6 +2111,130 @@ extension UISuites {
       try await PageRowStills.both(ctx, w, "split-pills-narrow")
     }
 
+    // Settings › General › Look's resets (`PreferencesView.buttonResets`): Reset buttons and Reset icons show under
+    // Buttons only while what each puts back differs from Dew's own, ask first, apply as `dew buttons reset` and
+    // `reset-icons` do (a toast with Undo), and go once there's nothing left to put back. In the background: the rows
+    // are scrolled into sight in code, not with the wheel.
+    s.test("your buttons: Settings' Reset buttons and Reset icons show while something differs, ask first, put back Dew's own with Undo, and go",
+           requires: [.shellDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let saved = app.preferences.buttonLayout
+      ctx.onCleanup {
+        while env.modals.modal != nil { env.modals.dismiss() }
+        app.preferences.buttonLayout = saved
+      }
+      let layout = { app.preferences.buttonLayout }
+      @MainActor func shows(_ id: String) -> Bool { SettingsStills.shows(id, in: w) }
+      @MainActor func click(_ id: String, _ what: String) async throws {
+        try await ctx.waitUntil("\(what) on screen", timeout: 3) { shows(id) }
+        SettingsStills.reveal(id, in: w)
+        await ctx.sleep(0.3)
+        let f = try await ctx.visibleControl(id, in: w, what)
+        await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
+      }
+      @MainActor func toast(_ title: String) -> Bool {
+        app.toasts.visibleToasts.contains { $0.title == title && $0.action?.title == "Undo" }
+      }
+      let resetButtons = "preferences.button.resetButtons", resetIcons = "preferences.button.resetIcons"
+
+      // Dew's own: Buttons alone.
+      app.preferences.buttonLayout = .standard
+      env.modals.present(.accountPreferences(.general))
+      try await ctx.waitUntil("Settings › General's Buttons", timeout: 5) { shows("preferences.button.editButtons") }
+      ctx.expect(!shows(resetButtons) && !shows(resetIcons), "Dew's own: no resets")
+
+      // Changed where only Dew Agent and `dew buttons` reach: a page row's part, the bottom row, an icon.
+      var changed = ButtonLayout.standard
+      changed.set(.renameHint, hidden: true)
+      changed.remove(.builtIn(.junkDrawer), from: .sidebarBottom)
+      changed.setIcon(.emoji("🚀"), for: .newPage)
+      app.preferences.buttonLayout = changed
+      try await ctx.waitUntil("both resets show", timeout: 3) { shows(resetButtons) && shows(resetIcons) }
+      ctx.expectEqual(SettingsStills.view(resetIcons, in: w)?.accessibilityLabel(), "Reset icons (1)", "its count")
+
+      // Cancel leaves it as it is.
+      try await click(resetButtons, "Reset buttons")
+      try await ctx.waitUntil("it asks first", timeout: 3) { shows("modal.button.Reset buttons") }
+      try await click("modal.button.Cancel", "Cancel")
+      try await ctx.waitUntil("the question closed", timeout: 3) { !shows("modal.button.Cancel") }
+      ctx.expectEqual(layout(), changed, "Cancel changed nothing")
+
+      // Reset buttons: every place and part back, the icon kept; the row goes, Reset icons stays.
+      try await click(resetButtons, "Reset buttons")
+      try await click("modal.button.Reset buttons", "the question's Reset buttons")
+      try await ctx.waitUntil("Dew's own places", timeout: 3) { layout().placesAreStandard }
+      ctx.expectEqual(layout().icons, changed.icons, "the icon stays")
+      ctx.expect(toast("Put back Dew's own buttons"), "a toast with Undo", app.toasts.visibleToasts.map(\.title).joined(separator: ", "))
+      try await ctx.waitUntil("Reset buttons gone, Reset icons still there", timeout: 3) { !shows(resetButtons) && shows(resetIcons) }
+
+      // Undo puts the layout back, and the row with it.
+      app.undo()
+      try await ctx.waitUntil("Undo put it back", timeout: 3) { layout() == changed }
+      try await ctx.waitUntil("Reset buttons again", timeout: 3) { shows(resetButtons) }
+
+      // Reset icons: the icon goes, the places stay.
+      try await click(resetIcons, "Reset icons")
+      try await ctx.waitUntil("it asks first", timeout: 3) { shows("modal.button.Reset 1 icon") }
+      try await click("modal.button.Reset 1 icon", "the question's Reset 1 icon")
+      try await ctx.waitUntil("Dew's icons", timeout: 3) { layout().icons.isEmpty }
+      ctx.expect(layout().hides(.renameHint) && !layout().contains(.junkDrawer), "the places stay")
+      ctx.expect(toast("Put back Dew's icons"), "a toast with Undo", app.toasts.visibleToasts.map(\.title).joined(separator: ", "))
+      try await ctx.waitUntil("Reset icons gone", timeout: 3) { !shows(resetIcons) && shows(resetButtons) }
+
+      // Both done: the standard layout, and no resets.
+      try await click(resetButtons, "Reset buttons")
+      try await click("modal.button.Reset buttons", "the question's Reset buttons")
+      try await ctx.waitUntil("the standard layout", timeout: 3) { layout().isStandard }
+      try await ctx.waitUntil("no resets", timeout: 3) { !shows(resetButtons) && !shows(resetIcons) }
+    }
+
+    // Stills for review: Settings › General › Look's Buttons with buttons and an icon changed (Reset buttons and Reset
+    // icons under it), Reset icons' question, and Tips' rows, light and dark. Only by ids, so it runs on main as well
+    // (there: no resets, no question, Tips alone).
+    s.test("your buttons: Settings' Look › Buttons stills with the resets, their question and Tips' rows, light and dark",
+           requires: [.shellDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      // At 2x on the host's Retina screen when the run asks for it (`DEW_E2E_PIXEL_2X=1`, design rule P1); nothing
+      // otherwise.
+      try await PixelScreen.moveToTwoX(w, ctx)
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let saved = app.preferences.buttonLayout
+      ctx.onCleanup {
+        while env.modals.modal != nil { env.modals.dismiss() }
+        app.preferences.buttonLayout = saved
+      }
+      var changed = ButtonLayout.standard
+      changed.set(.renameHint, hidden: true)
+      changed.remove(.builtIn(.junkDrawer), from: .sidebarBottom)
+      changed.setIcon(.emoji("🚀"), for: .newPage)
+      changed.setIcon(.symbol("flame.fill"), for: .pinMainPage)
+      app.preferences.buttonLayout = changed
+      env.modals.present(.accountPreferences(.general))
+      try await ctx.waitUntil("Settings › General's Buttons", timeout: 5) { SettingsStills.view("preferences.button.editButtons", in: w) != nil }
+      try await PageRowStills.both(ctx, w, "settings-buttons-resets") {
+        SettingsStills.reveal("preferences.button.editButtons", in: w, below: 150)
+        await ctx.sleep(0.4)
+      }
+      if let reset = SettingsStills.view("preferences.button.resetIcons", in: w) {
+        SettingsStills.reveal("preferences.button.resetIcons", in: w)
+        await ctx.sleep(0.4)
+        let f = try await ctx.visibleControl("preferences.button.resetIcons", in: w, "Reset icons")
+        await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
+        try await ctx.waitUntil("Reset icons asks", timeout: 3) { SettingsStills.shows("modal.button.Cancel", in: w) }
+        try await PageRowStills.both(ctx, w, "settings-buttons-reset-icons-question")
+        PreferencesView.sheets(for: env)?.closeSheet()
+        try await ctx.waitUntil("the question closed", timeout: 3) { !SettingsStills.shows("modal.button.Cancel", in: w) }
+        ctx.log("\(reset.accessibilityLabel() ?? "")")
+      }
+      try await PageRowStills.both(ctx, w, "settings-tips-rows") {
+        SettingsStills.reveal("preferences.toggle.Fewer hints", in: w, below: 110)
+        await ctx.sleep(0.4)
+      }
+    }
+
     // Customize Buttons offers the sidebar rows' commands to add (Clean up workspace, Tidy, New workspace, Show all
     // workspaces), as on main: only the bars' built-ins' commands are left out.
     s.test("your buttons: Customize Buttons' search offers Clean up workspace and the sidebar rows' other commands, as on main",
@@ -2324,5 +2448,29 @@ extension UISuites {
       }
       await after?()
     }
+  }
+}
+
+/// Settings' rows by their accessibility id, and scrolling one into sight in code: a window in the background gets no
+/// wheel (`E2EContext.visibleControl`'s scroll).
+@MainActor enum SettingsStills {
+  static func view(_ id: String, in w: NSWindow) -> NSView? {
+    func find(_ v: NSView) -> NSView? {
+      if v.accessibilityIdentifier() == id { return v }
+      for sub in v.subviews { if let found = find(sub) { return found } }
+      return nil
+    }
+    return w.contentView.flatMap { find($0.superview ?? $0) }
+  }
+
+  /// A Settings control (its accessibility id) or a dialog's button (its E2E frame, `modal.button.<title>`).
+  static func shows(_ id: String, in w: NSWindow) -> Bool { view(id, in: w) != nil || E2EViewFrames.frame(id, in: w) != nil }
+
+  /// `id`'s view in sight, with `below` points under it shown too.
+  static func reveal(_ id: String, in w: NSWindow, below: CGFloat = 40) {
+    guard let v = view(id, in: w) else { return }
+    var rect = v.bounds.insetBy(dx: 0, dy: -40)
+    if v.isFlipped { rect.size.height += below } else { rect.origin.y -= below; rect.size.height += below }
+    v.scrollToVisible(rect)
   }
 }

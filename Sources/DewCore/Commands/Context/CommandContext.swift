@@ -243,6 +243,9 @@ public protocol CommandContext: AnyObject {
   var favoritePickerHistory: [HistoryEntry] { get }
   /// "Customize Buttons": the top bar and the title bar turn editable in place ("Your buttons").
   func customizeButtons()
+  /// The person's buttons and icons: Settings › General › Look's Reset buttons and Reset icons show while they differ
+  /// from Dew's own (Settings' search finds those rows only then).
+  var buttonLayout: ButtonLayout { get }
   /// App-level undo stack (reopen closed tabs, undo moves…).
   func undo()
   /// Goes up with every undoable action registered and every undo (`UndoStack.changeCount`). A batch passes `stackUndo`
@@ -628,6 +631,7 @@ public extension CommandContext {
   func addFavorite(_ choice: FavoriteChoice) {}
   var favoritePickerHistory: [HistoryEntry] { [] }
   func customizeButtons() {}
+  var buttonLayout: ButtonLayout { .standard }
 }
 
 public extension CommandContext {

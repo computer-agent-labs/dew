@@ -153,6 +153,15 @@ extension DewCommands {
     app.effects.present(toast: ActionToast(title: toast.title, subtitle: toast.where, icon: "rectangle.3.group", showsUndo: true))
   }
 
+  /// Settings › General › Look's Reset buttons (`.reset`: every place, the sidebar's rows, page rows and the hidden parts,
+  /// the icons kept) and Reset icons (`.resetIcons`: the icons only), as `dew buttons reset` and `reset-icons` apply them:
+  /// synced, with a toast whose Undo puts them back. Nothing when there's nothing to put back.
+  static func resetButtons(_ edit: ButtonEdit, app: AppState) {
+    guard edit == .reset || edit == .resetIcons,
+          let result = try? app.preferences.buttonLayout.applying(edit, title: { $0.token }) else { return }
+    applyButtons(result.layout, summary: result.summary, app: app)
+  }
+
   /// The toast's words: the summary as its title while it fits the title's one line ("Added Lock page to the top bar");
   /// longer, the place goes under it ("Added Rename page" / "To the row above your pages"), so it's never cut.
   static func toastWords(_ summary: String) -> (title: String, where: String?) {

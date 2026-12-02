@@ -971,7 +971,7 @@ enum GeneralPreferences {
           // "Your buttons": edited in the bars themselves (Settings closes).
           Settings.Row(title: "Buttons", subtitle: "Add your own, hide some, or move them.",
                            control: .button(title: "Customize Buttons", prominent: false, id: "editButtons") { ctx.customizeButtons() }),
-        ]),
+        ] + buttonResets(env: env, app: app)),
       ]
     }
     // Coming back from System Settings (or a link router's own) reads the default browser again.
@@ -984,6 +984,37 @@ enum GeneralPreferences {
     }
     page = built
     return built
+  }
+
+  /// Under Buttons, while something differs from Dew's own: Reset buttons (every place, the sidebar's rows, page rows
+  /// and the hidden parts; Customize Buttons' panel shows only the bars) and Reset icons (the commands' icons, which only
+  /// Dew Agent and `dew buttons` set). Each asks first, then applies as `dew buttons reset` / `reset-icons` does: synced,
+  /// with a toast whose Undo puts it back (`DewCommands.resetButtons`). Read here, so the page's observation shows and
+  /// hides them as the layout changes.
+  static func buttonResets(env: CommandEnvironment, app: AppState) -> [Settings.Row] {
+    let layout = app.preferences.buttonLayout
+    func confirm(_ edit: ButtonEdit, icons: Int?) {
+      let reset: @MainActor () -> Void = { [weak app] in if let app { DewCommands.resetButtons(edit, app: app) } }
+      if let sheets = PreferencesView.sheets(for: env) {
+        sheets.ask(edit == .reset ? "resetButtons" : "resetIcons", AlertCatalogue.resetButtons(icons: icons, reset: reset, cancel: {}))
+      } else {
+        env.modals.present(.sensitiveOperation(AlertCatalogue.resetButtons(icons: icons, reset: reset, cancel: {})))
+      }
+    }
+    var rows: [Settings.Row] = []
+    if !layout.placesAreStandard {
+      rows.append(Settings.Row(title: "Button layout", subtitle: "Changed from Dew's own.",
+                               control: .button(title: "Reset buttons", prominent: false, id: "resetButtons") { confirm(.reset, icons: nil) },
+                               indent: 20))
+    }
+    if !layout.icons.isEmpty {
+      let count = layout.icons.count
+      rows.append(Settings.Row(title: "Command icons", subtitle: "Some commands show your own icon.",
+                               control: .button(title: "Reset icons (\(count))", prominent: false, id: "resetIcons") {
+                                 confirm(.resetIcons, icons: count)
+                               }, indent: 20))
+    }
+    return rows
   }
 
   /// Settings › Advanced (`AdvancedPreferencesView`): Performance (unloading pages, fading their icons, 120 FPS's menu, hardware

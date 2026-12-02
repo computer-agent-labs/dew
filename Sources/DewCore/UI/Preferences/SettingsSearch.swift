@@ -114,6 +114,11 @@ public enum SettingsSearch {
                         settingKey: "site-search", opens: .siteSearch),
     SettingsSearchEntry(anchor: "preferences.find.buttons", label: "Buttons", tab: .general, group: "Look",
                         subtitle: "Add your own, hide some, or move them.", keywords: "toolbar customize"),
+    // Under Buttons while the layout or the icons differ from Dew's own (`shownNow`).
+    SettingsSearchEntry(anchor: "preferences.find.reset-buttons", label: "Button layout", tab: .general, group: "Look",
+                        subtitle: "Changed from Dew's own.", keywords: "reset default buttons sidebar page rows toolbar"),
+    SettingsSearchEntry(anchor: "preferences.find.reset-icons", label: "Command icons", tab: .general, group: "Look",
+                        subtitle: "Some commands show your own icon.", keywords: "reset default icons symbols emoji"),
     SettingsSearchEntry(anchor: "preferences.find.auto-mode", label: "Auto mode", tab: .dewAgent, group: AIFeature.Group.dewAgent.rawValue,
                         subtitle: "Dew Agent asks only when it can't tell you meant it. Payments always ask.",
                         revealedBy: "settings.\(AIFeature.chat.settingKey)"),
@@ -254,6 +259,8 @@ public enum SettingsSearch {
     case "preferences.find.sign-in": return !signedIn
     case "preferences.find.delete-account", "preferences.find.restore-version": return signedIn
     case "preferences.find.import-sigmaos": return signedIn && env.backend.map(SigmaOSOffer.hasSomethingToBringOver) == true
+    case "preferences.find.reset-buttons": return !env.context.buttonLayout.placesAreStandard
+    case "preferences.find.reset-icons": return !env.context.buttonLayout.icons.isEmpty
     case "preferences.find.buy-credits", "preferences.find.auto-top-up", "preferences.find.manage-billing":
       return env.backend.map { DewExtras.core?.billingIsOn($0) == true } ?? false
     default:

@@ -115,6 +115,23 @@ public enum AlertCatalogue {
       option: option)
   }
 
+  /// Settings › General › Look's Reset buttons and Reset icons, worded as Settings › Shortcuts' reset ("This will reset N
+  /// shortcuts…"). `icons`: the number of commands with an icon of their own, for Reset icons; nil, Reset buttons. The
+  /// reset itself has Undo on its toast.
+  public static func resetButtons(icons: Int?, reset: @escaping @MainActor () -> Void,
+                                  cancel: @escaping @MainActor () -> Void) -> SensitiveOperation {
+    let noun = icons == 1 ? "icon" : "icons"
+    return SensitiveOperation(
+      title: "Are you sure?",
+      message: icons.map { "This will reset \($0) \(noun) to the default." }
+        ?? "This will reset every button to the default: the bars, the sidebar and page rows. Your icons stay.",
+      icon: .symbol("arrow.counterclockwise.circle"),
+      buttons: [
+        ModalButton(title: icons.map { "Reset \($0) \(noun)" } ?? "Reset buttons", style: .mainAction, shortcutEnabled: false) { reset() },
+        ModalButton(title: "Cancel", style: .cancelAction) { cancel() },
+      ])
+  }
+
   /// Turning on end-to-end encryption (Settings › Account › Sync, or the sidebar's card): one way, and the account's
   /// Macs on an older Dew stop syncing until it updates (`olderMacs`, the line `EncryptionOffer.olderMacsLine` makes).
   public static func turnOnEncryption(olderMacs: String?, turnOn: @escaping @MainActor () -> Void,
