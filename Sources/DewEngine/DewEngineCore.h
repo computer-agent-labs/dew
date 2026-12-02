@@ -336,6 +336,9 @@ NS_SWIFT_UI_ACTOR
 /// FedCM's bubble shows whole in a page narrower than it, overhanging the page's edge if need be, instead of hiding
 /// (Chromium patch 0059, after 0055). NO without it: a side page at its usual width never shows the chooser.
 @property(class, nonatomic, readonly) BOOL fedcmShowsInNarrowPages;
+/// Docked DevTools' ⌘C ⌘V ⌘X ⌘A ⌘Z and Dew's ⌘ shortcuts reach the page's key handler, and its right-click menu opens
+/// (the update of Chromium patch 0057). NO without it: in docked DevTools those keys and right-click do nothing.
+@property(class, nonatomic, readonly) BOOL devToolsDockedKeysAndMenu;
 /// A tab Chrome makes itself (an extension's `chrome.tabs.create`) after an in-place account switch opens in the new
 /// account's profile (Chromium patch 0063, after 0048). NO without it: such a tab crashes the app.
 @property(class, nonatomic, readonly) BOOL chromeMadeTabsSurviveAccountSwitch;

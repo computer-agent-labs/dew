@@ -131,6 +131,15 @@ bool DevToolsDockEnabled() {
   return g_devToolsDock;
 }
 
+bool DevToolsDockedKeysSupported() {
+  static const bool supported = [] {
+    void* handle = FrameworkHandle();
+    auto fn = handle ? (int (*)())dew::EngineExport(handle, "devtools_docked_keys_v1") : nullptr;
+    return fn && fn() == 1;
+  }();
+  return supported;
+}
+
 bool BlockHiddenAutoplayExported() {
   static const bool exported = [] {
     void* handle = FrameworkHandle();

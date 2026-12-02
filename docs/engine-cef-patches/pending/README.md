@@ -22,6 +22,19 @@ copy, and builds no official engine for the whole pending set, new patches inclu
 
 Waiting now:
 
+- `0057-devtools-dock-in-page.patch`, an **update** of the top-level 0057 (DevTools docked in the page's own window):
+  the whole of 0057, plus its keys and right-click menu. Docked DevTools sits in Dew's own window, which has no views
+  host, so Chrome's two Mac paths that need one gave up. Keys DevTools passes on (⌘C, ⌘V, ⌘X, ⌘A, ⌘Z: on the Mac Blink
+  leaves them to the Edit menu) now go to the inspected page's own delegate, CEF's, which offers them to Dew's keyboard
+  handler for that page, then runs Chrome's, minus its forward of a page's key to DevTools (this key is DevTools' own);
+  Dew sends a ⌘ key from DevTools to its menus, then to its shortcuts after a page (⌘L, ⌘T, ⌘W, as Chrome runs its
+  own), and no other key (`KeyboardMonitor.handleEngineKeyEvent`). Its right-click menu borrows the inspected page's
+  browser window widget for the menu's colors and element tracking, opens at the click in DevTools' view, and leaves
+  out the items Dew removes from every page's menu (Search for…, Go to…: they open Chrome's own tabs), which that menu
+  never passes through Dew's handler to lose. Both only while 0057's switch is on and DevTools is docked. New export
+  `dew_devtools_docked_keys_v1` answers 1 (`DewEngineCore.devToolsDockedKeysAndMenu`; the DevTools dock test checks the
+  docked part only with it). On the shipped 0057, docked DevTools' ⌘C / ⌘V / ⌘X, Dew's ⌘ shortcuts from it and its
+  right-click do nothing, as before.
 - `0058-form-dirty-cap-and-click-fastpath.patch` (Speedometer 3.1 TodoMVC-jQuery and synthetic click fast-path;
   depends on `0051` and `0056`). Adds an adaptive cap on `0051`'s Blink `DewDirtyFormElements` / `DewDirtyForms` dirty
   set at 64 entries (scaling to `max(64, visited / 4)` over all traversed DOM nodes after a non-candidate overflow

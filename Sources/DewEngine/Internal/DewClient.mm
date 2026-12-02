@@ -66,7 +66,8 @@ DewPermissionKinds KindsFromMedia(uint32_t t) {
 }
 
 // Chrome context-menu items that would open Chrome UI / new Chrome tabs or windows, or need Chrome UI we
-// don't host. Dew adds its own equivalents via BrowserHandleDelegate.contextMenuActionsFor.
+// don't host. Dew adds its own equivalents via BrowserHandleDelegate.contextMenuActionsFor. Chromium patch 0057's
+// update keeps a copy for docked DevTools' menu, which never comes here (DewRemoveEmbedderUnsupportedItems): change both.
 const int kRemovedMenuIds[] = {
     IDC_CONTENT_CONTEXT_OPENLINKNEWTAB,
     IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW,

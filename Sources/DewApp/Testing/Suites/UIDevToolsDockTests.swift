@@ -539,10 +539,10 @@ extension UISuites {
       ctx.expect(resolver.snapshot(for: w).responder != .devTools, "focus in the page beside it is the page's")
     }
 
-    // DevTools takes the keyboard as ⌥⌘J or ⌥⌘I opens it docked, and in a window of its own it has its right-click menu
-    // and the Edit keys in its Console prompt, Classic and Modern: what Chrome does. The prompt's text runs in the page on
-    // ⏎, so the page's title says what the prompt held. (Docked, the Edit keys and right-click need an engine change.)
-    s.test("devtools dock: ⌥⌘J ⌥⌘I give docked DevTools the keyboard; in a window, right-click and ⌘A ⌘C ⌘X ⌘V ⌘Z ⇧⌘Z ⌘F are DevTools'",
+    // DevTools takes the keyboard as ⌥⌘J or ⌥⌘I opens it docked, and docked or in a window of its own it has its
+    // right-click menu and the Edit keys in its Console prompt, Classic and Modern: what Chrome does. The prompt's text
+    // runs in the page on ⏎, so the page's title says what the prompt held. Docked needs the update of engine patch 0057.
+    s.test("devtools dock: ⌥⌘J ⌥⌘I give docked DevTools the keyboard; docked and in a window, right-click and ⌘A ⌘C ⌘X ⌘V ⌘Z ⇧⌘Z ⌘F are DevTools'",
            timeout: 180, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       try requireDock(ctx)
       let (_, w, a, b) = try await page(ctx, "Dock edit keys", n: "dock10")
@@ -576,14 +576,17 @@ extension UISuites {
         else { ctx.expect(ran, description, "title '\(now)', \(counters())") }
       }
       /// A right-click at `point` (window coordinates): the titles of the menu it opens (nil: none in 2 s), closed again.
-      @MainActor func rightClickMenu(at point: NSPoint, in window: NSWindow) async -> [String]? {
+      /// `capture`: the screen with the menu open, under that name (a window's capture leaves menus out).
+      @MainActor func rightClickMenu(at point: NSPoint, in window: NSWindow, capture: String? = nil) async -> [String]? {
         let seen = DevToolsMenuSeen()
+        if let capture, let screen = window.screen { seen.open = { _ = ctx.captureScreen(screen, capture) } }
         let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
           guard let menu = note.object as? NSMenu, menu.supermenu == nil else { return }
           nonisolated(unsafe) let tracked = menu
           RunLoop.main.add(Timer(timeInterval: 0.4, repeats: false) { _ in
             MainActor.assumeIsolated {
               seen.titles = tracked.items.map { $0.isSeparatorItem ? "—" : $0.title }
+              seen.open?()
               tracked.cancelTracking()
             }
           }, forMode: .common)
@@ -595,7 +598,28 @@ extension UISuites {
         await ctx.sleep(0.3)
         return seen.titles
       }
-      @MainActor func editKeys(_ place: String, in window: NSWindow) async throws {
+      /// ⌘K clears the Console, so its prompt is the line at `prompt`; text typed there and selected with ⌘A, then
+      /// right-clicked: the menu is for the selection and has none of the items Dew removes from a page's (Search for…,
+      /// Go to…, which open Chrome's own tabs).
+      @MainActor func selectionMenus(_ label: String, prompt: NSPoint, in window: NSWindow, capture: String? = nil) async {
+        await press("k", in: window)
+        await ctx.sleep(0.5)
+        for text in ["devtools selection words", "https://example.com/"] {
+          await ctx.typeKeys(text, in: window)
+          await press("a", in: window)
+          let selected = await rightClickMenu(at: prompt, in: window, capture: text.hasPrefix("https") ? capture : nil) ?? []
+          ctx.log("\(label) right-click on '\(text)' selected: \(selected.joined(separator: " | "))")
+          ctx.expect(selected.contains { $0.contains(text) }, "\(label): the menu is for the selected '\(text)'",
+                     selected.joined(separator: " | "))
+          ctx.expect(!selected.contains { $0.hasPrefix("Search ") || $0.hasPrefix("Go to") },
+                     "\(label): DevTools' menu on '\(text)' has no Search for… or Go to…", selected.joined(separator: " | "))
+          await press("a", in: window)
+          await E2EInput.press(.delete, in: window)
+          await ctx.sleep(0.2)
+        }
+      }
+      /// `capture`: the window as ⌘V leaves the prompt, under that name.
+      @MainActor func editKeys(_ place: String, in window: NSWindow, capture: String? = nil) async throws {
         let label = "\(env.settings.settings.shortcutMappingMode.title), \(place)"
         let tag = String(place.prefix(1)) + String(env.settings.settings.shortcutMappingMode.title.prefix(1))
         // Typing reaches the prompt.
@@ -621,6 +645,10 @@ extension UISuites {
         NSPasteboard.general.setString("document.title='v\(tag)'", forType: .string)
         await press("a", in: window)
         await press("v", in: window)
+        if let capture {
+          await ctx.sleep(0.3)
+          ctx.capture(window, capture)
+        }
         try await runs("\(label): ⌘V pastes into the prompt", "v\(tag)", in: window)
         // ⌘A ⌘X cut it: on the clipboard, gone from the prompt (⏎ runs nothing, then the next line runs alone).
         await ctx.typeKeys("document.title='x\(tag)'", in: window)
@@ -679,6 +707,41 @@ extension UISuites {
               await ctx.typeKeys("document.title='\(tag)'", in: w)
               try await runs("\(mode.title): after ⌥⌘J, typing runs in the Console's prompt", tag, in: w)
               ctx.capture(w, "docked-console-\(mode.title)")
+              // The rest needs the update of engine patch 0057 (pending): without it, docked DevTools' Edit keys, Dew's ⌘
+              // shortcuts from it and its right-click do nothing, so they're left out and the rest of the test runs.
+              if !DewEngineCore.devToolsDockedKeysAndMenu {
+                ctx.log("\(mode.title): engine without the 0057 update: docked ⌘L, right-click, Edit keys and selection menus skipped")
+              } else {
+                // Dew's shortcuts still work from there: ⌘L opens the address bar, as Chrome's focuses its omnibox. (Without
+                // ⌥⌘J's keyboard, a click into the panel puts it there, as a person would.)
+                if system.resolver.snapshot(for: w).responder != .devTools, let f = DewEngineBootstrap.devToolsDockFrames(b), let tools = f.devTools {
+                  let host = b.view
+                  await E2EInput.click(at: host.convert(NSPoint(x: (f.page.maxX + tools.maxX) / 2, y: host.isFlipped ? tools.maxY - 40 : tools.minY + 40), to: nil), in: w)
+                  await ctx.sleep(0.5)
+                }
+                let before = counters()
+                await press("l", in: w)
+                let opened = await ctx.poll(timeout: 2, interval: 0.05) { env.modals.modal != nil }
+                ctx.expect(opened, "\(mode.title): after ⌥⌘J, ⌘L opens the address bar", "before: \(before); after: \(counters())")
+                if opened {
+                  await E2EInput.press(.escape, in: NSApp.keyWindow ?? w)
+                  _ = await ctx.poll(timeout: 2) { env.modals.modal == nil }
+                }
+                // Its right-click menu and the Edit keys, as in DevTools' own window (the update of engine patch 0057). DevTools' view
+                // spans the whole host and draws around the page: its panel is right of the page.
+                let f = try ctx.unwrap(DewEngineBootstrap.devToolsDockFrames(b), "DevTools' panel")
+                let tools = try ctx.unwrap(f.devTools, "DevTools' frame")
+                let inPanel = b.view.convert(NSPoint(x: (f.page.maxX + tools.maxX) / 2, y: b.view.isFlipped ? tools.maxY - 60 : tools.minY + 60), to: nil)
+                let titles = await rightClickMenu(at: inPanel, in: w, capture: "docked-menu-\(mode.title)")
+                ctx.log("\(mode.title) docked right-click: \(titles.map { $0.joined(separator: " | ") } ?? "no menu")")
+                ctx.expect(titles?.isEmpty == false, "\(mode.title): a right-click in docked DevTools shows its menu")
+                await E2EInput.click(at: inPanel, in: w)   // the keyboard back in the Console
+                await ctx.sleep(0.3)
+                try await editKeys("docked", in: w, capture: "docked-paste-\(mode.title)")
+                await E2EInput.click(at: inPanel, in: w)
+                let promptLine = b.view.convert(NSPoint(x: f.page.maxX + 60, y: b.view.isFlipped ? tools.minY + 69 : tools.maxY - 69), to: nil)
+                await selectionMenus("\(mode.title), docked", prompt: promptLine, in: w, capture: "docked-selection-menu-\(mode.title)")
+              }
             }
             DewEngineBootstrap.closeDevTools(b)
             _ = await ctx.poll(timeout: 5) { DewEngineBootstrap.diagnostics(b)["devToolsOpen"] as? Bool == false }
@@ -707,25 +770,8 @@ extension UISuites {
           let titles = await rightClickMenu(at: inWindow, in: tools)
           ctx.log("\(mode.title) window right-click: \(titles.map { $0.joined(separator: " | ") } ?? "no menu")")
           ctx.expect(titles?.isEmpty == false, "\(mode.title): a right-click in DevTools' window shows its menu")
-          // A selection's menu has none of the items Dew removes from a page's (Search for…, Go to…, which open Chrome's
-          // own tabs). ⌘K clears the Console, so its prompt is the first line; text typed there is selected with ⌘A.
           await E2EInput.click(at: inWindow, in: tools)
-          await press("k", in: tools)
-          await ctx.sleep(0.5)
-          let promptLine = NSPoint(x: 60, y: tools.frame.height - 98)
-          for text in ["devtools selection words", "https://example.com/"] {
-            await ctx.typeKeys(text, in: tools)
-            await press("a", in: tools)
-            let selected = await rightClickMenu(at: promptLine, in: tools) ?? []
-            ctx.log("\(mode.title) window right-click on '\(text)' selected: \(selected.joined(separator: " | "))")
-            ctx.expect(selected.contains { $0.contains(text) }, "\(mode.title): the menu is for the selected '\(text)'",
-                       selected.joined(separator: " | "))
-            ctx.expect(!selected.contains { $0.hasPrefix("Search ") || $0.hasPrefix("Go to") },
-                       "\(mode.title): DevTools' menu on '\(text)' has no Search for… or Go to…", selected.joined(separator: " | "))
-            await press("a", in: tools)
-            await E2EInput.press(.delete, in: tools)
-            await ctx.sleep(0.2)
-          }
+          await selectionMenus("\(mode.title), window", prompt: NSPoint(x: 60, y: tools.frame.height - 98), in: tools)
           await E2EInput.click(at: inWindow, in: tools)
           await ctx.sleep(0.3)
           try await editKeys("window", in: tools)
@@ -1004,4 +1050,8 @@ extension UISuites {
   }
 }
 
-@MainActor private final class DevToolsMenuSeen { var titles: [String]? }
+
+@MainActor private final class DevToolsMenuSeen {
+  var titles: [String]?
+  var open: (@MainActor () -> Void)?
+}

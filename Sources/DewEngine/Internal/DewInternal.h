@@ -228,6 +228,9 @@ bool BlockHiddenAutoplayExported();
 // an engine without it (DevTools keeps its own window) or `DEW_ENGINE_NO_DEVTOOLS_DOCK`.
 bool EnableDevToolsDock();
 bool DevToolsDockEnabled();
+// The update of Chromium patch 0057 (docs/engine-cef-patches/pending/0057-devtools-dock-in-page.patch): docked
+// DevTools passes its unhandled keys (⌘C, ⌘V…) to the page's key handler, and its right-click menu opens.
+bool DevToolsDockedKeysSupported();
 // Chromium patch 0044 (docs/engine-cef-patches/0044-external-pump-microsecond-schedule.patch): delivers external
 // message pump delays with microsecond precision directly to DewMessagePump instead of rounding/truncating to integer ms.
 bool InstallPumpScheduleUs(void (*_Nullable fn)(int64_t delay_us));

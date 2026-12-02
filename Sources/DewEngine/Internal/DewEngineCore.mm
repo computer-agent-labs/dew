@@ -2327,6 +2327,10 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
   return dew::ChromeMadeBrowsersAfterGlobalReleaseSupported();
 }
 
++ (BOOL)devToolsDockedKeysAndMenu {
+  return dew::DevToolsDockedKeysSupported();
+}
+
 - (void)setThirdPartyCookiesAllowed:(BOOL)allowed {
   g_thirdPartyCookiesAllowed = @(allowed);
   dew::Log("third-party cookies: %s", allowed ? "allowed" : "blocked");

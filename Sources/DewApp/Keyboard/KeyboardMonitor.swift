@@ -751,6 +751,18 @@ final class KeyboardMonitor {
     // the Edit menu (X's post editor). Do what that re-dispatch would. Chromium windows (DevTools, Chrome's own)
     // still re-dispatch themselves.
     let chromiumRedispatches = event.window.map(ChromiumKeyRedispatch.isCommandDispatchingWindow) ?? false
+    // A key docked DevTools passed on (the update of engine patch 0057 hands it over through its page), as Chrome takes one: a ⌘ key
+    // goes to the menus (⌘C / ⌘V / ⌘X / ⌘A / ⌘Z to the Edit menu), then to Dew's shortcuts after a page (⌘L, ⌘T, ⌘W).
+    // Any other key stays DevTools': no single-key shortcut runs from it.
+    if snapshot.responder == .devTools {
+      var consumed = false
+      if !chromiumRedispatches, event.modifierFlags.contains(.command) {
+        consumed = performMenuKeyEquivalent(event)
+          || handling(from: window) { pipeline.handleUnconsumedKeyDown(KeyEvent(event), snapshot: snapshot) }
+      }
+      noteSecondPass(event, consumed: consumed)
+      return consumed
+    }
     if !chromiumRedispatches, snapshot.editableFocused, performMenuKeyEquivalent(event) {
       noteSecondPass(event, consumed: true)
       return true
