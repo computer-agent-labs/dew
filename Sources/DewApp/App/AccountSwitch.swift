@@ -51,12 +51,6 @@ extension AppDelegate {
       }
       if let accountData { engine.openProfiles(ofAccount: accountData.folderName) }
       isSwitchingAccountData = false
-      // A link held for the sign-in card opens in the data opening now (the account's own, after its sign-in), first
-      // among the links that came during the switch; it is held again if this data has the card up too.
-      if let held = heldSignInLink {
-        heldSignInLink = nil
-        pendingURLs.insert(held, at: 0)
-      }
       do {
         try openAccountData(firstLaunch: false)
         AppExtras.core?.accountOpened()

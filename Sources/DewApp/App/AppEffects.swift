@@ -720,6 +720,21 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     windows.showActiveWindow()
   }
 
+  /// A link from another app that waited for setup to end (`AppDelegate.heldSignInLink`): one more page in the workspace
+  /// `openLinkFromOtherApp` would pick (a rule's, else Junk drawer), at the top of its pages, and nothing else: no
+  /// mini-window, not switched to, no window brought forward, no toast, no Junk drawer tip, and a redirect doesn't move
+  /// it. The same address already open there stays as it is.
+  func addLinkFromOtherAppQuietly(_ url: URL) {
+    let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
+    let target = plan.targetWorkspace ?? app.actions.ensureQuick()
+    guard target.openPage(at: url) == nil else { return }
+    // Not the person's doing now: tips hear nothing of it (the tour after setup runs undisturbed).
+    let tab = app.actions.hints.automated {
+      app.actions.createTab(in: target, url: url, switchToTab: false, placement: .sectionTop)
+    }
+    tab?.liveState.cameFromOtherApp = true
+  }
+
   /// A link from another app (Dew as default browser), or an address picked in ⌥⌘N's bar (Air
   /// Traffic): the rule it follows picks the workspace (`OpenInWorkspaceUseCase.externalLinkPlan`;
   /// none: the preferred one, Junk drawer by default). A page already open there at that

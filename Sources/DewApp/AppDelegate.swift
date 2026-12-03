@@ -24,8 +24,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   var mainWindowController: MainWindowController? { appState.flatMap { services?.windows.controller(of: $0) } }
   var pendingURLs: [URL] = []
   /// A link from another app that came while the sign-in card was up (`AppState.requiresSignIn`): kept aside, one at a
-  /// time (the newest replaces it), until the card goes (`openHeldSignInLinkOnceSignedIn`). Not kept across a quit.
+  /// time (the newest replaces it), until the card and any setup after it have gone (`openHeldSignInLinkOnceSignedIn`).
+  /// Not kept across a quit.
   var heldSignInLink: URL?
+  /// The held link has waited through setup's pages (the card gave way to setup, here or in data closed since): it's
+  /// added quietly, not opened (`AppEffects.addLinkFromOtherAppQuietly`).
+  private(set) var heldSignInLinkWaitedForSetup = false
+  /// The setup it waited on last: one that ended without its pages (`OnboardingSystem.completeForReturningAccount`, the
+  /// check-in finding a returning account) went straight to the browser.
+  private weak var heldSignInLinkSetup: OnboardingSystem?
   /// Which watch of the card is the current one (an earlier one, or one on data closed since, does nothing).
   private var heldSignInLinkWatch = 0
   var commandSystem: CommandSystem?
@@ -1050,6 +1057,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       guard firstLaunch else {
         app.engine.startMessagePump()
         later.schedule()
+        // A link held for the sign-in card in the data closed (the account's own opening after its sign-in): first, before
+        // the links that came during the switch. Held again if this data has the card or setup up too.
+        openHeldSignInLinkOnceSignedIn()
         for url in pendingURLs { open(url) }
         pendingURLs = []
         if app.onboarding == nil { importer?.resumePendingImport() }
@@ -2376,9 +2386,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   /// A link while the sign-in card is up: no page is made or loaded for it (in the data open now, which may not be the
-  /// account's that signs in), and the card's window comes forward. It opens the usual way once the card goes: Skip
-  /// (in this data), a sign-in placed here, or one that opens the account's own data (`switchAccountData` hands it to
-  /// the new data's `pendingURLs`).
+  /// account's that signs in), and the card's window comes forward. It goes once the card has (Skip, in this data; a
+  /// sign-in placed here; or one that opens the account's own data, which `openAccountData` hands it to) and any setup
+  /// after it has ended (`openHeldSignInLinkOnceSignedIn`).
   private func holdUntilSignedIn(_ url: URL, app: AppState) {
     heldSignInLink = url
     // The card's first-launch intro brings it forward and settles the keyboard itself (`SignInIntro`, which takes the
@@ -2390,18 +2400,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     openHeldSignInLinkOnceSignedIn()
   }
 
-  /// Opens the held link once the open data's card has gone; until then, watches it.
+  /// The held link once the open data's card has gone and setup isn't on screen; until then, watches both. Straight from
+  /// the card to the browser, it opens the usual way (`openLinkFromOtherApp`: its mini-window, or the main window by
+  /// Settings › Pages & Links). After setup's pages, it's one more page where links go, added quietly
+  /// (`addLinkFromOtherAppQuietly`), so nothing comes over setup's end or the tour after it.
   func openHeldSignInLinkOnceSignedIn() {
     heldSignInLinkWatch &+= 1
     let watch = heldSignInLinkWatch
-    guard heldSignInLink != nil, !isTerminating, !isSwitchingAccountData, let app = appState else { return }
-    guard app.requiresSignIn else {
-      let url = heldSignInLink
+    guard let url = heldSignInLink, !isTerminating, !isSwitchingAccountData, let app = appState else { return }
+    if !app.requiresSignIn, let setup = app.onboarding {
+      heldSignInLinkWaitedForSetup = true
+      heldSignInLinkSetup = setup
+    } else if !app.requiresSignIn {
+      let quietly = heldSignInLinkWaitedForSetup && heldSignInLinkSetup?.model.skipped != true
       heldSignInLink = nil
-      if let url { app.effects.openLinkFromOtherApp(url) }
+      heldSignInLinkWaitedForSetup = false
+      heldSignInLinkSetup = nil
+      if quietly { app.effects.addLinkFromOtherAppQuietly(url) } else { app.effects.openLinkFromOtherApp(url) }
       return
     }
-    withObservationTracking { _ = app.requiresSignIn } onChange: { [weak self] in
+    withObservationTracking {
+      _ = app.requiresSignIn
+      _ = app.onboarding
+    } onChange: { [weak self] in
       Task { @MainActor [weak self] in
         guard let self, self.heldSignInLinkWatch == watch else { return }
         self.openHeldSignInLinkOnceSignedIn()
