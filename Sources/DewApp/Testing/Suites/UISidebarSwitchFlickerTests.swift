@@ -5,7 +5,8 @@ import AppKit
 import DewCore
 
 /// A workspace switch draws the new workspace's sidebar as it ends up from the first frame that changes: its pinned pages,
-/// the line under them and Favorites, with no frame in between (blank rows, the last workspace's rows, a jump). Each
+/// the line under them and Favorites, with no frame in between (blank rows, the last workspace's rows, a jump), in Light,
+/// Dark and Magic, into a workspace with a Side section too. Each
 /// switch is recorded as the window server shows it (`E2EWindowStream`), and the sidebar's frames are compared with the
 /// last one.
 extension UISuites {
@@ -29,19 +30,27 @@ extension UISuites {
         _ = app.actions.addFavorite(url: try ctx.fixture(path), open: false)
       }
 
-      // A and B have pinned pages (3 and 2), N has none. Every page has a title of its own, so a row that shows another
-      // page's title for a frame is seen; A's page in front is its first pinned page, B's and N's a page further down, so
-      // the row of the page in front is another row after each switch.
-      let a = try await ctx.workspace(d, "Flicker A", tree: (1...7).map { ("fa\($0)", []) })
-      let b = try await ctx.workspace(d, "Flicker B", tree: (1...6).map { ("fb\($0)", []) })
+      // A and B have pinned pages (3 and 2), N has none, S has 2 and a page in Side. Every page has a title of its own, so
+      // a row that shows another page's title for a frame is seen; A's page in front is its first pinned page, B's, N's
+      // and S's a page further down, so the row of the page in front is another row after each switch. The pages in
+      // front have colours of their own (green, blue, red), so Magic's frame takes another colour at each switch.
+      @MainActor func urls(_ tag: String, _ count: Int, front: String, at: Int) throws -> [URL] {
+        try (0..<count).map { try ctx.fixture($0 == at ? front : "/tab", $0 == at ? [:] : ["n": "\(tag)\($0 + 1)"]) }
+      }
+      let a = try await ctx.workspace(d, "Flicker A", tree: (1...7).map { ("fa\($0)", []) },
+                                      urls: try urls("fa", 7, front: "/theme/green.html", at: 0))
+      let b = try await ctx.workspace(d, "Flicker B", tree: (1...6).map { ("fb\($0)", []) },
+                                      urls: try urls("fb", 6, front: "/theme/blue.html", at: 3))
       let n = try await ctx.workspace(d, "Flicker N", tree: (1...6).map { ("fn\($0)", []) })
+      let sd = try await ctx.workspace(d, "Flicker S", tree: (1...6).map { ("fs\($0)", []) },
+                                       urls: try urls("fs", 6, front: "/theme/red.html", at: 2))
       @MainActor func ws(_ t: E2ETree) throws -> Workspace { try ctx.unwrap(app.library.workspace(withID: UUID(uuidString: t.ws)!), "workspace") }
       @MainActor func page(_ t: E2ETree, _ i: Int) throws -> BrowserTab { try ctx.unwrap(UUID(uuidString: t.order[i]).flatMap(app.findTab), "page \(i)") }
       let words = ["Mail", "Calendar", "Docs", "Tracker", "Notes", "Design", "Music"]
-      for (t, name) in [(a, "Alpha"), (b, "Bravo"), (n, "November")] {
+      for (t, name) in [(a, "Alpha"), (b, "Bravo"), (n, "November"), (sd, "Sierra")] {
         for i in t.order.indices { try page(t, i).title = "\(name) \(words[i % words.count])" }
       }
-      let (wa, wb, wn) = (try ws(a), try ws(b), try ws(n))
+      let (wa, wb, wn, wsd) = (try ws(a), try ws(b), try ws(n), try ws(sd))
       await d.e2eSelectWorkspace(id: a.ws)
       for i in 0..<3 { app.actions.togglePin(try page(a, i), notify: false) }
       app.actions.goToTab(try page(a, 0))
@@ -50,17 +59,24 @@ extension UISuites {
       app.actions.goToTab(try page(b, 3))
       await d.e2eSelectWorkspace(id: n.ws)
       app.actions.goToTab(try page(n, 2))
+      await d.e2eSelectWorkspace(id: sd.ws)
+      for i in 0..<2 { app.actions.togglePin(try page(sd, i), notify: false) }
+      app.actions.toggleTabInSideView(try page(sd, 5))
+      app.actions.goToTab(try page(sd, 2))
       await ctx.sleep(0.5)
 
       var results: [SwitchFilm.Result] = []
       @MainActor func go(_ to: Workspace) async { app.actions.goToWorkspace(to) }
       // Visited once each first: the switches below are to workspaces already drawn this launch.
-      for t in [wa, wb, wn, wa] { await go(t); await ctx.sleep(0.4) }
+      for t in [wa, wb, wn, wsd, wa] { await go(t); await ctx.sleep(0.4) }
 
       results.append(try await film.record("tile-A-to-B", to: wb) { await go(wb) })
       results.append(try await film.record("tile-B-to-A", to: wa) { await go(wa) })
       results.append(try await film.record("tile-A-to-N", to: wn) { await go(wn) })
       results.append(try await film.record("tile-N-to-A", to: wa) { await go(wa) })
+      // Into and out of a workspace with a Side section: its pinned pages above Main's line, a page in Side.
+      results.append(try await film.record("tile-A-to-S", to: wsd) { await go(wsd) })
+      results.append(try await film.record("tile-S-to-A", to: wa) { await go(wa) })
 
       // ⌃1-9: the workspace's number among those the sidebar draws.
       let drawn = SidebarWorkspaces.shown(in: app.library, window: app.currentWorkspace)
@@ -88,7 +104,9 @@ extension UISuites {
         let visible = app.library.visibleWorkspacesInThisWindow
         if let i = visible.firstIndex(where: { $0 === wa }), i + 1 < visible.count {
           let target = visible[i + 1]
-          let swipe = try await film.record("swipe-A-to-next", to: target, checked: false) {
+          // The slide isn't checked; from when it lands, the sidebar stays as it ends up.
+          let landed = Landed()
+          let swipe = try await film.record("swipe-A-to-next", to: target, checked: false, checkFrom: { landed.at }) {
             guard let token = row.debugBeginSwipe() else { ctx.log("the swipe didn't begin"); await go(target); return }
             // − is the next workspace (`debugSwipe`).
             for step in 1...12 {
@@ -108,10 +126,26 @@ extension UISuites {
             row.debugSwipe(token, amount: -0.6, ended: true)
             await ctx.sleep(0.048)
             row.debugSwipe(token, amount: -1, complete: true)
+            try await ctx.waitUntil("the swipe landed", timeout: 5) {
+              app.currentWorkspace === target && !row.swipe.isActive && row.swipe.view?.isCovered != true
+            }
+            landed.at = ProcessInfo.processInfo.systemUptime
           }
           results.append(swipe)
         }
       }
+
+      // Dark, and Magic (the default theme: the frame takes the colours of the page in front, here in the same frame
+      // as the rows), into a workspace with pinned pages and one with a Side section.
+      for (label, setting) in [("dark", ColorSchemeSetting.dark), ("magic", .magic)] {
+        app.colorScheme = setting
+        await go(wa); await ctx.sleep(1.2)
+        results.append(try await film.record("\(label)-A-to-B", to: wb) { await go(wb) })
+        await go(wa); await ctx.sleep(0.6)
+        results.append(try await film.record("\(label)-A-to-S", to: wsd) { await go(wsd) })
+        results.append(try await film.record("\(label)-S-to-A", to: wa) { await go(wa) })
+      }
+      app.colorScheme = .light
 
       // Classic sidebar: the workspace column, the pinned pages in the list without the Pinned section.
       await ctx.classicSidebarOn()
@@ -244,6 +278,9 @@ extension UISuites {
   }
 }
 
+/// When a swipe landed (uptime), set inside the recorded switch.
+@MainActor private final class Landed { var at: TimeInterval? }
+
 /// Records the window across a workspace switch and reads the sidebar's frames.
 @MainActor private struct SwitchFilm {
   let ctx: E2EContext
@@ -320,7 +357,9 @@ extension UISuites {
   }
 
   /// `checked`: no frame between the one before the switch and the last may differ from both (a slide is recorded only).
-  func record(_ name: String, to target: Workspace, checked: Bool = true, _ act: () async throws -> Void) async throws -> Result {
+  /// `checkFrom`: when it gives a time (uptime, read after `act`), no frame from then on may differ from the last.
+  func record(_ name: String, to target: Workspace, checked: Bool = true, checkFrom: (() -> TimeInterval?)? = nil,
+              _ act: () async throws -> Void) async throws -> Result {
     // The pointer over the page, off the sidebar: no hover changes a row while it's recorded.
     let content = try ctx.unwrap(w.contentView, "content view").bounds
     await E2EInput.hover(to: NSPoint(x: content.maxX - 60, y: content.midY), in: w)
@@ -372,6 +411,10 @@ extension UISuites {
       }
     }
     save(last, "last")
+    if let from = checkFrom?() {
+      let after = between.filter { $0.ms >= (from - t0) * 1000 }
+      ctx.expect(after.isEmpty, "\(name): from when it landed, the sidebar stays as it ends up", after.map(\.describe).joined(separator: " | "))
+    }
     if checked {
       ctx.expect(between.isEmpty, "\(name): the sidebar goes from the frame before the switch to how it ends up, with no frame in between",
                  between.map(\.describe).joined(separator: " | "))
