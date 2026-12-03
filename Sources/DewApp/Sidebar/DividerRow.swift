@@ -4,8 +4,9 @@ import DewCore
 /// A divider on a folder's card (Rows/FolderRowViews.swift's `DividerRowView`, in AppKit): in a 36 pt row (plus the
 /// card's room at its ends), its icon in the favicons' column (faded to 35 % in select mode), its name 11 pt semibold
 /// secondary and, closed, "· N pages" (11 pt; "· N" short of room), then its dashes (2 pt, round, 4 on 6 off, the accent
-/// at 50 %, at least 24 pt, 16 while the ⋯ is in) up to its caret's box; hovered, ⋯ comes in before the caret (10 pt
-/// from the right, fading) as the dashes draw back, easing out over 0.15 s, on half a page's hover tint (r6, embossed).
+/// at 50 %, at least 24 pt, 16 while the ⋯ is in) to the row's end; hovered, the caret fades in at the end and the ⋯
+/// before it (10 pt from the right, fading) as the dashes draw back, easing out over 0.15 s, on half a page's hover tint
+/// (r6, embossed). At rest there's no caret, as a page's and a folder's show only while hovered.
 /// A click opens or closes it, a double-click renames it (12 pt semibold, 120 pt), a drag of 10 pt picks it up; its
 /// place is then a dashed outline, lit where it lands.
 ///
@@ -56,9 +57,11 @@ final class DividerRow: NSView {
   private let iconPicker = IconPickerPresenter()
   private var wasCollapsed: Bool?
   private var wasHovered: Bool?
-  /// Whether the ⋯ shows, and its hiding once it has faded out.
+  /// Whether the ⋯ and the caret show, and their hiding once faded out.
   private var moreShown: Bool?
   private var moreHide: DispatchWorkItem?
+  private var caretShown: Bool?
+  private var caretHide: DispatchWorkItem?
   private var mouseDownPoint: CGPoint?
   /// A swipe preview's copy, drawn only (as `FolderRow.drawOnly`): no rename field, peek, icon picker, hover, pointer,
   /// tooltips, menu or UI anchors.
@@ -189,6 +192,8 @@ final class DividerRow: NSView {
       self.divider = divider
       wasCollapsed = nil
       wasHovered = nil
+      moreShown = nil
+      caretShown = nil
       observe()
     } else if otherFolder {
       observe()
@@ -320,6 +325,8 @@ final class DividerRow: NSView {
     let hovered = self.hovered
     let renaming = shown.renaming
     let showsMore = hovered && !renaming
+    // The caret only while hovered (a page's and a folder's too), fading in with the ⋯.
+    let showsCaret = hovered
     let motion = wasHovered == nil || wasHovered == hovered ? nil : AnimationPolicy.app(.easeOut(duration: 0.15))
     wasHovered = hovered
     // The hover: half a page's hover tint, r6, 2 pt inside the row.
@@ -363,25 +370,11 @@ final class DividerRow: NSView {
     LayerMotion.replace(caret.glyphLayer, "transform", to: NSValue(caTransform3D: transform), animation: turn)
     let moreBox = caretBox.offsetBy(dx: -Metrics.leftIconWidth, dy: 0)
     more.frame = moreBox
-    if showsMore != moreShown {
-      moreShown = showsMore
-      moreHide?.cancel()
-      moreHide = nil
-      more.isHidden = false
-      if !showsMore {
-        // Gone once faded (out of E2E's frames and the accessibility tree).
-        let hide = DispatchWorkItem { [weak self] in
-          guard let self, self.moreShown == false else { return }
-          self.more.isHidden = true
-        }
-        moreHide = hide
-        DispatchQueue.main.asyncAfter(deadline: .now() + (AnimationPolicy.app(motion)?.duration ?? 0), execute: hide)
-      }
-    }
-    LayerMotion.set(more.layer!, "opacity", to: showsMore ? 1 : 0, animation: motion)
-    LayerMotion.replace(more.layer!, "transform.translation.x", to: showsMore ? 0 : 10, animation: motion)
+    fade(more, in: showsMore, was: &moreShown, hide: &moreHide, motion: motion, slide: true)
+    fade(caret, in: showsCaret, was: &caretShown, hide: &caretHide, motion: motion, slide: false)
     more.isEnabled = showsMore
-    let trailingStart = showsMore ? moreBox.minX : caretBox.minX
+    caret.isEnabled = showsCaret
+    let trailingStart = showsMore ? moreBox.minX : showsCaret ? caretBox.minX : content.maxX
     // The name and its count, or the rename field.
     let textX = content.minX + Metrics.leftIconWidth + Metrics.tabPadding
     let dashesMin: CGFloat = showsMore ? 16 : 24
@@ -435,6 +428,29 @@ final class DividerRow: NSView {
     line.move(to: CGPoint(x: dashesFrom + 1, y: content.midY))
     line.addLine(to: CGPoint(x: dashesTo - 1, y: content.midY))
     LayerMotion.set(dashes, path: line, animation: motion)
+  }
+
+  /// The ⋯ or the caret comes or goes: its fade (the ⋯ also sliding 10 pt in from the right), and hidden once faded, so
+  /// it's out of E2E's frames and the accessibility tree. The first layout puts it in place at once.
+  private func fade(_ button: TabActionButton, in shows: Bool, was: inout Bool?, hide: inout DispatchWorkItem?,
+                    motion: Animation?, slide: Bool) {
+    if shows != was {
+      let first = was == nil
+      was = shows
+      hide?.cancel()
+      hide = nil
+      button.isHidden = false
+      if !shows {
+        let work = DispatchWorkItem { [weak self, weak button] in
+          guard let self, let button else { return }
+          if button === self.more ? self.moreShown == false : self.caretShown == false { button.isHidden = true }
+        }
+        hide = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + (first ? 0 : AnimationPolicy.app(motion)?.duration ?? 0), execute: work)
+      }
+    }
+    LayerMotion.set(button.layer!, "opacity", to: shows ? 1 : 0, animation: motion)
+    if slide { LayerMotion.replace(button.layer!, "transform.translation.x", to: shows ? 0 : 10, animation: motion) }
   }
 
   private func countText(_ pages: Int, words: Bool, dark: Bool) -> NSAttributedString {

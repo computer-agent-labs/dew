@@ -909,11 +909,14 @@ extension UISuites {
 
       // Found: the caret's hover box ran past the divider's pill and over its dashes. Like a page's caret, its box
       // sits inside the pill (the row less its 2 pt above and below), 25 × 26 pt.
+      // At rest a divider shows no caret (as a page's and a folder's); hovered, it fades in at the row's end.
       let caretTag = "dividerRow.caret.\(reading.id.uuidString)"
       let row = try ctx.unwrap(E2EViewFrames.frame("dividerRow.\(reading.id.uuidString)", in: w), "Reading's row")
-      let caret = try ctx.unwrap(E2EViewFrames.frame(caretTag, in: w), "Reading's caret")
-      await E2EInput.hover(to: NSPoint(x: caret.midX, y: caret.midY), in: w)
+      ctx.expect(E2EViewFrames.frame(caretTag, in: w) == nil, "at rest, a divider shows no caret")
+      await E2EInput.hover(to: NSPoint(x: row.maxX - FolderMetrics.cardInset - Metrics.tabPadding - Metrics.leftIconWidth / 2, y: row.midY), in: w)
+      try await ctx.waitUntil("the divider's caret on hover", timeout: 2) { E2EViewFrames.frame(caretTag, in: w) != nil }
       await ctx.sleep(0.4)
+      let caret = try ctx.unwrap(E2EViewFrames.frame(caretTag, in: w), "Reading's caret")
       let pill = row.insetBy(dx: 0, dy: 2)
       ctx.expect(pill.contains(caret), "the caret's box stays inside the divider's pill", "\(caret) in \(pill)")
       ctx.expect(abs(caret.width - Metrics.leftIconWidth) < 0.5 && abs(caret.height - 26) < 0.5,
@@ -945,6 +948,7 @@ extension UISuites {
                  "\(folderCaret) and \(folderIcon)")
       ctx.capture(w, "folder-caret-hovered")
       ctx.expect(E2EViewFrames.frame(optionsTag, in: w) == nil, "the divider's ⋯ goes with the pointer")
+      ctx.expect(E2EViewFrames.frame(caretTag, in: w) == nil, "the divider's caret goes with the pointer")
       await E2EInput.hover(to: NSPoint(x: (w.contentView?.bounds.maxX ?? 0) - 40, y: row.midY), in: w)
       await ctx.sleep(0.3)
 
