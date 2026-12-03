@@ -296,10 +296,17 @@ final class FrameBackground: NSView {
     let look = dark.map { NSAppearance(named: $0 ? .darkAqua : .aqua)! }
     if lookChanged {
       glass?.appearance = look
-      for case let wallpaper as MaxGlassWallpaperView in superview?.subviews ?? [] { wallpaper.lookAhead = dark }
+      for wallpaper in desktopPictures { wallpaper.lookAhead = dark }
     }
     for case let bar as TopBar in superview?.subviews ?? [] { bar.swipeLook(look, frame: frame) }
     SwitchCost.add("blend.underlay", ms: (CACurrentMediaTime() - started) * 1000)
+  }
+
+  /// The window's desktop pictures: on the root, under its shell views (`RootView.ShellViews`) where the frame is, or
+  /// beside the frame in a window without them.
+  private var desktopPictures: [MaxGlassWallpaperView] {
+    let root = superview is RootView.ShellViews ? superview?.superview : superview
+    return (root?.subviews ?? []).compactMap { $0 as? MaxGlassWallpaperView }
   }
 
   /// E2E: the light or dark the glass under the frame color shows: `window`, or `dark` or `light` ahead of it.
@@ -309,8 +316,7 @@ final class FrameBackground: NSView {
   /// whether it's blending.
   var drawnForTesting: String {
     let glassLook = glass.map { ColorMath.isDark($0.effectiveAppearance) ? "dark" : "light" } ?? "none"
-    let pictures = (superview?.subviews ?? []).compactMap { $0 as? MaxGlassWallpaperView }
-      .map { $0.lookAhead.map { $0 ? "dark" : "light" } ?? "window" }
+    let pictures = desktopPictures.map { $0.lookAhead.map { $0 ? "dark" : "light" } ?? "window" }
     return "\(colorForTesting) at \(String(format: "%.2f", fill.layer?.opacity ?? 0)), glass \(glassLook), picture " +
       "\(pictures.isEmpty ? "none" : pictures.joined(separator: "/"))\(isBlending ? ", blending" : "")"
   }

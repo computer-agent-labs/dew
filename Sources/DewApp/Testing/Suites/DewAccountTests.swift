@@ -940,48 +940,14 @@ final class DewAccountSuites: E2ESuiteProvider {
         ctx.captureScreen(screen, "full-screen-title-bar-after-sign-in")
       }
 
-      // The welcome card hides the shell's views while it shows; the ones that don't show themselves again (the needs-you
-      // corner, made on demand, Customize Buttons' layer and Mission Control's blur) come back with the shell.
+      // The welcome card hides the shell's views while it shows, and nothing of the shell shows beside it; once it goes
+      // (signed in, or setup finished) every view of the shell is back as it set itself (`shellComesBack`).
       s.test("welcome: signing in brings back the needs-you corner, Customize Buttons' layer and Mission Control's blur",
-             requires: ui) { ctx in
-        try await E2EDew.resetMock(ctx)
-        let backend = try E2EDew.backend(ctx)
-        let (_, w) = try await ctx.shell()
-        let app = try ctx.unwrap(E2EDew.app, "app")
-        let controller = try ctx.unwrap(app.services.windows.controller(of: app), "window controller")
-        let content = try ctx.unwrap(w.contentView, "content view")
-        let oldGate = app.enforcesAccountGate
-        let oldOnboarding = app.onboarding
-        await Self.waitForWindowToSettle(w, ctx)
-        let frame = w.frame
-        defer {
-          app.enforcesAccountGate = oldGate
-          app.onboarding = oldOnboarding
-          w.setFrame(frame, display: true)
-        }
-        ctx.onCleanup { await Self.waitForWindowToSettle(w, ctx) }
-        @MainActor func first<View: NSView>(_ type: View.Type, in view: NSView) -> View? {
-          if let match = view as? View { return match }
-          for subview in view.subviews { if let match = first(type, in: subview) { return match } }
-          return nil
-        }
-        // There before the card, as after a needs-you card or a page's question.
-        app.ensureOverlayLayer?(.corner)
-        let corner = try ctx.unwrap(NeedsYouLayer.find(in: content), "the needs-you corner")
-        let editor = try ctx.unwrap(first(ButtonEditorLayer.self, in: content), "Customize Buttons' layer")
-        let blur = try ctx.unwrap(first(MissionControlBlur.self, in: content), "Mission Control's blur")
-        let views: [(String, NSView)] = [("the needs-you corner", corner), ("Customize Buttons' layer", editor), ("Mission Control's blur", blur)]
-        for (name, view) in views { ctx.expect(!view.isHiddenOrHasHiddenAncestor, "\(name) shows before the card") }
-        backend.account.logOut()
-        app.onboarding = nil
-        app.enforcesAccountGate = true
-        try await Self.waitForCard(w, controller, ctx)
-        _ = try await E2EDew.signIn(ctx)
-        try await ctx.waitUntil("signed in, the browser back", timeout: 10) { !app.showsWelcomeCard }
-        await Self.waitForWindowToSettle(w, ctx)
-        _ = await ctx.poll(timeout: 2) { views.allSatisfy { !$0.1.isHiddenOrHasHiddenAncestor } }
-        for (name, view) in views { ctx.expect(!view.isHiddenOrHasHiddenAncestor, "\(name) shows again after the card") }
-      }
+             requires: ui) { ctx in try await Self.shellComesBack(ctx, afterSetup: false) }
+      s.test("welcome: finishing setup brings back every view of the shell as it set itself, and nothing shows beside the setup card",
+             requires: ui) { ctx in try await Self.shellComesBack(ctx, afterSetup: true) }
+      s.test("welcome: Mission Control coming and going while the card is up leaves the shell out of sight; signed in, it's back and Mission Control's blur draws",
+             requires: ui) { ctx in try await Self.shellHoldsUnderCard(ctx) }
 
       s.test("welcome: Apple signs in inside the sign-in card", requires: ui) { ctx in
         try await E2EDew.resetMock(ctx)
@@ -1441,5 +1407,180 @@ final class DewAccountSuites: E2ESuiteProvider {
       addSetupTests(s)
       addSigmaOSMoveTests(s)
     }]
+  }
+}
+
+extension DewAccountSuites {
+  /// The welcome card (the sign-in card, or the setup card once signed in) hides the root's shell views as one: none shows
+  /// under it, nothing of the shell shows beside it, and a view made while it's up (the needs-you corner, made on demand,
+  /// a view of the shell's own) is out of sight with them. Once it goes every view of the shell is back as it set itself:
+  /// Customize Buttons' layer, Mission Control's blur and those made under the card show; the side card's host with no
+  /// split and the idle drop targets stay hidden; and the root settles.
+  @MainActor
+  static func shellComesBack(_ ctx: E2EContext, afterSetup: Bool) async throws {
+    try await E2EDew.resetMock(ctx)
+    let backend = try E2EDew.backend(ctx)
+    let (_, w) = try await ctx.shell()
+    let app = try ctx.unwrap(E2EDew.app, "app")
+    let controller = try ctx.unwrap(app.services.windows.controller(of: app), "window controller")
+    let content = try ctx.unwrap(w.contentView, "content view")
+    let oldGate = app.enforcesAccountGate
+    let oldOnboarding = app.onboarding
+    await Self.waitForWindowToSettle(w, ctx)
+    let frame = w.frame
+    defer {
+      app.enforcesAccountGate = oldGate
+      app.onboarding = oldOnboarding
+      w.setFrame(frame, display: true)
+    }
+    ctx.onCleanup { await Self.waitForWindowToSettle(w, ctx) }
+    @MainActor func all<View: NSView>(_ type: View.Type, in view: NSView) -> [View] {
+      ((view as? View).map { [$0] } ?? []) + view.subviews.flatMap { all(type, in: $0) }
+    }
+    @MainActor func first<View: NSView>(_ type: View.Type, in view: NSView) -> View? { all(type, in: view).first }
+    // The shell's views: the main card's parent (`RootView.ShellViews`).
+    let shell = try ctx.unwrap(first(PageCard.self, in: content)?.superview, "the shell's views")
+    // Made before the card here, unless no test made it yet in this window: then while the card is up (below).
+    let cornerBefore = NeedsYouLayer.find(in: content)
+    let editor = try ctx.unwrap(first(ButtonEditorLayer.self, in: content), "Customize Buttons' layer")
+    let blur = try ctx.unwrap(first(MissionControlBlur.self, in: content), "Mission Control's blur")
+    for (name, view) in [("Customize Buttons' layer", editor), ("Mission Control's blur", blur)] as [(String, NSView)] {
+      ctx.expect(!view.isHiddenOrHasHiddenAncestor, "\(name) shows before the card")
+    }
+    // Each shell view's own hidden state before the card; the split closed, so the side card's host is hidden.
+    let split = app.rightPanel.showing
+    let own = shell.subviews.map { (view: $0, hidden: $0.isHidden) }
+    if afterSetup {
+      // Signed in, setting up: the setup card in the shell's place (Set Up's welcome page, a first launch's import done).
+      let commands = try ctx.unwrap(app.commandSystem, "command system")
+      let directory = FileManager.default.temporaryDirectory.appendingPathComponent("dew-welcome-shell-\(UUID())")
+      OnboardingStateStore(userDataDirectory: directory)
+        .saveProgress(page: .welcome, startedFresh: false, importLanded: true, importEligibleForDewAgent: true)
+      ctx.onCleanup { try? FileManager.default.removeItem(at: directory) }
+      let setup = OnboardingSystem(commands: commands, importer: nil, userDataDirectory: directory, preloadDefaultBrowser: false)
+      setup.attach(to: app)
+      app.onboarding = setup
+      try await Self.waitForSetupCard(w, app, ctx)
+    } else {
+      backend.account.logOut()
+      app.onboarding = nil
+      app.enforcesAccountGate = true
+      try await Self.waitForCard(w, controller, ctx)
+    }
+
+    // Under the card: the shell out of sight, and beside it only what lies under or over the card.
+    ctx.expect(shell !== content && shell.isHidden, "the shell is hidden under the card, as one view")
+    ctx.expect(shell.subviews.allSatisfy { $0.isHiddenOrHasHiddenAncestor }, "none of the shell's views shows under the card")
+    let beside = content.subviews.filter { view in
+      view !== shell && !view.isHidden
+        && !(view is SignInCard || view is SetupView || view is RootView.KeyDim || view is ToastHostingView || view is Toasts
+             || view is StandInDesktop || view is SetupStandInDesktop || view is ModalLayer || view is MaxGlassWallpaperView)
+    }
+    ctx.expect(beside.isEmpty, "only the card, the desktops, the command modals, the dim and the toasts show beside the shell",
+               beside.map { String(describing: type(of: $0)) }.joined(separator: ", "))
+    // Made while the card is up: the needs-you corner (if no test made it yet) and a view of the shell's own.
+    if cornerBefore == nil { app.ensureOverlayLayer?(.corner) }
+    ctx.log(cornerBefore == nil ? "the needs-you corner is made under the card" : "the needs-you corner was made before the card")
+    let corner = try ctx.unwrap(NeedsYouLayer.find(in: content), "the needs-you corner")
+    let probe = NSView(frame: NSRect(x: 0, y: 0, width: 8, height: 8))
+    shell.addSubview(probe)
+    ctx.onCleanup { probe.removeFromSuperview() }
+    await ctx.sleep(0.3)
+    ctx.expect(corner.isHiddenOrHasHiddenAncestor && probe.isHiddenOrHasHiddenAncestor,
+               "made under the card, the corner and a view of the shell are out of sight")
+    ctx.capture(w, afterSetup ? "setup-card-over-shell" : "welcome-card-over-shell")
+
+    if afterSetup {
+      app.onboarding = nil
+    } else {
+      _ = try await E2EDew.signIn(ctx)
+    }
+    try await ctx.waitUntil(afterSetup ? "set up, the browser back" : "signed in, the browser back", timeout: 10) { !app.showsWelcomeCard }
+    await Self.waitForWindowToSettle(w, ctx)
+    let views: [(String, NSView)] = [("the needs-you corner", corner), ("Customize Buttons' layer", editor),
+                                     ("Mission Control's blur", blur), ("a view added under the card", probe)]
+    _ = await ctx.poll(timeout: 2) { views.allSatisfy { !$0.1.isHiddenOrHasHiddenAncestor } }
+    for (name, view) in views { ctx.expect(!view.isHiddenOrHasHiddenAncestor, "\(name) shows again after the card") }
+    // Every shell view as it set itself before the card.
+    let changed = own.filter { $0.view.superview === shell && $0.view.isHidden != $0.hidden }
+    ctx.expect(changed.isEmpty, "every shell view is hidden or shown as before the card",
+               changed.map { "\(type(of: $0.view)) hidden \($0.view.isHidden), was \($0.hidden)" }.joined(separator: "; "))
+    if !split, let host = first(SideCardHostView.self, in: shell) {
+      ctx.expect(host.isHiddenOrHasHiddenAncestor, "no split: the side card's host stays hidden")
+    }
+    let targets = all(SplitDropTarget.self, in: shell)
+    ctx.expect(!targets.isEmpty && targets.allSatisfy { $0.isHiddenOrHasHiddenAncestor }, "no drag: the drop targets stay hidden")
+    // Settled, the root lays out no more (the shell's views ask it for a layout through their parent).
+    let layouts = SidebarCellCounters.rootLayouts
+    await ctx.sleep(1)
+    ctx.expect(SidebarCellCounters.rootLayouts - layouts <= 2, "settled, the root lays out at most twice in a second",
+               "\(SidebarCellCounters.rootLayouts - layouts) root layouts")
+    ctx.capture(w, afterSetup ? "setup-card-gone-shell-back" : "welcome-card-gone-shell-back")
+  }
+}
+
+extension DewAccountSuites {
+  /// While the sign-in card is up, Mission Control's blur coming and going leaves the shell out of sight. Signed in, the
+  /// shell is back with the blur in it, and Mission Control's blur draws its glass over the pages again.
+  @MainActor
+  static func shellHoldsUnderCard(_ ctx: E2EContext) async throws {
+    try await E2EDew.resetMock(ctx)
+    let backend = try E2EDew.backend(ctx)
+    let (_, w) = try await ctx.shell()
+    let app = try ctx.unwrap(E2EDew.app, "app")
+    let controller = try ctx.unwrap(app.services.windows.controller(of: app), "window controller")
+    let content = try ctx.unwrap(w.contentView, "content view")
+    let oldGate = app.enforcesAccountGate
+    let oldOnboarding = app.onboarding
+    await Self.waitForWindowToSettle(w, ctx)
+    let frame = w.frame
+    defer {
+      app.missionControlBlur = false
+      app.enforcesAccountGate = oldGate
+      app.onboarding = oldOnboarding
+      w.setFrame(frame, display: true)
+    }
+    ctx.onCleanup { await Self.waitForWindowToSettle(w, ctx) }
+    @MainActor func first<View: NSView>(_ type: View.Type, in view: NSView) -> View? {
+      if let match = view as? View { return match }
+      for subview in view.subviews { if let match = first(type, in: subview) { return match } }
+      return nil
+    }
+    let shell = try ctx.unwrap(first(PageCard.self, in: content)?.superview, "the shell's views")
+    let blur = try ctx.unwrap(first(MissionControlBlur.self, in: content), "Mission Control's blur")
+    backend.account.logOut()
+    app.onboarding = nil
+    app.enforcesAccountGate = true
+    try await Self.waitForCard(w, controller, ctx)
+    @MainActor func outOfSight(_ step: String) {
+      ctx.expect(shell !== content && shell.isHidden && shell.subviews.allSatisfy { $0.isHiddenOrHasHiddenAncestor },
+                 "\(step): the shell stays out of sight under the card")
+      ctx.expect(E2EViewFrames.frame("signin.welcomeWindow", in: w) != nil, "\(step): the sign-in card is up")
+    }
+
+    // Mission Control opening and closing over the card.
+    app.missionControlBlur = true
+    await ctx.sleep(0.4)
+    outOfSight("Mission Control open")
+    app.missionControlBlur = false
+    await ctx.sleep(0.4)
+    outOfSight("Mission Control closed")
+    ctx.capture(w, "welcome-card-after-mission-control")
+
+    _ = try await E2EDew.signIn(ctx)
+    try await ctx.waitUntil("signed in, the browser back", timeout: 10) { !app.showsWelcomeCard }
+    await Self.waitForWindowToSettle(w, ctx)
+    ctx.expect(!shell.isHiddenOrHasHiddenAncestor, "signed in, the shell shows")
+    ctx.expect(!blur.isHiddenOrHasHiddenAncestor, "signed in, Mission Control's blur is in the shell again")
+    // Mission Control opening now draws the blur's glass over the pages (macOS 26 on: its glass), and takes it away.
+    if LiquidGlass.isAvailable {
+      app.missionControlBlur = true
+      let drawn = await ctx.poll(timeout: 2) { blur.subviews.contains { !$0.isHiddenOrHasHiddenAncestor } }
+      ctx.expect(drawn, "Mission Control open: its blur's glass is drawn over the pages")
+      ctx.capture(w, "mission-control-blur-after-sign-in")
+      app.missionControlBlur = false
+      let gone = await ctx.poll(timeout: 2) { blur.subviews.isEmpty }
+      ctx.expect(gone, "Mission Control closed: the glass goes")
+    }
   }
 }

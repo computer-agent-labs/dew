@@ -236,9 +236,11 @@ class ShellModalLayer: NSView {
 
   /// A Peek alone on top with Keep Peek open on (`AppState.peekLetsSidebarThrough`): a click on a way to another page in
   /// the sidebar or the strip goes there (`PeekSwitch`), and the switch parks the Peek; the wheel scrolls the sidebar
-  /// anywhere over it. Every other click beside the Peek still closes it.
+  /// anywhere over it. Every other click beside the Peek still closes it. The layer and the sidebar or strip sit side by
+  /// side in the root's shell views (`RootView.ShellViews`).
   private func passesToSidebar(_ point: NSPoint) -> Bool {
-    guard app.peekLetsSidebarThrough, let area = (superview as? RootView)?.peekSwitchArea, area.superview === superview else { return false }
+    guard app.peekLetsSidebarThrough, let shell = superview as? RootView.ShellViews,
+          let area = (shell.superview as? RootView)?.peekSwitchArea, area.superview === shell else { return false }
     if NSApp.currentEvent?.type == .scrollWheel { return !area.isHidden && area.frame.contains(point) }
     return PeekSwitch.passes(point, through: area)
   }
