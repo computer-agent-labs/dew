@@ -57,14 +57,16 @@ public struct AccountDataFolders: Sendable {
   ///   whose engine may be too old for it. Swept aside, an older Dew would never see it and open upgraded stores.
   /// - The analytics waiting to be sent (`AnalyticsClient.queueFileName`): read after this sweep, so swept aside, what a
   ///   launch left unsent never went.
+  /// - No project's chat folders (`AgentNoProject.folderName`): the coding agents' runs are the Mac's, and their saved
+  ///   folders must stay where Continue looks for them.
   public static let machineItems: Set<String> = Set<String>([directoryName, leftOverDirectoryName, ProfileLock.fileName, tokenFileName,
                                                  settingsFileName, ".DS_Store", AgentGrantStore.fileName,
                                                  DewAgentGuide.skillCopyFolder, DewAgentGuide.agentBackupsFolder,
                                                  DewWire.catalogueFileName, DewWire.socketName, EngineDataMarker.fileName,
                                                  AnalyticsClient.queueFileName] + agentItemNames)
-  /// Dew's own build's agent items in the root (`OutsidePromptPresses.fileName`), by name: a build without them still
-  /// leaves them where they are, the Mac's, for Dew's own build to find again.
-  public static let agentItemNames = ["outside-prompt-presses.json"]
+  /// Dew's own build's agent items in the root (`OutsidePromptPresses.fileName`, `AgentNoProject.folderName`), by name:
+  /// a build without them still leaves them where they are, the Mac's, for Dew's own build to find again.
+  public static let agentItemNames = ["outside-prompt-presses.json", "Agent Chats"]
   /// The session token's file (`FileDewTokenStore`), for automated runs, other servers and copies with another bundle id.
   public static let tokenFileName = "dew-account.token"
   /// The sites each profile let use the camera or microphone once (`DewEngineCore mediaOriginsFile`).

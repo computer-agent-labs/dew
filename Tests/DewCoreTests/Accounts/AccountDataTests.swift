@@ -74,8 +74,11 @@ final class AccountDataTests: XCTestCase {
     let control = [AgentGrantStore.fileName, DewWire.catalogueFileName, DewWire.socketName,
                    AnalyticsClient.queueFileName]
     for name in control { try write(name, "kept") }
-    try write("\(DewAgentGuide.skillCopyFolder)/dew/SKILL.md", "kept")
-    try write("\(DewAgentGuide.agentBackupsFolder)/claude_desktop_config.json-ab12cd34/1.json", "kept")
+    // Dew's own build's agent items (outside agents' presses, No project chats' folders) and the skill's copies and
+    // backups: the Mac's in every build, so a build without them doesn't move them into an account.
+    let extraItems = (AccountDataFolders.agentItemNames + [DewAgentGuide.skillCopyFolder, DewAgentGuide.agentBackupsFolder])
+      .map { "\($0)/kept.txt" }
+    for item in extraItems { try write(item, "kept") }
     let data = try launch(nil)
     XCTAssertEqual(read("Dew.sqlite", in: data.folder), "library", "the account's data moved")
     for name in control {
@@ -90,9 +93,7 @@ final class AccountDataTests: XCTestCase {
     XCTAssertEqual(read(AgentGrantStore.fileName, in: root), "always allow")
     XCTAssertEqual(read(DewWire.catalogueFileName, in: root), "kept")
     XCTAssertEqual(read(DewWire.socketName, in: root), "kept")
-    XCTAssertEqual(read("\(DewAgentGuide.skillCopyFolder)/dew/SKILL.md", in: root), "kept")
-    XCTAssertEqual(read("\(DewAgentGuide.agentBackupsFolder)/claude_desktop_config.json-ab12cd34/1.json", in: root), "kept",
-                   "dew connect's backups stay where its message says they are")
+    for item in extraItems { XCTAssertEqual(read(item, in: root), "kept", "\(item) stays where Dew's own build looks for it") }
     XCTAssertNil(read("stray.txt", in: root), "anything else is still put aside")
     let aside = try fm.contentsOfDirectory(at: root.appendingPathComponent(AccountDataFolders.leftOverDirectoryName),
                                            includingPropertiesForKeys: nil)
