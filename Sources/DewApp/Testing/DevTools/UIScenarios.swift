@@ -65,6 +65,20 @@ enum UIScenarios {
   static var panelWidthBeforeScenario: CGFloat?
   /// The page `rowiconframes` adds (its reset closes it).
   static var rowIconFramesTab: UUID?
+
+  /// Every view of `type` under `root`, depth first.
+  static func views<T: NSView>(of type: T.Type, in root: NSView?) -> [T] {
+    guard let root else { return [] }
+    return root.subviews.flatMap { ([$0 as? T].compactMap { $0 }) + views(of: type, in: $0) }
+  }
+
+  /// No downloads left in the panel: running ones cancelled, then every one cleared (the `downloads…` scenarios start
+  /// and end with none, whatever ran before them).
+  static func clearDownloads(_ app: AppState) async {
+    for entry in app.downloads.activeEntries { entry.item?.cancel() }
+    try? await Task.sleep(for: .milliseconds(100))
+    app.downloads.clearInactive()
+  }
   /// The pages with no icon of their own the `dewmark…` scenarios add (`addMarkPages`).
   static var markPages: [BrowserTab] = []
   /// The app icon before `dewmarklive` switched it (its reset picks it again).
@@ -324,7 +338,7 @@ enum UIScenarios {
 
   enum Scenario: String, CaseIterable {
     case main, themed, hover, split, floating, drag, error, popup, popupdark, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, savefailed, savefaileddark, sigmaospwfail, sigmaospwfailmodal, sigmaospwnone, sigmaosoffer, sigmaosofferzero, sigmaosbringover, sigmaosimporting, sigmaosimported, sigmaostouchid, sigmaospwprogress, sigmaospwdone, sigmaoscancel, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
-      keycapscheatsheetdark, keycapscommands, keycapscommandsdark, anywhereclash, anywhereclashdark, anywhererefused, anywhererefuseddark, find, newpage, dark, confirm, downloads, flaggeddownload, quitdownloads, extensions, extensionsempty, extensionsscroll, extensionswide, extensionsnopm, miniwindow, minilinktip,
+      keycapscheatsheetdark, keycapscommands, keycapscommandsdark, anywhereclash, anywhereclashdark, anywhererefused, anywhererefuseddark, find, newpage, dark, confirm, downloads, downloadsstates, downloadsstatesdark, downloadshover, downloadshoverdark, downloadsempty, downloadsemptydark, flaggeddownload, flaggeddownloaddark, quitdownloads, extensions, extensionsdark, extensionsempty, extensionsscroll, extensionswide, extensionsnopm, miniwindow, minilinktip,
       wsicon, wssettings, wssettingsunlisted, wssettingsnoneon, wsrename, wsiconanim, rename, rowiconframes, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps, setupardia, setupdia, setupsigmaos, setupprofiles, setupblocker,
       solid, preferences, floatingopen, focusopen, floatingopendark, peekframes, slideframes, bigswitch, nowplaying, nowplayingdark, extghost,
@@ -1365,8 +1379,38 @@ enum UIScenarios {
         (app.engine.underlying as? MockBrowserEngine)?.simulateDownload(filename: "Quarterly report.pdf", duration: .seconds(30))
         try? await Task.sleep(for: .milliseconds(500))
         app.commandSystem?.env.modals.present(.quitting)
-      case .flaggeddownload:
+      case .downloadsstates, .downloadsstatesdark, .downloadshover, .downloadshoverdark, .downloadsempty, .downloadsemptydark:
+        // The Downloads panel in each of its states, light or dark: none at all, or (newest first) one running, one that
+        // failed, one cancelled, and two finished (a PDF opens, anything else shows in Finder). `downloadshover`: the
+        // pointer on the finished PDF's row (its hover fill and Show in Finder).
+        app.preferences.colorScheme = rawValue.hasSuffix("dark") ? .dark : .light
+        app.updatePalette()
+        await UIScenarios.clearDownloads(app)
+        let empty = self == .downloadsempty || self == .downloadsemptydark
+        if !empty, let mock = app.engine.underlying as? MockBrowserEngine {
+          mock.simulateDownload(filename: "Holiday photos.zip", duration: .milliseconds(100))
+          mock.simulateDownload(filename: "Quarterly report.pdf", duration: .milliseconds(100))
+          let cancelled = mock.simulateDownload(filename: "Brand assets.sketch", duration: .seconds(60))
+          try? await Task.sleep(for: .milliseconds(200))
+          cancelled.cancel()
+          mock.simulateDownload(filename: "Fonts.dmg", duration: .milliseconds(150), fails: true)
+          mock.simulateDownload(filename: "Design review.mov", totalBytes: 800_000_000, duration: .seconds(4))
+        }
+        app.rightPanel.sideViewType = .downloadManager
+        app.rightPanel.showing = true
+        try? await Task.sleep(for: .seconds(1))
+        if self == .downloadshover || self == .downloadshoverdark,
+           let row = UIScenarios.views(of: DownloadsSide.Row.self, in: window.contentView).first(where: { $0.entry.filename == "Quarterly report.pdf" }),
+           let event = NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0,
+                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil) {
+          row.mouseEntered(with: event)
+          try? await Task.sleep(for: .milliseconds(300))
+        }
+      case .flaggeddownload, .flaggeddownloaddark:
         // Safe Browsing flags two downloads (Chrome holds them): the warning toasts and the downloads view rows.
+        app.preferences.colorScheme = self == .flaggeddownloaddark ? .dark : .light
+        app.updatePalette()
+        await UIScenarios.clearDownloads(app)
         let mock = app.engine.underlying as? MockBrowserEngine
         mock?.simulateDownload(filename: "Setup Assistant.command", duration: .milliseconds(300), flagged: .dangerous)
         mock?.simulateDownload(filename: "invoice-0042.pkg", duration: .milliseconds(300), flagged: .uncommon)
@@ -1382,7 +1426,7 @@ enum UIScenarios {
         app.rightPanel.sideViewType = .home
         app.rightPanel.showing = true
         try? await Task.sleep(for: .milliseconds(600))
-      case .extensions, .extensionsempty, .extensionsscroll, .extensionswide, .extensionsnopm:
+      case .extensions, .extensionsdark, .extensionsempty, .extensionsscroll, .extensionswide, .extensionsnopm:
         // The Extensions panel at its usual width: with five installed (the password manager and the ad blocker, two
         // active everywhere, one in this workspace, the unpacked one off), or with none, or (`extensionsscroll`) with nine
         // more active everywhere, so the panel scrolls (with `-AppleShowScrollBars Always`, beside a scroll bar).
@@ -1421,8 +1465,8 @@ enum UIScenarios {
         }
         UIScenarios.panelWidthBeforeScenario = app.rightPanel.savedWidth
         let wide = self == .extensionswide || self == .extensionsnopm
-        if wide {
-          app.preferences.colorScheme = .light
+        if wide || self == .extensionsdark {
+          app.preferences.colorScheme = self == .extensionsdark ? .dark : .light
           app.updatePalette()
         }
         app.rightPanel.width = wide ? 600 : RightPanelState.initialWidth
@@ -2656,10 +2700,19 @@ enum UIScenarios {
           app.preferences.colorScheme = .magic
           app.updatePalette()
         }
-      case .split, .downloads, .flaggeddownload, .cheatsheet, .cheatsheetscrolled:
-        if self == .flaggeddownload {
-          for entry in app.downloads.activeEntries where entry.danger != .none { entry.item?.cancel() }
-        }
+      case .downloadsstates, .downloadsstatesdark, .downloadshover, .downloadshoverdark, .downloadsempty, .downloadsemptydark:
+        await UIScenarios.clearDownloads(app)
+        app.rightPanel.showing = false
+        app.rightPanel.sideViewType = .home
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
+      case .flaggeddownload, .flaggeddownloaddark:
+        for entry in app.downloads.activeEntries where entry.danger != .none { entry.item?.cancel() }
+        app.rightPanel.showing = false
+        app.rightPanel.sideViewType = .home
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
+      case .split, .downloads, .cheatsheet, .cheatsheetscrolled:
         app.rightPanel.showing = false
         app.rightPanel.sideViewType = .home
       case .floating:
@@ -2768,11 +2821,11 @@ enum UIScenarios {
         for t in app.effects.miniWindowTabs { app.effects.miniWindows.close(tabID: t.id) }
       case .wsicon, .wssettings, .wsrename, .wsiconanim:
         app.currentWorkspace?.liveState.editingAttribute = nil
-      case .wssettingsunlisted, .wssettingsnoneon, .extensions, .extensionsempty, .extensionsscroll, .extensionswide, .extensionsnopm:
+      case .wssettingsunlisted, .wssettingsnoneon, .extensions, .extensionsdark, .extensionsempty, .extensionsscroll, .extensionswide, .extensionsnopm:
         app.currentWorkspace?.liveState.editingAttribute = nil
         if self != .wssettingsunlisted && self != .wssettingsnoneon {
           // The panel as it was; the extensions, defaults, scopes and pins come back with the settings below.
-          if self == .extensionswide || self == .extensionsnopm {
+          if self == .extensionswide || self == .extensionsnopm || self == .extensionsdark {
             app.preferences.colorScheme = .magic
             app.updatePalette()
           }
