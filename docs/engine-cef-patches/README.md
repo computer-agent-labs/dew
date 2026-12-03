@@ -388,4 +388,29 @@ feature default and touches neither os_crypt, the cookie store's code nor profil
   the time (3 s after the person opens that extension in Dew) and an extension's pages by the import's install window.
   Release engines have it from `4C4C44F7` on.
 
+0032's update and 0064 joined the 158 release engine (2026-12-03): engine
+`4C4C447A-5555-3144-A19C-FC702B7DE0BD` (`cef_binary_158.0.3+g8c29be2+chromium-158.0.8127.18_macosarm64_codecs_patched_official`),
+the same CEF and Chromium as above, built `--official` with every patch here applied in name order. Neither changes a
+feature default, nor touches os_crypt, the cookie store's code, or profile storage.
+
+- `0032-extension-prompts-in-embedder.patch` (updated from `4C4C4482`: Chrome makes no window for an install). With
+  Dew's prompt handler registered, `ExtensionInstallUIDesktop::OnInstallSuccess` (`extension_install_ui_desktop.cc`)
+  returns before it looks for a window: no window, New Tab page or "added" bubble after an install, since Dew shows its
+  own result. `download_crx_util::CreateExtensionInstallPrompt` (`download_crx_util.cc`) makes the install prompt of a
+  store download whose page went before it finished from the profile alone (`gfx::NativeWindow()`): before, with no
+  window of the profile open, Chrome made a window with no tab and read its active tab's contents through null, and
+  Dew quit (a workspace's only page, the store page, closed while its extension downloaded). New export
+  `dew_extension_prompts_v2`, read as `DewEngineShowsNothingAfterInstalls()`; without it the app keeps dropping Chrome's
+  post-install New Tab page (the app's post-install tab rule). Two files added to the original patch, no BUILD
+  change, nothing stored. Release engines have it from `4C4C447A` on.
+- `0064-dew-pages-are-normal-windows.patch` (extensions are told Dew's pages are normal windows). CEF
+  makes every Views-hosted browser TYPE_POPUP, so Chrome's extension APIs called each Dew page a "popup" window.
+  Behind `--dew-pages-are-normal-windows` (the engine passes it), `cef::BrowserDelegate::ReportsNormalWindowToExtensions()`
+  is true for a Views-hosted TYPE_POPUP browser not marked `dew_window_type: popup` in its extra info, and
+  `GetTabsWindowType` (`browser_extension_window_controller.cc`) reports it as `normal`; a popup's extra info now
+  reaches its Browser's delegate (`ChromeBrowserHostImpl::AddNewContents`). Only what extensions are told changes: the
+  Browser keeps its type. Five files, no BUILD change, nothing stored. No CEF API change (an internal delegate method).
+  Without the patch the hosted popup's shim (`kPopupShim`) still stands a page's window in for a normal one inside
+  hosted popups. Release engines have it from `4C4C447A` on.
+
 Each patch is a unified diff relative to `chromium/src` (CEF's own files under `cef/`), applied with `git apply -p1`.

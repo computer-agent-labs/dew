@@ -611,7 +611,7 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // Extensions are told Dew's pages (CEF's Views-hosted TYPE_POPUP browsers) are normal windows: chrome.windows types
     // and windowTypes filters, tabs.query's windowType, window event filters. Hosted extension popups and side panels, and
     // a site's pop-up window (window.open with a window's features), stay popups (extra info dew_window_type). Needs the Chromium patch
-    // docs/engine-cef-patches/pending/0064-dew-pages-are-normal-windows.patch; ignored by a framework without it, where
+    // docs/engine-cef-patches/0064-dew-pages-are-normal-windows.patch; ignored by a framework without it, where
     // the popup shim in the helper (kPopupShim) still stands a page's window in for a normal one in hosted popups.
     command_line->AppendSwitch("dew-pages-are-normal-windows");
     // Dew owns tab persistence: Chrome must never record or restore a session of its own (needs the Chromium patch

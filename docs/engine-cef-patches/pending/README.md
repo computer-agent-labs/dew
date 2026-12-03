@@ -20,17 +20,13 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-Waiting now:
-- `0032-extension-prompts-in-embedder.patch`, an update: with Dew's prompt handler registered, Chrome makes no window
-  for an install. `download_crx_util.cc` makes the install prompt of a store download whose page went from the profile
-  alone (it made a window with no tab and crashed on it: Dew quit when a workspace's only page, the store page, closed
-  while its extension downloaded), and `ExtensionInstallUIDesktop::OnInstallSuccess` (`extension_install_ui_desktop.cc`)
-  returns at once (no window, New Tab page or "added" bubble after an install). New export `dew_extension_prompts_v2`;
-  without it the app keeps dropping Chrome's post-install New Tab page.
-- `0064-dew-pages-are-normal-windows.patch`: extensions are told Dew's pages are normal windows.
+Waiting now: none.
 
-On 2026-12-03: 0060 (which extension opened a tab, and whether the person's click asked for it) moved to the top level
-with the official 158 engine that holds it (`4C4C44F7-5555-3144-A1BC-7326849343CB`); its
+On 2026-12-03: 0032's update (Chrome makes no window for an install while Dew answers install prompts, export
+`dew_extension_prompts_v2`) and 0064 (extensions are told Dew's pages are normal windows) moved to the top level, with the official 158 engine that holds them (`4C4C447A-5555-3144-A19C-FC702B7DE0BD`); their
+stories are in `../README.md`.
+
+Before that, on 2026-12-03: 0060 (which extension opened a tab, and whether the person's click asked for it) moved to the top level, with the official 158 engine that holds it (`4C4C44F7-5555-3144-A1BC-7326849343CB`); its
 story is in `../README.md`.
 
 Before that, on 2026-12-03: 0057's update (docked DevTools' keys, right-click menu, and per-page own-window mark) and 0058 (form
