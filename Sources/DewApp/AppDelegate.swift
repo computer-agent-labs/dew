@@ -30,9 +30,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// The held link has waited through setup's pages (the card gave way to setup, here or in data closed since): it's
   /// added quietly, not opened (`AppEffects.addLinkFromOtherAppQuietly`).
   private(set) var heldSignInLinkWaitedForSetup = false
-  /// The setup it waited on last: one that ended without its pages (`OnboardingSystem.completeForReturningAccount`, the
-  /// check-in finding a returning account) went straight to the browser.
-  private weak var heldSignInLinkSetup: OnboardingSystem?
   /// Which watch of the card is the current one (an earlier one, or one on data closed since, does nothing).
   private var heldSignInLinkWatch = 0
   var commandSystem: CommandSystem?
@@ -2408,14 +2405,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     heldSignInLinkWatch &+= 1
     let watch = heldSignInLinkWatch
     guard let url = heldSignInLink, !isTerminating, !isSwitchingAccountData, let app = appState else { return }
-    if !app.requiresSignIn, let setup = app.onboarding {
+    if !app.requiresSignIn, app.onboarding != nil {
       heldSignInLinkWaitedForSetup = true
-      heldSignInLinkSetup = setup
     } else if !app.requiresSignIn {
-      let quietly = heldSignInLinkWaitedForSetup && heldSignInLinkSetup?.model.skipped != true
+      let quietly = heldSignInLinkWaitedForSetup
       heldSignInLink = nil
       heldSignInLinkWaitedForSetup = false
-      heldSignInLinkSetup = nil
       if quietly { app.effects.addLinkFromOtherAppQuietly(url) } else { app.effects.openLinkFromOtherApp(url) }
       return
     }
