@@ -126,6 +126,75 @@ extension UISuites {
                 "\(r.between.count) between the first and the last: \(r.between.map(\.describe).joined(separator: " | "))")
       }
     }
+
+    // A swipe's preview of a workspace with a Side section, where a page was pinned after the preview was built: its
+    // rows are built again (the pinned page above Main's line), not left with the page under New Main Page until the
+    // hand-off moves it up. Pinning Main's first page, then the page right under it: neither moves a page in the
+    // workspace's order, and a Side section keeps the title's distance to the list.
+    s.test("sidebar: a swipe's preview of a workspace with a Side section shows the pages pinned since it was built above Main's line",
+           timeout: 200, requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, _) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
+      let row: WorkspaceRowController = app.workspaceRow
+
+      // Home: a pinned page and two more. Projects (made after, so it's the next one): three Main pages and a page in
+      // Side, the page in front.
+      let h = try await ctx.workspace(d, "Swipe Home", tree: (1...3).map { ("sh\($0)", []) })
+      let p = try await ctx.workspace(d, "Swipe Projects", tree: (1...4).map { ("sp\($0)", []) })
+      @MainActor func ws(_ t: E2ETree) throws -> Workspace { try ctx.unwrap(app.library.workspace(withID: UUID(uuidString: t.ws)!), "workspace") }
+      @MainActor func page(_ t: E2ETree, _ i: Int) throws -> BrowserTab { try ctx.unwrap(UUID(uuidString: t.order[i]).flatMap(app.findTab), "page \(i)") }
+      for (i, title) in ["Google", "Home Mail", "Home Docs"].enumerated() { try page(h, i).title = title }
+      for (i, title) in ["Doorstep", "Connectors", "Ball Chain", "Microphone"].enumerated() { try page(p, i).title = title }
+      let (home, projects) = (try ws(h), try ws(p))
+      await d.e2eSelectWorkspace(id: h.ws)
+      app.actions.togglePin(try page(h, 0), notify: false)
+      app.actions.goToTab(try page(h, 1))
+      await d.e2eSelectWorkspace(id: p.ws)
+      app.actions.toggleTabInSideView(try page(p, 3))
+      app.actions.goToTab(try page(p, 3))
+      await ctx.sleep(0.4)
+      ctx.log("Projects: \(projects.primaryTabs.count) Main pages, \(projects.secondaryTabs.count) in Side")
+      @MainActor func go(_ to: Workspace) async { app.actions.goToWorkspace(to) }
+      await go(home)
+      let view = try ctx.unwrap(row.swipe.view, "the swipe view")
+      try await ctx.waitUntil("the previews are built", timeout: 5) { view.previewsSettledForTesting }
+      try ctx.require(view.debugPreviewID(at: 1) == projects.id, "Projects waits as the next workspace",
+                      "\(String(describing: view.debugPreviewID(at: 1)))")
+
+      /// The next preview's rows, its pages by title; and whether every one of `pinned` is above Main's line.
+      @MainActor func previewRows(_ pinned: [BrowserTab]) -> (ok: Bool, rows: String) {
+        let kinds = view.debugPreviewRows(at: 1) ?? []
+        let line = kinds.firstIndex(of: "line")
+        let ok = line != nil && pinned.allSatisfy { tab in kinds.firstIndex(of: "page:\(tab.id.uuidString)").map { $0 < line! } ?? false }
+        let rows = kinds.map { kind in
+          kind.hasPrefix("page:") ? (UUID(uuidString: String(kind.dropFirst(5))).flatMap(app.findTab)?.title ?? "?") : kind
+        }
+        return (ok, rows.joined(separator: ", "))
+      }
+      for (n, pinned) in [(1, [try page(p, 0)]), (2, [try page(p, 0), try page(p, 1)])] {
+        await go(home)
+        try await ctx.waitUntil("back on Home, the previews built", timeout: 5) { view.previewsSettledForTesting }
+        // Pinned while Projects waits as Home's next workspace (its preview built).
+        app.actions.togglePin(pinned[n - 1], notify: false)
+        await ctx.sleep(0.4)
+        let token = try ctx.unwrap(row.debugBeginSwipe(), "the swipe began")
+        for step in 1...12 {
+          row.debugSwipe(token, amount: -0.05 * CGFloat(step))
+          await ctx.sleep(0.016)
+          if step == 8 {
+            let (ok, rows) = previewRows(pinned)
+            ctx.expect(ok, "mid-swipe, Projects' preview shows its \(n) pinned page(s) above Main's line", rows)
+          }
+        }
+        row.debugSwipe(token, amount: -0.6, ended: true)
+        await ctx.sleep(0.048)
+        row.debugSwipe(token, amount: -1, complete: true)
+        try await ctx.waitUntil("the swipe landed on Projects", timeout: 5) {
+          app.currentWorkspace === projects && !row.swipe.isActive && row.swipe.view?.isCovered != true
+        }
+      }
+    }
   }
 }
 

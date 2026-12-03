@@ -274,6 +274,13 @@ final class WorkspaceSwipeView: NSView {
     return found.isEmpty ? nil : found.contains(where: \.startsWithPinForTesting)
   }
 
+  /// Test only: the rows of the preview `k` columns from the current one, top to bottom (`page:<id>`, `line`, `new.<section>`,
+  /// `header.<section>`, `other`); nil without that preview.
+  func debugPreviewRows(at k: Int) -> [String]? {
+    guard let id = offsets.first(where: { $0.value == k })?.key, let preview = previews[id] else { return nil }
+    return preview.rowKindsForTesting
+  }
+
   /// The UI regression rejects a blank neighbour: the next one's preview has drawn something (test only: it renders it).
   var nextPreviewHasInk: Bool {
     guard let id = offsets.first(where: { $0.value == 1 })?.key, let previewHost = previews[id],
@@ -585,11 +592,11 @@ final class WorkspaceColumnPreview: NSView {
     setAccessibilityElement(false)
     addSubview(title)
     addSubview(actions)
-    refresh()
+    // Built from what the observation read, its first reading and each change: the rows are built once per change.
     observation = StateObservation(value: { [weak self] in
       guard let self, let ws = self.workspace else { return Shown() }
       return Shown(self.app, ws)
-    }, changed: { [weak self] _ in self?.refresh() })
+    }, first: { [weak self] shown in self?.rebuild(shown) }, onChange: { [weak self] shown, _ in self?.rebuild(shown) })
   }
 
   @available(*, unavailable)
@@ -602,6 +609,19 @@ final class WorkspaceColumnPreview: NSView {
   override func isAccessibilityElement() -> Bool { false }
   /// `.accessibilityHidden(true)`: nothing of it (the live rows' elements and ids) in the tree.
   override func accessibilityChildren() -> [Any]? { [] }
+
+  /// Test only: the rows it built, top to bottom (`WorkspaceSwipeView.debugPreviewRows`).
+  var rowKindsForTesting: [String] {
+    rowsBuilt.map { row in
+      switch row.kind {
+      case .tab(let tab, _): return "page:\(tab.id.uuidString)"
+      case .actions: return "line"
+      case .createPage(let section): return "new.\(section.map { "\($0)" } ?? "")"
+      case .header(let section): return "header.\(section)"
+      default: return "other"
+      }
+    }
+  }
 
   /// Test only: no rebuild queued and its observation not waiting to fire.
   var settledForTesting: Bool { !refreshQueued && observation?.pendingForTesting != true }
@@ -619,7 +639,10 @@ final class WorkspaceColumnPreview: NSView {
   private struct Shown: Equatable {
     var title = TitlePreview.Info()
     var actions = ActionsPreview.Info()
-    var tabs: [UUID] = []
+    /// The list's rows as its builder gives them: a pin that leaves the pages' order, a page moved to Side or a folder closed
+    /// changes them, and the preview builds again. The page ids alone missed a pin that kept the order (Main's first
+    /// page, or the page under the last pinned one): the preview drew it under the line until the switch's hand-off.
+    var rows: [SidebarRow] = []
     var showsFavorites = false
     var favorites: [UUID] = []
     var editsFavorites = false
@@ -631,7 +654,7 @@ final class WorkspaceColumnPreview: NSView {
     @MainActor init(_ app: AppState, _ ws: Workspace) {
       title = TitlePreview.Info(ws)
       actions = ActionsPreview.Info(app, ws)
-      tabs = ws.tabs.map(\.id)
+      rows = SidebarRowsBuilder.rows(for: ws, drag: nil, hidesCreatePage: app.preferences.buttonLayout.hides(.newPageRow))
       favorites = app.library.favorites(for: ws).map(\.id)
       // With none, nothing shows (the column's drop area comes in only for a drag).
       showsFavorites = app.actions.showsFavorites(in: ws) && !favorites.isEmpty
@@ -645,11 +668,14 @@ final class WorkspaceColumnPreview: NSView {
 
   private var shown = Shown()
 
-  /// The rows again (its pages changed, or its height).
-  func refresh() {
+  /// The rows again (its height, or the colour scheme).
+  func refresh() { rebuild(nil) }
+
+  /// The rows from `given`, what its observation just read (its pages changed), or read again.
+  private func rebuild(_ given: Shown?) {
     refreshQueued = false
     guard let workspace else { return }
-    shown = Shown(app, workspace)
+    shown = given ?? Shown(app, workspace)
     if shown.showsFavorites {
       let view = favorites ?? {
         let view = PreviewFavorites(app: app)
@@ -666,8 +692,7 @@ final class WorkspaceColumnPreview: NSView {
     actions.show(shown.actions)
     for row in rows { row.removeFromSuperview() }
     rows = []
-    let built = SidebarRowsBuilder.rows(for: workspace, drag: nil, hidesCreatePage: app.preferences.buttonLayout.hides(.newPageRow))
-      .prefix(max(1, Int(size.height / Metrics.tabRowPitch) + 1))
+    let built = shown.rows.prefix(max(1, Int(size.height / Metrics.tabRowPitch) + 1))
     actions.isHidden = shown.pinnedSection
     for (index, row) in built.enumerated() {
       // The line drawn only (`WorkspaceActionsPreview`); "Drop here to lock" as the list's; other drop areas clear
