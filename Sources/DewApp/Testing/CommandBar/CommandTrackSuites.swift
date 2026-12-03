@@ -2361,7 +2361,36 @@ final class CommandTrackSuites: E2ESuiteProvider {
           try await ctx.waitUntil("closed", timeout: 5) { system.env.modals.modal == nil }
           let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app")
           let toast = try ctx.unwrap(app.toasts.toasts.first { $0.id == "browserImport.done" }, "result toast")
+          ctx.expectEqual(toast.title, "Nothing imported from Chrome",
+                          "re-imported history added 0 new items while passwords failed")
           ctx.expect(toast.text.contains("weren't imported"), "the toast says passwords stayed out", toast.text)
+          try await ctx.waitUntil("new toast title visible on screen", timeout: 5) {
+            guard E2EViewFrames.frame("import.sheet", in: w) == nil,
+                  E2EViewFrames.frame("toast.browserImport.done", in: w) != nil,
+                  let root = w.contentView.map({ $0.superview ?? $0 }) else { return false }
+            @MainActor func showsTitle(_ view: NSView) -> Bool {
+              if let field = view as? NSTextField, !field.isHiddenOrHasHiddenAncestor,
+                 field.stringValue == toast.title || field.attributedStringValue.string == toast.title {
+                return true
+              }
+              return view.subviews.contains(where: showsTitle)
+            }
+            @MainActor func matchingCard(_ view: NSView) -> NSView? {
+              if view.accessibilityIdentifier() == "toast.browserImport.done",
+                 !view.isHiddenOrHasHiddenAncestor, view.alphaValue > 0.99, showsTitle(view) {
+                return view
+              }
+              return view.subviews.lazy.compactMap(matchingCard).first
+            }
+            guard let cardView = matchingCard(root) else { return false }
+            let layerOpacity = (cardView.layer?.presentation() ?? cardView.layer)?.opacity ?? 1
+            if let clip = cardView.superview?.layer,
+               abs((clip.presentation() ?? clip).position.y - clip.position.y) >= 1 {
+              return false
+            }
+            return layerOpacity > 0.99
+          }
+          await ctx.sleep(0.2)
           ctx.capture(w, "import-continue-without-toast")
         }
       }

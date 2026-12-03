@@ -1,4 +1,5 @@
 import GRDB
+import Security
 import XCTest
 @testable import DewCore
 
@@ -1005,6 +1006,274 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(fixture.locator.profiles(for: .dia).map(\.name), ["Work"])
     let payload = importer().read(browser: .dia, profile: nil, types: [.history], now: now)
     XCTAssertEqual(payload.history.map(\.url), ["https://dia.example.com/"])
+  }
+
+  /// A missing "Dia Safe Storage" Keychain item when encrypted data exists on disk (tabs.db, Cookies, Login Data) is an
+  /// unreadable failure, never `.notFound` ("nothing to import"), so Try again covers it.
+  func testMissingKeychainItemFailsEncryptedDiaKindsAsUnreadable() throws {
+    XCTAssertThrowsError(try KeychainSafeStorageKeyProvider.decode(status: errSecItemNotFound, result: nil, service: "Dia Safe Storage")) { error in
+      guard case .unreadable = error as? BrowserImportError else { return XCTFail("expected .unreadable, got \(error)") }
+    }
+    try fixture.makeChrome(root: "Library/Application Support/Dia/User Data")
+    try fixture.makeDiaTabs { _ in }
+
+    final class MissingKeyProvider: SafeStorageKeyProvider, @unchecked Sendable {
+      private(set) var count = 0
+      func safeStoragePassword(for browser: ImportBrowser) throws(BrowserImportError) -> String {
+        count += 1
+        return try KeychainSafeStorageKeyProvider.decode(status: errSecItemNotFound, result: nil, service: browser.safeStorageService ?? "")
+      }
+    }
+    let keys = MissingKeyProvider()
+    let payload = importer(keys).read(browser: .dia, profile: nil, types: [.history, .session, .cookies, .passwords], now: now)
+    XCTAssertEqual(keys.count, 1, "Keychain checked once across session, cookies and passwords")
+    XCTAssertEqual(payload.succeeded, [.history])
+    for kind: ImportDataType in [.session, .cookies, .passwords] {
+      guard case .unreadable = payload.failures[kind] else { return XCTFail("expected .unreadable for \(kind), got \(String(describing: payload.failures[kind]))") }
+    }
+    var summary = BrowserImportSummary(browser: .dia)
+    summary.succeeded = payload.succeeded
+    summary.failures = payload.failures
+    XCTAssertEqual(summary.failedTypes, [.session, .cookies, .passwords])
+  }
+
+  /// Dia's optional unencrypted `Sessions/Session_*` file disappearing or being unreadable mid-scan never drops `.session`
+  /// to nil/0 while `tabs.db` exists; only `.permissionDenied` bubbles out.
+  func testDiaScanKeepsSessionWhenOptionalSessionFileCannotBeRead() throws {
+    try fixture.makeDia()
+    try fixture.makeDiaTabs { _ in }
+    let sessions = fixture.url("Library/Application Support/Dia/User Data/Default/Sessions")
+    try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+
+    // Vanished file (dangling symlink -> ENOENT / .notFound during readData).
+    let dangling = sessions.appendingPathComponent("Session_100")
+    try FileManager.default.createSymbolicLink(at: dangling, withDestinationURL: sessions.appendingPathComponent("missing"))
+    let scanMissing = importer().scan(browser: .dia)
+    XCTAssertEqual(scanMissing.counts[.session], 1)
+    XCTAssertFalse(scanMissing.blocked)
+    try FileManager.default.removeItem(at: dangling)
+
+    // Unreadable non-file (directory -> EISDIR / .unreadable during readData).
+    let dir = sessions.appendingPathComponent("Session_200")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let scanDir = importer().scan(browser: .dia)
+    XCTAssertEqual(scanDir.counts[.session], 1)
+    XCTAssertFalse(scanDir.blocked)
+    try FileManager.default.removeItem(at: dir)
+
+    // Permission denied must still surface as blocked/refused.
+    if getuid() != 0 {
+      let locked = sessions.appendingPathComponent("Session_300")
+      try Data("SNSS".utf8).write(to: locked)
+      try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+      defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: locked.path) }
+      let scanLocked = importer().scan(browser: .dia)
+      XCTAssertNil(scanLocked.counts[.session])
+      XCTAssertTrue(scanLocked.blocked)
+      XCTAssertEqual(scanLocked.refusedFiles[.session], locked.path)
+    }
+  }
+
+  /// Multi-profile Dia: if profile 1 has no `tabs.db` and its Keychain prompt is denied on cookies, profile 2's tabs are
+  /// still recorded as `.keychainDenied` without a second prompt so Try again recovers them (and a profile without
+  /// `tabs.db` doesn't get a phantom denial).
+  func testMultiProfileDiaKeychainDenialRecordsLaterProfilesTabs() throws {
+    let root = "Library/Application Support/Dia/User Data"
+    try fixture.makeChrome(root: root)
+    try fixture.makeDiaTabs(profile: "Profile 1") { db in
+      try db.execute(sql: #"INSERT INTO nodes (id, kind, entity_id, parent_id, "order") VALUES (1, 'window', 'w1', NULL, 0), (2, 'tab', 't1', 1, 0), (3, 'content_pane', 'p1', 2, 0)"#)
+      try db.execute(sql: "INSERT INTO windows (id, node_id) VALUES ('w1', 1)")
+      try db.execute(sql: "INSERT INTO tabs (id, node_id, creation_date) VALUES ('t1', 2, '2026-11-20')")
+      try db.execute(sql: "INSERT INTO content_panes (id, node_id, creation_date, variant) VALUES ('p1', 3, '2026-11-20', 'web_content')")
+      try db.execute(sql: "INSERT INTO web_contents (content_pane_id, url, title) VALUES ('p1', 'https://work.example/', 'Work')")
+    }
+    let profiles = fixture.locator.profiles(for: .dia)
+    XCTAssertEqual(profiles.map { $0.directory.lastPathComponent }, ["Default", "Profile 1"])
+
+    let deniedKeys = DenyingKeyProvider()
+    let payloads = importer(deniedKeys).read(browser: .dia, profiles: profiles, types: [.history, .session, .cookies], now: now)
+    XCTAssertEqual(deniedKeys.count, 1, "one Keychain prompt across both profiles")
+    guard case .notFound = payloads[0].failures[.session] else { return XCTFail("profile 1 has no tabs.db: \(payloads[0].failures)") }
+    XCTAssertEqual(payloads[0].failures[.cookies], .keychainDenied)
+    XCTAssertEqual(payloads[1].failures[.session], .keychainDenied, "profile 2's tabs stay a recorded failure")
+
+    let parts = payloads.map { payload -> BrowserImportSummary in
+      var summary = BrowserImportSummary(browser: .dia)
+      summary.succeeded = payload.succeeded
+      summary.failures = payload.failures
+      return summary
+    }
+    let combined = try XCTUnwrap(BrowserImportSummary.combined(parts))
+    XCTAssertEqual(combined.failures[.cookies], .keychainDenied)
+    XCTAssertEqual(combined.failures[.session], .keychainDenied)
+    XCTAssertEqual(combined.failedTypes, [.cookies, .session])
+
+    // Try again with Keychain allowed recovers profile 1's cookies and profile 2's tabs.
+    let retryKeys = CountingKeyProvider()
+    let retried = importer(retryKeys).read(browser: .dia, profiles: profiles, types: combined.failedTypes, now: now)
+    XCTAssertEqual(retryKeys.count, 1)
+    XCTAssertTrue(retried[0].succeeded.contains(.cookies))
+    XCTAssertTrue(retried[1].succeeded.contains(.session))
+    XCTAssertEqual(retried[1].session.flatMap(\.tabs).map(\.url.absoluteString), ["https://work.example/"])
+
+    // Negative control: when profile 2 also has no tabs.db, denial on cookies doesn't invent a session failure.
+    try FileManager.default.removeItem(at: fixture.url("\(root)/Profile 1/tabs.db"))
+    let noTabs = importer(DenyingKeyProvider()).read(browser: .dia, profiles: profiles, types: [.session, .cookies], now: now)
+    guard case .notFound = noTabs[1].failures[.session] else { return XCTFail("expected .notFound, got \(noTabs[1].failures)") }
+  }
+
+  /// Setup and the Import window decide headings and toasts from what was actually applied (never "All moved in" on
+  /// failure, never "Partly moved in" when an empty/already-present read is paired with a failure, and "Nothing new"
+  /// when a clean read had nothing new to apply).
+  func testImportResultHeadingAndToastStayHonestOnFailure() {
+    var clean = BrowserImportSummary(browser: .dia)
+    clean.succeeded = [.history, .session]
+    clean.workspaces = 2
+    clean.historyItems = 5
+    XCTAssertTrue(clean.hasAppliedData)
+    XCTAssertEqual(BrowserImportSummary.doneHeading(summary: clean), "All moved in")
+    XCTAssertEqual(clean.toastTitle(hasProblem: false), "Imported from Dia")
+
+    var absenceOnly = clean
+    absenceOnly.failures = [.passwords: .notFound("Login Data")]
+    XCTAssertEqual(BrowserImportSummary.doneHeading(summary: absenceOnly), "All moved in")
+    XCTAssertEqual(absenceOnly.toastTitle(hasProblem: false), "Imported from Dia")
+
+    // Successful empty read (e.g. re-importing history Dew already has, or an empty browser): nothing new applied.
+    var cleanEmpty = BrowserImportSummary(browser: .dia)
+    cleanEmpty.succeeded = [.history]
+    XCTAssertFalse(cleanEmpty.hasAppliedData)
+    XCTAssertEqual(BrowserImportSummary.doneHeading(summary: cleanEmpty), "Nothing new")
+    XCTAssertEqual(cleanEmpty.toastTitle(hasProblem: false), "Nothing new from Dia")
+
+    // Empty successful read + failed passwords: nothing new landed, so never "Partly".
+    var emptyReadWithFailure = BrowserImportSummary(browser: .dia)
+    emptyReadWithFailure.succeeded = [.history]
+    emptyReadWithFailure.failures = [.passwords: .keychainDenied]
+    XCTAssertFalse(emptyReadWithFailure.hasAppliedData)
+    XCTAssertEqual(BrowserImportSummary.doneHeading(summary: emptyReadWithFailure, hasProblem: true), "Nothing came over")
+    XCTAssertEqual(BrowserImportSummary.doneHeading(summary: emptyReadWithFailure, hasProblem: false), "Nothing came over")
+    XCTAssertEqual(emptyReadWithFailure.toastTitle(hasProblem: true), "Nothing imported from Dia")
+    XCTAssertEqual(emptyReadWithFailure.toastTitle(hasProblem: false), "Nothing imported from Dia")
+
+    // Non-empty successful read + failed kind: genuinely partial.
+    var partial = BrowserImportSummary(browser: .dia)
+    partial.succeeded = [.history]
+    partial.historyItems = 3
+    partial.failures = [.session: .unreadable("The “Dia Safe Storage” Keychain item wasn’t found")]
+    XCTAssertTrue(partial.hasAppliedData)
+    XCTAssertEqual(BrowserImportSummary.doneHeading(summary: partial, hasProblem: true), "Partly moved in")
+    XCTAssertEqual(BrowserImportSummary.doneHeading(summary: partial, hasProblem: false), "Partly moved in",
+                   "stays honest even after Continue without clears flow.problem")
+    XCTAssertEqual(partial.toastTitle(hasProblem: true), "Partly imported from Dia")
+    XCTAssertEqual(partial.toastTitle(hasProblem: false), "Partly imported from Dia")
+
+    var totalFailure = BrowserImportSummary(browser: .dia)
+    totalFailure.failures = [.session: .keychainDenied]
+    XCTAssertEqual(BrowserImportSummary.doneHeading(summary: totalFailure, hasProblem: true), "Nothing came over")
+    XCTAssertEqual(totalFailure.toastTitle(hasProblem: true), "Nothing imported from Dia")
+  }
+
+  /// Shared row-state decision for Setup and the Import window: mixed rows keep their landed counts with a partial state,
+  /// and "Didn’t come over" is reserved for rows where nothing landed.
+  func testImportRowOutcomeKeepsLandedCountsOnPartialFailure() throws {
+    // Two Dia profiles: profile 1 brings Spaces, profile 2 has an unreadable tabs.db.
+    var p1 = BrowserImportSummary(browser: .dia)
+    p1.succeeded = [.session, .history]
+    p1.workspaces = 2
+    p1.sessionWorkspaces = 2
+    p1.pinnedPages = 4
+    p1.historyItems = 10
+    var p2 = BrowserImportSummary(browser: .dia)
+    p2.failures = [.session: .unreadable("corrupt tabs.db")]
+    let multiProfile = try XCTUnwrap(BrowserImportSummary.combined([p1, p2]))
+
+    let partialSession = BrowserImportSummary.rowResult(summary: multiProfile, types: [.session], count: "2", sourceName: "Dia")
+    XCTAssertEqual(partialSession, ImportRowResult(outcome: .partial, trailingText: "2 · Some skipped", trailingMono: true))
+    XCTAssertTrue(partialSession.outcome.isLit)
+    XCTAssertFalse(partialSession.outcome.showsDoneBadge)
+
+    let cleanHistory = BrowserImportSummary.rowResult(summary: multiProfile, types: [.history], count: "10", sourceName: "Dia")
+    XCTAssertEqual(cleanHistory, ImportRowResult(outcome: .landed, trailingText: "10", trailingMono: true))
+    XCTAssertTrue(cleanHistory.outcome.showsDoneBadge)
+
+    // Profile 1 has an empty session (0 items applied) and profile 2 fails: nothing landed -> "Didn’t come over".
+    var emptyProfile = BrowserImportSummary(browser: .dia)
+    emptyProfile.succeeded = [.session]
+    let emptyPlusFailed = try XCTUnwrap(BrowserImportSummary.combined([emptyProfile, p2]))
+    XCTAssertEqual(BrowserImportSummary.rowResult(summary: emptyPlusFailed, types: [.session], count: "0", sourceName: "Dia"),
+                   ImportRowResult(outcome: .failed, trailingText: "Didn’t come over", trailingMono: false))
+
+    // The bookmarks bar's workspace landed and the tabs failed: the tabs' rows say so (the bar is the bookmarks row's).
+    var barOnly = BrowserImportSummary(browser: .dia)
+    barOnly.succeeded = [.bookmarks]
+    barOnly.bookmarks = 1
+    barOnly.workspaces = 1
+    barOnly.tabs = 1
+    barOnly.failures = [.session: .keychainDenied]
+    XCTAssertEqual(BrowserImportSummary.rowResult(summary: barOnly, types: [.session], count: "1", sourceName: "Dia"),
+                   ImportRowResult(outcome: .failed, trailingText: "Didn’t come over", trailingMono: false))
+
+    // Combined Passwords and logins row: logins (cookies) landed, passwords failed -> partial with landed count.
+    var partialSecrets = BrowserImportSummary(browser: .dia)
+    partialSecrets.succeeded = [.cookies]
+    partialSecrets.cookies = 12
+    partialSecrets.failures = [.passwords: .unreadable("corrupt Login Data")]
+    XCTAssertEqual(BrowserImportSummary.rowResult(summary: partialSecrets, types: [.passwords, .cookies], count: "12", sourceName: "Dia"),
+                   ImportRowResult(outcome: .partial, trailingText: "12 · Some skipped", trailingMono: true))
+
+    // Total loss on a combined row and unticked row.
+    var failedSecrets = BrowserImportSummary(browser: .dia)
+    failedSecrets.failures = [.cookies: .keychainDenied, .passwords: .keychainDenied]
+    let lostRow = BrowserImportSummary.rowResult(summary: failedSecrets, types: [.passwords, .cookies], count: nil, sourceName: "Dia")
+    XCTAssertEqual(lostRow, ImportRowResult(outcome: .failed, trailingText: "Didn’t come over", trailingMono: false))
+    XCTAssertFalse(lostRow.outcome.isLit)
+    XCTAssertEqual(BrowserImportSummary.rowResult(summary: failedSecrets, types: [.bookmarks], count: nil, sourceName: "Dia"),
+                   ImportRowResult(outcome: .skipped, trailingText: "Left in Dia", trailingMono: false))
+  }
+
+  /// A tabs-only Dia failure still transitions Setup and the Import window into the recorded outcome state (honest heading,
+  /// failed session rows, no bounce back to "What comes over"), while pre-read and access-wait states stay on "What comes over".
+  func testTabsOnlyFailureShowsRecordedOutcomeForSetupAndImportSheet() throws {
+    try fixture.makeDia()
+    try fixture.makeDiaTabs { db in
+      try db.execute(sql: #"INSERT INTO nodes (id, kind, entity_id, parent_id, "order") VALUES (1, 'window', 'w1', NULL, 0), (2, 'tab', 't1', 1, 0), (3, 'content_pane', 'p1', 2, 0)"#)
+      try db.execute(sql: "INSERT INTO windows (id, node_id) VALUES ('w1', 1)")
+      try db.execute(sql: "INSERT INTO tabs (id, node_id, creation_date) VALUES ('t1', 2, '2026-11-20')")
+      try db.execute(sql: "INSERT INTO content_panes (id, node_id, creation_date, variant) VALUES ('p1', 3, '2026-11-20', 'web_content')")
+      try db.execute(sql: "INSERT INTO web_contents (content_pane_id, url, title) VALUES ('p1', 'https://work.example/', 'Work')")
+    }
+    let payload = importer(DenyingKeyProvider()).read(browser: .dia, profile: nil, types: [.session], now: now)
+    XCTAssertTrue(payload.succeeded.isEmpty)
+    XCTAssertEqual(payload.failures[.session], .keychainDenied)
+
+    // Matches ImportSystem.finish when payload.succeeded is empty and flow.stage stays .confirm with flow.problem set.
+    var summary = BrowserImportSummary(browser: .dia)
+    summary.failures = payload.failures
+
+    XCTAssertEqual(BrowserImportSummary.onboardingStage(isImporting: false, isCheckingAccess: false, isWaitingForAccess: false,
+                                                        isFinished: false, summary: summary),
+                   .done, "Setup shows the recorded outcome instead of bouncing back to What comes over")
+    XCTAssertTrue(BrowserImportSummary.showsOutcome(isImporting: false, isCheckingAccess: false, isWaitingForAccess: false,
+                                                    isFinished: false, summary: summary),
+                  "Import sheet shows the recorded outcome even while flow.stage stays .confirm for retry")
+    XCTAssertEqual(BrowserImportSummary.doneHeading(summary: summary, hasProblem: true), "Nothing came over")
+    XCTAssertEqual(BrowserImportSummary.rowResult(summary: summary, types: [.session], count: "1", sourceName: "Dia"),
+                   ImportRowResult(outcome: .failed, trailingText: "Didn’t come over", trailingMono: false))
+    XCTAssertEqual(BrowserImportSummary.rowResult(summary: summary, types: [.history], count: "5", sourceName: "Dia"),
+                   ImportRowResult(outcome: .skipped, trailingText: "Left in Dia", trailingMono: false))
+
+    // Pre-read (no summary yet), active import, and waiting on a macOS access prompt stay off the outcome screen.
+    XCTAssertEqual(BrowserImportSummary.onboardingStage(isImporting: false, isCheckingAccess: false, isWaitingForAccess: false,
+                                                        isFinished: false, summary: nil), .what)
+    XCTAssertFalse(BrowserImportSummary.showsOutcome(isImporting: false, isCheckingAccess: false, isWaitingForAccess: false,
+                                                     isFinished: false, summary: nil))
+    XCTAssertEqual(BrowserImportSummary.onboardingStage(isImporting: false, isCheckingAccess: false, isWaitingForAccess: true,
+                                                        isFinished: false, summary: summary), .what)
+    XCTAssertFalse(BrowserImportSummary.showsOutcome(isImporting: false, isCheckingAccess: false, isWaitingForAccess: true,
+                                                     isFinished: false, summary: summary))
+    XCTAssertEqual(BrowserImportSummary.onboardingStage(isImporting: true, isCheckingAccess: false, isWaitingForAccess: false,
+                                                        isFinished: false, summary: summary), .importing)
   }
 
   /// Atlas, as on a real Mac: its signed-in account profile (`user-…`) is its default (Personal); its `Default`, used

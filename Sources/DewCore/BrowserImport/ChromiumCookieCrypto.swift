@@ -25,6 +25,12 @@ public struct KeychainSafeStorageKeyProvider: SafeStorageKeyProvider {
     ]
     var result: CFTypeRef?
     let status = SecItemCopyMatching(query as CFDictionary, &result)
+    return try Self.decode(status: status, result: result, service: service)
+  }
+
+  /// Translates `SecItemCopyMatching`'s status: a missing Safe Storage item when encrypted data is on disk means the
+  /// data cannot be decrypted (`.unreadable`), never that the profile has nothing to import (`.notFound`).
+  static func decode(status: OSStatus, result: Any?, service: String) throws(BrowserImportError) -> String {
     switch status {
     case errSecSuccess:
       guard let data = result as? Data, let password = String(data: data, encoding: .utf8) else {
@@ -32,7 +38,7 @@ public struct KeychainSafeStorageKeyProvider: SafeStorageKeyProvider {
       }
       return password
     case errSecItemNotFound:
-      throw .notFound("Keychain item “\(service)”")
+      throw .unreadable("The “\(service)” Keychain item wasn’t found")
     case errSecUserCanceled, errSecAuthFailed, errSecInteractionNotAllowed:
       throw .keychainDenied
     default:

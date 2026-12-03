@@ -32,10 +32,13 @@ extension OnboardingSystem {
         spec.highlights = spec.highlights(for: targets)
         spec.badges = true
       case .done:
-        // The same rings and badges, turned green.
-        let landed = importRows.filter { importSummary?.succeeded.isDisjoint(with: $0.types) == false }
+        // The same rings and badges, turned green for rows that brought data.
+        let landed = importRows.filter {
+          BrowserImportSummary.rowResult(summary: importFlow?.summary, types: $0.types, count: $0.count,
+                                         sourceName: selectedSourceName).outcome.isLit
+        }
         spec.highlights = spec.highlights(for: Set(landed.compactMap(\.target)))
-        spec.badges = true
+        spec.badges = !landed.isEmpty
         spec.checkBadges = true
       }
     case .apps:
@@ -1015,7 +1018,8 @@ private final class ImportWhatColumn: SetupPageColumn {
 
   override func refresh(animation: Animation?) {
     super.refresh(animation: animation)
-    titleView.update(title: done ? "All moved in" : "What comes over", subtitle: "")
+    let title = done ? BrowserImportSummary.doneHeading(summary: flow?.summary, hasProblem: flow?.problem != nil) : "What comes over"
+    titleView.update(title: title, subtitle: "")
     let p = primaryState()
     primary.update(title: p.title, progress: p.progress, action: p.action, animation: animation)
     let state = contentState()
@@ -1044,23 +1048,16 @@ private final class ImportWhatColumn: SetupPageColumn {
 
   private func contentState() -> ContentState {
     let rows = system.importRows
-    let summary = system.importSummary
+    let summary = flow?.summary
     let states = rows.map { row -> RowState in
       let on = system.isOn(row)
-      let landed = summary?.succeeded.isDisjoint(with: row.types) == false
-      let failed = done && !landed && !(summary?.failures.filter { row.types.contains($0.key) && $0.value != .unsupported }.isEmpty ?? true)
+      let result = done ? BrowserImportSummary.rowResult(summary: summary, types: row.types, count: row.count, sourceName: sourceName) : nil
       var text: String?
       var mono = false
       var control: SetupImportItem.Control?
-      if done {
-        if failed {
-          text = "Didn’t come over"
-        } else if !landed {
-          text = "Left in \(sourceName)"
-        } else if let count = row.count {
-          text = count
-          mono = true
-        }
+      if let result {
+        text = result.trailingText
+        mono = result.trailingMono
       } else {
         if let count = row.count {
           text = count
@@ -1075,9 +1072,9 @@ private final class ImportWhatColumn: SetupPageColumn {
           control = .box(on)
         }
       }
-      // Done: what landed is lit, the rest (skipped, left out) dimmed.
-      return RowState(id: row.id, symbol: row.symbol, badge: done ? landed : row.target != nil, done: done, title: row.title, landsAs: row.landsAs,
-                      trailingText: text, trailingMono: mono, control: control, lit: done ? landed : on, on: on)
+      // Done: what landed (whole or partial) is lit, the rest (failed, left out) dimmed; green badge only when whole.
+      return RowState(id: row.id, symbol: row.symbol, badge: result?.outcome.showsDoneBadge ?? (row.target != nil), done: done, title: row.title,
+                      landsAs: row.landsAs, trailingText: text, trailingMono: mono, control: control, lit: result?.outcome.isLit ?? on, on: on)
     }
     return ContentState(scanning: flow?.scanning == true && rows.allSatisfy { $0.count == nil }, rows: states,
                         callout: callout(), hits: stage == .what)
@@ -1087,8 +1084,9 @@ private final class ImportWhatColumn: SetupPageColumn {
   private func callout() -> Callout? {
     guard let flow, let browser = flow.browser else { return nil }
     if let problem = flow.problem, flow.access != .waitingForBrowserData, flow.access != .waitingForFullDiskAccess {
-      return Callout(icon: "exclamationmark", title: done ? "Not everything came over" : "Nothing came over", detail: problem.message,
-                     actions: problemActions(problem, flow: flow), e2e: "setup.importProblem")
+      return Callout(icon: "exclamationmark",
+                     title: problem.calloutTitle(hasAppliedData: flow.summary?.hasAppliedData ?? false, showsOutcome: done, browser: browser),
+                     detail: problem.message, actions: problemActions(problem, flow: flow), e2e: "setup.importProblem")
     } else if flow.access == .waitingForBrowserData {
       return Callout(icon: "lock.fill", title: "Dew needs access to \(browser.displayName)’s data", detail: nil,
                      actions: waitActions(flow, settings: .browserData), e2e: "setup.importWaiting")

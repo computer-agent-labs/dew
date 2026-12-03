@@ -416,7 +416,7 @@ final class OnboardingSystem {
   /// import didn't, or there's no import.
   private func updatePath() {
     if startedFresh { model.showsApps = true; return }
-    if let summary = importSummary { model.showsApps = summary.favorites == 0 && libraryFavoriteCount == 0; return }
+    if let summary = importFlow?.summary { model.showsApps = summary.favorites == 0 && libraryFavoriteCount == 0; return }
     // Before a relaunch: what it brought is in the library now.
     // Before a relaunch: the path as it was (the library now holds the apps setup added, which mustn't take Pick your
     // apps away), else what it brought.
@@ -514,9 +514,9 @@ final class OnboardingSystem {
     importer.toggleProfile(profile, in: flow)
   }
 
-  /// Something came over (the result, and the user's library in the preview from then on).
+  /// Something came over (the user's library in the preview and downstream setup steps).
   var importSummary: BrowserImportSummary? {
-    guard let summary = importFlow?.summary, !summary.succeeded.isEmpty else { return nil }
+    guard let summary = importFlow?.summary, summary.hasAppliedData else { return nil }
     return summary
   }
 
@@ -546,12 +546,19 @@ final class OnboardingSystem {
     }
   }
 
-  /// The page's stage for the flow's state: bringing it over (or checking with macOS), what landed, else what comes over
-  /// (with its heads-up, the wait for a switch, or a problem).
+  /// The page's stage for the flow's state: bringing it over (or checking with macOS), the recorded outcome (even when
+  /// nothing came over), else what comes over (with its heads-up, the wait for a switch, or a pre-read problem).
   static func stage(of flow: ImportFlow) -> OnboardingImportStage {
-    if flow.stage == .importing || flow.access == .checking { return .importing }
-    if let summary = flow.summary, !summary.succeeded.isEmpty { return .done }
-    return .what
+    let waitingForAccess = flow.access == .authorizingFolder
+      || flow.access == .waitingForBrowserData
+      || flow.access == .waitingForFullDiskAccess
+    return BrowserImportSummary.onboardingStage(
+      isImporting: flow.stage == .importing,
+      isCheckingAccess: flow.access == .checking,
+      isWaitingForAccess: waitingForAccess,
+      isFinished: flow.stage == .finished,
+      summary: flow.summary
+    )
   }
 
   /// Asks again for what was declined, or tries the wait's switch again.

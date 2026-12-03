@@ -184,13 +184,23 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
 
   private var busy: Bool { flow.stage == .importing || flow.access == .checking || flow.access == .authorizingFolder }
 
+  private var isWaitingForAccess: Bool {
+    flow.access == .authorizingFolder || flow.access == .waitingForBrowserData || flow.access == .waitingForFullDiskAccess
+  }
+
+  private var showsOutcome: Bool {
+    BrowserImportSummary.showsOutcome(isImporting: flow.stage == .importing, isCheckingAccess: flow.access == .checking,
+                                      isWaitingForAccess: isWaitingForAccess, isFinished: flow.stage == .finished,
+                                      summary: flow.summary)
+  }
+
   private var stepCount: Int { flow.showsProfiles ? 4 : 3 }
 
   private var stepNumber: Int {
     switch flow.stage {
     case .chooseBrowser: return 1
     case .profiles: return 2
-    case .confirm, .importing: return flow.showsProfiles ? 3 : 2
+    case .confirm, .importing: return showsOutcome ? stepCount : (flow.showsProfiles ? 3 : 2)
     case .finished: return stepCount
     }
   }
@@ -198,7 +208,8 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
   private var showsBack: Bool {
     switch flow.stage {
     case .chooseBrowser, .importing, .finished: return false
-    case .profiles, .confirm: return true
+    case .profiles: return true
+    case .confirm: return !showsOutcome
     }
   }
 
@@ -209,9 +220,10 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
       return "Bring it all over"
     case .profiles: return "Pick your profiles"
     case .confirm, .importing:
+      if showsOutcome { return BrowserImportSummary.doneHeading(summary: flow.summary, hasProblem: flow.problem != nil) }
       if flow.access == .waitingForBrowserData || flow.access == .waitingForFullDiskAccess { return "Allow access" }
       return "What comes over"
-    case .finished: return "All moved in"
+    case .finished: return BrowserImportSummary.doneHeading(summary: flow.summary, hasProblem: flow.problem != nil)
     }
   }
 
@@ -219,7 +231,7 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
     switch flow.stage {
     case .chooseBrowser: return "pick"
     case .profiles: return "profiles"
-    case .confirm, .importing: return "what"
+    case .confirm, .importing: return showsOutcome ? "done" : "what"
     case .finished: return "done"
     }
   }
@@ -280,7 +292,7 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
     case .profiles:
       return .profiles(.init(rows: flow.profiles.map { .init(id: $0.id, name: $0.name) }, on: flow.profiles.map { flow.isIncluded($0) }))
     case .confirm, .importing, .finished:
-      return .what(whatState(done: flow.stage == .finished))
+      return .what(whatState(done: showsOutcome))
     }
   }
 
@@ -320,20 +332,14 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
     let sourceName = flow.browser?.displayName ?? "your browser"
     let items = rows.map { row -> ImportBody.Item in
       let on = row.types.isSubset(of: flow.selectedTypes)
-      let landed = summary?.succeeded.isDisjoint(with: row.types) == false
-      let failed = done && !landed && !(summary?.failures.filter { row.types.contains($0.key) && $0.value != .unsupported }.isEmpty ?? true)
-      var item = ImportBody.Item(id: row.id, types: row.types, symbol: done && landed ? row.symbol : Self.outline(row.symbol),
-                                     badge: done && landed, title: done ? (row.landsAs ?? row.title) : row.title,
-                                     landsAs: done ? nil : row.landsAs, lit: done ? landed : on, on: on, done: done)
-      if done {
-        if failed {
-          item.trailing = "Didn’t come over"
-        } else if !landed {
-          item.trailing = "Left in \(sourceName)"
-        } else if let count = row.count {
-          item.trailing = count
-          item.mono = true
-        }
+      let result = done ? BrowserImportSummary.rowResult(summary: summary, types: row.types, count: row.count, sourceName: sourceName) : nil
+      let badge = result?.outcome.showsDoneBadge ?? false
+      var item = ImportBody.Item(id: row.id, types: row.types, symbol: badge ? row.symbol : Self.outline(row.symbol),
+                                     badge: badge, title: done ? (row.landsAs ?? row.title) : row.title,
+                                     landsAs: done ? nil : row.landsAs, lit: result?.outcome.isLit ?? on, on: on, done: done)
+      if let result {
+        item.trailing = result.trailingText
+        item.mono = result.trailingMono
       } else {
         item.trailing = row.count
         item.mono = row.count != nil
@@ -349,7 +355,7 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
       return item
     }
     let scanning = !done && flow.scanning && rows.allSatisfy { $0.count == nil }
-    return .init(done: done, scanning: scanning, items: items, hits: flow.stage == .confirm,
+    return .init(done: done, scanning: scanning, items: items, hits: !done && flow.stage == .confirm,
                  folders: done && flow.folderCount > 0 ? flow.folderCount : nil, callout: callout(done: done))
   }
 
@@ -357,9 +363,9 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
     let browser = flow.browser ?? .chrome
     let hasData = importer.hasData(browser)
     if let problem = flow.problem, flow.access != .waitingForBrowserData, flow.access != .waitingForFullDiskAccess {
-      let partial = flow.summary.map { !$0.succeeded.isEmpty } ?? false
-      return .init(icon: "exclamationmark", title: (done || partial) ? "Not everything came over" : "Nothing came over", detail: problem.message,
-                   actions: problemActions(problem), e2e: "import.problem")
+      return .init(icon: "exclamationmark",
+                   title: problem.calloutTitle(hasAppliedData: flow.summary?.hasAppliedData ?? false, showsOutcome: done, browser: browser),
+                   detail: problem.message, actions: problemActions(problem), e2e: "import.problem")
     } else if flow.access == .waitingForBrowserData {
       return .init(icon: "lock.fill", title: "Dew needs access to \(browser.displayName)’s data",
                    detail: "Turn it on in System Settings › Files & Folders.", actions: waitActions(), e2e: "import.waiting")
@@ -422,6 +428,7 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
     case .profiles:
       return .init(title: "Continue", disabled: flow.includedProfiles.isEmpty, start: false)
     case .confirm:
+      if showsOutcome { return .init(title: "Done", disabled: false, start: false) }
       if flow.access == .waitingForBrowserData || flow.access == .waitingForFullDiskAccess {
         return .init(title: "Open System Settings", disabled: false, start: false)
       }
@@ -443,8 +450,10 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
     switch flow.stage {
     case .chooseBrowser:
       return orderedSources.isEmpty && !showsSigmaOS ? nil : .init(title: "Cancel", disabled: false)
-    case .profiles, .confirm:
+    case .profiles:
       return .init(title: "Cancel", disabled: false)
+    case .confirm:
+      return showsOutcome ? nil : .init(title: "Cancel", disabled: false)
     case .importing:
       let cancelling = flow.progress?.cancelling == true
       return .init(title: cancelling ? "Stopping…" : "Stop import", disabled: cancelling)
@@ -475,7 +484,9 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
       isBack = false
       importer.continueFromProfiles(flow)
     case .confirm:
-      if flow.access == .waitingForBrowserData || flow.access == .waitingForFullDiskAccess {
+      if showsOutcome {
+        importer.finishImport(flow)
+      } else if flow.access == .waitingForBrowserData || flow.access == .waitingForFullDiskAccess {
         importer.openSettings(for: flow.access == .waitingForFullDiskAccess ? .fullDiskAccess : .browserData)
       } else {
         importer.startImport(flow)
@@ -519,7 +530,7 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
     case .toggleProfile(let id):
       if let profile = flow.profiles.first(where: { $0.id == id }) { importer.toggleProfile(profile, in: flow) }
     case .toggleItem(let types):
-      guard flow.stage == .confirm else { return }
+      guard flow.stage == .confirm, !showsOutcome else { return }
       if types.isSubset(of: flow.selectedTypes) { flow.selectedTypes.subtract(types) } else { flow.selectedTypes.formUnion(types) }
     case .reviewFolders:
       importer.finishImport(flow)

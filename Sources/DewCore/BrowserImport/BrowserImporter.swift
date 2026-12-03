@@ -70,35 +70,49 @@ public struct BrowserImporter: Sendable {
   public func read(browser: ImportBrowser, profile: ImportProfile?, types: Set<ImportDataType>, now: Date = Date(),
                    isCancelled: @Sendable () -> Bool = { false },
                    onEvent: @Sendable (BrowserImportEvent) -> Void = { _ in }) -> BrowserImportPayload {
-    var payload = BrowserImportPayload(browser: browser)
-    let profile = profile ?? locator.profiles(for: browser).first
+    read(browser: browser, profiles: [profile], types: types, now: now, isCancelled: isCancelled, onEvent: onEvent).first
+      ?? BrowserImportPayload(browser: browser)
+  }
+
+  /// Reads `types` from each of `profiles` in order, sharing one Keychain lookup across the run: a "no" on an earlier
+  /// profile isn't asked again on later ones, yet every later profile whose encrypted files exist still records the
+  /// failure so Try again recovers all of them.
+  public func read(browser: ImportBrowser, profiles: [ImportProfile?], types: Set<ImportDataType>, now: Date = Date(),
+                   isCancelled: @Sendable () -> Bool = { false },
+                   onEvent: @Sendable (BrowserImportEvent) -> Void = { _ in }) -> [BrowserImportPayload] {
     let keys = KeyCache(browser: browser, provider: keyProvider)
-    for type in Self.readOrder(for: browser) where types.contains(type) {
-      guard browser.supportedTypes.contains(type) else {
-        payload.failures[type] = .unsupported
-        continue
+    let orderedTypes = Self.readOrder(for: browser).filter(types.contains)
+    let defaultProfile = profiles.contains(where: { $0 == nil }) ? locator.profiles(for: browser).first : nil
+    return profiles.map { requested in
+      var payload = BrowserImportPayload(browser: browser)
+      let profile = requested ?? defaultProfile
+      for type in orderedTypes {
+        guard browser.supportedTypes.contains(type) else {
+          payload.failures[type] = .unsupported
+          continue
+        }
+        if isCancelled() {
+          payload.failures[type] = .cancelled
+          continue
+        }
+        onEvent(.reading(type))
+        do {
+          try read(type, browser: browser, profile: profile, into: &payload, keys: { try keys.decryptor(onEvent: onEvent) }, now: now)
+          payload.succeeded.insert(type)
+          onEvent(.read(type, count: payload.count(of: type)))
+        } catch let error as BrowserImportError {
+          payload.failures[type] = error
+        } catch {
+          payload.failures[type] = .unreadable(String(describing: error))
+        }
       }
-      if isCancelled() {
-        payload.failures[type] = .cancelled
-        continue
+      // The pages' site icons, so they show before each page is visited: best effort, capped in time and size
+      // (`PageIconReader`); nothing found leaves the import as it is.
+      if !isCancelled(), let profile, let source = PageIconReader.source(for: browser) {
+        payload.pageIcons = PageIconReader.read(source, profile: profile.directory, pages: PageIconReader.pages(of: payload))
       }
-      onEvent(.reading(type))
-      do {
-        try read(type, browser: browser, profile: profile, into: &payload, keys: { try keys.decryptor(onEvent: onEvent) }, now: now)
-        payload.succeeded.insert(type)
-        onEvent(.read(type, count: payload.count(of: type)))
-      } catch let error as BrowserImportError {
-        payload.failures[type] = error
-      } catch {
-        payload.failures[type] = .unreadable(String(describing: error))
-      }
+      return payload
     }
-    // The pages' site icons, so they show before each page is visited: best effort, capped in time and size
-    // (`PageIconReader`); nothing found leaves the import as it is.
-    if !isCancelled(), let profile, let source = PageIconReader.source(for: browser) {
-      payload.pageIcons = PageIconReader.read(source, profile: profile.directory, pages: PageIconReader.pages(of: payload))
-    }
-    return payload
   }
 
   /// Copies the own data of the Web Store extensions about to be installed (not ones from folders, not ones already in
@@ -158,9 +172,11 @@ public struct BrowserImporter: Sendable {
         onEvent(.keychainAnswered(granted: true))
         return decryptor
       } catch {
-        result = .failure(error)
+        // A missing Safe Storage key when encrypted data exists on disk means it can't be read, not that no data exists.
+        let failure: BrowserImportError = if case .notFound(let detail) = error { .unreadable(detail) } else { error }
+        result = .failure(failure)
         onEvent(.keychainAnswered(granted: false))
-        throw error
+        throw failure
       }
     }
   }
@@ -390,11 +406,20 @@ public struct BrowserImporter: Sendable {
       scan.spaces = sidebar
       return sidebar.workspaces.reduce(sidebar.favorites.count) { $0 + $1.tabs.count }
     // Dia's tabs.db needs the Keychain, which a count never asks: its Chromium session file (written unencrypted as well)
-    // counts the open tabs, its pins included; the import reads tabs.db. A profile with tabs.db and no such file counts 1.
+    // counts the open tabs, its pins included; the import reads tabs.db. A profile with tabs.db and no readable session
+    // file counts 1 (only permissionDenied bubbles out, so a mid-scan rotation never drops `.session` to 0).
     case (.chromium, .session) where browser == .dia:
       guard FileManager.default.fileExists(atPath: DiaTabsReader.tabsDatabase(profile: directory).path) else { return nil }
-      guard let file = ChromeSessionParser.latestSessionFile(profile: directory),
-            let windows = ChromeSessionParser.parse(try ImportFileAccess.readData(file)) else { return 1 }
+      guard let file = ChromeSessionParser.latestSessionFile(profile: directory) else { return 1 }
+      let data: Data
+      do {
+        data = try ImportFileAccess.readData(file)
+      } catch BrowserImportError.permissionDenied(let path) {
+        throw BrowserImportError.permissionDenied(path)
+      } catch {
+        return 1
+      }
+      guard let windows = ChromeSessionParser.parse(data) else { return 1 }
       return max(1, windows.reduce(0) { $0 + $1.filter { Self.isImportableURL($0.url) }.count })
     case (.chromium, .session):
       guard let file = ChromeSessionParser.latestSessionFile(profile: directory),
@@ -499,5 +524,131 @@ extension BrowserImportPayload {
     case .passwords: return passwords.count
     case .extensions: return extensions.count
     }
+  }
+}
+
+/// The outcome of one row on the import result screen (shared by Setup and the Import window).
+public enum ImportRowOutcome: Equatable, Sendable {
+  /// Selected kinds for this row succeeded with no failures.
+  case landed
+  /// Some items landed for this row, and another kind or profile for it also failed.
+  case partial
+  /// At least one kind for this row failed and nothing landed for it.
+  case failed
+  /// Not imported (unticked or absent with no failure).
+  case skipped
+
+  /// Keeps the row at full brightness when anything for it landed (whole or partial).
+  public var isLit: Bool { self == .landed || self == .partial }
+  /// Shows the green completed badge only when nothing for this row failed.
+  public var showsDoneBadge: Bool { self == .landed }
+}
+
+/// Shared presentation decision for one row on the import result screen (`SetupPages.swift` and `ImportSheet.swift`).
+public struct ImportRowResult: Equatable, Sendable {
+  public var outcome: ImportRowOutcome
+  public var trailingText: String?
+  public var trailingMono: Bool
+
+  public init(outcome: ImportRowOutcome, trailingText: String?, trailingMono: Bool) {
+    self.outcome = outcome
+    self.trailingText = trailingText
+    self.trailingMono = trailingMono
+  }
+}
+
+extension BrowserImportSummary {
+  /// Kinds that failed to import (a declined Keychain prompt, a blocked folder, a cancel, or an unreadable file or
+  /// missing key), excluding kinds a profile simply didn't have or the browser doesn't support.
+  public var failedTypes: Set<ImportDataType> {
+    Set(failures.compactMap { type, error in Self.isAbsence(error) ? nil : type })
+  }
+
+  /// Items actually applied into Dew for `type` (0 for an empty read or data already in Dew).
+  public func appliedCount(for type: ImportDataType) -> Int {
+    switch type {
+    case .history: return max(historyItems, visits)
+    case .bookmarks: return max(bookmarks, shelves)
+    case .session: return sessionWorkspaces + sessionTabs + favorites
+    case .cookies: return cookies
+    case .passwords: return passwords
+    case .extensions: return extensions.count
+    }
+  }
+
+  /// True when at least one new item was actually written or queued into Dew (not merely read with zero new items).
+  public var hasAppliedData: Bool {
+    historyItems > 0 || visits > 0 || bookmarks > 0 || shelves > 0
+      || workspaces > 0 || tabs > 0 || pinnedPages > 0 || folders > 0 || sidePages > 0 || favorites > 0
+      || cookies > 0 || passwords > 0 || !extensions.isEmpty
+  }
+
+  /// Whether the import UI should render the recorded outcome (heading, row outcomes, and recovery actions) instead of
+  /// the pre-import "What comes over" picker. Independent of navigation stage so a total failure still renders its outcome.
+  public static func showsOutcome(isImporting: Bool, isCheckingAccess: Bool, isWaitingForAccess: Bool,
+                                  isFinished: Bool, summary: BrowserImportSummary?) -> Bool {
+    guard !isImporting, !isCheckingAccess, !isWaitingForAccess else { return false }
+    return isFinished || summary != nil
+  }
+
+  /// Onboarding's import stage for a flow's live state (shared with `OnboardingSystem.stage(of:)`).
+  public static func onboardingStage(isImporting: Bool, isCheckingAccess: Bool, isWaitingForAccess: Bool,
+                                     isFinished: Bool, summary: BrowserImportSummary?) -> OnboardingImportStage {
+    if isImporting || isCheckingAccess { return .importing }
+    if showsOutcome(isImporting: false, isCheckingAccess: false, isWaitingForAccess: isWaitingForAccess,
+                    isFinished: isFinished, summary: summary) {
+      return .done
+    }
+    return .what
+  }
+
+  /// Shared row-state decision used by both Setup (`SetupPages.swift`) and the Import window (`ImportSheet.swift`):
+  /// keeps landed counts on partial rows and reserves "Didn’t come over" for rows where nothing landed.
+  public static func rowResult(summary: BrowserImportSummary?, types: Set<ImportDataType>, count: String?,
+                               sourceName: String) -> ImportRowResult {
+    let hasFailure = summary.map { !$0.failedTypes.isDisjoint(with: types) } ?? false
+    let hasSucceeded = summary.map { !$0.succeeded.isDisjoint(with: types) } ?? false
+    // Only a kind that came in from some profile counts as landed (a bookmarks bar's workspace isn't the tabs').
+    let hasApplied = summary.map { summary in types.contains { summary.succeeded.contains($0) && summary.appliedCount(for: $0) > 0 } } ?? false
+    let outcome: ImportRowOutcome
+    if hasFailure {
+      outcome = hasApplied ? .partial : .failed
+    } else if hasSucceeded {
+      outcome = .landed
+    } else {
+      outcome = .skipped
+    }
+    switch outcome {
+    case .landed:
+      return ImportRowResult(outcome: .landed, trailingText: count, trailingMono: count != nil)
+    case .partial:
+      return ImportRowResult(outcome: .partial, trailingText: count.map { "\($0) · Some skipped" } ?? "Some skipped",
+                             trailingMono: count != nil)
+    case .failed:
+      return ImportRowResult(outcome: .failed, trailingText: "Didn’t come over", trailingMono: false)
+    case .skipped:
+      return ImportRowResult(outcome: .skipped, trailingText: "Left in \(sourceName)", trailingMono: false)
+    }
+  }
+
+  /// Heading for the import result screen (Setup and the Import window), decided from what was actually applied.
+  public static func doneHeading(summary: BrowserImportSummary?, hasProblem: Bool = false) -> String {
+    guard let summary else { return hasProblem ? "Nothing came over" : "All moved in" }
+    let hasFailure = hasProblem || !summary.failedTypes.isEmpty
+    if hasFailure {
+      return summary.hasAppliedData ? "Partly moved in" : "Nothing came over"
+    }
+    if summary.hasAppliedData { return "All moved in" }
+    return summary.succeeded.isEmpty ? "Nothing came over" : "Nothing new"
+  }
+
+  /// Title for the result toast, decided from what was actually applied.
+  public func toastTitle(hasProblem: Bool) -> String {
+    let hasFailure = hasProblem || !failedTypes.isEmpty
+    if hasFailure {
+      return hasAppliedData ? "Partly imported from \(browser.displayName)" : "Nothing imported from \(browser.displayName)"
+    }
+    if hasAppliedData { return "Imported from \(browser.displayName)" }
+    return succeeded.isEmpty ? "Nothing imported from \(browser.displayName)" : "Nothing new from \(browser.displayName)"
   }
 }

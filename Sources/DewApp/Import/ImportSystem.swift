@@ -936,20 +936,11 @@ final class ImportSystem {
       let targets = profiles.map { profile in BrowserImportTarget(profileName: flow.goesToPersonal(profile) ? nil : profile?.name) }
       flow.progress?.total = types.count * profiles.count
       let payloads = await Task.detached(priority: .userInitiated) { () -> [BrowserImportPayload] in
-        var payloads: [BrowserImportPayload] = []
-        var kinds = types
-        for profile in profiles {
-          let payload = importer.read(browser: browser, profile: profile, types: kinds, isCancelled: { cancel.isCancelled }) { event in
-            DispatchQueue.main.async { MainActor.assumeIsolated { flow.handle(event) } }
-          }
-          payloads.append(payload)
-          // A "no" to the Keychain holds for every profile: it isn't asked again for the next one.
-          if payload.failures.values.contains(.keychainDenied) {
-            kinds = kinds.filter { !browser.permissions(for: $0).contains(.keychain) }
-            if kinds.isEmpty { break }
-          }
+        // One shared Keychain lookup across every profile: a "no" isn't asked again, yet later profiles whose encrypted
+        // files exist (e.g. another Dia profile's tabs.db) still record the failure so Try again recovers them.
+        importer.read(browser: browser, profiles: profiles, types: types, isCancelled: { cancel.isCancelled }) { event in
+          DispatchQueue.main.async { MainActor.assumeIsolated { flow.handle(event) } }
         }
-        return payloads
       }.value
       await Task.yield()
       guard let self else { return }
@@ -1033,15 +1024,21 @@ final class ImportSystem {
       }
       parts.append(one)
     }
-    let summary = BrowserImportSummary.combined(parts) ?? BrowserImportSummary(browser: browser)
+    var summary = BrowserImportSummary.combined(parts) ?? BrowserImportSummary(browser: browser)
+    // Store extensions Dew already has aren't what came over (the result's heading and rows count what did).
+    let installed = Set((commands.extensions?.model.installed ?? []).map(\.id))
+    summary.extensions.removeAll { !$0.isFromFolder && installed.contains($0.id) }
     // Which browser and how much came over, nothing of what (docs/analytics.md).
     Analytics.capture(.importFinished(summary))
     if !summary.succeeded.isEmpty { onImportApplied(summary) }
-    flow.summary = flow.summary.map { $0.merged(with: summary) } ?? summary
+    let merged = flow.summary.map { $0.merged(with: summary) } ?? summary
+    flow.summary = merged
     flow.progress = nil
     let modalClosed = modalID != nil && env.modals.modalID != modalID
 
-    if let problem = ImportProblem(summary: summary) {
+    // What's still missing, a retry's left-overs too: a retry that brought the tabs leaves passwords it couldn't read
+    // to try again, not a finished result.
+    if let problem = ImportProblem(summary: merged) {
       flow.stage = .confirm
       flow.problem = problem
       if problem.kind == .browserDataDenied, !modalClosed {
@@ -1052,7 +1049,7 @@ final class ImportSystem {
         // says which), if that's one of the browser's folders or inside one. Else, or once each had its panel, the run
         // stops on the message until Try again (reading again with no click would only be turned down again).
         for kind in problem.kinds {
-          if case .permissionDenied(let path)? = summary.failures[kind] { flow.refusedFiles[kind] = path }
+          if case .permissionDenied(let path)? = merged.failures[kind] { flow.refusedFiles[kind] = path }
         }
         let locator = locator
         let refused = await Task.detached(priority: .userInitiated) { locator.refusedFolder(for: browser) }.value
@@ -1073,7 +1070,15 @@ final class ImportSystem {
       } else if problem.kind == .browserDataDenied || problem.kind == .fullDiskAccessNeeded {
         blocked(flow, browser: browser)
       }
-      if modalClosed || (!flow.inline && !isShowing(flow)) { showToast(for: flow.summary!, problem: problem) }
+      // A Try again during the lookup above moved the flow on: that run reports for itself.
+      guard flow.stage == .confirm, flow.problem != nil else { return }
+      // Closed meanwhile (also while the refused folder was looked up): the import ends as Done would end it (what came
+      // over brings its extensions), and the toast says what didn't.
+      if modalID != nil && env.modals.modalID != modalID && !isShowing(flow) {
+        complete(flow, summary: merged, presentOffer: false)
+      } else if !flow.inline && !isShowing(flow) {
+        showToast(for: merged, problem: problem)
+      }
       return
     }
     complete(flow, summary: flow.summary!, presentOffer: !modalClosed)
@@ -1082,15 +1087,7 @@ final class ImportSystem {
   /// The import is over: its extensions start installing quietly in the background, and the modal shows "All moved in"
   /// (Setup's summary view) until the user clicks Done. If the modal was already closed mid-import, it toasts instead.
   private func complete(_ flow: ImportFlow, summary: BrowserImportSummary, presentOffer: Bool = true) {
-    let installed = Set((commands.extensions?.model.installed ?? []).map(\.id))
-    let offered = summary.extensions.filter { !installed.contains($0.id) }
-    // Ones from folders wait for the person on `dew://unpacked-extensions` (recorded for it); the store's install by
-    // themselves.
-    flow.extensions = offered.filter { !$0.isFromFolder }
-    if !flow.extensions.isEmpty { installExtensions(flow) }
-    let folders = summary.extensions.filter(\.isFromFolder)
-    commands.extensions?.recordUnpacked(folders, browser: summary.browser.displayName)
-    flow.folderCount = commands.extensions == nil ? 0 : offered.filter(\.isFromFolder).count
+    startExtensions(flow, summary: summary)
     flow.panelFolders = []
     flow.refusedFiles = [:]
     flow.stage = .finished
@@ -1104,6 +1101,18 @@ final class ImportSystem {
     }
     close(flow)
     showToast(for: summary, problem: ImportProblem(summary: summary))
+  }
+
+  /// The import's extensions: the store's start installing by themselves, ones from folders wait for the person on
+  /// `dew://unpacked-extensions` (recorded for it).
+  private func startExtensions(_ flow: ImportFlow, summary: BrowserImportSummary) {
+    let installed = Set((commands.extensions?.model.installed ?? []).map(\.id))
+    let offered = summary.extensions.filter { !installed.contains($0.id) }
+    flow.extensions = offered.filter { !$0.isFromFolder }
+    if !flow.extensions.isEmpty { installExtensions(flow) }
+    let folders = summary.extensions.filter(\.isFromFolder)
+    commands.extensions?.recordUnpacked(folders, browser: summary.browser.displayName)
+    flow.folderCount = commands.extensions == nil ? 0 : offered.filter(\.isFromFolder).count
   }
 
   /// Puts the flow's modal up again (its view not built yet: carried into the presentation), unless it's showing.
@@ -1167,12 +1176,11 @@ final class ImportSystem {
   }
 
   private func showToast(for summary: BrowserImportSummary, problem: ImportProblem?) {
-    let failed = problem != nil && summary.succeeded.isEmpty
-    showResultToast(ToastRequest(id: "browserImport.done", title: failed ? "Nothing imported from \(summary.browser.displayName)"
-                                    : "Imported from \(summary.browser.displayName)",
+    let incomplete = problem != nil || !summary.failedTypes.isEmpty
+    showResultToast(ToastRequest(id: "browserImport.done", title: summary.toastTitle(hasProblem: problem != nil),
                                    subtitle: [summary.detailText.isEmpty ? nil : summary.detailText, problem?.toastText].compactMap { $0 }.joined(separator: "\n"),
-                                   icon: failed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill", importance: .critical,
-                                   sentiment: failed ? .negative : .positive))
+                                   icon: incomplete ? "exclamationmark.triangle.fill" : "checkmark.circle.fill", importance: .critical,
+                                   sentiment: incomplete ? .negative : .positive))
   }
 
   func resultSubtitle(_ summary: BrowserImportSummary) -> String? {
@@ -1215,15 +1223,20 @@ final class ImportSystem {
   /// install summary / Web Store fallback that finished while the summary sheet was open).
   func finishImport(_ flow: ImportFlow) {
     let summary = flow.summary
+    // Done on a result that stopped on a problem: what did come over brings its extensions, as Continue without does.
+    if flow.stage != .finished, let summary { startExtensions(flow, summary: summary) }
     flow.stage = .finished
     close(flow)
     guard let summary else { return }
+    let problem = ImportProblem(summary: summary)
+    let incomplete = problem != nil || !summary.failedTypes.isEmpty
     let adding = flow.installer.map { !$0.isFinished } ?? false
     let note = adding ? "Your extensions are still being added." : nil
     let subtitle = [resultSubtitle(summary), note].compactMap { $0 }.joined(separator: "\n")
-    showResultToast(ToastRequest(id: "browserImport.done", title: "Imported from \(summary.browser.displayName)",
+    showResultToast(ToastRequest(id: "browserImport.done", title: summary.toastTitle(hasProblem: problem != nil),
                                    subtitle: subtitle.isEmpty ? nil : subtitle,
-                                   icon: "checkmark.circle.fill", importance: .critical, sentiment: .positive))
+                                   icon: incomplete ? "exclamationmark.triangle.fill" : "checkmark.circle.fill", importance: .critical,
+                                   sentiment: incomplete ? .negative : .positive))
     postFinishedExtensionsToastIfNeeded(flow)
   }
 }
@@ -1578,16 +1591,33 @@ struct ImportProblem: Equatable {
     self.browser = browser
   }
 
+  /// Callout title above `message`: avoids repeating the "Nothing came over" heading (design rule W4)
+  /// and never says "Not everything came over" when nothing landed.
+  func calloutTitle(hasAppliedData: Bool, showsOutcome: Bool, browser: ImportBrowser) -> String {
+    if hasAppliedData { return "Not everything came over" }
+    guard showsOutcome else { return "Nothing came over" }
+    switch kind {
+    case .keychainDeclined: return "Keychain access declined"
+    case .browserDataDenied, .fullDiskAccessNeeded, .folderNotAuthorized: return "Access needed"
+    case .cancelled: return "Import stopped"
+    case .nothingFound: return "Nothing found"
+    case .failed: return "Couldn’t read \(browser.displayName)"
+    }
+  }
+
   /// What a finished read left out (nil: everything came in, or the missing kinds just aren't there).
   init?(payload: BrowserImportPayload, summary: BrowserImportSummary) {
-    self.init(failures: payload.failures, browser: payload.browser, anySucceeded: !summary.succeeded.isEmpty)
+    self.init(failures: payload.failures, browser: payload.browser, anySucceeded: !summary.succeeded.isEmpty,
+              anyApplied: summary.hasAppliedData)
   }
 
   init?(summary: BrowserImportSummary) {
-    self.init(failures: summary.failures, browser: summary.browser, anySucceeded: !summary.succeeded.isEmpty)
+    self.init(failures: summary.failures, browser: summary.browser, anySucceeded: !summary.succeeded.isEmpty,
+              anyApplied: summary.hasAppliedData)
   }
 
-  init?(failures: [ImportDataType: BrowserImportError], browser: ImportBrowser, anySucceeded: Bool) {
+  init?(failures: [ImportDataType: BrowserImportError], browser: ImportBrowser, anySucceeded: Bool, anyApplied: Bool? = nil) {
+    let landed = anyApplied ?? anySucceeded
     let relevant = failures.filter { $0.value != .unsupported }
     func names(_ kinds: [ImportDataType]) -> String {
       ListFormatter.localizedString(byJoining: kinds.map { $0.title(for: browser).lowercased() })
@@ -1602,21 +1632,25 @@ struct ImportProblem: Equatable {
     let missing = ordered { if case .notFound = $0 { return true } else { return false } }
     if !blocked.isEmpty {
       if browser.family == .safari {
-        self.init(kind: .fullDiskAccessNeeded, kinds: blocked, canContinueWithout: anySucceeded,
+        self.init(kind: .fullDiskAccessNeeded, kinds: blocked, canContinueWithout: landed,
                   message: "Dew still can't read Safari's data.")
       } else {
-        self.init(kind: .browserDataDenied, kinds: blocked, canContinueWithout: anySucceeded, browser: browser,
+        self.init(kind: .browserDataDenied, kinds: blocked, canContinueWithout: landed, browser: browser,
                   message: ImportSystem.folderNeededMessage(browser))
       }
     } else if !keychain.isEmpty {
-      self.init(kind: .keychainDeclined, kinds: keychain, canContinueWithout: anySucceeded,
-                message: "Your \(names(keychain)) weren't imported: the Keychain prompt was closed without allowing access. Try again and enter your Mac password, or go on without them.")
+      self.init(kind: .keychainDeclined, kinds: keychain, canContinueWithout: landed,
+                message: landed
+                  ? "Your \(names(keychain)) weren't imported: the Keychain prompt was closed without allowing access. Try again and enter your Mac password, or go on without them."
+                  : "Your \(names(keychain)) weren't imported: the Keychain prompt was closed without allowing access. Try again and enter your Mac password.")
     } else if !cancelled.isEmpty {
-      self.init(kind: .cancelled, kinds: cancelled, canContinueWithout: anySucceeded,
-                message: anySucceeded ? "Import stopped: your \(names(cancelled)) weren't imported." : "Import cancelled. Nothing was imported.")
+      self.init(kind: .cancelled, kinds: cancelled, canContinueWithout: landed,
+                message: landed ? "Import stopped: your \(names(cancelled)) weren't imported." : "Import cancelled. Nothing was imported.")
     } else if !broken.isEmpty {
-      self.init(kind: .failed, kinds: broken, canContinueWithout: anySucceeded,
-                message: "Your \(names(broken)) couldn't be read from \(browser.displayName). Try again, or go on without them.")
+      self.init(kind: .failed, kinds: broken, canContinueWithout: landed,
+                message: landed
+                  ? "Your \(names(broken)) couldn't be read from \(browser.displayName). Try again, or go on without them."
+                  : "Your \(names(broken)) couldn't be read from \(browser.displayName). Try again.")
     } else if !anySucceeded, !missing.isEmpty {
       self.init(kind: .nothingFound, kinds: missing, message: "There's nothing to import from \(browser.displayName) on this Mac.")
     } else {
@@ -1646,8 +1680,10 @@ extension BrowserImportSummary {
     result.extensions = ImportedExtension.merging(result.extensions, other.extensions)
     result.unnamedFolders += other.unnamedFolders
     result.succeeded.formUnion(other.succeeded)
-    for type in other.succeeded { result.failures[type] = nil }
-    for (type, error) in other.failures where !result.succeeded.contains(type) { result.failures[type] = error }
+    for type in other.succeeded where !other.failedTypes.contains(type) { result.failures[type] = nil }
+    for (type, error) in other.failures where other.failedTypes.contains(type) || !result.succeeded.contains(type) {
+      result.failures[type] = error
+    }
     return result
   }
 }
