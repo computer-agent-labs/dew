@@ -177,7 +177,7 @@ final class KeyboardMonitor {
     let gen = installGeneration
     DispatchQueue.main.async { [weak self] in
       MainActor.assumeIsolated {
-        guard let self, self.installGeneration == gen, !self.monitors.isEmpty else { return }
+        guard let self, self.installGeneration == gen, !self.monitors.isEmpty, self.followsKeyboardLayout else { return }
         self.distributedObservers.append(DistributedNotificationCenter.default().addObserver(
           forName: NSNotification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil, queue: .main) { [weak self] _ in
           MainActor.assumeIsolated { self?.keyboardLayoutChanged() }
@@ -204,6 +204,19 @@ final class KeyboardMonitor {
     if translator?.currentLayoutID != pipeline.env.shortcuts.layoutID {
       keyboardLayoutChanged()
     }
+  }
+
+  /// Off once quit begins (`stopFollowingKeyboardLayout`).
+  private var followsKeyboardLayout = true
+
+  /// Quit began: the input source is no longer followed. A layout change macOS held back while Dew was hidden can be
+  /// delivered when Dew comes back to the front after Chromium shut down; reading the layout then
+  /// (`TISCopyCurrentKeyboardLayoutInputSource`) runs Chromium's pasteboard hook with no main-thread task runner left,
+  /// a crash. Keys are still handled.
+  func stopFollowingKeyboardLayout() {
+    followsKeyboardLayout = false
+    distributedObservers.forEach(DistributedNotificationCenter.default().removeObserver)
+    distributedObservers = []
   }
 
   func uninstall() {
@@ -713,6 +726,7 @@ final class KeyboardMonitor {
   }
 
   private func keyboardLayoutChanged() {
+    guard followsKeyboardLayout else { return }
     translator?.invalidate()
     pipeline.env.shortcuts.setKeyboardLayout(pipeline.translator.currentLayoutID)
   }
@@ -720,6 +734,7 @@ final class KeyboardMonitor {
   /// The layout table follows the input source even if no notification said it changed (a key-down is the moment it
   /// matters; the id lookup is one TIS call).
   private func followKeyboardLayout() {
+    guard followsKeyboardLayout else { return }
     let id = pipeline.translator.currentLayoutID
     if id != pipeline.env.shortcuts.layoutID { pipeline.env.shortcuts.setKeyboardLayout(id) }
   }

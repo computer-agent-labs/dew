@@ -2103,8 +2103,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     if engineShutDown { QuitMarks.mark("app.terminateNow"); return .terminateNow }
     guard !isTerminating else { return .terminateCancel }
     isTerminating = true
-    // Before the windows leave the screen: the deactivation that brings must not register the hot key again.
+    // Before the windows leave the screen: the deactivation that brings must not register the hot key again, nor a
+    // layout change read the layout.
     quickSearchHotKey?.stop()
+    commandSystem?.monitor.stopFollowingKeyboardLayout()
     cancelDeferredExternalLinkGate()
     QuitMarks.watchQuit()
     // A first-launch intro playing: from now on it takes no focus, and the windows it slid aside come back (below).
