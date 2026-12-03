@@ -44,7 +44,7 @@ final class PageWritesPerfSuites: E2ESuiteProvider {
         ctx.metric("pw.fill_changes_per_s", Double(fills) / 16, unit: "1/s")
         ctx.metric("pw.stop_changes_per_s", Double(stops) / 16, unit: "1/s")
         ctx.log("phase flips \(flips), fill changes \(fills), Stop/Reload changes \(stops) in 16 s")
-        _ = try? await ctx.js(browser, "location.reload(); true")
+        _ = try? await ctx.js(browser, "(location.reload(), true)")
       }
     }]
   }

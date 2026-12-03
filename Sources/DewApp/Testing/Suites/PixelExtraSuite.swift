@@ -211,7 +211,7 @@ enum PixelExtra {
       let b = try await PixelShell.show(r, tabs[0])
       let fw = try await ctx.enterHTMLFullscreen(r.d, r.w, tabs[0], b)
       ctx.onCleanup {
-        _ = try? await ctx.js(b, "document.fullscreenElement && document.exitFullscreen(); true")
+        _ = try? await ctx.js(b, "(document.fullscreenElement && document.exitFullscreen(), true)")
         await ctx.sleep(1.5)
       }
       // The page's moving parts still: its video paused at its start, the size line it writes kept.
