@@ -2146,8 +2146,8 @@ final class TabRuntimeTests: XCTestCase {
     let many = (0..<11).map { i in
       SuspensionPolicy.Candidate(id: UUID(), lastAccessed: now.addingTimeInterval(-Double(i)), isVisible: false)
     }
-    XCTAssertEqual(SuspensionPolicy.nextDeadline(many, now: now, maxIdle: wait), now.addingTimeInterval(wait),
-                   "the 11th goes at the next pass: only the 10 most recent wait")
+    XCTAssertEqual(SuspensionPolicy.nextDeadline(many, now: now, maxIdle: wait), now.addingTimeInterval(wait - 9),
+                   "the 10th most recent's (the 11th, due a second sooner, goes at the next pass: only the 10 most recent wait)")
   }
 
   /// The pass follows Settings' "Unload after": a page shown, then left, goes its wait after it was left, freed in place;
@@ -2762,6 +2762,7 @@ final class TabRuntimeTests: XCTestCase {
     let music = openTab("https://music.test/audio")
     mock(history).load(URL(string: "https://history.test/two")!)
     mock(form).simulateEditableFocus(true)
+    mock(form).simulateUserEdit()
     mock(form).simulateEditableFocus(false)
     mock(pip).togglePictureInPicture()
     let download = engine.simulateDownload(filename: "test.bin", duration: .seconds(600), from: mock(downloading).id)
