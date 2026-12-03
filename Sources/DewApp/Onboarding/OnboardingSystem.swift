@@ -280,8 +280,7 @@ final class OnboardingSystem {
   }
 
   private var currentImportBroughtSpaces: Bool? {
-    if let summary = importSummary { return summary.browser.importsSpaces && summary.workspaces > 0 }
-    return keptImportBroughtSpaces
+    importSummary?.broughtSpaces ?? keptImportBroughtSpaces
   }
 
   /// The import brought uBlock Origin Lite turned on (kept across a relaunch mid-setup).

@@ -1634,6 +1634,8 @@ extension BrowserImportSummary {
     result.bookmarks += other.bookmarks
     result.shelves += other.shelves
     result.workspaces += other.workspaces
+    result.sessionWorkspaces += other.sessionWorkspaces
+    result.sessionTabs += other.sessionTabs
     result.tabs += other.tabs
     result.pinnedPages += other.pinnedPages
     result.folders += other.folders

@@ -23,20 +23,25 @@ final class DiaTabsReaderTests: XCTestCase {
     private var next = 0
     init(_ db: Database) { self.db = db }
 
+    func space(_ id: String, title: String, date: String) throws {
+      try db.execute(sql: "INSERT INTO spaces (id, title, creation_date, last_updated_at) VALUES (?, ?, ?, ?)",
+                     arguments: [id, title, date, date])
+    }
+
     @discardableResult
-    func node(_ kind: String, parent: Int64? = nil, deleted: Bool = false) throws -> (node: Int64, entity: String) {
+    func node(_ kind: String, parent: Int64? = nil, space: String = "", deleted: Bool = false) throws -> (node: Int64, entity: String) {
       next += 1
       let entity = "\(kind)-\(next)"
       let order = orders[parent, default: 0]
       orders[parent] = order + 1
-      try db.execute(sql: #"INSERT INTO nodes (kind, entity_id, parent_id, "order", deleted_at) VALUES (?, ?, ?, ?, ?)"#,
-                     arguments: [kind, entity, parent, order, deleted ? "2026-11-20 10:00:00" : nil])
+      try db.execute(sql: #"INSERT INTO nodes (kind, entity_id, parent_id, "order", deleted_at, space_id) VALUES (?, ?, ?, ?, ?, ?)"#,
+                     arguments: [kind, entity, parent, order, deleted ? "2026-11-20 10:00:00" : nil, space])
       return (db.lastInsertedRowID, entity)
     }
 
     @discardableResult
-    func window(deleted: Bool = false) throws -> Int64 {
-      let window = try node("window", deleted: deleted)
+    func window(space: String = "", deleted: Bool = false) throws -> Int64 {
+      let window = try node("window", space: space, deleted: deleted)
       try db.execute(sql: "INSERT INTO windows (id, node_id) VALUES (?, ?)", arguments: [window.entity, window.node])
       return window.node
     }
@@ -56,12 +61,12 @@ final class DiaTabsReaderTests: XCTestCase {
 
     /// A tab with one pane per page (nil: a new-tab page, no web page); `renamed` names its first pane.
     @discardableResult
-    func tab(_ pages: [(url: String, title: String)?], parent: Int64, renamed: String? = nil) throws -> Int64 {
-      let tab = try node("tab", parent: parent)
+    func tab(_ pages: [(url: String, title: String)?], parent: Int64, renamed: String? = nil, space: String = "") throws -> Int64 {
+      let tab = try node("tab", parent: parent, space: space)
       try db.execute(sql: "INSERT INTO tabs (id, node_id, creation_date, split_view_widths) VALUES (?, ?, '2026-11-20', ?)",
                      arguments: [tab.entity, tab.node, pages.count > 1 ? "[0.5,0.5]" : nil])
       for (index, page) in pages.enumerated() {
-        let pane = try node("content_pane", parent: tab.node)
+        let pane = try node("content_pane", parent: tab.node, space: space)
         try db.execute(sql: "INSERT INTO content_panes (id, node_id, creation_date, custom_title, variant) VALUES (?, ?, '2026-11-20', ?, ?)",
                        arguments: [pane.entity, pane.node, index == 0 ? renamed : nil, page == nil ? "new_tab_page" : "web_content"])
         if let page {
@@ -74,18 +79,30 @@ final class DiaTabsReaderTests: XCTestCase {
 
   private func page(_ name: String) -> (url: String, title: String) { ("https://\(name).example/", name.capitalized) }
 
-  /// The profile a real check found (2026-11-23), every case at once: pins (one renamed, one a new-tab page),
-  /// windows with tabs, a tab group with one inside it, a split view, an unnamed group, and what stays behind (a closed
-  /// window, a window of new-tab pages only, a live folder, a meeting group, a page Dew can't open).
+  /// Tied dates: Work was inserted first and matches the profile, while Side Project's UUID sorts first.
   private func makeProfile() throws {
+    try fixture.makeDia()
     try fixture.makeDiaTabs { db in
       let t = Tree(db)
-      let pins = try t.node("favorites").node
-      try t.tab([page("pin")], parent: pins, renamed: "Renamed")
-      try t.tab([nil], parent: pins)
-      try t.tab([page("pin2")], parent: pins)
+      let work = "459b542c-b9b0-55a4-b53e-e087e23285ad"
+      let sideProject = "0d7afacb-86e4-5dcc-92e0-035efcb3b717"
+      let date = "2026-12-03 01:00:00"
+      try t.space(work, title: "Work", date: date)
+      try t.space(sideProject, title: "Side Project", date: date)
+      let otherFavorites = try t.node("favorites", space: sideProject).node
+      try t.tab([page("other-favorite")], parent: otherFavorites)
+      let otherPins = try t.node("pinned_container", space: sideProject).node
+      try t.tab([page("other-pin")], parent: otherPins)
+      let favorites = try t.node("favorites", space: work).node
+      try t.tab([page("favorite")], parent: favorites, renamed: "Renamed")
+      try t.tab([nil], parent: favorites)
+      try t.tab([page("favorite2")], parent: favorites)
+      let pins = try t.node("pinned_container", space: work).node
+      try t.tab([page("pin")], parent: pins)
+      let pinnedGroup = try t.group("Pinned docs", parent: pins)
+      try t.tab([page("pinned-group")], parent: pinnedGroup)
 
-      let first = try t.window()
+      let first = try t.window(space: work)
       try t.tab([page("a")], parent: first)
       let outer = try t.group("Outer", parent: first)
       try t.tab([page("b")], parent: outer)
@@ -99,48 +116,57 @@ final class DiaTabsReaderTests: XCTestCase {
       let meeting = try t.group("Standup", parent: first, meeting: true)
       try t.tab([page("meeting")], parent: meeting)
 
-      let closed = try t.window(deleted: true)
+      let closed = try t.window(space: work, deleted: true)
       try t.tab([page("closed")], parent: closed)
-      let empty = try t.window()
+      let empty = try t.window(space: work)
       try t.tab([nil], parent: empty)
 
-      let second = try t.window()
+      let second = try t.window(space: work)
       try t.tab([page("e")], parent: second)
       let unnamed = try t.group(nil, parent: second)
       try t.tab([page("f")], parent: unnamed)
     }
   }
 
-  func testPinsWindowsGroupsSplitsAndRenamedTabs() throws {
+  func testSpacesKeepTheirFavoritesPinnedGroupsWindowsAndSplits() throws {
     try makeProfile()
-    let sidebar = try DiaTabsReader.sidebar(profile: profile, safeStorageKey: ChromiumCookieDecryptor(password: BrowserImportFixtureHome.password).key)
+    let key = ChromiumCookieDecryptor(password: BrowserImportFixtureHome.password).key
+    let sidebar = try DiaTabsReader.sidebar(profile: profile, safeStorageKey: key)
 
-    XCTAssertEqual(sidebar.favorites.map(\.url.absoluteString), ["https://pin.example/", "https://pin2.example/"], "pins, a new-tab page left out")
-    XCTAssertEqual(sidebar.favorites.map(\.overriddenTitle), ["Renamed", nil], "a renamed pin keeps its name")
-    XCTAssertEqual(sidebar.favorites.map(\.title), ["Pin", "Pin2"])
+    XCTAssertEqual(sidebar.favorites.map(\.url.absoluteString), ["https://favorite.example/", "https://favorite2.example/"])
+    XCTAssertEqual(sidebar.favorites.map(\.overriddenTitle), ["Renamed", nil])
+    XCTAssertEqual(sidebar.favorites.map(\.title), ["Favorite", "Favorite2"])
 
-    XCTAssertEqual(sidebar.workspaces.map(\.title), ["Dia window 1", "Dia window 2"], "a closed window and one of new-tab pages only stay behind")
-    XCTAssertEqual(sidebar.workspaces.map(\.icon), ["1.circle.fill", "2.circle.fill"])
-    let first = sidebar.workspaces[0].tabs
-    XCTAssertEqual(first.map(\.url.absoluteString),
-                   ["https://a.example/", "https://b.example/", "https://c.example/", "https://left.example/", "https://right.example/"],
-                   "in Dia's order; new-tab pages, chrome:// pages, live folders and meeting groups stay behind")
-    XCTAssertEqual(first.map(\.folders), [[], ["Outer"], ["Outer", "Inner"], [], []], "a group in a group is under both names (a divider)")
-    XCTAssertEqual(first.map(\.displayInSideView), [false, false, false, false, true], "a split view's second pane to the side")
-    XCTAssertFalse(first.contains(where: \.pinned), "Dia has no pinned rows")
+    XCTAssertEqual(sidebar.workspaces.map(\.title), ["Work", "Side Project"])
+    let first = try XCTUnwrap(sidebar.workspaces.first?.tabs)
+    XCTAssertEqual(first.map(\.url.host),
+                   ["pin", "pinned-group", "a", "b", "c", "left", "right", "e", "f"].map { "\($0).example" },
+                   "pins and both open windows, in order")
+    XCTAssertEqual(first.map(\.folders), [[], ["Pinned docs"], [], ["Outer"], ["Outer", "Inner"], [], [], [], ["Group 1"]])
+    XCTAssertEqual(first.filter(\.pinned).map(\.url.host), ["pin.example", "pinned-group.example"])
+    XCTAssertEqual(first.filter(\.displayInSideView).map(\.url.host), ["right.example"])
+    XCTAssertEqual(first.filter(\.folderIsUnnamed).map(\.url.host), ["f.example"])
 
-    let second = sidebar.workspaces[1].tabs
-    XCTAssertEqual(second.map(\.folders), [[], ["Group 1"]])
-    XCTAssertEqual(second.map(\.folderIsUnnamed), [false, true], "an untitled group is named for Dew Agent to rename")
+    let second = try XCTUnwrap(sidebar.workspaces.dropFirst().first?.tabs)
+    XCTAssertEqual(second.map(\.url.host), ["other-favorite.example", "other-pin.example"])
+    XCTAssertTrue(second.allSatisfy(\.pinned))
+
+    try fixture.writeJSON(["profile": ["info_cache": ["Default": ["name": "Side Project"]]]],
+                          to: "Library/Application Support/Dia/User Data/Local State")
+    let sideProjectProfile = try DiaTabsReader.sidebar(profile: profile, safeStorageKey: key)
+    XCTAssertEqual(sideProjectProfile.favorites.map(\.url.host), ["favorite.example", "favorite2.example"],
+                   "names never pick the main Space (a rename in Dia doesn't move the Favorites): the first made does")
   }
 
   /// A Dia whose tables changed shape doesn't crash Dew (GRDB's typed reads trap): a NULL or text `order`, a NULL
-  /// address, a NULL id, missing live-folder and meeting tables, and a container kind the reader doesn't know. Rows that
+  /// address, a NULL id, missing live-folder and meeting tables, spaces without a creation date, and a container kind the reader doesn't know. Rows that
   /// don't fit are left out; the rest comes, in order (numbers before text, a NULL last).
   func testAChangedSchemaSkipsRowsInsteadOfCrashing() throws {
     try fixture.makeDiaTabs { db in
       try db.execute(sql: #"""
-        DROP TABLE nodes; DROP TABLE web_contents; DROP TABLE live_folders; DROP TABLE meeting_tab_groups;
+        DROP TABLE nodes; DROP TABLE spaces; DROP TABLE web_contents; DROP TABLE live_folders; DROP TABLE meeting_tab_groups;
+        CREATE TABLE spaces (id TEXT, title TEXT);
+        INSERT INTO spaces VALUES ('', 'Home');
         CREATE TABLE nodes (id INTEGER PRIMARY KEY, kind TEXT, entity_id TEXT, parent_id INTEGER, "order", deleted_at DATETIME);
         CREATE TABLE web_contents (id INTEGER PRIMARY KEY, content_pane_id, url TEXT, title TEXT);
         INSERT INTO nodes VALUES (1, 'window', 'w', NULL, 0, NULL);
@@ -154,7 +180,7 @@ final class DiaTabsReaderTests: XCTestCase {
         INSERT INTO nodes VALUES (9, 'content_pane', 'p-null-url', 8, 0, NULL);
         INSERT INTO nodes VALUES (10, NULL, 'no-kind', 1, 2, NULL);
         INSERT INTO nodes VALUES (11, 'tab', NULL, 1, 3, NULL);
-        INSERT INTO nodes VALUES (12, 'stack', 's', 1, 4, NULL);
+        INSERT INTO nodes VALUES (12, 'stack', 's', NULL, 1, NULL);
         INSERT INTO nodes VALUES (13, 'tab', 't-in-stack', 12, 0, NULL);
         INSERT INTO nodes VALUES (14, 'content_pane', 'p-in-stack', 13, 0, NULL);
         INSERT INTO web_contents (content_pane_id, url, title) VALUES ('p-text', 'https://text.example/', NULL),
@@ -165,9 +191,57 @@ final class DiaTabsReaderTests: XCTestCase {
     }
     let sidebar = try DiaTabsReader.sidebar(profile: profile, safeStorageKey: ChromiumCookieDecryptor(password: BrowserImportFixtureHome.password).key)
     XCTAssertEqual(sidebar.workspaces.first?.tabs.map(\.url.absoluteString),
-                   ["https://fraction.example/", "https://stack.example/", "https://text.example/", "https://null-order.example/"],
-                   "0.5 then 4 (numbers), 'a0' (text), NULL last; a NULL address, kind or id left out; an unknown container's tabs kept")
+                   ["https://fraction.example/", "https://text.example/", "https://null-order.example/", "https://stack.example/"],
+                   "numbers, text, NULL, then the next root; a NULL address, kind or id is left out")
     XCTAssertEqual(sidebar.workspaces.first?.tabs.first?.title, "3", "a number where a title was is read as text")
+    XCTAssertEqual(sidebar.workspaces.map(\.title), ["Home"], "a spaces table without creation dates is read in row order")
+  }
+
+  func testAllLivePagesLeftBehindIsUnreadable() throws {
+    let key = ChromiumCookieDecryptor(password: BrowserImportFixtureHome.password).key
+    for (folder, hasUnplacedTab) in [("Default", false), ("Profile 2", true)] {
+      let database = try fixture.makeDiaTabs(profile: folder) { db in
+        let t = Tree(db)
+        let closed = try t.window(deleted: true)
+        try t.tab([page("closed")], parent: closed)
+        let live = try t.group("Feed", parent: try t.window(), live: true)
+        try t.tab([page("feed")], parent: live)
+        if hasUnplacedTab {
+          let pane = try t.node("content_pane").node
+          try t.tab([page("unplaced")], parent: pane)
+        }
+      }
+      let profile = database.deletingLastPathComponent()
+      if hasUnplacedTab {
+        XCTAssertThrowsError(try DiaTabsReader.sidebar(profile: profile, safeStorageKey: key)) { error in
+          guard case .unreadable = error as? BrowserImportError else { return XCTFail("\(error)") }
+        }
+      } else {
+        XCTAssertTrue(try DiaTabsReader.sidebar(profile: profile, safeStorageKey: key).workspaces.isEmpty)
+      }
+    }
+  }
+
+  /// Older Dia builds had no Space assignments and an empty pinned container.
+  func testLegacyWindowsAndFavoritesShareOneSpace() throws {
+    try fixture.makeDia()
+    func check(_ sidebar: ImportedSidebar, title: String) {
+      XCTAssertEqual(sidebar.workspaces.map(\.title), [title])
+      XCTAssertEqual(sidebar.workspaces.first?.tabs.map(\.url.host), ["first.example", "second.example"])
+      XCTAssertEqual(sidebar.favorites.map(\.url.host), ["favorite.example"])
+    }
+    try fixture.makeDiaTabs { db in
+      let t = Tree(db)
+      try t.tab([page("favorite")], parent: try t.node("favorites").node)
+      try t.node("pinned_container")
+      try t.tab([page("first")], parent: try t.window())
+      try t.tab([page("second")], parent: try t.window())
+      check(try DiaTabsReader.sidebar(in: db, profileName: "Work"), title: "Work")
+      try t.space("only", title: "Office", date: "2026-11-20")
+    }
+    let sidebar = try DiaTabsReader.sidebar(profile: profile,
+                                           safeStorageKey: ChromiumCookieDecryptor(password: BrowserImportFixtureHome.password).key)
+    check(sidebar, title: "Office")
   }
 
   /// Another key (a different Mac's "Safe Storage", or a Dia that changed its scheme) reads as unreadable, not empty.
@@ -183,20 +257,46 @@ final class DiaTabsReaderTests: XCTestCase {
   func testTheKeyIsPerProfileFolder() throws {
     try fixture.makeDiaTabs(profile: "Profile 2") { db in
       let t = Tree(db)
+      try t.space("only", title: "Default", date: "2026-11-20")
       try t.tab([page("other")], parent: try t.window())
+      try t.tab([page("tagged")], parent: try t.window(space: "only"))
     }
     let key = ChromiumCookieDecryptor(password: BrowserImportFixtureHome.password).key
     let other = fixture.url("Library/Application Support/Dia/User Data/Profile 2")
-    XCTAssertEqual(try DiaTabsReader.sidebar(profile: other, safeStorageKey: key).workspaces.first?.tabs.map(\.url.absoluteString), ["https://other.example/"])
+    let sidebar = try DiaTabsReader.sidebar(profile: other, safeStorageKey: key)
+    XCTAssertEqual(sidebar.workspaces.map(\.title), ["Dia"])
+    XCTAssertEqual(sidebar.workspaces.first?.tabs.map(\.url.host), ["other.example", "tagged.example"])
     let moved = fixture.url("Library/Application Support/Dia/User Data/Profile 3")
     try FileManager.default.moveItem(at: other, to: moved)
     XCTAssertThrowsError(try DiaTabsReader.sidebar(profile: moved, safeStorageKey: key), "another folder's label, another key")
   }
 
+  func testBlankRootFollowsTaggedDescendantsAndOriginalSpaceKeepsItsFavorites() throws {
+    try fixture.makeDia()
+    try fixture.makeDiaTabs { db in
+      let t = Tree(db)
+      try t.space("work", title: "Work", date: "2026-11-20")
+      try t.space("", title: "Original", date: "2026-11-21")
+      XCTAssertTrue(try DiaTabsReader.sidebar(in: db, profileName: "Work").workspaces.isEmpty)
+
+      try t.tab([page("work-favorite")], parent: try t.node("favorites", space: "work").node, space: "work")
+      let group = try t.group("Docs", parent: try t.window())
+      try t.tab([page("tagged")], parent: group, space: "work")
+      // While every root has a Space (the blank window is Work's by its tabs), the unused original isn't the main one.
+      XCTAssertEqual(try DiaTabsReader.sidebar(in: db, profileName: "Work").favorites.map(\.url.host), ["work-favorite.example"])
+      try t.tab([page("original-favorite")], parent: try t.node("favorites").node)
+    }
+    let sidebar = try DiaTabsReader.sidebar(profile: profile,
+                                           safeStorageKey: ChromiumCookieDecryptor(password: BrowserImportFixtureHome.password).key)
+    XCTAssertEqual(sidebar.favorites.map(\.url.host), ["original-favorite.example"])
+    XCTAssertEqual(sidebar.workspaces.map(\.title), ["Work", "Original"])
+    XCTAssertEqual(sidebar.workspaces.map { $0.tabs.map(\.url.host) }, [["work-favorite.example", "tagged.example"], []])
+  }
+
   /// Through the importer: Dia's open tabs ask the Keychain (once, the answer cookies and passwords share); a "no"
   /// fails them and leaves history and bookmarks.
-  func testImportAsksTheKeychainOnceAndANoKeepsTheRest() throws {
-    try fixture.makeDia()
+  @MainActor
+  func testImportAsksTheKeychainOnceAndANoKeepsTheRest() async throws {
     try makeProfile()
     try fixture.writeJSON(["roots": ["bookmark_bar": ["type": "folder", "name": "Bookmarks bar", "children": [
       ["type": "url", "name": "Saved", "url": "https://saved.example/", "date_added": "13400000000000000"],
@@ -206,7 +306,7 @@ final class DiaTabsReaderTests: XCTestCase {
     let importer = BrowserImporter(locator: fixture.locator, keyProvider: keys)
     let payload = importer.read(browser: .dia, profile: nil, types: [.session, .bookmarks, .history], now: now)
     XCTAssertEqual(payload.succeeded, [.session, .bookmarks, .history], "\(payload.failures)")
-    XCTAssertEqual(payload.session.map(\.title), ["Dia window 1", "Dia window 2"])
+    XCTAssertEqual(payload.session.count, 2)
     XCTAssertEqual(payload.favorites.count, 2)
     XCTAssertEqual(payload.bookmarks?.count, 1)
     XCTAssertEqual(keys.count, 1, "the tabs asked the Keychain once")
@@ -218,11 +318,18 @@ final class DiaTabsReaderTests: XCTestCase {
     XCTAssertEqual(denied.succeeded, [.bookmarks, .history])
     XCTAssertEqual(denied.failures[.session], .keychainDenied)
     XCTAssertEqual(denied.declined, [.session])
+
+    let applier = BrowserImportApplier(library: BrowserLibrary(), database: try AppDatabase.inMemory())
+    let withoutSession = try await applier.apply(denied)
+    XCTAssertEqual(withoutSession.workspaces, 1, "the bookmarks bar still comes over")
+    XCTAssertFalse(withoutSession.broughtSpaces, "the bookmarks bar can't choose the Spaces tour")
+    let session = try await applier.apply(payload)
+    XCTAssertEqual(session.sessionWorkspaces, 2, "both Dia Spaces came over")
+    XCTAssertTrue(session.broughtSpaces)
   }
 
   /// A scan never asks the Keychain: Dia's tabs are counted from its unencrypted session file, else as there.
   func testScanCountsTabsWithoutTheKeychain() throws {
-    try fixture.makeDia()
     try makeProfile()
     let keys = CountingProvider()
     let scan = BrowserImporter(locator: fixture.locator, keyProvider: keys).scan(browser: .dia)

@@ -2,9 +2,9 @@ import CryptoKit
 import Foundation
 import GRDB
 
-/// Dia's tabs, from each profile's `tabs.db`: its pins (the `favorites` node) become
-/// favorites, each open window a workspace ("Dia window N") with its tabs in Dia's order, its tab groups folders (a group in
-/// a group: a divider in that folder), the second pane of a split view the side page, and a tab's own name its title.
+/// Dia's tabs, from each profile's `tabs.db`: each Space becomes a named workspace with its pins and open tabs.
+/// The main Space supplies Favorites. Tab groups become folders (nested groups become dividers), a split view's
+/// second pane becomes the side page, and a tab's own name becomes its title.
 /// New-tab pages, closed windows (rows marked deleted), live folders, meeting groups and Dia's assistant rows stay behind.
 ///
 /// `tabs.db` is SQLCipher. Dia's key for each of a profile's databases comes from the "Dia Safe Storage" Keychain item
@@ -30,13 +30,25 @@ public enum DiaTabsReader {
 
   public static func tabsDatabase(profile: URL) -> URL { profile.appendingPathComponent("tabs.db") }
 
-  /// The profile's pins and windows, from a private copy of its `tabs.db`. A wrong key reads as unreadable (GRDB checks
+  /// The profile's sidebar, from a private copy of its `tabs.db`. A wrong key reads as unreadable (GRDB checks
   /// the file when it opens it).
   public static func sidebar(profile: URL, safeStorageKey: Data) throws -> ImportedSidebar {
     let key = databaseKey(safeStorageKey: safeStorageKey, profileDirectoryName: profile.lastPathComponent, database: "tabs")
     return try ImportFileAccess.withDatabaseCopy(of: tabsDatabase(profile: profile), prepare: { db in
       try db.execute(sql: keyPragma(key))
-    }) { db in try sidebar(in: db) }
+    }) { db in try sidebar(in: db, profileName: profileDisplayName(profile)) }
+  }
+
+  private static func profileDisplayName(_ profile: URL) -> String? {
+    let localState = BrowserImportLocator.jsonObject(at: profile.deletingLastPathComponent().appendingPathComponent("Local State"))
+    let info = (localState?["profile"] as? [String: Any])?["info_cache"] as? [String: Any]
+    let name = ((info?[profile.lastPathComponent] as? [String: Any])?["name"] as? String)?
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    if let name, !name.isEmpty { return name }
+    let preferences = BrowserImportLocator.jsonObject(at: profile.appendingPathComponent("Preferences"))
+    let fallback = ((preferences?["profile"] as? [String: Any])?["name"] as? String)?
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    return fallback.flatMap { $0.isEmpty ? nil : $0 }
   }
 
   struct Node {
@@ -45,6 +57,7 @@ public enum DiaTabsReader {
     var entityID: String
     var parentID: Int64?
     var order: OrderKey
+    var spaceID: String
   }
 
   /// A node's place among its siblings. Dia writes integers; a number of another kind or text (a fractional index)
@@ -85,11 +98,24 @@ public enum DiaTabsReader {
   }
   static func integer(_ row: Row, _ column: String) -> Int64? { Int64.fromDatabaseValue(row[column] as DatabaseValue) }
 
-  static func sidebar(in db: Database) throws -> ImportedSidebar {
+  static func sidebar(in db: Database, profileName: String?) throws -> ImportedSidebar {
+    var spaces: [(id: String, title: String)] = []
+    if try db.tableExists("spaces") {
+      let order = try db.columns(in: "spaces").contains { $0.name == "creation_date" } ? "creation_date, rowid" : "rowid"
+      for row in try Row.fetchAll(db, sql: "SELECT id, title FROM spaces ORDER BY \(order)") {
+        guard let id = text(row, "id") else { continue }
+        let title = text(row, "title")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        spaces.append((id, title))
+      }
+    }
+    if spaces.isEmpty { spaces.append(("", "")) }
+    let hasSpaceID = try db.columns(in: "nodes").contains { $0.name == "space_id" }
+    let spaceColumn = hasSpaceID ? "space_id" : "'' AS space_id"
     var children: [Int64?: [Node]] = [:]
-    for row in try Row.fetchAll(db, sql: #"SELECT id, kind, entity_id, parent_id, "order" FROM nodes WHERE deleted_at IS NULL"#) {
+    for row in try Row.fetchAll(db, sql: #"SELECT id, kind, entity_id, parent_id, "order", \#(spaceColumn) FROM nodes WHERE deleted_at IS NULL"#) {
       guard let id = integer(row, "id"), let kind = text(row, "kind"), let entityID = text(row, "entity_id") else { continue }
-      let node = Node(id: id, kind: kind, entityID: entityID, parentID: integer(row, "parent_id"), order: OrderKey(row["order"] as DatabaseValue))
+      let node = Node(id: id, kind: kind, entityID: entityID, parentID: integer(row, "parent_id"),
+                      order: OrderKey(row["order"] as DatabaseValue), spaceID: text(row, "space_id") ?? "")
       children[node.parentID, default: []].append(node)
     }
     for key in children.keys { children[key]?.sort { ($0.order, $0.id) < ($1.order, $1.id) } }
@@ -148,33 +174,97 @@ public enum DiaTabsReader {
       return result
     }
 
-    /// The tabs under `parent` in order, a group's under its name (nested groups under the outer one's, then theirs).
-    func walk(_ parent: Int64, folders: [String], unnamed: Bool) -> [ImportedSessionTab] {
-      (children[parent] ?? []).flatMap { node -> [ImportedSessionTab] in
-        switch node.kind {
-        case "tab": return tabs(node, pinned: false, folders: folders, unnamed: unnamed)
-        case "group":
-          guard !generated.contains(node.entityID) else { return [] }
-          let name = groupName(node)
-          return walk(node.id, folders: folders + [name.name], unnamed: folders.isEmpty ? name.unnamed : unnamed)
-        case "content_pane", "window", "favorites": return []
-        // A kind this reader doesn't know (a later Dia's own container): its tabs come as if it weren't there.
-        default: return walk(node.id, folders: folders, unnamed: unnamed)
-        }
+    /// A group's pages are under its name, with the nested group's name after the outer one.
+    func walk(_ node: Node, pinned: Bool, folders: [String] = [], unnamed: Bool = false) -> [ImportedSessionTab] {
+      let descendants = children[node.id] ?? []
+      switch node.kind {
+      case "tab": return tabs(node, pinned: pinned, folders: folders, unnamed: unnamed)
+      case "group":
+        guard !generated.contains(node.entityID) else { return [] }
+        let name = groupName(node)
+        return descendants.flatMap { walk($0, pinned: pinned, folders: folders + [name.name], unnamed: folders.isEmpty ? name.unnamed : unnamed) }
+      case "content_pane", "window", "favorites": return []
+      // A container a later Dia adds can still hold tabs.
+      default: return descendants.flatMap { walk($0, pinned: pinned, folders: folders, unnamed: unnamed) }
+      }
+    }
+
+    func rootTabs(_ root: Node, pinned: Bool) -> [ImportedSessionTab] {
+      switch root.kind {
+      case "window", "favorites": return (children[root.id] ?? []).flatMap { walk($0, pinned: pinned) }
+      default: return walk(root, pinned: pinned)
       }
     }
 
     let roots = children[nil] ?? []
-    // Pins are favorites: one page each, never in a folder or to the side.
-    let favorites = roots.filter { $0.kind == "favorites" }.flatMap { favorites in
-      (children[favorites.id] ?? []).filter { $0.kind == "tab" }.compactMap { tabs($0, pinned: true, folders: [], unnamed: false).first }
+    // A root without a Space is its descendants' Space when their tags agree.
+    func descendantSpaceID(of root: Node) -> String? {
+      var pending = children[root.id] ?? []
+      var taggedSpace: String?
+      while let node = pending.popLast() {
+        if !node.spaceID.isEmpty {
+          if let taggedSpace, taggedSpace != node.spaceID { return nil }
+          taggedSpace = node.spaceID
+        }
+        pending.append(contentsOf: children[node.id] ?? [])
+      }
+      return taggedSpace
     }
+    let rootSpaces: [Int64: String] = Dictionary(uniqueKeysWithValues: roots.compactMap { root in
+      (root.spaceID.isEmpty ? descendantSpaceID(of: root) : root.spaceID).map { (root.id, $0) }
+    })
+    // Dia's original Space can use the empty ID (when a root is still without one); otherwise the oldest, then the
+    // first made. Never by name: renaming Spaces in Dia doesn't move the Favorites to another one.
+    let originalSpace = roots.contains { rootSpaces[$0.id] == nil } ? spaces.first { $0.id.isEmpty } : nil
+    let mainSpace = originalSpace?.id ?? spaces[0].id
+    let knownSpaceIDs = Set(spaces.map(\.id))
+    let spaceRoots = Dictionary(grouping: roots) { root in
+      let id = rootSpaces[root.id] ?? mainSpace
+      return knownSpaceIDs.contains(id) ? id : mainSpace
+    }
+    // Favorites from the main Space keep one page per tile.
+    let favorites = (spaceRoots[mainSpace] ?? []).filter { $0.kind == "favorites" }.flatMap { root in
+      (children[root.id] ?? []).filter { $0.kind == "tab" }.compactMap { tabs($0, pinned: true, folders: [], unnamed: false).first }
+    }
+
+    var usedTitles = Set<String>()
     var workspaces: [ImportedSessionWorkspace] = []
-    for window in roots where window.kind == "window" {
-      let pages = walk(window.id, folders: [], unnamed: false)
-      guard !pages.isEmpty else { continue }
-      let number = workspaces.count + 1
-      workspaces.append(ImportedSessionWorkspace(title: "Dia window \(number)", icon: "\(min(number, 50)).circle.fill", tabs: pages))
+    for space in spaces {
+      let roots = spaceRoots[space.id] ?? []
+      let otherFavorites = space.id == mainSpace ? [] : roots.filter { $0.kind == "favorites" }.flatMap { rootTabs($0, pinned: true) }
+      let pinned = roots.filter { $0.kind == "pinned_container" }.flatMap { rootTabs($0, pinned: true) }
+      let open = roots.filter { $0.kind != "favorites" && $0.kind != "pinned_container" }.flatMap { rootTabs($0, pinned: false) }
+      let tabs = otherFavorites + pinned + open
+      guard !tabs.isEmpty || (space.id == mainSpace && !favorites.isEmpty) else { continue }
+
+      let baseTitle = space.title.isEmpty || space.title == "Default" ? profileName ?? "Dia" : space.title
+      var title = baseTitle
+      var suffix = 2
+      while !usedTitles.insert(title.lowercased()).inserted {
+        title = "\(baseTitle) \(suffix)"
+        suffix += 1
+      }
+      workspaces.append(ImportedSessionWorkspace(title: title, icon: "\(min(workspaces.count + 1, 50)).circle.fill", tabs: tabs))
+    }
+
+    if workspaces.isEmpty {
+      let nodes = Dictionary(uniqueKeysWithValues: children.values.joined().map { ($0.id, $0) })
+      let deleted = Set(try Int64.fetchAll(db, sql: "SELECT id FROM nodes WHERE deleted_at IS NOT NULL"))
+      // Pages in closed windows and generated groups are expected to stay behind.
+      func isLive(_ tab: Node) -> Bool {
+        var parent = tab.parentID
+        var visited = Set<Int64>()
+        while let id = parent, visited.insert(id).inserted {
+          if deleted.contains(id) { return false }
+          guard let node = nodes[id] else { break }
+          if node.kind == "group" && generated.contains(node.entityID) { return false }
+          parent = node.parentID
+        }
+        return true
+      }
+      if nodes.values.contains(where: { $0.kind == "tab" && isLive($0) && !tabs($0, pinned: false, folders: [], unnamed: false).isEmpty }) {
+        throw BrowserImportError.unreadable("No live Dia tabs could be placed")
+      }
     }
     return ImportedSidebar(workspaces: workspaces, favorites: favorites)
   }

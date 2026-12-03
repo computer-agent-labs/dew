@@ -94,11 +94,11 @@ public struct BrowserImportApplier {
     if let bar { created.append(bar) }
     var unnamedFolders: [UUID] = []
     created += payload.session.map { makeWorkspace($0, icons: icons, unnamedFolders: &unnamedFolders) }
-    // Another profile's: on that profile, and named so (a browser's windows; Arc's and Zen's spaces keep their names).
+    // Imported workspaces go on that profile. Browser windows and the bookmarks bar get the profile name as a suffix.
     if let profile, !profile.isPersonal {
       for workspace in created {
         workspace.profileID = profile.id
-        if workspace === bar || !payload.browser.importsSpaces {
+        if workspace === bar || !payload.browser.importsSidebar {
           workspace.title = "\(workspace.title ?? "") (\(profile.name))"
         }
       }
@@ -116,6 +116,8 @@ public struct BrowserImportApplier {
       .compactMap { ($0.pinnedURL ?? $0.url).map(Self.pageKey) })
     let favoriteScope: FavoriteScope = profile.map { $0.isPersonal ? .shared : .profile($0.id) } ?? .shared
     let overflow = addFavorites(payload.favorites, in: favoriteScope, icons: icons, summary: &summary).filter { !pinnedPages.contains(Self.pageKey($0.url)) }
+    summary.sessionWorkspaces = created.filter { $0 !== bar }.count
+    summary.sessionTabs += created.filter { $0 !== bar }.reduce(0) { $0 + $1.tabs.count }
     if !overflow.isEmpty {
       let favoritesTitle = profile.map { $0.isPersonal ? "More favorites" : "More favorites (\($0.name))" } ?? "More favorites"
       let folderTarget = created.first { !payload.session.isEmpty && $0 !== bar && $0.title != favoritesTitle } ?? {

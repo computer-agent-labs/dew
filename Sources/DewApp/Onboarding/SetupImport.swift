@@ -62,15 +62,14 @@ enum SetupImport {
       if browser.importsSidebar {
         let sidebar = flow.scan?.spaces
         let tabs = sidebar?.workspaces.flatMap(\.tabs) ?? []
-        // The browser's own words (Ardia's profiles and Top Apps, Dia's pins, windows and tab groups), with what they land
-        // as in Dew. Dia has no pinned rows (its pins are the favorites), so no pinned pages row.
-        let favorites = switch browser { case .zen: "Essentials"; case .ardia: "Top Apps"; case .dia: "Pins"; default: "Favorites" }
-        let spaces = switch browser { case .ardia: "Profiles"; case .dia: "Windows"; default: "Spaces" }
+        // The browser's own words, with what they land as in Dew.
+        let favorites = switch browser { case .zen: "Essentials"; case .ardia: "Top Apps"; default: "Favorites" }
+        let spaces = browser == .ardia ? "Profiles" : "Spaces"
         rows += [
-          SetupImportRow(id: "favorites", types: [.session], symbol: browser == .dia ? "pin.fill" : "star.fill", title: favorites, landsAs: "Favorites",
+          SetupImportRow(id: "favorites", types: [.session], symbol: "star.fill", title: favorites, landsAs: "Favorites",
                          count: landed(summary?.favorites ?? 0, .session) ?? sidebar.map { format($0.favorites.count) }, target: .favorites),
           SetupImportRow(id: "spaces", types: [.session], symbol: "square.stack.3d.up.fill", title: spaces, landsAs: "Workspaces",
-                         count: landed(summary?.workspaces ?? 0, .session) ?? sidebar.map { format($0.workspaces.count) }, target: .workspaces),
+                         count: landed(summary?.sessionWorkspaces ?? 0, .session) ?? sidebar.map { format($0.workspaces.count) }, target: .workspaces),
           SetupImportRow(id: "pinned", types: [.session], symbol: "dew.pin.fill", title: "Pinned tabs", landsAs: "Pinned pages",
                          count: landed(summary?.pinnedPages ?? 0, .session) ?? sidebar.map { _ in format(tabs.filter(\.pinned).count) },
                          target: .pinnedPages),
@@ -81,7 +80,6 @@ enum SetupImport {
           SetupImportRow(id: "splits", types: [.session], symbol: "rectangle.split.2x1.fill", title: "Split views", landsAs: "Side pages",
                          count: landed(summary?.sidePages ?? 0, .session) ?? sidebar.map { _ in format(tabs.filter(\.displayInSideView).count) }),
         ]
-        if browser == .dia { rows.removeAll { $0.id == "pinned" } }
       } else {
         rows += windowRows(flow, browser: browser, landed: landed)
       }
@@ -134,7 +132,7 @@ enum SetupImport {
     let groups = known(windows.map { ws in ws.reduce(0) { $0 + Set($1.tabs.compactMap(\.folders.first)).count } }, summary?.folders ?? 0)
     let splits = known(windows.map { _ in tabs.filter(\.displayInSideView).count }, summary?.sidePages ?? 0)
     var rows = [SetupImportRow(id: "tabs", types: [.session], symbol: "macwindow.on.rectangle", title: "Windows", landsAs: "Workspaces",
-                               count: landed(summary?.workspaces ?? 0, .session) ?? windows.map { format($0.count) }, target: .workspaces)]
+                               count: landed(summary?.sessionWorkspaces ?? 0, .session) ?? windows.map { format($0.count) }, target: .workspaces)]
     if pinned != 0 {
       rows.append(SetupImportRow(id: "pinned", types: [.session], symbol: "dew.pin.fill", title: "Pinned tabs", landsAs: "Pinned pages",
                                  count: pinned.map(format), target: .pinnedPages))

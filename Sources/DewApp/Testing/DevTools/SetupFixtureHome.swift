@@ -173,7 +173,7 @@ enum SetupFixtureHome {
   }
 
   /// A Dia in `home` (`setupdia`): Chrome's profile as Dia's `Default` ("Work"), and its `tabs.db` encrypted as Dia does
-  /// with the fixture's "Safe Storage" password: three pins, two windows, a tab group with one inside it, a split view.
+  /// with the fixture's "Safe Storage" password: two Spaces with pinned tabs, Favorites, groups and a split view.
   static func addDia(to home: URL) throws {
     let fm = FileManager.default
     let data = home.appendingPathComponent("Library/Application Support/Dia/User Data")
@@ -191,6 +191,8 @@ enum SetupFixtureHome {
       try db.execute(sql: #"""
         CREATE TABLE nodes (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, entity_id TEXT NOT NULL, parent_id INTEGER,
           "order" INTEGER NOT NULL, deleted_at DATETIME, space_id TEXT NOT NULL DEFAULT '');
+        CREATE TABLE spaces (id TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL, creation_date DATE NOT NULL, last_updated_at DATE NOT NULL);
+        INSERT INTO spaces VALUES ('work', 'Default', '2026-11-20', '2026-11-20'), ('travel', 'Travel', '2026-11-21', '2026-11-21');
         CREATE TABLE tab_groups (id TEXT PRIMARY KEY NOT NULL, title TEXT);
         CREATE TABLE content_panes (id TEXT PRIMARY KEY NOT NULL, custom_title TEXT);
         CREATE TABLE web_contents (id INTEGER PRIMARY KEY AUTOINCREMENT, content_pane_id NOT NULL, url TEXT NOT NULL, title TEXT);
@@ -198,12 +200,12 @@ enum SetupFixtureHome {
         CREATE TABLE meeting_tab_groups (group_id TEXT PRIMARY KEY NOT NULL);
         """#)
       var next = 0, orders: [Int64?: Int] = [:]
-      func node(_ kind: String, _ parent: Int64?) throws -> (id: Int64, entity: String) {
+      func node(_ kind: String, _ parent: Int64?, space: String = "") throws -> (id: Int64, entity: String) {
         next += 1
         let order = orders[parent, default: 0]
         orders[parent] = order + 1
-        try db.execute(sql: #"INSERT INTO nodes (kind, entity_id, parent_id, "order") VALUES (?, ?, ?, ?)"#,
-                       arguments: [kind, "\(kind)-\(next)", parent, order])
+        try db.execute(sql: #"INSERT INTO nodes (kind, entity_id, parent_id, "order", space_id) VALUES (?, ?, ?, ?, ?)"#,
+                       arguments: [kind, "\(kind)-\(next)", parent, order, space])
         return (db.lastInsertedRowID, "\(kind)-\(next)")
       }
       func tab(_ parent: Int64, _ pages: (String, String)...) throws {
@@ -219,20 +221,26 @@ enum SetupFixtureHome {
         try db.execute(sql: "INSERT INTO tab_groups (id, title) VALUES (?, ?)", arguments: [group.entity, title])
         return group.id
       }
-      let pins = try node("favorites", nil).id
-      try tab(pins, ("https://mail.google.com/", "Gmail"))
-      try tab(pins, ("https://calendar.google.com/", "Google Calendar"))
-      try tab(pins, ("https://open.spotify.com/", "Spotify"))
-      let first = try node("window", nil).id
-      try tab(first, ("https://www.figma.com/files", "Figma – Launch site"))
+      let favorites = try node("favorites", nil, space: "work").id
+      try tab(favorites, ("https://mail.google.com/", "Gmail"))
+      try tab(favorites, ("https://calendar.google.com/", "Google Calendar"))
+      try tab(favorites, ("https://open.spotify.com/", "Spotify"))
+      let workPins = try node("pinned_container", nil, space: "work").id
+      try tab(workPins, ("https://www.figma.com/files", "Launch site in Figma"))
+      let plans = try group("Plans", workPins)
+      try tab(plans, ("https://docs.google.com/document/", "Launch plan"))
+      let first = try node("window", nil, space: "work").id
       let launch = try group("Launch", first)
       try tab(launch, ("https://linear.app/", "Linear"))
       try tab(launch, ("https://www.notion.so/", "Notion – Home"))
       let reading = try group("Reading", launch)
       try tab(reading, ("https://www.theverge.com/", "The Verge"))
-      try tab(first, ("https://docs.google.com/document/", "Launch plan"), ("https://docs.google.com/spreadsheets/", "Launch numbers"))
-      let second = try node("window", nil).id
-      try tab(second, ("https://www.airbnb.com/lisbon", "Lisbon · Stays · Airbnb"))
+      try tab(first, ("https://slides.google.com/", "Launch deck"), ("https://docs.google.com/spreadsheets/", "Launch numbers"))
+      let travelFavorites = try node("favorites", nil, space: "travel").id
+      try tab(travelFavorites, ("https://maps.google.com/", "Google Maps"))
+      let travelPins = try node("pinned_container", nil, space: "travel").id
+      try tab(travelPins, ("https://www.airbnb.com/lisbon", "Lisbon · Stays · Airbnb"))
+      let second = try node("window", nil, space: "travel").id
       try tab(second, ("https://www.instagram.com/", "Instagram"))
     }
     try queue.close()

@@ -164,7 +164,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .arc: return "Spaces, pinned tabs and favorites"
     case .zen: return "Spaces, pinned tabs and essentials"
     case .ardia: return "Profiles, pinned tabs and top apps"
-    case .dia: return "Pins, tabs and tab groups"
+    case .dia: return "Spaces, pinned tabs and favorites"
     default: break
     }
     let words: [(ImportDataType, String)] = [(.session, "tabs"), (.bookmarks, "bookmarks"), (.passwords, "passwords"),
@@ -175,12 +175,10 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     return line.prefix(1).uppercased() + line.dropFirst()
   }
 
-  /// Arc, Zen and Ardia: spaces (Ardia's profiles) become workspaces one to one (pinned → pinned pages, favorites /
-  /// essentials / Top Apps → favorites).
+  /// The scan can read Spaces up front (Arc, Zen and Ardia). Dia reads its encrypted Spaces only during import.
   public var importsSpaces: Bool { self == .arc || self == .zen || self == .ardia }
 
-  /// Its tabs come from a sidebar with favorites (Arc's, Zen's and Ardia's spaces, Dia's pins and windows: `ImportedSidebar`),
-  /// not Chromium's or Firefox's windows. Dia's windows are named like other browsers' ("Dia window N").
+  /// Its tabs come from a sidebar with Spaces and Favorites (`ImportedSidebar`), with the original Space names.
   public var importsSidebar: Bool { importsSpaces || self == .dia }
 
   /// Its open tabs are encrypted with the "Safe Storage" key too (Dia's `tabs.db`): the Keychain is asked for them.
@@ -282,8 +280,7 @@ public enum ImportDataType: String, CaseIterable, Sendable, Hashable, Codable {
   /// The title for `browser`'s data ("Spaces, pinned tabs & favorites" for Arc and Zen, in their own words for Ardia and Dia).
   public func title(for browser: ImportBrowser) -> String {
     if self == .session, browser == .ardia { return "Profiles, pinned tabs & top apps" }
-    if self == .session, browser == .dia { return "Pins, tabs & tab groups" }
-    if self == .session, browser.importsSpaces { return "Spaces, pinned tabs & favorites" }
+    if self == .session, browser.importsSidebar { return "Spaces, pinned tabs & favorites" }
     return title
   }
 
@@ -536,6 +533,10 @@ public struct BrowserImportSummary: Sendable, Equatable {
   /// Shelves made (an existing one of the same name takes its folder's pages: `BrowserImportApplier.shelveBookmarks`).
   public var shelves = 0
   public var workspaces = 0
+  /// Workspaces created from the browser session, for Setup's Spaces tour.
+  public var sessionWorkspaces = 0
+  /// Pages that came in from the browser session (not the bookmarks bar's workspace), for its result row.
+  public var sessionTabs = 0
   public var tabs = 0
   public var pinnedPages = 0
   public var folders = 0
@@ -554,6 +555,8 @@ public struct BrowserImportSummary: Sendable, Equatable {
 
   public init(browser: ImportBrowser) { self.browser = browser }
 
+  public var broughtSpaces: Bool { browser.importsSidebar && sessionWorkspaces > 0 }
+
   /// Kinds the user can still bring after allowing access (declined Keychain / folder prompts).
   public var declined: Set<ImportDataType> { Set(failures.filter { $0.value.isPermission }.keys) }
 
@@ -569,6 +572,8 @@ public struct BrowserImportSummary: Sendable, Equatable {
       result.bookmarks += part.bookmarks
       result.shelves += part.shelves
       result.workspaces += part.workspaces
+      result.sessionWorkspaces += part.sessionWorkspaces
+      result.sessionTabs += part.sessionTabs
       result.tabs += part.tabs
       result.pinnedPages += part.pinnedPages
       result.folders += part.folders

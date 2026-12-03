@@ -240,8 +240,7 @@ struct BrowserImportFixtureHome {
   }
 
   /// Dia's `tabs.db` for `profile`, encrypted as Dia does with the key from `password` (its "Safe Storage" item), the
-  /// tables the reader uses as Dia 1.58.1 makes them. `rows` fills them (nodes: id, kind, entity_id, parent_id, order,
-  /// deleted). Returns the database's path.
+  /// tables the reader uses as Dia 1.59.0 makes them. `fill` adds the nodes and their entities. Returns the database's path.
   @discardableResult
   func makeDiaTabs(profile: String = "Default", password: String = Self.password, _ fill: (Database) throws -> Void) throws -> URL {
     let path = "Library/Application Support/Dia/User Data/\(profile)/tabs.db"
@@ -253,10 +252,13 @@ struct BrowserImportFixtureHome {
     let queue = try DatabaseQueue(path: url(path).path, configuration: configuration)
     try queue.write { db in
       try db.execute(sql: #"""
-        CREATE TABLE nodes (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, entity_id TEXT NOT NULL,
+        CREATE TABLE nodes (id INTEGER PRIMARY KEY AUTOINCREMENT,
+          kind TEXT NOT NULL CHECK (kind IN ('tab', 'group', 'favorites', 'window', 'content_pane', 'pinned_container')), entity_id TEXT NOT NULL,
           parent_id INTEGER REFERENCES nodes(id) ON DELETE CASCADE, "order" INTEGER NOT NULL, deleted_at DATETIME,
           space_id TEXT NOT NULL DEFAULT '', UNIQUE (parent_id, "order"));
-        CREATE TABLE spaces (id TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL, creation_date DATE NOT NULL, last_updated_at DATE NOT NULL);
+        CREATE UNIQUE INDEX idx_node_kind_entity_space ON nodes(kind, entity_id, space_id);
+        CREATE TABLE spaces (id TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL, creation_date DATE NOT NULL,
+          last_updated_at DATE NOT NULL, theme TEXT NOT NULL DEFAULT 'neutral', theme_intensity DOUBLE);
         CREATE TABLE tabs (id TEXT PRIMARY KEY NOT NULL, node_id INTEGER NOT NULL UNIQUE, creation_date DATE NOT NULL, split_view_widths TEXT);
         CREATE TABLE tab_groups (id TEXT PRIMARY KEY NOT NULL, node_id INTEGER NOT NULL UNIQUE, creation_date DATE NOT NULL, title TEXT);
         CREATE TABLE content_panes (id TEXT PRIMARY KEY NOT NULL, node_id INTEGER NOT NULL UNIQUE, creation_date DATE NOT NULL,
