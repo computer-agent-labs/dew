@@ -236,6 +236,44 @@ extension UISuites {
       return seen.menu
     }
 
+    s.test("tips: \"Bring over your SigmaOS data?\" after setup waits for the tour and shows once it's over",
+           timeout: 120, requires: [.shellDriver, .fixtures]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let (app, hints) = try tips(ctx, used: 0)
+      try await E2EDew.resetMock(ctx)
+      let backend = try E2EDew.backend(ctx)
+      let env = try ctx.unwrap(app.commandSystem?.env, "commands")
+      let oldOffers = backend.offersSigmaOSData
+      ctx.onCleanup {
+        backend.offersSigmaOSData = oldOffers
+        env.modals.dismiss()
+        backend.account.logOut()
+      }
+      // Signed in with the offer off, so the sign-in itself doesn't offer it; then setup's end as it has it.
+      backend.offersSigmaOSData = false
+      try await E2EDew.signIn(ctx, email: "tips-import@example.com", name: "Tips", newAccount: true)
+      app.defaults.removeObject(forKey: SigmaOSOffer.shownDefaultsKey)
+      backend.offersSigmaOSData = true
+      @MainActor func offerUp() -> Bool {
+        if case .sensitiveOperation(let op) = env.modals.modal { return op.title == SigmaOSOffer.title }
+        return false
+      }
+
+      ctx.expect(hints.setupFinished(cohort: .fresh, tour: true), "the tour starts")
+      app.offerSigmaOSDataAfterTour()
+      try await wait(ctx, hints, "the tour runs") { hints.isTourRunning }
+      await ctx.sleep(1.5)
+      ctx.expect(!offerUp(), "no offer while the tour runs")
+      ctx.capture(w, "sigmaos-offer-waits-for-tour")
+
+      hints.send(.tourSkip)
+      try await ctx.waitUntil("the offer, once the tour is over", timeout: 10) { !hints.isTourRunning && offerUp() }
+      guard case .sensitiveOperation(let offer) = env.modals.modal else { return }
+      ctx.expectEqual(offer.message, "Your workspaces, pages, history and signed-in sites from SigmaOS.", "no Mac named")
+      await ctx.sleep(0.4)
+      ctx.capture(w, "sigmaos-offer-after-tour")
+    }
+
     s.test("tips: the sidebar's nudges wait for the tour, not just Set Up, and show the moment it's over",
            timeout: 120, requires: [.shellDriver, .fixtures]) { ctx in
       let (_, w) = try await ctx.shell()

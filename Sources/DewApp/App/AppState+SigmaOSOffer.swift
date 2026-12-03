@@ -1,12 +1,33 @@
 import GRDB
+import Observation
 import DewCore
 
 /// "Bring over your SigmaOS data?" (`SigmaOSOffer`): once per profile, right after the account is in — setup finished
 /// (`OnboardingSystem`'s end), or a returning account's sign-in that skips it — when no other modal is up. Without
 /// SigmaOS on this Mac, Dew's server is asked first whether the account has a SigmaOS account.
 extension AppState {
+  /// Setup's end: once the window stands at its frame and the tour after setup is over (finished, skipped or given up),
+  /// or then with no tour (Tips off). The tour starts in the same turn as this is called back
+  /// (`OnboardingSystem.finish`), so it looks a turn later.
+  func offerSigmaOSDataAfterTour() {
+    afterWelcomeCardGoes { [weak self] in
+      Task { @MainActor [weak self] in self?.offerSigmaOSDataWhenTourEnds() }
+    }
+  }
+
+  private func offerSigmaOSDataWhenTourEnds() {
+    guard let hints, hints.holdsSidebarNudges else { return offerSigmaOSDataIfNeeded() }
+    withObservationTracking {
+      _ = hints.holdsSidebarNudges
+    } onChange: { [weak self] in
+      Task { @MainActor [weak self] in self?.offerSigmaOSDataWhenTourEnds() }
+    }
+  }
+
   func offerSigmaOSDataIfNeeded() {
-    guard let backend, let modals = commandSystem?.env.modals, !requiresSignIn, onboarding == nil, modals.modal == nil, !isAnyModalShowing, !cards.anyShownInWindow else { return }
+    // Never over the tour's cards (`offerSigmaOSDataAfterTour` waits for it).
+    guard let backend, let modals = commandSystem?.env.modals, !requiresSignIn, onboarding == nil, modals.modal == nil, !isAnyModalShowing,
+          !cards.anyShownInWindow, hints?.holdsSidebarNudges != true else { return }
     guard SigmaOSOffer.shouldOffer(backend, defaults: defaults) else { return }
     // Count this Mac's SigmaOS logins first (off the main actor, no Touch ID), so the offer names saved passwords only
     // when there are some. The rest of the data comes over either way, so the offer still shows at 0 or unknown; only

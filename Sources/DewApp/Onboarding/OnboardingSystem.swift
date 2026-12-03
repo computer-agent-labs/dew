@@ -229,8 +229,9 @@ final class OnboardingSystem {
       // showing the page it lands on: opened after the growth, it took the growing page's place and the sidebar jumped
       // to its row, for no less frame time. With one, once the tour is over: under its cards, it was the first page.
       app.services.extensionPagesAfterTour.setupEnded(tourComes: self?.tourComesAfterSetup ?? false)
-      // What else comes after setup waits for the window to stand at its frame: in the card's 0.5 s growth it took frames.
-      app.afterWelcomeCardGoes { [weak app] in app?.offerSigmaOSDataIfNeeded() }
+      // "Bring over your SigmaOS data?" waits for the window to stand at its frame (in the card's 0.5 s growth it took
+      // frames), then for the tour after setup to be over.
+      app.offerSigmaOSDataAfterTour()
     }
   }
 
