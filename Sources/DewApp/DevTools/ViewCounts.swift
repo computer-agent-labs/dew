@@ -146,15 +146,15 @@ enum ViewCounts {
     }
   }
 
-  /// The first two frames of Dew's own code in a stack (the app's binary, DewCore, DewEngine; past AppKit, the system's,
-  /// Swift's thunks and this file's own swaps), demangled and short: who asked. a Debug `make build` doesn't strip, so internal and
-  /// private functions keep their names; a small one inlined into its caller (a `didSet`) reads as that caller. A frame
-  /// far past its nearest symbol (a stripped build) says so with its offsets (`name+0x…@0x…`, in the binary).
   /// The `needsLayout` setters that only forward a request to the root.
   private nonisolated static let forwarders: Set<String> = [
     "RootView.ShellViews.needsLayout.setter", "SideCardHostView.needsLayout.setter",
   ]
 
+  /// The first two frames of Dew's own code in a stack (the app's binary, DewCore, DewEngine; past AppKit, the system's,
+  /// Swift's thunks and this file's own swaps), demangled and short: who asked. a Debug `make build` doesn't strip, so internal and
+  /// private functions keep their names; a small one inlined into its caller (a `didSet`) reads as that caller. A frame
+  /// far past its nearest symbol (a stripped build) says so with its offsets (`name+0x…@0x…`, in the binary).
   nonisolated static func callers(_ addresses: [NSNumber]) -> String {
     var found: [String] = []
     for number in addresses.dropFirst(1) where found.count < 2 {
