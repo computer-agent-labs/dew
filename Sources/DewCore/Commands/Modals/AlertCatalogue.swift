@@ -147,19 +147,35 @@ public enum AlertCatalogue {
   }
 
   /// "Delete account" confirmation (Settings › Account): what goes from Dew's servers, what stays on this Mac.
-  public static func deleteAccount(email: String, activeDownloads: Int, delete: @escaping @MainActor () -> Void,
+  /// `removeHere`: its switch, "Also remove its data from this Mac" (Remove from this Mac on the sign-in card, once Delete
+  /// account has signed out); `delete` gets it. `changed` shows the dialog again with the new value.
+  public static func deleteAccount(email: String, activeDownloads: Int, removeHere: Bool = false,
+                                   delete: @escaping @MainActor (_ removeHere: Bool) -> Void,
+                                   changed: @escaping @MainActor (_ removeHere: Bool) -> Void = { _ in },
                                    cancel: @escaping @MainActor () -> Void) -> SensitiveOperation {
-    SensitiveOperation(
+    let gone = "**\(email)** and everything synced with it — workspaces, pages, history, settings and your reports — will be deleted from Dew's servers, and you'll be signed out on every Mac."
+    // Design exception K5: as Reset account's "Also make a new key", the switch sits under the message: it changes what
+    // the deletion takes from this Mac, and the line under it says so as it's flipped.
+    return SensitiveOperation(
       title: "Delete your Dew account?",
-      message: ["**\(email)** and everything synced with it — workspaces, pages, history, settings and your reports — will be deleted from Dew's servers, and you'll be signed out on every Mac. Your workspaces and pages on this Mac stay.",
+      message: [gone,
                 downloadsStop(activeDownloads),
                 "⚠️ **This cannot be undone** ⚠️"]
         .compactMap { $0 }.joined(separator: "\n\n"),
       icon: .symbol("person.crop.circle.badge.xmark"),
       buttons: [
-        ModalButton(title: "Delete account", style: .mildDanger, shortcutEnabled: false) { delete() },
+        ModalButton(title: "Delete account", style: .mildDanger, shortcutEnabled: false) { delete(removeHere) },
         ModalButton(title: "Cancel", style: .cancelAction) { cancel() },
-      ])
+      ],
+      option: .init(title: DeleteAccountCopy.removeHere, isOn: removeHere,
+                    lines: [removeHere ? DeleteAccountCopy.removesHere : DeleteAccountCopy.keepsHere], id: "account.delete.removeHere",
+                    changed: changed))
+  }
+
+  public enum DeleteAccountCopy {
+    public static let removeHere = "Also remove its data from this Mac"
+    public static let removesHere = "Your workspaces, pages, history, website logins, cards and addresses, and the passwords saved only on this Mac are deleted too, once you're signed out."
+    public static let keepsHere = "Your workspaces and pages on this Mac stay."
   }
 
   /// "Quitting Dew?"'s words beside its ⌘ Q keys (⌘Q's first press): the two ways to quit.

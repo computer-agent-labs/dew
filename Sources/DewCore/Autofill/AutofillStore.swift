@@ -208,6 +208,21 @@ public final class KeychainAutofillStore: AutofillStore, @unchecked Sendable {
     try remove(type: Self.cardType, id: id)
   }
 
+  /// Every address and card of the account (Remove from this Mac): each is on this Mac only. Nothing when the store
+  /// isn't one account's: never another account's entries, or entries no account has. How many went.
+  @discardableResult
+  public func deleteAccountEntries() throws -> Int {
+    guard case .account = scope() else { return 0 }
+    var removed = 0
+    for type in [Self.addressType, Self.cardType] {
+      for item in try items(type: type) {
+        try remove(type: type, id: item.id)
+        removed += 1
+      }
+    }
+    return removed
+  }
+
   // MARK: Items
 
   private enum Scope { case everyone, nobody, account(String) }

@@ -40,6 +40,11 @@ enum AccountDataWiring {
       guard let account = UserDefaults(suiteName: settingsFile.standardizedFileURL.path) else { return }
       MachineSettings.removeAccountKeys(copied, from: machine, keptIn: account)
     }
+    // What removals left (Delete account's, finished by `prepare` just now, or one a crash cut short).
+    if AccountDataRemoval.isLeft(registry, in: folders) {
+      let removing = folders, keys = AppDelegate.syncKeyStore(options: options)
+      Task { await AccountDataRemoval.finish(removing, keys: keys) }
+    }
     let loaded = loadStoredSession(options: options, machine: machine)
     let folder = try folders.folderForLaunch(loaded.session, registry: &registry)
     let data = AccountData(folders: folders, folder: folder)

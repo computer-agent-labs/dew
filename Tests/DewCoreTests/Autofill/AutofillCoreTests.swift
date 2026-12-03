@@ -163,6 +163,33 @@ final class KeychainAutofillStoreTests: XCTestCase {
     XCTAssertThrowsError(try mine.saveAddress(SavedAddress(label: "only a label"))) { XCTAssertEqual($0 as? AutofillStoreError, .empty) }
   }
 
+  func testRemovingAnAccountFromThisMacDeletesItsCardsAndAddressesOnly() throws {
+    for entitled in [true, false] {
+      let keychain = FakeKeychain()
+      keychain.entitled = entitled
+      let ann = store(account: PasswordAccountScope(accountID: "ann", adoptsUnscopedItems: false), keychain: keychain)
+      let bob = store(account: PasswordAccountScope(accountID: "bob", adoptsUnscopedItems: false), keychain: keychain)
+      let everyone = store(account: nil, keychain: keychain)
+      for (who, name) in [(ann, "Ann"), (bob, "Bob"), (everyone, "No one")] {
+        try who.saveAddress(SavedAddress(fullName: name, street: "1 A St", city: "Town"))
+        try who.saveCard(SavedCard(number: "4242424242424242", nickname: name, expMonth: 4, expYear: 2028),
+                         secret: CardSecret(number: "4242424242424242", nameOnCard: name))
+      }
+
+      XCTAssertEqual(try ann.deleteAccountEntries(), 2, "entitled: \(entitled)")
+      XCTAssertEqual(try ann.addresses(), [])
+      XCTAssertEqual(try ann.cards(), [])
+      XCTAssertEqual(try bob.addresses().map(\.fullName), ["Bob"], "another account's stay")
+      XCTAssertEqual(try bob.cards().map(\.nickname), ["Bob"])
+      let left = keychain.items.compactMap { $0.attributes[kSecAttrService as String] as? String }
+      XCTAssertEqual(left.filter { $0 == KeychainAutofillStore.unscopedService }.count, 2, "no account's stay")
+      XCTAssertEqual(try everyone.deleteAccountEntries(), 0, "not one account's: nothing")
+      XCTAssertEqual(try store(account: PasswordAccountScope(accountID: nil, adoptsUnscopedItems: false), keychain: keychain)
+                       .deleteAccountEntries(), 0, "signed out: nothing")
+      XCTAssertEqual(keychain.items.count, 4)
+    }
+  }
+
   func testLoginKeychainWithoutEntitlement() throws {
     let keychain = FakeKeychain()
     keychain.entitled = false

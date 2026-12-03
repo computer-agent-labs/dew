@@ -436,6 +436,7 @@ public final class DewAccount {
       var p = Profile(userID: signIn.user.id, email: signIn.user.email, name: signIn.user.name, signInMethod: method)
       apply(signIn.user, to: &p)
       if let data = try? JSONEncoder().encode(p) { defaults.set(data, forKey: Self.profileDefaultsKey) }
+      rememberOnMac(p)
       if signIn.isNew { newAccounts.insert(signIn.user.email.lowercased()) }
       // Its data opens next: the sign-in is told as that account's once it has, if its own switch is on
       // (docs/analytics.md).
@@ -635,12 +636,15 @@ public final class DewAccount {
 
   /// Settings › Account › Delete account (already confirmed): the server deletes the account, its sign-ins, sessions,
   /// synced records and reports (`DELETE /v1/me`), then this Mac signs out. Like Log out and Reset account, the
-  /// workspaces and pages on this Mac stay. On a failure nothing changes here and the error is thrown.
-  public func deleteAccount() async throws {
+  /// workspaces and pages on this Mac stay, unless `removeHere`: then they go once the sign-out's switch has opened other
+  /// data (`AccountData.accountWasDeleted`). On a failure nothing changes here and the error is thrown.
+  public func deleteAccount(removeHere: Bool = false) async throws {
     guard let token, !isStopped else { throw DewAPIError.notSignedIn }
     isDeletingAccount = true
     defer { isDeletingAccount = false }
     try await api.deleteAccount(token: token)
+    // Its data stays on this Mac, but it's no longer an account to sign back in to (the sign-in card's list).
+    if let id = profile?.userID { accountData?.accountWasDeleted(id, removeHere: removeHere) }
     // The server ended every session with the account: nothing to tell it.
     if token == self.token { logOut(notifyServer: false) }
   }
@@ -743,6 +747,14 @@ public final class DewAccount {
   private func persistProfile() {
     guard let profile, let data = try? JSONEncoder().encode(profile) else { return }
     defaults.set(data, forKey: Self.profileDefaultsKey)
+    rememberOnMac(profile)
+  }
+
+  /// The account's name and how it signed in, kept with its data on this Mac for the sign-in card's list once it's
+  /// signed out (`AccountData.remember`; Log out deletes the profile above).
+  private func rememberOnMac(_ profile: Profile) {
+    guard let id = profile.userID, !id.isEmpty else { return }
+    accountData?.remember(accountID: id, name: profile.name, method: profile.signInMethod)
   }
 
   private func startTimers() {

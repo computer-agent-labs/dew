@@ -272,6 +272,48 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
     }
   }
 
+  // MARK: Removing an account from this Mac
+
+  /// The account's logins, and their one-time codes, that only this Mac keeps (the sign-in card's Remove from this Mac).
+  /// Items that sync through iCloud Keychain stay: they're the account's on its other devices too, and Dew reads them
+  /// for no one until it signs in again. Returns how many logins went. Nothing without an account scope.
+  @discardableResult
+  public func deleteItemsKeptOnlyHere() throws -> Int {
+    guard case .account(let domain) = try scope() else { return 0 }
+    return try run { (dataProtection, group) -> Outcome<Int> in
+      var removed = 0
+      var query = Self.baseQuery(dataProtection: dataProtection, accessGroup: group, securityDomain: domain)
+      if dataProtection { query[kSecAttrSynchronizable as String] = false }
+      query[kSecMatchLimit as String] = kSecMatchLimitAll
+      query[kSecReturnAttributes as String] = true
+      let (loginsStatus, logins) = keychain.copyMatching(query)
+      guard loginsStatus == errSecSuccess || loginsStatus == errSecItemNotFound else { return .failure(loginsStatus) }
+      for item in (logins as? [[String: Any]]) ?? [] {
+        guard let host = item[kSecAttrServer as String] as? String, let username = item[kSecAttrAccount as String] as? String else { continue }
+        var one = Self.baseQuery(host: host, username: username, dataProtection: dataProtection, accessGroup: group, securityDomain: domain)
+        if dataProtection { one[kSecAttrSynchronizable as String] = false }
+        let deleted = keychain.delete(one)
+        guard deleted == errSecSuccess || deleted == errSecItemNotFound else { return .failure(deleted) }
+        if deleted == errSecSuccess { removed += 1 }
+      }
+      var codes = Self.oneTimeCodeQuery(service: domain, dataProtection: dataProtection, accessGroup: group)
+      if dataProtection { codes[kSecAttrSynchronizable as String] = false }
+      var list = codes
+      list[kSecMatchLimit as String] = kSecMatchLimitAll
+      list[kSecReturnAttributes as String] = true
+      let (status, result) = keychain.copyMatching(list)
+      guard status == errSecSuccess || status == errSecItemNotFound else { return .failure(status) }
+      for item in (result as? [[String: Any]]) ?? [] {
+        guard let account = item[kSecAttrAccount as String] as? String else { continue }
+        var one = codes
+        one[kSecAttrAccount as String] = account
+        let deleted = keychain.delete(one)
+        guard deleted == errSecSuccess || deleted == errSecItemNotFound else { return .failure(deleted) }
+      }
+      return .success(removed)
+    }
+  }
+
   // MARK: Accounts
 
   /// Whose items this store's queries are for.

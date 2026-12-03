@@ -44,6 +44,14 @@ public struct AccountDataFolders: Sendable {
   /// Where anything the root gets after its data was divided is put aside (`prepare`): only a build without accounts of
   /// their own writes there (a downgrade), and it's no account's to open.
   public static let leftOverDirectoryName = "Left over"
+  /// In `Accounts/`: a removed folder is renamed in here first (one rename, out of every account's reach), then
+  /// deleted; what a crash or a locked file leaves is emptied by the next `prepare` or removal. Never an account's folder.
+  static let removedDirectoryName = ".Removed"
+  var removedDirectory: URL { accountsDirectory.appendingPathComponent(Self.removedDirectoryName, isDirectory: true) }
+  /// Something removed is still on disk (`deleteRemoved`).
+  public var hasRemovedData: Bool {
+    !((try? FileManager.default.contentsOfDirectory(atPath: removedDirectory.path)) ?? []).isEmpty
+  }
   /// What stays in the root: the Mac's, not an account's. Everything else there is data from before accounts had their
   /// own, moved into a folder at the first launch that divides it (`prepare`). After that, only what a build from before
   /// accounts writes there (`preAccountItems`) is put aside in `Left over/` at each launch; anything else stays. Builds
@@ -103,12 +111,21 @@ public struct AccountDataFolders: Sendable {
   // MARK: The registry
 
   public struct Registry: Codable, Equatable, Sendable {
-    enum CodingKeys: String, CodingKey, CaseIterable { case version, folders, signedIn }
+    enum CodingKeys: String, CodingKey, CaseIterable { case version, folders, signedIn, websiteDataToDelete, foldersToRemove, secretsToDelete }
     public var version = 1
     public var folders: [Folder] = []
     /// The account this Mac is signed in to, with its session token's digest: the token in the store is that account's
     /// only while the digests match (a token saved by a launch that didn't get to say whose it was isn't anyone's yet).
     public var signedIn: Session?
+    /// Folders removed from this Mac whose website data is still to delete: `deleteRemoved` deletes it off the main thread
+    /// once the engine doesn't have it in use, and `prepare` drops a name once it's gone (never set aside as left over).
+    public var websiteDataToDelete: [String]?
+    /// Folders whose data goes once no launch has them open (Delete account's "Also remove its data from this Mac"):
+    /// removed by the next `prepare`, the one the sign-out's switch runs, or the next launch's after a quit or crash.
+    public var foldersToRemove: [String]?
+    /// Accounts removed from this Mac whose passwords kept only here and sync keys are still to delete (the app's
+    /// Keychain, `AccountDataRemoval`): kept until they are, so a crash in between doesn't leave them.
+    public var secretsToDelete: [String]?
 
     public init() {}
 
@@ -118,6 +135,19 @@ public struct AccountDataFolders: Sendable {
 
     public func folder(named name: String) -> Folder? { folders.first { $0.name == name } }
     public func folder(of accountID: String) -> Folder? { folders.first { $0.accountID == accountID && $0.state == .ready } }
+
+    /// The accounts whose data is on this Mac, last used first: every claimed folder, except an account deleted here.
+    public var storedAccounts: [StoredAccount] {
+      folders.compactMap { folder -> StoredAccount? in
+        guard folder.state == .ready, !folder.accountDeleted, let id = folder.accountID, let email = folder.email, !email.isEmpty else { return nil }
+        let name = folder.displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return StoredAccount(folderName: folder.name, accountID: id, email: email, name: name?.isEmpty == false ? name : nil,
+                             signInMethod: folder.signInMethod.flatMap(DewSignInMethod.init(rawValue:)),
+                             lastUsed: folder.lastUsed ?? folder.claimed ?? folder.created)
+      }
+      // Dates are kept to the second: a tie keeps the order of the address.
+      .sorted { $0.lastUsed != $1.lastUsed ? $0.lastUsed > $1.lastUsed : $0.email < $1.email }
+    }
   }
 
   public struct Folder: Codable, Equatable, Sendable {
@@ -142,6 +172,26 @@ public struct AccountDataFolders: Sendable {
     /// Items of the root's data that neither moved nor copied into this folder: tried again at each launch, into this
     /// folder (never put aside as left over).
     public var unmovedItems: [String] = []
+    /// What the sign-in card's list shows of the account while no one is signed in (`AccountData.remember`): its name, how
+    /// it last signed in (`DewSignInMethod`'s raw value), and when it was last used here (its session last ended).
+    public var displayName: String?
+    public var signInMethod: String?
+    public var lastUsed: Date?
+    /// The account was deleted (Settings › Account › Delete account) while its data was open here: the data stays, but it's
+    /// no longer listed on the sign-in card (that address signs in to a new account, with a folder of its own).
+    public var accountDeleted = false
+  }
+
+  /// An account whose data is on this Mac, as the sign-in card lists it (`storedAccounts`).
+  public struct StoredAccount: Equatable, Sendable {
+    public var folderName: String
+    public var accountID: String
+    public var email: String
+    /// Nil when this Mac never learned it (an account last used before names were kept here).
+    public var name: String?
+    /// How it last signed in here; nil when unknown.
+    public var signInMethod: DewSignInMethod?
+    public var lastUsed: Date
   }
 
   public struct Session: Codable, Equatable, Sendable {
@@ -209,6 +259,27 @@ public struct AccountDataFolders: Sendable {
     try fm.createDirectory(at: accountsDirectory, withIntermediateDirectories: true)
     var registry = loadRegistry() ?? Registry()
     reconcile(&registry)
+    // Delete account's removal, now that no launch has the folder open (never an account signed in here).
+    if let asked = registry.foldersToRemove, !asked.isEmpty {
+      var moved: [(name: String, to: URL)] = []
+      for name in asked {
+        do {
+          if let place = try takeAway(name, in: &registry) { moved.append((name, place)) }
+        } catch RemoveError.notFound {
+          registry.foldersToRemove?.removeAll { $0 == name }
+        } catch {
+          Self.log.error("account data not removed yet: \(name, privacy: .public): \(String(describing: error), privacy: .public)")
+        }
+      }
+      if registry.foldersToRemove?.isEmpty == true { registry.foldersToRemove = nil }
+      do {
+        try save(registry)
+      } catch {
+        // The registry still lists them, and asks again: the folders go back where they were.
+        for (name, place) in moved { try? fm.moveItem(at: place, to: folderURL(name)) }
+        throw error
+      }
+    }
     if !registry.dividedRoot, !legacyItems().isEmpty, !registry.folders.contains(where: { $0.state == .moving }) {
       registry.folders.append(Folder(name: UUID().uuidString, fromBeforeAccounts: true, state: .moving))
       try save(registry)
@@ -260,21 +331,31 @@ public struct AccountDataFolders: Sendable {
       if registry.folders[index].unmovedItems != before { try? save(registry) }
     }
     setAsideLeftOvers(keeping: Set(registry.folders.flatMap(\.unmovedItems).map { String($0.prefix { $0 != "/" }) }))
-    setAsideOrphanedWebsiteData()
+    // Website data of a folder removed from this Mac is deleted off the main thread (`deleteRemoved`), never here before
+    // the first window: only what's already gone leaves the list. What's left is never set aside (below).
+    if let pending = registry.websiteDataToDelete, !pending.isEmpty {
+      let still = pending.filter { !websiteData(of: $0).isEmpty }
+      if still != pending {
+        registry.websiteDataToDelete = still.isEmpty ? nil : still
+        try? save(registry)
+      }
+    }
+    setAsideOrphanedWebsiteData(keeping: Set(registry.websiteDataToDelete ?? []))
     return registry
   }
 
   /// Website data whose account folder is gone (put aside while Chromium might still have had it loaded, or a crash in
   /// the middle of putting it aside) goes to `Left over/<date>/<name>/Chromium/`, a whole profile again, never another
   /// account's.
-  func setAsideOrphanedWebsiteData() {
+  /// `keeping`: website data still to delete (`Registry.websiteDataToDelete`): deleted later, never put aside.
+  func setAsideOrphanedWebsiteData(keeping: Set<String> = []) {
     let fm = FileManager.default
     let entries = (try? fm.contentsOfDirectory(atPath: websiteDataDirectory.path)) ?? []
     let names = Set(entries.compactMap { entry -> String? in
       let name = String(entry.prefix { $0 != "." })
       return UUID(uuidString: name) != nil ? name : nil
     })
-    for name in names.sorted() where !websiteDataInUse.contains(name) && !fm.fileExists(atPath: folderURL(name).path) {
+    for name in names.sorted() where !websiteDataInUse.contains(name) && !keeping.contains(name) && !fm.fileExists(atPath: folderURL(name).path) {
       let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
       let chromium = root.appendingPathComponent(Self.leftOverDirectoryName, isDirectory: true).appendingPathComponent(stamp, isDirectory: true)
         .appendingPathComponent(name, isDirectory: true).appendingPathComponent(Self.websiteDataDirectoryName, isDirectory: true)
@@ -590,6 +671,9 @@ public struct AccountDataFolders: Sendable {
     claimed.folders[index].email = email
     claimed.folders[index].claimed = Date()
     claimed.folders[index].openedForSession = nil
+    // Back on this Mac: Keychain items a removal of it didn't get to are this account's own again.
+    claimed.secretsToDelete?.removeAll { $0 == accountID }
+    if claimed.secretsToDelete?.isEmpty == true { claimed.secretsToDelete = nil }
     do {
       try save(claimed)
     } catch {
@@ -599,6 +683,103 @@ public struct AccountDataFolders: Sendable {
     }
     registry = claimed
     return registry.folders[index]
+  }
+
+  // MARK: Removing an account's data
+
+  /// Removes an account's data from this Mac (the sign-in card's Remove from this Mac): its folder is renamed into
+  /// `.Removed/` (one rename: a crash or a file that won't delete never leaves half a folder an account could open), then
+  /// the registry no longer lists it and notes its website data and Keychain items still to delete. Never the data open
+  /// now (`openFolder`) or an account signed in here. Quick: the deleting is `deleteRemoved` (any thread) and the app's
+  /// Keychain (`Registry.secretsToDelete`).
+  public func removeAccount(folderNamed name: String, openFolder: String?) throws {
+    guard name != openFolder else { throw RemoveError.open }
+    var registry = loadRegistry() ?? Registry()
+    reconcile(&registry)
+    let moved = try takeAway(name, in: &registry)
+    do {
+      try save(registry)
+    } catch {
+      // The registry still lists it: the folder goes back where it was.
+      if let moved { try? FileManager.default.moveItem(at: moved, to: folderURL(name)) }
+      throw error
+    }
+    Self.log.notice("removed an account's data from this Mac: \(name, privacy: .public)")
+  }
+
+  /// The folder `name` out of the registry and into `.Removed/`, its website data and secrets noted to delete. Throws,
+  /// changing nothing, when it's no account's, signed in, or won't move. Where the folder went (nil: it was gone).
+  @discardableResult
+  func takeAway(_ name: String, in registry: inout Registry) throws -> URL? {
+    guard let folder = registry.folder(named: name), let accountID = folder.accountID else { throw RemoveError.notFound }
+    guard registry.signedIn?.accountID != accountID else { throw RemoveError.signedIn }
+    let fm = FileManager.default
+    var moved: URL?
+    if fm.fileExists(atPath: folderURL(name).path) {
+      try fm.createDirectory(at: removedDirectory, withIntermediateDirectories: true)
+      let place = removedDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+      try fm.moveItem(at: folderURL(name), to: place)
+      moved = place
+    }
+    registry.folders.removeAll { $0.name == name }
+    registry.foldersToRemove?.removeAll { $0 == name }
+    registry.websiteDataToDelete = (registry.websiteDataToDelete ?? []).filter { $0 != name } + [name]
+    registry.secretsToDelete = (registry.secretsToDelete ?? []).filter { $0 != accountID } + [accountID]
+    return moved
+  }
+
+  /// Deletes what removals left on disk: `.Removed/` and the website data still to delete that the engine doesn't have
+  /// in use. Writes no registry: the next `prepare` drops the website data that's gone from its list. Any thread.
+  public func deleteRemoved() {
+    let fm = FileManager.default
+    for item in (try? fm.contentsOfDirectory(at: removedDirectory, includingPropertiesForKeys: nil)) ?? [] {
+      do { try fm.removeItem(at: item) } catch {
+        Self.log.error("removed data not deleted yet: \(String(describing: error), privacy: .public)")
+      }
+    }
+    for name in loadRegistry()?.websiteDataToDelete ?? [] where !websiteDataInUse.contains(name) { _ = deleteWebsiteData(of: name) }
+  }
+
+  /// The accounts whose Keychain items are still to delete (`Registry.secretsToDelete`), except one that's back on this
+  /// Mac (a folder of its own, or signed in): its items are its own again, and it's dropped from the list.
+  public func secretsStillToDelete() -> [String] {
+    guard var registry = loadRegistry(), let pending = registry.secretsToDelete else { return [] }
+    let still = pending.filter { id in registry.folder(of: id) == nil && registry.signedIn?.accountID != id }
+    if still != pending {
+      registry.secretsToDelete = still.isEmpty ? nil : still
+      try? save(registry)
+    }
+    return still
+  }
+
+  /// The app deleted these accounts' Keychain items (`Registry.secretsToDelete`).
+  public func secretsDeleted(_ accountIDs: [String]) {
+    guard var registry = loadRegistry(), let pending = registry.secretsToDelete else { return }
+    let still = pending.filter { !accountIDs.contains($0) }
+    registry.secretsToDelete = still.isEmpty ? nil : still
+    try? save(registry)
+  }
+
+  public enum RemoveError: Error, Equatable {
+    case notFound
+    /// The account is signed in here (its data may be open).
+    case signedIn
+    /// It's the data open now.
+    case open
+  }
+
+  /// Deletes a folder's website data (its profiles in `websiteDataDirectory`). False when some of it is left.
+  func deleteWebsiteData(of name: String) -> Bool {
+    var whole = true
+    for (item, _) in websiteData(of: name) {
+      do {
+        try FileManager.default.removeItem(at: item)
+      } catch {
+        whole = false
+        Self.log.error("website data of \(name, privacy: .public) not deleted: \(String(describing: error), privacy: .public)")
+      }
+    }
+    return whole
   }
 
   // MARK: Disk
@@ -615,7 +796,8 @@ public struct AccountDataFolders: Sendable {
   func reconcile(_ registry: inout Registry) {
     let fm = FileManager.default
     let names = Set(((try? fm.contentsOfDirectory(at: accountsDirectory, includingPropertiesForKeys: [.isDirectoryKey])) ?? [])
-      .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true && $0.lastPathComponent != Self.websiteDataDirectoryName }
+      .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+        && ![Self.websiteDataDirectoryName, Self.removedDirectoryName].contains($0.lastPathComponent) }
       .map(\.lastPathComponent))
     registry.folders.removeAll { !names.contains($0.name) && $0.state == .ready }
     for name in names.sorted() where registry.folder(named: name) == nil {
@@ -640,7 +822,10 @@ public struct AccountDataFolders: Sendable {
 }
 
 extension AccountDataFolders.Folder {
-  enum CodingKeys: String, CodingKey, CaseIterable { case name, accountID, email, fromBeforeAccounts, state, created, claimed, openedForSession, unmovedItems }
+  enum CodingKeys: String, CodingKey, CaseIterable {
+    case name, accountID, email, fromBeforeAccounts, state, created, claimed, openedForSession, unmovedItems, displayName, signInMethod, lastUsed,
+         accountDeleted
+  }
 
   /// Fields a registry from an earlier build doesn't have take their defaults.
   public init(from decoder: any Decoder) throws {
@@ -653,7 +838,11 @@ extension AccountDataFolders.Folder {
               created: try c.decodeIfPresent(Date.self, forKey: .created) ?? Date(),
               claimed: try c.decodeIfPresent(Date.self, forKey: .claimed),
               openedForSession: try c.decodeIfPresent(String.self, forKey: .openedForSession),
-              unmovedItems: try c.decodeIfPresent([String].self, forKey: .unmovedItems) ?? [])
+              unmovedItems: try c.decodeIfPresent([String].self, forKey: .unmovedItems) ?? [],
+              displayName: try c.decodeIfPresent(String.self, forKey: .displayName),
+              signInMethod: try c.decodeIfPresent(String.self, forKey: .signInMethod),
+              lastUsed: try c.decodeIfPresent(Date.self, forKey: .lastUsed),
+              accountDeleted: try c.decodeIfPresent(Bool.self, forKey: .accountDeleted) ?? false)
   }
 }
 
@@ -789,12 +978,53 @@ public final class AccountData {
   /// The session ended (`byUser`: Log out): the Mac is signed in to no one. Log out opens no account's data in place;
   /// a session the server ended keeps the card over this account's data until someone signs in.
   public func signedOut(byUser: Bool) {
-    if var registry = folders.loadRegistry(), registry.signedIn != nil {
+    if var registry = folders.loadRegistry() {
+      var changed = registry.signedIn != nil
       registry.signedIn = nil
-      try? folders.save(registry)
+      // The account whose data is open was last used now: first on the sign-in card's list.
+      if let ownerID, let index = registry.folders.firstIndex(where: { $0.accountID == ownerID && $0.state == .ready }) {
+        registry.folders[index].lastUsed = Date()
+        changed = true
+      }
+      if changed { try? folders.save(registry) }
     }
     if byUser { signedOutByUser?() }
   }
+
+  /// What the sign-in card shows of an account while no one is signed in (`AccountDataFolders.StoredAccount`), kept with
+  /// its folder here: written only when it changed. Nothing for an account without a folder on this Mac.
+  public func remember(accountID: String, name: String, method: DewSignInMethod?) {
+    var registry = folders.loadRegistry() ?? AccountDataFolders.Registry()
+    guard let index = registry.folders.firstIndex(where: { $0.accountID == accountID && $0.state == .ready }) else { return }
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    var folder = registry.folders[index]
+    if !trimmed.isEmpty { folder.displayName = trimmed }
+    if let method { folder.signInMethod = method.rawValue }
+    guard folder != registry.folders[index] else { return }
+    registry.folders[index] = folder
+    do { try folders.save(registry) } catch { AccountDataFolders.log.error("account's name not kept: \(String(describing: error), privacy: .public)") }
+  }
+
+  /// The account was deleted (Delete account): no longer listed on the sign-in card. Its data stays on this Mac, or with
+  /// `removeHere` goes once no launch has it open (`Registry.foldersToRemove`, the sign-out's switch).
+  public func accountWasDeleted(_ accountID: String, removeHere: Bool = false) {
+    guard var registry = folders.loadRegistry(),
+          let index = registry.folders.firstIndex(where: { $0.accountID == accountID }) else { return }
+    registry.folders[index].accountDeleted = true
+    if removeHere {
+      let name = registry.folders[index].name
+      registry.foldersToRemove = (registry.foldersToRemove ?? []).filter { $0 != name } + [name]
+    }
+    try? folders.save(registry)
+  }
+
+  /// The sign-in card's list: the accounts whose data is on this Mac, last used first.
+  public var storedAccounts: [AccountDataFolders.StoredAccount] {
+    var registry = folders.loadRegistry() ?? AccountDataFolders.Registry()
+    folders.reconcile(&registry)
+    return registry.storedAccounts
+  }
+
 }
 
 private extension JSONEncoder {

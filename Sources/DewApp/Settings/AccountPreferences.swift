@@ -184,29 +184,39 @@ enum AccountPreferences {
   private static func confirmDelete(_ profile: DewAccount.Profile, account: DewAccount, env: CommandEnvironment) {
     let modals = env.modals
     let downloads = env.context.activeDownloadCount
-    // Over Settings, as Log out: Settings stays on Account, signed out once it's done.
+    // Over Settings, as Log out: Settings stays on Account, signed out once it's done. Its switch shows it again in place.
     if let sheets = PreferencesView.sheets(for: env) {
-      sheets.ask("deleteAccount", AlertCatalogue.deleteAccount(email: profile.email, activeDownloads: downloads,
-                                                               delete: { deleteAccount(account, env: env) }, cancel: {}))
+      func ask(_ removeHere: Bool) {
+        sheets.ask("deleteAccount", AlertCatalogue.deleteAccount(email: profile.email, activeDownloads: downloads, removeHere: removeHere,
+                                                                 delete: { deleteAccount(account, env: env, removeHere: $0) },
+                                                                 changed: { ask($0) }, cancel: {}))
+      }
+      ask(false)
       return
     }
-    modals.present(.sensitiveOperation(AlertCatalogue.deleteAccount(email: profile.email, activeDownloads: downloads, delete: {
-      modals.present(.accountPreferences(.account))
-      deleteAccount(account, env: env)
-    }, cancel: { modals.present(.accountPreferences(.account)) })))
+    func present(_ removeHere: Bool) {
+      modals.present(.sensitiveOperation(AlertCatalogue.deleteAccount(email: profile.email, activeDownloads: downloads, removeHere: removeHere, delete: {
+        modals.present(.accountPreferences(.account))
+        deleteAccount(account, env: env, removeHere: $0)
+      }, changed: { present($0) }, cancel: { modals.present(.accountPreferences(.account)) })))
+    }
+    present(false)
   }
 
-  private static func deleteAccount(_ account: DewAccount, env: CommandEnvironment) {
+  /// `removeHere`: the account's data on this Mac goes too (Remove from this Mac), once the sign-out's switch has opened
+  /// other data in its place (`Registry.foldersToRemove`, finished by the next launch if not then).
+  private static func deleteAccount(_ account: DewAccount, env: CommandEnvironment, removeHere: Bool) {
     let context = env.context
     // The account's sync key opens nothing once it's gone: iCloud Keychain's copy goes too, on every device.
     let sync = env.backend?.sync
     let syncAccount = sync?.currentAccountID
     Task { @MainActor in
       do {
-        try await account.deleteAccount()
+        try await account.deleteAccount(removeHere: removeHere)
         // From the key store itself: with live sync off too.
         if let syncAccount { sync?.keyStore?.deleteSynced(account: syncAccount.uuidString) }
-        context.showToast(ToastRequest(title: "Your Dew account was deleted", subtitle: "Your workspaces and pages stay on this Mac.",
+        context.showToast(ToastRequest(title: "Your Dew account was deleted",
+                                       subtitle: removeHere ? "Removing its data from this Mac." : "Your workspaces and pages stay on this Mac.",
                                        icon: "person.crop.circle.badge.xmark", sentiment: .positive))
       } catch {
         context.showToast(ToastRequest(title: "Couldn't delete your account", subtitle: DewAccount.message(error),

@@ -219,6 +219,9 @@ public protocol SyncKeyStore: Sendable {
   @discardableResult func saveSynced(_ key: SyncKey, account: String) throws -> Bool
   /// Deletes iCloud Keychain's copy: on every device signed in to the same iCloud account.
   func deleteSynced(account: String)
+  /// Deletes this Mac's own copy of `account`'s key and every key set aside for it (`setAside`), never iCloud
+  /// Keychain's (Remove from this Mac).
+  func deleteKeptOnlyHere(account: String)
 }
 
 extension SyncKeyStore {
@@ -231,6 +234,9 @@ extension SyncKeyStore {
 extension SyncKeyStore {
   /// The name a key set aside for `account` is kept under (`setAside`).
   public static func asideAccount(_ account: String, keyID: String) -> String { "\(account).aside.\(keyID)" }
+
+  /// A store that can't list its keys deletes the account's own only.
+  public func deleteKeptOnlyHere(account: String) { delete(account: account) }
 
   /// A key set aside for `account`, rebuilt for the account itself (its derived keys are salted with the account's id,
   /// not the name it's kept under).
@@ -265,6 +271,8 @@ public struct KeychainSyncKeyStore: SyncKeyStore {
   public static let service = "com.dewbrowser.macos.sync-key"
   static let label = "Dew sync key"
   let keychain: any KeychainItems
+  /// `service` but in tests against the real Keychain, which use one of their own.
+  let itemService: String
   /// The Keychain access group the item lives in: Dew's Mac group by default; the iOS app names its own, so the
   /// passwords extension's shared group never has it.
   let accessGroup: String?
@@ -277,7 +285,12 @@ public struct KeychainSyncKeyStore: SyncKeyStore {
   /// `accessGroup` nil: the Mac app's store, in Dew's Mac group, writing and reading iCloud Keychain's copy. Named (the
   /// iOS app): that group, and iCloud Keychain's copy read only, from `readsSynced` when given.
   public init(keychain: any KeychainItems = SystemKeychain(), accessGroup: String? = nil, readsSynced: String? = nil) {
+    self.init(keychain: keychain, accessGroup: accessGroup, readsSynced: readsSynced, service: Self.service)
+  }
+
+  init(keychain: any KeychainItems, accessGroup: String?, readsSynced: String?, service: String) {
     self.keychain = keychain
+    itemService = service
     self.accessGroup = accessGroup ?? keychain.accessGroup(DewKeychainGroup.mac)
     if accessGroup == nil {
       syncedGroup = keychain.hasDataProtectionKeychain ? keychain.accessGroup(DewKeychainGroup.sync) : nil
@@ -289,7 +302,7 @@ public struct KeychainSyncKeyStore: SyncKeyStore {
   }
 
   func syncedQuery(_ account: String, group: String) -> [String: Any] {
-    [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service, kSecAttrAccount as String: account,
+    [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: itemService, kSecAttrAccount as String: account,
      kSecUseDataProtectionKeychain as String: true, kSecAttrAccessGroup as String: group, kSecAttrSynchronizable as String: true]
   }
 
@@ -329,7 +342,7 @@ public struct KeychainSyncKeyStore: SyncKeyStore {
   }
 
   func query(_ account: String) -> [String: Any] {
-    var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service,
+    var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: itemService,
                             kSecAttrAccount as String: account]
     if keychain.hasDataProtectionKeychain {
       q[kSecUseDataProtectionKeychain as String] = true
@@ -367,6 +380,23 @@ public struct KeychainSyncKeyStore: SyncKeyStore {
   }
 
   public func delete(account: String) { _ = keychain.delete(query(account)) }
+
+  /// This Mac's copy and the keys set aside for the account: device-only items in Dew's Mac group (a query without
+  /// `kSecAttrSynchronizable` never matches iCloud Keychain's copy, which is in its own group besides).
+  public func deleteKeptOnlyHere(account: String) {
+    delete(account: account)
+    var list = query("")
+    list.removeValue(forKey: kSecAttrAccount as String)
+    list[kSecAttrSynchronizable as String] = false
+    list[kSecReturnAttributes as String] = true
+    list[kSecMatchLimit as String] = kSecMatchLimitAll
+    let (status, value) = keychain.copyMatching(list)
+    guard status == errSecSuccess, let rows = value as? [[String: Any]] else { return }
+    let prefix = "\(account).aside."
+    for name in rows.compactMap({ $0[kSecAttrAccount as String] as? String }) where name.hasPrefix(prefix) {
+      delete(account: name)
+    }
+  }
 }
 
 /// In a file in the data folder, readable only by its owner: for dev copies and test runs, which keep no Keychain items
@@ -397,6 +427,14 @@ public struct FileSyncKeyStore: SyncKeyStore {
   }
 
   public func delete(account: String) { try? FileManager.default.removeItem(at: url(account)) }
+
+  public func deleteKeptOnlyHere(account: String) {
+    delete(account: account)
+    // `url(asideAccount(account, keyID:))` for every key id.
+    let prefix = "sync-key-\(Self.asideAccount(account, keyID: ""))"
+    let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+    for name in names where name.hasPrefix(prefix) { try? FileManager.default.removeItem(at: directory.appendingPathComponent(name)) }
+  }
 }
 
 /// In memory (tests). `iCloud`: one iCloud Keychain shared by the Macs a test signs in to it; nil keeps no copy.
@@ -408,6 +446,9 @@ public final class MemorySyncKeyStore: SyncKeyStore, @unchecked Sendable {
   public func load(account: String) throws -> SyncKey? { lock.withLock { keys[account] } }
   public func save(_ key: SyncKey, account: String) throws { lock.withLock { keys[account] = key } }
   public func delete(account: String) { lock.withLock { keys[account] = nil } }
+  public func deleteKeptOnlyHere(account: String) {
+    lock.withLock { keys = keys.filter { $0.key != account && !$0.key.hasPrefix("\(account).aside.") } }
+  }
   public func loadSynced(account: String) throws -> SyncKey? { iCloud?.load(account) }
   @discardableResult public func saveSynced(_ key: SyncKey, account: String) throws -> Bool {
     guard let iCloud else { return false }

@@ -197,3 +197,39 @@ extension AppDelegate {
     return letGo
   }
 }
+
+/// Remove from this Mac (the sign-in card's, and Delete account's switch) after its quick part
+/// (`AccountDataFolders.removeAccount`, or `prepare` for Delete account's): the removed folders and website data on disk,
+/// then each removed account's passwords kept only on this Mac, its cards and addresses, and this Mac's copies of its sync key. iCloud Keychain's
+/// passwords and key are never touched: they're on the person's other devices. What doesn't finish (a crash, a locked
+/// file) is done by the next launch's or switch's `AccountDataWiring.open`.
+enum AccountDataRemoval {
+  /// Whether `registry` (as `prepare` left it) has anything for `finish` to do.
+  static func isLeft(_ registry: AccountDataFolders.Registry, in folders: AccountDataFolders) -> Bool {
+    registry.secretsToDelete?.isEmpty == false || registry.websiteDataToDelete?.isEmpty == false || folders.hasRemovedData
+  }
+
+  /// Off the main thread (a profile's files can take a moment); the registry is written here, on the main actor.
+  @MainActor
+  static func finish(_ folders: AccountDataFolders, keys: (any SyncKeyStore)?) async {
+    // Never an account that's back (it signed in again before this finished).
+    let pending = folders.secretsStillToDelete()
+    // Dev copies and E2E runs keep their passwords in memory: the real Keychain is never touched. A nil group is the
+    // app's default one, as `PasswordsSystem` uses.
+    let usesKeychain = !PasswordsSystem.usesTestStore
+    let group = usesKeychain ? SystemKeychain().accessGroup(DewKeychainGroup.shared) : nil
+    let done = await Task.detached { () -> [String] in
+      folders.deleteRemoved()
+      return pending.filter { accountID in
+        keys?.deleteKeptOnlyHere(account: SyncKey.account(userID: accountID))
+        guard usesKeychain else { return true }
+        let scope = PasswordAccountScope(accountID: accountID, adoptsUnscopedItems: false)
+        let passwords = KeychainPasswordStore(configuration: .init(accessGroup: group, synchronizable: { true }, account: scope))
+        // Its cards and addresses are all on this Mac only (`KeychainAutofillStore`).
+        let entries = KeychainAutofillStore(accessGroup: group, account: scope)
+        return (try? passwords.deleteItemsKeptOnlyHere()) != nil && (try? entries.deleteAccountEntries()) != nil
+      }
+    }.value
+    if !done.isEmpty { folders.secretsDeleted(done) }
+  }
+}

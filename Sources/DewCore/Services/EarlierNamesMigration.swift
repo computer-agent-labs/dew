@@ -10,7 +10,7 @@ extension EarlierNames {
   public static func migrate(dataRoot: URL, machineDefaults: UserDefaults) {
     let folders = AccountDataFolders(root: dataRoot)
     let accountFolders = ((try? FileManager.default.contentsOfDirectory(at: folders.accountsDirectory, includingPropertiesForKeys: nil)) ?? [])
-      .filter { $0.hasDirectoryPath && $0.lastPathComponent != AccountDataFolders.websiteDataDirectoryName }
+      .filter { $0.hasDirectoryPath && ![AccountDataFolders.websiteDataDirectoryName, AccountDataFolders.removedDirectoryName].contains($0.lastPathComponent) }
     moveAgentDefaults(in: machineDefaults)
     for folder in accountFolders {
       let settings = folder.appendingPathComponent(AccountDataFolders.settingsFileName)

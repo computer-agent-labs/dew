@@ -5,6 +5,7 @@ import AppKit
 import CryptoKit
 import DewCore
 import DewEngine
+import GRDB
 
 /// Each account's data in a folder of its own (`AccountData`), in the running app
 /// against the mock server. Automated runs don't divide their data by account, so these run only in a launch given
@@ -416,6 +417,206 @@ final class AccountDataSuites: E2ESuiteProvider {
         backend.account.logOut()
         ctx.expectEqual(logOuts, 1, "Log out opens no account's data")
         ctx.expect(folders.loadRegistry()?.signedIn == nil, "the Mac is signed in to no one")
+      }
+
+      s.test("The sign-in card lists the accounts with data on this Mac: Remove from this Mac deletes one, a row signs in to its own data",
+             timeout: 150, requires: [.fixtures, .shellDriver]) { ctx in
+        try await E2EDew.resetMock(ctx)
+        try E2EDew.backend(ctx).account.logOut(reason: "e2e")
+        if try Self.accountData(ctx).1.ownerID != nil { try ctx.skip("this launch's folder is already an account's (run the suite on a fresh profile)") }
+        let tag = String(UUID().uuidString.prefix(6)).lowercased()
+        let firstEmail = "list-a-\(tag)@example.com", secondEmail = "list-b-\(tag)@example.com"
+        try await Self.signIn(ctx, firstEmail)
+        let firstFolder = try Self.accountData(ctx).1.folderName
+        try await Self.waitForSwitch(ctx, "the second account's data opened") { try await Self.signIn(ctx, secondEmail) }
+        let secondFolder = try Self.expectOpen(ctx, email: secondEmail, notFolders: [firstFolder])
+        try await Self.waitForSwitch(ctx, "Log out opened no account's data") { try E2EDew.backend(ctx).account.logOut() }
+        let openFolder = try Self.expectOpen(ctx, email: nil, notFolders: [firstFolder, secondFolder])
+
+        // The card, as Log out leaves it for someone who uses it.
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let (oldGate, oldScheme) = (app.enforcesAccountGate, app.preferences.colorScheme)
+        app.onboarding = nil
+        app.services.signInSkipped = false
+        app.enforcesAccountGate = true
+        ctx.onCleanup {
+          let app = E2EDew.app
+          app?.colorScheme = oldScheme
+          app?.enforcesAccountGate = oldGate
+          if (try? E2EDew.backend(ctx).account.isSignedIn) == true {
+            try? await Self.waitForSwitch(ctx, "Log out at the end") { try E2EDew.backend(ctx).account.logOut() }
+          }
+        }
+        let (_, w) = try await ctx.shell()
+        let controller = try ctx.unwrap(app.services.windows.controller(of: app), "window controller")
+        try await ctx.env.ensureForeground(w)
+        try await DewAccountSuites.waitForCard(w, controller, ctx)
+        _ = try await ctx.visibleControl("signin.accounts", in: w, "the accounts on this Mac", timeout: 5)
+        let second = try await ctx.visibleControl("signin.account.\(secondEmail)", in: w, "the account just left")
+        let first = try await ctx.visibleControl("signin.account.\(firstEmail)", in: w, "the other account")
+        // Window coordinates: y goes up.
+        ctx.expect(second.minY > first.maxY - 1, "the account just left is first")
+        _ = try await ctx.visibleControl("signin.anotherAccount", in: w, "Use another account")
+        ctx.expect(E2EViewFrames.frame("signin.google", in: w) == nil, "the list, not the usual ways")
+        for scheme in [ColorSchemeSetting.light, .dark] {
+          app.colorScheme = scheme
+          await ctx.sleep(1.2)
+          ctx.capture(w, "signin-accounts-\(scheme.rawValue)")
+        }
+        app.colorScheme = .light
+
+        // Use another account: the usual ways, with Back; Esc comes back.
+        let another = try await ctx.visibleControl("signin.anotherAccount", in: w, "Use another account")
+        await E2EInput.click(at: NSPoint(x: another.midX, y: another.midY), in: w)
+        _ = try await ctx.visibleControl("signin.google", in: w, "Continue with Google", timeout: 3)
+        _ = try await ctx.visibleControl("signin.backToAccounts", in: w, "Back")
+        _ = try await ctx.visibleControl("signin.skip", in: w, "Skip for now beside Back")
+        await ctx.sleep(0.6)
+        ctx.capture(w, "signin-accounts-another-light")
+        await E2EInput.press(.escape, in: w)
+        _ = try await ctx.visibleControl("signin.accounts", in: w, "the list again", timeout: 3)
+
+        // Remove from this Mac (the row's ⋯, here its accessibility action): asked first; Cancel keeps it.
+        @MainActor func row(_ email: String) -> SignInAccountRow? {
+          func find(_ view: NSView) -> SignInAccountRow? {
+            if let row = view as? SignInAccountRow, case .account(let stored) = row.kind, stored.email == email { return row }
+            return view.subviews.lazy.compactMap(find).first
+          }
+          return w.contentView.flatMap(find)
+        }
+        @MainActor func askToRemove(_ email: String) async throws {
+          let action = try ctx.unwrap(row(email)?.accessibilityCustomActions()?.first { $0.name == "Remove from this Mac" }, "Remove from this Mac on \(email)")
+          _ = action.handler?()
+          _ = try await ctx.visibleControl("signin.question", in: w, "the question", timeout: 3)
+        }
+        // The question says what sync keeps, read from the account's own folder: off, on but never finished, on and synced.
+        let data = try Self.accountData(ctx).1
+        let settingsFile = data.folders.folderURL(firstFolder).appendingPathComponent(AccountDataFolders.settingsFileName)
+        let settings = (try? Data(contentsOf: settingsFile)).flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] } ?? [:]
+        // An encrypted account, as live sync records it in the account's own database (the folder isn't open).
+        @MainActor func recordHistoryKeys(sealed: Bool, recoveryMade: Bool) throws {
+          let database = try AppDatabase.open(at: data.folders.folderURL(firstFolder).appendingPathComponent(AccountDataFolders.databaseFileName))
+          defer { database.close() }
+          var keys = LiveSyncState.HistoryKeys()
+          keys.keyID = sealed ? "e2e-key" : nil
+          keys.recoveryMade = recoveryMade ? Date().addingTimeInterval(-19 * 86400).timeIntervalSince1970 * 1000 : nil
+          let json = String(decoding: try JSONEncoder().encode(keys), as: UTF8.self)
+          try database.writer.write { db in try LiveMetaRecord(key: LiveMetaRecord.historyKeys, value: json).save(db) }
+        }
+        let synced: [String: Any] = [SyncService.Keys.syncsWorkspaces: true, SyncService.Keys.lastSync: Date().addingTimeInterval(-2 * 3600).timeIntervalSince1970]
+        let states: [(name: String, sync: [String: Any], sealed: Bool, recovery: Bool, words: String)] = [
+          ("off", [SyncService.Keys.syncsWorkspaces: false, SyncService.Keys.syncsCookies: false], false, false, "Sync is off"),
+          ("never-synced", [SyncService.Keys.syncsWorkspaces: true], false, false, "hasn't finished yet"),
+          ("synced", synced, false, false, "Last synced"),
+          ("recovery-code", synced, true, true, "make sure you have your recovery code"),
+          ("no-recovery-code", synced, true, false, "can't be accessed again"),
+        ]
+        for state in states {
+          var edited = settings.filter { $0.key != SyncService.Keys.lastSync }
+          edited.merge(state.sync) { $1 }
+          try PropertyListSerialization.data(fromPropertyList: edited, format: .binary, options: 0).write(to: settingsFile)
+          try recordHistoryKeys(sealed: state.sealed, recoveryMade: state.recovery)
+          try await askToRemove(firstEmail)
+          let sync = data.folders.storedSync(folderNamed: firstFolder)
+          let text = RemoveFromMac.text(email: firstEmail, sync: sync, iCloudKeyID: nil)
+          ctx.expect(text.contains(state.words), "the question says \(state.words)", text)
+          await ctx.sleep(0.8)
+          ctx.capture(w, "signin-accounts-remove-\(state.name)-light")
+          let cancel = try await ctx.visibleControl("signin.removeCancel", in: w, "Cancel")
+          await E2EInput.click(at: NSPoint(x: cancel.midX, y: cancel.midY), in: w)
+          try await ctx.waitUntil("the question went", timeout: 3) { E2EViewFrames.frame("signin.question", in: w) == nil }
+        }
+        app.colorScheme = .dark
+        try await askToRemove(firstEmail)
+        await ctx.sleep(1.2)
+        ctx.capture(w, "signin-accounts-remove-dark")
+        await E2EInput.press(.escape, in: w)
+        try await ctx.waitUntil("Esc closed the question", timeout: 3) { E2EViewFrames.frame("signin.question", in: w) == nil }
+        app.colorScheme = .light
+        ctx.expect(FileManager.default.fileExists(atPath: data.folders.folderURL(firstFolder).path), "Cancel deleted nothing")
+
+        // Remove: the folder, its website data and its place in the registry go; one account left, still a list.
+        try await askToRemove(firstEmail)
+        let remove = try await ctx.visibleControl("signin.removeConfirm", in: w, "Remove")
+        await E2EInput.click(at: NSPoint(x: remove.midX, y: remove.midY), in: w)
+        try await ctx.waitUntil("the row went", timeout: 10) { E2EViewFrames.frame("signin.account.\(firstEmail)", in: w) == nil }
+        ctx.expect(!FileManager.default.fileExists(atPath: data.folders.folderURL(firstFolder).path), "its folder is deleted")
+        let registry = try ctx.unwrap(data.folders.loadRegistry(), "registry")
+        ctx.expect(registry.folder(named: firstFolder) == nil, "the registry no longer has it")
+        let website = data.folders.websiteDataDirectory.appendingPathComponent(firstFolder)
+        ctx.expect(!FileManager.default.fileExists(atPath: website.path) || registry.websiteDataToDelete?.contains(firstFolder) == true,
+                   "its website data is deleted (or by the next launch, if the engine still has it)")
+        ctx.expect(FileManager.default.fileExists(atPath: data.folders.folderURL(secondFolder).path), "the other account's data is kept")
+        _ = try await ctx.visibleControl("signin.account.\(secondEmail)", in: w, "one account: still a list")
+        ctx.expect(row(secondEmail) != nil && data.folderName == openFolder, "the open data is untouched")
+
+        // A row: that account's sign-in, its address chosen (an emailed code here); the code opens its own data.
+        let backend = try E2EDew.backend(ctx)
+        let rowFrame = try await ctx.visibleControl("signin.account.\(secondEmail)", in: w, "the account's row")
+        await E2EInput.click(at: NSPoint(x: rowFrame.midX, y: rowFrame.midY), in: w)
+        ctx.capture(w, "signin-accounts-signing-in-light")
+        try await ctx.waitUntil("the code was mailed to the row's address", timeout: 10) {
+          backend.account.signInStep == .waitingForCode(email: secondEmail)
+        }
+        _ = try await ctx.visibleControl("signin.code", in: w, "the code's step", timeout: 3)
+        await ctx.sleep(0.6)
+        ctx.capture(w, "signin-accounts-code-light")
+        let code = try await E2EDew.mailedCode(ctx, email: secondEmail)
+        try await Self.waitForSwitch(ctx, "the row's account opened its own data") { await backend.account.submitCode(code) }
+        ctx.expectEqual(try Self.expectOpen(ctx, email: secondEmail, notFolders: [firstFolder, openFolder]), secondFolder, "back on its own data")
+
+        // Delete account with "Also remove its data from this Mac": once its sign-out has opened other data, the account's
+        // folder, website data and this Mac's sync keys go, and the card shows without it.
+        let accountID = try ctx.unwrap(try Self.accountData(ctx).1.ownerID, "the account's id (the open data's owner)")
+        let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+        let keys = AppDelegate.syncKeyStore(options: delegate.options)
+        let keyAccount = SyncKey.account(userID: accountID)
+        try keys.save(SyncKey.random(account: keyAccount), account: keyAccount)
+        try keys.setAside(SyncKey.random(account: keyAccount), account: keyAccount)
+        try keys.save(SyncKey.random(account: keyAccount), account: keyAccount)
+        let signedIn = try ctx.unwrap(E2EDew.app, "app on the account's data")
+        let signedInEnv = try ctx.unwrap(signedIn.commandSystem?.env, "command environment")
+        let (_, accountWindow) = try await ctx.shell()
+        signedIn.colorScheme = .light
+        signedInEnv.modals.present(.accountPreferences(.account))
+        let delete = try await ctx.visibleControl("account.delete", in: accountWindow, "Delete account", scrollingIn: "preferences.account.list")
+        await E2EInput.click(at: NSPoint(x: delete.midX, y: delete.midY), in: accountWindow)
+        let removeHere = try await ctx.visibleControl("account.delete.removeHere", in: accountWindow, AlertCatalogue.DeleteAccountCopy.removeHere, timeout: 3)
+        await E2EInput.click(at: NSPoint(x: removeHere.midX, y: removeHere.midY), in: accountWindow)
+        try await ctx.waitUntil("the switch is on", timeout: 3) {
+          (SettingsStills.view("account.delete.removeHere", in: accountWindow) as? NSSwitch)?.state == .on
+        }
+        await ctx.sleep(0.6)
+        ctx.capture(accountWindow, "account-delete-remove-here-light")
+        let confirm = try ctx.unwrap(E2EViewFrames.frame("modal.button.Delete account", in: accountWindow), "the Delete account button")
+        try await Self.waitForSwitch(ctx, "Delete account signed out to no account's data") {
+          await E2EInput.click(at: NSPoint(x: confirm.midX, y: confirm.midY), in: accountWindow)
+        }
+        let afterDelete = try ctx.unwrap(E2EDew.app?.accountData, "the data open after Delete account")
+        ctx.expect(afterDelete.ownerID == nil && afterDelete.folderName != secondFolder, "no account's data is open", afterDelete.folderName)
+        try await ctx.waitUntil("its folder is deleted", timeout: 10) { !FileManager.default.fileExists(atPath: afterDelete.folders.folderURL(secondFolder).path) }
+        let afterRegistry = try ctx.unwrap(afterDelete.folders.loadRegistry(), "registry")
+        ctx.expect(afterRegistry.folder(named: secondFolder) == nil, "the registry no longer has it")
+        let secondWebsite = afterDelete.folders.websiteDataDirectory.appendingPathComponent(secondFolder)
+        ctx.expect(!FileManager.default.fileExists(atPath: secondWebsite.path) || afterRegistry.websiteDataToDelete?.contains(secondFolder) == true,
+                   "its website data is deleted (or by the next launch, as the engine still has it)")
+        let dataRoot = delegate.options.resolvedUserDataDirectory.path
+        try await ctx.waitUntil("this Mac's copy of its sync key and the key set aside for it are deleted", timeout: 10) {
+          (try? keys.load(account: keyAccount)) == nil
+            && !((try? FileManager.default.contentsOfDirectory(atPath: dataRoot)) ?? []).contains { $0.hasPrefix("sync-key-\(keyAccount).aside.") }
+        }
+        try await ctx.waitUntil("nothing of it is left to delete", timeout: 10) {
+          afterDelete.folders.loadRegistry()?.secretsToDelete == nil && afterDelete.folders.loadRegistry()?.foldersToRemove == nil
+        }
+        let cardApp = try ctx.unwrap(E2EDew.app, "app after Delete account")
+        cardApp.onboarding = nil
+        cardApp.services.signInSkipped = false
+        cardApp.enforcesAccountGate = true
+        let (_, cardWindow) = try await ctx.shell()
+        let cardController = try ctx.unwrap(cardApp.services.windows.controller(of: cardApp), "window controller")
+        try await DewAccountSuites.waitForCard(cardWindow, cardController, ctx)
+        _ = try await ctx.visibleControl("signin.google", in: cardWindow, "no account left here: the usual ways", timeout: 5)
+        ctx.expect(E2EViewFrames.frame("signin.account.\(secondEmail)", in: cardWindow) == nil, "the deleted account isn't listed")
       }
 
     }, Self.beforeAccountsSeed(), Self.beforeAccountsVerify()]

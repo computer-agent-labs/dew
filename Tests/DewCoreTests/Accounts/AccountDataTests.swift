@@ -837,6 +837,195 @@ final class AccountDataTests: XCTestCase {
     XCTAssertTrue(aside.contains { read("\(data.folderName)/Chromium/Isolated-7/Cookies", in: $0) == "bob's work" })
   }
 
+  // MARK: The sign-in card's list, and removing an account's data
+
+  func testTheSignInCardListsEachAccountWithDataHereLastUsedFirst() throws {
+    let ann = try launch(session("dew_ann", cached: "ann"))
+    XCTAssertEqual(ann.place(accountID: "bob", email: "bob@x.com", token: "dew_bob"), .elsewhere)
+    let bob = try launch(session("dew_bob"))
+    XCTAssertEqual(bob.ownerID, "bob")
+    bob.remember(accountID: "bob", name: "  Bob  ", method: .google)
+    bob.remember(accountID: "bob", name: "", method: nil)
+    bob.remember(accountID: "carol", name: "Carol", method: .email)
+    XCTAssertEqual(Set(ann.storedAccounts.map(\.email)), ["bob@x.com", "ann@x.com"])
+    let listedBob = try XCTUnwrap(ann.storedAccounts.first { $0.accountID == "bob" })
+    XCTAssertEqual(listedBob.name, "Bob", "an empty name later doesn't drop the one kept")
+    XCTAssertEqual(listedBob.signInMethod, .google)
+    XCTAssertEqual(listedBob.folderName, bob.folderName)
+    XCTAssertNil(ann.storedAccounts.first { $0.accountID == "ann" }?.name, "never learned here")
+    XCTAssertFalse(ann.storedAccounts.contains { $0.accountID == "carol" }, "no folder here, nothing kept")
+
+    // Ann's session ends on her own data: she was used then.
+    XCTAssertNil(folders.loadRegistry()?.folder(of: "ann")?.lastUsed)
+    ann.signedOut(byUser: false)
+    XCTAssertNotNil(folders.loadRegistry()?.folder(of: "ann")?.lastUsed)
+    XCTAssertNil(folders.loadRegistry()?.folder(of: "bob")?.lastUsed)
+    // A folder no account has yet isn't an account to sign in to; one whose account was deleted isn't listed.
+    let nobody = try launch(nil)
+    XCTAssertNil(nobody.ownerID)
+    XCTAssertEqual(nobody.storedAccounts.count, 2)
+    nobody.accountWasDeleted("bob")
+    XCTAssertEqual(nobody.storedAccounts.map(\.accountID), ["ann"])
+    XCTAssertTrue(fm.fileExists(atPath: bob.folder.path), "its data stays")
+  }
+
+  func testARegistryFromBeforeTheListDecodesWithItsDefaults() throws {
+    try write("Accounts/accounts.json", #"{"version":1,"folders":["# +
+      #"{"name":"F","accountID":"ann","email":"ann@x.com","state":"ready","created":"2026-11-01T00:00:00Z"},"# +
+      #"{"name":"G","accountID":"bob","email":"bob@x.com","state":"ready","created":"2026-10-01T00:00:00Z","lastUsed":"2026-11-20T00:00:00Z"},"# +
+      #"{"name":"H","state":"ready","created":"2026-11-25T00:00:00Z"}]}"#)
+    let registry = try XCTUnwrap(folders.loadRegistry())
+    XCTAssertNil(registry.websiteDataToDelete)
+    let folder = try XCTUnwrap(registry.folder(named: "F"))
+    XCTAssertFalse(folder.accountDeleted)
+    XCTAssertNil(folder.displayName)
+    XCTAssertNil(folder.signInMethod)
+    XCTAssertEqual(registry.storedAccounts.map(\.email), ["bob@x.com", "ann@x.com"], "last used first; a folder no account has isn't listed")
+    XCTAssertEqual(registry.storedAccounts.last?.lastUsed, folder.created, "never used since it was made")
+  }
+
+  func testRemovingAnAccountDeletesItsDataButNeverTheOpenDataOrASignedInAccount() throws {
+    let ann = try launch(session("dew_ann", cached: "ann"))
+    try write("Dew.sqlite", "ann's", in: ann.folder)
+    let web = folders.websiteDataDirectory
+    try write("\(ann.folderName)/Cookies", "ann's logins", in: web)
+    try write("\(ann.folderName).Isolated-2/Cookies", "ann's work", in: web)
+    try write("Local State", "{}", in: web)
+    XCTAssertThrowsError(try folders.removeAccount(folderNamed: ann.folderName, openFolder: ann.folderName)) {
+      XCTAssertEqual($0 as? AccountDataFolders.RemoveError, .open)
+    }
+    XCTAssertThrowsError(try folders.removeAccount(folderNamed: ann.folderName, openFolder: nil)) {
+      XCTAssertEqual($0 as? AccountDataFolders.RemoveError, .signedIn)
+    }
+
+    ann.signedOut(byUser: true)
+    let nobody = try launch(nil)
+    XCTAssertThrowsError(try folders.removeAccount(folderNamed: nobody.folderName, openFolder: nobody.folderName)) {
+      XCTAssertEqual($0 as? AccountDataFolders.RemoveError, .open)
+    }
+    try folders.removeAccount(folderNamed: ann.folderName, openFolder: nobody.folderName)
+    XCTAssertFalse(fm.fileExists(atPath: ann.folder.path), "taken away at once")
+    XCTAssertEqual(nobody.storedAccounts, [])
+    XCTAssertEqual(folders.loadRegistry()?.secretsToDelete, ["ann"], "its Keychain items are the app's to delete next")
+    folders.deleteRemoved()
+    XCTAssertFalse(folders.hasRemovedData)
+    XCTAssertFalse(fm.fileExists(atPath: web.appendingPathComponent(ann.folderName).path))
+    XCTAssertFalse(fm.fileExists(atPath: web.appendingPathComponent("\(ann.folderName).Isolated-2").path))
+    XCTAssertEqual(read("Local State", in: web), "{}", "Chromium's own files stay")
+    _ = try folders.prepare()
+    XCTAssertNil(folders.loadRegistry()?.websiteDataToDelete)
+    XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("Left over").path), "deleted, not put aside")
+    // Ann signs in again before her Keychain items were deleted: a new, empty folder, and her items are hers again.
+    XCTAssertEqual(folders.secretsStillToDelete(), ["ann"])
+    XCTAssertEqual(nobody.place(accountID: "ann", email: "ann@x.com", token: "dew_ann2"), .here)
+    XCTAssertNil(read("Dew.sqlite", in: nobody.folder))
+    XCTAssertNil(folders.loadRegistry()?.secretsToDelete, "ann is back: her Keychain items aren't deleted")
+    // A list that still names her (written before she came back) is never acted on.
+    var stale = try XCTUnwrap(folders.loadRegistry())
+    stale.secretsToDelete = ["ann", "bob"]
+    try folders.save(stale)
+    XCTAssertEqual(folders.secretsStillToDelete(), ["bob"])
+    XCTAssertEqual(folders.loadRegistry()?.secretsToDelete, ["bob"])
+    folders.secretsDeleted(["bob"])
+    XCTAssertNil(folders.loadRegistry()?.secretsToDelete)
+  }
+
+  func testWebsiteDataStillLoadedIsDeletedByTheNextLaunchNotSetAside() throws {
+    let ann = try launch(session("dew_ann", cached: "ann"))
+    ann.signedOut(byUser: true)
+    let web = folders.websiteDataDirectory
+    try write("\(ann.folderName)/Cookies", "ann's logins", in: web)
+    // Log out just let go of ann's profile (Chromium may still have it loaded).
+    var switching = folders!
+    switching.websiteDataInUse = [ann.folderName]
+    var registry = try switching.prepare()
+    let nobody = AccountData(folders: switching, folder: try switching.folderForLaunch(nil, registry: &registry))
+    try switching.removeAccount(folderNamed: ann.folderName, openFolder: nobody.folderName)
+    switching.deleteRemoved()
+    XCTAssertFalse(fm.fileExists(atPath: ann.folder.path), "the folder goes now")
+    XCTAssertEqual(read("\(ann.folderName)/Cookies", in: web), "ann's logins", "left while it may be loaded")
+    XCTAssertEqual(folders.loadRegistry()?.websiteDataToDelete, [ann.folderName])
+    _ = try switching.prepare()
+    XCTAssertEqual(read("\(ann.folderName)/Cookies", in: web), "ann's logins", "not while it's in use")
+
+    _ = try folders.prepare()
+    XCTAssertEqual(read("\(ann.folderName)/Cookies", in: web), "ann's logins", "the next launch doesn't delete it before its window")
+    XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("Left over").path), "never set aside as left over")
+    folders.deleteRemoved()
+    XCTAssertFalse(fm.fileExists(atPath: web.appendingPathComponent(ann.folderName).path), "the next launch deletes it after")
+    _ = try folders.prepare()
+    XCTAssertNil(folders.loadRegistry()?.websiteDataToDelete)
+  }
+
+  func testDeleteAccountsRemovalIsKeptInTheRegistryUntilAPrepareWithTheFolderClosedFinishesIt() throws {
+    let ann = try launch(session("dew_ann", cached: "ann"))
+    try write("Dew.sqlite", "ann's", in: ann.folder)
+    let web = folders.websiteDataDirectory
+    try write("\(ann.folderName)/Cookies", "ann's logins", in: web)
+    ann.accountWasDeleted("ann", removeHere: true)
+    XCTAssertEqual(folders.loadRegistry()?.foldersToRemove, [ann.folderName])
+    XCTAssertEqual(read("Dew.sqlite", in: ann.folder), "ann's", "nothing goes while it's open")
+    XCTAssertEqual(ann.storedAccounts, [], "and it isn't listed")
+
+    // A quit or crash before the sign-out: the next launch, still signed in to it, doesn't take it away.
+    _ = try folders.prepare()
+    XCTAssertEqual(read("Dew.sqlite", in: ann.folder), "ann's", "never an account signed in here")
+    XCTAssertEqual(folders.loadRegistry()?.foldersToRemove, [ann.folderName], "still asked for")
+
+    // The sign-out's switch, Chromium still holding ann's profile: the folder goes, the website data waits.
+    ann.signedOut(byUser: true)
+    var switching = folders!
+    switching.websiteDataInUse = [ann.folderName]
+    var registry = try switching.prepare()
+    XCTAssertFalse(fm.fileExists(atPath: ann.folder.path))
+    XCTAssertNil(registry.folder(of: "ann"))
+    XCTAssertNil(registry.foldersToRemove)
+    XCTAssertEqual(registry.websiteDataToDelete, [ann.folderName])
+    XCTAssertEqual(registry.secretsToDelete, ["ann"])
+    let nobody = AccountData(folders: switching, folder: try switching.folderForLaunch(nil, registry: &registry))
+    XCTAssertNotEqual(nobody.folderName, ann.folderName)
+    switching.deleteRemoved()
+    XCTAssertFalse(switching.hasRemovedData)
+    XCTAssertEqual(read("\(ann.folderName)/Cookies", in: web), "ann's logins", "not while it may be loaded")
+
+    // The next launch deletes the rest; the app's Keychain deletions take the account off the list.
+    _ = try folders.prepare()
+    folders.deleteRemoved()
+    XCTAssertFalse(fm.fileExists(atPath: web.appendingPathComponent(ann.folderName).path))
+    XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("Left over").path), "never set aside")
+    folders.secretsDeleted(["ann"])
+    XCTAssertNil(folders.loadRegistry()?.secretsToDelete)
+  }
+
+  func testRemovingTakesTheFolderAwayInOneRenameSoAFileThatWontDeleteLeavesNoFolderAnAccountCouldOpen() throws {
+    let ann = try launch(session("dew_ann", cached: "ann"))
+    try write("Dew.sqlite", "ann's", in: ann.folder)
+    let locked = ann.folder.appendingPathComponent("locked.db")
+    try write("locked.db", "won't delete", in: ann.folder)
+    try fm.setAttributes([.immutable: true], ofItemAtPath: locked.path)
+    ann.signedOut(byUser: true)
+    let nobody = try launch(nil)
+    try folders.removeAccount(folderNamed: ann.folderName, openFolder: nobody.folderName)
+    let held = try XCTUnwrap(try fm.contentsOfDirectory(at: root.appendingPathComponent("Accounts/.Removed"), includingPropertiesForKeys: nil).first)
+    defer { try? fm.setAttributes([.immutable: false], ofItemAtPath: held.appendingPathComponent("locked.db").path) }
+    XCTAssertFalse(fm.fileExists(atPath: ann.folder.path), "nothing of it where it was")
+    XCTAssertNil(folders.loadRegistry()?.folder(named: ann.folderName))
+    folders.deleteRemoved()
+    XCTAssertTrue(folders.hasRemovedData, "what won't delete stays out of reach")
+
+    // A lost registry is rebuilt from the folders on disk: what's held isn't one of them, and nobody's opens as before.
+    try fm.removeItem(at: root.appendingPathComponent("Accounts/accounts.json"))
+    var rebuilt = try folders.prepare()
+    XCTAssertNil(rebuilt.folder(of: "ann"))
+    XCTAssertFalse(rebuilt.folders.contains { $0.name == ".Removed" })
+    XCTAssertEqual(try folders.folderForLaunch(nil, registry: &rebuilt).name, nobody.folderName)
+
+    // Once it can, the next try deletes it.
+    try fm.setAttributes([.immutable: false], ofItemAtPath: held.appendingPathComponent("locked.db").path)
+    folders.deleteRemoved()
+    XCTAssertFalse(folders.hasRemovedData)
+  }
+
   func testMachineSettingsAreReadWholeByDomainName() throws {
     // `AccountDataWiring` reads the Mac's settings by domain name: a `--settings-in-profile` file works as one.
     let path = root.appendingPathComponent("settings.plist").path
@@ -844,6 +1033,103 @@ final class AccountDataTests: XCTestCase {
     mac.set("dark", forKey: "preferredColorScheme")
     mac.synchronize()
     XCTAssertEqual(UserDefaults.standard.persistentDomain(forName: path)?["preferredColorScheme"] as? String, "dark")
+  }
+
+  func testTheRemoveQuestionReadsSyncFromTheAccountsOwnFolder() throws {
+    let ann = try launch(session("dew_ann", cached: "ann"))
+    ann.signedOut(byUser: true)
+    XCTAssertEqual(folders.storedSync(folderNamed: ann.folderName), StoredSync(), "nothing kept: sync off, nothing known")
+
+    let synced = Date(timeIntervalSince1970: 1_800_000_000)
+    let settings: [String: Any] = [SyncService.Keys.syncsWorkspaces: true, SyncService.Keys.syncsCookies: false,
+                                   SyncService.Keys.lastSync: synced.timeIntervalSince1970]
+    try PropertyListSerialization.data(fromPropertyList: settings, format: .binary, options: 0)
+      .write(to: ann.folder.appendingPathComponent(AccountDataFolders.settingsFileName))
+    let database = try AppDatabase.open(at: ann.folder.appendingPathComponent(AccountDataFolders.databaseFileName))
+    var keys = LiveSyncState.HistoryKeys()
+    keys.keyID = "key-1"
+    keys.recoveryMade = 1_800_000_000_000
+    keys.unsent = ["recovery"]
+    try database.writer.write { db in
+      for (k, pending) in [("a", "{}"), ("b", "{}"), ("c", nil)] {
+        try LiveRecordRow(key: k, base: nil, pending: pending, held: nil, unapplied: false, shown: nil).insert(db)
+      }
+      try LiveMetaRecord(key: LiveMetaRecord.historyKeys, value: String(decoding: try JSONEncoder().encode(keys), as: UTF8.self)).insert(db)
+    }
+    database.close()
+    XCTAssertEqual(folders.storedSync(folderNamed: ann.folderName),
+                   StoredSync(workspaces: true, lastSync: synced, unsentChanges: 2, sealedKeyID: "key-1", recoveryMade: nil),
+                   "a recovery code the server hasn't taken isn't a way back in yet")
+  }
+
+  func testTheRemoveQuestionSaysWhatSyncKeepsAndWhatReadingItAgainNeeds() {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let hourAgo = now.addingTimeInterval(-3600)
+    // (sync, words the sync line has)
+    let lines: [(StoredSync, [String])] = [
+      (StoredSync(), ["Sync is off", "only on this Mac."]),
+      (StoredSync(workspaces: true), ["hasn't finished yet", "only on this Mac for now."]),
+      (StoredSync(workspaces: true, cookies: true, lastSync: hourAgo, unsentChanges: 0), ["Sync is on. Last synced", "nothing left to sync"]),
+      (StoredSync(workspaces: true, lastSync: hourAgo, unsentChanges: 12), ["12 changes haven't synced"]),
+      (StoredSync(workspaces: true, lastSync: hourAgo), ["changes made after that are deleted"]),
+    ]
+    for (sync, words) in lines {
+      let line = RemoveFromMac.syncLine(sync, now: now)
+      for word in words { XCTAssertTrue(line.contains(word), "\(line) lacks \(word)") }
+      XCTAssertNil(RemoveFromMac.keyLine(sync, iCloudKeyID: nil), "not encrypted: nothing about a key")
+    }
+
+    let sealed = StoredSync(workspaces: true, lastSync: hourAgo, unsentChanges: 0, sealedKeyID: "k")
+    let withCode = StoredSync(workspaces: true, lastSync: hourAgo, unsentChanges: 0, sealedKeyID: "k", recoveryMade: hourAgo)
+    // (sync, iCloud Keychain's key id, words the key line has; nil: no key line)
+    let keys: [(StoredSync, String?, String?)] = [
+      (sealed, "k", nil),
+      (withCode, nil, "make sure you have your recovery code (made"),
+      (withCode, "another", "make sure you have your recovery code (made"),
+      (sealed, nil, "No recovery code was made"),
+      (sealed, "another", "No recovery code was made"),
+    ]
+    for (sync, iCloud, words) in keys {
+      let line = RemoveFromMac.keyLine(sync, iCloudKeyID: iCloud)
+      if let words {
+        XCTAssertTrue(line?.contains(words) == true, "\(String(describing: line)) lacks \(words)")
+        XCTAssertTrue(line?.contains("other device") == true || line?.contains("another device") == true,
+                      "never claims no other device has the key")
+      } else {
+        XCTAssertNil(line, "iCloud Keychain has the key: nothing to warn about")
+      }
+    }
+  }
+
+  func testRemovingAnAccountDeletesThisMacsSyncKeysNeverICloudKeychainsCopy() throws {
+    let keychain = FakeKeychain()
+    let store = KeychainSyncKeyStore(keychain: keychain)
+    let (ann, bob) = ("ANN", "BOB")
+    let old = SyncKey.random(account: ann)
+    try store.save(old, account: ann)
+    try store.setAside(old, account: ann)
+    try store.save(SyncKey.random(account: ann), account: ann)
+    try store.save(SyncKey.random(account: bob), account: bob)
+    // iCloud Keychain's copy, as the Mac app writes it.
+    keychain.seed([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: KeychainSyncKeyStore.service,
+                   kSecAttrAccount as String: ann, kSecAttrSynchronizable as String: true, kSecValueData as String: old.data])
+    store.deleteKeptOnlyHere(account: ann)
+    XCTAssertNil(try store.load(account: ann))
+    XCTAssertNil(try store.loadAside(account: ann, keyID: old.id))
+    XCTAssertNotNil(try store.load(account: bob), "another account's key stays")
+    XCTAssertTrue(keychain.items.contains { $0.attributes[kSecAttrAccount as String] as? String == ann
+      && $0.attributes[kSecAttrSynchronizable as String] as? Bool == true }, "iCloud Keychain's copy stays")
+
+    // Dev copies keep keys in files: the same.
+    let files = FileSyncKeyStore(directory: root)
+    try files.save(old, account: ann)
+    try files.setAside(old, account: ann)
+    try files.save(SyncKey.random(account: ann), account: ann)
+    try files.save(SyncKey.random(account: bob), account: bob)
+    files.deleteKeptOnlyHere(account: ann)
+    XCTAssertNil(try files.load(account: ann))
+    XCTAssertNil(try files.loadAside(account: ann, keyID: old.id))
+    XCTAssertNotNil(try files.load(account: bob))
   }
 }
 
@@ -1010,6 +1296,27 @@ final class DewAccountDataTests: XCTestCase {
     XCTAssertTrue(a.isSignedIn)
     XCTAssertEqual(a.token, "dew_x")
     XCTAssertNil(a.signedOutReason)
+  }
+
+  func testASignedInAccountIsKeptForTheSignInCardsListAndADeletedOneIsnt() async throws {
+    let data = try open(nil)
+    let a = account(store: MemoryDewTokenStore(), data: data)
+    serve(id: "ann", email: "ann@x.com", token: "dew_ann")
+    await signIn(a, email: "ann@x.com")
+    let ann = try XCTUnwrap(data.storedAccounts.first)
+    XCTAssertEqual(ann.accountID, "ann")
+    XCTAssertEqual(ann.name, "Someone", "the name the server gave")
+    XCTAssertEqual(ann.signInMethod, .email)
+    a.logOut()
+    XCTAssertNil(a.profile)
+    XCTAssertEqual(data.storedAccounts.map(\.name), ["Someone"], "still known after Log out")
+
+    serve(id: "ann", email: "ann@x.com", token: "dew_ann2")
+    await signIn(a, email: "ann@x.com")
+    transport.set("DELETE", "/v1/me", Response204.value)
+    try await a.deleteAccount()
+    XCTAssertFalse(a.isSignedIn)
+    XCTAssertEqual(data.storedAccounts, [], "a deleted account isn't one to sign back in to")
   }
 
   func testLogOutOpensNoAccountsDataAndAnEndedSessionKeepsTheCard() async throws {

@@ -187,6 +187,28 @@ final class AccountPasswordsTests: XCTestCase {
     }
   }
 
+  func testRemovingAnAccountFromThisMacDeletesOnlyItsLoginsKeptHere() throws {
+    for entitled in [true, false] {
+      let keychain = FakeKeychain()
+      keychain.entitled = entitled
+      let seed = try XCTUnwrap(OneTimeCodeSeed.parse("otpauth://totp/GitHub:octo?secret=JBSWY3DPEHPK3PXP&issuer=GitHub"))
+      let annHere = store(keychain, account: "ann"), annSynced = store(keychain, account: "ann", sync: true)
+      try annHere.save(host: "github.com", username: "octo", password: "here", label: "")
+      try annHere.saveOneTimeCode(seed, host: "github.com", username: "octo")
+      try annSynced.save(host: "gitlab.com", username: "octo", password: "synced", label: "")
+      try store(keychain, account: "bob").save(host: "github.com", username: "octo", password: "bob's", label: "")
+
+      XCTAssertEqual(try store(keychain, account: "ann").deleteItemsKeptOnlyHere(), entitled ? 1 : 2, "entitled: \(entitled)")
+      let ann = store(keychain, account: "ann")
+      XCTAssertNil(try ann.password(host: "github.com", username: "octo"), "the login only this Mac kept goes")
+      XCTAssertNil(try ann.oneTimeCode(host: "github.com", username: "octo"), "with its one-time code")
+      // In the login keychain nothing syncs, so everything of the account's goes; iCloud Keychain's copies stay.
+      XCTAssertEqual(try ann.password(host: "gitlab.com", username: "octo"), entitled ? "synced" : nil)
+      XCTAssertEqual(try store(keychain, account: "bob").password(host: "github.com", username: "octo"), "bob's", "another account's stays")
+      XCTAssertEqual(try store(keychain, account: nil).deleteItemsKeptOnlyHere(), 0, "no account: nothing")
+    }
+  }
+
   func testTheAccountsItemsStillSyncThroughICloud() throws {
     let keychain = FakeKeychain()
     try store(keychain, account: "ann", sync: true).save(host: "github.com", username: "octo", password: "pw", label: "")

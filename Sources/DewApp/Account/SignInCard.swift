@@ -53,6 +53,22 @@ final class SignInCard: NSView, NSTextFieldDelegate {
   private var cornerObservation: StateObservation?
   /// "Skip for now" under the email (or "Not now" when setup's Sync asked for an account): it comes in with the footer.
   private weak var skipRow: NSView?
+  /// The accounts whose data is on this Mac (`AccountData.storedAccounts`), the open data's own first: the welcome
+  /// shows them as a list (`SignInAccountList`) until "Use another account" (`showsOtherWays`).
+  private var storedAccounts: [AccountDataFolders.StoredAccount] = []
+  private var showsOtherWays = false
+  /// The row whose sign-in is under way (it spins; every row waits), until the sign-in ends.
+  private var busyFolder: String?
+  /// A Remove from this Mac under way: its row spins, and no row signs in or removes until it's done.
+  private var removingFolder: String?
+  private var wasWorking = false
+  private weak var accountList: SignInAccountList?
+  /// Remove from this Mac's question, over the card.
+  private var question: SignInQuestionLayer?
+  private var removeError: String?
+  /// The first-launch intro played on this card: its end stays the usual ways to sign in (design rule P4), never the
+  /// list.
+  private var introPlayed = false
 
   private var backend: DewBackend? { app.commandSystem?.env.backend }
   private var account: DewAccount? { backend?.account }
@@ -86,6 +102,8 @@ final class SignInCard: NSView, NSTextFieldDelegate {
     // Pointer action: sign-in-drop
     registerForDraggedTypes([.URL, .string])
     if case .failed = account?.signInStep { account?.resetSignIn() }
+    introPlayed = app.signInIntroModel != nil
+    loadStoredAccounts()
     observation = StateObservation(read: { [weak self] in
       guard let self, let account = self.account else { return }
       _ = account.signInStep
@@ -132,13 +150,19 @@ final class SignInCard: NSView, NSTextFieldDelegate {
     // Esc anywhere in the window, not only from a field's editor (the link step has no field): "Use a different email",
     // the link's Cancel, the name's Skip (each `.keyboardShortcut(.cancelAction)`).
     escMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-      guard let self, event.window === self.window, event.isEscapeKey, event.significantModifiers.isEmpty, self.cancelStep() else { return event }
-      return nil
+      // The question over the card takes its own keys (`PromptCard`).
+      guard let self, event.window === self.window, self.question == nil, event.significantModifiers.isEmpty else { return event }
+      if event.isEscapeKey { return self.cancelStep() ? nil : event }
+      return self.listKey(event) ? nil : event
     }
     introScope = SignInIntroScope(app: app) { [weak self] reveal, model in
       guard let self else { return }
       self.intro = reveal
       self.introModel = model
+      if model != nil, !self.introPlayed {
+        self.introPlayed = true
+        self.rebuild()
+      }
       self.applyIntro()
     }
   }
@@ -224,12 +248,20 @@ final class SignInCard: NSView, NSTextFieldDelegate {
                                                                           color: .secondaryLabelColor), 0)]))
       return
     }
+    // A sign-in from a row has ended (or never started): its row stops spinning.
+    if working { wasWorking = true } else if wasWorking {
+      wasWorking = false
+      busyFolder = nil
+    }
     switch account.signInStep {
     case .waitingForCode(let address): setColumn(key: "code \(address) \(account.isSubmittingCode) \(account.codeError ?? "") \(account.codeResent)", waiting(account, email: address))
     case .confirmLink(let address, _): setColumn(key: "link \(address)", confirmLink(account, email: address))
     case .askForName: setColumn(key: "name \(account.isSavingName) \(account.nameError ?? "")", askForName(account))
+    case _ where showsList:
+      setColumn(key: "accounts \(working) \(String(describing: account.signInStep)) \(providers.isWaitingForSafari) \(providers.appleWebView != nil) \(account.signedOutReason ?? "") \(busyFolder ?? "") \(removingFolder ?? "") \(storedAccounts.map(\.folderName)) \(removeError ?? "")",
+                accounts(account))
     default:
-      setColumn(key: "welcome \(working) \(String(describing: account.signInStep)) \(providers.isWaitingForSafari) \(providers.appleWebView != nil) \(account.signedOutReason ?? "") \(setupAsk ?? "")",
+      setColumn(key: "welcome \(working) \(String(describing: account.signInStep)) \(providers.isWaitingForSafari) \(providers.appleWebView != nil) \(account.signedOutReason ?? "") \(setupAsk ?? "") \(listAvailable)",
                 welcome(account))
     }
   }
@@ -274,6 +306,39 @@ final class SignInCard: NSView, NSTextFieldDelegate {
     // Setup's Sync asked for an account: what it's for instead of the welcome (no intro plays then).
     var rows: [SignInColumn.Row] = setupAsk.map { step("Sign in to Dew", $0) } ?? [.init(SignInWelcomeTitle(), 0)]
     rows += [.init(google, 26), .init(apple, 9), .init(SignInOrDivider(), 9 + 2), .init(field, 9 + 2)]
+    // From the list ("Use another account"): Back to it at the start of Skip's line.
+    var back: SignInLink?
+    if listAvailable {
+      back = SignInLink(title: "Back", size: SignInField.fontSize) { [weak self] in self?.backToList() }
+      back?.tagE2E("signin.backToAccounts")
+    }
+    rows += statusRows(account, back: back)
+    return SignInColumn(rows: rows)
+  }
+
+  /// The accounts on this Mac (`SignInAccountList`) under "welcome back", in the usual ways' place.
+  private func accounts(_ account: DewAccount) -> NSView {
+    let working = self.working
+    let open = app.accountData?.folderName
+    let list = SignInAccountList(accounts: storedAccounts, busy: busyFolder ?? removingFolder, enabled: !working && removingFolder == nil,
+                                 removable: { $0.folderName != open },
+                                 choose: { [weak self] in self?.choose($0, account: account) },
+                                 remove: { [weak self] in self?.askToRemove($0) },
+                                 another: { [weak self] in self?.useAnotherAccount() })
+    accountList = list
+    var rows: [SignInColumn.Row] = [.init(SignInWelcomeTitle(words: ["welcome", "back"]), 0), .init(list, 24)]
+    if let removeError {
+      rows.append(.init(SignInModalLabel(removeError, font: .systemFont(ofSize: 12.5), color: .alert).with { ViewAnchors.tag($0, "signin.removeError") },
+                        14, overlay: true))
+    }
+    rows += statusRows(account, back: nil)
+    return SignInColumn(rows: rows)
+  }
+
+  /// Under the ways to sign in (or the list), over the space below: what's under way, what went wrong or why the account
+  /// was signed out, with Skip for now at the line's end, and `back` at its start.
+  private func statusRows(_ account: DewAccount, back: SignInLink?) -> [SignInColumn.Row] {
+    var rows: [SignInColumn.Row] = []
     // What's under way, what went wrong, or why the account was signed out: 14 pt under the email (over the space below).
     let status: NSView?
     if providers.isWorking {
@@ -299,8 +364,11 @@ final class SignInCard: NSView, NSTextFieldDelegate {
     let underWay = providers.isWorking || account.signInStep == .working
     // Skip opens no account's data only (`AppServices.requiresSignIn`): an account's folder left open keeps the card.
     let canGoOn = setupAsk != nil || account.accountData?.ownerID == nil
-    if underWay || !canGoOn {
+    if underWay {
       if let status { rows.append(.init(status, 14, overlay: true)) }
+    } else if !canGoOn {
+      if let status { rows.append(.init(status, 14, overlay: true)) }
+      if let back { rows.append(.init(back, status == nil ? 16 : 8, overlay: true)) }
     } else {
       // Skip: straight into setup, signed out (the account is only for AI and Sync). Not now: AI and Sync off, and
       // setup goes on past Sync.
@@ -312,14 +380,154 @@ final class SignInCard: NSView, NSTextFieldDelegate {
         if asked { self.app.onboarding?.declineAccount() } else { self.app.services.signInSkipped = true }
       }
       link.tagE2E(asked ? "signin.notNow" : "signin.skip")
-      skipRow = link
-      if let status {
+      if let back {
+        if let status { rows.append(.init(status, 14, overlay: true)) }
+        let line = SignInStatusLinkRow(status: back, link: link)
+        skipRow = line
+        rows.append(.init(line, status == nil ? 16 : 8, overlay: true))
+      } else if let status {
+        skipRow = link
         rows.append(.init(SignInStatusLinkRow(status: status, link: link), 14, overlay: true))
       } else {
+        skipRow = link
         rows.append(.init(link, 16, overlay: true))
       }
     }
-    return SignInColumn(rows: rows)
+    return rows
+  }
+
+  // MARK: The accounts on this Mac
+
+  /// The list is there to go back to: accounts are stored here, no intro played, setup isn't asking for an account.
+  private var listAvailable: Bool { !storedAccounts.isEmpty && !introPlayed && setupAsk == nil }
+  private var showsList: Bool { listAvailable && !showsOtherWays }
+
+  private func loadStoredAccounts() {
+    guard let data = app.accountData else { return storedAccounts = [] }
+    let all = data.storedAccounts
+    // A session the server ended keeps its account's own data open under the card: that account first.
+    storedAccounts = all.filter { $0.folderName == data.folderName } + all.filter { $0.folderName != data.folderName }
+  }
+
+  /// A row: that account's sign-in, the way it last signed in, its address already chosen. Whatever account the
+  /// sign-in returns is what opens (`AccountData.place`).
+  private func choose(_ stored: AccountDataFolders.StoredAccount, account: DewAccount) {
+    guard !working, question == nil else { return }
+    removeError = nil
+    switch stored.signInMethod {
+    case .email?:
+      busyFolder = stored.folderName
+      email.value = stored.email
+      continueWithEmail(account)
+    case .google?:
+      busyFolder = stored.folderName
+      signInWithGoogle(account)
+    case .apple?:
+      busyFolder = stored.folderName
+      signInWithApple(account)
+    default:
+      // Not known how (a folder from before the list): the usual ways, the address filled in.
+      email.value = stored.email
+      showsOtherWays = true
+      rebuild()
+      DispatchQueue.main.async { [weak self] in self?.focus(self?.email) }
+    }
+    rebuild()
+  }
+
+  private func useAnotherAccount() {
+    guard !working else { return }
+    removeError = nil
+    email.value = ""
+    showsOtherWays = true
+    rebuild()
+  }
+
+  private func backToList() {
+    guard !working else { return }
+    providers.cancel()
+    if case .failed = account?.signInStep { account?.resetSignIn() }
+    showsOtherWays = false
+    rebuild()
+  }
+
+  /// ↑/↓ and Return in the list.
+  private func listKey(_ event: NSEvent) -> Bool {
+    // Not while a sign-in runs (Apple's page may be in the card, and takes the arrows) or a removal does.
+    guard intro.isComplete, columnKey.hasPrefix("accounts"), !working, applePage == nil, removingFolder == nil, let accountList else { return false }
+    switch event.keyCode {
+    case 125: accountList.moveKeyed(by: 1)
+    case 126: accountList.moveKeyed(by: -1)
+    case 36, 76: return accountList.pressKeyed()
+    default: return false
+    }
+    return true
+  }
+
+  /// Remove from this Mac (a row's ⋯): asked first, over the card.
+  private func askToRemove(_ stored: AccountDataFolders.StoredAccount) {
+    guard question == nil, !working, removingFolder == nil, let data = app.accountData, stored.folderName != data.folderName else { return }
+    // What the folder says about sync, and whether iCloud Keychain has the account's key (read only): the question warns
+    // when this Mac's copy, which Remove deletes, may be the only one.
+    let sync = data.folders.storedSync(folderNamed: stored.folderName)
+    var iCloudKeyID: String?
+    if sync.sealedKeyID != nil, let keys = syncKeyStore {
+      iCloudKeyID = (try? keys.loadSynced(account: SyncKey.account(userID: stored.accountID)))?.id
+    }
+    let card = PromptCard(app: app, title: RemoveFromMac.title, iconSpec: .symbol("trash.fill"), iconColor: .mildDanger,
+                          text: nil,
+                          buttons: [
+                            PromptCard.Button(title: "Cancel", role: .cancelAction, testID: "signin.removeCancel") { [weak self] in self?.dismissQuestion() },
+                            PromptCard.Button(title: "Remove", role: .mildDanger, testID: "signin.removeConfirm") { [weak self] in
+                              self?.remove(stored)
+                            },
+                          ],
+                          // The words as the card's content, which measures as it draws (`SignInQuestionText`): as its
+                          // text, a long question lost its last line.
+                          content: SignInQuestionText(RemoveFromMac.text(email: stored.email, sync: sync, iCloudKeyID: iCloudKeyID)),
+                          contentSpacing: 18, keyRowAlways: false, identifier: "modal.dialog")
+    let layer = SignInQuestionLayer(app: app, card: card) { [weak self] in self?.dismissQuestion() }
+    addSubview(layer, positioned: .below, relativeTo: welcomeButton)
+    question = layer
+    needsLayout = true
+  }
+
+  private func dismissQuestion() {
+    question?.removeFromSuperview()
+    question = nil
+  }
+
+  /// Where this launch keeps sync keys (`BackendWiring.syncKeyStore`): live sync's, or the same kind made for the card.
+  private var syncKeyStore: (any SyncKeyStore)? {
+    app.liveSync?.keyStore ?? (NSApp.delegate as? AppDelegate).map { AppDelegate.syncKeyStore(options: $0.options) }
+  }
+
+  /// Takes the account's folder away (`AccountDataFolders.removeAccount`: one rename, here), then deletes it, its
+  /// website data, its passwords kept only on this Mac and this Mac's copies of its sync key (never iCloud Keychain's;
+  /// `AccountDataRemoval`, off the main thread); the list loses the row once that's done.
+  private func remove(_ stored: AccountDataFolders.StoredAccount) {
+    dismissQuestion()
+    guard removingFolder == nil, let data = app.accountData else { return }
+    do {
+      try data.folders.removeAccount(folderNamed: stored.folderName, openFolder: data.folderName)
+    } catch {
+      AppDelegate.switchLog.error("account data not removed: \(String(describing: error), privacy: .public)")
+      removeError = "Couldn't remove \(stored.email). Try again."
+      rebuild()
+      return
+    }
+    removeError = nil
+    removingFolder = stored.folderName
+    rebuild()
+    let keys = syncKeyStore
+    Task { [weak self] in
+      await AccountDataRemoval.finish(data.folders, keys: keys)
+      guard let self else { return }
+      self.removingFolder = nil
+      self.loadStoredAccounts()
+      if self.storedAccounts.isEmpty { self.showsOtherWays = false }
+      self.rebuild()
+    }
   }
 
   /// Setup's Sync asked for an account (`AppServices.setupAsksSignIn`): what needs it, in one line.
@@ -450,6 +658,11 @@ final class SignInCard: NSView, NSTextFieldDelegate {
   /// The step's cancel button, pressed (Esc): false when the step has none, or it's greyed (the code being checked).
   private func cancelStep() -> Bool {
     guard intro.isComplete, let account else { return false }
+    // "Use another account": Esc goes back to the list (not while a sign-in is under way: its Cancel is there).
+    if showsOtherWays, listAvailable, !working, columnKey.hasPrefix("welcome") {
+      backToList()
+      return true
+    }
     switch account.signInStep {
     case .waitingForCode:
       guard !account.isSubmittingCode else { return false }
@@ -611,6 +824,7 @@ final class SignInCard: NSView, NSTextFieldDelegate {
       applePage = nil
     }
     preview.isHidden = applePage != nil
+    question?.frame = bounds
     applyIntro()
   }
 }
@@ -933,13 +1147,16 @@ final class SignInWelcomeTitle: NSView, ListRow {
   private let size: CGFloat = 50
   private var reveal = SignInCardReveal.shown
   private var lineHeight: CGFloat = 0
+  /// The two lines: "welcome home" (the intro's), or "welcome back" over the accounts on this Mac.
+  private let words: [String]
 
-  override init(frame: NSRect) {
-    super.init(frame: frame)
+  init(words: [String] = ["welcome", "home"]) {
+    self.words = words
+    super.init(frame: .zero)
     wantsLayer = true
     let font = DewFont.display(size, weight: .bold)  // text-size: welcome's hero (50), fixed
     // The lines keep the font's own height, with no extra spacing.
-    label.attributedStringValue = NSAttributedString(string: "welcome\nhome", attributes: [.font: font, .foregroundColor: NSColor.labelColor])
+    label.attributedStringValue = NSAttributedString(string: words.joined(separator: "\n"), attributes: [.font: font, .foregroundColor: NSColor.labelColor])
     label.maximumNumberOfLines = 2
     label.isHidden = true
     addSubview(label)
@@ -953,7 +1170,7 @@ final class SignInWelcomeTitle: NSView, ListRow {
       strokes.append(s)
     }
     setAccessibilityElement(true)
-    setAccessibilityLabel("welcome home")
+    setAccessibilityLabel(words.joined(separator: " "))
   }
 
   @available(*, unavailable)
@@ -986,7 +1203,7 @@ final class SignInWelcomeTitle: NSView, ListRow {
     lineHeight = NSLayoutManager().defaultLineHeight(for: font)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    for (k, word) in ["welcome", "home"].enumerated() {
+    for (k, word) in words.enumerated() {
       lines[k].set(word, font: font, baseline: font.ascender)
       lines[k].layer.anchorPoint = .zero
       lines[k].layer.bounds = CGRect(x: 0, y: 0, width: lines[k].width, height: lineHeight)
@@ -1010,7 +1227,7 @@ final class SignInWelcomeTitle: NSView, ListRow {
   }
 
   private func applyIntro() {
-    guard strokeRest.count == strokes.count, lines[0].letters.count == 7 else { return }
+    guard strokeRest.count == strokes.count, lines[0].letters.count == words[0].count else { return }
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
     let text = NSColor.labelColor.cgColor(in: appearance)
@@ -1504,7 +1721,8 @@ final class SignInStatusLinkRow: NSView, ListRow {
 
   override func layout() {
     super.layout()
-    let w = statusWidth
+    // A link at the line's start (Back) keeps its own width: only the words take its clicks.
+    let w = status is SignInLink ? min(statusWidth, status.fittingSize.width) : statusWidth
     status.frame = CGRect(x: 0, y: 0, width: w, height: statusHeight(w))
     let l = link.fittingSize
     link.frame = CGRect(x: bounds.width - l.width, y: 0, width: l.width, height: link.height(width: l.width))

@@ -21,6 +21,11 @@ public struct LiveMetaRecord: Codable, Sendable, Equatable, FetchableRecord, Per
   public var key: String
   public var value: String?
 
+  public init(key: String, value: String?) {
+    self.key = key
+    self.value = value
+  }
+
   public static let account = "account"
   public static let epoch = "epoch"
   public static let cursor = "cursor"
