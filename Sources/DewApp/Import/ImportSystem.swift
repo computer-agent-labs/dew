@@ -1,6 +1,7 @@
 import AppKit
-import Observation
 import DewCore
+import LocalAuthentication
+import Observation
 
 /// "Import from other browsers":
 /// the browser grid, the "Import from {Browser}" step with its profile / data-type options, the macOS permissions it
@@ -730,6 +731,26 @@ final class ImportSystem {
       return "Dew needs SigmaOS's data to import it. Try again: choose **Authorize**, then **Allow** if your Mac asks. Or let Dew in from System Settings › Privacy & Security."
     }
     return "Dew needs \(browser.appName)'s folder to import. Try again and choose **Authorize**, or let Dew read it in System Settings › Privacy & Security › Files & Folders."
+  }
+
+  /// Whether this Mac can take Touch ID now (a sensor or a Touch ID keyboard, and a laptop's lid open). SigmaOS's
+  /// passwords ask for it then, else for the password the Mac unlocks with, and the copy says which. Tests swap it.
+  nonisolated(unsafe) static var canUseTouchID: @Sendable () -> Bool = {
+    LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+  }
+
+  /// The heads-up before SigmaOS's passwords (`ImportPermission.touchID`): Touch ID, or the Mac's password without it.
+  nonisolated static func touchIDHeadsUp() -> (icon: String, title: String, detail: String) {
+    canUseTouchID() ? ("touchid", "Your Mac will ask for Touch ID", "Or the password you unlock it with, for your passwords.")
+      : ("key.fill", "Your Mac will ask for your password", "The one you unlock it with.")
+  }
+
+  /// The button while macOS asks before SigmaOS's passwords.
+  nonisolated static func touchIDWaitTitle() -> String { canUseTouchID() ? "Waiting for Touch ID" : "Waiting" }
+
+  /// What was cancelled when SigmaOS's passwords didn't come in: Touch ID, or the Mac's password without it.
+  nonisolated static func touchIDCancelled() -> String {
+    canUseTouchID() ? "Touch ID was cancelled" : "your Mac's password prompt was cancelled"
   }
 
   /// The heads-up before the folder's Authorize panel. SigmaOS's container is another app's data: before macOS 27, macOS
@@ -1583,7 +1604,7 @@ struct ImportProblem: Equatable {
     let names = ListFormatter.localizedString(byJoining: kinds.map { $0.title.lowercased() })
     let what = names.isEmpty ? "Nothing" : names.prefix(1).uppercased() + names.dropFirst()
     switch kind {
-    case .keychainDeclined where browser == .sigmaOS: return "\(what) weren't imported: Touch ID was cancelled."
+    case .keychainDeclined where browser == .sigmaOS: return "\(what) weren't imported: \(ImportSystem.touchIDCancelled())."
     case .keychainDeclined: return "\(what) weren't imported: the Keychain prompt was declined."
     case .browserDataDenied: return "\(what) weren't imported: Dew needs \((browser ?? .chrome).appName)'s folder."
     case .fullDiskAccessNeeded: return "\(what) weren't imported: Dew needs Full Disk Access."
@@ -1663,7 +1684,7 @@ struct ImportProblem: Equatable {
     } else if !keychain.isEmpty, browser == .sigmaOS {
       // SigmaOS's passwords: Dew's own Touch ID prompt, not the Keychain's.
       self.init(kind: .keychainDeclined, kinds: keychain, canContinueWithout: anySucceeded, browser: browser,
-                message: "Your \(names(keychain)) weren't brought over: Touch ID was cancelled. Try again, or go on without them.")
+                message: "Your \(names(keychain)) weren't brought over: \(ImportSystem.touchIDCancelled()). Try again, or go on without them.")
     } else if !keychain.isEmpty {
       self.init(kind: .keychainDeclined, kinds: keychain, canContinueWithout: landed,
                 message: landed

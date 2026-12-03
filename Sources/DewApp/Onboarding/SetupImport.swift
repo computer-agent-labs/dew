@@ -118,8 +118,9 @@ enum SetupImport {
   }
 
   /// SigmaOS's workspaces as they land (one tick for them all, as Arc's spaces: `session`), its pinned pages and Side
-  /// Pages (only with some), then its tags, which become Shelves (`bookmarks`). Counted from its store before
-  /// (`BrowserImportScan.sigmaOS`), from the result after.
+  /// Pages, then its tags, which become Shelves (`bookmarks`). Counted from its store before (`BrowserImportScan.sigmaOS`),
+  /// from the result after. Every row shows from the start, so none moves once the store is read: Side Pages it has none
+  /// of shows "–" in place of its count.
   static func sigmaOSRows(_ flow: ImportFlow, landed: (Int, ImportDataType) -> String?) -> [SetupImportRow] {
     let summary = flow.summary
     let counts = flow.scan?.sigmaOS
@@ -131,10 +132,8 @@ enum SetupImport {
       SetupImportRow(id: "pinned", types: [.session], symbol: "dew.pin.fill", title: "Pinned pages",
                      count: landed(summary?.pinnedPages ?? 0, .session) ?? counts.map { format($0.pinnedPages) }, target: .pinnedPages),
     ]
-    if let sidePages, sidePages > 0 {
-      rows.append(SetupImportRow(id: "splits", types: [.session], symbol: "rectangle.split.2x1.fill", title: "Side Pages",
-                                 count: format(sidePages)))
-    }
+    rows.append(SetupImportRow(id: "splits", types: [.session], symbol: "rectangle.split.2x1.fill", title: "Side Pages",
+                               count: sidePages.map { $0 > 0 ? format($0) : "–" }))
     rows.append(SetupImportRow(id: "tags", types: [.bookmarks], symbol: "tag.fill", title: "Tags", landsAs: "Shelves",
                                count: landed(summary?.shelves ?? 0, .bookmarks) ?? counts.map { format($0.tags) }))
     return rows

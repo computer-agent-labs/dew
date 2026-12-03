@@ -1623,6 +1623,8 @@ extension DewAccountSuites {
       ], tags: [LegacyTag(id: tag, name: "Dew E2E tag", color: "blue")])
       var asked: [String] = []
       var touchID = 0
+      var whileRunning: (rows: [String], waitTitle: String, headsUp: String)?
+      let canUseTouchID = ImportSystem.canUseTouchID
       let saved = (importer.authorizeFolder, importer.readSigmaOS, importer.countSigmaOSPasswords, importer.bringOverSigmaOSPasswords)
       let offerShown = app.defaults.object(forKey: SigmaOSOffer.shownDefaultsKey)
       let folderRead = importer.defaults.object(forKey: SigmaOSFolderAccess.readKey)
@@ -1631,6 +1633,7 @@ extension DewAccountSuites {
         app.onboarding = nil
         (importer.authorizeFolder, importer.readSigmaOS, importer.countSigmaOSPasswords, importer.bringOverSigmaOSPasswords) = saved
         importer.treatsFixtureHomeAsProtected = false
+        ImportSystem.canUseTouchID = canUseTouchID
         app.defaults.set(offerShown, forKey: SigmaOSOffer.shownDefaultsKey)
         importer.defaults.set(folderRead, forKey: SigmaOSFolderAccess.readKey)
         _ = app.library.removeShelfItems(app.library.shelves.filter { $0.title == "Dew E2E tag" }.map(\.id))
@@ -1641,6 +1644,8 @@ extension DewAccountSuites {
       // Never read here: SigmaOS's folder isn't listed at the pick.
       SigmaOSFolderAccess.noteRefused(in: importer.defaults)
       importer.treatsFixtureHomeAsProtected = true
+      // A Mac without Touch ID now (a Mac mini, or a laptop's lid closed): macOS asks for the Mac's password instead.
+      ImportSystem.canUseTouchID = { false }
       // Authorize lets Dew list the folder from then on.
       importer.authorizeFolder = { folder, _ in
         asked.append(folder.standardizedFileURL.path)
@@ -1666,7 +1671,8 @@ extension DewAccountSuites {
       importer.countSigmaOSPasswords = { 2 }
       importer.bringOverSigmaOSPasswords = {
         touchID += 1
-        try? await shot("setup-sigmaos-touchid")
+        whileRunning = (setup.importRows.map(\.id), ImportSystem.touchIDWaitTitle(), ImportSystem.touchIDHeadsUp().title)
+        try? await shot("setup-sigmaos-password")
         return .brought(2)
       }
       try await ctx.env.ensureForeground(w)
@@ -1686,7 +1692,9 @@ extension DewAccountSuites {
       ctx.expectEqual(flow.access, .needsBrowserData, "SigmaOS's folder is asked for at Bring it over")
       await setup.showWhatComesOver()
       ctx.expect(asked.isEmpty && flow.sigmaOS == nil, "nothing of SigmaOS read before Bring it over")
-      ctx.expectEqual(setup.importRows.map(\.id), ["workspaces", "pinned", "tags", "passwords", "history"], "its rows before the count")
+      let rows = ["workspaces", "pinned", "splits", "tags", "passwords", "history"]
+      ctx.expectEqual(setup.importRows.map(\.id), rows, "its rows before the count: Side Pages too, so none moves once read")
+      ctx.expect(setup.importRows.allSatisfy { $0.count == nil }, "no counts before the read")
       ctx.expectEqual(flow.upcomingPrompts, [.browserData, .touchID], "the folder first, then Touch ID for the passwords")
       _ = try await ctx.visibleControl("setup.importHeadsUp", in: w, "the heads-up")
       try await shot("setup-sigmaos-heads-up")
@@ -1695,13 +1703,16 @@ extension DewAccountSuites {
       try await ctx.waitUntil("brought over", timeout: 30) { setup.model.importStage == .done && flow.stage != .importing }
       ctx.expectEqual(asked, [data.standardizedFileURL.path], "one Authorize panel, on SigmaOS's Data folder")
       ctx.expectEqual(touchID, 1, "Touch ID once, for the passwords")
+      ctx.expectEqual(whileRunning?.rows, rows, "the same rows while it runs")
+      ctx.expectEqual(whileRunning?.waitTitle, "Waiting", "no Touch ID: the button says only Waiting")
+      ctx.expectEqual(whileRunning?.headsUp, "Your Mac will ask for your password", "no Touch ID: the Mac's password")
       let summary = try ctx.unwrap(flow.summary, "what came over")
       ctx.expectEqual([summary.workspaces, summary.pinnedPages, summary.sidePages, summary.shelves, summary.historyItems, summary.passwords],
                       [2, 1, 1, 1, 2, 2], "every row came over")
       ctx.expect(flow.problem == nil, "nothing left out", "\(String(describing: flow.problem))")
       ctx.expect(app.library.workspaces.contains { $0.title == "Dew E2E Work" }, "its workspace is in the sidebar's list")
       ctx.expect(app.library.shelves.contains { $0.title == "Dew E2E tag" }, "its tag is a shelf")
-      ctx.expectEqual(setup.importRows.map(\.id), ["workspaces", "pinned", "splits", "tags", "passwords", "history"], "Side Pages once there are some")
+      ctx.expectEqual(setup.importRows.map(\.id), rows, "the same rows once in")
       ctx.expect(setup.settledSigmaOS, "setup settled SigmaOS: no offer after it")
       _ = try await ctx.visibleControl("setup.page.import.what", in: w, "All moved in")
       try await shot("setup-sigmaos-done")
@@ -1719,6 +1730,10 @@ extension DewAccountSuites {
       try await shot("import-sigmaos-chooser")
       importer.dismiss()
       await ctx.sleep(0.5)
+      // With Touch ID: its heads-up says so.
+      ImportSystem.canUseTouchID = { true }
+      ctx.expectEqual(ImportSystem.touchIDHeadsUp().title, "Your Mac will ask for Touch ID", "Touch ID's heads-up")
+      ctx.expectEqual(ImportSystem.touchIDWaitTitle(), "Waiting for Touch ID", "and its button")
       importer.presentImport(browser: .sigmaOS)
       try await ctx.waitUntil("SigmaOS's page, counted", timeout: 10) {
         importer.currentFlow.map {

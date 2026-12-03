@@ -384,7 +384,8 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
         return .init(icon: "key.fill", title: "Your Mac will ask for your password", detail: "The one you unlock it with. Then click **Allow**.",
                      e2e: "import.headsUp")
       case .touchID:
-        return .init(icon: "touchid", title: "Your Mac will ask for Touch ID", detail: "Or the password you unlock it with, for your passwords.",
+        let headsUp = ImportSystem.touchIDHeadsUp()
+        return .init(icon: headsUp.icon, title: headsUp.title, detail: headsUp.detail,
                      e2e: "import.headsUp")
       case .browserData:
         return .init(icon: "lock.fill", title: "Let Dew read \(browser.displayName)’s data", detail: ImportSystem.browserDataHeadsUp(browser),
@@ -438,7 +439,7 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
       let progress = flow.progress
       let title = progress?.phase == .saving ? "Putting it in place"
         : progress?.phase == .waitingForKeychain ? "Waiting for your password"
-        : progress?.phase == .waitingForTouchID ? "Waiting for Touch ID"
+        : progress?.phase == .waitingForTouchID ? ImportSystem.touchIDWaitTitle()
         : progress == nil ? "Checking with your Mac"
         : "Bringing it over"
       return .init(title: title, progress: progress?.fraction ?? 0, disabled: false, start: false)

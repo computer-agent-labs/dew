@@ -1036,7 +1036,7 @@ private final class ImportWhatColumn: SetupPageColumn {
     case .importing:
       let progress = flow?.progress
       let title = progress?.phase == .saving ? "Putting it in place" : progress?.phase == .waitingForKeychain ? "Waiting for your password"
-        : progress?.phase == .waitingForTouchID ? "Waiting for Touch ID"
+        : progress?.phase == .waitingForTouchID ? ImportSystem.touchIDWaitTitle()
         : progress == nil ? "Checking with your Mac" : "Bringing it over"
       return (title, progress?.fraction ?? 0, {})
     case .pick, .profiles, .what:
@@ -1102,7 +1102,8 @@ private final class ImportWhatColumn: SetupPageColumn {
         return Callout(icon: "key.fill", title: "Your Mac will ask for your password", detail: "The one you unlock it with. Then click **Allow**.",
                        e2e: "setup.importHeadsUp")
       case .touchID:
-        return Callout(icon: "touchid", title: "Your Mac will ask for Touch ID", detail: "Or the password you unlock it with, for your passwords.",
+        let headsUp = ImportSystem.touchIDHeadsUp()
+        return Callout(icon: headsUp.icon, title: headsUp.title, detail: headsUp.detail,
                        e2e: "setup.importHeadsUp")
       case .browserData:
         // The folder's open panel (Authorize); SigmaOS before macOS 27 may add macOS's own ask. Files & Folders only after a
