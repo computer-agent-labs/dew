@@ -1,3 +1,20 @@
+Dew patch 0057: DevTools docks in the inspected page's own window, as in Chrome.
+
+Update (after the first shipped version): DevTools docked there now gets the
+keys it passes on and its right-click menu. Its unhandled keys (⌘C, ⌘V, ⌘X,
+⌘A, ⌘Z) go to the inspected page's delegate, which offers them to the
+embedder's key handler, without Chrome forwarding DevTools' own key back to
+it; its context menu borrows the inspected page's browser-window widget and
+leaves out the items the embedder removes from every page's menu. Export
+dew_devtools_docked_keys_v1 (1) says an engine has this.
+
+It also adds a per-page "never dock" mark. dew_devtools_own_window_v1(browser
+id, own) in browser_host_base.cc marks a page's WebContents (or clears the
+mark); DevToolsWindow::Create leaves a marked page out of the docking above,
+so every way of opening its DevTools (Chrome's commands, right-click >
+Inspect) gives a window of its own, with no Dock side row, as Chrome's pop-up
+windows do. The embedder marks its sign-in pop-ups' pages.
+
 diff --git a/cef/libcef/browser/browser_host_base.cc b/cef/libcef/browser/browser_host_base.cc
 index dcd33e2..a47b5ab 100644
 --- a/cef/libcef/browser/browser_host_base.cc
@@ -55,6 +72,31 @@ index dcd33e2..a47b5ab 100644
  }
  
  bool CefBrowserHostBase::SendDevToolsMessage(const void* message,
+@@ -1855,3 +1873,24 @@
+   }
+   return false;
+ }
++
++// Dew (patch 0057): defined in chrome/browser/devtools/devtools_window.cc.
++void DewSetDevToolsOwnWindow(content::WebContents* contents, bool own_window);
++
++// Dew (patch 0057): the embedder calls this on the UI thread for the page
++// |browser_id| names. |own_window| != 0 marks the page: DevTools opened for it
++// afterwards is a window of its own and never docks in the page's window
++// (Chrome's rule for a pop-up window); 0 clears the mark. A DevTools already
++// open keeps what it had. Returns 1 once the mark is set or cleared, 0 for a
++// browser the engine doesn't know: a symbol that is found is how the embedder
++// knows the engine has it.
++extern "C" __attribute__((visibility("default"))) int
++dew_devtools_own_window_v1(int browser_id, int own_window) {
++  content::WebContents* contents =
++      browser_id > 0 ? DewPageContents(browser_id) : nullptr;
++  if (!contents) {
++    return 0;
++  }
++  DewSetDevToolsOwnWindow(contents, own_window != 0);
++  return 1;
++}
 diff --git a/cef/libcef/browser/browser_info_manager.cc b/cef/libcef/browser/browser_info_manager.cc
 index 0ad39d1..bb98b3e 100644
 --- a/cef/libcef/browser/browser_info_manager.cc
@@ -120,7 +162,6 @@ index fe9cad5..9a1f2ea 100644
  
  void CefDevToolsWindowRunner::CloseDevTools() {
 diff --git a/chrome/browser/devtools/devtools_window.cc b/chrome/browser/devtools/devtools_window.cc
-index ba77837..807cc32 100644
 --- a/chrome/browser/devtools/devtools_window.cc
 +++ b/chrome/browser/devtools/devtools_window.cc
 @@ -5,6 +5,7 @@
@@ -139,7 +180,7 @@ index ba77837..807cc32 100644
  #include "chrome/browser/ui/browser.h"
  #endif
  
-@@ -146,6 +148,14 @@ using content::WebContents;
+@@ -146,6 +148,21 @@
  
  namespace {
  
@@ -151,10 +192,17 @@ index ba77837..807cc32 100644
 +// behaviour (never docked), and other embedders, are unchanged.
 +std::atomic<bool> g_dew_devtools_dock{false};
 +
++// Dew (patch 0057): the mark dew_devtools_own_window_v1() puts on a page's
++// WebContents (browser_host_base.cc). A marked page's DevTools never docks,
++// as Chrome's never does in a pop-up window: it opens in a window of its own,
++// with no Dock side row, and the profile's dock side stays as it is.
++const char kDewDevToolsOwnWindowKey[] = "dew_devtools_own_window";
++struct DewDevToolsOwnWindowMark : public base::SupportsUserData::Data {};
++
  typedef std::vector<DevToolsWindow*> DevToolsWindows;
  DevToolsWindows& GetDevToolsWindowInstances() {
    static base::NoDestructor<DevToolsWindows> instances;
-@@ -1428,12 +1438,30 @@ DevToolsWindow* DevToolsWindow::Create(
+@@ -1428,12 +1445,33 @@
  #endif  // BUILDFLAG(IS_MAC)
      DevtoolsUIController* devtools_ui_controller =
          browser ? DevtoolsUIController::From(browser) : nullptr;
@@ -166,13 +214,16 @@ index ba77837..807cc32 100644
 +    // container and DevTools view. Only one the embedder hosts (Views-hosted:
 +    // its pages and the pop-ups it adopts); a window Chrome made itself
 +    // (an extension's tabs.create, its pop-ups) keeps DevTools in a window of
-+    // its own, as the embedder shows only that window's page.
++    // its own, as the embedder shows only that window's page. Nor a page the
++    // embedder marked (dew_devtools_own_window_v1: its sign-in pop-ups), whose
++    // DevTools is a window of its own, as Chrome's is for a pop-up window.
 +    const bool dew_dock =
 +        g_dew_devtools_dock.load(std::memory_order_relaxed) && browser &&
 +        browser->cef_delegate() && browser->cef_delegate()->IsViewsHosted() &&
 +        devtools_ui_controller &&
 +        (browser->GetType() == BrowserWindowInterface::TYPE_NORMAL ||
-+         browser->GetType() == BrowserWindowInterface::TYPE_POPUP);
++         browser->GetType() == BrowserWindowInterface::TYPE_POPUP) &&
++        !inspected_web_contents->GetUserData(kDewDevToolsOwnWindowKey);
 +#else
 +    const bool dew_dock = false;
 +#endif
@@ -187,7 +238,17 @@ index ba77837..807cc32 100644
        // Don't dock DevTools for CEF-managed browsers.
        can_dock = false;
      }
-@@ -2438,3 +2466,20 @@ void DevToolsWindow::AttachToBrowser(BrowserWindowInterface* browser) {
+@@ -2235,6 +2273,9 @@
+ 
+ bool DevToolsWindow::ForwardKeyboardEvent(
+     const input::NativeWebKeyboardEvent& event) {
++  if (dew_offering_own_key_) {
++    return false;  // Dew (patch 0057): DevTools' own key, not the page's.
++  }
+   return event_forwarder_->ForwardEvent(event);
+ }
+ 
+@@ -2438,3 +2479,32 @@
    tab_list->InsertWebContentsAt(0, std::move(owned_web_contents), false,
                                  std::nullopt);
  }
@@ -208,3 +269,237 @@ index ba77837..807cc32 100644
 +  g_dew_devtools_dock.store(enable != 0, std::memory_order_relaxed);
 +  return 1;
 +}
++
++// Dew (patch 0057): marks `contents` (or clears the mark) so that DevTools
++// opened for it afterwards is a window of its own, never docked. Called from
++// dew_devtools_own_window_v1 (browser_host_base.cc), UI thread only.
++void DewSetDevToolsOwnWindow(content::WebContents* contents, bool own_window) {
++  if (own_window) {
++    contents->SetUserData(kDewDevToolsOwnWindowKey,
++                          std::make_unique<DewDevToolsOwnWindowMark>());
++  } else {
++    contents->RemoveUserData(kDewDevToolsOwnWindowKey);
++  }
++}
+diff --git a/chrome/browser/devtools/devtools_window.h b/chrome/browser/devtools/devtools_window.h
+--- a/chrome/browser/devtools/devtools_window.h
++++ b/chrome/browser/devtools/devtools_window.h
+@@ -583,6 +583,10 @@
+   // When DevToolsWindow is docked, it owns main_web_contents_. When it isn't
+   // docked, the tab strip model owns the main_web_contents_.
+   bool is_docked_;
++  // Dew (patch 0057): set while a key DevTools docked in the embedder's window
++  // passed on is offered to the inspected page's delegate; it's DevTools' own
++  // key, so ForwardKeyboardEvent doesn't send it back to DevTools.
++  bool dew_offering_own_key_ = false;
+   class OwnedMainWebContents;
+   std::unique_ptr<OwnedMainWebContents> owned_main_web_contents_;
+ 
+diff --git a/chrome/browser/devtools/devtools_window_views.cc b/chrome/browser/devtools/devtools_window_views.cc
+--- a/chrome/browser/devtools/devtools_window_views.cc
++++ b/chrome/browser/devtools/devtools_window_views.cc
+@@ -2,6 +2,8 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++#include "base/auto_reset.h"
++#include "cef/libcef/features/features.h"
+ #include "chrome/browser/devtools/devtools_ui_controller.h"
+ #include "chrome/browser/devtools/devtools_window.h"
+ #include "chrome/browser/ui/browser_window.h"
+@@ -14,6 +16,7 @@
+ #include "components/web_modal/web_contents_modal_dialog_manager.h"
+ #include "content/public/browser/keyboard_event_processing_result.h"
+ #include "content/public/browser/render_process_host.h"
++#include "content/public/browser/web_contents_delegate.h"
+ #include "printing/buildflags/buildflags.h"
+ 
+ #if BUILDFLAG(ENABLE_PRINT_PREVIEW)
+@@ -22,6 +25,12 @@
+ 
+ using content::WebContents;
+ 
++#if BUILDFLAG(ENABLE_CEF)
++// Dew (patch 0057, devtools_window.cc): whether DevTools may dock in an
++// embedder-hosted page's window.
++bool DewDevToolsDockEnabled();
++#endif
++
+ // static
+ void DevToolsWindow::ToggleDevToolsWindow(BrowserWindowInterface* browser,
+                                           const DevToolsToggleAction& action,
+@@ -94,6 +103,26 @@
+     // Do not navigate back in history on Windows (http://crbug.com/40529649).
+     return true;
+   }
++#if BUILDFLAG(ENABLE_CEF)
++  // Dew (patch 0057): docked DevTools sits in the embedder's own
++  // window, which has no views host, so the inspected browser window's
++  // handler below can't re-dispatch the key to the main menu, and ⌘C / ⌘V /
++  // ⌘X / ⌘A / ⌘Z did nothing (on the Mac, Blink leaves them to the Edit
++  // menu). Hand the key to the inspected page's own delegate instead: CEF's,
++  // which offers it to the embedder's keyboard handler for that page (the
++  // embedder sends a ⌘ key to its menus and shortcuts) and then runs Chrome's
++  // BrowserWebContentsDelegate::HandleKeyboardEvent: the page's DevTools
++  // first, then the inspected browser window, as below. This key is DevTools'
++  // own, so ForwardKeyboardEvent skips it while dew_offering_own_key_ is set.
++  if (is_docked_ && DewDevToolsDockEnabled()) {
++    if (WebContents* inspected = GetInspectedWebContents()) {
++      if (content::WebContentsDelegate* delegate = inspected->GetDelegate()) {
++        base::AutoReset<bool> own_key(&dew_offering_own_key_, true);
++        return delegate->HandleKeyboardEvent(inspected, event);
++      }
++    }
++  }
++#endif
+   BrowserWindow* inspected_window = GetInspectedBrowserWindow();
+   return inspected_window && inspected_window->HandleKeyboardEvent(event);
+ }
+@@ -157,3 +186,13 @@
+         GlobalBrowserCollection::GetInstance());
+   }
+ }
++
++#if BUILDFLAG(ENABLE_CEF)
++// Dew (patch 0057): 1, this engine gives DevTools docked in the embedder's
++// window the keys it passes on (to the embedder's key handler) and its
++// right-click menu.
++extern "C" __attribute__((visibility("default"))) int
++dew_devtools_docked_keys_v1() {
++  return 1;
++}
++#endif
+diff --git a/chrome/browser/ui/cocoa/renderer_context_menu/render_view_context_menu_mac_cocoa.mm b/chrome/browser/ui/cocoa/renderer_context_menu/render_view_context_menu_mac_cocoa.mm
+--- a/chrome/browser/ui/cocoa/renderer_context_menu/render_view_context_menu_mac_cocoa.mm
++++ b/chrome/browser/ui/cocoa/renderer_context_menu/render_view_context_menu_mac_cocoa.mm
+@@ -14,6 +14,12 @@
+ #include "base/strings/sys_string_conversions.h"
+ #include "base/task/current_thread.h"
+ #include "chrome/browser/headless/headless_mode_util.h"
++#include "cef/libcef/features/features.h"
++#include "chrome/app/chrome_command_ids.h"
++#include "chrome/browser/devtools/devtools_window.h"
++#include "chrome/browser/ui/browser_window.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+ #import "components/remote_cocoa/app_shim/menu_controller_cocoa_delegate_impl.h"
+ #include "content/public/browser/web_contents.h"
+ #include "ui/base/cocoa/menu_utils.h"
+@@ -54,6 +60,83 @@
+ 
+ }  // namespace
+ 
++#if BUILDFLAG(ENABLE_CEF)
++// Dew (patch 0057, devtools_window.cc): whether DevTools may dock in an
++// embedder-hosted page's window.
++bool DewDevToolsDockEnabled();
++
++namespace {
++
++// Dew (patch 0057): the items the embedder removes from every page's menu
++// (its CEF context-menu handler's list), as they open Chrome's own tabs,
++// windows or UI, which it doesn't host. Docked DevTools' menu never reaches
++// that handler, so they go here. Then no leading, trailing or doubled
++// separators.
++void DewRemoveEmbedderUnsupportedItems(ui::SimpleMenuModel* model) {
++  static const int kIds[] = {
++      IDC_CONTENT_CONTEXT_OPENLINKNEWTAB,
++      IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW,
++      IDC_CONTENT_CONTEXT_OPENLINKOFFTHERECORD,
++      IDC_CONTENT_CONTEXT_OPENLINKINPROFILE,
++      IDC_CONTENT_CONTEXT_OPENLINKBOOKMARKAPP,
++      IDC_CONTENT_CONTEXT_OPENLINKSPLITVIEW,
++      IDC_CONTENT_CONTEXT_OPENLINK_ISOLATED,
++      IDC_CONTENT_CONTEXT_OPENIMAGENEWTAB,
++      IDC_CONTENT_CONTEXT_OPEN_ORIGINAL_IMAGE_NEW_TAB,
++      IDC_CONTENT_CONTEXT_OPENAVNEWTAB,
++      IDC_CONTENT_CONTEXT_SEARCHWEBFORIMAGE,
++      IDC_CONTENT_CONTEXT_SEARCHLENSFORIMAGE,
++      IDC_CONTENT_CONTEXT_SEARCHLENSFORVIDEOFRAME,
++      IDC_CONTENT_CONTEXT_SEARCHWEBFORVIDEOFRAME,
++      IDC_CONTENT_CONTEXT_LENS_REGION_SEARCH,
++      IDC_CONTENT_CONTEXT_LENS_OVERLAY,
++      IDC_CONTENT_CONTEXT_ASK_GOOGLE_ABOUT_THIS_PAGE,
++      IDC_CONTENT_CONTEXT_CONTEXTUAL_TASKS_SUBMENU,
++      IDC_CONTENT_CONTEXT_GOTOURL,
++      IDC_CONTENT_CONTEXT_SEARCHWEBFOR,
++      IDC_CONTENT_CONTEXT_SEARCHWEBFORNEWTAB,
++      IDC_CONTENT_CONTEXT_TRANSLATE,
++      IDC_CONTENT_CONTEXT_GENERATE_QR_CODE,
++      IDC_CONTENT_CONTEXT_SHARING_SUBMENU,
++      IDC_CONTENT_CONTEXT_OPEN_IN_READING_MODE,
++      IDC_CONTENT_CONTEXT_SAVE_TO_MEMORY_BANKS,
++      IDC_CONTENT_CONTEXT_RELOAD_GLIC,
++      IDC_ROUTE_MEDIA,
++      IDC_SEND_TAB_TO_SELF,
++      IDC_CONTENT_CONTEXT_OPENLINKWITH,
++  };
++  for (int id : kIds) {
++    while (std::optional<size_t> index = model->GetIndexOfCommandId(id)) {
++      model->RemoveItemAt(*index);
++    }
++  }
++  for (int id = IDC_CONTENT_CONTEXT_OPEN_WITH1;
++       id < IDC_CONTENT_CONTEXT_OPEN_WITH1 + 20; ++id) {
++    if (std::optional<size_t> index = model->GetIndexOfCommandId(id)) {
++      model->RemoveItemAt(*index);
++    }
++  }
++  bool last_separator = true;
++  for (size_t i = 0; i < model->GetItemCount();) {
++    const bool separator =
++        model->GetTypeAt(i) == ui::MenuModel::TYPE_SEPARATOR;
++    if (separator && last_separator) {
++      model->RemoveItemAt(i);
++      continue;
++    }
++    last_separator = separator;
++    ++i;
++  }
++  while (model->GetItemCount() &&
++         model->GetTypeAt(model->GetItemCount() - 1) ==
++             ui::MenuModel::TYPE_SEPARATOR) {
++    model->RemoveItemAt(model->GetItemCount() - 1);
++  }
++}
++
++}  // namespace
++#endif
++
+ // Obj-C bridge class that is the target of all items in the context menu.
+ // Relies on the tag being set to the command id.
+ RenderViewContextMenuMacCocoa::RenderViewContextMenuMacCocoa(
+@@ -82,6 +165,33 @@
+   views::Widget* widget = views::Widget::GetTopLevelWidgetForNativeView(
+       source_web_contents_->GetNativeView());
+ 
++#if BUILDFLAG(ENABLE_CEF)
++  // Dew (patch 0057): docked DevTools sits in the embedder's own
++  // window, which has no widget, and its menu never showed. The inspected
++  // page's browser window lends its widget (the menu's colors and element
++  // tracking); the menu still opens at the click, in DevTools' own view.
++  if (!widget && DewDevToolsDockEnabled()) {
++    DevToolsWindow* devtools =
++        DevToolsWindow::AsDevToolsWindow(source_web_contents_);
++    content::WebContents* inspected =
++        devtools && devtools->IsDocked() ? devtools->GetInspectedWebContents()
++                                         : nullptr;
++    BrowserWindowInterface* browser =
++        inspected ? GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
++                        inspected)
++                  : nullptr;
++    BrowserWindow* window = browser ? BrowserWindow::FromBrowser(browser)
++                                    : nullptr;
++    if (window) {
++      widget = views::Widget::GetWidgetForNativeWindow(
++          window->GetNativeWindow());
++    }
++    if (widget) {
++      DewRemoveEmbedderUnsupportedItems(&menu_model_);
++    }
++  }
++#endif
++
+   if (!widget || headless::IsHeadlessMode()) {
+     return;
+   }
