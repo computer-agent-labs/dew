@@ -611,9 +611,11 @@ extension UISuites {
           let summary = String(format: "%@, %@: 0-2 pt darker below %.1f, right %.1f, left %.1f, above %.1f; share of the light below %.3f, right %.3f",
                                scheme.title, phase, near("bottom"), near("right"), near("left"), near("top"), share("bottom"), share("right"))
           // The shadow below it, at rest and while it pours (the page rows' 11.5 % / 45 % black, 0.75 pt right and
-          // 1.25 pt down); ours lost the bottom one mid-pour once (its mask clipped at the row's bounds). The floor: 5
-          // levels in light and 2 in dark over the sidebar under the row at rest (231 and 36).
-          let floor: Double = scheme == .dark ? 2.0 / 36 : 5.0 / 231
+          // 1.25 pt down); ours lost the bottom one mid-pour once (its mask clipped at the row's bounds). The floor: 4
+          // levels in light and 2 in dark over the sidebar under the row at rest (231 and 36). The bands start on the
+          // whole pixel past the shape's edge, where the shadow is a little weaker: 5.2 of 243 in light at 0.30 s (a
+          // test Mac); a side with no shadow reads under 1.
+          let floor: Double = scheme == .dark ? 2.0 / 36 : 4.0 / 231
           ctx.expect(share("bottom") >= floor, "\(scheme.title), \(phase): the row's drop shadow below it", summary)
           // Leaning down: below clearly darker than beside it (left) and above it, at rest and mid-pour (the neck has
           // snapped by 0.27 s; mid-pour the moving shadow once fell upward). Not an equal shadow all round.
