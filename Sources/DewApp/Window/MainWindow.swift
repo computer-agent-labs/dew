@@ -503,7 +503,7 @@ final class MainWindow: StaysClosedWindow {
     CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
   }
 
-  /// Held back while a mini-window from ⌥⌘N's bar comes forward (`MiniWindowRegistry.requestActivation(on:)`).
+  /// Held back while a mini-window from another app or ⌥⌘N's bar comes forward (`ActivationStandIn`).
   var heldForMiniWindow = false
   override var canBecomeMain: Bool { !isClosed && !heldForMiniWindow }
 }

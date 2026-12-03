@@ -103,6 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     LaunchMarks.mark("app.willFinishLaunching")
     BackingScaleRelayout.install()
     LinkSourceDisplay.start()  // before any link: which app a link came from
+    OrderBehindOtherApps.start()  // before any link: what was in front of Dew's windows as it became active
     NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleGetURL(_:withReply:)),
                                                  forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
   }
@@ -2414,6 +2415,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       pendingURLs.append(url)
       return
     }
+    // Opened in a mini-window, that took the keyboard from the window standing in for macOS's activation for it; else
+    // the main window comes forward now (`ActivationStandIn`). A link kept for later (above) ends it when it's opened.
+    defer { ActivationStandIn.linkHandled() }
     if handleDewURL(url) { return }
     if app.requiresSignIn { return holdUntilSignedIn(url, app: app) }
     app.effects.openLinkFromOtherApp(url)

@@ -1512,6 +1512,7 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Air Traffic: "always open in" rules for links from other apps (UIAirTrafficTests.swift)
       addAirTrafficTests(s)
       addMiniWindowPolishTests(s)
+      addMiniWindowOrderTests(s)
 
       // MARK: Mini-window: D / ⌘W mark its page as done (UIMiniWindowShortcutTests.swift)
       addMiniWindowShortcutTests(s)

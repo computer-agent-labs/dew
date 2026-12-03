@@ -791,7 +791,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       AppActivation.activate()
     } else {
       openLinkMiniWindow(for: tab, alreadyOpen: alreadyOpen != nil, screen: screen, ordersFront: false)
-      miniWindows.bringForward(tabID: tab.id)
+      miniWindows.bringForward(tabID: tab.id, fromOtherApp: true)
     }
   }
 

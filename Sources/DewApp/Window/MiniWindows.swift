@@ -285,9 +285,18 @@ final class MiniWindowRegistry {
   /// another window took over meanwhile. Not granted within `frontTimeout`, it's shown over the app in front (without the
   /// keyboard: a click gives it), unless another app came forward meanwhile. Any click or key in Dew, the window closing or a newer request ends
   /// the wait.
-  func bringForward(tabID: UUID) {
+  /// Only the mini-window comes forward: while Dew becomes active a window nobody sees has the keyboard
+  /// (`ActivationStandIn`), so activation raises nothing else, and it hands the keyboard to the mini-window. Should
+  /// something else have come forward anyway, Dew's windows that had another app's window in front of them go back
+  /// behind it once Dew is active (`OrderBehindOtherApps`).
+  /// - Parameter fromOtherApp: a link from another app (or a pick in ⌥⌘N's bar). macOS may have made Dew active for it
+  ///   already: the order from before that is the one put back.
+  func bringForward(tabID: UUID, fromOtherApp: Bool = false) {
     guard let window = window(for: tabID) else { return }
     endBringForward()
+    let order: OrderBehindOtherApps? = AppActivation.suppressed ? nil
+      : !Self.inFront ? OrderBehindOtherApps.now()
+      : fromOtherApp ? OrderBehindOtherApps.beforeActivation(within: LinkDisplay.broughtForwardFor) : nil
     // Left on another desktop (the same link again), it comes to the one showing, where the link was clicked, instead
     // of macOS switching desktops to it. Whether AppKit moves it as it's ordered front or as Dew becomes active,
     // `.moveToActiveSpace` is on for both: until the wait below ends.
@@ -299,8 +308,14 @@ final class MiniWindowRegistry {
     }
     window.makeKeyAndOrderFront(nil)
     controllers[tabID]?.focusPage()
-    // Background test runs and dev instances keep the app behind the user's.
-    guard !AppActivation.suppressed, !Self.inFront else { restoreSpaces?(); return }
+    // Background test runs and dev instances keep the app behind the user's. Dew counted as frontmost but not made
+    // active by AppKit yet waits below too, so its order is put back after AppKit raises its windows.
+    guard !AppActivation.suppressed, !(Self.inFront && NSApp.isActive) else {
+      ActivationStandIn.end()
+      order?.restore(except: window)
+      restoreSpaces?()
+      return
+    }
     frontRequest += 1
     let request = frontRequest
     let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
@@ -310,6 +325,9 @@ final class MiniWindowRegistry {
         guard let self, let window = self.frontWindow(request: request, tabID: tabID) else { return }
         self.endBringForward()
         if !window.isKeyWindow || NSApp.orderedWindows.first !== window { window.makeKeyAndOrderFront(nil) }
+        ActivationStandIn.end()
+        // After AppKit's own ordering for the activation.
+        DispatchQueue.main.async { [weak window] in MainActor.assumeIsolated { if let window { order?.restore(except: window) } } }
       }
     }
     let closed = center.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
@@ -343,6 +361,7 @@ final class MiniWindowRegistry {
     // On its display: a link clicked on another display than the main window's doesn't slide the main window's display
     // to its desktop, as a pick in ⌥⌘N's bar there doesn't.
     Self.requestActivation(on: window.screen)
+    ActivationStandIn.handOff(to: window)
   }
 
   /// Dew is the app in front for macOS. (`NSApp.isActive` is already true while ⌥⌘N's panel has the keyboard over
@@ -361,55 +380,30 @@ final class MiniWindowRegistry {
   static func requestActivation(on screen: NSScreen? = nil) {
     // Background test runs and dev instances keep the app behind the user's.
     guard !AppActivation.suppressed, !inFront else { return }
-    if let screen, let main = mainWindowOffItsSpace(awayFrom: screen) { holdMain(main) }
+    if let main = mainWindowToHold(awayFrom: screen) { ActivationStandIn.show(holding: main, forLink: false) }
     NSApp.activate(ignoringOtherApps: true)
   }
 
-  /// The main window, when activating Dew for ⌥⌘N's bar or a link's mini-window on `screen` would make macOS switch
-  /// another display to the main window's Space (a pick on the external display slides the MacBook to the desktop the
-  /// main window is on): displays have separate Spaces, it's on another display, on a Space not showing, and it's the
-  /// only one. Not full screen, minimized or hidden: those keep the usual activation.
-  private static func mainWindowOffItsSpace(awayFrom screen: NSScreen) -> MainWindow? {
+  /// The main window to hold back while Dew becomes active for ⌥⌘N's bar or a link's mini-window on `screen`
+  /// (`ActivationStandIn`). Not full screen, minimized or hidden: those keep the usual activation.
+  /// - On a desktop showing (on any display): activating would raise it over the app in front of it there. With
+  ///   several browser windows, the one macOS would raise: the main one (the front one when AppKit reports none).
+  /// - On a desktop not showing, on another display: raising it would switch that display to its desktop (a pick on the
+  ///   external display slid the MacBook to the desktop the main window is on). Displays have separate Spaces, and it's
+  ///   the only browser window.
+  static func mainWindowToHold(awayFrom screen: NSScreen?) -> MainWindow? {
     let mains = NSApp.windows.compactMap { $0 as? MainWindow }.filter(\.isVisible)
-    guard NSScreen.screensHaveSeparateSpaces, !NSApp.isHidden, mains.count == 1, let main = mains.first,
-          !main.isMiniaturized, !main.isOnActiveSpace, !main.styleMask.contains(.fullScreen),
-          !isOn(screen, main.screen) else { return nil }
+    guard !NSApp.isHidden else { return nil }
+    func holdable(_ main: MainWindow) -> Bool { !main.isMiniaturized && !main.styleMask.contains(.fullScreen) }
+    // With several, AppKit's main window; while Dew isn't active it may report none: then the front one.
+    let front = (NSApp.mainWindow as? MainWindow).flatMap { mains.contains($0) ? $0 : nil }
+      ?? NSApp.orderedWindows.lazy.compactMap { $0 as? MainWindow }.first { $0.isVisible }
+    if let main = mains.count == 1 ? mains.first : front, holdable(main), main.isOnActiveSpace {
+      return main
+    }
+    guard NSScreen.screensHaveSeparateSpaces, let screen, mains.count == 1, let main = mains.first, holdable(main),
+          !main.isOnActiveSpace, !isOn(screen, main.screen) else { return nil }
     return main
-  }
-
-  /// The main window held back while Dew becomes active: activating raises the app's main window, and raising one
-  /// on a Space not showing switches its display there. It can't be main until activation lands (or `frontTimeout`,
-  /// should it be refused), so the mini-window is the one raised. Nothing else about it changes.
-  private static var heldMain: MainWindow?
-  private static var heldMainRequest = 0
-  private static var heldMainCleanup: [() -> Void] = []
-
-  private static func holdMain(_ main: MainWindow) {
-    releaseMain()
-    heldMainRequest += 1
-    let request = heldMainRequest
-    heldMain = main
-    main.heldForMiniWindow = true
-    main.resignMain()
-    let active = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
-      // After the mini-window's own `didBecomeActive` handling (`bringForward`).
-      DispatchQueue.main.async { MainActor.assumeIsolated { if heldMainRequest == request { releaseMain() } } }
-    }
-    heldMainCleanup = [{ NotificationCenter.default.removeObserver(active) }]
-    DispatchQueue.main.asyncAfter(deadline: .now() + frontTimeout) {
-      MainActor.assumeIsolated { if heldMainRequest == request { releaseMain() } }
-    }
-  }
-
-  /// Back as main if it took the keyboard meanwhile (the pick opened in it after all, or no mini-window came).
-  private static func releaseMain() {
-    if let main = heldMain {
-      main.heldForMiniWindow = false
-      if main.isKeyWindow, !main.isMainWindow { main.makeMain() }
-    }
-    heldMain = nil
-    heldMainCleanup.forEach { $0() }
-    heldMainCleanup = []
   }
 
   /// How long `bringForward` waits for macOS to make Dew active.

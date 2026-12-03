@@ -21,7 +21,7 @@ import DewCore
 }
 
 /// A "get URL" Apple event to this app, as another app sends one to open a link in the default browser.
-@MainActor private func sendGetURL(_ url: URL) throws {
+@MainActor func sendGetURL(_ url: URL) throws {
   let event = NSAppleEventDescriptor(eventClass: AEEventClass(kInternetEventClass), eventID: AEEventID(kAEGetURL),
                                      targetDescriptor: NSAppleEventDescriptor(processIdentifier: ProcessInfo.processInfo.processIdentifier),
                                      returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
