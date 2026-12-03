@@ -2438,6 +2438,13 @@ final class QuitSuites: E2ESuiteProvider {
         ctx.runner.requestRealQuit()
       }
     },
+    E2ESuite("quit-private", explicitOnly: true) { s in
+      s.summary = "Private pages (one with DevTools in a window of its own, one in a mini-window, one shown) beside ordinary pages, then a plain quit Apple event. Closing the last private page's browser at quit drops its off-the-record profile: none of that profile's pages may outlive it. The script asserts exit ≤ 10 s, CefShutdown and no crash report for the pid."
+      s.test("prepare private pages (DevTools, a mini-window) + pages, then a quit Apple event", requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        try await Self.preparePrivatePagesForQuit(ctx)
+        ctx.runner.requestRealQuit(.appleEvent(reason: nil))
+      }
+    },
     E2ESuite("quit-logout", explicitOnly: true) { s in
       s.summary = "Live pages and a mini-window, then the quit macOS sends as the Mac logs out (a quit Apple event with kAEReallyLogOut, from another process). The script asserts the reply has no error (an error shows \"Dew interrupted logout\"), exit ≤ 10 s, a clean CefShutdown and no crash report."
       s.test("prepare pages + mini-window, then quit as the Mac logs out", requires: [.shellDriver, .fixtures]) { ctx in
@@ -2715,6 +2722,32 @@ final class QuitSuites: E2ESuiteProvider {
   }
 
   /// Three live pages, each shown once, and the third in a mini-window.
+  /// `quit-private`: ordinary pages, then a private workspace whose pages are live (DevTools open on one, another in a
+  /// mini-window, the third shown).
+  private static func preparePrivatePagesForQuit(_ ctx: E2EContext) async throws {
+    try await preparePagesForQuit(ctx, "Private quit")
+    let (d, w) = try await ctx.shell()
+    let app = try ctx.unwrap(ctx.runner.appDelegate?.appState, "app state")
+    let privateSpace = app.actions.createPrivateWorkspace()
+    var tabs: [BrowserTab] = []
+    for url in [try ctx.fixture("/tab", ["n": "11"]), try ctx.fixture("/tab", ["n": "12"]), try ctx.fixture("/tab", ["n": "13"])] {
+      let tab = try ctx.unwrap(app.actions.createTab(in: privateSpace, url: url, switchToTab: true), "private page")
+      app.runtime.ensureBrowser(for: tab)
+      try await ctx.waitUntil("the private page's browser", timeout: 10) { d.e2eBrowser(tabID: tab.id.uuidString) != nil }
+      tabs.append(tab)
+    }
+    let devTools = try await QuitStress.openDevTools(ctx, try ctx.unwrap(d.e2eBrowser(tabID: tabs[0].id.uuidString), "private page's browser"))
+    ctx.env.registerOwnWindow(devTools)
+    await d.e2eOpenMiniWindow(tabID: tabs[1].id.uuidString)
+    try await ctx.waitUntil("the private page's mini-window open", timeout: 5) { d.e2eMiniWindow(tabID: tabs[1].id.uuidString) != nil }
+    if let mini = d.e2eMiniWindow(tabID: tabs[1].id.uuidString) { ctx.env.registerOwnWindow(mini) }
+    try await ctx.clickRow(d, w, tabs[2].id.uuidString)
+    _ = await ctx.poll(timeout: 5) { ctx.isDisplayed(d, w, tabs[2].id.uuidString) }
+    let live = d.e2eLiveBrowserCount() ?? -1
+    ctx.metric("quit.live_browsers_before_quit", Double(live), unit: "count")
+    ctx.log("state before quit: \(live) live browsers, 3 private pages (DevTools, a mini-window), mini-windows open")
+  }
+
   private static func preparePagesForQuit(_ ctx: E2EContext, _ name: String) async throws {
     let (d, w) = try await ctx.shell()
     let t = try await ctx.workspace(d, name, tree: [("1", []), ("2", []), ("3", [])],
@@ -2853,7 +2886,7 @@ private final class QuitStress {
   }
 
   /// Opens DevTools for |b| (Dew's own way: in a window of its own) and returns that window.
-  private static func openDevTools(_ ctx: E2EContext, _ b: any BrowserHandle) async throws -> NSWindow {
+  fileprivate static func openDevTools(_ ctx: E2EContext, _ b: any BrowserHandle) async throws -> NSWindow {
     DewEngineBootstrap.setDevToolsDockSide(b, "undocked")   // an engine that docks it (patch 0057) would put it in the page
     let before = Set(NSApp.windows.map(ObjectIdentifier.init))
     b.showDevTools()
