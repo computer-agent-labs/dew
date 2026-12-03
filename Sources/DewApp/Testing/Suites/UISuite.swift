@@ -2439,7 +2439,7 @@ final class QuitSuites: E2ESuiteProvider {
       }
     },
     E2ESuite("quit-private", explicitOnly: true) { s in
-      s.summary = "Private pages (one with DevTools in a window of its own, one in a mini-window, one shown) beside ordinary pages, then a plain quit Apple event. Closing the last private page's browser at quit drops its off-the-record profile: none of that profile's pages may outlive it. The script asserts exit ≤ 10 s, CefShutdown and no crash report for the pid."
+      s.summary = "Private pages (one with DevTools in a window of its own, one in a mini-window, one shown) beside ordinary pages, then a plain quit Apple event. Once quit begins, the engine keeps each private page's off-the-record profile as its pages close, and lets them all go just before CefShutdown, once no page is left. The script asserts no private profile is let go while quit closes pages, exit ≤ 10 s, CefShutdown and no crash report for the pid."
       s.test("prepare private pages (DevTools, a mini-window) + pages, then a quit Apple event", requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
         _ = try await Self.preparePrivatePagesForQuit(ctx)
         ctx.runner.requestRealQuit(.appleEvent(reason: nil))
@@ -2761,7 +2761,6 @@ final class QuitSuites: E2ESuiteProvider {
     await ctx.sleep(1)
   }
 
-  /// Three live pages, each shown once, and the third in a mini-window.
   /// `quit-private`: ordinary pages, then a private workspace whose pages are live (DevTools open on one, another in a
   /// mini-window, the third shown).
   @discardableResult
@@ -2791,6 +2790,7 @@ final class QuitSuites: E2ESuiteProvider {
     return (app, d, w, tabs)
   }
 
+  /// Three live pages, each shown once, and the third in a mini-window.
   private static func preparePagesForQuit(_ ctx: E2EContext, _ name: String) async throws {
     let (d, w) = try await ctx.shell()
     let t = try await ctx.workspace(d, name, tree: [("1", []), ("2", []), ("3", [])],

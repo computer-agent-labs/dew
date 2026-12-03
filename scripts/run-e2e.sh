@@ -597,19 +597,21 @@ run_app() {
     const closeLight = fs.existsSync(out + "/quit-close-light-sent") || systemClose;
     const namedSuite = fs.existsSync(out + "/quit-suite") ? fs.readFileSync(out + "/quit-suite", "utf8").trim() : "";
     // Private pages at quit (quit-private*): their off-the-record profiles stay referenced once the engine starts
-    // closing browsers, and go in the ordered teardown of CefShutdown, not as the last page of each closes (DewEngineCore
-    // releaseIncognitoContextIfUnused). Counts only.
+    // closing browsers, and are let go together just before CefShutdown, not as the last page of each closes (DewEngineCore
+    // releaseIncognitoContextIfUnused). Read from the last "closing N browsers" line (not the later leftover-window
+    // lines). Counts only: no log text is kept.
     if (namedSuite.startsWith("quit-private")) {
-      const closing = engineText.lastIndexOf("shutdown: closing ");
+      const starts = [...engineText.matchAll(/shutdown: closing \d+ browsers/g)];
+      const closing = starts.length ? starts[starts.length - 1].index : -1;
       const after = closing < 0 ? "" : engineText.slice(closing);
-      const released = (after.match(/incognito context \S+ released/g) || []).length;
-      const kept = (after.match(/incognito context \S+ kept for shutdown/g) || []).length;
+      const released = new Set([...after.matchAll(/incognito context (\S+) released/g)].map(m => m[1])).size;
+      const kept = new Set([...after.matchAll(/incognito context (\S+) kept for shutdown/g)].map(m => m[1])).size;
       const ok = closing >= 0 && released === 0;
       tests.push({suite: namedSuite, name: "no private profile is let go while quit closes its pages", status: ok ? "passed" : "failed",
         reason: ok ? null : closing < 0 ? "no engine shutdown in the log" : `${released} private profile(s) let go during quit`,
         startedAt: new Date().toISOString(), durationMs: 0,
         assertions: [{description: "no private profile released after the engine began closing browsers", passed: ok,
-                      detail: `${released} released, ${kept} kept for CefShutdown`, atMs: 0}],
+                      detail: `${released} released, ${kept} kept until CefShutdown`, atMs: 0}],
         steps: [], metrics: [{name: "quit.private_profiles_kept", unit: "count", value: kept}], artifacts: [], log: [], tags: ["external"]});
     }
     const quitSuite = namedSuite.startsWith("quit-") ? namedSuite
