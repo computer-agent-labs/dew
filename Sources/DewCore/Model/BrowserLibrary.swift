@@ -468,10 +468,18 @@ public final class BrowserLibrary {
     ownProfileID(of: tab) ?? tab.workspace?.profileID ?? BrowserProfile.personalID
   }
 
-  /// A page on a profile other than its workspace's: its row shows that profile's badge.
+  /// A page on a profile other than its workspace's (`shownOwnProfile(of:)`).
   public func pageProfileDiffers(_ tab: BrowserTab) -> Bool {
     guard let own = ownProfileID(of: tab) else { return false }
     return own != (tab.workspace?.profileID ?? BrowserProfile.personalID)
+  }
+
+  /// The profile a page shows as its own (the top bar's tag, its hover card's "In <profile>", its row's VoiceOver name):
+  /// the switch on and a profile other than its workspace's; nil otherwise. The switch and the page's choice are read
+  /// first, so with the switch off (or a page that follows its workspace) nothing else is.
+  public func shownOwnProfile(of tab: BrowserTab) -> BrowserProfile? {
+    guard perPageProfiles, tab.profileID != nil, pageProfileDiffers(tab) else { return nil }
+    return profile(withID: profileID(of: tab))
   }
 
   /// `tabs` (nil: every page with a profile of its own) may load in another profile now (`onPageProfilesChange`).

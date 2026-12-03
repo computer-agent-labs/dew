@@ -2811,11 +2811,22 @@ final class IncognitoTag: NSView {
 }
 
 /// The top bar's mark for a page on its own profile (Settings › Advanced › Experimental "Per-page profiles"), in the
-/// Incognito tag's place and its measure (21 pt tall, r5, 7 pt in, 11.5 pt semibold): a 7 pt dot in the profile's colour
-/// and its name (at most 110 pt, cut at its end) 5 pt apart, in the primary ink on the profile's colour at 18 % (26 %
-/// under the pointer). A click lists the page menu's Profile choices under it; held, it presses in to 95 %.
+/// Incognito tag's place and its measure (21 pt tall, r5, 7 pt in), drawn as the top bar's quiet chips are (the branch
+/// chip, the title's hover): the primary at 6 % (10 % under the pointer), a 6 pt dot in the profile's own colour
+/// (design rule X15) and its name (11.5 pt medium, at most 110 pt, cut at its end) 5 pt apart, in the primary at 75 %
+/// (all of it under the pointer). The dot sits on the name's middle (half its x-height up from the baseline,
+/// design rule S6). A click, a VoiceOver press or "show menu" lists the page menu's Profile choices under it; held, it
+/// presses in to 95 %.
 @MainActor
 final class PageProfileTag: NSView {
+  /// Moved without a new size (the back button showing before it), its dot and name snap to the pixels again
+  /// (`PixelSnap`), as the Incognito tag's do.
+  override func setFrameOrigin(_ newOrigin: NSPoint) {
+    let moved = newOrigin != frame.origin
+    super.setFrameOrigin(newOrigin)
+    if moved { needsLayout = true }
+  }
+
   struct Shown: Equatable {
     var name: String
     var color: ProfileColor
@@ -2823,16 +2834,13 @@ final class PageProfileTag: NSView {
 
   static let leading: CGFloat = 2
   static let fontSize: CGFloat = 11.5
-  static let dot: CGFloat = 7
+  static let dot: CGFloat = 6
   static let nameMax: CGFloat = 110
-  private static var font: NSFont { .systemFont(ofSize: fontSize, weight: .semibold) }
+  private static let font = NSFont.systemFont(ofSize: fontSize, weight: .medium)
 
   /// The page's own profile when it shows one: the switch on, a profile other than its workspace's.
   static func shown(_ tab: BrowserTab, app: AppState) -> Shown? {
-    let library = app.library
-    guard library.perPageProfiles, tab.profileID != nil, library.pageProfileDiffers(tab),
-          let profile = library.profile(withID: library.profileID(of: tab)) else { return nil }
-    return Shown(name: profile.name, color: profile.color)
+    app.library.shownOwnProfile(of: tab).map { Shown(name: $0.name, color: $0.color) }
   }
 
   private static func nameWidth(_ name: String) -> CGFloat {
@@ -2894,6 +2902,14 @@ final class PageProfileTag: NSView {
     action?()
     return true
   }
+  /// VoiceOver's "show menu": a pop-up button's menu is its own, the Profile choices (as a press), not the pill's.
+  override func accessibilityPerformShowMenu() -> Bool {
+    action?()
+    return action != nil
+  }
+  override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+    selector == #selector(accessibilityPerformShowMenu) ? action != nil : super.isAccessibilitySelectorAllowed(selector)
+  }
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
@@ -2905,18 +2921,22 @@ final class PageProfileTag: NSView {
     guard let shown else { return }
     let appearance = effectiveAppearance
     let color = WorkspaceSettings.ProfileButton.color(shown.color)
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    layer?.backgroundColor = color.opacity(hovering ? 0.26 : 0.18).cgColor(in: appearance)
-    dotLayer.backgroundColor = color.cgColor(in: appearance)
-    let scale = window?.backingScaleFactor ?? 2
-    dotLayer.frame = CGRect(x: 7, y: Pixel.round((bounds.height - Self.dot) / 2, scale: scale), width: Self.dot, height: Self.dot)
-    CATransaction.commit()
-    label.textColor = .labelColor
+    label.font = Self.font
+    label.textColor = NSColor.labelColor.opacity(hovering ? 1 : 0.75)
     let ls = label.intrinsicContentSize
     // The label's 2 pt inset before its words (NSTextField's cell) taken back.
     label.frame = PixelSnap.snap(CGRect(x: 7 + Self.dot + 5 - 2, y: (bounds.height - ls.height) / 2,
                                         width: Self.nameWidth(shown.name) + 4, height: ls.height), in: self)
+    let scale = window?.backingScaleFactor ?? 2
+    // Design rule S6: the dot's middle on the name's (half its x-height above the baseline), on whole pixels.
+    let middle = label.frame.minY + label.firstBaselineOffsetFromTop - Self.font.xHeight / 2
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer?.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.1 : 0.06).cgColor(in: appearance)
+    // Design exception X15: the dot is the profile's own colour, under 3:1 for pale ones; its name sits beside it.
+    dotLayer.backgroundColor = color.cgColor(in: appearance)
+    dotLayer.frame = CGRect(x: 7, y: Pixel.round(middle - Self.dot / 2, scale: scale), width: Self.dot, height: Self.dot)
+    CATransaction.commit()
   }
 
   override func updateTrackingAreas() {

@@ -149,9 +149,6 @@ final class TabRow: NSView {
   private let strike = Strikethrough()
   /// A thread's chat in Agents: its ✋ or unread dot at the title's end, made the first time it shows.
   private var threadMark: (any ThreadRowMark)?
-  /// Its page's own profile's edge, on a page on a profile other than its workspace's (Settings › Advanced ›
-  /// Experimental "Per-page profiles"): made the first time one shows.
-  private var profileEdge: StillLayer?
   // MARK: The press (`pressed`, `press(_:)`)
   private var pressed = false
   private var pressStart = Date.distantPast
@@ -1406,9 +1403,10 @@ final class TabRow: NSView {
     var threadAgentName: String?
     var isThread = false
     var archivedThread = false
-    /// The profile its page loads in instead of its workspace's (`BrowserLibrary.pageProfileDiffers`): its badge at the
-    /// title's end. Nil while Settings › Advanced › Experimental "Per-page profiles" is off (then no row reads a page's
-    /// profile), or the page follows its workspace.
+    /// The profile its page loads in instead of its workspace's (`BrowserLibrary.shownOwnProfile`): the row's name to
+    /// VoiceOver ("Notion, in Work"); the row draws nothing for it (the top bar's `PageProfileTag` shows it). Nil while
+    /// Settings › Advanced › Experimental "Per-page profiles" is off (then no row reads a page's profile), or the page
+    /// follows its workspace.
     var ownProfile: BrowserProfile?
     /// A thread's chat in the hub: its row is the thread, its pages on the card
     /// under it, its caret the thread's (on hover, in the icon's slot), "· N pages" while folded.
@@ -1576,10 +1574,7 @@ final class TabRow: NSView {
         faviconActive = true
       }
       // The switch first (one flag every row reads, which flips rarely): only with it on does a row read its page's profile.
-      let library = app.library
-      if library.perPageProfiles, tab.profileID != nil, library.pageProfileDiffers(tab) {
-        ownProfile = library.profile(withID: library.profileID(of: tab))
-      }
+      ownProfile = app.library.shownOwnProfile(of: tab)
       pillPressTracking = TabRow.pillPressTracking || (common?.keyboardNavigation ?? FullKeyboardAccess.shared.isOn)
       if !isThread { pageRow = common?.pageRow ?? PageRowLayout(app.preferences.buttonLayout) }
       attachTarget = inputs.map { $0.isAttachTarget(tab.id) } ?? (app.sidebar.tabDrag?.attachTarget === tab)
@@ -1725,28 +1720,6 @@ final class TabRow: NSView {
   }
   /// The list has the row under the pointer (`shown`'s).
   private var hovered: Bool { shown.hovered }
-
-  /// The page's own profile's edge (`Shown.ownProfile`): a 3 pt bar in its colour, 18 pt tall, along the pill's leading
-  /// edge (2.5 pt in, inside the pill's curve), before the icon slot; not while dragged. Its name is the page's hover
-  /// card's "In <profile>" and the row's to VoiceOver ("Notion, in Work").
-  private func layoutProfileEdge(pillRect: CGRect, dragged: Bool, appearance: NSAppearance) {
-    guard !dragged, let profile = shown.ownProfile else {
-      profileEdge?.isHidden = true
-      return
-    }
-    let edge = profileEdge ?? {
-      let made = StillLayer()
-      made.cornerRadius = 1.5
-      made.name = "pageProfileEdge"
-      layer?.addSublayer(made)
-      profileEdge = made
-      return made
-    }()
-    edge.isHidden = false
-    edge.backgroundColor = WorkspaceSettings.ProfileButton.color(profile.color).cgColor(in: appearance)
-    let scale = window?.backingScaleFactor ?? 2
-    edge.frame = CGRect(x: Pixel.round(pillRect.minX + 2.5, scale: scale), y: Pixel.round(pillRect.midY - 9, scale: scale), width: 3, height: 18)
-  }
 
   // MARK: Layout
 
@@ -2136,7 +2109,6 @@ final class TabRow: NSView {
       // The HStack's Spacer and its spacing before the mark.
       if width > 0 { title.frame.size.width = max(0, title.frame.width - width - 8) }
     }
-    layoutProfileEdge(pillRect: pillRect, dragged: dragged, appearance: appearance)
     if favicon.lit != (shown.isThread && shown.highlighted) { favicon.lit = shown.isThread && shown.highlighted }
     LaunchTally.end("tabRow.text", textTally)
     // Renaming: Save / Cancel at the end (`SaveFromTextFieldButton`), the field up to it.

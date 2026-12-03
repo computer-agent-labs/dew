@@ -252,18 +252,22 @@ final class ProfilesTests: XCTestCase {
     XCTAssertEqual(mail.profileID, work.id, "stored with the switch off")
     XCTAssertEqual(home.profileKind(for: mail), .shared, "but loads in the workspace's while it's off")
     XCTAssertFalse(library.pageProfileDiffers(mail))
+    XCTAssertNil(library.shownOwnProfile(of: mail), "no edge or tag while the switch is off")
 
     library.perPageProfiles = true
     XCTAssertEqual(home.profileKind(for: mail), .isolated(id: work.id.uuidString))
     XCTAssertEqual(home.profileKind(for: other), .shared, "other pages keep the workspace's")
     XCTAssertEqual(library.profileID(of: other), BrowserProfile.personalID)
     XCTAssertTrue(library.pageProfileDiffers(mail))
+    XCTAssertEqual(library.shownOwnProfile(of: mail)?.id, work.id, "its edge, tag and hover card show Work")
+    XCTAssertNil(library.shownOwnProfile(of: other))
     XCTAssertEqual(library.workspacesUsing(profile: work.id), [home], "its extensions run where the page is")
     XCTAssertEqual(asked, [[mail.id], [mail.id]], "set, then the switch: the runtime moves it each time")
 
     actions.setProfile(work.id, for: home)
     XCTAssertEqual(home.profileKind(for: other), .isolated(id: work.id.uuidString), "following pages move with it")
-    XCTAssertFalse(library.pageProfileDiffers(mail), "same as the workspace's: no badge")
+    XCTAssertFalse(library.pageProfileDiffers(mail), "same as the workspace's")
+    XCTAssertNil(library.shownOwnProfile(of: mail), "same as the workspace's: nothing shown")
     actions.setPageProfile(work.id, for: [other])
     XCTAssertNil(other.profileID, "the workspace's profile is \"follow the workspace\"")
     actions.setPageProfile(BrowserProfile.personalID, for: [mail])

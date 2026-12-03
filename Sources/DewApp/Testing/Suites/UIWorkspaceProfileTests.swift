@@ -167,7 +167,7 @@ extension UISuites {
       }
     }
 
-    s.test("per-page profiles (labs): the page menu's Profile puts one page in another profile with its own cookies, its colour on the row's edge and its name in the top bar, the rest of the workspace stays, and the switch off brings it back",
+    s.test("per-page profiles (labs): the page menu's Profile puts one page in another profile with its own cookies and its name in the top bar (no mark on its row), the rest of the workspace stays, and the switch off brings it back",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -194,7 +194,7 @@ extension UISuites {
         }
         return w.contentView.flatMap(find)
       }
-      /// The page's row draws its profile's edge (a layer of the row's).
+      /// The page's row draws a colour edge for its profile (a layer of the row's): it shouldn't, the top bar's tag says it.
       @MainActor func edge(_ page: BrowserTab) -> Bool {
         view("tabRow.\(page.id.uuidString)")?.layer?.sublayers?.contains { $0.name == "pageProfileEdge" && !$0.isHidden } == true
       }
@@ -236,11 +236,9 @@ extension UISuites {
       let apart = try await moved.evaluateJavaScript("document.cookie") ?? ""
       ctx.expect(!apart.contains(cookie), "the page's own profile has its own cookies", apart)
       ctx.expectEqual(moved.state.url?.path, "/nav/a.html", "same page reloaded")
-      try await ctx.waitUntil("the row shows the profile's colour on its edge, the top bar its name", timeout: 3) {
-        edge(tab) && topBarTag() != nil
-      }
+      try await ctx.waitUntil("the top bar shows the profile's name", timeout: 3) { topBarTag() != nil }
       ctx.expectEqual(topBarTag(), "Page profile: \(work.name)", "the top bar's tag names it")
-      ctx.expect(!edge(other), "the page that follows its workspace has no edge")
+      ctx.expect(!edge(tab), "the row draws no colour edge (the top bar's tag shows the profile)")
       let rowLabel = view("tabRow.\(tab.id.uuidString)")?.accessibilityLabel() ?? "no row"
       ctx.expect(rowLabel.hasSuffix("in \(work.name)"), "the row says it to VoiceOver", rowLabel)
       let choices = TabRowMenu.profileChoices(for: tab, app: app).map(\.title)
@@ -256,24 +254,40 @@ extension UISuites {
       }
       let back = try await ctx.unwrap(app.runtime.browser(for: tab), "browser").evaluateJavaScript("document.cookie") ?? ""
       ctx.expect(back.contains(cookie), "the workspace's cookies again", back)
-      try await ctx.waitUntil("the edge and the top bar's tag hide", timeout: 3) { !edge(tab) && topBarTag() == nil }
+      try await ctx.waitUntil("the top bar's tag hides", timeout: 3) { topBarTag() == nil }
       ctx.expectEqual(tab.profileID, work.id, "the choice is kept for when the switch is back on")
     }
 
     // Captures for review (design rule P1), light and dark: Settings › Advanced › Experimental with the switch, the
     // page's menu with Profile's submenu open (opened by the keys, as `developer mode: the Developer menu on screen`
-    // does), the sidebar with a page on its own profile (its colour on the row's edge) shown between two that follow
-    // their workspace, with its name in the top bar, then its row hovered (the hover card's "In Work").
-    s.test("per-page profiles (labs): captures of the switch, the Profile submenu and a page on its own profile", timeout: 120,
+    // does), the sidebar with a page on its own profile shown (no mark on its row), with its name in the top bar, at rest
+    // and hovered, then its row hovered (the hover card's "In Work").
+    s.test("per-page profiles (labs): captures of the switch, the Profile submenu and a page on its own profile", timeout: 150,
            requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
+      // A 2x run (`DEW_E2E_PIXEL_2X=1`, design rule P1): the window on the host's Retina screen, so the tag shows on
+      // whole pixels.
+      try await PixelScreen.moveToTwoX(w, ctx)
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
       let wasOn = app.preferences.perPageProfiles, scheme = app.preferences.colorScheme
-      let work = app.actions.createProfile(name: "Work", color: .purple)
+      // Work yellow, the palest colour (its dot keeps its own colour under 3:1 in light mode, design rule X15), on the
+      // shown page; Home purple on a page at rest.
+      let work = app.actions.createProfile(name: "Work", color: .yellow)
+      let home = app.actions.createProfile(name: "Home", color: .purple)
       let page = try await ctx.workspace(d, "Reading", tree: [("a", []), ("b", []), ("c", [])],
                                          urls: [try ctx.fixture("/nav/a.html"), try ctx.fixture("/nav/b.html"), try ctx.fixture("/nav/c.html")])
       let tab = try ctx.unwrap(UUID(uuidString: page["b"]).flatMap { app.library.tab(withID: $0) }, "tab b")
+      let third = try ctx.unwrap(UUID(uuidString: page["c"]).flatMap { app.library.tab(withID: $0) }, "tab c")
+      /// The window's shown view with this accessibility id.
+      @MainActor func view(_ id: String) -> NSView? {
+        func find(_ v: NSView) -> NSView? {
+          if v.accessibilityIdentifier() == id, !v.isHiddenOrHasHiddenAncestor { return v }
+          for sub in v.subviews { if let hit = find(sub) { return hit } }
+          return nil
+        }
+        return w.contentView.flatMap(find)
+      }
       ctx.onCleanup {
         env.modals.dismiss()
         NSApp.appearance = nil
@@ -282,9 +296,11 @@ extension UISuites {
         app.preferences.perPageProfiles = wasOn
         await d.e2eDeleteWorkspace(id: page.ws)
         app.actions.deleteProfile(work.id)
+        app.actions.deleteProfile(home.id)
       }
       app.preferences.perPageProfiles = true
       app.actions.setPageProfile(work.id, for: [tab])
+      app.actions.setPageProfile(home.id, for: [third])
       try await ctx.clickRow(d, w, page["b"])
       try await ctx.env.ensureForeground(w)
       for dark in [false, true] {
@@ -317,9 +333,20 @@ extension UISuites {
         let row = try ctx.unwrap(await ctx.rowFrame(d, page["b"]), "row frame")
         await E2EInput.hover(to: NSPoint(x: row.maxX + 200, y: row.midY + 200), in: w)
         await ctx.sleep(0.4)
+        // b selected with its tag in the top bar; no row draws a mark.
         _ = ctx.capture(w, "per-page-profiles/sidebar-and-top-bar-\(name)")
-        // Its row hovered while another page shows (the page on screen has no hover card): the card says "In Work".
+        // The tag under the pointer.
+        let tagView = try ctx.unwrap(view("topbar.pageProfileTag"), "the top bar's tag")
+        let tagFrame = tagView.convert(tagView.bounds, to: nil)
+        await E2EInput.hover(to: NSPoint(x: tagFrame.midX, y: tagFrame.midY), in: w)
+        await ctx.sleep(0.4)
+        _ = ctx.capture(w, "per-page-profiles/top-bar-tag-hovered-\(name)")
+        // Another page shown: b and c at rest, no tag.
         try await ctx.clickRow(d, w, page["a"])
+        await E2EInput.hover(to: NSPoint(x: row.maxX + 200, y: row.midY + 200), in: w)
+        await ctx.sleep(0.4)
+        _ = ctx.capture(w, "per-page-profiles/sidebar-at-rest-\(name)")
+        // Its row hovered while another page shows (the page on screen has no hover card): the card says "In Work".
         await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
         await ctx.sleep(1.6)   // the hover card's delay
         if let screen = w.screen { _ = ctx.captureScreen(screen, "per-page-profiles/row-hovered-\(name)") }
