@@ -832,11 +832,12 @@ public final class LiveSyncService: LiveSyncTap {
     }
   }
 
-  /// This Mac's extensions met the account's: a sync went through, Chrome's list is in, and the account's rows were
-  /// applied, its defaults included (`LiveSyncState.webextJoined`). Once.
+  /// This Mac's extensions met the account's (`LiveSyncState.webextJoined`), once: after the first apply of the account's
+  /// rows, once Chrome's list is in and the account's defaults are applied, whether or not that sync ended in an error.
+  /// So the first meeting always ends, and this Mac's own never keep winning over a later uninstall elsewhere.
   private func noteExtensionsJoined() {
     guard let ledger, let model = sources.extensions, !ledger.state.webextJoined, !ledger.state.joining, model.isInstalledListCurrent,
-          lastSynced != nil, lastError == nil else { return }
+          ledger.state.cursor > 0 else { return }
     // The account's defaults applied (an extension's row that failed for good, a newer build's, doesn't hold it back).
     guard !ledger.state.unapplied.contains(LiveSyncRecords.extDefaultsKey.string) else { return }
     ledger.mutate { state -> Set<String> in

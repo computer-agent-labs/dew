@@ -601,8 +601,43 @@ final class LiveExtensionsSyncTests: XCTestCase {
     XCTAssertNotNil(b.extensions!.info(darkReader), "kept on the joining Mac")
     XCTAssertNil(row(darkReader)?.deletedAt, "and the account's again")
     XCTAssertNotNil(row(grammarly))
+    XCTAssertLessThan(row(grammarly)?.times["on"] ?? .infinity, (b.clock - 3600) * 1000,
+                      "dated older than anything the account has (`firstTime(now:)`), as a join's: another Mac's wins")
     try await a.round()
     XCTAssertEqual(a.extensions!.syncedInstallsWanted, [darkReader, grammarly].sorted())
+  }
+
+  /// A new Mac whose syncs take the account's rows in and apply them but then keep failing (its pushes refused) still
+  /// ends its first meeting with that apply: it doesn't keep its own over a later uninstall on another Mac, and once its
+  /// pushes go through, the two agree.
+  func testAFirstMeetingThatKeepsFailingStillEndsAndALaterUninstallWins() async throws {
+    a.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
+    try await a.start()
+    b.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader"), LiveMac.storeExtension(grammarly, "Grammarly")])
+    server.beforePushChanges = { device, _ in if device == "mac-b" { throw URLError(.networkConnectionLost) } }
+    try await b.start()
+    try await b.round()
+    XCTAssertNotNil(b.live.lastError, "B's syncs fail")
+    XCTAssertTrue(b.live.state.webextJoined, "met all the same")
+
+    try await a.extensions!.uninstall(darkReader)
+    await noted()
+    try await a.round()
+    XCTAssertNotNil(row(darkReader)?.deletedAt)
+    try await b.round()
+
+    // B's pushes go through: their answer brings A's uninstall.
+    server.beforePushChanges = nil
+    try await b.round()
+    await b.finishSyncedUninstalls()
+    await noted()
+    try await b.round()
+    try await a.round()
+    XCTAssertNil(b.live.lastError)
+    XCTAssertNil(b.extensions!.info(darkReader), "A's later uninstall wins on B")
+    XCTAssertNotNil(row(darkReader)?.deletedAt, "not sent back")
+    XCTAssertNil(row(grammarly)?.deletedAt, "B's own went up")
+    XCTAssertEqual(a.extensions!.syncedInstallsWanted, [grammarly])
   }
 
   /// A Mac already syncing that updates to this build: the account's uninstall (taken in by its older build) wins, so it
