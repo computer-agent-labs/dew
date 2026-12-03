@@ -124,6 +124,7 @@ final class AutofillSystem {
     case .fill(let address):
       do {
         try controller.fill(tabID: tabID, address: address)
+        passwords?.onPageFilled(tabID)
       } catch {
         passwords?.context.showToast(ToastRequest(title: "No address form found", subtitle: "Click in the page's address field, then try again.",
                                                   icon: "house.fill", sentiment: .negative))
@@ -147,6 +148,7 @@ final class AutofillSystem {
       guard let passwords, await passwords.authenticate(reason: "fill your \(card.displayName) on this page") else { return }
       do {
         try await controller.fillAndConfirm(tabID: tabID, card: card, target: target)
+        passwords.onPageFilled(tabID)
         Analytics.capture(.cardFilled)
       } catch AutofillController.FillError.missingCard {
         passwords.context.showToast(ToastRequest(title: "Card not found", icon: "creditcard.fill", sentiment: .negative))

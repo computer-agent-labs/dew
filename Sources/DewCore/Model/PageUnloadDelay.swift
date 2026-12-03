@@ -44,6 +44,8 @@ public enum PageUnloadDelay: Int, Sendable, CaseIterable, Codable {
 
   /// The choice nearest a stored number of seconds (a choice dropped since, or a value written by hand).
   public init(nearest seconds: Int) {
+    // Clamped first: a number written by hand (Int.min) can't overflow the distances.
+    let seconds = min(max(seconds, Self.threeMinutes.rawValue), Self.twelveHours.rawValue)
     self = Self.allCases.min { abs($0.rawValue - seconds) < abs($1.rawValue - seconds) } ?? .standard
   }
 }

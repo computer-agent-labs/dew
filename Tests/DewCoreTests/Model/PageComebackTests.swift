@@ -353,7 +353,8 @@ final class PageComebackTests: XCTestCase {
     let other = openTab("https://c.test/")
     runtime.setVisibleTabs([other])
     for tab in [top, scrolled] { tab.lastAccessed = Date(timeIntervalSince1970: 1) }
-    runtime.runSuspensionPass()
+    // Past "Unload after" since they were left (the wait counts from leaving a page).
+    runtime.runSuspensionPass(now: Date().addingTimeInterval(SuspensionPolicy.maxIdle + 60))
     XCTAssertFalse(top.liveState.hasBrowser, "closed: it reopens at its address only")
     XCTAssertEqual(top.liveState.comeback?.inPlace, false)
     XCTAssertNil(scrolled.liveState.comeback, "it reopens at its top: a picture taken scrolled down would jump")

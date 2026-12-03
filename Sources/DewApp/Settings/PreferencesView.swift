@@ -1030,12 +1030,15 @@ enum GeneralPreferences {
     let pref = { (key: AppPreference) -> Settings.Control in
       .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(key) }, set: { ctx.setBoolPreference(key, $0) })
     }
-    // "Unload after" (`PageUnloadDelay`), under its switch while it's on: how long a page you left stays loaded.
-    let unloadAfter = Settings.Row(title: "Unload after", subtitle: "How long a page you left stays loaded.",
-                                   control: .picker(id: "Unload after", titles: PageUnloadDelay.allCases.map(\.title),
-                                                    selected: { PageUnloadDelay.allCases.firstIndex(of: ctx.pageUnloadDelay) ?? 0 },
-                                                    pick: { ctx.pageUnloadDelay = PageUnloadDelay.allCases[$0] }),
-                                   indent: 20)
+    // "Unload after" (`PageUnloadDelay`), under its switch while it's on: how long a page you left stays loaded. Read while
+    // the page builds, so a change made elsewhere (`dew settings`, Dew Agent's card) rebuilds it.
+    let unloadAfter = { (current: PageUnloadDelay) in
+      Settings.Row(title: "Unload after", subtitle: "How long a page you left stays loaded.",
+                   control: .picker(id: "Unload after", titles: PageUnloadDelay.allCases.map(\.title),
+                                    selected: { PageUnloadDelay.allCases.firstIndex(of: current) ?? 0 },
+                                    pick: { ctx.pageUnloadDelay = PageUnloadDelay.allCases[$0] }),
+                   indent: 20)
+    }
     // Hindsight's group, in a build without AI (whose AI page has it).
     let hindsightState = HindsightSettingsState()
     weak var built: SettingsPage?
@@ -1055,7 +1058,7 @@ enum GeneralPreferences {
         Settings.Group(title: "Performance", footer: nil, rows: [
           Settings.Row(title: "Unload unused pages", subtitle: "Pages you haven't used in a while unload to free up memory.",
                            control: pref(.enableAutomaticPageSuspension)),
-        ] + (ctx.boolPreference(.enableAutomaticPageSuspension) ? [unloadAfter] : []) + [
+        ] + (ctx.boolPreference(.enableAutomaticPageSuspension) ? [unloadAfter(ctx.pageUnloadDelay)] : []) + [
           Settings.Row(title: "Fade icons of unloaded pages", subtitle: "So you can see which pages are loaded.", control: pref(.onlyColorLoadedTabIcons)),
           // Off, Always or When plugged in (`HighRefreshRate`). It switches at once on an engine with
           // Chromium patch 0027; otherwise it asks for a restart.

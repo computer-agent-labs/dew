@@ -103,6 +103,10 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertEqual(Preferences(defaults: defaults).pageUnloadDelay, .fiveMinutes)
     defaults.set(1000, forKey: Preferences.Keys.pageUnloadDelay)
     XCTAssertEqual(Preferences(defaults: defaults).pageUnloadDelay, .fifteenMinutes, "1000 s: the nearest choice")
+    defaults.set(Int.min, forKey: Preferences.Keys.pageUnloadDelay)
+    XCTAssertEqual(Preferences(defaults: defaults).pageUnloadDelay, .threeMinutes, "out of range: the nearest end, no overflow")
+    defaults.set(Int.max, forKey: Preferences.Keys.pageUnloadDelay)
+    XCTAssertEqual(Preferences(defaults: defaults).pageUnloadDelay, .twelveHours)
   }
 
   func testEveryBoolPreferenceIsStoredUnderItsKeyAndReadBack() {

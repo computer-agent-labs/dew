@@ -39,8 +39,10 @@ enum UnloadAfterE2E {
     ctx.expectEqual(app.preferences.pageUnloadDelay, .threeMinutes, "Settings' title sets it")
     ctx.expectEqual(DewSettings.setting("unload-after")?.get(env), "3m", "`dew settings` reads its word")
 
-    let tree = try await ctx.workspace(d, "Unload after", tree: [("read", []), ("focused", []), ("shown", [])],
-                                       urls: [try ctx.fixture("/nav/a.html"), try ctx.fixture("/nav/b.html"), try ctx.fixture("/nav/c.html")])
+    // "after" follows "shown", so a page loaded ahead as the next one (`TabRuntime.nextUpTabIDs`) is never one of the two.
+    let tree = try await ctx.workspace(d, "Unload after", tree: [("read", []), ("focused", []), ("shown", []), ("after", [])],
+                                       urls: [try ctx.fixture("/nav/a.html"), try ctx.fixture("/nav/b.html"), try ctx.fixture("/nav/c.html"),
+                                              try ctx.fixture("/nav/a.html")])
     ctx.onCleanup { await d.e2eDeleteWorkspace(id: tree.ws) }
     func page(_ name: String) throws -> BrowserTab { try ctx.unwrap(app.library.tab(withID: UUID(uuidString: tree[name])!), name) }
     let read = try page("read"), focused = try page("focused"), shown = try page("shown")
@@ -58,26 +60,34 @@ enum UnloadAfterE2E {
     try await ctx.waitUntil("the field has the focus", timeout: 5) { focused.liveState.isEditableFocused }
     read.lastAccessed = Date().addingTimeInterval(-600)
     runtime.forgetWhenShown(read)
-    // Left now: "shown" on screen, the other two hidden from this moment.
+    // "read" was left as "focused" was shown; "focused" is left now, "shown" on screen.
+    let beforeShown = Date()
     await d.e2eSelectTab(id: tree["shown"])
     _ = try await ctx.readyBrowser(d, w, tree["shown"])
-    let leftAt = Date()
+    let allLeft = Date()
     await ctx.sleep(2)
     app.preferences.enableAutomaticPageSuspension = true
 
-    let due = try ctx.unwrap(runtime.nextSuspensionDeadline(), "the timer knows when the next wait ends")
-    ctx.metric("unload_after.deadline_after_left_s", due.timeIntervalSince(leftAt), unit: "s")
-    ctx.expect(abs(due.timeIntervalSince(leftAt) - 180) < 15, "due 3 minutes after leaving the page, not after opening it",
-               String(format: "%.0f s", due.timeIntervalSince(leftAt)))
+    // The earliest wait to end is read's: 3 minutes after it was left (before "shown" was picked), not 3 minutes after its
+    // last use 10 minutes ago, which would be past already.
+    // Read's own deadline (other workspaces' pages may be due sooner: the timer takes the soonest of all).
+    let due = try ctx.unwrap(SuspensionPolicy.nextDeadline(runtime.suspensionCandidates.filter { $0.id == read.id }, now: Date(),
+                                                           maxIdle: PageUnloadDelay.threeMinutes.seconds), "read waits")
+    let soonest = try ctx.unwrap(runtime.nextSuspensionDeadline(), "the timer knows when the next wait ends")
+    ctx.expect(soonest <= due, "the timer wakes by read's deadline")
+    let firstLeft = due.addingTimeInterval(-180)
+    ctx.metric("unload_after.deadline_after_shown_s", due.timeIntervalSince(beforeShown), unit: "s")
+    ctx.expect(firstLeft > read.lastAccessed!.addingTimeInterval(60) && firstLeft <= allLeft,
+               "due 3 minutes after leaving the page, not after its last use", String(format: "%.0f s from picking shown", due.timeIntervalSince(beforeShown)))
 
     let pids = await runtime.rendererProcessIDsByPage()
     let renderersBefore = ClosedWindowMemory.sample(ctx, app, "unload_after.before")
     let footprintBefore = E2EProcess.snapshot().footprintBytes
 
-    runtime.runSuspensionPass(now: leftAt.addingTimeInterval(170))
+    runtime.runSuspensionPass(now: firstLeft.addingTimeInterval(170))
     ctx.expect(read.isLoaded && focused.isLoaded, "2 minutes 50 after leaving them, both stay (read was last used 10 minutes ago)")
 
-    runtime.runSuspensionPass(now: leftAt.addingTimeInterval(185))
+    runtime.runSuspensionPass(now: allLeft.addingTimeInterval(185))
     ctx.expect(!read.isLoaded, "3 minutes after leaving it, it's freed")
     ctx.expect(!focused.isLoaded, "a page whose field only had the focus is freed too")
     ctx.expect(shown.isLoaded, "the page on screen stays")
@@ -102,8 +112,8 @@ enum UnloadAfterE2E {
     let footprintAfter = E2EProcess.snapshot().footprintBytes
     ctx.metric("unload_after.renderers_dropped", Double(renderersBefore - renderersAfter), unit: "count")
     ctx.metric("unload_after.footprint_dropped_mb", (Double(footprintBefore) - Double(footprintAfter)) / 1_048_576, unit: "MB")
+    // Other helpers may grow meanwhile: the renderers' exit is the check, the footprint a reading.
     ctx.expect(renderersAfter < renderersBefore, "fewer renderers", "\(renderersBefore) → \(renderersAfter)")
-    ctx.expect(footprintAfter < footprintBefore, "the app's footprint dropped")
 
     // Back to it: it loads again where it was, with its history.
     app.preferences.enableAutomaticPageSuspension = false

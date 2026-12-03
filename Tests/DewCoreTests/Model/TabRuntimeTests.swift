@@ -2162,9 +2162,12 @@ final class TabRuntimeTests: XCTestCase {
     let typed = openTab("https://form.test/")
     mock(typed).simulateEditableFocus(true)
     mock(typed).simulateUserEdit()
+    let filled = openTab("https://login.test/")
+    mock(filled).simulateEditableFocus(true)
+    runtime.notePageFilled(tabID: filled.id)   // a saved login filled by Dew: its script's input events aren't trusted
     let shown = openTab("https://shown.test/")
-    for page in [read, focused, typed] { page.lastAccessed = Date().addingTimeInterval(-600); runtime.forgetWhenShown(page) }
-    runtime.setVisibleTabs([read, focused, typed])
+    for page in [read, focused, typed, filled] { page.lastAccessed = Date().addingTimeInterval(-600); runtime.forgetWhenShown(page) }
+    runtime.setVisibleTabs([read, focused, typed, filled])
     runtime.setVisibleTabs([shown])
     let left = Date()
     let due = try? XCTUnwrap(runtime.nextSuspensionDeadline())
@@ -2176,6 +2179,7 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(read.liveState.canGoBack, "with its history")
     XCTAssertTrue(focused.liveState.isDiscarded, "a field only focused doesn't keep the page")
     XCTAssertFalse(typed.liveState.isDiscarded, "typed into: kept")
+    XCTAssertFalse(filled.liveState.isDiscarded, "filled by Dew: kept as typed into")
     XCTAssertNotNil(runtime.browser(for: shown))
     actions.preferences.enableAutomaticPageSuspension = false
     XCTAssertNil(runtime.nextSuspensionDeadline(), "off: no deadline")

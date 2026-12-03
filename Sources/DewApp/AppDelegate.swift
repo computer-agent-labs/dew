@@ -1668,6 +1668,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if let app { ModalCards.askerGone(popup, app: app) }
     }
     passwords.pageOfBrowser = { [weak app] browser in app?.runtime.tab(for: browser)?.id }
+    passwords.onPageFilled = { [weak app] id in app?.runtime.notePageFilled(tabID: id) }
     let engine = app.engine
     passwords.onUserScriptsChanged = { [weak passwords] in engine.setUserScripts(PageScripts.all + (passwords?.userScripts ?? [])) }
     engine.setUserScripts(PageScripts.all + passwords.userScripts)
