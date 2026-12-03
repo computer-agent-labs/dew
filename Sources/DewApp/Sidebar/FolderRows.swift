@@ -253,7 +253,10 @@ final class FolderRow: NSView {
     wasCollapsed = nil
     caretFace = nil
     laidOutLandings = nil
+    bounceUntil = 0
     endLeavingFace()
+    // The last folder's incoming face mid-turn: drawn as it is at once.
+    for view in [icon, caret] as [NSView] { if let layer = view.layer { PivotY.stop(layer) } }
     observe()
   }
 
@@ -389,7 +392,7 @@ final class FolderRow: NSView {
     let dragged = shown.dragged
     fill.isHidden = dragged
     if dragged { emboss.shadow.isHidden = true; emboss.light.isHidden = true }
-    for view in [icon, title, count] as [NSView] { view.alphaValue = dragged ? 0 : 1 }
+    for view in [icon, caret, title, count] as [NSView] { view.alphaValue = dragged ? 0 : 1 }
     dropOutline.layer.isHidden = !dragged
     if dragged {
       dropOutline.update(pill, in: bounds, color: shown.accent, lit: shown.dragLit, appearance: appearance)

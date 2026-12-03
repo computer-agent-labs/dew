@@ -446,7 +446,7 @@ final class DividerRow: NSView {
           if button === self.more ? self.moreShown == false : self.caretShown == false { button.isHidden = true }
         }
         hide = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + (first ? 0 : AnimationPolicy.app(motion)?.duration ?? 0), execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (first ? 0 : motion?.duration ?? 0), execute: work)
       }
     }
     LayerMotion.set(button.layer!, "opacity", to: shows ? 1 : 0, animation: motion)

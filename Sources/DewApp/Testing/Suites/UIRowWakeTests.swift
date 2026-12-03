@@ -551,6 +551,7 @@ extension UISuites {
       q.liveState.loadState = .loaded(nil)
       app.actions.toggleCollapse(p)
       p.liveState.sidebarHover = .row
+      ctx.onCleanup { p.liveState.sidebarHover = .none }
       await ctx.sleep(0.8)
       ctx.expect(parked(), "off screen the copies don't wake for those changes")
 

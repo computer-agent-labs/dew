@@ -1070,8 +1070,9 @@ final class TabRow: NSView {
     hoveringDone = false
     pinHovered = false
     miniHovered = false
-    // Another page: its slot shows its face at once.
+    // Another page: its slot shows its face at once (the last page's incoming face stops mid-turn too).
     endLeaving()
+    if let face = shownFace, let layer = faceLayer(face) { PivotY.stop(layer) }
     shownFace = nil
     tagActions()
     observe()
@@ -1345,7 +1346,6 @@ final class TabRow: NSView {
     var collapsed = false
     /// Its sub-pages on its own side that aren't going away (the caret, "(N pages)").
     var visibleChildren = 0
-    var hasReport = false
     var blankPage = false
     var backToPinned = false
     var emoji: String?
@@ -1502,7 +1502,6 @@ final class TabRow: NSView {
       collapsed = tab.collapseChildren
       visibleChildren = tab.childTabs.filter { !$0.liveState.pendingDeletion && $0.displayInSideView == tab.displayInSideView }.count
       let report = tab.liveState.pageReport
-      hasReport = report != nil
       blankPage = fed?.isBlank ?? (tab.urlString == "about:blank")
       // Only while hovered, its only use: a row at rest doesn't read the page's address.
       backToPinned = hovered && tab.canGoBackToPinnedURL
@@ -3015,8 +3014,16 @@ final class TabRow: NSView {
     app.clickTabRow(tab, favoriteOpen: favoriteOpen)
     return true
   }
-  /// A hub chat with pages: Show pages or Hide pages, as a VoiceOver action.
+  /// A hub chat with pages: Show pages or Hide pages, as a VoiceOver action. A page with sub-pages: Show sub-pages or
+  /// Hide sub-pages, its caret's press, which shows only while hovered.
   override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+    if shown.hubChat == nil, shown.visibleChildren > 0 {
+      return [NSAccessibilityCustomAction(name: shown.collapsed ? "Show sub-pages" : "Hide sub-pages") { [weak self] in
+        guard let self else { return false }
+        self.app.actions.toggleCollapse(self.tab)
+        return true
+      }]
+    }
     guard let row = shown.hubChat, row.pages > 0 else { return super.accessibilityCustomActions() }
     return [NSAccessibilityCustomAction(name: row.folded ? "Show pages" : "Hide pages") { [weak self] in
       guard let self, let thread = self.app.library.agentThread(row.threadID) else { return false }

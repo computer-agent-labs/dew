@@ -14,6 +14,8 @@ enum PivotY {
   static let time = 0.1
   static let angle = 89.99 * Double.pi / 180
   private static let key = "dew.pivotY"
+  /// Marks `comeIn`'s animation, which `goOut` reverses when it cuts it short.
+  private static let incoming = "dew.pivotY.in"
 
   /// The layer's own transform, then turned by `angle` about its middle, at `rotation3DEffect`'s perspective 0.5.
   static func turned(_ layer: CALayer, by angle: Double) -> CATransform3D {
@@ -34,15 +36,20 @@ enum PivotY {
     guard let basic = motion as? CABasicAnimation else { return }
     basic.fromValue = NSValue(caTransform3D: turned(layer, by: reversed ? angle : -angle))
     basic.toValue = NSValue(caTransform3D: layer.transform)
+    basic.setValue(true, forKey: incoming)
     layer.add(basic, forKey: key)
   }
 
-  /// The removal: from flat to edge-on, held there until `stop` (the row hides the face then).
+  /// The removal: from flat to edge-on, held there until `stop` (the row hides the face then). A face still turning in
+  /// (a hover that left at once) turns back the way it came, from where it's drawn: from flat it flashed whole while
+  /// still edge-on, and turned on through flat it flashed whole on the way.
   static func goOut(_ layer: CALayer, reversed: Bool) {
     let motion = Motion.scaled(Animation.easeOut(duration: time)).caAnimation(keyPath: "transform", in: layer)
     guard let basic = motion as? CABasicAnimation else { return }
-    basic.fromValue = NSValue(caTransform3D: layer.transform)
-    basic.toValue = NSValue(caTransform3D: turned(layer, by: reversed ? -angle : angle))
+    let turningIn = (layer.animation(forKey: key) as? CABasicAnimation).flatMap { $0.value(forKey: incoming) != nil ? $0 : nil }
+    basic.fromValue = turningIn.flatMap { _ in layer.presentation()?.transform }.map { NSValue(caTransform3D: $0) }
+      ?? NSValue(caTransform3D: layer.transform)
+    basic.toValue = turningIn?.fromValue ?? NSValue(caTransform3D: turned(layer, by: reversed ? -angle : angle))
     basic.fillMode = .forwards
     basic.isRemovedOnCompletion = false
     layer.add(basic, forKey: key)
