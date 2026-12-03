@@ -379,6 +379,13 @@ final class WorkspaceSwipeView: NSView {
     lastFrame = link.timestamp
   }
 
+  /// A caught swipe switched away from `workspace` with the column on screen (`WorkspaceRowController.switchCaught`): its
+  /// preview, beside the column now, slides away as the swipe goes on and keeps what it showed (`leftInSwipe`).
+  func holdLeftColumn(_ workspace: Workspace) {
+    guard let preview = previews[workspace.id], offsets[workspace.id] != 0, preview.rowsLive else { return }
+    preview.leftInSwipe = true
+  }
+
   /// Landed: the neighbour's preview stays where the fingers left it, filling the column, while the real column (now one
   /// column off to the side, clipped away, still drawing) switches to that workspace out of sight.
   func land(previous: Bool) {
@@ -390,8 +397,10 @@ final class WorkspaceSwipeView: NSView {
   func coverLive(with workspace: Workspace) {
     guard let preview = previews[workspace.id] ?? build(workspace, at: 0) else { return }
     cover = (workspace.id, preview)
-    // On screen in the column's place: its rows observe until it's taken away.
+    // On screen in the column's place: its rows observe until it's taken away, and show what its workspace has now (a
+    // swipe back to the column just left: held while it slid away, `leftInSwipe`).
     preview.rowsLive = true
+    preview.leftInSwipe = false
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     preview.isHidden = false
@@ -576,7 +585,25 @@ final class WorkspaceColumnPreview: NSView {
     didSet {
       guard rowsLive != oldValue else { return }
       for row in pageRows { row.setPreviewLive(rowsLive) }
+      if !rowsLive { leftInSwipe = false }
     }
+  }
+
+  /// The column a caught swipe just left (`WorkspaceSwipeView.holdLeftColumn`), on screen as it slides away: it keeps what
+  /// it showed until it's off screen or stands in for the column again, then shows what changed. The switch takes that
+  /// workspace's unused New Page (`BrowserActions.windowDidLeave`), and an emptied Junk drawer's column put its drop area
+  /// up in the page's place on its way out. Any other preview on screen (the one sliding in) shows its changes as they come.
+  var leftInSwipe = false {
+    didSet { if !leftInSwipe { showHeldRows() } }
+  }
+
+  /// Its rows changed while it slid away as the column just left (`leftInSwipe`).
+  private var heldRows = false
+
+  private func showHeldRows() {
+    guard heldRows else { return }
+    heldRows = false
+    refresh()
   }
 
   /// Its page rows (plain, or in a folder's card).
@@ -601,7 +628,12 @@ final class WorkspaceColumnPreview: NSView {
     observation = StateObservation(value: { [weak self] in
       guard let self, let ws = self.workspace else { return Shown() }
       return Shown(self.app, ws)
-    }, first: { [weak self] shown in self?.rebuild(shown) }, onChange: { [weak self] shown, _ in self?.rebuild(shown) })
+    }, first: { [weak self] shown in self?.rebuild(shown) }, onChange: { [weak self] shown, _ in self?.stateChanged(shown) })
+  }
+
+  private func stateChanged(_ given: Shown) {
+    guard let workspace, rowsLive, leftInSwipe, workspace !== app.currentWorkspace else { return rebuild(given) }
+    heldRows = true
   }
 
   @available(*, unavailable)
@@ -638,7 +670,7 @@ final class WorkspaceColumnPreview: NSView {
   }
 
   /// Test only: no rebuild queued and its observation not waiting to fire.
-  var settledForTesting: Bool { !refreshQueued && observation?.pendingForTesting != true }
+  var settledForTesting: Bool { !refreshQueued && !heldRows && observation?.pendingForTesting != true }
 
   private func refreshSoon() {
     guard !refreshQueued else { return }
@@ -666,6 +698,8 @@ final class WorkspaceColumnPreview: NSView {
     var editsFavorites = false
     var pinnedSection = false
     var titleToList: CGFloat = 0
+    /// Go to Junk drawer's keys, which its empty drop area's line names (and its height follows).
+    var quickKeys: String?
 
     init() {}
 
@@ -682,6 +716,7 @@ final class WorkspaceColumnPreview: NSView {
       // The Agents hub's list always has the list's own line, never the fixed one.
       pinnedSection = app.preferences.pinnedSectionEnabled || ws.isAgents
       if pinnedSection { titleToList = Sidebar.titleToList(of: ws) }
+      if ws.isQuick { quickKeys = app.glyphs(.goToQuick) }
     }
   }
 
@@ -710,6 +745,7 @@ final class WorkspaceColumnPreview: NSView {
   /// The rows from `given`, what its observation just read (its pages changed), or read again.
   private func rebuild(_ given: Shown?) {
     refreshQueued = false
+    heldRows = false
     guard let workspace else { return }
     shown = given ?? Shown(app, workspace)
     if shown.showsFavorites {
@@ -731,8 +767,8 @@ final class WorkspaceColumnPreview: NSView {
     let built = shown.rows.prefix(max(1, Int(size.height / Metrics.tabRowPitch) + 1))
     actions.isHidden = shown.pinnedSection
     for (index, row) in built.enumerated() {
-      // The line drawn only (`WorkspaceActionsPreview`); "Drop here to lock" as the list's; other drop areas clear
-      // (`PreviewRow`: `Color.clear` at the row's pitch).
+      // The line drawn only (`WorkspaceActionsPreview`); "Drop here to lock" and an empty drop area (Junk drawer's, empty)
+      // as the list's; a folder's drop area clear (`PreviewRow`: `Color.clear` at the row's pitch).
       let view: NSView
       if case .actions = row.kind {
         view = ActionsPreviewRow(info: shown.actions, atTop: index == 0)
@@ -740,6 +776,12 @@ final class WorkspaceColumnPreview: NSView {
         // "Drop here to lock" as the list draws it (`PreviewRow`). The rows read here have no drag and no hover reveal, so
         // it isn't among them at rest (it shows only on hover or during a drag).
         view = PinDropArea(app: app, preview: true)
+      } else if case .emptyDropArea(let section) = row.kind {
+        // As the list draws it, with this workspace's line: an empty Junk drawer's says what it's for, and showed only once
+        // the list took over from the preview.
+        let area = EmptyDropArea(app: app, section: section, preview: true)
+        area.workspace = workspace
+        view = area
       } else {
         view = Self.content(for: row, atTop: index == 0, app: app)?.view(reusing: nil) ?? NSView()
         // Its New Page button reads this workspace's sections, not the shown one's (`CreatePageButtonView.workspace`).
@@ -762,7 +804,8 @@ final class WorkspaceColumnPreview: NSView {
   var rowsForTesting: [SidebarRow] { rowsBuilt }
   var drawsEmptyAreaForTesting: Bool { rows.contains { $0 is EmptyDropArea } }
 
-  /// `TabListController.makeRowContent`; nil for the line (`ActionsPreviewRow`, drawn only) and a drop area (clear).
+  /// `TabListController.makeRowContent`; nil for the line (`ActionsPreviewRow`, drawn only) and the drop areas (their own
+  /// views in `rebuild`, or clear).
   static func content(for row: SidebarRow, atTop: Bool, app: AppState) -> RowContent? {
     switch row.kind {
     case .actions, .pinDropArea, .emptyDropArea, .folderDropArea: return nil
@@ -795,7 +838,7 @@ final class WorkspaceColumnPreview: NSView {
     }
   }
 
-  /// `PreviewRow`'s heights: the list's.
+  /// `PreviewRow`'s heights: the list's (an empty drop area's, which wraps to the width: `emptyAreaHeight`).
   static func height(_ row: SidebarRow, atTop: Bool) -> CGFloat {
     let card = (row.card?.paddingTop ?? 0) + (row.card?.paddingBottom ?? 0)
     switch row.kind {
@@ -837,7 +880,7 @@ final class WorkspaceColumnPreview: NSView {
     }
     // The rows at the column's width (the list's insets put them there).
     for (index, (view, row)) in zip(rows, rowsBuilt).enumerated() {
-      let h = Self.height(row, atTop: index == 0)
+      let h = emptyAreaHeight(row, width: width) ?? Self.height(row, atTop: index == 0)
       view.frame = CGRect(x: 0, y: y, width: width, height: h)
       y += h
     }
@@ -845,6 +888,14 @@ final class WorkspaceColumnPreview: NSView {
     // none to take: the walk passes it by, and covers the other rows (folders, dividers, New Page) only.
     // `DEW_PREVIEW_ROWS_FULL=1`: every row walked, as before.
     Self.stripTracking(self)
+  }
+
+  /// An empty drop area at the list's height (`TabListController.rowHeight`): its line wrapped to the column's width.
+  private func emptyAreaHeight(_ row: SidebarRow, width: CGFloat) -> CGFloat? {
+    guard case .emptyDropArea(let section) = row.kind, let workspace else { return nil }
+    return TabListRowMetrics.emptyDropAreaHeight(
+      for: section, width: width, quick: workspace.isQuick && workspace.tabs.isEmpty, quickKeys: shown.quickKeys,
+      explains: workspace.liveState.showsSections && !HintLook.sidebarOneAtATime)
   }
 
   private static func stripTracking(_ view: NSView) {

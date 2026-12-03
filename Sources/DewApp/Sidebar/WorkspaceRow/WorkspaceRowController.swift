@@ -928,6 +928,7 @@ final class WorkspaceRowController {
   private func switchCaught(to target: Workspace, step: Int, at time: TimeInterval) {
     holdPanesForChain()
     app.swipeLanding()
+    let left = app.currentWorkspace
     SwitchCost.measure("switch.goTo") { app.actions.goToWorkspace(target) }
     app.holdLanded()
     swipe.view?.prepareLive()
@@ -941,6 +942,8 @@ final class WorkspaceRowController {
     let next = index.flatMap { $0 + 1 < list.count ? list[$0 + 1] : nil }
     swipe.end()
     swipe.begin(previous: previous, next: next)
+    // The column just left slides away on screen: it keeps what it showed (the switch took its unused New Page).
+    if let left, left !== target { swipe.view?.holdLeftColumn(left) }
     resetSwipeMotion(previous: previous?.id, next: next?.id)
     tracker?.rebase(onto: step, hasPrevious: previous != nil, hasNext: next != nil, at: time)
     swipe.offset = (tracker?.position ?? 0) * swipe.pitch

@@ -26,10 +26,16 @@ final class DropOutline {
 /// "Drop a page here …" (Rows/TabListRowsViews.swift's `EmptyTabsDropAreaView`): 13 pt medium, centred, in the
 /// section's colour a mild step lighter, 18 pt in, in a dashed outline lit while a page is over it, 5 pt above and below
 /// it in its row. Side's grows to show the split screen's icon (22 pt) 10 pt above the text once it fits. A tick of
-/// haptic feedback when a page comes over it.
+/// haptic feedback when a page comes over it. In a swipe's preview (`preview`, `WorkspaceColumnPreview`): its workspace's
+/// line (not the window's current one), never lit, and no Tips anchor (a neighbouring preview shows mid-swipe).
 @MainActor
 final class EmptyDropArea: NSView {
   private let app: AppState
+  private let preview: Bool
+  /// The preview's workspace; nil: the window's current one (the list's).
+  weak var workspace: Workspace? {
+    didSet { if workspace !== oldValue { shown = Shown(self); observation?.resync(); needsLayout = true } }
+  }
   private(set) var section: TabListSection
   private let outline = DropOutline()
   private let text = WrapLabel(wrappingLabelWithString: "")
@@ -39,10 +45,11 @@ final class EmptyDropArea: NSView {
   private var observation: StateObservation?
   private var wasTargeted = false
 
-  init(app: AppState, section: TabListSection) {
+  init(app: AppState, section: TabListSection, preview: Bool = false) {
     let launchTally = LaunchTally.begin()
     defer { LaunchTally.end("emptyDrop.init", launchTally) }
     self.app = app
+    self.preview = preview
     self.section = section
     super.init(frame: .zero)
     wantsLayer = true
@@ -55,7 +62,7 @@ final class EmptyDropArea: NSView {
     text.lineBreakStrategy = []
     addSubview(text)
     addSubview(hintArea)
-    HintAnchors.tag(hintArea, section == .side ? .sidebarSide : .sidebarPages)
+    if !preview { HintAnchors.tag(hintArea, section == .side ? .sidebarSide : .sidebarPages) }
     shown = Shown(self)
     observation = StateObservation(value: { [weak self] in self.map { Shown($0) } ?? Shown() }, changed: { [weak self] _ in
       self?.update()
@@ -72,10 +79,12 @@ final class EmptyDropArea: NSView {
     var quickKeys: String?
     init() {}
     @MainActor init(_ view: EmptyDropArea) {
-      targeted = view.app.sidebar.tabDrag?.hoveredTarget == .emptyArea(view.section)
+      // A preview's rows are read at rest, without the drag.
+      let drag = view.preview ? nil : view.app.sidebar.tabDrag
+      targeted = drag?.hoveredTarget == .emptyArea(view.section)
       color = view.section == .side ? view.app.palette.accentAlt : view.app.palette.accent
-      let ws = view.app.currentWorkspace
-      quick = view.app.sidebar.tabDrag == nil && ws?.isQuick == true && ws?.tabs.isEmpty == true
+      let ws = view.workspace ?? view.app.currentWorkspace
+      quick = drag == nil && ws?.isQuick == true && ws?.tabs.isEmpty == true
       quickKeys = view.app.glyphs(.goToQuick)
     }
   }
@@ -91,7 +100,7 @@ final class EmptyDropArea: NSView {
   func show(_ section: TabListSection) {
     guard section != self.section else { return }
     self.section = section
-    HintAnchors.tag(hintArea, section == .side ? .sidebarSide : .sidebarPages)
+    if !preview { HintAnchors.tag(hintArea, section == .side ? .sidebarSide : .sidebarPages) }
     // What it watches is read for the new section now, and that's what it compares with next.
     shown = Shown(self)
     wasTargeted = shown.targeted
