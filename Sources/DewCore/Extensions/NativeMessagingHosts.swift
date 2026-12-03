@@ -109,13 +109,15 @@ public struct NativeMessagingHostRegistry: Sendable {
 
   /// Proton Pass desktop's host, used to unlock the extension with the desktop app (ProtonMail/WebClients
   /// `applications/pass-desktop`: `native/shared/src/nm_install.rs`, `src/lib/native-messaging/config.ts`). The app
-  /// registers it only with browsers whose data folder exists; the host doesn't check which browser called it.
+  /// registers it only with browsers whose data folder exists; the host doesn't check which browser called it. Builds
+  /// before 2026-10-16 kept it in the app's Resources/assets: tried after the current place.
   public static func protonPass(homeDirectory: URL) -> KnownHost {
-    let host = "Proton Pass.app/Contents/Helpers/proton_pass_nm_host.app/Contents/MacOS/proton_pass_nm_host"
+    let hosts = ["Proton Pass.app/Contents/Helpers/proton_pass_nm_host.app/Contents/MacOS/proton_pass_nm_host",
+                 "Proton Pass.app/Contents/Resources/assets/proton_pass_nm_host"]
     return KnownHost(
       name: "me.proton.pass.nm",
       description: "Proton Pass host for native messaging with the desktop app",
-      executables: ["/Applications/" + host, homeDirectory.appendingPathComponent("Applications/" + host).path],
+      executables: hosts.flatMap { ["/Applications/" + $0, homeDirectory.appendingPathComponent("Applications/" + $0).path] },
       allowedOrigins: ["chrome-extension://ghmbeldphafepmbegfdlkpapadhbakde/", "chrome-extension://hlaiofkbmjenhgeinjlmkafaipackfjh/",
                        "chrome-extension://gcllgfdnfnllodcaambdaknbipemelie/"])
   }

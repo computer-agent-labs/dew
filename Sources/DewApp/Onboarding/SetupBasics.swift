@@ -662,7 +662,7 @@ final class SetupShortcutCard: SetupButton {
 
 /// A setup menu in Dew's glass (`SetupGlassMenu`), not AppKit's: the choices as rows with their icons, the current one
 /// ticked; the pointer or ↑ ↓ light a row, Return, Space or a click picks it, Esc closes. 280 pt wide, 6 pt in, rows 2 apart,
-/// at most six rows high (it scrolls past that).
+/// at most ten rows high (`maxRows`; it scrolls past that), so every password manager choice shows.
 @MainActor
 final class SetupGlassMenu: NSView {
   struct Choice {
@@ -676,6 +676,7 @@ final class SetupGlassMenu: NSView {
   }
 
   static let width: CGFloat = 280
+  static let maxRows = 10
   private let id: String
   private let choices: [Choice]
   /// The row's pick, handed back to run once the menu has gone.
@@ -715,11 +716,13 @@ final class SetupGlassMenu: NSView {
   override var isFlipped: Bool { true }
   override var acceptsFirstResponder: Bool { true }
 
-  private var contentHeight: CGFloat {
+  private var contentHeight: CGFloat { Self.height(of: rows[...]) }
+
+  private static func height(of rows: ArraySlice<Row>) -> CGFloat {
     12 + rows.map(\.height).reduce(0, +) + CGFloat(max(0, rows.count - 1)) * 2
   }
 
-  override var fittingSize: NSSize { NSSize(width: Self.width, height: min(contentHeight, 6 * 40 + 12)) }
+  override var fittingSize: NSSize { NSSize(width: Self.width, height: Self.height(of: rows.prefix(Self.maxRows))) }
 
   override func layout() {
     super.layout()
