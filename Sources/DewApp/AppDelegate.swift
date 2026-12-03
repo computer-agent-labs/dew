@@ -23,6 +23,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// The active browser window's controller.
   var mainWindowController: MainWindowController? { appState.flatMap { services?.windows.controller(of: $0) } }
   var pendingURLs: [URL] = []
+  /// A link from another app that came while the sign-in card was up (`AppState.requiresSignIn`): kept aside, one at a
+  /// time (the newest replaces it), until the card goes (`openHeldSignInLinkOnceSignedIn`). Not kept across a quit.
+  var heldSignInLink: URL?
+  /// Which watch of the card is the current one (an earlier one, or one on data closed since, does nothing).
+  private var heldSignInLinkWatch = 0
   var commandSystem: CommandSystem?
   var menuBar: MenuBarBuilder?
   /// Import from other browsers (`CommandSystem.importer` is weak).
@@ -2366,7 +2371,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       return
     }
     if handleDewURL(url) { return }
+    if app.requiresSignIn { return holdUntilSignedIn(url, app: app) }
     app.effects.openLinkFromOtherApp(url)
+  }
+
+  /// A link while the sign-in card is up: no page is made or loaded for it (in the data open now, which may not be the
+  /// account's that signs in), and the card's window comes forward. It opens the usual way once the card goes: Skip
+  /// (in this data), a sign-in placed here, or one that opens the account's own data (`switchAccountData` hands it to
+  /// the new data's `pendingURLs`).
+  private func holdUntilSignedIn(_ url: URL, app: AppState) {
+    heldSignInLink = url
+    // The card's first-launch intro brings it forward and settles the keyboard itself (`SignInIntro`, which takes the
+    // focus only as `IntroStage.mayActivate` allows): nothing is brought forward under it.
+    if signInIntro == nil {
+      app.services.windows?.showActiveWindow()
+      AppActivation.activate()
+    }
+    openHeldSignInLinkOnceSignedIn()
+  }
+
+  /// Opens the held link once the open data's card has gone; until then, watches it.
+  func openHeldSignInLinkOnceSignedIn() {
+    heldSignInLinkWatch &+= 1
+    let watch = heldSignInLinkWatch
+    guard heldSignInLink != nil, !isTerminating, !isSwitchingAccountData, let app = appState else { return }
+    guard app.requiresSignIn else {
+      let url = heldSignInLink
+      heldSignInLink = nil
+      if let url { app.effects.openLinkFromOtherApp(url) }
+      return
+    }
+    withObservationTracking { _ = app.requiresSignIn } onChange: { [weak self] in
+      Task { @MainActor [weak self] in
+        guard let self, self.heldSignInLinkWatch == watch else { return }
+        self.openHeldSignInLinkOnceSignedIn()
+      }
+    }
   }
 
   // MARK: Menu actions (first-responder chain fallbacks)

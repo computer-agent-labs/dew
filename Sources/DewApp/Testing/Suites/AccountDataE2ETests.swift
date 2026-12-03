@@ -172,6 +172,116 @@ final class AccountDataSuites: E2ESuiteProvider {
         }
       }
 
+      s.test("A link from another app while the sign-in card is up: no page is made or loaded, a newer link replaces it; it opens after Skip, after a new account's sign-in here once it has a name, and after a sign-in that opens the account's own data, once",
+             requires: [.fixtures]) { ctx in
+        let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+        try await E2EDew.resetMock(ctx)
+        try E2EDew.backend(ctx).account.logOut(reason: "e2e")
+        if try Self.accountData(ctx).1.ownerID != nil { try ctx.skip("this launch's folder is already an account's (run the suite on a fresh profile)") }
+        let machine = try ctx.unwrap(E2EDew.app, "app").services.machineDefaults
+        let oldSkipped = machine.bool(forKey: AppServices.signInSkippedKey)
+        defer {
+          delegate.heldSignInLink = nil
+          if let app = E2EDew.app {
+            app.services.signInSkipped = oldSkipped
+            app.enforcesAccountGate = false
+          }
+        }
+        let tag = String(UUID().uuidString.prefix(6)).lowercased()
+        let email = "held-\(tag)@example.com"
+        @MainActor func link(_ name: String) throws -> URL { try ctx.fixture("/engine/basic.html?held-\(name)-\(tag)") }
+        /// The open data's pages at `url`.
+        @MainActor func pages(_ url: URL) throws -> [BrowserTab] { try ctx.unwrap(E2EDew.app, "app").library.allTabs.filter { $0.url == url } }
+        /// The sign-in card up on the open data (a test run has none unless asked), nothing held.
+        @MainActor func cardUp() async throws -> (AppState, NSWindow) {
+          let app = try ctx.unwrap(E2EDew.app, "app")
+          app.services.signInSkipped = false
+          app.onboarding = nil
+          app.enforcesAccountGate = true
+          try ctx.require(app.requiresSignIn, "the sign-in card is up")
+          let w = try ctx.unwrap(app.window, "browser window")
+          _ = try await skipInSight(w)
+          return (app, w)
+        }
+        /// The card's Skip for now, once the card has come in and it shows whole.
+        @MainActor func skipInSight(_ w: NSWindow) async throws -> NSRect {
+          _ = try await ctx.visibleControl("signin.welcomeReady", in: w, "the sign-in card", timeout: 12)
+          try await ctx.waitUntil("the card's Skip for now shows whole", timeout: 12) {
+            guard let full = E2EViewFrames.frame("signin.skip", in: w), let shown = E2EViewFrames.visibleFrame("signin.skip", in: w) else { return false }
+            return shown.height >= full.height - 1 && shown.width >= full.width - 1
+          }
+          return try ctx.unwrap(E2EViewFrames.visibleFrame("signin.skip", in: w), "Skip for now")
+        }
+        /// A link opened while the card is up: held, nothing made for it.
+        @MainActor func openHeld(_ url: URL, _ app: AppState) throws {
+          let miniWindows = app.effects.miniWindows.externalTabs.count
+          delegate.open(url)
+          ctx.expectEqual(delegate.heldSignInLink, url, "the link is held")
+          ctx.expect(try pages(url).isEmpty, "no page is made for it (nothing loads)")
+          ctx.expectEqual(app.effects.miniWindows.externalTabs.count, miniWindows, "no mini-window")
+          ctx.expect(app.requiresSignIn, "the card stays up")
+        }
+        /// The held link opened once in the open data, through the usual link path; its page closed again.
+        @MainActor func expectOpenedOnce(_ url: URL, _ what: String, capture: String? = nil) async throws {
+          try await ctx.waitUntil("\(what): the held link opens", timeout: 15) { (try? pages(url).count) == 1 }
+          let app = try ctx.unwrap(E2EDew.app, "app")
+          let page = try ctx.unwrap(try pages(url).first, "its page")
+          ctx.expect(page.liveState.cameFromOtherApp, "opened as a link from another app")
+          ctx.expect(delegate.heldSignInLink == nil, "nothing held any more")
+          await ctx.sleep(0.5)
+          ctx.expectEqual(try pages(url).count, 1, "opened once")
+          if let capture, let window = app.effects.miniWindows.window(for: page.id) { ctx.capture(window, capture) }
+          app.effects.closeMiniWindow(page)
+          app.actions.removeTab(page, userInitiated: false, canUndo: false)
+        }
+
+        // No account's data, the card up: a link is held, and the next replaces it.
+        var (app, w) = try await cardUp()
+        let first = try link("a"), second = try link("b")
+        try openHeld(first, app)
+        ctx.capture(w, "held-link-card")
+        try openHeld(second, app)
+        ctx.expect(try pages(first).isEmpty, "the first link never opens")
+
+        // Skip for now: the newest link opens, in this data.
+        let skip = try await skipInSight(w)
+        await E2EInput.click(at: NSPoint(x: skip.midX, y: skip.midY), in: w)
+        try await expectOpenedOnce(second, "after Skip", capture: "held-link-after-skip")
+        ctx.expect(try pages(first).isEmpty, "the replaced link didn't open")
+
+        // A new account's sign-in placed on this data (it takes the folder no account has): the card stays up for its
+        // name, the link still held; the name given, it opens here.
+        (app, w) = try await cardUp()
+        let here = try link("here")
+        try openHeld(here, app)
+        let backend = try E2EDew.backend(ctx)
+        await backend.account.signIn(email: email)
+        try ctx.require(backend.account.signInStep == .waitingForCode(email: email), "the code was mailed", "\(backend.account.signInStep)")
+        await backend.account.submitCode(try await E2EDew.mailedCode(ctx, email: email))
+        try await ctx.waitUntil("signed in to a new account, asked for its name", timeout: 5) { backend.account.signInStep == .askForName }
+        try ctx.require(try Self.accountData(ctx).1.ownerID != nil, "the sign-in took this folder")
+        await ctx.sleep(0.5)
+        ctx.expect(app.requiresSignIn, "the card stays up for the name")
+        ctx.expectEqual(delegate.heldSignInLink, here, "the link is still held")
+        ctx.expect(try pages(here).isEmpty, "no page made for it yet")
+        await backend.account.continueSignIn(name: "Held \(tag)")
+        let accountFolder = try Self.accountData(ctx).1.folderName
+        try await expectOpenedOnce(here, "after a sign-in on this data")
+
+        // Log out (no account's data again, in place), the card up, a link held: the account's sign-in opens its own
+        // folder, and the link opens there, once.
+        try await Self.waitForSwitch(ctx, "Log out opened no account's data") { try E2EDew.backend(ctx).account.logOut() }
+        (app, w) = try await cardUp()
+        let elsewhere = try link("elsewhere")
+        try openHeld(elsewhere, app)
+        try await Self.waitForSwitch(ctx, "the account's data opened") { try await Self.signIn(ctx, email) }
+        ctx.expectEqual(try Self.expectOpen(ctx, email: email, notFolders: []), accountFolder, "the account's own folder is open")
+        try await expectOpenedOnce(elsewhere, "after a sign-in that opened the account's data")
+
+        // Signed out again, on no account's data, for the tests after this one.
+        try await Self.waitForSwitch(ctx, "Log out opened no account's data") { try E2EDew.backend(ctx).account.logOut() }
+      }
+
       s.test("A sign-in takes the folder no account has; another account's opens its own data, never this one", requires: [.fixtures]) { ctx in
         let (app, data) = try Self.accountData(ctx)
         let backend = try E2EDew.backend(ctx)
