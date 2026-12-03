@@ -144,9 +144,29 @@ extension UISuites {
         ctx.expect(settled, "\(label): on the list's new bottom edge, the pages ending at its top", state())
       }
 
-      // The same growth from a workspace switch: a private workspace shows no favorites, so its list starts higher up.
+      // The same growth from a workspace switch: a workspace whose set of favorites is empty shows none (only while a
+      // page is dragged), so its list starts higher up. The other workspace is on a profile of its own, with a favorite
+      // in that profile's set: the private one opens the shared set, which stays empty. The favorite is made from a page
+      // of a workspace of its own on the profile, so the two lists keep their pages.
+      let profile = app.actions.createProfile(name: "E2E Applets \(Int.random(in: 1000...9999))")
+      ctx.onCleanup { app.actions.deleteProfile(profile.id) }
+      let kept = Set(app.library.allFavorites.map(\.id))
+      ctx.onCleanup { Self.removeFavorites(app, except: kept) }
+      let source = try await ctx.workspace(d, "Favorite source", tree: [("f", [])])
+      let sourceWS = try ctx.unwrap(UUID(uuidString: source.ws).flatMap(app.library.workspace(withID:)), "source workspace")
+      app.actions.setProfile(profile.id, for: sourceWS)
+      let favorite = try ctx.unwrap(source.byName["f"].flatMap(UUID.init(uuidString:)).flatMap(app.library.tab(withID:)), "page f")
+      ctx.expect(app.actions.makeFavorite(favorite), "f a favorite on the profile")
       let shared = try await ctx.workspace(d, "Long applets", tree: (1...40).map { ("\($0)", []) })
       try pinMost(shared)
+      let sharedWS = try ctx.unwrap(UUID(uuidString: shared.ws).flatMap(app.library.workspace(withID:)), "workspace with applets")
+      app.actions.setProfile(profile.id, for: sharedWS)
+      // The switches below start from it, its favorites shown (their drop frame is written after the layout that makes
+      // room for them).
+      await d.e2eSelectWorkspace(id: shared.ws)
+      try await ctx.waitUntil("the profile's favorites shown", timeout: 3) {
+        d.e2eCurrentWorkspaceID() == shared.ws && app.sidebar.dropFrames.favorites != nil
+      }
       let ws = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
       ws.isPrivate = true
       defer { ws.isPrivate = false }
