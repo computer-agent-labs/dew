@@ -1094,6 +1094,9 @@ enum GeneralPreferences {
           Settings.Row(title: "Play protected video with WebKit",
                            subtitle: "Streaming sites open in a WebKit page so their protected video plays. If it can't play there, Dew tries Chromium, then offers Safari or Chrome.",
                            control: pref(.playProtectedVideoWithWebKit)),
+          // `BrowserLibrary.ownProfileID(of:)`: the page's menu gets a Profile list (`TabRowMenu.profileItems`).
+          Settings.Row(title: "Per-page profiles", subtitle: "Set a page's profile from its menu. Other pages use their workspace's.",
+                           control: pref(.perPageProfiles)),
         ]),
       ] + agents() + history() + (ctx.showsDeveloperMode ? [
         // Developer mode (`DeveloperMode`): only where its switch shows (a dev build, or an account with the flag).

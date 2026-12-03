@@ -123,7 +123,7 @@ public enum LiveSyncRecords {
     workspace: ["incognito", "profile", "autoClosing", "archived", "order"],
     folder: ["workspace", "collapsed", "before", "after", "locked"],
     divider: ["folder", "order", "collapsed", "before", "after"],
-    page: ["workspace", "parent", "order", "side", "locked", "collapsed", "snooze", "attachedTo", "folder", "divider"],
+    page: ["workspace", "parent", "order", "side", "locked", "collapsed", "snooze", "attachedTo", "folder", "divider", "profile"],
     favorite: ["scope", "order", "locked", "originWorkspace", "originPreviousTab", "originParentTab", "originPreviousSibling"],
     site: [],
     rule: ["workspace", "order"],
@@ -413,6 +413,9 @@ public enum LiveSyncRecords {
       "snooze": .null,
       "folder": LiveValue(tab.folderID),
       "divider": LiveValue(tab.dividerID),
+      // Its own profile (`BrowserTab.profileID`), whether per-page profiles are on or not. A Mac on an earlier build leaves
+      // it as it is.
+      "profile": LiveValue(tab.profileID),
     ]
   }
 

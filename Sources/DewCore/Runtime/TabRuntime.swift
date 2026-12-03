@@ -1107,11 +1107,26 @@ public final class TabRuntime {
     isPrivate(tab) || (tab.isFavorite && library.currentWorkspace?.isPrivate == true)
   }
 
-  /// The Chromium profile a page's browser belongs in now: its workspace's (`Workspace.profileKind(forPage:)`: a
-  /// private workspace gives each page an off-the-record context of its own).
+  /// The Chromium profile a page's browser belongs in now: its own while it has one (Settings › Advanced › Experimental
+  /// "Per-page profiles"), else its workspace's (`Workspace.profileKind(for:)`: a private workspace gives each page an
+  /// off-the-record context of its own).
   public func expectedProfile(for tab: BrowserTab) -> ProfileKind {
     if tab.isFavorite, let scope = tab.favoriteScope { return scope.engineProfile }
-    return tab.workspace?.profileKind(forPage: tab.id) ?? .shared
+    return tab.workspace?.profileKind(for: tab) ?? .shared
+  }
+
+  /// Pages whose own profile may have changed (`BrowserLibrary.onPageProfilesChange`): each loaded one in another cookie
+  /// jar than it belongs in now moves there, as a workspace's pages do (`workspaceProfileDidChange`). Returns the pages
+  /// moved.
+  @discardableResult
+  public func pageProfilesDidChange(_ tabs: [BrowserTab]) -> [BrowserTab] {
+    let moved = tabs.filter { tab in browsers[tab.id].map { !$0.profile.isSameJar(as: expectedProfile(for: tab)) } ?? false }
+    guard !moved.isEmpty else { return [] }
+    discardSpareBrowser()
+    comebacks.profileChanged(for: moved)
+    for tab in moved { recreateBrowser(for: tab) }
+    log.info("page profiles changed: \(moved.count, privacy: .public) page(s) moved to their profile")
+    return moved
   }
 
   /// A workspace's profile or Incognito setting changed: its open pages move to the profile it uses now. Each browser in
@@ -1730,6 +1745,7 @@ public final class TabRuntime {
     }
     // Opened by a page of a thread's folder in Agents: in that folder, with its sign-ins, before it's adopted.
     actions.inheritAgentThread(tab, from: source)
+    actions.inheritPageProfile(tab, from: source)
     if wasExtensionWindow { extensionWindowPages.insert(tab.id) }
     adopt(popup, for: tab)
     // What its document holds comes with it (WebKit routing's funnel, and turning routing off, keep such a page).
@@ -3706,6 +3722,7 @@ public final class TabRuntime {
       // Another workspace is switched to only once the page has Chrome's child (`openChildTab`).
       if let tab = actions.createTab(in: workspace, url: url, switchToTab: workspace === library.currentWorkspace, displayInSideView: inSide) {
         actions.inheritAgentThread(tab, from: source)
+        actions.inheritPageProfile(tab, from: source)
         adopt(child, for: tab)
         tab.liveState.opener = source
         didOpenPage(tab, from: source, foreground: true)
@@ -3730,6 +3747,7 @@ public final class TabRuntime {
     // would give it a browser of its own first.
     if let tab = actions.createTab(in: workspace, url: url, switchToTab: foreground && workspace === library.currentWorkspace,
                                    displayInSideView: parent?.displayInSideView ?? false, parent: parent) {
+      actions.inheritPageProfile(tab, from: source)
       // No child (a link the engine left to Dew, `openLinkInNewPage`): the page's own browser, made now, behind too, in
       // the engine routing picks for its address.
       let page: (any BrowserHandle)?
@@ -3789,6 +3807,7 @@ public final class TabRuntime {
       if let tab = actions.createTab(in: workspace, url: url, switchToTab: workspace === library.currentWorkspace,
                                      displayInSideView: !source.displayInSideView) {
         actions.inheritAgentThread(tab, from: source)
+        actions.inheritPageProfile(tab, from: source)
         ensureBrowser(for: tab)
         tab.liveState.opener = source
         didOpenPage(tab, from: source, foreground: true)
@@ -4562,9 +4581,19 @@ public final class TabRuntime {
     // Another workspace is switched to only once the page has Chrome's browser (`openChildTab`).
     let here = workspace == nil || workspace === library.currentWorkspace
     if let tab = actions.createTab(in: workspace, url: url, switchToTab: foreground && here) {
+      keepPageProfile(browser.profile, for: tab)
       adopt(browser, for: tab)
       if foreground, !here { actions.goToTab(tab, userInitiated: false) }
       if foreground { host?.flushDisplayedTabsImmediately() }
+    }
+  }
+
+  /// A page Chrome made in a profile no workspace is on, only pages (Settings › Advanced › Experimental "Per-page
+  /// profiles"): the page is on that profile too, so it keeps its sign-ins.
+  private func keepPageProfile(_ profile: ProfileKind, for tab: BrowserTab) {
+    if case .isolated(let id) = profile, library.perPageProfiles, let uuid = UUID(uuidString: id),
+       library.profile(withID: uuid) != nil, !profile.isSameJar(as: expectedProfile(for: tab)) {
+      actions.setPageProfile(uuid, for: [tab])
     }
   }
 
@@ -4614,6 +4643,7 @@ public final class TabRuntime {
     let workspace = workspaceForChromeMadePage(profile, hasBrowser: false)
     let here = workspace == nil || workspace === library.currentWorkspace
     guard let tab = actions.createTab(in: workspace, url: url, switchToTab: front && here) else { return nil }
+    keepPageProfile(profile, for: tab)
     if front, !here { actions.goToTab(tab, userInitiated: false) }
     return tab
   }

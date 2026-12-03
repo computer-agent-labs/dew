@@ -89,6 +89,11 @@ public protocol CommandContext: AnyObject {
   func goToTab(_ tabID: UUID)
   /// The Duplicate page commands: a copy right below the page, in its workspace.
   func duplicateTab(_ tabID: UUID, inSide: Bool, switchToTab: Bool)
+  /// Settings › Advanced › Experimental "Per-page profiles": the profiles these pages can be put on, for Change page
+  /// profile's list; none while the switch is off or the pages can't have one (`BrowserLibrary.takesPageProfiles`).
+  func pageProfileChoices(_ tabIDs: [UUID]) -> [PageProfileChoice]
+  /// Puts the pages on a profile of their own; their workspace's has them follow it again (`BrowserActions.setPageProfile`).
+  func setPageProfile(_ profileID: UUID, tabIDs: [UUID])
   /// Lazy Search's ⌘ Duplicate: a copy in the current workspace after the shown page, opened in the main or side
   /// view. A page from another workspace is copied here, not jumped to.
   func duplicateTabHere(_ tabID: UUID, inSide: Bool)
@@ -604,6 +609,11 @@ public extension CommandContext {
 public extension CommandContext {
   var folders: [FolderSummary] { [] }
   func openFolder(_ folderID: UUID) {}
+}
+
+public extension CommandContext {
+  func pageProfileChoices(_ tabIDs: [UUID]) -> [PageProfileChoice] { [] }
+  func setPageProfile(_ profileID: UUID, tabIDs: [UUID]) {}
 }
 
 public extension CommandContext {

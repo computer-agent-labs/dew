@@ -137,6 +137,7 @@ final class PreferencesParityTests: XCTestCase {
       .preferHardwareVideoOnYouTube: K.preferHardwareVideoOnYouTube,
       .preloadTopSites: K.preloadTopSites,
       .playProtectedVideoWithWebKit: K.playProtectedVideoWithWebKit,
+      .perPageProfiles: K.perPageProfiles,
       .peekFavoriteLinks: K.peekFavoriteLinks, .peekPinnedPageLinks: K.peekPinnedPageLinks, .localProjects: K.localProjects,
       .localProjectsKeepServers: K.localProjectsKeepServers,
       .allowCommandLineControl: K.allowCommandLineControl, .suggestions: K.suggestions, .shareUsageStats: K.shareUsageStats,

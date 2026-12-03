@@ -779,8 +779,11 @@ public final class BrowserActions {
       let count = library.allTabs.filter { $0.overriddenTitle?.hasPrefix(overridden) == true }.count
       title = count == 1 ? "\(overridden) copy" : "\(overridden) copy \(count)"
     }
-    return createTab(in: workspace, url: url, switchToTab: switchToTab, displayInSideView: openInSide ?? tab.displayInSideView,
-                     overriddenTitle: title, belowTab: belowTab, title: tab.title ?? "")
+    let copy = createTab(in: workspace, url: url, switchToTab: switchToTab, displayInSideView: openInSide ?? tab.displayInSideView,
+                         overriddenTitle: title, belowTab: belowTab, title: tab.title ?? "")
+    // Its own profile too (Settings › Advanced › Experimental "Per-page profiles"), kept with the switch off as the page's.
+    if let copy, let own = tab.profileID { setPageProfile(own, for: [copy]) }
+    return copy
   }
 
   // MARK: - Remove ("Mark as done") + undo

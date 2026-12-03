@@ -276,6 +276,8 @@ public enum Modal: Equatable {
   case preferencesList
   case lazySearch(LazySearchRequest)
   case workspaceMoveView(ModalTarget)
+  /// Change page profile's list (Settings › Advanced › Experimental "Per-page profiles").
+  case pageProfileView(ModalTarget)
   case modalAlert(ModalContent, large: Bool)
   case changePreferredColorScheme
   case changeNotificationSetting
@@ -348,7 +350,7 @@ public enum Modal: Equatable {
          (.workspaceOverview, .workspaceOverview), (.signIn, .signIn), (.favoritePicker, .favoritePicker), (.organizeQuick, .organizeQuick):
       return true
     case let (.lazySearch(a), .lazySearch(b)): return a == b
-    case let (.workspaceMoveView(a), .workspaceMoveView(b)): return a == b
+    case let (.workspaceMoveView(a), .workspaceMoveView(b)), let (.pageProfileView(a), .pageProfileView(b)): return a == b
     case let (.moveLinkRules(a), .moveLinkRules(b)): return a == b
     case let (.report(a), .report(b)): return a == b
     case let (.shelfPicker(a), .shelfPicker(b)): return a == b
@@ -385,6 +387,7 @@ public enum Modal: Equatable {
     case .preferencesList: return "Preferences List"
     case .lazySearch: return "Lazy search"
     case .workspaceMoveView: return "Workspace move"
+    case .pageProfileView: return "Page profile"
     case .moveLinkRules: return "Move link rules"
     case .organizeQuick: return "Organize \(Workspace.quickTitle)"
     case .modalAlert: return "Modal alert"

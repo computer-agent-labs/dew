@@ -1175,6 +1175,9 @@ final class AppState {
          .showUrlInTitleBar, .onlyColorLoadedTabIcons, .peekFavoriteLinks,
          .peekPinnedPageLinks, .suggestions, .automaticPageWidthFit, .localProjectsKeepServers:
       break
+    case .perPageProfiles:
+      // Every flip reaches the library through `Preferences.onPerPageProfilesChange` (`AppServices`), another Mac's too.
+      break
     case .localProjects:
       services.localProjects.settingChanged()
     case .playProtectedVideoWithWebKit:

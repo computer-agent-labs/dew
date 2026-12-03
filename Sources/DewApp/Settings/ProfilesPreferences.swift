@@ -222,7 +222,11 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
     let target = actions.profileTakingOver(from: profile.id)
     let count = library.workspaces(onProfile: profile.id).filter { !$0.isPrivate }.count
     let moves = count == 0 ? "" : "Its \(count) \(count == 1 ? "workspace" : "workspaces") \(count == 1 ? "moves" : "move") to **\(target.name)**. "
-    let favorites = library.favorites(in: .profile(profile.id)).isEmpty ? "" : "Its favorites go there too, as many as fit. "
+    // Pages on it of their own (Settings › Advanced › Experimental "Per-page profiles") use their workspace's again.
+    let pageCount = library.allTabs.filter { library.ownProfileID(of: $0) == profile.id }.count
+    let pages = pageCount == 0 ? "" : pageCount == 1 ? "The page set to it uses its workspace's profile again. "
+      : "The \(pageCount) pages set to it use their workspace's profile again. "
+    let favorites = (library.favorites(in: .profile(profile.id)).isEmpty ? "" : "Its favorites go there too, as many as fit. ") + pages
     let id = profile.id
     let modals = env.modals
     let title = "Delete “\(profile.name)”?"

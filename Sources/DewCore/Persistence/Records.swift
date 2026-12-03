@@ -98,10 +98,12 @@ public struct TabRecord: Codable, Sendable, Equatable, FetchableRecord, Persista
   public var overriddenTitleFromVisit: Bool = false
   /// `BrowserTab.attachedToID` (`v26-attached-side-page`).
   public var attachedTo: String? = nil
+  /// `BrowserTab.profileID` (`v34-page-profile`).
+  public var profileId: String? = nil
 
   // Its columns: a property renamed in code keeps its key.
   enum CodingKeys: String, CodingKey {
-    case id, workspaceId, sortKey, parentId, url, title, overriddenTitle, faviconURL, displayInSideView, collapseChildren, lastAccessed, createdAt, dewAgentReport, folderId, dividerId, overriddenTitleAddress, overriddenTitleFromVisit, attachedTo
+    case id, workspaceId, sortKey, parentId, url, title, overriddenTitle, faviconURL, displayInSideView, collapseChildren, lastAccessed, createdAt, dewAgentReport, folderId, dividerId, overriddenTitleAddress, overriddenTitleFromVisit, attachedTo, profileId
     case pinned = "locked"
     case pinnedURL = "lockedURL"
   }

@@ -243,6 +243,18 @@ public final class Preferences {
   public var playProtectedVideoWithWebKit: Bool {
     didSet { defaults.set(playProtectedVideoWithWebKit, forKey: Keys.playProtectedVideoWithWebKit) }
   }
+  /// Settings › Advanced › Experimental "Per-page profiles": a page can have a profile of its own (`BrowserTab.profileID`),
+  /// set from its menu; the others use their workspace's. Off by default. Synced with the account, so every Mac loads a
+  /// page in the same profile. Every flip, however it's made (Settings, `dew settings`, another Mac), reaches
+  /// `onPerPageProfilesChange`.
+  public var perPageProfiles: Bool {
+    didSet {
+      defaults.set(perPageProfiles, forKey: Keys.perPageProfiles)
+      if oldValue != perPageProfiles { onPerPageProfilesChange?() }
+    }
+  }
+  /// Told of every flip of `perPageProfiles`: the app tells the library (`BrowserLibrary.perPageProfiles`).
+  @ObservationIgnored public var onPerPageProfilesChange: (() -> Void)?
   /// Experimental "Hardware video on YouTube" (`YouTubeVideoCodec`; default on for now).
   public var preferHardwareVideoOnYouTube: Bool {
     didSet { defaults.set(preferHardwareVideoOnYouTube, forKey: Keys.preferHardwareVideoOnYouTube) }
@@ -347,6 +359,7 @@ public final class Preferences {
     sidebarPlacement = defaults.string(forKey: Keys.sidebarPlacement).flatMap(SidebarPlacement.init(rawValue:)) ?? .left
     preferHardwareVideoOnYouTube = defaults.object(forKey: Keys.preferHardwareVideoOnYouTube) as? Bool ?? true
     playProtectedVideoWithWebKit = defaults.object(forKey: Keys.playProtectedVideoWithWebKit) as? Bool ?? true
+    perPageProfiles = defaults.object(forKey: Keys.perPageProfiles) as? Bool ?? false
     peekFavoriteLinks = defaults.object(forKey: Keys.peekFavoriteLinks) as? Bool ?? true
     peekPinnedPageLinks = defaults.object(forKey: Keys.peekPinnedPageLinks) as? Bool ?? true
     localProjects = defaults.object(forKey: Keys.localProjects) as? Bool ?? true
@@ -396,6 +409,7 @@ public final class Preferences {
     case .preferHardwareVideoOnYouTube: return preferHardwareVideoOnYouTube
     case .preloadTopSites: return preloadTopSites
     case .playProtectedVideoWithWebKit: return playProtectedVideoWithWebKit
+    case .perPageProfiles: return perPageProfiles
     case .peekFavoriteLinks: return peekFavoriteLinks
     case .peekPinnedPageLinks: return peekPinnedPageLinks
     case .localProjects: return localProjects
@@ -429,6 +443,7 @@ public final class Preferences {
     case .preferHardwareVideoOnYouTube: preferHardwareVideoOnYouTube = value
     case .preloadTopSites: preloadTopSites = value
     case .playProtectedVideoWithWebKit: playProtectedVideoWithWebKit = value
+    case .perPageProfiles: perPageProfiles = value
     case .peekFavoriteLinks: peekFavoriteLinks = value
     case .peekPinnedPageLinks: peekPinnedPageLinks = value
     case .localProjects: localProjects = value
@@ -514,6 +529,7 @@ public final class Preferences {
     public static let preferHardwareVideoOnYouTube = "preferHardwareVideoOnYouTube"
     public static let preloadTopSites = "preloadTopSites"
     public static let playProtectedVideoWithWebKit = "playProtectedVideoWithWebKit"
+    public static let perPageProfiles = "perPageProfiles"
     public static let peekFavoriteLinks = "peekAppletLinks"
     public static let peekPinnedPageLinks = "peekLockedPageLinks"
     public static let localProjects = "localProjects"

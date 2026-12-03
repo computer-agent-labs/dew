@@ -19,6 +19,38 @@ extension BrowserActions {
     return profile
   }
 
+  // MARK: Per-page profiles (Settings › Advanced › Experimental)
+
+  /// Puts pages on a profile of their own (`BrowserTab.profileID`): nil, or their workspace's profile, has them follow
+  /// their workspace again. Pages that can't have one (`BrowserLibrary.takesPageProfiles`, favorites) are left as they
+  /// are. Their loaded pages move to the new profile at once, a page off screen when it's next shown
+  /// (`BrowserLibrary.onPageProfilesChange`). Not undoable, as a workspace's profile change isn't.
+  public func setPageProfile(_ profileID: UUID?, for tabs: [BrowserTab]) {
+    for tab in tabs {
+      guard !tab.isFavorite, let ws = tab.workspace, BrowserLibrary.takesPageProfiles(ws) else { continue }
+      let follows = profileID == nil || profileID == (ws.profileID ?? BrowserProfile.personalID)
+      tab.profileID = follows ? nil : profileID
+    }
+  }
+
+  /// "New Profile" in a page's Profile menu: a new profile named after the first page's site ("github.com"), else
+  /// "Profile", which the pages move to. Never with an id used before.
+  @discardableResult
+  public func createProfile(forPages tabs: [BrowserTab]) -> BrowserProfile {
+    let site = tabs.first?.url?.host().flatMap(BrowserProfile.site(from:))
+    let profile = makeProfile(name: site ?? "Profile", color: nil, id: UUID())
+    setPageProfile(profile.id, for: tabs)
+    return profile
+  }
+
+  /// A page opened from `source` (a link opened as a page, a pop-up or Peek kept as one) loads in `source`'s own
+  /// profile while it has one, so a sign-in pop-up and `window.opener` stay in one cookie jar. Before the page gets a
+  /// browser of its own.
+  public func inheritPageProfile(_ page: BrowserTab, from source: BrowserTab?) {
+    guard let source, let own = library.ownProfileID(of: source), page.profileID == nil else { return }
+    setPageProfile(own, for: [page])
+  }
+
   private func makeProfile(name: String, color: ProfileColor?, id: UUID) -> BrowserProfile {
     let profile = BrowserProfile(id: id, name: BrowserProfile.uniqueName(name, avoiding: library.profiles.map(\.name)),
                                  color: color ?? ProfileColor.next(after: library.profiles.map(\.color)))

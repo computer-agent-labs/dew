@@ -1857,7 +1857,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       withAppAnimation(.fastSnap) { app.layout.showingExtensionPopover = hold }
     }
     extensions.openWorkspaceSettings = { [weak self] id in self?.appState?.startEditingWorkspace(id, attribute: .settings) }
-    extensions.workspacesOnProfile = { [weak self] id in self?.services?.library.workspaces(onProfile: id).map(\.id) ?? [] }
+    extensions.workspacesOnProfile = { [weak self] id in self?.services?.library.workspacesUsing(profile: id).map(\.id) ?? [] }
   }
 
   // MARK: Updates

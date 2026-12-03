@@ -382,9 +382,10 @@ private final class DeveloperMenuShot: @unchecked Sendable {
 }
 
 /// Opens a menu's submenu by the keyboard while the menu tracks: ↓ (posted to the system, as the person's) until `target`
-/// is highlighted, then →; `done` a moment later, with the submenu up. Run from timers in the menu's own run loop.
+/// is highlighted, then →; `done` a moment later, with the submenu up. Run from timers in the menu's own run loop. Also
+/// the page menu's Profile captures (`UIWorkspaceProfileTests`).
 @MainActor
-private final class DeveloperSubmenuOpen {
+final class DeveloperSubmenuOpen {
   private let target: NSMenuItem
   private let menu: NSMenu
   private var timer: Timer?

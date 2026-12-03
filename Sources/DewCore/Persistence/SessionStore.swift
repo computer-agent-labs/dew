@@ -600,7 +600,8 @@ public final class SessionStore {
   }
 
   /// An incognito workspace's page keeps only what reopens it in place: its address, its title (and
-  /// the name it was given) and its position (order, parent, side, collapsed). No icon, lock, sender, times or
+  /// the name it was given), its position (order, parent, side, collapsed) and its own profile, kept for when it isn't
+  /// incognito any more as its workspace's is. No icon, lock, sender, times or
   /// Dew Agent report; its back/forward list, cookies and site data are never on disk.
   static func record(for tab: BrowserTab, in ws: Workspace) -> TabRecord {
     guard !ws.isPrivate else {
@@ -610,7 +611,7 @@ public final class SessionStore {
                        collapseChildren: tab.collapseChildren, lastAccessed: nil,
                        createdAt: undated, dewAgentReport: nil, folderId: tab.folderID?.uuidString, dividerId: tab.dividerID?.uuidString,
                        overriddenTitleAddress: tab.overriddenTitleAddress, overriddenTitleFromVisit: tab.overriddenTitleFromVisit,
-                       attachedTo: tab.attachedToID?.uuidString)
+                       attachedTo: tab.attachedToID?.uuidString, profileId: tab.profileID?.uuidString)
     }
     return TabRecord(id: tab.id.uuidString, workspaceId: ws.id.uuidString, sortKey: tab.sortKey, parentId: tab.parent?.id.uuidString,
                      url: tab.url?.absoluteString, title: tab.title, overriddenTitle: tab.overriddenTitle,
@@ -619,7 +620,7 @@ public final class SessionStore {
                      lastAccessed: tab.lastAccessed, createdAt: tab.createdAt, dewAgentReport: tab.liveState.savedReportJSON,
                      folderId: tab.folderID?.uuidString, dividerId: tab.dividerID?.uuidString,
                      overriddenTitleAddress: tab.overriddenTitleAddress, overriddenTitleFromVisit: tab.overriddenTitleFromVisit,
-                     attachedTo: tab.attachedToID?.uuidString)
+                     attachedTo: tab.attachedToID?.uuidString, profileId: tab.profileID?.uuidString)
   }
 
   /// A site's row (nil for one with no usable host, `SiteRecord.key(for:)`).
@@ -747,6 +748,8 @@ public final class SessionStore {
       var collapseChildren: Bool
       /// `BrowserTab.attachedToID` (`v26-attached-side-page`).
       var attachedTo: UUID?
+      /// `BrowserTab.profileID` (`v34-page-profile`).
+      var profileID: UUID?
       var lastAccessed: Date?
       var createdAt: Date
       var dewAgentReport: String?
@@ -885,6 +888,7 @@ public final class SessionStore {
             faviconURL: tr.faviconURL.flatMap(URL.init(string:)), displayInSideView: tr.displayInSideView,
             pinned: tr.pinned, pinnedURL: BrowserTab.internalURL(tr.pinnedURL.flatMap(URL.init(string:))),
             collapseChildren: tr.collapseChildren, attachedTo: tr.attachedTo.flatMap(UUID.init(uuidString:)),
+            profileID: tr.profileId.flatMap(UUID.init(uuidString:)),
             lastAccessed: tr.lastAccessed,
             createdAt: tr.createdAt, dewAgentReport: report, membership: membership, sortKey: tr.sortKey))
         }
@@ -1050,6 +1054,7 @@ public final class SessionStore {
           if let pinnedURL = tr.pinnedURL { tab.pinnedURL = pinnedURL }
           if tr.collapseChildren { tab.collapseChildren = true }
           if let attachedTo = tr.attachedTo { tab.attachedToID = attachedTo }
+          if let profileID = tr.profileID { tab.profileID = profileID }
           if let lastAccessed = tr.lastAccessed { tab.lastAccessed = lastAccessed }
           if let report = tr.dewAgentReport { Self.restoreReport(report, on: tab) }
           if let membership = tr.membership { tab.setMembership(membership) }

@@ -34,6 +34,8 @@ final class LiveSyncStateTests: XCTestCase {
     mac.library.addProfile(profile)
     let mail = Fixture.workspace("Mail", in: mac.library)
     mail.profileID = profile.id
+    other.profileID = profile.id
+    mac.preferences.perPageProfiles = true
     mac.library.insertFavorite(BrowserTab(url: URL(string: "https://calendar.example")!, title: "Calendar"), in: .shared)
     mac.library.insertFavorite(BrowserTab(url: URL(string: "https://linear.app")!, title: "Linear"), in: .shared)
     let site = PagePreference(host: "news.example")
@@ -60,6 +62,35 @@ final class LiveSyncStateTests: XCTestCase {
     return (work, folder, profile)
   }
 
+  /// A Mac on a build from before per-page profiles took in a page's profile and left its page without one. Updated
+  /// (`v34-page-profile`), it applies it, rather than sending it up cleared with its next change to the page.
+  func testAMacThatUpdatesKeepsAPageProfileItsOlderBuildTookIn() async throws {
+    let work = Fixture.workspace("Work", in: a.library)
+    let page = Fixture.tab("https://example.com/mail", title: "Mail", in: work)
+    let profile = BrowserProfile(name: "Client", color: .green)
+    a.library.addProfile(profile)
+    page.profileID = profile.id
+    try await a.start()
+    try await a.round()
+    try await b.start()
+    try await b.round()
+    XCTAssertEqual(b.page("Mail")?.profileID, profile.id)
+    // What the older build kept: the record, taken as applied; the page without a profile.
+    try await b.database.writer.write { db in
+      try db.execute(sql: "UPDATE tab SET profileId = NULL")
+      try db.execute(sql: "UPDATE liveRecord SET unapplied = 0, shown = NULL, pending = NULL WHERE key >= 'page/' AND key < 'page0'")
+      try AppDatabase.applyLearnedRecords(db, keys: AppDatabase.pageProfileRecordKeys)
+    }
+    try await b.relaunch()
+    try await b.round()
+    let mail = try XCTUnwrap(b.page("Mail"))
+    mail.pinned = true
+    try await b.round()
+    try await a.round()
+    XCTAssertEqual(b.page("Mail")?.profileID, profile.id, "taken in, not left out")
+    XCTAssertEqual(a.page("Mail")?.profileID, profile.id, "and never sent up cleared")
+  }
+
   func testANewMacRebuildsEverythingFromRecords() async throws {
     let (work, folder, profile) = try await furnish(a)
     try await a.start()
@@ -79,6 +110,8 @@ final class LiveSyncStateTests: XCTestCase {
     XCTAssertEqual(b.page("Other")?.membership?.dividerID, folder.dividers[0].id)
     XCTAssertEqual(b.library.profile(withID: profile.id)?.name, "Client")
     XCTAssertEqual(b.workspace("Mail")?.profileID, profile.id)
+    XCTAssertEqual(ws.tabs.map(\.profileID), [nil, nil, profile.id], "a page's own profile")
+    XCTAssertTrue(b.preferences.perPageProfiles, "the Per-page profiles switch goes with the account")
     XCTAssertEqual(b.library.favorites(in: .shared).map(\.title), ["Calendar", "Linear"])
     let site = try XCTUnwrap(b.library.pagePreferences.first { $0.host == "news.example" })
     XCTAssertEqual(site.zoomFactor, 1.25)

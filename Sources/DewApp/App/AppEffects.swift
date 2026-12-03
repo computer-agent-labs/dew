@@ -618,6 +618,14 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     app.refreshDisplayedTabs(immediately: true)
   }
 
+  /// Pages whose own profile changed (Settings › Advanced › Experimental "Per-page profiles"): each loaded one moves to the
+  /// profile it belongs in now, as a workspace's do, and the extensions a profile only pages use get follow.
+  func pageProfilesDidChange(_ tabs: [BrowserTab]) {
+    app.engine.extensions.isolatedProfileExtensionsDidChange()
+    guard !app.runtime.pageProfilesDidChange(tabs).isEmpty else { return }
+    app.refreshDisplayedTabs(immediately: true)
+  }
+
   /// A deleted profile's cookies and site data (`BrowserActions.deleteProfile`, after its pages moved out).
   func deleteProfileData(_ profile: ProfileKind) {
     let engine = app.engine

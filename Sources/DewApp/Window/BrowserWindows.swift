@@ -682,6 +682,16 @@ extension BrowserWindows: ActionEffects {
     validateWindows()
     effects(showing: workspace).workspaceProfileDidChange(workspace)
   }
+  /// Pages whose own profile changed (`BrowserLibrary.onPageProfilesChange`): moved by the window showing their
+  /// workspace (`AppEffects.pageProfilesDidChange`).
+  func pageProfilesDidChange(_ tabs: [BrowserTab]) {
+    var byWorkspace: [ObjectIdentifier: (Workspace, [BrowserTab])] = [:]
+    for tab in tabs {
+      guard let ws = tab.workspace else { continue }
+      byWorkspace[ObjectIdentifier(ws), default: (ws, [])].1.append(tab)
+    }
+    for (ws, pages) in byWorkspace.values { effects(showing: ws).pageProfilesDidChange(pages) }
+  }
   func deleteProfileData(_ profile: ProfileKind) { activeEffects.deleteProfileData(profile) }
   func offerLinkRuleMove(to workspace: Workspace) { activeEffects.offerLinkRuleMove(to: workspace) }
   func setSplitScreen(open: Bool) { (closing?.effects ?? activeEffects).setSplitScreen(open: open) }

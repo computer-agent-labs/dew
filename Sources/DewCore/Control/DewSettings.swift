@@ -229,6 +229,7 @@ public enum DewSettings {
     .bool("hardware-video-on-youtube", section: "Advanced", title: "Hardware video on YouTube", .preferHardwareVideoOnYouTube),
     .bool("preload-top-sites", section: "Advanced", title: "Preload top sites while typing", .preloadTopSites),
     .bool("classic-sidebar", section: "Advanced", title: "Classic sidebar (off: the workspace row and the pinned section)", .classicSidebar),
+    .bool("per-page-profiles", section: "Advanced", title: "Per-page profiles (a page's menu sets its own profile)", .perPageProfiles),
     .bool("play-protected-video-with-webkit", section: "Advanced", title: "Play protected video with WebKit (the DRM list's sites open in WebKit)",
           .playProtectedVideoWithWebKit),
     .bool("developer-mode", section: "Advanced", title: "Developer mode (the Developer menu; only where Settings shows it)", .developerMode),

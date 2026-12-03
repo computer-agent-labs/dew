@@ -222,6 +222,13 @@ final class AppServices {
     history = HistoryStore(database: database)
     scheduler = ClockScheduler()
     preferences = Preferences(defaults: defaults)
+    // Settings › Advanced › Experimental "Per-page profiles": the library reads it for every page's profile, before any
+    // browser is made.
+    library.perPageProfiles = preferences.perPageProfiles
+    preferences.onPerPageProfilesChange = { [weak library, weak preferences] in
+      guard let library, let preferences else { return }
+      library.perPageProfiles = preferences.perPageProfiles
+    }
     // "Your buttons": a deleted command tweak's buttons go with it (here or by sync); one that's only off stays, hidden.
     library.tweakRemoved.append { [preferences] id in preferences.buttonLayout.removeCommand(UserCommands.id(id)) }
     // A drawn symbol a command's icon names is in use: never trimmed past the cap (`BrowserLibrary.trimDrawnSymbols`).
@@ -239,6 +246,9 @@ final class AppServices {
     downloads = DownloadsModel(scheduler: scheduler)
     LaunchMarks.mark("services.beforeWindows")
     windows = BrowserWindows(services: self)
+    // A page's own profile changed (its menu, another Mac, the switch, a profile added or deleted): loaded pages move to
+    // the cookie jar they belong in now.
+    library.onPageProfilesChange = { [weak windows = self.windows] tabs in windows?.pageProfilesDidChange(tabs) }
     needsYou.start(services: self)
     runtime.preferredBrowserSize = { [weak self] tab in
       self?.preferredBrowserSize(for: tab) ?? .zero

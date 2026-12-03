@@ -82,6 +82,18 @@ extension Commands {
         inv.withSelectionTarget(.primaryTab) { target in inv.modals.present(.workspaceMoveView(target), keyboardShortcut: inv.keyboardShortcut) }
       },
 
+      // Settings › Advanced › Experimental "Per-page profiles": the profiles the page (or the selection) can be put on.
+      // No row while the switch is off or the page can't have one.
+      CommandDefinition(.changePageProfile, row: { env in
+        let target = env.context.selectedTabIDs.isEmpty ? env.context.primaryTabID.map { [$0] } ?? [] : env.context.selectedTabIDs
+        guard !env.context.pageProfileChoices(target).isEmpty else { return nil }
+        return CommandRow(title: "Change page profile", subtitle: pageSubtitle(env, secondary: false), icon: .symbol("person.crop.circle"),
+                          disabled: noTarget(env, secondary: false), category: .pages, keywords: "tab profile cookies sign in account",
+                          priority: .low)
+      }) { inv in
+        inv.withSelectionTarget(.primaryTab) { target in inv.modals.present(.pageProfileView(target), keyboardShortcut: inv.keyboardShortcut) }
+      },
+
       // In a mini-window (a favorite popped out, a link's page): that window's page, not the main pane's behind it.
       CommandDefinition(.togglePipInMainPage, row: { env in
         CommandRow(title: "Toggle Picture in Picture", icon: .symbol("pip.enter"), disabled: env.context.miniWindowOrPrimaryTabID == nil,

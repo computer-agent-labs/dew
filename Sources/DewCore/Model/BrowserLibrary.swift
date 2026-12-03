@@ -39,10 +39,22 @@ public final class BrowserLibrary {
 
   /// The profiles (`BrowserProfile`): Personal first, then the others in the order they were made. Workspaces refer to
   /// them by id (`Workspace.profileID`), in `sortKey` order.
-  public private(set) var profiles: [BrowserProfile] = [.personal()]
+  public private(set) var profiles: [BrowserProfile] = [.personal()] {
+    // A profile added (another Mac's, before or after a page that names it) or gone: pages on their own profile may load
+    // in another one now.
+    didSet { if oldValue.map(\.id) != profiles.map(\.id) { pageProfilesChanged(nil) } }
+  }
   /// Profiles deleted here or on another Mac: none comes back (a cloud session never adds one, a workspace on one moves to
   /// the default profile), and a cloud session carries them so the other Macs delete them too.
   public private(set) var deletedProfileIDs: Set<UUID> = []
+  /// Settings › Advanced › Experimental "Per-page profiles" (`Preferences.perPageProfiles`), set by the app: while it's
+  /// off, every page loads in its workspace's profile, whatever its own (`BrowserTab.profileID`, kept for when it's on).
+  public var perPageProfiles = false {
+    didSet { if oldValue != perPageProfiles { pageProfilesChanged(nil) } }
+  }
+  /// Pages that may load in another profile now (`BrowserTab.profileID` changed, the switch, the profiles list): the app
+  /// moves each loaded one whose browser is in another cookie jar (`TabRuntime.pageProfilesDidChange`).
+  @ObservationIgnored public var onPageProfilesChange: (([BrowserTab]) -> Void)?
   /// The profile new workspaces get (Preferences › Profiles' default): Personal unless the user picked another.
   public var defaultProfileID: UUID = BrowserProfile.personalID {
     didSet { if oldValue != defaultProfileID { changeLog.touchSetting(SettingKey.defaultProfileId) } }
@@ -438,6 +450,37 @@ public final class BrowserLibrary {
     profile(withID: workspace.profileID) ?? personalProfile
   }
 
+  /// A page's own profile, where it loads instead of its workspace's (`BrowserTab.profileID`): while per-page profiles
+  /// are on, in a workspace that can have one (`takesPageProfiles`), and only a profile the list has (one another Mac
+  /// named before its profile came, or a deleted one, isn't); nil otherwise.
+  public func ownProfileID(of tab: BrowserTab) -> UUID? {
+    guard perPageProfiles, let id = tab.profileID, !tab.isFavorite, let ws = tab.workspace, Self.takesPageProfiles(ws),
+          !deletedProfileIDs.contains(id), profiles.contains(where: { $0.id == id }) else { return nil }
+    return id
+  }
+
+  /// A page here can have a profile of its own: not in an incognito workspace (each private page has its own
+  /// off-the-record context), the Agent hub (threads keep the sign-ins they started with) or the tour's Playground.
+  public static func takesPageProfiles(_ ws: Workspace) -> Bool { !ws.isPrivate && !ws.isAgents && !ws.isPlayground }
+
+  /// The profile a page loads in: its own (`ownProfileID(of:)`), else its workspace's.
+  public func profileID(of tab: BrowserTab) -> UUID {
+    ownProfileID(of: tab) ?? tab.workspace?.profileID ?? BrowserProfile.personalID
+  }
+
+  /// A page on a profile other than its workspace's: its row shows that profile's badge.
+  public func pageProfileDiffers(_ tab: BrowserTab) -> Bool {
+    guard let own = ownProfileID(of: tab) else { return false }
+    return own != (tab.workspace?.profileID ?? BrowserProfile.personalID)
+  }
+
+  /// `tabs` (nil: every page with a profile of its own) may load in another profile now (`onPageProfilesChange`).
+  func pageProfilesChanged(_ tabs: [BrowserTab]?) {
+    guard let onPageProfilesChange else { return }
+    let tabs = tabs ?? allTabsIncludingArchived.filter { $0.profileID != nil }
+    if !tabs.isEmpty { onPageProfilesChange(tabs) }
+  }
+
   /// The default profile, Personal if it's gone.
   public var defaultProfile: BrowserProfile { profile(withID: defaultProfileID) ?? personalProfile }
 
@@ -445,6 +488,16 @@ public final class BrowserLibrary {
   public func workspaces(onProfile id: UUID) -> [Workspace] {
     let target: UUID? = id == BrowserProfile.personalID ? nil : id
     return (workspaces + archivedWorkspaces.filter { !workspaces.contains($0) }).filter { $0.profileID == target }
+  }
+
+  /// `workspaces(onProfile:)` and, after them, the workspaces holding a page on that profile of its own
+  /// (`ownProfileID(of:)`): the workspaces whose extensions run in the profile (`ExtensionsSystem.workspacesOnProfile`).
+  public func workspacesUsing(profile id: UUID) -> [Workspace] {
+    let on = workspaces(onProfile: id)
+    let holding = (workspaces + archivedWorkspaces).filter { ws in
+      !on.contains(ws) && ws.tabs.contains { ownProfileID(of: $0) == id }
+    }
+    return on + holding
   }
 
   /// The workspaces Settings › Profiles lists, and a profile can be picked for: open ones, not incognito (it never uses
@@ -504,8 +557,10 @@ public final class BrowserLibrary {
   /// workspaces are moved first (`BrowserActions.deleteProfile`), or it would be adopted again.
   public func removeProfile(_ id: UUID) {
     guard id != BrowserProfile.personalID, let i = profiles.firstIndex(where: { $0.id == id }) else { return }
-    profiles.remove(at: i)
     deletedProfileIDs.insert(id)
+    // Pages on it follow their workspace again (here, and on the other Macs through their records).
+    for tab in allTabsIncludingArchived where tab.profileID == id { tab.profileID = nil }
+    profiles.remove(at: i)
     if defaultProfileID == id { defaultProfileID = BrowserProfile.personalID }
     changeLog.touchProfile(id)
   }

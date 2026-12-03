@@ -1006,6 +1006,18 @@ enum ListModals {
       return list(nil, "Choose your notification settings", "bell.circle.fill", true, true, 250, nil, .standard, options, nil, nil)
     case .workspaceMoveView(let target):
       return workspaceMove(target, env: env, list: list)
+    case .pageProfileView(let target):
+      // Settings › Advanced › Experimental "Per-page profiles": the profiles as the page menu's Profile lists them, the
+      // workspace's own marked, the one the pages load in now saying so.
+      let ids = target.tabIDs
+      let options = env.context.pageProfileChoices(ids).enumerated().map { index, choice in
+        ModalOption(title: choice.isWorkspaces ? "\(choice.name) (workspace)" : choice.name, rightText: choice.isCurrent ? "Current" : nil,
+                    icon: .symbol("person.crop.circle"), shortcutLabels: index < 9 ? ["\(index + 1)"] : nil) {
+          env.context.setPageProfile(choice.id, tabIDs: ids)
+          env.context.selectedTabIDs = []
+        }
+      }
+      return list("Change page profile to", "", "person.crop.circle", true, true, 250, nil, .standard, options, nil, nil)
     case .help:
       // "Your reports" says how many have news, following answers that come while Help is open.
       let view = list(nil, "What are you looking for?", "questionmark.circle.fill", true, true, 500, nil, .standard, helpOptions(env: env), nil, nil)

@@ -3513,6 +3513,45 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(effects.profileChanges.count, 3, "separate cookies while private: same (private) profile")
   }
 
+  /// Per-page profiles (labs): a loaded page set to another profile reloads in it (the one on screen at once, others
+  /// when next shown), the rest of its workspace stays; a page it opens takes its profile, so the opener and the new
+  /// page share one cookie jar; the switch turned off moves it back.
+  func testAPageSetToItsOwnProfileMovesAloneAndPagesItOpensFollow() async throws {
+    library.perPageProfiles = true
+    let work = actions.createProfile(name: "Work")
+    let shown = openTab("https://shown.com"), other = openTab("https://other.com")
+    runtime.setVisibleTabs([shown])
+    let old = mock(shown), otherBrowser = mock(other)
+    actions.setPageProfile(work.id, for: [shown])
+    XCTAssertEqual(runtime.pageProfilesDidChange([shown, other]).map(\.id), [shown.id])
+    XCTAssertTrue(old.isClosed)
+    XCTAssertEqual(mock(shown).profile, .isolated(id: work.id.uuidString), "on screen: reloads in its profile at once")
+    XCTAssertEqual(mock(shown).loadedURLs.last?.host(), "shown.com")
+    XCTAssertTrue(runtime.browser(for: other) === otherBrowser, "the other page keeps its browser")
+    XCTAssertEqual(runtime.pageProfilesDidChange([shown]), [], "nothing left to move")
+
+    mock(shown).simulateWindowOpen(url: URL(string: "https://sso.com")!, disposition: .newBackgroundTab)
+    await nextTurn()
+    let child = try XCTUnwrap(ws.tabs.first { $0.url?.host() == "sso.com" })
+    XCTAssertEqual(child.profileID, work.id)
+    XCTAssertEqual(runtime.browser(for: child)?.profile, mock(shown).profile, "the opener's cookie jar")
+
+    library.perPageProfiles = false
+    XCTAssertEqual(Set(runtime.pageProfilesDidChange([shown, child]).map(\.id)), [shown.id, child.id])
+    XCTAssertEqual(mock(shown).profile, .shared, "off: back in the workspace's")
+
+    // A Peek open from a page whose profile changes closes with its browser: none stays in the old cookie jar to be kept.
+    library.perPageProfiles = true
+    let source = pinnedTab("https://roadmap.test")
+    mock(source).simulateWindowOpen(url: URL(string: "https://figma.test/file")!, disposition: .newForegroundTab)
+    await nextTurn()
+    let peek = try XCTUnwrap(runtime.popupHandle(for: source))
+    actions.setPageProfile(work.id, for: [source])
+    runtime.pageProfilesDidChange([source])
+    XCTAssertTrue((peek as! MockBrowserHandle).isClosed)
+    XCTAssertNil(runtime.popupHandle(for: source))
+  }
+
   func testAPrivatePageIsOffTheRecordOfItsWorkspacesProfileAndMovesWithIt() {
     let work = actions.createProfile(name: "Work")
     actions.editWorkspace(ws, isPrivate: true, userInitiated: false)

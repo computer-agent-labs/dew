@@ -136,6 +136,25 @@ enum TabRowMenu {
     return items
   }
 
+  /// Settings › Advanced › Experimental "Per-page profiles": Profile, the profiles as the workspace's Profile picker lists
+  /// them, the workspace's own marked "(workspace)" (picking it, the pages follow their workspace again), a tick on the
+  /// one the page loads in (in select mode, on the one every selected page loads in), then New Profile and Manage
+  /// Profiles. Not where a page can't have one (`BrowserLibrary.takesPageProfiles`), nor on the tour's practice pages.
+  static func profileItems(for tab: BrowserTab, pages: [BrowserTab], app: AppState) -> [DewMenuItem] {
+    let library = app.library
+    guard library.perPageProfiles, let workspace = tab.workspace, BrowserLibrary.takesPageProfiles(workspace),
+          !pages.contains(where: \.isPlaygroundPractice) else { return [] }
+    let workspaceProfile = workspace.profileID ?? BrowserProfile.personalID
+    let inUse = Set(pages.map { library.profileID(of: $0) })
+    var items: [DewMenuItem] = library.profiles.map { profile in
+      let name = profile.id == workspaceProfile ? "\(profile.name) (workspace)" : profile.name
+      return .button(name, checked: inUse == [profile.id]) { app.actions.setPageProfile(profile.id, for: pages) }
+    }
+    items += [.divider, .button("New Profile") { app.actions.createProfile(forPages: pages) },
+              .button("Manage Profiles") { app.commandSystem?.env.modals.present(.accountPreferences(.profiles)) }]
+    return [.menu("Profile", systemImage: "person.crop.circle", items)]
+  }
+
   /// `own`: the person's page-row buttons that don't show on the row (a narrow row's, a pair's), at the top
   /// (`PageRowButtons.menuItems`); not in select mode, where the menu acts on the selection.
   static func items(for tab: BrowserTab, app: AppState, own: [CommandID] = []) -> [DewMenuItem] {
@@ -244,6 +263,7 @@ enum TabRowMenu {
         app.actions.createWorkspace(movingIn: roots)
       }
     }]))
+    items += profileItems(for: tab, pages: selectionOrTab, app: app)
     items.append(.divider)
     var select: [DewMenuItem] = [isSelectMode
       ? .button("Quit multiselect") { if let ws = workspace { app.actions.clearSelection(in: ws) } }

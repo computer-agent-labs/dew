@@ -240,6 +240,91 @@ final class ProfilesTests: XCTestCase {
     XCTAssertEqual(decoded.map(\.sites), [[]])
   }
 
+  /// Settings › Advanced › Experimental "Per-page profiles": a page set to its own profile loads there, other pages
+  /// and the workspace stay on the workspace's; with the switch off every page loads in its workspace's again, and
+  /// the choice waits for it to come back on.
+  func testAPageOnItsOwnProfileWhileTheSwitchIsOn() throws {
+    let work = actions.createProfile(name: "Work")
+    let mail = Fixture.tab("https://mail.example", in: home), other = Fixture.tab("https://news.example", in: home)
+    var asked: [[UUID]] = []
+    library.onPageProfilesChange = { asked.append($0.map(\.id)) }
+    actions.setPageProfile(work.id, for: [mail])
+    XCTAssertEqual(mail.profileID, work.id, "stored with the switch off")
+    XCTAssertEqual(home.profileKind(for: mail), .shared, "but loads in the workspace's while it's off")
+    XCTAssertFalse(library.pageProfileDiffers(mail))
+
+    library.perPageProfiles = true
+    XCTAssertEqual(home.profileKind(for: mail), .isolated(id: work.id.uuidString))
+    XCTAssertEqual(home.profileKind(for: other), .shared, "other pages keep the workspace's")
+    XCTAssertEqual(library.profileID(of: other), BrowserProfile.personalID)
+    XCTAssertTrue(library.pageProfileDiffers(mail))
+    XCTAssertEqual(library.workspacesUsing(profile: work.id), [home], "its extensions run where the page is")
+    XCTAssertEqual(asked, [[mail.id], [mail.id]], "set, then the switch: the runtime moves it each time")
+
+    actions.setProfile(work.id, for: home)
+    XCTAssertEqual(home.profileKind(for: other), .isolated(id: work.id.uuidString), "following pages move with it")
+    XCTAssertFalse(library.pageProfileDiffers(mail), "same as the workspace's: no badge")
+    actions.setPageProfile(work.id, for: [other])
+    XCTAssertNil(other.profileID, "the workspace's profile is \"follow the workspace\"")
+    actions.setPageProfile(BrowserProfile.personalID, for: [mail])
+    XCTAssertEqual(mail.profileID, BrowserProfile.personalID, "Personal on a Work workspace is stored, not nil")
+    XCTAssertEqual(home.profileKind(for: mail), .shared)
+
+    let incognito = Fixture.workspace("Private", in: library)
+    incognito.isPrivate = true
+    let secret = Fixture.tab("https://bank.example", in: incognito)
+    actions.setPageProfile(work.id, for: [secret])
+    XCTAssertNil(secret.profileID, "incognito pages keep their own off-the-record context")
+
+    library.perPageProfiles = false
+    XCTAssertEqual(home.profileKind(for: mail), .isolated(id: work.id.uuidString), "off: back in the workspace's")
+    XCTAssertEqual(mail.profileID, BrowserProfile.personalID, "the choice is kept for when it's back on")
+  }
+
+  /// Moves keep a page's own profile; a duplicate and a page opened from it take it (sign-in pop-ups and
+  /// `window.opener` share one cookie jar); a deleted profile, or one this Mac doesn't know yet, falls back to the
+  /// workspace's.
+  func testAPagesOwnProfileFollowsItAndFallsBack() throws {
+    library.perPageProfiles = true
+    let work = actions.createProfile(name: "Work")
+    let mail = Fixture.tab("https://mail.example", in: home)
+    actions.setPageProfile(work.id, for: [mail])
+    let office = Fixture.workspace("Office", in: library)
+    actions.moveTab(mail, to: office)
+    XCTAssertEqual(office.profileKind(for: mail), .isolated(id: work.id.uuidString), "moved: keeps its sign-ins")
+
+    let copy = try XCTUnwrap(actions.duplicateTab(mail))
+    XCTAssertEqual(copy.profileID, work.id)
+    let child = Fixture.tab("https://sso.example", in: office)
+    actions.inheritPageProfile(child, from: mail)
+    XCTAssertEqual(child.profileID, work.id)
+    let follows = Fixture.tab("https://follows.example", in: office), plain = Fixture.tab("https://plain.example", in: office)
+    actions.inheritPageProfile(plain, from: follows)
+    XCTAssertNil(plain.profileID, "from a page that follows its workspace: follows too")
+
+    let unknown = Fixture.tab("https://later.example", in: office)
+    unknown.profileID = UUID()
+    XCTAssertEqual(office.profileKind(for: unknown), .shared, "a profile not synced here yet: the workspace's")
+
+    var asked: [UUID] = []
+    library.onPageProfilesChange = { asked += $0.map(\.id) }
+    actions.deleteProfile(work.id)
+    XCTAssertNil(mail.profileID)
+    XCTAssertNil(copy.profileID)
+    XCTAssertEqual(office.profileKind(for: mail), .shared)
+    XCTAssertTrue(Set(asked).isSuperset(of: [mail.id, copy.id, child.id]), "loaded ones move to the workspace's jar")
+  }
+
+  /// "New Profile" in a page's Profile menu: named after the page's site, the page moves to it.
+  func testANewProfileForAPageIsNamedAfterItsSite() {
+    library.perPageProfiles = true
+    let page = Fixture.tab("https://www.github.com/org/repo", in: home)
+    let made = actions.createProfile(forPages: [page])
+    XCTAssertEqual(made.name, "github.com")
+    XCTAssertEqual(page.profileID, made.id)
+    XCTAssertTrue(library.pageProfileDiffers(page))
+  }
+
   func testProfilesAndAssignmentsSurviveARelaunch() throws {
     let db = try AppDatabase.inMemory()
     let store = SessionStore(database: db, library: library)
@@ -250,6 +335,8 @@ final class ProfilesTests: XCTestCase {
     library.insertFavorite(BrowserTab(url: URL(string: "https://mail.example")!, title: "Mail"), in: .profile(work.id))
     let gone = actions.createProfile(name: "Gone")
     actions.deleteProfile(gone.id)
+    actions.setPageProfile(BrowserProfile.personalID, for: [Fixture.tab("https://own.example", in: home)])
+    Fixture.tab("https://follows.example", in: home)
     store.flushSynchronously()
     let loaded = try SessionStore.loadLibrary(from: db)
     XCTAssertEqual(loaded.profiles.map(\.name), ["Personal", "Work"])
@@ -258,6 +345,8 @@ final class ProfilesTests: XCTestCase {
     XCTAssertEqual(loaded.defaultProfileID, work.id)
     XCTAssertEqual(loaded.workspace(withID: home.id)?.profileID, work.id)
     XCTAssertEqual(loaded.favorites(in: .profile(work.id)).map(\.title), ["Mail"])
+    XCTAssertEqual(loaded.workspace(withID: home.id)?.tabs.map(\.profileID), [BrowserProfile.personalID, nil],
+                   "a page's own profile comes back")
     XCTAssertTrue(loaded.changeLog.isEmpty)
   }
 }

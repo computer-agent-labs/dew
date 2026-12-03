@@ -367,6 +367,8 @@ public enum AppPreference: String, Sendable, CaseIterable {
   case preloadTopSites
   /// Experimental "Play protected video with WebKit" (`WebKitRouting`): pages on the DRM list open in a WebKit page.
   case playProtectedVideoWithWebKit
+  /// Experimental "Per-page profiles" (`BrowserLibrary.ownProfileID(of:)`): a page can have a profile of its own.
+  case perPageProfiles
   /// Preferences › External links: links favorites and pinned pages open as new pages show in Peek.
   case peekFavoriteLinks = "peekAppletLinks"  // its synced field
   case peekPinnedPageLinks = "peekLockedPageLinks"  // its synced field
@@ -448,5 +450,20 @@ public struct TabFlags: Sendable, Equatable {
   public init(_ summary: TabSummary) {
     self.init(id: summary.id, isFreshNewPage: summary.isFreshNewPage, isInSideView: summary.isInSideView,
               isPinned: summary.isPinned)
+  }
+}
+
+/// A profile pages can be put on (Settings › Advanced › Experimental "Per-page profiles"): a row of Change page profile's
+/// list.
+public struct PageProfileChoice: Sendable, Equatable {
+  public let id: UUID
+  public let name: String
+  /// The pages' workspace's own profile: picked, they follow their workspace again.
+  public let isWorkspaces: Bool
+  /// The profile every one of the pages loads in now.
+  public let isCurrent: Bool
+
+  public init(id: UUID, name: String, isWorkspaces: Bool, isCurrent: Bool) {
+    self.id = id; self.name = name; self.isWorkspaces = isWorkspaces; self.isCurrent = isCurrent
   }
 }

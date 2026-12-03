@@ -5,6 +5,25 @@ import UniformTypeIdentifiers
 /// `CommandContext` conformance (the command system's protocol): value snapshots of the live model, actions routed to
 /// `BrowserActions` / `TabRuntime` / shell state. History comes from the in-memory `HistoryIndex` (O(1) reads).
 extension AppState: CommandContext {
+
+  // MARK: Per-page profiles (Settings › Advanced › Experimental)
+
+  func pageProfileChoices(_ tabIDs: [UUID]) -> [PageProfileChoice] {
+    let pages = tabIDs.compactMap { library.tab(withID: $0) }
+    guard library.perPageProfiles, let first = pages.first, let workspace = first.workspace,
+          pages.allSatisfy({ !$0.isFavorite && !$0.isPlaygroundPractice && $0.workspace.map(BrowserLibrary.takesPageProfiles) == true })
+    else { return [] }
+    let workspaceProfile = workspace.profileID ?? BrowserProfile.personalID
+    let inUse = Set(pages.map { library.profileID(of: $0) })
+    return library.profiles.map {
+      PageProfileChoice(id: $0.id, name: $0.name, isWorkspaces: $0.id == workspaceProfile, isCurrent: inUse == [$0.id])
+    }
+  }
+
+  func setPageProfile(_ profileID: UUID, tabIDs: [UUID]) {
+    actions.setPageProfile(profileID, for: tabIDs.compactMap { library.tab(withID: $0) })
+  }
+
   // MARK: State: workspaces & tabs
 
   var workspaces: [WorkspaceSummary] { library.workspaces.map(summary(of:)) }

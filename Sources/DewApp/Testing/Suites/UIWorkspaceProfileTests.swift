@@ -167,6 +167,179 @@ extension UISuites {
       }
     }
 
+    s.test("per-page profiles (labs): the page menu's Profile puts one page in another profile with its own cookies and a badge on its row, the rest of the workspace stays, and the switch off brings it back",
+           requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let tag = Int.random(in: 1000...9999)
+      let work = app.actions.createProfile(name: "E2E Page \(tag)")
+      let wasOn = app.preferences.perPageProfiles
+      let page = try await ctx.workspace(d, "Page profiles", tree: [("a", []), ("b", [])],
+                                         urls: [try ctx.fixture("/nav/a.html"), try ctx.fixture("/nav/b.html")])
+      let tab = try ctx.unwrap(UUID(uuidString: page["a"]).flatMap { app.library.tab(withID: $0) }, "tab a")
+      let other = try ctx.unwrap(UUID(uuidString: page["b"]).flatMap { app.library.tab(withID: $0) }, "tab b")
+      let host = tab.url?.host() ?? "127.0.0.1"
+      ctx.onCleanup {
+        app.preferences.perPageProfiles = wasOn
+        await d.e2eDeleteWorkspace(id: page.ws)
+        app.actions.deleteProfile(work.id)
+        await app.engine.deleteWebsiteData(sites: [host], profile: .shared)
+      }
+      /// The row's badge, found by its id in the window's views (it isn't a registered control).
+      @MainActor func badge() -> NSView? {
+        func find(_ v: NSView) -> NSView? {
+          if v.accessibilityIdentifier() == "pageProfileBadge.\(tab.id.uuidString)", !v.isHiddenOrHasHiddenAncestor { return v }
+          for sub in v.subviews { if let hit = find(sub) { return hit } }
+          return nil
+        }
+        return w.contentView.flatMap(find)
+      }
+      @MainActor func profileMenu() async throws -> NSMenu {
+        let row = try ctx.unwrap(await ctx.rowFrame(d, page["a"]), "row frame")
+        let menu = try ctx.unwrap(UISuites.contextMenu(at: NSPoint(x: row.midX, y: row.midY), in: w), "the page's menu")
+        return try ctx.unwrap(menu.items.first { $0.title == "Profile" }?.submenu, "a Profile submenu in \(menu.items.map(\.title))")
+      }
+
+      app.preferences.perPageProfiles = false
+      try await ctx.clickRow(d, w, page["b"])
+      try await ctx.clickRow(d, w, page["a"])
+      try await ctx.waitUntil("the fixture page loaded", timeout: 10) { tab.liveState.loadState == .loaded(nil) }
+      let first = try ctx.unwrap(app.runtime.browser(for: tab), "page browser")
+      let cookie = "e2epage\(tag)"
+      _ = try await first.evaluateJavaScript("document.cookie = '\(cookie)=1; path=/'; true")
+      let row = try ctx.unwrap(await ctx.rowFrame(d, page["a"]), "row frame")
+      let offMenu = try ctx.unwrap(UISuites.contextMenu(at: NSPoint(x: row.midX, y: row.midY), in: w), "the page's menu")
+      ctx.expect(!offMenu.items.contains { $0.title == "Profile" }, "switch off: no Profile item", "\(offMenu.items.map(\.title))")
+
+      app.preferences.perPageProfiles = true
+      let menu = try await profileMenu()
+      let titles = menu.items.map(\.title)
+      ctx.log("Profile menu: \(titles)")
+      ctx.expect(titles.contains("\(app.library.personalProfile.name) (workspace)"), "the workspace's own marked", "\(titles)")
+      ctx.expect(titles.contains("New Profile") && titles.contains("Manage Profiles"), "New Profile and Manage Profiles", "\(titles)")
+      ctx.expectEqual(menu.items.first { $0.title.hasSuffix("(workspace)") }?.state, .on, "the page follows its workspace: checked")
+      let pick = try ctx.unwrap(menu.items.firstIndex { $0.title == work.name }, "the new profile's item")
+      menu.performActionForItem(at: pick)
+      ctx.expectEqual(tab.profileID, work.id, "the page is set to it")
+      ctx.expect(other.profileID == nil, "the other page still follows its workspace")
+      try await ctx.waitUntil("a new browser in the page's profile, shown and loaded", timeout: 10) {
+        guard let b = app.runtime.browser(for: tab) else { return false }
+        return b !== first && b.profile == work.engineProfile && b.view.window === w && tab.liveState.loadState == .loaded(nil)
+      }
+      let moved = try ctx.unwrap(app.runtime.browser(for: tab), "moved browser")
+      let apart = try await moved.evaluateJavaScript("document.cookie") ?? ""
+      ctx.expect(!apart.contains(cookie), "the page's own profile has its own cookies", apart)
+      ctx.expectEqual(moved.state.url?.path, "/nav/a.html", "same page reloaded")
+      try await ctx.waitUntil("the row shows the profile's badge", timeout: 3) { badge() != nil }
+      ctx.expectEqual(badge()?.accessibilityLabel(), "In \(work.name)", "its tooltip and VoiceOver label")
+      ctx.expectEqual(try await profileMenu().items.first { $0.title == work.name }?.state, .on, "checked in the menu now")
+      _ = ctx.capture(w, "page-profile-badge")
+
+      app.preferences.perPageProfiles = false
+      try await ctx.waitUntil("switch off: back in the workspace's profile", timeout: 10) {
+        guard let b = app.runtime.browser(for: tab) else { return false }
+        return b !== moved && b.profile == .shared && tab.liveState.loadState == .loaded(nil)
+      }
+      let back = try await ctx.unwrap(app.runtime.browser(for: tab), "browser").evaluateJavaScript("document.cookie") ?? ""
+      ctx.expect(back.contains(cookie), "the workspace's cookies again", back)
+      try await ctx.waitUntil("the badge hides", timeout: 3) { badge() == nil }
+      ctx.expectEqual(tab.profileID, work.id, "the choice is kept for when the switch is back on")
+    }
+
+    // Captures for review (design rule P1), light and dark: Settings › Advanced › Experimental with the switch, the
+    // page's menu with Profile's submenu open (opened by the keys, as `developer mode: the Developer menu on screen`
+    // does), a row with its profile's badge at rest and hovered (its tooltip).
+    s.test("per-page profiles (labs): captures of the switch, the Profile submenu and a badged row", timeout: 120,
+           requires: shell.union([.foreground])) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let wasOn = app.preferences.perPageProfiles, scheme = app.preferences.colorScheme
+      let work = app.actions.createProfile(name: "Work", color: .purple)
+      let page = try await ctx.workspace(d, "Reading", tree: [("a", []), ("b", [])],
+                                         urls: [try ctx.fixture("/nav/a.html"), try ctx.fixture("/nav/b.html")])
+      let tab = try ctx.unwrap(UUID(uuidString: page["b"]).flatMap { app.library.tab(withID: $0) }, "tab b")
+      ctx.onCleanup {
+        env.modals.dismiss()
+        NSApp.appearance = nil
+        app.preferences.colorScheme = scheme
+        app.updatePalette()
+        app.preferences.perPageProfiles = wasOn
+        await d.e2eDeleteWorkspace(id: page.ws)
+        app.actions.deleteProfile(work.id)
+      }
+      app.preferences.perPageProfiles = true
+      app.actions.setPageProfile(work.id, for: [tab])
+      try await ctx.clickRow(d, w, page["a"])
+      try await ctx.env.ensureForeground(w)
+      for dark in [false, true] {
+        let name = dark ? "dark" : "light"
+        app.preferences.colorScheme = dark ? .dark : .light
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        app.updatePalette()
+        await ctx.sleep(0.6)
+
+        env.modals.present(.accountPreferences(.advanced))
+        await ctx.sleep(0.6)
+        UIScenarios.scrollToBottom(in: w.contentView)
+        await ctx.sleep(0.4)
+        _ = ctx.capture(w, "per-page-profiles/settings-\(name)")
+        env.modals.dismiss()
+        await ctx.sleep(0.4)
+
+        // The command bar's Change page profile on the shown page (it follows its workspace): the list it opens.
+        if !dark {
+          env.run(.changePageProfile)
+          try await ctx.waitUntil("Change page profile's list", timeout: 3) {
+            if case .pageProfileView = env.modals.modal { return true }
+            return false
+          }
+          await ctx.sleep(0.5)
+          _ = ctx.capture(w, "per-page-profiles/command-bar-list-\(name)")
+          env.modals.dismiss()
+          await ctx.sleep(0.4)
+        }
+
+        let row = try ctx.unwrap(await ctx.rowFrame(d, page["b"]), "row frame")
+        _ = ctx.capture(w, "per-page-profiles/row-\(name)")
+        // Hovered, the row's buttons take the trailing edge and the badge moves before them: hover the row, then the
+        // badge where it is then, for its tooltip.
+        await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
+        await ctx.sleep(0.5)
+        @MainActor func badgeFrame() -> NSRect? {
+          func find(_ v: NSView) -> NSView? {
+            if v.accessibilityIdentifier() == "pageProfileBadge.\(tab.id.uuidString)", !v.isHiddenOrHasHiddenAncestor { return v }
+            for sub in v.subviews { if let hit = find(sub) { return hit } }
+            return nil
+          }
+          return w.contentView.flatMap(find).map { $0.convert($0.bounds, to: nil) }
+        }
+        let badge = try ctx.unwrap(badgeFrame(), "the row's badge")
+        await E2EInput.hover(to: NSPoint(x: badge.midX, y: badge.midY), in: w)
+        await ctx.sleep(1.6)   // the tooltip's delay
+        if let screen = w.screen { _ = ctx.captureScreen(screen, "per-page-profiles/row-hovered-\(name)") }
+        await E2EInput.hover(to: NSPoint(x: row.maxX + 200, y: row.midY), in: w)
+
+        let menu = try ctx.unwrap(UISuites.contextMenu(at: NSPoint(x: row.midX, y: row.midY), in: w), "the page's menu")
+        let parent = try ctx.unwrap(menu.items.first { $0.title == "Profile" }, "Profile item")
+        let open = DeveloperSubmenuOpen(target: parent, in: menu)
+        open.done = {
+          open.windows = E2EMenuWatch.menuWindows()
+          if let screen = w.screen { _ = ctx.captureScreen(screen, "per-page-profiles/menu-\(name)") }
+          menu.cancelTracking()
+        }
+        open.start()
+        let safety = Timer(timeInterval: 12, repeats: false) { _ in MainActor.assumeIsolated { open.cancel() } }
+        RunLoop.main.add(safety, forMode: .common)
+        let at = w.convertPoint(toScreen: NSPoint(x: row.midX, y: row.midY))
+        _ = menu.popUp(positioning: nil, at: at, in: nil)
+        safety.invalidate()
+        open.stop()
+        ctx.expect(open.highlighted == "Profile", "the keys reached Profile", open.highlighted ?? "nothing highlighted")
+        ctx.expect(open.windows.count >= 2, "Profile's submenu showed beside the menu", open.windows.joined(separator: "; "))
+      }
+    }
+
     s.test("profiles: on a private copy of a real profile, every workspace's profile and applet set is listed, the profiles from Separate Profiles kept their logins, pages load in their profile, and its records carry its profiles",
            timeout: 240, requires: shell.union([.foreground])) { ctx in
       guard E2EPrivacy.enabled else { try ctx.skip("only on a private copy of a real profile (scripts/run-e2e.sh --profile)") }

@@ -437,6 +437,15 @@ public struct AppDatabase: Sendable {
     m.registerMigration("v33-dew-agent-continuation", foreignKeyChecks: .immediate) { db in
       try AgentTables.createContinuations(db)
     }
+    // A page's own profile (`BrowserTab.profileID`, Settings › Advanced › Experimental "Per-page profiles"). A page record
+    // an earlier build took in with a profile is applied again with the next sync: that build kept the server's copy
+    // and left its page without one, which would otherwise go up as the profile cleared.
+    m.registerMigration("v34-page-profile", foreignKeyChecks: .immediate) { db in
+      if try !db.columns(in: "tab").contains(where: { $0.name == "profileId" }) {
+        try db.alter(table: "tab") { t in t.add(column: "profileId", .text) }
+      }
+      try applyLearnedRecords(db, keys: pageProfileRecordKeys)
+    }
     return m
   }
 
@@ -549,6 +558,10 @@ public struct AppDatabase: Sendable {
   /// The live-sync records `v16-bookmark-sync` learned: Shelves' rows (a range of the key's index, as
   /// `pinnedSectionRecordsSQL`).
   static let bookmarkRecordKeys = "key >= 'bookmark/' AND key < 'bookmark0'"
+
+  /// The live-sync records `v34-page-profile` applies again: pages whose server copy names a profile (the stored copy
+  /// is compact JSON, `LiveSyncEngine.Base`; a page without one has `"profile":null`).
+  static let pageProfileRecordKeys = #"key >= 'page/' AND key < 'page0' AND base LIKE '%"profile":"%'"#
 
   static func applyLearnedRecords(_ db: Database, keys: String) throws {
     try db.execute(sql: "UPDATE liveRecord SET unapplied = 1, shown = NULL WHERE (\(keys)) AND base IS NOT NULL")

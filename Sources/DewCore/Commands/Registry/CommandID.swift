@@ -57,6 +57,8 @@ public extension CommandID {
   static let copyLinkSidePage: CommandID = "copyLinkSidePage"
   static let moveMainPage: CommandID = "moveMainPage"
   static let moveSidePage: CommandID = "moveSidePage"
+  /// Settings › Advanced › Experimental "Per-page profiles": the profiles the page can be put on.
+  static let changePageProfile: CommandID = "changePageProfile"
   static let togglePipInMainPage: CommandID = "togglePipInMainPage"
   static let togglePipInSidePage: CommandID = "togglePipInSidePage"
 

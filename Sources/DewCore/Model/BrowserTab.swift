@@ -131,6 +131,18 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   }
   public var lastAccessed: Date? { didSet { if oldValue != lastAccessed { touch() } } }
   public var createdAt: Date
+  /// Settings › Advanced › Experimental "Per-page profiles": the profile (`BrowserProfile`) this page loads in instead of its
+  /// workspace's; nil follows the workspace (Personal is its own id here, not nil). Kept, saved and synced with the switch
+  /// off too; read through `BrowserLibrary.ownProfileID(of:)`, which gives it only while the switch is on, in a workspace
+  /// that can have one and for a profile the library has. A change moves the loaded page to its new cookie jar
+  /// (`BrowserLibrary.onPageProfilesChange`).
+  public var profileID: UUID? {
+    didSet {
+      guard oldValue != profileID else { return }
+      touch()
+      workspace?.library?.pageProfilesChanged([self])
+    }
+  }
 
   /// One level of nesting (depth ≤ 1 is enforced by the use cases). Children are contiguous after
   /// their parent in `Workspace.tabs`. A subpage is in its parent's folder (`folderID`).

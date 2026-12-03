@@ -149,6 +149,10 @@ final class TabRow: NSView {
   private let strike = Strikethrough()
   /// A thread's chat in Agents: its ✋ or unread dot at the title's end, made the first time it shows.
   private var threadMark: (any ThreadRowMark)?
+  /// Its page's own profile's badge, on a page on a profile other than its workspace's (Settings › Advanced ›
+  /// Experimental "Per-page profiles"): made the first time one shows.
+  private var profileBadge: ProfileBadge?
+  private var profileBadgeTip: ToolTip?
   // MARK: The press (`pressed`, `press(_:)`)
   private var pressed = false
   private var pressStart = Date.distantPast
@@ -1403,6 +1407,10 @@ final class TabRow: NSView {
     var threadAgentName: String?
     var isThread = false
     var archivedThread = false
+    /// The profile its page loads in instead of its workspace's (`BrowserLibrary.pageProfileDiffers`): its badge at the
+    /// title's end. Nil while Settings › Advanced › Experimental "Per-page profiles" is off (then no row reads a page's
+    /// profile), or the page follows its workspace.
+    var ownProfile: BrowserProfile?
     /// A thread's chat in the hub: its row is the thread, its pages on the card
     /// under it, its caret the thread's (on hover, in the icon's slot), "· N pages" while folded.
     var hubChat: AgentHub.ChatRow?
@@ -1568,6 +1576,11 @@ final class TabRow: NSView {
         // An agent thread's icon carries its own state (gray at rest, the accent working or waiting).
         faviconActive = true
       }
+      // The switch first (one flag every row reads, which flips rarely): only with it on does a row read its page's profile.
+      let library = app.library
+      if library.perPageProfiles, tab.profileID != nil, library.pageProfileDiffers(tab) {
+        ownProfile = library.profile(withID: library.profileID(of: tab))
+      }
       pillPressTracking = TabRow.pillPressTracking || (common?.keyboardNavigation ?? FullKeyboardAccess.shared.isOn)
       if !isThread { pageRow = common?.pageRow ?? PageRowLayout(app.preferences.buttonLayout) }
       attachTarget = inputs.map { $0.isAttachTarget(tab.id) } ?? (app.sidebar.tabDrag?.attachTarget === tab)
@@ -1713,6 +1726,29 @@ final class TabRow: NSView {
   }
   /// The list has the row under the pointer (`shown`'s).
   private var hovered: Bool { shown.hovered }
+
+  /// The page's own profile's badge (`Shown.ownProfile`): 14 pt at the title's end, where its room ends (before the
+  /// hover's buttons, as a thread's mark sits), 6 pt after the title; not while renaming or dragged.
+  private func layoutProfileBadge(dragged: Bool, appearance: NSAppearance) {
+    let profile = dragged || shown.renaming ? nil : shown.ownProfile
+    if profile != nil, profileBadge == nil {
+      let badge = ProfileBadge(size: 14)
+      addSubview(badge)
+      profileBadge = badge
+      profileBadgeTip = ToolTip(on: badge, app: app, text: { [weak self] in
+        self?.shown.ownProfile.map(ProfileBadge.label) ?? ""
+      }, side: .trailing)
+      profileBadgeTip?.rowHovered = { [weak self] in self?.hovered }
+      badge.onHover = { [weak self] on in self?.pageButtonHovered(on) }
+      badge.setAccessibilityIdentifier("pageProfileBadge.\(tab.id.uuidString)")
+    }
+    profileBadge?.isHidden = profile == nil
+    guard let profile, let badge = profileBadge else { return }
+    badge.show(profile, appearance: appearance)
+    let size: CGFloat = 14
+    badge.frame = CGRect(x: title.frame.maxX - size, y: title.frame.midY - size / 2, width: size, height: size)
+    title.frame.size.width = max(0, title.frame.width - size - 6)
+  }
 
   // MARK: Layout
 
@@ -2102,6 +2138,7 @@ final class TabRow: NSView {
       // The HStack's Spacer and its spacing before the mark.
       if width > 0 { title.frame.size.width = max(0, title.frame.width - width - 8) }
     }
+    layoutProfileBadge(dragged: dragged, appearance: appearance)
     if favicon.lit != (shown.isThread && shown.highlighted) { favicon.lit = shown.isThread && shown.highlighted }
     LaunchTally.end("tabRow.text", textTally)
     // Renaming: Save / Cancel at the end (`SaveFromTextFieldButton`), the field up to it.

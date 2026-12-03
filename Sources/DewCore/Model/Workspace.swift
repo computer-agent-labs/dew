@@ -421,6 +421,13 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
     isAgents && library?.agentThreadBrowsingBlocked(forPage: tabID) == true
   }
 
+  /// `profileKind(forPage:)` for a page of this workspace, with its own profile when it has one
+  /// (`BrowserLibrary.ownProfileID(of:)`, Settings › Advanced › Experimental "Per-page profiles").
+  public func profileKind(for tab: BrowserTab) -> ProfileKind {
+    if let own = library?.ownProfileID(of: tab) { return BrowserProfile.engineProfile(for: own) }
+    return profileKind(forPage: tab.id)
+  }
+
   public func profileKind(forPage tabID: UUID) -> ProfileKind {
     if isAgents, let kind = library?.agentThreadProfile(forPage: tabID) { return kind }
     return persistentProfile ?? .incognito(id: tabID.uuidString, parent: privateParentID)
