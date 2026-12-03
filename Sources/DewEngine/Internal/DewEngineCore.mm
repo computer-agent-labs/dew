@@ -608,6 +608,12 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // docs/engine-cef-patches/0019-chrome-windows-without-top-ui.patch; ignored by a framework without it,
     // where the measured insets of Chrome's UI keep it out of the page instead).
     command_line->AppendSwitch("chrome-windows-without-top-ui");
+    // Extensions are told Dew's pages (CEF's Views-hosted TYPE_POPUP browsers) are normal windows: chrome.windows types
+    // and windowTypes filters, tabs.query's windowType, window event filters. Hosted extension popups and side panels, and
+    // a site's pop-up window (window.open with a window's features), stay popups (extra info dew_window_type). Needs the Chromium patch
+    // docs/engine-cef-patches/pending/0064-dew-pages-are-normal-windows.patch; ignored by a framework without it, where
+    // the popup shim in the helper (kPopupShim) still stands a page's window in for a normal one in hosted popups.
+    command_line->AppendSwitch("dew-pages-are-normal-windows");
     // Dew owns tab persistence: Chrome must never record or restore a session of its own (needs the Chromium patch
     // docs/engine-cef-patches/0002-no-session-restore.patch; ignored by a framework without it — the session files are
     // then removed before CefInitialize instead, see DropChromiumSessions).
@@ -1593,6 +1599,9 @@ void DewActivateApp(void) {
   }
   if (![patches containsObject:@"0019-chrome-windows-without-top-ui"]) {
     dew::Log("Chrome's own windows: no patch 0019; their tab strip and toolbar are kept out of adopted pages by insets");
+  }
+  if (![patches containsObject:@"0064-dew-pages-are-normal-windows"]) {
+    dew::Log("extension window types: no patch 0064; extensions see Dew's pages as popup windows outside hosted popups");
   }
   if (!dew::PageDiscard().discard) {
     dew::Log("page discard: no patch 0009 exports; hidden pages are freed by closing their browser (they reopen at their URL)");

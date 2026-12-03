@@ -8710,6 +8710,14 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
     child.scriptsVersionAtCreate = engine.scriptsVersion;
     child.drmWatchVersionAtCreate = engine.drmWatchVersion;
   }
+  if (disposition == DewDispositionNewPopup) {
+    // Patch 0064 tells extensions Dew's pages are normal windows; a pop-up window (a window's features) stays a popup,
+    // as in Chrome.
+    if (!extraInfo) {
+      extraInfo = CefDictionaryValue::Create();
+    }
+    extraInfo->SetString("dew_window_type", "popup");
+  }
   _pendingPopups[popupId] = PendingPopup{child, disposition, features};
   return DewOpenDecisionAllow;
 }
@@ -8812,6 +8820,13 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site) {
   if (childExtra) {
     child.scriptsVersionAtCreate = engine.scriptsVersion;
     child.drmWatchVersionAtCreate = engine.drmWatchVersion;
+  }
+  if (disposition == DewDispositionNewPopup) {
+    // Patch 0064: a pop-up window stays a popup to extensions, as from -onBeforePopupURL:.
+    if (!childExtra) {
+      childExtra = CefDictionaryValue::Create();
+    }
+    childExtra->SetString("dew_window_type", "popup");
   }
   [child createWithURL:url extraInfo:childExtra];
   __weak DewBrowser* weakSelf = self;

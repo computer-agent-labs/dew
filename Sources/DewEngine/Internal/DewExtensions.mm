@@ -995,6 +995,8 @@ BOOL DewManifestIsPossibleTheme(NSString* manifest) {
     }
     extra->SetInt("popupTargetTab", (int)tab.cefIdentifier);
     extra->SetInt("popupTargetWindow", 0);
+    // Patch 0064 tells extensions Dew's pages are normal windows; this one isn't a page, so it stays a popup.
+    extra->SetString("dew_window_type", "popup");
     extra->SetBool("popupTargetFollows", true);
     if (tab.profileKind == DewProfileKindIncognito && DewExtensionSeesPrivatePage(identifier, privateParent)) {
       extra->SetBool("popupTargetIncognito", true);
@@ -1267,6 +1269,8 @@ static NSURL* _Nullable HostedPopupURL(DewExtensionInfo* e, DewBrowser* tab) {
     }
     extra->SetInt("popupTargetTab", (int)tab.cefIdentifier);
     extra->SetInt("popupTargetWindow", 0);
+    // Patch 0064 tells extensions Dew's pages are normal windows; this one isn't a page, so it stays a popup.
+    extra->SetString("dew_window_type", "popup");
     if (tab.profileKind == DewProfileKindIncognito && DewExtensionSeesPrivatePage(identifier, privateParent)) {
       // The extension sees the private page (patch 0052): the shim resolves it through Chrome's APIs, as any page.
       extra->SetBool("popupTargetIncognito", true);

@@ -4578,6 +4578,10 @@ const char kPopupShim[] = R"JS((function (T) {
   // (Checker Plus for Gmail asks so when the current window looks like a popup) refused the page's window ("No window
   // with id"), and the extension opened nothing. A filter of other types only gets what it got before: the page's
   // window as Chrome has it (every Dew page is a Chrome "popup" window, so the shim can't tell one from an extension's).
+  // Chromium patch 0064 has Chrome itself call Dew's pages normal windows. Once it is in the release engine (and no
+  // older engine is supported), the `windowTypes` handling and the 'popup' → 'normal' rewrite here can go: `current`
+  // is then getWin(target()) with the caller's options. Until then a popup whose target is a
+  // site's pop-up window gets 'normal' here where Chrome, with 0064, says 'popup'.
   if (getWin) {
     const current = wrap(async function (o) {
       if (P) return privateWindow(o);

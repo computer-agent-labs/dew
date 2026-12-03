@@ -1238,6 +1238,9 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expectEqual(current["id"].int, a.tabID, "its current tab is the page in front")
           ctx.expect(current["self"] == .null, "tabs.getCurrent() is undefined, as in Chrome's side panel", current.brief())
           ctx.expect(current["currentWindow"].int == current["windowId"].int, "windows.getCurrent() is the page's window", current.brief())
+          // Patch 0064 calls Dew's pages normal windows; the panel's own window isn't a page and stays a popup.
+          let own = try await call(panel.handle, "chrome.windows.getAll({populate: true}).then(ws => ws.filter(w => (w.tabs || []).some(t => t.url === location.href)).map(w => w.type))")
+          ctx.expect(own.array?.map(\.string) == ["popup"], "the panel's own window is a popup to extensions", own.brief())
           await ctx.sleep(0.6)
           ctx.capture(w, "extension-side-panel")
         }

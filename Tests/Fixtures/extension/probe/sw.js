@@ -184,6 +184,25 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     chrome.action.openPopup().then(function () { sendResponse({opened: true}); }, function (e) { sendResponse({error: e.message}); });
     return true;
   }
+  if (msg.type === 'window-types') {
+    // What the worker is told about window types (patch 0064: Dew's pages are normal windows; its hosted popups aren't):
+    // the asking page's window, the normal ones, the last focused normal one, tabs in normal windows, and the type of
+    // each window showing this extension's own popup.
+    (async function () {
+      const windowId = sender.tab && sender.tab.windowId;
+      const r = {windowId: windowId, tabId: sender.tab && sender.tab.id};
+      try { r.type = (await chrome.windows.get(windowId)).type; } catch (e) { r.type = 'ERR ' + e.message; }
+      try { r.normal = (await chrome.windows.getAll({windowTypes: ['normal']})).map(function (w) { return w.id; }); } catch (e) { r.normal = 'ERR ' + e.message; }
+      try { r.lastFocusedNormal = (await chrome.windows.getLastFocused({windowTypes: ['normal']})).id; } catch (e) { r.lastFocusedNormal = 'ERR ' + e.message; }
+      try { r.normalTabs = (await chrome.tabs.query({windowType: 'normal'})).map(function (t) { return t.id; }); } catch (e) { r.normalTabs = 'ERR ' + e.message; }
+      const popup = chrome.runtime.getURL('popup.html');
+      const all = await chrome.windows.getAll({populate: true});
+      r.popupWindows = all.filter(function (w) { return (w.tabs || []).some(function (t) { return (t.url || '').startsWith(popup); }); })
+        .map(function (w) { return {id: w.id, type: w.type}; });
+      sendResponse(r);
+    })();
+    return true;
+  }
   if (msg.type === 'open-tab' && typeof msg.url === 'string') {
     // chrome.tabs.create from the extension: Chrome creates the tab itself (keyboard E2E: Chrome-created tabs). An empty
     // url is Chrome's own blank tab (tabs.create({})).

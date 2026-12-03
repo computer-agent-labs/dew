@@ -1871,6 +1871,59 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.expect(r["cur"].array?.first?["url"].string?.contains("/extension/page.html") ?? false, "popup's active tab is the page", r.brief())
       }
 
+      // Chromium patch 0064: CEF makes each Dew page a Chrome "popup" window, so a service worker asking for normal
+      // windows (getAll / getLastFocused with windowTypes, tabs.query's windowType) didn't find the person's pages. With
+      // it Chrome calls them normal, and an unsized window.open's page too; a site's pop-up window (a window's features)
+      // and Dew's hosted popup stay popups, as in Chrome.
+      s.test("extensions: a service worker sees Dew's pages as normal windows, popups as popups (patch 0064)",
+             requires: web) { ctx in
+        let ext = try await ctx.probeExtension()
+        let br = try await ctx.openBrowser(try ctx.fixture("/extension/page.html", ["tab": "windowtypes"]))
+        _ = try await ctx.waitForJS(br.handle, "window.__result.csRan", timeout: 10)
+        var children: [String: E2EBrowser] = [:]
+        br.probe.onChild = { c in
+          let name = c.disposition == .newPopup ? "sized" : "unsized"
+          children[name] = ctx.adoptChild(c, name: name)
+        }
+        let sized = try ctx.fixture("/extension/page.html", ["tab": "sized"]).absoluteString
+        let unsized = try ctx.fixture("/extension/page.html", ["tab": "unsized"]).absoluteString
+        _ = try await ctx.js(br.handle, "(window.open(\(ctx.jsString(sized)), 'sized', 'width=480,height=360'), true)", userGesture: true)
+        _ = try await ctx.js(br.handle, "(window.open(\(ctx.jsString(unsized))), true)", userGesture: true)
+        try await ctx.waitUntil("the two pages it opened", timeout: 10) { children.count == 2 }
+        br.handle.activate()
+        let popup = try ctx.unwrap(try await ctx.engine.extensions.openAction(ext.id, for: br.handle, presentation: .hosted),
+                                   "hosted popup handle")
+        let win = E2EBrowserWindow(title: "ext-windowtypes", size: NSSize(width: 380, height: 300))
+        ctx.env.registerOwnWindow(win.window)
+        ctx.onCleanup { popup.close(force: true); win.close() }
+        win.host(popup)
+        win.window.orderFront(nil)
+        popup.setVisible(true)
+        var r = JSONValue.null
+        try await ctx.waitUntil("the worker sees the hosted popup's window", timeout: 15, poll: 0.5) {
+          r = try await ctx.askProbe(br, "window-types")
+          return !(r["popupWindows"].array ?? []).isEmpty
+        }
+        var opened: [String: JSONValue] = [:]
+        for (name, child) in children {
+          _ = try await ctx.waitForJS(child.handle, "window.__result.csRan", timeout: 10)
+          opened[name] = try await ctx.askProbe(child, "window-types")
+        }
+        ctx.log("worker, the page: \(r.brief())")
+        ctx.log("worker, sized window.open: \(opened["sized"]?.brief() ?? "-"); unsized: \(opened["unsized"]?.brief() ?? "-")")
+        try ctx.requireChromiumPatch("dew-pages-are-normal-windows", "0064 (Dew's pages are normal windows to extensions)")
+        let windowID = r["windowId"].int, tabID = r["tabId"].int
+        ctx.expect(r["type"].string == "normal", "windows.get: the page's window is normal", r.brief())
+        ctx.expect(r["normal"].array?.contains { $0.int == windowID } ?? false,
+                   "windows.getAll({windowTypes: ['normal']}) lists the page's window", r.brief())
+        ctx.expect(r["lastFocusedNormal"].int == windowID, "getLastFocused({windowTypes: ['normal']}) is the page's window", r.brief())
+        ctx.expect(r["normalTabs"].array?.contains { $0.int == tabID } ?? false, "tabs.query({windowType: 'normal'}) has the page", r.brief())
+        ctx.expect(r["popupWindows"].array?.allSatisfy { $0["type"].string == "popup" } ?? false,
+                   "the hosted popup's own window stays a popup", r.brief())
+        ctx.expect(opened["unsized"]?["type"].string == "normal", "an unsized window.open's page is normal", opened["unsized"]?.brief() ?? "")
+        ctx.expect(opened["sized"]?["type"].string == "popup", "a site's pop-up window stays a popup", opened["sized"]?.brief() ?? "")
+      }
+
       // Chromium patch 0017: a click on an action that has no popup for the page runs it as Chrome's toolbar does
       // (activeTab, then action.onClicked); Chromium refused it without a toolbar, and the engine threw.
       s.test("extensions: a popup-less action runs action.onClicked for the page (patch 0017)", requires: web) { ctx in
