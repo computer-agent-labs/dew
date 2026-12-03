@@ -2441,7 +2441,47 @@ final class QuitSuites: E2ESuiteProvider {
     E2ESuite("quit-private", explicitOnly: true) { s in
       s.summary = "Private pages (one with DevTools in a window of its own, one in a mini-window, one shown) beside ordinary pages, then a plain quit Apple event. Closing the last private page's browser at quit drops its off-the-record profile: none of that profile's pages may outlive it. The script asserts exit ≤ 10 s, CefShutdown and no crash report for the pid."
       s.test("prepare private pages (DevTools, a mini-window) + pages, then a quit Apple event", requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
-        try await Self.preparePrivatePagesForQuit(ctx)
+        _ = try await Self.preparePrivatePagesForQuit(ctx)
+        ctx.runner.requestRealQuit(.appleEvent(reason: nil))
+      }
+    },
+    // Private pages with what else can live in their off-the-record profile at quit, one launch each (`A;;B`).
+    E2ESuite("quit-private-restart", explicitOnly: true) { s in
+      s.summary = "quit-private's pages, then the quit Restart to update sends: Dew's restart mark, then NSApp.terminate as Sparkle's installer does. The script asserts exit ≤ 10 s and no crash report."
+      s.test("prepare private pages + pages, then the update's Restart quit", requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        _ = try await Self.preparePrivatePagesForQuit(ctx)
+        ctx.runner.appDelegate?.appState?.updater?.onRestartToUpdate?()
+        ctx.runner.requestRealQuit(.terminate)
+      }
+    },
+    E2ESuite("quit-private-discard", explicitOnly: true) { s in
+      s.summary = "quit-private's pages with one private page discarded in place (its page let go, the row kept), then a plain quit Apple event. The script asserts exit ≤ 10 s, CefShutdown and no crash report."
+      s.test("prepare private pages, one discarded, then a quit Apple event", requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        let (app, _, _, tabs) = try await Self.preparePrivatePagesForQuit(ctx)
+        ctx.expect(app.runtime.discard(tabs[0]), "the private page with DevTools is discarded")
+        await ctx.sleep(1)
+        ctx.runner.requestRealQuit(.appleEvent(reason: nil))
+      }
+    },
+    E2ESuite("quit-private-popups", explicitOnly: true) { s in
+      s.summary = "quit-private's pages, then a pop-up from a private page and a Peek from a pinned private page left open (each opened by a click the page script makes with a user gesture), then a plain quit Apple event. The script asserts exit ≤ 10 s, CefShutdown and no crash report."
+      s.test("prepare private pages with a pop-up and a Peek open, then a quit Apple event", requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        let (app, d, w, _) = try await Self.preparePrivatePagesForQuit(ctx)
+        let privateSpace = try ctx.unwrap(app.currentWorkspace, "the private workspace")
+        let opener = try ctx.unwrap(app.actions.createTab(in: privateSpace, url: try ctx.fixture("/popup/opener.html", ["n": "21"]), switchToTab: true), "opener")
+        let ob = try await ctx.readyBrowser(d, w, opener.id.uuidString)
+        _ = try await ctx.js(ob, "(document.querySelector('#open-manual').click(), true)", userGesture: true)
+        try await ctx.waitUntil("the private page's pop-up presented", timeout: 8) { d.e2ePresentedPopupTabID() != nil }
+        let links = try ctx.unwrap(app.actions.createTab(in: privateSpace, url: try ctx.fixture("/popup/links.html"), switchToTab: true), "links page")
+        links.pinned = true
+        links.pinnedURL = links.url
+        let lb = try await ctx.readyBrowser(d, w, links.id.uuidString)
+        _ = try await ctx.js(lb, "(document.querySelector('#blank').click(), true)", userGesture: true)
+        let peeked = await ctx.poll(timeout: 6) {
+          guard case .popup(let handle, _)? = app.cards.top else { return false }
+          return app.runtime.isPeek(handle)
+        }
+        ctx.log("Peek from the pinned private page: \(peeked ? "open" : "not shown")")
         ctx.runner.requestRealQuit(.appleEvent(reason: nil))
       }
     },
@@ -2724,7 +2764,9 @@ final class QuitSuites: E2ESuiteProvider {
   /// Three live pages, each shown once, and the third in a mini-window.
   /// `quit-private`: ordinary pages, then a private workspace whose pages are live (DevTools open on one, another in a
   /// mini-window, the third shown).
-  private static func preparePrivatePagesForQuit(_ ctx: E2EContext) async throws {
+  @discardableResult
+  private static func preparePrivatePagesForQuit(_ ctx: E2EContext) async throws
+    -> (app: AppState, d: any E2EShellDriving, w: NSWindow, tabs: [BrowserTab]) {
     try await preparePagesForQuit(ctx, "Private quit")
     let (d, w) = try await ctx.shell()
     let app = try ctx.unwrap(ctx.runner.appDelegate?.appState, "app state")
@@ -2746,6 +2788,7 @@ final class QuitSuites: E2ESuiteProvider {
     let live = d.e2eLiveBrowserCount() ?? -1
     ctx.metric("quit.live_browsers_before_quit", Double(live), unit: "count")
     ctx.log("state before quit: \(live) live browsers, 3 private pages (DevTools, a mini-window), mini-windows open")
+    return (app, d, w, tabs)
   }
 
   private static func preparePagesForQuit(_ ctx: E2EContext, _ name: String) async throws {

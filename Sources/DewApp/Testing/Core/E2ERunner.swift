@@ -482,7 +482,8 @@ final class E2ERunner {
   /// light of the last browser window, which closes the mini-windows too and AppKit then quits (quit-close-light).
   /// `systemClose`: the window's own close request (`performClose`), as the system's close button in full screen and a
   /// script's `close window` send it (quit-system-close).
-  enum RealQuit { case commandQ, appleEvent(reason: OSType?), closeLight, systemClose }
+  /// `terminate`: `NSApp.terminate` from inside the app, as Sparkle's installer quits for Restart to update.
+  enum RealQuit { case commandQ, appleEvent(reason: OSType?), closeLight, systemClose, terminate }
   private var realQuit = RealQuit.commandQ
   func requestRealQuit(_ how: RealQuit = .commandQ) {
     realQuitRequested = true
@@ -510,6 +511,11 @@ final class E2ERunner {
       // What the close light calls (`TrafficLightsView`): the last window closes everything, then AppKit quits.
       guard let windows = appDelegate?.services?.windows, let app = windows.open.first(where: { !$0.isClosed }) else { exit(code) }
       windows.close(app)
+      return
+    }
+    if case .terminate = realQuit {
+      try? "terminate\n".write(to: outputDirectory.appendingPathComponent("quit-terminate-sent"), atomically: true, encoding: .utf8)
+      NSApp.terminate(nil)
       return
     }
     if case .systemClose = realQuit {

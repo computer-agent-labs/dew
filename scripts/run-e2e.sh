@@ -596,6 +596,22 @@ run_app() {
     const systemClose = fs.existsSync(out + "/quit-system-close-sent");
     const closeLight = fs.existsSync(out + "/quit-close-light-sent") || systemClose;
     const namedSuite = fs.existsSync(out + "/quit-suite") ? fs.readFileSync(out + "/quit-suite", "utf8").trim() : "";
+    // Private pages at quit (quit-private*): their off-the-record profiles stay referenced once the engine starts
+    // closing browsers, and go in the ordered teardown of CefShutdown, not as the last page of each closes (DewEngineCore
+    // releaseIncognitoContextIfUnused). Counts only.
+    if (namedSuite.startsWith("quit-private")) {
+      const closing = engineText.lastIndexOf("shutdown: closing ");
+      const after = closing < 0 ? "" : engineText.slice(closing);
+      const released = (after.match(/incognito context \S+ released/g) || []).length;
+      const kept = (after.match(/incognito context \S+ kept for shutdown/g) || []).length;
+      const ok = closing >= 0 && released === 0;
+      tests.push({suite: namedSuite, name: "no private profile is let go while quit closes its pages", status: ok ? "passed" : "failed",
+        reason: ok ? null : closing < 0 ? "no engine shutdown in the log" : `${released} private profile(s) let go during quit`,
+        startedAt: new Date().toISOString(), durationMs: 0,
+        assertions: [{description: "no private profile released after the engine began closing browsers", passed: ok,
+                      detail: `${released} released, ${kept} kept for CefShutdown`, atMs: 0}],
+        steps: [], metrics: [{name: "quit.private_profiles_kept", unit: "count", value: kept}], artifacts: [], log: [], tags: ["external"]});
+    }
     const quitSuite = namedSuite.startsWith("quit-") ? namedSuite
       : closeLight ? "quit-close-light" : eventReason === null ? "quit-clean" : eventReason === "none" ? "quit-event" : "quit-logout";
     const quitWhat = systemClose ? "the window’s own close request" : closeLight ? "the close light" : eventReason === null ? "⌘Q" : "the quit Apple event";
