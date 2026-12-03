@@ -20,90 +20,19 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-Waiting now:
+Waiting now: none.
 
-- `0057-devtools-dock-in-page.patch`, an **update** of the top-level 0057 (DevTools docked in the page's own window):
-  the whole of 0057, plus its keys and right-click menu. Docked DevTools sits in Dew's own window, which has no views
-  host, so Chrome's two Mac paths that need one gave up. Keys DevTools passes on (⌘C, ⌘V, ⌘X, ⌘A, ⌘Z: on the Mac Blink
-  leaves them to the Edit menu) now go to the inspected page's own delegate, CEF's, which offers them to Dew's keyboard
-  handler for that page, then runs Chrome's, minus its forward of a page's key to DevTools (this key is DevTools' own);
-  Dew sends a ⌘ key from DevTools to its menus, then to its shortcuts after a page (⌘L, ⌘T, ⌘W, as Chrome runs its
-  own), and no other key (`KeyboardMonitor.handleEngineKeyEvent`). Its right-click menu borrows the inspected page's
-  browser window widget for the menu's colors and element tracking, opens at the click in DevTools' view, and leaves
-  out the items Dew removes from every page's menu (Search for…, Go to…: they open Chrome's own tabs), which that menu
-  never passes through Dew's handler to lose. Both only while 0057's switch is on and DevTools is docked. New export
-  `dew_devtools_docked_keys_v1` answers 1 (`DewEngineCore.devToolsDockedKeysAndMenu`; the DevTools dock test checks the
-  docked part only with it). On the shipped 0057, docked DevTools' ⌘C / ⌘V / ⌘X, Dew's ⌘ shortcuts from it and its
-  right-click do nothing, as before.
-  It also adds a per-page "never dock" mark. The export `dew_devtools_own_window_v1(browser id, own)` (CEF's
-  `browser_host_base.cc`, through 0009's `DewPageContents`) marks a page's WebContents or clears the mark, and
-  `DevToolsWindow::Create` leaves a marked page out of 0057's docking, next to its switch: every way of opening that
-  page's DevTools (Chrome's commands, right-click › Inspect) gives a window of its own, with no Dock side row, as
-  Chrome's pop-up windows do, and the profile's Dock side isn't touched. Dew marks its sign-in pop-ups' pages
-  (`AppEffects.presentPopup`) and clears the mark when one becomes a page; without the export
-  (`DewEngineCore.devToolsInOwnWindowSupported`), ⌥⌘I and ⌥⌘J find no page over a sign-in pop-up, as on the shipped 0057.
-  The E2E `ui/devtools dock: ⌥⌘I, ⌥⌘J and Inspect open a sign-in pop-up's DevTools…` skips without it.
-- `0058-form-dirty-cap-and-click-fastpath.patch` (Speedometer 3.1 TodoMVC-jQuery and synthetic click fast-path;
-  depends on `0051` and `0056`). Adds an adaptive cap on `0051`'s Blink `DewDirtyFormElements` / `DewDirtyForms` dirty
-  set at 64 entries (scaling to `max(64, visited / 4)` over all traversed DOM nodes after a non-candidate overflow
-  scan so growing grids, feeds, and text-node logs stay amortized O(1)), and caches `kDewDirtyOverflow` in
-  `AutofillAgent`'s per-frame bits + MRU so large synchronous DOM bursts return in one branch
-  (`dew_blink_queue_current_form_change_v2`, keeping `v1` as a wrapper). Overflow and DCL drains short-circuit on direct
-  field/form hints and resolve light-DOM `<label for>` hints (checking `IsLabelable()` and `referenceTarget` hosts) via
-  a single-pass first-by-ID map without calling `getElementById`. Incremental drains, focus checks, and synthetic submit
-  share a unified same-TreeScope + `referenceTarget` classifier (walking enclosing implicit `<label>` ancestors without
-  a depth cutoff, memoizing non-label ancestors per drain so deep wrapper trees stay linear, and verifying
-  `HTMLLabelElement::Control()`), using the narrow-mode-gated `<label for>` index directly before latch (skipping
-  frameless documents, lazily re-indexing scopes on re-enable/unlatch, and enabling heavy-bucket descendant tracking
-  via `ContainerNode::ChildrenChanged` — which Blink also invokes for character-data edits — behind an unlikely flag
-  with hysteresis drop at <= 32 neutral labels), a per-document weak-keyed mutation-invalidated read-only scope label
-  cache (O(1) per-document reset with no cross-document scan or eviction cliff, invalidated per scope root only on
-  `<label>` insert/remove, `for` attribute edits, or descendant child/text mutations inside a `<label>` — never on
-  unrelated container edits — without `DomTreeVersion` churn or cross-frame thrashing) when latched or narrow mode
-  is off, plus depth-independent duplicate-ID LCA order witnesses and removal-invalidated sibling anchors. Forms reuse
-  clean `ListedElements()` caches (including `referenceTarget` forms), per-document weak-keyed live-verified positive
-  witnesses (O(1) per-document reset with no 64-form eviction cliff, recorded on both clean-list and scope-batched
-  exits), and a per-document negative form classification cache (bounded by live `<form>`s via `WeakMember`,
-  invalidated only on classification-relevant `Element::AttributeChanged`, `ShadowRoot::ReferenceTargetChanged`, label,
-  and connected child/text mutations — never on unrelated `class`/`style` writes) before running a short-circuiting
-  scope pass on dirty external forms. Preserves dynamically mutated shadow-tree targets throughout the unlatched turn
-  regardless of mutation order against light-DOM overflow (narrow-mode pre-load script, `DOMContentLoaded`, shadow
-  control/form/label attribute writes, script-inserted shadow `<label>` elements, nested descendant child/text edits
-  inside shadow `<label>` elements filtered by a per-scope connected shadow-label count behind an unlikely flag, shadow
-  element ID renames and removals waking affected indexed `<label for>` buckets (demoting stale former-match labels on
-  first inspection and promoting oversized buckets into heavy tracking), `ShadowRoot::ReferenceTargetChanged`
-  waking newly exposed shadow controls/forms, and pre-overflow mutable `<input>` insertions), scheduling one coalesced
-  candidate drain via `dew_blink_set_shadow_dirty_callback_v1` after parsing finishes without scanning untouched shadow
-  roots; resolves explicit shadow `<label for>` targets via `TreeScope::HasElementWithId` in O(1) for missing IDs,
-  memoized bounded (<= 8 distinct IDs per scope) unique-ID `getElementById` lookups, and one shared first-by-ID map per
-  touched scope for duplicate or high-volume IDs (preserving `IsLabelable()` and `referenceTarget` checks) and accepts verified
-  hint-matching labels directly on connected owned fillable controls; checks direct hints and counts light-DOM controls
-  owned by untouched shadow forms; keeps `kInputSearch` controls linear. Uses keyed hash maps (`std::unordered_map`)
-  for `AutofillAgent` frame state and forward/reverse token registration so frame teardown is O(1) even across large
-  bursts of form-free sibling frames. On immediate and deferred latch (`dew_blink_mark_document_latched_v1`), clears
-  Blink dirty/overflow/cap/label-index/known-first/reindexed/order-anchor/heavy-bucket state while keeping live-
-  revalidated positive witnesses and mutation-invalidated negative/readonly caches for post-latch focus and submit
-  checks. On `document.open()` (at the very end of `Document::open()`, after `DidExplicitOpen()`), frame reset
-  (`dew_blink_reset_document_form_dirty_v1`), and narrow-mode disable (also invalidating pending wake bits and
-  generations when switching mode to 0), clears all per-document caches in O(1), retires zero-bit frame entries, and
-  advances monotonic stream generations. Also hoists `0056`'s `(event_->isTrusted() || IsA<HTMLAnchorElementBase>(node_))`
-  check inline in `EventDispatcher::Dispatch` ahead of the cross-TU broken-link lookup on synthetic non-anchor clicks.
-  Optional helper callback `dew_set_form_reset_callback_v1` clears deferred hidden-subframe wakes and synchronously
-  rebinds installed field scripts (Document + Window listeners, rotated per-stream token + controller withdrawal,
-  reused-input watchers, observer detach, card-frame withdrawal) and pending field bootstraps at the end of
-  `Document::open()` without frame enumeration; no feature default changes; ten files (`event_dispatcher.cc`,
-  `document.cc`, `element.cc`, `container_node.cc`, `shadow_root.cc`, `html_form_element.h`, `html_label_element.h`,
-  `html_label_element.cc`, `chrome_client_impl.cc`, `autofill_agent.cc`).
+On 2026-12-03: 0057's update (docked DevTools' keys, right-click menu, and per-page own-window mark) and 0058 (form
+dirty cap and synthetic click fast-path) moved to the top level, with the official 158
+engine that holds them (`4C4C44DA-5555-3144-A1ED-C6B7296C941B`); their stories are in `../README.md`.
 
-On 2026-12-02: 0063 (a tab Chrome makes itself after an in-place account switch) moved to the top level, with the
-official 158 engine that holds it (`4C4C44EA-5555-3144-A132-F7FB87833F9A`); its story is in
+Before that, on 2026-12-02: 0063 (a tab Chrome makes itself after an in-place account switch) moved to the top level, with the official 158 engine that holds it (`4C4C44EA-5555-3144-A132-F7FB87833F9A`); its story is in
 `../README.md`.
 
-Before that, on 2026-12-01: 0059 (FedCM's account chooser in pages narrower than it) moved to the top level (the engine train's
-move), with the official 158 engine that holds it (`4C4C4427-5555-3144-A100-688C28D1F99A`); its story is in
+Before that, on 2026-12-01: 0059 (FedCM's account chooser in pages narrower than it) moved to the top level, with the official 158 engine that holds it (`4C4C4427-5555-3144-A100-688C28D1F99A`); its story is in
 `../README.md`.
 
-Before that, on 2026-12-01: 0057 (DevTools docked in the page's own window) moved to the top level (the engine train's move), with
+Before that, on 2026-12-01: 0057 (DevTools docked in the page's own window) moved to the top level, with
 the official 158 engine that holds it (`4C4C44CD-5555-3144-A188-F1E2AAD00904`); its story is in `../README.md`.
 
 Before that, on 2026-11-30: 0051 (form signal v4), 0053 (screen sharing picks a page, a window or a screen), 0055 (FedCM in

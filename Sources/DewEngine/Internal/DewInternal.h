@@ -223,15 +223,15 @@ bool EngineIsShuttingDown();
 // Chromium patch 0042 (docs/engine-cef-patches/0042-block-hidden-autoplay.patch): blocks hidden background
 // tabs from autoplaying media/AudioContext while leaving visible foreground autoplay untouched.
 bool BlockHiddenAutoplayExported();
-// Chromium patch 0057 (docs/engine-cef-patches/pending/0057-devtools-dock-in-page.patch): DevTools may dock in the
+// Chromium patch 0057 (docs/engine-cef-patches/0057-devtools-dock-in-page.patch): DevTools may dock in the
 // inspected page's own window, as in Chrome (its ⋮ Dock side menu shows). Turned on once after CefInitialize; false with
 // an engine without it (DevTools keeps its own window) or `DEW_ENGINE_NO_DEVTOOLS_DOCK`.
 bool EnableDevToolsDock();
 bool DevToolsDockEnabled();
-// The update of Chromium patch 0057 (docs/engine-cef-patches/pending/0057-devtools-dock-in-page.patch): docked
+// Chromium patch 0057 (docs/engine-cef-patches/0057-devtools-dock-in-page.patch): docked
 // DevTools passes its unhandled keys (⌘C, ⌘V…) to the page's key handler, and its right-click menu opens.
 bool DevToolsDockedKeysSupported();
-// The pending update of patch 0057 (docs/engine-cef-patches/pending/0057-devtools-dock-in-page.patch): marks a page
+// Chromium patch 0057 (docs/engine-cef-patches/0057-devtools-dock-in-page.patch): marks a page
 // (or clears its mark) so the DevTools opened for it afterwards is a window of its own, never docked, as Chrome's is for
 // a pop-up window. Supported: the engine has the export. Set: false without it, or for a browser the engine doesn't know.
 bool DevToolsOwnWindowSupported();

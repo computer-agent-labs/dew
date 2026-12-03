@@ -323,4 +323,52 @@ feature default and touches neither os_crypt, the cookie store's code nor profil
   account-switch E2E (`account-data`), which skips its extension-tab step without it. One file, no CEF API change. Release engines have it
   from `4C4C44EA` on.
 
+0057's update and 0058 joined the 158 release engine (2026-12-03): engine
+`4C4C44DA-5555-3144-A1ED-C6B7296C941B` (`cef_binary_158.0.3+g8c29be2+chromium-158.0.8127.18_macosarm64_codecs_patched_official`),
+the same CEF and Chromium as above, built `--official` with every patch here applied in name order. Neither changes a
+feature default, nor touches os_crypt, the cookie store's code, or profile storage.
+
+- `0057-devtools-dock-in-page.patch` (updated from `4C4C44CD`: docked DevTools' keys, right-click menu, and per-page
+  "never dock" mark). Adds two capabilities on top of the original `4C4C44CD` patch: (1) Docked DevTools sits in Dew's
+  own window, which has no views host, so Chrome's Mac paths dropped its keys and context menu. Unhandled keys from
+  docked DevTools (⌘C, ⌘V, ⌘X, ⌘A, ⌘Z and Dew's own ⌘ shortcuts) now go to the inspected page's CEF delegate, which
+  offers them to Dew's keyboard handler and then runs Chrome's without forwarding DevTools' own key back to it
+  (`dew_offering_own_key_` guard); its right-click menu borrows the inspected page's browser window widget for colors
+  and element tracking, opens at the click in DevTools' view, and strips the items Dew removes from every page's menu.
+  Export `dew_devtools_docked_keys_v1` (1), read as `DewEngineCore.devToolsDockedKeysAndMenu`. (2) Per-page "never dock"
+  mark: export `dew_devtools_own_window_v1(browser_id, own_window)` in `browser_host_base.cc` marks or clears a page's
+  `WebContents` so `DevToolsWindow::Create` leaves marked pages (Dew's sign-in pop-ups) out of docking and opens a
+  window of their own without a Dock side row or changing the profile's dock side; read as
+  `DewEngineCore.devToolsInOwnWindowSupported`. Seven files total (adding `chrome/browser/devtools/devtools_window.h`,
+  `chrome/browser/devtools/devtools_window_views.cc`, and
+  `chrome/browser/ui/cocoa/renderer_context_menu/render_view_context_menu_mac_cocoa.mm` to the original four). No CEF
+  API change. Release engines have the update from `4C4C44DA` on.
+
+- `0058-form-dirty-cap-and-click-fastpath.patch` (Speedometer 3.1 TodoMVC-jQuery and synthetic click fast-path;
+  depends on `0051` and `0056`). Adds an adaptive cap on `0051`'s Blink `DewDirtyFormElements` / `DewDirtyForms` dirty
+  set at 64 entries (scaling to `max(64, visited / 4)` over traversed DOM nodes after a non-candidate overflow scan so
+  growing grids, feeds, and text-node logs stay amortized O(1)), and caches `kDewDirtyOverflow` in `AutofillAgent`'s
+  per-frame bits + MRU so large synchronous DOM bursts return in one branch (`dew_blink_queue_current_form_change_v2`,
+  keeping `v1` as a wrapper). Overflow and DCL drains short-circuit on direct field/form hints and resolve light-DOM
+  `<label for>` hints (checking `IsLabelable()` and `referenceTarget` hosts) via a single-pass first-by-ID map without
+  calling `getElementById`. Incremental drains, focus checks, and synthetic submit share a unified same-TreeScope +
+  `referenceTarget` classifier (walking enclosing implicit `<label>` ancestors without a depth cutoff, memoizing
+  non-label ancestors per drain, and verifying `HTMLLabelElement::Control()`), using the narrow-mode-gated
+  `<label for>` index before latch and a per-document weak-keyed mutation-invalidated read-only scope label cache when
+  latched or narrow mode is off, plus depth-independent duplicate-ID LCA order witnesses and removal-invalidated
+  sibling anchors. Forms reuse clean `ListedElements()` caches, per-document weak-keyed live-verified positive
+  witnesses, and a per-document negative form classification cache before running a short-circuiting scope pass on
+  dirty external forms. Preserves dynamically mutated shadow-tree targets throughout the unlatched turn regardless of
+  mutation order against light-DOM overflow, scheduling one coalesced candidate drain via
+  `dew_blink_set_shadow_dirty_callback_v1` after parsing finishes without scanning untouched shadow roots. Uses keyed
+  hash maps (`std::unordered_map`) for `AutofillAgent` frame state and token registration so frame teardown is O(1).
+  Clears Blink dirty/index caches on latch (`dew_blink_mark_document_latched_v1`), `document.open()`, frame reset
+  (`dew_blink_reset_document_form_dirty_v1`), and narrow-mode disable, advancing monotonic stream generations. Hoists
+  `0056`'s `(event_->isTrusted() || IsA<HTMLAnchorElementBase>(node_))` check inline in `EventDispatcher::Dispatch`
+  ahead of the cross-TU broken-link lookup on synthetic non-anchor clicks. Optional helper callback
+  `dew_set_form_reset_callback_v1` clears deferred hidden-subframe wakes and synchronously rebinds installed field
+  scripts at the end of `Document::open()`. Ten files (`event_dispatcher.cc`, `document.cc`, `element.cc`,
+  `container_node.cc`, `shadow_root.cc`, `html_form_element.h`, `html_label_element.h`, `html_label_element.cc`,
+  `chrome_client_impl.cc`, `autofill_agent.cc`). No CEF API change. Release engines have it from `4C4C44DA` on.
+
 Each patch is a unified diff relative to `chromium/src` (CEF's own files under `cef/`), applied with `git apply -p1`.
