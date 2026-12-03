@@ -737,7 +737,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if options.isDevOrTestLaunch, QuickSearchHotKey.isEnabled { commands.env.settings.startSearchFromAnyApp(on: options.searchFromAnyApp) }
       if firstLaunch, QuickSearchHotKey.isEnabled {
         later.service("services.quickSearchHotKey") { [weak self] in
-          guard let self else { return }
+          guard let self, !self.isTerminating else { return }
           // Kept for the app's lifetime (Carbon holds it unretained); its keys are the open data's command system's.
           self.quickSearchHotKey = QuickSearchHotKey(store: { [weak self] in self?.commandSystem?.env.shortcuts },
                                                      runInApp: { [weak self] id in self?.commandSystem?.env.run(id, keyboardShortcut: true) }) { [weak self] in
@@ -2103,6 +2103,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     if engineShutDown { QuitMarks.mark("app.terminateNow"); return .terminateNow }
     guard !isTerminating else { return .terminateCancel }
     isTerminating = true
+    // Before the windows leave the screen: the deactivation that brings must not register the hot key again.
+    quickSearchHotKey?.stop()
     cancelDeferredExternalLinkGate()
     QuitMarks.watchQuit()
     // A first-launch intro playing: from now on it takes no focus, and the windows it slid aside come back (below).
@@ -2300,6 +2302,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // However the quit came (here without `applicationShouldTerminate`'s window save too): the engine closing the pages
     // that wait for the tour isn't them going.
     services?.extensionPagesAfterTour?.stopSaving()
+    quickSearchHotKey?.stop()
     Analytics.client?.suspend()
     Self.quitLog.notice("quit: will terminate")
     PowerOffQuit.answerHeld()

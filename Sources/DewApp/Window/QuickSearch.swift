@@ -62,9 +62,29 @@ final class QuickSearchHotKey {
   /// Registered (Dew isn't the active app).
   var isRegistered: Bool { hotKey != nil }
 
+  /// Quit began (`stop`): the hot key stays off for the rest of the run.
+  private(set) var isStopped = false
+
+  /// Quit: the hot key is let go and nothing registers it again. Quit hides Dew, and the deactivation that follows can
+  /// come after Chromium has shut down, when reading the keyboard layout (`register`) would run Chromium's pasteboard
+  /// hook with no main-thread task runner left, a crash.
+  func stop() {
+    guard !isStopped else { return }
+    isStopped = true
+    observers.forEach(NotificationCenter.default.removeObserver)
+    observers = []
+    layoutObserver = nil
+    following = nil
+    if let activeObserver { NotificationCenter.default.removeObserver(activeObserver) }
+    activeObserver = nil
+    pendingInApp = nil
+    unregister()
+  }
+
   /// macOS refuses the keys only when this process holds them already; another app holding them doesn't stop it (both
   /// get them registered, measured 2026-11-20). Tried again each time Dew leaves the front, and when its keys change.
   private func register() {
+    guard !isStopped else { return }
     follow()
     guard hotKey == nil, let shortcut = shortcut(), let keys = Self.carbonKeys(shortcut, keyCode: translator.keyCode(for:)) else { return }
     let id = EventHotKeyID(signature: Self.signature, id: 1)

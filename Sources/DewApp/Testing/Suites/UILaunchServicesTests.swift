@@ -65,5 +65,33 @@ extension UISuites {
         ctx.expect(delegate.quickSearchHotKey != nil, "the global Quick Search hotkey started")
       }
     }
+
+    // Quit hides Dew; the deactivation can come after Chromium shut down, where reading the keyboard layout for the hot
+    // key ran Chromium's pasteboard hook with no main-thread task runner left (a crash). The test app has no hot key of
+    // its own (`QuickSearchHotKey.isEnabled`): one is made here, on "Search from anywhere"'s keys.
+    s.test("quit: the Quick Search hot key, stopped as quit begins, isn't registered again when Dew leaves the front",
+           requires: [.shellDriver]) { ctx in
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      let settings = system.env.settings
+      let before = settings.settings
+      var on = before
+      on.searchFromAnyApp = true
+      settings.restore(on)
+      ctx.onCleanup { settings.restore(before) }
+      try ctx.require(system.env.shortcuts.searchFromAnyAppShortcut != nil, "Search from anywhere has keys")
+      let hotKey = QuickSearchHotKey(store: { system.env.shortcuts }, runInApp: { _ in }) {}
+      ctx.onCleanup { hotKey.stop() }
+      let center = NotificationCenter.default
+      // Delivered in the post's own turn (posted on the main thread, observed on the main queue).
+      center.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+      ctx.expect(hotKey.isRegistered, "before quit: Dew leaving the front registers the hot key")
+      center.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+      ctx.expect(!hotKey.isRegistered, "before quit: Dew in front lets it go")
+      center.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+      hotKey.stop()
+      ctx.expect(hotKey.isStopped && !hotKey.isRegistered, "quit began: the hot key is let go")
+      center.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+      ctx.expect(!hotKey.isRegistered, "after quit began: Dew leaving the front registers nothing")
+    }
   }
 }
