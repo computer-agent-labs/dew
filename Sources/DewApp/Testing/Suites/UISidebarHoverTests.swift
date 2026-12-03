@@ -306,10 +306,34 @@ extension UISuites {
         }
       }
       try ctx.require(doneFrame != nil, "a pinned row shows its ✓")
-      await ctx.sleep(0.4)   // the hover animations
-      let done = try ctx.unwrap(E2EViewFrames.frame("tabRow.done.\(ids["a"])", in: w) ?? doneFrame, "a's ✓")
+      // ✓ just left of the pin, the pin keeping its place at the row's end as ✓ and ⋯ come in.
+      @MainActor func frame(_ part: String, _ name: String = "a") -> NSRect? { E2EViewFrames.frame("tabRow.\(part).\(ids[name])", in: w) }
+      let pinAtFirst = try ctx.unwrap(frame("lock"), "a's pin with its ✓")
+      await ctx.sleep(0.4)   // the hover animations, and ⋯ 0.3 s into the hover
+      let done = try ctx.unwrap(frame("done") ?? doneFrame, "a's ✓")
+      let pin = try ctx.unwrap(frame("lock"), "a's pin")
+      let more = try ctx.unwrap(frame("options"), "a's ⋯")
+      func near(_ x: CGFloat, _ y: CGFloat) -> Bool { abs(x - y) <= 0.5 }
+      ctx.log("⋯ \(more), ✓ \(done), pin \(pin) (pin at first \(pinAtFirst))")
+      ctx.expect(near(done.maxX, pin.minX) && near(done.midY, pin.midY) && near(done.height, pin.height),
+                 "✓ just left of the pin, on its line", "✓ \(done), pin \(pin)")
+      ctx.expect(near(more.maxX, done.minX) && near(more.midY, done.midY), "⋯ just left of ✓, on its line", "⋯ \(more), ✓ \(done)")
+      func same(_ a: NSRect?, _ b: NSRect) -> Bool { a.map { near($0.minX, b.minX) && near($0.maxX, b.maxX) && near($0.midY, b.midY) } == true }
+      ctx.expect(same(pin, pinAtFirst), "the pin stays put as ⋯ comes in", "\(pinAtFirst) → \(pin)")
       await E2EInput.hover(to: NSPoint(x: done.midX, y: done.midY), in: w)
       ctx.capture(w, "pinned-row-done-hovered")
+      ctx.expect(same(frame("lock"), pin), "the pin stays put with the pointer on ✓", "\(pin) → \(frame("lock").map { "\($0)" } ?? "gone")")
+      // The pin where an unpinned row's ✓ is: at the row's end.
+      let cRow = try ctx.unwrap(await ctx.rowFrame(d, ids["c"]), "c's row")
+      await E2EInput.hover(to: NSPoint(x: cRow.midX, y: cRow.midY), in: w)
+      try await ctx.waitUntil("c's ✓", timeout: 2) { frame("done", "c") != nil }
+      await ctx.sleep(0.4)
+      let cDone = try ctx.unwrap(frame("done", "c"), "c's ✓")
+      ctx.expect(near(cDone.maxX, pin.maxX) && near(cDone.width, pin.width), "a pinned row's pin in the column of an unpinned row's ✓",
+                 "c's ✓ \(cDone), a's pin \(pin)")
+      ctx.capture(w, "unpinned-row-hovered")
+      await E2EInput.hover(to: NSPoint(x: done.midX, y: done.midY), in: w)
+      try await ctx.waitUntil("a's ✓ again", timeout: 2) { frame("done").map { near($0.minX, done.minX) } == true }
       await E2EInput.click(at: NSPoint(x: done.midX, y: done.midY), in: w)
       try await ctx.waitUntil("✓ marks the pinned page done", timeout: 2) { a.liveState.pendingDeletion }
       await ctx.sleep(0.3)
@@ -325,6 +349,50 @@ extension UISuites {
       try await ctx.waitUntil("the menu's Mark as done marks the pinned page done", timeout: 2) { b.liveState.pendingDeletion }
       await ctx.sleep(0.3)
       ctx.expect(app.modals.current == nil, "no \"It's pinned\" from the menu", "\(app.modals.current.map(\.id) ?? "")")
+
+      // Pinned where the row stays (no Pinned section): its pin and ✓ keep their places under the pointer, ✓ not slid
+      // under it to be clicked next; the pinned order (✓, then the pin) once the pointer comes again.
+      let sectionBefore = app.preferences.pinnedSectionForTests
+      ctx.onCleanup {
+        app.preferences.pinnedSectionForTests = sectionBefore
+        await E2EInput.settle(0.3)
+      }
+      app.preferences.pinnedSectionForTests = false
+      await ctx.sleep(0.4)
+      let c = try ctx.unwrap(UUID(uuidString: ids["c"]).flatMap(app.findTab), "page c")
+      let cRow2 = try ctx.unwrap(await ctx.rowFrame(d, ids["c"]), "c's row, no Pinned section")
+      await E2EInput.hover(to: NSPoint(x: cRow2.midX, y: cRow2.midY), in: w)
+      try await ctx.waitUntil("c's pin and ✓", timeout: 2) { frame("lock", "c") != nil && frame("done", "c") != nil }
+      await ctx.sleep(0.4)
+      let cPin = try ctx.unwrap(frame("lock", "c"), "c's pin"), cCheck = try ctx.unwrap(frame("done", "c"), "c's ✓")
+      ctx.expect(near(cPin.maxX, cCheck.minX), "an unpinned row: the pin, then ✓", "pin \(cPin), ✓ \(cCheck)")
+      await E2EInput.hover(to: NSPoint(x: cPin.midX, y: cPin.midY), in: w)
+      await E2EInput.click(at: NSPoint(x: cPin.midX, y: cPin.midY), in: w)
+      try await ctx.waitUntil("c pinned", timeout: 2) { c.pinned }
+      await ctx.sleep(0.4)
+      ctx.expect(same(frame("lock", "c"), cPin) && same(frame("done", "c"), cCheck), "the pin and ✓ stay put under the pointer",
+                 "pin \(cPin) → \(frame("lock", "c").map { "\($0)" } ?? "gone"), ✓ \(cCheck) → \(frame("done", "c").map { "\($0)" } ?? "gone")")
+      ctx.capture(w, "classic-pinned-under-pointer")
+      await E2EInput.hover(to: NSPoint(x: cRow2.maxX + 300, y: cRow2.midY), in: w)
+      try await ctx.waitUntil("c's ✓ gone with the pointer", timeout: 2) { frame("done", "c") == nil }
+      await E2EInput.hover(to: NSPoint(x: cRow2.midX, y: cRow2.midY), in: w)
+      try await ctx.waitUntil("c's ✓ again", timeout: 2) { frame("done", "c") != nil }
+      await ctx.sleep(0.4)
+      let cPin2 = try ctx.unwrap(frame("lock", "c"), "c's pin, pinned"), cCheck2 = try ctx.unwrap(frame("done", "c"), "c's ✓, pinned")
+      ctx.expect(near(cCheck2.maxX, cPin2.minX) && near(cPin2.maxX, cCheck.maxX), "pinned: ✓, then the pin at the row's end",
+                 "✓ \(cCheck2), pin \(cPin2)")
+      ctx.capture(w, "classic-pinned-hovered-again")
+      // Unpinned at once as the pointer comes (before ⋯, 0.3 s in): the pin stays, drawn unpinned, and ✓ where it was.
+      await E2EInput.hover(to: NSPoint(x: cRow2.maxX + 300, y: cRow2.midY), in: w)
+      try await ctx.waitUntil("c's ✓ gone with the pointer, again", timeout: 2) { frame("done", "c") == nil }
+      await E2EInput.hover(to: NSPoint(x: cPin2.midX, y: cPin2.midY), in: w)
+      try await ctx.waitUntil("c's pin and ✓, pinned", timeout: 2) { frame("lock", "c") != nil && frame("done", "c") != nil }
+      await E2EInput.click(at: NSPoint(x: cPin2.midX, y: cPin2.midY), in: w)
+      try await ctx.waitUntil("c unpinned", timeout: 2) { !c.pinned }
+      await ctx.sleep(0.4)
+      ctx.expect(same(frame("lock", "c"), cPin2) && same(frame("done", "c"), cCheck2), "unpinned at once: the pin and ✓ stay put under the pointer",
+                 "pin \(cPin2) → \(frame("lock", "c").map { "\($0)" } ?? "gone"), ✓ \(cCheck2) → \(frame("done", "c").map { "\($0)" } ?? "gone")")
+      ctx.capture(w, "classic-unpinned-under-pointer")
       ctx.checkTree(d, "after marking pinned pages done")
     }
 

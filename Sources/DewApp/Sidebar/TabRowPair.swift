@@ -182,6 +182,8 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
   private var shown: PairShown
   /// What the row last gave it to draw with.
   private var look = Look()
+  /// The buttons' order as the pointer came onto the half (`TabRow.orderPinned`).
+  private var orderPinned: (page: UUID, pinned: Bool)?
 
   /// The row's colours and hover as it lays the half out.
   struct Look: Equatable {
@@ -259,6 +261,8 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
     if hoverChanged {
       halfTip?.rowHoveredChanged()
       for tip in tips { tip.rowHoveredChanged() }
+      // The buttons' order for this hover (`orderPinned`), from the side page as the pointer comes.
+      if look.hovering { orderPinned = (side.id, shown.pinned) }
       if !look.hovering {
         hoveringDone = false
         cancelLongHover()
@@ -283,10 +287,13 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
     // The buttons (`PairHalfActions`): ⋯ and ✓ (and a pinned page's pin) while hovered, the speaker and the way back from
     // a mini-window as on its own row; 25 pt each, at the half's end. None while it's renamed.
     // ⋯, the pin and ✓ as the person set them (`PageRowLayout`): in their order, or hidden.
-    var wanted: [(Kind, Bool)] = shown.pageRow.items.compactMap { item in
+    // A pinned page's pin just after its ✓ (`PageRowLayout.items(pinned:)`), in the order the half had as the pointer
+    // came (`TabRow.orderPinned`).
+    if orderPinned?.page != side.id || !hovering { orderPinned = (side.id, shown.pinned) }
+    var wanted: [(Kind, Bool)] = shown.pageRow.items(pinned: orderPinned?.pinned ?? shown.pinned).compactMap { item in
       switch item {
       case .builtIn(.pageMenu): return (.more, hovering && !renaming)
-      case .builtIn(.pagePin): return (.pin, hovering && !renaming && shown.pinned)
+      case .builtIn(.pagePin): return (.pin, hovering && !renaming && (shown.pinned || orderPinned?.pinned == true))
       case .builtIn(.pageDone): return (.done, hovering && !renaming)
       default: return nil
       }

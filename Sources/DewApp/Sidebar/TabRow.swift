@@ -670,6 +670,9 @@ final class TabRow: NSView {
     // Hidden by the person (`ButtonLayout.BuiltIn.pagePin`): gone from the row altogether, a pinned page's mark at rest
     // too; its place above the line, and its menu's Unpin, still say it's pinned.
     guard shown.pageRow.shows(.pagePin) else { return false }
+    // Unpinned under the pointer, the row having come pinned (`orderPinned`): it stays where it was, drawn unpinned, so
+    // ✓ doesn't slide into its place to be clicked next.
+    if hovered, orderPinned?.page == tab.id, orderPinned?.pinned == true, shown.pinned || shown.pinnable { return true }
     if isLongHovered && hovered, shown.pinned || shown.pinnable { return true }
     guard shown.pinned else { return false }
     return hovered || shown.pinAtRest
@@ -679,6 +682,8 @@ final class TabRow: NSView {
   private func trackLongHover() {
     if hovered {
       guard !isLongHovered, longHoverWork == nil else { return }
+      // The buttons' order for this hover (`orderPinned`), from the page as the pointer comes.
+      orderPinned = (tab.id, shown.pinned)
       let work = DispatchWorkItem { [weak self] in
         guard let self else { return }
         self.longHoverWork = nil
@@ -719,10 +724,13 @@ final class TabRow: NSView {
     let runnable = ownShows ? PageRowButtons.runnable(layout.commands, app: app) : []
     let drawnOwn = Set(runnable.prefix(fit))
     var wanted: [(Slot, Bool)] = []
-    for item in layout.items {
+    // A pinned page's pin just after its ✓ (`PageRowLayout.items(pinned:)`), the order the row had as the pointer came:
+    // the pin clicked there doesn't swap the pin and ✓ under it. A pair's row: the pointer on the main page's half.
+    if orderPinned?.page != tab.id || !(pair ? mine : hovered) { orderPinned = (tab.id, shown.pinned) }
+    for item in layout.items(pinned: orderPinned?.pinned ?? shown.pinned) {
       switch item {
       case .builtIn(.pageMenu): wanted.append((.action(.more), pair ? mine : long && !renaming))
-      case .builtIn(.pagePin): wanted.append((.action(.pin), pair ? mine && shown.pinned : showsPin && !renaming))
+      case .builtIn(.pagePin): wanted.append((.action(.pin), pair ? mine && (shown.pinned || orderPinned?.pinned == true) : showsPin && !renaming))
       case .builtIn(.pageDone): wanted.append((.action(.done), showsDone))
       case .command(let id) where drawnOwn.contains(id): wanted.append((.own(id), true))
       default: break
@@ -933,6 +941,10 @@ final class TabRow: NSView {
 
   /// The pin's showing at the last layout (`showsPin`, the actions' animation key).
   private var laidOutShowsPin: Bool?
+
+  /// Whether the buttons are in a pinned page's order (`PageRowLayout.items(pinned:)`): the page's pin as the pointer
+  /// came onto the row, kept while it stays.
+  private var orderPinned: (page: UUID, pinned: Bool)?
 
   /// `.transition(.scale)`: in from nothing to its size about its middle, out back to nothing (it hides once that has run),
   /// with no fade; at once without an animation.

@@ -34,6 +34,18 @@ struct PageRowLayout: Equatable {
 
   func shows(_ b: ButtonLayout.BuiltIn) -> Bool { items.contains(.builtIn(b)) }
 
+  /// `items` as a page's row draws them: on a pinned page's, the pin goes just after ✓ (⋯, ✓, pin by default), so the
+  /// pin keeps its place at the end as ⋯ and ✓ show on hover, and the two are told apart, one to mark it done, one to
+  /// unpin it. The row keeps the order it had while the pointer is on it (`TabRow.orderPinned`).
+  func items(pinned: Bool) -> [ButtonLayout.Item] {
+    guard pinned, let pin = items.firstIndex(of: .builtIn(.pagePin)), let done = items.firstIndex(of: .builtIn(.pageDone)),
+          pin < done else { return items }
+    var ordered = items
+    ordered.insert(.builtIn(.pagePin), at: done + 1)
+    ordered.remove(at: pin)
+    return ordered
+  }
+
   /// The person's commands, in order, at most `maxOwnPageRowButtons` (a layout another build or a tweak wrote may have
   /// more: kept, not drawn), not yet checked for whether they can run here.
   var commands: [CommandID] {
