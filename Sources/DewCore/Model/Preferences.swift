@@ -30,7 +30,7 @@ public final class Preferences {
   public var onlyColorLoadedTabIcons: Bool { didSet { defaults.set(onlyColorLoadedTabIcons, forKey: Keys.onlyColorLoadedTabIcons) } }
   public var enableAutomaticPageSuspension: Bool { didSet { defaults.set(enableAutomaticPageSuspension, forKey: Keys.enableAutomaticPageSuspension) } }
   /// Settings › Advanced "Unload after": how long a page you left stays loaded before automatic suspension frees it
-  /// (`PageUnloadDelay`; 12 hours unless picked). This Mac's own, as the switch is.
+  /// (`PageUnloadDelay`; unless picked, 12 hours, or 1 hour on a Mac with 8 GB or less). This Mac's own, as the switch is.
   public var pageUnloadDelay: PageUnloadDelay { didSet { defaults.set(pageUnloadDelay.rawValue, forKey: Keys.pageUnloadDelay) } }
   /// Settings › Advanced › Performance: preload top Lazy Search website matches in Dew's hidden spare browser while
   /// typing (default on; always off in private browsing).
@@ -307,7 +307,7 @@ public final class Preferences {
     orderedPinnedTabList = defaults.object(forKey: Keys.orderedPinnedTabList) as? Bool ?? false
     onlyColorLoadedTabIcons = defaults.object(forKey: Keys.onlyColorLoadedTabIcons) as? Bool ?? true
     enableAutomaticPageSuspension = defaults.object(forKey: Keys.enableAutomaticPageSuspension) as? Bool ?? true
-    pageUnloadDelay = (defaults.object(forKey: Keys.pageUnloadDelay) as? Int).map(PageUnloadDelay.init(nearest:)) ?? .standard
+    pageUnloadDelay = (defaults.object(forKey: Keys.pageUnloadDelay) as? Int).map(PageUnloadDelay.init(nearest:)) ?? .standardOnThisMac
     preloadTopSites = defaults.object(forKey: Keys.preloadTopSites) as? Bool ?? true
     showURLInTitleBar = defaults.object(forKey: Keys.showURLInTitleBar) as? Bool ?? false
     enableAutoHideTopBar = defaults.object(forKey: Keys.enableAutoHideTopBar) as? Bool ?? false

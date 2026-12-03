@@ -1033,7 +1033,7 @@ enum GeneralPreferences {
     // "Unload after" (`PageUnloadDelay`), under its switch while it's on: how long a page you left stays loaded. Read while
     // the page builds, so a change made elsewhere (`dew settings`, Dew Agent's card) rebuilds it.
     let unloadAfter = { (current: PageUnloadDelay) in
-      Settings.Row(title: "Unload after", subtitle: "How long a page you left stays loaded.",
+      Settings.Row(title: "Unload after", subtitle: "How long a page you left stays loaded. Shorter saves memory.",
                    control: .picker(id: "Unload after", titles: PageUnloadDelay.allCases.map(\.title),
                                     selected: { PageUnloadDelay.allCases.firstIndex(of: current) ?? 0 },
                                     pick: { ctx.pageUnloadDelay = PageUnloadDelay.allCases[$0] }),

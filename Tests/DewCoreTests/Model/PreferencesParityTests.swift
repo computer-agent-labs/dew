@@ -67,7 +67,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertFalse(prefs.orderedPinnedTabList)
     XCTAssertTrue(prefs.onlyColorLoadedTabIcons)
     XCTAssertTrue(prefs.enableAutomaticPageSuspension)
-    XCTAssertEqual(prefs.pageUnloadDelay, .twelveHours, "Unload after: the 12 hours from before there was a choice")
+    XCTAssertEqual(prefs.pageUnloadDelay, PageUnloadDelay.standardOnThisMac, "Unload after: this Mac's default (testUnloadAfterDefaults…)")
     XCTAssertFalse(prefs.showURLInTitleBar)
     XCTAssertFalse(prefs.enableAutoHideTopBar, "Always show top bar: on")
     XCTAssertFalse(prefs.showLinksOnHover, "Preview URL: off")
@@ -93,6 +93,14 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertTrue(prefs.shareUsageStats, "usage stats are on until turned off")
     XCTAssertEqual(prefs.downloadsFolder, Preferences.defaultDownloadsFolder, "earlier default: the Downloads folder")
     XCTAssertEqual(prefs.preferredLanguage, TranslationLanguage.defaultPreferred())
+  }
+
+  /// Unless picked, Unload after is the 12 hours from before there was a choice, or 1 hour on a Mac with 8 GB or less.
+  func testUnloadAfterDefaultsToAnHourOnAMacWith8GBOrLess() {
+    XCTAssertEqual(PageUnloadDelay.standard(forMemory: 8 << 30), .oneHour, "a base M3")
+    XCTAssertEqual(PageUnloadDelay.standard(forMemory: 4 << 30), .oneHour)
+    XCTAssertEqual(PageUnloadDelay.standard(forMemory: 16 << 30), .twelveHours)
+    XCTAssertEqual(PageUnloadDelay.standard(forMemory: 24 << 30), .twelveHours)
   }
 
   /// Unload after is kept as its seconds and read back; a number that's no longer a choice reads as the nearest one.

@@ -89,7 +89,7 @@ public enum SettingsSearch {
     "override-modifier": Extra(keywords: "keyboard fn function control"),
     // Advanced
     "unload-unused-pages": Extra(group: "Performance", subtitle: "Pages you haven't used in a while unload to free up memory.", keywords: "memory ram sleep tabs"),
-    "unload-after": Extra(group: "Performance", subtitle: "How long a page you left stays loaded.",
+    "unload-after": Extra(group: "Performance", subtitle: "How long a page you left stays loaded. Shorter saves memory.",
                           keywords: "memory ram sleep tabs free idle minutes hours timeout", revealedBy: "settings.unload-unused-pages"),
     "fade-unloaded-icons": Extra(group: "Performance", subtitle: "So you can see which pages are loaded."),
     "high-refresh-rate": Extra(group: "Performance", subtitle: "On ProMotion displays. When plugged in uses 60 FPS on battery.", keywords: "fps promotion battery"),

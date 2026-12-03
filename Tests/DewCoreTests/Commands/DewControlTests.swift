@@ -198,7 +198,7 @@ final class DewControlTests: XCTestCase {
   func testUnloadAfterIsTheMenusChoicesAndTakesItsTitles() throws {
     let (env, context) = environment()
     XCTAssertEqual(DewSettings.setting("unload-after")?.kind, .choice(["3m", "5m", "10m", "15m", "30m", "1h", "2h", "6h", "12h"]))
-    XCTAssertEqual(DewSettings.setting("unload-after")?.get(env), "12h", "the default for anyone who never chose")
+    XCTAssertEqual(DewSettings.setting("unload-after")?.get(env), "12h", "the preview context's default (a Mac over 8 GB)")
     let table: [(said: String, set: String, delay: PageUnloadDelay)] = [
       ("3m", "3m", .threeMinutes), ("3 minutes", "3m", .threeMinutes), ("5 min", "5m", .fiveMinutes), ("10min", "10m", .tenMinutes),
       ("1 hour", "1h", .oneHour), ("60m", "1h", .oneHour), ("2 hours", "2h", .twoHours), ("6H", "6h", .sixHours),

@@ -314,7 +314,7 @@ public enum DewSettings {
                              kind: .choice(PageUnloadDelay.allCases.map(\.name)),
                              keywords: "memory ram sleep tabs free idle minutes hours timeout suspend discard",
                              get: { $0.context.pageUnloadDelay.name },
-                             set: { env, value in env.context.pageUnloadDelay = PageUnloadDelay(name: value) ?? .standard })
+                             set: { env, value in env.context.pageUnloadDelay = PageUnloadDelay(name: value) ?? .standardOnThisMac })
     setting.choiceAliases = unloadAfterAliases
     return setting
   }
