@@ -150,6 +150,11 @@ enum ViewCounts {
   /// Swift's thunks and this file's own swaps), demangled and short: who asked. a Debug `make build` doesn't strip, so internal and
   /// private functions keep their names; a small one inlined into its caller (a `didSet`) reads as that caller. A frame
   /// far past its nearest symbol (a stripped build) says so with its offsets (`name+0x…@0x…`, in the binary).
+  /// The `needsLayout` setters that only forward a request to the root.
+  private nonisolated static let forwarders: Set<String> = [
+    "RootView.ShellViews.needsLayout.setter", "SideCardHostView.needsLayout.setter",
+  ]
+
   nonisolated static func callers(_ addresses: [NSNumber]) -> String {
     var found: [String] = []
     for number in addresses.dropFirst(1) where found.count < 2 {
@@ -165,6 +170,8 @@ enum ViewCounts {
       if name == "main" { break }  // the run loop: nothing of Dew's asked
       // The observation machinery: `@Site` already names it, so the slot goes to a real caller.
       if name.hasPrefix("StateObservation.") || name.hasPrefix("UpdateCycle.") { continue }
+      // The views that pass a layout request on to the root: the slot goes to the view that asked.
+      if forwarders.contains(name) { continue }
       if name != found.last { found.append(name) }  // an `@objc` thunk and the method it calls read as one
     }
     return found.isEmpty ? "(AppKit)" : found.joined(separator: "<")
