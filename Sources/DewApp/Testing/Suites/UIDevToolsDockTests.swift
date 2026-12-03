@@ -24,6 +24,16 @@ extension UISuites {
       try await DevToolsDockE2E.dock(ctx, b, side)
     }
 
+    /// Windows that weren't there `before` and a person sees, wide enough for DevTools (no tooltip or bubble). A page's
+    /// engine ghost window isn't one: it's invisible (alpha 0, no clicks), and the page Dew shows next gets its own, a
+    /// child of the main window, when the one shown closes.
+    @MainActor func shownWindows(since before: Set<ObjectIdentifier>) -> [NSWindow] {
+      NSApp.windows.filter {
+        !before.contains(ObjectIdentifier($0)) && $0.isVisible && $0.alphaValue > 0.01 && $0.frame.width > 200
+          && !DewEngineBootstrap.isGhostWindow($0)
+      }
+    }
+
     @MainActor func undock(_ ctx: E2EContext, _ b: any BrowserHandle) async throws {
       DewEngineBootstrap.closeDevTools(b)
       try await ctx.waitUntil("DevTools closes and the page fills its view again", timeout: 8, poll: 0.1) {
@@ -47,7 +57,7 @@ extension UISuites {
         let f = try await dock(ctx, b, side)
         ctx.expect(abs(f.devTools.width - b.view.bounds.width) <= 2 && abs(f.devTools.height - b.view.bounds.height) <= 2,
                    "\(side): DevTools spans the page's view, the page over it (\(NSStringFromRect(f.devTools)))")
-        ctx.expect(!NSApp.windows.contains { $0.isVisible && !windowsBefore.contains(ObjectIdentifier($0)) && $0.frame.width > 200 },
+        ctx.expect(shownWindows(since: windowsBefore).isEmpty,
                    "\(side): no DevTools window of its own")
         if side != "bottom", let full, let now = await innerWidth(b) {
           ctx.expect(now < full - 40, "\(side): the page lays out narrower beside DevTools (\(Int(full)) → \(Int(now)) px)")
@@ -62,7 +72,7 @@ extension UISuites {
       b.showDevTools()
       var found: NSWindow?
       try await ctx.waitUntil("undocked DevTools opens in its own window", timeout: 10, poll: 0.1) {
-        found = NSApp.windows.first { !before.contains(ObjectIdentifier($0)) && $0.isVisible && $0.frame.width > 200 }
+        found = shownWindows(since: before).first
         return found != nil
       }
       let window = try ctx.unwrap(found, "DevTools' window")
@@ -240,7 +250,7 @@ extension UISuites {
       ctx.expectEqual(press(system, "\u{1B}", in: w), .consume, "Esc closes the Peek")
       try await ctx.waitUntil("the Peek closes, its DevTools with it", timeout: 6, poll: 0.1) { peek() == nil && !docked(p) }
       await ctx.sleep(1)
-      ctx.expect(!NSApp.windows.contains { !windowsBefore.contains(ObjectIdentifier($0)) && $0.isVisible && $0.frame.width > 200 },
+      ctx.expect(shownWindows(since: windowsBefore).isEmpty,
                  "no DevTools window shows for the closed Peek")
       ctx.expect(!open(b), "the page has no DevTools")
 
@@ -351,7 +361,7 @@ extension UISuites {
       // 2. ⌥⌘I: DevTools for the pop-up's page, in a window of its own; the card and its page as they were.
       let before = Set(NSApp.windows.map(ObjectIdentifier.init))
       @MainActor func devToolsWindows() -> [NSWindow] {
-        NSApp.windows.filter { !before.contains(ObjectIdentifier($0)) && $0.isVisible && $0.frame.width > 200 }
+        shownWindows(since: before)
       }
       ctx.expectEqual(press(system, "i", [.command, .option], in: w), .consume, "⌥⌘I is Dew's over the sign-in pop-up")
       try await ctx.waitUntil("its DevTools opens in a window of its own", timeout: 10, poll: 0.1) { open(p) && devToolsWindows().count == 1 }
@@ -440,7 +450,7 @@ extension UISuites {
       // Windows from here on: this pop-up's page has a hidden window of its own (its ghost), made after step 2's list.
       let before7 = Set(NSApp.windows.map(ObjectIdentifier.init))
       @MainActor func windows7() -> [NSWindow] {
-        NSApp.windows.filter { !before7.contains(ObjectIdentifier($0)) && $0.isVisible && $0.frame.width > 200 }
+        shownWindows(since: before7)
       }
       ctx.expectEqual(press(system, "i", [.command, .option], in: w), .consume, "⌥⌘I over the link's sign-in pop-up")
       try await ctx.waitUntil("its DevTools opens in a window of its own", timeout: 10, poll: 0.1) { open(s7) && windows7().count == 1 }
@@ -925,7 +935,7 @@ extension UISuites {
           b.showDevToolsConsole()
           var window: NSWindow?
           try await ctx.waitUntil("the Console opens in a window", timeout: 8, poll: 0.1) {
-            window = NSApp.windows.first { !before.contains(ObjectIdentifier($0)) && $0.isVisible && $0.frame.width > 200 }
+            window = shownWindows(since: before).first
             return window != nil
           }
           let tools = try ctx.unwrap(window, "DevTools' window")
@@ -980,7 +990,7 @@ extension UISuites {
       ctx.expect(DewEngineBootstrap.setDevToolsDockSide(b, "undocked"), "undocked")
       let before = Set(NSApp.windows.map(ObjectIdentifier.init))
       @MainActor func windows() -> [NSWindow] {
-        NSApp.windows.filter { !before.contains(ObjectIdentifier($0)) && $0.isVisible && $0.frame.width > 200 }
+        shownWindows(since: before)
       }
       env.run(.showInspectorMain)
       _ = await ctx.poll(timeout: 5, interval: 0.05) { windows().count == 1 || docked() }
@@ -1008,7 +1018,7 @@ extension UISuites {
           let t0 = ProcessInfo.processInfo.systemUptime
           b.showDevTools()
           let there = await ctx.poll(timeout: 5, interval: 0.005) {
-            window = NSApp.windows.first { !before.contains(ObjectIdentifier($0)) && $0.isVisible && $0.frame.width > 200 }
+            window = shownWindows(since: before).first
             return DewEngineBootstrap.devToolsDockFrames(b)?.devTools != nil || window != nil
           }
           let took = ProcessInfo.processInfo.systemUptime - t0
@@ -1052,7 +1062,7 @@ extension UISuites {
       env.run(.showInspectorMain)
       var window: NSWindow?
       _ = await ctx.poll(timeout: 8, interval: 0.05) {
-        window = NSApp.windows.first { !windows.contains(ObjectIdentifier($0)) && $0.isVisible && $0.frame.width > 200 }
+        window = shownWindows(since: windows).first
         return window != nil
       }
       ctx.expect(window != nil, "DevTools opens in a window of its own")
@@ -1077,9 +1087,12 @@ extension UISuites {
         d.e2eBrowser(tabID: a["page"]) == nil && DewEngineBootstrap.diagnostics(b)["devToolsOpen"] as? Bool != true
       }
       await ctx.sleep(1)
-      // A window of its own: not the page shown next (its engine window is the main window's child).
-      ctx.expect(!NSApp.windows.contains { !before.contains(ObjectIdentifier($0)) && $0.isVisible && $0.frame.width > 200 && $0.parent !== w },
-                 "no DevTools window shows for the closed page")
+      let shown = shownWindows(since: before)
+      for x in shown {
+        ctx.log("shown after the close: \(type(of: x)) \(NSStringFromRect(x.frame)) title \"\(x.title)\" level \(x.level.rawValue)")
+        ctx.capture(x, "after-close-\(type(of: x))")
+      }
+      ctx.expect(shown.isEmpty, "no DevTools window shows for the closed page")
 
       // ⋮ › undock, then ⋮ › dock right from its window.
       try await ctx.clickRow(d, w, a["other"])
@@ -1098,7 +1111,7 @@ extension UISuites {
       await E2EInput.click(at: panel(121, 47), in: w)      // Dock side's first button: undock
       var window: NSWindow?
       try await ctx.waitUntil("⋮ › undock moves DevTools to a window of its own", timeout: 8, poll: 0.1) {
-        window = NSApp.windows.first { !windowsBefore.contains(ObjectIdentifier($0)) && $0.isVisible && $0.frame.width > 200 }
+        window = shownWindows(since: windowsBefore).first
         return window != nil && DewEngineBootstrap.devToolsDockFrames(other)?.devTools == nil
       }
       let tools = try ctx.unwrap(window, "DevTools' window")
