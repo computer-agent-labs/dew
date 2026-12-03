@@ -216,9 +216,9 @@ final class OnboardingSystem {
     resumeWhereItWas()
     onFinished = { [weak app, weak self] in
       guard let app else { return }
-      // SigmaOS was on setup's list and setup settled it (brought over, or passed over for Start fresh): the "Bring over
-      // your SigmaOS data?" offer after setup isn't shown. Another browser brought over leaves the offer to come.
-      if self?.settledSigmaOS == true { SigmaOSOffer.markShown(defaults: app.defaults) }
+      // SigmaOS was on setup's import step: they had the choice there, so "Bring over your SigmaOS data?" for this Mac's
+      // SigmaOS doesn't follow setup, whatever they picked.
+      if self?.listedSigmaOS == true { SigmaOSOffer.markListedInSetup(defaults: app.defaults) }
       // Done another way (a returning account) while Sync's ask was up: it ends with setup.
       app.services.setupAsksSignIn = false
       app.backend?.account.finishedSetup()
@@ -283,10 +283,11 @@ final class OnboardingSystem {
     return keptImportEligible
   }
 
-  /// SigmaOS was one of setup's sources, and setup brought it over or started fresh past it.
-  var settledSigmaOS: Bool {
-    guard let flow = importFlow, flow.browsers.contains(where: { $0.browser == .sigmaOS }) else { return false }
-    return startedFresh || importSummary?.browser == .sigmaOS
+  /// Setup's import step was on its path and listed SigmaOS (`ImportSystem.listsSigmaOS`). A returning account's short
+  /// setup, or one it skipped, never showed that step.
+  var listedSigmaOS: Bool {
+    guard !model.isShort, !model.skipped, let importer else { return false }
+    return importer.listsSigmaOS()
   }
 
   private var currentImportBroughtSpaces: Bool? {

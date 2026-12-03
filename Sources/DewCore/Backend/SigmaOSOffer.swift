@@ -3,11 +3,17 @@ import Foundation
 /// "Bring over your SigmaOS data?": offered once per profile to someone who used SigmaOS, right after they're in
 /// (setup finished, or skipped for a returning account) and nothing else is on screen. "Not now" leaves the same thing
 /// in Settings › Account. Never in a dev copy or test run unless it asks for it (`DewBackend.offersSigmaOSData`).
+/// With SigmaOS on this Mac it isn't offered after a setup whose import step listed SigmaOS: they had the choice there
+/// (`setupListedDefaultsKey`). A returning account whose setup skipped that step (finished on another Mac, or skipped
+/// whole) never had it, so it's still offered.
 /// - With SigmaOS on this Mac: its workspaces, pages, history, site settings and website logins there (`LegacyImportService`).
 @MainActor
 public enum SigmaOSOffer {
   /// Set once the offer was shown on this profile (whatever the answer), in the open account's settings.
   public static let shownDefaultsKey = "sigmaOSOffer.shown"
+  /// Set when setup's import step listed SigmaOS on this Mac, whatever was picked there, in the open account's settings.
+  /// The offer of this Mac's data isn't made then; the cloud session's still is.
+  public static let setupListedDefaultsKey = "sigmaOSOffer.setupListed"
   public static let title = "Bring over your SigmaOS data?"
 
   /// With SigmaOS on this Mac. `hasPasswords`: the keychain helper counted at least one SigmaOS login on this Mac, so
@@ -55,11 +61,16 @@ public enum SigmaOSOffer {
 
   /// Whether to offer now. The app adds what only it knows: that setup is over and no other modal is up.
   public static func shouldOffer(_ backend: DewBackend, defaults: UserDefaults) -> Bool {
-    isOfferable(backend, defaults: defaults) && hasSomethingToBringOver(backend)
+    guard isOfferable(backend, defaults: defaults), hasSomethingToBringOver(backend) else { return false }
+    return !(backend.sigmaOSInstalled() && defaults.bool(forKey: setupListedDefaultsKey))
   }
 
   public static func markShown(defaults: UserDefaults) {
     defaults.set(true, forKey: shownDefaultsKey)
+  }
+
+  public static func markListedInSetup(defaults: UserDefaults) {
+    defaults.set(true, forKey: setupListedDefaultsKey)
   }
 
   private static func isOfferable(_ backend: DewBackend, defaults: UserDefaults) -> Bool {

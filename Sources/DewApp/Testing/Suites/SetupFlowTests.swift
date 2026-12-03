@@ -1634,6 +1634,7 @@ extension DewAccountSuites {
       let canUseTouchID = ImportSystem.canUseTouchID
       let saved = (importer.authorizeFolder, importer.readSigmaOS, importer.countSigmaOSPasswords, importer.bringOverSigmaOSPasswords)
       let offerShown = app.defaults.object(forKey: SigmaOSOffer.shownDefaultsKey)
+      let setupListed = app.defaults.object(forKey: SigmaOSOffer.setupListedDefaultsKey)
       let folderRead = importer.defaults.object(forKey: SigmaOSFolderAccess.readKey)
       ctx.onCleanup {
         try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: data.path)
@@ -1642,6 +1643,7 @@ extension DewAccountSuites {
         importer.treatsFixtureHomeAsProtected = false
         ImportSystem.canUseTouchID = canUseTouchID
         app.defaults.set(offerShown, forKey: SigmaOSOffer.shownDefaultsKey)
+        app.defaults.set(setupListed, forKey: SigmaOSOffer.setupListedDefaultsKey)
         importer.defaults.set(folderRead, forKey: SigmaOSFolderAccess.readKey)
         _ = app.library.removeShelfItems(app.library.shelves.filter { $0.title == "Dew E2E tag" }.map(\.id))
         await restore.restore()
@@ -1720,7 +1722,7 @@ extension DewAccountSuites {
       ctx.expect(app.library.workspaces.contains { $0.title == "Dew E2E Work" }, "its workspace is in the sidebar's list")
       ctx.expect(app.library.shelves.contains { $0.title == "Dew E2E tag" }, "its tag is a shelf")
       ctx.expectEqual(setup.importRows.map(\.id), rows, "the same rows once in")
-      ctx.expect(setup.settledSigmaOS, "setup settled SigmaOS: no offer after it")
+      ctx.expect(setup.listedSigmaOS, "setup listed SigmaOS: no offer of its data after it")
       _ = try await ctx.visibleControl("setup.page.import.what", in: w, "All moved in")
       try await shot("setup-sigmaos-done")
 

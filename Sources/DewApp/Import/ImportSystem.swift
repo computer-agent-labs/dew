@@ -167,14 +167,10 @@ final class ImportSystem {
     let realHome = isRealHome
     var options: [ImportBrowserOption] = []
     for browser in browsers(for: flow) {
-      // Not even whether its store is there, from a dev copy or test run on this Mac's real home.
-      if browser == .sigmaOS, realHome, !offersSigmaOS { continue }
+      if browser == .sigmaOS, !listsSigmaOS() { continue }
       let installed = appURLs[browser] != nil
       let hasData = browser == .safari ? installed : locator.hasData(for: browser)
-      if browser == .sigmaOS {
-        // Its app, or only its store (the app gone, its data left): either way there's something to bring.
-        guard installed || hasData else { continue }
-      } else {
+      if browser != .sigmaOS {
         guard realHome ? installed : (installed || hasData) else { continue }
       }
       options.append(ImportBrowserOption(browser: browser, isInstalled: installed, hasData: hasData, isDefault: browser == defaultBrowser,
@@ -219,6 +215,15 @@ final class ImportSystem {
 
   /// The image cache's key for Dew's own copy of `browser`'s icon.
   static func bundledIconKey(_ browser: ImportBrowser) -> URL { URL(string: "dew-browser-icon:\(browser.rawValue)")! }
+
+  /// SigmaOS is on the list of browsers (`refreshBrowsers`): its app, or only its store (the app gone, its data left),
+  /// either way there's something to bring. Never from a dev copy or test run on this Mac's real home, not even whether
+  /// its store is there.
+  func listsSigmaOS() -> Bool {
+    if isRealHome, !offersSigmaOS { return false }
+    if !appIconsLoaded { loadAppIcons() }
+    return appURLs[.sigmaOS] != nil || locator.hasData(for: .sigmaOS)
+  }
 
   /// Resolves the installed browsers' app icons (Launch Services) into the command image cache, and Dew's own copies
   /// (`Browser icons` in the asset catalogue, from each browser's app icon) for the others. Snapshots (`usesAppIcons`
