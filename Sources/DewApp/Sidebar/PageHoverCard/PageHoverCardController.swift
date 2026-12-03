@@ -462,6 +462,9 @@ struct PageHoverCardInfo {
   /// When it was last open; none for a page on screen.
   var when: String?
   var state: PageHoverCardState?
+  /// "In Work": a page on its own profile, not its workspace's (Settings › Advanced › Experimental "Per-page profiles";
+  /// its row's edge in that profile's colour says so too).
+  var profile: String?
   /// The picture's height; nil: no picture.
   var pictureHeight: CGFloat?
   /// Under the picture until it's decoded: the page's own background then.
@@ -499,6 +502,11 @@ struct PageHoverCardInfo {
     when = onScreen ? nil : tab.lastAccessed.map { RelativeTime.full($0) }
     state = PageHoverCardState.of(troubled: live.isCrashed || live.trouble != nil, loadFailed: live.loadError != nil,
                                   audible: live.isAudible, muted: live.isMuted, inMiniWindow: live.miniWindowID != nil)
+    let library = app.library
+    if library.perPageProfiles, tab.profileID != nil, library.pageProfileDiffers(tab),
+       let own = library.profile(withID: library.profileID(of: tab)) {
+      profile = "In \(own.name)"
+    }
     pictureHeight = picture.flatMap { PageHoverCardMetrics.pictureHeight(for: $0.pointSize) }
     pictureBackground = picture?.background
   }

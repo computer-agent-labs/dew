@@ -167,7 +167,7 @@ extension UISuites {
       }
     }
 
-    s.test("per-page profiles (labs): the page menu's Profile puts one page in another profile with its own cookies and a badge on its row, the rest of the workspace stays, and the switch off brings it back",
+    s.test("per-page profiles (labs): the page menu's Profile puts one page in another profile with its own cookies, its colour on the row's edge and its name in the top bar, the rest of the workspace stays, and the switch off brings it back",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -185,15 +185,21 @@ extension UISuites {
         app.actions.deleteProfile(work.id)
         await app.engine.deleteWebsiteData(sites: [host], profile: .shared)
       }
-      /// The row's badge, found by its id in the window's views (it isn't a registered control).
-      @MainActor func badge() -> NSView? {
+      /// A view of the window by its accessibility id, shown (the row and the top bar's tag aren't registered controls).
+      @MainActor func view(_ id: String) -> NSView? {
         func find(_ v: NSView) -> NSView? {
-          if v.accessibilityIdentifier() == "pageProfileBadge.\(tab.id.uuidString)", !v.isHiddenOrHasHiddenAncestor { return v }
+          if v.accessibilityIdentifier() == id, !v.isHiddenOrHasHiddenAncestor { return v }
           for sub in v.subviews { if let hit = find(sub) { return hit } }
           return nil
         }
         return w.contentView.flatMap(find)
       }
+      /// The page's row draws its profile's edge (a layer of the row's).
+      @MainActor func edge(_ page: BrowserTab) -> Bool {
+        view("tabRow.\(page.id.uuidString)")?.layer?.sublayers?.contains { $0.name == "pageProfileEdge" && !$0.isHidden } == true
+      }
+      /// The top bar's tag on the shown page, its VoiceOver label.
+      @MainActor func topBarTag() -> String? { view("topbar.pageProfileTag")?.accessibilityLabel() }
       @MainActor func profileMenu() async throws -> NSMenu {
         let row = try ctx.unwrap(await ctx.rowFrame(d, page["a"]), "row frame")
         let menu = try ctx.unwrap(UISuites.contextMenu(at: NSPoint(x: row.midX, y: row.midY), in: w), "the page's menu")
@@ -230,10 +236,18 @@ extension UISuites {
       let apart = try await moved.evaluateJavaScript("document.cookie") ?? ""
       ctx.expect(!apart.contains(cookie), "the page's own profile has its own cookies", apart)
       ctx.expectEqual(moved.state.url?.path, "/nav/a.html", "same page reloaded")
-      try await ctx.waitUntil("the row shows the profile's badge", timeout: 3) { badge() != nil }
-      ctx.expectEqual(badge()?.accessibilityLabel(), "In \(work.name)", "its tooltip and VoiceOver label")
+      try await ctx.waitUntil("the row shows the profile's colour on its edge, the top bar its name", timeout: 3) {
+        edge(tab) && topBarTag() != nil
+      }
+      ctx.expectEqual(topBarTag(), "Page profile: \(work.name)", "the top bar's tag names it")
+      ctx.expect(!edge(other), "the page that follows its workspace has no edge")
+      let rowLabel = view("tabRow.\(tab.id.uuidString)")?.accessibilityLabel() ?? "no row"
+      ctx.expect(rowLabel.hasSuffix("in \(work.name)"), "the row says it to VoiceOver", rowLabel)
+      let choices = TabRowMenu.profileChoices(for: tab, app: app).map(\.title)
+      ctx.expect(choices.contains(work.name) && choices.contains("\(app.library.personalProfile.name) (default)"),
+                 "the tag's click lists the Profile choices", "\(choices)")
       ctx.expectEqual(try await profileMenu().items.first { $0.title == work.name }?.state, .on, "checked in the menu now")
-      _ = ctx.capture(w, "page-profile-badge")
+      _ = ctx.capture(w, "page-profile-edge")
 
       app.preferences.perPageProfiles = false
       try await ctx.waitUntil("switch off: back in the workspace's profile", timeout: 10) {
@@ -242,22 +256,23 @@ extension UISuites {
       }
       let back = try await ctx.unwrap(app.runtime.browser(for: tab), "browser").evaluateJavaScript("document.cookie") ?? ""
       ctx.expect(back.contains(cookie), "the workspace's cookies again", back)
-      try await ctx.waitUntil("the badge hides", timeout: 3) { badge() == nil }
+      try await ctx.waitUntil("the edge and the top bar's tag hide", timeout: 3) { !edge(tab) && topBarTag() == nil }
       ctx.expectEqual(tab.profileID, work.id, "the choice is kept for when the switch is back on")
     }
 
     // Captures for review (design rule P1), light and dark: Settings › Advanced › Experimental with the switch, the
     // page's menu with Profile's submenu open (opened by the keys, as `developer mode: the Developer menu on screen`
-    // does), a row with its profile's badge at rest and hovered (its tooltip).
-    s.test("per-page profiles (labs): captures of the switch, the Profile submenu and a badged row", timeout: 120,
+    // does), the sidebar with a page on its own profile (its colour on the row's edge) shown between two that follow
+    // their workspace, with its name in the top bar, then its row hovered (the hover card's "In Work").
+    s.test("per-page profiles (labs): captures of the switch, the Profile submenu and a page on its own profile", timeout: 120,
            requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
       let wasOn = app.preferences.perPageProfiles, scheme = app.preferences.colorScheme
       let work = app.actions.createProfile(name: "Work", color: .purple)
-      let page = try await ctx.workspace(d, "Reading", tree: [("a", []), ("b", [])],
-                                         urls: [try ctx.fixture("/nav/a.html"), try ctx.fixture("/nav/b.html")])
+      let page = try await ctx.workspace(d, "Reading", tree: [("a", []), ("b", []), ("c", [])],
+                                         urls: [try ctx.fixture("/nav/a.html"), try ctx.fixture("/nav/b.html"), try ctx.fixture("/nav/c.html")])
       let tab = try ctx.unwrap(UUID(uuidString: page["b"]).flatMap { app.library.tab(withID: $0) }, "tab b")
       ctx.onCleanup {
         env.modals.dismiss()
@@ -270,7 +285,7 @@ extension UISuites {
       }
       app.preferences.perPageProfiles = true
       app.actions.setPageProfile(work.id, for: [tab])
-      try await ctx.clickRow(d, w, page["a"])
+      try await ctx.clickRow(d, w, page["b"])
       try await ctx.env.ensureForeground(w)
       for dark in [false, true] {
         let name = dark ? "dark" : "light"
@@ -287,7 +302,7 @@ extension UISuites {
         env.modals.dismiss()
         await ctx.sleep(0.4)
 
-        // The command bar's Change page profile on the shown page (it follows its workspace): the list it opens.
+        // The command bar's Change page profile on the shown page (on Work): the list it opens.
         if !dark {
           env.run(.changePageProfile)
           try await ctx.waitUntil("Change page profile's list", timeout: 3) {
@@ -299,26 +314,17 @@ extension UISuites {
           env.modals.dismiss()
           await ctx.sleep(0.4)
         }
-
         let row = try ctx.unwrap(await ctx.rowFrame(d, page["b"]), "row frame")
-        _ = ctx.capture(w, "per-page-profiles/row-\(name)")
-        // Hovered, the row's buttons take the trailing edge and the badge moves before them: hover the row, then the
-        // badge where it is then, for its tooltip.
+        await E2EInput.hover(to: NSPoint(x: row.maxX + 200, y: row.midY + 200), in: w)
+        await ctx.sleep(0.4)
+        _ = ctx.capture(w, "per-page-profiles/sidebar-and-top-bar-\(name)")
+        // Its row hovered while another page shows (the page on screen has no hover card): the card says "In Work".
+        try await ctx.clickRow(d, w, page["a"])
         await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
-        await ctx.sleep(0.5)
-        @MainActor func badgeFrame() -> NSRect? {
-          func find(_ v: NSView) -> NSView? {
-            if v.accessibilityIdentifier() == "pageProfileBadge.\(tab.id.uuidString)", !v.isHiddenOrHasHiddenAncestor { return v }
-            for sub in v.subviews { if let hit = find(sub) { return hit } }
-            return nil
-          }
-          return w.contentView.flatMap(find).map { $0.convert($0.bounds, to: nil) }
-        }
-        let badge = try ctx.unwrap(badgeFrame(), "the row's badge")
-        await E2EInput.hover(to: NSPoint(x: badge.midX, y: badge.midY), in: w)
-        await ctx.sleep(1.6)   // the tooltip's delay
+        await ctx.sleep(1.6)   // the hover card's delay
         if let screen = w.screen { _ = ctx.captureScreen(screen, "per-page-profiles/row-hovered-\(name)") }
         await E2EInput.hover(to: NSPoint(x: row.maxX + 200, y: row.midY), in: w)
+        try await ctx.clickRow(d, w, page["b"])
 
         let menu = try ctx.unwrap(UISuites.contextMenu(at: NSPoint(x: row.midX, y: row.midY), in: w), "the page's menu")
         let parent = try ctx.unwrap(menu.items.first { $0.title == "Profile" }, "Profile item")

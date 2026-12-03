@@ -149,10 +149,9 @@ final class TabRow: NSView {
   private let strike = Strikethrough()
   /// A thread's chat in Agents: its ✋ or unread dot at the title's end, made the first time it shows.
   private var threadMark: (any ThreadRowMark)?
-  /// Its page's own profile's badge, on a page on a profile other than its workspace's (Settings › Advanced ›
+  /// Its page's own profile's edge, on a page on a profile other than its workspace's (Settings › Advanced ›
   /// Experimental "Per-page profiles"): made the first time one shows.
-  private var profileBadge: ProfileBadge?
-  private var profileBadgeTip: ToolTip?
+  private var profileEdge: StillLayer?
   // MARK: The press (`pressed`, `press(_:)`)
   private var pressed = false
   private var pressStart = Date.distantPast
@@ -1727,27 +1726,26 @@ final class TabRow: NSView {
   /// The list has the row under the pointer (`shown`'s).
   private var hovered: Bool { shown.hovered }
 
-  /// The page's own profile's badge (`Shown.ownProfile`): 14 pt at the title's end, where its room ends (before the
-  /// hover's buttons, as a thread's mark sits), 6 pt after the title; not while renaming or dragged.
-  private func layoutProfileBadge(dragged: Bool, appearance: NSAppearance) {
-    let profile = dragged || shown.renaming ? nil : shown.ownProfile
-    if profile != nil, profileBadge == nil {
-      let badge = ProfileBadge(size: 14)
-      addSubview(badge)
-      profileBadge = badge
-      profileBadgeTip = ToolTip(on: badge, app: app, text: { [weak self] in
-        self?.shown.ownProfile.map(ProfileBadge.label) ?? ""
-      }, side: .trailing)
-      profileBadgeTip?.rowHovered = { [weak self] in self?.hovered }
-      badge.onHover = { [weak self] on in self?.pageButtonHovered(on) }
-      badge.setAccessibilityIdentifier("pageProfileBadge.\(tab.id.uuidString)")
+  /// The page's own profile's edge (`Shown.ownProfile`): a 3 pt bar in its colour, 18 pt tall, along the pill's leading
+  /// edge (2.5 pt in, inside the pill's curve), before the icon slot; not while dragged. Its name is the page's hover
+  /// card's "In <profile>" and the row's to VoiceOver ("Notion, in Work").
+  private func layoutProfileEdge(pillRect: CGRect, dragged: Bool, appearance: NSAppearance) {
+    guard !dragged, let profile = shown.ownProfile else {
+      profileEdge?.isHidden = true
+      return
     }
-    profileBadge?.isHidden = profile == nil
-    guard let profile, let badge = profileBadge else { return }
-    badge.show(profile, appearance: appearance)
-    let size: CGFloat = 14
-    badge.frame = CGRect(x: title.frame.maxX - size, y: title.frame.midY - size / 2, width: size, height: size)
-    title.frame.size.width = max(0, title.frame.width - size - 6)
+    let edge = profileEdge ?? {
+      let made = StillLayer()
+      made.cornerRadius = 1.5
+      made.name = "pageProfileEdge"
+      layer?.addSublayer(made)
+      profileEdge = made
+      return made
+    }()
+    edge.isHidden = false
+    edge.backgroundColor = WorkspaceSettings.ProfileButton.color(profile.color).cgColor(in: appearance)
+    let scale = window?.backingScaleFactor ?? 2
+    edge.frame = CGRect(x: Pixel.round(pillRect.minX + 2.5, scale: scale), y: Pixel.round(pillRect.midY - 9, scale: scale), width: 3, height: 18)
   }
 
   // MARK: Layout
@@ -2138,7 +2136,7 @@ final class TabRow: NSView {
       // The HStack's Spacer and its spacing before the mark.
       if width > 0 { title.frame.size.width = max(0, title.frame.width - width - 8) }
     }
-    layoutProfileBadge(dragged: dragged, appearance: appearance)
+    layoutProfileEdge(pillRect: pillRect, dragged: dragged, appearance: appearance)
     if favicon.lit != (shown.isThread && shown.highlighted) { favicon.lit = shown.isThread && shown.highlighted }
     LaunchTally.end("tabRow.text", textTally)
     // Renaming: Save / Cancel at the end (`SaveFromTextFieldButton`), the field up to it.
@@ -3069,7 +3067,8 @@ final class TabRow: NSView {
   override func accessibilityLabel() -> String? {
     // A hub chat named with its agent ("Claude Code, Fix login").
     let name = shown.hubChat.map { AgentHub.rowLabel(tab.drawnRowTitle, agentName: $0.agentName) } ?? title.stringValue
-    return [name, count.map { $0.isHidden ? "" : $0.stringValue } ?? "", nudge.map { $0.isHidden ? "" : $0.stringValue } ?? ""]
+    return [name, count.map { $0.isHidden ? "" : $0.stringValue } ?? "", nudge.map { $0.isHidden ? "" : $0.stringValue } ?? "",
+            shown.ownProfile.map { "in \($0.name)" } ?? ""]
       .filter { !$0.isEmpty }.joined(separator: ", ")
   }
   override func accessibilityChildren() -> [Any]? {

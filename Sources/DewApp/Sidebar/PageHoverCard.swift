@@ -295,6 +295,9 @@ final class PageHoverCardBody: NSView {
   private let subtitle = Label(labelWithString: "")
   private let stateIcon = StillLayer()
   private let stateText = Label(labelWithString: "")
+  /// "In Work" (`PageHoverCardInfo.profile`), a line like the state's, before it.
+  private let profileIcon = StillLayer()
+  private let profileText = Label(labelWithString: "")
 
   init(tabID: UUID) {
     self.tabID = tabID
@@ -302,6 +305,7 @@ final class PageHoverCardBody: NSView {
     wantsLayer = true
     tile.add(to: self)
     layer?.addSublayer(stateIcon)
+    layer?.addSublayer(profileIcon)
     title.font = .systemFont(ofSize: 13)
     title.textColor = .labelColor
     title.isSelectable = false
@@ -312,11 +316,13 @@ final class PageHoverCardBody: NSView {
     subtitle.font = .systemFont(ofSize: 11)
     subtitle.maximumNumberOfLines = 1
     subtitle.lineBreakMode = .byTruncatingMiddle
-    stateText.font = .systemFont(ofSize: 11)
-    stateText.textColor = .secondaryLabelColor
-    stateText.maximumNumberOfLines = 1
-    stateText.lineBreakMode = .byTruncatingTail
-    for label in [title, subtitle, stateText] as [NSTextField] { addSubview(label) }
+    for label in [stateText, profileText] {
+      label.font = .systemFont(ofSize: 11)
+      label.textColor = .secondaryLabelColor
+      label.maximumNumberOfLines = 1
+      label.lineBreakMode = .byTruncatingTail
+    }
+    for label in [title, subtitle, stateText, profileText] as [NSTextField] { addSubview(label) }
   }
 
   @available(*, unavailable)
@@ -377,31 +383,41 @@ final class PageHoverCardBody: NSView {
     } else {
       subtitle.isHidden = true
     }
-    // The state's symbol and word, 2 pt further down (`HStack(spacing: 5)`, centred on each other).
-    if let state = info.state {
-      stateText.isHidden = false
-      stateText.stringValue = state.text
-      let icon = SymbolImages.image(state.symbol, pointSize: 12, color: .secondaryLabelColor, appearance: appearance, scale: scale)
-      let iconSize = icon?.size ?? .zero
-      let textSize = stateText.intrinsicContentSize
-      let rowHeight = max(ceil(textSize.height), iconSize.height)
-      y += 2 + 2
-      stateIcon.isHidden = icon == nil
-      stateIcon.contents = icon?.image
-      stateIcon.contentsScale = icon?.scale ?? scale
-      stateIcon.frame = CGRect(x: M.textInset, y: y + (rowHeight - iconSize.height) / 2, width: iconSize.width, height: iconSize.height)
-      let textX = M.textInset + iconSize.width + (icon == nil ? 0 : 5)
-      stateText.frame = CGRect(x: textX - 2, y: y + (rowHeight - textSize.height) / 2,
-                               width: max(0, min(textSize.width, M.width - M.textInset - textX + 4)), height: textSize.height)
-      y += rowHeight
-    } else {
-      stateText.isHidden = true
-      stateIcon.isHidden = true
-      stateIcon.contents = nil
-    }
+    // The page's own profile, then its state: a symbol and words each, 2 pt further down (`HStack(spacing: 5)`, centred
+    // on each other).
+    y = line(info.profile.map { ("person.crop.circle", $0) }, icon: profileIcon, text: profileText, y: y, appearance: appearance, scale: scale)
+    y = line(info.state.map { ($0.symbol, $0.text) }, icon: stateIcon, text: stateText, y: y, appearance: appearance, scale: scale)
     y += M.textInset
     height = y
     setFrameSize(CGSize(width: M.width, height: y))
+  }
+
+  /// One line under the subtitle, 4 pt below what's above: `shown`'s symbol (12 pt) and words (11 pt), secondary; hidden
+  /// without one. Returns where the next one starts.
+  private func line(_ shown: (symbol: String, text: String)?, icon: StillLayer, text: Label, y: CGFloat, appearance: NSAppearance,
+                    scale: CGFloat) -> CGFloat {
+    guard let shown else {
+      text.isHidden = true
+      icon.isHidden = true
+      icon.contents = nil
+      return y
+    }
+    var y = y
+    text.isHidden = false
+    text.stringValue = shown.text
+    let image = SymbolImages.image(shown.symbol, pointSize: 12, color: .secondaryLabelColor, appearance: appearance, scale: scale)
+    let iconSize = image?.size ?? .zero
+    let textSize = text.intrinsicContentSize
+    let rowHeight = max(ceil(textSize.height), iconSize.height)
+    y += 2 + 2
+    icon.isHidden = image == nil
+    icon.contents = image?.image
+    icon.contentsScale = image?.scale ?? scale
+    icon.frame = CGRect(x: M.textInset, y: y + (rowHeight - iconSize.height) / 2, width: iconSize.width, height: iconSize.height)
+    let textX = M.textInset + iconSize.width + (image == nil ? 0 : 5)
+    text.frame = CGRect(x: textX - 2, y: y + (rowHeight - textSize.height) / 2,
+                        width: max(0, min(textSize.width, M.width - M.textInset - textX + 4)), height: textSize.height)
+    return y + rowHeight
   }
 
   /// A pair's card (`PageHoverCardBody.split`): the two pictures side by side (one without a picture shows its icon,
@@ -414,6 +430,9 @@ final class PageHoverCardBody: NSView {
     stateText.isHidden = true
     stateIcon.isHidden = true
     stateIcon.contents = nil
+    profileText.isHidden = true
+    profileIcon.isHidden = true
+    profileIcon.contents = nil
     let radius = M.pictureCornerRadius(cardCornerRadius: cornerRadius)
     var y = M.textInset
     let right = sideTile ?? {

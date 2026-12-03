@@ -79,6 +79,8 @@ final class TitlePill: NSView {
   private let widthFit = PillIconButton(symbol: "arrow.left.and.right")
   /// `IncognitoTag`, on a private page.
   private let incognitoTag = IncognitoTag()
+  /// `PageProfileTag`, on a page on its own profile (never a private one: those take no page profile).
+  private let profileTag = PageProfileTag()
   /// The focus indicator's box, for its tooltip ("Currently typing" / "Currently focused").
   private let focusHost = ClickThroughView()
   private lazy var translatorPopover = AppExtras.topBar?.translatorPopover(app: app)
@@ -241,6 +243,8 @@ final class TitlePill: NSView {
     var focusSymbol: String?
     var showsSummary = false
     var isPrivate = false
+    /// The page's own profile, not its workspace's (`PageProfileTag`): nil on one that follows its workspace.
+    var ownProfile: PageProfileTag.Shown?
     var showsTranslator = false
     var hasVideo = false
     var inPictureInPicture = false
@@ -309,12 +313,16 @@ final class TitlePill: NSView {
     }
     project.isHidden = true
     for view in ([titleGroup, titleArea, back, forward, reload, copyLink, summary, translator, widthFit, pip, passwords, project, incognitoTag,
-                  focusHost] as [NSView?]).compactMap({ $0 }) {
+                  profileTag, focusHost] as [NSView?]).compactMap({ $0 }) {
       addSubview(view)
     }
     // `app.togglePictureInPicture(of:)`: from a page's full screen it waits for the page to leave it first.
     pip.action = { [weak self] in if let self, let tab = self.tab { self.app.togglePictureInPicture(of: tab) } }
     passwords.action = { [weak self] in if let self, let tab = self.tab { self.app.passwords?.keyButtonAction(tabID: tab.id) } }
+    profileTag.action = { [weak self] in
+      guard let self, let tab = self.tab else { return }
+      self.profileTag.showMenu(TabRowMenu.profileChoices(for: tab, app: self.app))
+    }
     widthFit.highlighted = true
     // Only while the page is still fitted: a fit that ended under a held press leaves the site's own zoom alone.
     widthFit.action = { [weak self] in
@@ -526,7 +534,7 @@ final class TitlePill: NSView {
   /// (`topbar.titleBar`).
   override func accessibilityChildren() -> [Any]? {
     guard !rowFade.leaving else { return [] }
-    let order = ([breadcrumb, favicon, title, back, forward, summary, incognitoTag, titleArea] as [NSView?]).compactMap { $0 }
+    let order = ([breadcrumb, favicon, title, back, forward, summary, incognitoTag, profileTag, titleArea] as [NSView?]).compactMap { $0 }
     return AccessibilityFixes.ordered(super.accessibilityChildren() ?? []) { child in
       order.firstIndex { AccessibilityFixes.isIn(child, $0) } ?? order.count
     }
@@ -632,6 +640,7 @@ final class TitlePill: NSView {
       }
     }
     s.isPrivate = app.runtime.isPrivate(tab)
+    s.ownProfile = PageProfileTag.shown(tab, app: app)
     s.addressDragged = !miniWindow && app.sidebar.addressDragTabID == tab.id
     // TitlePill's `showsSummaryButton`: off for now (`TitlePill.summaryButtonShown`); else not in
     // a mini-window, not on a private page (its incognito tag's place); a report, or a page with summaries on.
@@ -803,7 +812,7 @@ final class TitlePill: NSView {
     let isPrivate = app.runtime.isPrivate(tab)
     let summary = summaryButtonShown && !isPrivate && (live.pageReport != nil || (!tab.isNativePage && app.backend?.ai.isOn(.summaries) != false))
     let left = CGFloat(1 + (focus ? 1 : 0) + (summary ? 1 : 0)) * iconWidth
-      + (isPrivate ? IncognitoTag.width + IncognitoTag.leading : 0) + navigation
+      + (isPrivate ? IncognitoTag.width + IncognitoTag.leading : 0) + PageProfileTag.room(PageProfileTag.shown(tab, app: app)) + navigation
     let crumb = app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true && tab.workspace != nil
     // The project button at its least: in the "…" (`ProjectFold`).
     let project = projectLabel(tab: tab, app: app) != nil
@@ -863,7 +872,7 @@ final class TitlePill: NSView {
   /// The left-hand controls' width (`leftControlsWidth`): the title keeps clear of them.
   private func leftControlsWidth(_ s: Shown) -> CGFloat {
     CGFloat(1 + (s.focusSymbol != nil ? 1 : 0) + (s.showsSummary ? 1 : 0)) * Self.iconWidth
-      + (s.isPrivate ? IncognitoTag.width + IncognitoTag.leading : 0)
+      + (s.isPrivate ? IncognitoTag.width + IncognitoTag.leading : 0) + PageProfileTag.room(s.ownProfile)
       + (s.hasBackForward ? CGFloat([s.canBack, s.canForward].filter { $0 }.count) * Self.navigationWidth : 0)
   }
 
@@ -1003,6 +1012,7 @@ final class TitlePill: NSView {
         return [DewToolTip(side ? "Go forward in side" : "Go forward", shortcut: side ? app.keycaps(.goForwardInSideView) : app.keycaps(.goForward))]
       },
       ToolTip(on: translator, app: app) { [DewToolTip("Translate")] },
+      ToolTip(on: profileTag, app: app) { [DewToolTip("Change page profile")] },
       ToolTip(on: reload, app: app) { [weak self] in
         guard let self, let tab = self.tab else { return [] }
         return [DewToolTip(tab.liveState.displaysLoading ? "Stop loading" : "Reload page", shortcut: self.app.keycaps(.reloadPage))]
@@ -1058,7 +1068,7 @@ final class TitlePill: NSView {
     let s = shown
     let controls = CGFloat(1 + (s.focusSymbol != nil ? 1 : 0) + (s.showsSummary ? 1 : 0)) * Self.iconWidth
       + (s.hasBackForward ? CGFloat([s.canBack, s.canForward].filter { $0 }.count) * Self.navigationWidth : 0)
-      + (s.isPrivate ? IncognitoTag.width + IncognitoTag.leading : 0)
+      + (s.isPrivate ? IncognitoTag.width + IncognitoTag.leading : 0) + PageProfileTag.room(s.ownProfile)
     // The right-hand buttons with everything that may fold in the "…" (the main row's pill), reload while hovered.
     let least = showsOwnButtons || !s.foldable.isEmpty ? ButtonFold.variants(s.foldable).last : nil
     let leastProject: ProjectFold = showsOwnButtons ? .folded : projectFold ?? (miniWindow ? .whole : .folded)
@@ -1170,6 +1180,14 @@ final class TitlePill: NSView {
       put(incognitoTag, PixelSnap.snap(CGRect(x: left + IncognitoTag.leading, y: (height - 21) / 2, width: IncognitoTag.width,
                                                    height: 21), in: self))
       left += IncognitoTag.leading + IncognitoTag.width
+    }
+    // `PageProfileTag`: where the Incognito tag sits (a page has one or the other), 2 pt after the controls, 21 pt tall.
+    Self.setHidden(profileTag, s.ownProfile == nil)
+    if let own = s.ownProfile {
+      profileTag.show(own)
+      put(profileTag, PixelSnap.snap(CGRect(x: left + PageProfileTag.leading, y: (height - 21) / 2, width: PageProfileTag.width(own),
+                                            height: 21), in: self))
+      left += PageProfileTag.room(own)
     }
     // Right: reload while the pointer is on the pill, then the translator, then copy link; 5 pt at the end.
     var right = bounds.width - 5
@@ -1684,7 +1702,7 @@ final class TitlePill: NSView {
     // `leftControlsWidth`: one icon's width, the focus indicator's, the summary's, the incognito tag's, and back / forward.
     let controls = CGFloat(1 + (s.focusSymbol != nil ? 1 : 0) + (s.showsSummary ? 1 : 0)) * Self.iconWidth
       + CGFloat([s.canBack, s.canForward].filter { $0 }.count) * Self.navigationWidth
-      + (s.isPrivate ? IncognitoTag.width + IncognitoTag.leading : 0)
+      + (s.isPrivate ? IncognitoTag.width + IncognitoTag.leading : 0) + PageProfileTag.room(s.ownProfile)
     let leading = pillMinX + controls + 5, titleMinX = pillMinX + titleX
     return (tabID, titleMinX > leading ? leading...titleMinX : nil)
   }
@@ -2789,6 +2807,143 @@ final class IncognitoTag: NSView {
     // The label's 2 pt inset before its word (NSTextField's cell) taken back; on whole pixels, a half going up (above).
     label.frame = PixelSnap.snap(CGRect(x: start + Self.symbolWidth + 5 - 2, y: Self.upward((bounds.height - ls.height) / 2, scale: scale),
                                             width: ls.width, height: ls.height), in: self)
+  }
+}
+
+/// The top bar's mark for a page on its own profile (Settings › Advanced › Experimental "Per-page profiles"), in the
+/// Incognito tag's place and its measure (21 pt tall, r5, 7 pt in, 11.5 pt semibold): a 7 pt dot in the profile's colour
+/// and its name (at most 110 pt, cut at its end) 5 pt apart, in the primary ink on the profile's colour at 18 % (26 %
+/// under the pointer). A click lists the page menu's Profile choices under it; held, it presses in to 95 %.
+@MainActor
+final class PageProfileTag: NSView {
+  struct Shown: Equatable {
+    var name: String
+    var color: ProfileColor
+  }
+
+  static let leading: CGFloat = 2
+  static let fontSize: CGFloat = 11.5
+  static let dot: CGFloat = 7
+  static let nameMax: CGFloat = 110
+  private static var font: NSFont { .systemFont(ofSize: fontSize, weight: .semibold) }
+
+  /// The page's own profile when it shows one: the switch on, a profile other than its workspace's.
+  static func shown(_ tab: BrowserTab, app: AppState) -> Shown? {
+    let library = app.library
+    guard library.perPageProfiles, tab.profileID != nil, library.pageProfileDiffers(tab),
+          let profile = library.profile(withID: library.profileID(of: tab)) else { return nil }
+    return Shown(name: profile.name, color: profile.color)
+  }
+
+  private static func nameWidth(_ name: String) -> CGFloat {
+    min(nameMax, ceil((name as NSString).size(withAttributes: [.font: font]).width))
+  }
+  static func width(_ shown: Shown) -> CGFloat { 7 + dot + 5 + nameWidth(shown.name) + 7 }
+  /// Its room in the pill: nothing without one, else its width and the 2 pt before it.
+  static func room(_ shown: Shown?) -> CGFloat { shown.map { leading + width($0) } ?? 0 }
+
+  var action: (() -> Void)?
+  private var shown: Shown?
+  private let dotLayer = StillLayer()
+  private let label = Label(labelWithString: "")
+  private var tracking: NSTrackingArea?
+  private var hovering = false { didSet { if hovering != oldValue { needsLayout = true } } }
+  private let press = PressBounce(scale: 0.95)
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    layer?.cornerRadius = 5
+    layer?.cornerCurve = .continuous
+    dotLayer.cornerRadius = Self.dot / 2
+    layer?.addSublayer(dotLayer)
+    label.font = Self.font
+    label.lineBreakMode = .byTruncatingTail
+    label.setAccessibilityElement(false)
+    addSubview(label)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.popUpButton)
+    setAccessibilityIdentifier("topbar.pageProfileTag")
+    Pointer.button(self)
+    addGestureRecognizer(TitlebarClickClaim(target: nil, action: nil))
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  /// A button, not the title bar under it (as `PillIconButton`): the first click into a window that isn't key runs it.
+  override var mouseDownCanMoveWindow: Bool { false }
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  func show(_ shown: Shown) {
+    guard shown != self.shown else { return }
+    self.shown = shown
+    label.stringValue = shown.name
+    setAccessibilityLabel("Page profile: \(shown.name)")
+    needsLayout = true
+  }
+
+  /// The choices under it, as a pop-up button's menu.
+  func showMenu(_ items: [DewMenuItem]) {
+    guard !items.isEmpty else { return }
+    Menus.menu(items).popUp(positioning: nil, at: CGPoint(x: 0, y: bounds.maxY + 4), in: self)
+  }
+
+  override func accessibilityPerformPress() -> Bool {
+    action?()
+    return true
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    guard let shown else { return }
+    let appearance = effectiveAppearance
+    let color = WorkspaceSettings.ProfileButton.color(shown.color)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer?.backgroundColor = color.opacity(hovering ? 0.26 : 0.18).cgColor(in: appearance)
+    dotLayer.backgroundColor = color.cgColor(in: appearance)
+    let scale = window?.backingScaleFactor ?? 2
+    dotLayer.frame = CGRect(x: 7, y: Pixel.round((bounds.height - Self.dot) / 2, scale: scale), width: Self.dot, height: Self.dot)
+    CATransaction.commit()
+    label.textColor = .labelColor
+    let ls = label.intrinsicContentSize
+    // The label's 2 pt inset before its words (NSTextField's cell) taken back.
+    label.frame = PixelSnap.snap(CGRect(x: 7 + Self.dot + 5 - 2, y: (bounds.height - ls.height) / 2,
+                                        width: Self.nameWidth(shown.name) + 4, height: ls.height), in: self)
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  // Pointer action: none — the hover look
+  override func mouseEntered(with event: NSEvent) { hovering = true }
+  // Pointer action: none — the hover look
+  override func mouseExited(with event: NSEvent) { hovering = false }
+  override func viewDidHide() {
+    super.viewDidHide()
+    hovering = false
+  }
+  // Pointer action: none — a button
+  override func mouseDown(with event: NSEvent) { press.down(self) }
+  // Pointer action: none — a button
+  override func mouseDragged(with event: NSEvent) { press.dragged(event, in: self) }
+  // Pointer action: none — a button
+  override func mouseUp(with event: NSEvent) {
+    press.up(self)
+    if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
   }
 }
 

@@ -155,6 +155,12 @@ enum TabRowMenu {
     return [.menu("Profile", systemImage: "person.crop.circle", items)]
   }
 
+  /// The Profile submenu's choices for a page alone (`profileItems`), as the top bar's `PageProfileTag` lists them.
+  static func profileChoices(for tab: BrowserTab, app: AppState) -> [DewMenuItem] {
+    guard let profile = profileItems(for: tab, pages: [tab], app: app).first, case .submenu(let inner) = profile.kind else { return [] }
+    return inner
+  }
+
   /// `own`: the person's page-row buttons that don't show on the row (a narrow row's, a pair's), at the top
   /// (`PageRowButtons.menuItems`); not in select mode, where the menu acts on the selection.
   static func items(for tab: BrowserTab, app: AppState, own: [CommandID] = []) -> [DewMenuItem] {
