@@ -119,9 +119,16 @@ final class AppServices {
   /// "Skip for now" on the sign-in card: setup and the browser open signed out, on this Mac's own data; AI and Sync are
   /// what need an account, asked for after setup's Sync when either is on (Settings › Account signs
   /// in any time). Kept in the folder it covers (its `settings.plist`), across launches: a new, emptied or deleted folder
-  /// has none, so Log out's new folder and data deleted in Finder show the card again.
+  /// has none, so Log out's new folder and data deleted in Finder show the card again. Chosen on this Mac's own data, that
+  /// data counts as used without an account from then on (the sign-in card's This Mac row).
   var signInSkipped = false {
-    didSet { if signInSkipped != oldValue { defaults.set(signInSkipped, forKey: Self.signInSkippedKey) } }
+    didSet {
+      guard signInSkipped != oldValue else { return }
+      defaults.set(signInSkipped, forKey: Self.signInSkippedKey)
+      if signInSkipped, let accountData, accountData.ownerID == nil {
+        accountData.folders.markUsedWithoutAccount(folderNamed: accountData.folderName)
+      }
+    }
   }
   /// Setup's Sync asked for an account (AI or Sync on, none here): the sign-in card shows over setup, with "Not now"
   /// (`OnboardingSystem.asksForAccount`). Not kept: a relaunch opens setup on Sync again.

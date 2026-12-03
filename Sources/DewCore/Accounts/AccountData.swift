@@ -148,6 +148,23 @@ public struct AccountDataFolders: Sendable {
       // Dates are kept to the second: a tie keeps the order of the address.
       .sorted { $0.lastUsed != $1.lastUsed ? $0.lastUsed > $1.lastUsed : $0.email < $1.email }
     }
+
+    /// The folder no account has that a signed-out open would use (`unclaimedFolder`: the data from before accounts
+    /// first), never one kept for a session no one placed (`openedForSession`).
+    var freeFolderIndex: Int? {
+      let free = folders.indices.filter { folders[$0].accountID == nil && folders[$0].state == .ready && folders[$0].openedForSession == nil }
+      return free.first { folders[$0].fromBeforeAccounts } ?? free.first
+    }
+
+    /// The folder no account has that a signed-out open would use, by name (nil: none).
+    public var freeFolderName: String? { freeFolderIndex.map { folders[$0].name } }
+
+    /// This Mac's own data, once it was used without an account (`markUsedWithoutAccount`): the sign-in card's This Mac
+    /// row. Nil when there's none, or it was never used.
+    public var thisMac: ThisMacData? {
+      guard let index = freeFolderIndex, let used = folders[index].lastUsed else { return nil }
+      return ThisMacData(folderName: folders[index].name, lastUsed: used)
+    }
   }
 
   public struct Folder: Codable, Equatable, Sendable {
@@ -173,7 +190,8 @@ public struct AccountDataFolders: Sendable {
     /// folder (never put aside as left over).
     public var unmovedItems: [String] = []
     /// What the sign-in card's list shows of the account while no one is signed in (`AccountData.remember`): its name, how
-    /// it last signed in (`DewSignInMethod`'s raw value), and when it was last used here (its session last ended).
+    /// it last signed in (`DewSignInMethod`'s raw value), and when it was last used here (its session last ended). For
+    /// the folder no account has, `lastUsed` says it was used without an account (`markUsedWithoutAccount`).
     public var displayName: String?
     public var signInMethod: String?
     public var lastUsed: Date?
@@ -191,6 +209,12 @@ public struct AccountDataFolders: Sendable {
     public var name: String?
     /// How it last signed in here; nil when unknown.
     public var signInMethod: DewSignInMethod?
+    public var lastUsed: Date
+  }
+
+  /// This Mac's own data, used without an account (`Registry.thisMac`).
+  public struct ThisMacData: Equatable, Sendable {
+    public var folderName: String
     public var lastUsed: Date
   }
 
@@ -667,6 +691,8 @@ public struct AccountDataFolders: Sendable {
     let ownerFile = folderURL(name).appendingPathComponent(Self.ownerFileName)
     try JSONEncoder.accounts.encode(owner).write(to: ownerFile, options: .atomic)
     var claimed = registry
+    // Used without an account isn't when the account last used it: it's listed by when it was claimed.
+    if claimed.folders[index].accountID == nil { claimed.folders[index].lastUsed = nil }
     claimed.folders[index].accountID = accountID
     claimed.folders[index].email = email
     claimed.folders[index].claimed = Date()
@@ -687,7 +713,8 @@ public struct AccountDataFolders: Sendable {
 
   // MARK: Removing an account's data
 
-  /// Removes an account's data from this Mac (the sign-in card's Remove from this Mac): its folder is renamed into
+  /// Removes an account's data, or This Mac's own (`Registry.thisMac`), from this Mac (the sign-in card's Remove from
+  /// this Mac): its folder is renamed into
   /// `.Removed/` (one rename: a crash or a file that won't delete never leaves half a folder an account could open), then
   /// the registry no longer lists it and notes its website data and Keychain items still to delete. Never the data open
   /// now (`openFolder`) or an account signed in here. Quick: the deleting is `deleteRemoved` (any thread) and the app's
@@ -707,12 +734,15 @@ public struct AccountDataFolders: Sendable {
     Self.log.notice("removed an account's data from this Mac: \(name, privacy: .public)")
   }
 
-  /// The folder `name` out of the registry and into `.Removed/`, its website data and secrets noted to delete. Throws,
-  /// changing nothing, when it's no account's, signed in, or won't move. Where the folder went (nil: it was gone).
+  /// The folder `name` out of the registry and into `.Removed/`, its website data and an account's secrets noted to
+  /// delete. The folder no account has (This Mac's own data) has no secrets of its own: the Keychain items saved without
+  /// an account are every such folder's. Throws, changing nothing, when it isn't listed, is kept for a session no one
+  /// placed, is signed in, or won't move. Where the folder went (nil: it was gone).
   @discardableResult
   func takeAway(_ name: String, in registry: inout Registry) throws -> URL? {
-    guard let folder = registry.folder(named: name), let accountID = folder.accountID else { throw RemoveError.notFound }
-    guard registry.signedIn?.accountID != accountID else { throw RemoveError.signedIn }
+    guard let folder = registry.folder(named: name), folder.accountID != nil || folder.openedForSession == nil else { throw RemoveError.notFound }
+    let accountID = folder.accountID
+    guard accountID == nil || registry.signedIn?.accountID != accountID else { throw RemoveError.signedIn }
     let fm = FileManager.default
     var moved: URL?
     if fm.fileExists(atPath: folderURL(name).path) {
@@ -724,8 +754,42 @@ public struct AccountDataFolders: Sendable {
     registry.folders.removeAll { $0.name == name }
     registry.foldersToRemove?.removeAll { $0 == name }
     registry.websiteDataToDelete = (registry.websiteDataToDelete ?? []).filter { $0 != name } + [name]
-    registry.secretsToDelete = (registry.secretsToDelete ?? []).filter { $0 != accountID } + [accountID]
+    if let accountID { registry.secretsToDelete = (registry.secretsToDelete ?? []).filter { $0 != accountID } + [accountID] }
     return moved
+  }
+
+  /// This Mac's own data was used without an account (the browser opened on it signed out, after Skip for now): the
+  /// sign-in card lists it as This Mac from then on (`Registry.thisMac`). Written once; nothing when there's no such
+  /// folder.
+  public func markUsedWithoutAccount(_ registry: inout Registry) {
+    guard let index = registry.freeFolderIndex, registry.folders[index].lastUsed == nil else { return }
+    var marked = registry
+    marked.folders[index].lastUsed = Date()
+    do {
+      try save(marked)
+      registry = marked
+    } catch {
+      Self.log.error("this Mac's data not marked used: \(String(describing: error), privacy: .public)")
+    }
+  }
+
+  /// `folderNamed`: only if that's the folder (the data open when Skip for now was chosen).
+  public func markUsedWithoutAccount(folderNamed name: String? = nil) {
+    var registry = loadRegistry() ?? Registry()
+    reconcile(&registry)
+    guard name == nil || registry.freeFolderName == name else { return }
+    markUsedWithoutAccount(&registry)
+  }
+
+  /// Marks This Mac's own data used (`markUsedWithoutAccount`) once Skip for now was chosen on it: `skippedKey` on in its
+  /// own settings (read from the file, no preferences round trip at launch), or `skippedOnMac` (a build from before the
+  /// skip was kept per folder kept it in the Mac's settings). Nothing once it's marked.
+  public func markUsedWithoutAccount(_ registry: inout Registry, skippedKey: String, skippedOnMac: Bool) {
+    guard let index = registry.freeFolderIndex, registry.folders[index].lastUsed == nil else { return }
+    let file = folderURL(registry.folders[index].name).appendingPathComponent(Self.settingsFileName)
+    let settings = (try? Data(contentsOf: file)).flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] }
+    guard skippedOnMac || settings?[skippedKey] as? Bool == true else { return }
+    markUsedWithoutAccount(&registry)
   }
 
   /// Deletes what removals left on disk: `.Removed/` and the website data still to delete that the engine doesn't have
@@ -1023,6 +1087,13 @@ public final class AccountData {
     var registry = folders.loadRegistry() ?? AccountDataFolders.Registry()
     folders.reconcile(&registry)
     return registry.storedAccounts
+  }
+
+  /// The list's This Mac row: this Mac's own data, once used without an account (`Registry.thisMac`).
+  public var thisMac: AccountDataFolders.ThisMacData? {
+    var registry = folders.loadRegistry() ?? AccountDataFolders.Registry()
+    folders.reconcile(&registry)
+    return registry.thisMac
   }
 
 }

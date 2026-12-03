@@ -48,10 +48,13 @@ final class AccountDataTests: XCTestCase {
     .init(tokenDigest: AccountDataFolders.digest(token: token), cachedAccountID: cached, cachedEmail: cached.map { "\($0)@x.com" })
   }
 
-  /// One launch: prepare, then choose (as `AccountDataWiring.open`).
-  private func launch(_ session: AccountDataFolders.StoredSession?, settings: [String: Any]? = nil) throws -> AccountData {
+  /// One launch: prepare, then choose (as `AccountDataWiring.open`). `skipped`: Skip for now was chosen on this Mac (as
+  /// the Mac's settings kept it before it was kept per folder).
+  private func launch(_ session: AccountDataFolders.StoredSession?, settings: [String: Any]? = nil, skipped: Bool = false) throws -> AccountData {
     var registry = try folders.prepare(machineSettings: settings)
-    return AccountData(folders: folders, folder: try folders.folderForLaunch(session, registry: &registry))
+    let folder = try folders.folderForLaunch(session, registry: &registry)
+    folders.markUsedWithoutAccount(&registry, skippedKey: "signInSkipped", skippedOnMac: skipped)
+    return AccountData(folders: folders, folder: folder)
   }
 
   // MARK: Moving the data from before accounts
@@ -928,6 +931,64 @@ final class AccountDataTests: XCTestCase {
     XCTAssertEqual(folders.loadRegistry()?.secretsToDelete, ["bob"])
     folders.secretsDeleted(["bob"])
     XCTAssertNil(folders.loadRegistry()?.secretsToDelete)
+  }
+
+  func testThisMacIsListedOnceUsedWithoutAnAccountUntilAnAccountTakesItAndNeverWhenKeptForASession() throws {
+    let out = try launch(nil)
+    XCTAssertNil(out.thisMac, "signed out but never skipped: not used without an account")
+    // Skip for now chosen on it, as its own settings keep it: used.
+    try PropertyListSerialization.data(fromPropertyList: ["signInSkipped": true], format: .binary, options: 0)
+      .write(to: out.folder.appendingPathComponent(AccountDataFolders.settingsFileName))
+    XCTAssertEqual(try launch(nil).thisMac?.folderName, out.folderName)
+    try fm.removeItem(at: out.folder.appendingPathComponent(AccountDataFolders.settingsFileName))
+    var unmarked = try XCTUnwrap(folders.loadRegistry())
+    unmarked.folders = unmarked.folders.map { var f = $0; f.lastUsed = nil; return f }
+    try folders.save(unmarked)
+    XCTAssertNil(out.thisMac)
+    // Or the Mac's settings (a build from before the skip was kept per folder).
+    let skipped = try launch(nil, skipped: true)
+    XCTAssertEqual(skipped.folderName, out.folderName, "Skip reopens the one folder no account has")
+    XCTAssertEqual(skipped.thisMac?.folderName, out.folderName)
+    // A new account signs in on it: what was done without an account is its own, listed by when it took it.
+    XCTAssertEqual(skipped.place(accountID: "ann", email: "ann@x.com", token: "dew_ann"), .here)
+    XCTAssertNil(skipped.thisMac)
+    let ann = try XCTUnwrap(skipped.storedAccounts.first)
+    XCTAssertEqual(ann.lastUsed, folders.loadRegistry()?.folder(of: "ann")?.claimed)
+    // Logged out, then a session no launch placed opens the next one: kept for it, so it's no This Mac to list or remove.
+    skipped.signedOut(byUser: true)
+    let next = try launch(nil, skipped: true)
+    XCTAssertEqual(next.thisMac?.folderName, next.folderName)
+    let unplaced = try launch(session("dew_unplaced"))
+    XCTAssertEqual(unplaced.folderName, next.folderName)
+    XCTAssertNil(unplaced.thisMac)
+    XCTAssertThrowsError(try folders.removeAccount(folderNamed: next.folderName, openFolder: nil)) {
+      XCTAssertEqual($0 as? AccountDataFolders.RemoveError, .notFound)
+    }
+  }
+
+  func testRemovingThisMacTakesItsFolderWithoutAKeychainStepAndTheNextSignedOutOpenIsEmpty() throws {
+    let first = try launch(session("dew_ann", cached: "ann"))
+    first.signedOut(byUser: true)
+    let thisMac = try launch(nil, skipped: true)
+    try write("Dew.sqlite", "this Mac's", in: thisMac.folder)
+    try write("\(thisMac.folderName)/Cookies", "this Mac's logins", in: folders.websiteDataDirectory)
+    // Ann's session is back (her own data opens), then the server ends it: the card over her data lists This Mac.
+    XCTAssertEqual(thisMac.place(accountID: "ann", email: "ann@x.com", token: "dew_ann2"), .elsewhere)
+    let ann = try launch(session("dew_ann2"))
+    XCTAssertEqual(ann.ownerID, "ann")
+    ann.signedOut(byUser: false)
+    XCTAssertEqual(ann.thisMac?.folderName, thisMac.folderName)
+
+    try folders.removeAccount(folderNamed: thisMac.folderName, openFolder: ann.folderName)
+    XCTAssertFalse(fm.fileExists(atPath: thisMac.folder.path), "taken away at once")
+    XCTAssertNil(ann.thisMac)
+    XCTAssertNil(folders.loadRegistry()?.secretsToDelete, "Keychain items saved without an account aren't this folder's")
+    XCTAssertEqual(folders.loadRegistry()?.websiteDataToDelete, [thisMac.folderName])
+    folders.deleteRemoved()
+    XCTAssertFalse(fm.fileExists(atPath: folders.websiteDataDirectory.appendingPathComponent(thisMac.folderName).path))
+    let fresh = try launch(nil)
+    XCTAssertNotEqual(fresh.folderName, thisMac.folderName)
+    XCTAssertEqual(try fm.contentsOfDirectory(atPath: fresh.folder.path), [])
   }
 
   func testWebsiteDataStillLoadedIsDeletedByTheNextLaunchNotSetAside() throws {

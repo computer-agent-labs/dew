@@ -420,7 +420,7 @@ final class AccountDataSuites: E2ESuiteProvider {
       }
 
       s.test("The sign-in card lists the accounts with data on this Mac: Remove from this Mac deletes one, a row signs in to its own data",
-             timeout: 150, requires: [.fixtures, .shellDriver]) { ctx in
+             timeout: 240, requires: [.fixtures, .shellDriver]) { ctx in
         try await E2EDew.resetMock(ctx)
         try E2EDew.backend(ctx).account.logOut(reason: "e2e")
         if try Self.accountData(ctx).1.ownerID != nil { try ctx.skip("this launch's folder is already an account's (run the suite on a fresh profile)") }
@@ -432,6 +432,8 @@ final class AccountDataSuites: E2ESuiteProvider {
         let secondFolder = try Self.expectOpen(ctx, email: secondEmail, notFolders: [firstFolder])
         try await Self.waitForSwitch(ctx, "Log out opened no account's data") { try E2EDew.backend(ctx).account.logOut() }
         let openFolder = try Self.expectOpen(ctx, email: nil, notFolders: [firstFolder, secondFolder])
+        // This Mac's own data, used without an account (as a launch after Skip for now marks it).
+        try Self.accountData(ctx).1.folders.markUsedWithoutAccount()
 
         // The card, as Log out leaves it for someone who uses it.
         let app = try ctx.unwrap(E2EDew.app, "app")
@@ -458,6 +460,9 @@ final class AccountDataSuites: E2ESuiteProvider {
         ctx.expect(second.minY > first.maxY - 1, "the account just left is first")
         _ = try await ctx.visibleControl("signin.anotherAccount", in: w, "Use another account")
         ctx.expect(E2EViewFrames.frame("signin.google", in: w) == nil, "the list, not the usual ways")
+        // Over this Mac's own data, Skip for now is the way to it: no This Mac row beside it.
+        _ = try await ctx.visibleControl("signin.skip", in: w, "Skip for now under the list")
+        ctx.expect(E2EViewFrames.frame("signin.thisMac", in: w) == nil, "no This Mac row while Skip for now shows")
         for scheme in [ColorSchemeSetting.light, .dark] {
           app.colorScheme = scheme
           await ctx.sleep(1.2)
@@ -564,6 +569,73 @@ final class AccountDataSuites: E2ESuiteProvider {
         let code = try await E2EDew.mailedCode(ctx, email: secondEmail)
         try await Self.waitForSwitch(ctx, "the row's account opened its own data") { await backend.account.submitCode(code) }
         ctx.expectEqual(try Self.expectOpen(ctx, email: secondEmail, notFolders: [firstFolder, openFolder]), secondFolder, "back on its own data")
+
+        // The server ends the session on the account's own data: that card has no Skip for now, and This Mac's row (its
+        // data was used without an account) is the way to it instead. The two never show together.
+        @MainActor func cardOverOpenData() async throws -> NSWindow {
+          let app = try ctx.unwrap(E2EDew.app, "app")
+          app.onboarding = nil
+          app.enforcesAccountGate = true
+          app.colorScheme = .light
+          let (_, window) = try await ctx.shell()
+          let controller = try ctx.unwrap(app.services.windows.controller(of: app), "window controller")
+          try await DewAccountSuites.waitForCard(window, controller, ctx)
+          return window
+        }
+        @MainActor func askToRemoveThisMac(_ window: NSWindow) async throws {
+          func find(_ view: NSView) -> SignInAccountRow? {
+            if let row = view as? SignInAccountRow, case .thisMac = row.kind { return row }
+            return view.subviews.lazy.compactMap(find).first
+          }
+          let action = try ctx.unwrap(window.contentView.flatMap(find)?.accessibilityCustomActions()?.first { $0.name == "Remove from this Mac" },
+                                      "Remove from this Mac on This Mac")
+          _ = action.handler?()
+          _ = try await ctx.visibleControl("signin.question", in: window, "the question", timeout: 3)
+        }
+        try E2EDew.backend(ctx).account.logOut(reason: "e2e")
+        var ended = try await cardOverOpenData()
+        _ = try await ctx.visibleControl("signin.account.\(secondEmail)", in: ended, "the account whose session ended")
+        _ = try await ctx.visibleControl("signin.thisMac", in: ended, "This Mac, used without an account", timeout: 5)
+        ctx.expect(E2EViewFrames.frame("signin.skip", in: ended) == nil, "no Skip for now while the This Mac row shows")
+        for scheme in [ColorSchemeSetting.light, .dark] {
+          E2EDew.app?.colorScheme = scheme
+          await ctx.sleep(1.2)
+          ctx.capture(ended, "signin-accounts-this-mac-\(scheme.rawValue)")
+        }
+        E2EDew.app?.colorScheme = .light
+        try await askToRemoveThisMac(ended)
+        await ctx.sleep(0.8)
+        ctx.capture(ended, "signin-accounts-remove-this-mac-light")
+        let cancelThisMac = try await ctx.visibleControl("signin.removeCancel", in: ended, "Cancel")
+        await E2EInput.click(at: NSPoint(x: cancelThisMac.midX, y: cancelThisMac.midY), in: ended)
+        try await ctx.waitUntil("the question went", timeout: 3) { E2EViewFrames.frame("signin.question", in: ended) == nil }
+
+        // Its row opens this Mac's own data, signed out, as Skip for now does.
+        let thisMacRow = try await ctx.visibleControl("signin.thisMac", in: ended, "This Mac")
+        try await Self.waitForSwitch(ctx, "This Mac's row opened this Mac's own data") {
+          await E2EInput.click(at: NSPoint(x: thisMacRow.midX, y: thisMacRow.midY), in: ended)
+        }
+        ctx.expectEqual(try Self.expectOpen(ctx, email: nil, notFolders: [firstFolder, secondFolder]), openFolder, "this Mac's own data")
+        ctx.expect(E2EDew.app?.services.signInSkipped == true, "as after Skip for now")
+
+        // Back on the account, its session ends again: Remove from this Mac takes This Mac's data away, with no Keychain
+        // step (nothing saved without an account is this folder's).
+        try await Self.waitForSwitch(ctx, "the account's own data again") { try await Self.signIn(ctx, secondEmail) }
+        try E2EDew.backend(ctx).account.logOut(reason: "e2e")
+        ended = try await cardOverOpenData()
+        try await askToRemoveThisMac(ended)
+        let removeThisMac = try await ctx.visibleControl("signin.removeConfirm", in: ended, "Remove")
+        await E2EInput.click(at: NSPoint(x: removeThisMac.midX, y: removeThisMac.midY), in: ended)
+        try await ctx.waitUntil("This Mac's row went", timeout: 10) { E2EViewFrames.frame("signin.thisMac", in: ended) == nil }
+        let thisMacFolders = try Self.accountData(ctx).1.folders
+        ctx.expect(!FileManager.default.fileExists(atPath: thisMacFolders.folderURL(openFolder).path), "This Mac's folder is deleted")
+        let afterThisMac = try ctx.unwrap(thisMacFolders.loadRegistry(), "registry")
+        ctx.expect(afterThisMac.folder(named: openFolder) == nil && afterThisMac.secretsToDelete == nil,
+                   "the registry no longer has it, and has no Keychain items to delete for it")
+        _ = try await ctx.visibleControl("signin.account.\(secondEmail)", in: ended, "the account is still listed")
+        // Signed in again on its own data, for Delete account.
+        try await Self.signIn(ctx, secondEmail)
+        ctx.expectEqual(try Self.expectOpen(ctx, email: secondEmail, notFolders: [firstFolder, openFolder]), secondFolder, "on its own data")
 
         // Delete account with "Also remove its data from this Mac": once its sign-out has opened other data, the account's
         // folder, website data and this Mac's sync keys go, and the card shows without it.

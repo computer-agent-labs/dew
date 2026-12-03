@@ -56,6 +56,10 @@ final class SignInCard: NSView, NSTextFieldDelegate {
   /// The accounts whose data is on this Mac (`AccountData.storedAccounts`), the open data's own first: the welcome
   /// shows them as a list (`SignInAccountList`) until "Use another account" (`showsOtherWays`).
   private var storedAccounts: [AccountDataFolders.StoredAccount] = []
+  /// This Mac's own data, used without an account (`AccountData.thisMac`): a row after the accounts only while the card
+  /// is over an account's data (a session the server ended). Over this Mac's own data Skip for now is that way, so the
+  /// row and Skip never show together.
+  private var thisMac: AccountDataFolders.ThisMacData?
   private var showsOtherWays = false
   /// The row whose sign-in is under way (it spins; every row waits), until the sign-in ends.
   private var busyFolder: String?
@@ -258,7 +262,7 @@ final class SignInCard: NSView, NSTextFieldDelegate {
     case .confirmLink(let address, _): setColumn(key: "link \(address)", confirmLink(account, email: address))
     case .askForName: setColumn(key: "name \(account.isSavingName) \(account.nameError ?? "")", askForName(account))
     case _ where showsList:
-      setColumn(key: "accounts \(working) \(String(describing: account.signInStep)) \(providers.isWaitingForSafari) \(providers.appleWebView != nil) \(account.signedOutReason ?? "") \(busyFolder ?? "") \(removingFolder ?? "") \(storedAccounts.map(\.folderName)) \(removeError ?? "")",
+      setColumn(key: "accounts \(working) \(String(describing: account.signInStep)) \(providers.isWaitingForSafari) \(providers.appleWebView != nil) \(account.signedOutReason ?? "") \(busyFolder ?? "") \(removingFolder ?? "") \(storedAccounts.map(\.folderName)) \(thisMac?.folderName ?? "") \(removeError ?? "")",
                 accounts(account))
     default:
       setColumn(key: "welcome \(working) \(String(describing: account.signInStep)) \(providers.isWaitingForSafari) \(providers.appleWebView != nil) \(account.signedOutReason ?? "") \(setupAsk ?? "") \(listAvailable)",
@@ -320,10 +324,13 @@ final class SignInCard: NSView, NSTextFieldDelegate {
   private func accounts(_ account: DewAccount) -> NSView {
     let working = self.working
     let open = app.accountData?.folderName
-    let list = SignInAccountList(accounts: storedAccounts, busy: busyFolder ?? removingFolder, enabled: !working && removingFolder == nil,
+    let list = SignInAccountList(accounts: storedAccounts, thisMac: thisMac, busy: busyFolder ?? removingFolder,
+                                 enabled: !working && removingFolder == nil,
                                  removable: { $0.folderName != open },
                                  choose: { [weak self] in self?.choose($0, account: account) },
                                  remove: { [weak self] in self?.askToRemove($0) },
+                                 openThisMac: { [weak self] in self?.openThisMac() },
+                                 removeThisMac: { [weak self] in self?.askToRemoveThisMac() },
                                  another: { [weak self] in self?.useAnotherAccount() })
     accountList = list
     var rows: [SignInColumn.Row] = [.init(SignInWelcomeTitle(words: ["welcome", "back"]), 0), .init(list, 24)]
@@ -407,6 +414,18 @@ final class SignInCard: NSView, NSTextFieldDelegate {
     let all = data.storedAccounts
     // A session the server ended keeps its account's own data open under the card: that account first.
     storedAccounts = all.filter { $0.folderName == data.folderName } + all.filter { $0.folderName != data.folderName }
+    thisMac = data.ownerID != nil ? data.thisMac.flatMap { $0.folderName == data.folderName ? nil : $0 } : nil
+  }
+
+  /// This Mac's row: its own data opens, signed out, as after Skip for now there. The skip goes into that folder's own
+  /// settings (where `AppServices` reads it once it's open), then the plain switch (Log out's would show the card).
+  private func openThisMac() {
+    guard !working, question == nil, removingFolder == nil, account?.isSignedIn != true, let data = app.accountData, let thisMac,
+          let delegate = NSApp.delegate as? AppDelegate else { return }
+    removeError = nil
+    let settings = data.folders.folderURL(thisMac.folderName).appendingPathComponent(AccountDataFolders.settingsFileName)
+    UserDefaults(suiteName: settings.standardizedFileURL.path)?.set(true, forKey: AppServices.signInSkippedKey)
+    delegate.switchAccountData()
   }
 
   /// A row: that account's sign-in, the way it last signed in, its address already chosen. Whatever account the
@@ -479,12 +498,32 @@ final class SignInCard: NSView, NSTextFieldDelegate {
                           buttons: [
                             PromptCard.Button(title: "Cancel", role: .cancelAction, testID: "signin.removeCancel") { [weak self] in self?.dismissQuestion() },
                             PromptCard.Button(title: "Remove", role: .mildDanger, testID: "signin.removeConfirm") { [weak self] in
-                              self?.remove(stored)
+                              self?.remove(folder: stored.folderName, named: stored.email)
                             },
                           ],
                           // The words as the card's content, which measures as it draws (`SignInQuestionText`): as its
                           // text, a long question lost its last line.
                           content: SignInQuestionText(RemoveFromMac.text(email: stored.email, sync: sync, iCloudKeyID: iCloudKeyID)),
+                          contentSpacing: 18, keyRowAlways: false, identifier: "modal.dialog")
+    let layer = SignInQuestionLayer(app: app, card: card) { [weak self] in self?.dismissQuestion() }
+    addSubview(layer, positioned: .below, relativeTo: welcomeButton)
+    question = layer
+    needsLayout = true
+  }
+
+  /// Remove from this Mac on This Mac's row: asked first, over the card. Nothing about sync (no account), and no Keychain
+  /// step after it.
+  private func askToRemoveThisMac() {
+    guard question == nil, !working, removingFolder == nil, let thisMac, thisMac.folderName != app.accountData?.folderName else { return }
+    let card = PromptCard(app: app, title: RemoveFromMac.title, iconSpec: .symbol("trash.fill"), iconColor: .mildDanger,
+                          text: nil,
+                          buttons: [
+                            PromptCard.Button(title: "Cancel", role: .cancelAction, testID: "signin.removeCancel") { [weak self] in self?.dismissQuestion() },
+                            PromptCard.Button(title: "Remove", role: .mildDanger, testID: "signin.removeConfirm") { [weak self] in
+                              self?.remove(folder: thisMac.folderName, named: "this Mac's data")
+                            },
+                          ],
+                          content: SignInQuestionText(RemoveFromMac.thisMacText),
                           contentSpacing: 18, keyRowAlways: false, identifier: "modal.dialog")
     let layer = SignInQuestionLayer(app: app, card: card) { [weak self] in self?.dismissQuestion() }
     addSubview(layer, positioned: .below, relativeTo: welcomeButton)
@@ -505,19 +544,20 @@ final class SignInCard: NSView, NSTextFieldDelegate {
   /// Takes the account's folder away (`AccountDataFolders.removeAccount`: one rename, here), then deletes it, its
   /// website data, its passwords kept only on this Mac and this Mac's copies of its sync key (never iCloud Keychain's;
   /// `AccountDataRemoval`, off the main thread); the list loses the row once that's done.
-  private func remove(_ stored: AccountDataFolders.StoredAccount) {
+  /// `named`: what the error calls it (the address, or this Mac's data).
+  private func remove(folder name: String, named: String) {
     dismissQuestion()
     guard removingFolder == nil, let data = app.accountData else { return }
     do {
-      try data.folders.removeAccount(folderNamed: stored.folderName, openFolder: data.folderName)
+      try data.folders.removeAccount(folderNamed: name, openFolder: data.folderName)
     } catch {
       AppDelegate.switchLog.error("account data not removed: \(String(describing: error), privacy: .public)")
-      removeError = "Couldn't remove \(stored.email). Try again."
+      removeError = "Couldn't remove \(named). Try again."
       rebuild()
       return
     }
     removeError = nil
-    removingFolder = stored.folderName
+    removingFolder = name
     rebuild()
     let keys = syncKeyStore
     Task { [weak self] in

@@ -47,6 +47,10 @@ enum AccountDataWiring {
     }
     let loaded = loadStoredSession(options: options, machine: machine)
     let folder = try folders.folderForLaunch(loaded.session, registry: &registry)
+    // Skip for now chosen on this Mac's own data (its folder's settings; before that was kept per folder, the Mac's, still
+    // there until `AppServices` moves it): used without an account, so the sign-in card can list it as This Mac.
+    folders.markUsedWithoutAccount(&registry, skippedKey: AppServices.signInSkippedKey,
+                                   skippedOnMac: machine.bool(forKey: AppServices.signInSkippedKey))
     let data = AccountData(folders: folders, folder: folder)
     options.accountDirectory = data.folder
     lastLoadedToken = .some(loaded.rawToken)

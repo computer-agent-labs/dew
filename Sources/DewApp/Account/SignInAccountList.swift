@@ -5,8 +5,9 @@ import DewCore
 /// first, with "Use another account" at its end: one surface (r10, the card buttons' fill and edge, 4 pt in on every
 /// side), rows 48 pt (r6, concentric), a hairline under the words between rows. A row under the pointer is primary at 5 %,
 /// pressed or keyed (the arrows) 8 %, the press 98.5 %. An account row shows its ⋯ (Remove from this Mac) under the
-/// pointer, and a spinner while its sign-in waits. More than `visibleAccounts` accounts scroll inside, "Use another
-/// account" staying under them.
+/// pointer, and a spinner while its sign-in waits. This Mac's own data, used without an account, is a row after the
+/// accounts when the card is over an account's data (`SignInCard`). More than `visibleAccounts` rows scroll inside, "Use
+/// another account" staying under them.
 @MainActor
 final class SignInAccountList: NSView, ListRow {
   static let rowHeight: CGFloat = 48
@@ -25,15 +26,16 @@ final class SignInAccountList: NSView, ListRow {
   var allRows: [SignInAccountRow] { rows + [another] }
 
   /// `busy`: the folder whose sign-in is under way (its row spins, every row waits). `removable`: whether a row offers
-  /// Remove from this Mac (never the data open now).
-  init(accounts: [AccountDataFolders.StoredAccount], busy: String?, enabled: Bool,
+  /// Remove from this Mac (never the data open now). `thisMac`: This Mac's row (opened and removed by its own actions).
+  init(accounts: [AccountDataFolders.StoredAccount], thisMac: AccountDataFolders.ThisMacData? = nil, busy: String?, enabled: Bool,
        removable: (AccountDataFolders.StoredAccount) -> Bool,
        choose: @escaping (AccountDataFolders.StoredAccount) -> Void,
        remove: @escaping (AccountDataFolders.StoredAccount) -> Void,
+       openThisMac: @escaping () -> Void = {}, removeThisMac: @escaping () -> Void = {},
        another: @escaping () -> Void) {
     rows = accounts.map { stored in
       SignInAccountRow(kind: .account(stored), removable: removable(stored), action: { choose(stored) }, remove: { remove(stored) })
-    }
+    } + (thisMac.map { [SignInAccountRow(kind: .thisMac($0), removable: true, action: openThisMac, remove: removeThisMac)] } ?? [])
     self.another = SignInAccountRow(kind: .another, removable: false, action: another, remove: nil)
     super.init(frame: .zero)
     wantsLayer = true
@@ -43,15 +45,15 @@ final class SignInAccountList: NSView, ListRow {
     edge.lineWidth = 1
     layer?.addSublayer(edge)
     scroll.drawsBackground = false
-    scroll.hasVerticalScroller = accounts.count > Self.visibleAccounts
+    scroll.hasVerticalScroller = rows.count > Self.visibleAccounts
     scroll.autohidesScrollers = true
     scroll.verticalScrollElasticity = .none
     scroll.contentView.drawsBackground = false
     scroll.documentView = document
     addSubview(scroll)
-    for (row, stored) in zip(rows, accounts) {
+    for row in rows {
       row.isEnabled = enabled
-      row.isBusy = stored.folderName == busy
+      row.isBusy = row.folderName != nil && row.folderName == busy
       row.hoverChanged = { [weak self] in self?.placeLines() }
       document.addSubview(row)
     }
@@ -153,12 +155,22 @@ final class SignInAccountList: NSView, ListRow {
 }
 
 /// A row of the sign-in card's account list: an account (its letter avatar in its colour, `AccountProfileRow`'s; the name
-/// over the address, or the address alone) or "Use another account".
+/// over the address, or the address alone), This Mac (a laptop, "Without an account") or "Use another account".
 @MainActor
 final class SignInAccountRow: NSView {
   enum Kind {
     case account(AccountDataFolders.StoredAccount)
+    case thisMac(AccountDataFolders.ThisMacData)
     case another
+  }
+
+  /// The data folder the row opens (nil: "Use another account").
+  var folderName: String? {
+    switch kind {
+    case .account(let stored): stored.folderName
+    case .thisMac(let data): data.folderName
+    case .another: nil
+    }
   }
 
   /// Where the words start: 10 in, the 28 pt avatar, 10 after it.
@@ -221,6 +233,13 @@ final class SignInAccountRow: NSView {
       setAccessibilityLabel([stored.name, stored.email].compactMap { $0 }.joined(separator: ", "))
       ViewAnchors.tag(self, "signin.account.\(stored.email)")
       setAccessibilityIdentifier("signin.account.\(stored.email)")
+    case .thisMac:
+      title.stringValue = "This Mac"
+      subtitle.stringValue = "Without an account"
+      title.font = .systemFont(ofSize: 14, weight: .medium)
+      setAccessibilityLabel("This Mac, without an account")
+      ViewAnchors.tag(self, "signin.thisMac")
+      setAccessibilityIdentifier("signin.thisMac")
     case .another:
       title.stringValue = "Use another account"
       title.font = .systemFont(ofSize: 14)
@@ -235,6 +254,7 @@ final class SignInAccountRow: NSView {
       more.isHidden = true
       addSubview(more)
       if case .account(let stored) = kind { ViewAnchors.tag(more, "signin.account.more.\(stored.email)") }
+      if case .thisMac = kind { ViewAnchors.tag(more, "signin.thisMac.more") }
     }
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
@@ -319,6 +339,8 @@ final class SignInAccountRow: NSView {
       let symbol = DewAccount.Profile(email: stored.email, name: stored.name ?? "").initialSymbol
       glyph = SymbolImages.image(symbol, pointSize: Self.avatarSize, color: AccountProfileRow.tint(for: stored.email),
                                  appearance: appearance, scale: scale)
+    case .thisMac:
+      glyph = SymbolImages.image("laptopcomputer", pointSize: 20, color: .secondaryLabelColor, appearance: appearance, scale: scale)
     case .another:
       glyph = SymbolImages.image("person.crop.circle.badge.plus", pointSize: 22, color: .secondaryLabelColor, appearance: appearance, scale: scale)
     }
