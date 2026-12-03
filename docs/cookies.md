@@ -127,9 +127,10 @@ creation) and the flags exactly as CFNetwork does (unit test compares with WebKi
 
 ## Running the import
 
-- UI: "Import from SigmaOS…" (menu / command bar / onboarding) imports workspaces, pages and history, then the cookies
+- UI: the import window's SigmaOS row ("Import from Browser", the last row when SigmaOS is installed) imports workspaces, pages and history, then the cookies
   of the account store and every separate-cookies workspace (toast: "… · N cookies").
-- **SigmaOS's folder, kept by macOS** (2026-11-27). macOS keeps a sandboxed app's container from apps of another team, so on macOS 27.2 every read of the store, its sidecars, the cookie stores and the sign-in
+- **SigmaOS's folder, kept by macOS.** macOS keeps a sandboxed app's container from apps of another team, and SigmaOS
+  is another team's app, so on macOS 27.2 every read of the store, its sidecars, the cookie stores and the sign-in
   fails with "Operation not permitted", with no prompt (`fileExists` still answers). The import used to fall back to an
   open panel on `Model.sqlite` that listed all three files: a picked file opens only itself, so `Model.sqlite` failed on
   its sidecars ("Dew couldn't open that file."), `-wal` wasn't a database, and once all three had been picked it worked,
@@ -148,7 +149,7 @@ creation) and the flags exactly as CFNetwork does (unit test compares with WebKi
   `importCookies` read every store it found). The store isn't merged twice (`LegacyImportService`'s marker: "Already
   imported"), the cookie half runs anyway and logins Dew has win, then the profile comes. Once the logins were read, a
   later try (the profile half failing) runs only the profile half: a login removed in Dew since isn't
-  brought back on every press. With the profile already in, the menu's "Import from SigmaOS…" brings the logins.
+  brought back on every press. With the profile already in, the import window's SigmaOS row ("Import from Browser") brings the logins.
   Checked on macOS 27.2 only; on 15 and 26 the first listing may raise macOS's "access data from other apps" prompt
   first (the old file panel relied on a pick there too).
 - `--ui-import-legacy=<Model.sqlite>`: the same, from a given store. This and the `--ui-import-legacy-cookies…` switches

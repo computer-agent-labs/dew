@@ -92,12 +92,10 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
         submenu.insertItem(whatsNew, at: index.map { $0 + 1 } ?? min(1, submenu.items.count))
       }
       if menu.title == "File" {
-        // Import from other browsers (ImportSystem) and the SigmaOS library.
+        // Import from other browsers (ImportSystem). SigmaOS has its own row in that import window.
         submenu.addItem(.separator())
         let browserImport = submenu.addItem(withTitle: "Import from Browser", action: #selector(AppDelegate.importFromBrowser(_:)), keyEquivalent: "")
         browserImport.target = appTarget
-        let importItem = submenu.addItem(withTitle: "Import from SigmaOS", action: #selector(AppDelegate.importFromSigmaOS(_:)), keyEquivalent: "")
-        importItem.target = appTarget
       }
       item.submenu = submenu
       main.addItem(item)

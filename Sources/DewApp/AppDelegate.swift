@@ -2425,10 +2425,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     app.rightPanel.showing = true
   }
   @objc func importFromBrowser(_ sender: Any?) { importer?.presentImport() }
-  @objc func importFromSigmaOS(_ sender: Any?) {
-    guard let app = appState else { return }
-    LegacyImportFlow.run(app: app)
-  }
   @objc func showExtensions(_ sender: Any?) {
     guard let app = appState else { return }
     app.rightPanel.sideViewType = .extensions
