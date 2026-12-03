@@ -161,6 +161,9 @@ extension UISuites {
         await g.hover(0.08)
         if E2EViewFrames.frame(rowTag, in: w) == row { break }
       }
+      // A closed folder's row takes the page in once it's held there (`TabDragSession.attachDwell`): released before, the
+      // row places it beside the folder.
+      try await ctx.waitUntil("the closed folder's row holds f", timeout: 1) { app.sidebar.tabDrag?.folderTarget === folder }
       await g.release(hold: 0.02)
       // g's drag begins as soon as f's gulp has begun, well before its landing time (the drag's start, as its row's
       // gesture calls it), so it always cuts the gulp short.
