@@ -268,6 +268,15 @@ final class WorkspaceOverviewTests: XCTestCase {
     effects.performUndo()
     XCTAssertTrue(home.primaryTab === c)
     XCTAssertEqual(home.tabs.map { $0.title ?? "" }, ["a", "b", "c"])
+
+    // Into the window's workspace, and gone to there: the undo takes it back, and the pane shows the page it showed
+    // before the move, not nothing.
+    let w = tab("w", in: work)
+    actions.moveTab(w, to: home, inPlace: true)
+    actions.goToTab(w)
+    effects.performUndo()
+    XCTAssertTrue(w.workspace === work)
+    XCTAssertTrue(home.primaryTab === c, "not \(String(describing: home.primaryTab?.title))")
   }
 
   func testTheOnlyPageMovedInPlaceIsShownAgainAfterItsUndo() {
@@ -354,6 +363,17 @@ final class WorkspaceOverviewTests: XCTestCase {
     effects.performUndo()
     XCTAssertTrue(home.secondaryTab === other)
     XCTAssertEqual(effects.splitScreenOpen, false, "nothing opens a split screen the move didn't close")
+
+    // Into another workspace's empty Side pane, which it takes: the undo empties it again, and the window's own Side
+    // panel isn't put on Side home.
+    work.secondaryTab = nil
+    actions.moveTab(other, to: work, inPlace: true)
+    XCTAssertTrue(work.secondaryTab === other)
+    let homes = effects.sideHomeShown
+    effects.performUndo()
+    XCTAssertNil(work.secondaryTab)
+    XCTAssertTrue(home.secondaryTab === other)
+    XCTAssertEqual(effects.sideHomeShown, homes, "the window's Side panel stays as it is")
   }
 
   func testAPlainMovesUndoStillGoesToThePage() {

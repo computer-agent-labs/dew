@@ -289,8 +289,9 @@ public enum FolderLayout {
                    })
   }
 
-  /// The Main pages as they show, top to bottom (subpages after their page). Without `hidden`, the pages of a collapsed
-  /// folder or divider are left out, but `keeping` (the page shown, which peeks out of its closed folder).
+  /// The Main pages as they show, top to bottom (subpages after their page). By default (`hidden` true) the pages a
+  /// collapsed folder or divider hides are left out, but `keeping` (the page shown, which peeks out of its closed
+  /// folder); `hidden: false` lists them all.
   public static func shownOrder(of workspace: Workspace, hidden: Bool = true, keeping: BrowserTab? = nil) -> [BrowserTab] {
     var out: [BrowserTab] = []
     for entry in entries(of: workspace) {

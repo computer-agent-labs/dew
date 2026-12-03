@@ -2131,25 +2131,53 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertTrue(other.primaryTab === o, "the other workspace shows its own page again: \(String(describing: other.primaryTab?.title))")
   }
 
-  /// The page shown has subpages, or is one: a page outside the folder still takes its pane (the page move alone would
-  /// give it to the subpage leaving with it, or empty it). Undo shows it again.
-  func testMovingTheFolderOfAShownPageWithSubpagesOrOfAShownSubpageShowsAPageOutsideIt() {
-    let x = tab("x"); let a = tab("a"); let a1 = tab("a1", parent: a); let b = tab("b"); let y = tab("y")
+  /// The page shown has subpages, or is one, and leaves with them: its folder moved, or the page with its subpages. The
+  /// nearest page staying in sight takes its pane (left to the page move, it went to the subpage leaving with it, or
+  /// emptied), never one in a closed folder, and no other leaving page is shown on the way. Gone to in the other
+  /// workspace, the page shown there, Undo puts it back and the other workspace shows what it showed before, not a page
+  /// that is no longer its own.
+  func testMovingAShownPageWithSubpagesOrAShownSubpageShowsTheNearestPageStayingAndUndoPutsBothBack() {
+    let x = tab("x"); let a = tab("a"); let a1 = tab("a1", parent: a); let b = tab("b"); let b1 = tab("b1", parent: b)
+    let h = tab("h"); let y = tab("y")
     let f = folder("F")
-    put(a, in: f); put(a1, in: f); put(b, in: f)
+    put(a, in: f); put(a1, in: f); put(b, in: f); put(b1, in: f)
+    let g = folder("G")
+    put(h, in: g)
+    g.isCollapsed = true
     FolderLayout.normalize(ws)
     let other = Fixture.workspace("Other", in: library)
-    for page in [a, a1] {
-      let name = page.title ?? ""
-      actions.goToTab(page)
-      XCTAssertTrue(ws.primaryTab === page, name)
-      XCTAssertTrue(actions.moveFolder(f, to: other), name)
-      XCTAssertTrue(ws.primaryTab === y, "\(name) shown: the nearest page outside the folder, not \(String(describing: ws.primaryTab?.title))")
+    let o = Fixture.tab("https://o.com", title: "o", in: other)
+    // (what moves, the page shown, the page the workspace shows after, the page its Undo shows). Past the moving pages
+    // the closed folder G comes first: its page h is skipped for y.
+    let rows: [(move: BrowserTab?, shown: BrowserTab, after: BrowserTab, undoShows: BrowserTab)] = [
+      (nil, a, y, a), (nil, a1, y, a1),
+      (a, a, b, a), (a, a1, b, a),
+      (b, b, y, b),
+    ]
+    for row in rows {
+      let name = "\(row.move?.title.map { "page \($0)" } ?? "folder") moved, \(row.shown.title ?? "") shown"
+      actions.goToWorkspace(ws)
+      actions.goToTab(row.shown)
+      actions.setPrimary(o, in: other)
+      XCTAssertTrue(ws.primaryTab === row.shown, name)
+      let leaving = row.move.map { [$0] + $0.childTabs } ?? [a, a1, b, b1]
+      for page in leaving + [h] where page !== row.shown { page.lastAccessed = nil }
+      if let page = row.move { actions.moveTab(page, to: other) } else { XCTAssertTrue(actions.moveFolder(f, to: other), name) }
+      XCTAssertTrue(leaving.allSatisfy { $0.workspace === other }, name)
+      XCTAssertTrue(ws.primaryTab === row.after, "\(name): the nearest page staying in sight, not \(String(describing: ws.primaryTab?.title))")
+      for page in leaving + [h] where page !== row.shown {
+        XCTAssertNil(page.lastAccessed, "\(name): \(page.title ?? "") not shown on the way")
+      }
+      actions.goToWorkspace(other)
+      actions.goToTab(row.shown)
+      XCTAssertTrue(other.primaryTab === row.shown, name)
       undoOnce()
-      XCTAssertTrue(ws.primaryTab === page, "\(name) shown: Undo shows it again")
-      XCTAssertEqual(shown, ["x", "[F]", "a", "a1", "b", "y"], name)
+      XCTAssertTrue(leaving.allSatisfy { $0.workspace === ws }, name)
+      XCTAssertTrue(other.primaryTab === o, "\(name): the other workspace shows its own page again, not \(String(describing: other.primaryTab?.title))")
+      XCTAssertTrue(ws.primaryTab === row.undoShows, "\(name): Undo shows \(row.undoShows.title ?? "")")
+      XCTAssertEqual(shown, ["x", "[F]", "a", "a1", "b", "b1", "[G]", "h", "y"], name)
     }
-    _ = (x, b)
+    _ = x
   }
 
   /// Where a folder can't go, as a page can't: across the private browsing boundary, into Agents or the tour's

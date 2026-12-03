@@ -472,17 +472,10 @@ extension BrowserActions {
     let shownRoot = shown.map { $0.parent ?? $0 }
     let sequence = roots.filter { $0 !== shownRoot } + (shownRoot.map { [$0] } ?? [])
     if roots.contains(where: { source.liveState.selection.contains($0) }) { source.liveState.selection = [] }
-    // The page shown is in the folder: the nearest page outside it takes its pane first, as ↓ / ↑ would reach it (a page
-    // in sight before one a closed folder hides). Left to the page move, the pane would go to the shown page's own
-    // subpage, or to nothing when a subpage is shown, as they leave with it.
+    // The page shown is in the folder: the nearest page outside it takes its pane first, as a page's move with its
+    // subpages does, so no other page of the folder is shown on the way.
     if !inPlace, let shown {
-      func outside(_ page: BrowserTab) -> Bool { !moving.contains(ObjectIdentifier(page.parent ?? page)) && !page.liveState.pendingDeletion }
-      for list in [FolderLayout.shownOrder(of: source, hidden: false, keeping: shown), FolderLayout.shownOrder(of: source)] {
-        guard let i = list.firstIndex(where: { $0 === shown }),
-              let next = list[(i + 1)...].first(where: outside) ?? list[..<i].last(where: outside) else { continue }
-        setPrimary(next, in: source)
-        break
-      }
+      showNearestPage(staying: { !moving.contains(ObjectIdentifier($0.parent ?? $0)) }, from: shown, in: source)
     }
 
     // The folder itself, first: it never shows in the source again while its pages go (nor goes with an incognito
@@ -502,12 +495,7 @@ extension BrowserActions {
       guard let self else { return }
       FolderLayout.normalize(source)
       FolderLayout.normalize(target)
-      if let main = target.primaryTab, main.workspace !== target {
-        self.setPrimary(targetShown.main.flatMap { $0.workspace === target ? $0 : nil }, in: target, followsPair: false)
-      }
-      if let side = target.secondaryTab, side.workspace !== target {
-        self.setSecondary(targetShown.side.flatMap { $0.workspace === target ? $0 : nil }, in: target)
-      }
+      self.restoreShown(targetShown, in: target)
       guard !inPlace, let shown, shown.workspace === source, self.library.contains(source) else { return }
       self.goToTab(shown, userInitiated: false)
     }, cleanup: nil)
