@@ -2268,7 +2268,7 @@ enum UIScenarios {
           try? await Task.sleep(for: .milliseconds(400))
         }
       case .appletsemptyresizing:
-        // The same with no favorite: "Add favorites +" keeps only its "+".
+        // The same with no favorite: nothing above the title.
         DemoContent.clearFavorites(app: app)
         app.sidebar.liveResizeWidth = 152
       case .appletnumbers:
@@ -2349,12 +2349,15 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(800))  // favicons
       case .appletdrop, .appletdropthree, .appletdropone, .appletdropempty:
         // A page dragged over the favorites (not released): the outline around the whole set lights up as the drop target
-        // (with one, the "+"'s place kept empty inside it); with none, the "Add favorites" box.
+        // (with one, the "+"'s place kept empty inside it); with none, the drop area that comes in with the drag.
         let counts: [Scenario: Int] = [.appletdropthree: 3, .appletdropone: 1, .appletdropempty: 0]
         if counts[self] == 0 { DemoContent.clearFavorites(app: app) } else { DemoContent.seedFavorites(app: app, count: counts[self] ?? 4) }
         try? await Task.sleep(for: .milliseconds(300))
-        guard let ws, ws.primaryTabs.count > 2, let frame = app.sidebar.dropFrames.favorites, let content = window.contentView else { return }
+        guard let ws, ws.primaryTabs.count > 2, let content = window.contentView else { return }
         app.dragController.beginTabDrag(ws.primaryTabs[2])
+        // With none, the set (and its drop frame) comes in once the drag has begun.
+        try? await Task.sleep(for: .milliseconds(400))
+        guard let frame = app.sidebar.dropFrames.favorites else { return }
         let point = NSPoint(x: frame.midX, y: content.bounds.height - frame.midY)
         if let e = NSEvent.mouseEvent(with: .leftMouseDragged, location: point, modifierFlags: [], timestamp: 0,
                                       windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1) {

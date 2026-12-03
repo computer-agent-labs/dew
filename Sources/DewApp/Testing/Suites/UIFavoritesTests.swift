@@ -442,7 +442,9 @@ extension UISuites {
       let own = try await ctx.workspace(d, "Applets own profile", tree: [("p", []), ("q", [])])
       let ownWorkspace = try ctx.unwrap(UUID(uuidString: own.ws).flatMap(app.library.workspace(withID:)), "workspace")
       app.actions.editWorkspace(ownWorkspace, ownProfile: true, userInitiated: false)
-      try await ctx.waitUntil("its own, empty set: \"Add applets +\"", timeout: 3) { E2EViewFrames.frame("applets.add", in: w) != nil }
+      try await ctx.waitUntil("its own, empty set: nothing above the title", timeout: 3) {
+        E2EViewFrames.frame("applets.tile.0", in: w) == nil && E2EViewFrames.frame("applets.add", in: w) == nil
+      }
       ctx.expect(app.library.favorites(for: ownWorkspace).isEmpty, "none of the shared applets")
       let p = try ctx.unwrap(own.byName["p"], "p")
       try await ctx.clickRow(d, w, p)
@@ -461,7 +463,7 @@ extension UISuites {
       ctx.expect(app.library.favorites(for: app.currentWorkspace).contains(sharedPage), "the shared applet is")
     }
 
-    s.test("applets: dragging a page onto the applets pins it, on the empty set's box, then over a tile (one drop zone around the set, no \"+\", while it's dragged)",
+    s.test("applets: dragging a page onto the applets pins it, on the empty set's drop area (none at rest; it comes in with the drag), then over a tile (one drop zone around the set, no \"+\", while it's dragged)",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -500,9 +502,29 @@ extension UISuites {
         ctx.expect(!ctx.order(d, tree.ws).contains(id), "\(name) left its workspace's list")
       }
 
-      // No favorite (the private copy's set is emptied): the "Add favorites +" box is where the page is dropped.
+      // No favorite (the private copy's set is emptied): nothing shows at rest; the drop area comes in with the drag.
       if app.library.favorites(for: app.currentWorkspace).isEmpty {
-        try await drop("a", onto: { E2EViewFrames.frame("applets.add", in: w) }, "the empty set's box")
+        ctx.expect(E2EViewFrames.frame("applets.add", in: w) == nil && E2EViewFrames.frame("applets", in: w) == nil,
+                   "no favorites box at rest with none")
+        // Picked up, then let go back over the list: the drop area goes again, and nothing became a favorite.
+        let b = try ctx.unwrap(tree.byName["b"], "b")
+        let row = try ctx.unwrap(await ctx.rowFrame(d, b), "row b")
+        let start = NSPoint(x: row.minX + row.width * 0.3, y: row.midY)
+        let gesture = await E2EDragGesture.begin(at: start, in: w)
+        ctx.onCleanup { await gesture.release(); app.dragController.finish() }
+        await gesture.move(to: NSPoint(x: start.x + 12, y: start.y + 14), duration: 0.06)
+        try await ctx.waitUntil("the drop area comes in with the drag", timeout: 2) { E2EViewFrames.frame("applets.add", in: w) != nil }
+        let list = try ctx.unwrap(await ctx.rowFrame(d, b), "row b while dragged")
+        await gesture.move(to: NSPoint(x: list.midX, y: list.midY), duration: 0.3)
+        await gesture.hover(0.1)
+        await gesture.release()
+        try await ctx.waitUntil("let go over the list: the drop area goes", timeout: 3) {
+          E2EViewFrames.frame("applets.add", in: w) == nil && d.e2eDragProjection() == nil
+        }
+        ctx.expect(app.library.favorites(for: app.currentWorkspace).isEmpty, "no favorite made")
+      }
+      if app.library.favorites(for: app.currentWorkspace).isEmpty {
+        try await drop("a", onto: { E2EViewFrames.frame("applets.add", in: w) }, "the empty set's drop area")
       } else {
         ctx.log("the set isn't empty (not a private copy): a is pinned from the menu instead of onto the empty box")
         let a = try ctx.unwrap(tree.byName["a"].flatMap(UUID.init(uuidString:)).flatMap(app.library.tab(withID:)), "page a")
@@ -539,7 +561,7 @@ extension UISuites {
         if let plus = E2EViewFrames.frame("applets.add", in: w) ?? E2EViewFrames.frame("applets.slot.0", in: w) {
           await E2EInput.click(at: NSPoint(x: plus.midX, y: plus.midY), in: w)   // "+" (first row only)
         } else {
-          env.run(.addFavorite)                                                     // three or more: "Add favorite"
+          env.run(.addFavorite)                                                     // none yet, or three or more: "Add favorite"
         }
         try await ctx.waitUntil("the picker opens", timeout: 3) { env.modals.modal == .favoritePicker }
         do { try await ctx.waitUntil("the picker search field owns keyboard input", timeout: 3) {

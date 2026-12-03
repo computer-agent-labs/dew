@@ -17,8 +17,7 @@ import DewCore
 ///   box), linear filters, not opaque.
 ///
 /// Measured against SwiftUI's bouncy `Text`: 1 px of 30,488 over 7 cases (13/11 pt, 38/60/100 %, secondary)
-/// in light and dark; the app's labels were 1,317. Only `DEW_RENDER=public` (`RenderPath`) uses it: the favorites box's
-/// hint (`Favorites.AddBox`) and the top bar's title (13 pt medium, 0 px against SwiftUI's for three titles,
+/// in light and dark; the app's labels were 1,317. Only `DEW_RENDER=public` (`RenderPath`) uses it: the top bar's title (13 pt medium, 0 px against SwiftUI's for three titles,
 /// its group's 80 % as the layer's own opacity or its parent's).
 @MainActor
 final class RestScaledWords {

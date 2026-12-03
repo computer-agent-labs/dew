@@ -50,7 +50,7 @@ extension UIAnchors {
     Entry("tabRow.done.<page>", "Mark as done (closes the page), in a page's row while the pointer is on it."),
     Entry("tabRow.options.<page>", "Page options (⋯), in a page's row while the pointer is on it."),
     Entry("applets", "The favorites at the top of the sidebar: sites kept there, one click away."),
-    Entry("applets.add", "Add favorites, at the top of the sidebar while there are none: add a site there to keep it one click away."),
+    Entry("applets.add", "Drop here to add a favorite: at the top of the sidebar while a page is dragged and there are none yet."),
     // Workspaces
     Entry("workspaceRow.toggle", "The workspace's name above its pages (Classic sidebar off): shows the other workspaces."),
     Entry("workspaceRow.settings", "Workspace settings (⋯), beside the workspace's name on hover (Classic sidebar off)."),

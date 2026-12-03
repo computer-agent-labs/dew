@@ -179,6 +179,7 @@ extension ButtonLayout.Part {
     if let part = allCases.first(where: { $0.rawValue.lowercased() == key || $0.title.lowercased().filter(\.isLetter) == key }) { return part }
     switch key {
     case "addfavorite", "favorites", "favoritesbox", "addbox", "addfavoritesbox", "theaddfavoritesbox", "thefavoritesbox",
+         "addfavoritesbutton", "theaddfavoritesbutton",
          "addapplets", "addapplet", "appletsbox":
       return .addFavorites
     case "newpage", "thenewpagerow", "newpagebutton", "newpageline", "newtabrow", "newtab":

@@ -1665,8 +1665,8 @@ extension UISuites {
 
     // The sidebar's bottom row and the row above the pages are places of their own (Dew Agent and `dew buttons` only): the
     // person's buttons drawn as the row's own, the "…" at the narrowest sidebar, Dew's own hidden and back,
-    // and the Add favorites box and the New Page row hidden; nothing moves while nothing's changed.
-    s.test("your buttons: the sidebar's bottom row and the row above the pages take your buttons; Clear, New, the Add favorites box and the New Page row hide",
+    // and the Add favorites "+" and the New Page row hidden; nothing moves while nothing's changed.
+    s.test("your buttons: the sidebar's bottom row and the row above the pages take your buttons; Clear, New, the Add favorites \"+\" and the New Page row hide",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
@@ -1680,8 +1680,18 @@ extension UISuites {
       }
       app.preferences.buttonLayout = .standard
       app.layout.leftPanelWidth = 300
-      let ids = try await ctx.workspace(d, "Sidebar rows", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      Self.isolatePrivateFavoriteFixtures(ctx, app)
+      let favoritesBefore = Set(app.library.allFavorites.map(\.id))
+      ctx.onCleanup { Self.removeFavorites(app, except: favoritesBefore) }
+      let ids = try await ctx.workspace(d, "Sidebar rows", tree: [("a", []), ("f", [])],
+                                        urls: [try ctx.fixture("/nav/a.html"), try ctx.fixture("/nav/b.html")])
       try await ctx.clickRow(d, w, ids["a"])
+      // One favorite, so the set shows its "+" after the tile (with none, the set shows only while a page is dragged).
+      let ws = try ctx.unwrap(app.currentWorkspace, "workspace")
+      if app.library.favorites(for: ws).isEmpty {
+        let f = try ctx.unwrap(ids.byName["f"].flatMap(UUID.init(uuidString:)).flatMap(app.library.tab(withID:)), "page f")
+        ctx.expect(app.actions.makeFavorite(f), "f a favorite")
+      }
       let commands = DewCommands(appDelegate: delegate)
       @MainActor func dew(_ argv: String...) async -> (status: Int32, stdout: String, stderr: String) {
         let response = await commands.handle(DewRequest(argv: argv, cwd: NSTemporaryDirectory(), json: false, client: nil))
@@ -1690,7 +1700,7 @@ extension UISuites {
       @MainActor func frame(_ id: String) -> CGRect? { E2EViewFrames.frame(id, in: w) }
       @MainActor func newPageRow() -> Bool { app.dragController.tabList?.rows.contains { $0.debugID.hasPrefix("create.") } ?? false }
       try await ctx.waitUntil("main's rows", timeout: 5) {
-        frame("sidebar.create") != nil && frame("sidebar.cleanUp") != nil && frame("applets.add") != nil && newPageRow()
+        frame("sidebar.create") != nil && frame("sidebar.cleanUp") != nil && frame("applets.slot.0") != nil && newPageRow()
       }
       // Main's look, for the before and after (nothing of it changes).
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "sidebar-rows-default")
@@ -1777,17 +1787,17 @@ extension UISuites {
       // Dew's own, hidden and put back; the parts hidden.
       ctx.expectEqual(await dew("buttons", "hide", "Clear").stdout, "Hid Clear", "Clear")
       ctx.expectEqual(await dew("buttons", "hide", "New").stdout, "Hid New", "New")
-      ctx.expectEqual(await dew("buttons", "hide", "Add favorites").stdout, "Hid the Add favorites box", "the box")
+      ctx.expectEqual(await dew("buttons", "hide", "Add favorites").stdout, "Hid the Add favorites button", "the \"+\"")
       ctx.expectEqual(await dew("buttons", "hide", "New Page row").stdout, "Hid the New Page row", "the row")
       try await ctx.waitUntil("all four gone", timeout: 3) {
-        frame("sidebar.cleanUp") == nil && frame("sidebar.create") == nil && frame("applets.add") == nil && !newPageRow()
+        frame("sidebar.cleanUp") == nil && frame("sidebar.create") == nil && frame("applets.slot.0") == nil && !newPageRow()
       }
       let moved = await dew("buttons", "move", "Clear", "--in", "top")
       ctx.expect(moved.status == 1 && moved.stderr.contains("stays in the row above your pages"), "Clear stays home", moved.stderr)
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "sidebar-rows-hidden")
       ctx.expectEqual(await dew("buttons", "reset").status, 0, "reset")
       try await ctx.waitUntil("main's rows again", timeout: 3) {
-        frame("sidebar.create") != nil && frame("sidebar.cleanUp") != nil && frame("applets.add") != nil && newPageRow()
+        frame("sidebar.create") != nil && frame("sidebar.cleanUp") != nil && frame("applets.slot.0") != nil && newPageRow()
           && frame(pinID) == nil && frame(renameID) == nil
       }
       ctx.expect(frame("sidebar.create").map { abs($0.minX - createAtRest.minX) <= 0.5 } ?? false, "New back where it was")

@@ -338,10 +338,17 @@ extension UISuites {
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       // A private workspace shows the shared set's favorites: a real profile's copy has some.
       Self.isolatePrivateFavoriteFixtures(ctx, app)
-      let tree = try await ctx.workspace(d, "Title", tree: [("a", []), ("b", [])])
+      let before = Set(app.library.allFavorites.map(\.id))
+      ctx.onCleanup { Self.removeFavorites(app, except: before) }
+      let tree = try await ctx.workspace(d, "Title", tree: [("a", []), ("b", []), ("f", [])])
       let ws = try ctx.unwrap(UUID(uuidString: tree.ws).flatMap { app.library.workspace(withID: $0) }, "workspace")
+      // A favorite, so the set shows (with none it shows only while a page is dragged).
+      if app.library.favorites(for: ws).isEmpty {
+        let f = try ctx.unwrap(tree.byName["f"].flatMap(UUID.init(uuidString:)).flatMap(app.library.tab(withID:)), "page f")
+        ctx.expect(app.actions.makeFavorite(f), "f a favorite")
+      }
       // The list's order (new pages go on top).
-      let order = ctx.order(d, tree.ws)
+      let order = ctx.order(d, tree.ws).filter { $0 != tree.byName["f"] }
       try ctx.require(order.count == 2, "two pages", "\(order.count)")
       let first = order[0], second = order[1]
       try await ctx.env.ensureForeground(w)
@@ -367,7 +374,9 @@ extension UISuites {
       _ = ctx.capture(w, "workspace-title-applets")
 
       // A private workspace has no favorites: the title is at the top, centred on the first workspace tile like the
-      // favorites, with the actions row between it and the first page.
+      // favorites, with the actions row between it and the first page. (It shows the shared set's: the one made above
+      // goes first.)
+      Self.removeFavorites(app, except: before)
       app.actions.editWorkspace(ws, isPrivate: true, userInitiated: false)
       try await ctx.waitUntil("no applets in the private workspace", timeout: 3) { favorites() == nil && title() != nil }
       try await ctx.waitUntil("the title moved up", timeout: 3) { (title()?.maxY ?? 0) > t.maxY + 1 }

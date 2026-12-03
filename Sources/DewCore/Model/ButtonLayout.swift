@@ -228,7 +228,7 @@ public struct ButtonLayout: Hashable, Sendable {
   /// A part of the sidebar that isn't a row of buttons, which the person can hide (kept in `removed` by name, so an older
   /// build keeps it as a newer build's name).
   public enum Part: String, CaseIterable, Sendable {
-    /// The favorites' "Add favorites" box (none yet) and their "+" after the tiles.
+    /// The favorites' "+" after the tiles (with none, nothing shows there until a page is dragged).
     case addFavorites
     /// The New Page row at the end of the pages (and the strip's New Page, with the sidebar at the top or bottom).
     case newPageRow
@@ -246,7 +246,7 @@ public struct ButtonLayout: Hashable, Sendable {
     /// In a sentence: "Hide the New Page row?".
     public var phrase: String {
       switch self {
-      case .addFavorites: return "the Add favorites box"
+      case .addFavorites: return "the Add favorites button"
       case .newPageRow: return "the New Page row"
       case .renameHint: return "the rename hint"
       }

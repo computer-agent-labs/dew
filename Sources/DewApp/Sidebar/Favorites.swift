@@ -3,11 +3,12 @@ import DewCore
 
 /// The favorites above the workspace's title: the set's tiles laid out by `FavoriteGrid` (rows of three, four sharing one
 /// row while they fit, columns that no longer fit hidden), then the "+" place while the last row has room; with no
-/// favorite, the dashed "Add favorites +" box. A tile: the page's favicon (18 pt, r3.8) on a light chip (white 42 %
-/// light / 6 % dark) with the rows' emboss, the open favorite's tint at 28 % (14 % hovered), easing over 0.1 s. A click
-/// opens the favorite; a right-click its menu.
+/// favorite, nothing at rest: while a page it can take is dragged, its drop area ("Drop here to add a favorite",
+/// `DropArea`). A tile: the page's favicon (18 pt, r3.8) on a light chip (white 42 % light / 6 % dark) with the rows'
+/// emboss, the open favorite's tint at 28 % (14 % hovered), easing over 0.1 s. A click opens the favorite; a right-click
+/// its menu.
 ///
-/// ⌥ held, the current set's tiles show their number; a click bounces a tile (0.95, the add box 0.98).
+/// ⌥ held, the current set's tiles show their number; a click bounces a tile (0.95).
 ///
 /// Rest the pointer on a tile and its page's preview card comes out beside the sidebar, level with the tile, as a page
 /// row's does (`PageHoverCardController`). The card replaces the tile's title tooltip then.
@@ -20,9 +21,8 @@ final class Favorites: NSView {
   private var workspace: Workspace?
   private var tiles: [UUID: Tile] = [:]
   private let slot = Slot()
-  private let addBox = AddBox()
+  private let dropArea = DropArea()
   private var slotTip: ToolTip?
-  private var addTip: ToolTip?
   private var observation: StateObservation?
   /// A page dragged that this set can take: one outline around the set (r13, 3 pt out), lit while the page is over it.
   private let dropOutline = DropOutline()
@@ -46,7 +46,7 @@ final class Favorites: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     addSubview(slot)
-    addSubview(addBox)
+    addSubview(dropArea)
     dropOutline.layer.zPosition = 5
     dropOutline.layer.opacity = 0
     layer?.addSublayer(dropOutline.layer)
@@ -55,12 +55,7 @@ final class Favorites: NSView {
     ViewAnchors.tag(dropZone, "applets.dropZone")
     ViewAnchors.anchor(self, "applets")  // the favorites section's UI anchor
     slot.action = { [weak self] in self?.openPicker() }
-    addBox.action = { [weak self] in self?.openPicker() }
     slotTip = ToolTip(on: slot, app: app, text: { "Add a favorite" })
-    addTip = ToolTip(on: addBox, app: app, text: { [weak self] in
-      self?.workspace?.favoriteScope != .shared ? "Favorites for this workspace (it has its own profile, so its own favorites)"
-        : "Your favorite sites, one click away"
-    })
     ViewAnchors.tag(self, "applets")
     observe()
   }
@@ -104,7 +99,7 @@ final class Favorites: NSView {
     var dragging = false
     var sidebarDragging = false
     var editsFavorites = false
-    /// The person hid "Add favorites" (`ButtonLayout.Part.addFavorites`): no Add box, no "+" after the tiles.
+    /// The person hid "Add favorites" (`ButtonLayout.Part.addFavorites`): no "+" after the tiles.
     var hidesAdd = false
     /// ⌥-hold's numbered places (the current workspace's set only).
     var numbered: [Int] = []
@@ -132,17 +127,25 @@ final class Favorites: NSView {
     shown.order = (app.sidebar.favoriteDrag.map { $0.projected(set) } ?? set).map(\.id)
     shown.placeholder = app.sidebar.favoriteDrag?.draggingFavorite.id
     shown.isDropTarget = app.sidebar.tabDrag?.hoveredTarget == .favorites
-    shown.dragging = app.sidebar.tabDrag.flatMap { session in
-      session.draggingTab.map { tab in
-        workspace.editableFavoriteScope.map { tab.workspace?.editableFavoriteScope == $0 } == true && app.actions.canMakeFavorite(tab)
-      }
-    } ?? false
+    // With none, one page only (its drop area comes in only then); with some, as before: the outline over the set for
+    // what the drag controller drops there.
+    shown.dragging = Self.takesDraggedPage(app, into: workspace, onePageOnly: set.isEmpty)
     shown.editsFavorites = app.actions.editsFavorites(in: workspace)
     shown.hidesAdd = app.preferences.buttonLayout.hides(.addFavorites)
     let badged = app.commandSystem?.env.keyboard.favoriteBadgePlaces ?? []
     shown.numbered = workspace.favoriteScope == app.currentWorkspace?.favoriteScope ? Array(badged).sorted() : []
     shown.activeFavorite = workspace === app.currentWorkspace ? app.activeFavorite?.id : nil
     return shown
+  }
+
+  /// A page being dragged that `workspace`'s set can take (none in a private workspace: it only opens the shared set).
+  /// With no favorite yet the set shows only then (`Sidebar`): its drop area comes in as the drag starts, as the Pinned
+  /// section's does. `onePageOnly`: not a folder or divider (its first page stands in for it), several pages, or one
+  /// of Agents' (`DragController.acceptsDrop`).
+  static func takesDraggedPage(_ app: AppState, into workspace: Workspace, onePageOnly: Bool = true) -> Bool {
+    guard let session = app.sidebar.tabDrag, let tab = session.draggingTab else { return false }
+    if onePageOnly, session.movesGroup || session.roots.count > 1 || tab.workspace?.isAgents == true { return false }
+    return workspace.editableFavoriteScope.map { tab.workspace?.editableFavoriteScope == $0 } == true && app.actions.canMakeFavorite(tab)
   }
 
   /// The drag controller's target (`dropFrames.favorites`): the section's frame in the window's top-left coordinates,
@@ -218,10 +221,6 @@ final class Favorites: NSView {
     self.workspace = workspace
     hoveredTile = nil
     if reportedTile { reportHover() }
-    // The box's tooltip and VoiceOver help name the workspace's favorite set: set before it had one, it said "for this
-    // workspace (it has its own profile…)" in every workspace (axdump with the grant; today: "above your
-    // pages, in every workspace" for one on the shared profile).
-    addTip?.textChanged()
     observe()
     needsLayout = true
   }
@@ -232,7 +231,7 @@ final class Favorites: NSView {
     return Self.height(width: width, count: app.library.favorites(for: workspace).count)
   }
 
-  /// The grid's height for `count` favorites at `width` (the one "+" tile with none).
+  /// The grid's height for `count` favorites at `width` (the drop area's with none, shown only while a page is dragged).
   static func height(width: CGFloat, count: Int) -> CGFloat {
     if count == 0 { return FavoriteGrid.tileHeight }
     let places = FavoriteGrid.places(favorites: count, fitsFour: FavoriteGrid.fitsFourInARow(width: width))
@@ -260,7 +259,7 @@ final class Favorites: NSView {
     lastOrder = order
     let numbered = shown.numbered
     let width = bounds.width
-    addBox.isHidden = !favorites.isEmpty
+    dropArea.isHidden = !favorites.isEmpty
     // The drop outline fades in and out over 0.12 s.
     let showsOutline = dragging && (favorites.isEmpty || room)
     if showsOutline != wasDragging {
@@ -275,11 +274,9 @@ final class Favorites: NSView {
       tiles = [:]
       if reportedTile { reportHover() }
       slot.isHidden = true
-      addBox.frame = CGRect(x: 0, y: 0, width: width, height: FavoriteGrid.tileHeight)
-      addBox.dragging = dragging
-      addBox.isDropTarget = isDropTarget
-      addBox.needsLayout = true
-      dropOutline.update(addBox.frame, in: bounds, color: shown.accent, lit: isDropTarget, appearance: effectiveAppearance)
+      dropArea.frame = CGRect(x: 0, y: 0, width: width, height: FavoriteGrid.tileHeight)
+      dropArea.accent = shown.accent
+      dropOutline.update(dropArea.frame, in: bounds, color: shown.accent, lit: isDropTarget, appearance: effectiveAppearance)
       return
     }
     dropOutline.update(bounds.insetBy(dx: -3, dy: -3), in: bounds, color: shown.accent, lit: isDropTarget,
@@ -592,94 +589,54 @@ final class Favorites: NSView {
     }
   }
 
-  /// No favorite yet (`FavoriteAddBox`): "Add favorites +" over "or drag a page here to add it" (11 pt), the second line
-  /// shortened, then gone, then only the "+", as it narrows; primary at 38 % (60 % hovered).
-  final class AddBox: Dashed {
-    /// A page this set can take is being dragged: the drop outline in the dashed box's place (the set's own layer draws it).
-    var dragging = false
-    var isDropTarget = false
-    private let first = Label(labelWithString: "Add favorites")
-    private let second = Label(labelWithString: "")
-    private let plus = StillLayer()
-    /// `DEW_RENDER=public`: the two lines drawn at the button's rest scale (`RestScaledWords`), the labels kept
-    /// for their sizes and the box's name but not drawn.
-    private let restWords = RestScaledWords.enabled ? [RestScaledWords(), RestScaledWords()] : []
+  /// No favorite yet, while a page this set can take is dragged (the set shows only then): "Drop here to add a favorite"
+  /// with a star, as the Pinned section's "Drop here to pin" (`PinDropArea`): the star 11 pt semibold and the
+  /// text 13 pt medium, 6 pt apart, centred, in the accent a mild step lighter, in the set's drop outline (its layer).
+  /// Drawn only: the drop is the drag controller's (`dropFrames.favorites`).
+  final class DropArea: NSView {
+    /// The words' colour (the set's accent).
+    var accent = NSColor.clear { didSet { if accent != oldValue { needsLayout = true } } }
+    private let label = Label(labelWithString: "Drop here to add a favorite")
+    private let glyph = StillLayer()
 
     override init(frame: NSRect) {
       super.init(frame: frame)
-      press = PressBounce(scale: 0.98)
-      for words in restWords { layer?.addSublayer(words.layer) }
-      if !restWords.isEmpty { first.alphaValue = 0; second.alphaValue = 0 }
-      first.font = .systemFont(ofSize: 13)
-      second.font = .systemFont(ofSize: 11)
-      // The box reads the lines it shows as its name ("Add favorites, or drag a page here to add it"): no texts of
-      // their own.
-      first.setAccessibilityElement(false)
-      second.setAccessibilityElement(false)
-      addSubview(first)
-      addSubview(second)
-      layer?.addSublayer(plus)
+      wantsLayer = true
+      label.font = .systemFont(ofSize: 13, weight: .medium)
+      label.lineBreakMode = .byTruncatingTail
+      addSubview(label)
+      glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+      layer?.addSublayer(glyph)
+      setAccessibilityElement(false)
       ViewAnchors.tag(self, "applets.add")
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The lines it shows, as the last layout left them (only the "+" left: "Add favorites").
-    override func accessibilityLabel() -> String? {
-      let words = [first, second].filter { !$0.isHidden }.map(\.stringValue).filter { !$0.isEmpty }
-      return words.isEmpty ? "Add favorites" : words.joined(separator: ", ")
-    }
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func layout() {
       super.layout()
-      outline.isHidden = dragging
-      let ink = NSColor.labelColor.opacity(hovered || isDropTarget ? 0.6 : 0.38)
-      first.textColor = ink
-      second.textColor = ink
-      let plusImage = SymbolImages.image("plus", pointSize: 12, color: ink, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
-      let plusSize = plusImage?.size ?? .zero
-      plus.contents = plusImage?.image
-      plus.contentsScale = plusImage?.scale ?? 2
-      let fs = first.intrinsicContentSize
-      let addWidth = fs.width - 4 + 6 + plusSize.width
-      // `ViewThatFits`: the longest that fits.
-      var secondText: String?
-      for candidate in ["or drag a page here to add it", "or drag a page here"] {
-        second.stringValue = candidate
-        if second.intrinsicContentSize.width - 4 <= bounds.width, addWidth <= bounds.width { secondText = candidate; break }
+      let appearance = effectiveAppearance
+      let ink = accent.highlighted(.mild)
+      label.textColor = ink
+      let size = label.intrinsicContentSize
+      var glyphWidth: CGFloat = 0
+      let image = SymbolImages.image("star.fill", pointSize: 11, weight: .semibold, color: ink, appearance: appearance,
+                                    scale: window?.backingScaleFactor ?? 2)
+      if let image { glyphWidth = image.size.width + 6 }
+      // The text's own width (a label's natural width carries 2 pt either side), as wide as the area lets it be.
+      let textWidth = min(ceil(size.width) - 4, max(0, bounds.width - 16 - glyphWidth))
+      let start = (bounds.midX - (glyphWidth + textWidth) / 2).rounded()
+      if let image {
+        image.apply(to: glyph)
+        glyph.bounds = CGRect(origin: .zero, size: image.size)
+        glyph.position = CGPoint(x: start + image.size.width / 2, y: bounds.midY)
       }
-      let showsAdd = addWidth <= bounds.width
-      first.isHidden = !showsAdd
-      second.isHidden = secondText == nil
-      let lineGap: CGFloat = 1
-      let ss = second.intrinsicContentSize
-      let block = (showsAdd ? fs.height : plusSize.height) + (secondText != nil ? lineGap + ss.height : 0)
-      // Every piece's origin on whole pixels (measured: the ＋ a pixel high, the second line a pixel left).
-      let scale = window?.backingScaleFactor ?? 2
-      var y = (bounds.height - block) / 2
-      if showsAdd {
-        let x = (bounds.width - addWidth) / 2
-        first.frame = CGRect(x: x - 2, y: y, width: fs.width, height: fs.height)
-        plus.frame = Pixel.centred(plusSize, on: CGPoint(x: x + fs.width - 4 + 6 + plusSize.width / 2, y: y + fs.height / 2), scale: scale)
-        y += fs.height + lineGap
-      } else {
-        plus.frame = Pixel.centred(plusSize, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
-      }
-      if secondText != nil {
-        let x = Pixel.round((bounds.width - (ss.width - 4)) / 2, scale: scale)
-        second.frame = CGRect(x: x - 2, y: y, width: ss.width, height: ss.height)
-      }
-      if restWords.count == 2 {
-        // The words' own frames are the labels' minus their 2 pt padding; the button's label is the whole box.
-        let centre = CGPoint(x: bounds.midX, y: bounds.midY)
-        for (words, (label, size)) in zip(restWords, [(first, CGFloat(13)), (second, CGFloat(11))]) {
-          words.layer.isHidden = label.isHidden
-          guard !label.isHidden else { continue }
-          words.update(label.stringValue, size: size, color: ink, frame: label.frame.insetBy(dx: 2, dy: 0), centre: centre,
-                       appearance: effectiveAppearance, scale: scale)
-        }
-      }
+      label.frame = CGRect(x: start + glyphWidth - 2, y: ((bounds.height - size.height) / 2).rounded(), width: textWidth + 4,
+                           height: size.height)
     }
 
     override func viewDidChangeEffectiveAppearance() {

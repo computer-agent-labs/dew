@@ -618,8 +618,9 @@ final class WorkspaceColumnPreview: NSView {
       title = TitlePreview.Info(ws)
       actions = ActionsPreview.Info(app, ws)
       tabs = ws.tabs.map(\.id)
-      showsFavorites = app.actions.showsFavorites(in: ws)
       favorites = app.library.favorites(for: ws).map(\.id)
+      // With none, nothing shows (the column's drop area comes in only for a drag).
+      showsFavorites = app.actions.showsFavorites(in: ws) && !favorites.isEmpty
       editsFavorites = app.actions.editsFavorites(in: ws)
       // Classic sidebar: the fixed line, or the list's own line and `titleToList` (what that reads).
       // The Agents hub's list always has the list's own line, never the fixed one.
@@ -778,7 +779,7 @@ final class WorkspaceColumnPreview: NSView {
 
   /// The favorites as `Favorites` draws them at rest, drawn only (`FavoritesSectionView` under `sidebarPreview`): no drop
   /// frame, test frames, tooltips, hover or drag. Each tile its favicon (18 pt, r3.8) on a light chip in the favorites'
-  /// emboss; a free place's dashed "+"; no favorite yet, the dashed "Add favorites +" box.
+  /// emboss; a free place's dashed "+". None yet: not shown (the column's drop area comes in only for a drag).
   final class PreviewFavorites: NSView {
     private let app: AppState
     /// The workspace's favorites and whether its set takes more, handed in by the preview (from its observation).
@@ -788,8 +789,6 @@ final class WorkspaceColumnPreview: NSView {
     private var tiles: [(chip: CALayer, emboss: Emboss, favicon: Favicon)] = []
     private let dashes = StillShapeLayer()
     private let plus = StillLayer()
-    private let addTitle = Label(labelWithString: "Add favorites")
-    private let addHint = Label(labelWithString: "")
 
     init(app: AppState) {
       self.app = app
@@ -801,10 +800,6 @@ final class WorkspaceColumnPreview: NSView {
       for l in [dashes, plus] as [CALayer] { l.actions = ["path": NSNull(), "contents": NSNull(), "bounds": NSNull(), "position": NSNull()] }
       layer?.addSublayer(dashes)
       layer?.addSublayer(plus)
-      addTitle.font = .systemFont(ofSize: 13)
-      addHint.font = .systemFont(ofSize: 11)
-      addSubview(addTitle)
-      addSubview(addHint)
     }
 
     @available(*, unavailable)
@@ -844,7 +839,7 @@ final class WorkspaceColumnPreview: NSView {
     func height(width: CGFloat) -> CGFloat {
       guard shownOnce else { return 0 }
       let favorites = self.favorites
-      if favorites.isEmpty { return FavoriteGrid.tileHeight }
+      if favorites.isEmpty { return 0 }
       let places = FavoriteGrid.places(favorites: favorites.count, fitsFour: FavoriteGrid.fitsFourInARow(width: width))
       return FavoriteGrid.height(places: places, width: width)
     }
@@ -861,49 +856,6 @@ final class WorkspaceColumnPreview: NSView {
       let dark = ColorMath.isDark(appearance)
       let favorites = self.favorites
       let ink = NSColor.labelColor
-      if favorites.isEmpty {
-        // No favorite yet: the dashed box, "Add favorites +" over "or drag a page here to add it" (11 pt), primary at 38 %.
-        let box = CGRect(x: 0, y: 0, width: bounds.width, height: FavoriteGrid.tileHeight)
-        dashes.isHidden = false
-        plus.isHidden = false
-        dashes.frame = bounds
-        dashes.path = Shapes.continuous(box.insetBy(dx: 0.5, dy: 0.5), radius: Metrics.tabRowCornerRadius - 0.5)
-        dashes.strokeColor = ink.opacity(0.2).cgColor(in: appearance)
-        let color = ink.opacity(0.38)
-        addTitle.textColor = color
-        addHint.textColor = color
-        let plusImage = SymbolImages.image("plus", pointSize: 12, color: color, appearance: appearance, scale: scale)
-        let ps = plusImage?.size ?? .zero
-        plus.contents = plusImage?.image
-        plus.contentsScale = plusImage?.scale ?? scale
-        let fs = addTitle.intrinsicContentSize
-        let addWidth = fs.width - 4 + 6 + ps.width
-        var hint: String?
-        for candidate in ["or drag a page here to add it", "or drag a page here"] {
-          addHint.stringValue = candidate
-          if addHint.intrinsicContentSize.width - 4 <= box.width, addWidth <= box.width { hint = candidate; break }
-        }
-        let showsAdd = addWidth <= box.width
-        addTitle.isHidden = !showsAdd
-        addHint.isHidden = hint == nil
-        let hs = addHint.intrinsicContentSize
-        let block = (showsAdd ? fs.height : ps.height) + (hint != nil ? 1 + hs.height : 0)
-        var y = (box.height - block) / 2
-        if showsAdd {
-          let x = (box.width - addWidth) / 2
-          addTitle.frame = CGRect(x: x - 2, y: y, width: fs.width, height: fs.height)
-          plus.bounds = CGRect(origin: .zero, size: ps)
-          plus.position = CGPoint(x: x + fs.width - 4 + 6 + ps.width / 2, y: y + fs.height / 2)
-          y += fs.height + 1
-        } else {
-          plus.bounds = CGRect(origin: .zero, size: ps)
-          plus.position = CGPoint(x: box.midX, y: box.midY)
-        }
-        if hint != nil { addHint.frame = CGRect(x: (box.width - hs.width) / 2, y: y, width: hs.width, height: hs.height) }
-        return
-      }
-      addTitle.isHidden = true
-      addHint.isHidden = true
       let width = bounds.width
       let places = FavoriteGrid.places(favorites: favorites.count, fitsFour: FavoriteGrid.fitsFourInARow(width: width))
       let shownColumns = FavoriteGrid.shownColumns(width: width)

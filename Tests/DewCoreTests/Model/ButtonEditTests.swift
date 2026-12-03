@@ -71,6 +71,7 @@ final class ButtonEditTests: XCTestCase {
     XCTAssertEqual(ButtonLayout.BuiltIn.named("agents"), .agentHub)
     XCTAssertEqual(ButtonLayout.BuiltIn.named("New"), .create)
     XCTAssertEqual(ButtonLayout.Part.named("the favorites box"), .addFavorites)
+    XCTAssertEqual(ButtonLayout.Part.named("the Add favorites button"), .addFavorites)  // as `phrase` says it
     XCTAssertEqual(ButtonLayout.Part.named("New Page"), .newPageRow)
     XCTAssertNil(ButtonLayout.Part.named("Clear"))
     XCTAssertEqual(ButtonLayout.BuiltIn.named("the three dots"), .pageMenu)

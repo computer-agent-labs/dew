@@ -296,8 +296,8 @@ final class ToolTip: NSResponder {
   func dismiss() { state.dismiss() }
 
   /// A one-text tooltip's text reads something its observation can't see change (its owner's plain property, such as
-  /// the favorites box's workspace): its calls this when it changed, and the help is written again and the text
-  /// observed again with what it reads now. Without it, the box's help kept the text it had before it had a workspace.
+  /// a card's state): its calls this when it changed, and the help is written again and the text observed again with
+  /// what it reads now.
   func textChanged() {
     observe()
     syncHelp()

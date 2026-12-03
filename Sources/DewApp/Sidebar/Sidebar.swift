@@ -267,8 +267,21 @@ final class Sidebar: NSView {
     shown = readShown()
     pinnedObservation = StateObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
+      let was = self.shown
       self.shown = self.readShown()
-      self.needsLayout = true
+      // The favorites coming in for a drag (none yet), or going after it: the title and list slide, the set fades in.
+      // Not on a workspace switch (one with favorites and one with none): that lays out as before.
+      if was.showsFavorites != self.shown.showsFavorites, was.workspace == self.shown.workspace, self.window != nil {
+        if self.shown.showsFavorites, AnimationPolicy.app.enabled {
+          self.favorites.alphaValue = 0
+          NSAnimationContext.runAnimationGroup { $0.duration = Motion.duration(0.16); self.favorites.animator().alphaValue = 1 }
+        } else {
+          self.favorites.alphaValue = 1
+        }
+        self.relayout(AnimationPolicy.app(.fastSnap))
+      } else {
+        self.needsLayout = true
+      }
     })
     cardObservation = StateObservation(read: { [weak self] in
       _ = self?.app.nowPlaying.cardID
@@ -381,6 +394,8 @@ final class Sidebar: NSView {
   private struct Shown: Equatable {
     var rowOn = false
     var rowFrame = CGRect.zero
+    /// The column's workspace (a switch never slides the favorites in or out).
+    var workspace: UUID?
     /// The favorites show, and how many there are (their grid's height).
     var showsFavorites = false
     var favoriteCount = 0
@@ -401,11 +416,12 @@ final class Sidebar: NSView {
     let pinned = app.preferences.pinnedSectionEnabled || workspace?.isAgents == true
     var shown = Shown(rowOn: app.workspaceRow.isOn, rowFrame: app.workspaceRow.rowFrame, pinnedSection: pinned)
     shown.fullScreen = app.isFullScreen
+    shown.workspace = workspace?.id
     if let workspace, app.actions.showsFavorites(in: workspace) {
       shown.favoriteCount = app.library.favorites(for: workspace).count
-      // "Add favorites" hidden (`ButtonLayout.Part.addFavorites`): with none, nothing shows there (a page's
-      // menu still pins it).
-      shown.showsFavorites = shown.favoriteCount > 0 || !app.preferences.buttonLayout.hides(.addFavorites)
+      // With none, nothing shows there until a page the set can take is dragged: then its drop area comes in, as the
+      // Pinned section's does (a page's menu still adds one).
+      shown.showsFavorites = shown.favoriteCount > 0 || Favorites.takesDraggedPage(app, into: workspace)
     }
     // (What `titleToList` reads matters only with the Pinned section, so it's read only then.)
     if pinned { shown.titleToList = workspace.map { Self.titleToList(of: $0) } ?? Self.titleToActions }
@@ -1242,7 +1258,8 @@ final class Sidebar: NSView {
     }
     LayerMotion.set(workspaceTitle, frame: CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: Metrics.tabPillHeight),
                         animation: layoutMotion)
-    rowTitle?.frame = workspaceTitle.frame
+    // On the title's own curve: the favorites coming in for a drag slide it with the list.
+    if let rowTitle { LayerMotion.set(rowTitle, frame: workspaceTitle.frame, animation: layoutMotion) }
     y += Metrics.tabPillHeight
     // With the Pinned section (Classic sidebar off) the line is the list's row (`.actions`), and the title keeps
     // `titleToList` from the list; with it on, as before: 10 pt to the fixed row above the list.
