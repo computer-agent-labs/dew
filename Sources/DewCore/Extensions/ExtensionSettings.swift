@@ -145,6 +145,7 @@ public enum ExtensionDefaults {
     KnownExtension(id: "hdokiejnpimakedhajhdlcegeplioahd", name: "LastPass", assetName: "last-pass", site: "lastpass.com"),
     KnownExtension(id: "bfogiafebfohielmmehodmfbbebbbpei", name: "Keeper", assetName: "keeper", site: "keepersecurity.com"),
     KnownExtension(id: "nngceckbapebfimnlniiiahkandclblb", name: "Bitwarden", assetName: "bitwarden", site: "bitwarden.com"),
+    KnownExtension(id: "ghmbeldphafepmbegfdlkpapadhbakde", name: "Proton Pass", assetName: "proton-pass", site: "proton.me"),
   ]
 
   /// Dew's own catalogue name for extensions it knows ("Dashlane", not the store name "Dashlane — Password Manager"),

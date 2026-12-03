@@ -75,7 +75,7 @@ public struct NativeMessagingHostRegistry: Sendable {
       destination: chromiumUserDataDirectory.appendingPathComponent("NativeMessagingHosts", isDirectory: true),
       sources: defaultSources(homeDirectory: homeDirectory),
       systemDirectory: URL(fileURLWithPath: "/Library/Application Support/Chromium/NativeMessagingHosts", isDirectory: true),
-      knownHosts: [bitwarden(homeDirectory: homeDirectory)])
+      knownHosts: [bitwarden(homeDirectory: homeDirectory), protonPass(homeDirectory: homeDirectory)])
   }
 
   /// Browsers' host folders, Chrome first: desktop apps register there first and keep it current.
@@ -105,6 +105,19 @@ public struct NativeMessagingHostRegistry: Sendable {
       executables: ["/Applications/" + proxy, homeDirectory.appendingPathComponent("Applications/" + proxy).path],
       allowedOrigins: ["chrome-extension://nngceckbapebfimnlniiiahkandclblb/", "chrome-extension://hccnnhgbibccigepcmlgppchkpfdophk/",
                        "chrome-extension://jbkfoedolllekgbhcbcoahefnbanhhlh/", "chrome-extension://ccnckbpmaceehanjmeomladnmlffdjgn/"])
+  }
+
+  /// Proton Pass desktop's host, used to unlock the extension with the desktop app (ProtonMail/WebClients
+  /// `applications/pass-desktop`: `native/shared/src/nm_install.rs`, `src/lib/native-messaging/config.ts`). The app
+  /// registers it only with browsers whose data folder exists; the host doesn't check which browser called it.
+  public static func protonPass(homeDirectory: URL) -> KnownHost {
+    let host = "Proton Pass.app/Contents/Helpers/proton_pass_nm_host.app/Contents/MacOS/proton_pass_nm_host"
+    return KnownHost(
+      name: "me.proton.pass.nm",
+      description: "Proton Pass host for native messaging with the desktop app",
+      executables: ["/Applications/" + host, homeDirectory.appendingPathComponent("Applications/" + host).path],
+      allowedOrigins: ["chrome-extension://ghmbeldphafepmbegfdlkpapadhbakde/", "chrome-extension://hlaiofkbmjenhgeinjlmkafaipackfjh/",
+                       "chrome-extension://gcllgfdnfnllodcaambdaknbipemelie/"])
   }
 
   // MARK: Sync
