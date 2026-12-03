@@ -1471,7 +1471,7 @@ public final class TabRuntime {
     [tab.lastAccessed, shownAt[tab.id]].compactMap { $0 }.max() ?? openedAt[tab.id]
   }
 
-  /// Dew filled a field of the page (a saved login, one-time code, address or card): kept loaded as if typed into
+  /// Dew is about to fill the page (a saved login, one-time code, address or card): kept loaded as if typed into
   /// (`typedTabs`), since the fill script's input events aren't trusted and the page may not restore what it wrote.
   public func notePageFilled(tabID: UUID) {
     guard browsers[tabID] != nil else { return }
