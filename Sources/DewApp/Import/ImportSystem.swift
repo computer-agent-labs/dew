@@ -152,7 +152,7 @@ final class ImportSystem {
   }
 
   /// True when reading this Mac's real home folder (not a synthetic fixture home used by tests or snapshots).
-  private var isRealHome: Bool {
+  var isRealHome: Bool {
     locator.homeDirectory.standardizedFileURL == BrowserImportLocator().homeDirectory.standardizedFileURL
   }
 
@@ -723,9 +723,20 @@ final class ImportSystem {
   }
 
   /// The one message for a browser's folder macOS kept from Dew (after a read or the count, or a panel closed or not
-  /// letting Dew in): Try again brings the panel, System Settings the Files & Folders switch.
+  /// letting Dew in): Try again brings the panel, System Settings the Files & Folders switch. SigmaOS's container names
+  /// no switch: which one macOS shows for another app's data differs by version (`ImportProblem.settingsPermission`).
   nonisolated static func folderNeededMessage(_ browser: ImportBrowser) -> String {
-    "Dew needs \(browser.appName)'s folder to import. Try again and choose **Authorize**, or let Dew read it in System Settings › Privacy & Security › Files & Folders."
+    if browser == .sigmaOS {
+      return "Dew needs SigmaOS's data to import it. Try again: choose **Authorize**, then **Allow** if your Mac asks. Or let Dew in from System Settings › Privacy & Security."
+    }
+    return "Dew needs \(browser.appName)'s folder to import. Try again and choose **Authorize**, or let Dew read it in System Settings › Privacy & Security › Files & Folders."
+  }
+
+  /// The heads-up before the folder's Authorize panel. SigmaOS's container is another app's data: before macOS 27, macOS
+  /// may also ask on its own ("access data from other apps").
+  nonisolated static func browserDataHeadsUp(_ browser: ImportBrowser) -> String {
+    browser == .sigmaOS ? "Click **Authorize** in the window that opens, then **Allow** if your Mac asks."
+      : "Click **Authorize** in the window that opens."
   }
 
   /// Whether Safari's folders that `types` need can be read: authorized in the open panel, or Full Disk Access (never
@@ -1586,6 +1597,8 @@ struct ImportProblem: Equatable {
   var settingsPermission: ImportPermission? {
     switch kind {
     case .fullDiskAccessNeeded: return .fullDiskAccess
+    // SigmaOS: no Files & Folders switch is known to exist for another app's container on every macOS; Try again only.
+    case .folderNotAuthorized where browser == .sigmaOS, .browserDataDenied where browser == .sigmaOS: return nil
     case .folderNotAuthorized: return (browser ?? .safari).family == .safari ? .fullDiskAccess : .browserData
     case .browserDataDenied: return .browserData
     default: return nil

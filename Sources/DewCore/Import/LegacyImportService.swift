@@ -17,6 +17,15 @@ public struct LegacyImportService {
     public static let tags = Parts(rawValue: 1 << 1)
     public static let history = Parts(rawValue: 1 << 2)
     public static let all: Parts = [.workspaces, .tags, .history]
+
+    /// What an import of the `ticked` kinds brings (`session`: workspaces, `bookmarks`: tags, `history`), plus every part
+    /// whose kind counted none: merging it brings nothing, and a store otherwise brought whole still gets its marker.
+    public static func forImport(ticked: Set<ImportDataType>, counts: [ImportDataType: Int]) -> Parts {
+      let kinds: [(ImportDataType, Parts)] = [(.session, .workspaces), (.bookmarks, .tags), (.history, .history)]
+      var parts: Parts = []
+      for (type, part) in kinds where ticked.contains(type) || counts[type] == 0 { parts.insert(part) }
+      return parts
+    }
   }
 
   public struct Summary: Equatable, Sendable {

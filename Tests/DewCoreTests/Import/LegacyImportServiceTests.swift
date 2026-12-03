@@ -98,6 +98,20 @@ final class LegacyImportServiceTests: XCTestCase {
 
     try service.apply(s)
     XCTAssertTrue(try service.apply(s).alreadyImported, "only a whole import marks the store")
+
+    // A store with no tags, its workspaces and history ticked: the empty kind wasn't ticked (counted none), and the
+    // import still brings the store whole, so it's marked.
+    var untagged = snapshot()
+    untagged.sourceStoreUUID = "NO-TAGS"
+    let none = SigmaOSImportCounts(untagged)
+    XCTAssertEqual(none.tags, 0)
+    let parts = LegacyImportService.Parts.forImport(ticked: [.session, .history], counts: none.kinds)
+    XCTAssertEqual(parts, .all)
+    let fresh = LegacyImportService(library: BrowserLibrary(), database: try AppDatabase.inMemory())
+    XCTAssertFalse(try fresh.apply(untagged, parts: parts).alreadyImported)
+    XCTAssertTrue(try fresh.apply(untagged).alreadyImported, "a whole store marked, its empty kind included")
+    XCTAssertEqual(LegacyImportService.Parts.forImport(ticked: [.session], counts: [.session: 2, .bookmarks: 0, .history: 3]),
+                   [.workspaces, .tags], "history unticked with some: not whole, no marker")
   }
 
   func testSharedWithMePagesGoToTheTopOfJunkDrawerAndRestoreTheCurrentWorkspace() throws {

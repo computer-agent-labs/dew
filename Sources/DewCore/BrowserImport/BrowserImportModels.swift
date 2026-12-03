@@ -181,7 +181,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .zen: return "Spaces, pinned tabs and essentials"
     case .ardia: return "Profiles, pinned tabs and top apps"
     case .dia: return "Spaces, pinned tabs and favorites"
-    case .sigmaOS: return "Workspaces, tags and passwords"
+    case .sigmaOS: return "Workspaces, pinned pages and tags"
     default: break
     }
     let words: [(ImportDataType, String)] = [(.session, "tabs"), (.bookmarks, "bookmarks"), (.passwords, "passwords"),

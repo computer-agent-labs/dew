@@ -98,6 +98,11 @@ public struct SigmaOSImportScanner: Sendable {
     }
     let plan = LegacyCookieImportPlan.make(containerDataDirectory: containerDataDirectory, userID: snapshot.userID,
                                            legacyWorkspaces: snapshot.workspaces, libraryProfiles: profiles)
+    return signedInSites(in: plan, now: now)
+  }
+
+  /// The distinct sites with a cookie still good in `plan`'s stores (nil: none of them could be read).
+  public static func signedInSites(in plan: LegacyCookieImportPlan, now: Date = Date()) -> Int? {
     var sites = Set<String>()
     var read = false
     for source in plan.sources {

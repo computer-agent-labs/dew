@@ -387,7 +387,7 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
         return .init(icon: "touchid", title: "Your Mac will ask for Touch ID", detail: "Or the password you unlock it with, for your passwords.",
                      e2e: "import.headsUp")
       case .browserData:
-        return .init(icon: "lock.fill", title: "Let Dew read \(browser.displayName)’s data", detail: "Click **Authorize** in the window that opens.",
+        return .init(icon: "lock.fill", title: "Let Dew read \(browser.displayName)’s data", detail: ImportSystem.browserDataHeadsUp(browser),
                      e2e: "import.headsUp")
       case .fullDiskAccess:
         return .init(icon: "lock.shield.fill", title: "Let Dew read \(browser.displayName)", detail: "Click **Authorize** in the window that opens.",

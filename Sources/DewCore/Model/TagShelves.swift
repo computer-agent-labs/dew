@@ -88,10 +88,11 @@ public enum TagShelves {
   }
 
   /// The browser an older import named its bookmarks' tag after ("chrome" for Chrome, in any case: the importer reused a
-  /// tag of that name ignoring case), if `name` is one.
+  /// tag of that name ignoring case), if `name` is one. Never SigmaOS: no import tagged bookmarks with its name, so a
+  /// "SigmaOS" tag is a person's own.
   public static func importBrowser(taggedAs name: String) -> ImportBrowser? {
     let name = name.trimmingCharacters(in: .whitespaces)
-    return ImportBrowser.allCases.first { $0.displayName.caseInsensitiveCompare(name) == .orderedSame }
+    return ImportBrowser.allCases.first { $0 != .sigmaOS && $0.displayName.caseInsensitiveCompare(name) == .orderedSame }
   }
 
   /// The tag's shelf id on a re-run (`ShelfItem.sourceID`).

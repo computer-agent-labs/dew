@@ -151,6 +151,8 @@ final class TagShelvesTests: XCTestCase {
     library.shelveTags(source, now: t0)
     XCTAssertEqual(titles(library, "Chrome"), ["Loose"])
     XCTAssertEqual(titles(library, "Work"), ["Filed"])
+    // SigmaOS is a source, but no import tagged pages with its name: a "SigmaOS" tag is a person's own, kept whole.
+    XCTAssertNil(TagShelves.importBrowser(taggedAs: "sigmaos"))
   }
 
   /// An older import tagged a page in Bar › Work › Projects "Work" and "Projects"; a re-import since

@@ -11,7 +11,14 @@ extension ImportSystem {
   /// container macOS keeps from Dew is `blocked`: the page goes back to its step (`blocked`).
   @discardableResult
   func scanSigmaOS(_ flow: ImportFlow) -> Task<Void, Never> {
-    let locator = locator, read = readSigmaOS
+    // A dev copy or test run never reads this Mac's real SigmaOS, whatever reached here (it isn't listed for them).
+    let locator = locator
+    let read: @Sendable (BrowserImportLocator) -> SigmaOSImportScanner.Result
+    if !offersSigmaOS, isRealHome {
+      read = { _ in SigmaOSImportScanner.Result(scan: BrowserImportScan(browser: .sigmaOS, profiles: [])) }
+    } else {
+      read = readSigmaOS
+    }
     let countPasswords = countSigmaOSPasswords
     let run = UUID()
     flow.scanRun = run
@@ -90,13 +97,15 @@ extension ImportSystem {
         return true
       }
 
-      // Workspaces, tags and history: one merge of the parts ticked.
-      var parts: LegacyImportService.Parts = []
-      if types.contains(.session) { parts.insert(.workspaces) }
-      if types.contains(.bookmarks) { parts.insert(.tags) }
-      if types.contains(.history) { parts.insert(.history) }
+      // Workspaces, tags and history: one merge of the parts ticked, and of those with none (nothing to merge, but the
+      // store brought whole is still marked as brought).
+      var counts: [ImportDataType: Int] = [:]
+      for type in [ImportDataType.session, .bookmarks, .history] { counts[type] = flow.kind(of: type)?.count }
+      let parts = LegacyImportService.Parts.forImport(ticked: types, counts: counts)
       let merged = order.filter { [.session, .bookmarks, .history].contains($0) }
-      if let first = merged.first, !stopped(first) {
+      if cancel.isCancelled {
+        for type in merged { summary.failures[type] = .cancelled }
+      } else if let first = merged.first {
         flow.handle(.reading(first))
         await Task.yield()
         do {
@@ -125,17 +134,21 @@ extension ImportSystem {
         if let engine, let data = read.dataDirectory {
           var profiles: [UUID: ProfileKind] = [:]
           for workspace in library.workspaces + library.archivedWorkspaces { profiles[workspace.id] = workspace.persistentProfile }
+          // Marked read only when every workspace with logins of its own has its profile here (Workspaces ticked now
+          // or before): a store left out for want of one can still come over later.
+          let allPlaced = !snapshot.workspaces.contains { $0.separateCookies && !$0.isPrivate && profiles[$0.id] == nil }
           let plan = await Task.detached(priority: .userInitiated) {
             LegacyCookieImportPlan.make(containerDataDirectory: data, userID: snapshot.userID, legacyWorkspaces: snapshot.workspaces,
                                         libraryProfiles: profiles)
           }.value
+          let sites = await Task.detached(priority: .userInitiated) { SigmaOSImportScanner.signedInSites(in: plan) }.value
           let result = await LegacyCookieImporter(engine: engine).run(plan)
-          if result.unreadableStores == 0 { await LegacyImportService.markLoginsRead(in: database) }
+          if result.unreadableStores == 0, allPlaced { await LegacyImportService.markLoginsRead(in: database) }
           if !plan.sources.isEmpty, result.unreadableStores == plan.sources.count {
             summary.failures[.cookies] = .unreadable("SigmaOS's logins couldn't be read")
           } else {
-            // The sites counted before, as the row said; none when none of their cookies came in.
-            summary.cookies = result.imported > 0 ? (read.scan.sigmaOS?.signedInSites ?? 0) : 0
+            // The sites of the stores brought in (not those left out); none when none of their cookies came in.
+            summary.cookies = result.imported > 0 ? (sites ?? 0) : 0
             summary.succeeded.insert(.cookies)
           }
           NSLog("SigmaOS import: logins %@", result.description)

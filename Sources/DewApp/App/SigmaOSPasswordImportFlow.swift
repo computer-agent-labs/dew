@@ -64,6 +64,10 @@ enum SigmaOSPasswordImportFlow {
     guard !outcome.failed else { return .failed }
     var result = PasswordImportResult()
     if !outcome.rows.isEmpty { result = await passwords.importLogins(outcome.rows, keepingSaved: true) }
+    if result.failed > 0 { NSLog("SigmaOS import: %d passwords not saved (%@)", result.failed, result.firstFailure ?? "") }
+    // None of them saved: the row says they weren't brought over (Try again), not a count of 0. Some saved: the count
+    // says how many came, as every browser's import does.
+    guard result.saved + result.kept > 0 || result.failed == 0 else { return .failed }
     await markBroughtOver(app)
     return .brought(result.saved + result.kept)
   }

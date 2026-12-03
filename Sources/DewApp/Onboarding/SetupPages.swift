@@ -1105,9 +1105,10 @@ private final class ImportWhatColumn: SetupPageColumn {
         return Callout(icon: "touchid", title: "Your Mac will ask for Touch ID", detail: "Or the password you unlock it with, for your passwords.",
                        e2e: "setup.importHeadsUp")
       case .browserData:
-        // macOS 27: the folder's open panel (Authorize), Files & Folders only after a closed panel.
+        // The folder's open panel (Authorize); SigmaOS before macOS 27 may add macOS's own ask. Files & Folders only after a
+        // closed panel.
         return Callout(icon: "lock.fill", title: "Let Dew read \(browser.displayName)’s data",
-                       detail: "Click **Authorize** in the window that opens.", e2e: "setup.importHeadsUp")
+                       detail: ImportSystem.browserDataHeadsUp(browser), e2e: "setup.importHeadsUp")
       case .fullDiskAccess:
         return Callout(icon: "lock.shield.fill", title: "Let Dew read \(browser.displayName)", detail: "Click **Authorize** in the window that opens.",
                        e2e: "setup.importHeadsUp")
