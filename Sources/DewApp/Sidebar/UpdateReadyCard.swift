@@ -376,8 +376,8 @@ final class EmbossedCard: NSView {
 ///
 /// After Restart it answers in place (`UpdateCardState`, `ReadyUpdateFlow`), the same size: "Restarting…" while the
 /// feed is read and after the quit is sent, "Downloading…" while a newer build found then downloads (Dew restarts with it
-/// when it's ready), each with a small grey spinner where the button was; "Couldn't download" in the failure colour
-/// with Try again (an arrow round, on the same circle) when that download failed.
+/// when it's ready), each with the accent ring that draws itself round (`WaitSpinner`) where the button was; "Couldn't
+/// download" in the failure colour with Try again (an arrow round, on the same circle) when that download failed.
 ///
 /// It answers Check for updates the same way, brought into sight (`UpdateCardReveal`): "Checking…" with the spinner,
 /// then "Downloading…", Update ready (its icon played again), "You're up to date" (a grey check where the button goes,
@@ -402,6 +402,7 @@ final class UpdateReadyCard: NSView {
   /// Its icon shows the update badge (E2E).
   var iconShowsBadge: Bool { icon.showsBadge }
   private var observation: StateObservation?
+  private var accentObservation: StateObservation?
   static let buttonSize: CGFloat = 24
   static let height: CGFloat = 41
 
@@ -435,6 +436,11 @@ final class UpdateReadyCard: NSView {
     setAccessibilityIdentifier("sidebar.updateReady")
     ViewAnchors.tag(self, "sidebar.updateReady")
     show(state)
+    spinner.accent = app.palette.accent
+    accentObservation = StateObservation(value: { [weak app] in app?.palette.accent }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.spinner.accent = self.app.palette.accent
+    })
     observation = StateObservation(value: { [weak app] in app?.updateCardState ?? .ready }, changed: { [weak self] _ in
       guard let self else { return }
       self.show(self.app.updateCardState)
@@ -619,27 +625,37 @@ final class UpdateReadyCard: NSView {
     }
   }
 
-  /// Restarting… and Downloading…'s wait in the button's place: the system's small indeterminate spinner, grey (design rule K26).
-  // Design exception K26: one spinner for the whole wait, not a bar for the download: Sparkle's extraction and its
-  // installer's preparing follow the download with no known length, so the card shows a spinner.
+  /// Restarting… and Downloading…'s wait in the button's place: a ring in the accent (2 pt, 6.25 pt round, in a 16 pt
+  /// box) that draws itself round from the top, clockwise, then lets go from where it started, every 1.6 s, each half
+  /// on an ease in and out. With Reduce Motion or animations off it holds still, three quarters drawn (design rule M7).
+  // Design exception K26: one wait for the whole wait, not a bar for the download: Sparkle's extraction and its
+  // installer's preparing follow the download with no known length, so a spinner. Drawn by Dew in the accent, not the
+  // system's grey spinner, which reads as stalled.
   final class WaitSpinner: NSView {
-    private let indicator = NSProgressIndicator()
+    static let box: CGFloat = 16
+    static let radius: CGFloat = 6.25
+    static let lineWidth: CGFloat = 2
+    /// One lap: drawn round in the first half, let go in the second.
+    static let period: CFTimeInterval = 1.6
+    private let ring = StillShapeLayer()
+    /// The accent, set by the card from its observation.
+    var accent: NSColor = .controlAccentColor { didSet { if accent != oldValue { needsLayout = true } } }
 
     var waiting = false {
       didSet {
         guard waiting != oldValue else { return }
         isHidden = !waiting
-        if waiting { indicator.startAnimation(nil) } else { indicator.stopAnimation(nil) }
+        if waiting { run() } else { ring.removeAllAnimations() }
       }
     }
 
     init() {
       super.init(frame: .zero)
-      indicator.style = .spinning
-      indicator.controlSize = .small
-      indicator.isIndeterminate = true
-      indicator.isDisplayedWhenStopped = false
-      addSubview(indicator)
+      wantsLayer = true
+      ring.fillColor = nil
+      ring.lineWidth = Self.lineWidth
+      ring.lineCap = .round
+      layer?.addSublayer(ring)
       isHidden = true
       setAccessibilityElement(true)
       setAccessibilityRole(.progressIndicator)
@@ -648,14 +664,55 @@ final class UpdateReadyCard: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    override var isFlipped: Bool { true }
+    /// Not flipped: the ring's layer has y going up, so its path runs clockwise from the top as drawn here.
+    override var isFlipped: Bool { false }
 
     override func layout() {
       super.layout()
-      let size = indicator.intrinsicContentSize
+      let s = Self.box
       let scale = window?.backingScaleFactor ?? 2
-      indicator.frame = CGRect(x: Pixel.round((bounds.width - size.width) / 2, scale: scale),
-                               y: Pixel.round((bounds.height - size.height) / 2, scale: scale), width: size.width, height: size.height)
+      ring.frame = CGRect(x: Pixel.round((bounds.width - s) / 2, scale: scale), y: Pixel.round((bounds.height - s) / 2, scale: scale),
+                          width: s, height: s)
+      let path = CGMutablePath()
+      path.addArc(center: CGPoint(x: s / 2, y: s / 2), radius: Self.radius, startAngle: .pi / 2, endAngle: .pi / 2 - 2 * .pi,
+                  clockwise: true)
+      ring.path = path
+      ring.strokeColor = accent.cgColor(in: effectiveAppearance)
+      ring.contentsScale = scale
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      needsLayout = true
+    }
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      // Started again when it's back in a window; nothing runs while it has none.
+      if waiting, window != nil { run() } else { ring.removeAllAnimations() }
+    }
+
+    private func run() {
+      ring.removeAllAnimations()
+      guard !Motion.reduceMotion, Motion.animationsAllowed else {
+        ring.strokeStart = 0
+        ring.strokeEnd = 0.75
+        return
+      }
+      ring.strokeStart = 0
+      ring.strokeEnd = 0
+      let ease = CAMediaTimingFunction(controlPoints: 0.65, 0, 0.35, 1)
+      let still = CAMediaTimingFunction(name: .linear)
+      for (key, values, curves) in [("strokeEnd", [0.0, 1, 1], [ease, still]), ("strokeStart", [0.0, 0, 1], [still, ease])] {
+        let lap = CAKeyframeAnimation(keyPath: key)
+        lap.values = values
+        lap.keyTimes = [0, 0.5, 1]
+        lap.timingFunctions = curves
+        // motion: a wait loop plays at its designed period (design rule M1: loop periods kept)
+        lap.duration = Self.period
+        lap.repeatCount = .infinity
+        ring.add(lap, forKey: key)
+      }
     }
   }
 
