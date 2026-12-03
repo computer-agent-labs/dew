@@ -13,10 +13,10 @@ index ae57e3c..bb49f97 100644
      "libcef/browser/context.cc",
 diff --git a/cef/libcef/browser/chrome/extensions/dew_extension_prompts.cc b/cef/libcef/browser/chrome/extensions/dew_extension_prompts.cc
 new file mode 100644
-index 0000000..80907cf
+index 0000000..c409c12
 --- /dev/null
 +++ b/cef/libcef/browser/chrome/extensions/dew_extension_prompts.cc
-@@ -0,0 +1,238 @@
+@@ -0,0 +1,254 @@
 +// Dew: Chrome's extension confirmations asked by the embedder (patch
 +// 0032).
 +//
@@ -30,6 +30,13 @@ index 0000000..80907cf
 +// answer is Chrome's answer. Nothing here ever answers yes by itself: a prompt
 +// the app can't ask is aborted. Without a handler, Chrome's dialogs show as in
 +// Chrome. The app looks these up with dlsym (UI thread only).
++//
++// Version 2 (dew_extension_prompts_v2): with the handler registered, Chrome
++// makes no window for an install: none to parent the install prompt of a
++// download whose page went (download_crx_util.cc, where the window it made
++// had no tab and crashed), and nothing after the install
++// (ExtensionInstallUIDesktop::OnInstallSuccess): no window, New Tab page or
++// "added" bubble. The app shows its own result.
 +//
 +// A prompt stays here until its answer is delivered: an answer is posted, and
 +// delivered only if the prompt is still here then. Withdrawing a prompt, or its
@@ -255,6 +262,15 @@ index 0000000..80907cf
 +dew_extension_prompts_v1() {
 +  return 1;
 +}
++
++// Version 2: Chrome makes no window for an install while the app's handler is
++// registered (download_crx_util.cc, extension_install_ui_desktop.cc). An app
++// that finds only v1 keeps dropping the New Tab page Chrome opens after a
++// store install.
++extern "C" __attribute__((visibility("default"))) int
++dew_extension_prompts_v2() {
++  return 2;
++}
 diff --git a/cef/libcef/browser/chrome/extensions/dew_extension_prompts.h b/cef/libcef/browser/chrome/extensions/dew_extension_prompts.h
 new file mode 100644
 index 0000000..4256b27
@@ -330,6 +346,56 @@ index 0000000..4256b27
 +}  // namespace cef
 +
 +#endif  // CEF_LIBCEF_BROWSER_CHROME_EXTENSIONS_DEW_EXTENSION_PROMPTS_H_
+diff --git a/chrome/browser/download/download_crx_util.cc b/chrome/browser/download/download_crx_util.cc
+index d6c2c8d..54d87df 100644
+--- a/chrome/browser/download/download_crx_util.cc
++++ b/chrome/browser/download/download_crx_util.cc
+@@ -10,6 +10,7 @@
+ 
+ #include "base/auto_reset.h"
+ #include "build/build_config.h"
++#include "cef/libcef/features/features.h"
+ #include "chrome/browser/extensions/browser_window_util.h"
+ #include "chrome/browser/extensions/extension_install_prompt.h"
+ #include "chrome/browser/extensions/extension_management.h"
+@@ -26,12 +27,17 @@
+ #include "extensions/common/extension.h"
+ #include "extensions/common/extension_urls.h"
+ #include "extensions/common/user_script.h"
++#include "ui/gfx/native_ui_types.h"
+ 
+ #if !BUILDFLAG(IS_ANDROID)
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
+ #endif
+ 
++#if BUILDFLAG(ENABLE_CEF)
++#include "cef/libcef/browser/chrome/extensions/dew_extension_prompts.h"
++#endif
++
+ static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
+ 
+ using content::BrowserThread;
+@@ -65,6 +71,19 @@ std::unique_ptr<ExtensionInstallPrompt> CreateExtensionInstallPrompt(
+       content::DownloadItemUtils::GetWebContents(
+           const_cast<DownloadItem*>(&download_item));
+   if (!web_contents) {
++#if BUILDFLAG(ENABLE_CEF)
++    // Dew (patch 0032 v2): the app answers install prompts and shows its own
++    // result, so no window is made for one. The store page went before its
++    // download finished (its WebContents is gone): with no window of the
++    // profile open, the window made below has no tab, and its active tab's
++    // contents are read through null.
++    if (cef::DewHasExtensionPromptHandler()) {
++      return std::make_unique<ExtensionInstallPrompt>(
++          profile, gfx::NativeWindow(),
++          std::make_unique<extensions::InstallPromptData>(
++              extensions::InstallPromptData::UNSET_PROMPT_TYPE));
++    }
++#endif
+     BrowserWindowInterface* browser =
+         extensions::browser_window_util::GetLastActiveBrowserWithProfile(
+             *profile, false);
 diff --git a/chrome/browser/extensions/extension_install_prompt.cc b/chrome/browser/extensions/extension_install_prompt.cc
 index cc38a64..236db75 100644
 --- a/chrome/browser/extensions/extension_install_prompt.cc
@@ -438,6 +504,46 @@ index cc38a64..236db75 100644
    if (show_dialog_callback_.is_null())
      show_dialog_callback_ = GetDefaultShowDialogCallback();
    // TODO(crbug.com/40625151): Use OnceCallback and eliminate the need for
+diff --git a/chrome/browser/ui/extensions/extension_install_ui_desktop.cc b/chrome/browser/ui/extensions/extension_install_ui_desktop.cc
+index ec7bb0a..d260330 100644
+--- a/chrome/browser/ui/extensions/extension_install_ui_desktop.cc
++++ b/chrome/browser/ui/extensions/extension_install_ui_desktop.cc
+@@ -12,6 +12,7 @@
+ #include "base/scoped_observation.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "build/build_config.h"
++#include "cef/libcef/features/features.h"
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/infobars/browser_infobar_manager.h"
+ #include "chrome/browser/infobars/infobar_features.h"
+@@ -60,6 +61,10 @@
+ #include "chrome/common/url_constants.h"
+ #endif
+ 
++#if BUILDFLAG(ENABLE_CEF)
++#include "cef/libcef/browser/chrome/extensions/dew_extension_prompts.h"
++#endif
++
+ using content::BrowserThread;
+ using content::WebContents;
+ using extensions::Extension;
+@@ -120,6 +125,16 @@ void ExtensionInstallUIDesktop::OnInstallSuccess(
+     return;
+   }
+ 
++#if BUILDFLAG(ENABLE_CEF)
++  // Dew (patch 0032 v2): the app confirmed the install and shows its own
++  // result. Chrome makes no window, New Tab page or "added" bubble for it
++  // (with none of the profile's pages open it would open a window with a New
++  // Tab page just to anchor the bubble).
++  if (cef::DewHasExtensionPromptHandler()) {
++    return;
++  }
++#endif
++
+   if (!profile()) {
+     // TODO(zelidrag): Figure out what exact conditions cause crash
+     // http://crbug.com/40293301 and write browser test to cover it.
 diff --git a/chrome/browser/ui/extensions/extension_uninstall_dialog_impl.cc b/chrome/browser/ui/extensions/extension_uninstall_dialog_impl.cc
 index a31c608..dbfb58c 100644
 --- a/chrome/browser/ui/extensions/extension_uninstall_dialog_impl.cc
