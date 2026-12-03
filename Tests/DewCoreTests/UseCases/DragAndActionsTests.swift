@@ -1373,7 +1373,8 @@ final class BrowserActionsTests: XCTestCase {
   }
 
   /// The split screen shown is the current workspace's: the last Side page of another workspace going, or its unused
-  /// Side New Page pruned as the window leaves, doesn't close it.
+  /// Side New Page pruned as the window leaves, doesn't close it. Nor does a last Side page going close a right panel
+  /// showing something else.
   func testAnotherWorkspacesLastSidePageGoingLeavesTheSplitScreenOpen() {
     let other = Fixture.workspace("Other", in: library)
     let theirs = actions.createTab(in: other, url: URL(string: "https://theirs.com")!, displayInSideView: true)!
@@ -1392,6 +1393,13 @@ final class BrowserActionsTests: XCTestCase {
     actions.goToWorkspace(ws)
     XCTAssertNil(fresh.workspace)
     XCTAssertEqual(effects.splitScreenOpen, true)
+
+    // This workspace's last Side page marked as done while the right panel shows Dew Agent: Dew Agent stays out.
+    effects.restoreRightPanel(RightPanelShown(showing: true, view: .assistant))
+    XCTAssertTrue(ws.secondaryTab === mine)
+    actions.removeTab(mine)
+    XCTAssertNil(ws.secondaryTab)
+    XCTAssertEqual(effects.panel, RightPanelShown(showing: true, view: .assistant))
   }
 
   /// A Side New Page takes the right panel from Dew Agent: given up, Dew Agent is back, and the Side page that was there is

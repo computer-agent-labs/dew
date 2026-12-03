@@ -472,11 +472,9 @@ extension BrowserActions {
     let shownRoot = shown.map { $0.parent ?? $0 }
     let sequence = roots.filter { $0 !== shownRoot } + (shownRoot.map { [$0] } ?? [])
     if roots.contains(where: { source.liveState.selection.contains($0) }) { source.liveState.selection = [] }
-    // The page shown is in the folder: the nearest page outside it takes its pane first, as a page's move with its
-    // subpages does, so no other page of the folder is shown on the way.
-    if !inPlace, let shown {
-      showNearestPage(staying: { !moving.contains(ObjectIdentifier($0.parent ?? $0)) }, from: shown, in: source)
-    }
+    // The page shown is in the folder: the nearest page outside it takes its pane first, as when it's marked as done
+    // (`goToSubsequentTabAfterRemoving`), so no other page of the folder is shown on the way.
+    if !inPlace, let shown { goToSubsequentTabAfterRemoving(shown, action: .move(follows: false), leaving: order) }
 
     // The folder itself, first: it never shows in the source again while its pages go (nor goes with an incognito
     // workspace that closes once its last page has left).

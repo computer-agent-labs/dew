@@ -164,50 +164,6 @@ final class SubtabUseCaseTests: XCTestCase {
 }
 
 @MainActor
-final class TabRemovalSelectionTests: XCTestCase {
-  private var workspace: Workspace!
-  private var library: BrowserLibrary!
-
-  override func setUp() async throws {
-    library = Fixture.library()
-    workspace = Fixture.workspace("W", in: library)
-  }
-
-  @discardableResult
-  private func tab(_ host: String, parent: BrowserTab? = nil) -> BrowserTab {
-    Fixture.tab("https://\(host)", in: workspace, parent: parent)
-  }
-
-  func testTopLevel_lastTab_isLast() {
-    tab("a"); let b = tab("b")
-    XCTAssertTrue(TabRemovalSelection.removedTabIsLast(b, in: workspace))
-  }
-
-  func testTopLevel_notLastTab_isNotLast() {
-    let a = tab("a"); tab("b")
-    XCTAssertFalse(TabRemovalSelection.removedTabIsLast(a, in: workspace))
-  }
-
-  func testSubtab_lastChild_isLast() {
-    let a = tab("a"); tab("a1", parent: a); let a2 = tab("a2", parent: a)
-    XCTAssertTrue(TabRemovalSelection.removedTabIsLast(a2, in: workspace))
-  }
-
-  func testSubtab_notLastChild_isNotLast() {
-    let a = tab("a"); let a1 = tab("a1", parent: a); tab("a2", parent: a)
-    XCTAssertFalse(TabRemovalSelection.removedTabIsLast(a1, in: workspace))
-  }
-
-  func testTopLevel_withCollapsedTrailingChildren_isLast() {
-    tab("a"); let b = tab("b"); tab("b1", parent: b); tab("b2", parent: b)
-    b.collapseChildren = true
-    XCTAssertTrue(TabRemovalSelection.removedTabIsLast(b, in: workspace))
-    b.collapseChildren = false
-    XCTAssertFalse(TabRemovalSelection.removedTabIsLast(b, in: workspace))
-  }
-}
-
-@MainActor
 final class TabRemovalUseCaseTests: XCTestCase {
   private var workspace: Workspace!
   private var library: BrowserLibrary!

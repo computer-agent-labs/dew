@@ -315,6 +315,12 @@ final class WorkspaceOverviewTests: XCTestCase {
     effects.performUndo()
     XCTAssertTrue(home.primaryTab === a1)
     XCTAssertTrue(library.currentWorkspace === home)
+
+    // A subpage moved on its own, the last of its family, a page after it: its page takes the pane, as when it's marked
+    // as done.
+    tab("c")
+    actions.moveTab(a1, to: work, inPlace: true)
+    XCTAssertTrue(home.primaryTab === a, "not \(String(describing: home.primaryTab?.title))")
   }
 
   func testAPaneGivenAwayInPlaceSkipsThePagesAClosedFolderHides() {
@@ -326,8 +332,21 @@ final class WorkspaceOverviewTests: XCTestCase {
     actions.goToTab(a)
     actions.moveTab(a, to: work, inPlace: true)
     XCTAssertTrue(home.primaryTab === c, "the next page that shows, not the one its closed folder hides")
+    // Nothing else in sight is left: the hidden page, or an empty pane (`hiddenPageTakesPane`); marked as done alike.
     actions.moveTab(c, to: work, inPlace: true)
-    XCTAssertTrue(home.primaryTab === hidden, "nothing else is left: the hidden page rather than an empty pane")
+    XCTAssertTrue(home.primaryTab === (BrowserActions.hiddenPageTakesPane ? hidden : nil), "\(String(describing: home.primaryTab?.title))")
+    effects.performUndo()
+    XCTAssertTrue(home.primaryTab === c)
+    actions.removeTab(c)
+    XCTAssertTrue(home.primaryTab === (BrowserActions.hiddenPageTakesPane ? hidden : nil), "\(String(describing: home.primaryTab?.title))")
+
+    // A subpage a collapsed page hides, the page before the one moved: the collapsed page, not its hidden subpage.
+    let other = Fixture.workspace("Other", in: library)
+    let x = tab("x", in: other); tab("x1", in: other, parent: x); let m = tab("m", in: other)
+    x.collapseChildren = true
+    actions.setPrimary(m, in: other)
+    actions.moveTab(m, to: work, inPlace: true)
+    XCTAssertTrue(other.primaryTab === x, "not \(String(describing: other.primaryTab?.title))")
   }
 
   func testASidePageMovedInPlaceLeavesAnotherWorkspacesSplitScreenAlone() {

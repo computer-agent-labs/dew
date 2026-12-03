@@ -263,8 +263,8 @@ final class AttachedSidePageTests: XCTestCase {
     XCTAssertNil(away.workspace!.liveState.beforePair)
   }
 
-  /// The pair's side page closed while it shows: its split screen closes with it, and no loose side page goes beside the
-  /// main page, which has no pair now.
+  /// The pair's side page closed, or moved from the Workspaces sheet, while it shows: its split screen closes with it,
+  /// and no loose side page goes beside the main page, which has no pair now. The same when the pair's main page moves.
   func testClosingAShownPairsSidePageClosesItsSplitScreen() {
     let docs = page("docs"), notes = page("notes", side: true)
     _ = page("other", side: true)
@@ -287,6 +287,27 @@ final class AttachedSidePageTests: XCTestCase {
     XCTAssertTrue(actions.removeTab(memo))
     XCTAssertTrue(library.currentWorkspace === ws && ws.primaryTab === docs)
     XCTAssertNil(ws.secondaryTab)
+    XCTAssertFalse(effects.isSplitScreenOpen)
+
+    // Moved to another workspace from the Workspaces sheet: the same.
+    let card = page("card", side: true)
+    actions.attach(card, to: docs)
+    actions.goToTab(docs)
+    XCTAssertTrue(ws.secondaryTab === card && effects.isSplitScreenOpen)
+    actions.moveTab(card, to: Fixture.workspace("Elsewhere", in: library), inPlace: true)
+    XCTAssertTrue(ws.primaryTab === docs)
+    XCTAssertNil(ws.secondaryTab, "Other isn't put beside Docs")
+    XCTAssertFalse(effects.isSplitScreenOpen)
+
+    // The pair's main page moved from the Workspaces sheet: Side lets go of its page, which stays here, and the split
+    // screen closes, as when the main page is closed.
+    let brief = page("brief"), clip = page("clip", side: true)
+    actions.attach(clip, to: docs)
+    actions.goToTab(docs)
+    XCTAssertTrue(ws.secondaryTab === clip && effects.isSplitScreenOpen)
+    actions.moveTab(docs, to: Fixture.workspace("Further", in: library), inPlace: true)
+    XCTAssertTrue(clip.workspace === ws && ws.primaryTab === brief)
+    XCTAssertFalse(ws.secondaryTab === clip, "Side lets go of Clip, not \(ws.secondaryTab?.title ?? "none")")
     XCTAssertFalse(effects.isSplitScreenOpen)
   }
 

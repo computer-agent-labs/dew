@@ -2098,7 +2098,7 @@ final class FolderLayoutTests: XCTestCase {
 
   /// The page shown is in the folder: the workspace shows the nearest page outside it, the folder's other pages are
   /// never shown on the way (they'd wake), and the target keeps the folder's order. Undo shows that page again.
-  func testMovingTheFolderOfThePageShownShowsAPageOutsideItAndUndoShowsItAgain() {
+  func testMovingTheFolderOfThePageShownShowsAPageOutsideItAndUndoShowsItAgain() throws {
     let x = tab("x"); let a = tab("a"); let b = tab("b"); let c = tab("c"); let y = tab("y")
     let f = folder("F")
     put(a, in: f); put(b, in: f); put(c, in: f)
@@ -2129,6 +2129,15 @@ final class FolderLayoutTests: XCTestCase {
     undoOnce()
     XCTAssertTrue(a.workspace === ws)
     XCTAssertTrue(other.primaryTab === o, "the other workspace shows its own page again: \(String(describing: other.primaryTab?.title))")
+
+    // The page shown is an unused New Page of the folder: it goes as one left behind does, not with the folder.
+    actions.goToWorkspace(ws)
+    let fresh = try XCTUnwrap(actions.newPage(in: f, openCommandBar: false))
+    XCTAssertTrue(ws.primaryTab === fresh)
+    XCTAssertTrue(actions.moveFolder(f, to: other))
+    XCTAssertTrue(fresh.liveState.pendingDeletion, "removed")
+    XCTAssertFalse(other.tabs.contains { $0 === fresh })
+    XCTAssertTrue(ws.primaryTab === x || ws.primaryTab === y, "a page outside the folder: \(String(describing: ws.primaryTab?.title))")
   }
 
   /// The page shown has subpages, or is one, and leaves with them: its folder moved, or the page with its subpages. The

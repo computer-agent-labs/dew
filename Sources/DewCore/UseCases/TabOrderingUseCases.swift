@@ -50,28 +50,6 @@ public enum PinnedTabOrdering {
   }
 }
 
-/// Focus decision after closing a tab.
-@MainActor
-public enum TabRemovalSelection {
-  /// Whether `tab` is the last in its relevant list (siblings for a subtab; primary/secondary list
-  /// otherwise, accounting for a collapsed trailing subtree). Last ⇒ focus the previous tab; else the next.
-  public static func removedTabIsLast(_ tab: BrowserTab, in workspace: Workspace) -> Bool {
-    let primary = !tab.displayInSideView
-    if let parent = tab.parent {
-      let childTabs = workspace.tabsArray.filter { $0.parent == parent }
-      return childTabs.last == tab
-    } else {
-      let tabsArray = primary ? workspace.primaryTabs : workspace.secondaryTabs
-      var isLast = tabsArray.last == tab
-      let children = tab.childTabs.filter { !$0.liveState.pendingDeletion }
-      if tab.collapseChildren && !children.isEmpty {
-        isLast = tabsArray.dropLast(children.count).last == tab
-      }
-      return isLast
-    }
-  }
-}
-
 /// Ordered subtree capture and undo reinsertion math for "Mark as done".
 @MainActor
 public enum TabRemovalUseCase {
