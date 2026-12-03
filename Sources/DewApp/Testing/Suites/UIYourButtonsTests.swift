@@ -1747,13 +1747,14 @@ extension UISuites {
       try await ctx.waitUntil("the \u{2026} at the narrowest", timeout: 3) { frame("sidebar.bottom.more") != nil }
       await ctx.sleep(0.4)
       let tiles = E2EViewFrames.ids(prefix: "sidebar.bottomWorkspace.tile.", in: w).compactMap { frame($0) }.sorted { $0.minX < $1.minX }
-      ctx.expect(tiles.count == 3 && zip(tiles, tiles.dropFirst()).allSatisfy { $1.minX >= $0.maxX - 0.5 },
-                 "the narrowest row's workspace tiles apart", "\(tiles)")
-      // The recent workspace, Dew's own and the "…" all between the corners (closer together, as they don't fit at rest).
+      // The recent workspace gives way there (beside the "…" Dew's own tiles wouldn't stay apart).
+      ctx.expect(tiles.count == 2 && zip(tiles, tiles.dropFirst()).allSatisfy { $1.minX >= $0.maxX - 0.5 } && frame(recentID) == nil,
+                 "the narrowest row's workspace tiles apart, without the recent workspace", "\(tiles)")
+      // Dew's own and the "…" all between the corners (closer together, as they don't fit at rest).
       let leftCorner = try ctx.unwrap(frame("sidebar.allWorkspaces"), "All workspaces at the narrowest")
       let rightCorner = try ctx.unwrap(frame("sidebar.create"), "New at the narrowest")
-      let narrowRow = [recentID, "sidebar.bottom.more"].compactMap { frame($0) }
-      ctx.expect(narrowRow.count == 2 && narrowRow.allSatisfy { $0.minX >= leftCorner.maxX - 0.5 && $0.maxX <= rightCorner.minX + 0.5 },
+      let narrowRow = tiles + ["sidebar.bottom.more"].compactMap { frame($0) }
+      ctx.expect(narrowRow.count == 3 && narrowRow.allSatisfy { $0.minX >= leftCorner.maxX - 0.5 && $0.maxX <= rightCorner.minX + 0.5 },
                  "the narrowest row between the corners", "\(narrowRow) \(leftCorner) \(rightCorner)")
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "sidebar-rows-narrow")
       if let space = app.preferences.buttonLayout.items(.sidebarBottom).first(where: \.isSpace) {

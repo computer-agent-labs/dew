@@ -164,7 +164,7 @@ struct ButtonFold: Identifiable {
   var id: Int { folded.count * 2 + (compactDewAgent ? 1 : 0) }
 
   /// The most buttons first. `dewAgentWords` (the sidebar's row, where Ask Dew says its name): each fold with Ask Dew
-  /// shown comes with its words, then with its glyph, before one more button folds (the narrowest sidebar keeps Ask Dew
+  /// shown comes with its words, then with its glyph, before one more button folds (a `TopBar.wholeRowWidth` sidebar keeps Ask Dew
   /// and Lazy Search whole).
   static func variants(_ items: [ButtonLayout.Item], dewAgentWords: Bool = false) -> [ButtonFold] {
     var out: [ButtonFold] = []

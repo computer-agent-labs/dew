@@ -6,8 +6,8 @@ import XCTest
 final class FavoriteGridTests: XCTestCase {
   /// The grid at the default sidebar width (315 pt): the pills' edges, 247 pt apart.
   let wide: CGFloat = 247
-  /// At the narrowest sidebar (210 pt).
-  let narrow: CGFloat = 142
+  /// At the narrowest sidebar (180 pt).
+  let narrow: CGFloat = 112
 
   func testFourShareOneRowAndFiveGoBackToRowsOfThree() {
     XCTAssertEqual((1...6).map { FavoriteGrid.columns(places: $0, width: wide) }, [3, 3, 3, 4, 3, 3])
@@ -105,9 +105,9 @@ final class FavoriteGridTests: XCTestCase {
     XCTAssertEqual(frames[0].width, 49.5, accuracy: 0.001)
     XCTAssertEqual(FavoriteGrid.place(at: CGPoint(x: frames[4].midX, y: frames[4].midY), places: 6, width: 107), 4)
     XCTAssertNil(FavoriteGrid.place(at: CGPoint(x: frames[0].midX, y: -3), places: 6, width: 107))
-    // The report's sidebar, about 152 pt (an 84 pt grid): one column, the whole row.
-    XCTAssertEqual((0..<6).filter { FavoriteGrid.isShown(place: $0, places: 6, width: 84) }, [0, 3])
-    XCTAssertEqual(FavoriteGrid.frames(places: 6, width: 84)[0], CGRect(x: 0, y: 0, width: 84, height: FavoriteGrid.tileHeight))
+    // About a 132 pt sidebar (a 64 pt grid): one column, the whole row.
+    XCTAssertEqual((0..<6).filter { FavoriteGrid.isShown(place: $0, places: 6, width: 64) }, [0, 3])
+    XCTAssertEqual(FavoriteGrid.frames(places: 6, width: 64)[0], CGRect(x: 0, y: 0, width: 64, height: FavoriteGrid.tileHeight))
   }
 
   /// The "+" takes a free place in the favorites' last row, with five too:

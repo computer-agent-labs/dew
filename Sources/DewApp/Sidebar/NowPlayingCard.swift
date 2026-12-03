@@ -299,9 +299,11 @@ final class NowPlayingCard: NSView {
     let inner = bounds.insetBy(dx: Self.sideInset, dy: 0)
     // The row both sizes have, 6 pt over the card's bottom: five places, play / pause in the card's middle.
     let rowY = bounds.height - 6 - Self.controlsRowHeight
-    let gap = max(0, (inner.width - 5 * Self.controlWidth) / 4)
+    // In the narrowest sidebar beside the workspace column the five places narrow to share the card's width.
+    let width = min(Self.controlWidth, inner.width / 5)
+    let gap = max(0, (inner.width - 5 * width) / 4)
     func place(_ k: Int) -> CGRect {
-      CGRect(x: inner.minX + CGFloat(k) * (Self.controlWidth + gap), y: rowY + (Self.controlsRowHeight - 24) / 2, width: Self.controlWidth, height: 24)
+      CGRect(x: inner.minX + CGFloat(k) * (width + gap), y: rowY + (Self.controlsRowHeight - 24) / 2, width: width, height: 24)
     }
     put(restIcon, place(0))
     put(firstControl, place(0))

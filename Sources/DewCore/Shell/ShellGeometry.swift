@@ -24,7 +24,7 @@ import CoreGraphics
 public struct ShellGeometry: Equatable, Sendable {
   public struct Input: Equatable, Sendable {
     public var windowSize: CGSize
-    /// Saved sidebar width (210…350).
+    /// Saved sidebar width (180…350).
     public var sidebarWidth: CGFloat
     /// Sidebar docked (pushes content) vs floating (a panel over the page).
     public var sidebarDocked: Bool

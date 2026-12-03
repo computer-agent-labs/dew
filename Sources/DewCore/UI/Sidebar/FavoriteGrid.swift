@@ -17,7 +17,7 @@ public enum FavoriteGrid {
   /// The grid at the narrowest sidebar: the sidebar less its workspace column (44 pt) and three 8 pt margins
   /// (`SidebarView`).
   public static let narrowestWidth: CGFloat = Metrics.sidebarMinWidth - Metrics.workspaceTilePitch - 3 * 8
-  /// The narrowest a tile gets: in a row of three at the narrowest sidebar (42 pt).
+  /// The narrowest a tile gets: in a row of three at the narrowest sidebar (32 pt).
   public static let minTileWidth: CGFloat = tileWidth(columns: 3, width: narrowestWidth)
 
   /// Between the columns: `rowSpacing`, in rows of three or four, so every gap in the grid is the same; the tiles share

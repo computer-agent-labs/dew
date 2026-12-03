@@ -8,7 +8,7 @@ import Observation
 /// "keep the floating sidebar open while dragging" rule.
 ///
 /// Sidebar states:
-/// - **A. Docked**: `leftPanelFloatingEnabled == false`, `leftPanelWidth ∈ [210, 350]` (content is inset).
+/// - **A. Docked**: `leftPanelFloatingEnabled == false`, `leftPanelWidth ∈ [180, 350]` (content is inset).
 /// - **B. Floating, hidden**: `leftPanelFloatingEnabled == true`, `leftPanelWidth == 0` (edge-hover reveals it).
 /// - **C. Floating, shown**: `leftPanelFloatingEnabled == true`, `leftPanelWidth == savedLeftPanelWidth`
 ///   (sidebar overlays the page; the page is not resized).
@@ -25,7 +25,7 @@ public final class LayoutState {
   // MARK: - Metrics
 
   /// Narrowest visible sidebar. Anything below collapses to 0 (hidden, floating).
-  public static let minLeftPanelWidth: CGFloat = 210
+  public static let minLeftPanelWidth: CGFloat = 180
   /// Widest sidebar; larger widths are clamped (drags rubber-band past it, see `rubberBandedWidth`).
   public static let maxLeftPanelWidth: CGFloat = 350
   /// Width used before the user ever resized the sidebar (0.9 × max = 315).
@@ -135,16 +135,16 @@ public final class LayoutState {
 
   private var storedLeftPanelWidth: CGFloat
 
-  /// Current sidebar width. 0 = hidden; ≥ 210 = shown.
+  /// Current sidebar width. 0 = hidden; ≥ 180 = shown.
   ///
-  /// Setting it clamps to 350; anything below 210 snaps to 0 **and forces
+  /// Setting it clamps to 350; anything below 180 snaps to 0 **and forces
   /// `leftPanelFloatingEnabled = true`** (hiding a docked sidebar turns it into the hover-reveal one).
   public var leftPanelWidth: CGFloat {
     get { storedLeftPanelWidth }
     set { applyLeftPanelWidth(newValue) }
   }
 
-  /// `leftPanelWidth ≥ 210`. Setting `true` restores `savedLeftPanelWidth`, `false` sets the width to 0.
+  /// `leftPanelWidth ≥ 180`. Setting `true` restores `savedLeftPanelWidth`, `false` sets the width to 0.
   /// Setting the current value is a no-op.
   public var showLeftPanel: Bool {
     get { storedLeftPanelWidth >= Self.minLeftPanelWidth }

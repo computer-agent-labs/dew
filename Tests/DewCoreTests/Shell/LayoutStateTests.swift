@@ -28,6 +28,11 @@ final class LayoutStateTests: ShellTestCase {
     let state = makeLayout()
     state.leftPanelWidth = LayoutState.minLeftPanelWidth
     XCTAssertEqual(state.leftPanelWidth, LayoutState.minLeftPanelWidth)
+    // Letting go of a resize drag at 180 pt keeps the sidebar open there; 179 pt hides it.
+    state.leftPanelWidth = 180
+    XCTAssertEqual(state.leftPanelWidth, 180)
+    state.leftPanelWidth = 179
+    XCTAssertEqual(state.leftPanelWidth, 0)
   }
 
   /// The walkthrough is always complete in Dew.

@@ -493,7 +493,7 @@ final class ButtonCluster: NSView {
   /// hidden.
   /// Set from the owner's layout: it reads again and lays itself out, without asking the owner for another layout.
   var editable = true { didSet { if editable != oldValue { refresh(animation: nil, notify: false) } } }
-  /// Narrower than the narrowest sidebar, the sidebar's row hides what has no room, with no "…".
+  /// Narrower than `TopBar.wholeRowWidth`, the sidebar's row hides what has no room, with no "…".
   var showsOverflow = true { didSet { if showsOverflow != oldValue { needsLayout = true } } }
   /// A local page whose project button folded into this "…" (`SidebarRowFold`, the side page's beside a right sidebar's
   /// row): the "…" shows for it alone too, its list has its row first, and `openProject` opens its card from the "…".

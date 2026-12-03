@@ -81,7 +81,7 @@ extension UISuites {
         app.preferences.buttonLayout = buttons
       }
       @MainActor func frame(_ id: String) -> NSRect? { E2EViewFrames.frame(id, in: w) }
-      for width in [LayoutState.minLeftPanelWidth, 240, Metrics.sidebarDefaultWidth] {
+      for width in [TopBar.wholeRowWidth, 240, Metrics.sidebarDefaultWidth] {
         app.layout.leftPanelWidth = width
         try await ctx.waitUntil("the sidebar is \(Int(width)) pt", timeout: 3) {
           frame("sidebar").map { abs($0.maxX - width) < 0.5 } == true && frame("topbar.lazySearch") != nil
@@ -105,7 +105,7 @@ extension UISuites {
     // The list's rows keep the heights they were given: empty Quick's line, which wraps to the list's width, takes its
     // height at each width of a drag of the sidebar's edge (`TabListController.tableWidthChanged`). The drag's frames
     // set the live width as the edge's drag does, one width a frame, then the release springs to the last one.
-    s.test("sidebar: empty Quick's line keeps its whole text, with no gap under it, through a drag of the sidebar's edge 350 → 210 → 350 pt",
+    s.test("sidebar: empty Quick's line keeps its whole text, with no gap under it, through a drag of the sidebar's edge 350 → 180 → 350 pt",
            requires: [.shellDriver]) { ctx in
       let (d, w) = try await ctx.shell()
       // Empty Quick says what it's for with the Pinned section on (the reference sidebar).
@@ -150,19 +150,19 @@ extension UISuites {
         if abs(now.row - now.text) >= 0.5 { wrong.append("\(x) pt (table \(Int(now.table))): row \(now.row), text \(now.text)") }
       }
       ctx.log("text heights across the drag: \(heights.sorted())")
-      ctx.expect(heights.count >= 2, "the line takes another number of lines somewhere across 210–350 pt", "\(heights.sorted())")
+      ctx.expect(heights.count >= 2, "the line takes another number of lines somewhere across 180–350 pt", "\(heights.sorted())")
       ctx.expect(wrong.isEmpty, "at every width of the drag its row fits its text", wrong.prefix(8).joined(separator: "; "))
 
       // Let go narrow: the release springs the sidebar to its width, and the row follows it there.
       app.layout.leftPanelWidth = LayoutState.maxLeftPanelWidth
       app.sidebar.liveResizeWidth = nil
       withAppAnimation(.interactiveSpring(dampingFraction: 0.5)) { app.layout.leftPanelWidth = LayoutState.minLeftPanelWidth }
-      try await ctx.waitUntil("the sidebar sprang to 210 pt", timeout: 3) {
+      try await ctx.waitUntil("the sidebar sprang to 180 pt", timeout: 3) {
         E2EViewFrames.frame("sidebar", in: w).map { abs($0.maxX - LayoutState.minLeftPanelWidth) < 0.5 } == true
       }
       await ctx.sleep(0.5)
-      let end = try ctx.unwrap(line(), "empty Quick's line at 210 pt")
-      ctx.expect(abs(end.row - end.text) < 0.5, "after the release at 210 pt its row fits its text", "row \(end.row), text \(end.text)")
+      let end = try ctx.unwrap(line(), "empty Quick's line at 180 pt")
+      ctx.expect(abs(end.row - end.text) < 0.5, "after the release at 180 pt its row fits its text", "row \(end.row), text \(end.text)")
       _ = ctx.capture(w, "quick-empty-narrow")
     }
 
@@ -214,7 +214,7 @@ extension UISuites {
       _ = ctx.capture(w, "bottom-update-card")
       // Restart's answers in the card (`ReadyUpdateFlow`): the same frame, the words and the button (or a spinner in its
       // place) swapped.
-      ctx.onCleanup { app.services.updateCardState = .ready }
+      ctx.onCleanup { app.updateCardState = .ready }
       let cardView = { (E2EViewFrames.taggedView("sidebar.updateReady", in: w)?.superview as? UpdateReadyCard) }
       let states: [(UpdateCardState, String, String)] = [
         (.restarting, "Restarting…", "sidebar.updateReady.spinner"),
@@ -226,7 +226,7 @@ extension UISuites {
         (.ready, "Update ready", "sidebar.updateReady.restart"),
       ]
       for (state, words, control) in states {
-        app.services.updateCardState = state
+        app.updateCardState = state
         try await ctx.waitUntil("the card shows \(words)", timeout: 3) {
           cardView()?.state == state && E2EViewFrames.frame(control, in: w) != nil
         }
@@ -259,13 +259,13 @@ extension UISuites {
       app.readyUpdateVersion = nil
       try await ctx.waitUntil("the card went", timeout: 3) { E2EViewFrames.frame("sidebar.updateReady", in: w) == nil }
       // Check for updates' answer with no update ready: the card shows for it, in the same place, and goes with it.
-      app.services.updateCardState = .upToDate(version: "9.9.9")
+      app.updateCardState = .upToDate(version: "9.9.9")
       try await ctx.waitUntil("the up-to-date card shows with no update ready", timeout: 3) {
         E2EViewFrames.frame("sidebar.updateReady.upToDate", in: w) != nil
       }
       let answer = try ctx.unwrap(E2EViewFrames.frame("sidebar.updateReady", in: w), "up-to-date card")
       ctx.expect(answer == card, "the answer takes the update card's place", "\(answer) vs \(card)")
-      app.services.updateCardState = .ready
+      app.updateCardState = .ready
       try await ctx.waitUntil("the answer went", timeout: 3) { E2EViewFrames.frame("sidebar.updateReady", in: w) == nil }
       // A crash note holds the card place over Update ready; while Check for updates' answer is brought into sight, the
       // update card takes it.
@@ -293,7 +293,7 @@ extension UISuites {
       try await ctx.waitUntil("the sidebar is hidden", timeout: 3) { !app.layout.sidebarVisible }
       let reveal = UpdateCardReveal(services: app.services)
       reveal.appIsActive = { true }
-      app.services.updateCardState = .checking
+      app.updateCardState = .checking
       reveal.cardChanged(to: .checking)
       reveal.reveal()
       try await ctx.waitUntil("the hidden sidebar is held out with Checking…", timeout: 3) {
@@ -302,11 +302,11 @@ extension UISuites {
       // A slow check: Checking… past the 5 s keeps it out until the answer.
       await ctx.sleep(6)
       ctx.expect(app.layout.updateHoldsSidebar && app.services.updateCardAnswering, "Checking… for 6 s keeps the sidebar held out")
-      app.services.updateCardState = .upToDate(version: "9.9.9")
+      app.updateCardState = .upToDate(version: "9.9.9")
       reveal.cardChanged(to: .upToDate(version: "9.9.9"))
       await ctx.sleep(4)
       ctx.expect(app.layout.updateHoldsSidebar, "the answer holds it out for the full time (4 s after it)")
-      app.services.updateCardState = .ready
+      app.updateCardState = .ready
       reveal.cardChanged(to: .ready)
       try await ctx.waitUntil("the sidebar is let go 5 s after the answer", timeout: 3) { !app.layout.updateHoldsSidebar }
       ctx.expect(!app.layout.sidebarVisible, "the hidden sidebar goes back")

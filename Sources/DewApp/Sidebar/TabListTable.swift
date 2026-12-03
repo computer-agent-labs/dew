@@ -1828,7 +1828,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// they were given (no automatic row heights). When a table's width changes (the sidebar's edge dragged, its width
   /// set), its empty and lock drop areas whose height at the new width isn't the one the table has take it, at once,
   /// without animation. Only those rows, only when their height changed: their text takes another number of lines at a
-  /// few widths across 210–350 pt, and every other frame of a drag notes nothing. Hiding the sidebar doesn't change its
+  /// few widths across 180–350 pt, and every other frame of a drag notes nothing. Hiding the sidebar doesn't change its
   /// width (`ShellGeometry` moves it past the window's edge at its width).
   func tableWidthChanged(_ table: NSTableView) {
     // In the middle of a row change the table's rows aren't the controller's yet: the change measures its rows itself.

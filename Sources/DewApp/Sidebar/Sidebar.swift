@@ -1066,6 +1066,16 @@ final class Sidebar: NSView {
     }
     // Still more than fit (Dew's own never fold): the spaces give up their room first.
     if group.count + (folded.isEmpty ? 0 : 1) > fits { group.removeAll { $0.view == nil } }
+    // Still too many for their 28 pt tiles to stay apart (a "…" beside Dew's own at the narrowest sidebar): the recent
+    // workspace gives way.
+    let tile = WorkspaceRowSlots.cell
+    if group.count + (folded.isEmpty ? 0 : 1) > 2,
+       (room - side) / CGFloat(group.count + (folded.isEmpty ? 0 : 1) - 1) < tile + 1,
+       let recent = group.firstIndex(where: { $0.item == .builtIn(.recentWorkspace) }) {
+      group[recent].view?.isHidden = true
+      group.remove(at: recent)
+      group = trimmed(group)
+    }
     bottomButtons.setFolded(folded)
     let count = CGFloat(group.count + (folded.isEmpty ? 0 : 1))
     // Dew's own never fold: at the narrowest sidebar they and the "…" step closer (their 28 pt tiles still apart) so the

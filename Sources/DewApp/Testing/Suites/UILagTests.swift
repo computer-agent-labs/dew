@@ -153,7 +153,7 @@ extension UISuites {
       await ctx.sleep(1.0)
       try await ask()
       let focused = b.view.convert(b.view.bounds, to: nil)
-      // Inside where the sidebar would be at any width (210–350 pt).
+      // Inside where the sidebar would be at any width (180–350 pt).
       await E2EInput.click(at: NSPoint(x: max(focused.minX + 20, 100), y: focused.midY), in: w)
       try await ctx.waitUntil("with the sidebar hidden, a click where it would be answers the question", timeout: 3) { !asked() }
       ctx.expectEqual(d.e2eCurrentWorkspaceID(), asking.ws, "still on the page's workspace")

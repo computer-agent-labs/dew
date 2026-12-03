@@ -2247,7 +2247,7 @@ enum UIScenarios {
         // columns that no longer fit hide and the rest grow to fill the row; the top bar's clean-up and Lazy Search
         // hide, the stoplights and the toggle push the page's row along (`sidebarresizing-w<width>.png` on the way down).
         DemoContent.seedFavorites(app: app, count: 6)
-        for width: CGFloat in [210, 200, 175, 152, 125, 100, 60, 20] {
+        for width: CGFloat in [180, 175, 160, 152, 125, 100, 60, 20] {
           app.sidebar.liveResizeWidth = width
           try? await Task.sleep(for: .milliseconds(400))
           WindowSnapshot.write(window: window, to: UIScenarios.snapshotDir.appendingPathComponent("sidebarresizing-w\(Int(width)).png"))

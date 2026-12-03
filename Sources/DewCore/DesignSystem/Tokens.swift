@@ -11,7 +11,7 @@ public enum Metrics {
   public static let appCornerRadius: CGFloat = 8
 
   // MARK: Sidebar
-  public static let sidebarMinWidth: CGFloat = 210
+  public static let sidebarMinWidth: CGFloat = 180
   public static let sidebarMaxWidth: CGFloat = 350
   /// 0.9 × max.
   public static let sidebarDefaultWidth: CGFloat = 315
@@ -26,7 +26,7 @@ public enum Metrics {
   public static let topBarSymbolSize: CGFloat = 16
   /// Ask Dew in the sidebar's row: "Ask Dew" on a raised glass key, 24 pt tall in the
   /// row's 28, at the Lazy Search highlighted row's radius 8; 10 pt either side of the words, 7 either side of the glyph
-  /// it shows instead where the row is too narrow for them (the narrowest sidebar). Tips ring the key, not the 28 pt.
+  /// it shows instead where the row is too narrow for them (a 210 pt sidebar or narrower). Tips ring the key, not the 28 pt.
   public static let dewAgentKeyHeight: CGFloat = 24
   public static let dewAgentKeyCornerRadius: CGFloat = 8
   public static let dewAgentKeyWordsInset: CGFloat = 10

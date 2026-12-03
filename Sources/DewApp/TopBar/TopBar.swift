@@ -812,15 +812,19 @@ final class TopBar: NSView {
   }
 
   /// Between the sidebar toggle and the sidebar's row over a sidebar (`HStack(spacing: 10)`): one gap after the toggle,
-  /// the row's spacer inside the row's own stack, so Ask Dew and Lazy Search fit whole in the narrowest sidebar.
+  /// the row's spacer inside the row's own stack, so Ask Dew and Lazy Search fit whole in a `wholeRowWidth` sidebar.
   static let leftRowGap: CGFloat = 10
+  /// The narrowest sidebar whose row keeps Ask Dew and Lazy Search whole (about 75 pt after the toggle), and folds what
+  /// has no room into a "…". Narrower (down to the narrowest sidebar, 180 pt), what has no room hides, with no "…":
+  /// Ask Dew keeps its glyph, Lazy Search hides.
+  static let wholeRowWidth: CGFloat = 210
 
   /// The left segment's buttons after the stoplights (TopBarLeftSegment's `buttons`, here and the floating panel's
   /// header): the sidebar toggle at `x`, then the sidebar's row ("Your buttons", `TopBarLeftSegment.row`): over a sidebar
   /// `width` wide at the segment's end (`HStack(spacing: 10) { toggle; HStack(spacing: 0) { Spacer(minLength: 0); row } }`,
   /// one gap after the toggle, the row offered all the room after it, so it folds only when short of it); on the band (`width` nil) just after the toggle,
   /// folding as it would over the sidebar at its saved width (`bandRoom`). Left out when it has nothing to show (and
-  /// isn't being customized). Narrower than the narrowest sidebar, what has no room hides, with no "…". Returns where the
+  /// isn't being customized). Narrower than `wholeRowWidth`, what has no room hides, with no "…". Returns where the
   /// buttons end (the segment grows past `width` to keep them, `AtLeastWidthLayout`).
   static func placeSidebarRow(toggle: TopBarButton, row: ButtonCluster, probe: NSView, x: CGFloat, rowTop: CGFloat,
                               width: CGFloat?, bandRoom: CGFloat, put: (NSView, CGRect) -> Void) -> CGFloat {
@@ -830,7 +834,7 @@ final class TopBar: NSView {
     var end = x + toggleSize.width
     let showsRow = !row.state.items.isEmpty || row.state.editing
     let wasOverflow = row.showsOverflow
-    row.showsOverflow = (width ?? .infinity) >= Metrics.sidebarMinWidth
+    row.showsOverflow = (width ?? .infinity) >= wholeRowWidth
     row.isHidden = !showsRow
     if showsRow {
       let rowX: CGFloat, rowWidth: CGFloat
