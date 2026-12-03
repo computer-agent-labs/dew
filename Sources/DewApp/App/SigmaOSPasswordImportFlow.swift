@@ -9,6 +9,11 @@ import GRDB
 /// - the import sheet's SigmaOS source, on demand every time; its summary is a modal, like the CSV import's.
 @MainActor
 enum SigmaOSPasswordImportFlow {
+  /// The Touch ID / device-password reason shown before passwords come over: macOS reads ""Dew" is trying to <this>."
+  /// An imperative verb phrase with no redundant "into Dew", matching the app's other password prompts ("export your
+  /// saved passwords", "copy your credentials…"). Shared with the harness scenario that captures the prompt.
+  static let passwordAuthReason = "bring over your SigmaOS passwords"
+
   /// Riding along with "Bring it over": skipped once it has run on this profile.
   static func bringOverIfNeeded(app: AppState) async {
     guard !broughtOver(app) else { return }
@@ -63,7 +68,7 @@ enum SigmaOSPasswordImportFlow {
     }
     // One Touch ID sheet before the helper runs, the same gate Dew uses to reveal or export a password. Cancelling backs
     // out: nothing is read.
-    guard await passwords.authenticate(reason: "bring your SigmaOS passwords into Dew") else { return }
+    guard await passwords.authenticate(reason: passwordAuthReason) else { return }
 
     app.toasts.post(Toast(id: progressToastID, title: "Bringing over your SigmaOS passwords…", text: "", icon: "key.fill",
                           iconColorRole: .accent, sticky: true))
